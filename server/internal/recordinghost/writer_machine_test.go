@@ -126,6 +126,69 @@ func (m *writerMachine) Crash(t *rapid.T) {
 	m.run() // its supervisor
 }
 
+// RestartDuringActivation restarts the program while the current run's activation is between its credential check and
+// BindCandidateRun: the package ask is the pause point. The new run may already be activated when the old one goes on.
+func (m *writerMachine) RestartDuringActivation(t *rapid.T) {
+	if m.runID == "" {
+		t.Skip("nothing runs")
+	}
+	runID := m.runID
+	activateNew := rapid.Bool().Draw(t, "activate-new-run")
+	m.host.beforePackage = func() {
+		m.host.beforePackage = nil
+		m.host.program.down()
+		m.run()
+		if activateNew {
+			m.svc.activate(moduleID, m.runID)
+			m.open = true
+		}
+	}
+	m.svc.activate(moduleID, runID)
+	m.host.beforePackage = nil
+}
+
+// RestartAfterRequestRead restarts the program right after a request read the generation, the point where the
+// credentials lock decides whether the read stays valid. The new run may be activated once the request is over, or left
+// waiting; Check then asks for exactly that state.
+func (m *writerMachine) RestartAfterRequestRead(t *rapid.T) {
+	if !m.open {
+		t.Skip("no open run to request")
+	}
+	oldToken := m.token
+	activateNew := rapid.Bool().Draw(t, "activate-new-run")
+	restarted := make(chan struct{})
+	restart := func() {
+		defer close(restarted)
+		m.host.program.down()
+		m.run()
+	}
+	m.host.program.afterRead = func() {
+		// On the fixed code the credentials lock is held across the generation read, so the restart waits for the
+		// request; without that lock the restart completes before the credential is read.
+		if m.svc.mu.TryLock() {
+			m.svc.mu.Unlock()
+			restart()
+			return
+		}
+		go restart()
+	}
+	reached, gotToken := false, ""
+	request(m.svc, moduleID, uploadRoute, func(r *http.Request) {
+		reached = true
+		gotToken, _ = host.ProxyCredential(r.Context())
+	})
+	<-restarted
+	m.host.program.afterRead = nil
+	if reached && gotToken != oldToken {
+		t.Fatalf("a request admitted after the generation read carried token %q, want %q", gotToken, oldToken)
+	}
+	if activateNew {
+		// Activated after the request, as the supervisor does once the new process is up.
+		m.svc.activate(moduleID, m.runID)
+		m.open = true
+	}
+}
+
 // Check asks both ways in after every step.
 func (m *writerMachine) Check(t *rapid.T) {
 	writes := m.host.program.writes()

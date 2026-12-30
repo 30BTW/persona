@@ -75,11 +75,13 @@ func closeCaptureBridge(port CaptureBridgePort) {
 	}
 }
 
-func (f *candidateCaptureFacade) swap(port CaptureBridgePort) {
+// swapLocked exchanges the current bridge and returns a retired bridge with no user reference that the caller must
+// close after releasing the lock. The caller holds f.mu; the exchange and the durable handler registration happen
+// here, and no connection is closed while the lock is held.
+func (f *candidateCaptureFacade) swapLocked(port CaptureBridgePort) *candidateCaptureBridge {
 	if port == nil {
-		return
+		return nil
 	}
-	f.mu.Lock()
 	old := f.current
 	next := &candidateCaptureBridge{port: port}
 	f.current = next
@@ -92,38 +94,32 @@ func (f *candidateCaptureFacade) swap(port CaptureBridgePort) {
 	for kind, fn := range f.waits {
 		port.RegisterWaitStopper(kind, fn)
 	}
-	var closeOld *candidateCaptureBridge
-	if old != nil {
-		old.retired = true
-		f.retired = append(f.retired, old)
-		if old.refs == 0 && !old.closed {
-			old.closed = true
-			closeOld = old
-		}
+	if old == nil {
+		return nil
 	}
-	f.mu.Unlock()
-	if closeOld != nil {
-		closeCaptureBridge(closeOld.port)
+	old.retired = true
+	f.retired = append(f.retired, old)
+	if old.refs == 0 && !old.closed {
+		old.closed = true
+		return old
 	}
+	return nil
 }
 
-func (f *candidateCaptureFacade) clear() {
-	f.mu.Lock()
+// clearLocked detaches the current bridge and returns it when it has no reference to close after unlocking.
+func (f *candidateCaptureFacade) clearLocked() *candidateCaptureBridge {
 	old := f.current
 	f.current = nil
-	var closeOld *candidateCaptureBridge
-	if old != nil {
-		old.retired = true
-		f.retired = append(f.retired, old)
-		if old.refs == 0 && !old.closed {
-			old.closed = true
-			closeOld = old
-		}
+	if old == nil {
+		return nil
 	}
-	f.mu.Unlock()
-	if closeOld != nil {
-		closeCaptureBridge(closeOld.port)
+	old.retired = true
+	f.retired = append(f.retired, old)
+	if old.refs == 0 && !old.closed {
+		old.closed = true
+		return old
 	}
+	return nil
 }
 
 func (f *candidateCaptureFacade) closeAll() {
