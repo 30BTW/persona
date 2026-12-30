@@ -13,11 +13,21 @@ export class LinuxDo {
   readonly config: Settings;
   readonly site: Site;
   readonly now: () => number;
+  private statusSeq = 0;
+  private lastOKSeq = 0;
   private lastOK = 0;
   private lastErr?: ReadError;
-  private lastErrAt = 0;
   constructor(fetch: FetchAdapter, config: unknown = {}, readonly timezone = "Local", readonly locale = "", options: SiteOptions = {}) {
     this.config = settings(config, timezone); this.site = new Site(fetch, options); this.now = this.site.now;
+  }
+  private recordStatus(seq: number, at: number, error?: ReadError) {
+    if (seq <= 0 || error?.code === "gone") return;
+    if (!error) {
+      if (seq > this.lastOKSeq) { this.lastOKSeq = seq; this.lastOK = at; }
+      if (seq > this.statusSeq) { this.statusSeq = seq; this.lastErr = undefined; }
+      return;
+    }
+    if (seq > this.statusSeq) { this.statusSeq = seq; this.lastErr = error; }
   }
   private async read<T>(read: () => Promise<Reading<T>>, signal?: AbortSignal): Promise<Reading<T>> {
     try {
@@ -25,16 +35,12 @@ export class LinuxDo {
       // Even an already-resolved cache hit yields at await. Cancellation in that
       // window must not return data, clear a failure or advance last_sync.
       signal?.throwIfAborted();
-      if (reading.stale) { this.lastErr = reading.stale; this.lastErrAt = this.now(); }
-      else {
-        // Preserve the original normal-hit status semantics: cache hits advance last_sync
-        // and clear older failures. Reading.at/live/stale separately identify actual data freshness.
-        this.lastOK = this.now(); this.lastErr = undefined;
-      }
+      if (reading.stale) this.recordStatus(reading.seq ?? 0, 0, reading.stale);
+      else if (reading.live) this.recordStatus(reading.seq ?? 0, reading.at);
       return reading;
     } catch (error) {
       signal?.throwIfAborted();
-      if (error instanceof ReadError && error.code !== "gone") { this.lastErr = error; this.lastErrAt = this.now(); }
+      if (error instanceof ReadError && error.code !== "gone") this.recordStatus(error.seq ?? 0, 0, error);
       throw error;
     }
   }
@@ -51,7 +57,7 @@ export class LinuxDo {
   }
   zone(request?: string) { return resolveZone(this.config.tz || request || this.timezone); }
   status(locale = this.locale) {
-    const t = textsFor(locale), fail = this.lastErr && this.lastErrAt >= this.lastOK ? this.lastErr : undefined;
+    const t = textsFor(locale), fail = this.lastErr;
     return { state: fail?.code === "rate" ? "rate_limited" : fail ? "error" : "ok", account: t.account,
       ...(this.lastOK ? { last_sync: new Date(this.lastOK).toISOString() } : {}),
       ...(fail ? { error: errorText(fail, locale) } : {}), ...(fail?.code === "challenge" ? { guide: [t.guide] } : {}) };

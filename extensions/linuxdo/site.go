@@ -50,8 +50,13 @@ type site struct {
 	last   time.Time
 	paused time.Time // no requests before this (after a 429)
 
+	// beforeGate is an optional test hook invoked after the cache fast-path
+	// check and immediately before waiting on gate.
+	beforeGate func()
+
 	mu    sync.Mutex
 	cache map[string]cached
+	seq   uint64
 }
 
 type cached struct {
@@ -75,29 +80,85 @@ func (s *site) get(ctx context.Context, path string, fresh time.Duration) ([]byt
 }
 
 func (s *site) getValidated(ctx context.Context, path string, fresh time.Duration, validate func([]byte) error) ([]byte, error) {
+	body, _, _, _, err := s.getWithMeta(ctx, path, fresh, validate)
+	return body, err
+}
+
+func (s *site) failWithSeq(path string) ([]byte, uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	c, ok := s.cache[path]
+	if ok {
+		return c.body, s.seq
+	}
+	return nil, s.seq
+}
+
+// getWithMeta returns body, whether it was served directly from fresh memory
+// cache, a monotonic live-fetch sequence number (0 on cache hit or cancel),
+// the UTC completion time of a successful live fetch, and any fetch/validation error.
+func (s *site) getWithMeta(ctx context.Context, path string, fresh time.Duration, validate func([]byte) error) ([]byte, bool, uint64, time.Time, error) {
 	s.mu.Lock()
 	c, ok := s.cache[path]
 	s.mu.Unlock()
 	if ok && fresh > 0 && time.Since(c.at) < fresh {
-		return c.body, nil
+		return c.body, true, 0, time.Time{}, nil
 	}
-	body, err := s.fetch(ctx, path)
+	if s.beforeGate != nil {
+		s.beforeGate()
+	}
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return nil, false, 0, time.Time{}, err
+		}
+		cachedBody, seq := s.failWithSeq(path)
+		return cachedBody, false, seq, time.Time{}, err
+	}
+	select {
+	case s.gate <- struct{}{}:
+		defer func() { <-s.gate }()
+	case <-ctx.Done():
+		err := ctx.Err()
+		if errors.Is(err, context.Canceled) {
+			return nil, false, 0, time.Time{}, err
+		}
+		cachedBody, seq := s.failWithSeq(path)
+		return cachedBody, false, seq, time.Time{}, err
+	}
+	body, err := s.fetchLocked(ctx, path)
 	if err == nil && validate != nil {
 		err = validate(body)
 	}
-	if err != nil {
-		if ok && !errors.Is(err, errNoTopic) && !errors.Is(err, context.Canceled) { // an older copy beats an error page
-			return c.body, err
-		}
-		return nil, err
+	if errors.Is(err, context.Canceled) {
+		return nil, false, 0, time.Time{}, err
 	}
 	s.mu.Lock()
-	s.cache[path] = cached{body, time.Now()}
-	if len(s.cache) > cacheKeep {
-		s.prune(time.Now())
+	s.seq++
+	seq := s.seq
+	if err == nil {
+		if s.cache == nil {
+			s.cache = map[string]cached{}
+		}
+		now := time.Now().UTC()
+		s.cache[path] = cached{body, now}
+		if len(s.cache) > cacheKeep {
+			s.prune(now)
+		}
+		s.mu.Unlock()
+		return body, false, seq, now, nil
 	}
+	if errors.Is(err, errNoTopic) {
+		delete(s.cache, path)
+		s.mu.Unlock()
+		return nil, false, seq, time.Time{}, err
+	}
+	cachedEntry, hasCached := s.cache[path]
 	s.mu.Unlock()
-	return body, nil
+	if hasCached {
+		return cachedEntry.body, false, seq, time.Time{}, err
+	}
+	return nil, false, seq, time.Time{}, err
 }
 
 // prune drops answers past their per-kind TTL (a topic topicFor, anything else listFor); when the cache is
@@ -123,6 +184,58 @@ func (s *site) prune(now time.Time) {
 	}
 }
 
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func clampPause(d time.Duration) time.Duration {
+	if d < time.Minute {
+		d = time.Minute
+	}
+	if d > pauseMost {
+		d = pauseMost
+	}
+	return d
+}
+
+// parseRetryAfter parses an RFC 9110 Retry-After value (delta-seconds or
+// HTTP-date) and bounds it to [1m, pauseMost], falling back to pauseFor on
+// missing, invalid, non-positive, or past values.
+func parseRetryAfter(header string, now time.Time) time.Duration {
+	v := strings.TrimSpace(header)
+	if v == "" {
+		return pauseFor
+	}
+	if isASCIIDigits(v) {
+		secs, err := strconv.ParseUint(v, 10, 64)
+		if errors.Is(err, strconv.ErrRange) {
+			return pauseMost
+		}
+		if err != nil || secs == 0 {
+			return pauseFor
+		}
+		maxSecs := uint64(pauseMost / time.Second)
+		if secs >= maxSecs {
+			return pauseMost
+		}
+		return clampPause(time.Duration(secs) * time.Second)
+	}
+	if at, err := http.ParseTime(v); err == nil {
+		if d := at.Sub(now); d > 0 {
+			return clampPause(d)
+		}
+	}
+	return pauseFor
+}
+
 func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -133,6 +246,10 @@ func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	return s.fetchLocked(ctx, path)
+}
+
+func (s *site) fetchLocked(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -156,35 +273,45 @@ func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
 	res, err := s.http.Do(req)
 	s.last = time.Now()
 	if err != nil {
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, context.Canceled
+		}
 		return nil, fmt.Errorf("连不上 LINUX DO：%w", err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, answerMost+1))
+	// Apply 429 rate-limit headers immediately without draining a potentially
+	// oversized, unreadable, or stalled error body.
+	if res.StatusCode == http.StatusTooManyRequests {
+		now := time.Now()
+		s.paused = now.Add(parseRetryAfter(res.Header.Get("Retry-After"), now))
+		return nil, errRateLimited
+	}
+	topicGone := (res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusForbidden) && strings.HasPrefix(path, "/t/")
+	readLimit := answerMost + 1
+	if topicGone {
+		readLimit = answerMost
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, readLimit))
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, context.Canceled
+		}
 		return nil, fmt.Errorf("连不上 LINUX DO：%w", err)
 	}
-	if int64(len(body)) > answerMost {
+	if !topicGone && int64(len(body)) > answerMost {
 		return nil, fmt.Errorf("LINUX DO 的回答太大了")
 	}
 	// The firewall's page answers 403 or 503; a 200 topic or feed may just
 	// mention the phrase.
 	challenge := res.StatusCode != http.StatusOK && bytes.Contains(body[:min(len(body), 2048)], []byte("Just a moment"))
 	switch {
-	case res.StatusCode == http.StatusTooManyRequests:
-		pause := pauseFor
-		if secs, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && secs > 0 {
-			pause = max(time.Duration(min(secs, int(pauseMost.Seconds())))*time.Second, time.Minute)
-		}
-		s.paused = time.Now().Add(pause)
-		return nil, errRateLimited
 	case challenge:
 		return nil, errChallenged
-	case res.StatusCode == http.StatusNotFound, res.StatusCode == http.StatusForbidden:
-		// Only a topic read means "this topic is gone"; the same status on a list feed is an ordinary fetch failure.
-		if strings.HasPrefix(path, "/t/") {
-			return nil, errNoTopic
-		}
-		return nil, fmt.Errorf("LINUX DO：HTTP %d", res.StatusCode)
+	case topicGone:
+		return nil, errNoTopic
 	case res.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("LINUX DO：HTTP %d", res.StatusCode)
 	}

@@ -101,8 +101,8 @@ test("round2 Local and old-hub missing timezone use local fallback through bundl
   } finally { if (oldTZ === undefined) delete process.env.TZ; else process.env.TZ = oldTZ; }
 });
 
-test("round2 huge Retry-After defaults and in-int64 duration wrapping match original Go", async () => {
-  for (const [retry, pause] of [["1" + "0".repeat(308), limits.pause], ["9223372036854775808", limits.pause], ["9223372036854775807", 60_000], ["9223372036", 9_223_372_036_000], ["9223372037", 60_000], ["+123", 123_000], ["-1", limits.pause]] as const) {
+test("round2 huge Retry-After clamps to pauseMost and invalid signs default, matching Go", async () => {
+  for (const [retry, pause] of [["1" + "0".repeat(308), limits.pauseMost], ["9223372036854775808", limits.pauseMost], ["9223372036854775807", limits.pauseMost], ["9223372036", limits.pauseMost], ["9223372037", limits.pauseMost], ["+123", limits.pause], ["-1", limits.pause]] as const) {
     const { fixture, service } = setup(); fixture.bodies.set("/hot.rss", new Response("rate", { status: 429, headers: { "Retry-After": retry } }));
     await assert.rejects(service.listing("hot")); assert.equal(service.site.stats.paused, fixture.time + pause); assert.ok(Number.isFinite(service.site.stats.paused));
     fixture.time += pause; fixture.bodies.set("/latest.rss", rss([{ id: 1 }])); assert.equal((await service.listing("latest")).live, true);

@@ -156,9 +156,9 @@ test("TestSiteFailures/StaleStandIn: challenge, ordinary list 403/404, missing t
     fixture.bodies.set("/latest.rss", new Response("blocked", { status })); await assert.rejects(service.listing("latest"), (e: unknown) => e instanceof ReadError && e.code === "http");
     fixture.bodies.set("/t/topic/999.json", new Response("blocked", { status })); await assert.rejects(service.thread(999), (e: unknown) => e instanceof ReadError && e.code === "gone");
   }
-  // Preserve the actual Go normal-cache-hit semantics, distinct from network Reading.at.
-  fixture.time++; const cached = await service.listing("hot"); assert.equal(cached.live, false); assert.equal(cached.at, reading.at); assert.equal(service.status().state, "ok"); assert.notEqual(service.status().last_sync, last);
-  fixture.bodies.set("/hot.rss", rss([{ id: 1 }])); const refreshed = await service.listing("hot", true); assert.equal(refreshed.live, true);
+  // Memory-cache hits preserve active connector failures and last_sync until a live read succeeds.
+  fixture.time++; const cached = await service.listing("hot"); assert.equal(cached.live, false); assert.equal(cached.at, reading.at); assert.equal(service.status().state, "error"); assert.equal(service.status().last_sync, last);
+  fixture.time++; fixture.bodies.set("/hot.rss", rss([{ id: 1 }])); const refreshed = await service.listing("hot", true); assert.equal(refreshed.live, true); assert.equal(service.status().state, "ok"); assert.notEqual(service.status().last_sync, last);
 });
 test("TestJustAMomentInContent and challenge prefix boundary", async () => {
   const { fixture, service } = setup(); fixture.bodies.set("/hot.rss", rss([{ id: 1, title: "Just a moment in good content" }])); fixture.bodies.set("/t/topic/1.json", topic(1, "<p>Just a moment in prose</p>"));
@@ -166,8 +166,14 @@ test("TestJustAMomentInContent and challenge prefix boundary", async () => {
   fixture.bodies.set("/latest.rss", new Response("x".repeat(2048) + "Just a moment", { status: 403 })); await assert.rejects(service.listing("latest"), (e: unknown) => e instanceof ReadError && e.code === "http");
 });
 test("429 Retry-After/default/minimum, globally paused, cached stand-in and status", async () => {
-  for (const [header, expected] of [["", limits.pause], ["7", 60000], ["123", 123000], ["Thu, 01 Jan 1970", limits.pause], ["0", limits.pause]] as const) {
-    const { fixture, service } = setup(); await service.listing("hot"); fixture.time++;
+  const baseNow = Date.UTC(2026, 11, 30, 10, 0, 0);
+  for (const [header, expected] of [
+    ["", limits.pause], ["7", 60000], [" 123 ", 123000], ["99999999999999999999999999999", limits.pauseMost],
+    [new Date(baseNow + 15 * 60_000).toUTCString(), 15 * 60_000],
+    [new Date(baseNow + 3 * 3_600_000).toUTCString(), limits.pauseMost],
+    ["Thu, 01 Jan 1970 00:00:00 GMT", limits.pause], ["0", limits.pause],
+  ] as const) {
+    const { fixture, service } = setup(); fixture.time = baseNow - 1; await service.listing("hot"); fixture.time = baseNow;
     fixture.bodies.set("/hot.rss", new Response("slow", { status: 429, headers: { "Retry-After": header } }));
     const stale = await service.listing("hot", true); assert.equal(stale.stale?.code, "rate"); assert.equal(service.site.stats.paused, fixture.time + expected); assert.equal(service.status().state, "rate_limited");
     const before = fixture.calls.length; await assert.rejects(service.listing("daily"), (e: unknown) => e instanceof ReadError && e.code === "rate"); assert.equal(fixture.calls.length, before);
@@ -236,8 +242,11 @@ test("cancelled pending cache hits preserve both list and topic connector failur
     const controller = new AbortController(), pending = read(controller.signal); controller.abort();
     await assert.rejects(pending, { name: "AbortError" });
     assert.deepEqual(service.status(), before); assert.equal(fixture.calls.length, requests);
-    // A completed, uncancelled hit retains the original Go recovery semantics.
-    await read(); assert.equal(service.status().state, "ok"); assert.notEqual(service.status().last_sync, before.last_sync);
+    // A completed, uncancelled cache hit also preserves active connector failure and last_sync.
+    await read(); assert.deepEqual(service.status(), before);
+    // A subsequent live fetch recovers connector status and advances last_sync.
+    fixture.time++; fixture.bodies.set("/latest.rss", rss([{ id: 2 }]));
+    await service.listing("latest", true); assert.equal(service.status().state, "ok"); assert.notEqual(service.status().last_sync, before.last_sync);
   }
   const { fixture, service } = setup(); await service.listing("hot"); fixture.time++;
   fixture.bodies.set("/hot.rss", new Response("temporarily broken", { status: 503 }));
@@ -256,18 +265,27 @@ test("cache entry/byte caps, replacement accounting, TTL prune before eviction, 
   await other.get("/t/topic/9.json", limits.topic, s => s); assert.equal(fixture.hits.get("/t/topic/9.json"), 1);
   const capped = new Site(fixture.fetch, { now: () => fixture.time++, gap: 0 }); for (let i = 0; i < 210; i++) { fixture.bodies.set(`/x${i}`, "x"); await capped.get(`/x${i}`, 0, s => s); } assert.equal(capped.stats.entries, 200);
 });
-test("malformed/oversize answers never replace good cached data, missing topic never stands in", async () => {
+test("malformed/oversize answers never replace good cached data, missing topic evicts cache and never stands in", async () => {
   const { fixture, service } = setup(); const before = await service.listing("hot");
   for (const response of [new Response("<html>bad</html>"), new Response("x".repeat(limits.response + 1)), new Response("small", { headers: { "Content-Length": String(limits.response + 1) } })]) {
     fixture.time++; fixture.bodies.set("/hot.rss", response); const stale = await service.listing("hot", true); assert.equal(stale.value, before.value); assert.equal(stale.stale?.code, "bad");
   }
-  await service.thread(1); fixture.time += limits.topic; fixture.bodies.set("/t/topic/1.json", new Response("missing", { status: 404 })); await assert.rejects(service.thread(1), (e: unknown) => e instanceof ReadError && e.code === "gone");
-  fixture.bodies.set("/t/topic/1.json", { id: 0, post_stream: { posts: [] } }); await assert.rejects(service.thread(1), (e: unknown) => e instanceof ReadError && e.code === "gone");
+  await service.thread(1); fixture.time += limits.topic;
   const invalid = topic(1); invalid.post_stream.posts[0].cooked = 123;
   for (const raw of ["{", "[]", "42", JSON.stringify({ id: 1, post_stream: { posts: {} } }), JSON.stringify(invalid)]) {
     fixture.bodies.set("/t/topic/1.json", raw);
     assert.equal((await service.thread(1)).stale?.code, "bad");
   }
+  fixture.bodies.set("/t/topic/1.json", new Response("missing", { status: 404 }));
+  await assert.rejects(service.thread(1), (e: unknown) => e instanceof ReadError && e.code === "gone");
+  // Once gone evicts the cache, a subsequent outage or bad payload must not resurrect the deleted topic.
+  fixture.bodies.set("/t/topic/1.json", new Response("down", { status: 503 }));
+  await assert.rejects(service.thread(1), (e: unknown) => e instanceof ReadError && e.code === "http");
+  fixture.bodies.set("/t/topic/1.json", topic(1)); await service.thread(1); fixture.time += limits.topic;
+  fixture.bodies.set("/t/topic/1.json", { id: 0, post_stream: { posts: [] } });
+  await assert.rejects(service.thread(1), (e: unknown) => e instanceof ReadError && e.code === "gone");
+  fixture.bodies.set("/t/topic/1.json", "{");
+  await assert.rejects(service.thread(1), (e: unknown) => e instanceof ReadError && e.code === "bad");
 });
 test("signed-int64 counters and reply floors retain exact text, ranking and likes beyond JS precision", async () => {
   const doc = topic(); doc.posts_count = "upper"; doc.views = "lower"; doc.like_count = "larger";

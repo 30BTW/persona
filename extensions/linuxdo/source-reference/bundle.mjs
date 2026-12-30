@@ -2162,7 +2162,7 @@ var Renderer = class {
   pendingEffects = 0;
   pendingLoads = /* @__PURE__ */ new Set();
   dirtyLoads = /* @__PURE__ */ new Set();
-  loadFailed = false;
+  failedLoads = /* @__PURE__ */ new Set();
   readiness;
   readinessGuard;
   limits;
@@ -2202,7 +2202,7 @@ var Renderer = class {
       keys.add(key);
       return key;
     };
-    const lower = (value, key, depth, ancestors, slot) => {
+    const lower = (value, key, depth, ancestors, slot, allowCallbacks = true) => {
       if (++propCount > this.limits.props) throw new Error("UI prop limit exceeded");
       if (depth > this.limits.depth) throw new Error("UI depth limit exceeded");
       if (typeof value === "string") {
@@ -2213,14 +2213,15 @@ var Renderer = class {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value !== "object") throw new Error("only native JSON props and registered callbacks are allowed");
       if (callbackTag in value) {
+        if (!allowCallbacks) throw new Error("invalid callback action options");
         const cb = value;
         const identity = JSON.stringify([key, slot]);
         if (registrations.size >= this.limits.callbacks) throw new Error("UI callback limit exceeded");
         const id2 = previousActions.get(identity) ?? `cb.${globalThis.crypto.randomUUID()}`;
-        const options = lower(cb.options === void 0 ? {} : cb.options, key, depth + 1, ancestors, pathPart(slot, "options"));
+        const options = lower(cb.options === void 0 ? {} : cb.options, key, depth + 1, ancestors, pathPart(slot, "options"), false);
         const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
         if (!isRecord(options) || Object.keys(options).some((name) => !["confirm", "submit", "push", "values"].includes(name))) throw new Error("invalid callback action options");
-        if (options.values !== void 0 && !isRecord(options.values)) throw new Error("invalid callback action options");
+        if (options.values !== void 0 && (!isRecord(options.values) || Object.values(options.values).some((v) => typeof v !== "string"))) throw new Error("invalid callback action options");
         if (options.push !== void 0) {
           if (!isRecord(options.push)) throw new Error("invalid callback action options");
           if (options.push.page !== void 0 || Object.keys(options.push).some((name) => !["ui", "state", "title", "presentation"].includes(name))) throw new Error("assistant-only action");
@@ -2233,8 +2234,9 @@ var Renderer = class {
       ancestors.add(value);
       try {
         if (Array.isArray(value)) {
-          if (value.length > this.limits.props - propCount) throw new Error("UI prop limit exceeded");
-          return Array.from(value, (item, index) => lower(item, key, depth + 1, ancestors, pathPart(slot, "array", String(index))));
+          const length = value.length;
+          if (length > this.limits.props - propCount) throw new Error("UI prop limit exceeded");
+          return Array.from({ length }, (_, index) => lower(value[index], key, depth + 1, ancestors, pathPart(slot, "array", String(index)), allowCallbacks));
         }
         if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new Error("native props must be plain JSON");
         if (elementTag in value) throw new Error("unsupported native prop");
@@ -2245,7 +2247,7 @@ var Renderer = class {
           if (propCount >= this.limits.props) throw new Error("UI prop limit exceeded");
           const item = value[name];
           if (item !== void 0) {
-            Object.defineProperty(out, name, { value: lower(item, key, depth + 1, ancestors, pathPart(slot, "prop", name)), enumerable: true });
+            Object.defineProperty(out, name, { value: lower(item, key, depth + 1, ancestors, pathPart(slot, "prop", name), allowCallbacks), enumerable: true });
           } else ++propCount;
         }
         return out;
@@ -2258,16 +2260,18 @@ var Renderer = class {
       if (depth > this.limits.depth) throw new Error("UI depth limit exceeded");
       if (node === null || node === void 0 || node === false) return [];
       if (Array.isArray(node)) {
-        if (node.length > this.limits.props - traversalCount) throw new Error("UI prop limit exceeded: child traversal limit");
+        const length = node.length;
+        if (length > this.limits.props - traversalCount) throw new Error("UI prop limit exceeded: child traversal limit");
+        const children2 = Array.from({ length }, (_, index) => node[index]);
         const siblingKeys = /* @__PURE__ */ new Set();
-        for (const child of node) {
+        for (const child of children2) {
           if (child && !Array.isArray(child) && child.type !== Fragment) {
             if (!child.key || siblingKeys.has(child.key)) throw new Error("missing or duplicate sibling key");
             siblingKeys.add(child.key);
           }
         }
         const items = [];
-        for (const child of node) items.push(...resolve(child, parent, depth + 1));
+        for (const child of children2) items.push(...resolve(child, parent, depth + 1));
         return items;
       }
       const element = node;
@@ -2323,6 +2327,7 @@ var Renderer = class {
       } else out = lower(props, key, depth + 1, /* @__PURE__ */ new Set(), JSON.stringify([identity, kind]));
       return [{ kind: "component", key, value: { ...out, type: kind, key } }];
     };
+    let published;
     try {
       const roots = resolve(this.tree, "", 0);
       if (roots.length !== 1 || roots[0].kind !== "view") throw new Error("one native View root is required");
@@ -2336,6 +2341,7 @@ var Renderer = class {
       for (const [controller, id2] of this.activeEvents) if (!registrations.has(id2)) controller.abort();
       for (const instance of this.instances.values()) for (const hook2 of instance.hooks) {
         if (hook2.kind === "effect") {
+          if (!hook2.snapshot || hook2.changed) this.failedLoads.delete(hook2);
           if (hook2.snapshot && hook2.changed) this.dirtyLoads.add(hook2);
           else this.dirtyLoads.delete(hook2);
           if (hook2.changed) hook2.stop?.();
@@ -2344,21 +2350,22 @@ var Renderer = class {
       this.registrations = registrations;
       this.callbackIDs = new Map([...registrations].map(([id2, registration]) => [registration.identity, id2]));
       this.nativeNodes = nativeNodes;
-      const published = this.snapshot = freeze(snapshot);
-      try {
-        this.options.onRender?.(published);
-      } catch (error) {
-        this.report(error);
-      }
-      this.commitEffects();
-      return published;
+      published = this.snapshot = freeze(snapshot);
     } catch (error) {
       this.dispose();
       throw error;
     } finally {
       this.rendering = false;
-      this.readiness?.();
     }
+    const visibility = this.visibility;
+    try {
+      this.options.onRender?.(published);
+    } catch (error) {
+      this.report(error);
+    }
+    if (this.snapshot === published && this.visibility === visibility) this.commitEffects();
+    this.readiness?.();
+    return published;
   }
   /** Read the latest immutable snapshot without triggering rendering or advancing its version. */
   current() {
@@ -2422,7 +2429,7 @@ var Renderer = class {
         }
         if (drains > workLimit) throw new Error("snapshot readiness work limit");
         check();
-        if (this.loadFailed) throw new Error("snapshot loading effect failed");
+        if (this.failedLoads.size) throw new Error("snapshot loading effect failed");
         if (!this.pendingLoads.size && !this.dirtyLoads.size && !this.scheduled && !this.activeEvents.size) return this.current();
         if (this.scheduled) continue;
         await waiting;
@@ -2457,9 +2464,11 @@ var Renderer = class {
     this.readiness?.();
   }
   commitEffects() {
+    const visibility = this.visibility;
+    const snapshot = this.snapshot;
     for (const instance of this.instances.values()) {
       for (const hook2 of instance.hooks) {
-        if (this.disposed || this.suspended) return;
+        if (this.disposed || this.suspended || this.visibility !== visibility || this.snapshot !== snapshot) return;
         if (hook2.kind === "effect" && hook2.changed) this.runEffect(hook2);
       }
     }
@@ -2471,6 +2480,7 @@ var Renderer = class {
     }
     hook2.changed = false;
     this.dirtyLoads.delete(hook2);
+    this.failedLoads.delete(hook2);
     const snapshot = hook2.snapshot;
     const controller = new AbortController();
     let cleanup;
@@ -2502,7 +2512,7 @@ var Renderer = class {
       if (stopped) clean();
     };
     const failed = (error) => {
-      if (snapshot && !controller.signal.aborted) this.loadFailed = true;
+      if (snapshot && !controller.signal.aborted) this.failedLoads.add(hook2);
       stop();
       this.report(error);
     };
@@ -2539,6 +2549,7 @@ var Renderer = class {
     instance.active = false;
     for (const hook2 of instance.hooks) if (hook2.kind === "effect") {
       this.dirtyLoads.delete(hook2);
+      this.failedLoads.delete(hook2);
       hook2.stop?.();
     }
   }
@@ -2595,17 +2606,18 @@ var Renderer = class {
         return this.options.transformResult ? this.options.transformResult(value) : value;
       }).finally(() => {
         if (invoked && this.snapshot && this.snapshot.version >= 9007199254740991) this.dispose();
-        if (invoked && this.snapshot && !this.disposed) {
+        const notify = invoked && this.snapshot && !this.disposed;
+        if (notify) {
           this.snapshot = freeze({ ...this.snapshot, version: this.snapshot.version + 1 });
-          if (!this.suspended) {
-            try {
-              this.options.onRender?.(this.snapshot);
-            } catch (error) {
-              this.report(error);
-            }
-          }
         }
         this.activeEvents.delete(controller);
+        if (notify && !this.suspended && this.snapshot) {
+          try {
+            this.options.onRender?.(this.snapshot);
+          } catch (error) {
+            this.report(error);
+          }
+        }
         this.readiness?.();
       });
       this.receipts.set(saved.eventId, { fingerprint, result });
@@ -2629,8 +2641,9 @@ var Renderer = class {
       ancestors.add(item);
       try {
         if (Array.isArray(item)) {
-          if (item.length > this.limits.props - count2) throw new Error("UI event value limit exceeded");
-          return Array.from(item, (child) => copy(child, depth + 1));
+          const length = item.length;
+          if (length > this.limits.props - count2) throw new Error("UI event value limit exceeded");
+          return Array.from({ length }, (_, index) => copy(item[index], depth + 1));
         }
         if (Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error("UI event values must be plain JSON");
         const keys = [];
@@ -2652,7 +2665,7 @@ var Renderer = class {
     if (this.disposed || this.suspended) return;
     this.suspended = true;
     this.visibility++;
-    this.loadFailed = false;
+    this.failedLoads.clear();
     this.readiness?.();
     this.scheduled = false;
     ++this.ticket;
@@ -2665,13 +2678,14 @@ var Renderer = class {
   }
   /** Publish a new full snapshot before effects/timers restart. Never replay a stale callback table. */
   resume() {
-    if (this.disposed || !this.suspended) throw new Error("renderer cannot resume");
+    if (this.disposed || !this.suspended || this.rendering) throw new Error("renderer cannot resume");
     this.suspended = false;
     return this.render();
   }
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.failedLoads.clear();
     this.readiness?.();
     this.scheduled = false;
     ++this.ticket;
@@ -4272,19 +4286,72 @@ function bestReplies(topic, n) {
 }
 
 // src/site.ts
-var limits = { gap: 2e3, request: 2e4, list: 3e5, topic: 6e5, pause: 6e5, response: 8 << 20, entries: 200, bytes: 32 << 20 };
+var limits = { gap: 2e3, request: 2e4, list: 3e5, topic: 6e5, pause: 6e5, pauseMost: 36e5, response: 8 << 20, entries: 200, bytes: 32 << 20 };
 var ReadError = class extends Error {
   constructor(code, status) {
     super(code === "http" ? `LINUX DO: HTTP ${status}` : textsFor("en")[code]);
     this.code = code;
     this.status = status;
   }
+  seq;
 };
 var errorText = (error, locale = "") => {
   const t = textsFor(locale);
   if (error instanceof InputError) return fmt(t[error.code], error.field);
   return error instanceof ReadError ? error.code === "http" ? fmt(t.http, error.status ?? 0) : t[error.code] : t.network;
 };
+var MONTHS = {
+  Jan: 0,
+  Feb: 1,
+  Mar: 2,
+  Apr: 3,
+  May: 4,
+  Jun: 5,
+  Jul: 6,
+  Aug: 7,
+  Sep: 8,
+  Oct: 9,
+  Nov: 10,
+  Dec: 11
+};
+function validUTC(year, month, day, hour, min, sec) {
+  if (hour > 23 || min > 59 || sec > 59 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month, day, hour, min, sec);
+  const d = new Date(ms);
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month || d.getUTCDate() !== day) return null;
+  return ms;
+}
+function parseHttpDate(v) {
+  let m = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/u.exec(v);
+  if (m) return validUTC(Number(m[3]), MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+  m = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/u.exec(v);
+  if (m) {
+    const yy = Number(m[3]);
+    const year = yy >= 69 ? 1900 + yy : 2e3 + yy;
+    return validUTC(year, MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+  }
+  m = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/u.exec(v);
+  if (m) return validUTC(Number(m[6]), MONTHS[m[1]], Number(m[2].trim()), Number(m[3]), Number(m[4]), Number(m[5]));
+  return null;
+}
+function parseRetryAfter(header, nowMs) {
+  const v = header.trim();
+  if (!v) return limits.pause;
+  if (/^[0-9]+$/u.test(v)) {
+    const secs = BigInt(v);
+    if (secs <= 0n) return limits.pause;
+    const maxSecs = BigInt(limits.pauseMost / 1e3);
+    if (secs >= maxSecs) return limits.pauseMost;
+    const ms = Number(secs) * 1e3;
+    return Math.min(Math.max(ms, 6e4), limits.pauseMost);
+  }
+  const at = parseHttpDate(v);
+  if (at !== null) {
+    const diff = at - nowMs;
+    if (diff > 0) return Math.min(Math.max(diff, 6e4), limits.pauseMost);
+  }
+  return limits.pause;
+}
 function wait(promise, signal) {
   if (!signal) return promise;
   signal.throwIfAborted();
@@ -4334,6 +4401,7 @@ var Site = class {
   gate = Promise.resolve();
   last = -Infinity;
   paused = 0;
+  seq = 0;
   get stats() {
     return { entries: this.cache.size, bytes: this.total, paused: this.paused };
   }
@@ -4387,17 +4455,9 @@ var Site = class {
         try {
           const res = await this.fetch(`https://linux.do${path}`, { method: "GET", redirect: "error", headers: { "User-Agent": "persona-linuxdo/0.1.14 (RSS reader)" }, signal: combined });
           if (res.status === 429) {
-            const retry = res.headers.get("Retry-After") ?? "";
-            let pause = limits.pause;
-            try {
-              const seconds = decimalInt64(retry);
-              if (seconds > 0n) {
-                const ns = BigInt.asIntN(64, seconds * 1000000000n);
-                pause = Number(ns > 60000000000n ? ns : 60000000000n) / 1e6;
-              }
-            } catch {
-            }
-            this.paused = this.now() + pause;
+            const nowMs = this.now();
+            const pause = parseRetryAfter(res.headers.get("Retry-After") ?? "", nowMs);
+            this.paused = nowMs + pause;
             void res.body?.cancel().catch(() => {
             });
             throw new ReadError("rate");
@@ -4423,16 +4483,23 @@ var Site = class {
           throw error instanceof ReadError ? error : new ReadError("bad");
         }
         const at = this.now();
+        const seq = ++this.seq;
         this.drop(path);
         this.cache.set(path, { value, at, bytes: bytes.byteLength });
         this.total += bytes.byteLength;
         this.prune();
-        return { value, at, live: true };
+        return { value, at, live: true, seq };
       } catch (error) {
         signal?.throwIfAborted();
         const failure = error instanceof ReadError ? error : new ReadError("network");
+        const seq = ++this.seq;
+        failure.seq = seq;
+        if (failure.code === "gone") {
+          this.drop(path);
+          throw failure;
+        }
         const old = this.cache.get(path);
-        if (old && failure.code !== "gone") return { value: old.value, at: old.at, live: false, stale: failure };
+        if (old) return { value: old.value, at: old.at, live: false, stale: failure, seq };
         throw failure;
       }
     } finally {
@@ -4487,27 +4554,38 @@ var LinuxDo = class {
   config;
   site;
   now;
+  statusSeq = 0;
+  lastOKSeq = 0;
   lastOK = 0;
   lastErr;
-  lastErrAt = 0;
+  recordStatus(seq, at, error) {
+    if (seq <= 0 || error?.code === "gone") return;
+    if (!error) {
+      if (seq > this.lastOKSeq) {
+        this.lastOKSeq = seq;
+        this.lastOK = at;
+      }
+      if (seq > this.statusSeq) {
+        this.statusSeq = seq;
+        this.lastErr = void 0;
+      }
+      return;
+    }
+    if (seq > this.statusSeq) {
+      this.statusSeq = seq;
+      this.lastErr = error;
+    }
+  }
   async read(read, signal) {
     try {
       const reading = await read();
       signal?.throwIfAborted();
-      if (reading.stale) {
-        this.lastErr = reading.stale;
-        this.lastErrAt = this.now();
-      } else {
-        this.lastOK = this.now();
-        this.lastErr = void 0;
-      }
+      if (reading.stale) this.recordStatus(reading.seq ?? 0, 0, reading.stale);
+      else if (reading.live) this.recordStatus(reading.seq ?? 0, reading.at);
       return reading;
     } catch (error) {
       signal?.throwIfAborted();
-      if (error instanceof ReadError && error.code !== "gone") {
-        this.lastErr = error;
-        this.lastErrAt = this.now();
-      }
+      if (error instanceof ReadError && error.code !== "gone") this.recordStatus(error.seq ?? 0, 0, error);
       throw error;
     }
   }
@@ -4527,7 +4605,7 @@ var LinuxDo = class {
     return resolveZone(this.config.tz || request || this.timezone);
   }
   status(locale = this.locale) {
-    const t = textsFor(locale), fail = this.lastErr && this.lastErrAt >= this.lastOK ? this.lastErr : void 0;
+    const t = textsFor(locale), fail = this.lastErr;
     return {
       state: fail?.code === "rate" ? "rate_limited" : fail ? "error" : "ok",
       account: t.account,

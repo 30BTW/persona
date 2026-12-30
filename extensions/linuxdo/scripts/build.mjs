@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -44,10 +45,14 @@ const sdkRoot = new URL("../" + sdkPath + "/", import.meta.url);
 const sdkLock = await verifyPublicLock(new URL("package-lock.json", sdkRoot), null);
 console.log(`official SDK public lock: ${sdkLock.packages} entries, ${sdkLock.publicResolved} public registry sources, no local links`);
 await mkdir(new URL("sdk/ts/", pkg), { recursive: true });
-await cp(new URL("../VERSION", sdkRoot), new URL("sdk/VERSION", pkg));
+if (existsSync(new URL("../VERSION", sdkRoot))) {
+  await cp(new URL("../VERSION", sdkRoot), new URL("sdk/VERSION", pkg));
+}
 // Copy official authoring bytes unchanged, never dependencies or SDK build output.
 for (const path of ["package.json", "package-lock.json", "README.md", "src", "scripts", "fixtures", "typechecks", "tsconfig.json", "tsconfig.ui.json", "tsconfig.negative.json"])
-  await cp(new URL(path, sdkRoot), new URL("sdk/ts/" + path, pkg), { recursive: true });
+  if (existsSync(new URL(path, sdkRoot))) {
+    await cp(new URL(path, sdkRoot), new URL("sdk/ts/" + path, pkg), { recursive: true });
+  }
 await verifySourceProfile(fileURLToPath(pkg));
 await verifyPublicLock(new URL("package-lock.json", extension), sdkPath);
 const archive = new URL("../build/linuxdo-source.tar.gz", import.meta.url);

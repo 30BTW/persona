@@ -1,18 +1,68 @@
 import type { FetchAdapter } from "@persona/extension/ui";
 import { fmt, textsFor } from "./i18n.ts";
 import { InputError } from "./errors.ts";
-import { decimalInt64 } from "./model.ts";
-export const limits = { gap: 2000, request: 20_000, list: 300_000, topic: 600_000, pause: 600_000, response: 8 << 20, entries: 200, bytes: 32 << 20 } as const;
+export const limits = { gap: 2000, request: 20_000, list: 300_000, topic: 600_000, pause: 600_000, pauseMost: 3_600_000, response: 8 << 20, entries: 200, bytes: 32 << 20 } as const;
 export type ErrorCode = "rate" | "challenge" | "gone" | "network" | "bad" | "slow" | "http";
-export class ReadError extends Error { constructor(readonly code: ErrorCode, readonly status?: number) { super(code === "http" ? `LINUX DO: HTTP ${status}` : textsFor("en")[code]); } }
+export class ReadError extends Error {
+  seq?: number;
+  constructor(readonly code: ErrorCode, readonly status?: number) {
+    super(code === "http" ? `LINUX DO: HTTP ${status}` : textsFor("en")[code]);
+  }
+}
 export const errorText = (error: unknown, locale = "") => {
   const t = textsFor(locale);
   if (error instanceof InputError) return fmt(t[error.code], error.field);
   return error instanceof ReadError ? (error.code === "http" ? fmt(t.http, error.status ?? 0) : t[error.code]) : t.network;
 };
-export interface Reading<T> { value: T; at: number; live: boolean; stale?: ReadError }
+export interface Reading<T> { value: T; at: number; live: boolean; stale?: ReadError; seq?: number }
 interface Cached { value: unknown; at: number; bytes: number }
 export interface SiteOptions { now?: () => number; gap?: number; request?: number; entries?: number; bytes?: number }
+
+const MONTHS: Record<string, number> = {
+  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
+  Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+};
+
+function validUTC(year: number, month: number, day: number, hour: number, min: number, sec: number): number | null {
+  if (hour > 23 || min > 59 || sec > 59 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month, day, hour, min, sec);
+  const d = new Date(ms);
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month || d.getUTCDate() !== day) return null;
+  return ms;
+}
+
+function parseHttpDate(v: string): number | null {
+  let m = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/u.exec(v);
+  if (m) return validUTC(Number(m[3]), MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+  m = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/u.exec(v);
+  if (m) {
+    const yy = Number(m[3]);
+    const year = yy >= 69 ? 1900 + yy : 2000 + yy;
+    return validUTC(year, MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+  }
+  m = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/u.exec(v);
+  if (m) return validUTC(Number(m[6]), MONTHS[m[1]], Number(m[2].trim()), Number(m[3]), Number(m[4]), Number(m[5]));
+  return null;
+}
+
+export function parseRetryAfter(header: string, nowMs: number): number {
+  const v = header.trim();
+  if (!v) return limits.pause;
+  if (/^[0-9]+$/u.test(v)) {
+    const secs = BigInt(v);
+    if (secs <= 0n) return limits.pause;
+    const maxSecs = BigInt(limits.pauseMost / 1000);
+    if (secs >= maxSecs) return limits.pauseMost;
+    const ms = Number(secs) * 1000;
+    return Math.min(Math.max(ms, 60_000), limits.pauseMost);
+  }
+  const at = parseHttpDate(v);
+  if (at !== null) {
+    const diff = at - nowMs;
+    if (diff > 0) return Math.min(Math.max(diff, 60_000), limits.pauseMost);
+  }
+  return limits.pause;
+}
 /** Abortable waits never retain a waiter or timer after cancellation. */
 function wait<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
@@ -40,6 +90,7 @@ export class Site {
   private gate: Promise<void> = Promise.resolve();
   private last = -Infinity;
   private paused = 0;
+  private seq = 0;
   constructor(private fetch: FetchAdapter, private options: SiteOptions = {}) { this.now = options.now ?? Date.now; }
   get stats() { return { entries: this.cache.size, bytes: this.total, paused: this.paused }; }
   private prune() {
@@ -78,18 +129,9 @@ export class Site {
           // Rate-limit headers apply even when the error body is oversized,
           // unreadable or stalled. Do not drain that body or hold the queue for it.
           if (res.status === 429) {
-            const retry = res.headers.get("Retry-After") ?? "";
-            let pause: number = limits.pause;
-            try {
-              const seconds = decimalInt64(retry);
-              if (seconds > 0n) {
-                // Preserve Go's signed time.Duration multiplication, including its
-                // wraparound/minimum behavior; out-of-int64 headers use the default.
-                const ns = BigInt.asIntN(64, seconds * 1_000_000_000n);
-                pause = Number(ns > 60_000_000_000n ? ns : 60_000_000_000n) / 1_000_000;
-              }
-            } catch { /* Invalid Retry-After keeps the original default. */ }
-            this.paused = this.now() + pause;
+            const nowMs = this.now();
+            const pause = parseRetryAfter(res.headers.get("Retry-After") ?? "", nowMs);
+            this.paused = nowMs + pause;
             void res.body?.cancel().catch(() => {});
             throw new ReadError("rate");
           }
@@ -110,15 +152,21 @@ export class Site {
         let value: T;
         try { value = parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
         catch (error) { throw error instanceof ReadError ? error : new ReadError("bad"); }
-        const at = this.now(); this.drop(path);
+        const at = this.now(); const seq = ++this.seq; this.drop(path);
         // Keep parsed data only; raw response bytes are not retained alongside it.
         this.cache.set(path, { value, at, bytes: bytes.byteLength }); this.total += bytes.byteLength; this.prune();
-        return { value, at, live: true };
+        return { value, at, live: true, seq };
       } catch (error) {
         signal?.throwIfAborted();
         const failure = error instanceof ReadError ? error : new ReadError("network");
+        const seq = ++this.seq;
+        failure.seq = seq;
+        if (failure.code === "gone") {
+          this.drop(path);
+          throw failure;
+        }
         const old = this.cache.get(path);
-        if (old && failure.code !== "gone") return { value: old.value as T, at: old.at, live: false, stale: failure };
+        if (old) return { value: old.value as T, at: old.at, live: false, stale: failure, seq };
         throw failure;
       }
     } finally { release(); }

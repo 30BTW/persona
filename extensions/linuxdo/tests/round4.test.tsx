@@ -11,23 +11,29 @@ import { callTool } from "../src/tools.ts";
 
 const setup = () => { const fixture = new Fixture(); return { fixture, service: new LinuxDo(fixture.fetch, {}, "UTC", "en", { gap: 0, now: () => fixture.time }) }; };
 
-test("round4 missing/private oversized topic stays gone, retains cache and connector health", async () => {
+test("round4 missing/private oversized topic stays gone, evicts cache and preserves connector health", async () => {
   for (const status of [403, 404]) for (const declared of [false, true]) {
-    const { fixture, service } = setup(), good = await service.thread(1), health = service.status();
+    const { fixture, service } = setup();
+    await service.thread(1);
+    const health = service.status();
     fixture.time += limits.topic;
     fixture.bodies.set("/t/topic/1.json", new Response("missing" + "x".repeat(limits.response), {
       status, headers: declared ? { "Content-Length": String(limits.response + 7) } : {},
     }));
     await assert.rejects(service.thread(1), { code: "gone" });
     assert.deepEqual(service.status(), health);
-    assert.equal(service.site.stats.entries, 1);
-    // The original cache remains reusable; gone never marks it as a stale success.
-    fixture.time = good.at;
-    assert.equal((await service.thread(1)).value, good.value);
+    assert.equal(service.site.stats.entries, 0);
+    // Once evicted, a subsequent challenge cannot resurrect the gone topic.
+    fixture.bodies.set("/t/topic/1.json", new Response("Just a moment" + "x".repeat(limits.response), { status }));
+    await assert.rejects(service.thread(1), { code: "challenge" });
+    assert.equal(service.status().state, "error");
+    // A separately cached topic that has not gone missing still falls back to stand-in on an oversized challenge.
+    fixture.bodies.set("/t/topic/1.json", topic(1));
+    const fresh = await service.thread(1);
     fixture.time += limits.topic;
     fixture.bodies.set("/t/topic/1.json", new Response("Just a moment" + "x".repeat(limits.response), { status }));
     const challenged = await service.thread(1);
-    assert.equal(challenged.value, good.value); assert.equal(challenged.stale?.code, "challenge");
+    assert.equal(challenged.value, fresh.value); assert.equal(challenged.stale?.code, "challenge");
     assert.equal(service.status().state, "error");
   }
 });

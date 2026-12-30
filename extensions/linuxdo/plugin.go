@@ -44,9 +44,10 @@ type plugin struct {
 	site *site
 
 	mu        sync.Mutex
+	statusSeq uint64
+	lastOKSeq uint64
 	lastOK    time.Time
 	lastErr   error
-	lastErrAt time.Time
 }
 
 func newPlugin(logf func(string, ...any)) *plugin {
@@ -92,18 +93,39 @@ func (p *plugin) read(ctx context.Context, path string, fresh time.Duration) ([]
 	return p.readValidated(ctx, path, fresh, nil)
 }
 
-func (p *plugin) readValidated(ctx context.Context, path string, fresh time.Duration, validate func([]byte) error) ([]byte, error) {
-	body, err := p.site.getValidated(ctx, path, fresh, validate)
+func (p *plugin) recordStatus(seq uint64, at time.Time, err error) {
+	if seq == 0 || errors.Is(err, errNoTopic) || errors.Is(err, context.Canceled) {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	switch {
-	case err == nil:
-		p.lastOK, p.lastErr = time.Now().UTC(), nil
-	case errors.Is(err, errNoTopic), errors.Is(err, context.Canceled):
-		// about one topic, or the caller gave up: not the connector's state
-	default:
-		p.lastErr, p.lastErrAt = err, time.Now()
+	if err == nil {
+		if seq > p.lastOKSeq {
+			p.lastOKSeq = seq
+			if at.IsZero() {
+				at = time.Now().UTC()
+			}
+			p.lastOK = at.UTC()
+		}
+		if seq > p.statusSeq {
+			p.statusSeq = seq
+			p.lastErr = nil
+		}
+		return
+	}
+	if seq > p.statusSeq {
+		p.statusSeq = seq
+		p.lastErr = err
+	}
+	if p.logf != nil {
 		p.logf("linuxdo: %s", clip(oneLine(err.Error()), 200))
+	}
+}
+
+func (p *plugin) readValidated(ctx context.Context, path string, fresh time.Duration, validate func([]byte) error) ([]byte, error) {
+	body, fromCache, seq, at, err := p.site.getWithMeta(ctx, path, fresh, validate)
+	if !fromCache {
+		p.recordStatus(seq, at, err)
 	}
 	if body != nil {
 		return body, nil
@@ -120,7 +142,7 @@ type connectorStatus struct {
 	LastSync *time.Time `json:"last_sync,omitempty"`
 }
 
-// cStatus answers from memory: ok until a read fails; the last failure stands until a read succeeds again.
+// cStatus answers from memory: ok until a live read fails; the last failure stands until a live read succeeds again.
 func (p *plugin) cStatus(context.Context, *pluginkit.Hub, json.RawMessage) (any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -129,7 +151,7 @@ func (p *plugin) cStatus(context.Context, *pluginkit.Hub, json.RawMessage) (any,
 		at := p.lastOK
 		st.LastSync = &at
 	}
-	if p.lastErr != nil && p.lastErrAt.After(p.lastOK) {
+	if p.lastErr != nil {
 		st.Error = clip(oneLine(p.lastErr.Error()), 200)
 		switch {
 		case errors.Is(p.lastErr, errRateLimited):
