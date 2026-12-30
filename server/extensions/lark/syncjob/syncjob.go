@@ -79,10 +79,13 @@ func (s *Sync) Loop(ctx context.Context) {
 			return
 		case <-next.C:
 		}
+		if ctx.Err() != nil {
+			return // it ended during a look so long that the next one was due as well
+		}
+		next.Reset(tickEvery) // before the look, whose length is not part of the wait
 		if err := s.Tick(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("lark sync: %v", err)
 		}
-		next.Reset(tickEvery)
 	}
 }
 

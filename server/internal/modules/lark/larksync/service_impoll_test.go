@@ -214,6 +214,39 @@ func TestLarkSyncIMPollPartialWithProgressKeeps15MinuteCadence(t *testing.T) {
 	}
 }
 
+// The scheduler looks about every five minutes. Chat runs that take four minutes start 15 minutes apart, not 20.
+func TestLarkSyncChatRunsStartEvery15Minutes(t *testing.T) {
+	w := newServiceWorld(t)
+	ctx := context.Background()
+
+	w.addSyncBot(t, "bsync", "cli_sync", larksyncwire.TierFull)
+	key, acc := w.adopt(t, "bsync", "ou_full", "acc-full", "ref-full", 24*time.Hour)
+	first := w.now()
+	if _, err := w.svc.change(ctx, func(st *syncState) error {
+		b := st.binding(key)
+		b.Tier, b.LastRunAt = larksyncwire.TierFull, first.Add(-time.Hour)
+		b.NextRunAt, b.NextIMRunAt = first.Add(24*time.Hour), first
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var started []time.Duration
+	w.script("bsync", acc, func(context.Context, syncread.Binding, func(context.Context) (string, error), map[string]string, syncread.Index) (syncread.Result, error) {
+		started = append(started, w.now().Sub(first).Round(time.Minute))
+		w.advance(4 * time.Minute)
+		return syncread.Result{Partial: true, Cursors: map[string]string{"im:oc_busy": fmt.Sprint(len(started))}}, nil
+	})
+	for look := time.Duration(0); look <= time.Hour; look += tickEvery {
+		w.advance(first.Add(look - look/1000).Sub(w.now())) // a moment less than 15 minutes after the run before
+		w.svc.tickOnce(ctx)
+	}
+	want := []time.Duration{0, 15 * time.Minute, 30 * time.Minute, 45 * time.Minute, time.Hour}
+	if !slices.Equal(started, want) {
+		t.Fatalf("chat runs started %v after the first look, want %v", started, want)
+	}
+}
+
 func TestLarkSyncBackfillSenderNamesIdempotentAndScoped(t *testing.T) {
 	w := newServiceWorld(t)
 	ctx := context.Background()

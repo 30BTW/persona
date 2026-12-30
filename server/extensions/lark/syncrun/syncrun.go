@@ -87,11 +87,12 @@ func errorKind(err error) syncread.ErrorKind {
 // Do runs job once. The error is an ErrRefused; anything else that goes wrong is in the Outcome.
 func Do(ctx context.Context, env Env, job Job) (Outcome, error) {
 	r := &run{env: env, job: job}
+	out := Outcome{Started: env.Now()}
 	cursors, err := env.Store.Cursors(ctx)
 	if err != nil {
-		return Outcome{Err: err}, nil
+		out.Err = err
+		return out, nil
 	}
-	var out Outcome
 	given, queue := cursors, "" // what the reader starts from, with the links the repairs put back
 	requeue := func(updated string) {
 		if updated == "" {

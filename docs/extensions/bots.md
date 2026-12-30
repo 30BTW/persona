@@ -297,8 +297,9 @@ cursor (`dense`, the latest 50; `dense_seen` counts all) and named once in the h
 `TestMessageSearchSplitsWindowsPastThePlatformLimit`, `TestMessageSearchResumesUnfinishedWindows`,
 `TestMessageSearchRecordsASecondPastTheLimit`.
 
-For bindings that include chat history (`full_with_im`), a lightweight incremental chat sync also runs every 15 minutes
-(5-minute budget) after the first full run: it reads only new messages since each chat's cursor, discovers newly started
+For bindings that include chat history (`full_with_im`), a lightweight incremental chat sync also starts every 15 minutes
+(5-minute budget) after the first full run. The interval counts from the start of a chat run; any other wait, such as
+after a failure, counts from a run's end. It reads only new messages since each chat's cursor, discovers newly started
 single chats (`chat_type: "p2p_chat"`), and follows any newly linked cloud documents and meeting minutes without walking
 Drive or Wiki. It shares the binding's rate limiter and running lock with the daily full sync (never overlapping it) and
 can be turned off in Settings (`PUT /api/v1/bots/feishu/sync` with `im_poll: false`), leaving the daily full run unchanged.
