@@ -286,15 +286,95 @@ struct Composer: View, Equatable {
         Binding(get: { model.composerComments[key] ?? [] }, set: { model.setComposerComments($0, for: key) })
     }
 
+    #if os(iOS)
+    /// Concrete non-generic host for the composer's vertical stack so `Composer.body` does not materialize the nested
+    /// banner/menu/input-bar `VStack` tuple inside its outer modifier chain (keeps Debug main-thread stack frames shallow).
+    private var composerStackLifecycleView: ComposerStackLifecycleView {
+        ComposerStackLifecycleView(
+            key: key,
+            status: status,
+            isMain: isMain,
+            isMainAssistantChat: isMainAssistantChat,
+            assistantChrome: assistantChrome,
+            covered: covered,
+            allowsSend: allowsSend,
+            canAutoResumeStopped: canAutoResumeStopped,
+            canLoop: canLoop,
+            canSend: canSend,
+            hasAttachments: hasAttachments,
+            canPickModel: canPickModel,
+            setsModes: setsModes,
+            setsEffortOnly: setsEffortOnly,
+            canSwitchEngine: canSwitchEngine,
+            assistantModelPickAvailable: assistantModelPickAvailable,
+            assistantEffectiveName: assistantEffectiveName,
+            assistantPlaceholder: assistantPlaceholder,
+            modesTitle: modesTitle,
+            suggestion: suggestion,
+            offlineManager: offlineManager,
+            draftState: draftState,
+            selectionBox: selectionBox,
+            held: held,
+            files: files,
+            videos: videos,
+            hasImages: !images.isEmpty,
+            comments: comments,
+            contexts: contexts,
+            slash: slashList,
+            promptEpoch: savedPrompts.epoch,
+            mentionShown: mentionShown,
+            textBinding: textBinding,
+            selectionBinding: selectionBinding,
+            mentionSource: mentionSource,
+            mentionKeys: mentionKeys,
+            gate: gate,
+            attachOpener: attachOpener,
+            glowsWhileReplying: glowsWhileReplying,
+            floatingController: floatingController,
+            composerPlacement: composerPlacement,
+            attachMenuSections: attachMenuSections,
+            phoneEffortSource: phoneEffortSource,
+            activeListKeys: activeListKeys,
+            voiceEntry: voiceEntry,
+            activePromptDraft: $activePromptDraft,
+            failureRoute: $failureRoute,
+            retried: $retried,
+            shellFocused: $shellFocused,
+            showPhotos: $showPhotos,
+            showFiles: $showFiles,
+            typingModel: $typingModel,
+            openAssistantModel: openAssistantModel,
+            pickAgyAccount: pickAgyAccount,
+            pickMode: pickMode,
+            openSwitchAgent: {
+                #if canImport(PersonaAgentSwitch)
+                showSwitchAgent = true
+                #endif
+            },
+            applyTypedDraft: { applyTypedDraft($0) },
+            applyPhoneEffort: { applyPhoneEffort($0, $1) },
+            reference: { reference($0) },
+            fillSavedPrompt: { id, epoch in fillSavedPrompt(id, epoch: epoch, pinned: true) },
+            addImage: { add($0) },
+            deliverOrGate: { deliverOrGate() },
+            dismissSlash: { withAnimation(Theme.Motion.standard) { slashDismissed = true } },
+            pickSlash: { row, epoch in pickSlash(row, promptEpoch: epoch) },
+            quoteMention: { quoteMention($0) },
+            fillSuggestion: { suggestionText in
+                text = suggestionText
+                selection = TextSelection(insertionPoint: suggestionText.endIndex)
+                focused = true
+            },
+            sendSuggestion: { suggestionText in
+                Task { await sendText(suggestionText) }
+            }
+        )
+    }
+    #else
     /// The notes over the box, the attachments and the box itself (`body` adds what happens around them). In a voice
     /// call the voice bar takes the box's place (docs/assistant/voice.md 6.2); what goes with a typed message waits, kept.
     private var composerStack: some View {
         composerNotes
-            #if os(iOS)
-            .onAppear { activePromptDraft = key }
-            .onChange(of: key) { activePromptDraft = key }
-            .onDisappear { activePromptDraft = nil }
-            #endif
             .readinessSheets($failureRoute)
             .modifier(MainReadinessRefresh(enabled: isMain))
     }
@@ -346,119 +426,63 @@ struct Composer: View, Equatable {
             !assistantChrome || advisory == banner
         }
         return VStack(spacing: Theme.Space.s) {
-            // Critical prompts below are never gated or suppressed by advisory arbitration.
-            if !assistantConversation { SessionLiveRetryNote(key: key) }
-            BackgroundTasksBlockerBanner(key: key)
-            if offlineManager == nil, let session, let away = model.offlineAgent(session) {
-                Text(verbatim: away.line)
-                    .font(Theme.Font.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("chat-offline-agent")
-            }
-            if let m = offlineManager {
-                ManagerOfflineNote(manager: m)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let s = session, s.starting == true || s.startError != nil {
-                StartingNote(error: s.startError, agent: s.agentLabel, coded: s.startErrorCode?.isEmpty == false)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                SessionShellQuestion(session: s)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let s = session, let reason = s.attentionReason, !reason.isEmpty, s.state == .needsYou {
-                AttentionNote(reason: reason, link: s.externalLink, key: key)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let s = session, let reason = s.failureReason, !reason.isEmpty, !status.isActive,
-                      retried != reason {
-                // Continue alone (not what is in the box); the note goes at once and stays gone for this notice, while the
-                // host takes the message and the list catches up.
-                FailureNote(reason: reason, link: s.externalLink) {
-                    retried = reason
-                    model.sendNow(key, text: "继续") // i18n-ignore
+            ComposerCriticalBannersView(
+                key: key,
+                status: status,
+                session: session,
+                assistantConversation: assistantConversation,
+                assistantChrome: assistantChrome,
+                offlineManager: offlineManager,
+                isMain: isMain,
+                retried: $retried,
+                failureRoute: $failureRoute,
+                openAssistantModel: openAssistantModel,
+                openSwitchAgent: {
+                    #if canImport(PersonaAgentSwitch)
+                    showSwitchAgent = true
+                    #endif
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            // Live in another engine too (docs/integrations/engines.md "Host sets"): this one owns it, as the web says.
-            if let s = session, !s.assistant, let hosts = s.alsoOpenIn {
-                AlsoOpenNote(hosts: hosts)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            #if canImport(PersonaAgentSwitch)
-            if !assistantChrome {
-                AgentSwitchStatusBanner(key: key, openPicker: { showSwitchAgent = true })
-            }
-            #endif
-            if isMain {
-                // The main conversation: what it still needs, or a refused send (docs/assistant/onboarding.md 4.4, 5.2).
-                ReadinessHomeCard(key: key, pickModel: openAssistantModel, route: $failureRoute)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if session?.assistant == true, let f = model.readiness.failure {
-                CodedFailureCard(failure: f, route: $failureRoute)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            // Secondary advisory banners share a single slot in Assistant conversations (`ComposerBannerCoordinator`).
-            // A resume turned ultracode off (#1307): one line to turn it back on, or dismiss.
-            if allowAdvisory(.ultracodeLost), let s = session, showsUltracodeLost {
-                UltracodeLostNote(key: key, session: s)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            // After an upstream refusal the session runs on a fallback model (#4489): which, and the way back.
-            if showsAgyQuota, let s = session {
-                AgyQuotaNotice(key: key, session: s,
-                               pickAccount: s.canSend && assistantModelPickAvailable ? pickAgyAccount : nil)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if allowAdvisory(.modelFallback), let s = session, s.modelFallback != nil {
-                ModelFallbackCard(key: key, session: s, working: status.isActive)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if isMain, allowAdvisory(.tabsMoved) {
-                TabBarNotice() // the first time the places are along the foot (#24480)
-            }
-            if isMain, allowAdvisory(.pushHealth) {
-                PushHealthNotice(group: key.group)
-            }
-            if allowAdvisory(.compaction) {
-                CompactionSlot(key: key) // an assistant conversation's Compact context (#1762)
-            }
-            if canLoop, draftState.isLoopDraft {
-                ComposerLoopDraftHint(draft: draftState)
-            }
-            if allowAdvisory(.suggestion), let activeSuggestion {
-                SuggestionPill(text: activeSuggestion, risky: session?.suggestionRisky == true) {
-                    text = activeSuggestion
-                    selection = TextSelection(insertionPoint: activeSuggestion.endIndex) // keep typing after it
+            )
+            ComposerAdvisoryBannersView(
+                key: key,
+                status: status,
+                session: session,
+                isMain: isMain,
+                canLoop: canLoop,
+                draftState: draftState,
+                showsUltracodeLost: showsUltracodeLost,
+                showsAgyQuota: showsAgyQuota,
+                assistantModelPickAvailable: assistantModelPickAvailable,
+                activeSuggestion: activeSuggestion,
+                allowAdvisory: allowAdvisory,
+                pickAgyAccount: pickAgyAccount,
+                fillSuggestion: { suggestionText in
+                    text = suggestionText
+                    selection = TextSelection(insertionPoint: suggestionText.endIndex)
                     focused = true
-                } send: {
-                    Task { await sendText(activeSuggestion) }
+                },
+                sendSuggestion: { suggestionText in
+                    Task { await sendText(suggestionText) }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if !inCall {
-                if !files.items.isEmpty { FileAttachmentsBar(files: files) }
-                if !videos.items.isEmpty { VideoAttachmentsBar(videos: videos) }
-                if !images.isEmpty {
-                    ComposerImages.editable(held) // a tap marks it up before sending
-                }
-                #if os(iOS)
-                if !(model.composerComments[key] ?? []).isEmpty {
-                    CommentCardsRow(comments: comments)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                #endif
-                // In the stack, not over it: the composer sits in its own hosting controller, which takes no touches
-                // outside its bounds (#518).
-                let slash = slashList
-                if !slash.isEmpty {
-                    let epoch = savedPrompts.epoch
-                    SlashMenu(rows: slash.rows, status: slash.status, dismiss: { withAnimation(Theme.Motion.standard) { slashDismissed = true } }) {
-                        pickSlash($0, promptEpoch: epoch)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                if let token = mentionShown {
-                    ComposerMentionMenu(token: token, text: textBinding, selection: selectionBinding, source: mentionSource, keys: mentionKeys,
-                                        quote: quoteMention)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
+            )
+            ComposerAttachmentsAndMenusView(
+                key: key,
+                inCall: inCall,
+                files: files,
+                videos: videos,
+                hasImages: !images.isEmpty,
+                held: held,
+                slash: slashList,
+                promptEpoch: savedPrompts.epoch,
+                mentionShown: mentionShown,
+                textBinding: textBinding,
+                selectionBinding: selectionBinding,
+                mentionSource: mentionSource,
+                mentionKeys: mentionKeys,
+                dismissSlash: { withAnimation(Theme.Motion.standard) { slashDismissed = true } },
+                pickSlash: { row, epoch in pickSlash(row, promptEpoch: epoch) },
+                quoteMention: { quoteMention($0) }
+            )
             // A call that ended by itself: 「语音已结束 · 继续」 over the box, until the page goes (docs/assistant/voice.md 1.2 L).
             if allowAdvisory(.voiceEnded), let voice, showsVoiceEnded {
                 voice.endedLine(key: key)
@@ -468,73 +492,6 @@ struct Composer: View, Equatable {
                 voice.bar(key: key, label: nil)
                     .transition(.opacity)
             } else {
-                #if os(iOS)
-                // On iOS `ChatComposerKind.card` is always `true`, so iOS compiles directly to `ComposerShellHost`
-                // without retaining unreachable `PromptComposer` / `ComposerRow` branches.
-                ComposerShellHost(draft: draftState, selectionBox: selectionBox, writeDraft: { applyTypedDraft($0) },
-                                  placeholder: showQueueHint ? String(localized: "Add a note (queued)")
-                                      : (suggestion ?? assistantPlaceholder),
-                                  showsFieldHoldPrompt: !showQueueHint && suggestion == nil,
-                                  focused: $shellFocused, canSend: canSend,
-                                  hasAttachments: hasAttachments,
-                                  stop: status.isActive && session?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
-                                  voice: voiceEntry,
-                                  voiceLabel: model.voice?.iconLabel(key),
-                                  modesTitle: modesTitle,
-                                  modesDisclosure: assistantModelPickAvailable,
-                                  quotes: contexts,
-                                  gate: gate,
-                                  openAttach: attachOpener,
-                                  glows: glowsWhileReplying,
-                                  dictationHints: { [model, key] in DictationLanguage.ownerTexts(model.chat(key).items) },
-                                  dictationRequest: floatingController?.pendingDictationRequest,
-                                  takeDictation: floatingController.map { controller in { controller.takeDictation($0) } },
-                                  onDictationActiveChange: floatingController.map { controller in
-                                      { active in
-                                          controller.isDictating = active
-                                      }
-                                  },
-                                  pasteImage: { add($0) },
-                                  send: { deliverOrGate() }) {
-                    // The iPhone's tap opens the panel, its touch and hold this menu; the iPad's + is the menu, with
-                    // Photos and Files first.
-                    let filesPlacement = composerPlacement?.deviceVisibility(of: ComposerActionPlacement.attachLocal.id)
-                    if attachOpener == nil || filesPlacement == .more {
-                        Section {
-                            if attachOpener == nil {
-                                Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
-                            }
-                            if filesPlacement == nil || filesPlacement == .more {
-                                Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
-                                    .accessibilityIdentifier("composer-menu-files")
-                            }
-                        }
-                    }
-                    AttachMenuItems(sections: attachMenuSections)
-                } modes: {
-                    SessionModesMenu(key: key, session: session, picksModel: canPickModel, setsModes: setsModes,
-                                     setsEffortOnly: setsEffortOnly, mainConversation: isMainAssistantChat,
-                                     otherModel: canPickModel ? { typingModel = true } : nil,
-                                     assistantPick: openAssistantModel,
-                                     assistantModelName: assistantEffectiveName, pick: pickMode,
-                                     switchAgent: canSwitchEngine ? {
-                                         #if canImport(PersonaAgentSwitch)
-                                         showSwitchAgent = true
-                                         #endif
-                                     } : nil,
-                                     // Read here, not in the menu: it is drawn apart and compared (#29052).
-                                     shown: .read(model, key: key, session: session))
-                } top: {
-                    if assistantChrome { ComposerTopSlot(key: key) }
-                    if !covered, allowsSend {
-                        PinnedSavedPromptRow(key: key) { id, epoch in fillSavedPrompt(id, epoch: epoch, pinned: true) }
-                    }
-                    ComposerAttachmentShortcuts(placement: composerPlacement, files: { showFiles = true }, mention: reference)
-                }
-                .modifier(PhoneEffortMenu(source: phoneEffortSource, apply: applyPhoneEffort))
-                .environment(\.composerPlacement, composerPlacement)
-                .environment(\.composerListKeys, activeListKeys)
-                #else
                 if usesShellComposer {
                     ComposerShellHost(draft: draftState, selectionBox: selectionBox, writeDraft: { applyTypedDraft($0) },
                                       placeholder: showQueueHint ? String(localized: "Add a note (queued)")
@@ -698,15 +655,58 @@ struct Composer: View, Equatable {
                         quickCommands
                     }
                 }
-                #endif
             }
         }
     }
+    #endif
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("Composer")
         #endif
+        #if os(iOS)
+        composerStackLifecycleView
+            // Scene-phase-gated polling and voice support live in an isolated background child so pulling down
+            // Notification Center / Control Center or backgrounding never redraws the entire `Composer` (#48751).
+            .background {
+                ComposerScenePhaseDriver(
+                    key: key,
+                    declarations: declarations,
+                    ultracodeOffered: ultracodeOffered,
+                    voiceOffered: { voiceEntry != nil },
+                    startVoice: { startVoice(inApp: true) }
+                )
+            }
+            .modifier(ComposerShellTasksModifier(
+                key: key,
+                allowsSend: allowsSend,
+                canPickPermissions: canPickPermissions,
+                canLoop: canLoop,
+                contexts: contexts,
+                comments: comments,
+                showPermissions: $showPermissions,
+                setDraftAndFocus: { value in
+                    text = value
+                    selection = .cursor(utf16: text.utf16.count, in: text)
+                    focused = true
+                },
+                setDraftText: { text = $0 },
+                setFocused: { focused = $0 }
+            ))
+            .modifier(composerStateObserversModifier)
+            .modifier(ComposerConfirmationDialogsHost(
+                key: key,
+                confirmClear: $confirmClear,
+                confirmMainClear: $confirmMainClear,
+                routeAttachment: $routeAttachment,
+                clearing: $clearing,
+                onCleared: onCleared,
+                performMainClear: { await performMainClear() },
+                sendText: { raw in _ = await sendText(raw) }
+            ))
+            .modifier(composerPickersModifier)
+            .modifier(composerSheetsAndSyncModifier)
+        #else
         composerStack
             // Scene-phase-gated polling and voice support live in an isolated background child so pulling down
             // Notification Center / Control Center or backgrounding never redraws the entire `Composer` (#48751).
@@ -748,6 +748,7 @@ struct Composer: View, Equatable {
             ))
             .modifier(composerPickersModifier)
             .modifier(composerSheetsAndSyncModifier)
+        #endif
     }
 
     private var composerStateObserversModifier: ComposerStateObserversModifier {
@@ -871,6 +872,678 @@ struct Composer: View, Equatable {
         #endif
     }
 }
+
+private struct ComposerCriticalBannersView: View {
+    @Environment(AppModel.self) private var model
+    let key: SessionKey
+    let status: SessionStatus
+    let session: Session?
+    let assistantConversation: Bool
+    let assistantChrome: Bool
+    let offlineManager: HubManager?
+    let isMain: Bool
+    @Binding var retried: String?
+    @Binding var failureRoute: ReadinessRoute?
+    let openAssistantModel: (() -> Void)?
+    let openSwitchAgent: () -> Void
+
+    var body: some View {
+        // Critical prompts below are never gated or suppressed by advisory arbitration.
+        if !assistantConversation { SessionLiveRetryNote(key: key) }
+        BackgroundTasksBlockerBanner(key: key)
+        if offlineManager == nil, let session, let away = model.offlineAgent(session) {
+            Text(verbatim: away.line)
+                .font(Theme.Font.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat-offline-agent")
+        }
+        if let m = offlineManager {
+            ManagerOfflineNote(manager: m)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let s = session, s.starting == true || s.startError != nil {
+            StartingNote(error: s.startError, agent: s.agentLabel, coded: s.startErrorCode?.isEmpty == false)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            SessionShellQuestion(session: s)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let s = session, let reason = s.attentionReason, !reason.isEmpty, s.state == .needsYou {
+            AttentionNote(reason: reason, link: s.externalLink, key: key)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let s = session, let reason = s.failureReason, !reason.isEmpty, !status.isActive,
+                  retried != reason {
+            // Continue alone (not what is in the box); the note goes at once and stays gone for this notice, while the
+            // host takes the message and the list catches up.
+            FailureNote(reason: reason, link: s.externalLink) {
+                retried = reason
+                model.sendNow(key, text: "继续") // i18n-ignore
+            }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        // Live in another engine too (docs/integrations/engines.md "Host sets"): this one owns it, as the web says.
+        if let s = session, !s.assistant, let hosts = s.alsoOpenIn {
+            AlsoOpenNote(hosts: hosts)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        #if canImport(PersonaAgentSwitch)
+        if !assistantChrome {
+            AgentSwitchStatusBanner(key: key, openPicker: openSwitchAgent)
+        }
+        #endif
+        if isMain {
+            // The main conversation: what it still needs, or a refused send (docs/assistant/onboarding.md 4.4, 5.2).
+            ReadinessHomeCard(key: key, pickModel: openAssistantModel, route: $failureRoute)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if session?.assistant == true, let f = model.readiness.failure {
+            CodedFailureCard(failure: f, route: $failureRoute)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+private struct ComposerAdvisoryBannersView: View {
+    let key: SessionKey
+    let status: SessionStatus
+    let session: Session?
+    let isMain: Bool
+    let canLoop: Bool
+    let draftState: ComposerDraftState
+    let showsUltracodeLost: Bool
+    let showsAgyQuota: Bool
+    let assistantModelPickAvailable: Bool
+    let activeSuggestion: String?
+    let allowAdvisory: (ComposerAdvisoryBanner) -> Bool
+    let pickAgyAccount: ((AgyAccountChoice) -> Void)?
+    let fillSuggestion: (String) -> Void
+    let sendSuggestion: (String) -> Void
+
+    var body: some View {
+        // Secondary advisory banners share a single slot in Assistant conversations (`ComposerBannerCoordinator`).
+        // A resume turned ultracode off (#1307): one line to turn it back on, or dismiss.
+        if allowAdvisory(.ultracodeLost), let s = session, showsUltracodeLost {
+            UltracodeLostNote(key: key, session: s)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        // After an upstream refusal the session runs on a fallback model (#4489): which, and the way back.
+        if showsAgyQuota, let s = session {
+            AgyQuotaNotice(key: key, session: s,
+                           pickAccount: s.canSend && assistantModelPickAvailable ? pickAgyAccount : nil)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if allowAdvisory(.modelFallback), let s = session, s.modelFallback != nil {
+            ModelFallbackCard(key: key, session: s, working: status.isActive)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        if isMain, allowAdvisory(.tabsMoved) {
+            TabBarNotice() // the first time the places are along the foot (#24480)
+        }
+        if isMain, allowAdvisory(.pushHealth) {
+            PushHealthNotice(group: key.group)
+        }
+        if allowAdvisory(.compaction) {
+            CompactionSlot(key: key) // an assistant conversation's Compact context (#1762)
+        }
+        if canLoop, draftState.isLoopDraft {
+            ComposerLoopDraftHint(draft: draftState)
+        }
+        if allowAdvisory(.suggestion), let activeSuggestion {
+            SuggestionPill(text: activeSuggestion, risky: session?.suggestionRisky == true) {
+                fillSuggestion(activeSuggestion)
+            } send: {
+                sendSuggestion(activeSuggestion)
+            }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+private struct ComposerAttachmentsAndMenusView: View {
+    @Environment(AppModel.self) private var model
+    let key: SessionKey
+    let inCall: Bool
+    let files: FileAttachments
+    let videos: VideoAttachments
+    let hasImages: Bool
+    let held: ComposerAttachments
+    #if os(iOS)
+    let comments: Binding<[MessageComment]>
+    #endif
+    let slash: SlashList
+    let promptEpoch: Int
+    let mentionShown: MentionToken?
+    let textBinding: Binding<String>
+    let selectionBinding: Binding<TextSelection?>
+    let mentionSource: MentionSource
+    let mentionKeys: MentionMenuKeys
+    let dismissSlash: () -> Void
+    let pickSlash: (SlashMenuRow, Int) -> Void
+    let quoteMention: (ContextRef) -> Void
+
+    var body: some View {
+        if !inCall {
+            if !files.items.isEmpty { FileAttachmentsBar(files: files) }
+            if !videos.items.isEmpty { VideoAttachmentsBar(videos: videos) }
+            if hasImages {
+                ComposerImages.editable(held) // a tap marks it up before sending
+            }
+            #if os(iOS)
+            if !(model.composerComments[key] ?? []).isEmpty {
+                CommentCardsRow(comments: comments)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            #endif
+            // In the stack, not over it: the composer sits in its own hosting controller, which takes no touches
+            // outside its bounds (#518).
+            if !slash.isEmpty {
+                SlashMenu(rows: slash.rows, status: slash.status, dismiss: dismissSlash) {
+                    pickSlash($0, promptEpoch)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if let token = mentionShown {
+                ComposerMentionMenu(token: token, text: textBinding, selection: selectionBinding, source: mentionSource, keys: mentionKeys,
+                                    quote: quoteMention)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+}
+
+#if os(iOS)
+private struct ComposerStackLifecycleView: View {
+    let key: SessionKey
+    let status: SessionStatus
+    let isMain: Bool
+    let isMainAssistantChat: Bool
+    let assistantChrome: Bool
+    let covered: Bool
+    let allowsSend: Bool
+    let canAutoResumeStopped: Bool
+    let canLoop: Bool
+    let canSend: Bool
+    let hasAttachments: Bool
+    let canPickModel: Bool
+    let setsModes: Bool
+    let setsEffortOnly: Bool
+    let canSwitchEngine: Bool
+    let assistantModelPickAvailable: Bool
+    let assistantEffectiveName: String?
+    let assistantPlaceholder: String
+    let modesTitle: SessionModes.ComposerTitle?
+    let suggestion: String?
+    let offlineManager: HubManager?
+    let draftState: ComposerDraftState
+    let selectionBox: ComposerSelectionBox
+    let held: ComposerAttachments
+    let files: FileAttachments
+    let videos: VideoAttachments
+    let hasImages: Bool
+    let comments: Binding<[MessageComment]>
+    let contexts: Binding<[ContextRef]>
+    let slash: SlashList
+    let promptEpoch: Int
+    let mentionShown: MentionToken?
+    let textBinding: Binding<String>
+    let selectionBinding: Binding<TextSelection?>
+    let mentionSource: MentionSource
+    let mentionKeys: MentionMenuKeys
+    let gate: SendGate?
+    let attachOpener: ((CGRect) -> Void)?
+    let glowsWhileReplying: Bool
+    let floatingController: CompactFloatingController?
+    let composerPlacement: UIPlacementProjection?
+    let attachMenuSections: [AttachMenuSection]
+    let phoneEffortSource: PhoneEffortSource?
+    let activeListKeys: ComposerListKeys?
+    let voiceEntry: (() -> Void)?
+    @Binding var activePromptDraft: SessionKey?
+    @Binding var failureRoute: ReadinessRoute?
+    @Binding var retried: String?
+    @Binding var shellFocused: Bool
+    @Binding var showPhotos: Bool
+    @Binding var showFiles: Bool
+    @Binding var typingModel: Bool
+    let openAssistantModel: (() -> Void)?
+    let pickAgyAccount: ((AgyAccountChoice) -> Void)?
+    let pickMode: ((String) -> Void)?
+    let openSwitchAgent: () -> Void
+    let applyTypedDraft: (String) -> Void
+    let applyPhoneEffort: (PhoneEffortSource, String) -> Void
+    let reference: (AttachContextAction) -> Void
+    let fillSavedPrompt: (String, Int) -> Void
+    let addImage: (UIImage) -> Void
+    let deliverOrGate: () -> Void
+    let dismissSlash: () -> Void
+    let pickSlash: (SlashMenuRow, Int) -> Void
+    let quoteMention: (ContextRef) -> Void
+    let fillSuggestion: (String) -> Void
+    let sendSuggestion: (String) -> Void
+
+    var body: some View {
+        notesStack
+            .onAppear { activePromptDraft = key }
+            .onChange(of: key) { activePromptDraft = key }
+            .onDisappear { activePromptDraft = nil }
+            .readinessSheets($failureRoute)
+            .modifier(MainReadinessRefresh(enabled: isMain))
+    }
+
+    private var notesStack: ComposerNotesStackView {
+        ComposerNotesStackView(
+            key: key,
+            status: status,
+            isMain: isMain,
+            isMainAssistantChat: isMainAssistantChat,
+            assistantChrome: assistantChrome,
+            covered: covered,
+            allowsSend: allowsSend,
+            canAutoResumeStopped: canAutoResumeStopped,
+            canLoop: canLoop,
+            canSend: canSend,
+            hasAttachments: hasAttachments,
+            canPickModel: canPickModel,
+            setsModes: setsModes,
+            setsEffortOnly: setsEffortOnly,
+            canSwitchEngine: canSwitchEngine,
+            assistantModelPickAvailable: assistantModelPickAvailable,
+            assistantEffectiveName: assistantEffectiveName,
+            assistantPlaceholder: assistantPlaceholder,
+            modesTitle: modesTitle,
+            suggestion: suggestion,
+            offlineManager: offlineManager,
+            draftState: draftState,
+            selectionBox: selectionBox,
+            held: held,
+            files: files,
+            videos: videos,
+            hasImages: hasImages,
+            comments: comments,
+            contexts: contexts,
+            slash: slash,
+            promptEpoch: promptEpoch,
+            mentionShown: mentionShown,
+            textBinding: textBinding,
+            selectionBinding: selectionBinding,
+            mentionSource: mentionSource,
+            mentionKeys: mentionKeys,
+            gate: gate,
+            attachOpener: attachOpener,
+            glowsWhileReplying: glowsWhileReplying,
+            floatingController: floatingController,
+            composerPlacement: composerPlacement,
+            attachMenuSections: attachMenuSections,
+            phoneEffortSource: phoneEffortSource,
+            activeListKeys: activeListKeys,
+            voiceEntry: voiceEntry,
+            failureRoute: $failureRoute,
+            retried: $retried,
+            shellFocused: $shellFocused,
+            showPhotos: $showPhotos,
+            showFiles: $showFiles,
+            typingModel: $typingModel,
+            openAssistantModel: openAssistantModel,
+            pickAgyAccount: pickAgyAccount,
+            pickMode: pickMode,
+            openSwitchAgent: openSwitchAgent,
+            applyTypedDraft: applyTypedDraft,
+            applyPhoneEffort: applyPhoneEffort,
+            reference: reference,
+            fillSavedPrompt: fillSavedPrompt,
+            addImage: addImage,
+            deliverOrGate: deliverOrGate,
+            dismissSlash: dismissSlash,
+            pickSlash: pickSlash,
+            quoteMention: quoteMention,
+            fillSuggestion: fillSuggestion,
+            sendSuggestion: sendSuggestion
+        )
+    }
+}
+
+private struct ComposerNotesStackView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.shell) private var shell
+    let key: SessionKey
+    let status: SessionStatus
+    let isMain: Bool
+    let isMainAssistantChat: Bool
+    let assistantChrome: Bool
+    let covered: Bool
+    let allowsSend: Bool
+    let canAutoResumeStopped: Bool
+    let canLoop: Bool
+    let canSend: Bool
+    let hasAttachments: Bool
+    let canPickModel: Bool
+    let setsModes: Bool
+    let setsEffortOnly: Bool
+    let canSwitchEngine: Bool
+    let assistantModelPickAvailable: Bool
+    let assistantEffectiveName: String?
+    let assistantPlaceholder: String
+    let modesTitle: SessionModes.ComposerTitle?
+    let suggestion: String?
+    let offlineManager: HubManager?
+    let draftState: ComposerDraftState
+    let selectionBox: ComposerSelectionBox
+    let held: ComposerAttachments
+    let files: FileAttachments
+    let videos: VideoAttachments
+    let hasImages: Bool
+    let comments: Binding<[MessageComment]>
+    let contexts: Binding<[ContextRef]>
+    let slash: SlashList
+    let promptEpoch: Int
+    let mentionShown: MentionToken?
+    let textBinding: Binding<String>
+    let selectionBinding: Binding<TextSelection?>
+    let mentionSource: MentionSource
+    let mentionKeys: MentionMenuKeys
+    let gate: SendGate?
+    let attachOpener: ((CGRect) -> Void)?
+    let glowsWhileReplying: Bool
+    let floatingController: CompactFloatingController?
+    let composerPlacement: UIPlacementProjection?
+    let attachMenuSections: [AttachMenuSection]
+    let phoneEffortSource: PhoneEffortSource?
+    let activeListKeys: ComposerListKeys?
+    let voiceEntry: (() -> Void)?
+    @Binding var failureRoute: ReadinessRoute?
+    @Binding var retried: String?
+    @Binding var shellFocused: Bool
+    @Binding var showPhotos: Bool
+    @Binding var showFiles: Bool
+    @Binding var typingModel: Bool
+    let openAssistantModel: (() -> Void)?
+    let pickAgyAccount: ((AgyAccountChoice) -> Void)?
+    let pickMode: ((String) -> Void)?
+    let openSwitchAgent: () -> Void
+    let applyTypedDraft: (String) -> Void
+    let applyPhoneEffort: (PhoneEffortSource, String) -> Void
+    let reference: (AttachContextAction) -> Void
+    let fillSavedPrompt: (String, Int) -> Void
+    let addImage: (UIImage) -> Void
+    let deliverOrGate: () -> Void
+    let dismissSlash: () -> Void
+    let pickSlash: (SlashMenuRow, Int) -> Void
+    let quoteMention: (ContextRef) -> Void
+    let fillSuggestion: (String) -> Void
+    let sendSuggestion: (String) -> Void
+
+    var body: some View {
+        let voice = model.voice
+        let inCall = voice?.isLive(on: key) ?? false
+        let session = model.session(key)
+        // Keep the ordinary placeholder for Steer. Only the send path needs to inspect pending cards.
+        let showQueueHint = status.isActive && session.flatMap { model.followUpPreference(for: $0) } != true
+        let showsUltracodeLost = session.map { Ultracode.lostShown($0, features: model.features(key.group)) } == true
+        let showsAgyQuota = !status.isActive && session.map(AgyQuotaNotice.applies) == true
+        let showsModelFallback = session.flatMap { ModelFallbackText.card($0, headless: $0.assistant == true) } != nil
+        let showsVoiceEnded = voice != nil && !inCall && voice?.showsEnded(on: key) == true
+        let activeSuggestion = inCall ? nil : suggestion
+        let assistantConversation = AssistantModelChoice.isAssistantConversation(
+            pageIsAssistant: assistantChrome, isMain: isMainAssistantChat, sessionAssistant: session?.assistant == true)
+        let advisory: ComposerAdvisoryBanner? = assistantChrome ? ComposerBannerCoordinator.advisory(for: .init(
+            critical: .init(
+                stoppedAgent: session?.isStopped == true && !canAutoResumeStopped,
+                terminalOnly: session?.isTerminalOnly == true,
+                readOnlySource: session?.canSend == false && !canAutoResumeStopped && session?.sourceSubtitle != nil,
+                missingSession: session == nil && model.missingSessionReason(key) != nil,
+                liveRetry: model.liveRetry(key) != nil,
+                offlineAgent: offlineManager == nil && session.flatMap { model.offlineAgent($0) } != nil,
+                managerOffline: offlineManager != nil,
+                startingOrError: session.map { $0.starting == true || $0.startError != nil } == true,
+                attention: session.map { !($0.attentionReason ?? "").isEmpty && $0.state == .needsYou } == true,
+                failure: session.map { !($0.failureReason ?? "").isEmpty && !status.isActive && retried != $0.failureReason } == true,
+                readinessOrFailure: isMain
+                    ? (model.readiness.failure != nil || model.readiness.homeCardStep != nil
+                       || model.readiness.probeError != nil || model.readiness.probe != nil)
+                    : (session?.assistant == true && model.readiness.failure != nil),
+                pendingConfirmation: !model.interactions(for: key).isEmpty,
+                backgroundTasksBlocked: session?.undelivered?.contains(where: \.isBackgroundBlocked) == true
+            ),
+            advisories: .init(
+                modelFallback: showsModelFallback && !showsAgyQuota,
+                ultracodeLost: showsUltracodeLost,
+                compaction: model.compactionNote(key) != nil,
+                pushHealth: isMain && PushHealthStore.shared.notice(group: key.group) != nil,
+                tabsMoved: isMain && TabBarNotice.waiting(shell: shell),
+                voiceEnded: showsVoiceEnded,
+                suggestion: activeSuggestion != nil
+            )
+        )) : nil
+        let allowAdvisory: (ComposerAdvisoryBanner) -> Bool = { banner in
+            !assistantChrome || advisory == banner
+        }
+        VStack(spacing: Theme.Space.s) {
+            ComposerCriticalBannersView(
+                key: key,
+                status: status,
+                session: session,
+                assistantConversation: assistantConversation,
+                assistantChrome: assistantChrome,
+                offlineManager: offlineManager,
+                isMain: isMain,
+                retried: $retried,
+                failureRoute: $failureRoute,
+                openAssistantModel: openAssistantModel,
+                openSwitchAgent: openSwitchAgent
+            )
+            ComposerAdvisoryBannersView(
+                key: key,
+                status: status,
+                session: session,
+                isMain: isMain,
+                canLoop: canLoop,
+                draftState: draftState,
+                showsUltracodeLost: showsUltracodeLost,
+                showsAgyQuota: showsAgyQuota,
+                assistantModelPickAvailable: assistantModelPickAvailable,
+                activeSuggestion: activeSuggestion,
+                allowAdvisory: allowAdvisory,
+                pickAgyAccount: pickAgyAccount,
+                fillSuggestion: fillSuggestion,
+                sendSuggestion: sendSuggestion
+            )
+            ComposerAttachmentsAndMenusView(
+                key: key,
+                inCall: inCall,
+                files: files,
+                videos: videos,
+                hasImages: hasImages,
+                held: held,
+                comments: comments,
+                slash: slash,
+                promptEpoch: promptEpoch,
+                mentionShown: mentionShown,
+                textBinding: textBinding,
+                selectionBinding: selectionBinding,
+                mentionSource: mentionSource,
+                mentionKeys: mentionKeys,
+                dismissSlash: dismissSlash,
+                pickSlash: pickSlash,
+                quoteMention: quoteMention
+            )
+            ComposerIOSInputBarView(
+                key: key,
+                status: status,
+                session: session,
+                inCall: inCall,
+                showsVoiceEnded: showsVoiceEnded,
+                allowVoiceEnded: allowAdvisory(.voiceEnded),
+                showQueueHint: showQueueHint,
+                suggestion: suggestion,
+                assistantPlaceholder: assistantPlaceholder,
+                draftState: draftState,
+                selectionBox: selectionBox,
+                canSend: canSend,
+                hasAttachments: hasAttachments,
+                voiceEntry: voiceEntry,
+                modesTitle: modesTitle,
+                assistantModelPickAvailable: assistantModelPickAvailable,
+                contexts: contexts,
+                gate: gate,
+                attachOpener: attachOpener,
+                glowsWhileReplying: glowsWhileReplying,
+                floatingController: floatingController,
+                composerPlacement: composerPlacement,
+                attachMenuSections: attachMenuSections,
+                canPickModel: canPickModel,
+                setsModes: setsModes,
+                setsEffortOnly: setsEffortOnly,
+                isMainAssistantChat: isMainAssistantChat,
+                openAssistantModel: openAssistantModel,
+                assistantEffectiveName: assistantEffectiveName,
+                pickMode: pickMode,
+                canSwitchEngine: canSwitchEngine,
+                assistantChrome: assistantChrome,
+                covered: covered,
+                allowsSend: allowsSend,
+                phoneEffortSource: phoneEffortSource,
+                activeListKeys: activeListKeys,
+                shellFocused: $shellFocused,
+                showPhotos: $showPhotos,
+                showFiles: $showFiles,
+                typingModel: $typingModel,
+                openSwitchAgent: openSwitchAgent,
+                applyTypedDraft: applyTypedDraft,
+                applyPhoneEffort: applyPhoneEffort,
+                reference: reference,
+                fillSavedPrompt: fillSavedPrompt,
+                addImage: addImage,
+                deliverOrGate: deliverOrGate
+            )
+        }
+    }
+}
+
+private struct ComposerIOSInputBarView: View {
+    @Environment(AppModel.self) private var model
+    let key: SessionKey
+    let status: SessionStatus
+    let session: Session?
+    let inCall: Bool
+    let showsVoiceEnded: Bool
+    let allowVoiceEnded: Bool
+    let showQueueHint: Bool
+    let suggestion: String?
+    let assistantPlaceholder: String
+    let draftState: ComposerDraftState
+    let selectionBox: ComposerSelectionBox
+    let canSend: Bool
+    let hasAttachments: Bool
+    let voiceEntry: (() -> Void)?
+    let modesTitle: SessionModes.ComposerTitle?
+    let assistantModelPickAvailable: Bool
+    let contexts: Binding<[ContextRef]>
+    let gate: SendGate?
+    let attachOpener: ((CGRect) -> Void)?
+    let glowsWhileReplying: Bool
+    let floatingController: CompactFloatingController?
+    let composerPlacement: UIPlacementProjection?
+    let attachMenuSections: [AttachMenuSection]
+    let canPickModel: Bool
+    let setsModes: Bool
+    let setsEffortOnly: Bool
+    let isMainAssistantChat: Bool
+    let openAssistantModel: (() -> Void)?
+    let assistantEffectiveName: String?
+    let pickMode: ((String) -> Void)?
+    let canSwitchEngine: Bool
+    let assistantChrome: Bool
+    let covered: Bool
+    let allowsSend: Bool
+    let phoneEffortSource: PhoneEffortSource?
+    let activeListKeys: ComposerListKeys?
+    @Binding var shellFocused: Bool
+    @Binding var showPhotos: Bool
+    @Binding var showFiles: Bool
+    @Binding var typingModel: Bool
+    let openSwitchAgent: () -> Void
+    let applyTypedDraft: (String) -> Void
+    let applyPhoneEffort: (PhoneEffortSource, String) -> Void
+    let reference: (AttachContextAction) -> Void
+    let fillSavedPrompt: (String, Int) -> Void
+    let addImage: (UIImage) -> Void
+    let deliverOrGate: () -> Void
+
+    var body: some View {
+        composerNotes
+    }
+
+    @ViewBuilder private var composerNotes: some View {
+        let voice = model.voice
+        // A call that ended by itself: 「语音已结束 · 继续」 over the box, until the page goes (docs/assistant/voice.md 1.2 L).
+        if allowVoiceEnded, let voice, showsVoiceEnded {
+            voice.endedLine(key: key)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        if let voice, inCall {
+            voice.bar(key: key, label: nil)
+                .transition(.opacity)
+        } else {
+            // On iOS `ChatComposerKind.card` is always `true`, so iOS compiles directly to `ComposerShellHost`
+            // without retaining unreachable `PromptComposer` / `ComposerRow` branches.
+            ComposerShellHost(draft: draftState, selectionBox: selectionBox, writeDraft: applyTypedDraft,
+                              placeholder: showQueueHint ? String(localized: "Add a note (queued)")
+                                  : (suggestion ?? assistantPlaceholder),
+                              showsFieldHoldPrompt: !showQueueHint && suggestion == nil,
+                              focused: $shellFocused, canSend: canSend,
+                              hasAttachments: hasAttachments,
+                              stop: status.isActive && session?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
+                              voice: voiceEntry,
+                              voiceLabel: model.voice?.iconLabel(key),
+                              modesTitle: modesTitle,
+                              modesDisclosure: assistantModelPickAvailable,
+                              quotes: contexts,
+                              gate: gate,
+                              openAttach: attachOpener,
+                              glows: glowsWhileReplying,
+                              dictationHints: { [model, key] in DictationLanguage.ownerTexts(model.chat(key).items) },
+                              dictationRequest: floatingController?.pendingDictationRequest,
+                              takeDictation: floatingController.map { controller in { controller.takeDictation($0) } },
+                              onDictationActiveChange: floatingController.map { controller in
+                                  { active in
+                                      controller.isDictating = active
+                                  }
+                              },
+                              pasteImage: addImage,
+                              send: deliverOrGate) {
+                // The iPhone's tap opens the panel, its touch and hold this menu; the iPad's + is the menu, with
+                // Photos and Files first.
+                let filesPlacement = composerPlacement?.deviceVisibility(of: ComposerActionPlacement.attachLocal.id)
+                if attachOpener == nil || filesPlacement == .more {
+                    Section {
+                        if attachOpener == nil {
+                            Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
+                        }
+                        if filesPlacement == nil || filesPlacement == .more {
+                            Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
+                                .accessibilityIdentifier("composer-menu-files")
+                        }
+                    }
+                }
+                AttachMenuItems(sections: attachMenuSections)
+            } modes: {
+                SessionModesMenu(key: key, session: session, picksModel: canPickModel, setsModes: setsModes,
+                                 setsEffortOnly: setsEffortOnly, mainConversation: isMainAssistantChat,
+                                 otherModel: canPickModel ? { typingModel = true } : nil,
+                                 assistantPick: openAssistantModel,
+                                 assistantModelName: assistantEffectiveName, pick: pickMode,
+                                 switchAgent: canSwitchEngine ? openSwitchAgent : nil,
+                                 // Read here, not in the menu: it is drawn apart and compared (#29052).
+                                 shown: .read(model, key: key, session: session))
+            } top: {
+                if assistantChrome { ComposerTopSlot(key: key) }
+                if !covered, allowsSend {
+                    PinnedSavedPromptRow(key: key) { id, epoch in fillSavedPrompt(id, epoch) }
+                }
+                ComposerAttachmentShortcuts(placement: composerPlacement, files: { showFiles = true }, mention: reference)
+            }
+            .modifier(PhoneEffortMenu(source: phoneEffortSource, apply: applyPhoneEffort))
+            .environment(\.composerPlacement, composerPlacement)
+            .environment(\.composerListKeys, activeListKeys)
+        }
+    }
+}
+#endif
 
 private struct ComposerConfirmationDialogsHost: ViewModifier {
     @Environment(AppModel.self) private var model
