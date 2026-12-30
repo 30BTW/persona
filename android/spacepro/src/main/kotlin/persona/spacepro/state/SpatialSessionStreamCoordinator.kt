@@ -1519,15 +1519,17 @@ internal class SpatialSessionStreamCoordinator(
                     }
                     var epochChanged = false
                     state.update { current ->
+                        val previousItems = current.itemsBySession[sessionKey].orEmpty()
                         val mergedResult = SpatialTranscriptPagingModel.mergeTailLoadState(
                             prev = current.itemsLoadBySession[sessionKey],
-                            existingItems = current.itemsBySession[sessionKey].orEmpty(),
+                            existingItems = previousItems,
                             response = response,
                             fallbackRetryArmed = fallbackRetryArmed,
                         )
                         epochChanged = mergedResult.historyEpochChanged
                         val nextOptimistic = if (epochChanged) {
-                            pruneDeliveredOptimisticMessages(current.optimisticMessages, sessionKey)
+                            val removedEchoedIds = collectRemovedEchoedClientIds(previousItems, mergedResult.items)
+                            pruneDeliveredOptimisticMessages(current.optimisticMessages, sessionKey, removedEchoedIds)
                         } else {
                             current.optimisticMessages
                         }

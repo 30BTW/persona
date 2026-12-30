@@ -503,14 +503,16 @@ internal class SpatialServerEventDispatcher(
                     var epochChanged = false
                     state.update { current ->
                         if (authoritativeBacklog) {
+                            val previousItems = current.itemsBySession[key].orEmpty()
                             val result = SpatialTranscriptPagingModel.applyLiveBacklogLoadState(
                                 prev = current.itemsLoadBySession[key],
-                                existingItems = current.itemsBySession[key].orEmpty(),
+                                existingItems = previousItems,
                                 event = event,
                             )
                             epochChanged = result.historyEpochChanged
                             val nextOptimistic = if (epochChanged) {
-                                pruneDeliveredOptimisticMessages(current.optimisticMessages, key)
+                                val removedEchoedIds = collectRemovedEchoedClientIds(previousItems, result.items)
+                                pruneDeliveredOptimisticMessages(current.optimisticMessages, key, removedEchoedIds)
                             } else {
                                 current.optimisticMessages
                             }

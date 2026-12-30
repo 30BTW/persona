@@ -393,9 +393,13 @@ internal class SpatialTranscriptMutationsCoordinator(
                     if (currentGenLocked() != ctx.hubGen) return@launchMutation
                     demoSyntheticItems[sessionKey] = kept.toMutableList()
                     state.update { cur ->
+                        val removedEchoedIds = collectRemovedEchoedClientIds(
+                            previousItems = cur.itemsBySession[sessionKey].orEmpty(),
+                            nextItems = kept,
+                        )
                         cur.copy(
                             itemsBySession = cur.itemsBySession + (sessionKey to kept),
-                            optimisticMessages = pruneDeliveredOptimisticMessages(cur.optimisticMessages, sessionKey),
+                            optimisticMessages = pruneDeliveredOptimisticMessages(cur.optimisticMessages, sessionKey, removedEchoedIds),
                         )
                     }
                 }
@@ -467,9 +471,13 @@ internal class SpatialTranscriptMutationsCoordinator(
                     val updatedItems = prefix + editedItem
                     demoSyntheticItems[sessionKey] = updatedItems.toMutableList()
                     state.update { cur ->
+                        val removedEchoedIds = collectRemovedEchoedClientIds(
+                            previousItems = cur.itemsBySession[sessionKey].orEmpty(),
+                            nextItems = updatedItems,
+                        )
                         cur.copy(
                             itemsBySession = cur.itemsBySession + (sessionKey to updatedItems),
-                            optimisticMessages = pruneDeliveredOptimisticMessages(cur.optimisticMessages, sessionKey),
+                            optimisticMessages = pruneDeliveredOptimisticMessages(cur.optimisticMessages, sessionKey, removedEchoedIds),
                         )
                     }
                 }

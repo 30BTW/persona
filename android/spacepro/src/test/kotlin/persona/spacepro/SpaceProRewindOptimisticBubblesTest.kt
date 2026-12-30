@@ -46,6 +46,7 @@ import persona.spacepro.state.SpatialTranscriptMutationNoticeKind
 import persona.spacepro.state.SpatialTranscriptMutationsCoordinator
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.TranscriptRow
+import persona.spacepro.state.collectRemovedEchoedClientIds
 import persona.spacepro.state.projectTranscriptRows
 import persona.spacepro.state.pruneDeliveredOptimisticMessages
 import persona.spacepro.state.retireEchoedOptimisticMessages
@@ -87,41 +88,69 @@ class SpaceProRewindOptimisticBubblesTest {
     }
 
     @Test
-    fun pureHelpersRetireEchoedAndPruneDeliveredWithoutTouchingUnconfirmedOrOtherSessions() {
+    fun pureHelpersRetireEchoedAndPruneOnlyRemovedDeliveredWithoutTouchingUnEchoedOrUnconfirmed() {
         val keyA = SessionKey("mac-1", "s-a")
         val keyB = SessionKey("mac-1", "s-b")
         val sending = OptimisticMessage("cid-sending", "sending", OptimisticStatus.Sending)
         val processing = OptimisticMessage("cid-proc", "processing", OptimisticStatus.Processing)
         val held = OptimisticMessage("cid-held", "held", OptimisticStatus.Held)
         val kept = OptimisticMessage("cid-kept", "kept", OptimisticStatus.Kept)
-        val delivered = OptimisticMessage("cid-deliv", "delivered", OptimisticStatus.Delivered)
+        val removedDelivered = OptimisticMessage("cid-deliv-removed", "removed delivered", OptimisticStatus.Delivered)
+        val unEchoedDelivered = OptimisticMessage("cid-deliv-unechoed", "un-echoed delivered", OptimisticStatus.Delivered)
         val failed = OptimisticMessage("cid-fail", "failed", OptimisticStatus.Failed, error = "no_receipt")
         val otherDelivered = OptimisticMessage("cid-other", "other", OptimisticStatus.Delivered)
 
+        // collectRemovedEchoedClientIds returns only canonical echoed IDs present in previousItems and absent in nextItems.
+        val keptUserItem = Item(id = "u-kept#0", seq = 1, role = "user", kind = "text", text = "kept", clientMsgId = "cid-kept-echo")
+        val removedUserItem = Item(id = "u-removed#0", seq = 2, role = "user", kind = "text", text = "removed", clientMsgId = "cid-deliv-removed")
+        val removedAssistantItem = Item(id = "a-removed#0", seq = 3, role = "assistant", kind = "text", text = "assistant reply")
+        assertEquals(emptySet<String>(), collectRemovedEchoedClientIds(emptyList(), listOf(keptUserItem)))
+        assertEquals(
+            setOf("cid-deliv-removed", "u-removed#0"),
+            collectRemovedEchoedClientIds(
+                previousItems = listOf(keptUserItem, removedUserItem, removedAssistantItem),
+                nextItems = listOf(keptUserItem),
+            ),
+        )
+        assertEquals(
+            setOf("cid-kept-echo", "u-kept#0", "cid-deliv-removed", "u-removed#0"),
+            collectRemovedEchoedClientIds(
+                previousItems = listOf(keptUserItem, removedUserItem, removedAssistantItem),
+                nextItems = emptyList(),
+            ),
+        )
+
         val initial = mapOf(
-            keyA to listOf(sending, processing, held, kept, delivered, failed),
+            keyA to listOf(sending, processing, held, kept, removedDelivered, unEchoedDelivered, failed),
             keyB to listOf(otherDelivered),
         )
 
         // No-op calls preserve reference identity.
         assertSame(initial, retireEchoedOptimisticMessages(initial, keyA, emptySet()))
         assertSame(initial, retireEchoedOptimisticMessages(initial, keyA, setOf("unknown")))
+        assertSame(initial, pruneDeliveredOptimisticMessages(initial, keyA, emptySet()))
+        assertSame(initial, pruneDeliveredOptimisticMessages(initial, keyA, setOf("unknown")))
 
-        val afterRetire = retireEchoedOptimisticMessages(initial, keyA, setOf("cid-deliv", "cid-proc"))
-        assertEquals(listOf(sending, held, kept, failed), afterRetire[keyA])
+        val afterRetire = retireEchoedOptimisticMessages(initial, keyA, setOf("cid-deliv-removed", "cid-proc"))
+        assertEquals(listOf(sending, held, kept, unEchoedDelivered, failed), afterRetire[keyA])
         assertEquals(listOf(otherDelivered), afterRetire[keyB])
 
         // Retiring the last entry removes the session key from the map.
         val afterRetireB = retireEchoedOptimisticMessages(afterRetire, keyB, setOf("cid-other"))
         assertNull(afterRetireB[keyB])
 
-        // Pruning Delivered drops only Delivered in the target session and preserves all unconfirmed statuses + other sessions.
-        val afterPrune = pruneDeliveredOptimisticMessages(initial, keyA)
-        assertEquals(listOf(sending, processing, held, kept, failed), afterPrune[keyA])
+        // Pruning Delivered drops ONLY Delivered entries whose ID was proven removed, keeping un-echoed Delivered,
+        // all non-Delivered statuses (even if their ID is in the set), and other sessions intact.
+        val afterPrune = pruneDeliveredOptimisticMessages(
+            initial,
+            keyA,
+            setOf("cid-deliv-removed", "cid-sending", "cid-proc", "cid-held", "cid-kept", "cid-fail"),
+        )
+        assertEquals(listOf(sending, processing, held, kept, unEchoedDelivered, failed), afterPrune[keyA])
         assertEquals(listOf(otherDelivered), afterPrune[keyB])
-        assertSame(afterPrune, pruneDeliveredOptimisticMessages(afterPrune, keyA))
+        assertSame(afterPrune, pruneDeliveredOptimisticMessages(afterPrune, keyA, setOf("cid-deliv-removed")))
 
-        val afterPruneB = pruneDeliveredOptimisticMessages(afterPrune, keyB)
+        val afterPruneB = pruneDeliveredOptimisticMessages(afterPrune, keyB, setOf("cid-other"))
         assertNull(afterPruneB[keyB])
     }
 
@@ -284,16 +313,24 @@ class SpaceProRewindOptimisticBubblesTest {
     }
 
     @Test
-    fun staleDeliveredPreservedOnIncrementalAndFallbackUpdatesButPrunedOnAuthoritativeEpochReplacement() = runTest {
+    fun epochReplacementPrunesOnlyRemovedEchoedDeliveredWhilePreservingUnEchoedDeliveredAndUnconfirmed() = runTest {
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val controller = SpatialAppController(scope)
         val session = testSession()
         val initialItem = Item(id = "u-0#0", seq = 1, role = "user", kind = "text", text = "Keep me")
+        val rewoundH1Item = Item(
+            id = "u-1#0",
+            seq = 2,
+            role = "user",
+            kind = "text",
+            text = "Echoed then rewound in H1",
+            clientMsgId = "cid-removed-h1",
+        )
         var tailResponse = ItemsResponse(
-            items = listOf(initialItem),
+            items = listOf(initialItem, rewoundH1Item),
             history = "H1",
             fromSeq = 1,
-            toSeq = 1,
+            toSeq = 2,
             hasMore = false,
         )
         val chatTransport = fakeChatTransport(session) { tailResponse }
@@ -314,7 +351,10 @@ class SpaceProRewindOptimisticBubblesTest {
         scope.advanceUntilIdle()
         val hubGen = controller.currentLifecycleGenForTest()
 
-        val staleDelivered = OptimisticMessage("cid-stale-deliv", "Delivered before echo", OptimisticStatus.Delivered)
+        // Seed BOTH a previously-echoed Delivered entry (matching rewoundH1Item in H1) AND an un-echoed
+        // Delivered entry (accepted by hub but not yet present in H1 items, e.g., delayed-echo send).
+        val removedEchoedDelivered = OptimisticMessage("cid-removed-h1", "Echoed then rewound in H1", OptimisticStatus.Delivered)
+        val unEchoedDelivered = OptimisticMessage("cid-unechoed-deliv", "Accepted but not echoed yet", OptimisticStatus.Delivered)
         val sending = OptimisticMessage("cid-sending", "Brand new sending", OptimisticStatus.Sending)
         val processing = OptimisticMessage("cid-proc", "In-flight processing", OptimisticStatus.Processing)
         val held = OptimisticMessage("cid-held", "Held bubble", OptimisticStatus.Held)
@@ -323,7 +363,7 @@ class SpaceProRewindOptimisticBubblesTest {
         controller.setLiveStateForTest(hubGen) {
             it.copy(
                 optimisticMessages = mapOf(
-                    session.key to listOf(staleDelivered, sending, processing, held, kept, failed),
+                    session.key to listOf(removedEchoedDelivered, unEchoedDelivered, sending, processing, held, kept, failed),
                 ),
             )
         }
@@ -333,19 +373,28 @@ class SpaceProRewindOptimisticBubblesTest {
             ItemsEvent(
                 machineId = session.machineId,
                 sessionId = session.sessionId,
-                items = listOf(Item(id = "a-0#0", seq = 2, role = "assistant", kind = "text", text = "Incremental reply")),
+                items = listOf(Item(id = "a-0#0", seq = 3, role = "assistant", kind = "text", text = "Incremental reply")),
                 backlog = false,
             ),
             expectedHubGen = hubGen,
         )
-        assertTrue(controller.state.value.optimisticMessages[session.key].orEmpty().any { it.clientMessageId == "cid-stale-deliv" })
+        assertTrue(controller.state.value.optimisticMessages[session.key].orEmpty().any { it.clientMessageId == "cid-unechoed-deliv" })
 
-        // 2. Same-epoch HTTP reload MUST NOT prune un-echoed Delivered bubble.
+        // 2. Same-epoch HTTP reload MUST NOT prune un-echoed Delivered bubble (while echoed H1 item retires via reconcile).
         controller.retrySessionItems(session.key, expectedHubGen = hubGen)
         scope.advanceUntilIdle()
-        assertTrue(controller.state.value.optimisticMessages[session.key].orEmpty().any { it.clientMessageId == "cid-stale-deliv" })
+        assertTrue(controller.state.value.optimisticMessages[session.key].orEmpty().any { it.clientMessageId == "cid-unechoed-deliv" })
 
-        // 3. Degraded fallback response carrying a different history token MUST NOT prune Delivered bubble.
+        // Re-seed removedEchoedDelivered alongside H1 items to test fallback vs authoritative H1 -> H2 pruning directly.
+        controller.setLiveStateForTest(hubGen) {
+            it.copy(
+                optimisticMessages = mapOf(
+                    session.key to listOf(removedEchoedDelivered, unEchoedDelivered, sending, processing, held, kept, failed),
+                ),
+            )
+        }
+
+        // 3. Degraded fallback response carrying a different history token MUST NOT prune either Delivered bubble.
         tailResponse = ItemsResponse(
             items = listOf(initialItem),
             history = "H2",
@@ -356,14 +405,24 @@ class SpaceProRewindOptimisticBubblesTest {
         )
         controller.retrySessionItems(session.key, expectedHubGen = hubGen)
         scope.advanceUntilIdle()
-        assertTrue(controller.state.value.optimisticMessages[session.key].orEmpty().any { it.clientMessageId == "cid-stale-deliv" })
+        assertTrue(controller.state.value.optimisticMessages[session.key].orEmpty().any { it.clientMessageId == "cid-removed-h1" })
+        assertTrue(controller.state.value.optimisticMessages[session.key].orEmpty().any { it.clientMessageId == "cid-unechoed-deliv" })
 
-        // 4. Authoritative HTTP tail load with epoch change (H1 -> H2) prunes ONLY Delivered and keeps unconfirmed entries.
+        // 4. Authoritative HTTP tail load with epoch change (H1 -> H2) dropping rewoundH1Item prunes ONLY
+        // removedEchoedDelivered while preserving unEchoedDelivered and all unconfirmed entries.
+        val rewoundH2Item = Item(
+            id = "u-2#0",
+            seq = 2,
+            role = "user",
+            kind = "text",
+            text = "Echoed then rewound in H2",
+            clientMsgId = "cid-removed-h2",
+        )
         tailResponse = ItemsResponse(
-            items = listOf(initialItem),
+            items = listOf(initialItem, rewoundH2Item),
             history = "H2",
             fromSeq = 1,
-            toSeq = 1,
+            toSeq = 2,
             hasMore = false,
             fallback = false,
         )
@@ -371,16 +430,17 @@ class SpaceProRewindOptimisticBubblesTest {
         scope.advanceUntilIdle()
         assertEquals("H2", controller.state.value.itemsLoadBySession[session.key]?.historyToken)
         assertEquals(
-            listOf(sending, processing, held, kept, failed),
+            listOf(unEchoedDelivered, sending, processing, held, kept, failed),
             controller.state.value.optimisticMessages[session.key],
         )
 
-        // 5. Authoritative WebSocket backlog replacement (H2 -> H3, even with empty items) also prunes stale Delivered.
-        val staleDelivered2 = OptimisticMessage("cid-stale-deliv-2", "Delivered in H2", OptimisticStatus.Delivered)
+        // 5. Authoritative WebSocket backlog replacement (H2 -> H3, even with empty items) prunes only the
+        // Delivered bubble proven removed from H2 while STILL preserving unEchoedDelivered and unconfirmed entries.
+        val removedEchoedDelivered2 = OptimisticMessage("cid-removed-h2", "Echoed then rewound in H2", OptimisticStatus.Delivered)
         controller.setLiveStateForTest(hubGen) {
             it.copy(
                 optimisticMessages = mapOf(
-                    session.key to listOf(staleDelivered2, processing, held, failed),
+                    session.key to listOf(removedEchoedDelivered2, unEchoedDelivered, processing, held, failed),
                 ),
             )
         }
@@ -397,13 +457,37 @@ class SpaceProRewindOptimisticBubblesTest {
         )
         assertEquals("H3", controller.state.value.itemsLoadBySession[session.key]?.historyToken)
         assertEquals(
+            listOf(unEchoedDelivered, processing, held, failed),
+            controller.state.value.optimisticMessages[session.key],
+        )
+
+        // 6. Once the delayed unEchoedDelivered finally echoes in H3, normal echo reconciliation retires it cleanly.
+        controller.applyServerEventForTest(
+            ItemsEvent(
+                machineId = session.machineId,
+                sessionId = session.sessionId,
+                items = listOf(
+                    Item(
+                        id = "u-3#0",
+                        seq = 1,
+                        role = "user",
+                        kind = "text",
+                        text = "Accepted but not echoed yet",
+                        clientMsgId = "cid-unechoed-deliv",
+                    ),
+                ),
+                backlog = false,
+            ),
+            expectedHubGen = hubGen,
+        )
+        assertEquals(
             listOf(processing, held, failed),
             controller.state.value.optimisticMessages[session.key],
         )
     }
 
     @Test
-    fun demoRewindAndDemoInPlaceEditPruneStaleDeliveredWhilePreservingUnconfirmedEntries() = runTest {
+    fun demoRewindAndDemoInPlaceEditPruneOnlyRemovedDeliveredWhilePreservingUnEchoedAndUnconfirmed() = runTest {
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val demoHub = DemoHub(
             asset = """{"machines":[],"sessions":[],"items":{},"interactions":[],"assistant":{"main":""}}""",
@@ -412,12 +496,13 @@ class SpaceProRewindOptimisticBubblesTest {
         try {
             val session = testSession(sessionId = "s-demo")
             val otherSession = testSession(sessionId = "s-demo-other")
-            val item1 = Item(id = "u-1#0", seq = 1, role = "user", kind = "text", text = "First prompt")
+            val item1 = Item(id = "u-1#0", seq = 1, role = "user", kind = "text", text = "First prompt", clientMsgId = "cid-demo-deliv-edit")
             val item2 = Item(id = "a-1#0", seq = 2, role = "assistant", kind = "text", text = "First reply")
             val item3 = Item(id = "u-2#0", seq = 3, role = "user", kind = "text", text = "Second prompt", clientMsgId = "cid-demo-deliv")
             val item4 = Item(id = "a-2#0", seq = 4, role = "assistant", kind = "text", text = "Second reply")
 
-            val staleDelivered = OptimisticMessage("cid-demo-deliv", "Second prompt", OptimisticStatus.Delivered)
+            val removedDelivered = OptimisticMessage("cid-demo-deliv", "Second prompt", OptimisticStatus.Delivered)
+            val unEchoedDelivered = OptimisticMessage("cid-demo-unechoed", "Un-echoed demo delivered", OptimisticStatus.Delivered)
             val failed = OptimisticMessage("cid-demo-failed", "Failed demo note", OptimisticStatus.Failed, error = "no_receipt")
             val otherDelivered = OptimisticMessage("cid-other", "Other demo delivered", OptimisticStatus.Delivered)
 
@@ -426,7 +511,7 @@ class SpaceProRewindOptimisticBubblesTest {
                     sessions = listOf(session, otherSession),
                     itemsBySession = mapOf(session.key to listOf(item1, item2, item3, item4)),
                     optimisticMessages = mapOf(
-                        session.key to listOf(staleDelivered, failed),
+                        session.key to listOf(removedDelivered, unEchoedDelivered, failed),
                         otherSession.key to listOf(otherDelivered),
                     ),
                 ),
@@ -445,32 +530,34 @@ class SpaceProRewindOptimisticBubblesTest {
                 demoSyntheticItems = demoItems,
             )
 
-            // 1. Demo rewind to before item3 prunes staleDelivered and preserves failed + other session.
+            // 1. Demo rewind to before item3 prunes removedDelivered and preserves unEchoedDelivered + failed + other session.
             val row3 = TranscriptRow.MessageRow(stableId = item3.id, itemId = item3.id, isUser = true, text = "Second prompt")
             coordinator.rewindToMessage(session.key, row3, RewindRestore.Conversation, expectedHubGen = 1L)
             scope.advanceUntilIdle()
             assertEquals(SpatialTranscriptMutationNoticeKind.Rewound, state.value.transcriptMutationsBySession[session.key]?.feedbackKind)
             assertEquals(listOf(item1, item2), state.value.itemsBySession[session.key])
-            assertEquals(listOf(failed), state.value.optimisticMessages[session.key])
+            assertEquals(listOf(unEchoedDelivered, failed), state.value.optimisticMessages[session.key])
             assertEquals(listOf(otherDelivered), state.value.optimisticMessages[otherSession.key])
             val rowsAfterDemoRewind = projectTranscriptRows(
                 items = state.value.itemsBySession[session.key].orEmpty(),
                 optimistic = state.value.optimisticMessages[session.key].orEmpty(),
             )
             assertFalse(rowsAfterDemoRewind.any { it is TranscriptRow.MessageRow && it.text == "Second prompt" })
+            assertTrue(rowsAfterDemoRewind.any { it is TranscriptRow.MessageRow && it.text == "Un-echoed demo delivered" })
 
-            // 2. Demo in-place edit on item1 also prunes any stale Delivered while preserving unconfirmed entries.
-            val staleDeliveredEdit = OptimisticMessage("cid-demo-deliv-edit", "First prompt", OptimisticStatus.Delivered)
+            // 2. Demo in-place edit on item1 prunes only the Delivered entry matching removed item1 while
+            // preserving unEchoedDelivered and failed entries.
+            val removedDeliveredEdit = OptimisticMessage("cid-demo-deliv-edit", "First prompt", OptimisticStatus.Delivered)
             state.value = state.value.copy(
                 optimisticMessages = state.value.optimisticMessages + (
-                    session.key to listOf(staleDeliveredEdit, failed)
+                    session.key to listOf(removedDeliveredEdit, unEchoedDelivered, failed)
                 ),
             )
             val row1 = TranscriptRow.MessageRow(stableId = item1.id, itemId = item1.id, isUser = true, text = "First prompt")
             coordinator.editMessageInPlace(session.key, row1, "Edited first prompt", expectedHubGen = 1L)
             scope.advanceUntilIdle()
             assertEquals(SpatialTranscriptMutationNoticeKind.EditedMessage, state.value.transcriptMutationsBySession[session.key]?.feedbackKind)
-            assertEquals(listOf(failed), state.value.optimisticMessages[session.key])
+            assertEquals(listOf(unEchoedDelivered, failed), state.value.optimisticMessages[session.key])
             assertTrue(state.value.itemsBySession[session.key].orEmpty().any { it.text == "Edited first prompt" })
         } finally {
             demoHub.close()
@@ -525,7 +612,7 @@ class SpaceProRewindOptimisticBubblesTest {
 
             val allSentIds = mutableListOf<String>()
             val confirmedEchoedIds = linkedSetOf<String>()
-            val unconfirmedExpected = linkedSetOf<String>()
+            val unEchoedExpected = linkedSetOf<String>()
             var msgCounter = 0
 
             fun assertInvariants(stepLabel: String) {
@@ -558,10 +645,11 @@ class SpaceProRewindOptimisticBubblesTest {
                     }
                 }
 
-                // Invariant 3: Unconfirmed entries that were neither delivered nor echoed are preserved.
-                for (cid in unconfirmedExpected) {
+                // Invariant 3: Every un-echoed sent message (including Delivered sends awaiting delayed echo)
+                // remains visible in optimisticMessages across unrelated history rewrites until echoed.
+                for (cid in unEchoedExpected) {
                     assertTrue(
-                        "trial=$trial $stepLabel: unconfirmed $cid must be preserved",
+                        "trial=$trial $stepLabel: un-echoed $cid must be preserved",
                         optList.any { it.clientMessageId == cid },
                     )
                 }
@@ -577,7 +665,7 @@ class SpaceProRewindOptimisticBubblesTest {
                         val newest = controller.state.value.optimisticMessages[session.key]?.lastOrNull()
                         if (newest != null && newest.clientMessageId !in allSentIds) {
                             allSentIds += newest.clientMessageId
-                            unconfirmedExpected += newest.clientMessageId
+                            unEchoedExpected += newest.clientMessageId
                         }
                         assertInvariants("step=$step send")
                     }
@@ -590,9 +678,6 @@ class SpaceProRewindOptimisticBubblesTest {
                                 MessageSendStateEvent(session.machineId, session.sessionId, cid, st, "2026-12-30T00:00:00Z"),
                                 expectedHubGen = hubGen,
                             )
-                            if (st == "delivered") {
-                                unconfirmedExpected.remove(cid)
-                            }
                             assertInvariants("step=$step sendState($st)")
                         }
                     }
@@ -610,9 +695,6 @@ class SpaceProRewindOptimisticBubblesTest {
                             }
                             gate.complete(outcome)
                             scope.advanceUntilIdle()
-                            if (outcome == MessageTransportResult.Accepted) {
-                                unconfirmedExpected.remove(cid)
-                            }
                             // Clear any restored draft so subsequent sends stay independent.
                             controller.updateDraft(session.key, "")
                             assertInvariants("step=$step httpComplete($outcome)")
@@ -633,7 +715,7 @@ class SpaceProRewindOptimisticBubblesTest {
                             )
                             serverHistory += item
                             confirmedEchoedIds += cid
-                            unconfirmedExpected.remove(cid)
+                            unEchoedExpected.remove(cid)
                             controller.applyServerEventForTest(
                                 ItemsEvent(
                                     machineId = session.machineId,
@@ -663,6 +745,22 @@ class SpaceProRewindOptimisticBubblesTest {
                     }
                     else -> {
                         // Authoritative session rewind to a new history epoch (Hk -> H(k+1)) via either HTTP or WS backlog!
+                        val previousTailItem = serverHistory.lastOrNull()
+                        val previousTailCid = previousTailItem?.clientMsgId?.takeIf(String::isNotBlank)
+                        if (previousTailCid != null && rng.nextBoolean()) {
+                            // Exercise belt-and-suspenders pruning of a stale echoed Delivered entry present in itemsBySession.
+                            controller.setLiveStateForTest(hubGen) { cur ->
+                                val curOpt = cur.optimisticMessages[session.key].orEmpty()
+                                if (curOpt.any { it.clientMessageId == previousTailCid }) cur
+                                else cur.copy(
+                                    optimisticMessages = cur.optimisticMessages + (
+                                        session.key to (
+                                            curOpt + OptimisticMessage(previousTailCid, "seeded-echoed", OptimisticStatus.Delivered)
+                                            )
+                                        ),
+                                )
+                            }
+                        }
                         epochNum++
                         val keepCount = if (serverHistory.isEmpty()) 0 else rng.nextInt(serverHistory.size + 1)
                         val rewound = serverHistory.take(keepCount)
@@ -687,12 +785,6 @@ class SpaceProRewindOptimisticBubblesTest {
                                 expectedHubGen = hubGen,
                             )
                         }
-                        // Post-rewind invariant: zero Delivered optimistic placeholders remain!
-                        val optAfterRewind = controller.state.value.optimisticMessages[session.key].orEmpty()
-                        assertTrue(
-                            "trial=$trial step=$step: no OptimisticStatus.Delivered may survive authoritative epoch replacement",
-                            optAfterRewind.none { it.status == OptimisticStatus.Delivered },
-                        )
                         assertInvariants("step=$step rewind(H$epochNum)")
                     }
                 }

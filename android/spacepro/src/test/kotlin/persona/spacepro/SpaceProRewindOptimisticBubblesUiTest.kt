@@ -46,7 +46,7 @@ import persona.spacepro.ui.LocalSpatialReduceMotion
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "en-w960dp-h720dp-xhdpi", application = android.app.Application::class)
+@Config(sdk = [35], qualifiers = "en-w960dp-h1200dp-xhdpi", application = android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SpaceProRewindOptimisticBubblesUiTest {
     init {
@@ -58,7 +58,7 @@ class SpaceProRewindOptimisticBubblesUiTest {
     val rule = createComposeRule()
 
     @Test
-    fun conversationPaneHidesEchoedAndStaleDeliveredBubblesAfterRewindWhileKeepingUnconfirmedBubble() {
+    fun conversationPaneHidesRemovedEchoedBubblesAfterRewindWhileKeepingUnEchoedDeliveredAndUnconfirmed() {
         val scope = TestScope(UnconfinedTestDispatcher())
         val controller = SpatialAppController(scope)
         val session = Session(
@@ -119,7 +119,8 @@ class SpaceProRewindOptimisticBubblesUiTest {
             }
         }
 
-        // Send a message, echo it in H1, and also hold an un-echoed Delivered bubble + an unconfirmed Processing bubble.
+        // Send a message and echo it in H1 alongside a second echoed item whose Delivered placeholder is
+        // seeded (simulating stale state), plus an un-echoed Delivered send and an in-flight Processing send.
         controller.sendMessage(session.key, "Rewound echoed prompt", expectedHubGen = hubGen)
         val echoedCid = sentRequests.single().clientMessageId
         val echoedItem = Item(
@@ -130,33 +131,39 @@ class SpaceProRewindOptimisticBubblesUiTest {
             text = "Rewound echoed prompt",
             clientMsgId = echoedCid,
         )
+        val seededRemovedItem = Item(
+            id = "u-2#0",
+            seq = 4,
+            role = "user",
+            kind = "text",
+            text = "Removed seeded delivered",
+            clientMsgId = "cid-seeded-removed",
+        )
         currentResponse = ItemsResponse(
-            items = listOf(earlierItem, earlierReply, echoedItem),
+            items = listOf(earlierItem, earlierReply, echoedItem, seededRemovedItem),
             history = "H1",
             fromSeq = 1,
-            toSeq = 3,
+            toSeq = 4,
             hasMore = false,
         )
         controller.applyServerEventForTest(
             ItemsEvent(
                 machineId = session.machineId,
                 sessionId = session.sessionId,
-                items = listOf(echoedItem),
+                items = listOf(echoedItem, seededRemovedItem),
                 backlog = false,
             ),
             expectedHubGen = hubGen,
         )
         assertTrue(controller.state.value.optimisticMessages[session.key].isNullOrEmpty())
         controller.setLiveStateForTest(hubGen) {
-            val existing = it.optimisticMessages[session.key].orEmpty()
             it.copy(
                 optimisticMessages = it.optimisticMessages + (
-                    session.key to (
-                        existing + listOf(
-                            OptimisticMessage("cid-stale-deliv", "Stale un-echoed delivered", OptimisticStatus.Delivered),
-                            OptimisticMessage("cid-inflight", "Still processing prompt", OptimisticStatus.Processing),
-                        )
-                        )
+                    session.key to listOf(
+                        OptimisticMessage("cid-seeded-removed", "Removed seeded delivered", OptimisticStatus.Delivered),
+                        OptimisticMessage("cid-delayed-deliv", "Delayed un-echoed delivered", OptimisticStatus.Delivered),
+                        OptimisticMessage("cid-inflight", "Still processing prompt", OptimisticStatus.Processing),
+                    )
                     ),
             )
         }
@@ -164,11 +171,13 @@ class SpaceProRewindOptimisticBubblesUiTest {
         rule.waitForIdle()
         rule.onNodeWithText("Earlier kept prompt").assertIsDisplayed()
         rule.onAllNodesWithText("Rewound echoed prompt").assertCountEquals(1)
-        rule.onNodeWithText("Stale un-echoed delivered").assertIsDisplayed()
+        rule.onAllNodesWithText("Removed seeded delivered").assertCountEquals(1)
+        rule.onNodeWithText("Delayed un-echoed delivered").assertIsDisplayed()
         rule.onNodeWithText("Still processing prompt").assertIsDisplayed()
 
-        // Authoritative rewind H1 -> H2 drops echoedItem from server history; neither the echoed message
-        // nor the stale Delivered message may reappear in ConversationPane, while Processing stays visible.
+        // Authoritative rewind H1 -> H2 drops echoedItem and seededRemovedItem from server history:
+        // neither removed message may reappear as a phantom bubble, while the un-echoed Delivered send
+        // and in-flight Processing send both remain visible.
         controller.applyServerEventForTest(
             ItemsEvent(
                 machineId = session.machineId,
@@ -186,7 +195,47 @@ class SpaceProRewindOptimisticBubblesUiTest {
         rule.waitForIdle()
         rule.onNodeWithText("Earlier kept prompt").assertIsDisplayed()
         rule.onAllNodesWithText("Rewound echoed prompt").assertCountEquals(0)
-        rule.onAllNodesWithText("Stale un-echoed delivered").assertCountEquals(0)
+        rule.onAllNodesWithText("Removed seeded delivered").assertCountEquals(0)
+        rule.onNodeWithText("Delayed un-echoed delivered").assertIsDisplayed()
+        rule.onNodeWithText("Still processing prompt").assertIsDisplayed()
+
+        // Once the delayed send finally echoes in H2, it renders once and retires cleanly; a subsequent
+        // rewind H2 -> H3 dropping it must leave zero phantom bubbles.
+        val delayedEchoedItem = Item(
+            id = "u-3#0",
+            seq = 3,
+            role = "user",
+            kind = "text",
+            text = "Delayed un-echoed delivered",
+            clientMsgId = "cid-delayed-deliv",
+        )
+        controller.applyServerEventForTest(
+            ItemsEvent(
+                machineId = session.machineId,
+                sessionId = session.sessionId,
+                items = listOf(delayedEchoedItem),
+                backlog = false,
+            ),
+            expectedHubGen = hubGen,
+        )
+        rule.waitForIdle()
+        rule.onAllNodesWithText("Delayed un-echoed delivered").assertCountEquals(1)
+
+        controller.applyServerEventForTest(
+            ItemsEvent(
+                machineId = session.machineId,
+                sessionId = session.sessionId,
+                items = listOf(earlierItem, earlierReply),
+                history = "H3",
+                fromSeq = 1,
+                toSeq = 2,
+                backlog = true,
+                fallback = false,
+            ),
+            expectedHubGen = hubGen,
+        )
+        rule.waitForIdle()
+        rule.onAllNodesWithText("Delayed un-echoed delivered").assertCountEquals(0)
         rule.onNodeWithText("Still processing prompt").assertIsDisplayed()
     }
 }
