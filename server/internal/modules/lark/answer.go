@@ -22,12 +22,16 @@ const answerCardMaxBytes = assistantwire.AnswerCardMaxBytes
 // The panel is outside RenderAnswer's body budget: measure the first card whole, halve steps to fit and drop them at zero
 // (endHeader added at send fits the 2 KB margin). None for quiet. name names a bare-address button (nil: by host).
 func answerCards(ctx context.Context, l i18n.Lang, name func(*url.URL) string, answer string, quiet bool, steps []string, foot string, pvact *botcard.PVactScope, up botcard.DiagramImageUploader) []botAnswerCard {
+	return answerCardsWithImages(ctx, l, name, answer, quiet, steps, foot, pvact, up, nil)
+}
+
+func answerCardsWithImages(ctx context.Context, l i18n.Lang, name func(*url.URL) string, answer string, quiet bool, steps []string, foot string, pvact *botcard.PVactScope, up botcard.DiagramImageUploader, answerImgs botcard.AnswerImageResolver) []botAnswerCard {
 	if quiet {
 		return nil
 	}
 	// Charts (persona-card) become numbers over the whole answer before it is cut into cards: cut first, a chart
 	// longer than one card would read as nothing and leave an empty card.
-	a := botcard.RenderAnswerWith(botcard.PersonaCards(answer), botAnswerPiece, botAnswerCards, name)
+	a := botcard.RenderAnswerWithImages(ctx, botcard.PersonaCards(answer), botAnswerPiece, botAnswerCards, name, answerImgs)
 	a = botcard.AppendCompanionParts(ctx, a, answer, botAnswerCards, l, pvact, up) // native persona-view cards fill unused slots
 	out := make([]botAnswerCard, len(a.Parts))
 	for i, p := range a.Parts {

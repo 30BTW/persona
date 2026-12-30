@@ -223,7 +223,7 @@ func appChannel(l i18n.Lang) channel.View {
 const botAnswerPiece = 6000
 
 // feishuCapabilities are the Feishu bot's (docs/extensions/bots.md): cards for answers, progress and what is asked.
-var feishuCapabilities = channel.Capabilities{ImagesIn: true, FilesIn: true, VoiceIn: true, Format: channel.FormatMarkdown, MaxText: botAnswerPiece,
+var feishuCapabilities = channel.Capabilities{ImagesIn: true, ImagesOut: true, FilesIn: true, VoiceIn: true, Format: channel.FormatMarkdown, MaxText: botAnswerPiece,
 	Asks: channel.AsksButtons, Push: true, Progress: true, Threads: true}
 
 func (h *Manager) feishuChannel(ctx context.Context) channel.View {

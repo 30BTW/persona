@@ -100,6 +100,8 @@ var identityAdded = []string{
 	"VoiceMeeting.WakeNames", "VoiceMeeting.Artifacts",
 	// The owner-reply wording is only for the LarkAgentX /agent channel (#35083); off, the message renders as before.
 	"ChannelMessage.OwnerReply",
+	// Opt-in Feishu answer-image instructions; off, BotMessage renders byte-for-byte as before.
+	"BotMessage.ImagesOut", "BotMessage.LocalImages",
 }
 
 // identityWords are the strings fillIdentity picks from: the values the prompts branch on, and text that tests escaping.

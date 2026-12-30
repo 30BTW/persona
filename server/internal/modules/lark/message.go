@@ -225,7 +225,16 @@ func (s core) sendResolvedAs(ctx context.Context, as string, ev *botcard.Message
 	}()
 	hello := s.hello(ctx)
 	lang := i18n.Lang(hello.Locale)
-	in := prompts.BotMessage{Persona: !t.Agent(), Topic: topic != nil, Owner: strings.TrimSpace(hello.Owner), Assistant: hello.AssistantName, Language: s.h.AnswerLanguage(hello.Locale), Text: content.Text}
+	in := prompts.BotMessage{
+		Persona:     !t.Agent(),
+		Topic:       topic != nil,
+		ImagesOut:   !t.Agent(),
+		LocalImages: !t.Agent() && topic == nil && t.Space == "" && s.h.canSendLocalImage(ctx, rt.Machine, rt.Session.Cwd, rt.IsNew),
+		Owner:       strings.TrimSpace(hello.Owner),
+		Assistant:   hello.AssistantName,
+		Language:    s.h.AnswerLanguage(hello.Locale),
+		Text:        content.Text,
+	}
 	if topic != nil {
 		in.UnboundTopic = topic.UnboundMode != ""
 		if topic.UnboundMode == assistantwire.TopicMainDecides {

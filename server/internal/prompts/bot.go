@@ -6,6 +6,8 @@ package prompts
 type BotMessage struct {
 	Persona        bool   // a Persona conversation (not a coding agent): add the note about answering in Feishu
 	Topic          bool   // said in a topic of a group chat (the thread of a todo), not in the bot's private chat
+	ImagesOut      bool   // the bot embeds standalone Markdown block images as Card 2.0 img elements
+	LocalImages    bool   // owner DM on a local machine running in the assistant directory: local image files there also render
 	Owner          string // optional owner name
 	Assistant      string // what the owner calls the assistant; "" is Persona
 	Language       string // owner language; empty preserves the original Chinese instructions

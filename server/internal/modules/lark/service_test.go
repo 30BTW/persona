@@ -211,9 +211,11 @@ type Service struct {
 		todo string
 		code int
 	}
-	overview      assistantwire.OverviewDigest
-	overviewErr   error
-	secondOpinion assistantwire.CardReview
+	overview           assistantwire.OverviewDigest
+	overviewErr        error
+	secondOpinion      assistantwire.CardReview
+	canSendLocalImage  func(ctx context.Context, machine, sessionCwd string, isNew bool) bool
+	resolveAnswerImage func(ctx context.Context, machine string, allowLocal bool, address string) (channel.Blob, bool)
 }
 
 func newTestService(t testing.TB, f Hub) *Service {
@@ -510,11 +512,13 @@ type fakeCore interface {
 	ChatNow() time.Time
 	PostNow() time.Time
 	PostLater(d time.Duration, f func())
+	CanSendLocalImage(ctx context.Context, machine, sessionCwd string, isNew bool) bool
+	ResolveAnswerImage(ctx context.Context, machine string, allowLocal bool, address string) (channel.Blob, bool)
 }
 
 func given(c fakeCore) Start {
 	return Start{Logf: c.Logf, Timings: c.Timings, Now: c.Now, ChatNow: c.ChatNow, PostNow: c.PostNow, PostLater: c.PostLater,
-		ErrOffline: errOffline}
+		ErrOffline: errOffline, CanSendLocalImage: c.CanSendLocalImage, ResolveAnswerImage: c.ResolveAnswerImage}
 }
 
 // setLarkTiming and setLarkTimingList set the module's times, as the core's Options.LarkTimings does.
@@ -797,6 +801,26 @@ func (s *Service) SecondOpinion() assistantwire.CardReview {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
 	return s.secondOpinion
+}
+
+func (s *Service) CanSendLocalImage(ctx context.Context, machine, sessionCwd string, isNew bool) bool {
+	s.tmu.Lock()
+	fn := s.canSendLocalImage
+	s.tmu.Unlock()
+	if fn != nil {
+		return fn(ctx, machine, sessionCwd, isNew)
+	}
+	return false
+}
+
+func (s *Service) ResolveAnswerImage(ctx context.Context, machine string, allowLocal bool, address string) (channel.Blob, bool) {
+	s.tmu.Lock()
+	fn := s.resolveAnswerImage
+	s.tmu.Unlock()
+	if fn != nil {
+		return fn(ctx, machine, allowLocal, address)
+	}
+	return channel.Blob{}, false
 }
 
 func (s *Service) setSecondOpinion(p assistantwire.CardReview) {

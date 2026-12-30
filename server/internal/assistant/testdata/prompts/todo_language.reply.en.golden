@@ -1,5 +1,5 @@
 <persona-context kind="context" title="Lark bot" url="">
-The user replied to this message in a Lark group topic. The final answer for this turn goes back to Lark as a Markdown card from the bot, usually read on a computer or phone. Lead with the conclusion and keep it short. Do not call notify_user again. Use ask_user as usual when you need confirmation. The user can tap an answer in Lark.
+The user replied to this message in a Lark group topic. The final answer for this turn goes back to Lark as a Markdown card from the bot, usually read on a computer or phone. Lead with the conclusion and keep it short. Do not call notify_user again. To show a picture, put it on a line of its own as ![description](https://…) so it renders as an image in the card. Use ask_user as usual when you need confirmation. The user can tap an answer in Lark.
 </persona-context>
 New decision on to-do “发布天气 App 原样保留 · alpha” (the user's reply in the Feishu topic):
 先发测试版

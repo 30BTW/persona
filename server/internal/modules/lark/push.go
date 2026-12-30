@@ -109,7 +109,11 @@ func (s core) postPush(ctx context.Context, to assistantwire.SessionRef, title, 
 	// The body is laid out like the bot's answers. The push's title heads the first card, the open button goes under the last.
 	lang := s.botLang(ctx)
 	ctx = s.sendAs(ctx, "push", to.MachineID, to.SessionID)
-	cards := answerCards(ctx, lang, s.linkNamer(ctx), body, false, nil, "", nil, nil)
+	var answerImgs botcard.AnswerImageResolver
+	if reminder == nil {
+		answerImgs = s.answerImageResolver(to.MachineID, false)
+	}
+	cards := answerCardsWithImages(ctx, lang, s.linkNamer(ctx), body, false, nil, "", nil, nil, answerImgs)
 	head := botcard.NewCard("", "", title)
 	for i, ac := range cards {
 		if i == 0 {
@@ -198,7 +202,7 @@ func (l *Layer) Mirror(ctx context.Context, to assistantwire.LarkMirror, lang i1
 	if turn.Question != "" && to.Main {
 		foot = i18n.T(lang, "assistant-feishu_cards.asked_elsewhere", i18n.Args{"asked": turn.Question})
 	}
-	cards := answerCards(ctx, lang, s.linkNamer(ctx), turn.Answer, false, nil, foot, nil, nil)
+	cards := answerCardsWithImages(ctx, lang, s.linkNamer(ctx), turn.Answer, false, nil, foot, nil, nil, s.answerImageResolver(to.MachineID, false))
 	s.finishMirrorCards(ctx, cards, to.SessionRef, strings.TrimSpace(oneLine(to.Label)), turn.Answer)
 	// Two turns that asked and answered alike still need independent keys.
 	sum := sha256.Sum256([]byte(to.MachineID + "\x00" + to.SessionID + "\x00" + turn.Turn + "\x00" + turn.Asked + "\x00" + turn.Answer))

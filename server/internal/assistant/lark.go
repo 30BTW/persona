@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelimages"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
@@ -57,6 +58,7 @@ func (s *Service) larkModule() larkhost.Layer {
 
 // larkStart is what the module gets once, when its layer is made (larkhost.Start).
 func (s *Service) larkStart() larkhost.Start {
+	imgs := channelimages.NewAnswerImagePort(s.channelLocalRoot, s.remoteImages, s.channelPicture, s.logf)
 	return larkhost.Start{
 		Logf: s.logf,
 		Timings: func() (map[string]time.Duration, map[string][]time.Duration) {
@@ -65,7 +67,7 @@ func (s *Service) larkStart() larkhost.Start {
 			return maps.Clone(s.lark.timings), maps.Clone(s.lark.lists)
 		},
 		Now: s.chansNow, ChatNow: s.larkNow, PostNow: s.tposts.clock, PostLater: s.tposts.later,
-		ErrOffline: bus.ErrOffline,
+		ErrOffline: bus.ErrOffline, CanSendLocalImage: imgs.CanSendLocalImage, ResolveAnswerImage: imgs.ResolveAnswerImage,
 	}
 }
 
@@ -155,7 +157,6 @@ type larkHost struct {
 }
 
 func (h larkHost) SecondOpinion() assistantwire.CardReview { return h.s.sessionReviews.scoped }
-
 func (h larkHost) AnswerDefinitelyRejected(err error) bool { return outboundDefinitelyRejected(err) }
 func (h larkHost) Post(ctx context.Context, to larkhost.Target, replyTo string, card *botcard.Card, fallback, key string) (string, error) {
 	return h.s.botPostTo(ctx, to, replyTo, card, fallback, key)
@@ -191,11 +192,9 @@ func (h larkHost) ReportTodoRecipientInvalid(ctx context.Context, todoID string,
 }
 
 func (h larkHost) RunCtx() context.Context { return h.s.runCtx() }
-
 func (h larkHost) SendAs(ctx context.Context, kind, machine, session string) context.Context {
 	return feishuSendAs(ctx, kind, machine, session)
 }
-
 func (h larkHost) Call(ctx context.Context, method string, params, out any) error {
 	return h.s.appCall(ctx, AppFeishu, method, params, out)
 }

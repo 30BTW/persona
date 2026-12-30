@@ -2,6 +2,7 @@ package botcard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/url"
 	"strconv"
@@ -114,15 +115,26 @@ func RenderAnswer(answer string, budget, maxParts int) Answer {
 // RenderAnswerWith is RenderAnswer with label naming the button of a bare address in the answer (what it opens: "Open
 // the conversation"); nil, or "" from it, names it by its host. A link written with words keeps them.
 func RenderAnswerWith(answer string, budget, maxParts int, label func(*url.URL) string) Answer {
+	return RenderAnswerWithImages(context.Background(), answer, budget, maxParts, label, nil)
+}
+
+// RenderAnswerWithImages is RenderAnswerWith with an optional resolver for standalone Markdown block
+// images (`![alt](dest)` on a line of their own outside code blocks). Resolved images become native
+// Card 2.0 img elements in document order (up to answerMaxImages per answer); failed, blocked, or
+// overflow images fall back into prose where CardMarkdown rewrites them safely without losing text.
+func RenderAnswerWithImages(ctx context.Context, answer string, budget, maxParts int, label func(*url.URL) string, images AnswerImageResolver) Answer {
 	lines := strings.Split(strings.ReplaceAll(answer, "\r\n", "\n"), "\n")
 	var (
-		title, status string
-		blocks        []answerBlock
-		prose         []string
-		links         []linkItem
-		seenURL       = map[string]bool{}
-		started       bool
-		fence         string
+		title, status   string
+		blocks          []answerBlock
+		prose           []string
+		links           []linkItem
+		seenURL         = map[string]bool{}
+		started         bool
+		fence           string
+		blockTracker    = newMarkdownBlockTracker()
+		resolvedImages  int
+		attemptedImages int
 	)
 	flush := func() {
 		text := strings.Trim(strings.Join(prose, "\n"), "\n")
@@ -143,6 +155,7 @@ func RenderAnswerWith(answer string, budget, maxParts int, label func(*url.URL) 
 	}
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
+		isCodeLine := blockTracker.step(line)
 		t := strings.TrimSpace(line)
 		if fence != "" {
 			prose = append(prose, line)
@@ -160,6 +173,31 @@ func RenderAnswerWith(answer string, budget, maxParts int, label func(*url.URL) 
 		if t == "" {
 			prose = append(prose, line)
 			continue
+		}
+		if images != nil && !isCodeLine {
+			if pics, ok := answerBlockImages(t); ok {
+				started = true
+				for _, pic := range pics {
+					if isFeishuImageKey(pic.dest) {
+						prose = append(prose, pic.raw)
+						continue
+					}
+					if resolvedImages < answerMaxImages && attemptedImages < answerMaxImageAttempts {
+						attemptedImages++
+						if imgKey, ok := images.ResolveAnswerImage(ctx, pic.alt, pic.dest); ok {
+							if blk, ok := answerImageBlock(imgKey, pic.alt, pic.raw); ok {
+								flush()
+								blocks = append(blocks, blk)
+								resolvedImages++
+								continue
+							}
+						}
+					}
+					addLinks(pic.raw)
+					prose = append(prose, pic.raw)
+				}
+				continue
+			}
 		}
 		addLinks(t)
 		if !started && strings.HasPrefix(t, "# ") {

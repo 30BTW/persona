@@ -289,6 +289,9 @@ type start struct {
 	PostLater             func(d time.Duration, f func())
 	// ErrOffline is the error of a call made while the hub is not connected.
 	ErrOffline error
+	// Answer image resolution for Markdown block images in Feishu cards (channelimages.AnswerImagePort), given once.
+	CanSendLocalImage  func(ctx context.Context, machine, sessionCwd string, isNew bool) bool
+	ResolveAnswerImage func(ctx context.Context, machine string, allowLocal bool, address string) (channel.Blob, bool)
 }
 
 // Start is what the core gives the module once, when it makes the layer. It never changes afterwards, so it is no
