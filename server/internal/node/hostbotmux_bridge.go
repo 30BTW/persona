@@ -389,7 +389,7 @@ func (n *Node) refreshWatchedBotmux(w *watch) {
 		mu.Lock()
 		defer mu.Unlock()
 		n.mu.Lock()
-		watched := n.watches[w.id] == w
+		watched := n.watchBook.ActiveValue(w.id) == w
 		n.mu.Unlock()
 		current, live := n.botmuxSessionID(w.id)
 		if !watched || w.ctx.Err() != nil || !live || current != bmxSID {

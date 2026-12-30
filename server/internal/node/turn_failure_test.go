@@ -86,7 +86,7 @@ func TestClaudePaneUsageLimitRow(t *testing.T) {
 	n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
 	n.transcriptMetaCache.ClearMetaAndScans()
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
-	n.watches = map[string]*watch{}
+	n.watchBook.ReplaceActive(map[string]*watch{})
 	row := func() proto.Session {
 		t.Helper()
 		for _, s := range n.sessionList(context.Background(), false) {

@@ -87,7 +87,7 @@ func (n *Node) pumpTools(w *watch) {
 		mu.Lock()
 		defer mu.Unlock()
 		n.mu.Lock()
-		active := n.watches[w.id] == w || (n.watches[w.id] == nil && n.waiting[w.id] == w)
+		active := n.watchBook.ActiveMatchesOrWaiting(w.id, w)
 		n.mu.Unlock()
 		if !active || w.ctx.Err() != nil || (w.tools.sent && (w.tools.last.Compacting == state.Compacting && w.tools.last.Active == state.Active && w.tools.last.Thinking == state.Thinking && w.tools.last.Summary == state.Summary && w.tools.last.RetryAttempt == state.RetryAttempt && w.tools.last.RetryMax == state.RetryMax && slices.Equal(w.tools.last.Tools, state.Tools))) {
 			return

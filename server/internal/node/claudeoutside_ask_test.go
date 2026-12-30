@@ -766,7 +766,7 @@ func TestOutsideAskDoesNotBlockOnSubscriberPushLock(t *testing.T) {
 
 	// Simulate an active watch holding pushLock(sidA) during a slow-link catch-up.
 	n.mu.Lock()
-	n.watches[sidA] = &watch{}
+	n.watchBook.SetActive(sidA, &watch{})
 	n.mu.Unlock()
 	pushMu := n.pushLock(sidA)
 	pushMu.Lock()

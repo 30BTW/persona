@@ -2337,10 +2337,10 @@ func (n *Node) showText(p *nodeassistant.Process, delta string, active bool) {
 }
 
 // flushPartial is the armed send: the reply's text as it is now, unless it is empty (a new message or the turn's end
-// cleared it meanwhile) or was sent already. Under deltaMu with the read, so a clear sent after the read goes after it.
+// cleared it meanwhile) or was sent already. Under deltaOrder with the read, so a clear sent after the read goes after it.
 func (n *Node) flushPartial(p *nodeassistant.Process) {
-	n.deltaMu.Lock()
-	defer n.deltaMu.Unlock()
+	n.deltaOrder.Lock()
+	defer n.deltaOrder.Unlock()
 	if text, itemID := p.TextUnsentWithItem(); text != "" {
 		n.notifyLiveItem(p, text, itemID)
 	}
@@ -2357,13 +2357,13 @@ func (n *Node) emitLive(p *nodeassistant.Process, text string) {
 
 func (n *Node) emitLiveItem(p *nodeassistant.Process, text, itemID string) {
 	n = ownerOf(p, n)
-	n.deltaMu.Lock()
-	defer n.deltaMu.Unlock()
+	n.deltaOrder.Lock()
+	defer n.deltaOrder.Unlock()
 	n.notifyLiveItem(p, text, itemID)
 }
 
-// notifyLive sends p's live text unless another process has the conversation now (Seat.Shows). deltaMu is held
-// from the look at the tables to the send, so what a replacement shows goes after it. Lock order: deltaMu, then n.mu
+// notifyLive sends p's live text unless another process has the conversation now (Seat.Shows). deltaOrder is held
+// from the look at the tables to the send, so what a replacement shows goes after it. Lock order: deltaOrder, then n.mu
 // and the Resident's, then, with those released, the holder's own; none of them is held for the send.
 func (n *Node) notifyLive(p *nodeassistant.Process, text string) {
 	itemID := ""
@@ -2403,8 +2403,8 @@ func (n *Node) emitDelta(id, text string) {
 }
 
 func (n *Node) emitDeltaItem(id, text, itemID string) {
-	n.deltaMu.Lock()
-	defer n.deltaMu.Unlock()
+	n.deltaOrder.Lock()
+	defer n.deltaOrder.Unlock()
 	n.notifyDeltaItem(id, text, itemID)
 }
 

@@ -119,7 +119,7 @@ func TestAMessageClaudeCodeHasNotSpokenOfHoldsTheProcess(t *testing.T) {
 // the reader is back at the pipe.
 func TestALineNotReadYetKeepsTheProcess(t *testing.T) {
 	n, p, _ := holdTestProc(t)
-	n.deltaMu.Lock() // the result's live-text clear waits: the reader stays on that line
+	n.deltaOrder.Lock() // the result's live-text clear waits: the reader stays on that line
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
@@ -131,7 +131,7 @@ func TestALineNotReadYetKeepsTheProcess(t *testing.T) {
 	ended := time.Now()
 	waitFor(t, "the reader to be on that line for longer than a settle", func() bool { return time.Since(ended) > settleFor() })
 	stopped := stoppedNow(n, p)
-	n.deltaMu.Unlock()
+	n.deltaOrder.Unlock()
 	<-read
 	if stopped {
 		t.Fatal("stopped while a line behind the result was not read yet")

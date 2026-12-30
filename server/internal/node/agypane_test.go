@@ -453,7 +453,7 @@ func TestAgyPaneWatchFromTheEndPastAnInvisibleStep(t *testing.T) {
 	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": page["to_seq"]})
 	t.Cleanup(func() { n.unwatch(agyTestRow) })
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 
 	agyTestAppend(t, file, `{"step_index":2,"type":"USER_INPUT","source":"SYSTEM","content":"hidden"}`+"\n")
@@ -574,7 +574,7 @@ func TestAgyPaneWatchAppendPartialAndRewrites(t *testing.T) {
 	}
 	agyTestAppend(t, file, record[len(record)-1:]) // Valid JSON is still incomplete until the newline.
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 	n.pollAgyPane(w) // one read after the append, as the pump's next tick would do
 	if got, _ := agyTestItems(t, n, agyTestRow, nil); len(got) != 1 || len(hub.spans()) != 0 {
@@ -622,7 +622,7 @@ func TestAgyPaneWatchAppendPartialAndRewrites(t *testing.T) {
 	agyTestCall(t, n, "session.unwatch", agyTestRow, nil)
 	agyTestAppend(t, file, `{"step_index":3,"type":"PLANNER_RESPONSE","content":"After unwatch"}`+"\n")
 	n.mu.Lock()
-	_, watched := n.watches[agyTestRow]
+	_, watched := n.watchBook.Active(agyTestRow)
 	n.mu.Unlock()
 	n.pollAgyPane(w) // a read the pump had already started for the ended watch pushes nothing
 	if got := hub.spans(); watched || len(got) != 5 {
@@ -861,7 +861,7 @@ func TestAgyPaneKeepsCursorTerminalBehavior(t *testing.T) {
 	}
 	agyTestCall(t, n, "session.watch", cursorPaneRow, nil)
 	n.mu.Lock()
-	w := n.watches[cursorPaneRow]
+	w := n.watchBook.ActiveValue(cursorPaneRow)
 	n.mu.Unlock()
 	if w != nil {
 		t.Fatal("Cursor unexpectedly started a transcript watch")
@@ -963,7 +963,7 @@ func TestAgyPaneWatchIgnoresSubagentConversation(t *testing.T) {
 	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": initialPage["to_seq"]})
 	t.Cleanup(func() { n.unwatch(agyTestRow) })
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 
 	// 1. Subagent PreInvocation overwrites herdr's reported conversation with subSysID.
@@ -1071,7 +1071,7 @@ func TestAgyPaneLegitimateConversationSwitches(t *testing.T) {
 	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": page["to_seq"]})
 	t.Cleanup(func() { n.unwatch(agyTestRow) })
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 
 	// Subagent report while bound is ignored.
@@ -1241,7 +1241,7 @@ func TestAgyPaneResetSendsLightweightHistorySignalWithoutFullReplay(t *testing.T
 
 	// Polling again on the unchanged file must not emit any extra batches.
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 	n.pollAgyPane(w)
 
@@ -1430,7 +1430,7 @@ func TestAgyPaneWatchRebuildInitialPushesInPlaceUpdate(t *testing.T) {
 
 	// Subsequent unchanged poll must not re-push the same step.
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 	n.pollAgyPane(w)
 	if got := hub.spans(); len(got) != 1 {
@@ -1501,7 +1501,7 @@ func TestAgyPaneColdInitialWatchWithSincePushesBoundedLastTurn(t *testing.T) {
 
 	// Polling again with no changes must emit nothing further.
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 	n.pollAgyPane(w)
 	if len(hub.spans()) != 1 {
@@ -1649,7 +1649,7 @@ func TestAgySubagentHookAndHerdrDisagreementKeepsPaneBound(t *testing.T) {
 	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": page["to_seq"]})
 	t.Cleanup(func() { n.unwatch(agyTestRow) })
 	n.mu.Lock()
-	w := n.watches[agyTestRow]
+	w := n.watchBook.ActiveValue(agyTestRow)
 	n.mu.Unlock()
 
 	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subA))

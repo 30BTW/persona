@@ -255,7 +255,7 @@ func TestRuntimeLatestFoldKeepsCurrentNarration(t *testing.T) {
 func TestRuntimeDeltaWaitsForPendingDelta(t *testing.T) {
 	n, hub := runtimeNode(t)
 	_, h := listedRuntime(t, n, "delta")
-	n.deltaMu.Lock()
+	n.deltaOrder.Lock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -267,7 +267,7 @@ func TestRuntimeDeltaWaitsForPendingDelta(t *testing.T) {
 		early = true
 	case <-time.After(100 * time.Millisecond):
 	}
-	n.deltaMu.Unlock()
+	n.deltaOrder.Unlock()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

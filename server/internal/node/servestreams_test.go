@@ -33,7 +33,7 @@ func TestWatchStopsWithItsConnection(t *testing.T) {
 	waitFor(t, "the watch to stop", func() bool {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		_, ok := n.watches[id]
+		_, ok := n.watchBook.Active(id)
 		return !ok
 	})
 
@@ -65,7 +65,7 @@ func TestOldWatchLoopKeepsNewWatch(t *testing.T) {
 	current := func() *watch {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		return n.watches[id]
+		return n.watchBook.ActiveValue(id)
 	}
 	old := current()
 

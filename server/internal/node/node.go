@@ -271,9 +271,8 @@ type Node struct {
 	// managed.go); "" leaves claude to its default.
 	claudeStartDir atomic.Pointer[string]
 
-	mu      sync.Mutex
-	deltaMu sync.Mutex // orders the session.delta sends (emitDelta, flushPartial)
-	state   *stateFile
+	mu    sync.Mutex
+	state *stateFile
 	// agyShown: agy pane row -> the conversation it showed when it was last listed (agyaliases.go).
 	agyShown map[string]agyShown
 	// agyStopped: agy conversation -> the pane the user closed or stopped it in, and when (agystopped.go).
@@ -287,8 +286,7 @@ type Node struct {
 	dirProbes          localpath.Probes      // bounded availability probes for Claude and Antigravity directories
 	// liveClaudeScans counts liveClaudes calls, each a glob+stat+proc scan of every sessions/*.json directory.
 	liveClaudeScans atomic.Int64
-	listPush        listpush.Coalescer // one inventory build at a time (resident/listpush)
-	watches         map[string]*watch
+	listPush        listpush.Coalescer             // one inventory build at a time (resident/listpush)
 	agyWatchHashes  *lru[string, agyWatchBaseline] // session id -> last observed watch/page stepHashes across watch rebuilds (agypane.go)
 	agyRevisions    *lru[string, agyRevision]
 	agyMetas        *lru[string, *agyMetaEntry]
@@ -299,15 +297,11 @@ type Node struct {
 	agyRoots        agyRootsState                 // agy data directories besides the default (agyroots.go)
 	agyTitles       map[string]*agyTitleBook      // metadata path -> agy's own conversation titles, as last read (agytitle.go)
 	agyHerdrTitles  panebind.AgyHerdrTitleTracker // herdr pane -> last resolved title synced via agent.rename (agytitle.go)
-	// pumping: the shared watch pump runs (session_watch.go watchPump); it stops when watches is empty.
-	pumping bool
-	// waiting: watches of sessions with no transcript yet (watchFor), so session.unwatch finds them (#5389).
-	waiting   map[string]*watch
-	traexLive map[string]bool         // traex session ids live on the previous sessionList pass (stopped-thread history refresh)
-	launches  map[string]claudeLaunch // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
-	resumes   termherdr.ResumeLocks   // one resume report at a time per herdr pane (herdrresume.go reportResume)
-	panes     panes.PaneBook          // which session runs in which pane and what the hosts said; it has its own lock
-	processes nodeassistant.Owner
+	traexLive       map[string]bool               // traex session ids live on the previous sessionList pass (stopped-thread history refresh)
+	launches        map[string]claudeLaunch       // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
+	resumes         termherdr.ResumeLocks         // one resume report at a time per herdr pane (herdrresume.go reportResume)
+	panes           panes.PaneBook                // which session runs in which pane and what the hosts said; it has its own lock
+	processes       nodeassistant.Owner
 	// assistantState is the single handle for assistant-Chat fields that no root
 	// white-box test pins by a bare Node selector; see assistantState.
 	assistantState assistantState
@@ -337,6 +331,8 @@ type Node struct {
 	listPolicy          sessionlist.Book
 	localTranscripts    transcriptindex.LocalCache
 	transcriptMetaCache transcriptindex.MetaCache[quickMeta, *bgScan]
+	watchBook           transcriptindex.WatchBook[*watch]
+	deltaOrder          transcriptindex.DeltaOrder
 	boxDrafts           inputbox.DraftMemory       // pane -> the draft the box probe last found there (boxprobe.go)
 	checkpoints         checkpointTracker          // per-turn working-tree snapshots (checkpoint.go)
 	driving             map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
@@ -694,7 +690,6 @@ func New(version string, args ...any) (*Node, error) {
 		exe:     exe,
 		bin:     bin,
 		logger:  log.New(errreport.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix),
-		watches: map[string]*watch{},
 
 		panePIDs: map[string]panePID{},
 		modes:    map[string]sessionModes{},

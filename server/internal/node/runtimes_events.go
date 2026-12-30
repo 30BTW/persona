@@ -154,11 +154,11 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		if p.Text != "" && h.runs().keepsText(n, h, p.SessionID) {
 			return
 		}
-		n.deltaMu.Lock()
+		n.deltaOrder.Lock()
 		if n.runtimes.ownsAtGen(h, p.SessionID, deltaGen) {
 			_ = n.peer.Notify("session.delta", params)
 		}
-		n.deltaMu.Unlock()
+		n.deltaOrder.Unlock()
 	case "session.live":
 		n.runtimeLiveEvent(h, params)
 	case "interaction.cancel":

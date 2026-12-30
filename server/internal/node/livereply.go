@@ -475,7 +475,7 @@ func (n *Node) liveAgentGone(id string) bool {
 func (n *Node) watchedFile(id string) *transcript.File {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if _, ok := n.watches[id]; !ok {
+	if _, ok := n.watchBook.Active(id); !ok {
 		return nil
 	}
 	return n.localTranscripts.Files().Get(id)

@@ -30,7 +30,7 @@ func startingNoTranscript(t *testing.T) (n *Node, write func()) {
 func watched(n *Node, id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	_, ok := n.watches[id]
+	_, ok := n.watchBook.Active(id)
 	return ok
 }
 
@@ -67,7 +67,7 @@ func TestUnwatchBeforeTheTranscriptEndsTheWait(t *testing.T) {
 		t.Fatal("the session is watched after the hub unwatched it")
 	}
 	n.mu.Lock()
-	left := len(n.waiting)
+	left := n.watchBook.WaitingLen()
 	n.mu.Unlock()
 	if left != 0 {
 		t.Fatalf("%d waits left", left)

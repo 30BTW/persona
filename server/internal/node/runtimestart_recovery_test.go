@@ -235,7 +235,7 @@ func TestEngineRuntimeWatchesASessionItTookOverWhileOpen(t *testing.T) {
 	h := n.runtimes.byRuntime(proto.EnginePaseo)
 	n.runtimes.mu.Unlock()
 	n.mu.Lock()
-	before := n.watches[sdkSession]
+	before := n.watchBook.ActiveValue(sdkSession)
 	n.mu.Unlock()
 	if h == nil || !n.runtimes.watches.Load().On(h.serial, sdkSession) || before == nil {
 		t.Fatalf("before the list: the runtime watches it %v, the transcript followed %v", h != nil && n.runtimes.watches.Load().On(h.serial, sdkSession), before != nil)
@@ -249,7 +249,7 @@ func TestEngineRuntimeWatchesASessionItTookOverWhileOpen(t *testing.T) {
 		t.Fatal("the runtime's list did not make the session its own")
 	}
 	n.mu.Lock()
-	after := n.watches[sdkSession]
+	after := n.watchBook.ActiveValue(sdkSession)
 	n.mu.Unlock()
 	if got := len(host.got("session.watch")); got != 1 || after != before || len(host.got("session.unwatch")) != 0 {
 		t.Fatalf("after the list: %d watches, %d unwatches, the same transcript watch %v", got, len(host.got("session.unwatch")), after == before)

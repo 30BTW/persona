@@ -11,7 +11,7 @@ var suggestReads = []time.Duration{0, 2 * time.Second, 5 * time.Second, 10 * tim
 
 func (n *Node) SuggestionEligible(id string) bool {
 	n.mu.Lock()
-	watched := n.watches[id] != nil || n.waiting[id] != nil
+	watched := n.watchBook.ActiveValue(id) != nil || n.watchBook.WaitingValue(id) != nil
 	n.mu.Unlock()
 	return watched && !n.hasPendingInteraction(id) && !n.activeAskTable().Active(id)
 }

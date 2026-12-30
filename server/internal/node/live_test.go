@@ -194,8 +194,7 @@ func TestLiveTerminalRewind(t *testing.T) {
 	t.Cleanup(func() { paneDialogEvery = old })
 	ctx := context.Background()
 	n := &Node{hosts: herdrHosts(herdr.New()), state: newState(),
-		panes:   panes.SeededForTest(nil, map[string]host.Agent{id: {PaneID: pane, Agent: "claude", AgentStatus: "done"}}, nil),
-		watches: map[string]*watch{}}
+		panes: panes.SeededForTest(nil, map[string]host.Agent{id: {PaneID: pane, Agent: "claude", AgentStatus: "done"}}, nil)}
 	n.localTranscripts.Paths().Replace(map[string]string{id: path}, nil)
 	row := func() proto.Session {
 		for _, s := range n.sessionList(ctx, false) {

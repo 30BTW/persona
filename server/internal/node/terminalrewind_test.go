@@ -46,7 +46,7 @@ func terminalRewindNode(t *testing.T, sim *claudeSim, lines []string) (*Node, st
 	n.localTranscripts.Paths().Replace(map[string]string{terminalRewindID: p}, nil)
 	n.transcriptMetaCache.ClearMetaAndScans()
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
-	n.watches = map[string]*watch{}
+	n.watchBook.ReplaceActive(map[string]*watch{})
 	row := func() proto.Session {
 		t.Helper()
 		for _, s := range n.sessionList(context.Background(), false) {

@@ -346,7 +346,7 @@ func (n *Node) takeOverInRuntime(ctx context.Context, h *runtimeConn, p runtimeS
 func (n *Node) watchTakenOver(h *runtimeConn, id string) {
 	book := n.hubWatches()
 	n.mu.Lock()
-	w := n.watches[id]
+	w := n.watchBook.ActiveValue(id)
 	n.mu.Unlock()
 	if w == nil || w.parent == nil || w.ctx.Err() != nil || book.On(h.serial, id) {
 		return

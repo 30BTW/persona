@@ -176,7 +176,7 @@ func TestRuntimeTranscriptWatchStopsWithItsConnection(t *testing.T) {
 			watchExists := func() bool {
 				n.mu.Lock()
 				defer n.mu.Unlock()
-				_, ok := n.watches["paseo-a1"]
+				_, ok := n.watchBook.Active("paseo-a1")
 				return ok
 			}
 			waitFor(t, "the transcript watch", watchExists)

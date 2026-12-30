@@ -213,7 +213,7 @@ func TestModelRefusalSessionRow(t *testing.T) {
 	seedLiveAgents(n, map[string]host.Agent{id: n.panes.View().Agent("s1")})
 	n.localTranscripts.Paths().Replace(map[string]string{id: path}, nil)
 	n.transcriptMetaCache.ClearMetaAndScans()
-	n.watches = map[string]*watch{}
+	n.watchBook.ReplaceActive(map[string]*watch{})
 	row := func() proto.Session {
 		t.Helper()
 		for _, s := range n.sessionList(context.Background(), false) {
@@ -279,7 +279,7 @@ func TestModelRefusalNodeOutputsLeaveNothingHidden(t *testing.T) {
 	seedLiveAgents(n, map[string]host.Agent{id: n.panes.View().Agent("s1")})
 	n.localTranscripts.Paths().Replace(map[string]string{id: path}, nil)
 	n.transcriptMetaCache.ClearMetaAndScans()
-	n.watches = map[string]*watch{}
+	n.watchBook.ReplaceActive(map[string]*watch{})
 	clean := func(what string, v any) []byte {
 		t.Helper()
 		b, err := json.Marshal(v)

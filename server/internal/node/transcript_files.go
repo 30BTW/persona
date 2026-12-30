@@ -511,7 +511,7 @@ func (n *Node) evictFiles() {
 	book := n.localTranscripts.Files()
 	var idle []string
 	for _, id := range book.IDs() {
-		_, watched := n.watches[id]
+		_, watched := n.watchBook.Active(id)
 		_, live := n.panes.View().AgentOK(id)
 		p := n.processes.Session(id)
 		if !watched && !live && (p == nil || !p.Alive()) {

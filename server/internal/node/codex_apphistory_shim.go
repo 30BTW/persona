@@ -206,8 +206,8 @@ func (n *Node) pollCodexHistoryReply(w *watch, historyReady bool) {
 		return
 	}
 
-	n.deltaMu.Lock()
-	defer n.deltaMu.Unlock()
+	n.deltaOrder.Lock()
+	defer n.deltaOrder.Unlock()
 	// The app-server may have taken over while SQLite was reading. Give it the live-text channel.
 	if w.ctx.Err() != nil || n.codexHistoryHasLiveSource(w.id) {
 		w.historyReply = codexdesktop.HistoryReply{}

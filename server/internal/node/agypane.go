@@ -320,7 +320,7 @@ func (n *Node) agySubagentCall(ctx context.Context, method, id string, raw json.
 	} else {
 		if method == "session.unwatch" {
 			n.mu.Lock()
-			w := n.watches[id]
+			w := n.watchBook.ActiveValue(id)
 			isAgyWatch := w != nil && w.agy != nil
 			n.mu.Unlock()
 			if isAgyWatch {
@@ -494,16 +494,15 @@ func (n *Node) agyPaneSessionInfo(id, pane string) map[string]any {
 
 func (n *Node) watchAgy(parent context.Context, id, pane, fixedConv string, since int, clientHistory string) {
 	n.mu.Lock()
-	if cur := n.watches[id]; cur != nil {
+	if cur := n.watchBook.ActiveValue(id); cur != nil {
 		n.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
 	w := &watch{cancel: cancel, ctx: ctx, parent: parent, id: id, agy: &agyWatch{pane: pane, fixedConv: fixedConv, clientHistory: clientHistory, since: since}}
 	w.poll = func() { n.pollAgyPane(w) }
-	n.watches[id] = w
-	if !n.pumping {
-		n.pumping = true
+	n.watchBook.SetActive(id, w)
+	if n.watchBook.StartPump() {
 		go n.watchPump()
 	}
 	n.mu.Unlock()

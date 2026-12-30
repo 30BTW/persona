@@ -126,7 +126,7 @@ func replyNode(t *testing.T, watched bool) (*Node, *transcript.File, string, *li
 		t.Fatal(err)
 	}
 	if watched {
-		n.watches[liveSession] = &watch{cancel: func() {}}
+		n.watchBook.SetActive(liveSession, &watch{cancel: func() {}})
 	}
 	return n, f, path, withLiveHub(t, n)
 }
@@ -299,7 +299,7 @@ func TestLiveReplyOnlyWhileWatched(t *testing.T) {
 	if got := ev.all(); len(got) != 0 {
 		t.Fatalf("an unwatched session was told: %q", got)
 	}
-	n.watches[liveSession] = &watch{cancel: func() {}}
+	n.watchBook.SetActive(liveSession, &watch{cancel: func() {}})
 	n.displayHook(batch(liveFirst, 1, false, "Sea 2: tides.\n"))
 	ev.wait(t, 1)
 	n.unwatch(liveSession)
@@ -474,7 +474,7 @@ func rewatch(n *Node) {
 		_, _ = f.Refresh()
 	}
 	n.mu.Lock()
-	n.watches[liveSession] = &watch{cancel: func() {}}
+	n.watchBook.SetActive(liveSession, &watch{cancel: func() {}})
 	n.mu.Unlock()
 	n.liveRecheck(liveSession)
 }

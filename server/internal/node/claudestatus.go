@@ -69,7 +69,7 @@ func (n *Node) pluginCompactionLive(id string, now time.Time) *proto.SessionLive
 // wakeCompactionLive lets a compaction report update its watched session now, rather than at the next live tick.
 func (n *Node) wakeCompactionLive(id string) {
 	n.mu.Lock()
-	w := n.watches[id]
+	w := n.watchBook.ActiveValue(id)
 	n.mu.Unlock()
 	if w != nil {
 		go n.pumpLive(w)

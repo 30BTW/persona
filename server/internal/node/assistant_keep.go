@@ -121,11 +121,11 @@ func (n *Node) AssistantLog(format string, args ...any) { n.logf(format, args...
 func (n *Node) resumeAssistants(adopted []*nodeassistant.Process) {
 	n.persistAdoptedTasks(adopted)
 	for _, p := range adopted {
-		n.deltaMu.Lock()
+		n.deltaOrder.Lock()
 		if text := p.UnfinishedText(); text != "" {
 			n.notifyLive(p, text)
 		}
-		n.deltaMu.Unlock()
+		n.deltaOrder.Unlock()
 		if p.Codex() != nil {
 			scheduleTaskSync(p, false)
 		}

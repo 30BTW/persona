@@ -124,7 +124,7 @@ type liveOptions struct {
 // liveCodexNode is a node on the isolated herdr that knows no app-server.
 func liveCodexNode(c *herdr.Client) *Node {
 	home, _ := os.UserHomeDir()
-	return &Node{home: home, hosts: herdrHosts(c), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), watches: map[string]*watch{},
+	return &Node{home: home, hosts: herdrHosts(c), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
 		state: &stateFile{Sessions: map[string]sessionState{}}}
 }
 
