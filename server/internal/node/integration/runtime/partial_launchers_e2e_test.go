@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -17,7 +18,14 @@ import (
 )
 
 func TestLaunchersListMarksPartialWhenShellDiscoveryFailsWithRuntime(t *testing.T) {
-	home := t.TempDir()
+	// t.TempDir embeds the full test name, which can make the Unix domain
+	// socket paths exceed the 108-byte sockaddr limit on a deep TMPDIR. Use a
+	// short directory prefix while keeping the same cleanup semantics.
+	home, err := os.MkdirTemp("", "pl-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PERSONA_HOME", "")

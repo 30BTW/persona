@@ -389,7 +389,10 @@ func (g repoMirrorGit) refresh(ctx context.Context, req repository.MirrorEnsureR
 		if len(advertised) == 64 {
 			objectFormat = "sha256"
 		}
-		if _, err := g.local(ctx, "init", "--bare", "--object-format="+objectFormat, "."); err != nil {
+		// Ignore the host template directory so a template's
+		// objects/info/alternates cannot tie the mirror's object store to
+		// external objects and make SelfContained reject it (#33387).
+		if _, err := g.local(ctx, "init", "--bare", "--object-format="+objectFormat, "--template=", "."); err != nil {
 			return "", "", errors.New("mirror init failed")
 		}
 	}

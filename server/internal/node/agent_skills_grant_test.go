@@ -104,32 +104,34 @@ func TestAgentRejectsUngrantedOfficeSkill(t *testing.T) {
 	}
 }
 
+func applyOfficeGrant(t *testing.T, dir string, granted bool) {
+	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", dir)
+	f := grantedOfficeFiles()
+	if need, err := assistantskills.ApplyPlugins(dir, []assistantskills.PluginSkill{{Name: "persona-office", Plugin: "office", Digest: assistantskills.ProgramSkillDigest(f), Files: f, Programs: []string{"office"}, Granted: granted}}); err != nil || len(need) != 0 {
+		t.Fatalf("apply persona-office grant (granted=%v): need %v, err %v", granted, need, err)
+	}
+}
+
 // The assistant whose skills hold the copy of the office extension's granted persona-office (the plugin skills'
 // record grants it, Sync copied it in despite a user's persona-office) is allowed that copy's program at its exact
 // path. A copy changed on disk loses the rule; once the manager no longer grants it, the next Sync removes the
 // granted copy and leaves no persona-office skill or no-ask rule.
 func TestAssistantAllowsTheGrantedOfficeProgram(t *testing.T) {
 	plugins := t.TempDir()
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", plugins)
 	n, home := testNode(t)
 	skills := filepath.Join(identity.AssistantDir(home), ".claude", "skills")
 	program := filepath.Join(skills, "persona-office", filepath.FromSlash(grantedOfficeProgram))
 	user := t.TempDir()
 	writeFile(t, filepath.Join(user, "persona-office", "SKILL.md"), "---\nname: persona-office\ndescription: mine\n---\n")
 
-	files := grantedOfficeFiles()
-	office := assistantskills.PluginSkill{Name: "persona-office", Plugin: "office", Digest: assistantskills.ProgramSkillDigest(files),
-		Files: files, Programs: []string{"office"}, Granted: true}
-	if need, err := assistantskills.ApplyPlugins(plugins, []assistantskills.PluginSkill{office}); err != nil || len(need) != 0 {
-		t.Fatalf("apply plugins: need %v, err %v", need, err)
-	}
+	applyOfficeGrant(t, plugins, true)
 	if err := assistantskills.Sync(skills, user, assistantskills.Selection{}, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := os.Lstat(filepath.Join(skills, "persona-office")); err != nil || !st.IsDir() {
 		t.Fatalf("persona-office after Sync is not a copy: %v", err)
 	}
-	if got := readFileString(t, filepath.Join(skills, "persona-office", "SKILL.md")); got != string(files["SKILL.md"]) {
+	if got := readFileString(t, filepath.Join(skills, "persona-office", "SKILL.md")); got != string(grantedOfficeFiles()["SKILL.md"]) {
 		t.Fatalf("the assistant's persona-office is not the granted one: %q", got)
 	}
 	want := assistantAllowedTools + ",Bash(" + program + " *)"
@@ -144,10 +146,7 @@ func TestAssistantAllowsTheGrantedOfficeProgram(t *testing.T) {
 	}
 
 	// Revoked: the manager sends it without the grant; the next Sync removes the granted copy and issues no rule.
-	office.Granted = false
-	if _, err := assistantskills.ApplyPlugins(plugins, []assistantskills.PluginSkill{office}); err != nil {
-		t.Fatal(err)
-	}
+	applyOfficeGrant(t, plugins, false)
 	if err := assistantskills.Sync(skills, user, assistantskills.Selection{}, t.Logf); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +172,8 @@ func readFileString(t *testing.T, p string) string {
 // written, a granted skill come or gone), the next idle message resumes it in a fresh process (noAskStale); while
 // they stay, it is left running.
 func TestAssistantRestartsWhenItsNoAskRulesChange(t *testing.T) {
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
+	// #49357 removed the built-in persona-office; granting its extension skill makes Sync write a real no-ask rule.
+	applyOfficeGrant(t, t.TempDir(), true)
 	cwd, skills := t.TempDir(), filepath.Join(t.TempDir(), ".claude", "skills")
 	p := testProc(agentexec.ProcessStart{Agent: "claude", Cwd: cwd, NoAskSkills: skills, NoAsk: assistantskills.NoAskKey(skills)})
 	if p.NoAskStale() {
@@ -182,8 +182,8 @@ func TestAssistantRestartsWhenItsNoAskRulesChange(t *testing.T) {
 	if err := assistantskills.Sync(skills, t.TempDir(), assistantskills.Selection{}, func(string, ...any) {}); err != nil {
 		t.Fatal(err)
 	}
-	if !p.NoAskStale() {
-		t.Fatal("its no-ask rules changed under it, yet not stale")
+	if key := assistantskills.NoAskKey(skills); key == "" || !p.NoAskStale() {
+		t.Fatalf("granted rules changed NoAskKey but process not stale (key empty=%v)", key == "")
 	}
 	p = startedLike(p, func(s *procNow) { s.NoAsk = assistantskills.NoAskKey(skills) })
 	if p.NoAskStale() {

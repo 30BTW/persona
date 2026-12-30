@@ -44,7 +44,10 @@ func (e *Executor) initPrivateSource(ctx context.Context, r *taskworkspace.Insta
 	if len(advertised) == 64 {
 		objectFormat = "sha256"
 	}
-	if _, err := e.git(ctx, r.CommonDir, "init", "--bare", "--object-format="+objectFormat, "."); err != nil {
+	// --template= keeps the host's template directory out of the bare object
+	// store: a template carrying objects/info/alternates would make the store
+	// reference external objects and fail SelfContained (#33387).
+	if _, err := e.git(ctx, r.CommonDir, "init", "--bare", "--object-format="+objectFormat, "--template=", "."); err != nil {
 		return created, "source_failed"
 	}
 	// Use the upstream URL even when the initial objects come from a mirror.
