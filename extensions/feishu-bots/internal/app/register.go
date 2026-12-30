@@ -516,8 +516,32 @@ func (s *Service) resumePendingRegistrations() {
 			_, _ = st.SaveRegistrationIfCurrent(reg)
 			continue
 		}
-		s.startRegistrationPoller(reg.BotID)
+		// A poller may already be running from the explicit Begin or a prior
+		// resume; never cancel it from recovery, or an in-flight one-time
+		// ticket would be lost.
+		s.resumeRegistrationPoller(reg.BotID)
 	}
+}
+
+// resumeRegistrationPoller starts a poller only when none is registered for
+// the bot. The existence check and handle insertion happen in one s.mu
+// critical section, so concurrent recovery passes cannot replace each other.
+func (s *Service) resumeRegistrationPoller(botID string) {
+	s.mu.Lock()
+	if _, running := s.regPollers[botID]; running {
+		s.mu.Unlock()
+		return
+	}
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		s.mu.Unlock()
+		return
+	}
+	pctx, cancel := context.WithCancel(baseCtx)
+	handle := &pollerHandle{cancel: cancel}
+	s.regPollers[botID] = handle
+	s.mu.Unlock()
+	go s.runRegistrationPoller(pctx, botID, handle)
 }
 
 func (s *Service) startRegistrationPoller(botID string) {

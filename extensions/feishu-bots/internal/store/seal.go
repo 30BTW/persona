@@ -171,8 +171,8 @@ func (s *Store) HasKeyRing() bool {
 	return s.keyring != nil
 }
 
-// HasSealedSecrets reports whether any stored bot, pending registration, or pending calendar auth carries credentials that need unlocking.
-func (s *Store) HasSealedSecrets() bool {
+// HasCredentials reports whether any stored bot, pending registration, or pending calendar auth carries a credential value (plaintext or sealed).
+func (s *Store) HasCredentials() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, b := range s.data.Bots {
@@ -215,7 +215,7 @@ func CalendarAuthCredentialsLocked(a PendingCalendarAuth) bool {
 
 // HasLockedCiphertext reports whether any credential value remains sealed in
 // memory: no keyring was loaded, or the loaded key failed to open it. Unlike
-// HasSealedSecrets, plaintext (successfully decrypted or legacy) values do not count.
+// HasCredentials, plaintext (successfully decrypted or legacy) values do not count.
 func (s *Store) HasLockedCiphertext() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

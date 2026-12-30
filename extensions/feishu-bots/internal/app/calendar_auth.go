@@ -377,8 +377,28 @@ func (s *Service) resumePendingCalendarAuths() {
 			_, _ = st.SaveCalendarAuth(auth)
 			continue
 		}
-		s.startCalAuthPoller(auth.BotID)
+		s.resumeCalAuthPoller(auth.BotID)
 	}
+}
+
+// resumeCalAuthPoller skips a bot whose calendar poller is already running;
+// check and registration are atomic under s.mu.
+func (s *Service) resumeCalAuthPoller(botID string) {
+	s.mu.Lock()
+	if _, running := s.calAuthPollers[botID]; running {
+		s.mu.Unlock()
+		return
+	}
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		s.mu.Unlock()
+		return
+	}
+	pctx, cancel := context.WithCancel(baseCtx)
+	handle := &pollerHandle{cancel: cancel}
+	s.calAuthPollers[botID] = handle
+	s.mu.Unlock()
+	go s.runCalAuthPoller(pctx, botID, handle)
 }
 
 func (s *Service) startCalAuthPoller(botID string) {

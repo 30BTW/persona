@@ -120,13 +120,14 @@ func (s *Service) renderUI(_ context.Context, r *ext.UIRequest) (*wire.View, err
 		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
 	}
 	pst := decodePageState(r)
-	return s.buildView(pst), nil
+	return s.buildView(pst, uiLocale(r)), nil
 }
 
 func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	if r == nil {
 		return nil, &ext.Error{Code: "invalid", Message: "ui request is required"}
 	}
+	locale := uiLocale(r)
 	storeRef, _, mgr := s.snapshotDeps()
 	if storeRef == nil {
 		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
@@ -149,7 +150,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			botID := strings.TrimSpace(r.Values["bot_id"])
 			st = pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode}
 		}
-		return &wire.ActionResult{View: s.buildView(st)}, nil
+		return &wire.ActionResult{View: s.buildView(st, locale)}, nil
 
 	case "select_new_mode":
 		mode := strings.TrimSpace(r.Values["new_mode"])
@@ -157,7 +158,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			mode = newModeQuick
 		}
 		st = pageState{Tab: tabNew, NewMode: mode}
-		return &wire.ActionResult{View: s.buildView(st)}, nil
+		return &wire.ActionResult{View: s.buildView(st, locale)}, nil
 
 	case "save_settings":
 		cur := storeRef.GetSettings()
@@ -198,17 +199,17 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			cur.DefaultMeetingExcludeKeywords = splitCSV(v)
 		}
 		if _, err := storeRef.SaveSettings(cur); err != nil {
-			return &wire.ActionResult{Toast: "保存插件设置失败：" + err.Error(), View: s.buildView(pageState{Tab: tabSettings, NewMode: st.NewMode})}, nil
+			return &wire.ActionResult{Toast: "保存插件设置失败：" + err.Error(), View: s.buildView(pageState{Tab: tabSettings, NewMode: st.NewMode}, locale)}, nil
 		}
 		return &wire.ActionResult{
 			Toast: "已保存插件全局默认设置",
-			View:  s.buildView(pageState{Tab: tabSettings, NewMode: st.NewMode}),
+			View:  s.buildView(pageState{Tab: tabSettings, NewMode: st.NewMode}, locale),
 		}, nil
 
 	case "quick_create_bot":
 		botID := strings.TrimSpace(r.Values["quick_bot_id"])
 		if botID == "" {
-			return &wire.ActionResult{Toast: "请填写 Bot ID", View: s.buildView(pageState{Tab: tabNew, NewMode: newModeQuick})}, nil
+			return &wire.ActionResult{Toast: "请填写 Bot ID", View: s.buildView(pageState{Tab: tabNew, NewMode: newModeQuick}, locale)}, nil
 		}
 		cfg, exists := storeRef.GetBot(botID)
 		if !exists {
@@ -269,7 +270,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 
 		saved, err := storeRef.UpsertBot(cfg)
 		if err != nil {
-			return &wire.ActionResult{Toast: "保存机器人草稿失败：" + err.Error(), View: s.buildView(pageState{Tab: tabNew, NewMode: newModeQuick})}, nil
+			return &wire.ActionResult{Toast: "保存机器人草稿失败：" + err.Error(), View: s.buildView(pageState{Tab: tabNew, NewMode: newModeQuick}, locale)}, nil
 		}
 		nextState := pageState{Tab: tabBot, BotID: saved.ID, NewMode: st.NewMode}
 		reg, err := s.StartRegistration(ctx, RegisterStartOpts{
@@ -281,11 +282,11 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			EnableCalendar:    enableCalendar,
 		})
 		if err != nil {
-			return &wire.ActionResult{Toast: "发起飞书一键创建失败：" + err.Error(), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "发起飞书一键创建失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 		}
 		return &wire.ActionResult{
 			Toast: fmt.Sprintf("已为「%s」生成飞书授权链接，请打开链接完成确认（后台自动轮询上线）", saved.Name),
-			View:  s.buildView(nextState),
+			View:  s.buildView(nextState, locale),
 		}, nilWithUnused(reg)
 
 	case "start_register_bot":
@@ -295,7 +296,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
-			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st, locale)}, nil
 		}
 		nextState := pageState{Tab: tabBot, BotID: cfg.ID, NewMode: st.NewMode}
 		enableGroupAll := parseBoolFlag(r.Values["enable_group_all_msg"])
@@ -312,11 +313,11 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			EnableMeeting:     enableMeeting,
 			EnableCalendar:    enableCalendar,
 		}); err != nil {
-			return &wire.ActionResult{Toast: "发起飞书扫码绑定失败：" + err.Error(), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "发起飞书扫码绑定失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 		}
 		return &wire.ActionResult{
 			Toast: fmt.Sprintf("已为「%s」生成飞书授权链接，点击上方链接完成授权即可自动上线", cfg.Name),
-			View:  s.buildView(nextState),
+			View:  s.buildView(nextState, locale),
 		}, nil
 
 	case "check_register_bot":
@@ -330,18 +331,18 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		reg, ok, err := s.PollRegistrationOnce(ctx, botID)
 		if err != nil {
-			return &wire.ActionResult{Toast: "检查授权状态失败：" + err.Error(), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "检查授权状态失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 		}
 		if !ok {
-			return &wire.ActionResult{Toast: "没有正在进行的授权任务", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "没有正在进行的授权任务", View: s.buildView(nextState, locale)}, nil
 		}
 		switch reg.Status {
 		case store.RegStatusCompleted:
-			return &wire.ActionResult{Toast: fmt.Sprintf("授权完成！应用 %s 已绑定并启动连接", reg.AppID), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: fmt.Sprintf("授权完成！应用 %s 已绑定并启动连接", reg.AppID), View: s.buildView(nextState, locale)}, nil
 		case store.RegStatusPending:
-			return &wire.ActionResult{Toast: "仍在等待飞书端确认授权，后台会持续自动检查", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "仍在等待飞书端确认授权，后台会持续自动检查", View: s.buildView(nextState, locale)}, nil
 		default:
-			return &wire.ActionResult{Toast: "授权未完成：" + firstNonEmpty(reg.LastError, reg.Status), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "授权未完成：" + firstNonEmpty(reg.LastError, reg.Status), View: s.buildView(nextState, locale)}, nil
 		}
 
 	case "cancel_register_bot":
@@ -355,24 +356,24 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		removed, err := s.CancelRegistration(ctx, botID)
 		if err != nil {
-			return &wire.ActionResult{Toast: "取消创建失败：" + err.Error(), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "取消创建失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 		}
 		if !removed {
-			return &wire.ActionResult{Toast: "未找到待授权任务", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "未找到待授权任务", View: s.buildView(nextState, locale)}, nil
 		}
-		return &wire.ActionResult{Toast: "已取消机器人 " + botID + " 的飞书授权任务", View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "已取消机器人 " + botID + " 的飞书授权任务", View: s.buildView(nextState, locale)}, nil
 
 	case "retry_key":
 		if err := s.retryKeyRing(ctx); err != nil {
-			return &wire.ActionResult{Toast: s.tr(lockRetryFailedToast), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: lockText(locale, lockRetryFailedToast), View: s.buildView(st, locale)}, nil
 		}
 		switch s.keyNotice() {
 		case keyNoticeMissing:
-			return &wire.ActionResult{Toast: s.tr(lockRetryMissingToast), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: lockText(locale, lockRetryMissingToast), View: s.buildView(st, locale)}, nil
 		case keyNoticeInvalid:
-			return &wire.ActionResult{Toast: s.tr(lockRetryInvalidToast), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: lockText(locale, lockRetryInvalidToast), View: s.buildView(st, locale)}, nil
 		default:
-			return &wire.ActionResult{Toast: s.tr(lockRetryReadyToast), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: lockText(locale, lockRetryReadyToast), View: s.buildView(st, locale)}, nil
 		}
 
 	case "save_bot":
@@ -388,11 +389,11 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
-			return &wire.ActionResult{Toast: "未找到机器人", View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "未找到机器人", View: s.buildView(st, locale)}, nil
 		}
 		cfg.Enabled = !cfg.Enabled
 		if _, err := storeRef.UpsertBot(cfg); err != nil {
-			return &wire.ActionResult{Toast: "切换失败：" + err.Error(), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "切换失败：" + err.Error(), View: s.buildView(st, locale)}, nil
 		}
 		if !cfg.Enabled {
 			s.stopBotMeetings(cfg.ID)
@@ -403,13 +404,13 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if !cfg.Enabled {
 			actionLabel = "已停用"
 		}
-		return &wire.ActionResult{Toast: fmt.Sprintf("%s机器人「%s」", actionLabel, cfg.Name), View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: fmt.Sprintf("%s机器人「%s」", actionLabel, cfg.Name), View: s.buildView(nextState, locale)}, nil
 
 	case "toggle_meeting_auto_join":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
-			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st, locale)}, nil
 		}
 		cfg.Meeting.AutoJoin = !cfg.Meeting.AutoJoin
 		if cfg.Meeting.AutoJoin && !cfg.Meeting.AcceptInvites {
@@ -417,7 +418,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		saved, err := storeRef.UpsertBot(cfg)
 		if err != nil {
-			return &wire.ActionResult{Toast: "切换自动入会失败：" + err.Error(), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "切换自动入会失败：" + err.Error(), View: s.buildView(st, locale)}, nil
 		}
 		s.syncAllRunners()
 		nextState := pageState{Tab: tabBot, BotID: saved.ID, NewMode: st.NewMode, RuleID: st.RuleID}
@@ -425,41 +426,41 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			if !saved.Meeting.HasCalendarAuth() {
 				return &wire.ActionResult{
 					Toast: fmt.Sprintf("已为「%s」开启自动入会与自动接受会议邀请。请先点击「一键开通飞书会议能力 (tp=vc)」确认开通；支持由外部触发器或可选的飞书日历授权按规则自动入会。", saved.Name),
-					View:  s.buildView(nextState),
+					View:  s.buildView(nextState, locale),
 				}, nil
 			}
 			return &wire.ActionResult{
 				Toast: fmt.Sprintf("已为「%s」开启自动入会与自动接受会议邀请", saved.Name),
-				View:  s.buildView(nextState),
+				View:  s.buildView(nextState, locale),
 			}, nil
 		}
 		return &wire.ActionResult{
 			Toast: fmt.Sprintf("已为「%s」关闭自动入会（如需同时拒接会议邀请，可在下方会议配置中关闭）", saved.Name),
-			View:  s.buildView(nextState),
+			View:  s.buildView(nextState, locale),
 		}, nil
 
 	case "start_calendar_auth":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
-			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st, locale)}, nil
 		}
 		nextState := pageState{Tab: tabBot, BotID: cfg.ID, NewMode: st.NewMode, RuleID: st.RuleID}
 		if strings.TrimSpace(cfg.AppID) == "" || strings.TrimSpace(cfg.AppSecret) == "" {
 			return &wire.ActionResult{
 				Toast: "请先完成该机器人的飞书应用绑定（App ID 与 App Secret），再一键授权飞书日历。",
-				View:  s.buildView(nextState),
+				View:  s.buildView(nextState, locale),
 			}, nil
 		}
 		if _, err := s.StartCalendarAuth(ctx, cfg.ID); err != nil {
 			return &wire.ActionResult{
 				Toast: "发起飞书日历一键授权失败：" + err.Error(),
-				View:  s.buildView(nextState),
+				View:  s.buildView(nextState, locale),
 			}, nil
 		}
 		return &wire.ActionResult{
 			Toast: fmt.Sprintf("已为「%s」生成飞书日历授权链接，请打开链接扫码确认（后台自动轮询并保存加密令牌）", cfg.Name),
-			View:  s.buildView(nextState),
+			View:  s.buildView(nextState, locale),
 		}, nil
 
 	case "check_calendar_auth":
@@ -470,18 +471,18 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		auth, ok, err := s.PollCalendarAuthOnce(ctx, botID)
 		if err != nil {
-			return &wire.ActionResult{Toast: "检查日历授权失败：" + err.Error(), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "检查日历授权失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 		}
 		if !ok {
-			return &wire.ActionResult{Toast: "没有正在进行的飞书日历授权任务", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "没有正在进行的飞书日历授权任务", View: s.buildView(nextState, locale)}, nil
 		}
 		switch auth.Status {
 		case store.CalAuthStatusCompleted:
-			return &wire.ActionResult{Toast: "飞书日历授权成功！已加密保存令牌并支持自动刷新", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "飞书日历授权成功！已加密保存令牌并支持自动刷新", View: s.buildView(nextState, locale)}, nil
 		case store.CalAuthStatusPending:
-			return &wire.ActionResult{Toast: "仍在等待飞书端确认日历授权，后台会持续自动检查", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "仍在等待飞书端确认日历授权，后台会持续自动检查", View: s.buildView(nextState, locale)}, nil
 		default:
-			return &wire.ActionResult{Toast: "日历授权未完成：" + firstNonEmpty(auth.LastError, auth.Status), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "日历授权未完成：" + firstNonEmpty(auth.LastError, auth.Status), View: s.buildView(nextState, locale)}, nil
 		}
 
 	case "cancel_calendar_auth":
@@ -492,12 +493,12 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		removed, err := s.CancelCalendarAuth(ctx, botID)
 		if err != nil {
-			return &wire.ActionResult{Toast: "取消日历授权失败：" + err.Error(), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "取消日历授权失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 		}
 		if !removed {
-			return &wire.ActionResult{Toast: "未找到待处理的日历授权任务", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "未找到待处理的日历授权任务", View: s.buildView(nextState, locale)}, nil
 		}
-		return &wire.ActionResult{Toast: "已取消飞书日历授权任务", View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "已取消飞书日历授权任务", View: s.buildView(nextState, locale)}, nil
 
 	case "clear_calendar_auth":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
@@ -506,9 +507,9 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			nextState = pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: st.RuleID}
 		}
 		if err := s.ClearCalendarAuth(ctx, botID); err != nil {
-			return &wire.ActionResult{Toast: "清除日历授权失败：" + err.Error(), View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "清除日历授权失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 		}
-		return &wire.ActionResult{Toast: "已清除该机器人保存的飞书日历授权令牌", View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "已清除该机器人保存的飞书日历授权令牌", View: s.buildView(nextState, locale)}, nil
 
 	case "delete_bot":
 		botID := strings.TrimSpace(r.Values["bot_id"])
@@ -520,10 +521,10 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		s.stopBotMeetings(botID)
 		deleted, err := storeRef.DeleteBot(botID)
 		if err != nil {
-			return &wire.ActionResult{Toast: "删除失败：" + err.Error(), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "删除失败：" + err.Error(), View: s.buildView(st, locale)}, nil
 		}
 		if !deleted {
-			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st, locale)}, nil
 		}
 		s.syncAllRunners()
 		// Choose the next remaining bot or fall back to plugin settings.
@@ -536,13 +537,13 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 				nextState = pageState{Tab: tabSettings, NewMode: st.NewMode}
 			}
 		}
-		return &wire.ActionResult{Toast: "已删除机器人 " + botID, View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "已删除机器人 " + botID, View: s.buildView(nextState, locale)}, nil
 
 	case "edit_rule":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 		ruleID := strings.TrimSpace(r.Values["rule_id"])
 		nextState := pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: ruleID}
-		return &wire.ActionResult{View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{View: s.buildView(nextState, locale)}, nil
 
 	case "save_rule":
 		return s.handleSaveRule(r, st)
@@ -552,7 +553,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		ruleID := strings.TrimSpace(r.Values["rule_id"])
 		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
-			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st, locale)}, nil
 		}
 		var target *store.TriggerRule
 		for i := range cfg.Rules {
@@ -564,10 +565,10 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			}
 		}
 		if target == nil {
-			return &wire.ActionResult{Toast: "未找到规则 " + ruleID, View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode})}, nil
+			return &wire.ActionResult{Toast: "未找到规则 " + ruleID, View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode}, locale)}, nil
 		}
 		if _, err := storeRef.UpsertRule(botID, *target, false); err != nil {
-			return &wire.ActionResult{Toast: "切换规则失败：" + err.Error(), View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode})}, nil
+			return &wire.ActionResult{Toast: "切换规则失败：" + err.Error(), View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode}, locale)}, nil
 		}
 		s.syncAllRunners()
 		label := "已启用规则 "
@@ -576,17 +577,17 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		return &wire.ActionResult{
 			Toast: label + target.ID,
-			View:  s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: st.RuleID}),
+			View:  s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: st.RuleID}, locale),
 		}, nil
 
 	case "delete_rule":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 		ruleID := strings.TrimSpace(r.Values["rule_id"])
 		if botID == "" || ruleID == "" {
-			return &wire.ActionResult{Toast: "缺少机器人或规则 ID", View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "缺少机器人或规则 ID", View: s.buildView(st, locale)}, nil
 		}
 		if _, err := storeRef.UpsertRule(botID, store.TriggerRule{ID: ruleID}, true); err != nil {
-			return &wire.ActionResult{Toast: "删除规则失败：" + err.Error(), View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode})}, nil
+			return &wire.ActionResult{Toast: "删除规则失败：" + err.Error(), View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode}, locale)}, nil
 		}
 		s.syncAllRunners()
 		nextRuleID := st.RuleID
@@ -595,38 +596,39 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		return &wire.ActionResult{
 			Toast: "已删除规则 " + ruleID,
-			View:  s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: nextRuleID}),
+			View:  s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode, RuleID: nextRuleID}, locale),
 		}, nil
 
 	case "scan_meetings":
 		if mgr == nil {
-			return &wire.ActionResult{Toast: "会议管理器尚未就绪", View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "会议管理器尚未就绪", View: s.buildView(st, locale)}, nil
 		}
 		sum := mgr.ScanAutoJoinWithSummary(ctx, storeRef.ListBots(), s.clientFor)
-		return &wire.ActionResult{Toast: formatScanMeetingsToast(sum), View: s.buildView(st)}, nil
+		return &wire.ActionResult{Toast: formatScanMeetingsToast(sum), View: s.buildView(st, locale)}, nil
 
 	case "leave_meeting":
 		if mgr == nil {
-			return &wire.ActionResult{Toast: "会议管理器尚未就绪", View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "会议管理器尚未就绪", View: s.buildView(st, locale)}, nil
 		}
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 		meetingID := strings.TrimSpace(r.Values["meeting_id"])
 		if botID == "" {
-			return &wire.ActionResult{Toast: "缺少机器人 ID，无法退出会议", View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "缺少机器人 ID，无法退出会议", View: s.buildView(st, locale)}, nil
 		}
 		if meetingID == "" {
-			return &wire.ActionResult{Toast: "缺少会议 ID，无法精确退出会议", View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "缺少会议 ID，无法精确退出会议", View: s.buildView(st, locale)}, nil
 		}
 		if err := mgr.Leave(ctx, botID, meetingID); err != nil {
-			return &wire.ActionResult{Toast: "退出会议失败：" + err.Error(), View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "退出会议失败：" + err.Error(), View: s.buildView(st, locale)}, nil
 		}
-		return &wire.ActionResult{Toast: fmt.Sprintf("已请求机器人 %s 退出会议 %s", botID, meetingID), View: s.buildView(st)}, nil
+		return &wire.ActionResult{Toast: fmt.Sprintf("已请求机器人 %s 退出会议 %s", botID, meetingID), View: s.buildView(st, locale)}, nil
 	}
 
-	return &wire.ActionResult{View: s.buildView(st)}, nil
+	return &wire.ActionResult{View: s.buildView(st, locale)}, nil
 }
 
 func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.ActionResult, error) {
+	locale := uiLocale(r)
 	storeRef, _, _ := s.snapshotDeps()
 	if storeRef == nil {
 		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
@@ -636,7 +638,7 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 		botID = st.BotID
 	}
 	if botID == "" {
-		return &wire.ActionResult{Toast: "请填写 Bot ID", View: s.buildView(st)}, nil
+		return &wire.ActionResult{Toast: "请填写 Bot ID", View: s.buildView(st, locale)}, nil
 	}
 	oldCfg, exists := storeRef.GetBot(botID)
 	cfg := oldCfg
@@ -693,18 +695,18 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 	}
 
 	if err := applyMeetingValues(&cfg.Meeting, r.Values, exists, st.Tab == tabBot); err != nil {
-		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st)}, nil
+		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st, locale)}, nil
 	}
 	appSecretEntered := strings.TrimSpace(r.Values["app_secret"]) != ""
 	calendarTokenEntered := strings.TrimSpace(r.Values["meeting_calendar_user_token"]) != ""
 	if (appSecretEntered || calendarTokenEntered) && !storeRef.HasKeyRing() {
 		if err := s.ensureKeyRing(ctx, true); err != nil {
-			return &wire.ActionResult{Toast: "保存失败：暂时无法取得加密钥匙，请稍后重试", View: s.buildView(st)}, nil
+			return &wire.ActionResult{Toast: "保存失败：暂时无法取得加密钥匙，请稍后重试", View: s.buildView(st, locale)}, nil
 		}
 	}
 	saved, err := storeRef.UpsertBot(cfg)
 	if err != nil {
-		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st)}, nil
+		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st, locale)}, nil
 	}
 	if exists && (strings.TrimSpace(oldCfg.AppID) != strings.TrimSpace(saved.AppID) ||
 		strings.TrimSpace(oldCfg.AppSecret) != strings.TrimSpace(saved.AppSecret) ||
@@ -712,11 +714,15 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 		s.stopBotMeetings(saved.ID)
 	}
 	s.syncAllRunners()
+	if appSecretEntered || calendarTokenEntered {
+		s.startRecoveryLoops(storeRef)
+	}
 	nextState := pageState{Tab: tabBot, BotID: saved.ID, NewMode: st.NewMode, RuleID: st.RuleID}
-	return &wire.ActionResult{Toast: "已保存机器人 " + saved.Name, View: s.buildView(nextState)}, nil
+	return &wire.ActionResult{Toast: "已保存机器人 " + saved.Name, View: s.buildView(nextState, locale)}, nil
 }
 
 func (s *Service) handleSaveBotMeeting(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.ActionResult, error) {
+	locale := uiLocale(r)
 	storeRef, _, _ := s.snapshotDeps()
 	if storeRef == nil {
 		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
@@ -724,24 +730,27 @@ func (s *Service) handleSaveBotMeeting(ctx context.Context, r *ext.UIRequest, st
 	botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 	cfg, ok := storeRef.GetBot(botID)
 	if !ok {
-		return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+		return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st, locale)}, nil
 	}
 	nextState := pageState{Tab: tabBot, BotID: cfg.ID, NewMode: st.NewMode, RuleID: st.RuleID}
 	if err := applyMeetingValues(&cfg.Meeting, r.Values, true, true); err != nil {
-		return &wire.ActionResult{Toast: "保存会议配置失败：" + err.Error(), View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "保存会议配置失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 	}
 	calendarTokenEntered := strings.TrimSpace(r.Values["meeting_calendar_user_token"]) != ""
 	if calendarTokenEntered && !storeRef.HasKeyRing() {
 		if err := s.ensureKeyRing(ctx, true); err != nil {
-			return &wire.ActionResult{Toast: "保存失败：暂时无法取得加密钥匙，请稍后重试", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "保存失败：暂时无法取得加密钥匙，请稍后重试", View: s.buildView(nextState, locale)}, nil
 		}
 	}
 	saved, err := storeRef.UpsertBot(cfg)
 	if err != nil {
-		return &wire.ActionResult{Toast: "保存会议配置失败：" + err.Error(), View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "保存会议配置失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 	}
 	s.syncAllRunners()
-	return &wire.ActionResult{Toast: "已保存「" + saved.Name + "」的飞书会议配置", View: s.buildView(nextState)}, nil
+	if calendarTokenEntered {
+		s.startRecoveryLoops(storeRef)
+	}
+	return &wire.ActionResult{Toast: "已保存「" + saved.Name + "」的飞书会议配置", View: s.buildView(nextState, locale)}, nil
 }
 
 // applyMeetingValues updates m from submitted UI values.
@@ -853,6 +862,7 @@ func applyMeetingValues(m *store.MeetingConfig, values map[string]string, exists
 }
 
 func (s *Service) handleSaveRule(r *ext.UIRequest, st pageState) (*wire.ActionResult, error) {
+	locale := uiLocale(r)
 	storeRef, _, _ := s.snapshotDeps()
 	if storeRef == nil {
 		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
@@ -860,19 +870,19 @@ func (s *Service) handleSaveRule(r *ext.UIRequest, st pageState) (*wire.ActionRe
 	botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 	cfg, ok := storeRef.GetBot(botID)
 	if !ok {
-		return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
+		return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st, locale)}, nil
 	}
 	nextState := pageState{Tab: tabBot, BotID: cfg.ID, NewMode: st.NewMode, RuleID: st.RuleID}
 
 	ruleID := strings.TrimSpace(r.Values["rule_id"])
 	if ruleID == "" {
-		return &wire.ActionResult{Toast: "请填写规则 ID", View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "请填写规则 ID", View: s.buildView(nextState, locale)}, nil
 	}
 	cooldown := 0
 	if raw := strings.TrimSpace(r.Values["rule_cooldown_sec"]); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 || n > 86400 {
-			return &wire.ActionResult{Toast: "保存规则失败：冷却秒数必须为 0~86400 的整数", View: s.buildView(nextState)}, nil
+			return &wire.ActionResult{Toast: "保存规则失败：冷却秒数必须为 0~86400 的整数", View: s.buildView(nextState, locale)}, nil
 		}
 		cooldown = n
 	}
@@ -907,13 +917,13 @@ func (s *Service) handleSaveRule(r *ext.UIRequest, st pageState) (*wire.ActionRe
 		rule.ChatID = store.WildcardChatID
 	}
 	if _, err := storeRef.UpsertRule(cfg.ID, rule, false); err != nil {
-		return &wire.ActionResult{Toast: "保存规则失败：" + err.Error(), View: s.buildView(nextState)}, nil
+		return &wire.ActionResult{Toast: "保存规则失败：" + err.Error(), View: s.buildView(nextState, locale)}, nil
 	}
 	s.syncAllRunners()
 	nextState.RuleID = ""
 	return &wire.ActionResult{
 		Toast: fmt.Sprintf("已保存规则「%s」", firstNonEmpty(rule.Name, rule.ID)),
-		View:  s.buildView(nextState),
+		View:  s.buildView(nextState, locale),
 	}, nil
 }
 
@@ -976,7 +986,7 @@ func (s *Service) botStatus(storeRef *store.Store, b store.BotConfig, reg store.
 	return "连接中", wire.ToneCaution
 }
 
-func (s *Service) buildView(rawState pageState) *wire.View {
+func (s *Service) buildView(rawState pageState, locale string) *wire.View {
 	storeRef, _, _ := s.snapshotDeps()
 	if storeRef == nil {
 		return &wire.View{
@@ -1010,7 +1020,7 @@ func (s *Service) buildView(rawState pageState) *wire.View {
 	case tabBot:
 		if b, ok := storeRef.GetBot(st.BotID); ok {
 			reg, hasReg := regByBot[b.ID]
-			mainSections = s.renderBotMain(storeRef, now, st, b, reg, hasReg)
+			mainSections = s.renderBotMain(storeRef, now, st, b, reg, hasReg, locale)
 		} else {
 			st = pageState{Tab: tabSettings, NewMode: st.NewMode}
 			sideSections = s.renderSidePane(storeRef, st, bots, regByBot)
@@ -1022,7 +1032,7 @@ func (s *Service) buildView(rawState pageState) *wire.View {
 		mainSections = s.renderSettingsMain(storeRef, now, settings, bots, regs, regByBot)
 	}
 
-	if notice := s.renderKeyNoticeSection(storeRef); notice != nil {
+	if notice := s.renderKeyNoticeSection(locale, storeRef); notice != nil {
 		mainSections = append([]wire.Section{*notice}, mainSections...)
 	}
 
@@ -1269,7 +1279,7 @@ func (s *Service) renderSidePane(storeRef *store.Store, st pageState, bots []sto
 // the managed key is missing, temporarily unavailable, or mismatched. It never
 // offers to create a replacement key: the owner reconnects retained data or
 // explicitly re-enters credentials.
-func (s *Service) renderKeyNoticeSection(storeRef *store.Store) *wire.Section {
+func (s *Service) renderKeyNoticeSection(locale string, storeRef *store.Store) *wire.Section {
 	if storeRef == nil || !storeRef.HasLockedCiphertext() {
 		return nil
 	}
@@ -1277,14 +1287,14 @@ func (s *Service) renderKeyNoticeSection(storeRef *store.Store) *wire.Section {
 	var body string
 	switch s.keyNotice() {
 	case keyNoticeUnavailable:
-		title = s.tr(lockBannerUnavailTitle)
-		body = s.tr(lockBannerUnavailBody)
+		title = lockText(locale, lockBannerUnavailTitle)
+		body = lockText(locale, lockBannerUnavailBody)
 	case keyNoticeInvalid:
-		title = s.tr(lockBannerInvalidTitle)
-		body = s.tr(lockBannerInvalidBody)
+		title = lockText(locale, lockBannerInvalidTitle)
+		body = lockText(locale, lockBannerInvalidBody)
 	default:
-		title = s.tr(lockBannerMissingTitle)
-		body = s.tr(lockBannerMissingBody)
+		title = lockText(locale, lockBannerMissingTitle)
+		body = lockText(locale, lockBannerMissingBody)
 	}
 	return &wire.Section{
 		Key:   "key-lock-notice",
@@ -1292,7 +1302,7 @@ func (s *Service) renderKeyNoticeSection(storeRef *store.Store) *wire.Section {
 		Title: title,
 		Items: []wire.Component{
 			{Type: wire.ComponentText, Style: wire.TextStyleBody, Key: "key-lock-text", Text: body},
-			{Type: wire.ComponentButton, Key: "key-lock-retry", Title: s.tr(lockRetryButton), Action: &wire.Action{ID: "retry_key"}},
+			{Type: wire.ComponentButton, Key: "key-lock-retry", Title: lockText(locale, lockRetryButton), Action: &wire.Action{ID: "retry_key"}},
 		},
 	}
 }
@@ -1632,6 +1642,7 @@ func (s *Service) renderBotMain(
 	b store.BotConfig,
 	reg store.PendingRegistration,
 	hasReg bool,
+	locale string,
 ) []wire.Section {
 	statusText, statusTone := s.botStatus(storeRef, b, reg, hasReg)
 	missingCreds := strings.TrimSpace(b.AppID) == "" || strings.TrimSpace(b.AppSecret) == ""
@@ -1688,7 +1699,7 @@ func (s *Service) renderBotMain(
 	botLocked := storeRef.BotLocked(b.ID)
 	regRestartConfirm := ""
 	if botLocked {
-		regRestartConfirm = s.tr(lockRegRestartConfirm)
+		regRestartConfirm = lockText(locale, lockRegRestartConfirm)
 	}
 	overviewItems := []wire.Component{
 		{
@@ -1726,12 +1737,12 @@ func (s *Service) renderBotMain(
 			Type:  wire.ComponentText,
 			Key:   "bot-locked-hint-" + b.ID,
 			Style: wire.TextStyleSecondary,
-			Text:  s.botLockedHint(),
+			Text:  botLockedHint(locale, s.keyNotice()),
 		})
 	}
 	deleteConfirm := "确认删除机器人 " + firstNonEmpty(b.Name, b.ID) + " 及其加密凭据与会话路由吗？"
 	if botLocked {
-		deleteConfirm = s.tr(lockDeleteConfirm, firstNonEmpty(b.Name, b.ID))
+		deleteConfirm = lockText(locale, lockDeleteConfirm, firstNonEmpty(b.Name, b.ID))
 	}
 	overviewItems = append(overviewItems, wire.Component{
 		Type:  wire.ComponentButton,
@@ -1805,7 +1816,7 @@ func (s *Service) renderBotMain(
 					Key:    "reg-cancel-" + reg.BotID,
 					Title:  "取消创建",
 					Role:   "destructive",
-					Action: &wire.Action{ID: "cancel_register_bot", Confirm: s.lockAwareConfirm(storeRef.BotLocked(b.ID), "确认取消该机器人的飞书授权任务吗？", lockRegCancelConfirm), Values: map[string]string{"bot_id": reg.BotID}},
+					Action: &wire.Action{ID: "cancel_register_bot", Confirm: lockAwareConfirm(locale, storeRef.BotLocked(b.ID), "确认取消该机器人的飞书授权任务吗？", lockRegCancelConfirm), Values: map[string]string{"bot_id": reg.BotID}},
 				},
 			)
 		} else {
@@ -1840,7 +1851,7 @@ func (s *Service) renderBotMain(
 			}
 			clearRegAction := &wire.Action{ID: "cancel_register_bot", Values: map[string]string{"bot_id": reg.BotID}}
 			if storeRef.BotLocked(b.ID) {
-				clearRegAction.Confirm = s.tr(lockRegCancelConfirm)
+				clearRegAction.Confirm = lockText(locale, lockRegCancelConfirm)
 			}
 			regItems = append(regItems, wire.Component{
 				Type:   wire.ComponentButton,
@@ -1907,7 +1918,7 @@ func (s *Service) renderBotMain(
 	sections = append(sections, s.renderBotRulesSection(b, st.RuleID))
 
 	// 5. Per-bot Feishu meeting configuration & history.
-	sections = append(sections, s.renderBotMeetingConfigSection(now, b, calAuth, hasCalAuthRec))
+	sections = append(sections, s.renderBotMeetingConfigSection(now, b, calAuth, hasCalAuthRec, locale))
 	sections = append(sections, s.renderMeetingsSection(storeRef, "bot-meetings-"+b.ID, "本机器人参会记录", b.ID, false))
 
 	return sections
@@ -2075,6 +2086,7 @@ func (s *Service) renderBotMeetingConfigSection(
 	b store.BotConfig,
 	calAuth store.PendingCalendarAuth,
 	hasCalAuthRec bool,
+	locale string,
 ) wire.Section {
 	m := b.Meeting
 	calLocked := store.BotCredentialsLocked(b) ||
@@ -2140,7 +2152,7 @@ func (s *Service) renderBotMeetingConfigSection(
 			Key:    "btn-cal-scope-upgrade-" + b.ID,
 			Title:  "为应用追加日历权限（重新授权）",
 			Role:   "normal",
-			Action: &wire.Action{ID: "start_register_bot", Confirm: s.lockAwareConfirm(calLocked, "", lockRegRestartConfirm), Values: map[string]string{"bot_id": b.ID, "enable_calendar": "true"}},
+			Action: &wire.Action{ID: "start_register_bot", Confirm: lockAwareConfirm(locale, calLocked, "", lockRegRestartConfirm), Values: map[string]string{"bot_id": b.ID, "enable_calendar": "true"}},
 		},
 	)
 
@@ -2170,7 +2182,7 @@ func (s *Service) renderBotMeetingConfigSection(
 				Key:    "btn-cal-auth-cancel-" + b.ID,
 				Title:  "取消日历授权",
 				Role:   "destructive",
-				Action: &wire.Action{ID: "cancel_calendar_auth", Confirm: s.lockAwareConfirm(calLocked, "确认取消当前的飞书日历授权任务吗？", lockCalCancelConfirm), Values: map[string]string{"bot_id": b.ID}},
+				Action: &wire.Action{ID: "cancel_calendar_auth", Confirm: lockAwareConfirm(locale, calLocked, "确认取消当前的飞书日历授权任务吗？", lockCalCancelConfirm), Values: map[string]string{"bot_id": b.ID}},
 			},
 		)
 	}
@@ -2182,7 +2194,7 @@ func (s *Service) renderBotMeetingConfigSection(
 			Role:  "destructive",
 			Action: &wire.Action{
 				ID:      "clear_calendar_auth",
-				Confirm: s.lockAwareConfirm(calLocked, "确认清除该机器人已保存的飞书日历授权令牌吗？", lockCalClearConfirm),
+				Confirm: lockAwareConfirm(locale, calLocked, "确认清除该机器人已保存的飞书日历授权令牌吗？", lockCalClearConfirm),
 				Values:  map[string]string{"bot_id": b.ID},
 			},
 		})

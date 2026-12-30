@@ -213,7 +213,7 @@ func TestMCPMeetingTranscriptToolAndUIRendering(t *testing.T) {
 
 	// 8. UI rendering: verify meetings section displays status, lines count, summary indicator,
 	// redacted error hint, and passes all split-layout assertions (no Collapsible sections).
-	settingsView := svc.buildView(pageState{Tab: tabSettings})
+	settingsView := svc.buildView(pageState{Tab: tabSettings}, "zh")
 	assertValidSplitView(t, settingsView)
 
 	row1 := findComponentByKey(settingsView, "settings-meetings-mt-mt_first")
@@ -242,7 +242,7 @@ func TestMCPMeetingTranscriptToolAndUIRendering(t *testing.T) {
 	}
 
 	// Also verify per-bot tab view passes layout validation.
-	botView := svc.buildView(pageState{Tab: tabBot, BotID: "bot-b"})
+	botView := svc.buildView(pageState{Tab: tabBot, BotID: "bot-b"}, "zh")
 	assertValidSplitView(t, botView)
 	if findComponentByKey(botView, "bot-meetings-bot-b-mt-mt_second") == nil {
 		t.Fatal("missing per-bot meeting row on bot-b tab")

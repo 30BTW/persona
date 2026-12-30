@@ -219,8 +219,8 @@ func TestPendingRegistrationSealingRedactionAndQuarantine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !goodStore.HasSealedSecrets() {
-		t.Fatal("expected HasSealedSecrets to detect sealed pending registration")
+	if !goodStore.HasCredentials() {
+		t.Fatal("expected HasCredentials to detect sealed pending registration")
 	}
 	if err := goodStore.SetKeyRing(kr); err != nil {
 		t.Fatalf("SetKeyRing failed: %v", err)
@@ -323,8 +323,8 @@ func TestCalendarRefreshTokenAndPendingCalendarAuthSealingAndRedaction(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !goodStore.HasSealedSecrets() {
-		t.Fatal("expected HasSealedSecrets=true")
+	if !goodStore.HasCredentials() {
+		t.Fatal("expected HasCredentials=true")
 	}
 	if err := goodStore.SetKeyRing(kr); err != nil {
 		t.Fatalf("SetKeyRing failed: %v", err)

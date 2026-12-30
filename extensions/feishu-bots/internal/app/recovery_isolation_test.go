@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/feishu"
+	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/meeting"
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/store"
 )
 
@@ -76,8 +77,10 @@ func TestRecoveryIsolationOneLockedBot(t *testing.T) {
 	if err := st.SetKeyRing(krB); err == nil {
 		t.Fatal("expected b2 quarantine error")
 	}
-	if bots := recoverableIDs(st); len(bots) != 1 || bots[0] != "b1" {
-		t.Fatalf("only b1 should be recoverable, got %v", bots)
+	// Recovery passes the full bot list; the meeting manager skips locked
+	// records itself (covered in meeting recovery tests).
+	if len(st.ListBots()) != 2 {
+		t.Fatalf("expected full bot list to be passed, got %d", len(st.ListBots()))
 	}
 	b2RegBefore := readRegistrationCipher(t, dir, "b2")
 
@@ -90,12 +93,16 @@ func TestRecoveryIsolationOneLockedBot(t *testing.T) {
 	defer cancel()
 	svc := New("0.0.0", nil).
 		WithRegistrar(feishu.NewRegistrar().WithHost(localAPI.URL)).
-		WithUserOAuth(feishu.NewUserOAuthClient().WithHosts(localAPI.URL, localAPI.URL))
+		WithUserOAuth(feishu.NewUserOAuthClient().WithHosts(localAPI.URL, localAPI.URL)).
+		WithFeishuClientFactory(func(appID, appSecret, domain string) *feishu.Client {
+			return feishu.NewClient(appID, appSecret, domain).WithBaseURL(localAPI.URL)
+		})
 	svc.store = st
+	svc.meeting = meeting.NewManager(st, nil, nil)
 	svc.ctx = ctx
 
-	svc.resumePendingRegistrations()
-	svc.resumePendingCalendarAuths()
+	// This is the same unlock entry Re-check key uses after a partial unlock.
+	svc.afterKeyRingLoaded(st)
 
 	if _, ok := svc.regPollers["b1"]; !ok {
 		t.Fatal("usable b1 registration poller should resume")
@@ -128,15 +135,6 @@ func TestRecoveryIsolationOneLockedBot(t *testing.T) {
 	if state.Registrations["b2"].DeviceCode == "" || state.Registrations["b2"].DeviceCode == "old-reg-device" {
 		t.Fatalf("b2 ciphertext must stay sealed on disk: %+v", state.Registrations["b2"])
 	}
-}
-
-func recoverableIDs(st *store.Store) []string {
-	svc := New("0.0.0", nil)
-	var ids []string
-	for _, b := range svc.recoverableBots(st) {
-		ids = append(ids, b.ID)
-	}
-	return ids
 }
 
 func readRegistrationCipher(t *testing.T, dir, botID string) string {

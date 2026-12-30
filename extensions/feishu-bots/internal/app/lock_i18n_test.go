@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/store"
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 func seedLockedViewStore(t *testing.T) (*store.Store, string) {
@@ -38,9 +40,9 @@ func seedLockedViewStore(t *testing.T) (*store.Store, string) {
 	return locked, dir
 }
 
-func viewText(t *testing.T, svc *Service, tab string) string {
+func viewText(t *testing.T, svc *Service, tab, locale string) string {
 	t.Helper()
-	view := svc.buildView(pageState{Tab: tab, BotID: "b1"})
+	view := svc.buildView(pageState{Tab: tab, BotID: "b1"}, locale)
 	if view == nil {
 		t.Fatal("nil view")
 	}
@@ -66,8 +68,7 @@ func TestLockedBannerAndDeleteConfirmAreTrilingual(t *testing.T) {
 		"ja": {"古いボットは残っています", "復元できません"},
 	}
 	for lang, want := range cases {
-		svc.locale = lang
-		text := viewText(t, svc, tabBot)
+		text := viewText(t, svc, tabBot, lang)
 		if !strings.Contains(text, want.banner) {
 			t.Fatalf("[%s] missing banner %q in view", lang, want.banner)
 		}
@@ -89,8 +90,7 @@ func TestUnlockedDeleteConfirmTextUnchanged(t *testing.T) {
 	}
 	svc := New("0.0.0", nil)
 	svc.store = locked
-	svc.locale = "zh"
-	text := viewText(t, svc, tabBot)
+	text := viewText(t, svc, tabBot, "zh")
 	want := "确认删除机器人 Bot b1 及其加密凭据与会话路由吗？"
 	if !strings.Contains(text, want) {
 		t.Fatalf("unlocked delete confirm changed; expected %q, view=%s", want, text)
@@ -185,8 +185,7 @@ func TestLockedCalendarConfirmations(t *testing.T) {
 	b, _ := locked.GetBot("b1")
 	auth, _ := locked.GetCalendarAuth("b1")
 	svc := New("0.0.0", nil)
-	svc.locale = "zh"
-	section := svc.renderBotMeetingConfigSection(time.Now(), b, auth, true)
+	section := svc.renderBotMeetingConfigSection(time.Now(), b, auth, true, "zh")
 	raw, _ := json.Marshal(section)
 	text := string(raw)
 	if !strings.Contains(text, "取消日历授权") || !strings.Contains(text, "不能恢复") {
@@ -194,5 +193,39 @@ func TestLockedCalendarConfirmations(t *testing.T) {
 	}
 	if !strings.Contains(text, "清除已保存日历授权") || !strings.Contains(text, "不能恢复") {
 		t.Fatalf("clear calendar tokens must carry locked confirm: %s", text)
+	}
+}
+
+func TestUILocaleIsPerRequest(t *testing.T) {
+	locked, _ := seedLockedViewStore(t)
+	svc := New("0.0.0", nil)
+	svc.store = locked
+	svc.setKeyNotice(keyNoticeMissing)
+
+	want := map[string]string{
+		"en": "The old bots and their settings are still here",
+		"ja": "以前のボットと設定は残っています",
+	}
+	for locale, phrase := range want {
+		req := &ext.UIRequest{UIParams: wire.UIParams{Locale: locale}}
+		view, err := svc.renderUI(context.Background(), req)
+		if err != nil {
+			t.Fatalf("render %s: %v", locale, err)
+		}
+		raw, _ := json.Marshal(view)
+		if !strings.Contains(string(raw), phrase) {
+			t.Fatalf("request locale %s did not select its copy", locale)
+		}
+	}
+
+	// A second request in Chinese must not inherit the previous language.
+	req := &ext.UIRequest{UIParams: wire.UIParams{Locale: "zh-Hans-CN"}}
+	view, err := svc.renderUI(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(view)
+	if !strings.Contains(string(raw), "旧机器人和配置都还在") {
+		t.Fatalf("zh request did not use Chinese copy: %s", raw)
 	}
 }

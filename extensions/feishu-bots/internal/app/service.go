@@ -59,12 +59,6 @@ type Service struct {
 	// "" (usable or no ciphertext), keyNoticeMissing (no managed key),
 	// keyNoticeUnavailable (hub read failed, retry later) or keyNoticeInvalid.
 	keyNoticeState string
-	// locale is the hub request language for extension-rendered new strings;
-	// empty defaults to Simplified Chinese, the plugin's base language.
-	locale string
-	// recoveryStarted guards the one-shot startup recovery goroutines across
-	// Init and an owner-triggered key retry.
-	recoveryStarted bool
 }
 
 const (
@@ -361,6 +355,21 @@ func (s *Service) initReadKeyRing(ctx context.Context, st *store.Store, extHub *
 	s.attachKeyRing(st, kr)
 }
 
+// initEnsureKeyRing provisions the managed key for legacy plaintext-only
+// credentials and migrates them to ciphertext. It is never used when sealed
+// ciphertext already exists.
+func (s *Service) initEnsureKeyRing(ctx context.Context, st *store.Store, extHub *ext.Hub) {
+	kr, err := store.EnsureKeyRing(ctx, hubSecretAdapter{secrets: extHub.Secrets()}, "")
+	if err != nil {
+		s.logf("feishu-bots: provision managed key failed: %v", err)
+		s.setKeyNotice(keyNoticeUnavailable)
+		return
+	}
+	if kr != nil {
+		s.attachKeyRing(st, kr)
+	}
+}
+
 func (s *Service) keyNotice() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -404,44 +413,21 @@ func (s *Service) retryKeyRing(ctx context.Context) error {
 	return nil
 }
 
-// startRecoveryLoops runs the one-shot startup recovery that mutates state
-// (expiring stale pending flows, resuming pollers and meeting recovery). It is
-// withheld while ciphertext is locked so a reinstalled space stays pristine
-// for the host's restore transaction; a successful key retry starts it.
+// startRecoveryLoops resumes meetings, registrations and calendar auth. It is
+// safe to run again after every successful key unlock: poller starts replace
+// the previous handle per bot, and meeting recovery skips records already
+// running and leaves locked bots' records untouched.
 func (s *Service) startRecoveryLoops(st *store.Store) {
 	s.mu.Lock()
-	if s.recoveryStarted {
-		s.mu.Unlock()
-		return
-	}
-	s.recoveryStarted = true
 	runCtx := s.ctx
 	mgr := s.meeting
 	s.mu.Unlock()
 	if runCtx == nil || st == nil || mgr == nil {
 		return
 	}
-	go mgr.RecoverActiveMeetings(runCtx, s.recoverableBots(st), s.clientFor)
+	go mgr.RecoverActiveMeetings(runCtx, st.ListBots(), s.clientFor)
 	s.resumePendingRegistrations()
 	s.resumePendingCalendarAuths()
-}
-
-// recoverableBots returns bots whose credentials open with the loaded key.
-// Locked bots are excluded from meeting recovery so one locked bot cannot
-// block recovery of the others.
-func (s *Service) recoverableBots(st *store.Store) []store.BotConfig {
-	if st == nil {
-		return nil
-	}
-	bots := st.ListBots()
-	out := make([]store.BotConfig, 0, len(bots))
-	for _, b := range bots {
-		if b.AppID == "" || b.AppSecret == "" || store.IsSealed(b.AppSecret) || st.BotSecretError(b.ID) != "" {
-			continue
-		}
-		out = append(out, b)
-	}
-	return out
 }
 
 // Program wires the Service into Persona's official Go extension SDK.
@@ -493,21 +479,24 @@ func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[
 	if fallbackKey == "" {
 		fallbackKey = ext.Env().Secrets[store.SecretKeyName]
 	}
-	// A valid owner-entered key takes precedence. Otherwise read the hub-managed
-	// key strictly read-only when credentials exist: missing key and a failed
-	// read are distinct states, and neither may provision a replacement while
-	// ciphertext is on disk (the retained space must stay pristine for restore).
-	if kr, kerr := store.NewKeyRing(fallbackKey); kerr == nil {
-		s.attachKeyRing(st, kr)
-	} else if strings.TrimSpace(fallbackKey) != "" {
-		s.logf("feishu-bots: invalid bot_secrets_key: %v", kerr)
-		if st.HasSealedSecrets() && extHub != nil {
-			s.initReadKeyRing(ctx, st, extHub)
-		} else {
-			s.setKeyNotice(keyNoticeInvalid)
-		}
-	} else if st.HasSealedSecrets() && extHub != nil {
+	// A valid owner-entered key takes precedence. Otherwise the decision is
+	// based on real ciphertext: any sealed credential means the managed key is
+	// only read (a missing key and a failed read stay distinct and never
+	// provision a replacement while the retained space must stay pristine).
+	// Legacy plaintext-only credentials still get a managed key provisioned and
+	// migrated to ciphertext, as before this change.
+	hasCiphertext := st.HasLockedCiphertext()
+	hasCredentials := st.HasCredentials()
+	manualKR, manualErr := store.NewKeyRing(fallbackKey)
+	switch {
+	case manualErr == nil:
+		s.attachKeyRing(st, manualKR)
+	case hasCiphertext && extHub != nil:
 		s.initReadKeyRing(ctx, st, extHub)
+	case !hasCiphertext && hasCredentials && extHub != nil:
+		s.initEnsureKeyRing(ctx, st, extHub)
+	case strings.TrimSpace(fallbackKey) != "":
+		s.setKeyNotice(keyNoticeInvalid)
 	}
 
 	if hubURL == "" || hubToken == "" {
@@ -554,10 +543,6 @@ func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[
 	s.store = st
 	s.hub = hc
 	s.meeting = mgr
-	if in != nil {
-		s.locale = strings.ToLower(strings.TrimSpace(in.Hub.Locale))
-	}
-	s.recoveryStarted = false
 	s.mu.Unlock()
 
 	s.syncAllRunners()

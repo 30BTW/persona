@@ -531,3 +531,82 @@ func TestLockedRegistrationBeginFailureDoesNotMintKey(t *testing.T) {
 		t.Fatal("failed registration begin rewrote state.json")
 	}
 }
+
+func writeRawState(t *testing.T, dir string, mutate func(map[string]any)) {
+	t.Helper()
+	path := dir + "/state.json"
+	var state map[string]any
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &state); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		state = map[string]any{}
+	}
+	mutate(state)
+	raw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlaintextOnlyCredentialsProvisionKeyAndMigrate(t *testing.T) {
+	dir := t.TempDir()
+	writeRawState(t, dir, func(state map[string]any) {
+		state["bots"] = map[string]any{
+			"b1": map[string]any{
+				"id": "b1", "name": "B1", "enabled": true, "app_id": "cli_b1",
+				"app_secret": "legacy-plain-secret", "domain": "feishu",
+			},
+		}
+	})
+
+	h := &managedKeyHost{}
+	_, page, ctx := h.startLockedService(t, dir, "")
+	if h.puts != 1 {
+		t.Fatalf("plaintext-only credentials should provision a key once, puts=%d", h.puts)
+	}
+	raw := readRawState(t, dir)
+	if strings.Contains(string(raw), "legacy-plain-secret") || !strings.Contains(string(raw), "sealed:v1:") {
+		t.Fatalf("plaintext must be migrated to sealed ciphertext: %s", raw)
+	}
+
+	// Ordinary settings save still works after migration.
+	res := runAction(t, page, ctx, "save_settings", map[string]string{
+		"default_domain": "feishu", "default_route_mode": "per_thread",
+		"default_permit_mode": "ask_owner",
+	})
+	if strings.Contains(res.Toast, "失败") {
+		t.Fatalf("settings save failed after migration: %q", res.Toast)
+	}
+}
+
+func TestMixedCiphertextAndPlaintextDoesNotProvisionOrRewrite(t *testing.T) {
+	dir := t.TempDir()
+	seedEncryptedBots(t, dir, testBotSecretsKey, "b1")
+	// Add a legacy plaintext bot alongside the sealed one.
+	writeRawState(t, dir, func(state map[string]any) {
+		bots, _ := state["bots"].(map[string]any)
+		if bots == nil {
+			bots = map[string]any{}
+		}
+		bots["b2"] = map[string]any{
+			"id": "b2", "name": "B2", "enabled": true, "app_id": "cli_b2",
+			"app_secret": "legacy-plain-b2", "domain": "feishu",
+		}
+		state["bots"] = bots
+	})
+	before := readRawState(t, dir)
+
+	h := &managedKeyHost{}
+	_, _, _ = h.startLockedService(t, dir, "")
+	if h.puts != 0 {
+		t.Fatalf("ciphertext present must stay read-only, puts=%d", h.puts)
+	}
+	if !bytesEqual(before, readRawState(t, dir)) {
+		t.Fatal("mixed state.json rewritten in read-only locked init")
+	}
+}

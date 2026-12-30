@@ -104,6 +104,10 @@ type Manager struct {
 	store *store.Store
 	hub   *hub.Client
 	logf  func(string, ...any)
+	// reloadMeeting re-reads the current record by exact ID before a recovery
+	// session is registered or a stale record is finalized, so an old snapshot
+	// cannot reopen or overwrite a meeting that ended meanwhile.
+	reloadMeeting func(botID, id string) (store.MeetingRecord, bool)
 
 	now                     func() time.Time
 	pollInterval            time.Duration
@@ -441,6 +445,7 @@ func NewManager(st *store.Store, hc *hub.Client, logf func(string, ...any)) *Man
 		store:                   st,
 		hub:                     hc,
 		logf:                    logf,
+		reloadMeeting:           st.FindMeeting,
 		now:                     time.Now,
 		pollInterval:            defaultPollInterval,
 		qaPollInterval:          defaultQAPollInterval,
@@ -1152,6 +1157,15 @@ func (m *Manager) RecoverActiveMeetings(
 			client = clientOf(bot)
 		}
 
+		// An enabled bot whose credentials are still sealed (or quarantined by
+		// a failed decrypt) keeps its active meeting record untouched, even
+		// past the 24h budget: recovery must never finalize what it cannot join.
+		// Deleted or explicitly disabled bots still converge below as before.
+		if hasBot && bot.Enabled &&
+			(store.IsSealed(bot.AppSecret) || m.store.BotSecretError(rec.BotID) != "") {
+			continue
+		}
+
 		if remaining <= 0 || !hasBot || !bot.Enabled || client == nil {
 			// Guard against disrupting a live session that already owns this record or meeting
 			// (for example, an older expired record sharing a MeetingID with a newer resumed/live session,
@@ -1212,6 +1226,14 @@ func (m *Manager) RecoverActiveMeetings(
 		seedDedupFromPersisted(sess, persisted)
 
 		m.mu.Lock()
+		// Re-read under the manager lock: the snapshot above may be stale after
+		// a normal end during transcript load or leave handling.
+		fresh, found := m.reloadMeeting(rec.BotID, rec.ID)
+		if !found || fresh.Status != "active" {
+			m.mu.Unlock()
+			cancel()
+			continue
+		}
 		activeRecSess := m.activeByBot[bot.ID][rec.ID]
 		activeMtIDSess := m.activeByMeeting[rec.MeetingID]
 		var activeMtNoSess *activeSession
@@ -1330,6 +1352,14 @@ func (m *Manager) isMeetingHeldByActiveOrJoining(meetingID, meetingNo string) bo
 func (m *Manager) convergeStaleRecord(rec store.MeetingRecord, bot store.BotConfig, hasBot bool, client *feishu.Client, entries []transcriptEntry, leaveMeeting bool, endReason string) {
 	if m.isRecordOwnedByActiveSession(rec) {
 		return
+	}
+	// The snapshot may have ended normally while recovery was loading
+	// transcripts or waiting on a leave request; never overwrite that final
+	// record with stale summary/end reason.
+	if m.reloadMeeting != nil {
+		if fresh, found := m.reloadMeeting(rec.BotID, rec.ID); !found || fresh.Status != "active" {
+			return
+		}
 	}
 	if leaveMeeting && client != nil && strings.TrimSpace(rec.MeetingID) != "" && !m.isMeetingHeldByActiveOrJoining(rec.MeetingID, rec.MeetingNo) {
 		lctx, lcancel := context.WithTimeout(context.Background(), 15*time.Second)

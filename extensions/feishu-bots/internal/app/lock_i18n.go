@@ -1,6 +1,10 @@
 package app
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+)
 
 // Locale-aware wording for the locked-credentials flow. The extension's
 // pre-existing page copy is Simplified Chinese; these strings are shipped in
@@ -93,25 +97,33 @@ var lockTexts = map[string]map[string]string{
 	},
 }
 
-func (s *Service) currentLocale() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// normalizeLockLocale maps a BCP 47 locale to the supported lock-flow languages.
+func normalizeLockLocale(raw string) string {
 	switch {
-	case strings.HasPrefix(s.locale, "zh"):
+	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "zh"):
 		return "zh"
-	case strings.HasPrefix(s.locale, "ja"):
+	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "ja"):
 		return "ja"
-	case strings.HasPrefix(s.locale, "en"):
+	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "en"):
 		return "en"
 	default:
 		return "zh"
 	}
 }
 
-// tr returns the localized locked-flow text, falling back to Simplified Chinese.
-func (s *Service) tr(key string, args ...string) string {
-	lang := s.currentLocale()
-	if m, ok := lockTexts[lang]; ok {
+// uiLocale resolves the language of one UI request; extension UI context keeps
+// the request's BCP 47 tag (docs/protocol/i18n.md).
+func uiLocale(r *ext.UIRequest) string {
+	if r != nil {
+		return normalizeLockLocale(r.Locale)
+	}
+	return "zh"
+}
+
+// lockText returns the localized locked-flow text for the request language,
+// falling back to Simplified Chinese.
+func lockText(locale, key string, args ...string) string {
+	if m, ok := lockTexts[locale]; ok {
 		if text, ok := m[key]; ok {
 			return formatLockText(text, args)
 		}
@@ -121,22 +133,22 @@ func (s *Service) tr(key string, args ...string) string {
 
 // lockAwareConfirm keeps the existing confirmation text when credentials are
 // open and switches to the locked-ciphertext warning for locked records.
-func (s *Service) lockAwareConfirm(locked bool, normal, lockedKey string, args ...string) string {
+func lockAwareConfirm(locale string, locked bool, normal, lockedKey string, args ...string) string {
 	if !locked {
 		return normal
 	}
-	return s.tr(lockedKey, args...)
+	return lockText(locale, lockedKey, args...)
 }
 
 // botLockedHint picks the detail hint matching the current lock reason.
-func (s *Service) botLockedHint() string {
-	switch s.keyNotice() {
+func botLockedHint(locale, notice string) string {
+	switch notice {
 	case keyNoticeUnavailable:
-		return s.tr(lockBotHintUnavail)
+		return lockText(locale, lockBotHintUnavail)
 	case keyNoticeInvalid:
-		return s.tr(lockBotHintInvalid)
+		return lockText(locale, lockBotHintInvalid)
 	default:
-		return s.tr(lockBotHintMissing)
+		return lockText(locale, lockBotHintMissing)
 	}
 }
 
