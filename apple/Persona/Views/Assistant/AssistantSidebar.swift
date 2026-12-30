@@ -252,19 +252,24 @@ struct AssistantSidebar: View {
         let rows = ui.feed.history(all, main: model.assistantMain, pins: model.pinnedConversationIDs,
                                    background: model.assistantConfig?.backgroundSupervisor,
                                    order: model.conversationOrder, tasks: taskChats.known(on: model.api),
-                                   includeTasks: model.recentTaskChats)
+                                   includeTasks: model.recentTaskChats,
+                                   groups: model.sidebarConversationGroups)
+        let hasAboveChats = !rows.pinned.isEmpty || !rows.groups.isEmpty
         if !rows.pinned.isEmpty {
-            historyHeading(Text("Pinned [Conversation Pins]"))
+            historyHeading(Text("Pinned [Conversation Pins]"), id: "sidebar-history-pinned")
             ForEach(rows.pinned) { row($0, historySection: .pinned) }
         }
+        if !rows.groups.isEmpty {
+            tagGroupsSection(rows.groups, inHistory: true, topGap: !rows.pinned.isEmpty).stackSegment()
+        }
         if !rows.recent.isEmpty {
-            historyHeading(Text("Chats [Phone Chat History]"))
-                .padding(.top, rows.pinned.isEmpty ? Theme.Space.flush : Theme.Space.section)
+            historyHeading(Text("Chats [Phone Chat History]"), id: "sidebar-history-chats")
+                .padding(.top, hasAboveChats ? Theme.Space.section : Theme.Space.flush)
             ForEach(rows.recent) { row($0, historySection: .chats) }
         }
     }
 
-    private func historyHeading(_ title: Text) -> some View {
+    private func historyHeading(_ title: Text, id: String) -> some View {
         title.font(Theme.Font.bodyStrong)
             .foregroundStyle(Color.primary)
             .padding(.horizontal, Theme.Space.m)
@@ -272,6 +277,7 @@ struct AssistantSidebar: View {
             .scaledFrame(maxWidth: .infinity, minHeight: Theme.Sidebar.row, alignment: .leading)
             .padding(.bottom, Theme.Space.xs)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(id)
     }
 
     @ViewBuilder private var whole: some View {
@@ -596,7 +602,7 @@ extension AssistantSidebar {
         let target = kept && historySection != nil ? nil : commandTarget(s, in: historySection)
         let menuLayout = ConversationMenuLayout(model.hub)
         let archiveVisible = menuLayout.shows(.archive)
-        let hasTrailingSwipe = historySection == .pinned ? target != nil : archiveVisible
+        let hasTrailingSwipe = historySection == .pinned ? target != nil : archiveVisible && !isGroupedHistoryRow(historySection)
         let archive = Group {
             if !kept, let target, archiveVisible {
                 Self.row(for: .archive(model, current: target))
@@ -677,14 +683,16 @@ extension AssistantSidebar {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(isMain ? "sidebar-main" : "sidebar-conversation")
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            // The section owns the swipe. A pin that cannot be changed must never expose Archive.
+            // The section owns the swipe. Pinned and grouped rows must never expose accidental Archive.
             if historySection == .pinned {
                 if let target {
                     let request = ConversationRoleMenuItems.PinRequest(wasPinned: true, unpinID: "sidebar-history-unpin", current: target)
                     ConversationRoleMenuItems(session: s, request: request).tint(Theme.accent)
                 }
             } else if archiveVisible {
-                archive.tint(Theme.accent)
+                if !isGroupedHistoryRow(historySection) {
+                    archive.tint(Theme.accent)
+                }
             }
         }
         .background { if !kept && hasTrailingSwipe { SwipeRowMark() } } // the drawer leaves a drag to the left on it to the row

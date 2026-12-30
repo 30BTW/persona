@@ -331,6 +331,7 @@ struct CompactFloatingTopCapsule<Content: View>: View {
         .scaledFrame(minHeight: Theme.Size.tapTarget)
         .surface(interactive: false, in: .capsule)
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: Theme.Size.hairline))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("compact-floating-top-capsule")
     }
 }

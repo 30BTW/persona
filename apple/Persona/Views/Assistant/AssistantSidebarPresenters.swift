@@ -280,16 +280,21 @@ final class SidebarFeed {
 
     private struct HistoryCacheKey: Equatable {
         var sessions: [Session]
+        /// Byte-exact session tags alongside `sessions`, because `Session`'s synthesized `==` compares
+        /// `tags: [String]?` with Swift's canonical Unicode equality whereas `ConversationGroups` matches
+        /// group tags byte-for-byte via `ExactText`.
+        var exactTags: [[ExactText]?]
         var main: SessionKey?
         var pins: [String]
         var background: String?
         var order: [String]
         var tasks: AssistantTaskChats
         var includeTasks: Bool
+        var groups: [ConversationGroup]
     }
 
     private var lastHistoryKey: HistoryCacheKey?
-    private var lastHistory: (pinned: [Session], recent: [Session])?
+    private var lastHistory: (pinned: [Session], groups: [ConversationGroups.Section], recent: [Session])?
 
     #if DEBUG
     /// Number of times `arrange` ran on a cache miss (tests).
@@ -323,16 +328,19 @@ final class SidebarFeed {
         return computed
     }
 
-    /// Cached phone-history `(pinned, recent)` projection, skipping filter/sort passes on unchanged redraws.
+    /// Cached phone-history `(pinned, groups, recent)` projection, skipping filter/sort passes on unchanged redraws.
     func history(_ all: [Session], main: SessionKey?, pins: [String], background: String?, order: [String],
-                 tasks: AssistantTaskChats, includeTasks: Bool) -> (pinned: [Session], recent: [Session]) {
-        let key = HistoryCacheKey(sessions: all, main: main, pins: pins, background: background,
-                                  order: order, tasks: tasks, includeTasks: includeTasks)
+                 tasks: AssistantTaskChats, includeTasks: Bool,
+                 groups: [ConversationGroup] = []) -> (pinned: [Session], groups: [ConversationGroups.Section], recent: [Session]) {
+        let exactTags = groups.isEmpty ? [] : all.map { $0.tags?.map(ExactText.init) }
+        let key = HistoryCacheKey(sessions: all, exactTags: exactTags, main: main, pins: pins, background: background,
+                                  order: order, tasks: tasks, includeTasks: includeTasks, groups: groups)
         if let lastHistory, lastHistoryKey == key {
             return lastHistory
         }
         let computed = AssistantSidebarGroups.history(all, main: main, pins: pins, background: background,
-                                                      order: order, tasks: tasks, includeTasks: includeTasks)
+                                                      order: order, tasks: tasks, includeTasks: includeTasks,
+                                                      groups: groups)
         lastHistoryKey = key
         lastHistory = computed
         #if DEBUG

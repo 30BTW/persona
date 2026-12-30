@@ -22,6 +22,11 @@ import XCTest
         switch id {
         case "assistant-new": label = "新对话"
         case "assistant-session-copy-id": label = "拷贝会话 ID"
+        case "conversation-menu-new-group": label = "新建分组…"
+        case "conversation-menu-move-to-group": label = "移到分组"
+        case "conversation-menu-remove-from-group": label = "移出分组"
+        case "conversation-menu-pin": label = "置顶"
+        case "conversation-menu-unpin": label = "取消置顶"
         default: return app.descendants(matching: .any)[id].firstMatch
         }
         let row = NSPredicate(format: "identifier == %@ OR (identifier == '' AND label == %@)", id, label)
@@ -282,5 +287,326 @@ import XCTest
         outside.tap()
         XCTAssertTrue(newChat.waitForNonExistence(timeout: 5))
         XCTAssertEqual(titles.firstMatch.label, name)
+    }
+
+    /// Runs against scripts/mock/mock_hub.py with MOCK_CONVERSATION_GROUPS=1 (PERSONA_GROUPS_HUB).
+    /// Covers Pinned -> collapsible colored custom groups -> Chats, creating a group from the top-bar
+    /// More menu and history long-press, moving between groups, Pin <-> Group round-trips, collapse/search,
+    /// single-slot uniqueness, and persistence across a relaunch under the standard phone top bar
+    /// (`-chat.compactFloatingChrome NO`).
+    func testConversationGroupsCreateMovePinCollapseSearchAndReload() async throws {
+        try await runConversationGroupsFlow(compactFloatingChrome: false)
+    }
+
+    /// Runs the same strict conversation groups regression flow with Compact Floating Capsules explicitly enabled
+    /// (`-chat.compactFloatingChrome YES`) so the floating top-left capsule's `.phone` More menu, alerts, and
+    /// accessibility container are verified independently of the default preference.
+    func testConversationGroupsCreateMovePinCollapseSearchAndReloadWithCompactFloatingChrome() async throws {
+        try await runConversationGroupsFlow(compactFloatingChrome: true)
+    }
+
+    private func runConversationGroupsFlow(compactFloatingChrome: Bool) async throws {
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_GROUPS_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_CONVERSATION_GROUPS=1 (PERSONA_GROUPS_HUB)")
+        }
+        guard let url = URL(string: hub), ["localhost", "127.0.0.1"].contains(url.host) else {
+            throw XCTSkip("Use the loopback fixture")
+        }
+        continueAfterFailure = false
+        let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+        let trip = "server/groups-trip"
+        let garden = "server/groups-garden"
+        let floatingArg = compactFloatingChrome ? "YES" : "NO"
+        let launchArgs: ([String]) -> [String] = { extra in
+            ["-pairURL", pair, "-AppleLanguages", "(zh-Hans)", "-labs.phoneChats", "YES",
+             "-chat.compactFloatingChrome", floatingArg,
+             "-app.navigation", "sidebar", "-showScrollState", "YES", "-dev.openChat", ""] + extra
+        }
+
+        func assertTopBarChromeMode(
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) {
+            let capsule = item("compact-floating-top-capsule")
+            let title = item("persona-avatar")
+            let sidebar = item("assistant-sidebar-button")
+            let more = item("assistant-chat-more")
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 12), "Missing assistant-sidebar-button", file: file, line: line)
+            XCTAssertTrue(more.waitForExistence(timeout: 12), "Missing assistant-chat-more", file: file, line: line)
+            if compactFloatingChrome {
+                XCTAssertTrue(capsule.waitForExistence(timeout: 12),
+                              "Expected compact-floating-top-capsule when -chat.compactFloatingChrome YES",
+                              file: file, line: line)
+                XCTAssertFalse(title.exists,
+                               "Standard phone header persona-avatar should not appear when compact floating chrome is enabled",
+                               file: file, line: line)
+            } else {
+                XCTAssertTrue(title.waitForExistence(timeout: 12),
+                              "Expected standard phone header persona-avatar when -chat.compactFloatingChrome NO",
+                              file: file, line: line)
+                XCTAssertFalse(capsule.exists,
+                               "compact-floating-top-capsule should not appear when -chat.compactFloatingChrome NO",
+                               file: file, line: line)
+            }
+        }
+
+        func resetGroupsMockHub() async throws {
+            let resetURL = try XCTUnwrap(URL(string: hub + "/mock/reset"))
+            var request = URLRequest(url: resetURL)
+            request.timeoutInterval = 5
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Mock hub /mock/reset returned unexpected status")
+        }
+
+        func conversationRows(titled title: String) -> XCUIElementQuery {
+            app.buttons.matching(NSPredicate(format: "identifier == 'sidebar-conversation' AND label CONTAINS %@", title))
+        }
+
+        func historyList() -> XCUIElement {
+            let collection = app.collectionViews.firstMatch
+            if collection.exists { return collection }
+            return app.tables.firstMatch
+        }
+
+        func scrollHistoryToTop() {
+            let list = historyList()
+            let topHeading = item("sidebar-history-pinned")
+            for _ in 0..<4 {
+                if topHeading.exists && topHeading.isHittable { break }
+                list.swipeDown()
+            }
+        }
+
+        func nudge(_ list: XCUIElement, towardUp: Bool) {
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardUp ? 0.65 : 0.35))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardUp ? 0.35 : 0.65))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+
+        func ensureVisible(_ element: XCUIElement, maxSwipes: Int = 5) -> Bool {
+            if element.exists && element.isHittable { return true }
+            let list = historyList()
+            for _ in 0..<maxSwipes {
+                nudge(list, towardUp: true)
+                if element.exists && element.isHittable { return true }
+            }
+            for _ in 0..<maxSwipes {
+                nudge(list, towardUp: false)
+                if element.exists && element.isHittable { return true }
+            }
+            return element.exists && element.isHittable
+        }
+
+        func assertRowBetween(
+            _ title: String,
+            after upper: XCUIElement,
+            before lower: XCUIElement?,
+            scroll: Bool = false,
+            timeout: TimeInterval = 10,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) async throws {
+            let matches = conversationRows(titled: title)
+            let row = matches.firstMatch
+            if scroll {
+                _ = ensureVisible(row)
+            }
+            let list = historyList()
+            var scrollSteps = 0
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            while ContinuousClock.now < deadline {
+                let rowExists = row.exists
+                let upperExists = upper.exists
+                let lowerExists = lower?.exists ?? true
+                if matches.count == 1, rowExists, upperExists, lowerExists {
+                    let y = row.frame.midY
+                    if y > upper.frame.maxY {
+                        if let lower {
+                            if y < lower.frame.minY { return }
+                        } else {
+                            return
+                        }
+                    }
+                }
+                if scroll, scrollSteps < 8 {
+                    scrollSteps += 1
+                    if !upperExists {
+                        nudge(list, towardUp: false)
+                    } else if !rowExists || !lowerExists {
+                        nudge(list, towardUp: true)
+                    } else if row.frame.midY <= upper.frame.maxY {
+                        nudge(list, towardUp: false)
+                    } else if let lower, row.frame.midY >= lower.frame.minY {
+                        nudge(list, towardUp: true)
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTFail("Expected '\(title)' exactly once between \(upper.identifier) and \(lower?.identifier ?? "end")",
+                    file: file, line: line)
+        }
+
+        try await resetGroupsMockHub()
+
+        app.launchArguments = launchArgs(["-openAssistant", garden])
+        app.launchPinned(navigation: false)
+        assertTopBarChromeMode()
+
+        // 1. Open history and check Pinned -> custom groups -> Chats order, collapse & search.
+        tap("assistant-sidebar-button")
+        let pinnedHeading = item("sidebar-history-pinned")
+        let chatsHeading = item("sidebar-history-chats")
+        let travelHeader = item("sidebar-tag-group-旅行")
+        let decorHeader = item("sidebar-tag-group-装修")
+        let bookHeader = item("sidebar-tag-group-读书会")
+        XCTAssertTrue(pinnedHeading.waitForExistence(timeout: 12))
+        XCTAssertTrue(travelHeader.waitForExistence(timeout: 12))
+        XCTAssertTrue(decorHeader.exists)
+        XCTAssertTrue(bookHeader.exists)
+        XCTAssertTrue(chatsHeading.waitForExistence(timeout: 8))
+        XCTAssertLessThan(pinnedHeading.frame.minY, travelHeader.frame.minY)
+        XCTAssertLessThan(travelHeader.frame.minY, decorHeader.frame.minY)
+        XCTAssertLessThan(decorHeader.frame.minY, bookHeader.frame.minY)
+        XCTAssertLessThan(bookHeader.frame.minY, chatsHeading.frame.minY)
+
+        try await assertRowBetween("每周健身计划", after: pinnedHeading, before: travelHeader)
+        try await assertRowBetween("京都五天行程", after: travelHeader, before: decorHeader)
+        try await assertRowBetween("阳台种什么好养", after: chatsHeading, before: nil, scroll: true)
+        scrollHistoryToTop()
+
+        let tripRow = conversationRows(titled: "京都五天行程").firstMatch
+
+        // Collapse the travel group: its row hides while the header stays.
+        XCTAssertTrue(ensureVisible(travelHeader))
+        travelHeader.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(tripRow.waitForNonExistence(timeout: 5))
+
+        // Search still finds the chat inside the collapsed group.
+        tap("assistant-sidebar-search")
+        let search = item("assistant-sidebar-search")
+        search.typeText("京都")
+        XCTAssertTrue(tripRow.waitForExistence(timeout: 8))
+
+        // Clear search, dismiss keyboard so lower section headers are not clipped, and expand the travel group again.
+        let clearSearch = app.buttons["清除搜索"].firstMatch
+        if clearSearch.waitForExistence(timeout: 3) {
+            clearSearch.tap()
+        } else {
+            app.typeKey("a", modifierFlags: .command)
+            app.typeText(XCUIKeyboardKey.delete.rawValue)
+        }
+        if app.keyboards.firstMatch.exists {
+            app.typeText(XCUIKeyboardKey.return.rawValue)
+        }
+        XCTAssertTrue(travelHeader.waitForExistence(timeout: 8))
+        travelHeader.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        try await assertRowBetween("京都五天行程", after: travelHeader, before: decorHeader, scroll: true)
+
+        // 2. Close history and create a new weekend group from the active chat's top-right More menu.
+        tap("assistant-drawer-close")
+        XCTAssertTrue(travelHeader.waitForNonExistence(timeout: 5))
+        tap("assistant-chat-more")
+        tap("conversation-menu-new-group")
+        let alert = app.alerts["新建分组"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        let nameField = alert.textFields.firstMatch
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.tap()
+        nameField.typeText("周末")
+        alert.buttons["创建"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+
+        // Verify the new weekend group appears before Chats with the active chat strictly inside it (not in Chats).
+        tap("assistant-sidebar-button")
+        let weekendHeader = item("sidebar-tag-group-周末")
+        XCTAssertTrue(ensureVisible(weekendHeader))
+        XCTAssertTrue(ensureVisible(chatsHeading))
+        XCTAssertLessThan(bookHeader.frame.minY, weekendHeader.frame.minY)
+        XCTAssertLessThan(weekendHeader.frame.minY, chatsHeading.frame.minY)
+        try await assertRowBetween("阳台种什么好养", after: weekendHeader, before: chatsHeading, scroll: true)
+
+        // 3. Long-press the grouped chat in history -> Pin (Group -> Pinned atomic switch).
+        let gardenRow = conversationRows(titled: "阳台种什么好养").firstMatch
+        XCTAssertTrue(ensureVisible(gardenRow))
+        gardenRow.press(forDuration: 0.8)
+        tap("conversation-menu-pin")
+        scrollHistoryToTop()
+        try await assertRowBetween("阳台种什么好养", after: pinnedHeading, before: travelHeader)
+
+        // 4. Long-press the pinned chat -> Move to Group -> decor group (Pinned -> Group atomic switch).
+        XCTAssertTrue(ensureVisible(gardenRow))
+        gardenRow.press(forDuration: 0.8)
+        tap("conversation-menu-move-to-group")
+        let moveDecorByID = app.buttons["conversation-menu-move-group-装修"].firstMatch
+        let moveDecorFallback = app.buttons.matching(
+            NSPredicate(format: "identifier == '' AND label == '装修'")
+        ).firstMatch
+        let moveDecor = moveDecorByID.waitForExistence(timeout: 3) ? moveDecorByID : moveDecorFallback
+        XCTAssertTrue(moveDecor.waitForExistence(timeout: 8), "Missing move-to-group menu item for 装修")
+        moveDecor.tap()
+        try await assertRowBetween("阳台种什么好养", after: decorHeader, before: bookHeader, scroll: true)
+
+        // 5. Long-press an ungrouped chat in history -> New Group… (idea group), verifying history long-press create entry.
+        let notesRow = conversationRows(titled: "整理这个季度的读书笔记").firstMatch
+        XCTAssertTrue(ensureVisible(notesRow))
+        notesRow.press(forDuration: 0.8)
+        tap("conversation-menu-new-group")
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        let historyNameField = alert.textFields.firstMatch
+        XCTAssertTrue(historyNameField.waitForExistence(timeout: 5))
+        historyNameField.tap()
+        historyNameField.typeText("灵感")
+        alert.buttons["创建"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        let ideaHeader = item("sidebar-tag-group-灵感")
+        XCTAssertTrue(ensureVisible(ideaHeader))
+        XCTAssertTrue(ensureVisible(chatsHeading))
+        XCTAssertLessThan(weekendHeader.frame.minY, ideaHeader.frame.minY)
+        XCTAssertLessThan(ideaHeader.frame.minY, chatsHeading.frame.minY)
+        try await assertRowBetween("整理这个季度的读书笔记", after: ideaHeader, before: chatsHeading, scroll: true)
+
+        // 6. Relaunch to confirm groups, moves, and both entries persist after refresh.
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 8))
+        app.launchArguments = launchArgs(["-openAssistant", trip])
+        app.launchPinned(navigation: false)
+        assertTopBarChromeMode()
+        tap("assistant-sidebar-button")
+        XCTAssertTrue(ensureVisible(decorHeader))
+        try await assertRowBetween("阳台种什么好养", after: decorHeader, before: bookHeader, scroll: true)
+        XCTAssertTrue(ensureVisible(weekendHeader))
+        XCTAssertTrue(ensureVisible(ideaHeader))
+        XCTAssertTrue(ensureVisible(chatsHeading))
+        try await assertRowBetween("整理这个季度的读书笔记", after: ideaHeader, before: chatsHeading, scroll: true)
+
+        // 7. Move to existing decor group via top-bar More menu on trip (currently in travel group), then remove from group.
+        tap("assistant-drawer-close")
+        tap("assistant-chat-more")
+        tap("conversation-menu-move-to-group")
+        let topBarMoveDecorByID = app.buttons["conversation-menu-move-group-装修"].firstMatch
+        let topBarMoveDecorFallback = app.buttons.matching(
+            NSPredicate(format: "identifier == '' AND label == '装修'")
+        ).firstMatch
+        let topBarMoveDecor = topBarMoveDecorByID.waitForExistence(timeout: 3) ? topBarMoveDecorByID : topBarMoveDecorFallback
+        XCTAssertTrue(topBarMoveDecor.waitForExistence(timeout: 8), "Missing top-bar move-to-group menu item for 装修")
+        topBarMoveDecor.tap()
+        tap("assistant-sidebar-button")
+        XCTAssertTrue(ensureVisible(decorHeader))
+        try await assertRowBetween("京都五天行程", after: decorHeader, before: bookHeader, scroll: true)
+
+        // 8. Remove from group via top-bar More menu on trip (now in decor group) -> lands strictly under Chats.
+        tap("assistant-drawer-close")
+        tap("assistant-chat-more")
+        tap("conversation-menu-remove-from-group")
+        tap("assistant-sidebar-button")
+        XCTAssertTrue(ensureVisible(chatsHeading))
+        try await assertRowBetween("京都五天行程", after: chatsHeading, before: nil, scroll: true)
+
+        // 9. Remove from group via history long-press on notes (currently in idea group) -> lands strictly under Chats.
+        let reloadedNotesRow = conversationRows(titled: "整理这个季度的读书笔记").firstMatch
+        XCTAssertTrue(ensureVisible(reloadedNotesRow))
+        reloadedNotesRow.press(forDuration: 0.8)
+        tap("conversation-menu-remove-from-group")
+        try await assertRowBetween("整理这个季度的读书笔记", after: chatsHeading, before: nil, scroll: true)
     }
 }

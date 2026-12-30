@@ -20,6 +20,8 @@ nonisolated enum ConversationGroups {
     struct Section: Equatable, Identifiable {
         var group: ConversationGroup
         var sessions: [Session]
+        /// Precomputed count of waiting (`needs_you` / asking) chats in `sessions` for history folded badges (P4).
+        var waitingCount: Int = 0
         var id: ExactText { ExactText(group.tag) }
     }
 
@@ -150,6 +152,25 @@ nonisolated extension APIClient.AssistantState {
         Task { @MainActor in
             guard let session = current() else { return }
             _ = await model.moveConversationToGroup(session, group: group)
+        }
+    }
+
+    /// Captures the live group list and conversation membership so a stale menu or deferred name prompt
+    /// cannot recreate a removed destination or move a conversation whose slot changed meanwhile.
+    static func scoped(
+        for row: Session,
+        in model: AppModel,
+        tasks: AssistantTaskChatsStore = .shared,
+        current: @escaping @MainActor () -> Session?
+    ) -> ConversationGroupRequest {
+        let groups = model.sidebarConversationGroups
+        let membership = model.sidebarGroupTag(for: row).map(ExactText.init)
+        return ConversationGroupRequest { [weak model, tasks] in
+            guard let model, let latest = current(), !model.isConversationGroupWritePending,
+                  model.canEditConversationGroup(latest, tasks: tasks.known(on: model.api)),
+                  model.sidebarConversationGroups == groups,
+                  model.sidebarGroupTag(for: latest).map(ExactText.init) == membership else { return nil }
+            return latest
         }
     }
 }
