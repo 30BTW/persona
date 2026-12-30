@@ -310,16 +310,21 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	runtimeWork := false
 	if task.hasTaskRuntime() && (w == nil || backgroundRule(c) && task.WaitState != nil) {
 		w, by, runtimeWork = taskRuntimeWork(task, s.lang(ctx)), "rule", true
+		if rep, ok := s.currentTurnSupervisorWork(machine, c.SessionID); ok {
+			w = closeout.MergeSupervisorWork(w, &rep, i18n.T(s.lang(ctx), "assistant-agents_triage.done"))
+		}
 		personWait = w.Phase == proto.WorkBlocked
 	} else if w != nil && backgroundRule(c) {
-		// A closeout that names a person takes precedence over background work and /loop (#14899). Read it with
-		// triage enabled. triageTurnModel reuses the read so the task can settle on the reported wait.
-		_, reply := s.triageRead(ctx, machine, c)
-		if reply == "" {
-			reply = turnread.ReplyText(c.LastText, false) // as triageTurnModel reads it
-		}
-		if co, _, ok := closeout.Parse(reply); ok && closeoutWaitsOnPerson(co) {
+		if rep, ok := s.currentTurnSupervisorWork(machine, c.SessionID); ok && rep.Closeout != nil && closeoutWaitsOnPerson(*rep.Closeout) {
 			w, by, personWait = nil, "", true
+		} else {
+			_, reply := s.triageRead(ctx, machine, c)
+			if reply == "" {
+				reply = turnread.ReplyText(c.LastText, false) // as triageTurnModel reads it
+			}
+			if co, _, ok := closeout.Parse(reply); ok && closeoutWaitsOnPerson(co) {
+				w, by, personWait = nil, "", true
+			}
 		}
 	}
 	if w == nil {

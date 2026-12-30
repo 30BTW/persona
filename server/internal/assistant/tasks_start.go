@@ -1673,6 +1673,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			}
 		}
 		if err == nil {
+			s.stages().ClearSlimCloseoutSkip(s.canonical(mid), sid)
 			patchSettlementTask(s, ctx, planID, i, t, "record dispatch", func(pt *PlanTask) {
 				pt.Dispatch, pt.WorkspaceError = t.Dispatch, nil
 				pt.StartOpID, pt.startAttempt, pt.dispatchActionKey = "", nil, ""

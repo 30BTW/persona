@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -52,13 +53,36 @@ func (s *Service) closeoutStart(ctx context.Context, machine string, p assistant
 	if sw := s.triageSwitches(ctx); !sw.Enabled || !sw.Closeout {
 		return out
 	}
-	if p.SessionID == "" || s.isReviewer(machine, p.SessionID) || s.reviewWorktree(machine, p.Cwd) {
+	if p.SessionID == "" || s.isReviewer(machine, p.SessionID) || s.reviewWorktree(machine, p.Cwd) || s.skipSupervisedCloseoutStart(ctx, machine, p.SessionID) {
 		return out
 	}
 	language := answerLanguage(s.hello(ctx).Locale)
 	out.Context = prompts.RenderAgentCloseoutBrief(prompts.AgentCloseoutBrief{Form: s.closeoutForm(machine, language),
 		Language: language, Session: true})
 	return out
+}
+
+func (s *Service) skipSupervisedCloseoutStart(ctx context.Context, machine, sid string) bool {
+	cfg := s.settings(ctx)
+	if !cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()) {
+		return false
+	}
+	canon := s.canonical(machine)
+	t, ok := s.taskOf(ctx, canon, sid)
+	if !ok {
+		return s.stages().HasSlimCloseoutSkip(canon, sid)
+	}
+	if t.Supervision == nil || t.Supervision.Supervisor == "" || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+		return s.canonical(a.MachineID) == canon && a.SessionID == sid && a.active() && a.Source == sourceLeader
+	}) {
+		return false
+	}
+	st, read := s.stages().Of(ctx, t.ID)
+	if !read || slices.Contains(st.NoReportChannelSessions, canon+"/"+sid) {
+		return false
+	}
+	contract, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
+	return closeout.SkipBriefForSupervisedTask(true, true, true, !st.Readonly && s.deliveryGateForMode(ctx, contract.CompletionModeNow) == deliveryGateLive)
 }
 
 // reviewWorktree: cwd on machine is the copy a running review's reviewer works in (supervise_autoreview.go).

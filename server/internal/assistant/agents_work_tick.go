@@ -574,7 +574,7 @@ func (s *Service) backfillWork(ctx context.Context, v *workView, now time.Time) 
 			e, had := s.work.entries[k]
 			retired := had && workRetiredForTurn(e.Work, c.UpdatedAt)
 			premature := had && turnrecovery.PrematureDoneForLateTransient(c, &e.Work, transient)
-			alreadyTriaged := had && sameTurn(c, e.TurnAt) && (e.Work.Phase != "" || e.Work.By != "") && !premature
+			alreadyTriaged := had && sameTurn(c, e.TurnAt) && (e.Work.Phase != "" || e.Work.By != "") && e.Work.By != "report" && !premature
 			s.work.mu.Unlock()
 			// A stale goroutine could claim the session and block the next turn's triage.
 			if retired || alreadyTriaged {

@@ -1141,6 +1141,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 		res, err := s.reportTaskHandoff(ctx, machine, session, *a.Handoff, a.Kind, text, a.Evidence, now)
 		if err == nil {
+			s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, text, a.Evidence, "", "", nil, now)
 			if a.Kind == upReportDone {
 				s.noteSpawnedDone(machine, session, now)
 			} else {
@@ -1184,7 +1185,11 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		ctx = context.WithValue(ctx, queuedReportDeliveryKey{}, receiptKey)
 	}
 	if readonlyStop {
-		return s.reportNowSignal(ctx, t, machine, session, upReportBlocked, text, text, nil, 0, 0, now, true)
+		res, err := s.reportNowSignal(ctx, t, machine, session, upReportBlocked, text, text, nil, 0, 0, now, true)
+		if err == nil {
+			s.syncSupervisorReportCloseout(ctx, machine, session, upReportBlocked, text, nil, "", "", nil, now)
+		}
+		return res, err
 	}
 	if s.agentSupervised(t) {
 		// A leader whose task closed leaves the worker to the conversation above it: rehome it now, so this report is
@@ -1234,12 +1239,14 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 				text = clip(fullReport, 2000)
 			}
 			if out.WaitReview {
+				s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, a.Evidence, a.PR, phase, a.Wait, now)
 				return out.Note, nil
 			}
 			if out.Intermediate {
 				if err := s.recordRoleStageProgress(ctx, t, machine, session, out.Note, now); err != nil {
 					return "", err
 				}
+				s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, a.Evidence, a.PR, phase, a.Wait, now)
 				return out.Note + " Continue with the next stage when its prompt arrives; stop if you cannot go on.", nil
 			}
 			if out.NeedsUser {
@@ -1248,7 +1255,12 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 	}
 	if a.Watch != nil {
-		return s.parkAgentWatch(ctx, t, machine, session, *a.Watch, text, now)
+		res, err := s.parkAgentWatch(ctx, t, machine, session, *a.Watch, text, now)
+		if err == nil {
+			s.syncSupervisorReportCloseout(ctx, machine, session, upReportBlocked, text, a.Evidence, a.PR, assistantwire.TaskPhaseWaiting,
+				&assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: a.Watch.Target}, Reason: text}, now)
+		}
+		return res, err
 	}
 	allowed, retryAfter := s.upReports.AllowRetry(machine, session, now, reportLimit, reportWindow)
 	if !allowed {
@@ -1404,17 +1416,22 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		answer, queued := s.reportLater(ctx, t, machine, session, text, evidence, byMode, now)
 		if queued {
 			s.clearSpawnedDone(machine, session)
+			if !strings.HasPrefix(answer, "Nobody receives this:") {
+				s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, evidence, a.PR, phase, a.Wait, now)
+			}
 			return answer + receipt, nil
 		}
 		prefix := answer // it goes as an urgent one: the answer says so first
 		res, err := s.reportNowSignal(ctx, t, machine, session, a.Kind, text, signalText, evidence, step, steps, now, false)
 		if err == nil {
 			s.clearSpawnedDone(machine, session)
+			s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, evidence, a.PR, phase, a.Wait, now)
 		}
 		return prefix + res + receipt, err
 	}
 	res, err := s.reportNowSignal(ctx, t, machine, session, a.Kind, text, signalText, evidence, step, steps, now, immediate)
 	if err == nil {
+		s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, evidence, a.PR, phase, a.Wait, now)
 		if a.Kind == upReportDone {
 			s.noteSpawnedDone(machine, session, now)
 		} else {

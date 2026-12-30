@@ -2,11 +2,11 @@ package assistant
 
 import (
 	"context"
-	"strings"
+	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,7 +18,7 @@ import (
 
 // closeoutCheck answers a node whose agent is about to stop, after a turn that did work, without a closeout: the
 // reason to hold the stop with, or none. Only under the triage's main switch and its closeout switch, and never for
-// an assistant conversation or a review's reviewer.
+// an assistant conversation, a review's reviewer, or a supervised session that already reported this turn.
 func (s *Service) closeoutCheck(ctx context.Context, machine string, p assistantwire.CloseoutCheckRequest) assistantwire.CloseoutCheckResponse {
 	var out assistantwire.CloseoutCheckResponse
 	if sw := s.triageSwitches(ctx); !sw.Enabled || !sw.Closeout {
@@ -29,6 +29,11 @@ func (s *Service) closeoutCheck(ctx context.Context, machine string, p assistant
 	}
 	if c, ok := s.session(ctx, machine, p.SessionID); ok && c.Assistant {
 		return out
+	}
+	if len(p.PendingApprovalFiles) == 0 {
+		if _, reported := s.currentTurnSupervisorWork(machine, p.SessionID); reported {
+			return out
+		}
 	}
 	language := answerLanguage(s.hello(ctx).Locale)
 	out.Reason = prompts.RenderAgentCloseoutRequired(prompts.AgentCloseoutRequired{
@@ -42,61 +47,56 @@ func renderCloseoutRequired(language, form string) string {
 	return prompts.RenderAgentCloseoutRequired(prompts.AgentCloseoutRequired{Form: form, Language: language})
 }
 
-// closeoutDone is the work state of a turn whose closeout says done: no model is asked. The line is the first thing
-// it says it did.
-func closeoutDone(c proto.Closeout, artifacts []proto.WorkArtifact, lang i18n.Lang) *proto.WorkState {
-	w := &proto.WorkState{Phase: proto.WorkDone, Closeout: &c, Artifacts: workArtifacts(artifacts), By: "rule"}
-	if len(c.Did) > 0 {
-		w.Line = clip(oneLine(c.Did[0]), 60)
-	}
-	if w.Line == "" {
-		w.Line = i18n.T(lang, "assistant-agents_triage.done")
-	}
-	return w
-}
-
 var (
-	closeoutAsksOwner     = closeout.AsksOwner
 	closeoutWaitsOnPerson = closeout.WaitsOnPerson
-	workArtifacts         = closeout.WorkArtifacts
 	closeoutDisproved     = closeout.Disproved
 )
 
-// closeoutWork uses the report's status, responsible party and dependency to settle the turn.
 func closeoutWork(c proto.Closeout, artifacts []proto.WorkArtifact, lang i18n.Lang) *proto.WorkState {
-	disproved := closeoutDisproved(c)
-	if !disproved && c.Status == proto.CloseoutDone && !closeoutAsksOwner(c) {
-		return closeoutDone(c, artifacts, lang)
-	}
-	w := &proto.WorkState{Closeout: &c, Artifacts: workArtifacts(artifacts), By: "rule"}
-	if disproved {
-		return unfinished(w, lang)
-	}
-	var wait string
-	switch {
-	case closeoutWaitsOnPerson(c):
-		wait = cmpOr(c.Waiting, c.Missing)
-	case c.Status == proto.CloseoutBlocked:
-		wait = c.Waiting
-	}
-	if wait == "" {
-		return unfinished(w, lang)
-	}
-	w.Phase, w.Line = proto.WorkBlocked, clip(wait, 60)
-	if c.Unblock == stages.UnblockUser {
-		w.On = proto.WaitUser
-		w.Questions = []proto.Question{{Question: wait, Options: []proto.QuestionOption{
-			{Label: answerLabel(lang, answerOK)}, {Label: answerLabel(lang, answerSkip)},
-		}}}
-	} else {
-		w.On, w.Wait = proto.WaitExternal, clip(wait, 80)
-	}
-	return w
+	return closeout.Work(c, artifacts, lang, answerLabel(lang, answerOK), answerLabel(lang, answerSkip))
 }
 
-// checkCloseout looks at the closeout's pull request itself (deploy_check.go: the pull request's merge, and whether
-// the running hub contains it) and keeps what it found on c. Nothing when the closeout names no pull request by its
-// link, or nothing could be told.
+func (s *Service) currentTurnSupervisorWork(machine, session string) (proto.WorkState, bool) {
+	if session == "" {
+		return proto.WorkState{}, false
+	}
+	canon := s.canonical(machine)
+	keys := [][2]string{{canon, session}}
+	if machine != canon {
+		keys = append(keys, [2]string{machine, session})
+	}
+	s.work.mu.Lock()
+	defer s.work.mu.Unlock()
+	for _, k := range keys {
+		if e := s.work.entries[k]; e != nil && closeout.HasCurrentTurnSupervisorReport(e.Work, s.work.started[k]) {
+			return closeout.CloneWorkState(e.Work), true
+		}
+	}
+	return proto.WorkState{}, false
+}
+
+func (s *Service) syncSupervisorReportCloseout(ctx context.Context, machine, session, kind, text string, evidence []string, deliveryPR string, phase assistantwire.TaskPhase, wait *assistantwire.TaskWaitState, now time.Time) {
+	var waitingOn, waitReason, waitRef string
+	if wait != nil {
+		waitingOn, waitReason, waitRef = string(wait.WaitingOn), wait.Reason, wait.Target.Ref
+	}
+	lang := s.lang(ctx)
+	w, ok := closeout.WorkFromSupervisorReport(kind, text, evidence, deliveryPR, string(phase), waitingOn, waitReason, waitRef, lang, answerLabel(lang, answerOK), answerLabel(lang, answerSkip))
+	if !ok {
+		return
+	}
+	canon, at := s.canonical(machine), now.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	turnAt := at
+	if sess, found := s.nodeSession(canon, session); found && sess.Status != proto.StatusWorking && !sess.UpdatedAt.IsZero() {
+		turnAt = sess.UpdatedAt
+	}
+	w.TurnAt, w.At = turnAt, at
+	s.putWork(ctx, db.SessionWork{MachineID: canon, SessionID: session, TurnAt: turnAt, Work: *w})
+}
+
 func (s *Service) checkCloseout(ctx context.Context, c *proto.Closeout, artifacts []proto.WorkArtifact) {
 	for _, a := range artifacts {
 		if a.Kind != "pr" || ciPRURL.FindString(a.Ref) == "" {
@@ -108,28 +108,5 @@ func (s *Service) checkCloseout(ctx context.Context, c *proto.Closeout, artifact
 }
 
 func closeoutChecked(r deployResult) *proto.CloseoutChecked {
-	switch r.State {
-	case stages.DeployIn:
-		checked := &proto.CloseoutChecked{Deployed: proto.CloseoutYes, LocalDeployment: r.Receipt.byHead && !strings.EqualFold(r.Receipt.sha, r.Merge)}
-		if r.Merge != "" {
-			checked.Merged = proto.CloseoutYes
-		} else if r.NotMerged {
-			checked.Merged = proto.CloseoutNo
-		}
-		return checked
-	case stages.DeployOut:
-		return &proto.CloseoutChecked{Merged: proto.CloseoutYes, Deployed: proto.CloseoutNo}
-	case stages.DeployUnmerged:
-		return &proto.CloseoutChecked{Merged: proto.CloseoutNo, Deployed: proto.CloseoutNo}
-	case stages.DeployNotIn:
-		checked := &proto.CloseoutChecked{Deployed: proto.CloseoutNo}
-		if r.Merge != "" {
-			checked.Merged = proto.CloseoutYes
-		}
-		return checked
-	}
-	if r.Merge != "" {
-		return &proto.CloseoutChecked{Merged: proto.CloseoutYes} // upstream merge was found, deployment could not be checked
-	}
-	return nil
+	return closeout.Checked(r.State, r.Merge, r.Receipt.sha, r.Receipt.byHead, r.NotMerged)
 }

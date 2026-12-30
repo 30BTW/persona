@@ -298,3 +298,28 @@ func TestRapidWorkTickHelpersInvariants(t *testing.T) {
 		}
 	})
 }
+
+func TestBeginTriageTurnLockedProceedsForUnsettledSupervisorReport(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	k := [2]string{"box", "s1"}
+	sess := proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusDone, UpdatedAt: now}
+	noopRetire := func(proto.Session, db.SessionWork) (db.SessionWork, bool) { return db.SessionWork{}, false }
+
+	reportEntries := map[[2]string]*db.SessionWork{
+		k: {MachineID: "box", SessionID: "s1", TurnAt: now, Work: proto.WorkState{Phase: proto.WorkDone, By: "report"}},
+	}
+	proceed, _, last, had, _ := BeginTriageTurnLocked(k, sess, false, false, false, false,
+		reportEntries, map[[2]string]bool{}, map[[2]string]uint64{}, noopRetire, func() {})
+	if !proceed || !had || last.Work.By != "report" {
+		t.Fatalf("unsettled report entry should proceed to final settlement: proceed=%v had=%v last=%+v", proceed, had, last)
+	}
+
+	settledEntries := map[[2]string]*db.SessionWork{
+		k: {MachineID: "box", SessionID: "s1", TurnAt: now, Work: proto.WorkState{Phase: proto.WorkDone, By: "rule"}},
+	}
+	proceed, _, _, _, _ = BeginTriageTurnLocked(k, sess, false, false, false, false,
+		settledEntries, map[[2]string]bool{}, map[[2]string]uint64{}, noopRetire, func() {})
+	if proceed {
+		t.Fatal("settled rule entry on the same turn must not re-triage")
+	}
+}

@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -51,12 +50,19 @@ func (s *Service) triageTurnModel(ctx context.Context, v *workView, machine stri
 	if reply == "" {
 		reply = turnread.ReplyText(c.LastText, false)
 	}
+	if reply != "" {
+		if co, artifacts, ok := closeout.Parse(reply); ok {
+			s.checkCloseout(ctx, &co, artifacts)
+			return closeoutWork(co, artifacts, s.lang(ctx)), false, nil
+		}
+	}
+	if rep, ok := s.currentTurnSupervisorWork(machine, c.SessionID); ok {
+		s.checkCloseout(ctx, rep.Closeout, rep.Artifacts)
+		rep.By = workByRule
+		return &rep, false, nil
+	}
 	if reply == "" {
 		return &proto.WorkState{}, false, nil
-	}
-	if co, artifacts, ok := closeout.Parse(reply); ok {
-		s.checkCloseout(ctx, &co, artifacts)
-		return closeoutWork(co, artifacts, s.lang(ctx)), false, nil
 	}
 	others, byShort := triageOthers(machine, c.SessionID, v.sessions(machine))
 	name := machine
@@ -151,63 +157,18 @@ func (s *Service) projectsFor(ctx context.Context, machine, session, cwd string)
 }
 
 // triageWork turns the model's answer into a work state, keeping only what it may say.
-// The texts the hub fills in itself are in lang (the user's).
 func triageWork(out triageOut, others map[string]proto.WorkAgent, now time.Time, lang i18n.Lang) *proto.WorkState {
-	w := &proto.WorkState{Line: clip(oneLine(out.Line), 60)}
-	for _, a := range first(out.Artifacts, 5) {
-		kind := proto.WorkArtifactKind(strings.ToLower(strings.TrimSpace(string(a.Kind))))
-		if slices.Contains([]proto.WorkArtifactKind{proto.WorkArtifactPR, proto.WorkArtifactCommit, proto.WorkArtifactDoc,
-			proto.WorkArtifactBuild, proto.WorkArtifactURL, "file"}, kind) && strings.TrimSpace(a.Ref) != "" {
-			w.Artifacts = append(w.Artifacts, proto.WorkArtifact{Kind: kind, Ref: clip(strings.TrimSpace(a.Ref), 300)})
-		}
-	}
-	switch proto.WorkPhase(strings.ToLower(strings.TrimSpace(out.Phase))) {
-	case proto.WorkDone:
-		w.Phase = proto.WorkDone
-		if w.Line == "" {
-			w.Line = i18n.T(lang, "assistant-agents_triage.done")
-		}
-		return w
-	case proto.WorkBlocked:
-		w.Phase = proto.WorkBlocked
-	default:
-		return &proto.WorkState{} // unsure, or made up
-	}
-	w.On = strings.ToLower(strings.TrimSpace(out.On))
+	var waitWhat, waitThen, waitAgent, linkURL string
+	var waitMinutes, linkMinutes int
+	var waitRisky bool
 	if wt := out.Wait; wt != nil {
-		w.Wait, w.Then, w.Every = clip(oneLine(wt.What), 80), clip(oneLine(wt.Then), 80), wt.CheckMinutes
-		if a, ok := others[strings.TrimSpace(wt.Agent)]; ok && w.On == proto.WaitAgent {
-			w.Agent = &a
-		}
-		if wt.Risky {
-			w.On = proto.WaitUser // never a wait the manager ends itself (docs/assistant/agent-work.md "Safety boundary")
-		}
+		waitWhat, waitThen, waitMinutes, waitAgent, waitRisky = wt.What, wt.Then, wt.CheckMinutes, wt.Agent, wt.Risky
 	}
-	switch w.On {
-	case proto.WaitAgent:
-		if w.Agent == nil {
-			w.On = proto.WaitExternal // it named no agent we know: check back on a timer
-		}
-	case proto.WaitExternal, proto.WaitUser:
-	default:
-		w.On = proto.WaitUser
+	hasLink := out.Link != nil && httpsLink(out.Link.URL)
+	if hasLink {
+		linkURL, linkMinutes = out.Link.URL, out.Link.Minutes
 	}
-	if (w.On == proto.WaitExternal || w.On == proto.WaitAgent) && w.Wait == "" {
-		w.Wait = w.Line
-	}
-	if w.On == proto.WaitUser {
-		if l := out.Link; l != nil && httpsLink(l.URL) {
-			w.Link = &proto.WorkLink{URL: strings.TrimSpace(l.URL)}
-			if l.Minutes > 0 && l.Minutes <= 24*60 {
-				at := now.Add(time.Duration(l.Minutes) * time.Minute).UTC()
-				w.Link.ExpiresAt = at
-			}
-		}
-	}
-	if w.Line == "" {
-		w.Line = i18n.T(lang, "assistant-agents_triage.waiting_for_you")
-	}
-	return w
+	return closeout.TriageWork(out.Phase, out.On, out.Line, out.Artifacts, out.Wait != nil, waitWhat, waitThen, waitMinutes, waitAgent, waitRisky, hasLink, linkURL, linkMinutes, others, now, lang)
 }
 
 // triageOthers are the agents working on machine besides sid (what it may wait for), by short id.

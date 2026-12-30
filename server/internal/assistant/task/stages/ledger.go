@@ -39,12 +39,52 @@ type Host interface {
 // the to-do; mu guards the map alone and is taken inside it. A caller that also holds the to-do writer locks takes
 // them first.
 type Book struct {
-	host         Host
-	loading      records.InventoryLoad
-	stageWriting sync.Mutex
-	mu           sync.Mutex
-	stages       map[string]TodoStage
-	loaded       bool
+	host             Host
+	loading          records.InventoryLoad
+	stageWriting     sync.Mutex
+	mu               sync.Mutex
+	stages           map[string]TodoStage
+	slimCloseoutSkip map[[2]string]struct{}
+	loaded           bool
+}
+
+const slimCloseoutSkipMost = 512
+
+// NoteSlimCloseoutSkip marks an in-flight slim supervised start (machine, session)
+// whose SessionStart hook may arrive before the session is linked to its to-do.
+func (b *Book) NoteSlimCloseoutSkip(machine, session string) {
+	if machine == "" || session == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.slimCloseoutSkip == nil || len(b.slimCloseoutSkip) >= slimCloseoutSkipMost {
+		b.slimCloseoutSkip = map[[2]string]struct{}{}
+	}
+	b.slimCloseoutSkip[[2]string{machine, session}] = struct{}{}
+}
+
+// ClearSlimCloseoutSkip removes an in-flight slim closeout skip marker once the
+// start finishes or fails.
+func (b *Book) ClearSlimCloseoutSkip(machine, session string) {
+	if machine == "" || session == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.slimCloseoutSkip, [2]string{machine, session})
+}
+
+// HasSlimCloseoutSkip reports whether (machine, session) has an active in-flight
+// slim closeout skip marker.
+func (b *Book) HasSlimCloseoutSkip(machine, session string) bool {
+	if machine == "" || session == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, ok := b.slimCloseoutSkip[[2]string{machine, session}]
+	return ok
 }
 
 // New is the book over host's store, read on first use.

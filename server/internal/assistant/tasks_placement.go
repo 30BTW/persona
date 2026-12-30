@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
@@ -730,9 +731,12 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if delivery {
 		rules = append(rules, prompts.RenderTaskDelivery(string(s.lang(ctx))))
 	}
-	brief := s.closeoutBrief(ctx, m.ID, delivery)
-	if brief != "" {
-		rules = append(rules, brief)
+	supervised := t.Supervisor != "" || t.Parent != "" || ok && current.Supervision != nil && current.Supervision.Supervisor != ""
+	skipCloseout := closeout.SkipBriefForSupervisedTask(supervised, slim, t.verifiedReportChannel, delivery)
+	if !skipCloseout {
+		if brief := s.closeoutBrief(ctx, m.ID, delivery); brief != "" {
+			rules = append(rules, brief)
+		}
 	}
 	// Project, direction and decision context follows the assignment unless skipped.
 	direction := s.taskDirectionOf(ctx, t)
@@ -1029,6 +1033,14 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		})
 	}
 	sentAt := time.Now()
+	if skipCloseout && expectID != "" {
+		s.stages().NoteSlimCloseoutSkip(s.canonical(m.ID), expectID)
+		defer func() {
+			if err != nil {
+				s.stages().ClearSlimCloseoutSkip(s.canonical(m.ID), expectID)
+			}
+		}()
+	}
 	err = start()
 	// Extras the agent it landed on cannot have (ultracode #3596, a start goal: start_defaults.go) are each dropped
 	// once, in whatever order the node refuses them; both refusals come before anything starts.

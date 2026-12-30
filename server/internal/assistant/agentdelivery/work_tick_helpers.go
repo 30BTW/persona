@@ -444,7 +444,7 @@ func BeginTriageTurnLocked(
 		return false, 0, db.SessionWork{}, false, nil
 	}
 	recordTried()
-	if exists && SameTurn(c.UpdatedAt, prev.TurnAt) && (prev.Work.Phase != "" || prev.Work.By != "") &&
+	if exists && SameTurn(c.UpdatedAt, prev.TurnAt) && (prev.Work.Phase != "" || prev.Work.By != "") && prev.Work.By != "report" &&
 		!turnrecovery.PrematureDoneForLateTransient(c, &prev.Work, transient) {
 		if ret, rec := retireRetry(c, cloneSessionWork(*prev)); rec {
 			return false, 0, db.SessionWork{}, false, &ret

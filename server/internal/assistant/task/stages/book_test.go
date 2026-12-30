@@ -303,3 +303,23 @@ func TestProviderWaitSkipsHistoricalReference(t *testing.T) {
 		t.Fatalf("a reference was treated as pending delivery: phase=%s wait=%+v delivery=%+v", st.Phase, st.WaitState, st.Delivery)
 	}
 }
+
+func TestSlimCloseoutSkipTracking(t *testing.T) {
+	b := stages.New(&host{})
+	if b.HasSlimCloseoutSkip("", "s1") || b.HasSlimCloseoutSkip("box", "") {
+		t.Fatal("empty key must never match")
+	}
+	b.NoteSlimCloseoutSkip("", "s1")
+	b.NoteSlimCloseoutSkip("box", "")
+	b.NoteSlimCloseoutSkip("box", "s1")
+	if !b.HasSlimCloseoutSkip("box", "s1") {
+		t.Fatal("expected noted session to be tracked")
+	}
+	if b.HasSlimCloseoutSkip("box", "s2") {
+		t.Fatal("unrelated session must not match")
+	}
+	b.ClearSlimCloseoutSkip("box", "s1")
+	if b.HasSlimCloseoutSkip("box", "s1") {
+		t.Fatal("cleared session must not match")
+	}
+}
