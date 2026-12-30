@@ -2,6 +2,7 @@ package agysubagent
 
 import (
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -12,6 +13,29 @@ func TestAttachBackgroundMetadataKeepsCompanionInventory(t *testing.T) {
 	AttachBackgroundMetadata(&s, []proto.BackgroundTask{{ID: "preview", Daemon: true}, {ID: "rewound", Daemon: true}}, nil)
 	if len(s.Background) != 2 || s.Background[0].Daemon || !s.Background[1].Daemon || rows[1].Daemon {
 		t.Fatalf("joined rows %+v, cached rows %+v", s.Background, rows)
+	}
+}
+
+func TestAttachBackgroundMetadataAttachesExpiresAt(t *testing.T) {
+	localExp := time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC)
+	companionExp := localExp.Add(time.Hour)
+	rows := []proto.BackgroundTask{
+		{ID: "timer-1", Kind: proto.BackgroundTaskKindMonitor},
+		{ID: "timer-2", Kind: proto.BackgroundTaskKindMonitor, ExpiresAt: &companionExp},
+	}
+	s := proto.Session{Background: rows}
+	AttachBackgroundMetadata(&s, []proto.BackgroundTask{
+		{ID: "timer-1", Kind: proto.BackgroundTaskKindMonitor, ExpiresAt: &localExp},
+		{ID: "timer-2", Kind: proto.BackgroundTaskKindMonitor, ExpiresAt: &localExp},
+	}, nil)
+	if s.Background[0].ExpiresAt == nil || !s.Background[0].ExpiresAt.Equal(localExp) {
+		t.Fatalf("timer-1 ExpiresAt = %v, want %v", s.Background[0].ExpiresAt, localExp)
+	}
+	if rows[0].ExpiresAt != nil {
+		t.Fatalf("AttachBackgroundMetadata mutated input slice: %v", rows[0].ExpiresAt)
+	}
+	if s.Background[1].ExpiresAt == nil || !s.Background[1].ExpiresAt.Equal(companionExp) {
+		t.Fatalf("timer-2 companion ExpiresAt overwritten: %v, want %v", s.Background[1].ExpiresAt, companionExp)
 	}
 }
 

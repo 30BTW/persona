@@ -1731,3 +1731,159 @@ func TestRapidAllStoppedSummaryRearmAfterNewActivity(t *testing.T) {
 		}
 	})
 }
+
+func TestAllStoppedScheduledMonitorWait(t *testing.T) {
+	const after = 30 * time.Minute
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	workerAt := func(updated time.Time, tasks ...proto.BackgroundTask) proto.Session {
+		return proto.Session{
+			MachineID:         "box",
+			SessionID:         "worker",
+			Status:            proto.StatusDone,
+			State:             proto.StateWorking,
+			BackgroundWorking: true,
+			UpdatedAt:         updated,
+			StateSince:        updated,
+			Background:        tasks,
+		}
+	}
+	check := func(s proto.Session, now time.Time) (string, int, bool) {
+		members := map[[2]string]proto.Session{{"box", "worker"}: s}
+		key, _, mins, ok := AllStoppedSummary(members, nil, now, after, "", nil)
+		return key, mins, ok
+	}
+
+	t.Run("one-shot timer with ExpiresAt suppresses until due then alerts", func(t *testing.T) {
+		deadline := base.Add(2 * time.Hour)
+		s := workerAt(base, proto.BackgroundTask{
+			ID: "t1", Kind: proto.BackgroundTaskKindMonitor, StartedAt: base, ExpiresAt: &deadline,
+		})
+		for _, probe := range []time.Time{base.Add(30 * time.Minute), base.Add(90 * time.Minute), deadline.Add(-time.Second)} {
+			if key, mins, ok := check(s, probe); ok {
+				t.Fatalf("at %v before deadline: unexpectedly alerted (key=%q mins=%d)", probe, key, mins)
+			}
+		}
+		if _, _, ok := check(s, deadline); !ok {
+			t.Fatal("at deadline after >30m inactivity: expected all_stopped to alert")
+		}
+	})
+
+	t.Run("legacy one-shot Timer description without ExpiresAt suppresses until due then alerts", func(t *testing.T) {
+		s := workerAt(base, proto.BackgroundTask{
+			ID: "t2", Kind: proto.BackgroundTaskKindMonitor, StartedAt: base, Description: "Timer: 2h, Prompt: Check batch job",
+		})
+		if key, mins, ok := check(s, base.Add(30*time.Minute)); ok {
+			t.Fatalf("at +30m during 2h timer: unexpectedly alerted (key=%q mins=%d)", key, mins)
+		}
+		if key, mins, ok := check(s, base.Add(119*time.Minute)); ok {
+			t.Fatalf("at +119m during 2h timer: unexpectedly alerted (key=%q mins=%d)", key, mins)
+		}
+		if _, _, ok := check(s, base.Add(2*time.Hour)); !ok {
+			t.Fatal("at +2h after timer expired: expected all_stopped to alert")
+		}
+	})
+
+	t.Run("recurring Cron monitor suppresses before next tick and alerts after missed tick", func(t *testing.T) {
+		updated := base.Add(time.Minute) // 10:01 -> next 0 */2 * * * tick is 12:00
+		cronTask := proto.BackgroundTask{
+			ID: "t3", Kind: proto.BackgroundTaskKindMonitor, StartedAt: base, Description: "Cron: 0 */2 * * * Poll job",
+		}
+		s := workerAt(updated, cronTask)
+		for _, probe := range []time.Time{base.Add(31 * time.Minute), base.Add(90 * time.Minute), base.Add(2*time.Hour - time.Second)} {
+			if key, mins, ok := check(s, probe); ok {
+				t.Fatalf("at %v before 12:00 cron tick: unexpectedly alerted (key=%q mins=%d)", probe, key, mins)
+			}
+		}
+		// Inside the 30m grace window after 12:00 (covers cron jitter): still suppressed.
+		if key, mins, ok := check(s, base.Add(2*time.Hour+15*time.Minute)); ok {
+			t.Fatalf("at 12:15 during missed-cron grace: unexpectedly alerted (key=%q mins=%d)", key, mins)
+		}
+		// Once 30m overdue past the missed 12:00 tick: alerts with a stable key anchored at 12:00.
+		missedTick := base.Add(2 * time.Hour)
+		wantKey := "box/worker@" + missedTick.UTC().Format(time.RFC3339Nano)
+		key1, mins1, ok1 := check(s, missedTick.Add(after))
+		if !ok1 || key1 != wantKey || mins1 != 30 {
+			t.Fatalf("at 12:30 after missed cron: got (%q, %d, %v), want (%q, 30, true)", key1, mins1, ok1, wantKey)
+		}
+		key2, _, ok2 := check(s, missedTick.Add(after+time.Minute))
+		if !ok2 || key2 != key1 {
+			t.Fatalf("dedup key drifted across ticks: %q -> %q (ok=%v)", key1, key2, ok2)
+		}
+		// If the cron actually fired at 12:02, the next tick moves to 14:00 and 12:32 stays quiet.
+		resumed := workerAt(missedTick.Add(2*time.Minute), cronTask)
+		if key, mins, ok := check(resumed, missedTick.Add(32*time.Minute)); ok {
+			t.Fatalf("at 12:32 after healthy 12:02 cron wake: unexpectedly alerted (key=%q mins=%d)", key, mins)
+		}
+	})
+
+	t.Run("unscheduled monitor, waiting shell, and stalled shell still alert at 30m", func(t *testing.T) {
+		stalled := proto.UnixTime32Of(base)
+		cases := []struct {
+			name string
+			s    proto.Session
+		}{
+			{
+				name: "unscheduled monitor description",
+				s: workerAt(base, proto.BackgroundTask{
+					ID: "m1", Kind: proto.BackgroundTaskKindMonitor, StartedAt: base, Description: "watch build queue",
+				}),
+			},
+			{
+				name: "unparseable cron prose",
+				s: workerAt(base, proto.BackgroundTask{
+					ID: "m2", Kind: proto.BackgroundTaskKindMonitor, StartedAt: base, Description: "Cron: hourly",
+				}),
+			},
+			{
+				name: "quiet waiting shell",
+				s: func() proto.Session {
+					s := workerAt(base, proto.BackgroundTask{ID: "sh1", Kind: proto.BackgroundTaskKindShell, StartedAt: base})
+					s.BackgroundWaiting = true
+					return s
+				}(),
+			},
+			{
+				name: "stalled shell only",
+				s: proto.Session{
+					MachineID:              "box",
+					SessionID:              "worker",
+					Status:                 proto.StatusDone,
+					State:                  proto.StateIdle,
+					UpdatedAt:              base,
+					StateSince:             base,
+					BackgroundStalledSince: stalled,
+					Background:             []proto.BackgroundTask{{ID: "sh2", Kind: proto.BackgroundTaskKindShell, StartedAt: base}},
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, _, ok := check(tc.s, base.Add(after)); !ok {
+					t.Fatalf("%s did not alert at 30m", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("runtime child with future cron suppresses parent all_stopped", func(t *testing.T) {
+		parent := proto.Session{
+			MachineID: "box", SessionID: "parent", Status: proto.StatusDone, State: proto.StateIdle,
+			UpdatedAt: base, StateSince: base,
+		}
+		child := proto.Session{
+			MachineID: "box", SessionID: "child", ParentSessionID: "parent",
+			Status: proto.StatusDone, State: proto.StateWorking, BackgroundWorking: true,
+			UpdatedAt: base.Add(time.Minute), StateSince: base.Add(time.Minute),
+			Background: []proto.BackgroundTask{
+				{ID: "c1", Kind: proto.BackgroundTaskKindMonitor, StartedAt: base, Description: "Cron: 0 */2 * * * Check"},
+			},
+		}
+		members := map[[2]string]proto.Session{{"box", "parent"}: parent}
+		if key, _, mins, ok := AllStoppedSummary(members, []proto.Session{child}, base.Add(45*time.Minute), after, "", nil); ok {
+			t.Fatalf("future cron child did not suppress alert: key=%q mins=%d", key, mins)
+		}
+		if _, _, _, ok := AllStoppedSummary(members, []proto.Session{child}, base.Add(2*time.Hour+after), after, "", nil); !ok {
+			t.Fatal("overdue missed cron child did not alert")
+		}
+	})
+}

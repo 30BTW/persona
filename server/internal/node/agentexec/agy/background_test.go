@@ -155,6 +155,15 @@ func TestBackgroundTimerExpiryWithoutTranscriptUpdate(t *testing.T) {
 	if len(tasks.Running()) != 3 || len(tasks.Ended()) != 0 || !tasks.NextExpiry().Equal(expiry) {
 		t.Fatalf("unexpected state during grace period: %+v", tasks)
 	}
+	if exp := tasks.Running()[0].ExpiresAt; exp == nil || !exp.Equal(deadline) {
+		t.Fatalf("one-shot timer ExpiresAt = %v, want %v", exp, deadline)
+	}
+	if exp := tasks.Running()[1].ExpiresAt; exp != nil {
+		t.Fatalf("cron task ExpiresAt = %v, want nil", exp)
+	}
+	if exp := tasks.Running()[2].ExpiresAt; exp == nil || !exp.Equal(fallbackDeadline) {
+		t.Fatalf("fallback timer ExpiresAt = %v, want %v", exp, fallbackDeadline)
+	}
 	tasks = agy.BackgroundAt(steps, bgRulesTestID, "", nil, expiry)
 	if len(tasks.Running()) != 2 || len(tasks.Ended()) != 1 || !tasks.NextExpiry().Equal(fallbackExpiry) ||
 		tasks.Ended()[0].ID != bgRulesTestID+"/task-1" || tasks.Ended()[0].Status != proto.BackgroundTaskStatusCompleted || !tasks.Ended()[0].EndedAt.Equal(deadline) {

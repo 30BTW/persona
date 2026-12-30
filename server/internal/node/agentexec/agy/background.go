@@ -391,6 +391,7 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 							record.oneShot = false
 							record.condition = ""
 							record.deadline = time.Time{}
+							record.task.ExpiresAt = nil
 							if n, err := strconv.Atoi(iteration[1]); err == nil && record.maxIterations > 0 && n >= record.maxIterations {
 								record.finish(proto.BackgroundTaskStatusCompleted, msgAt, true)
 								cronCompleted = true
@@ -523,7 +524,9 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 					maxIterations: maxIterations,
 				}
 				if oneShot && duration > 0 && !at.IsZero() {
-					record.deadline = at.Add(duration)
+					deadline := at.Add(duration)
+					record.deadline = deadline
+					record.task.ExpiresAt = &deadline
 				}
 				if task.Kind == proto.BackgroundTaskKindAgent {
 					record.subagentID = agyFirstForeignUUID(details, conversation)

@@ -607,54 +607,9 @@ func AllStoppedSinceProven(c proto.Session, now time.Time, provenClosed bool) (t
 }
 
 // AllStoppedBackground returns the latest observed background/session activity timestamp and
-// whether a future wake or open interaction still holds c.
+// whether a future wake, open interaction, or scheduled monitor wake still holds c.
 func AllStoppedBackground(c proto.Session, now time.Time) (latest time.Time, waiting bool) {
-	latest = c.UpdatedAt
-	advance := func(at time.Time) {
-		if at.After(latest) {
-			latest = at
-		}
-	}
-	advance(c.StateSince)
-	if c.Work != nil {
-		advance(c.Work.TurnAt)
-	}
-	if c.ActivityAt != nil {
-		advance(*c.ActivityAt)
-	}
-	for b := range c.BlockingBackground() {
-		if b.Kind == "monitor" && b.ExpiresAt != nil && b.ExpiresAt.After(now) {
-			return latest, true
-		}
-		advance(b.StartedAt)
-	}
-	for _, a := range c.Subagents {
-		if a.Running {
-			advance(a.StartedAt)
-			advance(a.UpdatedAt)
-		}
-	}
-	for _, w := range c.Workflows {
-		if w.Running || w.Status == proto.WorkflowRunning {
-			at := w.StartedAt
-			if w.UpdatedAt.After(at) {
-				at = w.UpdatedAt
-			}
-			for _, a := range w.Agents {
-				if a.StartedAt.After(at) {
-					at = a.StartedAt
-				}
-				if a.UpdatedAt.After(at) {
-					at = a.UpdatedAt
-				}
-			}
-			advance(at)
-		}
-	}
-	if w := c.Work; w != nil && (w.InteractionID != "" || !w.WakeAt.IsZero() && w.WakeAt.After(now)) {
-		return latest, true
-	}
-	return latest, false
+	return todoruntime.AllStoppedBackground(c, now)
 }
 
 // AgentSettled checks the turn and any remaining background work. Only a

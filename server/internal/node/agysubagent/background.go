@@ -3,6 +3,7 @@ package agysubagent
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -73,18 +74,19 @@ func AgyDoneErrorOutput(out string) bool {
 	return agyDoneErrorPrefixRe.MatchString(strings.TrimSpace(out))
 }
 
-// AttachBackgroundMetadata joins locally verified log paths and daemon flags by ID.
+// AttachBackgroundMetadata joins locally verified log paths, daemon flags, and timer expiry by ID.
 // The companion owns the inventory after a rewind. Keep its rows and leave its cached slices untouched.
 func AttachBackgroundMetadata(s *proto.Session, running, ended []proto.BackgroundTask) {
 	type metadata struct {
-		log    string
-		daemon bool
+		log       string
+		daemon    bool
+		expiresAt *time.Time
 	}
 	local := make(map[proto.BackgroundTaskID]metadata)
 	for _, tasks := range [][]proto.BackgroundTask{running, ended} {
 		for _, task := range tasks {
-			if task.OutputFile != "" || task.Daemon {
-				local[task.ID] = metadata{task.OutputFile, task.Daemon}
+			if task.OutputFile != "" || task.Daemon || task.ExpiresAt != nil {
+				local[task.ID] = metadata{task.OutputFile, task.Daemon, task.ExpiresAt}
 			}
 		}
 	}
@@ -97,6 +99,10 @@ func AttachBackgroundMetadata(s *proto.Session, running, ended []proto.Backgroun
 			info := local[tasks[i].ID]
 			tasks[i].OutputFile = info.log
 			tasks[i].Daemon = tasks[i].Daemon || info.daemon
+			if tasks[i].ExpiresAt == nil && info.expiresAt != nil {
+				exp := *info.expiresAt
+				tasks[i].ExpiresAt = &exp
+			}
 		}
 		return tasks
 	}
