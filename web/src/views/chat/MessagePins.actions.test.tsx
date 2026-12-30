@@ -3,8 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
-import { getMessagePins, pinMessage, resetMessagePinsForTests } from "../../lib/message-pins";
-import { closePanel, getPanel } from "../../lib/panel";
+import { setPairedToken, setToken } from "../../lib/api";
+import { getMessagePins, messagePinsStorageKey, pinMessage, resetMessagePinsForTests } from "../../lib/message-pins";
+import { closePanel, getPanel, openPanel } from "../../lib/panel";
 import { setStarredRows, starKey } from "../../lib/starred-rows";
 import { setStarredEnabled, setStarredSummary } from "../../lib/starred-summary";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
@@ -40,6 +41,8 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   closePanel();
+  setToken("");
+  localStorage.clear();
   resetMessagePinsForTests();
   setStarredRows(new Map());
   setStarredSummary(undefined, false);
@@ -258,5 +261,250 @@ describe("MessageActions & ReplyBar pin controls", () => {
       role: "user",
       text: "User specification message",
     });
+  });
+
+  it("refreshes a newly pinned message via loadFull within the same credential scope", async () => {
+    setToken("jd_pin_same_scope_alpha_1001", "tok_alpha_1001");
+    let resolveFull!: (value: string) => void;
+    const loadFull = vi.fn(() => new Promise<string>((resolve) => {
+      resolveFull = resolve;
+    }));
+
+    act(() => {
+      root.render(
+        <ChatActionsContext.Provider value={chat}>
+          <LatestReplyId.Provider value="a11#0">
+            <MessageActions
+              text="Short preview..."
+              itemId="a11#0"
+              bar
+              loadFull={loadFull}
+              pinSource={{ mid: "m", sid: "s", id: "a11#0", lineId: "seg:u11#0", role: "assistant" }}
+            >
+              <div data-answer="true">Short preview...</div>
+            </MessageActions>
+          </LatestReplyId.Provider>
+        </ChatActionsContext.Provider>,
+      );
+    });
+    await settle();
+
+    const pinBtn = host.querySelector<HTMLButtonElement>("[data-reply-bar] [data-pin-toggle]")!;
+    act(() => pinBtn.click());
+    expect(getMessagePins("m", "s")[0]?.text).toBe("Short preview...");
+
+    await act(async () => {
+      resolveFull("Complete full body loaded in same scope.");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")[0]?.text).toBe("Complete full body loaded in same scope.");
+  });
+
+  it("fences in-flight toggle loadFull writes across account switch, logout, and same-token re-pair with epoch write failure", async () => {
+    const tokenA = "jd_pin_toggle_alpha_2001";
+    const tokenB = "jd_pin_toggle_beta_2002";
+
+    const startToggleLoad = async (id: string, preview: string) => {
+      let resolveFull!: (value: string) => void;
+      const loadFull = vi.fn(() => new Promise<string>((resolve) => {
+        resolveFull = resolve;
+      }));
+      act(() => {
+        root.render(
+          <ChatActionsContext.Provider value={chat}>
+            <LatestReplyId.Provider value={id}>
+              <MessageActions
+                text={preview}
+                itemId={id}
+                bar
+                loadFull={loadFull}
+                pinSource={{ mid: "m", sid: "s", id, lineId: `seg:${id}`, role: "assistant" }}
+              >
+                <div data-answer="true">{preview}</div>
+              </MessageActions>
+            </LatestReplyId.Provider>
+          </ChatActionsContext.Provider>,
+        );
+      });
+      await settle();
+      const pinBtn = host.querySelector<HTMLButtonElement>("[data-reply-bar] [data-pin-toggle]")!;
+      act(() => pinBtn.click());
+      expect(loadFull).toHaveBeenCalledTimes(1);
+      return resolveFull;
+    };
+
+    // 1) Account switch while toggle loadFull is in flight.
+    setToken(tokenA, "tok_a_2001");
+    const resolveSwitch = await startToggleLoad("a20#0", "Account A preview");
+    expect(getMessagePins("m", "s")[0]?.text).toBe("Account A preview");
+
+    act(() => {
+      setToken(tokenB, "tok_b_2002");
+      pinMessage({ mid: "m", sid: "s", id: "a20#0", role: "assistant" }, "Account B pinned body", 200);
+    });
+    const keyB = messagePinsStorageKey();
+    const storedB = localStorage.getItem(keyB);
+
+    await act(async () => {
+      resolveSwitch("Account A late full body");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")).toMatchObject([{ id: "a20#0", text: "Account B pinned body" }]);
+    expect(localStorage.getItem(keyB)).toBe(storedB);
+
+    // 2) Logout while toggle loadFull is in flight.
+    const resolveLogout = await startToggleLoad("a21#0", "Account B preview");
+    act(() => {
+      setToken("");
+      pinMessage({ mid: "m", sid: "s", id: "a21#0", role: "assistant" }, "Signed-out scope pin", 210);
+    });
+
+    await act(async () => {
+      resolveLogout("Account B late full body after logout");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")).toMatchObject([{ id: "a21#0", text: "Signed-out scope pin" }]);
+
+    // 3) Same-token re-pair while persona.credentialEpoch persistence fails.
+    act(() => setToken(tokenA, "tok_a_2001"));
+    const resolveRepair = await startToggleLoad("a22#0", "Before re-pair preview");
+
+    const realSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === "persona.credentialEpoch") throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      return realSetItem.call(this, k, v);
+    });
+    try {
+      act(() => setPairedToken(tokenA, "tok_a_2001"));
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    act(() => {
+      pinMessage({ mid: "m", sid: "s", id: "a22#0", role: "assistant" }, "Re-paired session pinned body", 220);
+    });
+    const keyRepaired = messagePinsStorageKey();
+    const storedRepaired = localStorage.getItem(keyRepaired);
+
+    await act(async () => {
+      resolveRepair("Pre-repair stale full body");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")).toMatchObject([{ id: "a22#0", text: "Re-paired session pinned body" }]);
+    expect(localStorage.getItem(keyRepaired)).toBe(storedRepaired);
+  });
+
+  it("fences in-flight sideReadAction loadFull from overwriting new-scope pins and side panel", async () => {
+    const tokenA = "jd_side_read_alpha_3001";
+    const tokenB = "jd_side_read_beta_3002";
+
+    const startSideReadLoad = async (id: string, preview: string) => {
+      let resolveFull!: (value: string) => void;
+      const loadFull = vi.fn(() => new Promise<string>((resolve) => {
+        resolveFull = resolve;
+      }));
+      act(() => {
+        root.render(
+          <ChatActionsContext.Provider value={chat}>
+            <LatestReplyId.Provider value={id}>
+              <MessageActions
+                text={preview}
+                itemId={id}
+                bar
+                loadFull={loadFull}
+                pinSource={{ mid: "m", sid: "s", id, lineId: `seg:${id}`, role: "assistant" }}
+              >
+                <div data-answer="true">{preview}</div>
+              </MessageActions>
+            </LatestReplyId.Provider>
+          </ChatActionsContext.Provider>,
+        );
+      });
+      await settle();
+
+      const moreBtn = host.querySelector<HTMLButtonElement>(`[data-reply-bar] button[aria-label="${t("chat-replybar.more_actions")}"]`)!;
+      act(() => moreBtn.click());
+      const sideReadItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((item) => item.textContent?.includes(t("chat-messagepins.open_side_panel")));
+      expect(sideReadItem).toBeTruthy();
+      act(() => sideReadItem!.click());
+      expect(loadFull).toHaveBeenCalledTimes(1);
+      return resolveFull;
+    };
+
+    // 1) Normal same-scope resolve refreshes both an existing pin and the open side panel.
+    act(() => {
+      setToken(tokenA, "tok_a_3001");
+      pinMessage({ mid: "m", sid: "s", id: "a30#0", role: "assistant" }, "Pinned preview A", 300);
+    });
+    const resolveNormal = await startSideReadLoad("a30#0", "Pinned preview A");
+    await act(async () => {
+      resolveNormal("Full text A within same scope");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")).toMatchObject([{ id: "a30#0", text: "Full text A within same scope" }]);
+    expect(getPanel()).toMatchObject({ kind: "message", mid: "m", sid: "s", id: "a30#0", text: "Full text A within same scope" });
+
+    // 2) Account switch while sideReadAction loadFull is in flight.
+    const resolveSwitch = await startSideReadLoad("a31#0", "Account A side preview");
+    act(() => {
+      setToken(tokenB, "tok_b_3002");
+      pinMessage({ mid: "m", sid: "s", id: "a31#0", role: "assistant" }, "Account B pinned text", 310);
+      openPanel(
+        { kind: "message", mid: "m", sid: "s", id: "a31#0", role: "assistant", text: "Account B panel text", excerpt: "Account B panel text" },
+        { push: false },
+      );
+    });
+    const keyB = messagePinsStorageKey();
+    const storedB = localStorage.getItem(keyB);
+
+    await act(async () => {
+      resolveSwitch("Account A late side-panel full text");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")).toMatchObject([{ id: "a31#0", text: "Account B pinned text" }]);
+    expect(localStorage.getItem(keyB)).toBe(storedB);
+    expect(getPanel()).toMatchObject({ kind: "message", mid: "m", sid: "s", id: "a31#0", text: "Account B panel text" });
+
+    // 3) Same-token re-pair with failed epoch write while sideReadAction loadFull is in flight.
+    const resolveRepair = await startSideReadLoad("a32#0", "Before re-pair side preview");
+    const realSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === "persona.credentialEpoch") throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      return realSetItem.call(this, k, v);
+    });
+    try {
+      act(() => setPairedToken(tokenB, "tok_b_3002"));
+    } finally {
+      setItemSpy.mockRestore();
+    }
+    act(() => {
+      pinMessage({ mid: "m", sid: "s", id: "a32#0", role: "assistant" }, "Re-paired pinned text", 320);
+      openPanel(
+        { kind: "message", mid: "m", sid: "s", id: "a32#0", role: "assistant", text: "Re-paired panel text", excerpt: "Re-paired panel text" },
+        { push: false },
+      );
+    });
+
+    await act(async () => {
+      resolveRepair("Pre-repair stale side-panel full text");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")).toMatchObject([{ id: "a32#0", text: "Re-paired pinned text" }]);
+    expect(getPanel()).toMatchObject({ kind: "message", mid: "m", sid: "s", id: "a32#0", text: "Re-paired panel text" });
+
+    // 4) Logout while sideReadAction loadFull is in flight keeps panel and signed-out store untouched.
+    const resolveLogout = await startSideReadLoad("a33#0", "Before logout side preview");
+    act(() => {
+      setToken("");
+      pinMessage({ mid: "m", sid: "s", id: "a33#0", role: "assistant" }, "Signed-out pinned text", 330);
+    });
+
+    await act(async () => {
+      resolveLogout("Pre-logout stale side-panel full text");
+      await Promise.resolve();
+    });
+    expect(getMessagePins("m", "s")).toMatchObject([{ id: "a33#0", text: "Signed-out pinned text" }]);
+    expect(getPanel()).toMatchObject({ kind: "message", mid: "m", sid: "s", id: "a33#0", text: "Before logout side preview" });
   });
 });

@@ -8,15 +8,16 @@ import { browserStorage } from "./compatibility";
 import type { Item } from "./types";
 import {
   boundText,
+  cutUnits,
   EMPTY_MESSAGE_PINS,
   ensureCache,
   getMessagePins,
   isCurrentPinScope,
-  makePinExcerpt,
   matchesPin,
   MAX_PINS_PER_CHAT,
   messagePinsStorageKey,
   notify,
+  PIN_EXCERPT_MAX,
   pinChatKey,
   pinCredentialOwner,
   pinJumperListeners,
@@ -31,7 +32,7 @@ import {
 export {
   EMPTY_MESSAGE_PINS,
   getMessagePins,
-  makePinExcerpt,
+  isCurrentPinScope,
   MAX_PINS_PER_CHAT,
   MESSAGE_PINS_STORAGE_KEY,
   MESSAGE_PINS_STORAGE_PREFIX,
@@ -47,6 +48,25 @@ export {
   type MessagePinRole,
   type PinJumpTarget,
 } from "./message-pin-store";
+
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+const MARKDOWN_LINK = /\[([^\]]*)\]\([^)]*\)/g;
+
+/** Build a clean, single-line plain excerpt from message text or Markdown. */
+export function makePinExcerpt(raw: string, max = PIN_EXCERPT_MAX): string {
+  const cleaned = raw
+    .replace(HTML_COMMENT, "")
+    .replace(MARKDOWN_LINK, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^>\s?/gm, "")
+    .replace(/^[-+*]\s+/gm, "")
+    .replace(/[*`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  if (cleaned.length <= max) return cleaned;
+  return `${cutUnits(cleaned, Math.max(1, max - 1)).trimEnd()}…`;
+}
 
 const MAX_STORED_CHATS = 100;
 

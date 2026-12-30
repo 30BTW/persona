@@ -36,7 +36,7 @@ import { ReplyTranslationButton } from "../../chat/ReplyTranslationButton";
 import { useChatActions, type ChatActions } from "../../chat/chat-actions";
 import { numericInputID, starrable, useCanStar, useStarAccess, useStarMark, type StarOrigin, type StarSource } from "../../../lib/starred-rows";
 import { addStar, removeStar } from "../../../lib/starred";
-import { makePinExcerpt, toggleMessagePin, updatePinnedMessageText, usePinState, type MessagePinSource } from "../../../lib/message-pins";
+import { isCurrentPinScope, makePinExcerpt, pinCredentialOwner, toggleMessagePin, updatePinnedMessageText, usePinState, type MessagePinSource } from "../../../lib/message-pins";
 import { starUserText } from "../../chat/star-user-text";
 import type { RewindRestore } from "../../../lib/rewind";
 import { rewindBlockReasonText } from "../../../lib/rewind-edit";
@@ -446,7 +446,8 @@ function usePinControl(pin: MessagePinSource | undefined, text: string, loadFull
   if (!pin || !text.trim()) return null;
   const label = t(pinned ? "chat-messagepins.unpin" : "chat-messagepins.pin");
   const toggle = () => {
-    const result = toggleMessagePin(pin, text);
+    const owner = pin.credentialOwner ?? pinCredentialOwner();
+    const result = toggleMessagePin(pin, text, undefined, owner);
     if (result.action === "other") {
       openPanel({ kind: "message", mid: pin.mid, sid: pin.sid, ...result.pin });
       toast(t("starred.source_unavailable"));
@@ -458,7 +459,7 @@ function usePinControl(pin: MessagePinSource | undefined, text: string, loadFull
     }
     if (result.action === "pinned" && loadFull) {
       void loadFull().then((fullText) => {
-        if (fullText) updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText, pin);
+        if (fullText) updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText, pin, owner);
       }, () => {});
     }
   };
@@ -476,6 +477,8 @@ function sideReadAction(
   if (!pin || !text.trim()) return null;
   const label = t("chat-messagepins.open_side_panel");
   const open = () => {
+    const owner = pin.credentialOwner ?? pinCredentialOwner();
+    if (!isCurrentPinScope(owner)) return;
     const targetTs = pin.ts ?? ts;
     const speaker = pin.role === "assistant" ? chat?.speaker : undefined;
     openPanel(
@@ -497,7 +500,8 @@ function sideReadAction(
     if (loadFull) {
       void loadFull().then((fullText) => {
         if (!fullText) return;
-        updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText, pin);
+        updatePinnedMessageText(pin.mid, pin.sid, pin.id, fullText, pin, owner);
+        if (!isCurrentPinScope(owner)) return;
         const cur = getPanel();
         if (cur?.kind === "message" && cur.mid === pin.mid && cur.sid === pin.sid && cur.id === pin.id && cur.text !== fullText) {
           openPanel({ ...cur, text: fullText, excerpt: makePinExcerpt(fullText) }, { replace: true });
