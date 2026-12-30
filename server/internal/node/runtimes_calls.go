@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretref"
 	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -1477,7 +1478,7 @@ func isRPCError(err error) bool { return runtimeextras.IsRPCError(err) }
 
 func (n *Node) logRuntimeSendErr(h *runtimeConn, method, sessionID string, err error) {
 	if h != nil {
-		runtimeextras.LogRuntimeSendErr(n.logf, h.id(), method, sessionID, err, nodekit.RedactSecrets)
+		runtimeextras.LogRuntimeSendErr(n.logf, h.id(), method, sessionID, err, secretref.MaskFreeText)
 	}
 }
 

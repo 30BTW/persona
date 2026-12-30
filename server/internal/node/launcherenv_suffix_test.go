@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -54,9 +55,11 @@ func relayBareModelVars() map[string]string {
 // The inferred launcher projection used to attribute running sessions matches the bare model the process runs.
 func TestBuildManagedInferLaunchersKeepsBareRelayModel(t *testing.T) {
 	l := relayWindowLauncher(true)
-	infer := buildManagedInferLaunchers(map[string]proto.ManagedLauncher{l.Name: l})
+	managed := machineops.NewManagedLaunchers()
+	managed.SetManaged([]proto.ManagedLauncher{l})
+	infer := managed.Infer()
 	if len(infer) != 1 || infer[0].Model != "vendor/glm-model" {
-		t.Fatalf("buildManagedInferLaunchers = %+v, want one relay projected with the bare model", infer)
+		t.Fatalf("ManagedLaunchers.Infer = %+v, want one relay projected with the bare model", infer)
 	}
 }
 

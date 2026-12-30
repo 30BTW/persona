@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -75,7 +76,7 @@ func TestCatalogProviderIsPulledOnceAndKept(t *testing.T) {
 	if got := n.launcherCommand("box"); !strings.HasSuffix(got, " launch box") {
 		t.Fatalf("a catalog provider does not run through personad launch: %q", got)
 	}
-	if l, _ := n.managedLauncher("box"); l.APIKey != "" || !l.Withheld {
+	if l, _ := n.managed.Launcher("box"); l.APIKey != "" || !l.Withheld {
 		t.Fatalf("secrets before any pull: %+v", l)
 	}
 	before := n.executionFingerprint("box", modelExecution{})
@@ -103,7 +104,7 @@ func TestCatalogProviderIsPulledOnceAndKept(t *testing.T) {
 	}
 	// Out of scope now: not named any more, its secrets gone.
 	n.setCatalog(nil)
-	if _, ok := n.managedLauncher("box"); ok {
+	if _, ok := n.managed.Launcher("box"); ok {
 		t.Fatal("a provider out of the catalog is still known")
 	}
 }
@@ -203,7 +204,7 @@ func TestOnDemandAgyProviderWaitsUntilSessionUsesIt(t *testing.T) {
 
 	// Wait for the background prefetch goroutine to finish pulling the pushed sentinel listed after agy-gw.
 	waitWithin(t, 5*time.Second, "pushed sentinel prefetched", func() bool {
-		l, ok := n.managedLauncher(pushed.Name)
+		l, ok := n.managed.Launcher(pushed.Name)
 		return ok && !l.Withheld
 	})
 	mu.Lock()
@@ -240,5 +241,69 @@ func TestResolveLauncherPlanCanonicalizesManagedAlias(t *testing.T) {
 	plan, err := n.resolveLauncherPlan(context.Background(), proto.Launcher{Name: "my-codex"}, agentexec.HealthProbe)
 	if err != nil || plan.Adapter.Family != agentexec.FamilyCodex {
 		t.Fatalf("family=%q err=%v", plan.Adapter.Family, err)
+	}
+}
+
+// Directory-only scans must not see the private settings merged after a pull.
+func TestDirectoryRootsDoNotUsePulledPrivateEnv(t *testing.T) {
+	n := &Node{bin: "/usr/local/bin/personad", home: t.TempDir()}
+	private := filepath.Join(t.TempDir(), "private-agy-data")
+	h := &pullHub{answer: func(name string) (any, error) {
+		return map[string]any{"launcher": proto.ManagedLauncher{
+			Name: name, Agent: agyAgent, BaseURL: "https://gw.example.com",
+			Env: "ANTIGRAVITY_CLI_CONFIG_DIR=" + private,
+		}}, nil
+	}}
+	withPullHub(t, n, h)
+	entry := proto.ManagedLauncher{Name: "agy", Agent: agyAgent, Rev: "r1", Delivery: proto.DeliveryOnDemand}
+	n.setCatalog([]proto.ManagedLauncher{entry.Public()})
+	if err := n.ensureManaged(context.Background(), "agy"); err != nil {
+		t.Fatal(err)
+	}
+	roots := n.agyCandidateDataRoots()
+	for _, root := range roots {
+		if strings.Contains(root, private) {
+			t.Fatalf("directory scan merged the pulled private dir: %q in %v", root, roots)
+		}
+	}
+}
+
+// Catalog prefetches run serially: the second name is not requested before the first returns.
+func TestCatalogPrefetchRunsOneAtATime(t *testing.T) {
+	n := &Node{bin: "/usr/local/bin/personad"}
+	aEntered := make(chan struct{})
+	releaseA := make(chan struct{})
+	bEntered := make(chan struct{})
+	var onceA, onceB sync.Once
+	h := &pullHub{answer: func(name string) (any, error) {
+		if name == "a" {
+			onceA.Do(func() { close(aEntered) })
+			<-releaseA
+		}
+		if name == "b" {
+			onceB.Do(func() { close(bEntered) })
+		}
+		return map[string]any{"launcher": proto.ManagedLauncher{Name: name, BaseURL: "https://gw.example.com"}}, nil
+	}}
+	withPullHub(t, n, h)
+	mk := func(name string) proto.ManagedLauncher {
+		return proto.ManagedLauncher{Name: name, Rev: name, Delivery: proto.DeliveryPush}.Public()
+	}
+	n.setCatalog([]proto.ManagedLauncher{mk("a"), mk("b")})
+	select {
+	case <-aEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first prefetch did not start")
+	}
+	select {
+	case <-bEntered:
+		t.Fatal("second prefetch started before the first returned")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(releaseA)
+	select {
+	case <-bEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second prefetch did not start after the first returned")
 	}
 }

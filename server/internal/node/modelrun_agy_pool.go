@@ -201,7 +201,7 @@ func (r *agyModelRuns) agyWarmKeyFor(ctx context.Context, p proto.ModelRunParams
 		if req.Model == "" {
 			req.Model = l.Model
 		}
-	} else if _, isManaged := n.managedLauncher(p.Launcher); isManaged {
+	} else if _, isManaged := n.managed.Launcher(p.Launcher); isManaged {
 		return modelpool.WarmKey{}, modelpool.Launch{}, p, false, nil
 	} else if builtinAgyBacked {
 		bin := n.builtinAgyExecutable()
@@ -753,7 +753,7 @@ func agyIsolatedHomeNotFoundError(launcher string, runErr error, output string) 
 // positive from an unisolated interactive probe.
 func (r *agyModelRuns) CheckRun(ctx context.Context, name, model, prompt string) proto.LauncherCheck {
 	n := r.n
-	_, managed := n.managedLauncher(name)
+	_, managed := n.managed.Launcher(name)
 	rt := n.runtimeOf(name)
 	builtinAgyBacked := false
 	quotaScope := ""

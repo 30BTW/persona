@@ -50,7 +50,7 @@ func (n *Node) liveSwitch(ctx context.Context, p *nodeassistant.Process, launche
 	if claude && before.Model != execution.Model {
 		targetModel := execution.Model
 		if targetModel == "" {
-			if l, ok := n.managedLauncher(launcher); ok && l.Model != "" {
+			if l, ok := n.managed.Launcher(launcher); ok && l.Model != "" {
 				targetModel = l.Model
 			}
 		}

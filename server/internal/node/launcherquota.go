@@ -27,7 +27,7 @@ func (n *Node) launcherHTTP(ctx context.Context, name string, req *quota.Request
 		}
 		return nil, perr
 	}
-	result, err := usagequota.QuotaAnswer(ctx, p.Env, p.keyHelper, req, quota.Do,
+	result, err := usagequota.QuotaAnswer(ctx, p.Env, p.KeyHelper, req, quota.Do,
 		func(ctx context.Context, keyHelper string) (string, error) {
 			return orchestrator.RunKeyHelper(ctx, keyHelper, p.Env, n.home, orchestrator.DefaultKeyHelperTimeout, killGroupOnCancel)
 		})

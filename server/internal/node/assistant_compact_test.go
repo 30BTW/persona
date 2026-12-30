@@ -612,7 +612,7 @@ func TestColdAssistantCompactionPullsWithheldManagedSecretsAndSanitizes(t *testi
 		if h.count() != 1 {
 			t.Fatalf("launchers.pull count = %d, want 1", h.count())
 		}
-		if got, ok := f.n.managedLauncher(launcher); !ok || got.Withheld || got.APIKey != "sk-compact-pulled-secret" {
+		if got, ok := f.n.managed.Launcher(launcher); !ok || got.Withheld || got.APIKey != "sk-compact-pulled-secret" {
 			t.Fatalf("managedLauncher(%q) = %+v (ok=%v), want pulled secret", launcher, got, ok)
 		}
 		p := f.proc(id)

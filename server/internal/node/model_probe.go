@@ -47,7 +47,7 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 	if res, ok := n.runtimeLauncherModelsIn(ctx, name); ok {
 		return res.Agent, nil
 	}
-	if m, managed := n.managedLauncher(name); managed {
+	if m, managed := n.managed.Launcher(name); managed {
 		return m.AgentType(), nil
 	}
 	if _, ok := n.codexLauncher(ctx, name); ok {

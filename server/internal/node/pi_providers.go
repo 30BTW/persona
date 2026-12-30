@@ -10,6 +10,7 @@ import (
 	"time"
 
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 )
 
 var (
@@ -30,19 +31,17 @@ func (n *Node) piProvidersFor(ctx context.Context, req sockRequest) any {
 // the manager refuses (its own-service rule, a key that did not resolve) or cannot be asked for is skipped with why;
 // one out of this computer's scope was never named to this node, so it is not even skipped.
 func (n *Node) piProviders(ctx context.Context) light.ProvidersAnswer {
-	n.managed.mu.Lock()
-	names := make([]string, 0, len(n.managed.byID))
-	for name, l := range n.managed.byID {
+	names := make([]string, 0)
+	for _, l := range n.managed.CatalogEntries() {
 		if l.PiAPI() != "" {
-			names = append(names, name)
+			names = append(names, l.Name)
 		}
 	}
-	n.managed.mu.Unlock()
 	slices.Sort(names)
 	out := light.PullProviders(ctx, names, light.ProviderPullDeps{
 		EnsureManaged:   n.ensureManaged,
-		ManagedLauncher: n.managedLauncher,
-		AwayError:       errManagerAway,
+		ManagedLauncher: n.managed.Launcher,
+		AwayError:       machineops.ManagerAwayError,
 		PullTimeout:     piProviderPull,
 	})
 	if len(out.Providers) > 0 {

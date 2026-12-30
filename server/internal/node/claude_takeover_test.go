@@ -33,7 +33,7 @@ func claudeTakeoverFixture(t *testing.T) (*Node, *fakeHerdr, string, string, str
 	n.setPath(startID, path)
 	n.claudeV.set("2.1.320")
 	writeFile(t, filepath.Join(n.hooksPlugin("claude"), "hooks", "hooks.json"), `{"hooks":{}}`)
-	n.managed.byID = map[string]proto.ManagedLauncher{"work-claude": {Name: "work-claude"}}
+	setManagedEntries(n, map[string]proto.ManagedLauncher{"work-claude": {Name: "work-claude"}})
 	n.state.put(startID, sessionState{Launcher: "work-claude", Model: "claude-sonnet-4-6", AppMode: "acceptEdits", Cwd: cwd})
 	f.reply("workspace.list", map[string]any{"workspaces": []any{}})
 	f.reply("workspace.create", map[string]any{"workspace": map[string]any{"workspace_id": "w7"},

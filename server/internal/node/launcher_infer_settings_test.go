@@ -33,9 +33,7 @@ func TestInferLauncherFromWrapperSettings(t *testing.T) {
 
 	setCache := func(list []proto.Launcher, settings map[string]string) {
 		shellLaunchersOf(t, list...)
-		launcherCache.Lock()
-		launcherCache.settings = settings
-		launcherCache.Unlock()
+		tkSetDiscoverySettings(settings)
 	}
 
 	setCache(

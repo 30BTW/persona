@@ -83,20 +83,13 @@ func (n *Node) isManagedCustomProfile(profile string) bool {
 	if profile == "" {
 		return false
 	}
-	n.managed.mu.Lock()
-	entries := make([]proto.ManagedLauncher, 0, len(n.managed.byID))
-	for name, l := range n.managed.byID {
+	entries := make([]proto.ManagedLauncher, 0)
+	for _, l := range n.managed.Entries() {
 		if l.Local {
 			continue // its directory is a sign-in of the computer's, as a shell launcher's is
 		}
-		if l.Withheld {
-			if f, pulled := n.managed.full[name]; pulled && f.Rev == l.Rev {
-				l = f
-			}
-		}
 		entries = append(entries, l)
 	}
-	n.managed.mu.Unlock()
 	return nodekit.IsManagedCustomClaudeProfile(profile, entries, func(l proto.ManagedLauncher) string {
 		return shellcmd.LiteralPath(providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"], n.home)
 	}, sameScopePath)
@@ -115,7 +108,7 @@ func (n *Node) isOtherShellLauncherProfile(ctx context.Context, id, launcher, se
 		n.claudeDirsOwner().DefaultDir(), n.userClaudeDir(), recordedLauncher,
 		func() (string, error) { return n.legacyAssistantProfile(ctx, launcher) },
 		sameScopePath, sessionScopeWithin, sameAssistantProfile, n.assistantConfigPath,
-		func(name string) bool { l, ok := n.managedCatalog(name); return ok && !l.Local },
+		func(name string) bool { l, ok := n.managed.Catalog(name); return ok && !l.Local },
 		isDesktopLauncher, n.isManagedCustomProfile,
 		func(name string) (string, error) { return n.assistantLauncherProfile(ctx, name) },
 		func() ([]proto.Launcher, error) { return n.shellLaunchers(ctx) },

@@ -22,6 +22,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -49,7 +50,7 @@ func TestReadOnlyCommandsLeaveNothingRunning(t *testing.T) {
 		"start check":         func(ctx context.Context) { _, _ = n.workSessionOptions(ctx, "claude", "", "", false, false) },
 		"lark login PATH":     func(ctx context.Context) { larkShellOutput(ctx, "true") },
 		"herdr path":          func(ctx context.Context) { herdr.Binary(ctx, "no-such-herdr", herdrBinaryDeps{}) },
-		"shell environment":   func(ctx context.Context) { _, _ = shellEnvProbe(ctx) },
+		"shell environment":   func(ctx context.Context) { _, _ = mprobe.ShellEnvProbe(ctx, runLoginShellOutput) },
 		"launcher probe":      func(ctx context.Context) { _, _ = n.launcherProbe(ctx, "mine") },
 		"codex run probe":     func(ctx context.Context) { _, _ = n.codexRunProbe(ctx, "codex") },
 		"codex path":          func(ctx context.Context) { n.codexStartCLI(ctx, []string{"codex"}, nil, nil, home) },
@@ -200,9 +201,7 @@ func TestLaunchersQueuedRefreshUsesDiscoveryCompletedWhileWaiting(t *testing.T) 
 	if _, err := n.launchers(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	launcherCache.Lock()
-	launcherCache.at = time.Now().Add(-launcherListTTL - time.Minute)
-	launcherCache.Unlock()
+	tkAgeDiscovery(mprobe.DiscoveryListTTL + time.Minute)
 	started, release := filepath.Join(home, "discovery-started"), filepath.Join(home, "discovery-release")
 	gated := "alias custom-b='claude'\nprint -r -- started > \"$HOME/discovery-started\"\n" +
 		"while [[ ! -f \"$HOME/discovery-release\" ]]; do sleep 0.02; done\n"
@@ -305,21 +304,16 @@ func TestLaunchersRejectUnframedDiscovery(t *testing.T) {
 			if err := os.WriteFile(rc, []byte("print -r -- unframed\nexit "+exit+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			launcherCache.Lock()
-			launcherCache.at = time.Now()
-			launcherCache.list = []proto.Launcher{{Name: "custom-a"}}
-			observed := launcherCache.generation
-			launcherCache.Unlock()
+			tkSetDiscoveryLoaded(true)
+			tkSetDiscoveryList([]proto.Launcher{{Name: "custom-a"}})
 
 			got, err := (&Node{}).launchers(context.Background(), true)
 			if err == nil || got != nil {
 				t.Fatalf("unframed discovery was published: %v, %v", got, err)
 			}
-			launcherCache.Lock()
-			cached, currentGeneration := launcherCache.list, launcherCache.generation
-			launcherCache.Unlock()
-			if len(cached) != 1 || cached[0].Name != "custom-a" || currentGeneration != observed {
-				t.Fatalf("failed discovery replaced the cache: %v, generation %d -> %d", cached, observed, currentGeneration)
+			cached := mprobe.DefaultDiscovery.List()
+			if len(cached) != 1 || cached[0].Name != "custom-a" {
+				t.Fatalf("failed discovery replaced the cache: %v", cached)
 			}
 		})
 	}
@@ -369,7 +363,6 @@ func TestLaunchersCanceledQueuedRefreshDoesNotStartAnotherShell(t *testing.T) {
 		t.Fatal("the second refresh did not queue for discovery")
 	}
 	cancelSecond()
-	drain := launcherCache.fetch.DoChan("shell", func() (any, error) { return nil, errors.New("unexpected second scan") })
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled first discovery err = %v, want context.Canceled", err)
 	}
@@ -384,7 +377,6 @@ func TestLaunchersCanceledQueuedRefreshDoesNotStartAnotherShell(t *testing.T) {
 	if err := os.WriteFile(release, []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	<-drain
 	out, err := os.ReadFile(starts)
 	if err != nil || string(out) != "start\n" {
 		t.Fatalf("shell starts = %q, %v; want only the first discovery", out, err)
@@ -434,11 +426,6 @@ func TestLaunchersKeepTheLastListWhenTheShellEndsBeforeListing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	expire := func() {
-		launcherCache.Lock()
-		launcherCache.at = time.Time{}
-		launcherCache.Unlock()
-	}
 	n, _ := runtimeNode(t)
 	ctx := context.Background()
 	ending := "echo 'Welcome back'\nexit 1\n"
@@ -456,7 +443,7 @@ func TestLaunchersKeepTheLastListWhenTheShellEndsBeforeListing(t *testing.T) {
 		t.Fatalf("launchers %v, error %v; want mycc", ls, err)
 	}
 
-	expire()
+	invalidateLauncherCache()
 	write(ending)
 	ls, err = n.launchers(ctx)
 	if err != nil || !slices.ContainsFunc(ls, func(l proto.Launcher) bool { return l.Name == "mycc" }) {

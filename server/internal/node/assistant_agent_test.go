@@ -7,30 +7,14 @@ import (
 	"testing"
 	"time"
 
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func cachedAssistantProbe(t *testing.T, launcher string, detail proto.LauncherDetail) {
 	t.Helper()
-	probeCache.Lock()
-	at, hadAt := probeCache.at[launcher]
-	got, hadGot := probeCache.got[launcher]
-	probeCache.at[launcher], probeCache.got[launcher] = time.Now(), detail
-	probeCache.Unlock()
-	t.Cleanup(func() {
-		probeCache.Lock()
-		defer probeCache.Unlock()
-		if hadAt {
-			probeCache.at[launcher] = at
-		} else {
-			delete(probeCache.at, launcher)
-		}
-		if hadGot {
-			probeCache.got[launcher] = got
-		} else {
-			delete(probeCache.got, launcher)
-		}
-	})
+	restore := mprobe.DefaultLauncherCache.ForTestSet(launcher, time.Now(), &detail)
+	t.Cleanup(restore)
 }
 
 func TestAssistantAgentBuiltinCodexSurvivesFailedProbe(t *testing.T) {

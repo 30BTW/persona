@@ -33,8 +33,8 @@ var (
 	ownServiceRetry = time.Minute
 )
 
-// ownService is what agent's harness has of its own here (cached).
-func (n *Node) ownService(ctx context.Context, agent string) proto.OwnServiceState {
+// OwnService is what agent's harness has of its own here (cached).
+func (n *Node) OwnService(ctx context.Context, agent string) proto.OwnServiceState {
 	key := n.home + "\x00" + agent
 	ownServiceCache.Lock()
 	if at, ok := ownServiceCache.at[key]; ok {

@@ -110,7 +110,7 @@ func (c plainCLI) fillWindow(s *proto.Session, _ *agyRound) {
 	if s.ContextWindow != 0 && s.ContextWindow != claudeWindow {
 		return
 	}
-	l, ok := c.n.managedLauncher(s.Launcher)
+	l, ok := c.n.managed.Launcher(s.Launcher)
 	if !ok {
 		return
 	}

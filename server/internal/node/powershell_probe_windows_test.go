@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
 // A claude on PATH that is an npm shim (claude.cmd / claude.ps1) still probes as agent claude: the stubs are defined
@@ -21,11 +23,11 @@ func TestPowerShellProbeStubsShadowAgentOnPath(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, name := range []string{"claude", "codex"} {
-		out, err := exec.Command(ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", probeScript(name, "--version")).Output()
+		out, err := exec.Command(ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", mprobe.Script(name, "--version")).Output()
 		if err != nil {
 			t.Fatalf("%s: %v %s", name, err, out)
 		}
-		p, ok := parseProbe(string(out))
+		p, ok := mprobe.ParseProbe(string(out))
 		if !ok || p.Agent != name || p.File != "" || len(p.Args) != 1 || p.Args[0] != "--version" {
 			t.Fatalf("%s: probe = %+v, found %v; want agent %s with its argument and no file\n%s", name, p, ok, name, out)
 		}

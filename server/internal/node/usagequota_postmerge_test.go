@@ -33,7 +33,7 @@ func TestQuotaWindowsFirstPersistCreatesUsageDirectory(t *testing.T) {
 	}
 }
 
-// The first cold launcher discovery populates launcherCache.scripts while
+// The first cold launcher discovery populates the discovered scripts while
 // n.launchers runs. The quota binding must read that map after discovery, not
 // the empty map snapshotted before it.
 func TestUsageAgyLaunchersReturnsScriptsFromColdDiscovery(t *testing.T) {
@@ -50,7 +50,7 @@ exec agy --remote-agent --project research-1 "$@"
 `)
 
 	// The framed helper segment is empty; the PATH segment carries the bin dir
-	// so the shell discovery scans the wrapper and fills launcherCache.scripts.
+	// so the shell discovery scans the wrapper and fills the discovered scripts.
 	scanLaunchersFunc = func(context.Context) ([]byte, error) {
 		fields := []string{"", "", "", "", "", "", "", "", "", bin}
 		return []byte(launcherBegin + "\n" + strings.Join(fields, "\x1d") + launcherEnd), nil

@@ -10,9 +10,18 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
+
+// setManagedEntries replaces the managed catalog from a map keyed by launcher name.
+func setManagedEntries(n *Node, e map[string]proto.ManagedLauncher) {
+	list := make([]proto.ManagedLauncher, 0, len(e))
+	for _, v := range e {
+		list = append(list, v)
+	}
+	n.setManaged(list)
+}
 
 func TestManagedLauncherRunsThroughPersonad(t *testing.T) {
 	n := &Node{bin: "/opt/persona bin/personad"}
@@ -188,7 +197,7 @@ func TestRedactSecrets(t *testing.T) {
 		`export ANTHROPIC_API_KEY="$(<"$key_file")"`,
 		`export ANTHROPIC_MODEL="m1"`,
 	}, "\n")
-	got := nodekit.RedactSecrets(def)
+	got := secretref.MaskFreeText(def)
 	if strings.Contains(got, "sk-live-123") || strings.Contains(got, "=abc") {
 		t.Fatalf("a literal secret shows: %s", got)
 	}

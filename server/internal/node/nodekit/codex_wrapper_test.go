@@ -5,9 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 )
 
 func TestFixedCodexWrapperArgs(t *testing.T) {
@@ -532,125 +530,6 @@ func TestPeelCodexWrapperChainAndCanonicalResumeTarget(t *testing.T) {
 			t.Errorf("PeelCodexWrapperChain accepted inner dangerous args %q", badArgs)
 		}
 	}
-}
-
-func TestRunCachedProbeConcurrentEditAndGenerationRace(t *testing.T) {
-	dir := t.TempDir()
-	script := filepath.Join(dir, "codex-race")
-	v1 := "#!/bin/sh\nexec codex -m model-v1 \"$@\"\n"
-	v2 := "#!/bin/sh\nexec codex -m model-v2 \"$@\"\n"
-	if err := os.WriteFile(script, []byte(v1), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	readHead := func(p string) (string, error) {
-		b, err := os.ReadFile(p)
-		return string(b), err
-	}
-	fpOf := func(p string) string { return ScriptProbeFingerprint(p, dir, readHead, 64<<10) }
-
-	// Scenario 1: File changes in place after probe reads v1 and before RunCachedProbe acquires the cache lock.
-	// The stale v1 result MUST be discarded rather than committed under v2's fingerprint.
-	var mu sync.Mutex
-	var epoch, gen uint64
-	var hasAt bool
-	var cachedVal, cachedFile, cachedFP string
-	var at time.Time
-
-	readState := func() (uint64, uint64, bool, time.Duration, string, string, string) {
-		return epoch, gen, hasAt, time.Since(at), cachedVal, cachedFile, cachedFP
-	}
-	commit := func(val, file, boundFP string) {
-		hasAt, at, cachedVal, cachedFile, cachedFP = true, time.Now(), val, file, boundFP
-		gen++
-	}
-	evict := func() {
-		hasAt, cachedVal, cachedFile, cachedFP = false, "", "", ""
-		gen++
-	}
-
-	probeReadDone := make(chan struct{})
-	releaseProbe := make(chan struct{})
-	firstDone := make(chan string, 1)
-	go func() {
-		val, err := RunCachedProbe(
-			mu.Lock, mu.Unlock, readState,
-			func() string { return script },
-			fpOf,
-			func() (string, string, string, error) {
-				fp1 := fpOf(script)
-				body, err := os.ReadFile(script)
-				close(probeReadDone)
-				<-releaseProbe
-				return string(body), script, fp1, err
-			},
-			commit, evict, 10*time.Minute,
-		)
-		if err != nil {
-			t.Errorf("first probe err: %v", err)
-		}
-		firstDone <- val
-	}()
-
-	<-probeReadDone
-	if err := os.WriteFile(script, []byte(v2), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	close(releaseProbe)
-	if got := <-firstDone; !strings.Contains(got, "model-v1") {
-		t.Fatalf("first probe result = %q, want v1", got)
-	}
-	mu.Lock()
-	if hasAt {
-		t.Fatalf("stale v1 result was committed to cache with fp=%q after in-place file edit", cachedFP)
-	}
-	mu.Unlock()
-
-	// Next probe must observe v2 cleanly and cache it under fp(v2).
-	val2, err := RunCachedProbe(
-		mu.Lock, mu.Unlock, readState,
-		func() string { return script },
-		fpOf,
-		func() (string, string, string, error) {
-			fp := fpOf(script)
-			body, err := os.ReadFile(script)
-			return string(body), script, fp, err
-		},
-		commit, evict, 10*time.Minute,
-	)
-	if err != nil || !strings.Contains(val2, "model-v2") {
-		t.Fatalf("second probe = %q err=%v, want v2", val2, err)
-	}
-
-	// Scenario 2: Generation advances concurrently while an older probe is in flight; stale write-back must be discarded.
-	evict()
-	entered2 := make(chan struct{})
-	release2 := make(chan struct{})
-	staleDone := make(chan struct{})
-	go func() {
-		defer close(staleDone)
-		_, _ = RunCachedProbe(
-			mu.Lock, mu.Unlock, readState,
-			func() string { return "" },
-			fpOf,
-			func() (string, string, string, error) {
-				close(entered2)
-				<-release2
-				return "stale-fn-v1", "", "", nil
-			},
-			commit, evict, 10*time.Minute,
-		)
-	}()
-	<-entered2
-	mu.Lock()
-	commit("fresh-fn-v2", "", "")
-	mu.Unlock()
-	close(release2)
-	<-staleDone
-	mu.Lock()
-	if cachedVal != "fresh-fn-v2" {
-		t.Fatalf("stale write overwrote newer generation: got %q, want fresh-fn-v2", cachedVal)
-	}
-	mu.Unlock()
 }
 
 func TestCodexSubcommandShellAbsolutePathQuoting(t *testing.T) {

@@ -100,7 +100,7 @@ func (n *Node) claudeProcessEnv(base []string, dir string) []string {
 func (n *Node) launcherCommandIn(name, dir string, q func(string) string) string {
 	if runtime.GOOS == "windows" {
 		command := "& " + powerShellQuote(name)
-		if _, managed := n.managedLauncher(name); managed {
+		if _, managed := n.managed.Launcher(name); managed {
 			command = "& " + powerShellQuote(n.bin) + " launch " + powerShellQuote(name)
 		}
 		return commandInProfile(command, dir, powerShellQuote)
@@ -109,7 +109,7 @@ func (n *Node) launcherCommandIn(name, dir string, q func(string) string) string
 		return "false" // external starts bypass shell command construction entirely
 	}
 	cmd := name
-	if _, managed := n.managedLauncher(name); managed {
+	if _, managed := n.managed.Launcher(name); managed {
 		cmd = q(n.bin) + " launch " + name
 	}
 	return commandInProfile(cmd, dir, q)
@@ -143,7 +143,7 @@ func (d w12ProfileDeps) SessionScopeClaude() (string, bool) {
 }
 
 func (d w12ProfileDeps) ManagedLauncher(name string) (proto.ManagedLauncher, bool) {
-	return d.n.managedLauncher(name)
+	return d.n.managed.Launcher(name)
 }
 
 func (d w12ProfileDeps) GatewayManaged(name string) bool {
@@ -212,7 +212,7 @@ func (d w12ProfileDeps) PrivateProfile(profile string) bool {
 }
 
 func (d w12ProfileDeps) ManagedCatalog(owner string) (proto.ManagedLauncher, bool) {
-	return d.n.managedCatalog(owner)
+	return d.n.managed.Catalog(owner)
 }
 
 func (d w12ProfileDeps) SignedInResume(ctx context.Context, id, launcher, selected string) string {

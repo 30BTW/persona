@@ -135,7 +135,7 @@ func (n *Node) isManagedAgyLauncher(launcher string) bool {
 	if n == nil || launcher == "" || shellLauncherNames()[launcher] {
 		return false
 	}
-	m, ok := n.managedLauncher(launcher)
+	m, ok := n.managed.Launcher(launcher)
 	return ok && m.AgentType() == agyAgent
 }
 

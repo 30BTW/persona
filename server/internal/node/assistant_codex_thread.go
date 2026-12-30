@@ -63,7 +63,7 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 	if err := c.Send(map[string]any{"jsonrpc": "2.0", "method": "initialized"}); err != nil {
 		return err
 	}
-	startModel, err := nodeassistant.ResolveCodexStartModel(ctx, c.Process().StartedWith().Agent, c.Process().StartedWith().Launcher, execution.Model, resume, firstNonEmpty(initialHome, n.codexHome()), c.Process().Command(), validateCodexConfigModel, n.managedLauncher, managedEnv, c.Call)
+	startModel, err := nodeassistant.ResolveCodexStartModel(ctx, c.Process().StartedWith().Agent, c.Process().StartedWith().Launcher, execution.Model, resume, firstNonEmpty(initialHome, n.codexHome()), c.Process().Command(), validateCodexConfigModel, n.managed.Launcher, managedEnv, c.Call)
 	if err != nil {
 		return err
 	}

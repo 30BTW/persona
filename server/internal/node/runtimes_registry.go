@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -246,10 +247,9 @@ func (b *runtimeRegistry) withShell(runtime, shell []proto.Launcher) []proto.Lau
 	return out
 }
 func shellLauncherNames() map[string]bool {
-	launcherCache.Lock()
-	defer launcherCache.Unlock()
-	return runtimeextras.ShellLauncherNames(len(launcherCache.list), func(i int) (string, bool) {
-		l := launcherCache.list[i]
+	list := mprobe.DefaultDiscovery.List()
+	return runtimeextras.ShellLauncherNames(len(list), func(i int) (string, bool) {
+		l := list[i]
 		return l.Name, l.RuntimeFallback
 	})
 }

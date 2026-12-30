@@ -287,7 +287,7 @@ func (n *Node) sessionManagedLauncher(id, explicit string) (proto.ManagedLaunche
 	if name == "" {
 		return proto.ManagedLauncher{}, false
 	}
-	return n.managedLauncher(name)
+	return n.managed.Launcher(name)
 }
 
 // sessionFallbackModels returns the session's configured/displayed model IDs to try after m.model when no refusal or

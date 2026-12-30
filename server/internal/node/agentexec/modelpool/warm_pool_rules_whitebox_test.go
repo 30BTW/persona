@@ -18,9 +18,9 @@ import (
 
 // warmRulesCheckOutput is the modelpool-side equivalent of the node test
 // checkOutput policy: terminal escapes stripped, summarized to one error line.
-// The node wrapper additionally runs redactSecrets/redactCheck; the migrated
-// fixtures carry no keys, URLs or IPs, so the textfmt pipeline alone yields
-// the identical strings (verified case by case).
+// The node wrapper additionally runs secretref.MaskFreeText/redactCheck; these
+// fixtures contain no keys, URLs or IPs, so the textfmt pipeline alone yields
+// the identical strings.
 func warmRulesCheckOutput(text string) string {
 	return textfmt.LauncherErrorSummary(textfmt.StripTerminalEscapes(text), 400)
 }

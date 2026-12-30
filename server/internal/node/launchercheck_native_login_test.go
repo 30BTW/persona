@@ -88,9 +88,7 @@ func TestNativeLoginPrecheckAgyTokenFileAndKeychain(t *testing.T) {
 	}
 	// 2. macOS wrapper/shim & shell overrides fail open (#45626); verified native Mach-O short-circuits.
 	setNativeRow := func(fallback bool) {
-		launcherCache.Lock()
-		launcherCache.list = []proto.Launcher{{Name: agyAgent, Source: "zshrc", Agent: agyAgent, RuntimeFallback: fallback}}
-		launcherCache.Unlock()
+		tkSetDiscoveryList([]proto.Launcher{{Name: agyAgent, Source: "zshrc", Agent: agyAgent, RuntimeFallback: fallback}})
 	}
 	setNativeRow(true)
 	agyRuntimeGOOS, agy.KeychainStampFn = "darwin", func() string { return "keychain:none" }

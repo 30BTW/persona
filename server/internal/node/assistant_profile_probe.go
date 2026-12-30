@@ -5,17 +5,18 @@ import (
 	"fmt"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
 // The launcher probes on a message's path are kept in nodeassistant.ProfileProbeCache instead of taken again before
 // every message (#8947) and at every start of its conversation's process (#9097). This root file keeps only the *Node
-// adapters that execute probes, supply launcherCache script paths to ShellStamp, and run background renewal.
+// adapters that execute probes, supply discovery script paths to ShellStamp, and run background renewal.
 
-// keptProbe caches the launcher probe, or just the login shell environment when launcher is empty. The Probe is
+// keptProbe caches the launcher probe, or just the login shell environment when launcher is empty. The mprobe.Probe is
 // shared: read it, never change it. ctx bounds only the wait: the shell is not stopped with it.
-func (n *Node) keptProbe(ctx context.Context, launcher string, args ...string) (Probe, error) {
+func (n *Node) keptProbe(ctx context.Context, launcher string, args ...string) (mprobe.Probe, error) {
 	if err := ctx.Err(); err != nil {
-		return Probe{}, err
+		return mprobe.Probe{}, err
 	}
 	stamp, settled := shellStamp(n.home, launcher)
 	val, err := nodeassistant.DefaultProfileProbeCache().Get(
@@ -24,22 +25,22 @@ func (n *Node) keptProbe(ctx context.Context, launcher string, args ...string) (
 			return n.takeProbeValue(probeCtx, launcher, args)
 		},
 	)
-	p, _ := val.(Probe) // with an error, the partial probe as the probe gave it (a caller reads its Shell)
+	p, _ := val.(mprobe.Probe) // with an error, the partial probe as the probe gave it (a caller reads its Shell)
 	return p, err
 }
 
 func (n *Node) takeProbeValue(ctx context.Context, launcher string, args []string) (any, bool, error) {
-	var p Probe
+	var p mprobe.Probe
 	var err error
 	if launcher == "" {
-		p, err = shellEnvProbe(ctx)
+		p, err = mprobe.ShellEnvProbe(ctx, runLoginShellOutput)
 	} else {
 		p, err = n.launcherProbe(ctx, launcher, args...)
 	}
 	if err != nil {
 		return p, false, err
 	}
-	accept := p.File == "" || (p.fileFP != "" && scriptProbeFingerprint(p.File, n.home) == p.fileFP)
+	accept := p.File == "" || (p.FileFP != "" && scriptProbeFingerprint(p.File, n.home) == p.FileFP)
 	return p, accept, nil
 }
 
@@ -59,7 +60,7 @@ func (n *Node) renewKeptProbes(ctx context.Context) int {
 	)
 }
 
-// launcherProfileEnv returns the environment the probe saw launcher set for the agent (Probe.Env), or its failure. The map is shared: read it, never change it.
+// launcherProfileEnv returns the environment the probe saw launcher set for the agent (mprobe.Probe.Env), or its failure. The map is shared: read it, never change it.
 func (n *Node) launcherProfileEnv(ctx context.Context, launcher string) (map[string]string, error) {
 	p, err := n.keptProbe(ctx, launcher)
 	if err != nil {
@@ -72,14 +73,7 @@ func (n *Node) launcherProfileEnv(ctx context.Context, launcher string) (map[str
 // probes immediately.
 func shellStamp(home, launcher string) (stamp string, settled bool) {
 	var extraScripts []string
-	launcherCache.Lock()
-	if p := launcherCache.scripts[launcher]; p != "" {
-		extraScripts = append(extraScripts, p)
-	}
-	if launcher == "codex" && launcherCache.codexScript != "" {
-		extraScripts = append(extraScripts, launcherCache.codexScript)
-	}
-	launcherCache.Unlock()
+	extraScripts = mprobe.DefaultDiscovery.StampScriptPaths(launcher)
 	return nodeassistant.ShellStamp(home, launcher, extraScripts, func(p string) string {
 		return scriptProbeFingerprint(p, home)
 	})

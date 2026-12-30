@@ -48,14 +48,7 @@ func (p *agyModelRunPool) soleWorkerLocked() *modelpool.AgyWorker {
 }
 
 func setAgyWarmManaged(n *Node, launchers ...proto.ManagedLauncher) {
-	n.managed.mu.Lock()
-	defer n.managed.mu.Unlock()
-	if n.managed.byID == nil {
-		n.managed.byID = map[string]proto.ManagedLauncher{}
-	}
-	for _, l := range launchers {
-		n.managed.byID[l.Name] = l
-	}
+	n.setManaged(append(n.managed.Entries(), launchers...))
 }
 
 func warmWorkerPID(t *testing.T, fx *fakeAgyWarmFixture) int {

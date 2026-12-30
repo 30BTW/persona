@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
@@ -28,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretref"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
@@ -45,61 +46,17 @@ import (
 // over the local socket for its settings and execs claude with them: the key is never written to a file, typed into a
 // terminal or put on a command line.
 
-type managedLaunchers struct {
-	mu    sync.Mutex
-	byID  map[string]proto.ManagedLauncher // the catalog: a withheld entry has no secrets
-	full  map[string]proto.ManagedLauncher // what was pulled of the withheld ones, at their Rev
-	infer []proto.Launcher                 // sorted Claude launcher projection for inferLauncher, rebuilt on catalog change
-	// pull lets one pull of a name go out at a time (the others wait and use it).
-	pull sync.Map // name → *sync.Mutex
-}
-
 // setManaged is launchers.managed (an older manager): every entry with its secrets.
 func (n *Node) setManaged(list []proto.ManagedLauncher) {
-	m := map[string]proto.ManagedLauncher{}
-	for _, l := range list {
-		// An API provider (kind api) runs claude too, on its messages endpoint (#2455); the hub sends none on another.
-		if l.Kind == "api" && l.API != "" && l.API != "messages" {
-			continue
-		}
-		l.Withheld = false
-		m[l.Name] = l
-	}
-	infer := buildManagedInferLaunchers(m)
-	n.managed.mu.Lock()
-	n.managed.byID, n.managed.full, n.managed.infer = m, nil, infer
-	n.managed.mu.Unlock()
+	n.managed.SetManaged(list)
 	forgetOfflineScan() // cached transcript rows include the launcher's context window
 	n.ensureCursorHooksAsync()
 }
 
-// setCatalog is launchers.catalog: the providers in this computer's scope. What was pulled stays while the provider is
-// still named at the same Rev; a pushed one (delivery push) is fetched right away, in the background.
+// setCatalog is launchers.catalog: the providers in this computer's scope. A pushed one (delivery push) is fetched right
+// away, one after another in the background.
 func (n *Node) setCatalog(list []proto.ManagedLauncher) {
-	m := map[string]proto.ManagedLauncher{}
-	var prefetch []string
-	for _, l := range list {
-		if l.Kind == "api" && l.API != "" && l.API != "messages" {
-			continue
-		}
-		m[l.Name] = l
-		// A pushed provider is kept ahead of a start. Managed agy providers follow the same on-demand policy as other
-		// runtimes: catalog updates only refresh the in-memory index and rev, and credentials are pulled when a session
-		// or probe uses that channel.
-		if l.Withheld && l.Pushed() {
-			prefetch = append(prefetch, l.Name)
-		}
-	}
-	n.managed.mu.Lock()
-	full := map[string]proto.ManagedLauncher{}
-	for name, f := range n.managed.full {
-		if c, ok := m[name]; ok && c.Withheld && c.Rev == f.Rev {
-			full[name] = f
-		}
-	}
-	infer := buildManagedInferLaunchers(m)
-	n.managed.byID, n.managed.full, n.managed.infer = m, full, infer
-	n.managed.mu.Unlock()
+	prefetch := n.managed.SetCatalog(list)
 	forgetOfflineScan()
 	n.ensureCursorHooksAsync()
 	if len(prefetch) > 0 {
@@ -115,114 +72,34 @@ func (n *Node) setCatalog(list []proto.ManagedLauncher) {
 	}
 }
 
-// managedLauncher is the managed launcher by name: with its secrets once they are here (a withheld one before its
-// pull has none; ensureManaged fetches them).
-func (n *Node) managedLauncher(name string) (proto.ManagedLauncher, bool) {
-	n.managed.mu.Lock()
-	defer n.managed.mu.Unlock()
-	l, ok := n.managed.byID[name]
-	if ok && l.Withheld {
-		if f, pulled := n.managed.full[name]; pulled && f.Rev == l.Rev {
-			return f, true
-		}
-	}
-	return l, ok
-}
+// Peer is the current connection's peer for the managed-launcher pull owner.
+func (n *Node) Peer() *rpc.Peer { return n.peer }
 
-// managedKnown reports whether the manager has named this computer's launchers since the node started. Until then a name
-// added in Persona looks like one nothing defines.
-func (n *Node) managedKnown() bool {
-	n.managed.mu.Lock()
-	defer n.managed.mu.Unlock()
-	return n.managed.byID != nil
-}
-
-// managedCatalog is the entry as the catalog has it (never what was pulled): what an execution's fingerprint is made of,
-// the same before and after a pull.
-func (n *Node) managedCatalog(name string) (proto.ManagedLauncher, bool) {
-	n.managed.mu.Lock()
-	defer n.managed.mu.Unlock()
-	l, ok := n.managed.byID[name]
-	return l, ok
+// ensureManaged fetches a withheld managed launcher's settings through the connection's peer.
+func (n *Node) ensureManaged(ctx context.Context, name string) error {
+	return n.managed.Ensure(ctx, name, n)
 }
 
 // localLauncher says whether name is a launcher that is this computer's own CLI (proto.ManagedLauncher.Local):
 // Persona adds no environment or settings of its own to it.
 func (n *Node) localLauncher(name string) bool {
-	l, ok := n.managedLauncher(name)
+	l, ok := n.managed.Launcher(name)
 	return ok && l.Local
 }
 
 // gatewayManaged says whether name is a launcher Persona runs on a gateway and key of its own. A local launcher signs
 // in as the computer's own does, and switching a conversation treats it as one.
 func (n *Node) gatewayManaged(name string) bool {
-	l, ok := n.managedLauncher(name)
+	l, ok := n.managed.Launcher(name)
 	return ok && !l.Local
 }
 
 // readyLocalLauncher pulls the settings of name when it is a local launcher held without them (on demand, after a
 // restart): its config directory is in them, and a switch that does not know it would resume in the wrong place.
 func (n *Node) readyLocalLauncher(ctx context.Context, name string) error {
-	if l, ok := n.managedLauncher(name); ok && l.Local && l.Withheld {
+	if l, ok := n.managed.Launcher(name); ok && l.Local && l.Withheld {
 		_, err := n.readyManagedLauncher(ctx, name)
 		return err
-	}
-	return nil
-}
-
-// errManagerAway: a withheld provider's secrets were never fetched and the manager cannot be asked now.
-func errManagerAway(name string) error {
-	return fmt.Errorf("cannot reach the hub to fetch the settings of %s; they come when it is back "+
-		"(for launches while the hub is away, turn on “Keep a copy on each computer” in the provider's Devices)", name)
-}
-
-// ensureManaged fetches a withheld provider's secrets from the manager when this process does not have them at its
-// Rev; nil for anything else (a launcher that is not managed, one that came with its secrets).
-func (n *Node) ensureManaged(ctx context.Context, name string) error {
-	l, ok := n.managedCatalog(name)
-	if !ok || !l.Withheld {
-		return nil
-	}
-	mu, _ := n.managed.pull.LoadOrStore(name, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
-	if got, _ := n.managedLauncher(name); !got.Withheld {
-		return nil // another pull brought them meanwhile
-	}
-	peer := n.peer
-	if peer == nil {
-		return errManagerAway(name)
-	}
-	params := map[string]any{"name": name}
-	if l.SkipsOwnService() { // the manager decides with what this computer has of its own
-		st := n.ownService(ctx, l.AgentType())
-		params["own_service"] = st
-	}
-	var res struct {
-		Launcher proto.ManagedLauncher `json:"launcher"`
-	}
-	if err := peer.Call(ctx, "launchers.pull", params, &res); err != nil {
-		var re *rpc.Error
-		if errors.As(err, &re) && re.Code != "" {
-			return re // the manager's refusal (out of scope, own service), in the user's language
-		}
-		if errors.Is(err, rpc.ErrClosed) || errors.Is(err, context.DeadlineExceeded) {
-			return errManagerAway(name)
-		}
-		return fmt.Errorf("fetch the settings of %s: %w", name, err)
-	}
-	f := res.Launcher
-	if f.Name != name {
-		return fmt.Errorf("fetch the settings of %s: the hub answered for %q", name, f.Name)
-	}
-	f.Withheld, f.Rev = false, l.Rev
-	n.managed.mu.Lock()
-	defer n.managed.mu.Unlock()
-	if c, still := n.managed.byID[name]; still && c.Withheld && c.Rev == l.Rev {
-		if n.managed.full == nil {
-			n.managed.full = map[string]proto.ManagedLauncher{}
-		}
-		n.managed.full[name] = f
 	}
 	return nil
 }
@@ -239,7 +116,7 @@ func (n *Node) launcherCommandQ(name string, q func(string) string) string {
 		if proto.IsExternalLauncher(name) {
 			return "throw 'External launcher is unavailable on Windows'"
 		}
-		if _, managed := n.managedLauncher(name); managed {
+		if _, managed := n.managed.Launcher(name); managed {
 			return "& " + powerShellQuote(n.bin) + " launch " + powerShellQuote(name)
 		}
 		command := "& " + powerShellQuote(name)
@@ -253,7 +130,7 @@ func (n *Node) launcherCommandQ(name string, q func(string) string) string {
 	if proto.IsExternalLauncher(name) {
 		return "false" // only externalCLICommand may execute a locally registered adapter
 	}
-	if _, ok := n.managedLauncher(name); ok {
+	if _, ok := n.managed.Launcher(name); ok {
 		return q(n.bin) + " launch " + name
 	}
 	if n.isAgyRemoteCLI(name, false) {
@@ -267,10 +144,7 @@ func (n *Node) launcherCommandQ(name string, q func(string) string) string {
 		}
 	}
 	if name == "codex" {
-		launcherCache.Lock()
-		words := launcherCache.codex[name]
-		launcherCache.Unlock()
-		if len(words) == 1 && filepath.IsAbs(words[0]) { // the ChatGPT app's codex, which the shell does not find
+		if words, ok := mprobe.DefaultDiscovery.CodexArgv(name); ok && len(words) == 1 && filepath.IsAbs(words[0]) { // the ChatGPT app's codex, which the shell does not find
 			return q(words[0])
 		}
 	}
@@ -362,7 +236,7 @@ func managedSettingsEnv(l proto.ManagedLauncher) map[string]string {
 }
 
 // agentExecutables: where the login shell found each CLI, and did not (#35407); shellAgentPathFunc: a test hook.
-var agentExecutables, shellAgentPathFunc = launchhook.NewExecutableBook(launcherListTTL, launcherRetry, 15*time.Second), shellAgentPath
+var agentExecutables, shellAgentPathFunc = launchhook.NewExecutableBook(mprobe.DiscoveryListTTL, mprobe.DiscoveryRetry, 15*time.Second), shellAgentPath
 
 // agentSystemDirs are the system-wide install directories agentExecutable and commonNodePaths look in (Homebrew,
 // /usr/local). A test that must not find the machine's own install points them elsewhere, as it does PATH and HOME.
@@ -422,9 +296,8 @@ func agentExecutable(bin string) (string, error) {
 	if p := agentExecutableOnDisk(bin); p != "" {
 		return p, nil
 	}
-	launcherCache.Lock() // a changed or refreshed list, or an extra PATH change, looks in the login shell again
-	listed := launchhook.ListedAs(launcherCache.lookups, launcherCache.invalidated)
-	launcherCache.Unlock()
+	lookups, invalidated := mprobe.DefaultDiscovery.Counters() // a changed or refreshed list, or an extra PATH change, looks in the login shell again
+	listed := launchhook.ListedAs(lookups, invalidated)
 	if path := agentExecutables.Find(bin, listed, time.Now(), shellAgentPathFunc); path != "" {
 		return path, nil
 	}
@@ -847,7 +720,7 @@ func launchExecWithHook(ctx context.Context, launcher, agent string, owner manag
 
 // launcherEnv answers `personad launch` on the local socket: a withheld provider's secrets are fetched first.
 func (n *Node) launcherEnv(name string) map[string]any {
-	l, ok := n.managedLauncher(name)
+	l, ok := n.managed.Launcher(name)
 	if !ok {
 		return map[string]any{"error": "no launcher " + name + " in Persona (设置 › 模型), or the hub has not sent it yet"}
 	}
@@ -927,7 +800,7 @@ func (n *Node) launcherDefinition(ctx context.Context, name string) (string, err
 	if err != nil && len(out) == 0 {
 		return "", fmt.Errorf("no launcher %s on this machine", name)
 	}
-	return nodekit.RedactSecrets(strings.TrimSpace(string(out))), nil
+	return secretref.MaskFreeText(strings.TrimSpace(string(out))), nil
 }
 
 // managedLaunchOwner is the one family decision for a managed launch. Launch

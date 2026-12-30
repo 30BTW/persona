@@ -250,12 +250,7 @@ func TestPromptFilesLocalBuiltinAgyValidationAndDelivery(t *testing.T) {
 	}
 
 	// Register a Persona-managed agy launcher backed by the same verified built-in companion.
-	n.managed.mu.Lock()
-	if n.managed.byID == nil {
-		n.managed.byID = map[string]proto.ManagedLauncher{}
-	}
-	n.managed.byID["my-agy"] = proto.ManagedLauncher{Name: "my-agy", Agent: agyAgent}
-	n.managed.mu.Unlock()
+	n.setManaged(append(n.managed.Entries(), proto.ManagedLauncher{Name: "my-agy", Agent: agyAgent}))
 
 	cwd := resolved(t, t.TempDir())
 	notesPath := filepath.Join(cwd, "notes.txt")
@@ -662,9 +657,7 @@ func TestPromptFilesUnsupportedRuntimesRemainRefused(t *testing.T) {
 		assistantHub(hub)
 		cwd := resolved(t, t.TempDir())
 		writeFile(t, filepath.Join(cwd, "notes.txt"), "data")
-		n.managed.mu.Lock()
-		n.managed.byID = map[string]proto.ManagedLauncher{"my-agy": {Name: "my-agy", Agent: agyAgent}}
-		n.managed.mu.Unlock()
+		setManagedEntries(n, map[string]proto.ManagedLauncher{"my-agy": {Name: "my-agy", Agent: agyAgent}})
 
 		for _, launcher := range []string{"agy", "my-agy"} {
 			sel := makeSelection(n.machineID, cwd, launcher)
@@ -786,9 +779,7 @@ func TestPromptFilesManagedAgyStrictMultiTurnAndCwdDriftAndSecrets(t *testing.T)
 		n, hub := runtimeNode(t)
 		n.machineID = "box"
 		assistantHub(hub)
-		n.managed.mu.Lock()
-		n.managed.byID = map[string]proto.ManagedLauncher{"my-agy": {Name: "my-agy", Agent: agyAgent}}
-		n.managed.mu.Unlock()
+		setManagedEntries(n, map[string]proto.ManagedLauncher{"my-agy": {Name: "my-agy", Agent: agyAgent}})
 		host, _ := dialBuiltinAgyForPromptFiles(t, n, "managed-strict-inst", nil)
 
 		cwdA := resolved(t, t.TempDir())

@@ -56,10 +56,8 @@ func TestBareAgyProxyFunctionRoutesAssistantToConnectedCompanion(t *testing.T) {
 	}
 
 	withShellLaunchers(t)
-	launcherCache.Lock()
-	launcherCache.list = ls
-	launcherCache.agyEnvs = agyEnvs
-	launcherCache.Unlock()
+	tkSetDiscoveryList(ls)
+	tkSetDiscoveryAgyEnvs(agyEnvs)
 
 	n, hub := runtimeNode(t)
 	assistantHub(hub)

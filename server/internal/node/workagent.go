@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -68,12 +69,10 @@ func (n *Node) isAgyRemoteCLI(name string, discover bool) bool {
 	if name != agyRemoteCLILauncher || proto.IsExternalLauncher(name) {
 		return false
 	}
-	if _, ok := n.managedLauncher(name); ok {
+	if _, ok := n.managed.Launcher(name); ok {
 		return false
 	}
-	launcherCache.Lock()
-	list := launcherCache.list
-	launcherCache.Unlock()
+	list := mprobe.DefaultDiscovery.List()
 	if list == nil {
 		if !discover {
 			return false
@@ -92,12 +91,10 @@ func (n *Node) isAgyRemoteCLI(name string, discover bool) bool {
 // launcherRemoteAgent: the listed launcher name runs agy on remote agents (proto.Launcher.RemoteAgent). A launcher
 // managed in Persona is listed by the hub, not this discovery, and is never one, whatever a row of its name says.
 func (n *Node) launcherRemoteAgent(name string) bool {
-	if _, ok := n.managedLauncher(name); ok {
+	if _, ok := n.managed.Launcher(name); ok {
 		return false
 	}
-	launcherCache.Lock()
-	defer launcherCache.Unlock()
-	return slices.ContainsFunc(launcherCache.list, func(l proto.Launcher) bool { return l.Name == name && l.RemoteAgent })
+	return slices.ContainsFunc(mprobe.DefaultDiscovery.List(), func(l proto.Launcher) bool { return l.Name == name && l.RemoteAgent })
 }
 
 // agyPaneLauncherQ is what an agy pane's start and herdr resume line begins with: `agy --remote-agent` for the
@@ -163,7 +160,7 @@ func agyEffortModel(model, effort string) string {
 func (n *Node) agyPaneStartModel(ctx context.Context, launcher, model, effort string) (string, error) {
 	managedModel := ""
 	if !shellLauncherNames()[launcher] {
-		if managed, ok := n.managedLauncher(launcher); ok {
+		if managed, ok := n.managed.Launcher(launcher); ok {
 			managedModel = managed.Model
 		}
 	}

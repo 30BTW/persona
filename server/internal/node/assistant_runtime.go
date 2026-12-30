@@ -78,7 +78,7 @@ func (n *Node) assistantRuntime(launcher string) *runtimeConn {
 		}
 		return nil
 	}
-	if m, ok := n.managedLauncher(launcher); ok && m.AgentType() == "agy" {
+	if m, ok := n.managed.Launcher(launcher); ok && m.AgentType() == "agy" {
 		if h := n.runtimes.launcherRuntime("agy"); h != nil && h.assistant() {
 			return h
 		}
@@ -243,7 +243,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		launcher = st.Launcher
 	}
 	if pickedModel == "" {
-		if m, ok := n.managedLauncher(launcher); ok && m.Model != "" {
+		if m, ok := n.managed.Launcher(launcher); ok && m.Model != "" {
 			pickedModel = m.Model
 		}
 	}

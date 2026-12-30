@@ -5,8 +5,8 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,11 +31,9 @@ func fakeLauncherScanOutput(names ...string) []byte {
 func TestSetExtraPathInvalidatesLauncherCacheOnChange(t *testing.T) {
 	saveAndRestoreNodeLauncherState(t)
 
-	launcherCache.Lock()
-	launcherCache.at = time.Now()
-	launcherCache.list = []proto.Launcher{{Name: "cached"}}
-	baseGen, baseInv := launcherCache.generation, launcherCache.invalidated
-	launcherCache.Unlock()
+	tkSetDiscoveryLoaded(true)
+	tkSetDiscoveryList([]proto.Launcher{{Name: "cached"}})
+	baseInv := tkInvalidated()
 	lastPathScan.Lock()
 	lastPathScan.got = &pathScan{list: []proto.Launcher{{Name: "path-cached"}}}
 	lastPathScan.Unlock()
@@ -42,17 +41,13 @@ func TestSetExtraPathInvalidatesLauncherCacheOnChange(t *testing.T) {
 	dir := t.TempDir()
 	n := &Node{home: dir}
 
-	// Changing extra_path clears cache freshness and bumps invalidated without forging a new discovery generation.
+	// Changing extra_path clears cache freshness and bumps invalidated.
 	n.setExtraPath([]string{filepath.Join(dir, "bin")})
-	launcherCache.Lock()
-	if !launcherCache.at.IsZero() || launcherCache.generation != baseGen || launcherCache.invalidated != baseInv+1 {
-		launcherCache.Unlock()
-		t.Fatalf("setExtraPath cache state = at:%v gen:%d->%d inv:%d->%d; want zero at, unchanged gen, inv+1",
-			launcherCache.at, baseGen, launcherCache.generation, baseInv, launcherCache.invalidated)
+	if mprobe.DefaultDiscovery.Loaded() || tkInvalidated() != baseInv+1 {
+		t.Fatalf("setExtraPath left loaded=%v, invalidated %d->%d; want not loaded, +1", mprobe.DefaultDiscovery.Loaded(), baseInv, tkInvalidated())
 	}
-	launcherCache.at = time.Now()
-	afterGen, afterInv := launcherCache.generation, launcherCache.invalidated
-	launcherCache.Unlock()
+	tkSetDiscoveryLoaded(true)
+	afterInv := tkInvalidated()
 	lastPathScan.Lock()
 	if lastPathScan.got != nil {
 		lastPathScan.Unlock()
@@ -62,22 +57,16 @@ func TestSetExtraPathInvalidatesLauncherCacheOnChange(t *testing.T) {
 
 	// Applying the same extra_path again is a no-op and preserves the warm cache.
 	n.setExtraPath([]string{filepath.Join(dir, "bin")})
-	launcherCache.Lock()
-	defer launcherCache.Unlock()
-	if launcherCache.at.IsZero() || launcherCache.generation != afterGen || launcherCache.invalidated != afterInv {
-		t.Fatalf("unchanged setExtraPath invalidated warm launcherCache: at=%v gen=%d->%d inv=%d->%d",
-			launcherCache.at, afterGen, launcherCache.generation, afterInv, launcherCache.invalidated)
+	if !mprobe.DefaultDiscovery.Loaded() || tkInvalidated() != afterInv {
+		t.Fatalf("unchanged setExtraPath invalidated the warm cache: %d->%d", afterInv, tkInvalidated())
 	}
 }
 
 func TestSetExtraPathInvalidationDoesNotShortCircuitForcedRefresh(t *testing.T) {
 	saveAndRestoreNodeLauncherState(t)
 
-	launcherCache.Lock()
-	launcherCache.at = time.Now()
-	launcherCache.list = []proto.Launcher{{Name: "pre-invalidation"}}
-	baseGen := launcherCache.generation
-	launcherCache.Unlock()
+	tkSetDiscoveryLoaded(true)
+	tkSetDiscoveryList([]proto.Launcher{{Name: "pre-invalidation"}})
 
 	var scans atomic.Int32
 	scanLaunchersFunc = func(context.Context) ([]byte, error) {
@@ -101,22 +90,16 @@ func TestSetExtraPathInvalidationDoesNotShortCircuitForcedRefresh(t *testing.T) 
 		slices.ContainsFunc(got, func(l proto.Launcher) bool { return l.Name == "pre-invalidation" }) {
 		t.Fatalf("forced refresh after setExtraPath = %v, want post-extra-path", got)
 	}
-	launcherCache.Lock()
-	gotGen := launcherCache.generation
-	launcherCache.Unlock()
-	if gotGen != baseGen+1 {
-		t.Fatalf("generation after published discovery = %d, want %d", gotGen, baseGen+1)
+	if !mprobe.DefaultDiscovery.Loaded() {
+		t.Fatal("the forced refresh was not published")
 	}
 }
 
 func TestSetExtraPathInvalidationDuringInFlightScanForcesRescanForConcurrentRefresh(t *testing.T) {
 	saveAndRestoreNodeLauncherState(t)
 
-	launcherCache.Lock()
-	launcherCache.at = time.Now()
-	launcherCache.list = []proto.Launcher{{Name: "initial"}}
-	baseGen := launcherCache.generation
-	launcherCache.Unlock()
+	tkSetDiscoveryLoaded(true)
+	tkSetDiscoveryList([]proto.Launcher{{Name: "initial"}})
 
 	scan1Started := make(chan struct{})
 	releaseScan1 := make(chan struct{})
@@ -191,13 +174,8 @@ func TestSetExtraPathInvalidationDuringInFlightScanForcesRescanForConcurrentRefr
 	if got := scans.Load(); got != 2 {
 		t.Fatalf("scan count = %d, want 2 (stale scan + post-invalidation rescan)", got)
 	}
-	launcherCache.Lock()
-	cachedList, cachedAt, cachedGen := launcherCache.list, launcherCache.at, launcherCache.generation
-	launcherCache.Unlock()
-	if cachedAt.IsZero() || cachedGen != baseGen+1 ||
-		!slices.ContainsFunc(cachedList, func(l proto.Launcher) bool { return l.Name == "fresh-post-extra-path" }) {
-		t.Fatalf("final cache = list:%v at:%v gen:%d (base %d); want fresh-post-extra-path with gen %d",
-			cachedList, cachedAt, cachedGen, baseGen, baseGen+1)
+	if got := mprobe.DefaultDiscovery.List(); !mprobe.DefaultDiscovery.Loaded() || len(got) != 1 || got[0].Name != "fresh-post-extra-path" {
+		t.Fatalf("final cache = %v, want fresh-post-extra-path", got)
 	}
 }
 
@@ -207,6 +185,12 @@ func TestSetExtraPathInvalidationDuringInFlightScanForcesRescanForConcurrentRefr
 // same list neither notifies nor drops agentExecutable's remembered login-shell misses; a refresh does drop them.
 func TestLaunchersListAnswersAnExpiredListWhileItIsReadAgain(t *testing.T) {
 	saveAndRestoreNodeLauncherState(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("alias a=claude\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	n, _ := testNode(t)
 	fh := withFakeHub(t, n)
 	changes := func() int {
@@ -214,10 +198,9 @@ func TestLaunchersListAnswersAnExpiredListWhileItIsReadAgain(t *testing.T) {
 		defer fh.mu.Unlock()
 		return strings.Count(strings.Join(fh.events, ","), "launchers.changed")
 	}
-	launcherCache.Lock()
-	launcherCache.at, launcherCache.failed = time.Now().Add(-launcherListTTL-time.Minute), false
-	launcherCache.list = []proto.Launcher{{Name: "old"}}
-	launcherCache.Unlock()
+	tkSetDiscoveryLoaded(true)
+	tkSetDiscoveryList([]proto.Launcher{{Name: "old"}})
+	tkAgeDiscovery(mprobe.DiscoveryListTTL + time.Minute)
 	var scans atomic.Int32
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
@@ -254,14 +237,10 @@ func TestLaunchersListAnswersAnExpiredListWhileItIsReadAgain(t *testing.T) {
 	list("read-2", map[string]any{"refresh": true})
 	invalidateLauncherCache()
 	list("read-3", nil)
-	launcherCache.Lock()
-	launcherCache.rc, launcherCache.rcChecked = "an edited ~/.zshrc", time.Time{}
-	launcherCache.Unlock()
+	tkEditRCFile(t, home, "alias a=claude\nalias b=claude --model x\n")
 	list("read-4", nil)
-	launcherCache.Lock()
-	launcherCache.at = time.Now().Add(-launcherListTTL - time.Minute)
-	launcherCache.rcAt, launcherCache.rc, launcherCache.rcChecked = launcherCache.at, "an edited ~/.zshrc", time.Time{}
-	launcherCache.Unlock()
+	tkEditRCFile(t, home, "alias a=claude\nalias bb=claude --model x\n")
+	tkAgeDiscovery(mprobe.DiscoveryListTTL + time.Minute)
 	list("read-5", nil)
 
 	const missing = "persona-test-missing-cli"
@@ -288,34 +267,28 @@ func TestLaunchersListAnswersAnExpiredListWhileItIsReadAgain(t *testing.T) {
 		<-next
 		return fakeLauncherScanOutput("read-5"), nil
 	}
-	expire := func(ago time.Duration, failed bool) {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.failed = time.Now().Add(-ago), failed
-		launcherCache.Unlock()
-	}
-	idle := func(want int32) {
+	idle := func(want int32) { // the last scan is published: the list is fresh again
 		waitFor(t, fmt.Sprint(want, " scans with none in flight"), func() bool {
-			launcherCache.Lock()
-			defer launcherCache.Unlock()
-			return scans.Load() == want && !launcherCache.fetching
+			return scans.Load() == want && !mprobe.DefaultDiscovery.NeedsRefresh(launcherRCStamp(), false)
 		})
 	}
 	next <- struct{}{}
-	expire(launcherListTTL+time.Minute, false)
+	tkAgeDiscovery(mprobe.DiscoveryListTTL + time.Minute)
 	list("read-5", nil)
 	idle(6)
 	missed(1)
-	launcherCache.Lock()
-	launcherCache.rc, launcherCache.rcChecked = "another edit", time.Time{}
-	launcherCache.Unlock()
+	tkEditRCFile(t, home, "alias a=claude\nalias b=claude --model x\nalias c=claude\n")
 	next <- struct{}{}
 	list("read-5", nil) // the same list, read again for the rc edit
 	missed(2)
 	// A failed read past its retry is answered at once and read again in the background; a forced refresh arriving
 	// after that retry already started waits for it and runs a fresh scan of its own.
-	expire(launcherRetry+time.Second, true)
-	list("read-5", nil)
-	waitFor(t, "the background retry", func() bool { return scans.Load() == 8 })
+	tkFailDiscovery()
+	tkAgeDiscovery(mprobe.DiscoveryRetry)
+	waitFor(t, "the background retry", func() bool {
+		list("read-5", nil)
+		return scans.Load() == 8
+	})
 	joined, refreshed := make(chan struct{}), make(chan []proto.Launcher, 1)
 	go func() {
 		ls, _ := n.shellLaunchers(context.WithValue(context.Background(), launcherFetchObserverKey{}, func() { close(joined) }), true)
@@ -329,93 +302,11 @@ func TestLaunchersListAnswersAnExpiredListWhileItIsReadAgain(t *testing.T) {
 	}
 	idle(9)
 	missed(3)
-	expire(launcherListTTL+time.Minute, false)
+	tkAgeDiscovery(mprobe.DiscoveryListTTL + time.Minute)
 	list("read-5", map[string]any{"cache_only": true})
-	launcherCache.Lock()
-	fetching := launcherCache.fetching
-	launcherCache.Unlock()
-	if got, changed := scans.Load(), changes(); got != 9 || changed != 1 || fetching {
-		t.Fatalf("%d scans (one in flight: %t) and %d launchers.changed, want 9, none and 1: one changed background read (the "+
+	if got, changed := scans.Load(), changes(); got != 9 || changed != 1 {
+		t.Fatalf("%d scans and %d launchers.changed, want 9 and 1: one changed background read (the "+
 			"only change notified), a refresh, an invalidation, two rc edits, an unchanged background read, an rc edit of an "+
-			"unchanged list, a background retry followed by a fresh forced refresh scan, and no read for cache_only", got, fetching, changed)
-	}
-}
-
-func TestForcedRefreshDoesNotReusePreExistingInFlightScan(t *testing.T) {
-	saveAndRestoreNodeLauncherState(t)
-	launcherCache.Lock()
-	launcherCache.at, launcherCache.list = time.Now().Add(-launcherListTTL-time.Minute), []proto.Launcher{{Name: "initial"}}
-	launcherCache.Unlock()
-	scan1Started, releaseScan1 := make(chan struct{}), make(chan struct{})
-	unlockScan1 := sync.OnceFunc(func() { close(releaseScan1) })
-	t.Cleanup(unlockScan1)
-	var installed atomic.Bool
-	var scans atomic.Int32
-	scanLaunchersFunc = func(context.Context) ([]byte, error) {
-		if scans.Add(1) == 1 {
-			close(scan1Started)
-			<-releaseScan1
-			return fakeLauncherScanOutput("claude"), nil
-		}
-		if installed.Load() {
-			return fakeLauncherScanOutput("claude", "codex"), nil
-		}
-		return fakeLauncherScanOutput("claude"), nil
-	}
-	n := &Node{home: t.TempDir()}
-	type answer struct {
-		list []proto.Launcher
-		err  error
-	}
-	call := func(ctx context.Context, forced bool, onJoin func()) chan answer {
-		done := make(chan answer, 1)
-		go func() {
-			if onJoin != nil {
-				ctx = context.WithValue(ctx, launcherFetchObserverKey{}, onJoin)
-			}
-			ls, err := n.launchers(ctx, forced)
-			done <- answer{ls, err}
-		}()
-		return done
-	}
-	bgDone := call(context.Background(), false, nil)
-	<-scan1Started
-	// Install codex after scan #1 has begun: ordinary reads share scan #1, concurrent forced refreshes
-	// coalesce into one new scan #2, and a canceled forced refresh returns without triggering a rescan.
-	installed.Store(true)
-	ordinaryJoined := make(chan struct{})
-	ordinaryDone := call(context.Background(), false, func() { close(ordinaryJoined) })
-	<-ordinaryJoined
-	cancelCtx, cancel := context.WithCancel(context.Background())
-	canceledJoined := make(chan struct{})
-	canceledDone := call(cancelCtx, true, func() { close(canceledJoined) })
-	<-canceledJoined
-	cancel()
-	if got := <-canceledDone; !errors.Is(got.err, context.Canceled) {
-		t.Fatalf("canceled forced refresh = %v, %v; want context.Canceled", got.list, got.err)
-	}
-	forcedJoined := make(chan struct{}, 2)
-	forcedDones := []chan answer{
-		call(context.Background(), true, func() { forcedJoined <- struct{}{} }),
-		call(context.Background(), true, func() { forcedJoined <- struct{}{} }),
-	}
-	<-forcedJoined
-	<-forcedJoined
-	unlockScan1()
-	hasCodex := func(ls []proto.Launcher) bool {
-		return slices.ContainsFunc(ls, func(l proto.Launcher) bool { return l.Name == "codex" })
-	}
-	for name, ch := range map[string]chan answer{"background": bgDone, "ordinary": ordinaryDone} {
-		if got := <-ch; got.err != nil || hasCodex(got.list) {
-			t.Fatalf("%s scan = %v, %v; want pre-install list", name, got.list, got.err)
-		}
-	}
-	for i, ch := range forcedDones {
-		if got := <-ch; got.err != nil || !hasCodex(got.list) {
-			t.Fatalf("forced refresh %d returned stale pre-install list: %v, err=%v", i, got.list, got.err)
-		}
-	}
-	if got := scans.Load(); got != 2 {
-		t.Fatalf("scan count = %d, want 2 (pre-existing scan + single coalesced rescan)", got)
+			"unchanged list, a background retry followed by a fresh forced refresh scan, and no read for cache_only", got, changed)
 	}
 }

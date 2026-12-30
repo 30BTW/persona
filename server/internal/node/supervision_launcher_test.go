@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,9 +37,8 @@ func TestRuntimeLauncherReportsVerifiedSupervisionChannel(t *testing.T) {
 
 func TestSupervisionRefusalListsSnapshotWithoutStartingDiscovery(t *testing.T) {
 	saveAndRestoreNodeLauncherState(t)
-	launcherCache.Lock()
-	launcherCache.at, launcherCache.list = time.Time{}, []proto.Launcher{{Name: "local-cc", Source: "zshrc"}, {Name: "grok", Source: "grok", Assistant: true}}
-	launcherCache.Unlock()
+	tkSetDiscoveryLoaded(false)
+	tkSetDiscoveryList([]proto.Launcher{{Name: "local-cc", Source: "zshrc"}, {Name: "grok", Source: "grok", Assistant: true}})
 	n := &Node{}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		err := n.supervisionRuntimeRefusal(i18n.With(context.Background(), lang)).(*rpc.Error)

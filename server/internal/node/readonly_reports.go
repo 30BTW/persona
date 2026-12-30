@@ -20,7 +20,7 @@ import (
 func readonlyReportArgs(binary string) []string { return readonlyreport.Args(binary) }
 
 func (n *Node) readonlyReportsReasonOn(goos, launcher string, argv []string, mode string, enforced bool) string {
-	managed, _ := n.managedLauncher(launcher)
+	managed, _ := n.managed.Launcher(launcher)
 	return readonlyreport.UnavailableReason(goos, codexModeIsReadOnly(mode) || enforced, n.bin,
 		codexOnRemote(argv) || n.codexScriptRemote(launcher, argv), codexOnRemote(managed.Args), launchhook.Configured(os.Environ()))
 }

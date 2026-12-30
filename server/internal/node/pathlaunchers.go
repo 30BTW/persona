@@ -17,8 +17,10 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
@@ -560,25 +562,10 @@ func logicalLines(text string) []string { return nodekit.LogicalLines(text) }
 // scriptLauncher is where launcher name's script is when it is one on PATH, "" otherwise. The list is read first when
 // it has not been since the node started.
 func (n *Node) scriptLauncher(ctx context.Context, name string) string {
-	launcherCache.Lock()
-	loaded := !launcherCache.at.IsZero()
-	launcherCache.Unlock()
-	if !loaded {
+	if !mprobe.DefaultDiscovery.Loaded() {
 		_, _ = n.launchers(ctx)
 	}
-	return n.cachedScriptLauncher(name)
-}
-
-func (n *Node) cachedScriptLauncher(name string) string {
-	launcherCache.Lock()
-	defer launcherCache.Unlock()
-	if p := launcherCache.scripts[name]; p != "" {
-		return p
-	}
-	if name == "codex" && !launcherCache.at.IsZero() {
-		return launcherCache.codexScript
-	}
-	return ""
+	return mprobe.DefaultDiscovery.ScriptPath(name)
 }
 
 func (w wrapper) codexReadonlyUnsupported() bool {
@@ -596,33 +583,33 @@ func codexPathReadonlyUnsupported(path string) bool {
 // place of the script's own, and the environment the script gives it. A value the text does not say (another
 // variable, a command's output) is left out rather than passed on as written: it would go to a gateway as a key. A
 // command inside a branch is not seen: which one runs, the text cannot say.
-func scriptProbe(path string, args []string) (Probe, error) {
+func scriptProbe(path string, args []string) (mprobe.Probe, error) {
 	return scriptProbeIn(path, userHome(), args)
 }
 
-func scriptProbeIn(path, home string, args []string) (Probe, error) {
+func scriptProbeIn(path, home string, args []string) (mprobe.Probe, error) {
 	if home == "" {
 		home = userHome()
 	}
 	beforeFP := scriptProbeFingerprint(path, home)
 	head, err := scriptHead(path)
 	if err != nil {
-		return Probe{}, usagequota.ErrProbeUnseen
+		return mprobe.Probe{}, usagequota.ErrProbeUnseen
 	}
 	w, ok := parseCodexWrapper(path, head, home)
 	if !ok {
 		w, ok = wrapperScript(head)
 	}
 	if !ok || w.branch {
-		return Probe{}, usagequota.ErrProbeUnseen
+		return mprobe.Probe{}, usagequota.ErrProbeUnseen
 	}
 	agent := w.agent
 	if agent == "" {
 		agent = "claude"
 	}
-	p := Probe{Agent: agent, Env: map[string]string{}, File: path, program: w.program, helperPath: w.helperPath, envUnknown: w.envUnknown}
+	p := mprobe.Probe{Agent: agent, Env: map[string]string{}, File: path, Program: w.program, HelperPath: w.helperPath, EnvUnknown: w.envUnknown}
 	if beforeFP != "" && scriptProbeFingerprint(path, home) == beforeFP {
-		p.fileFP = beforeFP
+		p.FileFP = beforeFP
 	}
 	for _, a := range w.args {
 		if isScriptArgs(a) {
@@ -643,15 +630,15 @@ func scriptProbeIn(path, home string, args []string) (Probe, error) {
 				if resolved := shellcmd.LiteralPath(v, home); resolved != "" {
 					p.Env[k] = resolved
 				} else {
-					p.envUnknown = true
+					p.EnvUnknown = true
 				}
 			} else {
-				p.envUnknown = true
+				p.EnvUnknown = true
 			}
 		}
 	}
 	if _, ok := p.Env["HOME"]; ok {
-		p.envUnknown = true
+		p.EnvUnknown = true
 	}
 	return p, nil
 }
@@ -663,7 +650,7 @@ func scriptText(path, home string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "# " + scriptShown(path, home) + "\n" + nodekit.RedactSecrets(strings.TrimSpace(head)), nil
+	return "# " + scriptShown(path, home) + "\n" + secretref.MaskFreeText(strings.TrimSpace(head)), nil
 }
 
 // scriptShown is a wrapper script's path as the apps show it: from "~" under home.

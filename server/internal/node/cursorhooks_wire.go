@@ -20,9 +20,7 @@ func (n *Node) cursorHooksOptedOut() bool {
 }
 
 func (n *Node) hasCursorLauncher() bool {
-	n.managed.mu.Lock()
-	defer n.managed.mu.Unlock()
-	for _, l := range n.managed.byID {
+	for _, l := range n.managed.CatalogEntries() {
 		if l.AgentType() == cursorAgent {
 			return true
 		}

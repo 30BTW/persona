@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 // AwaitLocalLauncher asks a local launcher's program to initialize. One that
@@ -53,7 +54,7 @@ func (p *Process) AwaitLocalLauncher(ctx context.Context, answerWait, stopWait t
 	}
 	text := i18n.T(i18n.From(ctx), "node-assistant-start.local_no_answer", i18n.Args{"launcher": p.start.Launcher})
 	if lines := p.stderrLines(); len(lines) > 0 {
-		text += " " + nodekit.RedactSecrets(strings.Join(lines, " | "))
+		text += " " + secretref.MaskFreeText(strings.Join(lines, " | "))
 	}
 	return localLauncherRefusal(p.start.Launcher, text)
 }

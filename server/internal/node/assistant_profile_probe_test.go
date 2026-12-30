@@ -13,6 +13,7 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
 // profileProbeLauncher writes a ~/.zshrc whose launcher work runs claude in profile, counting every time the shell
@@ -159,11 +160,7 @@ func sendFirst(t *testing.T, f *cliFixture, params map[string]any) string {
 // agent-kind and model-check results kept from them (launcherProbeCached, launcherModelCheck) with them.
 func ageProbes(home string, d time.Duration) {
 	nodeassistant.DefaultProfileProbeCache().AgeHome(home, d)
-	probeCache.Lock()
-	for k, at := range probeCache.at {
-		probeCache.at[k] = at.Add(-d)
-	}
-	probeCache.Unlock()
+	mprobe.DefaultLauncherCache.ForTestAge("", d)
 	modelProbeCache.Lock()
 	for k, r := range modelProbeCache.results {
 		if strings.HasPrefix(k, home+"\x00") {

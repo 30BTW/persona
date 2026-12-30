@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -179,14 +180,10 @@ func (n *Node) launcherRuns(ctx context.Context, launcher, to string) error {
 
 // launcherDefaultModel is the model launcher names for itself, as its list says ("" when it names none).
 func (n *Node) launcherDefaultModel(launcher string) string {
-	l, ok := n.managedLauncher(launcher)
+	l, ok := n.managed.Launcher(launcher)
 	model := l.Model
 	if !ok {
-		launcherCache.Lock()
-		if i := slices.IndexFunc(launcherCache.list, func(l proto.Launcher) bool { return l.Name == launcher }); i >= 0 {
-			model = launcherCache.list[i].Model
-		}
-		launcherCache.Unlock()
+		model = mprobe.DefaultDiscovery.ModelOf(launcher)
 	}
 	if !proto.ValidModelID(model) {
 		return ""

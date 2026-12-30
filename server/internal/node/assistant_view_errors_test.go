@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -88,14 +89,8 @@ func TestViewErrorsGoWithACodexTurnAndAreAckedAfterIt(t *testing.T) {
 	fh.context = viewErrorsAnswer
 	fh.mu.Unlock()
 	const launcher = "cx_viewerrors"
-	probeCache.Lock()
-	probeCache.at[launcher], probeCache.got[launcher] = time.Now(), proto.LauncherDetail{Agent: "codex"}
-	probeCache.Unlock()
-	t.Cleanup(func() {
-		probeCache.Lock()
-		delete(probeCache.at, launcher)
-		probeCache.Unlock()
-	})
+	mprobe.DefaultLauncherCache.ForTestSet(launcher, time.Now(), &proto.LauncherDetail{Agent: "codex"})
+	t.Cleanup(func() { mprobe.DefaultLauncherCache.ForTestSet(launcher, time.Time{}, nil) })
 	cwd := t.TempDir()
 	p, c, f := newFakeCodex(t, n, cwd, func(v *procNow) {
 		v.Launcher = launcher

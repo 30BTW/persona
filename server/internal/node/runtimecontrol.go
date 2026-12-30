@@ -138,7 +138,7 @@ func (n *Node) modelCatalogRuntime(name string) *runtimeConn {
 	if name != piAgent {
 		return nil
 	}
-	if _, managed := n.managedLauncher(name); managed {
+	if _, managed := n.managed.Launcher(name); managed {
 		return nil
 	}
 	return n.runtimes.piModelCatalog()

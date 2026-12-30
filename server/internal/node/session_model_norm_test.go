@@ -11,28 +11,23 @@ import (
 
 const carbonModel = "gemini-4-carbon"
 
-// normNode is a node with no shell list to wait for and an empty modes map; launcherCache is pinned for the test.
+// normNode is a node with no shell list to wait for and an empty modes map; the discovery is pinned for the test.
 func normNode(t *testing.T) *Node {
 	t.Helper()
 	n, _ := testNode(t)
 	n.modes = map[string]sessionModes{}
-	launcherCache.Lock()
-	launcherCache.list, launcherCache.at, launcherCache.fetching = []proto.Launcher{}, time.Now(), false
-	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.list, launcherCache.at, launcherCache.fetching = nil, time.Time{}, false
-		launcherCache.Unlock()
-	})
+	useTestDiscovery(t)
+	tkSetDiscoveryList([]proto.Launcher{})
+	tkSetDiscoveryLoaded(true)
 	return n
 }
 
 func TestNormalizeSessionRowModel(t *testing.T) {
 	t.Run("a gateway's routed echo stays whole for display even when the launcher declares the bare id", func(t *testing.T) {
 		n := normNode(t)
-		n.managed.byID = map[string]proto.ManagedLauncher{
+		setManagedEntries(n, map[string]proto.ManagedLauncher{
 			"gw": {Name: "gw", Model: carbonModel, OpusModel: "opus-5", Models: []proto.ProviderModel{{ID: carbonModel}}},
-		}
+		})
 		key := n.home + "\x00gw\x00claude\x00fp"
 		launcherModelsCache.Lock()
 		launcherModelsCache.at[key], launcherModelsCache.got[key] = time.Now(), proto.LauncherModels{Models: []proto.AgentModel{{ID: carbonModel}}}
@@ -66,7 +61,7 @@ func TestNormalizeSessionRowModel(t *testing.T) {
 
 	t.Run("decorateIn keeps the echoed route on Model and the launch id on RequestedModel", func(t *testing.T) {
 		n := normNode(t)
-		n.managed.byID = map[string]proto.ManagedLauncher{"gw": {Name: "gw", Model: carbonModel}}
+		setManagedEntries(n, map[string]proto.ManagedLauncher{"gw": {Name: "gw", Model: carbonModel}})
 		n.state.put("s-routed", sessionState{Launcher: "gw", Cwd: "/code", Model: carbonModel})
 		echoed := "route-a/" + carbonModel
 		s := &proto.Session{SessionID: "s-routed", Cwd: "/code", Model: echoed}

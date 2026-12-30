@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -297,9 +298,8 @@ func findRow(rows []proto.Session, id string) *proto.Session {
 func TestEngineSwitchToRemoteAgyDoesNotResumeLocalConversation(t *testing.T) {
 	n, f, home, cwd, _ := switchNode(t, proto.StatusIdle, longTurn)
 	withAgyLauncher(t)
-	launcherCache.Lock()
-	launcherCache.list = append(launcherCache.list, builtinAgyRemoteRow())
-	launcherCache.Unlock()
+	rows := append(mprobe.DefaultDiscovery.List(), builtinAgyRemoteRow())
+	tkSetDiscoveryList(rows)
 
 	until := time.Now().Add(-30 * time.Minute).UTC().Truncate(time.Second)
 	writeAgySwitchTranscript(t, home, agySwitchConv,

@@ -246,15 +246,12 @@ func sameKindPaseoHello() map[string]any {
 // restores the list and its settings after the test.
 func shellLaunchersOf(t *testing.T, list ...proto.Launcher) {
 	t.Helper()
-	launcherCache.Lock()
-	oldAt, oldRC, oldList, oldCodex, oldSettings, oldScripts, oldBin, oldScript, oldShellPath := launcherCache.at, launcherCache.rc, launcherCache.list, launcherCache.codex, launcherCache.settings, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath
-	launcherCache.at, launcherCache.rc, launcherCache.list, launcherCache.codex, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath = time.Now(), "", list, nil, nil, "", "", ""
-	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.rc, launcherCache.list, launcherCache.codex, launcherCache.settings, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath = oldAt, oldRC, oldList, oldCodex, oldSettings, oldScripts, oldBin, oldScript, oldShellPath
-		launcherCache.Unlock()
-	})
+	useTestDiscovery(t)
+	tkSetDiscoveryLoaded(true)
+	tkSetDiscoveryList(list)
+	tkSetDiscoveryCodex(nil)
+	tkSetDiscoveryScripts(nil)
+	tkSetDiscoveryCodexPaths("", "", "")
 }
 
 func (ls listedLaunchers) names() []string {

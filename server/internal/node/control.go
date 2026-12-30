@@ -587,7 +587,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 		return nil, err
 	}
 	modelArg := n.claudeModelArg(launcher, execution.Model)
-	managed, managedHere := n.managedLauncher(launcher)
+	managed, managedHere := n.managed.Launcher(launcher)
 	// A local launcher's program maps model aliases itself.
 	if resume == "" && !visitor && !managed.Local && (execution.ModelAliases != nil || managedHere && !anthropicEndpoint(managedBaseURL(managed))) {
 		var aliases proto.ModelAliases

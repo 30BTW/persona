@@ -132,7 +132,7 @@ func (n *Node) codexTerminalSettingsOf(id string, t codexTerminal, m quickMeta) 
 	argv := a.ForegroundArgv
 	var launcherModel string
 	if len(argv) == 0 || progName(argv[0]) != "codex" {
-		if launcher, ok := n.managedLauncher(st.Launcher); ok && launcher.AgentType() == "codex" {
+		if launcher, ok := n.managed.Launcher(st.Launcher); ok && launcher.AgentType() == "codex" {
 			argv = append([]string{"codex"}, launcher.Args...)
 			launcherModel = launcher.Model
 		} else {

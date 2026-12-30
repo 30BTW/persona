@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
 func TestModelProbeVerifiesForwardingAfterEnvironmentUnset(t *testing.T) {
@@ -36,11 +37,11 @@ fixed_both() { command claude --model requested-model --model fixed-model "$@" }
 		{"fixed_same", true}, {"fixed_same_eq", true},
 		{"fixed_both", false}, // one of its own flags names another model
 	} {
-		out, err := exec.Command(zsh, "-fc", definitions+"\n"+probeScript(tc.name, "--model", "requested-model")).Output()
+		out, err := exec.Command(zsh, "-fc", definitions+"\n"+mprobe.Script(tc.name, "--model", "requested-model")).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
-		probe, ok := parseProbe(string(out))
+		probe, ok := mprobe.ParseProbe(string(out))
 		if !ok {
 			t.Fatal("probe did not run")
 		}

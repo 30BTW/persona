@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -566,7 +566,7 @@ func (n *Node) launcherClaudeDir(ctx context.Context, launcher string) (string, 
 	if n.sessionScope != nil {
 		in.SessionScopeDir, in.SessionScopeOK = n.sessionScope.claude, true
 	}
-	if l, managed := n.managedLauncher(launcher); managed {
+	if l, managed := n.managed.Launcher(launcher); managed {
 		in.Managed, in.Local = true, l.Local
 		if d, set := providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"]; set {
 			in.ManagedConfigDir, in.ManagedConfigSet = d, true
@@ -585,7 +585,7 @@ func (n *Node) launcherClaudeDir(ctx context.Context, launcher string) (string, 
 // "" when the launcher names its model itself. ok false when that cannot be seen: a managed provider that names no
 // model, a launcher the probe cannot follow.
 func (n *Node) switchModel(launcher, cwd, dir string, dirKnown bool) (string, bool) {
-	if l, managed := n.managedLauncher(launcher); managed {
+	if l, managed := n.managed.Launcher(launcher); managed {
 		env := providerEnv(l, "", "", false)
 		for _, k := range nodeassistant.ClaudeModelVars() {
 			if env[k] != "" {

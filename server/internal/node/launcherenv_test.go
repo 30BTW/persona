@@ -59,7 +59,7 @@ func TestSetManagedKeepsMessagesProviders(t *testing.T) {
 		{Name: "api-responses", Kind: "api", API: "responses"},
 	})
 	for name, want := range map[string]bool{"launcher": true, "api-default": true, "api-messages": true, "api-responses": false} {
-		if _, ok := n.managedLauncher(name); ok != want {
+		if _, ok := n.managed.Launcher(name); ok != want {
 			t.Errorf("%s managed: %v, want %v", name, ok, want)
 		}
 	}
@@ -74,7 +74,7 @@ func TestEconomyLauncherDefaultsReachHealthAndSubagents(t *testing.T) {
 	if cmd := n.launcherCommand(l.Name); !strings.Contains(cmd, "launch "+l.Name) {
 		t.Fatalf("health would bypass managed configuration: %s", cmd)
 	}
-	got, ok := n.managedLauncher(l.Name)
+	got, ok := n.managed.Launcher(l.Name)
 	if !ok || got.Model != l.Model || got.SubagentModel != l.SubagentModel {
 		t.Fatal("node did not receive profile defaults")
 	}

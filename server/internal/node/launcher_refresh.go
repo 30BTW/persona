@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -68,16 +69,16 @@ func managedLaunchStamp(name, config, settings, nodeDir string) string {
 }
 
 func (n *Node) readyManagedLauncher(ctx context.Context, name string) (proto.ManagedLauncher, error) {
-	l, _ := n.managedLauncher(name)
+	l, _ := n.managed.Launcher(name)
 	if !l.Withheld {
 		return l, nil
 	}
 	if err := n.ensureManaged(ctx, name); err != nil {
 		return proto.ManagedLauncher{}, err
 	}
-	l, ok := n.managedLauncher(name)
+	l, ok := n.managed.Launcher(name)
 	if !ok || l.Withheld {
-		return proto.ManagedLauncher{}, errManagerAway(name)
+		return proto.ManagedLauncher{}, machineops.ManagerAwayError(name)
 	}
 	return l, nil
 }
@@ -112,7 +113,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	}
 	st, had := n.state.get(id)
 	if st.Launcher != "" {
-		if _, ok := n.managedCatalog(st.Launcher); !ok {
+		if _, ok := n.managed.Catalog(st.Launcher); !ok {
 			return false, nil
 		}
 	}
@@ -132,7 +133,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 		}
 		name = st.Launcher
 	}
-	l, ok := n.managedLauncher(name)
+	l, ok := n.managed.Launcher(name)
 	if !ok || l.AgentType() != "claude" {
 		return false, nil
 	}
@@ -197,7 +198,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 		return false, refusal(notDelivered, err.Error(), nil)
 	}
 	// A revision arriving during preparation will be checked on the next send if the process remains the same.
-	if latest, ok := n.managedLauncher(name); !ok || latest.Withheld || latest.AgentType() != "claude" ||
+	if latest, ok := n.managed.Launcher(name); !ok || latest.Withheld || latest.AgentType() != "claude" ||
 		managedClaudeFingerprint(latest) != config {
 		return false, refusal(notDelivered, "The provider settings changed again. Send the message again to use the latest settings.", nil)
 	}

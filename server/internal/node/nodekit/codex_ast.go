@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -1549,91 +1548,6 @@ func ResolveCanonicalCodexResumeTarget(
 		return bundled
 	}
 	return ""
-}
-
-// CanCommitProbeCache reports whether a completed launcher probe may safely be written back
-// into probeCache without endorsing stale results with a newer file fingerprint or overwriting
-// a concurrent refresh/update.
-func CanCommitProbeCache(
-	startEpoch, curEpoch, startGen, curGen uint64,
-	preFile, startFP, probeFile, probeFP, curFile, nowFP string,
-) (boundFP string, ok bool) {
-	if curEpoch != startEpoch || curGen != startGen {
-		return "", false
-	}
-	if probeFile == "" {
-		if curFile != "" && curFile != preFile {
-			return "", false
-		}
-		return "", true
-	}
-	if probeFP == "" || nowFP == "" || nowFP != probeFP {
-		return "", false
-	}
-	if preFile != "" && preFile == probeFile && startFP != "" && startFP != probeFP {
-		return "", false
-	}
-	if curFile != "" && curFile != probeFile {
-		return "", false
-	}
-	return probeFP, true
-}
-
-// RunCachedProbe coordinates cached launcher probing with generation and content-fingerprint
-// validation so stale probe results can never overwrite concurrent refreshes or bind a newer
-// file fingerprint to an older probe result.
-func RunCachedProbe[T any](
-	lock, unlock func(),
-	readState func() (epoch, gen uint64, hasAt bool, age time.Duration, cached T, cachedFile, cachedFP string),
-	curFileFn func() string,
-	fpFn func(string) string,
-	runProbe func() (val T, probeFile, probeFP string, err error),
-	commit func(val T, probeFile, boundFP string),
-	evict func(),
-	ttl time.Duration,
-) (T, error) {
-	curFile := curFileFn()
-	startFP := ""
-	if curFile != "" {
-		startFP = fpFn(curFile)
-	}
-	lock()
-	startEpoch, startGen, hasAt, age, cached, cachedFile, cachedFP := readState()
-	unlock()
-	if hasAt && age < ttl {
-		if cachedFile == "" && curFile == "" {
-			return cached, nil
-		}
-		target := curFile
-		if target == "" {
-			target = cachedFile
-		}
-		if cachedFile != "" && target == cachedFile && cachedFP != "" && fpFn(target) == cachedFP {
-			return cached, nil
-		}
-	}
-	val, probeFile, probeFP, err := runProbe()
-	if err != nil {
-		lock()
-		curEpoch, curGen, _, _, _, _, _ := readState()
-		if curEpoch == startEpoch && curGen == startGen {
-			evict()
-		}
-		unlock()
-		return val, err
-	}
-	curNow := curFileFn()
-	lock()
-	curEpoch, curGen, _, _, _, _, _ := readState()
-	nowFP := ""
-	if probeFile != "" {
-		nowFP = fpFn(probeFile)
-	}
-	if boundFP, ok := CanCommitProbeCache(startEpoch, curEpoch, startGen, curGen, curFile, startFP, probeFile, probeFP, curNow, nowFP); ok {
-		commit(val, probeFile, boundFP)
-	}
-	unlock()
-	return val, nil
 }
 
 // CodexArgvCommandIndex skips leading KEY=VAL assignments in argv and returns the index

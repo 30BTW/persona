@@ -218,7 +218,7 @@ func (n *Node) cursorAssistantLauncher(launcher string) bool {
 	if launcher == cursorAgent {
 		return true
 	}
-	l, managed := n.managedLauncher(launcher)
+	l, managed := n.managed.Launcher(launcher)
 	return managed && l.AgentType() == cursorAgent
 }
 

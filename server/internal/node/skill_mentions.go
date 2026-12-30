@@ -61,7 +61,7 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 		if in.Launcher == "" && in.SessionID != "" && n.state != nil {
 			if st, ok := n.state.get(in.SessionID); ok && st.Launcher != "" &&
 				n.assistantRuntime(st.Launcher) == nil && n.runtimeOf(st.Launcher) == nil {
-				if m, ok := n.managedLauncher(st.Launcher); !ok || m.AgentType() != agyAgent {
+				if m, ok := n.managed.Launcher(st.Launcher); !ok || m.AgentType() != agyAgent {
 					in.Launcher = st.Launcher
 				}
 			}
@@ -175,4 +175,46 @@ func (n *Node) selectedSkills(ctx context.Context, id, cwd, launcher, text strin
 
 func skillSelectionError(err error) error {
 	return refusal("skill_unavailable", err.Error(), nil)
+}
+
+type skillsListParams struct {
+	Cwd string `json:"cwd"`
+}
+
+func (n *Node) skillsList(ctx context.Context, params json.RawMessage) (any, error) {
+	var p skillsListParams
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+	}
+	var catalog struct {
+		skillCatalogRequest
+		Catalog bool `json:"catalog"`
+	}
+	if err := json.Unmarshal(params, &catalog); err != nil {
+		return nil, err
+	}
+	if catalog.Catalog {
+		return n.skillCatalog(ctx, catalog.skillCatalogRequest)
+	}
+	cwd := p.Cwd
+	if cwd == "" {
+		cwd = n.assistantDirOf(".persona/assistant")
+		key := assistantPrepareDir(cwd)
+		n.mu.Lock()
+		// Older callers omit cwd; keep discovery for a sole non-default assistant.
+		if _, prepared := n.assistantPrepared[key]; !prepared && len(n.assistantPrepared) == 1 {
+			for dir := range n.assistantPrepared {
+				cwd = dir
+			}
+		}
+		n.mu.Unlock()
+	}
+	return map[string]any{"skills": assistantskills.List(assistantskills.UserDir(), n.skillSelection(cwd))}, nil
+}
+
+func init() {
+	nodeRequest("skills.import", (*Node).importSkill)
+	nodeRequest("skills.list", (*Node).skillsList)
 }

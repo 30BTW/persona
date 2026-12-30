@@ -128,7 +128,7 @@ func (n *Node) checkCodexStartSpeed(ctx context.Context, launcher, model, tier s
 func (n *Node) claudeFastModeSettings(ctx context.Context, launcher, settings, cwd string) (string, error) {
 	fastBytes, _ := json.MarshalIndent(map[string]any{"fastMode": true}, "", "  ")
 	if settings == "" {
-		if managed, ok := n.managedLauncher(launcher); ok && !managed.Local {
+		if managed, ok := n.managed.Launcher(launcher); ok && !managed.Local {
 			ours, err := writeSettings(n.dir, "fast-mode-settings.json", fastBytes)
 			if err != nil {
 				return "", err

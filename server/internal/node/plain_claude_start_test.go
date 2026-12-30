@@ -100,10 +100,8 @@ func TestClaudeOwnerStableAcrossMidStartLauncherRefresh(t *testing.T) {
 	n.claudeReady = 50 * time.Millisecond
 	n.readyPoll = 10 * time.Millisecond
 	// Entry resolution sees an empty discovery and defaults the unknown name to Claude.
-	launcherCache.Lock()
-	launcherCache.list = nil
-	launcherCache.at = time.Time{}
-	launcherCache.Unlock()
+	tkSetDiscoveryList(nil)
+	tkSetDiscoveryLoaded(false)
 
 	// Synchronous startOnce: kind is resolved before the mid-start launcher scan reclassifies
 	// the name as agy. The selected Claude owner must survive that refresh instead of going nil.

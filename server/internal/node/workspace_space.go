@@ -214,7 +214,7 @@ func (n *Node) applySpaceClaudeLaunch(ctx context.Context, launcher, cwd, settin
 	if settingsPath != "" || mergedOwn {
 		return oursPath, dirs, nil
 	}
-	if managed, ok := n.managedLauncher(launcher); ok && !managed.Local {
+	if managed, ok := n.managed.Launcher(launcher); ok && !managed.Local {
 		merged, err := n.mergeManagedSettings(launcher, managed, oursPath)
 		if err != nil {
 			return settingsPath, dirs, fmt.Errorf("merge managed launcher settings for Space workspace: %w", err)

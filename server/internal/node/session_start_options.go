@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -49,7 +50,7 @@ func (n *Node) workSessionOptions(ctx context.Context, name, configuredAgent, ho
 		if own && opts.AgentType == "" {
 			opts.AgentType = l.Agent
 		}
-		if m, ok := n.managedLauncher(name); ok && opts.AgentType == "" {
+		if m, ok := n.managed.Launcher(name); ok && opts.AgentType == "" {
 			opts.AgentType = m.AgentType()
 		}
 		if opts.AgentType == "" {
@@ -75,7 +76,7 @@ func (n *Node) workSessionOptions(ctx context.Context, name, configuredAgent, ho
 	if _, err := n.launcherFor(kind); err != nil {
 		return opts, workStartRefused("work_launcher_unavailable", "No session host can start this launcher.")
 	}
-	managed, isManaged := n.managedLauncher(name)
+	managed, isManaged := n.managed.Launcher(name)
 	if isManaged && managed.AgentType() == "agy" {
 		return opts, workStartRefused("work_launcher_unavailable", "The launcher runtime is offline.")
 	}
@@ -138,7 +139,7 @@ func (n *Node) workSessionOptions(ctx context.Context, name, configuredAgent, ho
 			if !nativeClaudeFile(name, probe.File) {
 				return opts, nil // no positive proof this launcher forwards the flag
 			}
-			probe = Probe{Agent: "claude", Args: []string{"--model", modelCheckProbe}}
+			probe = mprobe.Probe{Agent: "claude", Args: []string{"--model", modelCheckProbe}}
 		}
 		if probe.Agent != "claude" {
 			return opts, workStartRefused("work_launcher_unavailable", "The launcher does not start the advertised harness.")

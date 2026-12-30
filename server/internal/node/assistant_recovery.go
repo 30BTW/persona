@@ -639,7 +639,7 @@ func (n *Node) sanitizePersistedModel(ctx context.Context, id, launcher string, 
 // lookups.
 func (n *Node) persistedModelAvailableOnLauncher(ctx context.Context, launcher, model string, requireKnown bool) bool {
 	return assistantrecovery.PersistedModelAvailable(ctx, launcher, model, requireKnown,
-		n.managedLauncher, n.resolveClaudeModelArg, n.cachedLauncherModels, managedConfiguredModels)
+		n.managed.Launcher, n.resolveClaudeModelArg, n.cachedLauncherModels, managedConfiguredModels)
 }
 
 // managedConfiguredModels is the node shell for the pure configured-model identity set; providerEnv stays in the

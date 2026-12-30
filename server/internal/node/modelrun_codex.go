@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -47,7 +48,7 @@ func (n *Node) codexRunDeps() modelpool.CodexRunDeps {
 
 // modelRunCodexCommand returns the command and whether it came from a managed launcher.
 func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args []string, dir string, input *os.File) (*exec.Cmd, bool, error) {
-	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
+	if provider, ok := n.managed.Launcher(launcher); ok && provider.AgentType() == "codex" {
 		provider, err := n.readyManagedLauncher(ctx, launcher)
 		if err != nil {
 			return nil, false, err
@@ -69,7 +70,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		} else {
 			var launchArgs []string
 			var envMap map[string]string
-			bin, launchArgs, envMap, err = n.resolveAuditedCodexRun(Probe{File: bin, Shell: envListToMap(env)}, "", dir)
+			bin, launchArgs, envMap, err = n.resolveAuditedCodexRun(mprobe.Probe{File: bin, Shell: envListToMap(env)}, "", dir)
 			if err != nil {
 				return nil, false, err
 			}
@@ -88,11 +89,11 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		return cmd, false, err
 	}
 	var bin string
-	var launch Probe
+	var launch mprobe.Probe
 	var err error
-	if words, ok := n.codexArgv(launcher); ok && len(words) == 1 && filepath.IsAbs(words[0]) && n.cachedScriptLauncher(launcher) == "" {
+	if words, ok := n.codexArgv(launcher); ok && len(words) == 1 && filepath.IsAbs(words[0]) && mprobe.DefaultDiscovery.ScriptPath(launcher) == "" {
 		bin = words[0]
-		launch, err = shellEnvProbe(ctx)
+		launch, err = mprobe.ShellEnvProbe(ctx, runLoginShellOutput)
 		if err == nil {
 			launch.Agent = "codex"
 		}
@@ -102,7 +103,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 			return nil, false, errors.New("model.run: cannot isolate Codex launcher")
 		}
 		if err == nil && launch.File != "" && launch.Shell == nil {
-			if shell, shellErr := shellEnvProbe(ctx); shellErr == nil {
+			if shell, shellErr := mprobe.ShellEnvProbe(ctx, runLoginShellOutput); shellErr == nil {
 				launch.Shell = shell.Shell
 			}
 		}
@@ -113,7 +114,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 	var launchArgs []string
 	var env map[string]string
 	if runtime.GOOS == "windows" {
-		if launch.Agent != "codex" || launch.envUnknown || codexOnRemote(launch.Args) || codexReadonlyConflict(launch.Args) ||
+		if launch.Agent != "codex" || launch.EnvUnknown || codexOnRemote(launch.Args) || codexReadonlyConflict(launch.Args) ||
 			strings.EqualFold(filepath.Ext(launch.File), ".ps1") {
 			return nil, false, errors.New("model.run: cannot isolate Codex launcher")
 		}
@@ -125,8 +126,8 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 			delete(env, key)
 		}
 		maps.Copy(env, launch.Env)
-		if bin == "" && filepath.IsAbs(launch.program) {
-			bin = launch.program
+		if bin == "" && filepath.IsAbs(launch.Program) {
+			bin = launch.Program
 		}
 		if bin == "" {
 			bin = agentExecutableOnDisk("codex")
@@ -146,7 +147,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 	return cmd, false, err
 }
 
-func (n *Node) resolveAuditedCodexRun(launch Probe, bin, dir string) (string, []string, map[string]string, error) {
+func (n *Node) resolveAuditedCodexRun(launch mprobe.Probe, bin, dir string) (string, []string, map[string]string, error) {
 	refuse := errors.New("model.run: cannot isolate Codex launcher")
 	env := envListToMap(os.Environ())
 	if launch.Shell != nil {
@@ -161,14 +162,14 @@ func (n *Node) resolveAuditedCodexRun(launch Probe, bin, dir string) (string, []
 			bin, launch.Agent = launch.File, "codex"
 		} else {
 			sp, err := scriptProbeIn(launch.File, n.home, nil)
-			if err != nil || sp.Agent != "codex" || sp.envUnknown || codexOnRemote(sp.Args) || codexScriptHasRemote(launch.File, n.home) || codexReadonlyConflict(sp.Args) {
+			if err != nil || sp.Agent != "codex" || sp.EnvUnknown || codexOnRemote(sp.Args) || codexScriptHasRemote(launch.File, n.home) || codexReadonlyConflict(sp.Args) {
 				return "", nil, nil, refuse
 			}
 			sp.Shell = launch.Shell
 			launch = sp
 		}
 	}
-	if launch.Agent != "codex" || launch.envUnknown || codexOnRemote(launch.Args) || codexReadonlyConflict(launch.Args) {
+	if launch.Agent != "codex" || launch.EnvUnknown || codexOnRemote(launch.Args) || codexReadonlyConflict(launch.Args) {
 		return "", nil, nil, refuse
 	}
 	if ch := launch.Env["CODEX_HOME"]; ch != "" && !filepath.IsAbs(ch) {
@@ -178,8 +179,8 @@ func (n *Node) resolveAuditedCodexRun(launch Probe, bin, dir string) (string, []
 	if launch.File != "" && !codexdiscovery.IsCLIExecutable(launch.File) {
 		seen = append(seen, launch.File)
 	}
-	if bin == "" && filepath.IsAbs(launch.program) {
-		bin = launch.program
+	if bin == "" && filepath.IsAbs(launch.Program) {
+		bin = launch.Program
 	}
 	if bin == "" {
 		if len(seen) > 0 {
@@ -198,25 +199,25 @@ func (n *Node) resolveAuditedCodexRun(launch Probe, bin, dir string) (string, []
 	return finalBin, finalArgs, finalEnv, nil
 }
 
-func (n *Node) codexRunProbe(ctx context.Context, launcher string) (Probe, error) {
+func (n *Node) codexRunProbe(ctx context.Context, launcher string) (mprobe.Probe, error) {
 	if launcher != "codex" || runtime.GOOS == "windows" {
 		return n.launcherProbe(ctx, launcher)
 	}
-	script := nodekit.CodexRunProbeFilePrelude(probeEnv, probeShellEnv, probeMarker) + `function __persona_run { codex "$@"; }
+	script := nodekit.CodexRunProbeFilePrelude(mprobe.LauncherProbeEnv, mprobe.LauncherProbeShellEnv, mprobe.LauncherProbeMarker) + `function __persona_run { codex "$@"; }
 if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then
   functions[__persona_run]=$functions[codex]
 fi
-` + probeScript("__persona_run")
+` + mprobe.Script("__persona_run")
 	out, err := oneShot(loginShell(ctx, script)).Output()
 	if err != nil {
-		return Probe{}, err
+		return mprobe.Probe{}, err
 	}
-	launch, ok := parseProbe(string(out))
+	launch, ok := mprobe.ParseProbe(string(out))
 	if launch.File != "" {
 		return launch, nil
 	}
 	if !ok {
-		return Probe{}, usagequota.ErrProbeUnseen
+		return mprobe.Probe{}, usagequota.ErrProbeUnseen
 	}
 	return launch, nil
 }

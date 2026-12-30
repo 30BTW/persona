@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 // AwaitStart waits for a fresh process to signal ready, classifying an
@@ -78,7 +79,7 @@ func (p *Process) StartFailure() error {
 	if id == "" {
 		id = "\x00"
 	}
-	tail = strings.ReplaceAll(nodekit.RedactSecrets(strings.ReplaceAll(tail, id, "\x00")), "\x00", id)
+	tail = strings.ReplaceAll(secretref.MaskFreeText(strings.ReplaceAll(tail, id, "\x00")), "\x00", id)
 	return fmt.Errorf("%s \u6ca1\u6709\u542f\u52a8\u8d77\u6765\uff08%s \u540e\u9000\u51fa\uff09\uff0c\u6d88\u606f\u6ca1\u6709\u9001\u8fbe\uff1a%s",
 		p.start.Launcher, time.Since(p.start.Born).Round(100*time.Millisecond), tail)
 }
@@ -160,7 +161,7 @@ func (p *Process) WatchStderr(logger *log.Logger, stderr io.ReadCloser) {
 			}
 		}
 		if strings.Contains(l, "rror") {
-			logger.Printf("assistant %s: %s", firstN(id, 8), nodekit.RedactSecrets(l))
+			logger.Printf("assistant %s: %s", firstN(id, 8), secretref.MaskFreeText(l))
 		}
 		if clean := strings.TrimSpace(stripANSI(l)); clean != "" {
 			tail = append(tail, clean)

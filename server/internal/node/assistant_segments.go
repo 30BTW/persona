@@ -122,7 +122,7 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 			case launcher == "claude" || launcher == "codex":
 				agent = launcher
 			default:
-				if provider, known := n.managedLauncher(launcher); known {
+				if provider, known := n.managed.Launcher(launcher); known {
 					agent = provider.AgentType()
 				} else if !proto.IsExternalLauncher(launcher) {
 					agent = n.segmentShellAgent(ctx, launcher)

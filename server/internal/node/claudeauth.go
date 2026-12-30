@@ -85,7 +85,7 @@ func (n *Node) claudeAuthPreflight(ctx context.Context, name string) (string, *p
 	unknown := func(reason string) *proto.ClaudeAuthStatus {
 		return &proto.ClaudeAuthStatus{State: proto.ClaudeAuthUnknown, Reason: reason}
 	}
-	if m, managed := n.managedLauncher(name); managed {
+	if m, managed := n.managed.Launcher(name); managed {
 		if m.AgentType() != "claude" {
 			return "", unknown(proto.ClaudeAuthNotClaude), nil
 		}
@@ -162,7 +162,7 @@ func (n *Node) assistantNewProfileAuth(ctx context.Context, launcher, asked, sel
 	if asked != "" || n.sessionScope != nil {
 		return nil
 	}
-	if _, managed := n.managedLauncher(launcher); managed {
+	if _, managed := n.managed.Launcher(launcher); managed {
 		return nil
 	}
 	own, err := n.assistantLauncherProfile(ctx, launcher)

@@ -29,9 +29,10 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -171,7 +172,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 	// provider of the name, whatever launcher of the shell's or of Persona's has it too (#8140).
 	h := n.runtimeOfIn(ctx, name)
 	if h == nil && !profile && !n.usesAgyPane(ctx, name, "") {
-		if m, ok := n.managedLauncher(name); ok && m.AgentType() == agyAgent {
+		if m, ok := n.managed.Launcher(name); ok && m.AgentType() == agyAgent {
 			h = n.runtimes.launcherRuntime(agyAgent)
 		}
 	}
@@ -280,7 +281,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		text, err = run("")
 	}
 	res := proto.LauncherCheck{Agent: agent, Millis: int(time.Since(start).Milliseconds()), AssistantTurn: turn.on}
-	if _, managed := n.managedLauncher(name); !managed && !turn.on {
+	if _, managed := n.managed.Launcher(name); !managed && !turn.on {
 		for _, l := range usagequota.LauncherQuotaScopes(n.cachedLaunchers(), realPath) {
 			if l.Name == name {
 				res.QuotaScope = l.QuotaScope
@@ -312,6 +313,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 			}
 			if isError {
 				res.Error = textfmt.ClipText(redactCheck(textfmt.LauncherErrorSummary(r.Result(), 400)), 400)
+				res.Answer = textfmt.ClipText(redactCheck(textfmt.StripTerminalEscapes(r.Result())), 200) // masked before the cut: half a key is not seen as one
 				// A result that is only its kind (error_during_execution…) says nothing of why; what claude printed
 				// besides its result line often does.
 				if r.Bare() {
@@ -359,7 +361,7 @@ var agyRuntimeGOOS = runtime.GOOS
 // request. It only short-circuits when local credentials are definitely absent; unknown/ambiguous states fail open to
 // the normal check.
 func (n *Node) nativeLoginPrecheck(ctx context.Context, name string, o launcherCheckOpts) (proto.LauncherCheck, bool) {
-	if _, managed := n.managedLauncher(name); o.assistantTurn || managed {
+	if _, managed := n.managed.Launcher(name); o.assistantTurn || managed {
 		return proto.LauncherCheck{}, false
 	}
 	return agentexec.NativeLoginPrecheck(ctx, name, agentexec.NativeLoginOps{
@@ -511,16 +513,12 @@ func (n *Node) removeCursorCheckArtifacts(dir string) {
 // agyNativeNotLoggedIn reports whether Antigravity's native local credentials are confirmed absent.
 // See agy.NativeNotLoggedIn for Linux/Windows (#19638) and macOS wrapper/shim (#45626) fail-open rules.
 func (n *Node) agyNativeNotLoggedIn(ctx context.Context) bool {
-	if _, managed := n.managedCatalog(agyAgent); managed {
+	if _, managed := n.managed.Catalog(agyAgent); managed {
 		return false
 	}
 	n.ensureLaunchersLoaded(ctx)
-	launcherCache.Lock()
-	cachedBin := launcherCache.agyBin
-	snapshotOK := !launcherCache.at.IsZero() && !launcherCache.failed &&
-		agy.NativeLauncherSnapshotVerified(launcherCache.list, launcherCache.scripts, launcherCache.agyEnvs)
-	launcherCache.Unlock()
-	return agy.NativeNotLoggedIn(n.home, cachedBin, snapshotOK, agyRuntimeGOOS, agy.KeychainStampFn)
+	cachedBin, _, snapshotOK, list, scripts, agyEnvs := mprobe.DefaultDiscovery.AgySnapshot()
+	return agy.NativeNotLoggedIn(n.home, cachedBin, snapshotOK && agy.NativeLauncherSnapshotVerified(list, scripts, agyEnvs), agyRuntimeGOOS, agy.KeychainStampFn)
 }
 
 // agyRemoteWrapperCheck checks a wrapper or alias that runs agy on remote agents by asking it for its models: agy
@@ -578,7 +576,7 @@ func (n *Node) launcherFamilyLookup(l proto.Launcher) (agentexec.AdapterKey, boo
 		Name:    name,
 		Profile: strings.HasPrefix(name, agyProfilePrefix),
 	}
-	if m, ok := n.managedLauncher(name); ok {
+	if m, ok := n.managed.Launcher(name); ok {
 		evidence.ManagedAgent = m.AgentType()
 	} else if n.launcherRemoteAgent(name) {
 		evidence.RemoteAgent = true
@@ -628,7 +626,7 @@ var (
 
 // redactCheck keeps keys, gateway URLs and addresses out of a check's error (it is shown and may be logged).
 func redactCheck(s string) string {
-	return checkIP.ReplaceAllString(checkURL.ReplaceAllString(nodekit.RedactSecrets(s), "<url>"), "<ip>")
+	return checkIP.ReplaceAllString(checkURL.ReplaceAllString(secretref.MaskFreeText(s), "<url>"), "<ip>")
 }
 
 // withoutResultLines is what claude printed besides its JSON result.

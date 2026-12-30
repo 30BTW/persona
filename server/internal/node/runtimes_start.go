@@ -44,7 +44,7 @@ func (n *Node) runtimeOf(name string) *runtimeConn {
 	if shellLauncherNames()[name] {
 		return nil
 	}
-	if _, managed := n.managedLauncher(name); managed {
+	if _, managed := n.managed.Launcher(name); managed {
 		return nil
 	}
 	return n.runtimes.launcherRuntime(name)
@@ -68,7 +68,7 @@ func (n *Node) startRuntime(name string) (h *runtimeConn, model string) {
 	if h = n.runtimeOf(name); h != nil {
 		return h, ""
 	}
-	if m, ok := n.managedLauncher(name); ok && companionAgent(m.AgentType()) && !shellLauncherNames()[name] {
+	if m, ok := n.managed.Launcher(name); ok && companionAgent(m.AgentType()) && !shellLauncherNames()[name] {
 		return n.runtimes.launcherRuntime(m.AgentType()), m.Model
 	}
 	return nil, ""

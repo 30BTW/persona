@@ -306,9 +306,8 @@ func TestSecretStartCommand(t *testing.T) {
 func withListedLaunchers(t *testing.T, list []proto.Launcher, scripts map[string]string) {
 	t.Helper()
 	saveAndRestoreNodeLauncherState(t)
-	launcherCache.Lock()
-	launcherCache.list, launcherCache.scripts = list, scripts
-	launcherCache.Unlock()
+	tkSetDiscoveryList(list)
+	tkSetDiscoveryScripts(scripts)
 }
 
 // A launcher script on PATH and a function or alias of the login shell take a hand-off too (#20563, owner decision

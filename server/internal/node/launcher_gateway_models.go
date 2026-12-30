@@ -14,8 +14,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/claudemodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 // A managed Claude Code provider's gateway models, as Claude Code's /model menu adds them when its gateway model
@@ -95,7 +95,7 @@ func (n *Node) gatewayModels(ctx context.Context, l proto.ManagedLauncher) []pro
 	ctx, cancel := context.WithTimeout(ctx, gatewayModelsTimeout)
 	defer cancel()
 	return modelswitch.FetchGatewayModels(ctx, gatewayClient(env), base, token, key, env["ANTHROPIC_CUSTOM_HEADERS"], func(msg string) {
-		n.logf("launcher %s: %s", l.Name, nodekit.RedactSecrets(msg))
+		n.logf("launcher %s: %s", l.Name, secretref.MaskFreeText(msg))
 	})
 }
 

@@ -51,12 +51,10 @@ func TestCodexAssistantCommandResolvedExecutable(t *testing.T) {
 func TestManagedCodexAssistantCommandUsesAppServer(t *testing.T) {
 	f := cliTest(t)
 	n := f.n
-	n.managed.mu.Lock()
-	n.managed.byID = map[string]proto.ManagedLauncher{"provider": {
+	setManagedEntries(n, map[string]proto.ManagedLauncher{"provider": {
 		Name: "provider", Agent: "codex", BaseURL: "https://models.example/v1", APIKey: "fake-key", Model: "sample-model",
 		Args: []string{"-c", "features.apps=false"},
-	}}
-	n.managed.mu.Unlock()
+	}})
 	assistantArgs := n.codexAssistantArgs("proc-test", false)
 	cmd := n.codexAssistantCommand("/bin/bash", "provider", assistantArgs, false)
 	args := strings.Join(cmd.Args, " ")

@@ -204,15 +204,9 @@ func startSpeedFunction(t *testing.T, name, invocation string) {
 		t.Skip("no login shell")
 	}
 	shellLaunchers(t, name)
-	launcherCache.Lock()
-	oldSettings, oldScripts := launcherCache.settings, launcherCache.scripts
-	launcherCache.settings, launcherCache.scripts = map[string]string{}, map[string]string{}
-	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.settings, launcherCache.scripts = oldSettings, oldScripts
-		launcherCache.Unlock()
-	})
+	useTestDiscovery(t)
+	tkSetDiscoverySettings(map[string]string{})
+	tkSetDiscoveryScripts(map[string]string{})
 	home := os.Getenv("HOME")
 	zdotdir := os.Getenv("ZDOTDIR")
 	if zdotdir == "" {

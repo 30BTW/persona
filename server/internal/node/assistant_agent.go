@@ -35,7 +35,7 @@ func (n *Node) assistantAgent(ctx context.Context, launcher string) (string, err
 	if n.assistantRuntime(launcher) != nil {
 		return assistantOnRuntime, nil
 	}
-	if l, managed := n.managedLauncher(launcher); managed {
+	if l, managed := n.managed.Launcher(launcher); managed {
 		return l.AgentType(), nil
 	}
 	// A known Codex launcher keeps its protocol even when the shell probe fails.

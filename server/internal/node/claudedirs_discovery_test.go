@@ -3,13 +3,15 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
-
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 func retainedClaudeDirs(t testing.TB) (*Node, []string) {
@@ -285,5 +287,89 @@ func TestNodeConfigureCarriesExplicitClaudeDirs(t *testing.T) {
 	}
 	if got := n.claudeDirsOwner().ExistingDirs(); slices.Contains(got, root) {
 		t.Fatalf("automatic temporary root retained: %v", got)
+	}
+}
+
+// A partial node.configure leaves every omitted section untouched, while an explicit
+// empty list clears the section. The same pointer and omission semantics as a full handoff.
+func TestPartialConfigureKeepsEarlierSettings(t *testing.T) {
+	n, _ := testNode(t)
+	testHarness(n)
+	dir := filepath.Join(t.TempDir(), "blocked")
+	filters := []proto.AgentFilter{{Extension: "ext-a"}}
+
+	if _, err := request(t, n, "node.configure", map[string]any{
+		"agent_filters":       filters,
+		"agent_dirs_blocked":  []string{dir},
+		"claude_live_replies": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.agentFilters) != 1 || n.agentFilters[0].Extension != "ext-a" {
+		t.Fatalf("agent filters = %+v, want ext-a", n.agentFilters)
+	}
+	if !n.claudeDirsOwner().AgentPathBlocked(dir) {
+		t.Fatalf("blocked agent dirs do not include %s", dir)
+	}
+
+	// A later partial call names one unrelated section; the earlier sections stay.
+	if _, err := request(t, n, "node.configure", map[string]any{
+		"claude_start_dir": filepath.Join(t.TempDir(), "claude"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.agentFilters) != 1 || n.agentFilters[0].Extension != "ext-a" {
+		t.Fatalf("omitted agent_filters were reset: %+v", n.agentFilters)
+	}
+	if !n.claudeDirsOwner().AgentPathBlocked(dir) {
+		t.Fatalf("omitted agent_dirs_blocked were reset: %s is not blocked", dir)
+	}
+
+	// An explicit empty list is a clear, not an omission.
+	if _, err := request(t, n, "node.configure", map[string]any{
+		"agent_filters": []proto.AgentFilter{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.agentFilters) != 0 {
+		t.Fatalf("explicit empty agent_filters = %+v, want cleared", n.agentFilters)
+	}
+	if !n.claudeDirsOwner().AgentPathBlocked(dir) {
+		t.Fatalf("an omitted agent_dirs_blocked changed after another section cleared filters: %s is not blocked", dir)
+	}
+}
+
+// Changing the machine id revokes the connection's terminal output and only then publishes
+// the new id through the transcript machine value. Removing the RevokeAll call leaves the
+// reserved viewer attached and fails this test.
+func TestMachineChangeDetachesOutputViewers(t *testing.T) {
+	n, _ := testNode(t)
+	oldMachine := "m-old"
+	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": oldMachine}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { transcript.LocalMachine.Store("") })
+
+	const nonce = "nonce-machine-change"
+	if viewer := n.termOutput.ReserveLocked(t.Context(), nonce, oldMachine, 1); viewer == nil {
+		t.Fatal("could not reserve an output viewer")
+	}
+	// Repeating the same machine id changes nothing and leaves the viewer attached.
+	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": oldMachine}); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.termOutput.Viewer(nonce); got == nil {
+		t.Fatal("same machine id detached the output viewer")
+	}
+
+	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "m-new"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := n.termOutput.Viewer(nonce); got != nil {
+		t.Fatal("terminal output viewer stayed attached after the machine id changed")
+	}
+	if got, _ := transcript.LocalMachine.Load().(string); got != "m-new" {
+		t.Fatalf("transcript machine = %q, want m-new after the change", got)
 	}
 }

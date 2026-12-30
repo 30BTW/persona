@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -172,15 +173,8 @@ func TestAssistantEmptyCodexStartWaitsForFirstMessage(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	const launcher = "cx_empty_start"
-	probeCache.Lock()
-	probeCache.at[launcher], probeCache.got[launcher] = time.Now(), proto.LauncherDetail{Agent: "codex"}
-	probeCache.Unlock()
-	t.Cleanup(func() {
-		probeCache.Lock()
-		delete(probeCache.at, launcher)
-		delete(probeCache.got, launcher)
-		probeCache.Unlock()
-	})
+	mprobe.DefaultLauncherCache.ForTestSet(launcher, time.Now(), &proto.LauncherDetail{Agent: "codex"})
+	t.Cleanup(func() { mprobe.DefaultLauncherCache.ForTestSet(launcher, time.Time{}, nil) })
 	cwd := t.TempDir()
 	p, c, f := newFakeCodex(t, n, cwd, func(v *procNow) {
 		v.Launcher = launcher

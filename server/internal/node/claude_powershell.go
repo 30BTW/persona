@@ -56,7 +56,7 @@ func (n *Node) claudePowerShellStartSettings(ctx context.Context, launcher, cwd,
 	if runtime.GOOS != "windows" {
 		return settings, nil
 	}
-	if m, managed := n.managedLauncher(launcher); !claude.ApplyPowerShellStartSettingsForLauncher(launcher, managed, m.Local) {
+	if m, managed := n.managed.Launcher(launcher); !claude.ApplyPowerShellStartSettingsForLauncher(launcher, managed, m.Local) {
 		// An opaque launcher owns its settings/auth: prefer PowerShell via process env, not replaced config.
 		return settings, nil
 	}

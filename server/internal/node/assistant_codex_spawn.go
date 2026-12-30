@@ -296,7 +296,7 @@ func (d w123bCodexCommandDeps) LauncherForScript(name string) string {
 	return d.n.launcherForScript(name)
 }
 func (d w123bCodexCommandDeps) ManagedLauncher(name string) (proto.ManagedLauncher, bool) {
-	return d.n.managedLauncher(name)
+	return d.n.managed.Launcher(name)
 }
 func (d w123bCodexCommandDeps) CodexCatalog(l proto.ManagedLauncher) string {
 	catalog, _ := d.n.codexCatalogFor(l)

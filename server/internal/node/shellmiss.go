@@ -113,7 +113,7 @@ func (p *startProbe) rejectedLine(screen string) string {
 // probeFor is the probe of a start of launcher under session id id, typed into a tab whose shells are shells.
 func (n *Node) probeFor(ctx context.Context, id, launcher string, shells []string) *startProbe {
 	program := launcher
-	if _, ok := n.managedLauncher(launcher); ok {
+	if _, ok := n.managed.Launcher(launcher); ok {
 		program = n.bin
 	}
 	shell := ""
@@ -137,7 +137,7 @@ func (n *Node) launcherListed(ctx context.Context, name string) bool {
 	if name == "claude" || name == traexAgent {
 		return true
 	}
-	if _, ok := n.managedLauncher(name); ok {
+	if _, ok := n.managed.Launcher(name); ok {
 		return true
 	}
 	if n.runtimes.launcherRuntime(name) != nil {

@@ -30,9 +30,12 @@ func TestClaudeModelDiscoveryProjectsOwnSettingsDefault(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`{"model":"claude-fable-5-2[1m]","effortLevel":"high"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	launcherCache.Lock()
-	launcherCache.settings["mine"] = settings
-	launcherCache.Unlock()
+	current := testDiscovery.settings
+	if current == nil {
+		current = map[string]string{}
+	}
+	current["mine"] = settings
+	tkSetDiscoverySettings(current)
 	writeExecutable(t, filepath.Join(home, "bin", "claude"), "#!/bin/sh\nread line\nprintf '%s\\n' '"+
 		`{"type":"control_response","response":{"subtype":"success","request_id":"persona-models","response":{"models":[`+
 		`{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},`+

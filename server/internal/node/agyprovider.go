@@ -40,13 +40,13 @@ func agyLaunchSettingsJSON(provider string, orch *proto.OrchestratorConfig, cata
 // the provider that implies. managed is false for a launcher that is not a managed agy launcher, or whose secrets could
 // not be fetched (its run then reports that itself).
 func (n *Node) agyManagedChannel(ctx context.Context, name string) (l proto.ManagedLauncher, env []string, provider string, managed bool) {
-	if _, ok := n.managedLauncher(name); !ok {
+	if _, ok := n.managed.Launcher(name); !ok {
 		return proto.ManagedLauncher{}, nil, "", false
 	}
 	if err := n.ensureManaged(ctx, name); err != nil {
 		return proto.ManagedLauncher{}, nil, "", false
 	}
-	l, ok := n.managedLauncher(name)
+	l, ok := n.managed.Launcher(name)
 	if !ok || l.Withheld || l.AgentType() != agyAgent {
 		return proto.ManagedLauncher{}, nil, "", false
 	}

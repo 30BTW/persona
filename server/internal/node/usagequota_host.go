@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -285,21 +286,13 @@ func (n *Node) hasExplicitClaudeDefaultProfile(defaultUserDir string) bool {
 			return true
 		}
 	}
-	n.managed.mu.Lock()
-	for id, l := range n.managed.byID {
-		if l.Withheld {
-			if pulled, ok := n.managed.full[id]; ok && pulled.Rev == l.Rev {
-				l = pulled
-			}
-		}
+	for _, l := range n.managed.Entries() {
 		for _, kv := range launcherEnvVars(l.Env) {
 			if kv[0] == "CLAUDE_CONFIG_DIR" && matchesDefault(kv[1]) {
-				n.managed.mu.Unlock()
 				return true
 			}
 		}
 	}
-	n.managed.mu.Unlock()
 	return false
 }
 
@@ -329,17 +322,12 @@ func (n *Node) claudeStreamLocalPlan(launcher, configDir string) orchestrator.Cl
 
 // usageAgyLaunchers uses the existing launcher discovery. A cached list without wrappers needs no background shell scan.
 func (n *Node) usageAgyLaunchers(ctx context.Context) ([]proto.Launcher, map[string]string) {
-	launcherCache.Lock()
-	cached := launcherCache.list
-	scripts := maps.Clone(launcherCache.scripts)
-	launcherCache.Unlock()
+	_, _, _, cached, scripts, _ := mprobe.DefaultDiscovery.AgySnapshot() // the list and the scripts of one scan
 	if cached == nil {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		list, _ := n.launchers(ctx)
-		launcherCache.Lock()
-		scripts = maps.Clone(launcherCache.scripts)
-		launcherCache.Unlock()
+		_, _, _, _, scripts, _ = mprobe.DefaultDiscovery.AgySnapshot()
 		return list, scripts
 	}
 	for _, l := range cached {

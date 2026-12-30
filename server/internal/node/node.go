@@ -227,8 +227,8 @@ type Node struct {
 	// ResidentSocket is the resident node's attach socket, for a node serving its connection itself (`node --stdio`
 	// that found none listening, nodecmd): it moves to one that starts later (attach_watch.go). "" never looks.
 	ResidentSocket string
-	// managed: launchers kept by the hub (managed.go)
-	managed managedLaunchers
+	// managed: launchers kept by the hub (machineops.ManagedLaunchers)
+	managed machineops.ManagedLaunchers
 	// external is registered only by this node's trusted local configuration.
 	external *externalAdapterRegistry
 	// repoAdapters holds the machine-local repository registrations read at startup.
@@ -2021,7 +2021,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	}
 	// A Persona-managed provider whose secrets this computer has not fetched yet: fetched before anything runs it
 	// (managed.go; the manager refuses one out of this computer's scope).
-	if name := managedUser(method, p.Launcher, p.Name); name != "" {
+	if name := nodekit.ManagedUser(method, p.Launcher, p.Name); name != "" {
 		if err := n.ensureManaged(ctx, name); err != nil {
 			return nil, err
 		}
@@ -2039,42 +2039,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return ok(n.attachCodex(ctx, p.SessionID))
 	case "ping": // the hub checking a tailcat connection is alive (its userspace TCP has no keepalive)
 		return map[string]any{}, nil
-	case "node.info":
-		var q nodeproto.NodeInfoQuery
-		parsed := json.Unmarshal(params, &q) == nil
-		if parsed && q.ClaudeVersionOnly {
-			// This is a follow-up read. Do not replay the handshake or
-			// change any manager features while the shell is running.
-			return proto.NodeInfo{ClaudeVersion: n.claudeV.get(ctx)}, nil
-		}
-		if len(params) == 0 || parsed {
-			n.stopLoss.ObserveManagerSync(slices.Contains(q.ManagerFeatures, nodeproto.StopLossSync))
-		}
-		if parsed {
-			// Source evidence is opt-in on the very first handshake. An empty
-			// feature list cannot be upgraded by a subsequent info probe.
-			n.sourceSend.CompareAndSwap(nil, new(slices.Contains(q.ManagerFeatures, nodeproto.SourcePermissions)))
-			resident.ApplyManagerFeatures(q.ManagerFeatures, &n.managerInfoOnce, &n.managerToolVisibility, &n.managerNetTunnel, &n.managerRouteLeases, &n.managerListPatch, &n.managerGoalWait, n.hookOut.FirstTry())
-			n.resident.ManagerEpochs().NoteHandshake(&n.mgrEpoch, q.ManagerScope, q.ManagerEpoch, rpc.CallerEpoch(ctx))
-			n.resident.HandoverHold().ObserveHandshake(ctx, &n.mgrEpoch, n.peer, q.ManagerEpoch, rpc.CallerEpoch(ctx), q.Probation)
-			if q.RouteEpochPrefix != "" {
-				n.execution().Routes().NotePrefix(q.RouteEpochPrefix)
-			}
-			n.writeUnread(ctx, q.Replay) // before the answer: the last manager's unread events come first
-		}
-		return n.connectionInfo(ctx, parsed && slices.Contains(q.ManagerFeatures, nodeproto.DeferredClaudeVersion)), nil
-	case "herdr.server.start": // the "Start" button beside "herdr is not running" (herdrstart.go)
-		return n.startHerdrServer(ctx)
-	case "herdr.server.status": // whether it answers now: the hub asks when an app reads the row (herdrstart.go)
-		running, known := n.herdrRunning(ctx)
-		installing, installErr := n.herdrInstalling() // herdrinstall.go
-		return map[string]any{"running": running, "known": known, "installing": installing, "install_error": installErr}, nil
-	case "credential.gh_token": // the GitHub connector's token from this machine's gh login (credential.go)
-		var c struct {
-			Host string `json:"host"`
-		}
-		_ = json.Unmarshal(params, &c)
-		return ghToken(ctx, c.Host)
 	case "engine.use": // the engine the user chose for this machine (engine.go)
 		// A hub with sets (#2576) sends hosts and default beside the single engine; an older one, the engine alone.
 		var e struct {
@@ -2107,417 +2071,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		n.configured()
 		c := n.engineChoice()
 		return map[string]any{"engine": n.engine(), "hosts": c.Hosts, "default": c.Default}, nil
-	case "node.configure":
-		var c struct {
-			// HubFeatures comes from the hub at handoff or when a live module changes. A full handoff without
-			// it means an older hub, and other partial configuration updates leave it alone.
-			HubFeatures *[]string `json:"hub_features"`
-			ClaudeDirs  []string  `json:"claude_dirs"`
-			// ClaudeConfigDirs: the configured subset of ClaudeDirs, when the hub names it (claudedirs.go, #17288).
-			// nil is an older hub: temporary roots in its mixed list stay conservatively.
-			ClaudeConfigDirs *[]string `json:"claude_config_dirs"`
-			// ClaudeDirsBlocked: patterns of config directories kept out (claudedirs.go); nil leaves them as they are.
-			ClaudeDirsBlocked *[]string `json:"claude_dirs_blocked"`
-			// CodexDirsBlocked: patterns of CODEX_HOME directories kept out (codexdirs.go, #24650); nil leaves them as they are.
-			CodexDirsBlocked *[]string `json:"codex_dirs_blocked"`
-			// AgentDirsBlocked: patterns of working folders whose sessions are kept out (agentdirs.go, #10053); nil
-			// leaves them as they are.
-			AgentDirsBlocked *[]string `json:"agent_dirs_blocked"`
-			// HerdrSessionsBlocked: named herdr sessions kept out of Persona (herdrsessions.go, #14898); nil
-			// leaves them as they are.
-			HerdrSessionsBlocked *[]string          `json:"herdr_sessions_blocked"`
-			Codex                *proto.CodexConfig `json:"codex"`
-			MachineID            string             `json:"machine_id"`
-			ManagerID            json.RawMessage    `json:"manager_id"`
-			// Keep: sessions always listed, however old or crowded out (the assistant's main conversation).
-			Keep *[]string `json:"keep_sessions"`
-			// Botmux: list botmux's sessions (hub.json machines[].botmux); nil (a call that says nothing of it, an
-			// older hub) leaves it as it is (useBotmux).
-			Botmux *bool `json:"botmux"`
-			// PersonaStartedSessionsOnly is optional in a partial update; a full handoff without it resets to off.
-			PersonaStartedSessionsOnly *bool `json:"persona_started_sessions_only"`
-			// A live enable carries the provenance that state.load omitted while the filter was off.
-			OlderPersonaStarts []string `json:"older_persona_starts"`
-			// ClaudeStartDir: the CLAUDE_CONFIG_DIR plain `claude` starts with (hub.json machines[].claude_start_dir);
-			// nil (an older hub) leaves it as it is, "" clears it.
-			ClaudeStartDir *string `json:"claude_start_dir"`
-			// HerdrAutostart: start herdr's server when it is not running (hub.json machines[].herdr_autostart,
-			// herdrstart.go); nil (an older hub) leaves it on.
-			HerdrAutostart *bool `json:"herdr_autostart"`
-			// HerdrAutoinstall: the node's own starts install herdr when there is none (hub.json
-			// machines[].herdr_autoinstall, herdrinstall.go); nil (an older hub) leaves it as it is (off).
-			HerdrAutoinstall *bool `json:"herdr_autoinstall"`
-			// ClaudeGlobalHooks: report-only hooks in the default claude config directory's settings.json
-			// (hub.json machines[].claude_global_hooks, globalhooks.go); nil (an older hub) leaves them as they are.
-			ClaudeGlobalHooks *bool `json:"claude_global_hooks"`
-			// UsageWindows: read the agents' subscription rate-limit windows (hub.json machines[].usage_windows,
-			// usagewindows.go, #2432); nil (an older hub) leaves it as it is.
-			UsageWindows *bool `json:"usage_windows"`
-			// An empty provider list clears the opt-outs. RawMessage distinguishes omission from explicit null.
-			UsageWindowsDisabledProviders json.RawMessage `json:"usage_windows_disabled_providers"`
-			// AgentFilters: the extensions' filters of sessions left out (agentfilters.go); nil (an older hub, a call
-			// that says nothing of them) leaves them as they are.
-			AgentFilters *[]proto.AgentFilter `json:"agent_filters"`
-			// ClaudeLiveReplies: the Agents' starts load the live replies plugin (Settings › Claude Code, hooksplugin.go,
-			// #1309); nil (an older hub) leaves it as it is, on at first.
-			ClaudeLiveReplies *bool `json:"claude_live_replies"`
-			// LiveReplies: the same switch per engine (#26900, hooksplugin.go setAgyLiveReplies): "claude" as above,
-			// "agy" for Antigravity's ACP stream and landed-step activity. An engine the hub does not name is left as
-			// it is; nil (an older hub) leaves every one as it is.
-			LiveReplies *map[string]bool `json:"live_replies"`
-			// OpGuard: the sessions Persona starts get the 1Password CLI guard (Settings › Machines, secgate/op_guard.go,
-			// #25340); nil (an older hub) leaves the owner's last choice as it is, on at first.
-			OpGuard *bool `json:"op_guard"`
-			// ExtraPath: directories at the front of the node's PATH (hub.json machines[].extra_path, toolpath.go);
-			// nil (an older hub, a call that says nothing of it) leaves PATH as it is, [] takes them out.
-			ExtraPath *[]string `json:"extra_path"`
-			// PrivateNetwork: the hub is in office network mode (hub.json security.private_network_only), so this node's
-			// tailcat endpoint stops (netdiag.StopTailcat); nil or false (an older hub) leaves it as it is.
-			PrivateNetwork *bool `json:"private_network"`
-			// AgyIdleCompaction: proactive idle auto-compaction policy for Antigravity sessions (agy_idle_compact.go);
-			// nil leaves the current policy (or defaults) unchanged.
-			AgyIdleCompaction *assistantwire.AgyIdleCompaction `json:"agy_idle_compaction"`
-			// PendingInteractionSessions: session IDs on this machine currently holding pending hub interaction cards
-			// (ask_user / approval), so idle auto-compaction does not compact sessions waiting on the user.
-			PendingInteractionSessions *[]string `json:"pending_interaction_sessions"`
-			// WorktreeBuildCache opts into reusing warm Cargo target/ build caches across Git worktrees (#26264);
-			// nil leaves the current setting unchanged.
-			WorktreeBuildCache *bool `json:"worktree_build_cache"`
-			// NextSuggestions controls native cache-reusing next-message predictions (Claude --prompt-suggestions,
-			// Codex thread/sample; #49310). nil leaves the current setting unchanged (on by default).
-			NextSuggestions *bool `json:"next_suggestions"`
-			// BotmuxOwnerUnionID: the BotMux Owner Union ID of Settings › Agents (modules/engines-extra/botmuxhost/owner.go), "" for none;
-			// nil (an older hub, a call that says nothing of it) leaves it as it is.
-			BotmuxOwnerUnionID *string `json:"botmux_owner_union_id"`
-			// ManagerFeatures: what the manager itself takes from the node (assistantwire.ManagerFeatureOwnerLines),
-			// in a full configuration or a partial one of its own (nodeproto.OwnerLines). Another partial update omits
-			// it; a full configuration without it is a manager that takes nothing.
-			ManagerFeatures *[]string `json:"manager_features"`
-			// CursorHistory: list this computer's Cursor CLI conversations read-only (cursor_history.go), sent by the
-			// manager while Cursor is switched on for it under Settings › discovered tools. nil leaves it as it is,
-			// except that a full configuration without it (an older manager) turns it off.
-			CursorHistory *bool `json:"cursor_history"`
-			// CursorACP: master switch for starting new Cursor sessions through `cursor-agent acp` instead of a
-			// terminal pane (cursoracp_route.go). Defaults to true when omitted.
-			CursorACP *bool `json:"cursor_acp"`
-			// CursorDefaultPermissionMode: default permission mode for new Cursor sessions when no explicit
-			// permission_mode is passed (cursoracp_route.go, cursoracp_bridge.go). Defaults to bypassPermissions.
-			CursorDefaultPermissionMode *string `json:"cursor_default_permission_mode"`
-			// LegacyCursorAssistant: ignored compatibility field so partial {"cursor_assistant": bool}
-			// updates from older hubs do not wipe claude_dirs.
-			LegacyCursorAssistant json.RawMessage `json:"cursor_assistant"`
-		}
-		if err := json.Unmarshal(params, &c); err != nil {
-			return nil, err
-		}
-		disabledProviders, providersPresent, err := usagequota.DecodeDisabledProviders(c.UsageWindowsDisabledProviders)
-		if err != nil {
-			return nil, err
-		}
-		usageConfigWithoutValues := usagequota.UsageConfigReadyWithoutValues(c.UsageWindows != nil, disabledProviders != nil, c.MachineID != "", providersPresent)
-		var managerID *string
-		if len(c.ManagerID) > 0 {
-			if err := json.Unmarshal(c.ManagerID, &managerID); err != nil {
-				return nil, err
-			}
-			if managerID == nil {
-				managerID = new(string)
-			} else if *managerID == "" {
-				*managerID = assistantwire.AssistantID
-			}
-		}
-		if managerID != nil {
-			n.assistantManagerID.Store(managerID)
-			n.confirmWriteBoundarySeed(*managerID) // a recorded boundary of another manager is not gone by
-			n.recordHeldWriteBoundary()
-		}
-		if c.PrivateNetwork != nil && *c.PrivateNetwork {
-			netdiag.StopTailcat()
-		}
-		if c.ExtraPath != nil { // before herdr_autostart: a herdr server the node starts next has them too
-			n.setExtraPath(*c.ExtraPath)
-		}
-		if c.HubFeatures != nil { // the modules the hub's manager switched off (modules.go); a partial update says nothing of them
-			n.applyHubModules(*c.HubFeatures) // Tern/Rex hosts follow the engines-extra switch at once (engine.go)
-		}
-		if c.HubFeatures != nil || c.MachineID != "" {
-			n.hubMCPWait.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
-		}
-		if c.ManagerFeatures != nil || c.MachineID != "" {
-			n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
-		}
-		if c.CursorHistory != nil {
-			n.setCursorHistory(*c.CursorHistory)
-		} else if c.MachineID != "" {
-			n.setCursorHistory(false) // the manager's own call follows a new connection's configuration
-		}
-		if c.CursorACP != nil {
-			n.setCursorACP(*c.CursorACP)
-		}
-		if c.CursorDefaultPermissionMode != nil {
-			n.setCursorDefaultPermissionMode(*c.CursorDefaultPermissionMode)
-		}
-		if c.ClaudeDirsBlocked != nil {
-			n.claudeDirsOwner().SetBlockedClaude(*c.ClaudeDirsBlocked)
-		}
-		if c.ClaudeDirs != nil || ((c.HubFeatures == nil || c.MachineID != "") &&
-			c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil &&
-			c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil && c.CodexDirsBlocked == nil && !providersPresent &&
-			c.CursorHistory == nil && c.CursorACP == nil && c.CursorDefaultPermissionMode == nil && c.NextSuggestions == nil && len(c.LegacyCursorAssistant) == 0) { // partial updates leave the directories
-			n.claudeDirsOwner().SetKnown(c.ClaudeDirs, c.ClaudeConfigDirs)
-		}
-		if c.CodexDirsBlocked != nil {
-			n.setBlockedCodexDirs(*c.CodexDirsBlocked)
-		}
-		if c.Codex != nil {
-			n.configureCodex(*c.Codex)
-			n.codexHanded()
-		}
-		if c.MachineID != "" {
-			n.mu.Lock()
-			if n.machineID != c.MachineID {
-				n.termOutput.RevokeAll()
-				n.machineID = c.MachineID
-			}
-			n.mu.Unlock()
-			transcript.LocalMachine.Store(c.MachineID)
-		}
-		if c.Keep != nil {
-			if n.setKept(*c.Keep) && c.MachineID == "" {
-				n.notifySessionsSoon()
-			}
-		}
-		if c.Botmux != nil {
-			n.useBotmux(*c.Botmux, false)
-		}
-		if c.BotmuxOwnerUnionID != nil {
-			n.setBotmuxOwner(*c.BotmuxOwnerUnionID)
-		}
-		if c.ClaudeStartDir != nil {
-			d := strings.TrimSpace(*c.ClaudeStartDir)
-			if n.sessionScope != nil {
-				d = n.sessionScope.claude
-			}
-			n.claudeStartDir.Store(&d)
-		}
-		if c.HerdrAutostart != nil {
-			n.setHerdrAutostart(*c.HerdrAutostart)
-		}
-		if c.HerdrAutoinstall != nil {
-			n.setHerdrAutoinstall(*c.HerdrAutoinstall)
-		}
-		if c.ClaudeGlobalHooks != nil {
-			n.applyGlobalHooks(*c.ClaudeGlobalHooks)
-		}
-		if c.UsageWindows != nil && !*c.UsageWindows { // stop collection before changing provider opt-outs
-			n.quotaWindows().SetEnabled(false)
-		}
-		if disabledProviders != nil {
-			n.quotaWindows().SetDisabledProviders(disabledProviders)
-		} else if usageConfigWithoutValues {
-			n.quotaWindows().ConfigReady()
-		}
-		if c.UsageWindows != nil && *c.UsageWindows {
-			n.quotaWindows().SetEnabled(true)
-		}
-		if c.AgentFilters != nil {
-			n.setAgentFilters(*c.AgentFilters)
-		}
-		if c.AgentDirsBlocked != nil {
-			n.claudeDirsOwner().SetBlockedAgent(*c.AgentDirsBlocked)
-		}
-		if c.HerdrSessionsBlocked != nil {
-			n.setBlockedHerdrSessions(*c.HerdrSessionsBlocked)
-		}
-		if c.ClaudeLiveReplies != nil {
-			n.setLiveReplies(*c.ClaudeLiveReplies)
-		}
-		if c.LiveReplies != nil {
-			for engine, on := range *c.LiveReplies {
-				switch engine {
-				case "claude":
-					n.setLiveReplies(on) // the map's word wins over the old field when both are sent
-				case "agy":
-					n.setAgyLiveReplies(on)
-				}
-			}
-		}
-		if c.OpGuard != nil {
-			n.setOpGuard(*c.OpGuard)
-		}
-		if c.AgyIdleCompaction != nil {
-			n.setAgyIdleCompaction(*c.AgyIdleCompaction)
-		}
-		if c.PendingInteractionSessions != nil {
-			n.setPendingInteractionSessions(*c.PendingInteractionSessions)
-		}
-		if c.WorktreeBuildCache != nil {
-			n.workspaceState.EnableBuildCache(*c.WorktreeBuildCache)
-			if !*c.WorktreeBuildCache {
-				go n.localWorkspace().SweepWorktreeCaches(context.Background(), time.Now())
-			}
-		}
-		if c.NextSuggestions != nil {
-			n.suggests.SetEnabled(*c.NextSuggestions, n)
-		}
-		if c.PersonaStartedSessionsOnly != nil || c.MachineID != "" {
-			on := c.PersonaStartedSessionsOnly != nil && *c.PersonaStartedSessionsOnly
-			if len(c.OlderPersonaStarts) > 0 {
-				n.state.rememberOlderStarts(c.OlderPersonaStarts)
-				forgetOfflineScan()
-			}
-			if before := n.personaStartedSessionsOnly.Swap(on); c.MachineID == "" && before != on {
-				n.notifySessionsSoon()
-			}
-		}
-		if c.MachineID != "" {
-			n.sessionConfigReceived()
-			n.mu.Lock()
-			if n.assistantConfigReady != nil {
-				select {
-				case <-n.assistantConfigReady:
-				default:
-					close(n.assistantConfigReady)
-				}
-			}
-			n.mu.Unlock()
-		}
-		return map[string]any{"claude_dirs": n.claudeDirsOwner().ConfigDirs()}, nil
-	case "usage.windows": // subscription rate-limit windows collected on this computer (#2432)
-		return n.quotaWindows().Snapshot(), nil
-	case "launchers.list":
-		if p.Source == proto.ExternalLauncherSource {
-			return n.externalLauncherList(ctx, p.Refresh)
-		}
-		if p.Host != "" {
-			// What a start in that host can run (the manager's New Agent and its starts, #8140): where it is an engine
-			// runtime that runs only its own launchers, its providers and what starts elsewhere whatever the host.
-			if h := n.exclusiveRuntime(withStartHost(ctx, p.Host)); h != nil {
-				ls := n.withAgyProfileLaunchers(n.engineHostLaunchers(h))
-				if withDesktop, added := n.withDesktopLauncher(ls); added {
-					ls = withDesktop
-				}
-				if withApp, added := n.withCodexAppLauncher(ls); added {
-					ls = withApp
-				}
-				return agentexec.LauncherListReply{Launchers: typedLaunchers(ls, n.driverRegistry), Host: p.Host, HostRuntime: true}, nil
-			}
-		}
-		forced := p.Refresh
-		cacheOnly := p.CacheOnly && !forced && p.Host == "" && p.Source == ""
-		var ls []proto.Launcher
-		var err error
-		launcherCache.Lock()
-		// An edited startup file clears at like an invalidation: that list is wrong, not just old.
-		if !forced && (cacheOnly || launcherListFreshLocked(time.Now()) || !launcherCache.at.IsZero()) {
-			ls = launcherCache.list
-		}
-		launcherCache.Unlock()
-		if ls == nil && !cacheOnly { // only a refresh, or no usable list yet, waits for the login shell
-			ls, err = n.shellLaunchers(ctx, forced)
-		} else if !cacheOnly { // an expired list is answered at once and read again in the background
-			ls, _ = n.cachedLaunchersWithSettings()
-		}
-		// Ordinary pickers keep independently usable overlays when shell discovery fails, marking the reply partial.
-		// Forced recovery reads retain the error: a partial catalog is not fresh evidence that an alias disappeared.
-		shellListMissing := ls == nil
-		ls = n.withAgyProfileLaunchers(ls)
-		overlay := slices.ContainsFunc(ls, func(l proto.Launcher) bool { return l.Source == agyProfileSource })
-		if bl := n.runtimes.launchers(); len(bl) > 0 {
-			ls, overlay = n.withRuntimeQuotaScopes(n.runtimes.withShell(bl, ls)), true
-		}
-		if !cacheOnly { // Desktop executable discovery can run through the login shell.
-			if withDesktop, added := n.withDesktopLauncher(ls); added {
-				ls, overlay = withDesktop, true
-			}
-			if withApp, added := n.withCodexAppLauncher(ls); added {
-				ls, overlay = withApp, true
-			}
-		}
-		partial, err := agentexec.ResolveLauncherListOutcome(err, shellListMissing, forced, overlay)
-		shell, rcFile := launcherShell()
-		launchers := typedLaunchers(usagequota.LauncherQuotaScopes(cursor.WithAssistantCap(n.withManagedCodexReadonly(ls), n.cursorAssistantCapable()), realPath), n.driverRegistry)
-		return agentexec.LauncherListReply{Launchers: launchers, Shell: shell, RCFile: rcFile, Host: p.Host, Partial: partial}, err
-	case "launchers.managed", "launchers.catalog": // the providers added in Persona (managed.go): all with their secrets, or this computer's scope
-		var c struct {
-			Launchers []proto.ManagedLauncher `json:"launchers"`
-		}
-		if err := json.Unmarshal(params, &c); err != nil {
-			return nil, err
-		}
-		if method == "launchers.catalog" {
-			n.setCatalog(c.Launchers)
-		} else {
-			n.setManaged(c.Launchers)
-		}
-		return map[string]any{"ok": true}, nil
-	case "launchers.own_service": // whether a harness has a usable service of its own here (ownservice.go)
-		var a struct {
-			Agent string `json:"agent"`
-		}
-		_ = json.Unmarshal(params, &a)
-		return n.ownService(ctx, a.Agent), nil
-	case "launchers.model.check":
-		if err := n.runnableLauncher(ctx, p.Name, p.Configured); err != nil {
-			return nil, err
-		}
-		probeCtx := withLauncherPurpose(withStartHost(ctx, p.Host), p.Purpose)
-		roles := p.Orchestrator.Normalized()
-		out := map[string]any{"agent": ""}
-		if p.Model != "" || roles == nil {
-			agent, err := n.launcherModelCheck(probeCtx, p.Name, p.Model)
-			if err != nil {
-				return nil, err
-			}
-			out["agent"] = agent
-		}
-		if roles != nil {
-			checked, err := n.launcherOrchestratorCheck(probeCtx, p.Name, p.Model, p.SessionID, roles)
-			if err != nil {
-				return nil, err
-			}
-			out["orchestrator_checked"] = checked
-		}
-		return out, nil
-	case "launchers.zshrc": // the hub importing this machine's claude aliases as providers (zshrc.go)
-		return n.zshrcLaunchers()
-	case "launchers.show":
-		def, err := n.launcherDefinition(ctx, p.Name)
-		return map[string]any{"definition": def}, err
-	case "launchers.check": // what a start in that host (the default host when none) would run (#8140)
-		return n.launcherCheckWith(withLauncherPurpose(withStartHost(ctx, p.Host), p.Purpose), p.Name, launcherCheckOpts{model: p.Model,
-			refreshQuota: p.RefreshQuota, assistantTurn: p.AssistantTurn, effort: p.Effort, conversation: p.Conversation, configDir: p.ConfigDir}), nil
-	case "claude.auth_status": // whether Claude Code is signed in as the launcher runs it, no model request (claudeauth.go)
-		return n.claudeAuthStatusWith(ctx, p.Name, claudeAuthOpts{purpose: p.Purpose, conversation: p.Conversation, configDir: p.ConfigDir})
-	case "launchers.repair": // the hub's launcher health (docs/server/launcher-health.md)
-		if err := n.runnableLauncher(ctx, p.Name, false); err != nil {
-			return nil, err
-		}
-		return n.launcherRepair(ctx, p.Name, p.Action)
-	case "launchers.probe":
-		if err := n.runnableLauncher(ctx, p.Name, p.Configured); err != nil {
-			return nil, err
-		}
-		d, _ := n.launcherProbeCached(ctx, p.Name)
-		return map[string]any{"detail": d}, nil
-	case "launchers.models":
-		if proto.IsExternalLauncher(p.Name) {
-			return n.externalLauncherModels(ctx, p.Name, p.Refresh)
-		}
-		if !p.Configured && p.AgentType == "" && !n.knownLauncher(ctx, p.Name) { // either: the hub vouches, from hub.json
-			return nil, fmt.Errorf("unknown launcher %q", p.Name)
-		}
-		modelCtx := withLauncherPurpose(withStartHost(ctx, p.Host), p.Purpose) // in that host (#8140)
-		res, err := n.launcherModels(modelCtx, p.Name, p.AgentType, p.Refresh)
-		if err == nil && res.Agent == "codex" && n.terminalStartSpeedSupported(modelCtx, p.Name) {
-			_, res.SupportsStartServiceTier = n.codexLauncher(modelCtx, p.Name)
-		}
-		return res, err
-	case "launchers.http":
-		if err := n.runnableLauncher(ctx, p.Name, p.Configured); err != nil {
-			return nil, err
-		}
-		return n.launcherHTTP(ctx, p.Name, p.HTTP)
 	case "workspaces.list":
 		n.configured()
 		n.useBotmux(true, true)
@@ -3449,8 +3002,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		list, err := n.getGrokSettings()
 		return map[string]any{"settings": list}, err
-	case "claude.dirs.list": // every config directory the node knows, blocked ones too (claudedirs.go)
-		return map[string]any{"dirs": n.claudeDirsOwner().ListDirs()}, nil
 	case "claude.settings", "claude.settings.set":
 		var a struct {
 			Key    string `json:"key"`
@@ -3469,14 +3020,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		list, err := n.getClaudeSettings(i18n.Resolve(a.Locale))
 		return map[string]any{"settings": list}, err
-	case "health.reports.list", "health.reports.delete":
-		return n.healthReportsCall(method, params)
-	case "port.dial":
-		return n.portDial(ctx, params)
-	case "screen.dial", "screen.phone": // the screen-share module's per-node methods (screenport.ScreenMethod)
-		return n.screenMethod(ctx, method, params)
-	case "port.probe":
-		return n.portProbeRPC(ctx, params)
 	case methodPreviewServers: // a session folder's dev servers, from its .claude/launch.json (preview_launch.go)
 		return previewlocal.Servers(ctx, params)
 	case methodPreviewStart: // run one of them in a new terminal tab, after the user confirmed its command
@@ -3504,33 +3047,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		return ok(n.syncTodoTokens(ctx, in.Tokens))
-	case "skills.import":
-		return n.importSkill(ctx, params)
-	case "skills.list": // the skills the assistant gets on this machine (docs/operations/hub-update.md "Skills move out of the binary")
-		var catalog struct {
-			skillCatalogRequest
-			Catalog bool `json:"catalog"`
-		}
-		if err := json.Unmarshal(params, &catalog); err != nil {
-			return nil, err
-		}
-		if catalog.Catalog {
-			return n.skillCatalog(ctx, catalog.skillCatalogRequest)
-		}
-		cwd := p.Cwd
-		if cwd == "" {
-			cwd = n.assistantDirOf(".persona/assistant")
-			key := assistantPrepareDir(cwd)
-			n.mu.Lock()
-			// Older callers omit cwd; keep discovery for a sole non-default assistant.
-			if _, prepared := n.assistantPrepared[key]; !prepared && len(n.assistantPrepared) == 1 {
-				for dir := range n.assistantPrepared {
-					cwd = dir
-				}
-			}
-			n.mu.Unlock()
-		}
-		return map[string]any{"skills": assistantskills.List(assistantskills.UserDir(), n.skillSelection(cwd))}, nil
 	case "assistant.prepare":
 		var a struct {
 			Dir               string                             `json:"dir"`
@@ -3883,10 +3399,6 @@ func withSpan(m map[string]any, sp transcript.Span, continues bool) map[string]a
 
 func nonNil(items []proto.Item) []proto.Item { return nodekit.NonNilItems(items) }
 
-func managedUser(method, launcher, name string) string {
-	return nodekit.ManagedUser(method, launcher, name)
-}
-
 func (n *Node) info(ctx context.Context) proto.NodeInfo {
 	return n.connectionInfo(ctx, false)
 }
@@ -4122,4 +3634,288 @@ func (n *Node) focusHold(method, id, text string, o sendOpts, unsupported bool, 
 		}
 	}
 	return nil, true, refusal("codex_read_only", "Private outbox unavailable or unsupported request. Nothing submitted.", nil)
+}
+
+// nodeConfigure is node.configure. The fields apply in the order below, one the call does not carry leaves its setting as
+// it is, and a failure stops the rest with the earlier ones applied.
+func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, error) {
+	var c struct {
+		// HubFeatures comes from the hub at handoff or when a live module changes. A full handoff without
+		// it means an older hub, and other partial configuration updates leave it alone.
+		HubFeatures *[]string `json:"hub_features"`
+		ClaudeDirs  []string  `json:"claude_dirs"`
+		// ClaudeConfigDirs: the configured subset of ClaudeDirs, when the hub names it (claudedirs.go, #17288).
+		// nil is an older hub: temporary roots in its mixed list stay conservatively.
+		ClaudeConfigDirs *[]string `json:"claude_config_dirs"`
+		// ClaudeDirsBlocked: patterns of config directories kept out (claudedirs.go); nil leaves them as they are.
+		ClaudeDirsBlocked *[]string `json:"claude_dirs_blocked"`
+		// CodexDirsBlocked: patterns of CODEX_HOME directories kept out (codexdirs.go, #24650); nil leaves them as they are.
+		CodexDirsBlocked *[]string `json:"codex_dirs_blocked"`
+		// AgentDirsBlocked: patterns of working folders whose sessions are kept out (agentdirs.go, #10053); nil
+		// leaves them as they are.
+		AgentDirsBlocked *[]string `json:"agent_dirs_blocked"`
+		// HerdrSessionsBlocked: named herdr sessions kept out of Persona (herdrsessions.go, #14898); nil
+		// leaves them as they are.
+		HerdrSessionsBlocked *[]string          `json:"herdr_sessions_blocked"`
+		Codex                *proto.CodexConfig `json:"codex"`
+		MachineID            string             `json:"machine_id"`
+		ManagerID            json.RawMessage    `json:"manager_id"`
+		// Keep: sessions always listed, however old or crowded out (the assistant's main conversation).
+		Keep *[]string `json:"keep_sessions"`
+		// Botmux: list botmux's sessions (hub.json machines[].botmux); nil (a call that says nothing of it, an
+		// older hub) leaves it as it is (useBotmux).
+		Botmux *bool `json:"botmux"`
+		// PersonaStartedSessionsOnly is optional in a partial update; a full handoff without it resets to off.
+		PersonaStartedSessionsOnly *bool `json:"persona_started_sessions_only"`
+		// A live enable carries the provenance that state.load omitted while the filter was off.
+		OlderPersonaStarts []string `json:"older_persona_starts"`
+		// ClaudeStartDir: the CLAUDE_CONFIG_DIR plain `claude` starts with (hub.json machines[].claude_start_dir);
+		// nil (an older hub) leaves it as it is, "" clears it.
+		ClaudeStartDir *string `json:"claude_start_dir"`
+		// HerdrAutostart: start herdr's server when it is not running (hub.json machines[].herdr_autostart,
+		// herdrstart.go); nil (an older hub) leaves it on.
+		HerdrAutostart *bool `json:"herdr_autostart"`
+		// HerdrAutoinstall: the node's own starts install herdr when there is none (hub.json
+		// machines[].herdr_autoinstall, herdrinstall.go); nil (an older hub) leaves it as it is (off).
+		HerdrAutoinstall *bool `json:"herdr_autoinstall"`
+		// ClaudeGlobalHooks: report-only hooks in the default claude config directory's settings.json
+		// (hub.json machines[].claude_global_hooks, globalhooks.go); nil (an older hub) leaves them as they are.
+		ClaudeGlobalHooks *bool `json:"claude_global_hooks"`
+		// UsageWindows: read the agents' subscription rate-limit windows (hub.json machines[].usage_windows,
+		// usagewindows.go, #2432); nil (an older hub) leaves it as it is.
+		UsageWindows *bool `json:"usage_windows"`
+		// An empty provider list clears the opt-outs. RawMessage distinguishes omission from explicit null.
+		UsageWindowsDisabledProviders json.RawMessage `json:"usage_windows_disabled_providers"`
+		// AgentFilters: the extensions' filters of sessions left out (agentfilters.go); nil (an older hub, a call
+		// that says nothing of them) leaves them as they are.
+		AgentFilters *[]proto.AgentFilter `json:"agent_filters"`
+		// ClaudeLiveReplies: the Agents' starts load the live replies plugin (Settings › Claude Code, hooksplugin.go,
+		// #1309); nil (an older hub) leaves it as it is, on at first.
+		ClaudeLiveReplies *bool `json:"claude_live_replies"`
+		// LiveReplies: the same switch per engine (#26900, hooksplugin.go setAgyLiveReplies): "claude" as above,
+		// "agy" for Antigravity's ACP stream and landed-step activity. An engine the hub does not name is left as
+		// it is; nil (an older hub) leaves every one as it is.
+		LiveReplies *map[string]bool `json:"live_replies"`
+		// OpGuard: the sessions Persona starts get the 1Password CLI guard (Settings › Machines, secgate/op_guard.go,
+		// #25340); nil (an older hub) leaves the owner's last choice as it is, on at first.
+		OpGuard *bool `json:"op_guard"`
+		// ExtraPath: directories at the front of the node's PATH (hub.json machines[].extra_path, toolpath.go);
+		// nil (an older hub, a call that says nothing of it) leaves PATH as it is, [] takes them out.
+		ExtraPath *[]string `json:"extra_path"`
+		// PrivateNetwork: the hub is in office network mode (hub.json security.private_network_only), so this node's
+		// tailcat endpoint stops (netdiag.StopTailcat); nil or false (an older hub) leaves it as it is.
+		PrivateNetwork *bool `json:"private_network"`
+		// AgyIdleCompaction: proactive idle auto-compaction policy for Antigravity sessions (agy_idle_compact.go);
+		// nil leaves the current policy (or defaults) unchanged.
+		AgyIdleCompaction *assistantwire.AgyIdleCompaction `json:"agy_idle_compaction"`
+		// PendingInteractionSessions: session IDs on this machine currently holding pending hub interaction cards
+		// (ask_user / approval), so idle auto-compaction does not compact sessions waiting on the user.
+		PendingInteractionSessions *[]string `json:"pending_interaction_sessions"`
+		// WorktreeBuildCache opts into reusing warm Cargo target/ build caches across Git worktrees (#26264);
+		// nil leaves the current setting unchanged.
+		WorktreeBuildCache *bool `json:"worktree_build_cache"`
+		// NextSuggestions controls native cache-reusing next-message predictions (Claude --prompt-suggestions,
+		// Codex thread/sample; #49310). nil leaves the current setting unchanged (on by default).
+		NextSuggestions *bool `json:"next_suggestions"`
+		// BotmuxOwnerUnionID: the BotMux Owner Union ID of Settings › Agents (modules/engines-extra/botmuxhost/owner.go), "" for none;
+		// nil (an older hub, a call that says nothing of it) leaves it as it is.
+		BotmuxOwnerUnionID *string `json:"botmux_owner_union_id"`
+		// ManagerFeatures: what the manager itself takes from the node (assistantwire.ManagerFeatureOwnerLines),
+		// in a full configuration or a partial one of its own (nodeproto.OwnerLines). Another partial update omits
+		// it; a full configuration without it is a manager that takes nothing.
+		ManagerFeatures *[]string `json:"manager_features"`
+		// CursorHistory: list this computer's Cursor CLI conversations read-only (cursor_history.go), sent by the
+		// manager while Cursor is switched on for it under Settings › discovered tools. nil leaves it as it is,
+		// except that a full configuration without it (an older manager) turns it off.
+		CursorHistory *bool `json:"cursor_history"`
+		// CursorACP: master switch for starting new Cursor sessions through `cursor-agent acp` instead of a
+		// terminal pane (cursoracp_route.go). Defaults to true when omitted.
+		CursorACP *bool `json:"cursor_acp"`
+		// CursorDefaultPermissionMode: default permission mode for new Cursor sessions when no explicit
+		// permission_mode is passed (cursoracp_route.go, cursoracp_bridge.go). Defaults to bypassPermissions.
+		CursorDefaultPermissionMode *string `json:"cursor_default_permission_mode"`
+		// LegacyCursorAssistant: ignored compatibility field so partial {"cursor_assistant": bool}
+		// updates from older hubs do not wipe claude_dirs.
+		LegacyCursorAssistant json.RawMessage `json:"cursor_assistant"`
+	}
+	if err := json.Unmarshal(params, &c); err != nil {
+		return nil, err
+	}
+	disabledProviders, providersPresent, err := usagequota.DecodeDisabledProviders(c.UsageWindowsDisabledProviders)
+	if err != nil {
+		return nil, err
+	}
+	usageConfigWithoutValues := usagequota.UsageConfigReadyWithoutValues(c.UsageWindows != nil, disabledProviders != nil, c.MachineID != "", providersPresent)
+	var managerID *string
+	if len(c.ManagerID) > 0 {
+		if err := json.Unmarshal(c.ManagerID, &managerID); err != nil {
+			return nil, err
+		}
+		if managerID == nil {
+			managerID = new(string)
+		} else if *managerID == "" {
+			*managerID = assistantwire.AssistantID
+		}
+	}
+	if managerID != nil {
+		n.assistantManagerID.Store(managerID)
+		n.confirmWriteBoundarySeed(*managerID) // a recorded boundary of another manager is not gone by
+		n.recordHeldWriteBoundary()
+	}
+	if c.PrivateNetwork != nil && *c.PrivateNetwork {
+		netdiag.StopTailcat()
+	}
+	if c.ExtraPath != nil { // before herdr_autostart: a herdr server the node starts next has them too
+		n.setExtraPath(*c.ExtraPath)
+	}
+	if c.HubFeatures != nil { // the modules the hub's manager switched off (modules.go); a partial update says nothing of them
+		n.applyHubModules(*c.HubFeatures) // Tern/Rex hosts follow the engines-extra switch at once (engine.go)
+	}
+	if c.HubFeatures != nil || c.MachineID != "" {
+		n.hubMCPWait.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
+	}
+	if c.ManagerFeatures != nil || c.MachineID != "" {
+		n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
+	}
+	if c.CursorHistory != nil {
+		n.setCursorHistory(*c.CursorHistory)
+	} else if c.MachineID != "" {
+		n.setCursorHistory(false) // the manager's own call follows a new connection's configuration
+	}
+	if c.CursorACP != nil {
+		n.setCursorACP(*c.CursorACP)
+	}
+	if c.CursorDefaultPermissionMode != nil {
+		n.setCursorDefaultPermissionMode(*c.CursorDefaultPermissionMode)
+	}
+	if c.ClaudeDirsBlocked != nil {
+		n.claudeDirsOwner().SetBlockedClaude(*c.ClaudeDirsBlocked)
+	}
+	if c.ClaudeDirs != nil || ((c.HubFeatures == nil || c.MachineID != "") &&
+		c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil &&
+		c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil && c.CodexDirsBlocked == nil && !providersPresent &&
+		c.CursorHistory == nil && c.CursorACP == nil && c.CursorDefaultPermissionMode == nil && c.NextSuggestions == nil && len(c.LegacyCursorAssistant) == 0) { // partial updates leave the directories
+		n.claudeDirsOwner().SetKnown(c.ClaudeDirs, c.ClaudeConfigDirs)
+	}
+	if c.CodexDirsBlocked != nil {
+		n.setBlockedCodexDirs(*c.CodexDirsBlocked)
+	}
+	if c.Codex != nil {
+		n.configureCodex(*c.Codex)
+		n.codexHanded()
+	}
+	if c.MachineID != "" {
+		n.mu.Lock()
+		if n.machineID != c.MachineID {
+			n.termOutput.RevokeAll()
+			n.machineID = c.MachineID
+		}
+		n.mu.Unlock()
+		transcript.LocalMachine.Store(c.MachineID)
+	}
+	if c.Keep != nil {
+		if n.setKept(*c.Keep) && c.MachineID == "" {
+			n.notifySessionsSoon()
+		}
+	}
+	if c.Botmux != nil {
+		n.useBotmux(*c.Botmux, false)
+	}
+	if c.BotmuxOwnerUnionID != nil {
+		n.setBotmuxOwner(*c.BotmuxOwnerUnionID)
+	}
+	if c.ClaudeStartDir != nil {
+		d := strings.TrimSpace(*c.ClaudeStartDir)
+		if n.sessionScope != nil {
+			d = n.sessionScope.claude
+		}
+		n.claudeStartDir.Store(&d)
+	}
+	if c.HerdrAutostart != nil {
+		n.setHerdrAutostart(*c.HerdrAutostart)
+	}
+	if c.HerdrAutoinstall != nil {
+		n.setHerdrAutoinstall(*c.HerdrAutoinstall)
+	}
+	if c.ClaudeGlobalHooks != nil {
+		n.applyGlobalHooks(*c.ClaudeGlobalHooks)
+	}
+	if c.UsageWindows != nil && !*c.UsageWindows { // stop collection before changing provider opt-outs
+		n.quotaWindows().SetEnabled(false)
+	}
+	if disabledProviders != nil {
+		n.quotaWindows().SetDisabledProviders(disabledProviders)
+	} else if usageConfigWithoutValues {
+		n.quotaWindows().ConfigReady()
+	}
+	if c.UsageWindows != nil && *c.UsageWindows {
+		n.quotaWindows().SetEnabled(true)
+	}
+	if c.AgentFilters != nil {
+		n.setAgentFilters(*c.AgentFilters)
+	}
+	if c.AgentDirsBlocked != nil {
+		n.claudeDirsOwner().SetBlockedAgent(*c.AgentDirsBlocked)
+	}
+	if c.HerdrSessionsBlocked != nil {
+		n.setBlockedHerdrSessions(*c.HerdrSessionsBlocked)
+	}
+	if c.ClaudeLiveReplies != nil {
+		n.setLiveReplies(*c.ClaudeLiveReplies)
+	}
+	if c.LiveReplies != nil {
+		for engine, on := range *c.LiveReplies {
+			switch engine {
+			case "claude":
+				n.setLiveReplies(on) // the map's word wins over the old field when both are sent
+			case "agy":
+				n.setAgyLiveReplies(on)
+			}
+		}
+	}
+	if c.OpGuard != nil {
+		n.setOpGuard(*c.OpGuard)
+	}
+	if c.AgyIdleCompaction != nil {
+		n.setAgyIdleCompaction(*c.AgyIdleCompaction)
+	}
+	if c.PendingInteractionSessions != nil {
+		n.setPendingInteractionSessions(*c.PendingInteractionSessions)
+	}
+	if c.WorktreeBuildCache != nil {
+		n.workspaceState.EnableBuildCache(*c.WorktreeBuildCache)
+		if !*c.WorktreeBuildCache {
+			go n.localWorkspace().SweepWorktreeCaches(context.Background(), time.Now())
+		}
+	}
+	if c.NextSuggestions != nil {
+		n.suggests.SetEnabled(*c.NextSuggestions, n)
+	}
+	if c.PersonaStartedSessionsOnly != nil || c.MachineID != "" {
+		on := c.PersonaStartedSessionsOnly != nil && *c.PersonaStartedSessionsOnly
+		if len(c.OlderPersonaStarts) > 0 {
+			n.state.rememberOlderStarts(c.OlderPersonaStarts)
+			forgetOfflineScan()
+		}
+		if before := n.personaStartedSessionsOnly.Swap(on); c.MachineID == "" && before != on {
+			n.notifySessionsSoon()
+		}
+	}
+	if c.MachineID != "" {
+		n.sessionConfigReceived()
+		n.mu.Lock()
+		if n.assistantConfigReady != nil {
+			select {
+			case <-n.assistantConfigReady:
+			default:
+				close(n.assistantConfigReady)
+			}
+		}
+		n.mu.Unlock()
+	}
+	return map[string]any{"claude_dirs": n.claudeDirsOwner().ConfigDirs()}, nil
+}
+
+func init() {
+	nodeRequest("node.configure", (*Node).nodeConfigure)
 }

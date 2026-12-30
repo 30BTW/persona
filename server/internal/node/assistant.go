@@ -218,7 +218,7 @@ func (n *Node) isManagedRuntimeLauncher(name string) bool {
 	if name == "" {
 		return false
 	}
-	if m, ok := n.managedLauncher(name); ok && m.AgentType() == "agy" {
+	if m, ok := n.managed.Launcher(name); ok && m.AgentType() == "agy" {
 		return true
 	}
 	if n.autoCompanions && !shellLauncherNames()[name] &&

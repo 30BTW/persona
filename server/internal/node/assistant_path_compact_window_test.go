@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -40,44 +41,22 @@ done
 
 func resetPathCompactCaches(t *testing.T, names ...string) {
 	t.Helper()
-	launcherCache.Lock()
-	oldAt, oldList, oldScripts, oldSettings, oldCodex := launcherCache.at, launcherCache.list, launcherCache.scripts, launcherCache.settings, launcherCache.codex
-	launcherCache.at = time.Time{}
-	launcherCache.list = nil
-	launcherCache.scripts = nil
-	launcherCache.settings = nil
-	launcherCache.codex = nil
-	launcherCache.Unlock()
+	useTestDiscovery(t)
+	tkSetDiscoveryLoaded(false)
+	tkSetDiscoveryList(nil)
+	tkSetDiscoveryScripts(nil)
+	tkSetDiscoverySettings(nil)
+	tkSetDiscoveryCodex(nil)
 
-	probeCache.Lock()
-	oldProbeAt := make(map[string]time.Time, len(names))
-	oldProbeGot := make(map[string]proto.LauncherDetail, len(names))
-	hadProbe := make(map[string]bool, len(names))
+	restoreProbe := map[string]func(){}
 	for _, name := range names {
-		if at, ok := probeCache.at[name]; ok {
-			oldProbeAt[name], oldProbeGot[name], hadProbe[name] = at, probeCache.got[name], true
-		}
-		delete(probeCache.at, name)
-		delete(probeCache.got, name)
+		restoreProbe[name] = mprobe.DefaultLauncherCache.ForTestSet(name, time.Time{}, nil)
 	}
-	probeCache.Unlock()
 
 	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.list, launcherCache.scripts, launcherCache.settings, launcherCache.codex = oldAt, oldList, oldScripts, oldSettings, oldCodex
-		launcherCache.Unlock()
-
-		probeCache.Lock()
-		for _, name := range names {
-			if hadProbe[name] {
-				probeCache.at[name] = oldProbeAt[name]
-				probeCache.got[name] = oldProbeGot[name]
-			} else {
-				delete(probeCache.at, name)
-				delete(probeCache.got, name)
-			}
+		for _, restore := range restoreProbe {
+			restore()
 		}
-		probeCache.Unlock()
 	})
 }
 

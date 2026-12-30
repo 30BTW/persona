@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
@@ -20,9 +19,10 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/traex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/omp"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -85,7 +85,7 @@ func (s catalogShell) ErrorDetail(parts ...string) string {
 	if len(nonEmpty) == 0 {
 		return ""
 	}
-	return textfmt.LauncherErrorSummary(nodekit.RedactSecrets(strings.Join(nonEmpty, "\n")), 200)
+	return textfmt.LauncherErrorSummary(secretref.MaskFreeText(strings.Join(nonEmpty, "\n")), 200)
 }
 
 func (s catalogShell) Command(ctx context.Context, c agentexec.CatalogCommand) (*exec.Cmd, error) {
@@ -117,11 +117,11 @@ func (s catalogShell) Command(ctx context.Context, c agentexec.CatalogCommand) (
 type launcherFacts struct{ n *Node }
 
 func (f launcherFacts) Managed(name string) (proto.ManagedLauncher, bool) {
-	return f.n.managedLauncher(name)
+	return f.n.managed.Launcher(name)
 }
 
 func (f launcherFacts) OwnConfig(name string) bool {
-	_, managed := f.n.managedLauncher(name)
+	_, managed := f.n.managed.Launcher(name)
 	return f.n.home != "" && !managed
 }
 
@@ -131,7 +131,7 @@ func (f launcherFacts) PassesModel(ctx context.Context, name string) error {
 }
 
 func (f launcherFacts) Run(ctx context.Context, name string, fresh bool) (agentexec.LauncherRun, bool) {
-	if m, ok := f.n.managedLauncher(name); ok {
+	if m, ok := f.n.managed.Launcher(name); ok {
 		env := managedEnv(m)
 		argv := launchArgv(m.AgentType(), nil, m.Args, "", m.Model, env, "")
 		return agentexec.LauncherRun{Agent: m.AgentType(), Args: argv[1:], Env: envListToMap(env),
@@ -145,10 +145,10 @@ func (f launcherFacts) Run(ctx context.Context, name string, fresh bool) (agente
 	if err != nil {
 		return agentexec.LauncherRun{}, false
 	}
-	run := agentexec.LauncherRun{Agent: p.Agent, Args: p.Args, Env: p.Env, Shell: p.Shell, Unset: p.Unset, EnvUnknown: p.envUnknown}
-	if p.File != "" && p.Shell == nil && !p.envUnknown {
+	run := agentexec.LauncherRun{Agent: p.Agent, Args: p.Args, Env: p.Env, Shell: p.Shell, Unset: p.Unset, EnvUnknown: p.EnvUnknown}
+	if p.File != "" && p.Shell == nil && !p.EnvUnknown {
 		// The static wrapper probe sees its flags and exports. Read the inherited shell separately.
-		shell, err := shellEnvProbe(ctx)
+		shell, err := mprobe.ShellEnvProbe(ctx, runLoginShellOutput)
 		if err != nil {
 			return agentexec.LauncherRun{}, false
 		}
@@ -254,9 +254,7 @@ type nativeAgyAccount struct{ n *Node }
 
 func (a nativeAgyAccount) LauncherVerified(ctx context.Context, refresh bool) bool {
 	rc := launcherRCStamp()
-	launcherCache.Lock()
-	force := refresh || launcherCache.at.IsZero() || launcherCache.failed || time.Since(launcherCache.at) >= launcherListTTL || rc != launcherCache.rc
-	launcherCache.Unlock()
+	force := mprobe.DefaultDiscovery.NeedsRefresh(rc, refresh)
 	if _, err := a.n.shellLaunchers(ctx, force); err != nil {
 		return false
 	}
@@ -271,16 +269,14 @@ func (a nativeAgyAccount) LauncherUnchanged(stamp string) bool {
 }
 
 func (a nativeAgyAccount) snapshotVerified(rc string) bool {
-	_, managed := a.n.managedLauncher(agyAgent)
-	_, listed := a.n.managedCatalog(agyAgent)
+	_, managed := a.n.managed.Launcher(agyAgent)
+	_, listed := a.n.managed.Catalog(agyAgent)
 	if managed || listed {
 		return false
 	}
-	launcherCache.Lock()
-	ok := !launcherCache.at.IsZero() && !launcherCache.failed && launcherCache.rc == rc &&
-		agy.NativeLauncherSnapshotVerified(launcherCache.list, launcherCache.scripts, launcherCache.agyEnvs)
-	bin := launcherCache.agyBin
-	launcherCache.Unlock()
+	bin, snapshotRC, ready, list, scripts, agyEnvs := mprobe.DefaultDiscovery.AgySnapshot()
+	ok := ready && snapshotRC == rc &&
+		agy.NativeLauncherSnapshotVerified(list, scripts, agyEnvs)
 	onPath, _ := exec.LookPath(agyAgent)
 	return ok && agy.NativeLauncherBinaryVerified(bin, onPath) && !agy.ShellRCOverridesAgyAccount(a.n.home)
 }

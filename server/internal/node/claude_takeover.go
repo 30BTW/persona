@@ -255,7 +255,7 @@ func (n *Node) canLoadClaudeTakeoverHooks(ctx context.Context) (string, bool) {
 
 // A wrapper that pins another profile would otherwise override the launch's environment assignment.
 func (n *Node) checkPinnedClaudeProfile(ctx context.Context, launcher, profile string) error {
-	if m, managed := n.managedLauncher(launcher); managed {
+	if m, managed := n.managed.Launcher(launcher); managed {
 		if d, set := providerEnv(m, "", "", false)["CLAUDE_CONFIG_DIR"]; set && !sameScopePath(proto.ExpandHome(d, n.home), profile) {
 			return claudeTakeoverRefusal("fork_only")
 		}

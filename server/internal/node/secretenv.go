@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -378,7 +379,7 @@ type secretLaunch struct {
 // secretLaunchOf is how launcher takes a hand-off, false when it cannot: a Claude Code launcher this computer lists
 // (owner decision 2026-12-02: any launcher script, and shell functions and aliases), never another agent or a runtime.
 func (n *Node) secretLaunchOf(launcher string) (secretLaunch, bool) {
-	if l, managed := n.managedLauncher(launcher); managed {
+	if l, managed := n.managed.Launcher(launcher); managed {
 		return secretLaunch{managed: true}, l.AgentType() == "claude"
 	}
 	if launcher == "claude" {
@@ -387,15 +388,10 @@ func (n *Node) secretLaunchOf(launcher string) (secretLaunch, bool) {
 	if !shellcmd.NameRe.MatchString(launcher) {
 		return secretLaunch{}, false
 	}
-	launcherCache.Lock()
-	defer launcherCache.Unlock()
-	for _, l := range launcherCache.list {
-		if l.Name != launcher || l.Agent != "" || l.External != nil {
-			continue
-		}
-		switch l.Source {
+	if source, p, found := mprobe.DefaultDiscovery.SecretLaunch(launcher); found {
+		switch source {
 		case "path":
-			if p := launcherCache.scripts[launcher]; filepath.IsAbs(p) {
+			if filepath.IsAbs(p) {
 				return secretLaunch{script: p}, true
 			}
 		case "", "zshrc":

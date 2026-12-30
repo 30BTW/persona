@@ -28,15 +28,13 @@ func withShellLaunchers(t *testing.T, names ...string) {
 	for _, name := range names {
 		list = append(list, proto.Launcher{Name: name})
 	}
-	launcherCache.Lock()
-	oldAt, oldRC, oldList, oldAgyEnvs, oldAgyBin, oldScripts, oldBin, oldScript, oldShellPath := launcherCache.at, launcherCache.rc, launcherCache.list, launcherCache.agyEnvs, launcherCache.agyBin, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath
-	launcherCache.at, launcherCache.rc, launcherCache.list, launcherCache.agyEnvs, launcherCache.agyBin, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath = time.Now(), "", list, nil, "", nil, "", "", ""
-	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.rc, launcherCache.list, launcherCache.agyEnvs, launcherCache.agyBin, launcherCache.scripts, launcherCache.codexBin, launcherCache.codexScript, launcherCache.shellPath = oldAt, oldRC, oldList, oldAgyEnvs, oldAgyBin, oldScripts, oldBin, oldScript, oldShellPath
-		launcherCache.Unlock()
-	})
+	useTestDiscovery(t)
+	tkSetDiscoveryLoaded(true)
+	tkSetDiscoveryList(list)
+	tkSetDiscoveryAgyEnvs(nil)
+	tkSetDiscoveryAgyBin("")
+	tkSetDiscoveryScripts(nil)
+	tkSetDiscoveryCodexPaths("", "", "")
 }
 
 // newShellTab answers a start's herdr calls for a new tab w1:p2 in which herdr never sees an agent and the shell

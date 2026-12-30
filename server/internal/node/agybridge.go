@@ -129,14 +129,14 @@ func (n *Node) agyChannelFor(ctx context.Context, launcher string) (*agyChannelS
 	if n == nil || launcher == "" || shellLauncherNames()[launcher] {
 		return nil, nil
 	}
-	cat, ok := n.managedCatalog(launcher)
+	cat, ok := n.managed.Catalog(launcher)
 	if !ok || cat.AgentType() != agyAgent {
 		return nil, nil
 	}
 	if err := n.ensureManaged(ctx, launcher); err != nil {
 		return nil, err
 	}
-	l, ok := n.managedLauncher(launcher)
+	l, ok := n.managed.Launcher(launcher)
 	if !ok || l.AgentType() != agyAgent {
 		return nil, nil
 	}

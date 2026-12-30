@@ -268,7 +268,7 @@ func (n *Node) codexArchiveCLI(ctx context.Context, id, home, thread string, arc
 	launcher := n.codexResumeLauncher(ctx, "codex")
 	if st, mine := n.state.get(id); mine && st.Launcher != "" {
 		// A managed launcher (personad launch) runs its own words, not the shell's codex: plain codex instead.
-		if _, managed := n.managedLauncher(st.Launcher); !managed {
+		if _, managed := n.managed.Launcher(st.Launcher); !managed {
 			launcher = n.codexResumeLauncher(ctx, st.Launcher)
 		}
 	}

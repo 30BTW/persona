@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/light"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 // WatchCodexStderr keeps the last sanitized lines an app-server printed on
@@ -22,7 +22,7 @@ func (p *Process) WatchCodexStderr(logger *log.Logger, agent, key string, stderr
 	var tail []string
 	light.LogLines(stderr, func(l string) {
 		if strings.Contains(l, "ERROR") && !strings.Contains(l, "unrecognized configuration") {
-			logger.Printf("assistant %s %s: %s", agent, key, nodekit.RedactSecrets(l))
+			logger.Printf("assistant %s %s: %s", agent, key, secretref.MaskFreeText(l))
 		}
 		if clean := strings.TrimSpace(stripANSI(l)); clean != "" {
 			if tail = append(tail, clean); len(tail) > assistantStderrTail {

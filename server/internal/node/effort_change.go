@@ -18,7 +18,7 @@ func (d updateDeps) ModelArg(launcher, model string) string {
 	return d.n.claudeModelArg(launcher, model)
 }
 func (d updateDeps) ManagedLauncher(launcher string) (proto.ManagedLauncher, bool) {
-	return d.n.managedLauncher(launcher)
+	return d.n.managed.Launcher(launcher)
 }
 func (d updateDeps) CachedModels(launcher string) (proto.LauncherModels, bool) {
 	return d.n.cachedLauncherModels(launcher, "claude")

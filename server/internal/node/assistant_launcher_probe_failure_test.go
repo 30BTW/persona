@@ -29,7 +29,10 @@ func TestAssistantLauncherProbeFailureClosesStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cliTest(t)
 			n := f.n
-			n.home, n.managed.byID = os.Getenv("HOME"), map[string]map[string]proto.ManagedLauncher{"listed": {}}[tc.listed]
+			n.home = os.Getenv("HOME")
+			if tc.listed == "listed" {
+				setManagedEntries(n, map[string]proto.ManagedLauncher{"listed": {}})
+			}
 			old := launcherProbeTimeout
 			if tc.name == "timeout" {
 				launcherProbeTimeout = 100 * time.Millisecond

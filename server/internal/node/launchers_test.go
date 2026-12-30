@@ -11,7 +11,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 func fixture(t *testing.T, name string) string {
@@ -156,12 +157,12 @@ func TestParseAliasLaunchers(t *testing.T) {
 
 // The launcher page's probe works on aliases too: the variables in front of claude reach it.
 func TestProbeOfAnAlias(t *testing.T) {
-	out := asNode(t, fixture(t, "aliases.zsh"), probeScript("dmcc"))
-	p, ok := parseProbe(out)
+	out := asNode(t, fixture(t, "aliases.zsh"), mprobe.Script("dmcc"))
+	p, ok := mprobe.ParseProbe(out)
 	if !ok {
-		t.Fatalf("no probe output (%d lines, agent line: %v)", strings.Count(out, "\n"), strings.Contains(out, probeMarker+" agent"))
+		t.Fatalf("no probe output (%d lines, agent line: %v)", strings.Count(out, "\n"), strings.Contains(out, mprobe.LauncherProbeMarker+" agent"))
 	}
-	d := LauncherDetail(p)
+	d := mprobe.LauncherDetail(p)
 	if d.Agent != "claude" || d.BaseURL != "https://gw-b.example.com" || d.Auth != "ANTHROPIC_AUTH_TOKEN" {
 		t.Fatalf("%+v", d)
 	}
@@ -178,11 +179,11 @@ func TestProbeOfAnAlias(t *testing.T) {
 // What "View definition" shows for an alias (whence -f prints its text): keys masked, a token starting with "-" too.
 func TestRedactAliasDefinition(t *testing.T) {
 	def := `CLAUDE_CODE_NO_FLICKER=1 ANTHROPIC_BASE_URL=https://gw-b.example.com ANTHROPIC_AUTH_TOKEN=-fakeTokenWithALeadingDash000000000000 claude --dangerously-skip-permissions`
-	got := nodekit.RedactSecrets(def)
+	got := secretref.MaskFreeText(def)
 	if strings.Contains(got, "fakeToken") || !strings.Contains(got, "https://gw-b.example.com") || !strings.Contains(got, "--dangerously-skip-permissions") {
 		t.Fatalf("redacted: %s", got)
 	}
-	if got := nodekit.RedactSecrets(`ANTHROPIC_AUTH_TOKEN=sk-fake-aaaaaaaaaaaaaaaaaaaa claude`); strings.Contains(got, "aaaaaaaa") {
+	if got := secretref.MaskFreeText(`ANTHROPIC_AUTH_TOKEN=sk-fake-aaaaaaaaaaaaaaaaaaaa claude`); strings.Contains(got, "aaaaaaaa") {
 		t.Fatalf("redacted: %s", got)
 	}
 }

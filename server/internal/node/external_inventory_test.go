@@ -14,6 +14,7 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -226,9 +227,7 @@ func TestExternalInventoryListNeverMutatesOrdinaryCache(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "ordinary-provider") || strings.Contains(string(raw), "persona_ext_") {
 		t.Fatalf("ordinary discovery was replaced or mixed with another source: %s, %v", raw, err)
 	}
-	launcherCache.Lock()
-	unchanged := len(launcherCache.list) == 1 && slices.Equal(backing, before)
-	launcherCache.Unlock()
+	unchanged := len(mprobe.DefaultDiscovery.List()) == 1 && slices.Equal(backing, before)
 	if !unchanged {
 		t.Fatal("external discovery mutated the shared ordinary cache or its spare capacity")
 	}

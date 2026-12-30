@@ -46,9 +46,7 @@ fi
 `, 0o700)
 	// Let launchers.list discover the executable from PATH.
 	saveAndRestoreNodeLauncherState(t)
-	launcherCache.Lock()
-	launcherCache.list = nil
-	launcherCache.Unlock()
+	tkSetDiscoveryList(nil)
 	return catalog, calls
 }
 

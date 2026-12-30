@@ -33,9 +33,7 @@ func TestAgyCommandOnPathUsesConnectedAssistantRuntime(t *testing.T) {
 			}
 			ls, _, _, _ := mergeLaunchers(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
 			withShellLaunchers(t) // owns and restores the global discovery cache
-			launcherCache.Lock()
-			launcherCache.list = ls
-			launcherCache.Unlock()
+			tkSetDiscoveryList(ls)
 			n, hub := runtimeNode(t)
 			assistantHub(hub)
 			if n.runtimeOf("agy") != nil {
@@ -721,10 +719,8 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 	ls, _, _, _, agyEnvs := mergeLaunchersWithAgyEnv(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
 
 	withShellLaunchers(t)
-	launcherCache.Lock()
-	launcherCache.list = ls
-	launcherCache.agyEnvs = agyEnvs
-	launcherCache.Unlock()
+	tkSetDiscoveryList(ls)
+	tkSetDiscoveryAgyEnvs(agyEnvs)
 
 	n, hub := runtimeNode(t)
 	assistantHub(hub)

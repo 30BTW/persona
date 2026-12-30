@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,7 +30,7 @@ func (n *Node) saveMailAttachment(ctx context.Context, args json.RawMessage, ses
 	if !n.localToolVisible(ctx, session, toolMailSaveAttachment) {
 		return toolVisibilityDenied()
 	}
-	return nodekit.SaveMailAttachment(ctx, mailAttachmentRoot(), args, func(ctx context.Context, req proto.MailAttachmentRequest) (proto.MailAttachment, error) {
+	return local.SaveMailAttachment(ctx, mailAttachmentRoot(), args, func(ctx context.Context, req proto.MailAttachmentRequest) (proto.MailAttachment, error) {
 		var out proto.MailAttachment
 		if n.peer == nil {
 			return out, errors.New("Persona hub is not connected")

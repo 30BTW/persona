@@ -35,7 +35,7 @@ func (n *Node) checkOmpStartModel(ctx context.Context, launcher, model string) e
 	if launcher != ompAgent || !ompStartModelHost(n.startKind(ctx)) {
 		return ompOptionsRefusal(ctx)
 	}
-	if _, managed := n.managedLauncher(launcher); managed || n.runtimeOfIn(ctx, launcher) != nil {
+	if _, managed := n.managed.Launcher(launcher); managed || n.runtimeOfIn(ctx, launcher) != nil {
 		return ompOptionsRefusal(ctx)
 	}
 	agent, err := n.launcherModelCheck(ctx, launcher, model)
@@ -69,7 +69,7 @@ func (n *Node) startAgentType(launcher, declared string) string {
 	if declared != "" {
 		return declared
 	}
-	if l, ok := n.managedLauncher(launcher); ok && l.AgentType() == traexAgent {
+	if l, ok := n.managed.Launcher(launcher); ok && l.AgentType() == traexAgent {
 		return traexAgent
 	}
 	if kind := n.agentKindOf(launcher, ""); kind == agyAgent || kind == traexAgent || kind == "codex" {

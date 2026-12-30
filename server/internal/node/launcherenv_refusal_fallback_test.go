@@ -92,7 +92,7 @@ func TestRefusalFallbackReachesPersonadLaunch(t *testing.T) {
 
 func mustManaged(t *testing.T, n *Node, name string) proto.ManagedLauncher {
 	t.Helper()
-	l, ok := n.managedLauncher(name)
+	l, ok := n.managed.Launcher(name)
 	if !ok {
 		t.Fatalf("no managed launcher %s", name)
 	}

@@ -8,11 +8,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func (n *Node) cliCapabilityEngine(launcher string) assistantwire.CLIEngine {
-	if m, ok := n.managedLauncher(launcher); ok {
+	if m, ok := n.managed.Launcher(launcher); ok {
 		return assistantwire.EngineForCLIName(m.AgentType())
 	}
 	if engine := assistantwire.EngineForCLIName(launcher); engine != "" {
@@ -21,9 +22,8 @@ func (n *Node) cliCapabilityEngine(launcher string) assistantwire.CLIEngine {
 	if runtime := n.runtimes.launcherRuntime(launcher); runtime != nil {
 		return assistantwire.EngineForCLIName(runtime.agent())
 	}
-	probeCache.Lock()
-	defer probeCache.Unlock()
-	return assistantwire.EngineForCLIName(probeCache.got[launcher].Agent)
+	detail, _ := mprobe.DefaultLauncherCache.CachedDetail(launcher)
+	return assistantwire.EngineForCLIName(detail.Agent)
 }
 
 func init() {

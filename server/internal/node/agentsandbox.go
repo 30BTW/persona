@@ -100,7 +100,7 @@ const paneStartWhere = "pane"
 // repeats the same command (docs/server/agent-sandbox.md, "Starts this version does not wrap"). The doctor then warns
 // instead of reading as if every agent were covered.
 func (n *Node) notePaneStart(launcher string) {
-	if _, managed := n.managedLauncher(launcher); managed {
+	if _, managed := n.managed.Launcher(launcher); managed {
 		// Once pane starts go through a managed launcher, an earlier unwrapped one is no longer what the doctor warns of.
 		forgetAgentSandbox(n.dir, paneStartWhere)
 		return

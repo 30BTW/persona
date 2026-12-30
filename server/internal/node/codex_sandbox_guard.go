@@ -109,7 +109,7 @@ func (n *Node) checkCodexWritableSymlinks(ctx context.Context, launch host.Launc
 		env = append(withoutEnv(env, []string{key}), argv[0])
 		argv = argv[1:]
 	}
-	if managed, ok := n.managedLauncher(launcher); ok && len(argv) >= 3 && argv[0] == n.bin && argv[1] == "launch" {
+	if managed, ok := n.managed.Launcher(launcher); ok && len(argv) >= 3 && argv[0] == n.bin && argv[1] == "launch" {
 		if managed.Env != "" {
 			return nil
 		} // final provider environment is checked by Launch

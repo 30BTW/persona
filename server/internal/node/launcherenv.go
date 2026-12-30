@@ -58,7 +58,7 @@ var withMarkerFor = modelswitch.WithMarkerFor
 var withoutEnv = modelswitch.WithoutEnv
 
 func (n *Node) claudeModelArg(launcher, model string) string {
-	if l, ok := n.managedLauncher(launcher); ok {
+	if l, ok := n.managed.Launcher(launcher); ok {
 		return modelswitch.ProviderModelArg(l, model)
 	}
 	return model
@@ -72,7 +72,7 @@ func (n *Node) resolveClaudeModelArg(ctx context.Context, launcher, model string
 	if resolved != "" || modelswitch.IsDefaultAlias(model) {
 		return resolved, nil
 	}
-	if l, ok := n.managedLauncher(launcher); ok && modelswitch.MatchesManagedDefault(l, model) {
+	if l, ok := n.managed.Launcher(launcher); ok && modelswitch.MatchesManagedDefault(l, model) {
 		return "", nil
 	}
 	return "", refusal("assistant_model_unresolved",

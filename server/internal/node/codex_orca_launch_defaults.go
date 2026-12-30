@@ -5,6 +5,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
 // stockOrcaCodexArgv distinguishes the built-in stock launcher from a configured no-op alias
@@ -13,14 +14,7 @@ func stockOrcaCodexArgv(launcher string, argv []string) bool {
 	if launcher != "codex" || len(argv) != 1 || argv[0] != "codex" {
 		return false
 	}
-	launcherCache.Lock()
-	configured := launcherCache.codexAliases["codex"]
-	if launcherCache.codexAliases == nil {
-		// Test fixtures and a start before the first discovery carry no provenance map.
-		_, configured = launcherCache.codex["codex"]
-	}
-	launcherCache.Unlock()
-	return !configured
+	return !mprobe.DefaultDiscovery.CodexAliasConfigured()
 }
 
 // codexOrcaLaunchDefaults follows Orca's stock Codex launch profile. Configured launchers and explicit

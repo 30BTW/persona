@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
 func (n *Node) cacheWarmPool() *nodeassistant.WarmPool {
@@ -130,7 +131,7 @@ func (n *Node) cacheWarmResources(id, launcher, cwd, settings, configPath string
 	// A disconnected managed runtime can fall back to an unknown shell probe in assistantAgent. Its catalog identity
 	// still rules it out for Claude replay. A local launcher's program keeps its own cache: Persona puts nothing
 	// between it and its gateway.
-	if managed, ok := n.managedCatalog(launcher); ok && (managed.AgentType() != "claude" || managed.Local) {
+	if managed, ok := n.managed.Launcher(launcher); ok && (managed.AgentType() != "claude" || managed.Local) {
 		return runnerproto.Resources{}, none, "", false
 	}
 	route := nodeassistant.NewWarmRoute(launcher, cmp.Or(c.endpoint, "https://"+proto.AnthropicAPIHost))
@@ -252,7 +253,7 @@ func (n *Node) checkCacheWarm(ctx context.Context, c nodeassistant.WarmCheck, no
 type w122CacheSettingsPort struct{}
 
 func (w122CacheSettingsPort) SettingsArgIndex(argv []string) (string, int) {
-	return settingsArgIndex(argv)
+	return mprobe.SettingsArgIndex(argv)
 }
 
 func (w122CacheSettingsPort) ReadSettings(arg string) (nodeassistant.CacheSettingsDoc, error) {
@@ -290,7 +291,7 @@ type w122Deps struct{ n *Node }
 func (d w122Deps) Home() string { return d.n.home }
 
 func (d w122Deps) ManagedLauncher(name string) (proto.ManagedLauncher, bool) {
-	return d.n.managedLauncher(name)
+	return d.n.managed.Launcher(name)
 }
 
 func (d w122Deps) ProviderEnv(l proto.ManagedLauncher, a, b string, c bool) map[string]string {
@@ -336,7 +337,7 @@ func (d w122Deps) ManagedSettingsProxyLayer(l proto.ManagedLauncher, profileDir,
 func (d w122Deps) ClaudeManagedEnvLayers() []string { return claudeManagedEnvLayers() }
 
 func (d w122Deps) ClaudeEnvLayers(probe nodeassistant.ProbeView, ownSettings, profileDir, cwd, home string) ([]map[string]string, map[string]string) {
-	p := Probe{Env: probe.Env(), Shell: probe.Shell(), Unset: probe.Unset()}
+	p := mprobe.Probe{Env: probe.Env(), Shell: probe.Shell(), Unset: probe.Unset()}
 	return claudeEnvLayers(p, ownSettings, profileDir, cwd, home)
 }
 

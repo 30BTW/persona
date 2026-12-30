@@ -10,7 +10,7 @@ import (
 // resumeModel is the --model a Claude Code conversation resumed in cwd through launcher with no configured model
 // starts with (settings: the --settings it gets); the pure precedence logic lives in nodeassistant.ResolveResumeModel.
 func (n *Node) resumeModel(launcher, cwd, settings, configDir string) string {
-	if _, managed := n.managedLauncher(launcher); managed {
+	if _, managed := n.managed.Launcher(launcher); managed {
 		return ""
 	}
 	model, _ := n.resumeModelOf(launcher, cwd, settings, configDir)

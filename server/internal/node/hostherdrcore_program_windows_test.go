@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	winio "github.com/tailscale/go-winio"
 )
 
@@ -155,18 +155,13 @@ func TestHerdrCoreNativeColdCodexDiscovery(t *testing.T) {
 	n := &Node{dir: t.TempDir(), home: t.TempDir()}
 	ctx := withStartHost(context.Background(), host.HerdrCore)
 
-	launcherCache.Lock()
-	at := launcherCache.at
-	launcherCache.at = time.Time{}
-	launcherCache.Unlock()
-	t.Cleanup(func() { launcherCache.Lock(); launcherCache.at = at; launcherCache.Unlock() })
+	useTestDiscovery(t)
+	tkSetDiscoveryLoaded(false)
 	argv, ok := n.codexLauncher(ctx, "codex")
 	if !ok || len(argv) == 0 {
 		t.Fatalf("native Codex not found: %v", argv)
 	}
-	launcherCache.Lock()
-	loaded := !launcherCache.at.IsZero()
-	launcherCache.Unlock()
+	loaded := mprobe.DefaultDiscovery.Loaded()
 	if loaded {
 		t.Fatal("native start loaded the shell launcher catalog")
 	}

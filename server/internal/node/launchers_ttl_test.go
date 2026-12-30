@@ -12,20 +12,17 @@ import (
 	"testing"
 	"time"
 
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // ageLauncherCache moves the cached read d into the past, as if that much time had gone by since it.
 func ageLauncherCache(d time.Duration) {
-	launcherCache.Lock()
-	launcherCache.at = launcherCache.at.Add(-d)
-	launcherCache.rcAt = launcherCache.rcAt.Add(-d)
-	launcherCache.rcChecked = launcherCache.rcChecked.Add(-d)
-	launcherCache.Unlock()
+	tkAgeDiscovery(d)
 }
 
-// The login shell is read again only after launcherListTTL, or once an edit to a startup file it reads is seen (within
-// launcherRCCheck); a failed read keeps the last list for launcherRetry (#19132).
+// The login shell is read again only after mprobe.DiscoveryListTTL, or once an edit to a startup file it reads is seen (within
+// mprobe.DiscoveryRCCheck); a failed read keeps the last list for mprobe.DiscoveryRetry (#19132).
 func TestLauncherListKeptUntilTheShellSetupChanges(t *testing.T) {
 	saveAndRestoreNodeLauncherState(t)
 	home := t.TempDir()
@@ -62,19 +59,19 @@ func TestLauncherListKeptUntilTheShellSetupChanges(t *testing.T) {
 	if err := os.WriteFile(zshrc, []byte("alias a=claude\nalias b=claude --model x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	read(1, "the edit is looked for at most once a launcherRCCheck")
-	ageLauncherCache(launcherRCCheck)
+	read(1, "the edit is looked for at most once a mprobe.DiscoveryRCCheck")
+	ageLauncherCache(mprobe.DiscoveryRCCheck)
 	read(2, "an edited ~/.zshrc")
 
-	ageLauncherCache(launcherListTTL)
-	read(3, "past launcherListTTL")
+	ageLauncherCache(mprobe.DiscoveryListTTL)
+	read(3, "past mprobe.DiscoveryListTTL")
 
 	fail = errors.New("the shell hung")
-	ageLauncherCache(launcherListTTL)
+	ageLauncherCache(mprobe.DiscoveryListTTL)
 	read(4, "a failing shell")
 	read(4, "the last list is kept after a failure")
-	ageLauncherCache(launcherRetry)
-	read(5, "a failed read is tried again after launcherRetry")
+	ageLauncherCache(mprobe.DiscoveryRetry)
+	read(5, "a failed read is tried again after mprobe.DiscoveryRetry")
 }
 
 func TestLauncherListRefreshesAfterPowerShellProfileChanges(t *testing.T) {
@@ -108,14 +105,14 @@ func TestLauncherListRefreshesAfterPowerShellProfileChanges(t *testing.T) {
 				}
 			}
 			read(1)
-			ageLauncherCache(launcherRCCheck)
+			ageLauncherCache(mprobe.DiscoveryRCCheck)
 			read(1) // An unchanged profile keeps the warm cache.
 			for i, body := range []string{"function work { claude }\n", "function work { claude --model x }\n"} {
 				if err := os.WriteFile(profile, []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				launcher = "after-profile"
-				ageLauncherCache(launcherRCCheck)
+				ageLauncherCache(mprobe.DiscoveryRCCheck)
 				read(i + 2) // Creation and editing both refresh before the ten-minute TTL.
 			}
 		})

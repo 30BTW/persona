@@ -58,7 +58,7 @@ func (n *Node) agySkillRuntime(in skillCatalogRequest) (launcher string, isRunti
 		if n.runtimeOf(in.Launcher) != nil {
 			return "", true, errors.New("skill selection is unavailable for this runtime")
 		}
-		if m, ok := n.managedLauncher(in.Launcher); ok && m.AgentType() == agyAgent {
+		if m, ok := n.managed.Launcher(in.Launcher); ok && m.AgentType() == agyAgent {
 			return "", true, errors.New("skill selection is unavailable for this runtime")
 		}
 		return "", false, nil

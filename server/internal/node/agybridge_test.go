@@ -1801,14 +1801,12 @@ func TestAgyChannelForBaseURLOnlyInfersGeminiProvider(t *testing.T) {
 
 func TestRuntimeStartOnDeliversDiscoveredAgyWrapperChannel(t *testing.T) {
 	withShellLaunchers(t)
-	launcherCache.Lock()
-	launcherCache.agyEnvs = map[string]map[string]string{
+	tkSetDiscoveryAgyEnvs(map[string]map[string]string{
 		agyAgent: {
 			"HTTPS_PROXY": "http://127.0.0.1:7890",
 			"NO_PROXY":    "localhost,127.0.0.1,::1",
 		},
-	}
-	launcherCache.Unlock()
+	})
 
 	n, _ := runtimeNode(t)
 	hello := assistantRuntimeHello()

@@ -151,7 +151,7 @@ func (n *Node) traexSnapshotAgents(ctx context.Context, panes []host.Agent, agen
 		paneProcs,
 		func(name string) bool {
 			return traex.IsLauncher(name, func(base string) bool {
-				l, ok := n.managedLauncher(base)
+				l, ok := n.managed.Launcher(base)
 				return ok && l.AgentType() == traexAgent
 			})
 		},

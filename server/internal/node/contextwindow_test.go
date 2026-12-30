@@ -286,13 +286,10 @@ func TestLookupProviderModelAndLauncherWindow(t *testing.T) {
 
 func TestTerminalSessionManagedLauncherContextWindow(t *testing.T) {
 	n, _ := runtimeNode(t)
-	launcherCache.Lock()
-	launcherCache.list, launcherCache.at, launcherCache.fetching = []proto.Launcher{}, time.Now(), false
-	launcherCache.Unlock()
+	useTestDiscovery(t)
+	tkSetDiscoveryList([]proto.Launcher{})
+	tkSetDiscoveryLoaded(true)
 	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.list, launcherCache.at, launcherCache.fetching = nil, time.Time{}, false
-		launcherCache.Unlock()
 		freshOffline()
 	})
 

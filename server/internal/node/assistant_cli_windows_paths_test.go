@@ -19,10 +19,11 @@ func windowsScriptNode(t *testing.T, bin string, managed ...string) *Node {
 	shellScriptGOOS = "windows"
 	t.Cleanup(func() { shellScriptGOOS = old })
 	n := &Node{bin: bin, home: t.TempDir(), dir: t.TempDir(), logger: log.New(io.Discard, "", 0)}
-	n.managed.byID = map[string]proto.ManagedLauncher{}
+	entries := map[string]proto.ManagedLauncher{}
 	for _, name := range managed {
-		n.managed.byID[name] = proto.ManagedLauncher{Name: name}
+		entries[name] = proto.ManagedLauncher{Name: name}
 	}
+	setManagedEntries(n, entries)
 	return n
 }
 

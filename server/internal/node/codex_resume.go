@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexresume"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -171,19 +172,17 @@ func codexWrapperProbeFn(path, home string) (string, string, map[string]string, 
 	if err != nil {
 		return "", "", nil, nil, false, false, false
 	}
-	return sp.Agent, sp.program, sp.Env, sp.Args, sp.envUnknown, codexOnRemote(sp.Args) || codexScriptHasRemote(path, home), true
+	return sp.Agent, sp.Program, sp.Env, sp.Args, sp.EnvUnknown, codexOnRemote(sp.Args) || codexScriptHasRemote(path, home), true
 }
 
 func (n *Node) codexCanonicalBin() string {
 	if runtime.GOOS == "windows" {
 		return ""
 	}
-	if p := n.cachedScriptLauncher("codex"); filepath.IsAbs(p) {
+	if p := mprobe.DefaultDiscovery.ScriptPath("codex"); filepath.IsAbs(p) {
 		return p
 	}
-	launcherCache.Lock()
-	loaded, hasAlias, bin := !launcherCache.at.IsZero(), launcherCache.codexAliases["codex"], launcherCache.codexBin
-	launcherCache.Unlock()
+	loaded, hasAlias, bin := mprobe.DefaultDiscovery.CodexCanonicalInfo()
 	if loaded {
 		if filepath.IsAbs(bin) {
 			return bin
@@ -200,9 +199,7 @@ func (n *Node) codexCanonicalBin() string {
 }
 
 func (n *Node) codexLookupPATH() string {
-	launcherCache.Lock()
-	loaded, shellPath := !launcherCache.at.IsZero(), launcherCache.shellPath
-	launcherCache.Unlock()
+	loaded, shellPath := mprobe.DefaultDiscovery.CodexLookupInfo()
 	return nodekit.CodexWrapperLookupPath(loaded, shellPath, os.Getenv("PATH"))
 }
 
@@ -244,14 +241,14 @@ func (n *Node) codexResumeLauncher(ctx context.Context, launcher string) string 
 		}
 		path := nodekit.CodexArgvCommandPath(argv)
 		if path == "" && len(argv) == 1 {
-			if sp := n.cachedScriptLauncher(launcher); sp != "" && (argv[0] == sp || launcher == "codex") {
+			if sp := mprobe.DefaultDiscovery.ScriptPath(launcher); sp != "" && (argv[0] == sp || launcher == "codex") {
 				path = sp
 			}
 		}
 		if path != "" && path != n.bin && !codexdiscovery.IsCLIExecutable(path) {
 			p, err := scriptProbeIn(path, n.home, nil)
-			if err != nil || p.Agent != "codex" || p.envUnknown || p.Env["CODEX_HOME"] != "" || codexOnRemote(p.Args) || codexScriptHasRemote(path, n.home) ||
-				!nodekit.CodexWrapperChainSafeForDefaultHome(path, p.program, n.codexLookupPATH(), n.home, codexdiscovery.IsCLIExecutable, codexWrapperProbeFn) {
+			if err != nil || p.Agent != "codex" || p.EnvUnknown || p.Env["CODEX_HOME"] != "" || codexOnRemote(p.Args) || codexScriptHasRemote(path, n.home) ||
+				!nodekit.CodexWrapperChainSafeForDefaultHome(path, p.Program, n.codexLookupPATH(), n.home, codexdiscovery.IsCLIExecutable, codexWrapperProbeFn) {
 				return fallback()
 			}
 		}

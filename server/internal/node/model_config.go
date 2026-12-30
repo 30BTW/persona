@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
@@ -48,9 +49,7 @@ func (n *Node) runtimePolicyDropped(ctx context.Context, id string) error {
 
 func (n *Node) supervisionRuntimeRefusal(ctx context.Context) error {
 	// Use an existing inventory only. A refusal must not start engines or shell discovery.
-	launcherCache.Lock()
-	list := append([]proto.Launcher(nil), launcherCache.list...)
-	launcherCache.Unlock()
+	list := mprobe.DefaultDiscovery.List()
 	if n.runtimes != nil {
 		list = n.runtimes.withShell(n.runtimes.launchers(), list)
 	}
@@ -81,11 +80,11 @@ func fingerprintFields(m modelExecution, turn bool) modelExecution {
 func (n *Node) fingerprintOf(launcher string, m modelExecution, turn bool) string {
 	model := m.Model
 	m = fingerprintFields(m, turn)
-	l, ok := n.managedCatalog(launcher)
+	l, ok := n.managed.Catalog(launcher)
 	return modelswitch.FingerprintBytes(m.Execution, model, l, ok)
 }
 func (n *Node) catalogFingerprint(launcher string) string {
-	l, ok := n.managedCatalog(launcher)
+	l, ok := n.managed.Catalog(launcher)
 	return modelswitch.CatalogFingerprintBytes(l, ok)
 }
 func (n *Node) processKeyDiff(launcher string, before, after modelExecution) string {
@@ -96,7 +95,7 @@ func (n *Node) processKeyDiff(launcher string, before, after modelExecution) str
 	if names, changed := nodekit.ChangedFields(b, a); changed {
 		return "execution_fields" + names
 	}
-	l, ok := n.managedCatalog(launcher)
+	l, ok := n.managed.Catalog(launcher)
 	return modelswitch.ProcessKeyDiffCategory(b.Execution, a.Execution, b.Fingerprint, a.Fingerprint, "", l, ok)
 }
 func executionOption(options []modelExecution) modelExecution {

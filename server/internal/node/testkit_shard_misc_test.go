@@ -175,7 +175,7 @@ type lockedLog struct {
 	b  bytes.Buffer
 }
 
-// fakeModelRunCLIHome creates a temporary HOME with a fake executable named bin (and registers it in launcherCache with agent)
+// fakeModelRunCLIHome creates a temporary HOME with a fake executable named bin (and registers it in the discovery cache with agent)
 // so model.run executes the script through the real login shell without touching host CLIs or user config.
 
 // freshOffline drops the cached scan of offline transcripts (20 s), so the next list sees the ones a test just wrote.

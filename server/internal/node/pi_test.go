@@ -18,6 +18,7 @@ import (
 
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -88,9 +89,9 @@ func onlyRow(t *testing.T, list []proto.Session, id string) proto.Session {
 
 func TestPiRuntimeProvidesModelsWithoutOwningStart(t *testing.T) {
 	withShellLaunchers(t, "pi")
-	launcherCache.Lock()
-	launcherCache.list[0].Agent = piAgent
-	launcherCache.Unlock()
+	rows := mprobe.DefaultDiscovery.List()
+	rows[0].Agent = piAgent
+	tkSetDiscoveryList(rows)
 
 	n, _ := runtimeNode(t)
 	runtime := dialRuntime(t, n, map[string]any{
@@ -128,9 +129,9 @@ func TestPiRuntimeProvidesModelsWithoutOwningStart(t *testing.T) {
 
 func TestPiWebRuntimeServesPiCatalogWithoutChangingThePiStartRoute(t *testing.T) {
 	withShellLaunchers(t, "pi")
-	launcherCache.Lock()
-	launcherCache.list[0].Agent = piAgent
-	launcherCache.Unlock()
+	rows := mprobe.DefaultDiscovery.List()
+	rows[0].Agent = piAgent
+	tkSetDiscoveryList(rows)
 
 	n, _ := runtimeNode(t)
 	runtime := dialRuntime(t, n, map[string]any{
@@ -162,9 +163,9 @@ func TestPiWebRuntimeServesPiCatalogWithoutChangingThePiStartRoute(t *testing.T)
 
 func TestPiTerminalKeepsShellStartBesidePaseoProviderAndUsesLivePiCatalog(t *testing.T) {
 	withShellLaunchers(t, "pi")
-	launcherCache.Lock()
-	launcherCache.list[0].Agent = piAgent
-	launcherCache.Unlock()
+	rows := mprobe.DefaultDiscovery.List()
+	rows[0].Agent = piAgent
+	tkSetDiscoveryList(rows)
 
 	n, _ := runtimeNode(t)
 	paseo := dialRuntime(t, n, map[string]any{

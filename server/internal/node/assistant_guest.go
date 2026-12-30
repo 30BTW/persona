@@ -670,7 +670,7 @@ func (d w122GuestDeps) BootstrapProc(id string) *nodeassistant.Process {
 	return d.n.localSessionProc(id)
 }
 func (d w122GuestDeps) ManagedLauncher(name string) bool {
-	_, managed := d.n.managedLauncher(name)
+	_, managed := d.n.managed.Launcher(name)
 	return managed
 }
 func (d w122GuestDeps) StateFlagView(id string) (nodeassistant.W122GuestFlagView, bool) {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -267,7 +268,7 @@ func TestProbeGatewaySendsEveryConfiguredHeader(t *testing.T) {
 // Header names can remain visible for configuration diagnostics, but arbitrary values are secrets too: a name without
 // "key", "token", or "auth" must not make its value safe to expose through launcher details.
 func TestLauncherDetailRedactsArbitraryProviderHeaderValues(t *testing.T) {
-	detail := LauncherDetail(Probe{Agent: "claude", Env: map[string]string{
+	detail := mprobe.LauncherDetail(mprobe.Probe{Agent: "claude", Env: map[string]string{
 		"ANTHROPIC_CUSTOM_HEADERS": "X-Custom-Header: " + ac3HeaderValue + "\nX-Team: team-secret-value",
 	}})
 	raw, err := json.Marshal(detail)

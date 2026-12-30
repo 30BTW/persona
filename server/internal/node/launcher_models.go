@@ -80,7 +80,7 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 		h = n.modelCatalogRuntime(name)
 	}
 	if h == nil {
-		if m, ok := n.managedLauncher(name); ok && m.AgentType() == agyAgent {
+		if m, ok := n.managed.Launcher(name); ok && m.AgentType() == agyAgent {
 			h, runtimeName = n.runtimes.launcherRuntime(agyAgent), agyAgent
 		}
 	}
@@ -259,7 +259,7 @@ func (n *Node) knownLauncher(ctx context.Context, name string) bool {
 	if name == "claude" || name == traexAgent {
 		return true
 	}
-	if _, ok := n.managedLauncher(name); ok {
+	if _, ok := n.managed.Launcher(name); ok {
 		return true
 	}
 	if isDesktopLauncher(name) {
@@ -290,7 +290,7 @@ func (n *Node) launcherModelsAgent(ctx context.Context, name, agentType string) 
 	case name == traexAgent:
 		return traexAgent
 	}
-	if m, ok := n.managedLauncher(name); ok {
+	if m, ok := n.managed.Launcher(name); ok {
 		return m.AgentType()
 	}
 	if kind := n.agentKindOf(name, ""); kind == agyAgent || kind == cursorAgent {

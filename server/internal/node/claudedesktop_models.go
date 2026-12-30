@@ -9,8 +9,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/claudemodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 // Claude Desktop model-list engines (gateway profile query, static fallback,
@@ -76,7 +76,7 @@ type desktopModelsDeps struct {
 
 func (d *desktopModelsDeps) Logf(format string, args ...any) { d.n.logf(format, args...) }
 
-func (d *desktopModelsDeps) Redact(s string) string { return nodekit.RedactSecrets(s) }
+func (d *desktopModelsDeps) Redact(s string) string { return secretref.MaskFreeText(s) }
 
 func (d *desktopModelsDeps) GatewayClient(env map[string]string) *http.Client {
 	return gatewayClient(env)

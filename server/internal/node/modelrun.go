@@ -86,7 +86,7 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 			return nil, err
 		}
 	}
-	_, managed := n.managedLauncher(p.Launcher)
+	_, managed := n.managed.Launcher(p.Launcher)
 	rt := n.runtimeOf(p.Launcher)
 	req := agentexec.ModelInvokeRequest{Params: p, Timeout: timedOut}
 	// A live dynamic descriptor and invoker dispatch through driver.invoke; otherwise only the existing verified Agy paths remain.
