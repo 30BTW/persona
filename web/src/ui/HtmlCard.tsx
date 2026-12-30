@@ -15,6 +15,7 @@ import { currentLanguage, t } from "../i18n";
 import { htmlRequest, judge, mounted, newBridge, prompted, unmounted, type BridgeAsk, type HtmlInstance } from "../lib/html-bridge";
 import { conversationCards, useCards } from "../lib/assistant-views";
 import { postHtmlAction } from "../lib/html-actions";
+import { currentEphemeralSession, ephemeralSession } from "../lib/ephemeral-chat";
 import type { UIItem } from "../lib/extension-ui";
 import { uuid } from "../lib/format";
 import { claimSlot, releaseSlot, runCard, type RunningCard } from "../lib/html-runtime/host";
@@ -400,6 +401,7 @@ export default function HtmlCard({
 
   const onBridge = useCallback(
     async (inst: HtmlInstance, kind: "reply" | "open", value: string): Promise<boolean> => {
+      const visit = ephemeralSession(inst.conversation);
       const msg = kind === "reply" ? { nonce: inst.nonce, kind, text: value } : { nonce: inst.nonce, kind, url: value };
       const verdict = judge(bridge.current, msg, inst.version, Date.now());
       // one question at a time: the place is taken now, not when React draws it (a card can call 200 times in one turn)
@@ -417,12 +419,13 @@ export default function HtmlCard({
         setAsking(a);
       });
       bridge.current = prompted(bridge.current, !ok, Date.now());
-      if (!ok) return false;
+      if (!ok || !currentEphemeralSession(inst.conversation, visit)) return false;
       if (run.current && run.current.inst.nonce !== inst.nonce) return false;
       if (onLocalBridge) {
         return Boolean(await onLocalBridge(verdict.ask));
       }
-      const out = await postHtmlAction(inst.conversation, inst.key, htmlRequest(inst, verdict.ask, uuid()));
+      const out = await postHtmlAction(inst.conversation, inst.key, htmlRequest(inst, verdict.ask, uuid()), visit);
+      if (!currentEphemeralSession(inst.conversation, visit)) return false;
       if (!out.ok) {
         if (out.outcome === "answered_elsewhere") toast(t("ui-htmlcard.elsewhere"));
         else if (out.outcome === "changed") toast(t("ui-htmlcard.changed"));

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { extensionConversationPlacement, setDiscussionEnabled } from "../../lib/extension-conversation-placement";
 import { extensionConversationSource } from "../../lib/labs-extension-conversation";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
-import { refreshExtensionPlaces } from "../../lib/extension-slots";
+import { knownPlace, refreshExtensionPlaces } from "../../lib/extension-slots";
 import { closePanel, getPanel, useSidePanelHost } from "../../lib/panel";
 import { getState } from "../../lib/store";
 import { SidePanel } from "../shell/overlays/SidePanel";
@@ -230,6 +230,140 @@ it("also retires a no-cache dashboard when the discussion placement is hidden", 
     act(() => { window.dispatchEvent(new Event("offline")); });
     expect(host.textContent).not.toContain("Protected dashboard");
     expect(JSON.stringify(localStorage)).not.toContain("Protected dashboard");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it.each(["assistant_pages", "extension_auth", "placement removed"])(
+  "discards a first protected render when %s arrives with discussions off", async (event) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    let places = [place];
+    let answer!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { answer = resolve; });
+    const draw = vi.fn(() => pending);
+    getState().features = ["extension_ui_slots", "extension_ui_conversation_v1"];
+    setRosterDefault("work");
+    setDiscussionEnabled(false);
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path.startsWith("/api/v1/extensions/-/ui?")) return Response.json({ ui: places });
+      if (path.endsWith("/ui/library")) return draw();
+      return Response.json({});
+    });
+    try {
+      await act(async () => {
+        refreshExtensionPlaces();
+        root.render(<Host narrow={false} />);
+      });
+      await act(async () => { await vi.dynamicImportSettled(); });
+      expect(draw).toHaveBeenCalled();
+      const dispatched = draw.mock.calls.length;
+      places = event === "placement removed" ? [{ ...place, placement: "extension_page" }] : [];
+      await act(async () => {
+        events.hub.get(event === "placement removed" ? "assistant_pages" : event)!.forEach((listener) =>
+          listener({ extension: "example", manager: "work" }));
+      });
+      await act(async () => answer(Response.json({ view: { no_cache: true, sections: [{ items: [{ type: "row", title: "Late private page" }] }] } })));
+      expect(host.textContent).not.toContain("Late private page");
+      expect(draw).toHaveBeenCalledTimes(dispatched);
+      expect(JSON.stringify(localStorage)).not.toContain("Late private page");
+    } finally {
+      act(() => root.unmount());
+    }
+  },
+);
+
+it("fences the first draw even if registry discovery was still in flight when access changed", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let finishPlaces!: (response: Response) => void;
+  let finishView!: (response: Response) => void;
+  const oldPlaces = new Promise<Response>((resolve) => { finishPlaces = resolve; });
+  const oldView = new Promise<Response>((resolve) => { finishView = resolve; });
+  const draw = vi.fn(() => oldView);
+  let revoked = false;
+  const manager = "fresh-manager";
+  getState().features = ["extension_ui_slots", "extension_ui_conversation_v1"];
+  setRosterDefault(manager);
+  setDiscussionEnabled(false);
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.startsWith("/api/v1/extensions/-/ui?")) return revoked ? Response.json({ ui: [] }) : oldPlaces;
+    if (path.endsWith("/ui/library")) return revoked ? Response.json({}, { status: 404 }) : draw();
+    return Response.json({});
+  });
+  try {
+    await act(async () => {
+      root.render(<Host narrow={false} />);
+    });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(draw).toHaveBeenCalled();
+    revoked = true;
+    await act(async () => {
+      events.hub.get("extension_auth")!.forEach((listener) => listener({ extension: "example", manager }));
+    });
+    await act(async () => {
+      finishPlaces(Response.json({ ui: [place] }));
+      finishView(Response.json({ view: { no_cache: true, sections: [{ items: [{ type: "row", title: "Stale first draw" }] }] } }));
+    });
+    expect(knownPlace("example", "library", manager)).toBeUndefined();
+    expect(host.textContent).not.toContain("Stale first draw");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("reopens a no-cache dashboard empty after fresh discovery on reconnect with discussions off", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let online = true;
+  let title = "Private before disconnect";
+  let finish!: (response: Response) => void;
+  const oldRead = new Promise<Response>((resolve) => { finish = resolve; });
+  const pendingDraw = vi.fn(() => oldRead);
+  let rediscovery: Promise<Response> | undefined;
+  const page = (text: string) => Response.json({ view: { no_cache: true, sections: [{ items: [{ type: "row", title: text }] }] } });
+  let hold = false;
+  getState().features = ["extension_ui_slots", "extension_ui_conversation_v1"];
+  setRosterDefault("work");
+  setDiscussionEnabled(false);
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.startsWith("/api/v1/extensions/-/ui?")) return rediscovery ?? Response.json({ ui: online ? [place] : [] });
+    if (path.endsWith("/ui/library")) return hold ? pendingDraw() : page(title);
+    return Response.json({});
+  });
+  try {
+    await act(async () => {
+      refreshExtensionPlaces();
+      root.render(<Host narrow={false} />);
+    });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.textContent).toContain(title);
+    hold = true;
+    await act(async () => {
+      events.hub.get("extension_ui")?.forEach((listener) =>
+        listener({ extension: "example", manager: "work", ui: "library", invalidate: true }));
+    });
+    expect(pendingDraw).toHaveBeenCalledOnce();
+    online = false;
+    act(() => events.socket.forEach((listener) => listener(false)));
+    expect(host.textContent).not.toContain(title);
+    online = true;
+    title = "Private after reconnect";
+    hold = false;
+    let restored!: (response: Response) => void;
+    rediscovery = new Promise<Response>((resolve) => { restored = resolve; });
+    await act(async () => {
+      events.socket.forEach((listener) => listener(true));
+      events.hub.get("hello")?.forEach((listener) => listener({ resumed: true }));
+    });
+    expect(host.textContent).not.toContain(title);
+    await act(async () => restored(Response.json({ ui: [place] })));
+    expect(host.textContent).toContain(title);
+    await act(async () => finish(page("Late private page")));
+    expect(host.textContent).not.toContain("Late private page");
+    expect(host.textContent).toContain(title);
+    expect(getPanel()).toBeNull();
   } finally {
     act(() => root.unmount());
   }

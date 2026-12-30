@@ -1,3 +1,5 @@
+import { onCredentialChange } from "./api";
+
 // Visit keys cannot collide with machine/session keys (which always contain a slash).
 // A retired key stays non-persistent forever, including in debounced and late callbacks.
 export interface EphemeralChat {
@@ -6,6 +8,24 @@ export interface EphemeralChat {
   request: typeof import("./api").api;
   send: (mid: string, sid: string, id: string, payload: object) => Promise<boolean>;
 }
+
+export type EphemeralSession = Pick<EphemeralChat, "signal" | "request"> & { manager: string };
+
+// A retired session still rejects unscoped pushes until the account changes.
+const sessions = new Map<string, EphemeralSession | null>();
+const sessionCleanups = new Set<(sid: string) => void>();
+
+export const ephemeralSession = (sid: string) => sessions.get(sid);
+export const currentEphemeralSession = (sid: string, visit: EphemeralSession | null | undefined) =>
+  visit !== null && visit === ephemeralSession(sid);
+export function onEphemeralSessionChange(clear: (sid: string) => void) {
+  sessionCleanups.add(clear);
+}
+export function setEphemeralSession(sid: string, visit: EphemeralSession | null) {
+  sessions.set(sid, visit);
+  sessionCleanups.forEach((clear) => clear(sid));
+}
+onCredentialChange(() => sessions.clear());
 
 const prefix = "ephemeral:";
 let next = 0;

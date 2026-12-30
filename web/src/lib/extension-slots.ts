@@ -44,7 +44,7 @@ let authRequired = false;
 // whole manager generation before any replacement read, even for a same-version reinstall.
 function retire(bucket: Bucket) {
   bucket.pending = undefined;
-  bucket.snapshot = EMPTY;
+  bucket.snapshot = { ...EMPTY, installation: ++installation };
   try { if (bucket.key) localStorage.removeItem(bucket.key); } catch { /* storage disabled */ }
 }
 
@@ -90,7 +90,7 @@ function refreshBucket(manager: string, bucket: Bucket, changed = false) {
   if (changed) {
     retire(bucket);
     bucket.askedAt = Date.now();
-    emit();
+    flushSync(emit);
   }
   const { features } = getState();
   if (!hasSlots(features)) {
@@ -110,15 +110,15 @@ function refreshBucket(manager: string, bucket: Bucket, changed = false) {
       if (bucket.pending !== pending || owner !== credentialOwner()) return;
       bucket.pending = undefined;
       // Pushes received during this read are newer than the list the request started from.
-      publish(bucket, { places: pending.badges.reduce(applyBadge, list), loaded: true,
-        installation: bucket.snapshot.installation ?? ++installation });
+      flushSync(() => publish(bucket, { places: pending.badges.reduce(applyBadge, list), loaded: true,
+        installation: bucket.snapshot.installation ?? ++installation }));
     },
     (error) => {
       if (bucket.pending !== pending) return;
       bucket.pending = undefined;
       if (accessLost(error)) {
         retire(bucket);
-        emit();
+        flushSync(emit);
       }
     },
   );
@@ -191,7 +191,7 @@ function start() {
   onHubEvent("extension_auth", (msg) => {
     const manager = messageManager(msg);
     const bucket = buckets.get(manager);
-    if (bucket?.snapshot.places.some((p) => p.extension === extIdOf(msg))) refreshBucket(manager, bucket, true);
+    if (bucket) refreshBucket(manager, bucket, true);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
@@ -251,14 +251,14 @@ export function useExtensionPlace(extension: string, id: string, manager?: strin
 
 /** Full discovery, including subpages that have no sidebar entry. */
 export function useExtensionPlaceLookup(manager?: string) {
-  const { places, installation } = useSlotSnapshot(manager);
+  const { places, installation, loaded } = useSlotSnapshot(manager);
   // Keep the generation next to discovery, never in persisted or extension-supplied metadata.
   return useMemo(() => {
     function find(extension: string, id: string) {
       return places.find((u) => u.extension === extension && u.id === id);
     }
-    return Object.assign(find, { installation });
-  }, [places, installation]);
+    return Object.assign(find, { installation, rediscovering: installation !== undefined && !loaded });
+  }, [places, installation, loaded]);
 }
 
 /** Whether the hub has answered for this manager, or announced that it has no UI slots. */

@@ -2,14 +2,11 @@
 // its entry is on the sidebar), rendered by ExtensionUI; the list comes from
 // lib/extension-slots.ts. The cards on "Overview" and the sections on a machine's page are ExtensionPlaces.tsx, which
 // loads with those pages.
-import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PAGES_INDEX, PAGES_UI, uiIcon, type UIIcon, type UITone } from "../../lib/extension-ui-slots";
-import { useExtensionPlaceLookup, useExtensionSlot } from "../../lib/extension-slots";
-import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
-import { navigate, routeAt, stripExtensionState, type Route } from "../../lib/router";
-import { extensionConversationPlacement, useDiscussionPlacement } from "../../lib/extension-conversation-placement";
-import { closePanel, isExtensionPanel, toggleExtensionPanel, usePanel } from "../../lib/panel";
-import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
+import { Suspense } from "react";
+import { uiIcon, type UIIcon, type UITone } from "../../lib/extension-ui-slots";
+import { navigate, type Route } from "../../lib/router";
+import { extensionConversationPlacement } from "../../lib/extension-conversation-placement";
+import { toggleExtensionPanel } from "../../lib/panel";
 import { t } from "../../i18n";
 import { Button, IconButton, Loading } from "../../ui/atoms";
 import type { IconName } from "../../ui/icons";
@@ -46,148 +43,73 @@ export function nameBesideTitle(name: string | undefined, title: string): string
   return name && name.trim().toLowerCase() !== title.trim().toLowerCase() ? name : undefined;
 }
 
-/** An extension's page, full size (a nav_page opened from the sidebar, or what a card opens). */
-export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSidebar }: { extension: string; ui: string; state?: string; onToggleSidebar: () => void }) {
-  const picked = useChosenManager();
-  const knownDefault = useKnownDefault();
-  const slotManager = picked ?? undefined;
-  const findPlace = useExtensionPlaceLookup(slotManager);
-  const navPages = useExtensionSlot("nav_page", slotManager);
-  // the extension's side panel page (side_panel): this page offers to open it beside whatever page comes next
-  const sidePanel = useExtensionSlot("side_panel", slotManager).find((p) => p.extension === extension && p.id !== ui);
-  const panel = usePanel();
-  const discussionOpen = panel?.kind === "extension-conversation" && panel.conversation.origin.extension === extension;
-  function handleClose() {
-    if (discussionOpen) closePanel();
-  }
-  const discussionPlacement = useDiscussionPlacement();
-  const panelOpen = !!sidePanel && isExtensionPanel(panel, extension, sidePanel.id);
-  const place = findPlace(extension, ui);
-  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
-  const [n, setN] = useState(0);
-  const active = picked ?? knownDefault;
-  // Discovering the initial default on load keeps the mounted page (preserving typed input);
-  // switching assistants or moving to a different default unmounts the prior installation cleanly.
-  const settled = useRef(active);
-  if (!settled.current && active) settled.current = active;
-  const switchKey = active === settled.current ? "" : active;
-  // a page a card or a section pushed opens here with the state it was pushed with (?state=);
-  // switching assistants drops stale state from the previous installation immediately.
-  const routeKey = `${extension}\0${ui}`;
-  const rawState = routeState !== undefined ? (routeState || undefined) : (new URLSearchParams(location.search).get("state") ?? undefined);
-  const stateOwner = useRef({ routeKey, switchKey, dropped: false });
-  if (stateOwner.current.routeKey !== routeKey) stateOwner.current = { routeKey, switchKey, dropped: false };
-  else if (stateOwner.current.switchKey !== switchKey) stateOwner.current = { routeKey, switchKey, dropped: Boolean(rawState) };
-  else if (!rawState && stateOwner.current.dropped) stateOwner.current.dropped = false;
-  const dropped = stateOwner.current.dropped;
-  const state = dropped ? undefined : rawState;
-  useEffect(() => {
-    if (!dropped) return;
-    const next = stripExtensionState();
-    if (next !== null) navigate(next, true);
-  }, [dropped, switchKey]);
-  // Dashboards (#15017): a page is titled by its own view (the hub writes the page's title there), since only a pinned
-  // page is listed; then its place's, then the product's name, never its id. Every page but the index says under its
-  // title that Persona keeps it, in the app's words at every width: the page's own words cannot pass for the app's.
-  const pages = extension === PAGES_UI;
-  const owned = pages && ui !== PAGES_INDEX;
-  const isNavPage = place?.placement === "nav_page" || (pages && ui === PAGES_INDEX) || navPages.some((p) => p.extension === extension && p.id === ui);
-  const discussion = !extension.startsWith("-") && discussionPlacement === "pinned";
-  const conversationBindingReady = discussion && isNavPage;
-  const fallbackUi = place?.fallback_ui && place.fallback_ui !== ui ? place.fallback_ui : undefined;
-  const parentUi = fallbackUi ?? navPages.find((p) => p.extension === extension && p.id !== ui)?.id;
-  const isSubpage = !isNavPage && (place?.placement === "extension_page" || place?.placement === "plugin_page" || Boolean(parentUi));
-  const goBack = useCallback(() => {
-    const previous = (history.state as { extensionBack?: unknown } | null)?.extensionBack;
-    if (typeof previous === "string" && previous.startsWith("/") && !previous.startsWith("//") && routeAt(previous) && history.length > 1) {
-      history.back();
-      return;
-    }
-    navigate(parentUi ? pageRoute(extension, parentUi) : { name: "persona" });
-  }, [extension, parentUi]);
-  // the title its view gave, for the page and assistant it was given for (this page stays mounted from one page to the next)
-  const at = `${switchKey}\0${extension}/${ui}`;
-  const [drawn, setDrawn] = useState<{ at: string; title?: string }>();
-  const onTitle = useCallback((title?: string) => setDrawn({ at, title }), [at]);
-  const viewTitle = pages && drawn?.at === at ? drawn.title : undefined;
-  const title = viewTitle || place?.title || (pages ? t("extensions-extensionslots.dashboards") : ui);
-  // the extension's name after the title, unless it only says the title again (a Dashboards page says who keeps it instead)
-  const name = owned ? undefined : nameBesideTitle(place?.extension_name, title);
-  // one heading, under which a Dashboards page adds its ownership line
-  const heading = <h1 className="min-w-0 truncate text-[14px] font-semibold text-ink">{title}</h1>;
+/** An extension's full page, with the navigation controls in their registered host. */
+export function ExtensionNavPage({ extension, ui, state, onToggleSidebar }: { extension: string; ui: string; state?: string; onToggleSidebar: () => void }) {
   const backToMain = (label: string) => (
     <Button tone="secondary" icon="home" onClick={() => navigate({ name: "persona" })}>{label}</Button>
   );
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
-        <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
-        {isSubpage && <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={goBack} />}
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-field text-ink-2">
-          <NavPageIcon
-            icon={navIcon(place?.icon ?? (pages ? "chart" : undefined))}
-            navIconUrl={place?.nav_icon_url}
-            manager={active || undefined}
-            size={14}
-            templateSize={15}
-          />
-        </span>
-        {owned ? (
-          <div className="min-w-0">
-            {heading}
-            <p className="truncate text-label text-ink-3" data-ownership-line>{t("extensions-extensionslots.kept_by_persona")}</p>
-          </div>
-        ) : (
-          heading
+    <Suspense fallback={<Loading />}>
+      <ExtensionPageViewport extension={extension} ui={ui} state={state} backToMain={backToMain}
+        renderView={(key, props) => (
+          <Suspense fallback={<Loading />}>
+            <ExtensionUI key={key} {...props} />
+          </Suspense>
         )}
-        {name && <span className="hidden min-w-0 truncate text-label text-ink-3 sm:inline">{name}</span>}
-        <span className="flex-1" />
-        {conversationBindingReady && discussionOpen && (
-          <IconButton
-            data-ui-placement={extensionConversationPlacement.id}
-            icon="chat"
-            label={t("extensions-extensionslots.side_panel_close")}
-            pressed
-            onClick={handleClose}
-          />
-        )}
-        {sidePanel && (
-          <IconButton
-            icon="sidebar"
-            label={t(panelOpen ? "extensions-extensionslots.side_panel_close" : "extensions-extensionslots.side_panel_open")}
-            pressed={panelOpen}
-            onClick={() => toggleExtensionPanel(extension, sidePanel.id, slotManager)}
-          />
-        )}
-        <IconButton icon="retry" label={t("extensions-extensionslots.redraw")} onClick={() => setN((x) => x + 1)} />
-      </header>
-      <Suspense fallback={<Loading />}>
-        <ExtensionPageViewport page={at} extension={extension} ui={ui} findPlace={findPlace} backToMain={backToMain}>
-          {({ onWide, onFullViewport, openPage, missingView }) => (
-            <Suspense fallback={<Loading />}>
-              <ExtensionUI
-                key={JSON.stringify([extension, ui, owner, switchKey, n])}
-                manager={slotManager}
-                setupOwner={active}
-                conversationBindingReady={conversationBindingReady}
-                workspace={{ navPage: isNavPage, discussion: discussion && (!place || isNavPage), installation: findPlace.installation }}
-                extension={extension}
-                ui={ui}
-                title={title}
-                bare
-                state={state}
-                webBundlePlace={place}
-                missingView={missingView}
-                onWide={onWide}
-                onFullViewport={onFullViewport}
-                remember
-                openPage={openPage}
-                onTitle={pages ? onTitle : undefined}
-              />
-            </Suspense>
-          )}
-        </ExtensionPageViewport>
-      </Suspense>
-    </div>
+      >
+        {({
+          active, slotManager, place, isSubpage, goBack, owned, pages, name, title, conversationBindingReady,
+          discussionOpen, handleClose, sidePanel, panelOpen, setN, keptByPersona, closeLabel, openLabel, redrawLabel,
+        }, content) => {
+          const heading = <h1 className="min-w-0 truncate text-[14px] font-semibold text-ink">{title}</h1>;
+          return (
+            <div className="flex h-full flex-col">
+              <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
+                <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
+                {isSubpage && <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={goBack} />}
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-field text-ink-2">
+                  <NavPageIcon
+                    icon={navIcon(place?.icon ?? (pages ? "chart" : undefined))}
+                    navIconUrl={place?.nav_icon_url}
+                    manager={active || undefined}
+                    size={14}
+                    templateSize={15}
+                  />
+                </span>
+                {owned ? (
+                  <div className="min-w-0">
+                    {heading}
+                    <p className="truncate text-label text-ink-3" data-ownership-line>{keptByPersona}</p>
+                  </div>
+                ) : (
+                  heading
+                )}
+                {name && <span className="hidden min-w-0 truncate text-label text-ink-3 sm:inline">{name}</span>}
+                <span className="flex-1" />
+                {conversationBindingReady && discussionOpen && (
+                  <IconButton
+                    data-ui-placement={extensionConversationPlacement.id}
+                    icon="chat"
+                    label={closeLabel}
+                    pressed
+                    onClick={handleClose}
+                  />
+                )}
+                {sidePanel && (
+                  <IconButton
+                    icon="sidebar"
+                    label={panelOpen ? closeLabel : openLabel}
+                    pressed={panelOpen}
+                    onClick={() => toggleExtensionPanel(extension, sidePanel.id, slotManager)}
+                  />
+                )}
+                <IconButton icon="retry" label={redrawLabel} onClick={() => setN((x) => x + 1)} />
+              </header>
+              {content}
+            </div>
+          );
+        }}
+      </ExtensionPageViewport>
+    </Suspense>
   );
 }

@@ -8,5 +8,6 @@ export function accessLost(error: unknown) {
 
 export const ExtensionVisit = createContext<{
   installation: number;
+  sensitive: boolean;
   revoke: () => void;
 } | undefined>(undefined);

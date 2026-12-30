@@ -1,6 +1,9 @@
-import { beginEphemeralChat } from "./ephemeral-chat";
+import { beginEphemeralChat, ephemeralSession, setEphemeralSession } from "./ephemeral-chat";
 import { $defs } from "../../../schema/extension/workspace.schema.json";
+import { api, credentialOwner } from "./api";
+import { accessLost } from "./extension-visit";
 import { isObject } from "./is-object";
+import { stampedHeaders } from "./manager-choice";
 import { WORKSPACE_PRESENTATIONS, type ConversationIntent } from "./extension-wire";
 import { outcome, type UIActionResult } from "./extension-ui";
 
@@ -123,6 +126,8 @@ export class ExtensionConversation {
   private readonly controller = new AbortController();
   readonly signal = this.controller.signal;
   readonly draftKey = beginEphemeralChat(this.signal);
+  private readonly owner: string;
+  private bound?: { sid: string; end: () => void };
   private onRevoked?: () => void;
   private snapshot: { draft: string; binding: ConversationBinding };
   private context?: ConversationContextSummary;
@@ -137,6 +142,7 @@ export class ExtensionConversation {
     previous?: ExtensionConversation,
     options?: ExtensionConversationOptions,
   ) {
+    this.owner = origin.owner ?? credentialOwner();
     this.onRevoked = options?.onRevoked;
     this.key = JSON.stringify([origin.owner, origin.hub, origin.manager, origin.extension, origin.installation,
       origin.ui, intent.scope, intent.object_ref, origin.visit]);
@@ -147,6 +153,40 @@ export class ExtensionConversation {
     this.context = options?.context;
     this.actions = options?.actions;
     this.returnTarget = options?.returnTarget;
+    this.bindSession(this.snapshot.binding);
+  }
+
+  /** One authenticated read or write, with a deadline set by this visit and its caller. */
+  request = async <T>(path: string, init: Parameters<typeof api>[1] = {}) => {
+    const current = () => !this.signal.aborted && !init.signal?.aborted && this.owner === credentialOwner();
+    if (!current()) throw new DOMException("Visit ended", "AbortError");
+    try {
+      const reply = await api<T>(path, {
+        ...init, headers: { ...init.headers, ...stampedHeaders(this.origin.manager) },
+        signal: init.signal ? AbortSignal.any([this.signal, init.signal]) : this.signal,
+        isAuthContextCurrent: current, skipManagerSelection: true, dedupe: false,
+      });
+      if (!current()) throw new DOMException("Visit ended", "AbortError");
+      return reply;
+    } catch (error) {
+      if (current() && accessLost(error)) this.revoke();
+      throw error;
+    }
+  };
+
+  private bindSession(binding: ConversationBinding) {
+    const sid = hasBoundConversation(binding) ? binding.sid : undefined;
+    if (sid === this.bound?.sid) return;
+    this.bound?.end();
+    this.bound = undefined;
+    if (!sid) return;
+    const controller = new AbortController();
+    const scope = { signal: controller.signal, request: this.request, manager: this.origin.manager };
+    this.bound = { sid, end: () => {
+      if (ephemeralSession(sid) === scope) setEphemeralSession(sid, null);
+      controller.abort();
+    } };
+    setEphemeralSession(sid, scope);
   }
 
   getSnapshot = () => this.snapshot;
@@ -187,6 +227,8 @@ export class ExtensionConversation {
   dispose = () => {
     if (this.signal.aborted) return;
     ++this.generation;
+    this.bound?.end();
+    this.bound = undefined;
     this.controller.abort();
     this.actions = this.context = this.returnTarget = this.onRevoked = undefined;
     this.snapshot = { binding: { status: "revoked" }, draft: "" };
@@ -204,6 +246,7 @@ export class ExtensionConversation {
     if (this.signal.aborted) return;
     if (binding.status === "revoked") return this.revoke();
     ++this.generation;
+    this.bindSession(binding);
     this.update({ binding });
   };
 

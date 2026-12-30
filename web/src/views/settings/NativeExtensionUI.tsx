@@ -112,7 +112,7 @@ export function NativeExtensionUI({ openPage, readRememberedState, ...props }: P
   if (unavailable) return props.legacy({ ...props, openPage });
   if (!manager) return props.placeholder ?? <Loading />;
   // only the first page has a last view (ExtensionUI's `remember`)
-  return <>{stack.map((page, index) => workspace && index !== stack.length - 1 ? null : <div key={page.key} hidden={index !== stack.length - 1}>
+  return <>{stack.map((page, index) => workspace?.sensitive && index !== stack.length - 1 ? null : <div key={page.key} hidden={index !== stack.length - 1}>
     <ConnectedPage
       {...props}
       placeholder={index ? undefined : props.placeholder}

@@ -1,4 +1,5 @@
 import { deletedConversationID, onConversationDeleted } from "./conversation-deleted";
+import { ephemeralSession, onEphemeralSessionChange } from "./ephemeral-chat";
 // What the web knows about the assistant's cards in a conversation (docs/assistant/assistant-views.md "Persistent submission" and "Live cards"):
 // the live cards (view_show / view_update, by version), the answers given from any card on any device (by revision),
 // and which text blocks the hub has registered (only those take an answer). It comes from the feed's snapshot (views,
@@ -118,7 +119,7 @@ function patchConversation(conversation: string, f: (c: ConversationCards) => Co
 
 /** A live card, unless one as new or newer is here. */
 export function applyView(conversation: string, v: AssistantView | undefined) {
-  if (deletedConversationID(conversation)) return;
+  if (deletedConversationID(conversation) || ephemeralSession(conversation) === null) return;
   if (!conversation || !v?.id || typeof v.version !== "number") return;
   if (v.conversation && v.conversation !== conversation) return;
   patchConversation(conversation, (c) => {
@@ -130,7 +131,7 @@ export function applyView(conversation: string, v: AssistantView | undefined) {
 
 /** An answer, unless the one here has a later revision; the draft's submit for it is over. */
 export function applyAction(conversation: string, a: ViewAction | undefined) {
-  if (deletedConversationID(conversation)) return;
+  if (deletedConversationID(conversation) || ephemeralSession(conversation) === null) return;
   if (!conversation || !a?.key || !a.client_msg_id) return;
   patchConversation(conversation, (c) => {
     const old = c.actions[a.key];
@@ -145,7 +146,7 @@ export function applyAction(conversation: string, a: ViewAction | undefined) {
 }
 
 export function applyBlock(conversation: string, key: string | undefined) {
-  if (deletedConversationID(conversation)) return;
+  if (deletedConversationID(conversation) || ephemeralSession(conversation) === null) return;
   if (!conversation || !key) return;
   patchConversation(conversation, (c) => (c.blocks[key] ? c : { ...c, blocks: { ...c.blocks, [key]: true } }));
 }
@@ -168,12 +169,18 @@ export function clearConversationCardSnapshot(conversation: string) {
 export const actionsPath = (conversation: string, key: CardKey) => `/assistant/conversations/${enc(conversation)}/views/${enc(key)}/actions`;
 
 // The events (docs/assistant/assistant-views.md): each names its conversation.
-onHubEvent("assistant_view", (m) => applyView(String(m.conversation ?? ""), m.view as AssistantView | undefined));
-onHubEvent("assistant_view_action", (m) => applyAction(String(m.conversation ?? ""), m.action as ViewAction | undefined));
-onHubEvent("assistant_view_block", (m) => applyBlock(String(m.conversation ?? ""), typeof m.key === "string" ? m.key : undefined));
+function onSharedCardEvent(type: string, apply: (conversation: string, m: Record<string, unknown>) => void) {
+  onHubEvent(type, (m) => {
+    const conversation = String(m.conversation ?? "");
+    if (ephemeralSession(conversation) === undefined) apply(conversation, m);
+  });
+}
+onSharedCardEvent("assistant_view", (conversation, m) => applyView(conversation, m.view as AssistantView | undefined));
+onSharedCardEvent("assistant_view_action", (conversation, m) => applyAction(conversation, m.action as ViewAction | undefined));
+onSharedCardEvent("assistant_view_block", (conversation, m) => applyBlock(conversation, typeof m.key === "string" ? m.key : undefined));
 onHubEvent("assistant_feed", (m) => {
   const it = m.item as { conversation?: string; kind?: string; body?: { view?: AssistantView } } | undefined;
-  if (it?.kind === "view" && it.conversation) applyView(it.conversation, it.body?.view);
+  if (it?.kind === "view" && it.conversation && ephemeralSession(it.conversation) === undefined) applyView(it.conversation, it.body?.view);
 });
 onHubEvent("hello", (m) => {
   const self = (m.mesh as { hubs?: { hub_id?: string; self?: boolean }[] } | undefined)?.hubs?.find((h) => h.self)?.hub_id;
@@ -188,9 +195,11 @@ export function resetCards(hub = "") {
 
 onCredentialChange(() => { cardsEpoch++; resetCards(); });
 
-onConversationDeleted((_mid, sid) => {
+function clearConversationCards(sid: string) {
   const conversations = { ...st.conversations };
   delete conversations[sid];
   const drafts = Object.fromEntries(Object.entries(st.drafts).filter(([key]) => key.split("\u0000")[1] !== sid));
   set({ ...st, conversations, drafts });
-});
+}
+onConversationDeleted((_mid, sid) => clearConversationCards(sid));
+onEphemeralSessionChange(clearConversationCards);

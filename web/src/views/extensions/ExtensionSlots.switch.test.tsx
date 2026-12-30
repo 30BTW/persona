@@ -35,10 +35,11 @@ const slotState = vi.hoisted(() => ({
 }));
 
 vi.mock("../../lib/extension-slots", () => ({
-  useExtensionPlaceLookup: (manager?: string) => (extension: string, id: string) => {
-    const key = manager ?? "home";
-    return (slotState.placesByManager[key] ?? []).find((p) => p.extension === extension && p.id === id);
-  },
+  useExtensionPlaceLookup: (manager?: string) => Object.assign(
+    (extension: string, id: string) => (slotState.placesByManager[manager ?? "home"] ?? [])
+      .find((p) => p.extension === extension && p.id === id),
+    { installation: 1, rediscovering: false },
+  ),
   useExtensionSlot: () => [],
   useExtensionPlacesLoaded: () => true,
   hasSlots: () => true,

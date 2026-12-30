@@ -37,32 +37,9 @@ function bindingOf(reply: Reply): ConversationBinding {
   throw new Error("Invalid conversation binding");
 }
 
-/** A bound transcript never joins another visit's reads, including a rapid A → B → A. */
-function visitRequest(page: ExtensionConversation) {
-  const { signal, origin } = page;
-  const owner = origin.owner ?? credentialOwner();
-  const current = () => !signal.aborted && owner === credentialOwner();
-  return async function request<T>(path: string, init: Parameters<typeof api>[1] = {}) {
-    if (!current()) throw new DOMException("Visit ended", "AbortError");
-    try {
-      const reply = await api<T>(path, {
-        ...init, headers: { ...init.headers, ...stampedHeaders(origin.manager) },
-        signal: init.signal ? AbortSignal.any([signal, init.signal]) : signal,
-        isAuthContextCurrent: current, skipManagerSelection: true, dedupe: false,
-      });
-      if (!current()) throw new DOMException("Visit ended", "AbortError");
-      return reply;
-    } catch (error) {
-      if (current() && accessLost(error)) page.revoke();
-      throw error;
-    }
-  };
-}
-
 /** The mounted composer owns recovery, and its visit signal fences queued dispatches. */
 export function createEphemeralChat(page: ExtensionConversation, onUncertain: () => void): EphemeralChat {
-  const { draftKey, signal } = page;
-  const request = visitRequest(page);
+  const { draftKey, signal, request } = page;
   function send(mid: string, sid: string, id: string, payload: object) {
     return inSendOrder(draftKey, async function post() {
       if (signal.aborted) return false;

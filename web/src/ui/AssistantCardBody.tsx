@@ -7,6 +7,7 @@ import { assistantView, cardText } from "../lib/assistant-view";
 import { assistantCardSummary, blockKey, blockOf, cardKnown, cardTooLarge, checkCard, openTarget, requiresOpenConfirmation } from "../lib/assistant-blocks";
 import { hasHtml, HTML_BRIDGE_FEATURE } from "../lib/assistant-html";
 import { conversationCards, draftKey, submitAction, updateDraft, useCards, type CardDraft } from "../lib/assistant-views";
+import { ephemeralSession } from "../lib/ephemeral-chat";
 import type { AssistantView, ViewAction } from "../lib/extension-wire";
 import { fieldValues, readView, withoutLeadingStatus, type UIAction, type UIItem, type UIView } from "../lib/extension-ui";
 import { numberProblem } from "../lib/extension-ui-presentation";
@@ -294,13 +295,14 @@ export function CardBody({
   const intelligentUI = intelligentUIOverride ?? storeIntelligentUI;
 
   const keyed = !!conversation && !!cardKey;
+  const visit = ephemeralSession(conversation);
   const registered = useCards((s) => keyed && (source === "live" || !!conversationCards(conversation, s).blocks[cardKey]));
   const answer: ViewAction | undefined = useCards((s) => (keyed ? conversationCards(conversation, s).actions[cardKey] : undefined));
   const stored = useCards((s) => (keyed ? s.drafts[draftKey(conversation, cardKey, s.hub)] : undefined));
   // a card without a key (an agent's chat, a block not told apart) keeps its draft here
   const [own, setOwn] = useState<CardDraft>(NO_DRAFT);
   const draft = keyed ? (stored ?? NO_DRAFT) : own;
-  const patch = (f: (d: CardDraft) => CardDraft) => (keyed ? updateDraft(conversation, cardKey, f) : setOwn(f));
+  const patch = (f: (d: CardDraft) => CardDraft) => (keyed ? updateDraft(conversation, cardKey, f, visit) : setOwn(f));
   const [asking, setAsking] = useState<Asking | null>(null);
   const [compactExpanded, setCompactExpanded] = useState(false);
 
@@ -443,7 +445,7 @@ export function CardBody({
   };
 
   const send = async (x: Asking, confirmed: boolean) => {
-    const out = await submitAction(conversation, cardKey, { action: x.action.id, page: x.page, values: x.values, expectedVersion: x.version, confirmed });
+    const out = await submitAction(conversation, cardKey, { action: x.action.id, page: x.page, values: x.values, expectedVersion: x.version, confirmed }, visit);
     if (out === "changed") toast(t("ui-assistantcard.changed_toast"));
     if (out === "answered_elsewhere") toast(t("ui-assistantcard.elsewhere"));
   };

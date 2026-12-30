@@ -3,6 +3,7 @@
 // lib/assistant-view-store.ts, which the first screen loads and this file re-exports; only the cards' bodies (lazy
 // chunks) call what is here.
 import { ApiError, api, credentialOwner } from "./api";
+import { currentEphemeralSession, ephemeralSession } from "./ephemeral-chat";
 import { uuid } from "./format";
 import type { ViewAction, ViewActionInput, ViewChangedError } from "./extension-wire";
 import { actionsPath, applyAction, applyView, cardsEpoch, conversationCards, draftKey, set, st, type CardDraft, type CardKey, type Sending } from "./assistant-view-store";
@@ -33,7 +34,8 @@ export function getDraft(conversation: string, key: CardKey): CardDraft | undefi
   return st.drafts[draftKey(conversation, key)];
 }
 
-export function updateDraft(conversation: string, key: CardKey, f: (d: CardDraft) => CardDraft) {
+export function updateDraft(conversation: string, key: CardKey, f: (d: CardDraft) => CardDraft, visit = ephemeralSession(conversation)) {
+  if (!currentEphemeralSession(conversation, visit)) return;
   const k = draftKey(conversation, key);
   set({ ...st, drafts: { ...st.drafts, [k]: f(st.drafts[k] ?? { values: {}, stack: [] }) } });
 }
@@ -53,9 +55,12 @@ export type SubmitOutcome = "sent" | "answered_elsewhere" | "changed" | "failed"
  * Submits a reply action at the version the user saw. The same request again ("Retry" after a failure) keeps its
  * client_msg_id, so the hub answers with the record it has instead of a second message.
  */
-export async function submitAction(conversation: string, key: CardKey, req: Omit<Sending, "clientMsgId" | "inFlight">): Promise<SubmitOutcome> {
+export async function submitAction(conversation: string, key: CardKey, req: Omit<Sending, "clientMsgId" | "inFlight">,
+  visit = ephemeralSession(conversation)): Promise<SubmitOutcome> {
   credentialOwner();
   const epoch = cardsEpoch;
+  const current = () => epoch === cardsEpoch && currentEphemeralSession(conversation, visit);
+  if (!current()) return "failed";
   const d = getDraft(conversation, key);
   if (d?.sending?.inFlight) return "busy";
   if (conversationCards(conversation).actions[key]) return "answered_elsewhere";
@@ -76,13 +81,14 @@ export async function submitAction(conversation: string, key: CardKey, req: Omit
     ...(req.confirmed ? { confirmed: true } : {}),
   };
   try {
-    const res = await api<{ action?: ViewAction }>(actionsPath(conversation, key), { method: "POST", json });
-    if (epoch !== cardsEpoch) return "failed";
+    const request = visit?.request ?? api;
+    const res = await request<{ action?: ViewAction }>(actionsPath(conversation, key), { method: "POST", json, signal: visit?.signal });
+    if (!current()) return "failed";
     if (res.action) applyAction(conversation, res.action);
     updateDraft(conversation, key, (x) => ({ ...x, sending: undefined, changed: false }));
     return "sent";
   } catch (e) {
-    if (epoch !== cardsEpoch) return "failed";
+    if (!current()) return "failed";
     return failed(conversation, key, e);
   }
 }

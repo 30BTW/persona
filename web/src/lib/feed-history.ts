@@ -7,6 +7,8 @@ import { timeNs } from "./times";
 export async function readEarlierFeed(conversation: string, endpoint: string, tail: FeedTail, earlier: { through: number }, deps: {
   floor: bigint | undefined;
   current: () => boolean;
+  request: typeof api;
+  signal?: AbortSignal;
   revision: () => number;
   apply: (page: FeedPage, readingAt: number, heldItems?: readonly FeedItem[]) => void;
   refresh: (clearFloor?: string) => void;
@@ -17,7 +19,7 @@ export async function readEarlierFeed(conversation: string, endpoint: string, ta
     while (tail.older && !(tail.oldest !== undefined && tail.oldest < earlier.through) && deps.current()) {
       const cursor = tail.older;
       const readingAt = deps.revision();
-      const page = await api<FeedPage>(`${endpoint}?older_cursor=${enc(cursor)}&plans=ref${feedMetaQuery(tail.manager)}`, { headers });
+      const page = await deps.request<FeedPage>(`${endpoint}?older_cursor=${enc(cursor)}&plans=ref${feedMetaQuery(tail.manager)}`, { headers, signal: deps.signal });
       if (!deps.current()) return;
       if (timeNs(page.clear_floor_at) !== (deps.floor ?? null)) {
         deps.refresh(page.clear_floor_at);

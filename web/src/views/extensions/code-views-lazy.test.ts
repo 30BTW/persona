@@ -21,9 +21,11 @@ describe("the first screen's extension files", () => {
 
   it("ExtensionSlots loads the extension page on demand", () => {
     const source = read("./ExtensionSlots.tsx");
+    const viewport = read("./ExtensionPageViewport.tsx");
     // the cards and the sections (ExtensionPlaces.tsx, loaded with their pages) draw ExtensionSlots' ExtensionUI
     const places = read("./ExtensionPlaces.tsx");
     expect(staticImports(source)).not.toContain("../settings/ExtensionView");
+    expect(staticImports(viewport)).not.toContain("../settings/ExtensionView");
     expect(staticImports(places)).not.toContain("../settings/ExtensionView");
     expect(source).toMatch(/import\(\s*["']\.\.\/settings\/ExtensionView["']\s*\)/);
     // The page, a card and a section each wait under their own Suspense with the Loading fallback, not App's.
@@ -38,8 +40,8 @@ describe("the first screen's extension files", () => {
     ].map((match) => match[0]);
     expect(boundaries).toHaveLength(3);
     // source order: ExtensionNavPage's full page, an Overview card, a MachineSection
-    expect(boundaries[0]).toContain("manager={slotManager}");
-    expect(boundaries[0]).toContain("setupOwner={active}");
+    expect(boundaries[0]).toContain("{...props}");
+    expect(viewport).toMatch(/renderView\([\s\S]*?manager: slotManager, setupOwner: active/);
     expect(boundaries[0]).not.toContain("<OwnerScope");
     expect(boundaries[1]).toContain("manager={manager}");
     expect(boundaries[1]).not.toContain("<OwnerScope");
