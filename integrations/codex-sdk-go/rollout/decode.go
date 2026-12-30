@@ -1,14 +1,16 @@
 package rollout
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
 // envelope is the outer line shape. Some writers add "ordinal" next to
 // timestamp/type.
 type envelope struct {
-	Timestamp time.Time       `json:"timestamp"`
+	Timestamp json.RawMessage `json:"timestamp"`
 	Type      string          `json:"type"`
 	Ordinal   int64           `json:"ordinal"`
 	Payload   json.RawMessage `json:"payload"`
@@ -23,19 +25,23 @@ func Decode(line []byte, offset int64) (*Event, error) {
 	if err := json.Unmarshal(line, &env); err != nil {
 		return nil, err
 	}
+	if isJSONNull(line) {
+		return nil, errors.New("rollout: line must be a JSON object")
+	}
 	ev := &Event{
 		Offset:    offset,
-		Timestamp: env.Timestamp,
+		Timestamp: parseOptionalTimestamp(env.Timestamp),
 		Type:      env.Type,
 		Ordinal:   env.Ordinal,
 		Payload:   env.Payload,
 	}
-	if len(env.Payload) == 0 || string(env.Payload) == "null" {
+	trimmedPayload := trimJSONSpace(env.Payload)
+	if len(trimmedPayload) == 0 || bytes.Equal(trimmedPayload, []byte("null")) {
 		// Some records (world_state) carry fields at the outer level or no
 		// payload at all; the envelope itself is still a valid event.
 		return ev, nil
 	}
-	if err := decodePayload(ev, env.Payload); err != nil {
+	if err := decodePayload(ev, trimmedPayload); err != nil {
 		// A payload shape this version cannot model must not lose the event:
 		// the raw payload is retained and the typed fields stay zero.
 		return ev, nil
@@ -43,37 +49,126 @@ func Decode(line []byte, offset int64) (*Event, error) {
 	return ev, nil
 }
 
-func decodePayload(ev *Event, raw json.RawMessage) error {
-	var head struct {
-		Type string `json:"type"`
+// trimJSONSpace trims only RFC 8259 JSON whitespace (space, tab, LF, CR).
+func trimJSONSpace(b []byte) []byte {
+	return bytes.Trim(b, " \t\n\r")
+}
+
+func isJSONNull(b []byte) bool {
+	return bytes.Equal(trimJSONSpace(b), []byte("null"))
+}
+
+func parseOptionalTimestamp(raw json.RawMessage) time.Time {
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return time.Time{}
 	}
-	if err := json.Unmarshal(raw, &head); err != nil {
+	var ts time.Time
+	if err := json.Unmarshal(trimmed, &ts); err == nil {
+		return ts
+	}
+	return time.Time{}
+}
+
+func unmarshalItem(raw []byte) (Item, error) {
+	var it Item
+	if err := json.Unmarshal(raw, &it); err == nil {
+		return it, nil
+	}
+	var fallback struct {
+		Type json.RawMessage `json:"type"`
+		Item
+	}
+	if err := json.Unmarshal(raw, &fallback); err != nil {
+		return Item{}, err
+	}
+	return fallback.Item, nil
+}
+
+func unmarshalMessageEvent(raw []byte) (MessageEvent, error) {
+	var m MessageEvent
+	if err := json.Unmarshal(raw, &m); err == nil {
+		return m, nil
+	}
+	var fallback struct {
+		Type json.RawMessage `json:"type"`
+		Item json.RawMessage `json:"item"`
+		MessageEvent
+	}
+	if err := json.Unmarshal(raw, &fallback); err != nil {
+		return MessageEvent{}, err
+	}
+	m = fallback.MessageEvent
+	if len(fallback.Type) > 0 {
+		var s string
+		if json.Unmarshal(fallback.Type, &s) == nil {
+			m.Type = s
+		}
+	}
+	if trimmedItem := trimJSONSpace(fallback.Item); len(trimmedItem) > 0 && !bytes.Equal(trimmedItem, []byte("null")) {
+		it, err := unmarshalItem(trimmedItem)
+		if err != nil {
+			return MessageEvent{}, err
+		}
+		m.Item = &it
+	}
+	return m, nil
+}
+
+func decodePayload(ev *Event, raw json.RawMessage) error {
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("rollout: payload must be a JSON object")
+	}
+	var head struct {
+		Type json.RawMessage `json:"type"`
+	}
+	if err := json.Unmarshal(trimmed, &head); err != nil {
 		return err
 	}
-	ev.PayloadType = head.Type
+	if len(head.Type) > 0 {
+		var payloadType string
+		if err := json.Unmarshal(head.Type, &payloadType); err == nil {
+			ev.PayloadType = payloadType
+		}
+	}
 
 	switch ev.Type {
 	case TypeSessionMeta:
-		var m SessionMeta
-		if err := json.Unmarshal(raw, &m); err != nil {
+		var rawMeta struct {
+			ID         string          `json:"id"`
+			SessionID  string          `json:"session_id"`
+			Cwd        string          `json:"cwd"`
+			CLIVersion string          `json:"cli_version"`
+			Originator string          `json:"originator"`
+			Timestamp  json.RawMessage `json:"timestamp"`
+		}
+		if err := json.Unmarshal(trimmed, &rawMeta); err != nil {
 			return err
 		}
-		ev.Session = &m
+		ev.Session = &SessionMeta{
+			ID:         rawMeta.ID,
+			SessionID:  rawMeta.SessionID,
+			Cwd:        rawMeta.Cwd,
+			CLIVersion: rawMeta.CLIVersion,
+			Originator: rawMeta.Originator,
+			Timestamp:  parseOptionalTimestamp(rawMeta.Timestamp),
+		}
 	case TypeTurnContext:
 		var c TurnContext
-		if err := json.Unmarshal(raw, &c); err != nil {
+		if err := json.Unmarshal(trimmed, &c); err != nil {
 			return err
 		}
 		ev.Context = &c
 	case TypeTokenUsage:
 		var u UsageRecord
-		if err := json.Unmarshal(raw, &u); err != nil {
+		if err := json.Unmarshal(trimmed, &u); err != nil {
 			return err
 		}
 		ev.UsageRecord = &u
 	case TypeHistoryMutation:
 		var hm HistoryMutation
-		if err := json.Unmarshal(raw, &hm); err != nil {
+		if err := json.Unmarshal(trimmed, &hm); err != nil {
 			return err
 		}
 		for i := range hm.DisplayCompletions {
@@ -86,36 +181,23 @@ func decodePayload(ev *Event, raw json.RawMessage) error {
 		}
 		ev.HistoryMutation = &hm
 	case TypeResponseItem:
-		var it Item
-		if err := json.Unmarshal(raw, &it); err != nil {
+		it, err := unmarshalItem(trimmed)
+		if err != nil {
 			return err
 		}
 		hydrateItem(&it)
 		ev.Item = &it
 	case TypeEventMsg:
-		switch head.Type {
-		case PayloadItemCompleted, PayloadItemStarted:
-			var m MessageEvent
-			if err := json.Unmarshal(raw, &m); err != nil {
-				return err
-			}
-			if m.Item != nil {
-				hydrateItem(m.Item)
-			}
-			ev.Message = &m
+		m, err := unmarshalMessageEvent(trimmed)
+		if err != nil {
+			return err
+		}
+		if m.Item != nil {
+			hydrateItem(m.Item)
+		}
+		ev.Message = &m
+		if ev.PayloadType == PayloadItemCompleted || ev.PayloadType == PayloadItemStarted {
 			ev.Item = m.Item
-		case PayloadTokenCount:
-			var m MessageEvent
-			if err := json.Unmarshal(raw, &m); err != nil {
-				return err
-			}
-			ev.Message = &m
-		default:
-			var m MessageEvent
-			if err := json.Unmarshal(raw, &m); err != nil {
-				return err
-			}
-			ev.Message = &m
 		}
 	}
 	return nil

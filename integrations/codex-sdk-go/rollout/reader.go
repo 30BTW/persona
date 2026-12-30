@@ -1,6 +1,7 @@
 package rollout
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -9,9 +10,15 @@ import (
 	"github.com/nwverse/persona/integrations/codex-sdk-go/internal/jsonline"
 )
 
-// ErrTruncated is returned by Read when a line fails to decode. The line is
-// still consumed (its bytes are skipped) so a scan can continue; callers that
-// want strict handling can use Decode directly on the returned raw line.
+// ErrPartialLine is returned by Reader.Next and Reader.ReadRaw when trailing
+// bytes lack a terminating newline. The fragment stays buffered and Offset
+// remains at its first byte so a later call succeeds once the line completes.
+var ErrPartialLine = jsonline.ErrPartialLine
+
+// ErrMalformedLine is returned by Reader.Next and ReadAll when a complete line
+// fails to decode. In Reader.Next the line is still consumed (its bytes are
+// skipped) so a scan can continue; callers that want strict handling can use
+// ReadRaw and Decode directly.
 var ErrMalformedLine = errors.New("rollout: malformed JSON line")
 
 // Cursor is the resumable position of a Reader. It is safe to persist as
@@ -64,9 +71,10 @@ func (r *Reader) Offset() int64 { return r.jl.Offset() }
 // Cursor returns the resumable cursor.
 func (r *Reader) Cursor() Cursor { return Cursor{Offset: r.Offset()} }
 
-// PartialLine returns the undecoded unterminated trailing fragment, or nil.
-// It lets callers detect a line in progress (for example to wait and retry).
-func (r *Reader) PartialLine() []byte { return r.jl.Partial() }
+// PartialLine returns a copy of the undecoded unterminated trailing fragment,
+// or nil. It lets callers detect a line in progress (for example to wait and
+// retry) without aliasing the reader's internal buffer.
+func (r *Reader) PartialLine() []byte { return bytes.Clone(r.jl.Partial()) }
 
 // Close releases the file handle.
 func (r *Reader) Close() error { return r.file.Close() }
@@ -87,19 +95,19 @@ func (r *Reader) Next() (*Event, error) {
 	offset := r.jl.LastStart()
 	ev, err := Decode(line, offset)
 	if err != nil {
-		return nil, fmt.Errorf("%w at offset %d: %v", ErrMalformedLine, offset, err)
+		return nil, fmt.Errorf("%w at offset %d: %w", ErrMalformedLine, offset, err)
 	}
 	return ev, nil
 }
 
-// ReadRaw returns the next complete raw line and its start offset without
-// decoding. It is useful for byte-exact tailing and custom parsers.
+// ReadRaw returns a copy of the next complete raw line and its start offset
+// without decoding. It is useful for byte-exact tailing and custom parsers.
 func (r *Reader) ReadRaw() (line []byte, offset int64, err error) {
 	line, err = r.jl.Next()
 	if err != nil {
 		return nil, r.jl.Offset(), err
 	}
-	return line, r.jl.LastStart(), nil
+	return bytes.Clone(line), r.jl.LastStart(), nil
 }
 
 // ReadAll decodes every complete line of a closed file from the reader's
@@ -124,7 +132,7 @@ func ReadAll(path string) ([]*Event, error) {
 		offset := r.jl.LastStart()
 		ev, derr := Decode(line, offset)
 		if derr != nil {
-			return events, fmt.Errorf("%w at offset %d: %v", ErrMalformedLine, offset, derr)
+			return events, fmt.Errorf("%w at offset %d: %w", ErrMalformedLine, offset, derr)
 		}
 		events = append(events, ev)
 	}

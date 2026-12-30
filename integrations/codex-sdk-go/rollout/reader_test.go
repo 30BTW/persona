@@ -1,14 +1,19 @@
 package rollout
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/integrations/codex-sdk-go/internal/jsonline"
+	"pgregory.net/rapid"
 )
 
 const sampleRollout = `{"timestamp":"2026-01-01T00:00:00.725Z","ordinal":0,"type":"session_meta","payload":{"id":"11111111-1111-4111-8111-111111111111","cwd":"/work/demo","cli_version":"0.163.0","originator":"codex"}}
@@ -269,4 +274,292 @@ func TestIncrementalTailResumesAfterCleanEOF(t *testing.T) {
 	if ev.Offset != int64(len(firstLine)) {
 		t.Fatalf("second ev offset = %d, want %d", ev.Offset, len(firstLine))
 	}
+}
+
+func TestDecodeRejectsNonObjectJSONLines(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+	}{
+		{name: "null", line: "null"},
+		{name: "padded_null", line: "  null \t "},
+		{name: "array", line: "[1,2,3]"},
+		{name: "string", line: `"hello"`},
+		{name: "number", line: "42"},
+		{name: "bool", line: "true"},
+		{name: "empty", line: ""},
+		{name: "whitespace", line: "   \t  "},
+		{name: "vertical_tab_before_object", line: "\v{\"type\":\"event_msg\"}"},
+		{name: "form_feed_before_object", line: "\f{\"type\":\"event_msg\"}"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev, err := Decode([]byte(tc.line), 10)
+			if err == nil {
+				t.Fatalf("Decode(%q) = %+v, want error", tc.line, ev)
+			}
+		})
+	}
+
+	// Reader.Next and ReadAll must surface ErrMalformedLine on a null line
+	// and preserve underlying JSON syntax/type errors via %w.
+	path := writeRollout(t, "null\n"+`{"type":"session_meta","payload":{"id":"ok"}}`+"\nnot json\n[1,2]\n")
+	r, err := NewReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	if _, err := r.Next(); !errors.Is(err, ErrMalformedLine) {
+		t.Fatalf("Next on null line err = %v, want ErrMalformedLine", err)
+	}
+	ev, err := r.Next()
+	if err != nil || ev.SessionID() != "ok" {
+		t.Fatalf("Next after null line = (%+v, %v), want session ok", ev, err)
+	}
+	_, err = r.Next()
+	if !errors.Is(err, ErrMalformedLine) {
+		t.Fatalf("Next on syntax error err = %v, want ErrMalformedLine", err)
+	}
+	var syntaxErr *json.SyntaxError
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("Next malformed err = %v, want wrapped *json.SyntaxError", err)
+	}
+	_, err = r.Next()
+	if !errors.Is(err, ErrMalformedLine) {
+		t.Fatalf("Next on array line err = %v, want ErrMalformedLine", err)
+	}
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) {
+		t.Fatalf("Next array err = %v, want wrapped *json.UnmarshalTypeError", err)
+	}
+
+	if _, err := ReadAll(writeRollout(t, "null\n")); !errors.Is(err, ErrMalformedLine) {
+		t.Fatalf("ReadAll on null line err = %v, want ErrMalformedLine", err)
+	}
+	if _, err := ReadAll(writeRollout(t, "not json\n")); !errors.Is(err, ErrMalformedLine) || !errors.As(err, &syntaxErr) {
+		t.Fatalf("ReadAll on syntax error err = %v, want ErrMalformedLine wrapping *json.SyntaxError", err)
+	}
+}
+
+func TestDecodeToleratesAbsentAndUnparseableTimestamps(t *testing.T) {
+	t.Run("envelope_unparseable_timestamps_zero_without_dropping_event", func(t *testing.T) {
+		for _, ts := range []string{`""`, `"not-a-timestamp"`, `1700000000`, `null`, `{}`} {
+			line := fmt.Sprintf(`{"timestamp":%s,"type":"event_msg","payload":{"type":"agent_message","message":"kept"}}`, ts)
+			ev, err := Decode([]byte(line), 7)
+			if err != nil {
+				t.Fatalf("Decode with timestamp=%s failed: %v", ts, err)
+			}
+			if !ev.Timestamp.IsZero() {
+				t.Fatalf("timestamp=%s produced non-zero Timestamp=%v", ts, ev.Timestamp)
+			}
+			if ev.Message == nil || ev.Message.Message != "kept" {
+				t.Fatalf("timestamp=%s dropped message: %+v", ts, ev)
+			}
+		}
+	})
+
+	t.Run("envelope_valid_rfc3339_preserved", func(t *testing.T) {
+		line := `{"timestamp":"2026-01-01T00:00:00.725Z","type":"event_msg","payload":{"type":"agent_message","message":"ok"}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode valid timestamp: %v", err)
+		}
+		want := time.Date(2026, 1, 1, 0, 0, 0, 725_000_000, time.UTC)
+		if !ev.Timestamp.Equal(want) {
+			t.Fatalf("Timestamp = %v, want %v", ev.Timestamp, want)
+		}
+	})
+
+	t.Run("session_meta_unparseable_timestamp_and_non_string_payload_type", func(t *testing.T) {
+		line := `{"timestamp":"bad","type":"session_meta","payload":{"id":"sess-1","cwd":"/repo","timestamp":"","type":123}}`
+		ev, err := Decode([]byte(line), 0)
+		if err != nil {
+			t.Fatalf("Decode session_meta: %v", err)
+		}
+		if ev.Session == nil || ev.Session.ID != "sess-1" || ev.Session.Cwd != "/repo" {
+			t.Fatalf("ev.Session = %+v, want id=sess-1 cwd=/repo", ev.Session)
+		}
+		if !ev.Session.Timestamp.IsZero() || !ev.Timestamp.IsZero() {
+			t.Fatalf("expected zero timestamps, got env=%v session=%v", ev.Timestamp, ev.Session.Timestamp)
+		}
+		if ev.PayloadType != "" {
+			t.Fatalf("non-string payload type should leave PayloadType empty, got %q", ev.PayloadType)
+		}
+	})
+
+	t.Run("non_string_payload_type_preserves_event_msg_and_response_item", func(t *testing.T) {
+		msgLine := `{"type":"event_msg","payload":{"type":123,"message":"kept","turn_id":"t-1"}}`
+		ev, err := Decode([]byte(msgLine), 0)
+		if err != nil {
+			t.Fatalf("Decode event_msg: %v", err)
+		}
+		if ev.PayloadType != "" {
+			t.Fatalf("event_msg PayloadType = %q, want empty", ev.PayloadType)
+		}
+		if ev.Message == nil || ev.Message.Message != "kept" || ev.Message.TurnID != "t-1" {
+			t.Fatalf("event_msg dropped Message on non-string type: %+v", ev)
+		}
+
+		itemLine := `{"type":"response_item","payload":{"type":123,"role":"assistant","content":[{"type":"text","text":"kept item"}]}}`
+		ev, err = Decode([]byte(itemLine), 0)
+		if err != nil {
+			t.Fatalf("Decode response_item: %v", err)
+		}
+		if ev.PayloadType != "" {
+			t.Fatalf("response_item PayloadType = %q, want empty", ev.PayloadType)
+		}
+		if ev.Item == nil || ev.Item.Role != "assistant" || ev.Item.TextContent() != "kept item" {
+			t.Fatalf("response_item dropped Item on non-string type: %+v", ev)
+		}
+
+		nestedLine := `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":123,"role":"assistant","content":[{"type":"text","text":"nested kept"}]}}}`
+		ev, err = Decode([]byte(nestedLine), 0)
+		if err != nil {
+			t.Fatalf("Decode nested item_completed: %v", err)
+		}
+		if ev.PayloadType != PayloadItemCompleted || ev.Message == nil || ev.Item == nil || ev.Item.TextContent() != "nested kept" {
+			t.Fatalf("nested item_completed dropped Item on non-string item.type: %+v", ev)
+		}
+
+		badNestedLine := `{"type":"event_msg","payload":{"type":"item_completed","item":"not-an-object"}}`
+		ev, err = Decode([]byte(badNestedLine), 0)
+		if err != nil {
+			t.Fatalf("Decode bad nested item_completed: %v", err)
+		}
+		if ev.Message != nil || ev.Item != nil || len(ev.Payload) == 0 {
+			t.Fatalf("bad nested item_completed should fail closed on typed fields and retain raw payload: %+v", ev)
+		}
+	})
+
+	t.Run("non_object_payload_retains_raw_without_panicking", func(t *testing.T) {
+		for _, payload := range []string{`null`, `  null  `, `[1,2]`, `"raw"`, `42`} {
+			line := fmt.Sprintf(`{"type":"response_item","payload":%s}`, payload)
+			ev, err := Decode([]byte(line), 0)
+			if err != nil {
+				t.Fatalf("Decode payload=%s failed: %v", payload, err)
+			}
+			if ev.Item != nil {
+				t.Fatalf("payload=%s unexpectedly populated ev.Item: %+v", payload, ev.Item)
+			}
+			if len(ev.Payload) == 0 {
+				t.Fatalf("payload=%s lost raw payload", payload)
+			}
+		}
+	})
+}
+
+func TestReaderClonesRawAndPartialSlicesAcrossCompaction(t *testing.T) {
+	// Build >128 KiB of lines so jsonline.Reader fills and compacts its 64 KiB buffer multiple times.
+	var buf bytes.Buffer
+	const numLines = 400
+	want := make([]string, numLines)
+	for i := range numLines {
+		line := fmt.Sprintf(`{"type":"event_msg","ordinal":%d,"payload":{"type":"agent_message","message":"%04d-%s"}}`,
+			i, i, strings.Repeat("x", 320))
+		want[i] = line
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+	}
+
+	path := writeRollout(t, buf.String())
+	r, err := NewReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	// Retain returned ReadRaw slices without copying in caller.
+	got := make([][]byte, 0, numLines)
+	for {
+		line, _, err := r.ReadRaw()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("ReadRaw: %v", err)
+		}
+		got = append(got, line)
+	}
+	if len(got) != numLines {
+		t.Fatalf("ReadRaw count = %d, want %d", len(got), numLines)
+	}
+	for i := range numLines {
+		if string(got[i]) != want[i] {
+			t.Fatalf("line %d corrupted after subsequent reads: got prefix %q, want prefix %q",
+				i, string(got[i][:min(64, len(got[i]))]), want[i][:min(64, len(want[i]))])
+		}
+	}
+
+	// Verify PartialLine snapshot stays immutable after subsequent appends compact the buffer.
+	livePath := filepath.Join(t.TempDir(), "partial-clone.jsonl")
+	f, err := os.Create(livePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(strings.Repeat("a", 1024) + "\npartial-prefix"); err != nil {
+		t.Fatal(err)
+	}
+	lr, err := NewReader(livePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lr.Close()
+	if _, _, err := lr.ReadRaw(); err != nil {
+		t.Fatalf("first ReadRaw: %v", err)
+	}
+	if _, _, err := lr.ReadRaw(); !errors.Is(err, ErrPartialLine) || !errors.Is(err, jsonline.ErrPartialLine) {
+		t.Fatalf("partial ReadRaw err = %v, want ErrPartialLine", err)
+	}
+	if _, err := lr.Next(); !errors.Is(err, ErrPartialLine) {
+		t.Fatalf("partial Next err = %v, want rollout.ErrPartialLine", err)
+	}
+	partialSnap := lr.PartialLine()
+	if string(partialSnap) != "partial-prefix" {
+		t.Fatalf("PartialLine = %q, want partial-prefix", string(partialSnap))
+	}
+	if _, err := f.WriteString("-done\n" + strings.Repeat("Z", 70*1024) + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, _, err := lr.ReadRaw(); err != nil {
+			t.Fatalf("drain ReadRaw: %v", err)
+		}
+	}
+	if string(partialSnap) != "partial-prefix" {
+		t.Fatalf("retained PartialLine slice mutated to %q", string(partialSnap))
+	}
+}
+
+func TestDecodeAndReadRaw_Rapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		nonObj := rapid.SampledFrom([]string{
+			"null", "  null  ", "[]", "[1]", `"text"`, "0", "-42", "true", "false", "", "   ",
+		}).Draw(rt, "non_object")
+		if ev, err := Decode([]byte(nonObj), 0); err == nil {
+			rt.Fatalf("Decode(%q) unexpectedly succeeded: %+v", nonObj, ev)
+		}
+
+		badTS := rapid.SampledFrom([]string{`""`, `"bad"`, `12345`, `null`, `true`, `[]`}).Draw(rt, "bad_ts")
+		msg := rapid.StringMatching(`[a-zA-Z0-9 _-]{0,32}`).Draw(rt, "msg")
+		line, err := json.Marshal(map[string]any{
+			"timestamp": json.RawMessage(badTS),
+			"type":      TypeEventMsg,
+			"payload": map[string]any{
+				"type":    PayloadAgentMessage,
+				"message": msg,
+			},
+		})
+		if err != nil {
+			rt.Fatal(err)
+		}
+		ev, err := Decode(line, 123)
+		if err != nil {
+			rt.Fatalf("Decode valid object with ts=%s failed: %v", badTS, err)
+		}
+		if ev.Offset != 123 || !ev.Timestamp.IsZero() || ev.Message == nil || ev.Message.Message != msg {
+			rt.Fatalf("unexpected decoded event: %+v", ev)
+		}
+	})
 }
