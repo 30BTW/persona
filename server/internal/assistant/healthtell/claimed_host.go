@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -102,26 +103,28 @@ func (c *Component) InvokeTool(ctx context.Context, call healthhost.ToolCall) (s
 		return "", err
 	}
 	if draft := result.Draft(); draft != nil {
-		c.persistDraft(ctx, call.Machine, call.Session, draft)
+		if err := c.persistDraft(ctx, call.Machine, call.Session, draft); err != nil {
+			h.Logf("Health draft card %v", err)
+			return "", errors.New("Could not add the strength draft confirmation card to this conversation. Go to Health > Strength > Open drafts to review the draft.")
+		}
 	}
 	return result.Result(), nil
 }
 
 // persistDraft creates the Manager-owned live Assistant view row for a plugin strength draft, mirroring the legacy
 // store transaction that wrote both the draft and its card. The plugin never writes this table.
-func (c *Component) persistDraft(ctx context.Context, machine, session string, draft *healthhost.ToolCardDraft) {
+func (c *Component) persistDraft(ctx context.Context, machine, session string, draft *healthhost.ToolCardDraft) error {
 	h := c.claimHost()
-	if draft == nil || draft.CardID() == "" || len(draft.View()) == 0 || machine == "" || session == "" {
-		return
+	if draft == nil || draft.CardID() == "" || len(draft.View()) == 0 || string(draft.View()) == "null" || machine == "" || session == "" {
+		return errors.New("missing required card or calling conversation fields")
 	}
 	// The plugin scopes the draft to the conversation the host sent; never accept a card bound elsewhere.
 	if draft.ConversationID() != "" && draft.ConversationID() != session {
-		h.Logf("Health draft card conversation mismatch: plugin=%q host=%q", draft.ConversationID(), session)
-		return
+		return fmt.Errorf("conversation mismatch: plugin=%q host=%q", draft.ConversationID(), session)
 	}
 	st := h.ClaimViewStore()
 	if st == nil {
-		return
+		return errors.New("view store unavailable")
 	}
 	now := time.Now().UTC()
 	feedID := "health-view-" + randomHex(16)
@@ -146,18 +149,16 @@ func (c *Component) persistDraft(ctx context.Context, machine, session string, d
 			Version: row.Version, FeedID: seen.ID, At: row.CreatedAt,
 			TurnID: seen.TurnID, AfterItemID: seen.AfterItemID, CausalSeq: seen.CausalSeq, CausalEpoch: seen.CausalEpoch,
 		})
-		return
+		return nil
 	} else if err != nil && !errors.Is(err, db.ErrAssistantViewNotFound) {
-		h.Logf("Health draft card read: %v", err)
-		return
+		return fmt.Errorf("read: %w", err)
 	}
 	feed := feedwindow.FeedRowOfItem(feedwindow.Anchored(ctx, assistantwire.FeedItem{ID: feedID, Conversation: session, At: now, Kind: assistantwire.FeedView, Ref: draft.CardID()}))
 	if causal, ok := st.(interface {
 		CreateAssistantViewWithFeed(context.Context, db.AssistantViewRow, *db.FeedRow) error
 	}); ok {
 		if err := causal.CreateAssistantViewWithFeed(ctx, row, &feed); err != nil {
-			h.Logf("Health draft card create: %v", err)
-			return
+			return fmt.Errorf("create: %w", err)
 		}
 	} else {
 		if alloc, ok := st.(interface {
@@ -166,13 +167,11 @@ func (c *Component) persistDraft(ctx context.Context, machine, session string, d
 			if seq, epoch, err := alloc.NextFeedCausal(ctx, session); err == nil {
 				feed.CausalSeq, feed.CausalEpoch = seq, epoch
 			} else {
-				h.Logf("Health draft card causal anchor: %v", err)
-				return
+				return fmt.Errorf("causal anchor: %w", err)
 			}
 		}
 		if err := st.CreateAssistantView(ctx, row, feed); err != nil {
-			h.Logf("Health draft card create: %v", err)
-			return
+			return fmt.Errorf("create: %w", err)
 		}
 		if feed.CausalSeq == 0 {
 			if lookup, ok := st.(interface {
@@ -194,6 +193,7 @@ func (c *Component) persistDraft(ctx context.Context, machine, session string, d
 		Version: row.Version, FeedID: seen.ID, At: row.CreatedAt,
 		TurnID: seen.TurnID, AfterItemID: seen.AfterItemID, CausalSeq: seen.CausalSeq, CausalEpoch: seen.CausalEpoch,
 	})
+	return nil
 }
 
 // WorkoutReport renders the report through the claimed plugin; found=false is a clean empty answer.
