@@ -156,6 +156,7 @@ async function render(paged: boolean, labs = true, options: { dimensions?: boole
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   reset();
   arrange.down.mockReset();

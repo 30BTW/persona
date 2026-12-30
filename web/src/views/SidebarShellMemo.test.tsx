@@ -126,6 +126,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date(at));
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   reset();
   usage = [account(85)];

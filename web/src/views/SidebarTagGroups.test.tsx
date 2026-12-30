@@ -82,6 +82,7 @@ const setInput = (input: HTMLInputElement, value: string) => {
 beforeEach(async () => {
   showFullSidebar();
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   setRecentCount(5);
   await initI18n("zh-Hans");

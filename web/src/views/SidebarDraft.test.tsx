@@ -56,6 +56,7 @@ const flush = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   setQuotes("hub/s1", []);
   setQuotes("hub/s2", []);

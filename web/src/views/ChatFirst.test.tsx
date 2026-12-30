@@ -217,9 +217,12 @@ describe("Web chat-first sidebar progressive disclosure", () => {
     expect(host.querySelector(`a[aria-label="${t("sidebar.new_chat")}"]`)).not.toBeNull();
   });
 
-  it("automatically reveals Agents once a real Agent session or launch exists", async () => {
+  it("keeps Agents hidden even when background Agent sessions, launches, or sessionCounts.total exist", async () => {
     state.sessions = {
       m1: [{ machine_id: "m1", session_id: "agent-1", title: "Refactor auth", cwd: "/work", status: "working", state: "working" }],
+    };
+    state.launches = {
+      "launch-1": { id: "launch-1", machineId: "m1", cwd: "/work", launcher: "claude", text: "Fix build", phase: "starting" },
     };
 
     await act(async () => {
@@ -227,16 +230,15 @@ describe("Web chat-first sidebar progressive disclosure", () => {
     });
     await settle();
 
-    expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_SECTION}"]`)).not.toBeNull();
-    // Terminal remains opt-in even after Agents appears.
+    expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_SECTION}"]`)).toBeNull();
     expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_TERMINAL}"]`)).toBeNull();
 
-    // SidebarRail also restores the New Agent button when Agents are shown.
+    // SidebarRail also keeps the New Agent button hidden until Agents are explicitly shown.
     await act(async () => {
       root.render(<SidebarRail route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
     });
     await settle();
-    expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_ADD}"]`)).not.toBeNull();
+    expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_ADD}"]`)).toBeNull();
   });
 
   it("reveals Agents and Terminal when explicitly enabled via Settings › Agents preferences", async () => {
@@ -250,6 +252,13 @@ describe("Web chat-first sidebar progressive disclosure", () => {
 
     expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_SECTION}"]`)).not.toBeNull();
     expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_TERMINAL}"]`)).not.toBeNull();
+
+    // SidebarRail also restores the New Agent button when Agents are explicitly enabled.
+    await act(async () => {
+      root.render(<SidebarRail route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+    });
+    await settle();
+    expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_ADD}"]`)).not.toBeNull();
   });
 
   it("honors explicit Interface Layout pinned/hidden overrides for sidebar-agents-section", async () => {
@@ -286,19 +295,10 @@ describe("Web chat-first sidebar progressive disclosure", () => {
     expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_SECTION}"]`)).toBeNull();
   });
 
-  it("reveals Agents while an Agent launch is starting and in SidebarDerived when sessions appear", async () => {
-    state.launches = {
-      "launch-1": { id: "launch-1", machineId: "m1", cwd: "/work", launcher: "claude", text: "Fix build", phase: "starting" },
+  it("keeps SidebarDerived work tabs hidden by default and reveals them only when explicitly enabled", async () => {
+    state.sessions = {
+      m1: [{ machine_id: "m1", session_id: "agent-2", title: "Dispatched task", cwd: "/work", status: "working", state: "working" }],
     };
-    await act(async () => {
-      root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
-    });
-    await settle();
-    expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_SECTION}"]`)).not.toBeNull();
-
-    // Derived sidebar hides work tabs on 0 sessions, then reveals them when a session arrives.
-    state.launches = {};
-    state.sessions = {};
     state.assistant = { ...state.assistant!, sidebar_derived_nav: true };
     await act(async () => {
       root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
@@ -306,9 +306,7 @@ describe("Web chat-first sidebar progressive disclosure", () => {
     await settle();
     expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
 
-    state.sessions = {
-      m1: [{ machine_id: "m1", session_id: "agent-2", title: "Dispatched task", cwd: "/work", status: "working", state: "working" }],
-    };
+    setAlwaysShowSidebarAgents(true);
     await act(async () => {
       root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
     });

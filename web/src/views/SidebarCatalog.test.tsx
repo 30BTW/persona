@@ -50,7 +50,7 @@ const disclosure = (name: string) => host.querySelector<HTMLButtonElement>(`butt
 const click = (el: HTMLElement) => act(() => el.click());
 
 beforeEach(() => {
-  draftReads.clear(); localStorage.clear(); writeSidebarDerivedNav(false); reset(); setToken("catalog-fixture");
+  draftReads.clear(); localStorage.clear(); localStorage.setItem("sidebar.agents.always_show", "1"); writeSidebarDerivedNav(false); reset(); setToken("catalog-fixture");
   localStorage.setItem("persona.agentGrouping", "repo");
   inventory = [workspace("root", { is_main: true }), workspace("middle", { parent_source_id: "root" }), workspace("leaf", { parent_source_id: "middle", project_id: "project-b", project_name: "Project B" }), workspace("empty")];
   sessions = [agent("Leaf Agent", "leaf")]; pinned = [];

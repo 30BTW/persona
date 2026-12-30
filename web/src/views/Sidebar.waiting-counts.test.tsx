@@ -81,6 +81,7 @@ const flush = async () => {
 beforeEach(async () => {
   showFullSidebar();
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   FakeSocket.last = undefined;
   vi.stubGlobal("WebSocket", FakeSocket);
   writeSidebarConversationTreeEnabled(true);

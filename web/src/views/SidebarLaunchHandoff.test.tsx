@@ -66,6 +66,7 @@ const startingSection = () => [...host.querySelectorAll("[data-sidebar-group-hea
 beforeEach(() => {
   (globalThis as unknown as { __socks: Sock[] }).__socks.length = 0;
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   localStorage.setItem("persona.token", "tok");
   reset();

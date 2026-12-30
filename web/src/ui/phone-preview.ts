@@ -12,6 +12,7 @@ export type PhonePreviewOptionalTab = "messages" | "external";
 export interface PhoneTabBarPreviewProps {
   tab: PhonePreviewTab;
   waiting: number;
+  showAgents?: boolean;
   showMessages?: boolean;
   showExternal?: boolean;
   optionalTabs?: readonly PhonePreviewOptionalTab[];

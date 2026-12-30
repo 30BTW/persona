@@ -66,6 +66,7 @@ const flush = async () => {
 beforeAll(loadPages); // the paged list is a chunk of its own (views/agents/paged-list.ts)
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   reset();
   setSidebarCollapsed(false);

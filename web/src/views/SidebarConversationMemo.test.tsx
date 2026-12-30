@@ -89,6 +89,7 @@ const hubPush = (msg: Record<string, unknown>) => {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   draftReads.clear();
   vi.stubGlobal("WebSocket", FakeSocket);

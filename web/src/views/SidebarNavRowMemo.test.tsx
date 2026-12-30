@@ -65,6 +65,7 @@ const flush = async () => {
 beforeEach(() => {
   showFullSidebar();
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   restoreLocalEnabledNavPages(["home", "inbox", "todos", "settings"]);
   setPageShown("home", true);
   setPageShown("inbox", true);

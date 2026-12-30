@@ -10,6 +10,7 @@ import { externalOrigin } from "../../../lib/conversation-origins";
 import { useScopedCounts } from "../../../lib/current-assistant";
 import { useMessagesHome } from "../../../lib/messages-home";
 import { href, onLinkClick, type Route } from "../../../lib/router";
+import { useAlwaysShowSidebarAgents } from "../../../lib/sidebar-agents-visibility";
 import { useStore } from "../../../lib/store";
 import { usePublicUIPlacements } from "../../../lib/ui-placements-client";
 import { cx } from "../../../ui/atoms";
@@ -87,6 +88,8 @@ export function PhoneTabBar({ route }: { route: Route }) {
   const main = useStore((s) => s.assistant?.main);
   const hasExternal = useStore((s) => Boolean(s.assistant?.conversations.some((c) => externalOrigin(c))));
   const legacyMessagesHome = useMessagesHome();
+  const alwaysShowAgents = useAlwaysShowSidebarAgents();
+  const showAgents = alwaysShowAgents || route.name === "agent-list";
   const publicPlacements = usePublicUIPlacements();
   const activeOptionalTab: OptionalPhoneTab | undefined =
     route.name === "history" && route.origin === "external"
@@ -95,19 +98,20 @@ export function PhoneTabBar({ route }: { route: Route }) {
         ? "messages"
         : undefined;
   const projected = useMemo(
-    () => projectMobileTabBar(publicPlacements, { hasExternal, legacyMessagesHome, activeOptionalTab }),
-    [publicPlacements, hasExternal, legacyMessagesHome, activeOptionalTab],
+    () => projectMobileTabBar(publicPlacements, { hasExternal, legacyMessagesHome, activeOptionalTab, showAgents }),
+    [publicPlacements, hasExternal, legacyMessagesHome, activeOptionalTab, showAgents],
   );
   const tab = phoneTabOf(route, main, projected.allowMessagesRoute);
   const waiting = useScopedCounts().badge;
   if (!tab) return null;
-  return <PhoneTabBarView tab={tab} waiting={waiting} optionalTabs={projected.optionalTabs} />;
+  return <PhoneTabBarView tab={tab} waiting={waiting} showAgents={showAgents} optionalTabs={projected.optionalTabs} />;
 }
 
 /** The bar itself: `tab` is the current one, `waiting` the count on Agents (0: no badge). */
-export function PhoneTabBarView({ tab, waiting, showMessages = false, showExternal = false, optionalTabs, onNavigate }: {
+export function PhoneTabBarView({ tab, waiting, showAgents = false, showMessages = false, showExternal = false, optionalTabs, onNavigate }: {
   tab: PhoneTab;
   waiting: number;
+  showAgents?: boolean;
   showMessages?: boolean;
   showExternal?: boolean;
   /** Optional tabs in projected placement order (takes precedence over legacy showMessages/showExternal booleans). */
@@ -125,7 +129,7 @@ export function PhoneTabBarView({ tab, waiting, showMessages = false, showExtern
     ...CORE_LEADING_TABS,
     ...middleTabs.map((key) => OPTIONAL_TAB_DEFS[key]),
     CORE_TRAILING_TAB,
-  ];
+  ].filter((x) => x.tab !== "agents" || showAgents || tab === "agents");
   return (
     <nav
       data-phone-tabs

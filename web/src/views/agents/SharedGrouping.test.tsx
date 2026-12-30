@@ -83,6 +83,7 @@ beforeEach(() => {
     return json({});
   }));
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   sessionStorage.clear();
   writeSidebarDerivedNav(false);
   forget();

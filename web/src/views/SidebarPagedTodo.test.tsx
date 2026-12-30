@@ -102,6 +102,7 @@ beforeEach(() => {
   rowsNow = ROWS;
   showBotmux = true;
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   reset();
   FakeSocket.all = [];

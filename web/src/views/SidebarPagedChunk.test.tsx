@@ -76,6 +76,7 @@ async function reload(kept: boolean) {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   localStorage.setItem("persona.token", "token");
   localStorage.setItem("persona.agentGrouping", "machine");
   vi.stubGlobal("WebSocket", FakeSocket);

@@ -75,6 +75,7 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
   beforeEach(() => {
     sidebar = undefined;
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     reset();
     profile = {};
     conv = {
@@ -440,6 +441,7 @@ describe("SidebarDerived pinned directions and expansion", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     reset();
     resetDirectionNames();
     resetDirectionTree();
@@ -730,6 +732,7 @@ describe("SidebarDerived click-popover preference", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     reset();
     resetDirectionNames();
     resetDirectionTree();
@@ -963,6 +966,7 @@ describe("SidebarDerived View all chats footer", () => {
     testEnv.narrow = false;
     testEnv.placements = undefined;
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     reset();
     resetDirectionNames();
     resetDirectionTree();

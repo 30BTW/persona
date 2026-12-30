@@ -31,6 +31,7 @@ const opened = () => groupHeads().map((h) => h.getAttribute("aria-expanded"));
 
 beforeEach(async () => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   resetFoldAll();
   setSidebarCollapsed(false);

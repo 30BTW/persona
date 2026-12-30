@@ -286,6 +286,7 @@ export function InterfaceLayoutPreview({
               <PhoneTabBarView
                 tab="assistant"
                 waiting={2}
+                showAgents
                 showMessages={showMessagesTab}
                 showExternal={showExternalTab}
                 onNavigate={(e) => e.preventDefault()}

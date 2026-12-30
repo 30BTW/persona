@@ -75,6 +75,7 @@ beforeAll(async () => { await Promise.all([preloadAgentFilterMenu(), chatListPar
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   reset();
   // Establish the fixture's credential before seeding: a later first credential read resets the display store.

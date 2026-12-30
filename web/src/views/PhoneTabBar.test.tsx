@@ -31,27 +31,38 @@ describe("the phone's tab bar", () => {
     expect(phoneTabOf({ name: "home" })).toBeUndefined();
   });
 
-  it("links the four places and marks the current one when an external conversation exists", () => {
+  it("links Assistant, Channel chats, and Settings by default (Agents hidden)", () => {
     const html = renderToStaticMarkup(<PhoneTabBarView tab="external" waiting={0} showExternal />);
     expect(html).toMatch(/<a href="\/" aria-label="助手"/);
-    expect(html).toMatch(/<a href="\/agents" aria-label="Agents"/);
+    expect(html).not.toContain("/agents");
     expect(html).toMatch(/<a href="\/history\/external" aria-current="page" aria-label="渠道对话"/);
     expect(html).toMatch(/<a href="\/settings" aria-label="设置"/);
-    expect(html.match(/<a /g)).toHaveLength(4);
+    expect(html.match(/<a /g)).toHaveLength(3);
     expect(html).toContain("data-phone-tabs");
     expect(html).toContain("lg:hidden");
   });
 
-  it("omits Channel chats when no external conversation exists", () => {
+  it("shows Agents when opted in or when already on /agents", () => {
+    const optedIn = renderToStaticMarkup(<PhoneTabBarView tab="external" waiting={0} showAgents showExternal />);
+    expect(optedIn).toMatch(/<a href="\/agents" aria-label="Agents"/);
+    expect(optedIn.match(/<a /g)).toHaveLength(4);
+
+    const onAgentsRoute = renderToStaticMarkup(<PhoneTabBarView tab="agents" waiting={0} />);
+    expect(onAgentsRoute).toMatch(/<a href="\/agents" aria-current="page" aria-label="Agents"/);
+    expect(onAgentsRoute.match(/<a /g)).toHaveLength(3);
+  });
+
+  it("omits Channel chats and Agents by default when neither is active", () => {
     const html = renderToStaticMarkup(<PhoneTabBarView tab="assistant" waiting={0} />);
-    expect(html.match(/<a /g)).toHaveLength(3);
+    expect(html.match(/<a /g)).toHaveLength(2);
+    expect(html).not.toContain("/agents");
     expect(html).not.toContain("/history/external");
     expect(html).toMatch(/<a href="\/settings" aria-label="设置"/);
   });
 
   it("keeps the current Channel chats page visible if its source has gone", () => {
     const html = renderToStaticMarkup(<PhoneTabBarView tab="external" waiting={0} />);
-    expect(html.match(/<a /g)).toHaveLength(4);
+    expect(html.match(/<a /g)).toHaveLength(3);
     expect(html).toMatch(/<a href="\/history\/external" aria-current="page" aria-label="渠道对话"/);
   });
 
@@ -70,9 +81,10 @@ describe("the phone's tab bar", () => {
     }
   });
 
-  it("carries the agents waiting for you on Agents, none at 0", () => {
-    expect(renderToStaticMarkup(<PhoneTabBarView tab="assistant" waiting={2} />)).toContain('aria-label="Agents，2 个需要你"');
-    expect(renderToStaticMarkup(<PhoneTabBarView tab="assistant" waiting={0} />)).not.toContain("需要你");
+  it("carries the agents waiting for you on Agents when shown, none at 0", () => {
+    expect(renderToStaticMarkup(<PhoneTabBarView tab="assistant" waiting={2} showAgents />)).toContain('aria-label="Agents，2 个需要你"');
+    expect(renderToStaticMarkup(<PhoneTabBarView tab="assistant" waiting={2} />)).not.toContain("需要你");
+    expect(renderToStaticMarkup(<PhoneTabBarView tab="assistant" waiting={0} showAgents />)).not.toContain("需要你");
   });
 
   it("includes Messages as a first-class tab only when Messages on Home is enabled", () => {
@@ -81,6 +93,8 @@ describe("the phone's tab bar", () => {
     expect(phoneTabOf({ name: "messages", path: ["source", "community_dm", "c1"] }, undefined, true)).toBeUndefined();
     const html = renderToStaticMarkup(<PhoneTabBarView tab="messages" waiting={0} showMessages showExternal />);
     expect(html).toMatch(/<a href="\/messages" aria-current="page" aria-label="消息"/);
-    expect(html.match(/<a /g)).toHaveLength(5);
+    expect(html.match(/<a /g)).toHaveLength(4);
+    const withAgents = renderToStaticMarkup(<PhoneTabBarView tab="messages" waiting={0} showAgents showMessages showExternal />);
+    expect(withAgents.match(/<a /g)).toHaveLength(5);
   });
 });

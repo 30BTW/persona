@@ -249,11 +249,19 @@ describe("ShellSwitch controlled deps and view separation", () => {
     expectNoDefaultSingletons();
   });
 
-  it("preserves default useScopedCounts, useStore, and router fallbacks when deps are omitted", async () => {
+  it("hides Agents in ShellSwitch by default and preserves default fallbacks when opted in", async () => {
     mocks.useScopedCounts.mockReturnValue({ needs: 3, working: 0, waiting: 0, unread: 0, badge: 3, interactions: 0, quietCounted: false });
     const fakeStore = { pushGrading: false, interactions: [] as Interaction[] };
     mocks.useStore.mockImplementation((sel: (s: typeof fakeStore) => unknown) => sel(fakeStore));
 
+    // Default (Agents nav hidden): assistant header shows page title instead of Assistant|Agents switch.
+    localStorage.removeItem("sidebar.agents.always_show");
+    await act(async () => root.render(<ShellHeaderSlots page="assistant" onToggleSidebar={() => {}} end={null} />));
+    expect(host.querySelector("[data-shell-title]")).not.toBeNull();
+    expect(links()).toHaveLength(0);
+
+    // Opted in via Settings › Agents: restores Assistant|Agents switch with default singletons.
+    localStorage.setItem("sidebar.agents.always_show", "1");
     await act(async () => root.render(<ShellHeaderSlots page="assistant" onToggleSidebar={() => {}} end={null} />));
     expect(mocks.useScopedCounts).toHaveBeenCalled();
     expect(mocks.href).toHaveBeenCalledWith({ name: "persona" });
@@ -263,6 +271,7 @@ describe("ShellSwitch controlled deps and view separation", () => {
     await act(async () => links()[1].click());
     expect(mocks.onLinkClick).toHaveBeenCalledWith(expect.anything(), { name: "agent-list" });
 
+    localStorage.removeItem("sidebar.agents.always_show");
     await act(async () => root.render(<ChatSidebarButton session={makeSession({ state: "needs_you" })} counted onClick={() => {}} />));
     expect(mocks.useStore).toHaveBeenCalled();
     expect(host.textContent).toContain("2");

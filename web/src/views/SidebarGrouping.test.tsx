@@ -115,6 +115,7 @@ const chooseFold = async (label: string) => {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   sessionStorage.clear();
   reset();

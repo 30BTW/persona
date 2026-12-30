@@ -35,11 +35,15 @@ export function releasedMobileTabBarSpec(): ReleasedRegionSpec<MobileTabBarEntry
 
 export type OptionalPhoneTab = "messages" | "external";
 
-/** Assistant, Agents, and Settings are host-protected tabs that always occupy 3 slots. */
-export const PROTECTED_PHONE_TAB_COUNT = 3;
+/** Assistant and Settings are always host-protected tabs; Agents adds a 3rd protected slot when shown. */
+export const PROTECTED_PHONE_TAB_COUNT = 2;
+
+export function protectedPhoneTabCount(showAgents = true): number {
+  return showAgents ? PROTECTED_PHONE_TAB_COUNT + 1 : PROTECTED_PHONE_TAB_COUNT;
+}
 
 export interface ProjectedMobileTabBar {
-  /** Optional tabs to render between Agents and Settings, in projected order and capped by Limit. */
+  /** Optional tabs to render between Assistant/Agents and Settings, in projected order and capped by Limit. */
   optionalTabs: readonly OptionalPhoneTab[];
   /** Whether `/messages` is treated as a primary phone tab destination by `phoneTabOf`. */
   allowMessagesRoute: boolean;
@@ -53,9 +57,11 @@ export function projectMobileTabBar(
     hasExternal: boolean;
     legacyMessagesHome: boolean;
     activeOptionalTab?: OptionalPhoneTab;
+    showAgents?: boolean;
   },
 ): ProjectedMobileTabBar {
-  const { hasExternal, legacyMessagesHome, activeOptionalTab } = options;
+  const { hasExternal, legacyMessagesHome, activeOptionalTab, showAgents = false } = options;
+  const protectedCount = protectedPhoneTabCount(showAgents);
   const fallback = (): ProjectedMobileTabBar => {
     const optionalTabs: OptionalPhoneTab[] = [];
     if (legacyMessagesHome) optionalTabs.push("messages");
@@ -88,7 +94,7 @@ export function projectMobileTabBar(
         ? "pinned"
         : entry.visibility,
     isAvailable: (id) => (id === PHONE_EXTERNAL_CHATS_TAB ? hasExternal : true),
-    protectedCount: PROTECTED_PHONE_TAB_COUNT,
+    protectedCount,
     currentPageId,
   });
 
@@ -97,7 +103,7 @@ export function projectMobileTabBar(
   );
   const maxOptional =
     resolved.limit !== undefined && resolved.limit > 0
-      ? Math.max(0, resolved.limit - PROTECTED_PHONE_TAB_COUNT)
+      ? Math.max(0, resolved.limit - protectedCount)
       : Number.MAX_SAFE_INTEGER;
 
   return {

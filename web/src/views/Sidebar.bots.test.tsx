@@ -46,6 +46,7 @@ const draw = async (route: Route) => {
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   resetAgents();
   listed = [bot("research", "Research bot"), bot("review", "Review bot", { sessionId: undefined }), other];
   posts = [];

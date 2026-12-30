@@ -77,6 +77,7 @@ const headings = () => machines.map((m) => m.name).filter((name) => [...block().
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   sessionStorage.clear();
   reset();

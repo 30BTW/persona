@@ -33,6 +33,7 @@ const agentsBlock = () => host.querySelector<HTMLElement>("[data-sidebar-agents]
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   localStorage.setItem("persona.token", "token");
   localStorage.setItem("persona.agentGrouping", "machine");

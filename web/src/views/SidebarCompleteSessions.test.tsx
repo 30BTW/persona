@@ -152,6 +152,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.resetModules();
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   sessionStorage.clear();
   localStorage.setItem("persona.agentGrouping", "state");

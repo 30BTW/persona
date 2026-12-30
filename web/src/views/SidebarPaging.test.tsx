@@ -101,6 +101,7 @@ async function render(paged: boolean, pins = emptyPins, saved?: string, agentsOn
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   writeSidebarDerivedNav(false);
   reset();
   // Settings › Agents: the Filter is on for these tests (it is off until the hub says so)

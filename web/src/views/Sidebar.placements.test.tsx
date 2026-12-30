@@ -1127,6 +1127,7 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
     expect(localStorage.getItem("persona.conversation-topics-bar")).toBe("true");
     expect(localStorage.getItem("persona.sidebar-usage")).toBe("0");
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
   });
 
   it("reorders, hides, and pins header controls while keeping AssistantSwitcher host-protected", () => {
@@ -1527,6 +1528,7 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
 
   it("wires Phase 8-1 conversation sections, direction to-dos/details, row todo tag, and synced row metadata with SidebarRowDisplayMenu compatibility", async () => {
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     resetSidebarRowDisplay();
     placementsState.assistant = {
       machine_id: "m1",

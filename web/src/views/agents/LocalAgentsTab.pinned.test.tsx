@@ -72,6 +72,7 @@ let root: Root;
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   sessionStorage.clear();
   setLook("agents_view", "full");
   reset();

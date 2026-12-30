@@ -40,6 +40,7 @@ vi.mock("../lib/store", async (original) => {
 
 import { initI18n } from "../i18n";
 import { setMessagesHome } from "../lib/messages-home";
+import { setAlwaysShowSidebarAgents } from "../lib/sidebar-agents-visibility";
 import { PhoneTabBar } from "./shell/navigation/PhoneTabBar";
 import {
   MOBILE_TAB_BAR_REGION,
@@ -97,7 +98,7 @@ describe("projectMobileTabBar", () => {
     expect(withoutExt.optionalTabs).toEqual([]);
   });
 
-  it("caps optional tabs by Limit (default 4 -> 1 optional, 3 -> 0 optional, 5 -> 2 optional) and honors order", () => {
+  it("caps optional tabs by Limit based on protected count (2 without Agents, 3 with Agents) and honors order", () => {
     const bothPinnedDefaultLimit = makeSnapshot([
       {
         scope: uIPlacementScope("web:compact"),
@@ -105,8 +106,13 @@ describe("projectMobileTabBar", () => {
         entries: [{ id: uIPlacementID(PHONE_MESSAGES_TAB), visibility: "pinned" }],
       },
     ]);
-    // Messages precedes external in default order, so Limit 4 keeps messages and drops external.
-    expect(projectMobileTabBar(bothPinnedDefaultLimit, { hasExternal: true, legacyMessagesHome: false }).optionalTabs).toEqual(["messages"]);
+    // With Agents hidden (2 protected tabs), Limit 4 fits both optional tabs.
+    expect(projectMobileTabBar(bothPinnedDefaultLimit, { hasExternal: true, legacyMessagesHome: false }).optionalTabs).toEqual([
+      "messages",
+      "external",
+    ]);
+    // With Agents shown (3 protected tabs), Limit 4 keeps messages and drops external.
+    expect(projectMobileTabBar(bothPinnedDefaultLimit, { hasExternal: true, legacyMessagesHome: false, showAgents: true }).optionalTabs).toEqual(["messages"]);
 
     const bothPinnedLimit5Reordered = makeSnapshot([
       {
@@ -117,7 +123,7 @@ describe("projectMobileTabBar", () => {
         entries: [{ id: uIPlacementID(PHONE_MESSAGES_TAB), visibility: "pinned" }],
       },
     ]);
-    expect(projectMobileTabBar(bothPinnedLimit5Reordered, { hasExternal: true, legacyMessagesHome: false }).optionalTabs).toEqual([
+    expect(projectMobileTabBar(bothPinnedLimit5Reordered, { hasExternal: true, legacyMessagesHome: false, showAgents: true }).optionalTabs).toEqual([
       "external",
       "messages",
     ]);
@@ -129,7 +135,8 @@ describe("projectMobileTabBar", () => {
         limit: 3,
       },
     ]);
-    expect(projectMobileTabBar(limit3, { hasExternal: true, legacyMessagesHome: false }).optionalTabs).toEqual([]);
+    expect(projectMobileTabBar(limit3, { hasExternal: true, legacyMessagesHome: false }).optionalTabs).toEqual(["external"]);
+    expect(projectMobileTabBar(limit3, { hasExternal: true, legacyMessagesHome: false, showAgents: true }).optionalTabs).toEqual([]);
 
     // Partial bucket without phone-external-chats still preserves its released pinned default.
     const partialMessagesOnly: PublicPlacements = {
@@ -171,6 +178,7 @@ describe("PhoneTabBar runtime placement wiring", () => {
       ],
     };
     setMessagesHome(false);
+    setAlwaysShowSidebarAgents(false);
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -182,15 +190,29 @@ describe("PhoneTabBar runtime placement wiring", () => {
     document.body.innerHTML = "";
     placementsState.value = undefined;
     setMessagesHome(false);
+    setAlwaysShowSidebarAgents(false);
     await initI18n("zh-Hans");
   });
 
   const renderedIds = () => [...host.querySelectorAll<HTMLElement>("a[data-ui-placement]")].map((el) => el.dataset.uiPlacement);
 
-  it("renders default 4 tabs and always protects Assistant, Agents, and Settings", () => {
+  it("hides Agents by default and protects Assistant and Settings", () => {
     placementsState.value = makeSnapshot();
     act(() => {
       root.render(<PhoneTabBar route={{ name: "persona" }} />);
+    });
+    expect(renderedIds()).toEqual([
+      "protected/phone.assistant",
+      PHONE_EXTERNAL_CHATS_TAB,
+      "protected/phone.settings",
+    ]);
+    expect(host.querySelectorAll('a[data-ui-protected="true"]')).toHaveLength(2);
+  });
+
+  it("shows Agents when currently on /agents or when opted in via Settings", () => {
+    placementsState.value = makeSnapshot();
+    act(() => {
+      root.render(<PhoneTabBar route={{ name: "agent-list" }} />);
     });
     expect(renderedIds()).toEqual([
       "protected/phone.assistant",
@@ -199,9 +221,21 @@ describe("PhoneTabBar runtime placement wiring", () => {
       "protected/phone.settings",
     ]);
     expect(host.querySelectorAll('a[data-ui-protected="true"]')).toHaveLength(3);
+
+    act(() => {
+      setAlwaysShowSidebarAgents(true);
+      root.render(<PhoneTabBar route={{ name: "persona" }} />);
+    });
+    expect(renderedIds()).toEqual([
+      "protected/phone.assistant",
+      "protected/phone.agents",
+      PHONE_EXTERNAL_CHATS_TAB,
+      "protected/phone.settings",
+    ]);
   });
 
   it("applies web:compact visibility, ordering, and Limit 5 / Limit 3 live", () => {
+    setAlwaysShowSidebarAgents(true);
     placementsState.value = makeSnapshot([
       {
         scope: uIPlacementScope("web:compact"),

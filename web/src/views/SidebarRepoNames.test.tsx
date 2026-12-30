@@ -45,7 +45,7 @@ const hasIcon = (el: Element, icon: string) => [...el.firstElementChild!.querySe
 let home = "", branch = "";
 
 beforeEach(() => {
-  localStorage.clear(); writeSidebarDerivedNav(false); reset(); setToken("repo-names-fixture");
+  localStorage.clear(); localStorage.setItem("sidebar.agents.always_show", "1"); writeSidebarDerivedNav(false); reset(); setToken("repo-names-fixture");
   localStorage.setItem("persona.agentGrouping", "repo");
   inventory = []; sessions = [];
   vi.stubGlobal("fetch", vi.fn((url: string) => {

@@ -279,6 +279,7 @@ describe("Sidebar locate current conversation", () => {
   beforeEach(async () => {
     await initI18n("zh-Hans");
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     sessionStorage.clear();
     clearSidebarLocate();
     writeSidebarDerivedNav(false);
@@ -895,6 +896,7 @@ describe("Sidebar locate with a kept Agents snapshot (#41657)", () => {
   beforeEach(async () => {
     await initI18n("zh-Hans");
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     sessionStorage.clear();
     clearSidebarLocate();
     writeSidebarDerivedNav(false);
@@ -1426,6 +1428,7 @@ describe("Sidebar locate for omitted bot.home sessions (#42034)", () => {
   beforeEach(async () => {
     await initI18n("en");
     localStorage.clear();
+    localStorage.setItem("sidebar.agents.always_show", "1");
     reset();
     resetAgents();
     resetAgentsDisplay();

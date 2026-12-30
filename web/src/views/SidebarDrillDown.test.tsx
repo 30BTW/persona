@@ -39,6 +39,7 @@ const flush = async () => {
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   restoreLocalEnabledNavPages(["home", "inbox", "todos", "kb", "routines", "machines", "settings"]);
   writeSidebarDerivedNav(false);
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));
