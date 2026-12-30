@@ -23,9 +23,10 @@ import { sideFoldOn } from "./side-fold";
 import { heldLaunchRows, observeLaunchRows } from "./launch-handoff";
 import { cardSessionRow, getState, onHubEvent, subscribe, useStore, type State } from "./store";
 import { AWAY_HINT_MS, onPageBack, pageAway, SESSIONS_LIST_FEATURE, type ListCounts } from "./session-list";
-import { runtimeAgents, runtimeSessions, supportsPagedAgents } from "./runtime-list";
+import { runtimeAgents, runtimeIdentity, runtimeSessions, supportsPagedAgents } from "./runtime-list";
 import { heldRows } from "./seen-outbox";
 import { holdNotedSeen } from "./seen-rows";
+import { isResumed } from "./reconnect";
 import type { Interaction, Session } from "./types";
 
 /** #8578: a directory-hidden session's pending cards leave the card lists and counts (Needs you, the sidebar, the Inbox,
@@ -146,7 +147,8 @@ const getFullSnapshot = () => fullSnapshot;
 let fullCache: ReturnType<typeof createFullCache> | undefined;
 
 function createFullCache(owner: string) {
-  let stopped = false, consumers = 0, pending = false, dirty = false, urgent = false;
+  let stopped = false, consumers = 0, pending = false, urgent = false;
+  let dirty: boolean | string = false;
   let waiting = false, started = false;
   let nextReadAt = 0;
   let controller: AbortController | undefined;
@@ -156,9 +158,13 @@ function createFullCache(owner: string) {
   let expiry: ReturnType<typeof setTimeout> | undefined;
   const hidden = () => document.visibilityState === "hidden";
   const valid = () => !stopped && credentialOwner() === owner && getState().features.includes(SESSIONS_LIST_FEATURE);
-  const read = async (immediate = false) => {
+  const read = async (immediate = false, rev?: string) => {
     if (!started || !valid() || isAppTooOld()) return;
-    if (!consumers || pending || (!immediate && hidden())) { dirty = true; urgent ||= immediate; return; }
+    if (!consumers || pending || (!immediate && hidden())) {
+      dirty = rev && dirty !== true ? rev : true;
+      urgent ||= immediate;
+      return;
+    }
     // nobody looking at the page (pageAway): AWAY_HINT_MS after the last read, until it is looked at again (onVis)
     const delay = nextReadAt + (pageAway() ? AWAY_HINT_MS - FULL_LIST_REFRESH_MS : 0) - Date.now();
     if (!immediate && delay > 0) {
@@ -206,6 +212,7 @@ function createFullCache(owner: string) {
     } finally {
       pending = false;
       nextReadAt = Date.now() + FULL_LIST_REFRESH_MS;
+      if (typeof dirty === "string" && complete.holds(dirty)) dirty = false;
       if (valid() && consumers && dirty && retry === undefined) void read(urgent);
     }
   };
@@ -216,9 +223,12 @@ function createFullCache(owner: string) {
     void read(true);
   };
   const off = ["sessions_list", "session", "sessions", "sessions_delta", "hello"].map((event) => onHubEvent(event, (msg) => {
+    const rev = event === "sessions_list" && typeof msg?.revision === "string" ? msg.revision : undefined;
     // A hint for the revision this copy already holds (the one on connect, a burst's repeat) needs no read.
-    if (event === "sessions_list" && complete.holds(msg?.revision)) return;
-    void read(event === "hello");
+    if (rev && complete.holds(rev)) return;
+    // Resumed hello replays every broadcast missed since the cursor; skip an immediate read when already loaded.
+    if (event === "hello" && msg && isResumed(msg) && fullSnapshot.loaded && complete.checkpoint) return;
+    void read(event === "hello", rev);
   }));
   const onVis = () => {
     if (trailing !== undefined && !pageAway()) { // looked at again: the away wait gives way to the shown one
@@ -349,12 +359,11 @@ const completeRows = shareRecent((on: boolean, bounded: boolean, loaded: boolean
   }
   // Reflect actions on retained details (rename, mark seen) without copying the complete list into the store.
   // Unchanged cached details may predate this HTTP snapshot, so only apply rows changed since its request.
-  const key = (s: Session) => JSON.stringify([s.machine_id, s.session_id]);
-  const before = new Map(Object.values(full.base).flat().map((s) => [key(s), s]));
-  const current = new Map(Object.values(by).flat().map((s) => [key(s), s]));
-  const sessions = heldLaunchRows(full.sessions.filter((s) => !before.has(key(s)) || current.has(key(s))).map((s) => {
-    const next = current.get(key(s));
-    return next && !next.unlisted && next !== before.get(key(s)) ? next : s;
+  const before = new Map(flatRows(full.base).map((s) => [runtimeIdentity(s), s]));
+  const current = new Map(flatRows(by).map((s) => [runtimeIdentity(s), s]));
+  const sessions = heldLaunchRows(full.sessions.filter((s) => !before.has(runtimeIdentity(s)) || current.has(runtimeIdentity(s))).map((s) => {
+    const id = runtimeIdentity(s), next = current.get(id);
+    return next && !next.unlisted && next !== before.get(id) ? next : s;
   }), launches, Date.now());
   return { sessions, loaded: full.loaded, error: full.error };
 });
@@ -391,15 +400,19 @@ export function stateCounts(all: Session[], interactions: readonly Interaction[]
  *  cards a task's supervisor holds (`supervisor_held`, apart from `held_needs`): Working here, as stateCounts counts
  *  them, in neither the number nor the badge, graded or not. */
 export function boundedCounts(counts: Pick<ListCounts, "state" | "background_waiting" | "held_needs" | "supervisor_held" | "agent_introduced_unread" | "background_unread">, grading: boolean, hideAgentIntroducedUnread = false, selectiveOnly = false) {
-  const supervised = Math.max(0, Math.min(counts.supervisor_held ?? 0, counts.state.needs_you ?? 0));
-  const needs = Math.max(0, (counts.state.needs_you ?? 0) - supervised);
+  const { state: s, background_waiting: bw = 0, held_needs: hn = 0, supervisor_held: sh = 0, agent_introduced_unread: aiu = 0, background_unread: bu = 0 } = counts;
+  const rawNeeds = s.needs_you ?? 0, rawWork = s.working ?? 0, rawUnread = s.unread ?? 0;
+  const supervised = Math.max(0, Math.min(sh, rawNeeds));
+  const needs = Math.max(0, rawNeeds - supervised);
   // the hub leaves the ones that only wait in the background in state.working for older apps (protocol.md "Counts")
-  const waiting = Math.min(counts.background_waiting ?? 0, counts.state.working ?? 0);
-  const badge = grading ? Math.max(0, needs - (counts.held_needs ?? 0)) : needs;
-  const rawUnread = counts.state.unread ?? 0;
-  const foldedUnread = selectiveOnly ? (counts.background_unread ?? 0) : (counts.agent_introduced_unread ?? 0);
-  const unread = hideAgentIntroducedUnread ? Math.max(0, rawUnread - foldedUnread) : rawUnread;
-  return { needs, working: (counts.state.working ?? 0) - waiting + supervised, waiting, unread, badge };
+  const waiting = Math.min(bw, rawWork);
+  return {
+    needs,
+    working: rawWork - waiting + supervised,
+    waiting,
+    unread: hideAgentIntroducedUnread ? Math.max(0, rawUnread - (selectiveOnly ? bu : aiu)) : rawUnread,
+    badge: grading ? Math.max(0, needs - hn) : needs,
+  };
 }
 
 /** `badge` without `open`, the agent on screen: it says it is waiting itself, so a count of only it would tell nothing.

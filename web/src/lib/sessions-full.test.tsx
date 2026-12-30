@@ -720,6 +720,68 @@ describe("a complete copy on a paging hub", () => {
     expect([hub.baselines, hub.deltas]).toEqual([4, 2]);
     expect(host.querySelector("output")!.dataset.titles).toContain("round 4");
   });
+
+  it("skips a redundant follow-up read when an in-flight read already covers a mid-flight sessions_list hint", async () => {
+    const { hub, revision, change } = pagingHub(3);
+    await mount();
+    expect([hub.baselines, hub.deltas]).toEqual([1, 0]);
+
+    // Hold the next delta read while a sessions_list hint for the same revision arrives mid-flight.
+    const baseRead = fixture.api.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    fixture.api.mockImplementationOnce(async (path: string) => {
+      await held;
+      return baseRead(path);
+    });
+    change(1);
+    await act(async () => { push("sessions_list", { revision: revision() }); });
+    await advance(3_000);
+    expect(hub.deltas).toBe(0); // waiting on held promise before executing baseRead
+    // Same revision arrives again while the request is in flight: must not queue a second delta after it finishes.
+    await act(async () => { push("sessions_list", { revision: revision() }); });
+    await act(async () => { release(); });
+    expect(hub.deltas).toBe(1);
+    await advance(10_000);
+    expect(hub.deltas).toBe(1);
+
+    // If a newer revision arrives mid-flight that the response does NOT yet cover, it still catches up.
+    let releaseOld!: () => void;
+    const heldOld = new Promise<void>((resolve) => { releaseOld = resolve; });
+    change(2);
+    const oldRev = revision();
+    fixture.api.mockImplementationOnce(async () => {
+      await heldOld;
+      hub.deltas++;
+      return { sessions: [row("agent-2", { title: "round 2" })], remove: [], has_more: false, revision: oldRev, total: 3 };
+    });
+    await act(async () => { push("sessions_list", { revision: oldRev }); });
+    await advance(3_000);
+    change(3);
+    await act(async () => { push("sessions_list", { revision: revision() }); });
+    await act(async () => { releaseOld(); });
+    expect(hub.deltas).toBe(2);
+    await advance(3_000);
+    expect(hub.deltas).toBe(3);
+    expect(host.querySelector("output")!.dataset.titles).toContain("round 3");
+  });
+
+  it("skips an immediate refetch on a resumed hello when already loaded with a checkpoint", async () => {
+    const { hub, change } = pagingHub(3);
+    await mount();
+    expect([hub.baselines, hub.deltas]).toEqual([1, 0]);
+
+    // Resumed hello: hub replays missed hints, so no immediate redundant delta read is issued.
+    await act(async () => { push("hello", { resumed: true, event_stream: "s1" }); });
+    await advance(10_000);
+    expect([hub.baselines, hub.deltas]).toEqual([1, 0]);
+
+    // Non-resumed hello still triggers an immediate catch-up read.
+    change(1);
+    await act(async () => { push("hello", { resumed: false, event_stream: "s2" }); });
+    expect([hub.baselines, hub.deltas]).toEqual([1, 1]);
+    expect(host.querySelector("output")!.dataset.titles).toContain("round 1");
+  });
 });
 
 it("filters hidden rows before folding and restores them when the rule is disabled", async () => {

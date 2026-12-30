@@ -109,4 +109,21 @@ describe("an open chat's children and sessions_list hints", () => {
     expect(reads).toHaveLength(2);
     expect(shown).toEqual(["one:updated"]);
   });
+
+  it("skips unrelated hints when the caller supplies the parent's children.total without a store row, and invalidates when it changes", async () => {
+    function WithKnownTotal({ total }: { total: number }) {
+      shown = useChildSessions("demo", "parent", true, true, undefined, total).rows.map((s) => `${s.session_id}:${s.title}`);
+      return null;
+    }
+    act(() => root.render(<WithKnownTotal total={1} />));
+    await settle();
+    expect(reads).toHaveLength(1);
+    for (let n = 0; n < 8; n++) await hint(`other-${n}`);
+    expect(reads).toHaveLength(1);
+    kids = [kid("one"), kid("two")];
+    act(() => root.render(<WithKnownTotal total={2} />));
+    await settle();
+    expect(reads).toHaveLength(2);
+    expect(shown).toEqual(["one:one", "two:two"]);
+  });
 });

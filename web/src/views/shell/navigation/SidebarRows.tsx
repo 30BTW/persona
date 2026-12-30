@@ -496,8 +496,8 @@ export { unreadShown };
 /** Reads a parent's folded rows while its row names an unread side session (useChildSessions): they are held for the
  *  row (useHeldSides), each seen by this page's own mark, so the line can name them and a side seen here clears the row
  *  at once. Draws nothing. */
-function HoldSides({ mid, sid }: { mid: string; sid: string }) {
-  useChildSessions(mid, sid, true);
+function HoldSides({ mid, sid, total }: { mid: string; sid: string; total?: number }) {
+  useChildSessions(mid, sid, true, true, undefined, total);
   return null;
 }
 
@@ -1141,7 +1141,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       )}
       {/* with the mark, the title sits in the column whether a second line shows or not: the same element through a
           workflow's start and end, so the mark does not fade in again */}
-      {holdSides && <HoldSides mid={row.machine_id} sid={row.session_id} />}
+      {holdSides && <HoldSides mid={row.machine_id} sid={row.session_id} total={row.children?.total} />}
       {ultra || detail.length > 0 || stall || undelivered || style !== "list" || (thin && subline) || !thin && (workflow || line || sideLine || childLine || plan) ? (
         <span className={cx("flex flex-col", inlineTitleClass, titleMin, titleFirst)}>
           {stackedTab}

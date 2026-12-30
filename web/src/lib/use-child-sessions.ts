@@ -51,6 +51,8 @@ export function heldChild(mid: string, sid: string): Session | undefined {
 // how each paging chat's list of children reads again, by the same owner as `held`
 const rereads = new Map<object, string>();
 
+const parentTotal = (mid: string, parent: string) => getSession(mid, parent)?.children?.total;
+
 type SharedChildList = { list: SectionList<Session>; refs: number; total?: number; off: () => void; offMore: () => void };
 const sharedLists = new Map<string, SharedChildList>();
 
@@ -64,9 +66,9 @@ function acquireSharedList(key: string, mid: string, parent: string, crossMachin
       const snap = list.getSnapshot();
       if (snap.loaded && snap.hasMore && !snap.loading && !snap.error) void list.more().catch(() => {});
     });
-    // Without the parent's own row in the store (a sidebar row's sides), every hint is followed.
-    const off = onHubEvent("sessions_list", (msg) => list.invalidate(getSession(mid, parent)?.children?.total === undefined ? undefined : msg));
-    entry = { list, refs: 0, total: getSession(mid, parent)?.children?.total, off, offMore };
+    // Without the parent's own row in the store or a caller-supplied rollup count, every hint is followed.
+    const off = onHubEvent("sessions_list", (msg) => list.invalidate((entry!.total ?? parentTotal(mid, parent)) === undefined ? undefined : msg));
+    entry = { list, refs: 0, total: parentTotal(mid, parent), off, offMore };
     sharedLists.set(key, entry);
     void list.setFilters(crossMachine ? { parent_machine_id: mid, parent_session_id: parent } : { machine_id: mid, parent_session_id: parent }).catch(() => {});
   }
@@ -148,7 +150,7 @@ export function sameRows(prev: Session[] | undefined, next: Session[]): Session[
  *  while `enabled` is off. `hasChildren`: the session's row counts some (a paging hub is not asked otherwise). `within`:
  *  for a side session's chat (#7944), the parent it folds under, whose folded rows a paging hub is asked for: the side's
  *  own children fold under that parent too, naming the side in `folded_side`. */
-export function useChildSessions(mid: string, sid: string, hasChildren: boolean, enabled = true, within?: string): ChildSessions {
+export function useChildSessions(mid: string, sid: string, hasChildren: boolean, enabled = true, within?: string, knownTotal?: number): ChildSessions {
   const paged = useStore((s) => s.features.includes(SESSIONS_LIST_FEATURE));
   const hierarchy = useStore((s) => s.features.includes(SESSIONS_HIERARCHY_FEATURE));
   const crossMachine = useStore((s) => s.features.includes(SESSIONS_CROSS_MACHINE_HIERARCHY_FEATURE));
@@ -174,7 +176,7 @@ export function useChildSessions(mid: string, sid: string, hasChildren: boolean,
   );
   const page = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   // No hint this list could check names a child that joins it: the parent's own row counts it.
-  const total = useStore(() => (activeKey ? getSession(mid, parent)?.children?.total : undefined));
+  const total = useStore(() => (activeKey ? (knownTotal ?? parentTotal(mid, parent)) : undefined));
   useEffect(() => {
     const entry = activeKey ? sharedLists.get(activeKey) : undefined;
     if (!entry) return;
