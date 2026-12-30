@@ -1,13 +1,33 @@
 package codexask
 
 import (
+	"encoding/json"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// PrepareSnapshot includes withdrawals in change detection even if the last question
+// disappeared during an earlier, inconclusive inventory. An empty list must encode as [].
+func PrepareSnapshot(p *proto.CodexInteractions, cards []proto.Interaction, skippable map[string]bool, now time.Time,
+	dismissed map[string]DismissedCard, holds *HoldBook, outsidePrefix string) (sent, key string, outside map[string]string) {
+	evidence, _ := json.Marshal(p)
+	p.Interactions, p.SkippableQuestions, sent, key, outside = Publishable(cards, skippable, evidence, now, dismissed, holds, outsidePrefix)
+	if p.Interactions == nil {
+		p.Interactions = []proto.Interaction{}
+	}
+	return sent, key, outside
+}
+
+// RefreshDue resends native evidence so a manager that restored a card after the last
+// snapshot can still withdraw it.
+func RefreshDue(p proto.CodexInteractions, elapsed time.Duration) bool {
+	return elapsed > time.Minute && (len(p.Facts) > 0 || len(p.ArchivedSessions) > 0 || slices.ContainsFunc(p.Interactions, proto.Interaction.IsNativeCodexQuestion))
+}
 
 // Publishable filters held and dismissed cards and keys the snapshot by
 // occurrence and answerability. The caller holds the card book lock.

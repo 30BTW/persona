@@ -101,13 +101,16 @@ func (b *Book) EndNative(c *Card, out codexq.Outcome, store NativeStore) bool {
 	return b.isCurrentLocked(c) && b.endNativeLocked(c, out, store)
 }
 
-// EndDeparted ends the Codex questions whose session is over.
-func (b *Book) EndDeparted(over codexq.Weighed, store NativeStore) []*Card {
+// EndDeparted ends the Codex questions whose session is over on machine, or all machines for "".
+func (b *Book) EndDeparted(machine string, over codexq.Weighed, store NativeStore) []*Card {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var ended []*Card
 	for _, c := range b.cards {
-		if over.Ends(&c.ix, c.nativeUnlisted, c.nativeHeard, c.nativeRestoredAt) && b.endNativeLocked(c, codexq.SessionOver(), store) {
+		if machine != "" && c.ix.MachineID != machine {
+			continue
+		}
+		if (c.nativeArchived || over.Ends(&c.ix, c.nativeUnlisted, c.nativeHeard, c.nativeRestoredAt)) && b.endNativeLocked(c, codexq.SessionOver(), store) {
 			ended = append(ended, c)
 		}
 	}

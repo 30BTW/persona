@@ -66,6 +66,8 @@ type codexRegistry struct {
 	threads            map[string]codexSource
 	appThreadsGen      map[string]codexAppThreadsCursor // home → last codexAppDB snapshot registered into threads
 	rolloutSnaps       map[string]*rolloutSnapshot      // home → last rolloutSnapshot registered into threads
+	archiveWatch       *codexask.ArchiveWatch
+	archivedQuestions  []proto.CodexSessionID
 	desktopAsks        map[string]codexSource
 	unknownDesktopAsks map[string]bool
 	remotes            map[string]*codexRemote
@@ -108,6 +110,7 @@ func newCodexRegistry() *codexRegistry {
 		retryBook:       codexdaemon.NewRetryBook(),
 		rejectLog:       codexdaemon.NewRejectLog(),
 		kept:            &codexask.KeptAnswers{},
+		archiveWatch:    &codexask.ArchiveWatch{},
 		scan:            scanCodexProcesses,
 		checked:         scanCodexProcessesChecked,
 		kick:            make(chan struct{}, 1),
@@ -858,7 +861,8 @@ type codexRound struct {
 	// writerLocks memoizes codexWriterLockHeldIn per (home, thread) so lock files are probed at most once.
 	writerLocks map[codexWriterLockKey]bool
 	// archivedDB caches archived-id maps per home, avoiding per-row global DB locks.
-	archivedDB map[string][2]map[string]bool
+	archivedDB       map[string][2]map[string]bool
+	questionArchives codexask.ArchiveCheck
 	// codexBlocked memoizes codexBlockedIn(id, round) within one rebuild.
 	codexBlocked map[string]bool
 }
@@ -1222,6 +1226,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		}
 	}
 	n.codices.mu.Lock()
+	cdx.questionArchives = n.codices.archiveWatch.Begin(time.Now())
 	previous := n.codices.lastRows
 	sources := make(map[string]codexSource, len(n.codices.threads))
 	writers := n.codices.writers
@@ -1261,6 +1266,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			// (#26964): an archived thread does not come back from the last listing, and one with no rollout yet,
 			// which needs nothing from disk, is listed from its owner (unavailableCodexRow) even with no last row.
 			if t.archived {
+				cdx.questionArchives.Confirm(id)
 				return
 			}
 			if !ok && src.path == "" && !n.isAssistantSessionIn(id, pass) && !n.ownedAssistantSource(src.thread) {
@@ -1716,5 +1722,6 @@ func (r *codexRegistry) publishQuestionSources(seq uint64, pass *codexRound, row
 			return pass.rolloutFacts().homeUnavailable(h) || pass.rolloutFacts().refreshingRollouts(h)
 		})
 	}
+	r.archivedQuestions = pass.questionArchives.Confirmed()
 	r.lastRows, r.desktopAsks, r.unknownDesktopAsks, r.savedSeq = rows, sources, unknown, seq
 }

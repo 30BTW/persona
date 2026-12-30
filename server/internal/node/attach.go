@@ -333,6 +333,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 			// binds the same tables before serving plugin/hook requests.
 			n.ccPlugins.bindPermLedger(kernel.Approvals())
 			n.activeAsksShared, n.codices.kept = kernel.ActiveAsks(), kernel.KeptAnswers()
+			n.codices.archiveWatch = kernel.QuestionArchives()
 			n.keeperState = keeper                  // conversations go on from one connection to the next (assistant_keep.go)
 			n.assistantState.recovery = recoveryReg // the same cross-generation table the keeper uses
 			n.spool = sp                            // what standby took goes to this connection first (spool.go)

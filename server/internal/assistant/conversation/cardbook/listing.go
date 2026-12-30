@@ -2,6 +2,7 @@ package cardbook
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
@@ -17,15 +18,16 @@ import (
 type NodeList = nodeList
 
 type nodeList struct {
-	Machine  string
-	Evidence bool
-	Facts    []proto.CodexQuestionFact
-	Cards    map[string]proto.Interaction
-	Record   func(id string) (*db.InteractionRecord, error)
-	Intent   func(rec *db.InteractionRecord, ix proto.Interaction) (intent *db.CodexQuestionIntent, skip bool)
-	Answer   NodeAnswer
-	KeepFor  time.Duration // how long an announced card is remembered
-	AskAgain time.Duration // how long one that ended stays quiet when it is listed again
+	Machine          string
+	Evidence         bool
+	Facts            []proto.CodexQuestionFact
+	ArchivedSessions []proto.CodexSessionID
+	Cards            map[string]proto.Interaction
+	Record           func(id string) (*db.InteractionRecord, error)
+	Intent           func(rec *db.InteractionRecord, ix proto.Interaction) (intent *db.CodexQuestionIntent, skip bool)
+	Answer           NodeAnswer
+	KeepFor          time.Duration // how long an announced card is remembered
+	AskAgain         time.Duration // how long one that ended stays quiet when it is listed again
 }
 
 type Listed = listed
@@ -56,6 +58,11 @@ func (b *Book) SyncListed(l NodeList, now time.Time) Listed {
 	}, l.Record)
 	existing := make([]codexq.ExistingCard, 0, len(b.cards))
 	for id, c := range b.cards {
+		// Each snapshot replaces its machine's archive evidence. A receipt in this one
+		// takes precedence even if its save has to be retried.
+		if c.ix.MachineID == l.Machine {
+			c.nativeArchived = false
+		}
 		existing = append(existing, codexq.NewExistingCard(id, c.displayLocked(), c.codex, c.answerIntent, c.answerDelivery, c.nativeSourceUnknown, c.nativeTerminalOnly))
 	}
 	diff := codexq.ReconcileExisting(l.Machine, l.Evidence, l.Facts, existing, l.Cards, askround.SameDurableOccurrence)
@@ -65,7 +72,11 @@ func (b *Book) SyncListed(l NodeList, now time.Time) Listed {
 		out.Changed = append(out.Changed, b.cards[id])
 	})
 	diff.EachCompleted(func(id string, end codexq.Outcome) { out.Settled[b.cards[id]] = end })
-	diff.EachListing(func(id string, unlisted bool) { b.cards[id].nativeUnlisted = unlisted })
+	diff.EachListing(func(id string, unlisted bool) {
+		c := b.cards[id]
+		c.nativeUnlisted = unlisted
+		c.nativeArchived = unlisted && slices.Contains(l.ArchivedSessions, proto.CodexSessionID(c.ix.SessionID))
+	})
 	diff.EachChanged(func(id string, sourceUnknown, terminalOnly, setTerminal bool) {
 		c := b.cards[id]
 		if setTerminal {

@@ -38,6 +38,9 @@ type CodexInteractions struct {
 	// SkippableQuestions names native calls with a stable rollout timestamp. A manager can remember a skip for
 	// those calls without writing to Codex. Older managers ignore this list and never advertise the action.
 	SkippableQuestions []CodexQuestionID `json:"skippable_questions,omitempty"`
+	// ArchivedSessions names sessions whose native questions this node has published and whose
+	// archive Codex confirmed. Absence from the inventory alone does not establish an archive.
+	ArchivedSessions []CodexSessionID `json:"archived_sessions,omitempty"`
 }
 
 func (ix Interaction) IsNativeCodexQuestion() bool {

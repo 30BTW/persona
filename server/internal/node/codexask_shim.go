@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -23,12 +22,9 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// Codex questions and approvals as cards (docs/integrations/codex.md "Questions and approvals"). Codex in a terminal has no hook Persona can
-// answer through, so the node follows each live Codex and compatible variants session's rollout for the questions it asks
-// (transcript.CodexAsks) and, while the host says it waits on the user, reads its screen for an approval
-// (screen.ReadCodex). The open ones go to the hub as one list (codex.interactions) whenever it changes; the hub keeps
-// a card for each and hands the phone's answer back (codex.answer). An answer is typed only after the screen shows
-// what its card asked, and counts once Codex took it: the rollout closes the question, the approval leaves the screen.
+// Codex questions come from rollouts and terminal approvals from the waiting screen. Publish open cards
+// and native evidence together (docs/integrations/codex.md "Questions and approvals"). A terminal answer
+// requires a matching screen first and a receipt from the rollout or the approval leaving the screen.
 
 const (
 	// codexAskMaxAge: an async question older than this is not brought back (a restarted node rereads the rollout).
@@ -150,12 +146,16 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 	cards = append(cards, n.runtimes.inputCards()...)
 	// Matching blocked folders may resolve a symlink on the filesystem.
 	cards = slices.DeleteFunc(cards, func(ix proto.Interaction) bool { return n.sessionBlocked(ix.SessionID, ix.Cwd) })
-	facts := n.nativeQuestionFacts(ctx)
-	factWire, _ := json.Marshal(facts)
+	snapshot := proto.CodexInteractions{NativeEvidence: true, Facts: n.nativeQuestionFacts(ctx)}
+	if r := n.codices; r != nil {
+		r.mu.Lock()
+		snapshot.ArchivedSessions = r.archivedQuestions
+		r.mu.Unlock()
+	}
 	now := time.Now()
 	n.cx.mu.Lock()
-	list, skipIDs, sent, key, outsideAsks := codexask.Publishable(cards, skippable, factWire, now, n.cx.dismissed, &n.cx.holds, outsideAskPrefix)
-	changed := key != n.cx.sentOccurrences || (len(facts) > 0 || slices.ContainsFunc(list, proto.Interaction.IsNativeCodexQuestion)) && time.Since(n.cx.lastNativePublish) > time.Minute
+	sent, key, outsideAsks := codexask.PrepareSnapshot(&snapshot, cards, skippable, now, n.cx.dismissed, &n.cx.holds, outsideAskPrefix)
+	changed := key != n.cx.sentOccurrences || codexask.RefreshDue(snapshot, now.Sub(n.cx.lastNativePublish))
 	n.cx.sent = sent
 	during, outsideAskAdded, outsideAskRemoved, outsideAskChanged := codexask.OutsideTransition(n.cx.outsideAsks, outsideAsks)
 	n.cx.outsideAsks = during
@@ -167,12 +167,10 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 		n.flushOutsideSessions(ctx)
 	}
 	if changed && n.peer != nil && ctx.Err() == nil {
-		if list == nil {
-			list = []proto.Interaction{}
-		}
-		if err := n.peer.Notify("codex.interactions", proto.CodexInteractions{
-			Interactions: list, NativeEvidence: true, Facts: facts, SkippableQuestions: skipIDs,
-		}); err == nil {
+		if err := n.peer.Notify("codex.interactions", snapshot); err == nil {
+			if r := n.codices; r != nil {
+				r.archiveWatch.Published(snapshot.Interactions)
+			}
 			n.cx.mu.Lock()
 			n.cx.sentOccurrences = key
 			n.cx.lastNativePublish = now

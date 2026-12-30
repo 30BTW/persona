@@ -47,6 +47,7 @@ type Card struct {
 	nativeTerminalOnly           bool
 	nativeCanSkip                bool
 	nativeUnlisted               bool // the node's latest listing left the question out
+	nativeArchived               bool // that listing also confirmed the session was archived in Codex
 	nativeSourceUnknown          bool
 	answerDelivery               proto.AnswerDelivery
 	answerWaitReason             string

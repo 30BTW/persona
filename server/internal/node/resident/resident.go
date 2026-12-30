@@ -54,7 +54,8 @@ type Resident struct {
 	activeAsks hooks.ActiveAsks
 
 	// keptAnswers has the approvals of owners that Codex has not confirmed yet, across Node generations.
-	keptAnswers codexask.KeptAnswers
+	keptAnswers  codexask.KeptAnswers
+	archiveWatch codexask.ArchiveWatch
 
 	// metricsEpoch issues a process-monotonic connection epoch for node metrics samples.
 	metricsEpoch atomic.Uint64
@@ -122,6 +123,11 @@ func (r *Resident) KeptAnswers() *codexask.KeptAnswers {
 		return &codexask.KeptAnswers{}
 	}
 	return &r.keptAnswers
+}
+
+// QuestionArchives keeps the published question deadlines when the resident reconnects.
+func (r *Resident) QuestionArchives() *codexask.ArchiveWatch {
+	return &r.archiveWatch
 }
 
 // NextMetricsEpoch advances and returns the process-monotonic connection epoch for metrics samples.

@@ -210,7 +210,7 @@ func TestCodexSkipPublicationRequiresAnAsyncSourceTimestamp(t *testing.T) {
 		return len(hub.codexLists) == 1
 	})
 	hub.mu.Lock()
-	cards, skipIDs := hub.codexLists[0], hub.codexSkipLists[0]
+	cards, skipIDs := hub.codexLists[0].Interactions, hub.codexLists[0].SkippableQuestions
 	hub.mu.Unlock()
 	if len(cards) != 3 || len(skipIDs) != 1 {
 		t.Fatalf("want three cards and one skippable card, got %+v, %v", cards, skipIDs)
@@ -591,7 +591,7 @@ func TestCodexSyncListsSameIDReplacementWithoutAnEmptySync(t *testing.T) {
 		return len(hub.codexLists) == 2
 	})
 	hub.mu.Lock()
-	got := append([]proto.Interaction(nil), hub.codexLists[1]...)
+	got := append([]proto.Interaction(nil), hub.codexLists[1].Interactions...)
 	hub.mu.Unlock()
 	if len(got) != 1 || got[0].ID != first.ID || !got[0].CreatedAt.After(first.CreatedAt) {
 		t.Fatalf("replacement list = %+v, want the same ID with a later occurrence than %s", got, first.CreatedAt)

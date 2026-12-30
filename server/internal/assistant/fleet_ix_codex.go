@@ -43,7 +43,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 			return s.bindInteractionTodo(context.Background(), ix)
 		})
 	got := s.fleet.cards.SyncListed(cardbook.NodeList{
-		Machine: machine, Evidence: p.NativeEvidence, Facts: p.Facts, Cards: listed,
+		Machine: machine, Evidence: p.NativeEvidence, Facts: p.Facts, ArchivedSessions: p.ArchivedSessions, Cards: listed,
 		Record: codexq.RecordLoader(store, s.runCtx, historyTimeout),
 		Intent: func(rec *db.InteractionRecord, ix proto.Interaction) (*db.CodexQuestionIntent, bool) {
 			intent, skip, err := codexq.RestoreListedIntent(s.runCtx(), store, rec, ix, askround.SameDurableOccurrence, historyTimeout)
@@ -81,7 +81,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 func (s *Service) endDepartedCodexQuestions(machine string) {
 	release := s.fleet.codexTurn.Take() // no first save of a card is being written; the evidence is read after it
 	over := codexq.Weigh(machine, s.fleet.cards.Views(), s.agentArchives.snapshot.ArchivedAtSession, s.logicalHistory().NodeSessionNoDB, screencard.Ended)
-	ended := s.fleet.cards.EndDeparted(over, nativeCardStore{s})
+	ended := s.fleet.cards.EndDeparted(machine, over, nativeCardStore{s})
 	release()
 	for _, card := range ended {
 		s.finished(card)

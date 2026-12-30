@@ -833,8 +833,10 @@ Codex has no terminal hook that can answer on its behalf ("Research" below), so 
 - **When the session is over** (#44834): the node lists native questions only for Codex terminals that run, so after the Agent exits
   its listing just leaves the question out, as a partial inventory does. The manager ends the card itself, withdrawn with no answer kept,
   on positive evidence only: the archive ledger holds the session archived since the question was asked (by the owner, or by a finished
-  task's cleanup), or the node's latest listing leaves the question out and its session list shows the session as ended. Each of these
-  alone keeps the card: a listing that leaves the question out, an unreadable rollout, a session missing from the session list, an
+  task's cleanup), or the node leaves the question out and confirms that the session ended. The node can show an ended session
+  row or report a native archive directly (#50234). Codex Desktop removes the row when it archives a thread. The node checks
+  for the moved rollout, the archive flag in the Codex database or the app-server archive event before filtering the row.
+  Each of these alone keeps the card: a listing that leaves the question out, an unreadable rollout, a session missing from the session list, an
   offline node. A question an archived session asks after the archive is new activity and stays too. "Since the question was asked"
   is measured on the manager's own clock: the archive must be no older than the moment a listing first brought the card, so a node
   whose clock runs behind cannot make a later question look older than the archive. A card the store already holds is compared by

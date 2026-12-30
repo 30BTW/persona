@@ -31,8 +31,7 @@ type scriptHub struct {
 	created        []proto.Interaction
 	notified       []map[string]any
 	cancelled      []string
-	codexLists     [][]proto.Interaction
-	codexSkipLists [][]proto.CodexQuestionID
+	codexLists     []proto.CodexInteractions
 	decisions      []map[string]any
 	decisionNames  []string
 	decisionAnswer assistantwire.OutsideDecisionReply
@@ -130,8 +129,7 @@ func newScriptHub(t *testing.T, create func(ctx context.Context, ix proto.Intera
 			var p proto.CodexInteractions
 			_ = json.Unmarshal(params, &p)
 			h.mu.Lock()
-			h.codexLists = append(h.codexLists, p.Interactions)
-			h.codexSkipLists = append(h.codexSkipLists, p.SkippableQuestions)
+			h.codexLists = append(h.codexLists, p)
 			h.mu.Unlock()
 		}
 		var p struct {

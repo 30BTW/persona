@@ -5,9 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func WriteFinishedRollout(t *testing.T, codexHome, threadID, cwd string, age time.Duration, extraLines ...string) string {
@@ -159,5 +162,60 @@ func CheckArchivePaths(t *testing.T, home string, newProbe func(func(string) (st
 		if evalCalls != 0 {
 			t.Fatalf("archive present=%v: %d unnecessary symlink walks", exists, evalCalls)
 		}
+	}
+}
+
+// CheckNativeQuestionArchive exercises the two independent pollers. A missing file can
+// make a question unreadable before the next inventory drops the chat altogether.
+func CheckNativeQuestionArchive(t *testing.T, home, id, path, other string, block func([]string),
+	inventory func(), syncCards func(string, int) proto.CodexInteractions) {
+	t.Helper()
+	index := 0
+	check := func(step string, count int, archived ...proto.CodexSessionID) proto.Interaction {
+		t.Helper()
+		p := syncCards(step, index)
+		index++
+		if !p.NativeEvidence || p.Interactions == nil || len(p.Interactions) != count || !slices.Equal(p.ArchivedSessions, archived) {
+			t.Fatalf("%s: got %+v, want %d interactions and archives %v", step, p, count, archived)
+		}
+		if count == 0 {
+			return proto.Interaction{}
+		}
+		ix := p.Interactions[0]
+		if !ix.IsNativeCodexQuestion() || ix.SessionID != id {
+			t.Fatalf("%s: expected a native question for %s, got %+v", step, id, ix)
+		}
+		return ix
+	}
+
+	// An unrelated archived thread that never published a card stays out of the snapshot.
+	MoveRollout(t, home, WriteArchiveRollout(t, home, other), true)
+	inventory()
+	first := check("initial question", 1)
+	block([]string{first.Cwd})
+	check("blocked directory", 0)
+	block(nil)
+	check("visible directory", 1)
+
+	missing := filepath.Join(home, "detached.jsonl")
+	if err := os.Rename(path, missing); err != nil {
+		t.Fatal(err)
+	}
+	if !check("unreadable source", 1).QuestionSourceUnavailable {
+		t.Fatal("expected the cached question to become unavailable")
+	}
+	inventory()
+	check("missing rollout", 0)
+	if err := os.Rename(missing, path); err != nil {
+		t.Fatal(err)
+	}
+	// Both lists are empty. The archive evidence alone must trigger another publication.
+	MoveRollout(t, home, path, true)
+	inventory()
+	check("archived thread", 0, proto.CodexSessionID(id))
+	MoveRollout(t, home, filepath.Join(home, "archived_sessions", filepath.Base(path)), false)
+	inventory()
+	if restored := check("unarchived thread", 1); restored.ID != first.ID || !restored.CreatedAt.Equal(first.CreatedAt) {
+		t.Fatalf("unarchive changed the question occurrence: %+v", restored)
 	}
 }
