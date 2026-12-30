@@ -138,8 +138,7 @@ func (s *Strength) UpdateExercise(ctx context.Context, id ExerciseID, patch func
 	return s.store.UpdateExercise(ctx, id, patch, s.clock.Now())
 }
 
-// DeleteExercise soft-deletes an exercise. Its catalog link and history stay
-// stored, and historical sets remain readable.
+// DeleteExercise soft-deletes the exercise and hides its sets from history and reports.
 func (s *Strength) DeleteExercise(ctx context.Context, id ExerciseID) (Exercise, error) {
 	if s.store == nil {
 		return Exercise{}, ErrUnavailable

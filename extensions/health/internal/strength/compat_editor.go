@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -178,7 +177,7 @@ func validLegacyWorkValues(work []legacyWorkSet, now time.Time) bool {
 	earliest := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 	latest := now.UTC().Add(24 * time.Hour)
 	for _, row := range work {
-		if !validLegacyExerciseID(row.Exercise) || row.Weight == nil || row.Reps < 1 || row.Reps > 1000 {
+		if !ValidEditorExerciseID(row.Exercise) || row.Weight == nil || row.Reps < 1 || row.Reps > 1000 {
 			return false
 		}
 		weight := *row.Weight
@@ -193,13 +192,14 @@ func validLegacyWorkValues(work []legacyWorkSet, now time.Time) bool {
 	return true
 }
 
-func validLegacyExerciseID(id string) bool {
+// ValidEditorExerciseID accepts imported UUIDs and IDs created by this extension.
+func ValidEditorExerciseID(id string) bool {
 	return legacyExerciseUUID.MatchString(id) || modernExerciseID.MatchString(id)
 }
 
 func validLegacyExercise(exercises map[ExerciseID]Exercise, id string) bool {
 	exercise, ok := exercises[ExerciseID(strings.ToLower(id))]
-	return ok && exercise.DeletedAt == nil && exercise.WeightRule != ""
+	return ok && exercise.selectable() && exercise.WeightRule != ""
 }
 
 func compatLegacyDraftBody(current DraftBody, work []legacyWorkSet) (DraftBody, error) {
@@ -245,22 +245,7 @@ func (s *Strength) legacyDraftSections(
 		return tr(lang, "draft.title"), sections
 	}
 
-	active := make([]Exercise, 0, len(exercises))
-	for _, exercise := range exercises {
-		if exercise.DeletedAt == nil {
-			active = append(active, exercise)
-		}
-	}
-	sort.Slice(active, func(i, j int) bool {
-		if active[i].Name != active[j].Name {
-			return active[i].Name < active[j].Name
-		}
-		return active[i].ID < active[j].ID
-	})
-	choices := make([]wire.Choice, 0, len(active))
-	for _, exercise := range active {
-		choices = append(choices, wire.Choice{Value: string(exercise.ID), Title: exercise.Name})
-	}
+	choices := selectableChoices(exercises, 0)
 
 	weightStep, repsStep := 2.5, 1.0
 	zero, weightMax, repsMax := 0.0, 1000.0, 1000.0
@@ -289,6 +274,9 @@ func (s *Strength) legacyDraftSections(
 				Kind: "switch", Name: "warmup_" + index, On: row.Warmup,
 				Action: wire.Action{ID: "set:" + index, Submit: true},
 			}},
+		}
+		if len(choices) == 0 {
+			items = items[1:]
 		}
 		if len(state.Work) > 1 {
 			items = append(items, wire.Component{Type: "button", Key: "remove_" + index,

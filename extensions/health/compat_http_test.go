@@ -871,3 +871,24 @@ func TestCompatStrengthSetRemoveValues(t *testing.T) {
 		}
 	}
 }
+
+func TestCompatStrengthArchiveFromExerciseDetail(t *testing.T) {
+	env := newX4Env(t)
+	st := env.svc.currentStrength()
+	env.svc.registry.Replace(st.Feature())
+	id := x4CreateExercise(t, env)
+	state := fmt.Sprintf(`{"page":"strength.exercise","exercise":%q}`, id)
+	for i, action := range []string{"exercise.archive", "exercise.restore"} {
+		code, _, raw := x4Post(t, env.svc, compatUIPath, fmt.Sprintf(`{"state":%q,"action":%q}`, state, action))
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d %s", action, code, raw)
+		}
+		active, err := st.Exercises(t.Context(), false)
+		if err != nil || len(active) != i {
+			t.Fatalf("%s: active = %+v, %v", action, active, err)
+		}
+	}
+	if err := compatValidateStrengthUIState(`{"page":"strength.exercise","exercise":"ex-!"}`); err == nil {
+		t.Fatal("accepted malformed exercise ID")
+	}
+}

@@ -151,7 +151,7 @@ func (s *RecordStore) AddSets(ctx context.Context, incoming []Set) ([]Set, error
 			if err != nil {
 				return nil, err
 			}
-			if !found || exercise.DeletedAt != nil {
+			if !found || !exercise.selectable() {
 				return nil, ErrInvalidSet
 			}
 			if !checkedExercises[set.ExerciseID] {

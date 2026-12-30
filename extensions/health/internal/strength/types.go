@@ -44,7 +44,20 @@ type Exercise struct {
 	CatalogKey       CatalogKey
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	ArchivedAt       *time.Time
 	DeletedAt        *time.Time
+}
+
+func (e Exercise) selectable() bool {
+	return e.ArchivedAt == nil && e.DeletedAt == nil
+}
+
+func (e *Exercise) setArchived(archived bool, at time.Time) {
+	e.ArchivedAt = nil
+	if archived {
+		e.ArchivedAt = &at
+	}
+	e.UpdatedAt = at
 }
 
 // ExerciseInput is the user-editable part of an exercise. It deliberately has

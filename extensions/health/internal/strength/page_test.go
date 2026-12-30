@@ -81,7 +81,7 @@ func TestNoAccessStripsControlsAndEveryWriteFailsClosed(t *testing.T) {
 	beforeSets := env.store.setCount()
 	beforeDrafts := env.store.draftCount()
 	for _, action := range []string{
-		"exercise.create", "exercise.update", "exercise.delete", "catalog.link",
+		"exercise.create", "exercise.update", "exercise.archive", "exercise.restore", "exercise.delete", "catalog.link",
 		"draft.new", "draft.add_set", "draft.remove_set", "draft.save",
 		"draft.settle", "draft.discard", "draft.warmup", "save", "discard",
 	} {

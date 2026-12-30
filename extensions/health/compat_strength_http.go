@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 
 	"github.com/nwverse/persona-extensions/extensions/health/internal/healthapi"
+	"github.com/nwverse/persona-extensions/extensions/health/internal/strength"
 )
 
 var compatModernDraftIDPattern = regexp.MustCompile(`^draft-[A-Za-z0-9._:-]{1,96}$`)
@@ -58,7 +59,7 @@ func compatValidateStrengthUIState(raw string) error {
 		len(state.Work) > 40 {
 		return healthapi.ErrInvalidState
 	}
-	if state.Page == "strength.exercise" && !compatUUIDPattern.MatchString(state.Exercise) {
+	if state.Page == "strength.exercise" && !strength.ValidEditorExerciseID(state.Exercise) {
 		return healthapi.ErrInvalidState
 	}
 	if state.Page == "strength.edit" && (state.Rev < 0 ||

@@ -59,6 +59,7 @@ type exerciseDTO struct {
 	CatalogKey       CatalogKey `json:"catalog_key,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
+	ArchivedAt       *time.Time `json:"archived_at,omitempty"`
 	DeletedAt        *time.Time `json:"deleted_at,omitempty"`
 }
 
@@ -214,7 +215,7 @@ func exerciseToDTO(exercise Exercise) exerciseDTO {
 		PrimaryMuscles: exercise.PrimaryMuscles, SecondaryMuscles: exercise.SecondaryMuscles,
 		Equipment: exercise.Equipment, WeightRule: exercise.WeightRule, Setting: exercise.Setting,
 		CatalogKey: exercise.CatalogKey, CreatedAt: exercise.CreatedAt, UpdatedAt: exercise.UpdatedAt,
-		DeletedAt: exercise.DeletedAt,
+		ArchivedAt: exercise.ArchivedAt, DeletedAt: exercise.DeletedAt,
 	}
 }
 
@@ -224,7 +225,7 @@ func exerciseFromDTO(dto exerciseDTO) Exercise {
 		PrimaryMuscles: dto.PrimaryMuscles, SecondaryMuscles: dto.SecondaryMuscles,
 		Equipment: dto.Equipment, WeightRule: dto.WeightRule, Setting: dto.Setting,
 		CatalogKey: dto.CatalogKey, CreatedAt: dto.CreatedAt, UpdatedAt: dto.UpdatedAt,
-		DeletedAt: dto.DeletedAt,
+		ArchivedAt: dto.ArchivedAt, DeletedAt: dto.DeletedAt,
 	}
 }
 
@@ -358,7 +359,7 @@ func (s *RecordStore) ListExercises(ctx context.Context, includeDeleted bool) ([
 			return nil, err
 		}
 		exercise := exerciseFromDTO(dto)
-		if !includeDeleted && exercise.DeletedAt != nil {
+		if !includeDeleted && !exercise.selectable() {
 			continue
 		}
 		out = append(out, exercise)
@@ -460,7 +461,7 @@ func (s *RecordStore) UpdateExercise(ctx context.Context, id ExerciseID, patch f
 			ID: id, Name: input.Name, Aliases: input.Aliases,
 			PrimaryMuscles: input.PrimaryMuscles, SecondaryMuscles: input.SecondaryMuscles,
 			Equipment: input.Equipment, WeightRule: input.WeightRule, Setting: input.Setting,
-			CatalogKey: current.CatalogKey, CreatedAt: current.CreatedAt, UpdatedAt: at,
+			CatalogKey: current.CatalogKey, CreatedAt: current.CreatedAt, UpdatedAt: at, ArchivedAt: current.ArchivedAt,
 		}
 		exerciseOp, err := recordio.PutJSON(colExercises, exerciseRecordKey(id), record.Seq, []byte(exerciseRecordKey(id)), exerciseToDTO(next))
 		if err != nil {
@@ -490,6 +491,37 @@ func (s *RecordStore) UpdateExercise(ctx context.Context, id ExerciseID, patch f
 		return next, nil
 	}
 	return Exercise{}, ErrUnavailable
+}
+
+// Archive and restore update only the exercise record. The name index stays
+// reserved, so a restore cannot collide with a newly created exercise.
+func (s *RecordStore) SetExerciseArchived(ctx context.Context, id ExerciseID, archived bool, at time.Time) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	for attempt := 0; attempt < recordCASAttempts; attempt++ {
+		current, record, found, err := s.exercise(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found || current.DeletedAt != nil {
+			return ErrNotFound
+		}
+		if (current.ArchivedAt != nil) == archived {
+			return nil
+		}
+		current.setArchived(archived, at)
+		key := exerciseRecordKey(id)
+		op, err := recordio.PutJSON(colExercises, key, record.Seq, []byte(key), exerciseToDTO(current))
+		if err != nil {
+			return err
+		}
+		err = recordio.Commit(ctx, s.hub, []wire.RecordOperation{op})
+		if !recordio.IsConflict(err) {
+			return err
+		}
+	}
+	return ErrUnavailable
 }
 
 func (s *RecordStore) DeleteExercise(ctx context.Context, id ExerciseID, at time.Time) (Exercise, error) {
@@ -970,6 +1002,33 @@ func (s *RecordStore) receiptOutcome(ctx context.Context, command SettlementComm
 	}, nil
 }
 
+// Check the same exercise revisions used for validation when committing the
+// draft. An archive racing confirmation must not admit new sets or plans.
+func (s *RecordStore) settlementExercises(ctx context.Context, body DraftBody) (map[ExerciseID]Exercise, []wire.RecordOperation, error) {
+	keys := make([]string, 0, len(body.Sets)+len(body.PlanEntries))
+	for _, row := range body.Sets {
+		keys = append(keys, exerciseRecordKey(row.ExerciseID))
+	}
+	for _, entry := range body.PlanEntries {
+		keys = append(keys, exerciseRecordKey(entry.ExerciseID))
+	}
+	records, err := recordio.GetMany(ctx, s.hub, colExercises, uniqueStrings(keys))
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := make(map[ExerciseID]Exercise, len(records))
+	checks := make([]wire.RecordOperation, 0, len(records))
+	for key, record := range records {
+		dto, err := decodeJSON[exerciseDTO](record)
+		if err != nil {
+			return nil, nil, err
+		}
+		byID[dto.ID] = exerciseFromDTO(dto)
+		checks = append(checks, recordio.Check(colExercises, key, record.Seq))
+	}
+	return byID, checks, nil
+}
+
 func (s *RecordStore) SettleDraft(ctx context.Context, command SettlementCommand) (SettlementResult, error) {
 	if err := s.ready(); err != nil {
 		return SettlementResult{}, err
@@ -1030,14 +1089,11 @@ func (s *RecordStore) SettleDraft(ctx context.Context, command SettlementCommand
 	created := make([]Set, 0, len(draft.Body.Sets))
 
 	if command.Action == SettleSave {
-		exercises, err := s.ListExercises(ctx, true)
+		byID, checks, err := s.settlementExercises(ctx, draft.Body)
 		if err != nil {
 			return SettlementResult{}, err
 		}
-		byID := make(map[ExerciseID]Exercise, len(exercises))
-		for _, exercise := range exercises {
-			byID[exercise.ID] = exercise
-		}
+		ops = append(ops, checks...)
 		if err := validateSettlementBody(draft.Kind, draft.Body, byID, now); err != nil {
 			return SettlementResult{}, err
 		}

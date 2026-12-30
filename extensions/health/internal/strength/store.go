@@ -18,7 +18,7 @@ import (
 // writes the receipt together. It never writes an assistant conversation or
 // session table.
 type Store interface {
-	// Exercises. ListExercises includes tombstones when includeDeleted is true.
+	// Exercises. ListExercises returns selectable rows by default and all rows for history.
 	ListExercises(ctx context.Context, includeDeleted bool) ([]Exercise, error)
 	Exercise(ctx context.Context, id ExerciseID) (*Exercise, error)
 	// CreateExercise rejects a duplicate active normalized name with
@@ -32,7 +32,9 @@ type Store interface {
 	// name belongs to a different non-deleted exercise and ErrInvalidExercise for
 	// rejected merged fields.
 	UpdateExercise(ctx context.Context, id ExerciseID, patch func(Exercise) ExerciseInput, at time.Time) (Exercise, error)
-	// DeleteExercise is a soft delete. It preserves the row, aliases and link.
+	// SetExerciseArchived keeps the name reserved and never changes sets.
+	SetExerciseArchived(ctx context.Context, id ExerciseID, archived bool, at time.Time) error
+	// DeleteExercise soft-deletes the exercise and all its active sets.
 	DeleteExercise(ctx context.Context, id ExerciseID, at time.Time) (Exercise, error)
 	// LinkExerciseCatalog changes only the catalog reference on an active
 	// exercise when its current key equals expected. It returns false on a

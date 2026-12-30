@@ -24,7 +24,7 @@ func TestFeatureRegistrationAndWriteCapability(t *testing.T) {
 	}
 	var page healthapi.WritePage = env.strength
 	for _, action := range []string{
-		"exercise.create", "exercise.update", "exercise.delete", "catalog.link",
+		"exercise.create", "exercise.update", "exercise.archive", "exercise.restore", "exercise.delete", "catalog.link",
 		"draft.new", "draft.add_set", "draft.remove_set", "draft.save",
 		"draft.settle", "draft.discard", "draft.warmup", "save", "discard",
 	} {

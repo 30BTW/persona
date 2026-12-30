@@ -71,7 +71,7 @@ func (m *MemoryStore) ListExercises(_ context.Context, includeDeleted bool) ([]E
 	defer m.mu.Unlock()
 	out := make([]Exercise, 0, len(m.exercises))
 	for _, exercise := range m.exercises {
-		if !includeDeleted && exercise.DeletedAt != nil {
+		if !includeDeleted && !exercise.selectable() {
 			continue
 		}
 		out = append(out, cloneExercise(exercise))
@@ -138,10 +138,24 @@ func (m *MemoryStore) UpdateExercise(_ context.Context, id ExerciseID, patch fun
 		ID: id, Name: input.Name, Aliases: input.Aliases,
 		PrimaryMuscles: input.PrimaryMuscles, SecondaryMuscles: input.SecondaryMuscles,
 		Equipment: input.Equipment, WeightRule: input.WeightRule, Setting: input.Setting,
-		CatalogKey: key, CreatedAt: created, UpdatedAt: at,
+		CatalogKey: key, CreatedAt: created, UpdatedAt: at, ArchivedAt: exercise.ArchivedAt,
 	}
 	m.exercises[id] = cloneExercise(exercise)
 	return cloneExercise(exercise), nil
+}
+
+func (m *MemoryStore) SetExerciseArchived(_ context.Context, id ExerciseID, archived bool, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	exercise, ok := m.exercises[id]
+	if !ok || exercise.DeletedAt != nil {
+		return ErrNotFound
+	}
+	if (exercise.ArchivedAt != nil) != archived {
+		exercise.setArchived(archived, at)
+		m.exercises[id] = exercise
+	}
+	return nil
 }
 
 func (m *MemoryStore) DeleteExercise(_ context.Context, id ExerciseID, at time.Time) (Exercise, error) {
@@ -156,6 +170,13 @@ func (m *MemoryStore) DeleteExercise(_ context.Context, id ExerciseID, at time.T
 		exercise.DeletedAt = &deleted
 		exercise.UpdatedAt = at
 		m.exercises[id] = cloneExercise(exercise)
+	}
+	for i := range m.sets {
+		set := &m.sets[i]
+		if set.ExerciseID == id && set.DeletedAt == nil {
+			m.seq++
+			set.DeletedAt, set.Seq = &at, m.seq
+		}
 	}
 	return cloneExercise(exercise), nil
 }
@@ -226,7 +247,7 @@ func (m *MemoryStore) AddSets(_ context.Context, incoming []Set) ([]Set, error) 
 			continue
 		}
 		exercise, ok := m.exercises[set.ExerciseID]
-		if !ok || exercise.DeletedAt != nil {
+		if !ok || !exercise.selectable() {
 			return nil, ErrInvalidSet
 		}
 		m.seq++

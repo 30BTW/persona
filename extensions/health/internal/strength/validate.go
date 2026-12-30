@@ -188,7 +188,7 @@ func validateDraftSet(row DraftSet, exercises map[ExerciseID]Exercise, now time.
 		}
 	}
 	exercise, ok := exercises[row.ExerciseID]
-	if !ok || exercise.DeletedAt != nil {
+	if !ok || !exercise.selectable() {
 		return ErrInvalidSet
 	}
 	return nil
@@ -199,7 +199,7 @@ func validatePlanEntry(entry PlanEntry, exercises map[ExerciseID]Exercise) error
 		return ErrInvalidPlan
 	}
 	exercise, ok := exercises[entry.ExerciseID]
-	if !ok || exercise.DeletedAt != nil {
+	if !ok || !exercise.selectable() {
 		return ErrInvalidPlan
 	}
 	return nil
@@ -258,6 +258,10 @@ func cloneExercise(in Exercise) Exercise {
 	out.Aliases = append([]string(nil), in.Aliases...)
 	out.PrimaryMuscles = append([]string(nil), in.PrimaryMuscles...)
 	out.SecondaryMuscles = append([]string(nil), in.SecondaryMuscles...)
+	if in.ArchivedAt != nil {
+		at := *in.ArchivedAt
+		out.ArchivedAt = &at
+	}
 	if in.DeletedAt != nil {
 		at := *in.DeletedAt
 		out.DeletedAt = &at

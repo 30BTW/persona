@@ -24,7 +24,7 @@ func (s *Strength) WriteCapability(action string) (healthapi.Capability, bool) {
 
 func isWriteAction(action string) bool {
 	switch action {
-	case "exercise.create", "exercise.update", "exercise.delete", "catalog.link",
+	case "exercise.create", "exercise.update", "exercise.archive", "exercise.restore", "exercise.delete", "catalog.link",
 		"draft.new", "draft.add_set", "draft.remove_set", "draft.save",
 		"draft.settle", "draft.discard", "draft.warmup",
 		"compat.set", "compat.add", "compat.remove", "compat.save",
@@ -79,8 +79,21 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 		// Rendered below through the same checked path.
 	case "strength.back", "back":
 		applyBack(&state)
-	case "exercises":
-		state.Page = "strength.exercises"
+	case "exercises", "exercises.archived":
+		state.Page, state.Archived = "strength.exercises", ui.Action == "exercises.archived"
+		state.ExercisesOffset = 0
+	case "exercises.page":
+		if state.Page != "strength.exercises" {
+			return nil, invalidError(lang)
+		}
+		state.ExercisesOffset = 0
+		if raw := values["offset"]; raw != "" {
+			offset, err := strconv.Atoi(raw)
+			if err != nil || offset < 0 {
+				return nil, invalidError(lang)
+			}
+			state.ExercisesOffset = offset
+		}
 	case "exercise.open":
 		id := values["id"]
 		if !validRecordID(id, 128) {
@@ -176,6 +189,25 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 		}
 		state.Page, state.Exercise = "strength.exercise", string(updated.ID)
 		toast = tr(lang, "toast.saved")
+	case "exercise.archive", "exercise.restore":
+		id := state.Exercise
+		if state.Page == "strength.exercises" {
+			id = values["id"]
+		} else if state.Page != "strength.exercise" || (values["id"] != "" && values["id"] != id) {
+			return nil, invalidError(lang)
+		}
+		if !validRecordID(id, 128) {
+			return nil, invalidError(lang)
+		}
+		archive := ui.Action == "exercise.archive"
+		if err := s.store.SetExerciseArchived(ctx, ExerciseID(id), archive, s.clock.Now()); err != nil {
+			return nil, s.actionError(lang, err)
+		}
+		toast = tr(lang, "toast.archived")
+		if !archive {
+			toast = tr(lang, "toast.restored")
+			state.Archived, state.ExercisesOffset = false, 0
+		}
 	case "exercise.delete":
 		id := values["id"]
 		if id == "" {

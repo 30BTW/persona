@@ -11,12 +11,14 @@ import (
 // routing and sees the leading "page" field; unknown fields written by newer
 // clients are ignored here but are not preserved when this page re-encodes.
 type pageState struct {
-	Page     string `json:"page,omitempty"`
-	Exercise string `json:"exercise,omitempty"`
-	Workout  string `json:"workout,omitempty"`
-	Draft    string `json:"draft,omitempty"`
-	Days     int    `json:"days,omitempty"`
-	Revision int64  `json:"revision,omitempty"`
+	Page            string `json:"page,omitempty"`
+	ExercisesOffset int    `json:"exercises_offset,omitempty"`
+	Archived        bool   `json:"archived,omitempty"`
+	Exercise        string `json:"exercise,omitempty"`
+	Workout         string `json:"workout,omitempty"`
+	Draft           string `json:"draft,omitempty"`
+	Days            int    `json:"days,omitempty"`
+	Revision        int64  `json:"revision,omitempty"`
 	// Rev accepts the legacy strength.edit spelling.
 	Rev    int64  `json:"rev,omitempty"`
 	Op     string `json:"op,omitempty"`

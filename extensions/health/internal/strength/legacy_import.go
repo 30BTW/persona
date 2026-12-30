@@ -546,20 +546,17 @@ func (s *RecordStore) settleLegacyDraft(
 				receipt.WorkoutID = latest.ID
 			}
 		}
-		exercises, err := s.ListExercises(ctx, true)
+		byID, checks, err := s.settlementExercises(ctx, draft.Body)
 		if err != nil {
 			return SettlementResult{}, err
 		}
-		byID := make(map[ExerciseID]Exercise, len(exercises))
-		for _, exercise := range exercises {
-			byID[exercise.ID] = exercise
-		}
+		ops = append(ops, checks...)
 		for i, row := range draft.Body.Sets {
 			// The old card's body is authoritative only for the exercise and
 			// values it displayed; validate against active catalog state just
 			// as the old confirmation did.
 			exercise, ok := byID[row.ExerciseID]
-			if !ok || exercise.DeletedAt != nil {
+			if !ok || !exercise.selectable() {
 				return SettlementResult{}, ErrInvalidSet
 			}
 			if row.WeightHundredths != nil && (*row.WeightHundredths < 0 || *row.WeightHundredths > 100000) {

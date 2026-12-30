@@ -312,7 +312,7 @@ func (s *Strength) validatedToolSets(req ToolRequest, exercises map[ExerciseID]E
 			return nil, errors.New("each set needs a valid exercise id")
 		}
 		exercise, ok := exercises[id]
-		if !ok || exercise.DeletedAt != nil {
+		if !ok || !exercise.selectable() {
 			return nil, errors.New("exercise not found")
 		}
 		if exercise.WeightRule == "" {
