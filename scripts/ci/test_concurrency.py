@@ -79,13 +79,13 @@ class ConcurrencyTests(unittest.TestCase):
         job = workflow('web-test.yml')['jobs']['web']
         self.assertIn('strategy', job)
         strategy = job['strategy']
-        self.assertEqual(int(strategy['max-parallel']), 4)
+        self.assertEqual(int(strategy['max-parallel']), 8)
         self.assertEqual(strategy['fail-fast'], 'false')
-        self.assertEqual(strategy['matrix']['shard'], ['1/4', '2/4', '3/4', '4/4'])
+        self.assertEqual(strategy['matrix']['shard'], [f'{i}/8' for i in range(1, 9)])
         self.assertEqual(job['env']['PERSONA_WEB_TEST_SHARD'], '${{ matrix.shard }}')
 
     def test_heavy_matrices_keep_all_shards_with_bounded_parallelism(self):
-        for filename, job, maximum, size in [('server-test.yml', 'server', 2, 8),
+        for filename, job, maximum, size in [('server-test.yml', 'server', 8, 8),
                                               ('android-test.yml', 'android', 4, 4),
                                               ('scripts-tests.yml', 'scripts', 4, 4)]:
             with self.subTest(filename=filename):
@@ -93,6 +93,9 @@ class ConcurrencyTests(unittest.TestCase):
                 self.assertEqual(int(strategy['max-parallel']), maximum)
                 self.assertEqual(strategy['fail-fast'], 'false')
                 self.assertEqual(len(next(iter(strategy['matrix'].values()))), size)
+        server_build = workflow('server-test.yml')['jobs']['build']['strategy']
+        self.assertEqual(int(server_build['max-parallel']), 6)
+        self.assertEqual(server_build['fail-fast'], 'false')
 
     def test_no_linux_workflows_remain_on_ubuntu_latest(self):
         remaining = []
@@ -178,8 +181,7 @@ class ConcurrencyTests(unittest.TestCase):
                     ):
                         self.assertEqual(shared_cmd in calls, expect_shared, (shard, shared_cmd, calls))
 
-
-    def test_web_sh_runs_shared_checks_on_unsharded_and_first_shard_only(self):
+    def test_web_sh_runs_shared_checks_on_unsharded_and_balances_across_first_three_shards(self):
         with tempfile.TemporaryDirectory(prefix='persona-web-sh-') as tmp:
             root = Path(tmp)
             (root / 'scripts/ci').mkdir(parents=True)
@@ -196,7 +198,18 @@ class ConcurrencyTests(unittest.TestCase):
             )
             base_env.pop('PERSONA_WEB_TEST_SHARD', None)
 
-            for shard, expect_shared in ((None, True), ('1/4', True), ('2/4', False), ('4/4', False)):
+            cases = (
+                (None, True, True, True),
+                ('1/1', True, True, True),
+                ('1/2', True, True, False),
+                ('2/2', False, False, True),
+                ('1/8', False, True, False),
+                ('2/8', False, False, True),
+                ('3/8', True, False, False),
+                ('4/8', False, False, False),
+                ('8/8', False, False, False),
+            )
+            for shard, expect_lint, expect_build, expect_core_build in cases:
                 with self.subTest(shard=shard):
                     log.unlink(missing_ok=True)
                     env = dict(base_env)
@@ -215,8 +228,10 @@ class ConcurrencyTests(unittest.TestCase):
                     self.assertEqual(calls[0], 'ci --no-audit --no-fund')
                     self.assertIn('test', calls)
                     self.assertIn('run test:core-only', calls)
-                    for shared_cmd in ('run lint', 'run typecheck', 'run build', 'run build:core-only'):
-                        self.assertEqual(shared_cmd in calls, expect_shared, (shard, shared_cmd, calls))
+                    self.assertEqual('run lint' in calls, expect_lint, (shard, calls))
+                    for build_cmd in ('run typecheck', 'run build'):
+                        self.assertEqual(build_cmd in calls, expect_build, (shard, build_cmd, calls))
+                    self.assertEqual('run build:core-only' in calls, expect_core_build, (shard, calls))
 
 
 if __name__ == '__main__':

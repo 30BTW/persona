@@ -7,8 +7,11 @@ permissions:
 jobs:
   runtimes:
     name: Runtime integrations and TypeScript SDK
-    runs-on: persona-linux-fast
+    runs-on: persona-linux-heavy
     timeout-minutes: 25
+    env:
+      CI_RUNTIMES_JOBS: '3'
+      CI_RUNTIMES_TEST_CONCURRENCY: '3'
     steps:
       - uses: actions/checkout@v4
         with:

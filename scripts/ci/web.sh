@@ -6,44 +6,129 @@ source "$(dirname "$0")/common.sh"
 if [ -z "${PRIVACY_CHECK_RANGE:-}" ] && [ -z "${PRIVACY_GATE_RANGE:-}" ] && [ -n "${CI_BASE_SHA:-}" ]; then
   export PRIVACY_CHECK_RANGE="${CI_BASE_SHA}..HEAD"
 fi
-# Unsharded runs and hosted shard 1/N run lint, typecheck, and both builds (full + core-only).
-# Shards 2/N..N/N skip duplicate lint/typecheck/build work and execute only their disjoint Vitest slices.
-RUN_SHARED_CHECKS=1
+# Unsharded local runs execute every shared check (lint, typecheck, full build and core-only build) plus the full and
+# core-only test suites. On hosted multi-shard runs (N >= 3), shared checks are spread across the first three shards so
+# shard 1/N does not become an unbalanced critical-path outlier:
+# - Shard 1/N runs typecheck + full build concurrently with its full + core-only Vitest slices (neither reads what the
+#   other writes: the build writes web/dist, ../dist/public-share and public/pake).
+# - Shard 2/N runs core-only build concurrently with its core-only Vitest slice (writes web/node_modules/.cache/persona-core-only),
+#   plus its full Vitest slice.
+# - Shard 3/N runs scoped ESLint concurrently with its full Vitest slice (ESLint is read-only), plus its core-only Vitest slice.
+# - For N == 2, shard 1/2 carries lint + typecheck + full build and shard 2/2 carries core-only build.
+# - Shards 4/N..N/N skip duplicate lint/typecheck/build work and execute only their disjoint Vitest slices.
+RUN_LINT=1
+RUN_BUILD=1
+RUN_CORE_ONLY_BUILD=1
 if [ -n "${PERSONA_WEB_TEST_SHARD:-}" ]; then
   case "${PERSONA_WEB_TEST_SHARD}" in
-    1/*) RUN_SHARED_CHECKS=1 ;;
-    *) RUN_SHARED_CHECKS=0 ;;
+    1/1)
+      RUN_LINT=1
+      RUN_BUILD=1
+      RUN_CORE_ONLY_BUILD=1
+      ;;
+    1/2)
+      RUN_LINT=1
+      RUN_BUILD=1
+      RUN_CORE_ONLY_BUILD=0
+      ;;
+    1/*)
+      RUN_LINT=0
+      RUN_BUILD=1
+      RUN_CORE_ONLY_BUILD=0
+      ;;
+    2/*)
+      RUN_LINT=0
+      RUN_BUILD=0
+      RUN_CORE_ONLY_BUILD=1
+      ;;
+    3/*)
+      RUN_LINT=1
+      RUN_BUILD=0
+      RUN_CORE_ONLY_BUILD=0
+      ;;
+    *)
+      RUN_LINT=0
+      RUN_BUILD=0
+      RUN_CORE_ONLY_BUILD=0
+      ;;
   esac
 fi
 ci_run 'Web install' 600 bash -c 'cd web && npm ci --no-audit --no-fund'
-if [ "$RUN_SHARED_CHECKS" -eq 1 ]; then
+if [ "$RUN_LINT" -eq 1 ] && [ "$RUN_BUILD" -eq 1 ]; then
+  # Unsharded local runs (and 1/1, 1/2) keep lint before the parallel typecheck+build / tests phase.
   ci_run 'Web lint' 300 bash -c 'cd web && npm run lint'
+fi
+if [ "$RUN_BUILD" -eq 1 ]; then
   # The typecheck and the build (whose own tsc -b then has the typecheck's build info) run beside the tests rather than
   # after them: neither reads what the other writes (the build writes web/dist, ../dist/public-share and public/pake,
   # which npm test does not read). Their output follows the tests'; the exit code is the first failed step's, in this order.
   log="$(mktemp "${TMPDIR:-/tmp}/persona-web-build.XXXXXX")"
-  trap 'rm -f "$log"' EXIT
+  trap 'rm -f "$log" "${core_log:-}" "${lint_log:-}"' EXIT
   (
     set -e
-    ci_run 'Web typecheck' 300 bash -c 'cd web && npm run typecheck'
-    ci_run 'Web build and privacy' 600 bash -c 'cd web && npm run build'
+    ci_run 'Web typecheck' 300 bash -c 'cd web && PERSONA_TYPECHECK_JOBS="${PERSONA_TYPECHECK_JOBS:-2}" npm run typecheck'
+    ci_run 'Web build and privacy' 600 bash -c 'cd web && PERSONA_TYPECHECK_JOBS="${PERSONA_TYPECHECK_JOBS:-2}" npm run build'
   ) > "$log" 2>&1 &
   build_pid=$!
   tests_rc=0
   # The inner watchdog stops and reports its own processes first; the outer runner leaves 20 seconds for that cleanup.
   ci_run 'Web tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm test' || tests_rc=$?
+  # On multi-shard runs where this shard does not run core-only build, overlap core-only tests with typecheck+build too
+  # so shard 1 finishes as soon as max(typecheck+build, tests+core-only-tests) completes.
+  core_tests_done=0
+  core_tests_rc=0
+  if [ "$RUN_CORE_ONLY_BUILD" -eq 0 ] && [ "$tests_rc" -eq 0 ]; then
+    ci_run 'Web core-only tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm run test:core-only' || core_tests_rc=$?
+    core_tests_done=1
+  fi
   build_rc=0
   wait "$build_pid" || build_rc=$?
   cat "$log"
   if [ "$build_rc" -ne 0 ]; then exit "$build_rc"; fi
   if [ "$tests_rc" -ne 0 ]; then exit "$tests_rc"; fi
+  if [ "$core_tests_rc" -ne 0 ]; then exit "$core_tests_rc"; fi
+elif [ "$RUN_LINT" -eq 1 ]; then
+  # Shard 3/N runs read-only ESLint concurrently with its full Vitest slice.
+  lint_log="$(mktemp "${TMPDIR:-/tmp}/persona-web-lint.XXXXXX")"
+  trap 'rm -f "${log:-}" "${core_log:-}" "$lint_log"' EXIT
+  (
+    set -e
+    ci_run 'Web lint' 300 bash -c 'cd web && npm run lint'
+  ) > "$lint_log" 2>&1 &
+  lint_pid=$!
+  tests_rc=0
+  ci_run 'Web tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm test' || tests_rc=$?
+  lint_rc=0
+  wait "$lint_pid" || lint_rc=$?
+  cat "$lint_log"
+  if [ "$lint_rc" -ne 0 ]; then exit "$lint_rc"; fi
+  if [ "$tests_rc" -ne 0 ]; then exit "$tests_rc"; fi
+  core_tests_done=0
+else
+  # Other shards validate PERSONA_WEB_TEST_SHARD inside npm test (web/scripts/test-shard.mjs) and run their disjoint
+  # Vitest partitions.
+  ci_run 'Web tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm test'
+  core_tests_done=0
+fi
+if [ "$RUN_CORE_ONLY_BUILD" -eq 1 ]; then
   # Persona Core alone (#13932, docs/web/web.md "Modules"): built and tested with zero feature modules. Fails when a file
   # outside web/src/modules reaches a module's files, or a core test only passes with a module registered.
-  ci_run 'Web core-only build' 600 bash -c 'cd web && npm run build:core-only'
-  ci_run 'Web core-only tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm run test:core-only'
-else
-  # Non-first hosted shards validate PERSONA_WEB_TEST_SHARD inside npm test (web/scripts/test-shard.mjs) and run only
-  # their disjoint full and core-only Vitest partitions; shard 1 owns lint, typecheck, and both builds.
-  ci_run 'Web tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm test'
+  # Run the core-only build beside the core-only tests: build:core-only writes only node_modules/.cache/persona-core-only,
+  # which Vitest does not read. On hosted multi-shard runs this executes on shard 2/N to balance wall-clock latency.
+  core_log="$(mktemp "${TMPDIR:-/tmp}/persona-web-core-build.XXXXXX")"
+  trap 'rm -f "${log:-}" "$core_log" "${lint_log:-}"' EXIT
+  (
+    set -e
+    ci_run 'Web core-only build' 600 bash -c 'cd web && npm run build:core-only'
+  ) > "$core_log" 2>&1 &
+  core_build_pid=$!
+  core_tests_rc=0
+  ci_run 'Web core-only tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm run test:core-only' || core_tests_rc=$?
+  core_build_rc=0
+  wait "$core_build_pid" || core_build_rc=$?
+  cat "$core_log"
+  if [ "$core_build_rc" -ne 0 ]; then exit "$core_build_rc"; fi
+  if [ "$core_tests_rc" -ne 0 ]; then exit "$core_tests_rc"; fi
+elif [ "${core_tests_done:-0}" -eq 0 ]; then
   ci_run 'Web core-only tests' 920 bash -c 'cd web && PERSONA_WEB_TEST_TIMEOUT_MS=900000 npm run test:core-only'
 fi

@@ -24,7 +24,10 @@ if (process.platform !== 'linux' || process.arch !== 'x64') {
   process.stdout.write('SKIP pinned OpenCode native contract: Linux x64 only; portable runtime tests still apply\n')
   process.exit(0)
 }
-for (const engine of engines) {
+// Run pinned OpenCode versions concurrently (each uses its own isolated temp directory and HOME)
+// while printing their outputs deterministically in engine declaration order.
+async function runEngine(engine) {
+  const chunks = []
   const directory = await mkdtemp(join(tmpdir(), 'persona-opencode-contract-'))
   try {
     const response = await fetch(engine.url, { signal: AbortSignal.timeout(120_000) })
@@ -36,18 +39,29 @@ for (const engine of engines) {
     await run('tar', ['-xzf', archive, '-C', directory, engine.member])
     const bin = join(directory, engine.member)
     await chmod(bin, 0o700)
-    process.stdout.write(`# OpenCode ${engine.version}\n`)
+    chunks.push({ stream: 'stdout', text: `# OpenCode ${engine.version}\n` })
     // The tests create a separate HOME and remove all provider credentials.
     const child = await run(process.execPath, ['--test', ...tests], {
       cwd: resolve(process.cwd()), env: { ...process.env, OPENCODE_CONTRACT_BIN: bin, OPENCODE_CONTRACT_VERSION: engine.version }, timeout: 240_000, maxBuffer: 4 * 1024 * 1024,
     })
-    process.stdout.write(child.stdout)
-    process.stderr.write(child.stderr)
+    if (child.stdout) chunks.push({ stream: 'stdout', text: child.stdout })
+    if (child.stderr) chunks.push({ stream: 'stderr', text: child.stderr })
+    return { engine, chunks, error: null }
   } catch (error) {
-    if (error.stdout) process.stdout.write(error.stdout)
-    if (error.stderr) process.stderr.write(error.stderr)
-    throw error
+    if (error.stdout) chunks.push({ stream: 'stdout', text: error.stdout })
+    if (error.stderr) chunks.push({ stream: 'stderr', text: error.stderr })
+    return { engine, chunks, error }
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
 }
+
+const results = await Promise.all(engines.map(runEngine))
+let firstError = null
+for (const result of results) {
+  for (const chunk of result.chunks) {
+    (chunk.stream === 'stderr' ? process.stderr : process.stdout).write(chunk.text)
+  }
+  if (result.error && !firstError) firstError = result.error
+}
+if (firstError) throw firstError

@@ -40,11 +40,10 @@ if [ "$lane" = all ] || [ "$lane" = build ]; then
   # loads no module, every module's program, extension and route is absent, and both stop cleanly.
   ci_run 'Core-only hub smoke' 900 python3 scripts/ci/core-only-smoke.py
   # Each module left out on its own (server/internal/modules/<id>/module.json, so a module that moves is covered with no
-  # edit here; a "-" in the id is "_" in its tag): the server builds and the module list passes. The guards
-  # (internal/archguard) pass once, untagged, after the loop: no tag changes them (their test binaries hold no file a tag
-  # selects, they read the source whatever the build, and their `go list` never gets the tag), so a run per module
-  # repeated the same 76-125 s and kept the step past its 900 s with 5-9 of 21 modules done (#30089).
-  ci_run 'Builds without each module' 900 bash -c 'cd server && for m in internal/modules/*/module.json; do id="$(basename "$(dirname "$m")")" && t="persona_without_${id//-/_}" && go build -tags "$t" ./... && go test -tags "$t" -count=1 -timeout=4m ./internal/modules/all/... || exit 1; done && go test -count=1 -timeout=4m ./internal/archguard'
+  # edit here; a "-" in the id is "_" in its tag): the server builds and the module list passes with bounded concurrency
+  # (CI_SERVER_MODULE_JOBS, default 4 workers x -p 4, ordered output replay, strict failure aggregation). The guards
+  # (internal/archguard) pass once, untagged, after the parallel module builds: no tag changes them (#30089).
+  ci_run 'Builds without each module' 900 python3 scripts/ci/server-module-builds.py
   ci_run 'Extension schema and SDK bundle' 300 bash -c 'python3 scripts/test/test_extension_schema.py && python3 scripts/test/test_module_schema.py && python3 scripts/test/test_template_schema.py && python3 scripts/test/test_sdk_bundle.py'
   ci_run 'Go SDK tests' 300 bash -c 'cd sdk/go && go test -count=1 -timeout=4m ./...'
   # The sample extensions' own tests: gofmt over every sample, then go vet and go test in each sample module
