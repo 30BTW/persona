@@ -69,13 +69,19 @@ describe("i18n catalogs under Vitest", () => {
     it(`${lang}: the inlined admin catalog equals flatten() of its admin-*.json files`, async () => {
       expect((await admin[key]()).default).toEqual(expected(lang, "admin"));
     });
-    it(`${lang}: search menu, jumps, return and load outcomes are cold-ready while dialog text stays deferred`, async () => {
+    it(`${lang}: search menu, jumps, return and load fallback are cold-ready while paging and dialog text stay deferred`, async () => {
       const [first, second] = await Promise.all([startup[key](), rest[key]()]);
-      const primary = ["stopped", "busy", "load_failed", "no_progress", "page_cap", "not_found", "origin_changed", "return", "menu"];
+      const primary = ["load_failed", "not_found", "origin_changed", "return", "menu"];
+      const paging = ["stopped", "busy", "no_progress", "page_cap"];
       for (const name of primary) {
         const k = `chat-chatview.search_${name}`;
         expect(first.default[k]).toBeTruthy();
         expect(second.default[k]).toBeUndefined();
+      }
+      for (const name of paging) {
+        const k = `chat-chatview.search_${name}`;
+        expect(first.default[k]).toBeUndefined();
+        expect(second.default[k]).toBeTruthy();
       }
       expect(Object.keys(first.default).some(k => k.startsWith("chat-chatsearch."))).toBe(false);
       expect(second.default["chat-chatsearch.title"]).toBe(first.default["chat-chatview.search_menu"]);
@@ -85,11 +91,13 @@ describe("i18n catalogs under Vitest", () => {
       expect(child).toContain('t("chat-chatview.search_load_failed")');
       expect(child).not.toContain("chat-chatsearch.load_failed");
       const source = readFileSync(fileURLToPath(new URL("./src/views/shell/chat/ChatView.tsx", import.meta.url)), "utf8");
+      const history = readFileSync(fileURLToPath(new URL("./src/lib/chat-search-history.ts", import.meta.url)), "utf8");
       // the header's Search entry is one of ChatView's placements since #29310
       const placements = readFileSync(fileURLToPath(new URL("./src/views/chat/conversation-header-placements.ts", import.meta.url)), "utf8");
       expect(source).not.toContain("chat-chatsearch.");
       expect(placements).not.toContain("chat-chatsearch.");
       for (const name of primary) expect(name === "menu" ? placements : source).toContain(`chat-chatview.search_${name}`);
+      for (const name of paging) expect(history).toContain(`chat-chatview.search_${name}`);
     });
     it(`${lang}: client-startup holds what startup-namespaces.json lists, early and rest partition the remainder, excluding module strings`, async () => {
       const [whole, first, next, last, owned] = await Promise.all([client[key](), startup[key](), early[key](), rest[key](), modules[key]()]);
