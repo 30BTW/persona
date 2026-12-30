@@ -71,35 +71,39 @@ func rewriteExternalMarkdownImagesSpan(s string, inLink bool) string {
 	if !strings.Contains(s, "![") {
 		return s
 	}
-	var b strings.Builder
-	b.Grow(len(s))
+	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); {
 		if end, kind := nextNonProseSpan(s, i); kind != nonProseNone {
 			span := s[i:end]
 			switch kind {
 			case nonProseImage:
-				b.WriteString(rewriteInlineImage(span, inLink))
+				repl := rewriteInlineImage(span, inLink)
+				if strings.HasPrefix(repl, "[") && len(out) > 0 && out[len(out)-1] == '!' && !escapedAtBytes(out[:len(out)-1]) {
+					out[len(out)-1] = '\\'
+					out = append(out, '!')
+				}
+				out = append(out, repl...)
 			case nonProseExplicitLink, nonProseRefLink:
 				if strings.Contains(span, "![") {
 					if closeBracket := findClosingBracket(span, 0); closeBracket > 0 {
-						b.WriteByte('[')
-						b.WriteString(rewriteExternalMarkdownImagesSpan(span[1:closeBracket], true))
-						b.WriteString(span[closeBracket:])
+						out = append(out, '[')
+						out = append(out, rewriteExternalMarkdownImagesSpan(span[1:closeBracket], true)...)
+						out = append(out, span[closeBracket:]...)
 						i = end
 						continue
 					}
 				}
-				b.WriteString(span)
+				out = append(out, span...)
 			default:
-				b.WriteString(span)
+				out = append(out, span...)
 			}
 			i = end
 			continue
 		}
-		b.WriteByte(s[i])
+		out = append(out, s[i])
 		i++
 	}
-	return b.String()
+	return string(out)
 }
 
 func rewriteInlineImage(span string, inLink bool) string {
@@ -282,10 +286,14 @@ func repairStrongPunctuation(s string) string {
 }
 
 // protectMarkdownURLs hardens HTTP(S) URLs in prose for Feishu Card 2.0 Markdown:
-//   - Explicit `[label](url)` link destinations have link-breaking characters (`(`, `)`, `[`, `]`) percent-encoded
-//     outside IPv6 host brackets while RFC 3986 unreserved `_` and `~` remain raw.
-//   - Bare HTTP(S) URLs containing `_`, `~`, `(`, `)`, `[`, or `]` are wrapped into concise, syntax-safe
-//     `[short-label](encoded-url)` links after trimming trailing prose punctuation and unmatched outer brackets.
+//   - Explicit `[label](url)` link destinations have link-breaking characters (`(`, `)`, `[`, `]`, `{`, `}`, `^`, `|`,
+//     `\`, `"`, “ ` “) percent-encoded outside IPv6 host brackets while RFC 3986 unreserved `_`, `~`, and sub-delim
+//     `*` in paths/queries remain raw.
+//   - Bare HTTP(S) URLs containing `_`, `~`, `(`, `)`, `[`, `]`, `*`, `{`, `}`, or `^` are wrapped into concise,
+//     syntax-safe `[short-label](encoded-url)` links after trimming trailing prose punctuation, matching emphasis
+//     wrappers, unmatched outer closing brackets, and trailing unmatched opening brackets. Preceding unescaped `!` is
+//     escaped to `\!` so wrapping never fabricates a Card 2.0 external image, and an odd preceding `\` run is made even
+//     so `[` is never escaped.
 //
 // Non-prose regions (fenced/indented code, inline code, images, reference links/definitions, `<url>` autolinks, and
 // Feishu tags) are skipped untouched. The transform is idempotent.
@@ -952,6 +960,9 @@ func tryRepairStrongSpan(line string, openPos, closePos int, skips [][2]int) (st
 			if r == ';' && endsWithHTMLEntity(line[leadEnd:trailStart]) {
 				break
 			}
+			if escapedAt(line[leadEnd : trailStart-sz]) {
+				break
+			}
 			trailStart -= sz
 		}
 	}
@@ -960,7 +971,7 @@ func tryRepairStrongSpan(line string, openPos, closePos int, skips [][2]int) (st
 		return "", false
 	}
 	core := line[leadEnd:trailStart]
-	if core == "" {
+	if core == "" || escapedAt(core) {
 		return "", false
 	}
 	newFirst, _ := utf8.DecodeRuneInString(core)
@@ -1111,41 +1122,68 @@ func protectMarkdownURLsLine(line string) string {
 	if !strings.Contains(line, "://") {
 		return line
 	}
-	var b strings.Builder
-	b.Grow(len(line))
+	out := make([]byte, 0, len(line))
 	for i := 0; i < len(line); {
 		if end, kind := nextNonProseSpan(line, i); kind != nonProseNone {
 			if kind == nonProseExplicitLink {
-				b.WriteString(protectExplicitLink(line[i:end]))
+				out = append(out, protectExplicitLink(line[i:end])...)
 			} else {
-				b.WriteString(line[i:end])
+				out = append(out, line[i:end]...)
 			}
 			i = end
 			continue
 		}
-		if hasHTTPScheme(line[i:]) && (i == 0 || !isURLPrefixWordByte(line[i-1])) {
+		if hasHTTPScheme(line[i:]) && !hasURLWordPrefix(line, i) {
 			rawEnd := scanRawBareURL(line, i)
 			raw := line[i:rawEnd]
 			trimmed := trimBareURL(raw, line[:i])
 			if trimmed != "" && validBareHTTPURL(trimmed) {
 				if needsBareURLProtection(trimmed) {
-					b.WriteString("[")
-					b.WriteString(bareURLLabel(trimmed))
-					b.WriteString("](")
-					b.WriteString(linkAddress(trimmed))
-					b.WriteString(")")
+					out = escapeBareURLPrefix(out)
+					out = append(out, '[')
+					out = append(out, bareURLLabel(trimmed)...)
+					out = append(out, ']', '(')
+					out = append(out, linkAddress(trimmed)...)
+					out = append(out, ')')
 					i += len(trimmed)
 					continue
 				}
-				b.WriteString(trimmed)
+				out = append(out, trimmed...)
 				i += len(trimmed)
 				continue
 			}
 		}
-		b.WriteByte(line[i])
+		out = append(out, line[i])
 		i++
 	}
-	return b.String()
+	return string(out)
+}
+
+// escapeBareURLPrefix protects a wrapped bare URL (`[label](href)`) against two preceding-character hazards:
+//   - an immediately preceding unescaped `!` would combine with `[` into `![label](href)`, fabricating a Card 2.0
+//     external image (230099 rejection); escaping it to `\!` renders a literal `!` followed by the link.
+//   - an immediately preceding odd run of `\` would escape the opening `[`, breaking CommonMark link parsing and
+//     second-pass idempotence; appending one `\` makes the run even (`\\`) so `[` opens a normal explicit link.
+func escapeBareURLPrefix(out []byte) []byte {
+	if len(out) == 0 {
+		return out
+	}
+	if out[len(out)-1] == '!' && !escapedAtBytes(out[:len(out)-1]) {
+		out[len(out)-1] = '\\'
+		return append(out, '!')
+	}
+	if escapedAtBytes(out) {
+		return append(out, '\\')
+	}
+	return out
+}
+
+func escapedAtBytes(before []byte) bool {
+	n := 0
+	for i := len(before) - 1; i >= 0 && before[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
 }
 
 // protectExplicitLink percent-encodes link-breaking characters in the destination of an explicit `[label](url)` link
@@ -1178,8 +1216,31 @@ func protectExplicitLink(link string) string {
 	return link[:closeBracket+2] + lead + encoded + tail + ")"
 }
 
-func isURLPrefixWordByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+// hasURLWordPrefix reports whether the HTTP(S) scheme starting at line[i:] is glued onto a preceding identifier.
+// ASCII letters and digits immediately before the scheme count as a word prefix, as does a run of underscores
+// immediately preceded by a word character (e.g. `foo_https://`). Standalone or punctuation-preceded underscore
+// emphasis openers (e.g. `_https://..._`, `(__https://...__)`) do not block bare URL detection.
+func hasURLWordPrefix(line string, i int) bool {
+	if i <= 0 {
+		return false
+	}
+	prev := line[i-1]
+	if isASCIIAlphaNum(prev) {
+		return true
+	}
+	if prev != '_' {
+		return false
+	}
+	k := i - 1
+	for k > 0 && line[k-1] == '_' {
+		k--
+	}
+	r := beforeRune(line, k)
+	return r != 0 && !isCMWhitespace(r) && !isCMPunct(r)
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 func scanRawBareURL(line string, start int) int {
@@ -1207,18 +1268,31 @@ func isBareURLStopRune(r rune) bool {
 	return false
 }
 
-// trimBareURL strips trailing prose punctuation, matching markdown emphasis wrappers, and unmatched outer closing
-// brackets/parentheses from a bare URL candidate.
+// trimBareURL strips trailing prose punctuation, matching markdown emphasis wrappers, unmatched outer closing
+// brackets/parentheses, and trailing unmatched opening brackets from a bare URL candidate.
 func trimBareURL(u, prefix string) string {
+	remBold := strings.Count(prefix, "**")%2 == 1
+	remItalic := hasOddSingleStar(prefix)
+	remStrike := strings.Count(prefix, "~~")%2 == 1
+	remUnderscores := openUnderscoreCount(prefix)
 	for {
 		t := strings.TrimRight(u, ".,;:!?'\"")
 		switch {
-		case strings.HasSuffix(t, "**") && strings.Count(prefix, "**")%2 == 1:
+		case strings.HasSuffix(t, "**") && remBold:
 			t = strings.TrimSuffix(t, "**")
-		case strings.HasSuffix(t, "*") && !strings.HasSuffix(t, "**") && hasOddSingleStar(prefix):
+			remBold = false
+		case strings.HasSuffix(t, "*") && !strings.HasSuffix(t, "**") && remItalic:
 			t = strings.TrimSuffix(t, "*")
-		case strings.HasSuffix(t, "~~") && strings.Count(prefix, "~~")%2 == 1:
+			remItalic = false
+		case strings.HasSuffix(t, "~~") && remStrike:
 			t = strings.TrimSuffix(t, "~~")
+			remStrike = false
+		case strings.HasSuffix(t, "__") && remUnderscores >= 2:
+			t = strings.TrimSuffix(t, "__")
+			remUnderscores -= 2
+		case strings.HasSuffix(t, "_") && remUnderscores%2 == 1:
+			t = strings.TrimSuffix(t, "_")
+			remUnderscores--
 		}
 		if strings.HasSuffix(t, ")") && strings.Count(t, "(") < strings.Count(t, ")") {
 			t = t[:len(t)-1]
@@ -1229,11 +1303,57 @@ func trimBareURL(u, prefix string) string {
 		if strings.HasSuffix(t, "}") && strings.Count(t, "{") < strings.Count(t, "}") {
 			t = t[:len(t)-1]
 		}
+		if strings.HasSuffix(t, "(") || strings.HasSuffix(t, "[") || strings.HasSuffix(t, "{") {
+			t = t[:len(t)-1]
+		}
 		if t == u {
 			return u
 		}
 		u = t
 	}
+}
+
+// openUnderscoreCount returns the number of unmatched CommonMark `_` emphasis delimiter runes open at the end of
+// prefix, assuming the bare URL (`http...`, a non-whitespace non-punctuation rune) immediately follows prefix.
+func openUnderscoreCount(prefix string) int {
+	open := 0
+	for i := 0; i < len(prefix); {
+		if end, kind := nextNonProseSpan(prefix, i); kind != nonProseNone {
+			i = end
+			continue
+		}
+		if prefix[i] == '_' && !escapedAt(prefix[:i]) {
+			j := i
+			for j < len(prefix) && prefix[j] == '_' {
+				j++
+			}
+			n := j - i
+			before := beforeRune(prefix, i)
+			after := afterRune(prefix, j)
+			if j == len(prefix) {
+				after = 'h' // bare URL scheme (`http`/`https`) starts immediately after prefix
+			}
+			left := isLeftFlanking(before, after)
+			right := isRightFlanking(before, after)
+			canOpen := left && (!right || isCMPunct(before))
+			canClose := right && (!left || isCMPunct(after))
+			if canClose && open > 0 {
+				used := n
+				if used > open {
+					used = open
+				}
+				open -= used
+				n -= used
+			}
+			if n > 0 && canOpen {
+				open += n
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return open
 }
 
 // hasOddSingleStar reports whether prefix has an unmatched single-`*` emphasis opener
@@ -1279,7 +1399,7 @@ func validBareHTTPURL(u string) bool {
 }
 
 func needsBareURLProtection(u string) bool {
-	return strings.ContainsAny(u, "_~()[]")
+	return strings.ContainsAny(u, "_~()[]*{}^")
 }
 
 // bareURLLabel builds a concise, Markdown-safe visible label for a wrapped bare HTTP(S) URL.
