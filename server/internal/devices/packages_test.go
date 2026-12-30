@@ -550,6 +550,16 @@ func TestFetchedBuildIsChecked(t *testing.T) {
 				t.Fatal(err)
 			}
 			bin, err := d.fetchPackage(ctx, pkg)
+			if tc.name != "good" {
+				if err == nil || !strings.Contains(i18n.DeploymentText(i18n.En, err.Error()), "did not check out") {
+					t.Fatalf("taken: %s %v", bin, err)
+				}
+				checkEmptyPackageCache(t)
+				return
+			}
+			if err != nil || update.ProgramOf(bin) != nodeproto.ProgramPersonad {
+				t.Fatalf("%s %v", bin, err)
+			}
 			var left []string
 			_ = filepath.Walk(identity.NodePackageCacheDir(), func(p string, fi os.FileInfo, err error) error {
 				if err == nil && !fi.IsDir() {
@@ -557,18 +567,6 @@ func TestFetchedBuildIsChecked(t *testing.T) {
 				}
 				return nil
 			})
-			if tc.name != "good" {
-				if err == nil || !strings.Contains(i18n.DeploymentText(i18n.En, err.Error()), "did not check out") {
-					t.Fatalf("taken: %s %v", bin, err)
-				}
-				if len(left) != 0 {
-					t.Fatalf("left in the cache: %v", left)
-				}
-				return
-			}
-			if err != nil || update.ProgramOf(bin) != nodeproto.ProgramPersonad {
-				t.Fatalf("%s %v", bin, err)
-			}
 			if len(left) != 2 { // the build and what it is
 				t.Fatalf("cache: %v", left)
 			}
@@ -1103,5 +1101,23 @@ func TestADownloadThatCannotBeMadeSaysTheSiteIsAway(t *testing.T) {
 	site.setDown(true)
 	if _, err := d.fetchPackage(context.Background(), pkg); !siteAway(err) {
 		t.Fatalf("%v", err)
+	}
+	checkEmptyPackageCache(t)
+
+	site.setDown(false)
+	if bin, err := d.fetchPackage(context.Background(), pkg); err != nil || update.ProgramOf(bin) != nodeproto.ProgramPersonad {
+		t.Fatalf("retry after the site recovered: %s %v", bin, err)
+	}
+}
+
+// A failed download must leave neither a staging directory nor an empty version.
+func checkEmptyPackageCache(t *testing.T) {
+	t.Helper()
+	entries, err := os.ReadDir(identity.NodePackageCacheDir())
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("left in the package cache after a failed download: %v", entries)
 	}
 }

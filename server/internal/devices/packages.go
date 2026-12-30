@@ -1089,7 +1089,7 @@ func pruneCache(root, hub, keep string, now time.Time) {
 
 func (d *Devices) downloadPackage(ctx context.Context, p nodePackage, bin, entryPath string) error {
 	root := identity.NodePackageCacheDir()
-	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
 	sweepStages(root, d.packages.clock())
@@ -1129,6 +1129,10 @@ func (d *Devices) downloadPackage(ctx context.Context, p nodePackage, bin, entry
 		return err
 	}
 	if err := os.Chmod(got, 0o755); err != nil {
+		return err
+	}
+	// Only create the version directory once the checked build is ready to publish.
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 		return err
 	}
 	if err := os.Rename(got, bin); err != nil {
