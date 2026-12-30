@@ -1098,7 +1098,7 @@ func (ps *extensions) changed(c extension.Change) {
 		ps.forgetWriteApproval(ctx, c.Old.Record.StorageKey())
 		ps.h.extensionUpgrades().forget(ctx, c.Old.Record.StorageKey()) // installed again later, it starts afresh (extension_autoupgrade.go)
 	}
-	if c.Kind == "upgraded" && ps.h != nil && p != nil {
+	if (c.Kind == "upgraded" || c.Kind == "rolled_back") && ps.h != nil && p != nil {
 		ps.h.refreshClaimedModuleEvidenceAfterUpgrade(ctx, p, c.Actor)
 	}
 	if (c.Kind == "upgraded" || c.Kind == "renamed") && c.Old != nil && p != nil && p.Record.Source == extension.SourceInstalled {

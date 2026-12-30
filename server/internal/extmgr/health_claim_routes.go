@@ -42,9 +42,11 @@ type healthClaimView struct {
 
 	// Installation is the verified current package/space inventory. It is diagnostic only; claim admission still
 	// requires the durable authority and a fresh digest-bound preflight.
-	Installation *db.HealthMigrationInstallation `json:"installation,omitempty"`
-	Available    bool                            `json:"claim_available"`
-	Blockers     []string                        `json:"blockers,omitempty"`
+	Installation     *db.HealthMigrationInstallation `json:"installation,omitempty"`
+	Available        bool                            `json:"claim_available"`
+	Blockers         []string                        `json:"blockers,omitempty"`
+	Reconnect        *storageRestoreRequest          `json:"reconnect,omitempty"`
+	ReconnectBlocker string                          `json:"reconnect_blocker,omitempty"`
 
 	// MigrationTables are the contract-approved RecordStore collections in the cutover summary.
 	MigrationTables []string                            `json:"migration_tables,omitempty"`
@@ -110,6 +112,9 @@ func (h *Manager) healthClaimRoutes(api *http.ServeMux,
 	api.HandleFunc("GET "+base+"/preflight", owner(h.healthClaimPreflight))
 	api.HandleFunc("GET "+base+"/recovery", owner(h.healthClaimRecovery))
 	api.HandleFunc("POST "+base, owner(h.healthClaimExecute))
+	api.HandleFunc("POST "+base+"/reconnect", owner(func(w http.ResponseWriter, r *http.Request, _ *extension.Extension) {
+		h.restoreStorage(w, r, true)
+	}))
 	api.HandleFunc("POST "+base+"/resume", owner(h.healthClaimResume))
 	api.HandleFunc("POST "+base+"/abort", owner(h.healthClaimAbort))
 }
@@ -122,10 +127,6 @@ func (h *Manager) healthClaimPolicy(id string) (modapi.ClaimedModulePolicy, bool
 	return policy, true
 }
 
-func (h *Manager) healthClaimManagerID() string {
-	return h.opts.ManagerID
-}
-
 func (h *Manager) buildHealthClaimView(ctx context.Context, id string, includePreflight bool,
 	input db.HealthMigrationPreflightInput) (healthClaimView, error) {
 	policy, ok := h.healthClaimPolicy(id)
@@ -135,7 +136,7 @@ func (h *Manager) buildHealthClaimView(ctx context.Context, id string, includePr
 	contract := policy.Contract()
 	view := healthClaimView{
 		ExtensionID:     string(contract.ID),
-		ManagerID:       h.healthClaimManagerID(),
+		ManagerID:       h.opts.ManagerID,
 		MigrationTables: append([]string(nil), contract.RequiredRecords...),
 	}
 
@@ -158,15 +159,20 @@ func (h *Manager) buildHealthClaimView(ctx context.Context, id string, includePr
 	}
 
 	if h.extensions != nil && h.extensions.reg != nil {
-		if current := h.extensions.reg.SnapshotExact(id); current != nil {
-			installation, inspectErr := h.InspectClaimedMigrationTarget(ctx, contract)
-			if inspectErr == nil {
-				view.Installation = &installation
-			} else {
-				view.Blockers = append(view.Blockers, "installation_unavailable")
-			}
+		current := h.extensions.reg.SnapshotExact(id)
+		installation, inspectErr := h.InspectClaimedMigrationTarget(ctx, contract)
+		if inspectErr == nil {
+			view.Installation = &installation
 		} else {
 			view.Blockers = append(view.Blockers, "installation_unavailable")
+		}
+		if ownership.State == modapi.ModuleOwnershipClaimed && current != nil && current.Record.InstalledAt.UnixMicro() != ownership.Target.InstallationGeneration {
+			offer, err := h.claimRestoreStatus(ctx, current, ownership)
+			if err != nil {
+				view.ReconnectBlocker = i18n.Localize(err, h.contextLang(ctx))
+			} else {
+				view.Reconnect = &offer
+			}
 		}
 	}
 

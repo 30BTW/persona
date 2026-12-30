@@ -1,4 +1,11 @@
 {
+  "claimed": "These records are in use and cannot be deleted. Keep the data when uninstalling.",
+  "keep_claimed": "Your records will be kept. Health will pause until you reinstall the official extension and reconnect your records in Settings.",
+  "keep_unconfirmed": "Record ownership is temporarily unavailable. Uninstalling will keep your data.",
+  "restore_unverified": "The installed extension or its permissions could not be verified. Install the official extension on the Persona server and check its permissions.",
+  "restore_missing": "The original records could not be found. Check your backup before continuing.",
+  "restore_changed": "The installation or saved data has changed. Refresh Settings and check the installation before trying again.",
+  "restore_occupied": "The new installation already has data. Both copies are unchanged. Back them up and check them before continuing.",
   "secrets_unavailable": "This extension’s private keys are unavailable.",
   "denied": "This extension has no permission to access this stored data.",
   "invalid": "The storage request is invalid.",

@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HealthClaimSection } from "./HealthClaimSection";
 import { IntegrationDetail } from "../../test/legacy-integration-detail";
 import { setPairedToken } from "../../lib/api";
 import type { HubExtensionDetail } from "../../lib/extensions";
@@ -273,6 +274,56 @@ afterEach(() => {
 });
 
 describe("HealthClaimSection", () => {
+  it("does not fetch an offer or render reconnect when settings cannot be edited", async () => {
+    statusResponse.body = { ...CLAIMED_VIEW, reconnect: { source: BASE_TARGET.space_id, request_id: "restore" } };
+    act(() => root.render(<HealthClaimSection detail={detail} editable={false} offline={false} />));
+    await flush();
+    expect(host.querySelector('[data-testid="health-reconnect"]')).toBeNull();
+    expect(claimRequests()).toHaveLength(0);
+  });
+
+  it("reconnects only the offered installation on an explicit owner click", async () => {
+    const reconnect = {
+      source: BASE_TARGET.space_id, request_id: "restore-this-installation",
+    };
+    statusResponse = { status: 200, body: { ...CLAIMED_VIEW, reconnect } };
+    renderDetail(OFFICIAL_HEALTH);
+    await flush();
+    expect(claimDisclosureButton()?.textContent).toContain("需要接回");
+    expect(claimRequests().every((req) => req.method === "GET")).toBe(true);
+    expect(host.querySelector('[data-testid="health-claim-open-confirm-btn"]')).toBeNull();
+    statusResponse.body = CLAIMED_VIEW;
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="health-reconnect"]')!.click());
+    await flush();
+    expect(requests.filter((req) => req.method === "POST")).toEqual([
+      expect.objectContaining({ url: expect.stringMatching(/health-claim\/reconnect$/), body: reconnect }),
+    ]);
+    expect(claimDisclosureButton()?.textContent).toContain("已接管");
+    expect(host.querySelector('[data-testid="health-reconnect"]')).toBeNull();
+  });
+
+  it("uses the refreshed ownership after losing the restore reply", async () => {
+    statusResponse = { status: 200, body: { ...CLAIMED_VIEW, reconnect: { source: BASE_TARGET.space_id, request_id: "restore" } } };
+    renderDetail();
+    await flush();
+    statusResponse.body = CLAIMED_VIEW;
+    vi.mocked(fetch).mockRejectedValueOnce(new Error("lost restore reply"));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="health-reconnect"]')!.click());
+    await flush();
+    expect(claimDisclosureButton()?.textContent).toContain("已接管");
+    expect(host.textContent).not.toContain("lost restore reply");
+  });
+
+  it("shows the server's next step when reconnect is unsafe", async () => {
+    const reason = "Keep both copies and check your backup.";
+    statusResponse = { status: 200, body: { ...CLAIMED_VIEW, reconnect_blocker: reason } };
+    renderDetail(OFFICIAL_HEALTH);
+    await flush();
+    expect(host.textContent).toContain(reason);
+    expect(host.querySelector('[data-testid="health-reconnect"]')).toBeNull();
+    expect(claimRequests().every((req) => req.method === "GET")).toBe(true);
+  });
+
   it.each([
     { label: "non-health extension", ext: { ...OFFICIAL_HEALTH, id: "example-extension", name: "Example", origin: "market:official/example-extension" } },
     { label: "built-in health", ext: { ...OFFICIAL_HEALTH, source: "builtin", origin: undefined } },

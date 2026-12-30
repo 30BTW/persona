@@ -3,13 +3,12 @@ package extmgr
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -29,15 +28,27 @@ func (h *Manager) claimedModuleFor(id string) modapi.ClaimedModulePolicy {
 // frozen takeover can only be finished with the package it is pinned to, and undone while that is installed. The caller
 // holds packageMu, a freeze does not: one that starts meanwhile fails on the changed package, or can still be undone.
 func (h *Manager) checkPackageSwap(ctx context.Context, id string) error {
+	return h.checkPackageChange(ctx, id, false)
+}
+
+// Refuse a destructive uninstall before moving files, disabling dependents or
+// removing a pack member. The storage transaction protects the actual rows.
+func (h *Manager) checkPackageChange(ctx context.Context, id string, deleteData bool) error {
 	policy := h.claimedModuleFor(id)
 	if policy == nil {
 		return nil
 	}
 	ownership, err := policy.ModuleOwnershipSnapshot(ctx)
-	if err == nil && ownership.State == modapi.ModuleOwnershipFrozen {
+	if err != nil {
+		return err
+	}
+	if deleteData && ownership.State == modapi.ModuleOwnershipClaimed {
+		return i18n.Err("extension-storage.claimed")
+	}
+	if ownership.State == modapi.ModuleOwnershipFrozen {
 		return i18n.Err("extension-status.takeover_unfinished")
 	}
-	return err
+	return nil
 }
 
 // claimedModuleContributes applies the module switch only to the configured ownership-protected module. Other
@@ -89,7 +100,7 @@ func (h *Manager) moduleProviderStatus(ctx context.Context, policy modapi.Claime
 		// Claims without a pinned package digest still require a trusted catalog.
 		official = officialPackage(p.Record, h.signedMarketSpec(ctx))
 	}
-	matched, enabled := claimedInstallationMatches(p, modapi.StorageSpaceID(spaceID), official, authority.Target, authority.Evidence,
+	matched, enabled := moduleslot.MatchesInstallation(p, modapi.StorageSpaceID(spaceID), official, authority.Target, authority.Evidence,
 		contract, h.modules().On(string(contract.ID)))
 	status.Matched, status.Enabled = matched, enabled
 	if !matched {
@@ -113,54 +124,6 @@ func (h *Manager) moduleProviderStatus(ctx context.Context, policy modapi.Claime
 	return status, nil
 }
 
-// claimedInstallationMatches is the pure verification matrix. The caller supplies the stable space id read from the
-// Manager database, the installation's official provenance, the host-owned contract and the persisted module switch.
-func claimedInstallationMatches(p *extension.Extension, spaceID modapi.StorageSpaceID, official bool,
-	target modapi.ClaimedInstallationTarget, evidence modapi.PackageEvidence,
-	contract modapi.ClaimedModuleContract, moduleOn bool) (matched, enabled bool) {
-	if !claimedInstallationInvariants(p, spaceID, official, target, contract) {
-		return false, false
-	}
-	// The claim pins the exact approved package; a version or digest mismatch fails closed. Only an
-	// official in-place upgrade rotates this evidence (refreshClaimedModuleEvidenceAfterUpgrade), and
-	// that rotation re-runs every invariant above.
-	if (evidence.PackageVersion != "" && evidence.PackageVersion != p.Record.Version) ||
-		(evidence.PackageDigest != "" && evidence.PackageDigest != p.Record.PackageDigest) {
-		return false, false
-	}
-	// One contribution the owner switched off is not offered (p.Manifest leaves it out); it does not stop the module.
-	return true, p.Record.Enabled && moduleOn
-}
-
-// claimedInstallationInvariants verifies the stable identity, provenance, grant and contribution facts that must
-// survive an official in-place upgrade of one claimed installation. It deliberately excludes the pinned package
-// evidence: an upgrade changes Version/PackageDigest and refreshClaimedModuleEvidenceAfterUpgrade re-pins them only
-// after these invariants hold.
-func claimedInstallationInvariants(p *extension.Extension, spaceID modapi.StorageSpaceID, official bool,
-	target modapi.ClaimedInstallationTarget, contract modapi.ClaimedModuleContract) bool {
-	if p == nil || p.Full == nil || p.Problem != "" || !official || p.Record.Remote != nil ||
-		p.Record.ID != string(contract.ID) || p.Record.Source != extension.SourceInstalled ||
-		!p.Full.Runtime.SpeaksRPC() || p.Record.GrantedDigest == "" ||
-		p.Record.GrantedDigest != extension.Digest(p.Full) ||
-		target.Extension != contract.ID || target.StorageKey != p.Record.StorageKey() ||
-		target.SpaceID == "" || target.SpaceID != spaceID || target.InstallationGeneration <= 0 ||
-		target.InstallationGeneration != p.Record.InstalledAt.UTC().UnixMicro() {
-		return false
-	}
-	for _, collection := range contract.RequiredRecords {
-		if !p.Record.Granted.Storage.AllowsRecord(extension.RecordCollection(collection)) {
-			return false
-		}
-	}
-	for _, required := range contract.RequiredContributions {
-		point, id, _ := strings.Cut(required, "/")
-		if !slices.Contains(p.Full.Items(point), id) {
-			return false
-		}
-	}
-	return true
-}
-
 // reconcileClaimedModuleEvidenceAfterLoad repairs the one in-memory upgrade callback that can be lost when the process
 // exits after Registry.Load commits a package but before its change handler refreshes claim evidence. It uses the same
 // fail-closed stable invariants and atomic adapter CAS as the live upgrade path; it never changes ownership or enables
@@ -176,12 +139,9 @@ func (h *Manager) reconcileClaimedModuleEvidenceAfterLoad(ctx context.Context) {
 	h.refreshClaimedModuleEvidenceAfterUpgrade(ctx, p, "startup reconciliation")
 }
 
-// refreshClaimedModuleEvidenceAfterUpgrade re-pins the claim's package evidence after an official in-place upgrade
-// of the claimed module. It runs on the registry's upgraded change, after the new record and manifest are committed.
-// The same stable invariants as claimedInstallationMatches must hold against the current snapshot and the
-// persisted target; the authority adapter then performs an atomic state/epoch/target-CAS update that preserves the
-// original claim source and authorization digest and records the upgrading actor. Every failure is logged and
-// leaves the old evidence in place, so status stays fail-closed until a verified upgrade or an explicit re-claim.
+// An in-place upgrade may rotate package evidence only for the same installation
+// and space. The authority transaction checks the target and epoch again, keeps
+// the original authorization and audits the change. A reinstall needs owner restore.
 func (h *Manager) refreshClaimedModuleEvidenceAfterUpgrade(ctx context.Context, p *extension.Extension, actor string) {
 	if h == nil || p == nil || h.opts.ClaimedModule == nil {
 		return
@@ -217,7 +177,7 @@ func (h *Manager) refreshClaimedModuleEvidenceAfterUpgrade(ctx context.Context, 
 		spaceID = ""
 	}
 	official := officialPackage(p.Record, h.signedMarketSpec(ctx))
-	if !claimedInstallationInvariants(p, modapi.StorageSpaceID(spaceID), official, ownership.Target, contract) {
+	if !moduleslot.MatchesTarget(p, modapi.StorageSpaceID(spaceID), official, ownership.Target, contract) {
 		h.logf("claimed module %s: evidence refresh refused: the upgraded installation failed claim invariants", contract.ID)
 		return
 	}
@@ -287,4 +247,61 @@ func (h *Manager) moduleCallAllowed(ctx context.Context, p *extension.Extension,
 	}
 	runtime := h.extensions.runtimeAt(p.Record.ID)
 	return runtime != nil && runtime.proc != nil && runtime.proc.OwnsInvocation(ctx)
+}
+
+func (h *Manager) restoreOffer(ctx context.Context, p *extension.Extension, ownership modapi.ModuleOwnership) (storageRestoreRequest, error) {
+	if !moduleslot.MatchesPackage(p, h.installedOfficialPackage(ctx, p.Record), ownership.Target, h.opts.ClaimedModule.Contract()) ||
+		p.Record.Version == "" || p.Record.PackageDigest == "" || p.Record.InstalledAt.UnixMicro() <= 0 {
+		return storageRestoreRequest{}, i18n.Err("extension-storage.restore_unverified")
+	}
+	source, id := moduleslot.RestoreRequest(h.opts.ManagerID, p, ownership)
+	return storageRestoreRequest{Source: source, RequestID: id}, nil
+}
+
+func (h *Manager) authorizeRestore(ctx context.Context, p *extension.Extension, scope *extension.StorageScope, in storageRestoreRequest, actor string) error {
+	policy := h.claimedModuleFor(p.Record.ID)
+	if policy == nil {
+		return nil
+	}
+	ownership, err := policy.ModuleOwnershipSnapshot(ctx)
+	if err != nil {
+		return i18n.Err("extension-storage.unavailable")
+	}
+	switch ownership.State {
+	case modapi.ModuleOwnershipLegacy:
+		return nil
+	case modapi.ModuleOwnershipClaimed:
+		offer, err := h.restoreOffer(ctx, p, ownership)
+		if err != nil {
+			return err
+		}
+		if in != offer {
+			return i18n.Err("extension-storage.restore_changed")
+		}
+		scope.AuthorizeRestore(ownership.Epoch, ownership.Target.InstallationGeneration, p.Record, actor)
+		return nil
+	default:
+		return i18n.Err("extension-status.takeover_unfinished")
+	}
+}
+
+func (h *Manager) claimRestoreStatus(ctx context.Context, p *extension.Extension, ownership modapi.ModuleOwnership) (storageRestoreRequest, error) {
+	offer, err := h.restoreOffer(ctx, p, ownership)
+	if err != nil {
+		return storageRestoreRequest{}, err
+	}
+	spaces, ok := h.opts.Store.(interface {
+		ClaimedStorageAvailable(context.Context, string, extension.Record) (bool, error)
+	})
+	if !ok {
+		return storageRestoreRequest{}, i18n.Err("extension-storage.unavailable")
+	}
+	found, err := spaces.ClaimedStorageAvailable(ctx, offer.Source, p.Record)
+	if err != nil {
+		return storageRestoreRequest{}, i18n.Err("extension-storage.unavailable")
+	}
+	if !found {
+		return storageRestoreRequest{}, i18n.Err("extension-storage.restore_missing")
+	}
+	return offer, nil
 }

@@ -134,6 +134,8 @@ export interface HealthClaimView {
   claim_evidence?: HealthClaimEvidenceView;
   installation?: HealthMigrationInstallation;
   claim_available: boolean;
+  reconnect?: { source: string; request_id: string };
+  reconnect_blocker?: string;
   blockers?: string[];
   migration_tables?: string[];
   preflight?: HealthMigrationPreflightReport;
@@ -250,6 +252,14 @@ export function getHealthClaimStatus(
   signal?: AbortSignal,
 ): Promise<HealthClaimView> {
   return readJson<HealthClaimView>(claimBase(id), client, signal);
+}
+
+export function reconnectHealthRecords(
+  id: string,
+  offer: NonNullable<HealthClaimView["reconnect"]>,
+  client?: ScopedAssistantClient,
+): Promise<{ restored: boolean }> {
+  return postJson(`${claimBase(id)}/reconnect`, offer, client);
 }
 
 export function getHealthClaimPreflight(

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,65 +13,45 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/testkit/managerweb"
 )
 
 func webBundleManager(t *testing.T, h *Hub, srv *httptest.Server, id string) (*extmgr.Manager, *rawBus) {
 	t.Helper()
+	return webManager(t, h, srv, extmgr.Options{ManagerID: id, Dir: t.TempDir(), Store: &computerAppsSettings{values: map[string]json.RawMessage{}}})
+}
+
+func webManager(t *testing.T, h *Hub, srv *httptest.Server, opts extmgr.Options) (*extmgr.Manager, *rawBus) {
+	t.Helper()
+	id := opts.ManagerID
 	token := busToken(t, h, id, id)
-	var manager atomic.Pointer[extmgr.Manager]
-	peer := dialRawBusWith(t, srv, token, func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-		if m := manager.Load(); m != nil {
-			if out, handled, err := m.Request(ctx, method, params); handled {
-				return out, err
-			}
-		}
-		return nil, errors.New("unexpected manager call")
+	var peer *rawBus
+	m := managerweb.Start(t, srv, token, opts, func(handler rpc.Handler) extmgr.Host {
+		peer = dialRawBusWith(t, srv, token, handler)
+		return peer.peer
 	})
-	settings := &computerAppsSettings{values: map[string]json.RawMessage{}}
-	m := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{}, Store: settings, ManagerID: id, Hub: peer.peer,
-		Modules: moduleswitch.Off(moduleswitch.Modules("builtinext.RegisterStandard")...),
-		DialRelay: func(ctx context.Context, q string) (*websocket.Conn, error) {
-			return bus.DialAt(ctx, srv.URL, token, srv.Client(), devicewire.RelayPath, q)
-		},
-	})
-	manager.Store(m)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- m.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("manager did not stop")
-		}
-	})
-	select {
-	case <-m.Started():
-	case <-time.After(5 * time.Second):
-		t.Fatal("manager did not start")
-	}
 	if err := peer.call("manager.hello", map[string]string{"id": id}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return m, peer
+}
+
+func TestHealthReconnectWebDevice(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	h.cfg.Token = randomToken()
+	h.cfg.Sharing = &SharingConfig{PublicOrigin: "https://share.example.test"}
+	_, device := relayDevice(t, srv, h.cfg.Token, "Browser", "web")
+	managerweb.CheckReconnect(t, h.cfg.Sharing.PublicOrigin, func(opts extmgr.Options) { webManager(t, h, srv, opts) }, func(method, path, body string) (int, map[string]any) {
+		return call(t, srv.Config.Handler, method, path, device, body)
+	})
 }
 
 func findWebBundleRevocation(app *client, grant extwire.WebBundleGrantID) bool {

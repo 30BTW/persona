@@ -23,6 +23,7 @@ let host: HTMLDivElement, root: Root;
 let replies: { status?: number; body: unknown }[];
 let requests: { url: string; manager: string | null }[];
 let listed: { id: string; name: string }[];
+let detailResponse: Promise<Response> | undefined;
 let detailBody: Record<string, unknown>;
 const done = vi.fn();
 const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
@@ -50,6 +51,7 @@ beforeEach(() => {
   done.mockClear();
   requests = [];
   listed = [];
+  detailResponse = undefined;
   detailBody = { id: "example", name: "示例扩展" };
   replies = [{ body: { ok: true, warnings } }];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -63,7 +65,7 @@ beforeEach(() => {
     if (new URL(url, "http://hub.test").pathname === "/api/v1/extensions") {
       return Response.json({ extensions: manager === "work" ? listed : [{ id: "member-a", name: "Personal member" }] });
     }
-    return new Response(JSON.stringify(detailBody));
+    return detailResponse ?? new Response(JSON.stringify(detailBody));
   });
   host = document.createElement("div");
   document.body.append(host);
@@ -78,6 +80,38 @@ afterEach(() => {
 });
 
 describe("what uninstalling takes away", () => {
+  it("waits for detail and requires a successful retry before uninstalling", async () => {
+    let resolve!: (response: Response) => void;
+    detailResponse = new Promise((done) => { resolve = done; });
+    const confirm = () => [...dialog()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "卸载")!;
+    await open();
+    expect(confirm().disabled).toBe(true);
+    await click("卸载");
+    await act(async () => resolve(Response.json({ error: "Detail unavailable" }, { status: 503 })));
+    await flush();
+    expect(dialog()?.textContent).toContain("Detail unavailable");
+    expect(confirm().disabled).toBe(true);
+    await click("卸载");
+    expect(requests).toHaveLength(0);
+    detailResponse = undefined;
+    detailBody.keep_data_reason = "Please keep your records";
+    await click("重试");
+    expect(dialog()?.textContent).toContain(detailBody.keep_data_reason);
+    expect(confirm().disabled).toBe(false);
+    await click("卸载");
+    expect(requests[0].url).toContain("keep_data=1");
+  });
+
+  it("explains mandatory retention and sends keep_data even from the market", async () => {
+    const reason = "Health will pause until you reconnect your records.";
+    detailBody = { ...detailBody, keep_data_reason: reason };
+    await open();
+    expect(dialog()?.textContent).toContain(reason);
+    expect(dialog()?.querySelector("input")).toBeNull();
+    await click("卸载");
+    expect(requests[0].url).toContain("keep_data=1");
+  });
+
   it("reads the hub's turn-off warnings from the detail when the caller has none (the market's dialog)", async () => {
     detailBody = { id: "example", name: "示例扩展", turn_off_warnings: ["The Lark bot gets its app's tokens from this extension."] };
     await open();

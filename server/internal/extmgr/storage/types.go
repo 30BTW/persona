@@ -200,3 +200,17 @@ func (s *State) ReplaceRun(run string) {
 		}
 	}
 }
+
+// RestoreState retires the old run and its request namespace before binding
+// the restored state to the new installation.
+func RestoreState(raw json.RawMessage) (json.RawMessage, any, bool, error) {
+	state, err := Load(raw)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	state.ReplaceRun("")
+	// Receipts belong to their old installation, not the new replay namespace.
+	state.Receipts = map[string]Receipt{}
+	next, err := json.Marshal(state)
+	return next, nil, true, err
+}

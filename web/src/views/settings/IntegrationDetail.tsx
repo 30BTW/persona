@@ -2087,6 +2087,7 @@ function ExtensionCapabilityResource({
           version={p.version}
           pack={p.extension_pack}
           turnOffWarnings={p.turn_off_warnings}
+          keepDataReason={p.keep_data_reason}
           client={binding.client}
           onClose={() => setRemoving(false)}
           onDone={exit}

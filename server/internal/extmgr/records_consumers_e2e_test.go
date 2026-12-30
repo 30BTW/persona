@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
+	"github.com/nwverse/persona/server/internal/testkit/claimtest"
 )
 
 // These are the D2 release gates from the formal top-level Program binaries:
@@ -313,7 +314,7 @@ func TestClaimedHealthWithOneFeatureOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := claimedTestTarget(p, contract)
+	target := claimtest.Target(p, contract)
 	target.SpaceID = modapi.StorageSpaceID(space)
 	h.manager.opts.ClaimedModule = &testClaimedPolicy{contract: contract, ownership: modapi.ModuleOwnership{State: modapi.ModuleOwnershipClaimed, Epoch: 3,
 		Target: target, Evidence: modapi.PackageEvidence{PackageDigest: row.PackageDigest}}}

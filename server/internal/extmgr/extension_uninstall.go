@@ -43,7 +43,7 @@ func (h *Manager) uninstallPack(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	refused := func(id string) bool {
-		err := h.checkPackageSwap(r.Context(), id)
+		err := h.checkPackageChange(r.Context(), id, !o.keepData)
 		if err != nil {
 			writeExtensionResponseError(w, r, o.failureStatus, "uninstall_failed", err)
 		}
@@ -128,6 +128,9 @@ func (h *Manager) uninstallPack(w http.ResponseWriter, r *http.Request, id strin
 // added to warnings, so the answer says it is uninstalled (a retry would only find no such extension) and names
 // what to delete by hand; any other error is returned.
 func leftover(err error, warnings []string) ([]string, error) {
+	if errors.Is(err, extension.ErrClaimedStorage) {
+		return warnings, i18n.Err("extension-storage.claimed")
+	}
 	var left *extension.LeftoverError
 	if errors.As(err, &left) {
 		return append(warnings, left.Error()), nil

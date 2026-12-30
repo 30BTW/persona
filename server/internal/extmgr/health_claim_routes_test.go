@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/healthhost"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -250,29 +251,30 @@ func TestHealthClaimRoutesOwnerCredentialBoundary(t *testing.T) {
 		t.Fatalf("installation generation diagnostic missing: %v", target)
 	}
 
-	answer := deviceToken("watch", roleAnswer)
-	if code, out := call(t, handler, http.MethodGet, base, answer, ""); code != http.StatusForbidden {
-		t.Fatalf("answer credential code=%d body=%v", code, out)
-	}
-
-	guest := deviceToken("guest", "guest")
-	if code, out := call(t, handler, http.MethodGet, base, guest, ""); code != http.StatusForbidden {
-		t.Fatalf("guest credential code=%d body=%v", code, out)
-	}
-
 	h.apiMux = http.NewServeMux()
 	h.registerRoutes(h.apiMux)
-	extCode, extOut := callHealthClaimDirect(t, h, http.MethodGet, base, "", principal{
-		ID: "ext-health", Role: roleExtension, Extension: healthhost.ProviderID,
-	})
-	if extCode != http.StatusForbidden {
-		t.Fatalf("extension role code=%d body=%v", extCode, extOut)
+	for _, role := range []string{roleAnswer, "readonly", "scoped", "guest", roleExtension, roleFull} {
+		t.Run(role, func(t *testing.T) {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				path := base
+				if method == http.MethodPost {
+					path += "/reconnect"
+				}
+				var code int
+				var out map[string]any
+				if role == roleExtension || role == roleFull {
+					code, out = callHealthClaimDirect(t, h, method, path, "", principal{ID: "ext-health", Role: role, Extension: healthhost.ProviderID})
+				} else {
+					code, out = call(t, handler, method, path, deviceToken("restricted", role), "")
+				}
+				if code != http.StatusForbidden || role == roleFull && out["code"] != "owner_credential_required" {
+					t.Fatalf("%s %s returned HTTP %d", role, method, code)
+				}
+			}
+		})
 	}
-	fullExtCode, fullExtOut := callHealthClaimDirect(t, h, http.MethodGet, base, "", principal{
-		ID: "ext-health", Role: roleFull, Extension: healthhost.ProviderID,
-	})
-	if fullExtCode != http.StatusForbidden || fullExtOut["code"] != "owner_credential_required" {
-		t.Fatalf("full extension credential code=%d body=%v", fullExtCode, fullExtOut)
+	if code, _ := call(t, handler, http.MethodPost, base+"/reconnect", ownerToken, `{"source":"other","request_id":"other"}`); code != http.StatusConflict {
+		t.Fatalf("unclaimed package entered storage restore: HTTP %d", code)
 	}
 
 	code, out := call(t, handler, http.MethodGet, healthClaimPath("does-not-exist", ""), ownerToken, "")
@@ -650,4 +652,36 @@ func TestStartupReconciliationNeverInvokesClaimMigration(t *testing.T) {
 		t.Fatalf("startup reconciliation invoked migration: begin=%d import=%d verify=%d claim=%d abort=%d",
 			svc.begins, svc.imports, svc.verifies, svc.claims, svc.aborts)
 	}
+}
+
+type unavailableOwnership struct{ modapi.ClaimedModulePolicy }
+
+func (unavailableOwnership) ModuleOwnershipSnapshot(context.Context) (modapi.ModuleOwnership, error) {
+	return modapi.ModuleOwnership{}, errors.New("offline")
+}
+
+func TestHealthUninstallUnknownOwnershipKeepsData(t *testing.T) {
+	h, policy, _, token := newHealthClaimRouteTest(t, modapi.ModuleOwnershipClaimed)
+	h.opts.ClaimedModule = unavailableOwnership{policy}
+	h.extensions.h = h
+	code, detail := call(t, h.routes(), http.MethodGet, "/api/v1/extensions/health/-/", token, "")
+	if code != 200 || detail["keep_data_reason"] != i18n.T(h.contextLang(t.Context()), "extension-storage.keep_unconfirmed") {
+		t.Fatalf("missing retention warning: HTTP %d", code)
+	}
+}
+
+func TestHealthReconnectSpaceReadUnavailable(t *testing.T) {
+	h, policy, _, token := newHealthClaimRouteTest(t, modapi.ModuleOwnershipClaimed)
+	policy.ownership.Target.InstallationGeneration--
+	h.opts.Store = unavailableSpace{h.store.(*routeClaimStore)}
+	code, view := call(t, h.routes(), http.MethodGet, healthClaimPath(healthhost.ProviderID, ""), token, "")
+	if code != 200 || view["reconnect"] != nil || view["reconnect_blocker"] != i18n.T(h.contextLang(t.Context()), "extension-storage.unavailable") {
+		t.Fatalf("storage failure presented as missing: HTTP %d, %v", code, view["reconnect_blocker"])
+	}
+}
+
+type unavailableSpace struct{ *routeClaimStore }
+
+func (unavailableSpace) ClaimedStorageAvailable(context.Context, string, extension.Record) (bool, error) {
+	return false, errors.New("read failed")
 }

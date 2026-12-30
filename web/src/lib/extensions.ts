@@ -331,6 +331,8 @@ export interface HubExtensionDetail extends HubExtension {
   /** What turning it off or uninstalling it takes away besides its own entries, in the hub's words (e.g. the Lark bot's tokens); the
    * confirmations show them. A hub from before leaves it out. */
   turn_off_warnings?: string[];
+  /** When present, uninstall must keep the data. */
+  keep_data_reason?: string;
   /** A secret provider's: the settings that hold its references, and its Always rules for hand-offs. */
   secret_users?: SecretUser[];
   handoff_rules?: HandoffRule[];

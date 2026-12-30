@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // The plugin API (docs/extensions/extensions.md "The hub's API"). /api/v1/plugins/<id>/… is relayed to the plugin, so the hub's own
@@ -84,6 +85,7 @@ type ExtensionDetail struct {
 	// language, for the clients' confirmations: the Lark bot's tokens when one of its contributions supplies them
 	// (bots_tokens.go botTokenTurnOffWarnings). A pack counts the members switching it off switches off.
 	TurnOffWarnings []string `json:"turn_off_warnings,omitempty"`
+	KeepDataReason  string   `json:"keep_data_reason,omitempty"`
 	// Schedules are the owner-facing Automatic runs rows for every job of the extension's FULL manifest (#13402,
 	// design section 8), in manifest order including jobs switched off: each carries the translated title, the typed
 	// rule with the server-worded rule_text, the server-computed state (on/off/held), next_run while on and the
@@ -195,6 +197,13 @@ func (ps *extensions) detail(ctx context.Context, p *extension.Extension) Extens
 		gone = append(gone, member.ID)
 	}
 	d.TurnOffWarnings = ps.h.botTokenTurnOffWarnings(ctx, gone, l)
+	if policy := ps.h.claimedModuleFor(p.Record.ID); policy != nil {
+		if ownership, err := policy.ModuleOwnershipSnapshot(ctx); err != nil {
+			d.KeepDataReason = i18n.T(l, "extension-storage.keep_unconfirmed")
+		} else if ownership.State == modapi.ModuleOwnershipClaimed {
+			d.KeepDataReason = i18n.T(l, "extension-storage.keep_claimed")
+		}
+	}
 	if implied := ps.impliedEvents(p); len(implied) > 0 { // revocable: DELETE …/-/implied-events (event_scope_grants.go)
 		d.Permissions = append(d.Permissions, extension.ImpliedEventsLine(l, implied))
 	}

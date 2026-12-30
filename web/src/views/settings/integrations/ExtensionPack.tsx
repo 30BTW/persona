@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../../lib/api";
 import type { InstalledPackMember } from "../../../lib/extension-discover";
@@ -96,6 +96,8 @@ interface UninstallState {
   members: boolean;
   packMembers: PackMember[] | undefined;
   offWarnings: string[] | undefined;
+  detailError?: string;
+  keepDataReason?: string;
   partial: PartialUninstall | null;
   dependents: Dependent[] | null;
   cascade: boolean;
@@ -113,7 +115,7 @@ const initialUninstallState = (
   scope,
   members: false,
   packMembers: pack,
-  offWarnings: turnOffWarnings,
+  offWarnings: pack ? turnOffWarnings : undefined,
   partial: null,
   dependents: null,
   cascade: false,
@@ -124,10 +126,11 @@ const initialUninstallState = (
 });
 
 /** Uninstalling an extension a market installed; its data can stay for a later install. */
-export function UninstallDialog({ id, name, version, pack, turnOffWarnings, client, onClose, onDone }: {
+export function UninstallDialog({ id, name, version, pack, turnOffWarnings, keepDataReason, client, onClose, onDone }: {
   id: string; name: string; version?: string; pack?: PackMember[];
   /** The detail's turn_off_warnings when the caller has it; read from the detail otherwise. */
   turnOffWarnings?: string[];
+  keepDataReason?: string;
   client: ScopedAssistantClient; onClose: () => void; onDone: () => void;
 }) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
@@ -139,6 +142,8 @@ export function UninstallDialog({ id, name, version, pack, turnOffWarnings, clie
   }
   const { members, packMembers, offWarnings, partial, dependents, cascade, keep, busy, error, warnings } = active;
 
+  const detailReady = offWarnings !== undefined;
+  const keepReason = keepDataReason ?? active.keepDataReason;
   const mountedRef = useRef(true);
   const prevScopeRef = useRef(scopeKey);
   const scopeEpochRef = useRef(0);
@@ -172,33 +177,30 @@ export function UninstallDialog({ id, name, version, pack, turnOffWarnings, clie
     }));
   };
 
-  useEffect(() => {
+  const readDetail = useCallback(() => {
     if (pack && turnOffWarnings) return;
     const reqOwner = credentialOwner();
     if (reqOwner !== owner) return;
-    const reqScope = scopeKey;
     const reqEpoch = scopeEpochRef.current;
     const reqSeq = ++detailSeqRef.current;
-    void extensionDetail(id, undefined, client).then((d) => {
+    const finish = (next: Partial<UninstallState>) => {
       if (
         !mountedRef.current ||
-        prevScopeRef.current !== reqScope ||
+        prevScopeRef.current !== scopeKey ||
         scopeEpochRef.current !== reqEpoch ||
         detailSeqRef.current !== reqSeq ||
         credentialOwner() !== reqOwner
-      ) {
-        return;
-      }
-      setState((cur) => {
-        if (cur.scope !== reqScope) return cur;
-        return {
-          ...cur,
-          packMembers: pack ?? d.extension_pack,
-          offWarnings: turnOffWarnings ?? d.turn_off_warnings,
-        };
-      });
-    }, () => {});
+      ) return;
+      setState((cur) => cur.scope === scopeKey ? { ...cur, ...next } : cur);
+    };
+    void extensionDetail(id, undefined, client).then((d) => finish({
+      packMembers: pack ?? d.extension_pack,
+      offWarnings: turnOffWarnings ?? d.turn_off_warnings ?? [],
+      keepDataReason: d.keep_data_reason,
+    }), (err: unknown) => finish({ detailError: errorText(err) }));
   }, [id, pack, turnOffWarnings, client, owner, scopeKey]);
+
+  useEffect(readDetail, [readDetail]);
 
   // A pack's members by the names they're installed under (#4072); one not installed keeps its id.
   const names = useInstalledNames(!!packMembers?.length, client);
@@ -207,12 +209,12 @@ export function UninstallDialog({ id, name, version, pack, turnOffWarnings, clie
   const go = async () => {
     const reqOwner = credentialOwner();
     const reqScope = scopeKey;
-    if (busyRef.current || busy || warnings || reqOwner !== owner || prevScopeRef.current !== reqScope) return;
+    if (!detailReady || busyRef.current || busy || warnings || reqOwner !== owner || prevScopeRef.current !== reqScope) return;
     const reqEpoch = scopeEpochRef.current;
     const reqId = id;
     const reqName = name;
     const reqClient = client;
-    const reqKeep = keep;
+    const reqKeep = Boolean(keepReason) || keep;
     const reqCascade = cascade;
     const reqMembers = members;
     busyRef.current = true;
@@ -270,7 +272,7 @@ export function UninstallDialog({ id, name, version, pack, turnOffWarnings, clie
           <Button tone="quiet" onClick={onClose} disabled={busy}>
             {t("common.cancel")}
           </Button>
-          <Button tone="danger" busy={busy} disabled={!!dependents && !cascade} onClick={() => void go()}>
+          <Button tone="danger" busy={busy} disabled={!detailReady || (!!dependents && !cascade)} onClick={() => void go()}>
             {t("settings-extensionmarket.uninstall")}
           </Button>
         </>
@@ -284,13 +286,24 @@ export function UninstallDialog({ id, name, version, pack, turnOffWarnings, clie
       </div> : <>
       {version && <Row label={t("settings-extensions.version")} mono wrapValue>{version}</Row>}
       <p className={BODY}>{t("settings-extensionmarket.uninstall_body")}</p>
+      {!detailReady ? active.detailError ? (
+        <div role="alert" className="mt-3 space-y-2">
+          <p className="text-label break-words text-red">{t("settings-extensionmarket.refresh_failed", { name, error: active.detailError })}</p>
+          <Button onClick={() => { patch({ detailError: undefined }); readDetail(); }}>{t("settings-extensionmarket.retry")}</Button>
+        </div>
+      ) : <p role="status" className="mt-3 text-label text-ink-3">{t("common.loading")}</p> : <>
       <TurnOffWarnings warnings={offWarnings} />
       {/* The choices, one row each in one box (#4072): keep the data, and for a pack its members too. */}
       <div className="mt-3 divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
-        <UninstallChoice checked={keep} onChange={(next) => patch({ keep: next })} title={t("settings-extensionmarket.keep_data")} hint={t("settings-extensionmarket.keep_data_hint")} />
+        {keepReason ? (
+          <p className="bg-orange-tint px-3 py-2 text-label leading-relaxed text-orange">{keepReason}</p>
+        ) : (
+          <UninstallChoice checked={keep} onChange={(next) => patch({ keep: next })} title={t("settings-extensionmarket.keep_data")} hint={t("settings-extensionmarket.keep_data_hint")} />
+        )}
         {!!packMembers?.length && <UninstallChoice checked={members} onChange={(on) => patch({ members: on, cascade: false, dependents: null })}
           title={t("settings-extensionmarket.uninstall_members_title")} hint={t("settings-extensionmarket.uninstall_members_hint", { names: named(packMembers.map((p) => p.id)) })} />}
       </div>
+      </>}
       {dependents && <label className="mt-3 flex items-start gap-2.5 text-ink-2"><input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={cascade} onChange={(e) => patch({ cascade: e.target.checked })} />{t("settings-extensionmarket.disable_dependents", { names: dependents.map((d) => d.name).join(t("settings-extensionmarket.list_separator")) })}</label>}
       {error && <p className="mt-2 rounded-[8px] bg-red-tint px-3 py-2 text-label break-words text-red">{t("settings-extensionmarket.not_uninstalled", { error })}</p>}
       {partial && <div role="alert" data-partial-uninstall className="mt-2 rounded-[8px] bg-orange-tint px-3 py-2.5 text-label leading-relaxed break-words text-orange">

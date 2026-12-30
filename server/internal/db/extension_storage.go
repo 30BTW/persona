@@ -491,6 +491,16 @@ func (d *DB) RetainedExtensionStorage(ctx context.Context, scope extension.Stora
 	return out, rows.Err()
 }
 
+// ClaimedStorageAvailable checks the pinned space directly, including an earlier
+// restore that already attached it to this installation.
+func (d *DB) ClaimedStorageAvailable(ctx context.Context, id string, row extension.Record) (bool, error) {
+	var found bool
+	err := d.pool.QueryRow(WithRole(ctx, PoolExtension), `SELECT EXISTS(
+ SELECT FROM extension_storage_spaces WHERE id=$1 AND extension_key=$2
+ AND (retained OR (plugin=$3 AND installed_at=$4)))`, id, row.ID, row.StorageKey(), row.InstalledAt).Scan(&found)
+	return found, err
+}
+
 // RestoreExtensionStorage rebinding is explicit, authenticated and transactional.
 // An occupied target is refused instead of overwriting newly created business
 // data. The original source ID plus request fingerprint makes a lost reply
@@ -513,6 +523,19 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	if err = storageBudget(ctx, tx); err != nil {
 		return err
 	}
+	if err = d.restoreSpaceTx(ctx, tx, scope, source, requestID, fingerprint, initial, update); err != nil {
+		return err
+	}
+	if scope.RestoreClaim != nil {
+		if err := d.reconnectStorageClaim(ctx, tx, scope, source); err != nil {
+			return err
+		}
+	}
+	return extensionCommitResult(tx.Commit(ctx))
+}
+
+func (d *DB) restoreSpaceTx(ctx context.Context, tx pgx.Tx, scope extension.StorageScope, source, requestID, fingerprint string,
+	initial json.RawMessage, update StorageUpdate) error {
 	var plugin, run, previousRequest, previousFingerprint string
 	var installed *time.Time
 	var retained, legacyRetention bool
@@ -520,7 +543,7 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	var data json.RawMessage
 	// Only a retained row or this installation's own (replayed) row is locked, never
 	// another installation's active space: see the lock order at storageBudget.
-	err = tx.QueryRow(ctx, `SELECT coalesce(plugin,''),installed_at,retained,runtime,state,restore_request,restore_fingerprint,
+	err := tx.QueryRow(ctx, `SELECT coalesce(plugin,''),installed_at,retained,runtime,state,restore_request,restore_fingerprint,
 		coalesce(retained_provider,''),retained_version,retained_provider IS NULL AND retained_version=''
 		FROM extension_storage_spaces WHERE id=$1 AND extension_key=$2 AND (retained OR plugin=$3) FOR UPDATE`,
 		source, scope.PublicID, scope.Plugin).Scan(&plugin, &installed, &retained, &run, &data, &previousRequest, &previousFingerprint, &provider, &version, &legacyRetention)
@@ -530,22 +553,33 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	if err != nil {
 		return err
 	}
-	if !retained {
-		if plugin == scope.Plugin && installed != nil && installed.UnixMicro() == scope.InstalledAt.UnixMicro() && previousRequest == requestID && previousFingerprint == fingerprint {
-			return extensionCommitResult(tx.Commit(ctx))
+	if scope.RestoreClaim == nil {
+		// Even a manager without the module policy cannot detach a claimed empty
+		// space or hand a claimed source to an unverified package.
+		if err := guardClaimedStorage(ctx, tx, []string{source}, scope.Plugin); err != nil {
+			return err
 		}
-		return extension.ErrStorageScope
+	}
+	if !retained {
+		if plugin != scope.Plugin || installed == nil || installed.UnixMicro() != scope.InstalledAt.UnixMicro() {
+			return extension.ErrStorageScope
+		}
+		// Earlier managers could restore this exact space without refreshing its claim.
+		if scope.RestoreClaim == nil && (previousRequest != requestID || previousFingerprint != fingerprint) {
+			return extension.ErrStorageScope
+		}
+		return nil
 	}
 	var current extension.Record
-	if err = tx.QueryRow(ctx, `SELECT origin,market_key,package_digest,version FROM plugins WHERE id=$1`, scope.Plugin).
+	if err := tx.QueryRow(ctx, `SELECT origin,market_key,package_digest,version FROM plugins WHERE id=$1`, scope.Plugin).
 		Scan(&current.Origin, &current.MarketKey, &current.PackageDigest, &current.Version); err != nil {
 		return err
 	}
-	if !legacyRetention && !current.AcceptsData(provider, version) {
+	if (!legacyRetention || scope.RestoreClaim != nil) && !current.AcceptsData(provider, version) {
 		return extension.ErrStorageScope
 	}
 	var occupied, pristine bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM extension_storage_spaces WHERE plugin=$1),
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM extension_storage_spaces WHERE plugin=$1),
 		NOT EXISTS(SELECT 1 FROM extension_storage_spaces WHERE plugin=$1 AND state <> $2::jsonb)
 		AND NOT EXISTS(SELECT 1 FROM extension_secrets WHERE plugin=$1)
 		AND NOT EXISTS(SELECT 1 FROM extension_retained_secrets WHERE space_id=$3 AND plugin<>$1)
@@ -555,10 +589,13 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 		return err
 	}
 	if !pristine {
+		if scope.RestoreClaim != nil {
+			return extension.ErrStorageOccupied
+		}
 		return extension.ErrStorageScope
 	}
 	if occupied {
-		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE plugin=$1 AND state=$2::jsonb`, scope.Plugin, []byte(initial)); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE plugin=$1 AND state=$2::jsonb`, scope.Plugin, []byte(initial)); err != nil {
 			return err
 		}
 	}
@@ -585,10 +622,41 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	) INSERT INTO extension_secrets(plugin,key_name,space_id,sealed,updated_at) SELECT * FROM restored`, source); err != nil {
 		return err
 	}
-	if err = checkStorageBudget(ctx, tx); err != nil {
+	return checkStorageBudget(ctx, tx)
+}
+
+// guardClaimedStorage protects the selected space, including a pristine active
+// target that a regular restore would replace. Callers already hold the space locks.
+func guardClaimedStorage(ctx context.Context, tx pgx.Tx, ids []string, replacing string) error {
+	var protected bool
+	if err := tx.QueryRow(ctx, `SELECT state <> 'LEGACY' AND
+		(target_space_id = ANY($1) OR ($2 <> '' AND target_storage_key = $2))
+		FROM health_authority WHERE singleton=1 FOR SHARE`, ids, replacing).Scan(&protected); err != nil {
 		return err
 	}
-	return extensionCommitResult(tx.Commit(ctx))
+	if protected {
+		return extension.ErrClaimedStorage
+	}
+	return nil
+}
+
+// deleteExtensionSpacesTx receives only rows already locked by the caller. Delete exactly
+// that set, even if another installation retires a space before the final statement.
+func deleteExtensionSpacesTx(ctx context.Context, tx pgx.Tx, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := guardClaimedStorage(ctx, tx, ids, ""); err != nil {
+		return err
+	}
+	if err := clearExtensionRecordSpacesTx(ctx, tx, ids); err != nil {
+		return err
+	}
+	if err := detachFinishedHealthMigrationRunsTx(ctx, tx, ids); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE id=ANY($1)`, ids)
+	return err
 }
 
 // PurgeRetainedSpace shares the restore/uninstall lock. It never locks a live
@@ -629,13 +697,7 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 		if err != nil {
 			return false, err
 		}
-		if err = clearExtensionRecordsTx(ctx, tx, spaceID); err != nil {
-			return false, err
-		}
-		if err = detachFinishedHealthMigrationRunsTx(ctx, tx, []string{spaceID}); err != nil {
-			return false, err
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE id=$1`, spaceID); err != nil {
+		if err = deleteExtensionSpacesTx(ctx, tx, []string{spaceID}); err != nil {
 			return false, err
 		}
 		if installed == nil {
@@ -747,27 +809,11 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 	if err != nil {
 		return false, err
 	}
-	var spaceIDs []string
-	for recordSpaces.Next() {
-		var spaceID string
-		if err := recordSpaces.Scan(&spaceID); err != nil {
-			recordSpaces.Close()
-			return false, err
-		}
-		spaceIDs = append(spaceIDs, spaceID)
-	}
-	recordSpaces.Close()
-	if err := recordSpaces.Err(); err != nil {
-		return false, err
-	}
-	if err := clearExtensionRecordSpacesTx(ctx, tx, spaceIDs); err != nil {
-		return false, err
-	}
-	if err := detachFinishedHealthMigrationRunsTx(ctx, tx, spaceIDs); err != nil {
-		return false, err
-	}
-	removed, err := tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE retained AND extension_key=$1`, id)
+	spaceIDs, err := pgx.CollectRows(recordSpaces, pgx.RowTo[string])
 	if err != nil {
+		return false, err
+	}
+	if err := deleteExtensionSpacesTx(ctx, tx, spaceIDs); err != nil {
 		return false, err
 	}
 	sources, err := tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1`, id)
@@ -792,7 +838,7 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 			return false, err
 		}
 	}
-	return found || removed.RowsAffected() != 0 || sources.RowsAffected() != 0, extensionCommitResult(tx.Commit(ctx))
+	return found || len(spaceIDs) != 0 || sources.RowsAffected() != 0, extensionCommitResult(tx.Commit(ctx))
 }
 
 // Only import slots defer the removal receipt until the owner discards
@@ -937,26 +983,11 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 		if err != nil {
 			return err
 		}
-		var spaceIDs []string
-		for recordSpaces.Next() {
-			var spaceID string
-			if err := recordSpaces.Scan(&spaceID); err != nil {
-				recordSpaces.Close()
-				return err
-			}
-			spaceIDs = append(spaceIDs, spaceID)
-		}
-		recordSpaces.Close()
-		if err := recordSpaces.Err(); err != nil {
+		spaceIDs, err := pgx.CollectRows(recordSpaces, pgx.RowTo[string])
+		if err != nil {
 			return err
 		}
-		if err := clearExtensionRecordSpacesTx(ctx, tx, spaceIDs); err != nil {
-			return err
-		}
-		if err := detachFinishedHealthMigrationRunsTx(ctx, tx, spaceIDs); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE plugin=$1 OR retained AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {
+		if err := deleteExtensionSpacesTx(ctx, tx, spaceIDs); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1`, row.ID); err != nil {

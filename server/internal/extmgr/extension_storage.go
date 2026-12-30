@@ -43,33 +43,7 @@ func storeError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
-	code, key := "storage_unavailable", "unavailable"
-	switch {
-	case errors.Is(err, storage.ErrDenied):
-		code, key = extension.CodePermissionDenied, "denied"
-	case errors.Is(err, storage.ErrInvalid):
-		code, key = "invalid_params", "invalid"
-	case errors.Is(err, storage.ErrQuota):
-		code, key = "storage_quota", "quota"
-	case errors.Is(err, storage.ErrConflict):
-		code, key = "storage_conflict", "conflict"
-	case errors.Is(err, storage.ErrNotFound):
-		code, key = "not_found", "not_found"
-	case errors.Is(err, storage.ErrStale):
-		code, key = "storage_retired", "retired"
-	case errors.Is(err, storage.ErrExpired):
-		code, key = "storage_expired", "expired"
-	case errors.Is(err, storage.ErrCorrupt):
-		code, key = "storage_corrupt", "corrupt"
-	case errors.Is(err, storage.ErrBusy):
-		code, key = "storage_busy", "busy"
-	case errors.Is(err, storage.ErrUnknown), errors.As(err, new(*extension.CommitUnknownError)):
-		code, key = "storage_unknown", "unknown"
-	case errors.Is(err, context.Canceled):
-		code, key = "storage_canceled", "canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		code, key = "storage_timeout", "timeout"
-	}
+	code, key, _ := storage.Classify(err)
 	return &rpc.Error{Code: code, Message: i18n.T(i18n.From(ctx), "extension-storage."+key)}
 }
 
@@ -144,11 +118,20 @@ func (ps *extensions) storageRuntimeContext() context.Context {
 	return ps.runtimeContext(nil)
 }
 
+type storageRestoreRequest struct {
+	Source    string `json:"source"`
+	RequestID string `json:"request_id"`
+}
+
+func storageOwnerAllowed(ctx context.Context) bool {
+	p := principalOf(ctx)
+	return p.Owner && p.Extension == "" && !p.Paired && p.Role != roleAnswer
+}
+
 func (h *Manager) storageRoutes(api *http.ServeMux) {
 	owner := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			p := principalOf(r.Context())
-			if !p.Owner || p.Extension != "" || p.Paired || p.Role == roleAnswer || h.extensions == nil {
+			if !storageOwnerAllowed(r.Context()) || h.extensions == nil {
 				writeExtensionResponseError(w, r, http.StatusForbidden, "permission_denied", i18n.Err("extension-storage.denied"))
 				return
 			}
@@ -201,53 +184,60 @@ func (h *Manager) storageRoutes(api *http.ServeMux) {
 		writeExtensionJSON(w, r, map[string]bool{"purged": purged})
 	}))
 	api.HandleFunc("POST /api/v1/extensions/{id}/-/storage/restore", owner(func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Source    string `json:"source"`
-			RequestID string `json:"request_id"`
-		}
-		if !readStorageRequest(w, r, &in) || in.Source == "" || len(in.Source) > 80 || len(in.RequestID) > 80 || in.RequestID == "" {
-			writeStorageHTTPError(w, r, storage.ErrInvalid)
-			return
-		}
-		p := h.extensions.reg.SnapshotExact(r.PathValue("id"))
-		scope, err := h.extensions.storageScope(p, "owner-restore")
-		if err != nil {
-			writeStorageHTTPError(w, r, err)
-			return
-		}
-		scope.Owner = true
-		backend, err := h.extensions.storageBackend()
-		if err != nil {
-			writeStorageHTTPError(w, r, err)
-			return
-		}
-		canonical, _ := json.Marshal(in)
-		sum := sha256.Sum256(canonical)
-		fingerprint := hex.EncodeToString(sum[:])
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		initial, _ := json.Marshal(storage.NewState())
-		err = backend.RestoreExtensionStorage(ctx, scope, in.Source, in.RequestID, fingerprint, initial, func(raw json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
-			state, err := storage.Load(raw)
-			if err != nil {
-				return nil, nil, false, err
-			}
-			state.ReplaceRun("")
-			// Receipts belong to their old installation, not the new replay namespace.
-			state.Receipts = map[string]storage.Receipt{}
-			next, err := json.Marshal(state)
-			return next, nil, true, err
-		})
-		if err != nil {
-			writeStorageHTTPError(w, r, err)
-			return
-		}
-		// Replace the runtime after commit so initialization binds the restored
-		// space. Its lifetime is the manager's, not this finished HTTP request.
-		// A replay is harmless; a failed restore never restarts the guest.
-		h.extensions.apply(h.extensions.storageRuntimeContext(), scope.PublicID)
-		writeExtensionJSON(w, r, map[string]bool{"restored": true})
+		h.restoreStorage(w, r, false)
 	}))
+}
+
+func (h *Manager) restoreStorage(w http.ResponseWriter, r *http.Request, requireClaim bool) {
+	var in storageRestoreRequest
+	if !readStorageRequest(w, r, &in) || in.Source == "" || len(in.Source) > 80 || len(in.RequestID) > 80 || in.RequestID == "" {
+		writeStorageHTTPError(w, r, storage.ErrInvalid)
+		return
+	}
+	h.extensions.packageMu.Lock()
+	defer h.extensions.packageMu.Unlock()
+	p := h.extensions.reg.SnapshotExact(r.PathValue("id"))
+	scope, err := h.extensions.storageScope(p, "owner-restore")
+	if err != nil {
+		writeStorageHTTPError(w, r, err)
+		return
+	}
+	scope.Owner = true
+	err = h.authorizeRestore(r.Context(), p, &scope, in, actorOr(r, "owner"))
+	// A full device can reconnect a claim, but cannot restore arbitrary storage.
+	if err == nil && requireClaim && scope.RestoreClaim == nil {
+		err = i18n.Err("extension-storage.restore_changed")
+	}
+	if err != nil {
+		writeExtensionResponseError(w, r, http.StatusConflict, "restore_unverified", err)
+		return
+	}
+	backend, err := h.extensions.storageBackend()
+	if err != nil {
+		writeStorageHTTPError(w, r, err)
+		return
+	}
+	canonical, _ := json.Marshal(in)
+	sum := sha256.Sum256(canonical)
+	fingerprint := hex.EncodeToString(sum[:])
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	initial, _ := json.Marshal(storage.NewState())
+	err = backend.RestoreExtensionStorage(ctx, scope, in.Source, in.RequestID, fingerprint, initial, func(raw json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
+		return storage.RestoreState(raw)
+	})
+	if err != nil {
+		if scope.RestoreClaim != nil && (errors.Is(err, extension.ErrStorageScope) || errors.Is(err, db.ErrHealthAuthorityConflict)) {
+			writeExtensionResponseError(w, r, http.StatusConflict, "restore_changed", i18n.Err("extension-storage.restore_changed"))
+			return
+		}
+		writeStorageHTTPError(w, r, err)
+		return
+	}
+	// An earlier restore may already have attached the space while the
+	// running program exhausted its admission checks. Start it again after commit.
+	h.extensions.apply(h.extensions.storageRuntimeContext(), scope.PublicID)
+	writeExtensionJSON(w, r, map[string]bool{"restored": true})
 }
 
 func readStorageRequest(w http.ResponseWriter, r *http.Request, in any) bool {
@@ -257,19 +247,13 @@ func readStorageRequest(w http.ResponseWriter, r *http.Request, in any) bool {
 }
 
 func writeStorageHTTPError(w http.ResponseWriter, r *http.Request, err error) {
-	public := storeError(r.Context(), err).(*rpc.Error)
-	status := http.StatusBadRequest
-	switch public.Code {
-	case extension.CodePermissionDenied:
-		status = http.StatusForbidden
-	case "storage_conflict", "storage_retired":
-		status = http.StatusConflict
-	case "storage_quota":
-		status = http.StatusInsufficientStorage
-	case "storage_busy":
-		status = http.StatusTooManyRequests
-	case "storage_unavailable", "storage_unknown":
-		status = http.StatusServiceUnavailable
+	switch {
+	case errors.Is(err, extension.ErrClaimedStorage):
+		writeExtensionResponseError(w, r, http.StatusConflict, "storage_claimed", i18n.Err("extension-storage.claimed"))
+	case errors.Is(err, extension.ErrStorageOccupied):
+		writeExtensionResponseError(w, r, http.StatusConflict, "restore_occupied", i18n.Err("extension-storage.restore_occupied"))
+	default:
+		code, key, status := storage.Classify(err)
+		writeExtensionResponseError(w, r, status, code, errors.New(i18n.T(i18n.From(r.Context()), "extension-storage."+key)))
 	}
-	writeExtensionResponseError(w, r, status, public.Code, errors.New(public.Message))
 }

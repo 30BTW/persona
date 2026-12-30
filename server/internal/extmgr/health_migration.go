@@ -12,12 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -54,7 +54,8 @@ func (h *Manager) InspectClaimedMigrationTarget(ctx context.Context, contract mo
 		return out, fmt.Errorf("active storage space not found: %w", err)
 	}
 	identity := claimedProviderIdentity(h.opts.ManagerID, p)
-	target, err := spaces.ReadMigrationTarget(ctx, p.Record.ID, p.Record.StorageKey(), string(contract.ID),
+	// The installation row is keyed by its storage key, even when its public ID differs.
+	target, err := spaces.ReadMigrationTarget(ctx, p.Record.StorageKey(), p.Record.StorageKey(), string(contract.ID),
 		string(identity.DeviceInstallationID), p.Record.InstalledAt)
 	if err != nil {
 		return out, err
@@ -64,30 +65,9 @@ func (h *Manager) InspectClaimedMigrationTarget(ctx context.Context, contract mo
 	}
 	target.PackageVersion = p.Record.Version
 	out.Target = target
-	out.GrantsComplete = p.Record.GrantedDigest != "" && p.Record.GrantedDigest == extension.Digest(p.Full) &&
-		p.Record.Source == extension.SourceInstalled && p.Full.Runtime.SpeaksRPC()
-	for _, collection := range contract.RequiredRecords {
-		if !p.Record.Granted.Storage.AllowsRecord(extension.RecordCollection(collection)) {
-			out.GrantsComplete = false
-		}
-	}
-	out.ContributionsComplete = true
-	for _, required := range contract.RequiredContributions {
-		point, id, _ := cutMigrationContribution(required)
-		if !slices.Contains(p.Full.Items(point), id) {
-			out.ContributionsComplete = false
-		}
-	}
+	out.GrantsComplete = moduleslot.GrantsComplete(p, contract)
+	out.ContributionsComplete = moduleslot.ContributionsComplete(p.Full, contract)
 	return out, nil
-}
-
-func cutMigrationContribution(value string) (point, id string, found bool) {
-	for i := 0; i < len(value); i++ {
-		if value[i] == '/' {
-			return value[:i], value[i+1:], true
-		}
-	}
-	return value, "", false
 }
 
 // OfflineMigrationProcess is a dedicated stdio RPC process with no hub token, secrets, grants, network callbacks or
