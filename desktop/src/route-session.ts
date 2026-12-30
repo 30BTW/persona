@@ -26,13 +26,22 @@ interface ProbeWebRequestEntry {
   ): void;
 }
 
+interface InFlightColdPin {
+  promise: Promise<void>;
+  readonly target: string;
+  readonly ownerAlive: () => boolean;
+  ownerAborted: boolean;
+}
+
 interface SessionProbeState {
   activeCount: number;
-  coldPinApplied: boolean;
-  coldPinTarget: string | undefined;
-  coldPinPromise: Promise<void> | undefined;
+  pendingColdPins: number;
+  coldPinDirty: boolean;
+  coldPinVerifiedTarget: string | undefined;
+  coldPinInFlight: InFlightColdPin | undefined;
   coldPermissionsInstalled: boolean;
   webRequestInstalled: boolean;
+  lastLiveChecker: ((session: Session) => boolean) | undefined;
   readonly probes: Map<number, ProbeWebRequestEntry>;
   readonly liveCheckers: Map<number, (session: Session) => boolean>;
 }
@@ -44,11 +53,13 @@ function getSessionState(session: Session): SessionProbeState {
   if (!state) {
     state = {
       activeCount: 0,
-      coldPinApplied: false,
-      coldPinTarget: undefined,
-      coldPinPromise: undefined,
+      pendingColdPins: 0,
+      coldPinDirty: false,
+      coldPinVerifiedTarget: undefined,
+      coldPinInFlight: undefined,
       coldPermissionsInstalled: false,
       webRequestInstalled: false,
+      lastLiveChecker: undefined,
       probes: new Map(),
       liveCheckers: new Map(),
     };
@@ -62,46 +73,96 @@ function isSessionLive(session: Session, state: SessionProbeState, fallback?: (s
   for (const check of state.liveCheckers.values()) {
     if (check(session)) return true;
   }
+  if (state.lastLiveChecker?.(session)) return true;
   return false;
+}
+
+function resetColdOwnership(state: SessionProbeState): void {
+  state.coldPinDirty = false;
+  state.coldPinVerifiedTarget = undefined;
+  state.coldPermissionsInstalled = false;
+}
+
+function deleteSessionStateIfIdle(session: Session, state: SessionProbeState): void {
+  if (
+    state.activeCount === 0 &&
+    state.pendingColdPins === 0 &&
+    state.probes.size === 0 &&
+    !state.webRequestInstalled &&
+    sessionStates.get(session) === state
+  ) {
+    sessionStates.delete(session);
+  }
+}
+
+function installColdPermissions(session: Session, state: SessionProbeState): void {
+  if (state.coldPermissionsInstalled) return;
+  let requestSet = false;
+  let checkSet = false;
+  try {
+    session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    requestSet = true;
+    session.setPermissionCheckHandler(() => false);
+    checkSet = true;
+    session.setDisplayMediaRequestHandler?.((_request, callback) => callback({}));
+    state.coldPermissionsInstalled = true;
+  } catch (error) {
+    if (checkSet) {
+      try { session.setPermissionCheckHandler(null); } catch {}
+    }
+    if (requestSet) {
+      try { session.setPermissionRequestHandler(null); } catch {}
+    }
+    throw error;
+  }
 }
 
 function installWebRequestMux(session: Session, state: SessionProbeState): void {
   if (state.webRequestInstalled) return;
   const requests = session.webRequest;
-  requests.onBeforeSendHeaders((details, callback) => {
-    const id = details.webContentsId;
-    if (id !== undefined) {
-      const entry = state.probes.get(id);
-      if (!entry) {
+  let beforeSendSet = false;
+  try {
+    requests.onBeforeSendHeaders((details, callback) => {
+      const id = details.webContentsId;
+      if (id !== undefined) {
+        const entry = state.probes.get(id);
+        if (!entry) {
+          callback({});
+          return;
+        }
+        callback({ cancel: entry.onBeforeSendHeaders(details) });
+        return;
+      }
+      if (isSessionLive(session, state)) {
         callback({});
         return;
       }
-      callback({ cancel: entry.onBeforeSendHeaders(details) });
-      return;
-    }
-    if (isSessionLive(session, state)) {
-      callback({});
-      return;
-    }
-    let cancel = false;
-    for (const entry of state.probes.values()) {
-      if (entry.onBeforeSendHeaders(details)) {
-        cancel = true;
-        break;
+      let cancel = false;
+      for (const entry of state.probes.values()) {
+        if (entry.onBeforeSendHeaders(details)) {
+          cancel = true;
+          break;
+        }
       }
+      callback({ cancel });
+    });
+    beforeSendSet = true;
+    requests.onHeadersReceived((details, callback) => {
+      const id = details.webContentsId;
+      const entry = id !== undefined ? state.probes.get(id) : undefined;
+      if (!entry) {
+        callback({ cancel: false });
+        return;
+      }
+      entry.onHeadersReceived(details, callback);
+    });
+    state.webRequestInstalled = true;
+  } catch (error) {
+    if (beforeSendSet) {
+      try { requests.onBeforeSendHeaders(null); } catch {}
     }
-    callback({ cancel });
-  });
-  requests.onHeadersReceived((details, callback) => {
-    const id = details.webContentsId;
-    const entry = id !== undefined ? state.probes.get(id) : undefined;
-    if (!entry) {
-      callback({ cancel: false });
-      return;
-    }
-    entry.onHeadersReceived(details, callback);
-  });
-  state.webRequestInstalled = true;
+    throw error;
+  }
 }
 
 function uninstallWebRequestMuxIfIdle(session: Session, state: SessionProbeState): void {
@@ -119,11 +180,11 @@ function clearColdSessionHandlers(session: Session, state: SessionProbeState, fo
     try { session.setDisplayMediaRequestHandler?.(null); } catch {}
     state.coldPermissionsInstalled = false;
   }
-  if (state.coldPinApplied || forcePinCleanup) {
+  if (state.coldPinDirty || forcePinCleanup) {
     try { session.webRequest.onBeforeRequest?.(null); } catch {}
     try { session.setCertificateVerifyProc?.(null); } catch {}
-    state.coldPinApplied = false;
-    state.coldPinTarget = undefined;
+    state.coldPinDirty = false;
+    state.coldPinVerifiedTarget = undefined;
   }
 }
 
@@ -145,7 +206,10 @@ export async function confirmRouteSession(
   const hasLiveSession = options?.hasLiveSession;
   const state = getSessionState(session);
   state.activeCount++;
-  if (hasLiveSession) state.liveCheckers.set(contentsID, hasLiveSession);
+  if (hasLiveSession) {
+    state.liveCheckers.set(contentsID, hasLiveSession);
+    state.lastLiveChecker = hasLiveSession;
+  }
 
   let untrackProbe: (() => void) | undefined;
   const preventNavigation = (event: { preventDefault: () => void }) => event.preventDefault();
@@ -190,51 +254,110 @@ export async function confirmRouteSession(
       contents.once("destroyed", abort);
       contents.on("did-fail-load", onFailLoad);
 
-      const liveAtStart = isSessionLive(session, state, hasLiveSession);
-      let startedColdPin = false;
-      let pin: Promise<void>;
-      if (liveAtStart) {
-        // A live Hub view already owns this session's sandbox filter, TLS pin, permissions, and connections.
-        state.coldPinApplied = false;
-        state.coldPinTarget = undefined;
-        state.coldPermissionsInstalled = false;
-        pin = Promise.resolve();
-      } else if (state.coldPinPromise && state.coldPinTarget === target.url.href) {
-        pin = state.coldPinPromise;
-      } else if (state.coldPinApplied && state.coldPinTarget === target.url.href) {
-        pin = Promise.resolve();
-      } else {
-        startedColdPin = true;
-        state.coldPinApplied = true;
-        state.coldPinTarget = target.url.href;
-        try {
-          const started = Promise.resolve(applyPin(probe, target));
-          state.coldPinPromise = started;
-          pin = started;
-        } catch {
-          state.coldPinPromise = undefined;
+      const prepareAndLoad = async (): Promise<void> => {
+        while (true) {
+          if (ended) return;
+          if (isSessionLive(session, state, hasLiveSession)) {
+            // A live Hub view already owns this session's sandbox filter, TLS pin, permissions, and connections.
+            resetColdOwnership(state);
+            break;
+          }
+          const existing = state.coldPinInFlight;
+          if (existing) {
+            try {
+              await existing.promise;
+            } catch {
+              if (ended) return;
+              if (!existing.ownerAborted && existing.target === target.url.href) {
+                abort();
+                return;
+              }
+            }
+            continue;
+          }
+          if (state.coldPinVerifiedTarget === target.url.href) {
+            break;
+          }
+          state.coldPinDirty = true;
+          state.coldPinVerifiedTarget = undefined;
+          let started: Promise<void>;
+          try {
+            started = Promise.resolve(applyPin(probe, target));
+          } catch {
+            abort();
+            return;
+          }
+          state.pendingColdPins++;
+          const inFlight: InFlightColdPin = {
+            promise: undefined as unknown as Promise<void>,
+            target: target.url.href,
+            ownerAlive: () => !ended && !probe.isDestroyed(),
+            ownerAborted: false,
+          };
+          const settledPin = started.then(
+            () => {
+              state.pendingColdPins = Math.max(0, state.pendingColdPins - 1);
+              if (state.coldPinInFlight === inFlight) state.coldPinInFlight = undefined;
+              const liveNow = isSessionLive(session, state, hasLiveSession);
+              if (liveNow) {
+                resetColdOwnership(state);
+              } else {
+                state.coldPinDirty = true;
+                state.coldPinVerifiedTarget = inFlight.ownerAlive() ? target.url.href : undefined;
+                if (ended && sessionStates.get(session) === state && state.activeCount === 0) {
+                  clearColdSessionHandlers(session, state, true);
+                }
+              }
+              deleteSessionStateIfIdle(session, state);
+            },
+            (error: unknown) => {
+              inFlight.ownerAborted = !inFlight.ownerAlive();
+              state.pendingColdPins = Math.max(0, state.pendingColdPins - 1);
+              if (state.coldPinInFlight === inFlight) state.coldPinInFlight = undefined;
+              const liveNow = isSessionLive(session, state, hasLiveSession);
+              if (liveNow) {
+                resetColdOwnership(state);
+              } else {
+                state.coldPinDirty = true;
+                state.coldPinVerifiedTarget = undefined;
+                if (ended && sessionStates.get(session) === state && state.activeCount === 0) {
+                  clearColdSessionHandlers(session, state, true);
+                }
+              }
+              deleteSessionStateIfIdle(session, state);
+              throw error;
+            },
+          );
+          inFlight.promise = settledPin;
+          settledPin.catch(() => {});
+          state.coldPinInFlight = inFlight;
+          try {
+            await settledPin;
+          } catch {
+            if (!ended) abort();
+            return;
+          }
+          if (ended) return;
+          if (isSessionLive(session, state, hasLiveSession)) {
+            resetColdOwnership(state);
+          }
+          break;
+        }
+
+        if (ended) return;
+        if (probe.isDestroyed()) {
           abort();
           return;
         }
-      }
-
-      void pin.then(() => {
-        if (state.coldPinPromise === pin) state.coldPinPromise = undefined;
-        if (ended) {
-          if (state.activeCount === 0 && !isSessionLive(session, state, hasLiveSession)) {
-            clearColdSessionHandlers(session, state, startedColdPin);
-          }
-          return;
-        }
         if (isSessionLive(session, state, hasLiveSession)) {
-          state.coldPinApplied = false;
-          state.coldPinTarget = undefined;
-          state.coldPermissionsInstalled = false;
-        } else if (!state.coldPermissionsInstalled) {
-          session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-          session.setPermissionCheckHandler(() => false);
-          session.setDisplayMediaRequestHandler?.((_request, callback) => callback({}));
-          state.coldPermissionsInstalled = true;
+          resetColdOwnership(state);
+        } else {
+          installColdPermissions(session, state);
+        }
+        if (ended) return;
+        if (probe.isDestroyed()) {
+          abort();
+          return;
         }
         state.probes.set(contentsID, {
           onBeforeSendHeaders(details) {
@@ -251,20 +374,23 @@ export async function confirmRouteSession(
           },
         });
         registered = true;
-        installWebRequestMux(session, state);
-        return probe.loadURL(target.url.href);
-      }).catch(() => {
-        if (state.coldPinPromise === pin) {
-          state.coldPinPromise = undefined;
-          state.coldPinTarget = undefined;
+        try {
+          installWebRequestMux(session, state);
+        } catch (error) {
+          state.probes.delete(contentsID);
+          registered = false;
+          throw error;
         }
-        if (ended) {
-          if (state.activeCount === 0 && !isSessionLive(session, state, hasLiveSession)) {
-            clearColdSessionHandlers(session, state, startedColdPin);
-          }
+        if (ended) return;
+        if (probe.isDestroyed()) {
+          abort();
           return;
         }
-        abort();
+        await probe.loadURL(target.url.href);
+      };
+
+      void prepareAndLoad().catch(() => {
+        if (!ended) abort();
       });
     });
   } finally {
@@ -278,9 +404,8 @@ export async function confirmRouteSession(
     const stillLive = isSessionLive(session, state, hasLiveSession);
     state.liveCheckers.delete(contentsID);
     if (state.activeCount === 0) {
-      state.coldPinPromise = undefined;
       if (!stillLive) clearColdSessionHandlers(session, state);
-      if (state.probes.size === 0 && !state.webRequestInstalled) sessionStates.delete(session);
+      deleteSessionStateIfIdle(session, state);
     }
     try {
       if (!probe.isDestroyed()) probe.destroy();

@@ -771,7 +771,7 @@ test("webRequest handlers and probeContents tracking are still cleared even if p
   fixture.assertCleaned();
 });
 
-test("seeded lifecycle interleavings settle cleanly without stalling webRequest callbacks or leaking handlers", async t => {
+test("seeded overlapping probe interleavings settle cleanly without stalling webRequest callbacks or leaking handlers", async t => {
   const fixture = await routeSessionFixture(t);
   const owners = new SessionHandlerOwners<MockSession>();
   const probeContents = new WeakSet<object>();
@@ -779,26 +779,30 @@ test("seeded lifecycle interleavings settle cleanly without stalling webRequest 
 
   for (let seed = 1; seed <= 80; seed++) {
     const next = seeded(seed);
-    const live = next(2) === 1;
+    const initiallyLive = next(2) === 1;
+    let live = initiallyLive;
     let ownerToken: object | undefined;
     const hubBeforeRequest: BeforeRequestHandler = (_d, cb) => cb({ cancel: false });
     const hubCertProc: CertVerifyProc = (_r, cb) => cb(0);
     const hubPermCheck: PermissionCheckHandler = sender => !(sender && probeContents.has(sender as object));
-    if (live) {
+    const claimLive = () => {
+      if (ownerToken) return;
       ownerToken = owners.claim(realHubSession);
       realHubSession.webRequest.onBeforeRequest(hubBeforeRequest);
       realHubSession.setCertificateVerifyProc(hubCertProc);
       realHubSession.setPermissionCheckHandler(hubPermCheck);
-    }
+      live = true;
+    };
+    if (initiallyLive) claimLive();
 
-    const abort = new AbortController();
+    const aborts = [new AbortController(), new AbortController()];
     let resolvePin!: () => void;
     let rejectPin!: (error: Error) => void;
-    let applyPinCalled = false;
+    let applyPinCalls = 0;
     const pinMode = next(3);
     const pinPromise = new Promise<void>((res, rej) => { resolvePin = res; rejectPin = rej; });
-    const result = fixture.confirmRouteSession(target, abort.signal, () => {
-      applyPinCalled = true;
+    const results = aborts.map(abort => fixture.confirmRouteSession(target, abort.signal, () => {
+      applyPinCalls++;
       if (pinMode === 0) throw new Error("sync pin error");
       return pinPromise;
     }, {
@@ -807,61 +811,458 @@ test("seeded lifecycle interleavings settle cleanly without stalling webRequest 
         probeContents.add(contents);
         return () => { probeContents.delete(contents); };
       },
-    });
-    if (live) {
-      assert.equal(applyPinCalled, false, `seed ${seed}: live session must never call applyPin`);
+    }));
+    if (initiallyLive) {
+      assert.equal(applyPinCalls, 0, `seed ${seed}: live session must never call applyPin`);
       pinPromise.catch(() => {});
     }
-    const window = fixture.windows.at(-1)!;
-    const mainFrame = window.webContents.mainFrame;
-    const upgrade = {
+    if (seed % 3 === 0) aborts[0]!.abort();
+    const windows = [fixture.windows.at(-2)!, fixture.windows.at(-1)!];
+    const upgrades = windows.map(window => ({
       webContentsId: window.webContents.id,
-      frame: mainFrame,
+      frame: window.webContents.mainFrame,
       initiatorOrigin: target.url.origin,
       resourceType: "webSocket",
       url: websocketURL,
       statusCode: 101,
-    };
+    }));
 
     const actions = [
       () => { if (pinMode === 1) resolvePin(); else if (pinMode === 2) rejectPin(new Error("async pin error")); },
-      () => abort.abort(),
-      () => window.webContents.emit("render-process-gone"),
-      () => {
-        Object.defineProperty(window.webContents, "mainFrame", {
-          configurable: true,
-          get() { throw new Error("Object has been destroyed"); },
-        });
-        window.webContents.emit("destroyed");
-      },
-      () => window.webContents.emit("did-fail-load", {}, -20, "blocked", "https://other.example/", false),
-      () => window.webContents.emit("did-fail-load", {}, -105, "failed", target.url.href, true),
-      () => {
-        try { fixture.blocksResponse(upgrade, window); } catch (err) {
-          if (!(err instanceof assert.AssertionError)) throw err;
-        }
-      },
+      () => aborts[0]!.abort(),
+      () => aborts[1]!.abort(),
+      claimLive,
+      ...windows.flatMap((window, index) => [
+        () => window.webContents.emit("render-process-gone"),
+        () => {
+          Object.defineProperty(window.webContents, "mainFrame", {
+            configurable: true,
+            get() { throw new Error("Object has been destroyed"); },
+          });
+          window.webContents.emit("destroyed");
+        },
+        () => window.webContents.emit("did-fail-load", {}, -20, "blocked", "https://other.example/", false),
+        () => window.webContents.emit("did-fail-load", {}, -105, "failed", target.url.href, true),
+        () => {
+          try { fixture.blocksResponse(upgrades[index]!, window); } catch (err) {
+            if (!(err instanceof assert.AssertionError)) throw err;
+          }
+        },
+      ]),
     ];
     for (let step = 0; step < 5; step++) {
-      actions[next(actions.length)]!();
+      if (seed % 4 === 0 && step === 2) claimLive();
+      else actions[next(actions.length)]!();
       await Promise.resolve();
+    }
+    if (seed % 2 === 0) {
+      aborts[0]!.abort();
+      aborts[1]!.abort();
     }
     if (pinMode === 1) resolvePin();
     else if (pinMode === 2) rejectPin(new Error("async pin error"));
-    abort.abort();
+    aborts[0]!.abort();
+    aborts[1]!.abort();
 
-    const verified = await result;
-    assert.equal(typeof verified, "boolean", `seed ${seed}`);
-    assert.equal(probeContents.has(window.webContents), false, `seed ${seed}`);
-    fixture.assertCleaned(window, { liveSession: live });
+    const verified = await Promise.all(results);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    for (const [index, result] of verified.entries()) {
+      assert.equal(typeof result, "boolean", `seed ${seed}, probe ${index}`);
+      const window = windows[index]!;
+      assert.equal(probeContents.has(window.webContents), false, `seed ${seed}, probe ${index}`);
+      fixture.assertCleaned(window, { liveSession: live });
+    }
     if (live) {
       assert.equal(realHubSession.beforeRequest, hubBeforeRequest, `seed ${seed}`);
       assert.equal(realHubSession.certificateVerifyProc, hubCertProc, `seed ${seed}`);
       assert.equal(realHubSession.permissionCheck, hubPermCheck, `seed ${seed}`);
-      assert.equal(realHubSession.closedConnections, 0, `seed ${seed}`);
+      if (initiallyLive) assert.equal(realHubSession.closedConnections, 0, `seed ${seed}`);
       if (ownerToken) owners.release(realHubSession, ownerToken);
       realHubSession.webRequest.onBeforeRequest(null);
       realHubSession.setCertificateVerifyProc(null);
     }
+  }
+});
+
+test("late applyPin settlement from an aborted cold probe does not clear a newer probe's TLS pin or race its pin setup", async t => {
+  const fixture = await routeSessionFixture(t);
+  const realHubSession = fixture.sessionFor(hubPartition(target));
+
+  let settleFirstPin!: () => void;
+  const firstPinGate = new Promise<void>(resolve => { settleFirstPin = resolve; });
+  const abort1 = new AbortController();
+  let pin1Finished = false;
+  let pin2StartedBeforePin1Settled = false;
+
+  const probe1 = fixture.confirmRouteSession(target, abort1.signal, async window => {
+    await firstPinGate;
+    pin1Finished = true;
+    // Simulate an applyPin that finishes after probe 1 was aborted.
+    if (!window.isDestroyed()) {
+      window.webContents.session.webRequest.onBeforeRequest((_d, cb) => cb({ cancel: false }));
+      window.webContents.session.setCertificateVerifyProc((_r, cb) => cb(0));
+    }
+  });
+
+  // Abort probe 1 while its applyPin is still pending.
+  abort1.abort();
+  assert.equal(await probe1, false);
+  const win1 = fixture.windows[0]!;
+  assert.equal(win1.destroyed, true);
+
+  // Start probe 2 on the same hubPartition BEFORE probe 1's applyPin settles.
+  let probe2PinCalls = 0;
+  const probe2BeforeRequest: BeforeRequestHandler = (_d, cb) => cb({ cancel: false });
+  const probe2CertProc: CertVerifyProc = (_r, cb) => cb(0);
+  const loaded2 = fixture.loaded();
+  const abort2 = new AbortController();
+  const probe2 = fixture.confirmRouteSession(target, abort2.signal, async window => {
+    probe2PinCalls++;
+    if (!pin1Finished) pin2StartedBeforePin1Settled = true;
+    window.webContents.session.webRequest.onBeforeRequest(probe2BeforeRequest);
+    window.webContents.session.setCertificateVerifyProc(probe2CertProc);
+  });
+
+  // Now settle probe 1's late applyPin (resolving while probe 2 is active on the same session).
+  settleFirstPin();
+  await loaded2;
+  const win2 = fixture.windows[1]!;
+
+  assert.equal(pin2StartedBeforePin1Settled, false, "probe 2 must wait for probe 1's unsettled applyPin before running its own");
+  assert.equal(probe2PinCalls, 1, "probe 2 must run applyPin with its live window after probe 1's aborted pin settles");
+  assert.equal(realHubSession.beforeRequest, probe2BeforeRequest, "aborted probe 1 late cleanup must not clear probe 2's onBeforeRequest pin filter");
+  assert.equal(realHubSession.certificateVerifyProc, probe2CertProc, "aborted probe 1 late cleanup must not clear probe 2's certificateVerifyProc");
+
+  // Confirm probe 2 succeeds cleanly and cleans up on exit.
+  assert.equal(fixture.blocksResponse({
+    webContentsId: win2.webContents.id,
+    frame: win2.webContents.mainFrame,
+    initiatorOrigin: target.url.origin,
+    resourceType: "webSocket",
+    url: websocketURL,
+    statusCode: 101,
+  }, win2), true);
+  assert.equal(await probe2, true);
+  fixture.assertCleaned(win2);
+});
+
+test("late applyPin rejection from an aborted cold probe without hasLiveSession does not wipe a newer probe or live Hub view", async t => {
+  const fixture = await routeSessionFixture(t);
+  const owners = new SessionHandlerOwners<MockSession>();
+  const realHubSession = fixture.sessionFor(hubPartition(target));
+
+  let rejectFirstPin!: (err: Error) => void;
+  const firstPinGate = new Promise<void>((_resolve, reject) => { rejectFirstPin = reject; });
+  const abort1 = new AbortController();
+
+  // Probe 1 has no hasLiveSession option and aborts while its applyPin is still pending.
+  const probe1 = fixture.confirmRouteSession(target, abort1.signal, () => firstPinGate);
+  abort1.abort();
+  assert.equal(await probe1, false);
+
+  // A live Hub view claims the session and installs its handlers; probe 2 runs with hasLiveSession and finishes.
+  const ownerToken = owners.claim(realHubSession);
+  const liveBeforeRequest: BeforeRequestHandler = (_d, cb) => cb({ cancel: false });
+  const liveCertProc: CertVerifyProc = (_r, cb) => cb(0);
+  const livePermCheck: PermissionCheckHandler = () => true;
+  realHubSession.webRequest.onBeforeRequest(liveBeforeRequest);
+  realHubSession.setCertificateVerifyProc(liveCertProc);
+  realHubSession.setPermissionCheckHandler(livePermCheck);
+
+  const loaded2 = fixture.loaded();
+  const abort2 = new AbortController();
+  const probe2 = fixture.confirmRouteSession(target, abort2.signal, async () => {
+    assert.fail("live session must not invoke applyPin");
+  }, {
+    hasLiveSession: ses => owners.has(ses as unknown as MockSession),
+  });
+  await loaded2;
+  abort2.abort();
+  assert.equal(await probe2, false);
+
+  // Now probe 1's stale applyPin rejects after probe 2 already finished.
+  rejectFirstPin(new Error("late pin boom"));
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(realHubSession.beforeRequest, liveBeforeRequest, "late rejection must not clear live Hub view onBeforeRequest");
+  assert.equal(realHubSession.certificateVerifyProc, liveCertProc, "late rejection must not clear live Hub view certificateVerifyProc");
+  assert.equal(realHubSession.permissionCheck, livePermCheck, "late rejection must not clear live Hub view permissionCheck");
+  owners.release(realHubSession, ownerToken);
+});
+
+test("synchronous applyPin throw while a sibling probe is active does not mark cold pin verified for subsequent probes", async t => {
+  const fixture = await routeSessionFixture(t);
+  const owners = new SessionHandlerOwners<MockSession>();
+  const realHubSession = fixture.sessionFor(hubPartition(target));
+
+  // Probe 1 starts while a live Hub view owns the session, keeping activeCount > 0 on hubPartition(target).
+  const ownerToken = owners.claim(realHubSession);
+  const loaded1 = fixture.loaded();
+  const abort1 = new AbortController();
+  const probe1 = fixture.confirmRouteSession(target, abort1.signal, async () => {
+    assert.fail("live probe 1 must not call applyPin");
+  }, {
+    hasLiveSession: ses => owners.has(ses as unknown as MockSession),
+  });
+  await loaded1;
+
+  // Live Hub view closes while probe 1 is still active on the same session.
+  owners.release(realHubSession, ownerToken);
+
+  // Probe 2 enters cold mode on the same target and throws synchronously inside applyPin.
+  const probe2 = await fixture.confirmRouteSession(target, new AbortController().signal, () => {
+    throw new Error("sync pin throw for target");
+  }, {
+    hasLiveSession: ses => owners.has(ses as unknown as MockSession),
+  });
+  assert.equal(probe2, false);
+
+  // Probe 3 targets the same session while probe 1 is still active: it must NOT skip applyPin!
+  let probe3PinCalls = 0;
+  const probe3CertProc: CertVerifyProc = (_r, cb) => cb(0);
+  const loaded3 = fixture.loaded();
+  const abort3 = new AbortController();
+  const probe3 = fixture.confirmRouteSession(target, abort3.signal, async window => {
+    probe3PinCalls++;
+    window.webContents.session.webRequest.onBeforeRequest((_d, cb) => cb({ cancel: false }));
+    window.webContents.session.setCertificateVerifyProc(probe3CertProc);
+  }, {
+    hasLiveSession: ses => owners.has(ses as unknown as MockSession),
+  });
+  await loaded3;
+  assert.equal(probe3PinCalls, 1, "subsequent probe must re-run applyPin after a synchronous applyPin throw");
+  assert.equal(realHubSession.certificateVerifyProc, probe3CertProc);
+
+  abort1.abort();
+  abort3.abort();
+  assert.equal(await probe1, false);
+  assert.equal(await probe3, false);
+  fixture.assertCleaned();
+});
+
+test("concurrent probe sharing an in-flight applyPin re-applies pin if the first probe aborts before installing hooks", async t => {
+  const fixture = await routeSessionFixture(t);
+  const realHubSession = fixture.sessionFor(hubPartition(target));
+
+  let releaseFirstPin!: () => void;
+  const firstPinGate = new Promise<void>(resolve => { releaseFirstPin = resolve; });
+  let pinCalls = 0;
+  const installedCertProc: CertVerifyProc = (_r, cb) => cb(0);
+
+  const applyPin = async (window: BrowserWindow) => {
+    pinCalls++;
+    if (pinCalls === 1) {
+      await firstPinGate;
+    }
+    // Mirrors main.ts applySessionPin: bails out without installing hooks if window was destroyed.
+    if (window.isDestroyed()) return;
+    window.webContents.session.webRequest.onBeforeRequest((_d, cb) => cb({ cancel: false }));
+    window.webContents.session.setCertificateVerifyProc(installedCertProc);
+  };
+
+  const abort1 = new AbortController();
+  const probe1 = fixture.confirmRouteSession(target, abort1.signal, applyPin);
+
+  // Probe 2 joins concurrently on the same target while probe 1's applyPin is still in flight.
+  const abort2 = new AbortController();
+  const probe2 = fixture.confirmRouteSession(target, abort2.signal, applyPin);
+
+  // Probe 1 aborts and destroys its window BEFORE applyPin finishes, so call #1 returns early without installing hooks.
+  abort1.abort();
+  assert.equal(await probe1, false);
+  const loaded2 = fixture.loaded();
+  releaseFirstPin();
+  await loaded2;
+
+  assert.equal(pinCalls, 2, "probe 2 must run applyPin itself because probe 1 was destroyed before pin setup completed");
+  assert.equal(realHubSession.certificateVerifyProc, installedCertProc, "probe 2 must not loadURL without verified pin hooks");
+
+  abort2.abort();
+  assert.equal(await probe2, false);
+  fixture.assertCleaned();
+});
+
+test("waiting probe aborted after prior probe installs late pin hooks still cleans up session handlers", async t => {
+  const fixture = await routeSessionFixture(t);
+  const realHubSession = fixture.sessionFor(hubPartition(target));
+
+  let releaseFirstPin!: () => void;
+  const firstPinGate = new Promise<void>(resolve => { releaseFirstPin = resolve; });
+  const abort1 = new AbortController();
+  const probe1 = fixture.confirmRouteSession(target, abort1.signal, async window => {
+    await firstPinGate;
+    // Install handlers late even after probe 1 aborted.
+    window.webContents.session.webRequest.onBeforeRequest((_d, cb) => cb({ cancel: false }));
+    window.webContents.session.setCertificateVerifyProc((_r, cb) => cb(0));
+  });
+
+  // Probe 1 aborts while applyPin is pending -> finally clears initial dirty flag while state stays retained.
+  abort1.abort();
+  assert.equal(await probe1, false);
+
+  // Probe 2 starts and awaits probe 1's unsettled pin.
+  const abort2 = new AbortController();
+  let probe2PinCalls = 0;
+  const probe2 = fixture.confirmRouteSession(target, abort2.signal, async () => {
+    probe2PinCalls++;
+  });
+
+  // Probe 1's pin finishes late and installs handlers; immediately abort probe 2 before it runs its own pin.
+  releaseFirstPin();
+  await firstPinGate;
+  abort2.abort();
+  assert.equal(await probe2, false);
+  assert.equal(probe2PinCalls, 0);
+  fixture.assertCleaned();
+});
+
+test("concurrent probe inherits live-owner applyPin rejection while recovering if the prior owner had aborted", async t => {
+  // Case 1: probe 1 stays alive and its applyPin rejects -> probe 2 sharing that pin fails cleanly without retrying.
+  {
+    const fixture = await routeSessionFixture(t);
+    let rejectPin!: (err: Error) => void;
+    const gate = new Promise<void>((_res, rej) => { rejectPin = rej; });
+    let calls = 0;
+    const applyPin = () => {
+      calls++;
+      return gate;
+    };
+    const p1 = fixture.confirmRouteSession(target, new AbortController().signal, applyPin);
+    const p2 = fixture.confirmRouteSession(target, new AbortController().signal, applyPin);
+    rejectPin(new Error("pin rejected for live probe"));
+    assert.equal(await p1, false);
+    assert.equal(await p2, false);
+    assert.equal(calls, 1, "concurrent same-target probe should share a live owner's applyPin failure");
+    fixture.assertCleaned();
+  }
+
+  // Case 2: probe 1 aborts before its applyPin rejects -> probe 2 recovers by running its own applyPin cleanly.
+  {
+    const fixture = await routeSessionFixture(t);
+    const realHubSession = fixture.sessionFor(hubPartition(target));
+    let rejectFirstPin!: (err: Error) => void;
+    const gate = new Promise<void>((_res, rej) => { rejectFirstPin = rej; });
+    let calls = 0;
+    const probe2CertProc: CertVerifyProc = (_r, cb) => cb(0);
+    const applyPin = async (window: BrowserWindow) => {
+      calls++;
+      if (calls === 1) return gate;
+      window.webContents.session.webRequest.onBeforeRequest((_d, cb) => cb({ cancel: false }));
+      window.webContents.session.setCertificateVerifyProc(probe2CertProc);
+    };
+    const abort1 = new AbortController();
+    const p1 = fixture.confirmRouteSession(target, abort1.signal, applyPin);
+    const abort2 = new AbortController();
+    const p2 = fixture.confirmRouteSession(target, abort2.signal, applyPin);
+    abort1.abort();
+    assert.equal(await p1, false);
+    const loaded2 = fixture.loaded();
+    rejectFirstPin(new Error("aborted window applyPin error"));
+    await loaded2;
+    assert.equal(calls, 2, "probe 2 must recover and run its own applyPin when aborted probe 1's pin rejects");
+    assert.equal(realHubSession.certificateVerifyProc, probe2CertProc);
+    abort2.abort();
+    assert.equal(await p2, false);
+    fixture.assertCleaned();
+  }
+});
+
+test("partial cold permission or webRequest hook installation error cleans up already-registered hooks", async t => {
+  const fixture = await routeSessionFixture(t);
+  const realHubSession = fixture.sessionFor(hubPartition(target));
+
+  // Case 1: setPermissionCheckHandler throws after setPermissionRequestHandler succeeded.
+  const origSetPermCheck = realHubSession.setPermissionCheckHandler;
+  let throwPermCheck = true;
+  realHubSession.setPermissionCheckHandler = handler => {
+    if (throwPermCheck && handler !== null) {
+      throwPermCheck = false;
+      throw new Error("perm check install boom");
+    }
+    origSetPermCheck(handler);
+  };
+  const permFail = await fixture.confirmRouteSession(target, new AbortController().signal, async () => {});
+  assert.equal(permFail, false);
+  assert.equal(realHubSession.permissionRequest, null, "partially installed permissionRequest handler must be cleaned up");
+  fixture.assertCleaned(fixture.windows[0]!);
+
+  // Case 2: onHeadersReceived throws after onBeforeSendHeaders succeeded.
+  const origOnHeaders = realHubSession.webRequest.onHeadersReceived;
+  let throwHeaders = true;
+  realHubSession.webRequest.onHeadersReceived = handler => {
+    if (throwHeaders && handler !== null) {
+      throwHeaders = false;
+      throw new Error("headers received install boom");
+    }
+    origOnHeaders(handler);
+  };
+  const muxFail = await fixture.confirmRouteSession(target, new AbortController().signal, async () => {});
+  assert.equal(muxFail, false);
+  assert.equal(realHubSession.beforeSendHeaders, null, "partially installed onBeforeSendHeaders handler must be cleaned up");
+  fixture.assertCleaned(fixture.windows[1]!);
+
+  // Case 3: concurrent probes sharing a settled pin recover when one fails partway through permission setup.
+  {
+    const concurrentFixture = await routeSessionFixture(t);
+    const sharedSession = concurrentFixture.sessionFor(hubPartition(target));
+    const origCheck = sharedSession.setPermissionCheckHandler;
+    let failOnce = true;
+    sharedSession.setPermissionCheckHandler = handler => {
+      if (failOnce && handler !== null) {
+        failOnce = false;
+        throw new Error("one-time perm check failure");
+      }
+      origCheck(handler);
+    };
+    let releasePin!: () => void;
+    const pinGate = new Promise<void>(resolve => { releasePin = resolve; });
+    const p1 = concurrentFixture.confirmRouteSession(target, new AbortController().signal, () => pinGate);
+    const abort2 = new AbortController();
+    const p2 = concurrentFixture.confirmRouteSession(target, abort2.signal, () => pinGate);
+    releasePin();
+    assert.equal(await p1, false);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const win2 = concurrentFixture.windows[1]!;
+    assert.equal(win2.loadedURL, target.url.href);
+    concurrentFixture.assertNoPermissions(win2);
+    abort2.abort();
+    assert.equal(await p2, false);
+    concurrentFixture.assertCleaned();
+  }
+
+  // Case 4: concurrent probes sharing a settled pin recover when one fails partway through webRequest setup.
+  {
+    const concurrentFixture = await routeSessionFixture(t);
+    const sharedSession = concurrentFixture.sessionFor(hubPartition(target));
+    const origHeaders = sharedSession.webRequest.onHeadersReceived;
+    let failOnce = true;
+    sharedSession.webRequest.onHeadersReceived = handler => {
+      if (failOnce && handler !== null) {
+        failOnce = false;
+        throw new Error("one-time headersReceived failure");
+      }
+      origHeaders(handler);
+    };
+    let releasePin!: () => void;
+    const pinGate = new Promise<void>(resolve => { releasePin = resolve; });
+    const p1 = concurrentFixture.confirmRouteSession(target, new AbortController().signal, () => pinGate);
+    const p2 = concurrentFixture.confirmRouteSession(target, new AbortController().signal, () => pinGate);
+    releasePin();
+    assert.equal(await p1, false);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const win2 = concurrentFixture.windows[1]!;
+    assert.equal(win2.loadedURL, target.url.href);
+    assert.equal(concurrentFixture.blocksResponse({
+      webContentsId: win2.webContents.id,
+      frame: win2.webContents.mainFrame,
+      initiatorOrigin: target.url.origin,
+      resourceType: "webSocket",
+      url: websocketURL,
+      statusCode: 101,
+    }, win2), true);
+    assert.equal(await p2, true);
+    concurrentFixture.assertCleaned();
   }
 });
