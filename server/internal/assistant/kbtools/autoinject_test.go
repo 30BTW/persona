@@ -96,11 +96,39 @@ func TestAssemblyGateReasonOrder(t *testing.T) {
 		{"named space", AssemblyGateReason(false, false, true, true, false, true, false, false), InjectSpaceScoped},
 		{"not eligible", AssemblyGateReason(false, false, true, false, false, false, false, false), InjectNotEligible},
 		{"eligible", AssemblyGateReason(false, false, true, true, false, false, false, false), ""},
+		{"ordinary non-main eligible", AssemblyGateReason(false, false, true, false, true, false, false, false), ""},
+		{"ordinary pending clear allowed", AssemblyGateReason(false, false, false, false, true, false, true, false), ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.got != tc.want {
 				t.Fatalf("got %q, want %q", tc.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOrdinaryRecallEligible(t *testing.T) {
+	for _, tc := range []struct {
+		name                                                                   string
+		main, leader                                                           bool
+		role                                                                   string
+		inSpace, personal, ordinarySide, topicEmpty, localPrimary, wantAllowed bool
+	}{
+		{"clean owner ordinary", false, false, "", false, true, true, true, false, true},
+		{"loopback sensitive history", false, false, "", false, true, true, false, true, true},
+		{"non-local sensitive history blocked", false, false, "", false, true, true, false, false, false},
+		{"not personal blocked", false, false, "", false, false, true, true, false, false},
+		{"ineligible side blocked", false, false, "", false, true, false, true, false, false},
+		{"space scoped blocked", false, false, "", true, true, true, true, false, false},
+		{"worker role blocked", false, false, "worker", false, true, true, true, false, false},
+		{"background role blocked", false, false, "background", false, true, true, true, false, false},
+		{"main does not take ordinary branch", true, false, "main", false, true, true, true, false, false},
+		{"leader does not take ordinary branch", false, true, "leader", false, true, true, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OrdinaryRecallEligible(tc.main, tc.leader, tc.role, tc.inSpace, tc.personal, tc.ordinarySide, tc.topicEmpty, tc.localPrimary); got != tc.wantAllowed {
+				t.Fatalf("OrdinaryRecallEligible = %v, want %v", got, tc.wantAllowed)
 			}
 		})
 	}

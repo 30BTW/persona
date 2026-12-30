@@ -33,12 +33,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// viewErrors and ackViewErrors are the views' ViewErrors and AckViewErrors (views/view_errors.go): the view errors
-// Context tells a conversation's next message, and their ack once it is delivered.
+// viewErrors and ackViewErrors delegate to viewsComp (views/view_errors.go).
 func (s *Service) viewErrors(ctx context.Context, p ContextParams) (string, []assistantwire.ViewErrorReceipt) {
 	return s.viewsComp().ViewErrors(ctx, p)
 }
-
 func (s *Service) ackViewErrors(ctx context.Context, p ContextParams) {
 	s.viewsComp().AckViewErrors(ctx, p)
 }
@@ -47,15 +45,11 @@ func (s *Service) compactionProfile(ctx context.Context, p ContextParams) compac
 	_ = s.ensureTodosLoaded(ctx)
 	_, worker := s.openTodoOfAgent(p.MachineID, p.SessionID)
 	seat, ok := s.activeSupervisor(ctx, p.SessionID)
-	pinned := s.settings(ctx).Lists.Has(p.SessionID)
-	return compaction.Select(worker || (ok && seat.IsSpace()) || pinned || s.isMain(ctx, p.SessionID) || s.isLeader(ctx, p.SessionID) || s.isBackgroundSession(ctx, p.SessionID))
+	return compaction.Select(worker || (ok && seat.IsSpace()) || s.settings(ctx).Lists.Has(p.SessionID) || s.isMain(ctx, p.SessionID) || s.isLeader(ctx, p.SessionID) || s.isBackgroundSession(ctx, p.SessionID) || s.ordinarySideEligible(ctx, p.SessionID))
 }
 
-// Context is the <persona-context> block a message to conversation p.SessionID starts with (the node asks on every
-// message, node/assistant_context.go): who the user is, whether this is the main conversation, and the snapshot; for a
-// conversation in a track other than the main space, its track's own short context instead (space_context.go).
-// With p.Ack it only confirms what a delivered message carried: its view errors (views/view_errors.go) and the
-// background supervisor's announcement.
+// Context returns the <persona-context> block for conversation p.SessionID.
+// With p.Ack it confirms delivered view errors and the background supervisor's announcement.
 func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	if len(p.Ack) > 0 {
 		// The background supervisor's announcement is confirmed the same way (supervise_background.go).
@@ -178,7 +172,6 @@ func (s *Service) beginRecallTurn(ctx context.Context, p ContextParams, sent *me
 		s.live.turnRecall.BeginTurnWithContext(p.SessionID, sent, p.Query, p.Cwd)
 	})
 }
-
 func (s *Service) directionClearSnapshot(ctx context.Context, machine, session string) string {
 	return s.directionClearSnapshotWith(ctx, machine, session, nil)
 }
@@ -264,16 +257,8 @@ func (s *Service) notePromptProfile(session string, c prompts.AssistantContext) 
 	}
 }
 
-// contextSnapshot is the live snapshot each message to the assistant starts with: the time, which machines are up,
-// agents waiting for the user, unread Feishu chats and the rest of today's meetings. It is taken on every message, so
-// it must not hold the message up: the sources are read at most every snapshotFresh, a message waits for a new read
-// at most snapshotWait and otherwise goes with the last one (the time is always now). While reads take longer than
-// snapshotWait (the last one did), a message does not wait at all: the read it starts would come too late for it
-// anyway, and is there for the next message (#8948). Each source has a short deadline; a slow one is left out. The
-// sources are read once for every conversation: scope ("" for all of them, snapshotScope) picks the tasks this one's
-// lists show, background leaves out what only the main conversation acts on (livesnapshot.Background), and lookup says
-// which tool this one reads the profile's tiers with (tierLookup; asked only when the profile in use has tiers, and
-// nil or "" keeps what each tier is for in the snapshot).
+// contextSnapshot builds the live snapshot for scope/background using contextSnapshotRev.
+// Sources refresh at most every snapshotFresh and wait up to snapshotWait (#8948).
 func (s *Service) contextSnapshot(ctx context.Context, scope string, background bool, lookup func() string) string {
 	text, _ := s.contextSnapshotRev(ctx, scope, background, false, false, true, "", "", lookup)
 	return text
@@ -331,7 +316,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	}
 	contextbudget.Step(ctx, "plans and notifications")
 	rev := s.live.rev.ReadLive(ctx, func() {
-		s.schedule().FillSnapshotForContext(ctx, "", self, main && !background, mainKnown || s.isLeader(ctx, self), func(id string) (string, string, string) {
+		s.schedule().FillSnapshotForContext(ctx, "", self, main && !background, mainKnown || s.isLeader(ctx, self) || s.ordinarySideEligible(ctx, self), func(id string) (string, string, string) {
 			t, _ := s.todos.resident(id)
 			return t.Origin, supervisorOf(t), t.DirectionID
 		}, &out)
@@ -732,12 +717,13 @@ func (s *Service) taskConversationContext(ctx context.Context, p ContextParams) 
 	return s.contextResult(ctx, p, text, "", true), true
 }
 
-// longContext composes the main and direction profiles in delivery order.
+// longContext composes the main, direction, and eligible ordinary owner profiles in delivery order.
 // Keep local sections outside the provider deadline, even after a timeout.
 func (s *Service) longContext(ctx context.Context, p ContextParams, snapshot string, dedup *memrecall.TurnDedup, direct, foreground bool, injectedOut ...*[]proto.TurnMemoryInjection) string {
 	machine, session := p.MachineID, p.SessionID
 	personal := s.canReadPersonalMemory(ctx, machine, session)
-	dynamic := personal && foreground && p.Query != "" && (memoryapp.SceneConfigured(s.memoryExtension) || kbtools.NarrowLocalKBEnabled()) && (s.isMain(ctx, session) || s.supervisionRoleOf(ctx, session).IsLeader())
+	ordinary := !s.isMain(ctx, session) && !s.supervisionRoleOf(ctx, session).IsLeader() && s.ordinarySideEligible(ctx, session)
+	dynamic := personal && foreground && p.Query != "" && (memoryapp.SceneConfigured(s.memoryExtension) || kbtools.NarrowLocalKBEnabled()) && (s.isMain(ctx, session) || s.supervisionRoleOf(ctx, session).IsLeader() || ordinary)
 	readCtx := ctx
 	if dynamic {
 		var cancel context.CancelFunc
@@ -749,9 +735,8 @@ func (s *Service) longContext(ctx context.Context, p ContextParams, snapshot str
 		add(s.rulebooks().DirectSection(ctx, memoryapp.SceneConfigured(s.memoryExtension), machine, session, dedup, s.ownersPersonal, func(context.Context, string, string) bool { return personal }, normalizeMemoryLine))
 		add(s.leaderDecisionsSection(ctx, machine, session))
 	} else {
-		if dynamic && !s.isMain(ctx, session) && s.assembleForConversation(ctx, session, memoryapp.RoleRecall).Scene.CallerScene() == wire.MemoryCallerSceneOwnerLeader {
-			// MainFacts owns the per-question read, including privacy preflight.
-			snapshot = s.withStandingMemoryWith(ctx, machine, session, snapshot, dedup, personal)
+		if dynamic && !s.isMain(ctx, session) && (ordinary || s.assembleForConversation(ctx, session, memoryapp.RoleRecall).Scene.CallerScene() == wire.MemoryCallerSceneOwnerLeader) {
+			snapshot = s.withStandingMemoryWith(ctx, machine, session, snapshot, dedup, personal) // MainFacts owns per-question read and preflight.
 		} else {
 			snapshot = s.conversationMemory(ctx, readCtx, p, snapshot, dedup, personal)
 		}
@@ -775,15 +760,17 @@ func (s *Service) mainFactsSection(ctx context.Context, p ContextParams, snapsho
 	f, sent := s.assembleForConversation(ctx, p.SessionID, memoryapp.RoleRecall), []proto.AssistantEntry(nil)
 	defer func() { finish(s.logf, len(sent)) }()
 	leader := f.MemoryRole == "leader" && f.Scene.CallerScene() == wire.MemoryCallerSceneOwnerLeader && (len(f.Topic) == 0 || kbtools.LocalPrimaryMemory(s.ext))
-	pendingClear := leader && len(f.Topic) == 0 && infoTagOf(s).PendingClear(ctx, p.SessionID)
-	if reason := kbtools.AssemblyGateReason(s.meetingHooks().JustMeNow(p.MachineID, p.SessionID), s.sessionSpacePolicyBlocked(ctx, p.MachineID, p.SessionID), f.TopicKnown, f.MemoryMain, leader, f.Scene.InSpace(), pendingClear, leader && len(f.Topic) != 0); reason != "" {
+	ordinary := kbtools.OrdinaryRecallEligible(f.MemoryMain, leader, f.MemoryRole, f.Scene.InSpace(), s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID), s.ordinarySideEligible(ctx, p.SessionID), len(f.Topic) == 0, kbtools.LocalPrimaryMemory(s.ext))
+	nonMain := leader || ordinary
+	pendingClear := nonMain && len(f.Topic) == 0 && infoTagOf(s).PendingClear(ctx, p.SessionID)
+	if reason := kbtools.AssemblyGateReason(s.meetingHooks().JustMeNow(p.MachineID, p.SessionID), s.sessionSpacePolicyBlocked(ctx, p.MachineID, p.SessionID), f.TopicKnown, f.MemoryMain, nonMain, f.Scene.InSpace(), pendingClear, nonMain && len(f.Topic) != 0); reason != "" {
 		return kbtools.DropAutoInject(ctx, reason)
 	}
 	personal, project := kbtools.WithMemoryPersonal(ctx, true), ""
 	if leader {
 		project, _ = s.leaderBoundProject(ctx, p.SessionID)
 		personal = kbtools.WithMemoryProject(personal, project)
-	} else {
+	} else if f.MemoryMain {
 		personal = kbtools.WithMainWorkingRules(personal, func(read context.Context) string {
 			if !s.settings(read).directPromptOn() {
 				return ""
@@ -792,13 +779,16 @@ func (s *Service) mainFactsSection(ctx context.Context, p ContextParams, snapsho
 		})
 	}
 	facts := kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithLogger(s.logf)).MainFacts(personal, p.Query, infoTagOf(s).MainQueryScreen(f.Topic, !s.noInfoTag), kbtools.RecentMainTurns(s.recentTurns, p.MachineID, p.SessionID))
-	// Recheck a pending-clear leader follow-up after recall: a settled sensitive category or space block discards it.
 	if len(facts) == 0 || pendingClear && (!infoTagOf(s).ConfirmedClear(ctx, p.SessionID) || s.sessionSpacePolicyBlocked(ctx, p.MachineID, p.SessionID)) {
 		return kbtools.DropAutoInject(ctx, kbtools.InjectAccessChanged) // an empty read keeps its own reason
 	}
 	visible := kbtools.NoteEmpty(ctx, kbtools.InjectSensitiveFiltered, s.nonSensitiveExtensionEntries(ctx, p.SessionID, memoryExtensionBatch{Entries: facts, Tagged: true}, f))
-	if leader {
-		if current, _ := s.leaderBoundProject(ctx, p.SessionID); current != project || !s.supervisionRoleOf(ctx, p.SessionID).IsLeader() {
+	if nonMain {
+		if leader {
+			if current, _ := s.leaderBoundProject(ctx, p.SessionID); current != project || !s.supervisionRoleOf(ctx, p.SessionID).IsLeader() {
+				return kbtools.DropAutoInject(ctx, kbtools.InjectAccessChanged)
+			}
+		} else if !s.ordinarySideEligible(ctx, p.SessionID) {
 			return kbtools.DropAutoInject(ctx, kbtools.InjectAccessChanged)
 		}
 		visible = kbtools.NoteEmpty(ctx, kbtools.InjectAlreadyPresent, memoryapp.WithoutSnapshotFacts(snapshot, visible, normalizeMemoryLine))

@@ -171,6 +171,54 @@ func TestSnapshotMissedRunsStayWithTheirOwner(t *testing.T) {
 	}
 }
 
+func TestSnapshotFollowupsScopedToNonMainViewer(t *testing.T) {
+	owners := map[string]snapshotTodoOwner{
+		"todo-side": {origin: "side-a", supervisor: "side-a"},
+		"todo-lead": {origin: "lead-a", supervisor: "lead-a", direction: "lead-a"},
+	}
+	c := New(newStorelessL4(t, newFakeHubL4()).host)
+	now := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	at := now.Add(time.Hour)
+	setTasks(c,
+		Task{ID: "f-global", Title: "Global reminder", Repeat: RepeatOnce, At: at, Enabled: true},
+		Task{ID: "f-side-direct", Title: "Side direct reminder", SessionID: "side-a", Repeat: RepeatOnce, At: at.Add(time.Minute), Enabled: true},
+		Task{ID: "f-side-todo", Title: "Side todo reminder", TodoID: "todo-side", Repeat: RepeatOnce, At: at.Add(2 * time.Minute), Enabled: true},
+		Task{ID: "f-lead", Title: "Lead reminder", SessionID: "lead-a", TodoID: "todo-lead", Repeat: RepeatOnce, At: at.Add(3 * time.Minute), Enabled: true},
+		Task{ID: "f-other", Title: "Other chat reminder", SessionID: "side-b", Repeat: RepeatOnce, At: at.Add(4 * time.Minute), Enabled: true},
+	)
+
+	// Main (full=true) sees all five follow-ups.
+	var mainSnap prompts.Snapshot
+	mainSnap.Now = now
+	c.FillSnapshotForContext(t.Context(), "", "main", true, true, snapshotTodoOwnerCheck(owners), &mainSnap)
+	if mainSnap.FollowupsTotal != 5 || len(mainSnap.Followups) != 5 {
+		t.Fatalf("main followups = %d/%d, want 5: %+v", len(mainSnap.Followups), mainSnap.FollowupsTotal, mainSnap.Followups)
+	}
+
+	// Ordinary viewer side-a (full=false) sees only its direct and todo-linked follow-ups.
+	var sideSnap prompts.Snapshot
+	sideSnap.Now = now
+	c.FillSnapshotForContext(t.Context(), "", "side-a", false, true, snapshotTodoOwnerCheck(owners), &sideSnap)
+	if sideSnap.FollowupsTotal != 2 || len(sideSnap.Followups) != 2 {
+		t.Fatalf("side-a followups = %d/%d, want 2: %+v", len(sideSnap.Followups), sideSnap.FollowupsTotal, sideSnap.Followups)
+	}
+	gotLabels := map[string]bool{}
+	for _, f := range sideSnap.Followups {
+		gotLabels[f.Label] = true
+	}
+	if !gotLabels["Side direct reminder"] || !gotLabels["Side todo reminder"] {
+		t.Fatalf("side-a followups = %+v, want only Side direct + Side todo", sideSnap.Followups)
+	}
+
+	// Unrelated viewer sees zero follow-ups.
+	var otherSnap prompts.Snapshot
+	otherSnap.Now = now
+	c.FillSnapshotForContext(t.Context(), "", "side-c", false, true, snapshotTodoOwnerCheck(owners), &otherSnap)
+	if otherSnap.FollowupsTotal != 0 || len(otherSnap.Followups) != 0 {
+		t.Fatalf("unrelated viewer leaked followups: %+v", otherSnap.Followups)
+	}
+}
+
 func TestSnapshotMissedOwnerFilteringPrecedesCap(t *testing.T) {
 	c := newStorelessL4(t, newFakeHubL4())
 	now := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)

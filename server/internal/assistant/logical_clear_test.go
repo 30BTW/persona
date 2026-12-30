@@ -137,15 +137,15 @@ func TestDirectionClearHTTP(t *testing.T) {
 			t.Fatalf("clear used ordinary stop: %s", calls)
 		}
 	})
-	t.Run("old node rejects the direction and ordinary chats are ineligible", func(t *testing.T) {
+	t.Run("old node rejects eligible conversations and ineligible chats are refused", func(t *testing.T) {
 		s, _, devices := clearTestFixture(t, proto.StatusIdle, false)
-		status, out := clearTestPost(t, s, "lead-chat", "")
-		if status != http.StatusConflict || out["code"] != "segment_clear_unsupported" {
-			t.Fatalf("old-node HTTP %d: %v", status, out)
+		for _, id := range []string{"lead-chat", "side-chat"} {
+			if status, out := clearTestPost(t, s, id, ""); status != http.StatusConflict || out["code"] != "segment_clear_unsupported" {
+				t.Fatalf("old-node %s HTTP %d: %v", id, status, out)
+			}
 		}
-		status, out = clearTestPost(t, s, "side-chat", "")
-		if status != http.StatusConflict || out["code"] != "segment_clear_ineligible" {
-			t.Fatalf("ordinary conversation HTTP %d: %v", status, out)
+		if status, out := clearTestPost(t, s, "missing-chat", ""); status != http.StatusConflict || out["code"] != "segment_clear_ineligible" {
+			t.Fatalf("ineligible conversation HTTP %d: %v", status, out)
 		}
 		if calls := devices.callsTo("server", "assistant.segment.turn"); len(calls) != 0 {
 			t.Fatalf("ineligible requests reached the Node: %s", calls)

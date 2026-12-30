@@ -70,6 +70,9 @@ func (c *Component) fillSnapshot(ctx context.Context, space, viewer string, filt
 			}
 			continue
 		}
+		if filterMisses && !taskVisibleToViewer(t, viewer, owner) {
+			continue
+		}
 		f := prompts.SnapshotFollowup{At: t.At.In(loc), Label: textfmt.Clip(textfmt.OneLine(t.Label()), 30)}
 		if t.Repeat == RepeatInterval {
 			f.Every = EveryText(t.EveryMinutes)
@@ -98,6 +101,16 @@ func (c *Component) fillSnapshot(ctx context.Context, space, viewer string, filt
 	}
 }
 
+func taskVisibleToViewer(task Task, viewer string, owner TodoOwner) bool {
+	if viewer == "" {
+		return false
+	}
+	if task.SessionID == viewer {
+		return true
+	}
+	return todoOwnedByViewer(task.TodoID, viewer, owner)
+}
+
 func missVisibleToViewer(task Task, run ScheduleRun, viewer string, owner TodoOwner) bool {
 	if viewer == "" {
 		return false
@@ -112,6 +125,11 @@ func missVisibleToViewer(task Task, run ScheduleRun, viewer string, owner TodoOw
 	if todoID == "" {
 		todoID = strings.TrimSpace(task.TodoID)
 	}
+	return todoOwnedByViewer(todoID, viewer, owner)
+}
+
+func todoOwnedByViewer(todoID, viewer string, owner TodoOwner) bool {
+	todoID = strings.TrimSpace(todoID)
 	if todoID == "" || owner == nil {
 		return false
 	}

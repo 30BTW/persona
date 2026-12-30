@@ -287,3 +287,88 @@ func TestOrdinaryConversationWaitingPlanGuidanceAndWithdrawal(t *testing.T) {
 		t.Fatalf("ordinary snapshot missing recent dismissed plan entry for %s:\n%s", planID, sideAfter.Text)
 	}
 }
+
+type interactiveTurnsHub struct {
+	*cleanupTestHub
+	sessions map[string]bool
+}
+
+func (h *interactiveTurnsHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
+	if p.Method == w.DeviceSessionItems {
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if json.Unmarshal(p.Params, &in) == nil && h.sessions[in.SessionID] {
+			return json.RawMessage(`{"items":[{"role":"user","kind":"text","text":"Proceed"}]}`), nil
+		}
+	}
+	return h.cleanupTestHub.DeviceCall(ctx, p)
+}
+
+// TestVerifiedOwnerOrdinaryConversationStartsWritablePlanDirectly verifies that an active,
+// start-verified owner ordinary conversation (not in assistant.leaders) holds a plan supervision role
+// and starts its writable task_plan without a Start card, while backfilled/unverified, guest, and
+// external-origin ordinary conversations keep waiting on the Start card.
+func TestVerifiedOwnerOrdinaryConversationStartsWritablePlanDirectly(t *testing.T) {
+	ctx := context.Background()
+	base := &cleanupTestHub{workspaceStartHub: newWorkspaceStartHub("/example/home", "/code/app")}
+	h := &interactiveTurnsHub{
+		cleanupTestHub: base,
+		sessions: map[string]bool{
+			"owner-side": true, "backfill-side": true, "ext-side": true, "guest-side": true,
+		},
+	}
+	now := time.Now().UTC()
+	h.setSessions("server",
+		proto.Session{SessionID: "main0001", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant"},
+		proto.Session{SessionID: "owner-side", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/conversations/owner-side"},
+		proto.Session{SessionID: "backfill-side", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/conversations/backfill-side"},
+		proto.Session{SessionID: "ext-side", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/conversations/ext-side"},
+		proto.Session{SessionID: "guest-side", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/guest"},
+	)
+	st := newOrdinaryPlanStore()
+	if err := st.PutSetting(ctx, "assistant", map[string]any{
+		"machine_id": "server",
+		"main":       "main0001",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSetting(ctx, "assistant.origins", map[string]any{
+		"owner-side":    map[string]any{"machine_id": "server", "origin": "user", "by": "start", "at": now},
+		"backfill-side": map[string]any{"machine_id": "server", "origin": "user", "by": "backfill", "at": now},
+		"ext-side":      map[string]any{"machine_id": "server", "origin": "extension", "ref": "demo", "ext": "demo", "by": "start", "at": now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSetting(ctx, "assistant.guests", map[string]any{
+		"guest-side": map[string]any{"machine_id": "server", "tools": []string{"kb_search"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(assistant.Options{Hub: h, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
+
+	// 1. Start-verified owner ordinary conversation starts writable plan directly without Start card,
+	//    and becomes the task's supervisor without being added to assistant.leaders.
+	out, err := planCleanup(t, s, "owner-side", "", "Write a summary of the sample files.")
+	if err != nil || !strings.Contains(out, "without asking") {
+		t.Fatalf("verified owner ordinary writable plan did not start directly: %s (%v)", out, err)
+	}
+	waitWorkspaceCond(t, "owner-side worker to start", func() bool { return h.cleanupStarts() == 1 })
+
+	// 2. Backfilled, extension-opened, and guest conversations still pause on the Start card.
+	for _, blocked := range []string{"backfill-side", "ext-side", "guest-side"} {
+		res, err := planCleanup(t, s, blocked, "", "Write a summary of the sample files.")
+		if blocked == "guest-side" {
+			if err == nil && !strings.Contains(res, "needs the user's Start") {
+				t.Fatalf("guest-side unexpectedly auto-started writable plan: %s", res)
+			}
+			continue
+		}
+		if err != nil || !strings.Contains(res, "needs the user's Start") {
+			t.Fatalf("%s writable plan did not pause on Start card: %s (%v)", blocked, res, err)
+		}
+	}
+	if h.cleanupStarts() != 1 {
+		t.Fatalf("blocked callers started %d extra worker(s)", h.cleanupStarts()-1)
+	}
+}

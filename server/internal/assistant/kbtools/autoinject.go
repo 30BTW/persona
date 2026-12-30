@@ -166,12 +166,18 @@ func LeaderRecallAllowed(topicEmpty, local bool) bool {
 	return topicEmpty || local
 }
 
+// OrdinaryRecallEligible reports whether a non-main, non-leader foreground conversation
+// may run on-demand MainFacts auto-injection.
+func OrdinaryRecallEligible(main, leader bool, role string, inSpace, personal, ordinarySide, topicEmpty, localPrimary bool) bool {
+	return !main && !leader && role == "" && !inSpace && personal && ordinarySide && (topicEmpty || localPrimary)
+}
+
 // AssemblyGateReason classifies the pre-provider assembly gates without
 // evaluating the provider read. The order mirrors mainFactsSection.
-// pendingClear lets a leader follow-up whose single history row was confirmed
+// pendingClear lets a leader or ordinary follow-up whose single history row was confirmed
 // clear proceed while classification is still pending; a post-read recheck
 // still discards the section if tagging settles on a sensitive category.
-// localLoopback lets a direction whose history carries sensitive categories
+// localLoopback lets a conversation whose history carries sensitive categories
 // proceed when the primary engine is loopback-only; entries are filtered per
 // entry downstream.
 func AssemblyGateReason(meeting, spaceBlocked, topicKnown, main, leader, inSpace, pendingClear, localLoopback bool) string {

@@ -145,9 +145,8 @@ func clearRefusal(ctx context.Context, out assistantwire.DirectionClearResponse,
 }
 
 func (c *Component) DirectionClearEligible(ctx context.Context, id string) bool {
-	seat, ok := c.w.ActiveSupervisor(ctx, id)
-	if !ok || seat.IsSpace() {
-		return ok
+	if seat, ok := c.w.ActiveSupervisor(ctx, id); ok && seat.IsSpace() {
+		return true
 	}
 	outside, ended, loaded := c.w.DirectionClearFacts(ctx, id)
 	return loaded && !outside && !ended

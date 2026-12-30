@@ -1532,12 +1532,13 @@ func (s *Service) planSupervisorOrchestrates(ctx context.Context, machine, sessi
 	return s.hasPlanSupervisionRole(ctx, machine, sessionID) && s.planCapabilityCovers(ctx, machine, sessionID, tasks)
 }
 func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID string) bool {
-	home := cmp.Or(machine, s.directionMachine(ctx, s.settings(ctx), sessionID))
+	cfg := s.settings(ctx)
+	home := cmp.Or(machine, s.directionMachine(ctx, cfg, sessionID))
 	isMain := machine == "" && s.isMain(ctx, sessionID) || machine != "" && s.isMainOn(ctx, machine, sessionID)
 	isBg := machine == "" && s.isBackground(ctx, sessionID) || machine != "" && s.isBackgroundCallerOn(ctx, machine, sessionID)
 	return permconfirm.HasPlanSupervisionRole(sessionID, home,
 		func() bool { _, g, err := s.guestOf(ctx, home, sessionID); return err != nil || g },
-		s.supervisionRoleOf(ctx, sessionID).IsLeader(), isMain, s.mainPlansWait, isBg,
+		s.supervisionRoleOf(ctx, sessionID).IsLeader() || s.trustedOrdinaryOwnerSupervisor(ctx, cfg, sessionID), isMain, s.mainPlansWait, isBg,
 		func() (bool, bool) {
 			if r, ok := s.directions().WorkingRole(ctx, home, sessionID); ok {
 				return true, r.IsMain()

@@ -12,6 +12,30 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+// DirectionClearFacts resolves clear eligibility facts for an active supervisor seat or an eligible
+// ordinary non-main assistant conversation.
+func DirectionClearFacts(activeSeat, isSpace, ordinaryEligible, hasDir, loaded, outside, ended bool) (bool, bool, bool) {
+	if activeSeat {
+		if isSpace {
+			return false, false, true
+		}
+		return outside, ended, loaded
+	}
+	if !ordinaryEligible || !loaded {
+		return false, false, false
+	}
+	if hasDir {
+		return outside, ended, true
+	}
+	return false, false, true
+}
+
+// TrustedOrdinarySupervisor reports whether an eligible ordinary side conversation on its home machine
+// carries clean start-verified owner provenance without guest, wake, external-origin, or lookup failures.
+func TrustedOrdinarySupervisor(eligible bool, home string, failed, guest, waking, external, owner, originErr bool) bool {
+	return eligible && home != "" && !failed && !guest && !waking && !external && owner && !originErr
+}
+
 // ValidateSupervisorTarget validates that id may receive task_plan(supervisor=...) or agent_transfer work:
 // an active space supervisor, a conversation-backed direction lead (never an outside reporting direction),
 // or any active eligible non-main assistant conversation.

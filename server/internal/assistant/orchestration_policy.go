@@ -14,6 +14,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -86,7 +87,6 @@ func (s *Service) modelLedRetiredNotice() string {
 func (s *Service) autonomousOrchestration(ctx context.Context) bool {
 	return s.settings(ctx).Permissions.Autonomous()
 }
-
 func (s *Service) autonomyEngine() *autonomy.Engine {
 	s.prefs.mu.Lock()
 	defer s.prefs.mu.Unlock()
@@ -95,7 +95,6 @@ func (s *Service) autonomyEngine() *autonomy.Engine {
 	}
 	return s.prefs.autonomy
 }
-
 func (s *Service) autonomyRoutes() {
 	autonomy.RegisterRoutes(s.handle, s.autonomyEngine(), func() autonomy.SettingStore { return s.store() }, s.autonomyRollbackHooks)
 }
@@ -194,7 +193,16 @@ func (s *Service) isTrustedSupervisorID(ctx context.Context, eff Settings, sid s
 	if sid == "" || sid == conversationhistory.OriginInbox || s.isRoom(sid) {
 		return false
 	}
-	return sid == eff.Main || sid == eff.BackgroundSupervisor || s.runtimeLeadEligible(ctx, sid)
+	return sid == eff.Main || sid == eff.BackgroundSupervisor || s.runtimeLeadEligible(ctx, sid) || s.trustedOrdinaryOwnerSupervisor(ctx, eff, sid)
+}
+func (s *Service) trustedOrdinaryOwnerSupervisor(ctx context.Context, eff Settings, sid string) bool {
+	if !s.ordinarySideEligible(ctx, sid) {
+		return false
+	}
+	home := s.canonical(s.directionMachine(ctx, eff, sid))
+	r := s.callerRestrictions(ctx, home, sid)
+	owner, _, err := s.autonomyOriginRole(ctx, home, sid, false)
+	return convpins.TrustedOrdinarySupervisor(true, home, r.failed, r.guest, r.waking, r.external, owner, err)
 }
 
 func (s *Service) trustedSupervisedTaskChain(ctx context.Context, eff Settings, machine, session string) (bool, bool) {
@@ -256,14 +264,12 @@ func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Inter
 func (s *Service) tryAutonomousHubCard(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
 	return autonomy.ExecuteHubCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return s.isPrivacySpaceOutbound(ctx, ix) }, s.ext)
 }
-
 func (s *Service) tryAutonomousAgentCard(ctx context.Context, ix proto.Interaction, confirmsOutbound bool) (proto.Resolution, bool) {
 	if ix.Kind == proto.IxPlan {
 		ix.PlanThen = s.planApprovalMode(ix)
 	}
 	return autonomy.ExecuteAgentCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return confirmsOutbound || s.isPrivacySpaceOutbound(ctx, ix) })
 }
-
 func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session, name string, args json.RawMessage) (*autonomy.AuditInput, bool) {
 	if !autonomy.IsPhoneWriteTool(name) || s.isRoom(session) {
 		return nil, false
@@ -272,11 +278,9 @@ func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session,
 		return s.selfPolicy(ctx, session).ConfirmsOutbound() || s.sessionSpacePolicyBlocked(ctx, machine, session)
 	})
 }
-
 func (s *Service) tryAutonomousTaskPlan(ctx context.Context, machine, session string, outbound bool, step string, p *TaskPlan, eligible bool) bool {
 	return s.autonomyEngine().RecordPlan(ctx, s.store(), s.autonomousCaller(ctx, machine, session, true), outbound, step, eligible, p.ID, len(p.Tasks), slices.ContainsFunc(p.Tasks, func(t PlanTask) bool { return t.RequestGate != "" }))
 }
-
 func (s *Service) tryAutonomousParkWatch(ctx context.Context, ask parkWatchAsk, w *parkWatch) bool {
 	if w == nil || ask.Session == "" {
 		return false
@@ -284,7 +288,6 @@ func (s *Service) tryAutonomousParkWatch(ctx context.Context, ask parkWatchAsk, 
 	machine := firstNonEmpty(ask.Machine, s.conversationMachine(ctx, ask.Session, ""))
 	return autonomy.ExecuteParkWatch(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, machine, ask.Session), w.Risk, w.Machine, w.Command)
 }
-
 func (s *Service) tryAutonomousRoutineCheck(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
 	return autonomy.ExecuteRoutineCheck(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, func(cmd string) string { r, _ := parkwatch.ClassifyCommand(cmd); return r })
 }
