@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agytest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
@@ -45,6 +46,7 @@ func runFakeAgyProfileACP(args []string) int {
 	}
 	pid := os.Getpid()
 	gateAddr := os.Getenv("FAKE_ACP_GATE_ADDR")
+	gateToken := os.Getenv("FAKE_ACP_GATE_TOKEN")
 	var writeMu sync.Mutex
 	send := func(v any) {
 		b, err := json.Marshal(v)
@@ -113,7 +115,7 @@ func runFakeAgyProfileACP(args []string) int {
 				}
 			}
 			if text == "BLOCK_GATE_1" && gateAddr != "" {
-				if conn, err := net.Dial("tcp", gateAddr); err == nil {
+				if conn, err := agytest.DialFakeAgyGate(gateAddr, gateToken); err == nil {
 					_, _ = io.ReadAll(conn)
 					_ = conn.Close()
 				}
@@ -206,16 +208,12 @@ func TestAgyProfileDisablePatchStopsOnlyItsWorkers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(realAgy, "settings.json"), []byte(`{"modelProvider":"oauth"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gate, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer gate.Close()
+	gate := agytest.NewFakeAgyGate(t)
 	testBin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := fmt.Sprintf("#!/bin/sh\nexport PERSONA_FAKE_AGY_PROFILE_HELPER=1\nexport FAKE_ACP_GATE_ADDR=%q\nexec %q -test.run=^TestFakeAgyProfileACPHelper$ -- \"$@\"\n", gate.Addr().String(), testBin)
+	script := fmt.Sprintf("#!/bin/sh\nexport PERSONA_FAKE_AGY_PROFILE_HELPER=1\nexport FAKE_ACP_GATE_ADDR=%q\nexport FAKE_ACP_GATE_TOKEN=%q\nexec %q -test.run=^TestFakeAgyProfileACPHelper$ -- \"$@\"\n", gate.Addr(), gate.Token(), testBin)
 	fakeexe.Write(t, filepath.Join(binDir, "agy"), script)
 	rcLine := fmt.Sprintf("export PATH=%q:$PATH\n", binDir)
 	for _, rc := range []string{".zshrc", ".bashrc", ".bash_profile"} {
@@ -260,13 +258,7 @@ func TestAgyProfileDisablePatchStopsOnlyItsWorkers(t *testing.T) {
 		_, err := runModel("agy@work", "BLOCK_GATE_1")
 		finished <- err
 	}()
-	if err := gate.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := gate.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := gate.Accept(t, agytest.FakeAgyGateTimeout)
 	defer conn.Close()
 
 	var view assistantwire.AgyProfiles
