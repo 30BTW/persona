@@ -2027,3 +2027,7 @@ func busyStale(d *resourceDevs) {
 	busyOverloaded(d)
 	d.samples["busy"].T = time.Now().Add(-admissionSampleFresh - time.Minute).Unix()
 }
+
+func visibilityTestConfig() *assistantwire.InboxVisibilityConfig {
+	return &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"synthetic-private"}}
+}

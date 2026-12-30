@@ -105,10 +105,6 @@ func TestInboxHandlingVisibilityKeepsInstructions(t *testing.T) {
 		t.Fatalf("item detail: %d %v", code, detail)
 	}
 }
-
-func visibilityTestConfig() *assistantwire.InboxVisibilityConfig {
-	return &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"synthetic-private"}}
-}
 func setInboxConfigQueue(h *inboxHub, cfgs ...assistantwire.InboxConfig) {
 	h.in.mu.Lock()
 	h.in.configQueue = cfgs

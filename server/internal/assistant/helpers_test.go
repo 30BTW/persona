@@ -128,3 +128,18 @@ const (
 	deployedCommitsName   = update.DeployedCommitsName
 	deployedCommitsHeader = update.DeployedCommitsHeader
 )
+
+// linkedPRItem is a GitHub PR thread linked to task todo, a new comment just received.
+func linkedPRItem(s *Service, todo, last, preview string) *record.InboxItem {
+	if todo != "" { // its task delivers the PR: only a delivered PR's thread reaches a task
+		s.setTaskStage(context.Background(), todo, "review", linkedPRURL)
+	}
+	b := &s.inbox
+	b.Hold()
+	defer b.Release()
+	it := &record.InboxItem{ID: "github:pr12", Source: "github", Kind: "author", Title: "fix: login crash", Sender: "maintainer",
+		UpdatedAt: time.Now(), Connector: &InboxConnector{Thread: "example/repo#12", URL: linkedPRURL},
+		Agent: &record.InboxAgent{State: record.AgentQueued, TodoID: todo}}
+	receive(b, it, last, preview, 1)
+	return it
+}
