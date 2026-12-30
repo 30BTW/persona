@@ -552,6 +552,77 @@ func TestSelectUninterruptedTurnPrefersUncoveredOverCovered(t *testing.T) {
 	}
 }
 
+func TestSelectRoundTurnDelayedCoveredEvent(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	a, b := liveRow("a", false, now), liveRow("b", false, now)
+	a.Status, b.Status, b.MachineID = proto.StatusIdle, proto.StatusIdle, "other"
+	event := TurnEvent(b.MachineID, b.SessionID, "")
+	ends := map[string]string{"a": "a2", "b": "b1"}
+	items := func(c proto.Session) ([]proto.Item, bool) {
+		return []proto.Item{{ID: ends[c.SessionID], Kind: proto.KindNotice, Text: transcript.InterruptedNotice, TS: now}}, true
+	}
+	for _, rows := range [][]proto.Session{{a, b}, {b, a}} {
+		t.Run(rows[0].SessionID+" first", func(t *testing.T) {
+			// B's receipt covered A's previous end, but A has since been interrupted again.
+			p := roundProofsOf(rows, nil, nil).WithInterruptedReceipt(true, b.MachineID, b.SessionID, "b1",
+				[][3]string{{a.MachineID, a.SessionID, "a1"}, {b.MachineID, b.SessionID, "b1"}})
+			firstItems, _ := items(rows[0])
+			got, selected, read, held := SelectRoundTurn(rows, &p, rows[0], firstItems, true, false, event, nil,
+				func(string) (uint64, time.Time) { return 1, now }, func(proto.Session, time.Time, uint64, bool, string) {}, items,
+				func(_ proto.Session, its []proto.Item) string { return RoundEnd(its) })
+			end := RoundEnd(selected)
+			if held || !read || got.SessionID != a.SessionID || end != "a2" {
+				t.Fatalf("selected %s end %q (held=%v, read=%v), want a end a2", got.SessionID, end, held, read)
+			}
+
+			// After A is receipted, recovering B must not settle its old end again.
+			p = p.WithInterruptedReceipt(true, got.MachineID, got.SessionID, end, p.InterruptedEnds(got, true, end, true))
+			handled, looked := p.HandleRecoveredInterruption(b, "b1", false, false, func() {}, func() bool {
+				t.Fatal("settled B twice")
+				return false
+			})
+			if !handled || !looked {
+				t.Fatal("B's covered end was not suppressed on recovery")
+			}
+		})
+	}
+}
+
+func TestPreferInterruptionStoppedProofAndTies(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	cur, peer := liveRow("b", false, now), historyRow("a", false, now)
+	cur.Status, peer.MachineID = proto.StatusIdle, "other"
+	curEvent, peerEvent := TurnEvent(cur.MachineID, cur.SessionID, ""), TurnEvent(peer.MachineID, peer.SessionID, "")
+	sweep := [2]string{}
+	p := roundProofsOf([]proto.Session{cur, peer}, nil, nil)
+	p.Saw(peer, true, "a2")
+	covered := p.WithInterruptedReceipt(true, cur.MachineID, cur.SessionID, "b1",
+		[][3]string{{cur.MachineID, cur.SessionID, "b1"}, {peer.MachineID, peer.SessionID, "a1"}})
+	for _, tc := range []struct {
+		name    string
+		proofs  RoundProofs
+		peerEnd string
+		event   [2]string
+		want    bool
+	}{
+		{"uncovered proven peer beats current event", covered, "a2", curEvent, true},
+		{"peer event cannot override changed end", covered, "a3", peerEvent, false},
+		{"sweep rejects changed end", covered, "a3", sweep, false},
+		{"both uncovered follow current event", p, "a2", curEvent, false},
+		{"both uncovered follow peer event", p, "a2", peerEvent, true},
+		{"both uncovered sweep prefers proven peer", p, "a2", sweep, true},
+		{"both covered follow current event", covered, "a1", curEvent, false},
+		{"both covered follow peer event", covered, "a1", peerEvent, true},
+		{"both covered sweep keeps receipt", covered, "a1", sweep, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.proofs.preferInterruption(cur, "b1", peer, tc.peerEnd, tc.event); got != tc.want {
+				t.Fatalf("preferInterruption = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestInterruptedEndsAndInboxRecipientRecovery(t *testing.T) {
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	idle := liveRow("first", false, now)

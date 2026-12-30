@@ -122,8 +122,8 @@ func TurnEvent(machine, sid, unheard string) [2]string {
 // SelectUninterruptedTurn advances past a live interrupted representative when another settled
 // worker has a clean non-earlier turn that can stand for the round (for example when cross-machine
 // clock skew makes an older idle interrupted session sort ahead of a newer clean worker). When
-// only interruptions remain in the round, prefer the event's own session, or, on a sweep (no
-// event), the stopped worker whose end could not be heard. Neither outranks a clean turn.
+// only interruptions remain in the round, prefer an uncovered end before breaking ties by
+// event or sweep.
 func SelectUninterruptedTurn(
 	agents []proto.Session,
 	proofs *RoundProofs,
@@ -190,10 +190,9 @@ func SelectUninterruptedTurn(
 	}
 }
 
-// preferInterruption compares native ends with their own round starts, never across node clocks.
-// On a heard event, prefer the event's own session. On a sweep, never switch to an already-covered
-// interruption unless both ends are covered and peer is the ledger's receipted turn; prefer an
-// uncovered peer over a covered representative, or an uncovered stopped peer whose end was unheard.
+// preferInterruption favors uncovered ends without comparing clocks across machines.
+// For equal coverage, the event's session wins. A sweep prefers the proven stopped end
+// if both are uncovered, or the receipted end if both are covered.
 func (p RoundProofs) preferInterruption(cur proto.Session, curEnd string, peer proto.Session, peerEnd string, event [2]string) bool {
 	if p.link == nil || p.clean {
 		return false
@@ -203,18 +202,22 @@ func (p RoundProofs) preferInterruption(cur proto.Session, curEnd string, peer p
 	if !here.Counts() || !there.Counts() {
 		return false
 	}
+	curCovered := p.coveredInterruption(cur, curEnd)
+	peerCovered := p.coveredInterruption(peer, peerEnd)
+	abortedEnd := p.Aborted(peer) && p.proofs[[2]string{peer.MachineID, peer.SessionID}].end == peerEnd
+	if !curCovered && peerCovered {
+		return false
+	}
+	if curCovered && !peerCovered {
+		return !p.Aborted(peer) || abortedEnd
+	}
 	if event[1] != "" {
 		return peer.MachineID == event[0] && proto.SessionNamesID(peer, event[1])
-	}
-	abortedEnd := p.Aborted(peer) && p.proofs[[2]string{peer.MachineID, peer.SessionID}].end == peerEnd
-	peerCovered := p.coveredInterruption(peer, peerEnd)
-	if !p.coveredInterruption(cur, curEnd) {
-		return !peerCovered && abortedEnd
 	}
 	if peerCovered {
 		return p.receiptMatches(peer, peerEnd)
 	}
-	return !p.Aborted(peer) || abortedEnd
+	return abortedEnd
 }
 
 // EarlierTurnYields has a representative whose last turn closed an earlier round yield to a session that was
