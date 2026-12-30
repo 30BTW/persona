@@ -288,11 +288,15 @@ class TaskDomainSupportTest {
         assertSame(previous.ask, detailed.ask)
         assertSame(previous.supervision, detailed.supervision)
 
-        // An older hub's omitted freshness keeps the known group; other phases and cleared asks clear needs.
+        // A Core row omits ask_pending=false, needs and freshness after they are withdrawn; on a cached Core
+        // projection row that absence is authoritative, not an older hub.
         val omitted = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.NeedsYou).mergeInto(detailed, null)
-        assertEquals("recheck", omitted.freshness)
-        assertEquals(true, omitted.askPending)
-        assertEquals(detailed.needs, omitted.needs)
+        assertNull(omitted.freshness)
+        assertEquals(false, omitted.askPending)
+        assertNull(omitted.needs)
+        assertNull(omitted.ask)
+        assertNull(omitted.view?.asks)
+        assertFalse(omitted.recheckDecision())
 
         val working = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.Working).mergeInto(detailed, null)
         assertEquals(CoreTaskPhase.Working, working.phase)
@@ -319,11 +323,14 @@ class TaskDomainSupportTest {
         assertNull(cleared.needs)
     }
 
-    @Test fun omittedFreshnessClearsOutsideActiveNeedsYou() {
+    @Test fun omittedFreshnessClearsOnCoreProjectionNeedsYouAndOtherPhases() {
         val previous = decisionTodo(freshness = "recheck")
 
         val active = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.NeedsYou).mergeInto(previous, null)
-        assertEquals("recheck", active.freshness)
+        assertNull(active.freshness)
+        assertNull(active.needs)
+        assertEquals(false, active.askPending)
+        assertNull(active.ask)
 
         val notNeedsYou = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.Working).mergeInto(previous, null)
         assertNull(notNeedsYou.freshness)
@@ -366,6 +373,185 @@ class TaskDomainSupportTest {
             "main", "main", listOf(recovered), emptyList(), emptyList(), emptyList(), emptyList(), decisionNow,
         )
         assertEquals(1, trayNeedsYou("main", recoveredEntries, emptyList(), emptyList(), groupByOrigin = false).count)
+    }
+
+    @Test fun agedDecisionBecomingNoAskNeedsYouInterruptionClearsStaleStateAndRefetchesOnce() {
+        val previous = decisionTodo(freshness = "recheck")
+        val interruption = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+        )
+
+        assertTrue(interruption.needsBoundedDetail(previous, detailed = true))
+        val merged = interruption.mergeInto(previous, "assistant")
+        assertNull(merged.needs)
+        assertNull(merged.freshness)
+        assertEquals(false, merged.askPending)
+        assertNull(merged.ask)
+        assertNull(merged.view?.asks)
+        assertFalse(merged.recheckDecision())
+
+        val entries = assistantEntries(
+            "main", "main", listOf(merged), emptyList(), emptyList(), emptyList(), emptyList(), decisionNow,
+        )
+        assertTrue(entries.needsYou.any { it.key == "task:t1" })
+        assertEquals(1, trayNeedsYou("main", entries, emptyList(), emptyList(), groupByOrigin = false).count)
+
+        // Once the withdrawal cleared the cached row, the identical poll dedups instead of refetching.
+        assertFalse(interruption.needsBoundedDetail(merged, detailed = true))
+    }
+
+    @Test fun noAskNeedsYouInterruptionClearsScalarsOnBoundedDetailRead() {
+        val previous = decisionTodo(freshness = "recheck")
+        val wire = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+        )
+        val detail = raw(
+            """
+            {
+              "id": "t1", "title": "Decision", "phase": "needs_you", "updated_at": "$decisionUpdatedAt",
+              "origin": "main", "direction_id": "main", "effective_direction_id": "main", "agents": []
+            }
+            """.trimIndent(),
+        )
+
+        val merged = requireNotNull(mergeCoreTaskDetail(previous, detail, "assistant"))
+
+        assertNull(merged.ask)
+        assertEquals(false, merged.askPending)
+        assertNull(merged.needs)
+        assertNull(merged.freshness)
+        assertNull(merged.view?.asks)
+        assertFalse(merged.recheckDecision())
+        assertFalse(wire.needsBoundedDetail(merged, detailed = true))
+    }
+
+    @Test fun agedDecisionToNonDecisionAskOmittingFreshnessClearsRecheck() {
+        val previous = decisionTodo(freshness = "recheck")
+        val nonDecision = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+            askPending = true,
+            needs = CoreTaskNeedsWire(kind = "verify", since = decisionSince),
+        )
+
+        assertTrue(nonDecision.needsBoundedDetail(previous, detailed = true))
+        val merged = nonDecision.mergeInto(previous, "assistant")
+        assertEquals(CoreTaskNeedsKind.Verify, merged.needs?.kind)
+        assertNull(merged.freshness)
+        assertEquals(true, merged.askPending)
+        assertNull(merged.ask)
+        assertNull(merged.view?.asks)
+        assertFalse(merged.recheckDecision())
+        // The stale decide ask is evicted while ask_pending stays true, so the next poll hydrates the new verify ask.
+        assertTrue(nonDecision.needsBoundedDetail(merged, detailed = true))
+
+        // A non-decision pending ask whose needs kind is unknown/omitted also clears the stale decision needs.
+        val omittedNeeds = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+            askPending = true,
+        ).mergeInto(previous, "assistant")
+        assertNull(omittedNeeds.needs)
+        assertNull(omittedNeeds.freshness)
+        assertEquals(true, omittedNeeds.askPending)
+        assertFalse(omittedNeeds.recheckDecision())
+
+        val detail = raw(
+            """
+            {
+              "id": "t1", "title": "Decision", "phase": "needs_you", "updated_at": "$decisionUpdatedAt",
+              "ask_pending": true, "needs": {"kind": "verify", "since": "$decisionSince"},
+              "ask": {"outcome": "verify", "asked_at": "$decisionSince", "question": "Check?"},
+              "origin": "main", "direction_id": "main", "effective_direction_id": "main", "agents": []
+            }
+            """.trimIndent(),
+        )
+        val detailMerged = requireNotNull(mergeCoreTaskDetail(previous, detail, "assistant"))
+        assertEquals(CoreTaskNeedsKind.Verify, detailMerged.needs?.kind)
+        assertNull(detailMerged.freshness)
+        assertEquals("verify", detailMerged.ask?.outcome)
+        assertFalse(detailMerged.recheckDecision())
+        assertFalse(nonDecision.needsBoundedDetail(detailMerged, detailed = true))
+    }
+
+    @Test fun boundedDetailReadDoesNotSeedOmittedAskFromCachedRow() {
+        val previous = decisionTodo(freshness = "recheck")
+        val detail = raw(
+            """
+            {
+              "id": "t1", "title": "Decision", "phase": "needs_you", "updated_at": "$decisionUpdatedAt",
+              "ask_pending": true, "needs": {"kind": "verify", "since": "$decisionSince"},
+              "origin": "main", "direction_id": "main", "effective_direction_id": "main", "agents": []
+            }
+            """.trimIndent(),
+        )
+
+        val merged = requireNotNull(mergeCoreTaskDetail(previous, detail, "assistant"))
+
+        assertNull(merged.ask)
+        assertEquals(true, merged.askPending)
+        assertEquals(CoreTaskNeedsKind.Verify, merged.needs?.kind)
+        assertNull(merged.freshness)
+        assertFalse(merged.recheckDecision())
+    }
+
+    @Test fun pendingAskFlagWithoutCachedAskRefetchesOnceWhenClearedWithFrozenUpdatedAt() {
+        val previous = Todo(
+            id = "t1",
+            updatedAt = decisionUpdatedAt,
+            phase = CoreTaskPhase.NeedsYou,
+            itemType = "task",
+            askPending = true,
+            view = TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou),
+        )
+        val cleared = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+        )
+
+        assertTrue(cleared.needsBoundedDetail(previous, detailed = true))
+        val merged = cleared.mergeInto(previous, null)
+        assertEquals(false, merged.askPending)
+        assertNull(merged.ask)
+        assertFalse(cleared.needsBoundedDetail(merged, detailed = true))
+    }
+
+    @Test fun olderHubRowsWithoutFreshnessAndNeedsKeepDetailDedup() {
+        val previous = Todo(
+            id = "t1",
+            updatedAt = decisionUpdatedAt,
+            phase = CoreTaskPhase.NeedsYou,
+            itemType = "task",
+            view = TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou),
+        )
+        val wire = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+        )
+
+        assertFalse(wire.needsBoundedDetail(previous, detailed = true))
+        val merged = wire.mergeInto(previous, null)
+        assertNull(merged.freshness)
+        assertNull(merged.needs)
+        assertEquals(false, merged.askPending)
+        assertNull(merged.ask)
+        assertFalse(wire.needsBoundedDetail(merged, detailed = true))
+
+        val withAsk = waitingDetail("2026-12-26T07:35:22Z").copy(freshness = null, askPending = null)
+        val olderWire = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = "2026-12-26T01:00:00Z",
+        )
+        assertFalse(olderWire.needsBoundedDetail(withAsk, detailed = true))
     }
 
     @Test fun narrowSummaryFreshnessRecheckUsesNeedsFallback() {
@@ -875,6 +1061,387 @@ class TaskDomainSupportTest {
         val mergedNextRound = nextRoundSummary.mergeInto(cachedNeedsUser, "assistant")
         assertNull(mergedNextRound.ask)
         assertTrue(nextRoundSummary.needsBoundedDetail(mergedNextRound, detailed = true))
+    }
+
+    @Test fun failedStartCoreRowStaleViewAsksAndOmissionRulesHarmonize() {
+        val failedAt = "2026-12-29T08:00:00Z"
+        val retryAsk = OwnerAsk(id = "todo:retry@$failedAt", kind = "retry", home = "todo")
+        val nonRetryAsk = OwnerAsk(id = "ask-decision", kind = "decision", home = "todo")
+        val cachedFailed = Todo(
+            id = "t_prod",
+            title = "Deploy release",
+            origin = "main",
+            doneAt = failedAt,
+            updatedAt = failedAt,
+            startError = "Codex paused on Hooks need review",
+            failedStartSuperseded = false,
+            phase = CoreTaskPhase.NeedsYou,
+            askPending = true,
+            needs = CoreTaskNeeds(kind = CoreTaskNeedsKind.Retry, since = failedAt),
+            ask = TodoAsk(verdict = "Retry", askedAt = failedAt, question = "Retry?"),
+            view = TodoSummary(
+                phase = TodoPhase.NeedsYou,
+                section = TodoListSection.NeedsYou,
+                reason = TodoReason.FailedStart,
+                line = TodoLine(key = TodoLineKey.FailedStart.raw),
+                asks = listOf(retryAsk, nonRetryAsk),
+            ),
+        )
+
+        // A still-failed Core summary with frozen updated_at keeps retry state and does not refetch.
+        val retryWire = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = failedAt,
+            askPending = true,
+            needs = CoreTaskNeedsWire(kind = "retry", since = failedAt),
+        )
+        assertFalse(retryWire.needsBoundedDetail(cachedFailed, detailed = true))
+        val stillFailed = retryWire.mergeInto(cachedFailed, "assistant")
+        assertEquals("Codex paused on Hooks need review", stillFailed.startError)
+        assertEquals(TodoReason.FailedStart, stillFailed.view?.reason)
+        assertEquals(listOf(retryAsk, nonRetryAsk), stillFailed.view?.asks)
+        assertEquals(CoreTaskNeedsKind.Retry, stillFailed.needs?.kind)
+        assertEquals(true, stillFailed.askPending)
+
+        // A Core needs_you row that withdraws the retry ask (omits needs/ask_pending) clears stale failed-start state
+        // and stale view asks; the first withdrawal refetches once, then the identical poll dedups.
+        val noAskWire = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = failedAt,
+        )
+        assertTrue(noAskWire.needsBoundedDetail(cachedFailed, detailed = true))
+        val noAsk = noAskWire.mergeInto(cachedFailed, "assistant")
+        assertNull(noAsk.startError)
+        assertNull(noAsk.failedStartSuperseded)
+        assertEquals(TodoReason.Unknown(""), noAsk.view?.reason)
+        assertNull(noAsk.view?.line)
+        assertNull(noAsk.view?.asks)
+        assertEquals(false, noAsk.askPending)
+        assertNull(noAsk.ask)
+        assertNull(noAsk.needs)
+        assertNull(noAsk.freshness)
+        assertFalse(noAskWire.needsBoundedDetail(noAsk, detailed = true))
+
+        // A live non-retry summary need on a Core needs_you row clears failed-start while keeping live needs/freshness.
+        val verifyWire = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = failedAt,
+            askPending = true,
+            freshness = "current",
+            needs = CoreTaskNeedsWire(kind = "verify", since = failedAt),
+        )
+        assertTrue(verifyWire.needsBoundedDetail(cachedFailed, detailed = true))
+        val verified = verifyWire.mergeInto(cachedFailed, "assistant")
+        assertNull(verified.startError)
+        assertNull(verified.failedStartSuperseded)
+        assertEquals(TodoReason.Unknown(""), verified.view?.reason)
+        assertNull(verified.view?.line)
+        assertNull(verified.view?.asks)
+        assertEquals(CoreTaskNeedsKind.Verify, verified.needs?.kind)
+        assertEquals("current", verified.freshness)
+        assertEquals(true, verified.askPending)
+
+        // Cached start_failed Core rows (needs=Retry, no freshness/askPending) keep only the non-retry view asks when
+        // they move out of NeedsYou: the cleared Retry need must not be mistaken for a decision withdrawal.
+        val cachedFailedCore = cachedFailed.copy(ask = null, askPending = null, freshness = null)
+        for ((phase, idle) in listOf(
+            CoreTaskPhase.Working to null,
+            CoreTaskPhase.Waiting to null,
+            CoreTaskPhase.PendingReview to null,
+            CoreTaskPhase.Idle to CoreTaskIdle(reason = CoreTaskIdleReason.Finished),
+        )) {
+            val transitioned = CoreTaskRowWire(
+                id = "t_prod",
+                title = "Deploy release",
+                phase = phase,
+                idle = idle,
+                updatedAt = "2026-12-29T08:10:00Z",
+            ).mergeInto(cachedFailedCore, "assistant")
+            assertNull(transitioned.startError)
+            assertNull(transitioned.failedStartSuperseded)
+            assertEquals(TodoReason.Unknown(""), transitioned.view?.reason)
+            assertNull(transitioned.view?.line)
+            assertEquals(listOf(nonRetryAsk), transitioned.view?.asks)
+            assertNull(transitioned.ask)
+            assertEquals(false, transitioned.askPending)
+            assertNull(transitioned.needs)
+        }
+
+        // A retry-only start_failed cached row returns no view asks after the retry ask is filtered out.
+        val retryOnly = cachedFailedCore.copy(view = cachedFailedCore.view?.copy(asks = listOf(retryAsk)))
+        val workingRetryOnly = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.Working,
+            updatedAt = "2026-12-29T08:10:00Z",
+        ).mergeInto(retryOnly, "assistant")
+        assertNull(workingRetryOnly.startError)
+        assertEquals(TodoReason.Unknown(""), workingRetryOnly.view?.reason)
+        assertNull(workingRetryOnly.view?.asks)
+
+        // A Core decision row moving to Working still clears view asks (decision needs are a real withdrawal).
+        val decisionWorking = CoreTaskRowWire(
+            id = "t1",
+            title = "Decision",
+            phase = CoreTaskPhase.Working,
+            updatedAt = decisionUpdatedAt,
+        ).mergeInto(decisionTodo(freshness = null, askPending = null), "assistant")
+        assertNull(decisionWorking.needs)
+        assertNull(decisionWorking.freshness)
+        assertNull(decisionWorking.ask)
+        assertEquals(false, decisionWorking.askPending)
+        assertNull(decisionWorking.view?.asks)
+
+        val decisionWorkingRecheck = CoreTaskRowWire(
+            id = "t1",
+            title = "Decision",
+            phase = CoreTaskPhase.Working,
+            updatedAt = decisionUpdatedAt,
+        ).mergeInto(decisionTodo(freshness = "recheck", askPending = null), "assistant")
+        assertNull(decisionWorkingRecheck.needs)
+        assertNull(decisionWorkingRecheck.freshness)
+        assertNull(decisionWorkingRecheck.view?.asks)
+
+        // An aged decision Core row closed by Core clears decision state and stale view asks.
+        val decision = decisionTodo(freshness = "recheck")
+        val closed = JsonCodec.decodeFromJsonElement(
+            CoreTaskRowWire.serializer(),
+            raw("""{"id":"t1","title":"Decision","phase":"done","done_at":"$failedAt","updated_at":"$failedAt"}"""),
+        ).mergeInto(decision, "assistant")
+        assertNull(closed.freshness)
+        assertNull(closed.needs)
+        assertNull(closed.ask)
+        assertEquals(false, closed.askPending)
+        assertNull(closed.view?.asks)
+        assertFalse(closed.recheckDecision())
+
+        // A bounded detail read strips both PRs' omitted authoritative scalars and stale view asks before overlaying.
+        val decisionDetail = raw(
+            """
+            {
+              "id": "t1", "title": "Decision", "phase": "needs_you", "updated_at": "$decisionUpdatedAt",
+              "origin": "main", "direction_id": "main", "effective_direction_id": "main", "agents": []
+            }
+            """.trimIndent(),
+        )
+        val detailMerged = requireNotNull(mergeCoreTaskDetail(decision, decisionDetail, "assistant"))
+        assertNull(detailMerged.startError)
+        assertNull(detailMerged.failedStartSuperseded)
+        assertNull(detailMerged.ask)
+        assertEquals(false, detailMerged.askPending)
+        assertNull(detailMerged.needs)
+        assertNull(detailMerged.freshness)
+        assertNull(detailMerged.view?.asks)
+        assertFalse(detailMerged.recheckDecision())
+
+        val failedDetail = raw(
+            """
+            {
+              "id": "t_prod", "title": "Deploy release", "phase": "needs_you", "updated_at": "$failedAt",
+              "origin": "main", "direction_id": "main", "effective_direction_id": "main", "agents": []
+            }
+            """.trimIndent(),
+        )
+        val detailCleared = requireNotNull(mergeCoreTaskDetail(cachedFailed, failedDetail, "assistant"))
+        assertNull(detailCleared.startError)
+        assertNull(detailCleared.failedStartSuperseded)
+        assertNull(detailCleared.ask)
+        assertEquals(false, detailCleared.askPending)
+        assertNull(detailCleared.needs)
+        assertNull(detailCleared.freshness)
+        assertNull(detailCleared.view?.asks)
+
+        // Even when the narrow summary decode falls back, every stripped authoritative scalar stays cleared.
+        val fallbackPrevious = cachedFailed.copy(
+            doneBy = "review",
+            doneReason = "accepted",
+            seenAt = "2026-12-29T09:00:00Z",
+            cancelledReason = "old cancellation",
+            dueAt = "2026-12-30T00:00:00Z",
+            project = "old-project",
+            priority = "high",
+            freshness = "recheck",
+            askPending = true,
+            ask = TodoAsk(verdict = "Retry", askedAt = failedAt, question = "Retry?"),
+            needs = CoreTaskNeeds(kind = CoreTaskNeedsKind.Decision, since = decisionSince),
+        )
+        val fallbackDetail = raw(
+            """
+            {
+              "title": "Deploy release", "phase": "needs_you", "updated_at": "$failedAt",
+              "origin": "main", "direction_id": "main", "effective_direction_id": "main", "agents": []
+            }
+            """.trimIndent(),
+        )
+        val fallback = requireNotNull(mergeCoreTaskDetail(fallbackPrevious, fallbackDetail, "assistant"))
+        assertNull(fallback.doneAt)
+        assertNull(fallback.doneBy)
+        assertNull(fallback.doneReason)
+        assertNull(fallback.seenAt)
+        assertNull(fallback.cancelledAt)
+        assertNull(fallback.cancelledReason)
+        assertNull(fallback.dueAt)
+        assertNull(fallback.project)
+        assertNull(fallback.priority)
+        assertNull(fallback.startError)
+        assertNull(fallback.failedStartSuperseded)
+        assertNull(fallback.ask)
+        assertNull(fallback.askPending)
+        assertNull(fallback.needs)
+        assertNull(fallback.freshness)
+        assertNull(fallback.view?.asks)
+    }
+
+    @Test fun failedStartRetryHarmonizesCoreOmissionDecisionEvictionAndUserCheck() {
+        val failedAt = "2026-12-29T08:00:00Z"
+        val userCheckAt = "2026-12-29T05:48:00Z"
+        val retryAsk = OwnerAsk(id = "todo:retry@$failedAt", kind = "retry", home = "todo")
+        val decisionAsk = OwnerAsk(
+            id = "todo:decision@$failedAt",
+            kind = "decision",
+            home = "todo",
+            round = failedAt,
+        )
+        val blockedAsk = OwnerAsk(
+            id = "ask-blocked",
+            kind = "decision",
+            home = "todo",
+            delivery = "blocked",
+            chosen = "Use fallback path",
+        )
+        val agentAsk = OwnerAsk(id = "ask-agent", kind = "permission", home = "agent")
+        val unroundedAsk = OwnerAsk(id = "ask-decision", kind = "decision", home = "todo")
+        val cachedRetry = Todo(
+            id = "t_combo",
+            title = "Deploy release",
+            origin = "main",
+            directionId = "main",
+            effectiveDirectionId = "main",
+            createdAt = failedAt,
+            updatedAt = failedAt,
+            doneAt = failedAt,
+            startError = "Codex paused on Hooks need review",
+            failedStartSuperseded = false,
+            phase = CoreTaskPhase.NeedsYou,
+            needs = CoreTaskNeeds(kind = CoreTaskNeedsKind.Retry, since = failedAt),
+            supervision = Supervision(supervisor = "main", state = "needs_user"),
+            decisionReview = DecisionReview(reviewAt = failedAt, dismissalId = "dism-1"),
+            decisionLater = TodoDecisionLater(
+                roundAt = failedAt,
+                laterUntil = "2026-12-29T09:00:00Z",
+                receipt = "later-1",
+            ),
+            view = TodoSummary(
+                phase = TodoPhase.NeedsYou,
+                section = TodoListSection.NeedsYou,
+                reason = TodoReason.FailedStart,
+                line = TodoLine(key = TodoLineKey.FailedStart.raw),
+                since = failedAt,
+                asks = listOf(retryAsk, decisionAsk, agentAsk, unroundedAsk),
+            ),
+        )
+
+        // Frozen updated_at summary to working omits ask_pending, needs and freshness.
+        val workingSummary = CoreTaskRowWire(
+            id = "t_combo",
+            title = "Deploy release",
+            phase = CoreTaskPhase.Working,
+            updatedAt = failedAt,
+            supervisor = "main",
+        )
+        assertTrue(workingSummary.needsBoundedDetail(cachedRetry, detailed = true))
+        val mergedWorking = workingSummary.mergeInto(cachedRetry, "assistant")
+        assertNull(mergedWorking.startError)
+        assertNull(mergedWorking.failedStartSuperseded)
+        assertEquals(TodoReason.Unknown(""), mergedWorking.view?.reason)
+        assertNull(mergedWorking.view?.line)
+        assertEquals(false, mergedWorking.askPending)
+        assertNull(mergedWorking.ask)
+        assertNull(mergedWorking.needs)
+        assertNull(mergedWorking.freshness)
+        assertEquals("", mergedWorking.supervision?.state)
+        assertEquals(listOf(agentAsk, unroundedAsk), mergedWorking.view?.asks)
+        assertFalse(workingSummary.needsBoundedDetail(mergedWorking, detailed = true))
+
+        // Detail read drops omitted authoritative scalars and stale decision metadata.
+        val workingDetail = raw(
+            """
+            {
+              "id": "t_combo", "title": "Deploy release", "phase": "working", "updated_at": "$failedAt",
+              "supervision": {"supervisor": "main", "state": ""}, "origin": "main", "agents": []
+            }
+            """.trimIndent(),
+        )
+        val mergedWorkingDetail = requireNotNull(mergeCoreTaskDetail(cachedRetry, workingDetail, "assistant"))
+        assertNull(mergedWorkingDetail.startError)
+        assertNull(mergedWorkingDetail.failedStartSuperseded)
+        assertNull(mergedWorkingDetail.ask)
+        assertEquals(false, mergedWorkingDetail.askPending)
+        assertNull(mergedWorkingDetail.decisionReview)
+        assertNull(mergedWorkingDetail.decisionLater)
+        assertNull(mergedWorkingDetail.needs)
+        assertNull(mergedWorkingDetail.freshness)
+        assertNull(mergedWorkingDetail.view?.asks)
+        assertFalse(workingSummary.needsBoundedDetail(mergedWorkingDetail, detailed = true))
+
+        // A stale outcome=decide ask on the retry row transitions to pending_review user_check.
+        val cachedDecision = cachedRetry.copy(
+            ask = TodoAsk(outcome = "decide", verdict = "Which?", askedAt = failedAt, question = "Continue?"),
+            askPending = true,
+            view = cachedRetry.view?.copy(
+                reason = TodoReason.OwnerDecides,
+                asks = listOf(retryAsk, decisionAsk, blockedAsk, agentAsk, unroundedAsk),
+            ),
+        )
+        val userCheckSummary = CoreTaskRowWire(
+            id = "t_combo",
+            title = "Deploy release",
+            phase = CoreTaskPhase.PendingReview,
+            askPending = true,
+            updatedAt = failedAt,
+            supervisor = "main",
+        )
+        assertTrue(userCheckSummary.needsBoundedDetail(cachedDecision, detailed = true))
+        val mergedUserCheck = userCheckSummary.mergeInto(cachedDecision, "assistant")
+        assertNull(mergedUserCheck.startError)
+        assertNull(mergedUserCheck.failedStartSuperseded)
+        assertNull(mergedUserCheck.ask)
+        assertEquals(true, mergedUserCheck.askPending)
+        assertEquals("user_check", mergedUserCheck.supervision?.state)
+        assertEquals(TodoReason.Unknown(""), mergedUserCheck.view?.reason)
+        assertNull(mergedUserCheck.needs)
+        assertNull(mergedUserCheck.freshness)
+        assertEquals(listOf(agentAsk, unroundedAsk), mergedUserCheck.view?.asks)
+        assertTrue(userCheckSummary.needsBoundedDetail(mergedUserCheck, detailed = true))
+
+        val userCheckDetail = raw(
+            """
+            {
+              "id": "t_combo", "title": "Deploy release", "phase": "pending_review", "ask_pending": true,
+              "updated_at": "$failedAt", "supervision": {"supervisor": "main", "state": "user_check"},
+              "ask": {"verdict": "Verification needed", "asked_at": "$userCheckAt", "summary": "Ready"}
+            }
+            """.trimIndent(),
+        )
+        val mergedUserCheckDetail = requireNotNull(mergeCoreTaskDetail(cachedDecision, userCheckDetail, "assistant"))
+        assertEquals("Verification needed", mergedUserCheckDetail.ask?.verdict)
+        assertNull(mergedUserCheckDetail.ask?.outcome)
+        assertNull(mergedUserCheckDetail.startError)
+        assertNull(mergedUserCheckDetail.failedStartSuperseded)
+        assertNull(mergedUserCheckDetail.decisionReview)
+        assertNull(mergedUserCheckDetail.decisionLater)
+        assertNull(mergedUserCheckDetail.needs)
+        assertNull(mergedUserCheckDetail.freshness)
+        assertNull(mergedUserCheckDetail.view?.asks)
+        assertEquals("user_check", mergedUserCheckDetail.supervision?.state)
+        assertFalse(mergedUserCheckDetail.isBlockedDecision)
+        assertFalse(userCheckSummary.needsBoundedDetail(mergedUserCheckDetail, detailed = true))
     }
 
     private fun view(

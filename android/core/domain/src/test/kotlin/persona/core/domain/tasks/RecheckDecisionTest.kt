@@ -12,9 +12,11 @@ import persona.core.contracts.generated.CoreTaskNeeds
 import persona.core.contracts.generated.CoreTaskNeedsKind
 import persona.core.contracts.generated.CoreTaskPhase
 import persona.core.contracts.generated.OwnerAsk
+import persona.core.contracts.generated.TodoLine
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoPhase
 import persona.core.contracts.generated.TodoReason
+import persona.core.contracts.generated.TodoStepCount
 import persona.core.contracts.generated.TodoSummary
 
 class RecheckDecisionTest {
@@ -98,6 +100,51 @@ class RecheckDecisionTest {
             ).recheckDecision(),
         )
         assertTrue(base.copy(view = base.view!!.copy(reason = TodoReason.CanWait)).recheckDecision())
+    }
+
+    @Test fun realServerViewsWithUnknownClosedEnumsAreNotSyntheticAndRejectRecheck() {
+        val base = decisionTodo(id = "t_unknown")
+        val unknownViews = listOf(
+            base.view!!.copy(reason = TodoReason.Unknown("new_reason")),
+            base.view!!.copy(phase = TodoPhase.Unknown("new_phase")),
+            base.view!!.copy(section = TodoListSection.Unknown("new_section")),
+            TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou, since = at),
+            TodoSummary(
+                phase = TodoPhase.NeedsYou,
+                section = TodoListSection.NeedsYou,
+                line = TodoLine(key = "decision"),
+            ),
+            TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou, nextChangeAt = at),
+            TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou, steps = TodoStepCount(0, 1)),
+            TodoSummary(
+                phase = TodoPhase.NeedsYou,
+                section = TodoListSection.NeedsYou,
+                asks = listOf(OwnerAsk(id = "ask-1", kind = "decision", home = "todo")),
+            ),
+            TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou, rank = 1),
+            TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou, seen = true),
+            TodoSummary(phase = TodoPhase.NeedsYou, section = TodoListSection.NeedsYou, inactive = at),
+        )
+        for (view in unknownViews) {
+            val row = base.copy(view = view)
+            assertFalse(isKnownTodoView(view))
+            assertFalse(row.recheckDecision())
+            assertFalse(row.copy(needs = null).recheckDecision())
+        }
+    }
+
+    @Test fun knownServerViewWithMultipleDecisionAsksStillRechecks() {
+        val base = decisionTodo(id = "t_multi")
+        val view = base.view!!.copy(
+            reason = TodoReason.CanWait,
+            asks = listOf(
+                OwnerAsk(id = "ask-1", kind = "decision", home = "todo"),
+                OwnerAsk(id = "ask-2", kind = "decision", home = "todo"),
+            ),
+        )
+
+        assertTrue(isKnownTodoView(view))
+        assertTrue(base.copy(view = view).recheckDecision())
     }
 
     @Test fun recheckRecoveryRestoresCounting() {

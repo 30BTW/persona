@@ -9,6 +9,7 @@ import persona.core.contracts.generated.RolePipelineState
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoPhase
 import persona.core.contracts.generated.TodoReason
+import persona.core.contracts.generated.TodoSummary
 
 // Cross-surface Needs-you rules shared by the conversation tray and the pipeline dock (web
 // `role-pipeline-attention.ts`, `todo-triage.ts`; harmony `AssistantTrays.ets`). Kept in core:domain so the tray
@@ -133,15 +134,35 @@ fun Todo.hubNeedsYouSection(): Boolean? {
 /** The owner delivery hold that asks the owner to unblock a finished task. */
 fun Todo.ownerDeliveryApproval(): Boolean = hold?.unblock == HoldUnblock.User
 
+/**
+ * True only for the narrow summary synthesized for a Core list row before a server view is known.
+ * A real server view carrying a newer closed enum or any other server field is not narrow and keeps validation.
+ */
+private fun isSyntheticNarrowTodoView(view: TodoSummary): Boolean =
+    view.phase !is TodoPhase.Unknown &&
+        view.section !is TodoListSection.Unknown &&
+        view.reason == TodoReason.Unknown("") &&
+        view.line == null &&
+        view.since == null &&
+        view.nextChangeAt == null &&
+        view.rank == 0 &&
+        view.seen == null &&
+        view.inactive == null &&
+        view.asks == null &&
+        view.steps == null &&
+        view.closeGuard == null
+
 /** A pure decision-recheck row whose question the hub asks the client to revalidate before counting. */
 fun Todo.recheckDecision(): Boolean {
     if (freshness != "recheck") return false
     val projected = view
-    if (projected != null && isKnownTodoView(projected)) {
+    if (projected == null || isSyntheticNarrowTodoView(projected)) {
+        if (needs != null) return needs?.kind == CoreTaskNeedsKind.Decision
+    } else {
+        // An unreadable real view (including a closed enum from a newer server) rejects conservatively.
+        if (!isKnownTodoView(projected)) return false
         if (projected.reason != TodoReason.OwnerDecides && projected.reason != TodoReason.CanWait) return false
         if (projected.asks.orEmpty().any { it.kind != "decision" || it.home != "todo" }) return false
-    } else if (needs != null) {
-        return needs?.kind == CoreTaskNeedsKind.Decision
     }
     return askPending == true || openAsk != null || supervision?.state == "needs_user"
 }
