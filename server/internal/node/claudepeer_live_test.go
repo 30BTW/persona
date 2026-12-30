@@ -58,7 +58,7 @@ func TestLivePeerSend(t *testing.T) {
 	}
 	mode := os.Getenv("PERSONA_LIVE_MODE")
 	if os.Getenv("PERSONA_LIVE_CLASSIFY") != "" {
-		n := &Node{hosts: host.NewRegistry(newTmuxHost()), bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
+		n := &Node{hosts: host.NewRegistry(newTmuxHost())}
 		ownerCtx, _ := withOwnerDelivery(context.Background())
 		mode = n.peerAttest(ownerCtx, c, c.SessionID)
 	}

@@ -21,14 +21,14 @@ func TestOverflowHealClearsTheCaches(t *testing.T) {
 	n := assistantNode(t)
 	path := writePruneFile(t, overflowTurnLines("one", "first", overflowFixtureText, false))
 	n.localTranscripts.Paths().SetNow(pruneID, path)
-	n.metas[path] = quickMeta{}
+	n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	pruned, hasClean := n.healClaudeContextOverflowTranscript(pruneID)
 	if !pruned || hasClean {
 		t.Fatalf("pruned=%v hasClean=%v", pruned, hasClean)
 	}
 	n.mu.Lock()
 	_, _, _, hasPath := n.localTranscripts.Paths().Get(pruneID)
-	_, hasMeta := n.metas[path]
+	_, hasMeta := n.transcriptMetaCache.Metas().Get(path)
 	n.mu.Unlock()
 	if hasPath || hasMeta {
 		t.Fatalf("the caches still hold the removed transcript: path=%v meta=%v", hasPath, hasMeta)
@@ -47,7 +47,7 @@ func TestOverflowHealSkipsSessionOpenElsewhere(t *testing.T) {
 	n, _, home := herdrNode(t)
 	path := writePruneFile(t, append(cleanTurn("one"), overflowTurnLines("x", "req", overflowFixtureText, true)...))
 	n.localTranscripts.Paths().SetNow(pruneID, path)
-	n.metas[path] = quickMeta{}
+	n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	writeClaudeSession(t, home, os.Getpid(), pruneID, "sdk-cli") // this test process is alive
 	before := readPruneFile(t, path)
 
@@ -87,7 +87,7 @@ func TestAssistantCompactWarmOverflowHealsAndColdStarts(t *testing.T) {
 	original := readPruneFile(t, path)
 	f.n.mu.Lock()
 	f.n.localTranscripts.Paths().SetNow(id, path)
-	f.n.metas[path] = quickMeta{}
+	f.n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	f.n.ctxSent = map[string]map[string]string{id: {"persona-context": "seen"}}
 	f.n.mu.Unlock()
 	if !f.n.state.update(id, func(st *sessionState) bool { st.Tasks = []string{"stale background task"}; return true }) {
@@ -169,7 +169,7 @@ func TestAssistantCompactWarmOverflowExternalClaudeElsewhereSkipsKill(t *testing
 	before := readPruneFile(t, path)
 	f.n.mu.Lock()
 	f.n.localTranscripts.Paths().SetNow(id, path)
-	f.n.metas[path] = quickMeta{}
+	f.n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	f.n.mu.Unlock()
 
 	// The test binary itself is a live pid the node does not own; write an external-client session record for it.
@@ -278,7 +278,7 @@ func TestAssistantCompactFirstTurnOverflowSettlesDone(t *testing.T) {
 	}
 	original := readPruneFile(t, path)
 	n.localTranscripts.Paths().SetNow(id, path)
-	n.metas[path] = quickMeta{}
+	n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	n.ctxSent = map[string]map[string]string{id: {"persona-context": "seen"}}
 	n.state.put(id, sessionState{
 		Launcher: "claude", Cwd: dir, OriginKnown: true, IsMain: true,

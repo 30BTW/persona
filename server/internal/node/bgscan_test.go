@@ -17,7 +17,7 @@ import (
 
 func TestNodeNamingMetadataIncremental(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	padding := `{"type":"api-request-blob","data":"` + strings.Repeat("x", quickTail+1) + `"}` + "\n"
 	head := `{"type":"user","cwd":"/work/project","message":{"role":"user","content":"Fix the build"}}` + "\n" +
 		`{"type":"custom-title","customTitle":"Claude Code"}` + "\n" +
@@ -25,9 +25,9 @@ func TestNodeNamingMetadataIncremental(t *testing.T) {
 	writeFile(t, path, head+padding+`{"type":"ai-title","aiTitle":"Generated again"}`+"\n")
 	read := func() quickMeta {
 		t.Helper()
-		m := n.metas[path]
+		m := n.transcriptMetaCache.Metas().Value(path)
 		m.readAt = time.Time{} // advance the existing throttled refresh without waiting
-		n.metas[path] = m
+		n.transcriptMetaCache.Metas().Put(path, m)
 		st, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -80,7 +80,7 @@ func TestNodeNamingMetadataSources(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+			n := &Node{}
 			m := n.meta(path, st)
 			s := proto.Session{Title: m.title}
 			untitled(&s, m)
@@ -107,7 +107,8 @@ func TestToolOnlyTitleKeepsKnownPromptProvenance(t *testing.T) {
 
 func TestIncompleteNamingScanDoesNotProveAutomaticTitle(t *testing.T) {
 	m := quickMeta{title: "Generated", titleSource: "auto", size: 100}
-	n := &Node{bgScans: map[string]*bgScan{"s": {off: 50}}}
+	n := &Node{}
+	n.transcriptMetaCache.Scans().Replace(map[string]*bgScan{"s": {off: 50}})
 	n.mergeNamingMetadata("s", &m)
 	if m.titleSource != "" {
 		t.Fatal("an incomplete or failed historical scan proved automatic provenance")
@@ -116,13 +117,14 @@ func TestIncompleteNamingScanDoesNotProveAutomaticTitle(t *testing.T) {
 
 func TestPendingNamingScanDoesNotProveAutomaticTitle(t *testing.T) {
 	m := quickMeta{title: "Generated", size: 100}
-	n := &Node{bgScans: map[string]*bgScan{"s": {pending: true, meta: transcript.Meta{Title: "Manual", TitleManual: true, TitleSource: "manual", OutputTokens: 42}}}}
+	n := &Node{}
+	n.transcriptMetaCache.Scans().Replace(map[string]*bgScan{"s": {pending: true, meta: transcript.Meta{Title: "Manual", TitleManual: true, TitleSource: "manual", OutputTokens: 42}}})
 	n.mergeNamingMetadata("s", &m)
 	if m.titleSource != "" || m.outputTokens != 0 {
 		t.Fatal("pending scan published unverified metadata")
 	}
-	n.bgScans["s"].pending = false
-	n.bgScans["s"].off = m.size // the historical scan really completed, not merely stopped
+	n.transcriptMetaCache.Scans().Value("s").pending = false
+	n.transcriptMetaCache.Scans().Value("s").off = m.size // the historical scan really completed, not merely stopped
 	n.mergeNamingMetadata("s", &m)
 	if m.title != "Manual" || !m.titleManual || m.titleSource != "manual" || m.outputTokens != 42 {
 		t.Fatal("completed scan did not restore historical manual title and cumulative output")
@@ -150,19 +152,19 @@ func TestBackgroundTasksStreamed(t *testing.T) {
 		rest := append(bytes.Join(lines[half:], []byte("\n")), '\n')
 
 		path := filepath.Join(t.TempDir(), "s.jsonl")
-		n := &Node{bgScans: map[string]*bgScan{}}
+		n := &Node{}
 		for _, upto := range []int{len(rest) / 2, len(rest)} {
 			writeFile(t, path, string(head)+string(rest[:upto]))
 			n.backgroundTasks(path)
 		}
-		if got := n.bgScans[path].meta.Background; !reflect.DeepEqual(got, want.Background) {
+		if got := n.transcriptMetaCache.Scans().Value(path).meta.Background; !reflect.DeepEqual(got, want.Background) {
 			t.Errorf("%s: background tasks\n got %+v\nwant %+v", name, got, want.Background)
 		}
-		if got := n.bgScans[path].meta.BackgroundEnded; !reflect.DeepEqual(got, want.BackgroundEnded) {
+		if got := n.transcriptMetaCache.Scans().Value(path).meta.BackgroundEnded; !reflect.DeepEqual(got, want.BackgroundEnded) {
 			t.Errorf("%s: ended background tasks\n got %+v\nwant %+v", name, got, want.BackgroundEnded)
 		}
-		if st, _ := os.Stat(path); n.bgScans[path].off != st.Size() {
-			t.Errorf("%s: scanned up to %d of %d bytes", name, n.bgScans[path].off, st.Size())
+		if st, _ := os.Stat(path); n.transcriptMetaCache.Scans().Value(path).off != st.Size() {
+			t.Errorf("%s: scanned up to %d of %d bytes", name, n.transcriptMetaCache.Scans().Value(path).off, st.Size())
 		}
 	}
 }
@@ -171,7 +173,8 @@ func TestBackgroundSplitNotification(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	sc := &bgScan{}
 	sc.meta.Background = []proto.BackgroundTask{{ID: "done", Kind: "shell"}, {ID: "live", Kind: "shell"}}
-	n := &Node{bgScans: map[string]*bgScan{path: sc}}
+	n := &Node{}
+	n.transcriptMetaCache.Scans().Replace(map[string]*bgScan{path: sc})
 	line := `{"message":{"role":"user","content":"<task-notification><task-id>done</task-id><status>completed</status><result>\"api-request-blob\"` +
 		strings.Repeat("x", 600<<10) + `</result></task-notification>"},"type":"user"}`
 	writeFile(t, path, line)
@@ -205,7 +208,7 @@ func TestBackgroundStopResultIncremental(t *testing.T) {
 			result := func(id, text string, isError bool) string {
 				return `{"type":"user","timestamp":"` + ts + `","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `","content":"` + text + `","is_error":` + strconv.FormatBool(isError) + `}]}}` + "\n"
 			}
-			n := &Node{bgScans: map[string]*bgScan{}}
+			n := &Node{}
 			rows := call("launch", "Bash", `{"command":"sleep 60","run_in_background":true}`) +
 				result("launch", "Command running in background with ID: shell. Output is being written to: /tmp/shell.out", false)
 			writeFile(t, path, rows)
@@ -235,10 +238,11 @@ func TestBackgroundStopResultIncremental(t *testing.T) {
 func TestBackgroundEndedRetention(t *testing.T) {
 	now := time.Now()
 	recent, old := now.Add(-time.Hour), now.Add(-workflowKeep-time.Hour)
-	n := &Node{bgScans: map[string]*bgScan{"s": {meta: transcript.Meta{BackgroundEnded: []proto.BackgroundTask{
+	n := &Node{}
+	n.transcriptMetaCache.Scans().Replace(map[string]*bgScan{"s": {meta: transcript.Meta{BackgroundEnded: []proto.BackgroundTask{
 		{ID: "old", Kind: "shell", EndedAt: &old},
 		{ID: "recent", Kind: "shell", Status: "completed", EndedAt: &recent},
-	}}}}}
+	}}}})
 	ended := n.bgEnded("s")
 	if len(ended) != 1 || ended[0].ID != "recent" {
 		t.Fatalf("retained outcomes: %+v", ended)
@@ -249,7 +253,7 @@ func TestBackgroundEndedRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.metas = map[string]quickMeta{path: {size: st.Size(), mtime: st.ModTime(), readAt: now, bgEnded: []proto.BackgroundTask{{ID: "old", EndedAt: &old}, {ID: "recent", EndedAt: &recent}}}}
+	n.transcriptMetaCache.Metas().Replace(map[string]quickMeta{path: {size: st.Size(), mtime: st.ModTime(), readAt: now, bgEnded: []proto.BackgroundTask{{ID: "old", EndedAt: &old}, {ID: "recent", EndedAt: &recent}}}})
 	if cached := n.meta(path, st).bgEnded; len(cached) != 1 || cached[0].ID != "recent" {
 		t.Fatalf("cached meta kept expired outcomes: %+v", cached)
 	}
@@ -258,7 +262,7 @@ func TestBackgroundEndedRetention(t *testing.T) {
 	if got := s.BackgroundEnded(); len(got) != 1 || got[0].ID != "recent" {
 		t.Fatalf("session outcomes: %+v", got)
 	}
-	n.bgScans["s"].pending = true
+	n.transcriptMetaCache.Scans().Value("s").pending = true
 	if got := n.bgEnded("s"); got != nil {
 		t.Fatalf("pending scan published outcomes: %+v", got)
 	}
@@ -281,7 +285,7 @@ func TestBackgroundTasksBigFirstReadIsAsync(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	writeFile(t, path, string(src))
-	n := &Node{bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	if _, _, _, pending := n.backgroundTasks(path); !pending {
 		t.Fatal("a big first read should not run on the caller's path")
 	}
@@ -295,7 +299,7 @@ func TestBackgroundTasksBigFirstReadIsAsync(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := n.bgScans[path].meta.Background; !reflect.DeepEqual(got, want.Background) {
+	if got := n.transcriptMetaCache.Scans().Value(path).meta.Background; !reflect.DeepEqual(got, want.Background) {
 		t.Errorf("background tasks\n got %+v\nwant %+v", got, want.Background)
 	}
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
@@ -340,7 +344,7 @@ func TestBackgroundTasksKeepsGoal(t *testing.T) {
 	set := `{"type":"attachment","uuid":"g1","timestamp":"2026-11-05T08:00:00Z","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"ship it"}}` + "\n"
 	filler := bytes.Repeat([]byte(`{"type":"assistant","uuid":"x","message":{"role":"assistant","content":[{"type":"text","text":"working"}]}}`+"\n"), quickTail/64)
 	writeFile(t, path, string(append([]byte(set), filler...)))
-	n := &Node{bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	if _, _, g, _ := n.backgroundTasks(path); g == nil || g.Objective != "ship it" || g.Status != "active" {
 		t.Fatalf("goal after the first read: %+v", g)
 	}
@@ -371,7 +375,7 @@ func TestBackgroundTasksKeepsPlan(t *testing.T) {
 	filler := bytes.Repeat([]byte(`{"type":"assistant","uuid":"x","message":{"role":"assistant","content":[{"type":"text","text":"working"}]}}`+"\n"), quickTail/64)
 	head := call("toolu_1", "TodoWrite", list) + result("toolu_1", "2026-11-06T08:00:01Z")
 	writeFile(t, path, string(append([]byte(head), filler...)))
-	n := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
+	n := &Node{}
 	st, _ := os.Stat(path)
 	m := n.meta(path, st)
 	if p := m.plan; p == nil || p.Done != 3 || p.Total != 5 || p.Current != "Reproducing the crash" {
@@ -407,9 +411,9 @@ func TestBackgroundTasksSeesManuallyBackgrounded(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	n.backgroundTasks(path)
-	if got := n.bgScans[path].meta.Background; len(got) != 1 || got[0].ID != "beg3p1s7d" || got[0].Kind != "shell" {
+	if got := n.transcriptMetaCache.Scans().Value(path).meta.Background; len(got) != 1 || got[0].ID != "beg3p1s7d" || got[0].Kind != "shell" {
 		t.Fatalf("background tasks: %+v", got)
 	}
 }
@@ -447,9 +451,9 @@ func TestBackgroundTasksReadPowerShellAsBash(t *testing.T) {
 		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n := &Node{bgScans: map[string]*bgScan{}}
+		n := &Node{}
 		n.backgroundTasks(path)
-		return n.bgScans[path].meta.Background
+		return n.transcriptMetaCache.Scans().Value(path).meta.Background
 	}
 	bash, ps := scan("Bash"), scan("PowerShell")
 	if len(bash) != 3 || bash[0].ID != "bg1" || bash[0].Command != "go test ./..." || bash[1].ID != "mv1" || bash[2].ID != "hd1" ||
@@ -470,7 +474,7 @@ func TestBackgroundTasksKeepsCodexPlans(t *testing.T) {
 			`{"timestamp":"2026-11-22T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"update_plan","call_id":"call_wire_1","arguments":"{\"plan\":[{\"step\":\"Read\",\"status\":\"completed\"},{\"step\":\"Patch\",\"status\":\"in_progress\"}]}"}}` + "\n" +
 			`{"timestamp":"2026-11-22T10:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_wire_1","output":"Plan updated"}}` + "\n"
 		writeFile(t, path, string(append([]byte(head), filler...)))
-		n := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
+		n := &Node{}
 		st, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -512,7 +516,7 @@ func TestBackgroundTasksKeepsCodexPlans(t *testing.T) {
 		head := `{"timestamp":"2026-11-22T10:00:00Z","type":"session_meta","payload":{"id":"t2","cwd":"/work"}}` + "\n" +
 			`{"timestamp":"2026-11-22T10:00:01Z","type":"event_msg","payload":{"type":"plan_update","plan":[{"step":"Inspect","status":"completed"},{"step":"Ship","status":"in_progress"}]}}` + "\n"
 		writeFile(t, path, string(append([]byte(head), filler...)))
-		n := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
+		n := &Node{}
 		st, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)

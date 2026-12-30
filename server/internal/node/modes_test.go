@@ -177,10 +177,10 @@ func TestWantedModesKeepAuto(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	writeFile(t, path, "{}\n")
 	st, _ := os.Stat(path)
-	n := &Node{modes: map[string]sessionModes{}, metas: map[string]quickMeta{}}
+	n := &Node{modes: map[string]sessionModes{}}
 	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	n.noteModes("s", "", "auto")
-	n.metas[path] = quickMeta{size: st.Size(), mtime: st.ModTime(), effort: "medium", effortAt: time.Now().Add(time.Minute)}
+	n.transcriptMetaCache.Metas().Put(path, quickMeta{size: st.Size(), mtime: st.ModTime(), effort: "medium", effortAt: time.Now().Add(time.Minute)})
 	if _, effort := (updateDeps{n: n, planHistory: n.state}).WantedModes("s", nil); effort != "auto" {
 		t.Fatalf("auto became %q after the reply", effort)
 	}

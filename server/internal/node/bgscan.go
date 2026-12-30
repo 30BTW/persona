@@ -39,10 +39,10 @@ func (n *Node) backgroundTasks(path string) (tasks []proto.BackgroundTask, loop 
 		return nil, nil, nil, false
 	}
 	n.mu.Lock()
-	sc := n.bgScans[path]
+	sc := n.transcriptMetaCache.Scans().Value(path)
 	if sc == nil {
 		sc = &bgScan{}
-		n.bgScans[path] = sc
+		n.transcriptMetaCache.Scans().Put(path, sc)
 	}
 	n.mu.Unlock()
 	sc.mu.Lock()
@@ -103,7 +103,7 @@ func activeLoop(l *proto.LoopInfo, now time.Time) *proto.LoopInfo {
 func (n *Node) backgroundScan(path string) *bgScan {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.bgScans[path]
+	return n.transcriptMetaCache.Scans().Value(path)
 }
 
 // bgWorkflows is the workflow runs the last backgroundTasks scan of path found, and their script files.

@@ -605,8 +605,7 @@ func BenchmarkCodexListSteadyStateCompressed(b *testing.B) {
 	n.codices = newCodexRegistry()
 	n.codices.scan = func() []codexProcess { return nil }
 	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.dir = filepath.Join(base, ".persona")
 	n.configureCodex(proto.CodexConfig{})
 	home := canonicalCodexHome(n.codexHome(), n.home)

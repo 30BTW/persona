@@ -776,7 +776,7 @@ func (c claudeCLI) contextSources(s *proto.Session, detail bool) (profile, trans
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if transcriptPath != "" {
-		deferred = n.metas[transcriptPath].contextStats.DeferredMCPTools()
+		deferred = n.transcriptMetaCache.Metas().Value(transcriptPath).contextStats.DeferredMCPTools()
 	}
 	return profile, transcriptPath, n.assistantState.ctxTools[s.SessionID], deferred
 }

@@ -163,7 +163,7 @@ func TestClaudeStatusFromHooks(t *testing.T) {
 			if err := os.Chtimes(p, now.Add(-tc.age), now.Add(-tc.age)); err != nil {
 				t.Fatal(err)
 			}
-			n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, hooks: newHookTurns()}
+			n := &Node{hooks: newHookTurns()}
 			n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
 			if tc.turn != nil {
 				v := tc.turn

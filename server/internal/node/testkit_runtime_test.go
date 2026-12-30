@@ -83,7 +83,7 @@ func runtimeNodeTapped(t *testing.T, shared *RuntimeHost, tap io.Writer) (*Node,
 	n.hosts = herdrHosts(&herdr.Client{Bin: filepath.Join(dir, "no-herdr")}) // herdr unreachable: no socket, no binary
 	// No running claude to find: the real scan found the hub's assistant, and the list read its transcripts.
 	testConfigDirs(n, nil)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.modes = map[string]sessionModes{}
 
 	ctx, cancel := context.WithCancel(context.Background())

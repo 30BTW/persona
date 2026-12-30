@@ -181,9 +181,9 @@ const metaMinInterval = 3 * time.Second
 // of a few seconds ago must not make (metaMinInterval).
 func (n *Node) metaNow(path string, st os.FileInfo) quickMeta {
 	n.mu.Lock()
-	if prev, ok := n.metas[path]; ok {
+	if prev, ok := n.transcriptMetaCache.Metas().Get(path); ok {
 		prev.readAt = time.Time{}
-		n.metas[path] = prev
+		n.transcriptMetaCache.Metas().Put(path, prev)
 	}
 	n.mu.Unlock()
 	return n.meta(path, st)
@@ -200,7 +200,7 @@ func (n *Node) metaQuick(path string, st os.FileInfo) quickMeta {
 
 func (n *Node) metaWithBG(path string, st os.FileInfo, withBG bool) quickMeta {
 	n.mu.Lock()
-	m, ok := n.metas[path]
+	m, ok := n.transcriptMetaCache.Metas().Get(path)
 	n.mu.Unlock()
 	if len(m.rewound) == 0 {
 		if rw := n.persistedRewindLines(path); len(rw) > 0 {
@@ -224,9 +224,9 @@ func (n *Node) metaWithBG(path string, st os.FileInfo, withBG bool) quickMeta {
 			n.mergeModelFallback(path, &m)
 			n.mergeNamingMetadata(path, &m)
 			n.mu.Lock()
-			current := n.metas[path]
+			current := n.transcriptMetaCache.Metas().Value(path)
 			m.toolLoop = current.toolLoop
-			n.metas[path] = m
+			n.transcriptMetaCache.Metas().Put(path, m)
 			n.mu.Unlock()
 		}
 		if m.size != st.Size() || !m.mtime.Equal(st.ModTime()) {
@@ -262,12 +262,9 @@ func (n *Node) metaWithBG(path string, st os.FileInfo, withBG bool) quickMeta {
 		m.bgWait = true // a subsequent full n.meta call will populate bgScan state
 	}
 	n.mu.Lock()
-	current := n.metas[path]
+	current := n.transcriptMetaCache.Metas().Value(path)
 	m.toolLoop = current.toolLoop
-	if n.metas == nil {
-		n.metas = map[string]quickMeta{}
-	}
-	n.metas[path] = m
+	n.transcriptMetaCache.Metas().Put(path, m)
 	n.mu.Unlock()
 	return m
 }

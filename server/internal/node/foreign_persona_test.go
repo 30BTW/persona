@@ -39,7 +39,7 @@ func writePersonaTranscript(t *testing.T, projects, project, id, cwd, entrypoint
 func TestAnotherPersonasAssistantConversationsAreNotListed(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	other := filepath.Join(t.TempDir(), "dev-home")
 	projects := filepath.Join(n.home, ".claude", "projects")
 	ownDir, otherDir := filepath.Join(n.home, ".persona", "assistant"), filepath.Join(other, ".persona", "assistant")
@@ -158,7 +158,7 @@ func TestAnotherPersonasProfileIsNotScanned(t *testing.T) {
 func TestOtherManagerOfflineAssistantNotMarkedStopped(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _, _ := herdrNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	other := filepath.Join(t.TempDir(), "dev-home")
 	projects := filepath.Join(n.home, ".claude", "projects")
 	ownMgrDir := filepath.Join(n.home, ".persona", "assistant-m-0123456789ab")

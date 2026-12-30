@@ -333,7 +333,7 @@ func TestLauncherSwitchWaitsWhileBusy(t *testing.T) {
 			bgSlot <- struct{}{} // the read in the background waits its turn: still not done when the message comes
 			t.Cleanup(func() { <-bgSlot; bgSyncLimit = old })
 			n.mu.Lock()
-			n.bgScans, n.metas = map[string]*bgScan{}, map[string]quickMeta{}
+			n.transcriptMetaCache.ClearMetaAndScans()
 			n.mu.Unlock()
 		}},
 	} {

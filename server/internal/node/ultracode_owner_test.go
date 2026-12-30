@@ -797,7 +797,7 @@ func TestUltracodeVersionGateWaitsForThisProcess(t *testing.T) {
 	newLine := `{"type":"assistant","timestamp":"` + time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano) + `","version":"2.1.283","message":{"model":"opus","content":[{"type":"text","text":"Done"}]}}`
 	n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, cwd, sidA, time.Now().Add(time.Second), oldLine, newLine))
 	n.mu.Lock()
-	n.metas = map[string]quickMeta{}
+	n.transcriptMetaCache.Metas().Replace(map[string]quickMeta{})
 	n.mu.Unlock()
 	if err := requestUltra(t, n, true); refusalCode(err) != ultracodeUnsupportedCode || !strings.Contains(err.Error(), "升级") {
 		t.Fatalf("this process's old version: %v", err)

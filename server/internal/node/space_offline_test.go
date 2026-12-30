@@ -16,7 +16,7 @@ import (
 // transcripts. It now has its own bucket and a 30-day window, while an explicit keep still wins at any age.
 func TestSpaceOfflineBucketOutlastsOtherWorkspacesAndSevenDays(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	spaceDir := filepath.Join(n.home, "named-space")
 	if err := os.MkdirAll(spaceDir, 0o700); err != nil {
 		t.Fatal(err)

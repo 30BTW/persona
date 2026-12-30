@@ -86,16 +86,16 @@ func TestCarriedScanRevalidated(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "s.jsonl")
 			writeFile(t, path, string(src))
-			n1 := &Node{bgScans: map[string]*bgScan{}}
+			n1 := &Node{}
 			if tasks, _, _, _ := n1.backgroundTasks(path); len(tasks) != 1 {
 				t.Fatalf("first connection: %d background tasks, want 1", len(tasks))
 			}
 			carry := &bgCarry{}
 			n1.handOverBgScans(carry)
 			c.change(t, path)
-			n2 := &Node{bgScans: map[string]*bgScan{}}
+			n2 := &Node{}
 			n2.adoptBgScans(carry)
-			sc := n2.bgScans[path]
+			sc := n2.transcriptMetaCache.Scans().Value(path)
 			if sc == nil || sc.off != int64(len(src)) {
 				t.Fatal("the scan was not carried")
 			}
@@ -113,7 +113,7 @@ func TestCarriedScanRevalidated(t *testing.T) {
 				t.Fatalf("kept the carried offset: %v, want %v", kept, c.kept)
 			}
 			got, _, _, _ := n2.backgroundTasks(path)
-			want, _, _, _ := (&Node{bgScans: map[string]*bgScan{}}).backgroundTasks(path)
+			want, _, _, _ := (&Node{}).backgroundTasks(path)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("background tasks after the change\n got %+v\nwant %+v", got, want)
 			}
@@ -123,18 +123,18 @@ func TestCarriedScanRevalidated(t *testing.T) {
 	t.Run("deleted", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "s.jsonl")
 		writeFile(t, path, string(src))
-		n1 := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
+		n1 := &Node{}
 		n1.backgroundTasks(path)
 		carry := &bgCarry{}
 		n1.handOverBgScans(carry)
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		n2 := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
+		n2 := &Node{}
 		n2.adoptBgScans(carry)
 		n2.pruneGoneMetas(nil)
-		if len(n2.bgScans) != 0 {
-			t.Fatalf("a deleted transcript's carried scan stays: %d entries", len(n2.bgScans))
+		if n2.transcriptMetaCache.Scans().Len() != 0 {
+			t.Fatalf("a deleted transcript's carried scan stays: %d entries", n2.transcriptMetaCache.Scans().Len())
 		}
 	})
 }
@@ -225,7 +225,7 @@ func TestAttachCarriesBackgroundScans(t *testing.T) {
 		n := nodes[i]
 		mu.Unlock()
 		n.mu.Lock()
-		m := n.metas[path]
+		m := n.transcriptMetaCache.Metas().Value(path)
 		n.mu.Unlock()
 		// Discovery can reuse a cached offline row. Only a metadata read
 		// observes the completion of a scan that initially returned pending.
@@ -244,7 +244,7 @@ func TestAttachCarriesBackgroundScans(t *testing.T) {
 		mu.Unlock()
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		return n.bgScans[path]
+		return n.transcriptMetaCache.Scans().Value(path)
 	}
 
 	hub, conn := connect()

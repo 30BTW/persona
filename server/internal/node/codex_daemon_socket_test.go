@@ -205,7 +205,7 @@ func TestCodexDaemonHealingRefusesActiveTurns(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					n.metas[path] = quickMeta{size: st.Size(), mtime: st.ModTime(), readAt: time.Now(), turnOpen: true}
+					n.transcriptMetaCache.Metas().Put(path, quickMeta{size: st.Size(), mtime: st.ModTime(), readAt: time.Now(), turnOpen: true})
 					n.codexDesktopTurn(path)
 					codexTurnMarks.Store(path, codexTurnMark{size: st.Size(), mtime: st.ModTime(), status: proto.StatusDone})
 					t.Cleanup(func() { codexTurnMarks.Delete(path) })

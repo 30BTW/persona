@@ -268,7 +268,7 @@ func TestSettingsWrittenToEveryDir(t *testing.T) {
 // "updated" time from before the move (2026-10-31, 45 sessions on one machine) — and listed an offline one twice.
 func TestTheNewestCopyOfATranscriptWins(t *testing.T) {
 	n, profile := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	const id = "cccccccc-0000-0000-0000-000000000003"
 	line := func(text string) string {
 		return `{"type":"user","uuid":"u1","timestamp":"2026-10-30T10:00:00Z","cwd":"/src/app","message":{"role":"user","content":"` + text + `"}}` + "\n" +

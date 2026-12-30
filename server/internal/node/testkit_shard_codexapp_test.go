@@ -119,7 +119,7 @@ func codexHistoryNode(t *testing.T) (*Node, *fakeHerdr, string) {
 
 func forgetMetas(n *Node) {
 	n.mu.Lock()
-	clear(n.metas)
+	n.transcriptMetaCache.Metas().Clear()
 	n.mu.Unlock()
 }
 
@@ -130,7 +130,7 @@ func codexAppNode(t *testing.T) (*Node, *fakeCodexBus, *fakeCodexAppSeed, *[]str
 	busHome, bus := startFakeCodexBus(t, "")
 	n, _ := testNode(t)
 	n.dir, n.home = t.TempDir(), filepath.Dir(busHome)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	shellLaunchers(t)
 	cli := writeExecutable(t, filepath.Join(t.TempDir(), "codex"), "#!/bin/sh\n")
 	seed := &fakeCodexAppSeed{}

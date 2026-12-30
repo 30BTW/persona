@@ -854,7 +854,7 @@ func (n *Node) processSince(id string) time.Time {
 func (n *Node) liveBackground(path string, since time.Time) int {
 	_, _, _, pending := n.backgroundTasks(path)
 	n.mu.Lock()
-	sc := n.bgScans[path]
+	sc := n.transcriptMetaCache.Scans().Value(path)
 	n.mu.Unlock()
 	if sc == nil {
 		return modelswitch.CountLiveBackground(nil, pending, since, time.Now())

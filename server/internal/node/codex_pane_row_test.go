@@ -91,7 +91,8 @@ func TestCodexPaneKeepsItsRowUnderATitleTheIndexDoesNotName(t *testing.T) {
 // since, to a thread that cannot be told. The pane takes neither the thread herdr named nor another from its directory.
 func TestCodexPaneUnderAnotherNameThanItsReportedThreadsIsLeftOut(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans, n.panePIDs = map[string]quickMeta{}, map[string]*bgScan{}, map[string]panePID{}
+	n.transcriptMetaCache.ClearMetaAndScans()
+	n.panePIDs = map[string]panePID{}
 	const (
 		started = "0a000000-0000-4000-8000-000000000011"
 		cwd     = "/work/repo"
@@ -120,7 +121,8 @@ func TestCodexPaneUnderAnotherNameThanItsReportedThreadsIsLeftOut(t *testing.T) 
 // name, so the pane stays its conversation's row.
 func TestCodexPaneReportingASubagentKeepsItsConversationsRowUnderAnotherTitle(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans, n.panePIDs = map[string]quickMeta{}, map[string]*bgScan{}, map[string]panePID{}
+	n.transcriptMetaCache.ClearMetaAndScans()
+	n.panePIDs = map[string]panePID{}
 	const (
 		parent = "0a000000-0000-4000-8000-000000000021"
 		sub    = "0a000000-0000-4000-8000-000000000022"
@@ -158,7 +160,8 @@ func TestCodexPaneOfARenamedThreadKeepsItsRow(t *testing.T) {
 	} {
 		t.Run(title, func(t *testing.T) {
 			n, home := testNode(t)
-			n.metas, n.bgScans, n.panePIDs = map[string]quickMeta{}, map[string]*bgScan{}, map[string]panePID{}
+			n.transcriptMetaCache.ClearMetaAndScans()
+			n.panePIDs = map[string]panePID{}
 			const (
 				thread = "0a000000-0000-4000-8000-000000000031"
 				cwd    = "/work/repo"
@@ -187,7 +190,8 @@ func TestCodexPaneOfARenamedThreadKeepsItsRow(t *testing.T) {
 // A name the reported thread never had is still no name of it: the /resume rule holds for a renamed thread too.
 func TestCodexPaneOfARenamedThreadUnderANameItNeverHadIsLeftOut(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans, n.panePIDs = map[string]quickMeta{}, map[string]*bgScan{}, map[string]panePID{}
+	n.transcriptMetaCache.ClearMetaAndScans()
+	n.panePIDs = map[string]panePID{}
 	const (
 		thread = "0a000000-0000-4000-8000-000000000041"
 		cwd    = "/work/repo"

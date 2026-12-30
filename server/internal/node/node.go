@@ -313,53 +313,51 @@ type Node struct {
 	exitErrors     map[string]assistantExitError // unexpected mid-turn assistant exits (assistant_turn_failure.go)
 	// session id -> last manager-attested categories (categories_env.go)
 
-	searchMu         sync.Mutex              // one sessions.search scan per node at a time (sessions_search.go)
-	searchActive     *searchSlot             // the scan a new call cancels and replaces
-	gateClosedSince  time.Time               // when sessionListingPending was armed on this connection
-	gateDropLogAt    time.Time               // last rate-limited closed-gate drop log
-	gateDropCount    int                     // suppressed publishes since last closed-gate log
-	gateLoggedDrop   bool                    // whether a closed-gate drop was logged on this connection
-	sent             listpush.SentList       // the last sessions.changed as written, not written twice (resident/listpush)
-	inventory        listpush.Inventory      // published key, probe inventory and revisions (resident/listpush)
-	metas            map[string]quickMeta    // transcript path -> cached meta; deleted ones leave it (meta_prune.go)
-	orcaHeads        orcaWorkerHeads         // transcripts that open with Orca's dispatch preamble (orcaworkers.go)
-	goneDirs         map[string]time.Time    // cwd -> newest mtime of a deleted transcript pruned from metas (dirsByUse)
-	bgScans          map[string]*bgScan      // transcript path -> incremental background-task scan
-	panePIDs         map[string]panePID      // pane -> its claude pid (machines without herdr's claude integration)
-	processSessions  map[string]string       // pane -> session its claude process last named (panes_bind.go)
-	codexPanePIDs    map[string]codexPanePID // pane -> its running codex pid (codex_terminal_modes.go)
-	paneSeen         map[string]time.Time    // claude pane without a host session id -> first seen (zero: there when node started)
-	modes            map[string]sessionModes // session id -> mode / effort set from the app (modes.go)
-	heldSends        heldSendLog             // messages outside Claudes held, by session (heldsend.go)
-	heldScans        heldScanCache           // memoized transcript-take verdicts for held records (held_scan_cache.go)
-	terms            map[string]*termStream  // session id -> its terminal streaming to the hub (terminal.go)
-	termOutput       localTermOutput         // local read-only sockets attached to a Hub watch
-	fulls            map[string]*fullClient  // client id -> a full herdr client running for the web (fullclient.go)
-	focus            focusState              // focus sync for the full views (focus.go)
-	listPolicy       sessionlist.Book
-	localTranscripts transcriptindex.LocalCache
-	boxDrafts        inputbox.DraftMemory       // pane -> the draft the box probe last found there (boxprobe.go)
-	checkpoints      checkpointTracker          // per-turn working-tree snapshots (checkpoint.go)
-	driving          map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
-	blockedAt        map[string]time.Time       // session id -> when host status first became blocked without clearing
-	dialogs          paneDialogs                // pane -> the dialog its last screen read showed (dialogstatus.go)
-	pluginAsks       pluginAsks                 // pane -> "Turn on the plugin …?" taken up there (claudeplugin_ask.go)
-	allowed          allowWatches               // session -> its pane, followed after an allow (allowwatch.go)
-	firstWait        sync.WaitGroup             // first messages being checked (firstprompt.go)
-	engLists         sync.WaitGroup             // new engines' session lists being built in the background (useEngine)
-	resumeWait       sync.WaitGroup             // herdr resume reports running in the background (herdrresume.go, hooksplugin.go)
-	lostFirst        lostPrompts                // session id -> why its first message did not go in (firstprompt.go)
-	workSent         workSent                   // Cursor / agy pane -> when a message last went in (worksent.go)
-	agyQueues        agy.QueueBook              // busy agy pane -> queued follow-up prompts and screen previews (agyqueue.go)
-	events           *herdrEvents               // herdr's event stream (herdrevents.go)
-	hostSig          map[string]*watcherSignals // change signals of the registered watcher hosts, by host kind (herdrevents.go)
-	claudeDirs       *machineops.ClaudeDirs     // Claude config directories, blocked Agent folders and process scan (machineops)
-	cfiles           claudeFiles                // every claude's sessions/<pid>.json as last parsed (claudefiles.go)
-	agySnapshots     *lru[string, *agyPaneSnapshot]
-	agySnapshotBytes int64
-	agyReadLocks     [32]sync.Mutex // per-conversation striped lock for agyRead (agypane.go), decoupled from pushLock
-	ttft             turnTTFTTracker
-	toolViews        toolViewTracker
+	searchMu            sync.Mutex              // one sessions.search scan per node at a time (sessions_search.go)
+	searchActive        *searchSlot             // the scan a new call cancels and replaces
+	gateClosedSince     time.Time               // when sessionListingPending was armed on this connection
+	gateDropLogAt       time.Time               // last rate-limited closed-gate drop log
+	gateDropCount       int                     // suppressed publishes since last closed-gate log
+	gateLoggedDrop      bool                    // whether a closed-gate drop was logged on this connection
+	sent                listpush.SentList       // the last sessions.changed as written, not written twice (resident/listpush)
+	inventory           listpush.Inventory      // published key, probe inventory and revisions (resident/listpush)
+	orcaHeads           orcaWorkerHeads         // transcripts that open with Orca's dispatch preamble (orcaworkers.go)
+	panePIDs            map[string]panePID      // pane -> its claude pid (machines without herdr's claude integration)
+	processSessions     map[string]string       // pane -> session its claude process last named (panes_bind.go)
+	codexPanePIDs       map[string]codexPanePID // pane -> its running codex pid (codex_terminal_modes.go)
+	paneSeen            map[string]time.Time    // claude pane without a host session id -> first seen (zero: there when node started)
+	modes               map[string]sessionModes // session id -> mode / effort set from the app (modes.go)
+	heldSends           heldSendLog             // messages outside Claudes held, by session (heldsend.go)
+	heldScans           heldScanCache           // memoized transcript-take verdicts for held records (held_scan_cache.go)
+	terms               map[string]*termStream  // session id -> its terminal streaming to the hub (terminal.go)
+	termOutput          localTermOutput         // local read-only sockets attached to a Hub watch
+	fulls               map[string]*fullClient  // client id -> a full herdr client running for the web (fullclient.go)
+	focus               focusState              // focus sync for the full views (focus.go)
+	listPolicy          sessionlist.Book
+	localTranscripts    transcriptindex.LocalCache
+	transcriptMetaCache transcriptindex.MetaCache[quickMeta, *bgScan]
+	boxDrafts           inputbox.DraftMemory       // pane -> the draft the box probe last found there (boxprobe.go)
+	checkpoints         checkpointTracker          // per-turn working-tree snapshots (checkpoint.go)
+	driving             map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
+	blockedAt           map[string]time.Time       // session id -> when host status first became blocked without clearing
+	dialogs             paneDialogs                // pane -> the dialog its last screen read showed (dialogstatus.go)
+	pluginAsks          pluginAsks                 // pane -> "Turn on the plugin …?" taken up there (claudeplugin_ask.go)
+	allowed             allowWatches               // session -> its pane, followed after an allow (allowwatch.go)
+	firstWait           sync.WaitGroup             // first messages being checked (firstprompt.go)
+	engLists            sync.WaitGroup             // new engines' session lists being built in the background (useEngine)
+	resumeWait          sync.WaitGroup             // herdr resume reports running in the background (herdrresume.go, hooksplugin.go)
+	lostFirst           lostPrompts                // session id -> why its first message did not go in (firstprompt.go)
+	workSent            workSent                   // Cursor / agy pane -> when a message last went in (worksent.go)
+	agyQueues           agy.QueueBook              // busy agy pane -> queued follow-up prompts and screen previews (agyqueue.go)
+	events              *herdrEvents               // herdr's event stream (herdrevents.go)
+	hostSig             map[string]*watcherSignals // change signals of the registered watcher hosts, by host kind (herdrevents.go)
+	claudeDirs          *machineops.ClaudeDirs     // Claude config directories, blocked Agent folders and process scan (machineops)
+	cfiles              claudeFiles                // every claude's sessions/<pid>.json as last parsed (claudefiles.go)
+	agySnapshots        *lru[string, *agyPaneSnapshot]
+	agySnapshotBytes    int64
+	agyReadLocks        [32]sync.Mutex // per-conversation striped lock for agyRead (agypane.go), decoupled from pushLock
+	ttft                turnTTFTTracker
+	toolViews           toolViewTracker
 	// foldGrants is the node-local "session × original tool name" grant table
 	// for folded meta-tool cards (#23568); persisted to fold-grants.json when dir is set.
 	foldGrants       nodekit.FoldGrantTable
@@ -701,8 +699,6 @@ func New(version string, args ...any) (*Node, error) {
 		logger:  log.New(errreport.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix),
 		watches: map[string]*watch{},
 
-		metas:    map[string]quickMeta{},
-		bgScans:  map[string]*bgScan{},
 		panePIDs: map[string]panePID{},
 		modes:    map[string]sessionModes{},
 		driving:  map[string]bool{},

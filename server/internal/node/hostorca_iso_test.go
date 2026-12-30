@@ -451,8 +451,7 @@ func (o *orcaIso) node(t *testing.T, companion ...proto.Session) *Node {
 	n.eng.name = proto.EngineOrca
 	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.runtimes = newRuntimeRegistry()
 	c := n.runtimes.add(nil)
 	readyAs(c, agyAgent, "")

@@ -17,7 +17,7 @@ import (
 
 func TestBackgroundAgentStop(t *testing.T) {
 	n, parent, dir := subagentTree(t)
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.Scans().Replace(map[string]*bgScan{})
 	path := n.localTranscripts.Paths().Path(parent)
 	writeSubagent(t, dir, "child", `{"toolUseId":"start","requestShape":"background"}`, time.Minute)
 	writeFile(t, path, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Agent","id":"start","input":{}}]}}

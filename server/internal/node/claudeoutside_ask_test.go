@@ -294,12 +294,12 @@ func TestOutsideAskWithinMetaMinIntervalKeepsApprove(t *testing.T) {
 	inbox := newFakeInbox(t, p)
 	writeOutsideClaude(t, home, sidA, "claude-desktop-3p", "busy", inbox, nil)
 
-	// Warm n.metas within metaMinInterval with m.tool == "".
+	// Warm n.transcriptMetaCache.Metas().Snapshot() within metaMinInterval with m.tool == "".
 	if s := byID(listSessions(t, n))[sidA]; s.Capabilities == nil || s.Capabilities.Approve {
 		t.Fatalf("busy warm-up: caps=%+v, want Approve=false", s.Capabilities)
 	}
 
-	// Immediately append AskUserQuestion and flip to waiting without clearing n.metas.
+	// Immediately append AskUserQuestion and flip to waiting without clearing n.transcriptMetaCache.Metas().Snapshot().
 	appendLines(t, p, askCall(sidA, "toolu_cached", `{"questions":[{"question":"Proceed?","header":"Confirm","options":[{"label":"Yes"},{"label":"No"}],"multiSelect":false}]}`))
 	writeOutsideClaude(t, home, sidA, "claude-desktop-3p", "waiting", inbox, nil)
 

@@ -43,7 +43,7 @@ func writeClaudeTranscript(t *testing.T, dir, id, prompt string, added []string,
 // platform runs do not crowd the user's out of the newest 80, and without filters everything is listed again.
 func TestAgentFiltersLeaveClaudeRunsOut(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(n.home, ".claude", "projects", "-src-app")
 	_ = os.MkdirAll(dir, 0o700)
 	bundle := filepath.Join(n.home, ".bot", "skill-bundles", "v5", "abc")

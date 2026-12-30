@@ -78,7 +78,7 @@ func TestAssistantHistoryIncludesArchivedCodexAssistant(t *testing.T) {
 // history window whatever their age, with the Assistant mark.
 func TestAssistantHistoryListsClaudeAssistantTranscripts(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(n.home, ".claude", "projects", projectName(identity.AssistantDir(n.home)))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestAssistantHistoryListsClaudeAssistantTranscripts(t *testing.T) {
 	writeHistoryTranscript(t, dir, id+"3", "Before the window", since.Add(-time.Second))
 
 	ans := historyCall(t, n, map[string]any{"assistant": true, "since": since.Format(time.RFC3339Nano), "limit": 200})
-	if _, stale := n.metas[filepath.Join(dir, id+"3.jsonl")]; stale || len(ans.Rows) != 2 ||
+	if _, stale := n.transcriptMetaCache.Metas().Get(filepath.Join(dir, id+"3.jsonl")); stale || len(ans.Rows) != 2 ||
 		ans.Rows[0].Session.SessionID != id+"2" || ans.Rows[1].Session.SessionID != id {
 		t.Fatalf("read stale metadata=%v, history=%+v", stale, ans.Rows)
 	}

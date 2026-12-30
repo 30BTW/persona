@@ -46,8 +46,7 @@ func TestLiveFirstPrompt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n, home := testNode(t)
 			n.dir = filepath.Join(home, ".persona")
-			n.metas = map[string]quickMeta{}
-			n.bgScans = map[string]*bgScan{}
+			n.transcriptMetaCache.ClearMetaAndScans()
 			n.logger = log.New(os.Stdout, "", 0)
 			cwd := mkdir(t, filepath.Join(home, "project"))
 			config := mkdir(t, filepath.Join(home, "claude-test"))

@@ -169,7 +169,7 @@ func (n *Node) ultracodeMetaIn(id string, pass *listRound) quickMeta {
 
 func (n *Node) bgUltracode(path string) (*bool, time.Time) {
 	n.mu.Lock()
-	sc := n.bgScans[path]
+	sc := n.transcriptMetaCache.Scans().Value(path)
 	n.mu.Unlock()
 	if sc == nil {
 		return nil, time.Time{}

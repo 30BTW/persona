@@ -50,9 +50,9 @@ func traexHistoryRevisionSession(t *testing.T, n *Node, id, last string) proto.S
 	// Model the next summary poll without sleeping through the list's existing metadata throttle.
 	p := n.codexAppHistoryFile(codexSource{home: n.traexHome(), thread: id})
 	n.mu.Lock()
-	if m, ok := n.metas[p]; ok {
+	if m, ok := n.transcriptMetaCache.Metas().Get(p); ok {
 		m.readAt = time.Time{}
-		n.metas[p] = m
+		n.transcriptMetaCache.Metas().Put(p, m)
 	}
 	n.mu.Unlock()
 	for _, s := range n.traexSessionsIn(map[string]bool{}, nil) {

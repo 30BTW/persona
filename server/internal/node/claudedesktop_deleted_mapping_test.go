@@ -25,7 +25,7 @@ func TestDesktopDeletedOnlyEntryHidesObservedTranscripts(t *testing.T) {
 		local   = "86730000-0000-4000-8000-000000000101"
 	)
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestDesktopLocalMarkerWithoutObservedEntryDoesNotHide(t *testing.T) {
 		local        = "86730000-0000-4000-8000-000000000111"
 	)
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

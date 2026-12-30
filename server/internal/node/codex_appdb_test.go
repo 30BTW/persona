@@ -50,9 +50,9 @@ func TestCodexHistoryAsksAfterUserReply(test *testing.T) {
 					test.Fatalf("append rollout: write %v, close %v", writeErr, err)
 				}
 				node.mu.Lock()
-				if meta, ok := node.metas[path]; ok {
+				if meta, ok := node.transcriptMetaCache.Metas().Get(path); ok {
 					meta.readAt = time.Time{}
-					node.metas[path] = meta
+					node.transcriptMetaCache.Metas().Put(path, meta)
 				}
 				node.mu.Unlock()
 			}

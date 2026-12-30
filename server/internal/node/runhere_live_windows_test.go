@@ -256,8 +256,7 @@ func newRunHereNode(t *testing.T, dir, bin string, c *herdr.Client) *Node {
 	n.shellSettled, n.readyPoll = false, 0 // the production waits for the shell and for claude
 	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	ctx, cancel := context.WithCancel(context.Background())
 	n.firstPromptParent = ctx
 	t.Cleanup(n.engLists.Wait)

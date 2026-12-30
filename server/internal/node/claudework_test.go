@@ -33,7 +33,7 @@ func TestClaudeStatusOverTheHost(t *testing.T) {
 		// Claude Code's metadata, rewritten in place while it is idle: no time of its own
 		title = `{"type":"ai-title","aiTitle":"fix the bug","sessionId":"x"}`
 	)
-	n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	now := time.Now()
 	for i, tc := range []struct {
 		name   string
@@ -96,7 +96,7 @@ func TestClaudeStatusOverTheHost(t *testing.T) {
 // node), not only the list.
 func TestAgentCarriesClaudeStatus(t *testing.T) {
 	id := "00000099-0000-4000-8000-000000000000"
-	n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{},
+	n := &Node{
 		panes: panes.SeededForTest(nil, map[string]host.Agent{id: {Agent: "claude", AgentStatus: proto.StatusDone, RawTitle: "◓ fix"}}, nil)}
 	if a, ok := n.agent(id); !ok || a.AgentStatus != proto.StatusWorking {
 		t.Fatalf("agent: %+v %v, want working", a, ok)
@@ -147,7 +147,7 @@ func TestIdleCompactionIsNoTurn(t *testing.T) {
 		if err := os.Chtimes(p, now, now); err != nil { // the metadata, rewritten just now
 			t.Fatal(err)
 		}
-		n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		n := &Node{}
 		n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
 		return n, id
 	}
@@ -210,7 +210,7 @@ func TestPeerMessageStartsATurn(t *testing.T) {
 		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		n := &Node{}
 		n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
 		st, err := os.Stat(p)
 		if err != nil {

@@ -268,7 +268,8 @@ func TestGateProxyHealthAddressesStandForTheThreadOnceItStarts(t *testing.T) {
 	if code, _ := send(t, "POST", url, `{"text":"hi"}`); code != http.StatusForbidden {
 		t.Fatalf("a write before the thread exists: %d", code)
 	}
-	r.n.modes, r.n.metas, r.n.bgScans = map[string]sessionModes{}, map[string]quickMeta{}, map[string]*bgScan{}
+	r.n.modes = map[string]sessionModes{}
+	r.n.transcriptMetaCache.ClearMetaAndScans()
 	p, c, f := newFakeCodexNaming(t, r.n, cwd, agentexec.CodexLink{}, name)
 	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread, "path": ""}}
 	if err := r.n.openAssistantCodex(context.Background(), c, "", cwd, false); err != nil {
@@ -381,7 +382,8 @@ func TestGateProxyHealthNewCodexConversationGoesOnceAfterTheCard(t *testing.T) {
 			cwd := filepath.Join(r.state, identity.SpaceHealth)
 			r.skillIn(cwd)
 			r.n.mu.Lock()
-			r.n.modes, r.n.metas, r.n.bgScans = map[string]sessionModes{}, map[string]quickMeta{}, map[string]*bgScan{}
+			r.n.modes = map[string]sessionModes{}
+			r.n.transcriptMetaCache.ClearMetaAndScans()
 			r.n.mu.Unlock()
 			p, err := r.n.spawnCodex(cwd, "codex", tc.spare, "")
 			if err != nil {

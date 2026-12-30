@@ -142,8 +142,7 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 		n.claudeTiming = claude.DefaultPaneTiming()
 		n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
 		n.localTranscripts.Files().Replace(map[string]*transcript.File{})
-		n.metas = map[string]quickMeta{}
-		n.bgScans = map[string]*bgScan{}
+		n.transcriptMetaCache.ClearMetaAndScans()
 		ctx, cancel := context.WithCancel(context.Background())
 		n.firstPromptParent = ctx
 		t.Cleanup(n.resumeWait.Wait)

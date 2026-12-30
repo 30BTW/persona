@@ -19,7 +19,7 @@ func TestContextRestartRecommendation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	add := func(rows ...string) {
 		t.Helper()
 		for _, row := range rows {
@@ -97,7 +97,7 @@ func TestContextRestartRecommendationCodex(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		n := &Node{}
 		m := n.meta(path, st)
 		if m.contextRestartRecommended != want {
 			t.Fatalf("Codex context restart: got %v, want %v", m.contextRestartRecommended, want)

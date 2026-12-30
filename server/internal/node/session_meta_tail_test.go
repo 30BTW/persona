@@ -13,7 +13,7 @@ import (
 // is listed as used a minute ago, not when it was started.
 func TestOfflineRowIsLastUsedAtItsLastExchange(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	const id = "dddddddd-0000-0000-0000-00000000a001"
 	now := time.Now().UTC().Truncate(time.Second)
 	started, last := now.Add(-72*time.Hour), now.Add(-time.Minute)

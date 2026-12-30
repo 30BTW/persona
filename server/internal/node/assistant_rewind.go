@@ -344,7 +344,7 @@ func (n *Node) prepareClaudePendingRewind(ctx context.Context, id string, p *nod
 			}
 			n.mu.Lock()
 			n.localTranscripts.Paths().Delete(id)
-			delete(n.metas, origPath)
+			n.transcriptMetaCache.Metas().Delete(origPath)
 			n.localTranscripts.Files().Delete(id)
 			n.mu.Unlock()
 			forgetOfflineScan()
@@ -381,11 +381,11 @@ func (n *Node) applyPersistedRewind(id string, f *transcript.File) {
 	if st.restoreRewound(f) {
 		path := f.Where()
 		n.mu.Lock()
-		m := n.metas[path]
+		m := n.transcriptMetaCache.Metas().Value(path)
 		m.rewound = f.RewoundLines()
 		m.mtime = time.Time{}
 		m.readAt = time.Time{}
-		n.metas[path] = m
+		n.transcriptMetaCache.Metas().Put(path, m)
 		n.mu.Unlock()
 	}
 }
@@ -425,7 +425,7 @@ func (n *Node) claudeAssistantRewindSupported(id, cwd string, st sessionState, p
 	if version == "" {
 		if path := n.transcriptPathIn(id, pass); path != "" {
 			n.mu.Lock()
-			version = n.metas[path].version
+			version = n.transcriptMetaCache.Metas().Value(path).version
 			n.mu.Unlock()
 		}
 	}

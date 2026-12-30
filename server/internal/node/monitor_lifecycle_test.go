@@ -14,7 +14,7 @@ import (
 
 func TestBackgroundMonitorEventsAndLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "monitor.jsonl")
-	n := &Node{bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	started := time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
 	appendRecord := func(record map[string]any) {
 		t.Helper()

@@ -19,7 +19,7 @@ import (
 // the page stays empty, as for one that has not written its first line yet (TestItemsOfStartingSession).
 func TestItemsOfALiveClaudeWhoseTranscriptIsNeverFound(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{} // the transcript that turns up is read in full
+	n.transcriptMetaCache.ClearMetaAndScans() // the transcript that turns up is read in full
 	const (
 		working = "11111111-2222-3333-4444-555555550001"
 		done    = "11111111-2222-3333-4444-555555550002"

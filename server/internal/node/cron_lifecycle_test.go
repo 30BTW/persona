@@ -64,7 +64,7 @@ func TestBackgroundTasksOneShotCronLifecycle(t *testing.T) {
 	next := now.Add(time.Hour)
 	const cron = "*/15 * * * *"
 	oneShotNodeWrite(t, path, oneShotNodeCall(now.Add(-time.Minute), "job-a", cron), oneShotNodeResult(now.Add(-time.Minute+time.Second), "job-a", next))
-	n := &Node{bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	_, loop, _, pending := n.backgroundTasks(path)
 	if pending || loop == nil || loop.Kind != "wakeup" || loop.Cron != cron || loop.NextAt.UnixMilli() != next.UnixMilli() {
 		t.Fatalf("incremental scan loop = %+v, pending=%v", loop, pending)
@@ -85,7 +85,7 @@ func TestBackgroundTasksExpiresOneShotCron(t *testing.T) {
 	oneShotNodeWrite(t, path,
 		oneShotNodeCall(now.Add(-20*time.Minute), "job-old", "*/15 * * * *"),
 		oneShotNodeResult(now.Add(-20*time.Minute+time.Second), "job-old", now.Add(-16*time.Minute)))
-	n := &Node{bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	if _, loop, _, _ := n.backgroundTasks(path); loop != nil {
 		t.Fatalf("overdue one-shot wake survived the background scan: %+v", loop)
 	}
@@ -101,10 +101,11 @@ func TestMetaExpiresCachedLoopWithoutFileChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	n := &Node{metas: map[string]quickMeta{path: {
+	n := &Node{}
+	n.transcriptMetaCache.Metas().Replace(map[string]quickMeta{path: {
 		size: st.Size(), mtime: st.ModTime(), readAt: now.Add(-time.Hour),
 		loop: &proto.LoopInfo{Kind: "wakeup", NextAt: now.Add(-16 * time.Minute)},
-	}}}
+	}})
 	if got := n.meta(path, st); got.loop != nil {
 		t.Fatalf("unchanged-file cache kept an overdue wake: %+v", got.loop)
 	}

@@ -44,8 +44,7 @@ func terminalRewindNode(t *testing.T, sim *claudeSim, lines []string) (*Node, st
 	n := rewindNode(t, sim, "claude", proto.StatusDone)
 	seedLiveAgents(n, map[string]host.Agent{terminalRewindID: {Agent: "claude", PaneID: "w1:p1", Cwd: "/work/repo", AgentStatus: proto.StatusDone}})
 	n.localTranscripts.Paths().Replace(map[string]string{terminalRewindID: p}, nil)
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
 	n.watches = map[string]*watch{}
 	row := func() proto.Session {
@@ -158,9 +157,9 @@ func TestTerminalRewindUndoneWhenClaudeGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	m := n.metas[p]
+	m := n.transcriptMetaCache.Metas().Value(p)
 	m.readAt = time.Time{} // not the few seconds a growing file's row may lag (metaMinInterval)
-	n.metas[p] = m
+	n.transcriptMetaCache.Metas().Put(p, m)
 	n.mu.Unlock()
 	var s proto.Session
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {

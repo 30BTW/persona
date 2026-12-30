@@ -33,15 +33,15 @@ func (n *Node) toolLoopOfIn(id string, pass *listRound) *proto.ToolLoop {
 		return nil
 	}
 	n.mu.Lock()
-	m := n.metas[path]
+	m := n.transcriptMetaCache.Metas().Value(path)
 	n.mu.Unlock()
 	if m.toolLoop.size != st.Size() || !m.toolLoop.mtime.Equal(st.ModTime()) {
 		updated := readToolLoop(path, st, m)
 		n.mu.Lock()
-		current := n.metas[path]
+		current := n.transcriptMetaCache.Metas().Value(path)
 		if current.toolLoop.size == m.toolLoop.size && current.toolLoop.mtime.Equal(m.toolLoop.mtime) {
 			current.toolLoop = updated.toolLoop
-			n.metas[path] = current
+			n.transcriptMetaCache.Metas().Put(path, current)
 		}
 		m = current
 		n.mu.Unlock()

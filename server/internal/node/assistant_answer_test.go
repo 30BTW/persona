@@ -18,7 +18,7 @@ import (
 func TestAssistantRowSaysTheTurnsAnswerFromItsFirstWords(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	report := "今天的进展：第一项已经合并，" + strings.Repeat("第二项在等 CI，第三项需要你决定是否上线。", 12)
 	dir := filepath.Join(n.home, ".claude", "projects", n.assistantProject())
@@ -51,7 +51,7 @@ func TestAssistantRowSaysTheTurnsAnswerFromItsFirstWords(t *testing.T) {
 
 func TestAssistantRowOmitsProgressBeforeCompleteReply(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	const update = "I've found the report builder at `internal/example/status_report_builder.go`. I'll compare its input with the results from the latest release checks."
 	const final = "Both release checks passed. The report includes the expected results for the build and upload, and no follow-up is required."
 	quoted, err := json.Marshal(update)

@@ -38,8 +38,7 @@ func TestManagedCodexToolProgress(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, home := testNode(t)
-			n.metas = map[string]quickMeta{}
-			n.bgScans = map[string]*bgScan{}
+			n.transcriptMetaCache.ClearMetaAndScans()
 			lines := append([]string{event("task_started"), prompt, tool}, tc.extra...)
 			writeRollout(t, home, id, home, base, base.Add(time.Hour), lines...)
 			n.localTranscripts.Paths().SetNow(id, filepath.Join(home, ".codex", "sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl"))
@@ -66,8 +65,7 @@ func TestManagedCodexToolProgress(t *testing.T) {
 
 func TestManagedClaudeToolResultKeepsCallTime(t *testing.T) {
 	n, home := testNode(t)
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	const id = "aaaaaaaa-0000-0000-0000-000000000130"
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	n.localTranscripts.Paths().SetNow(id, writeTranscript(t, home, home, id, base.Add(time.Hour),

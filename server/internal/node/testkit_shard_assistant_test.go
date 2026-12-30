@@ -822,8 +822,7 @@ const testToneCard = "<tone-card name=\"Short\">\nKey points first, no greetings
 
 func assistantNode(t *testing.T) *Node {
 	t.Helper()
-	return &Node{home: t.TempDir(), panes: boundPanes(nil), state: &stateFile{Sessions: map[string]sessionState{}}, logger: log.New(io.Discard, "", 0),
-		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}} // a model recovery reads the transcript's meta (#10277)
+	return &Node{home: t.TempDir(), panes: boundPanes(nil), state: &stateFile{Sessions: map[string]sessionState{}}, logger: log.New(io.Discard, "", 0)} // a model recovery reads the transcript's meta (#10277)
 }
 
 // tasksHub stands in for the hub's copy of the session state: what a node writes (state.put) is what the next
@@ -904,7 +903,7 @@ func scopedTestNode(t *testing.T) *Node {
 	n, home := testNode(t)
 	n.dir = filepath.Join(home, "work-node")
 	n.logger = log.New(io.Discard, "", 0)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	scope := filepath.Join(n.dir, "assistant-m-work")
 	claude, codex := filepath.Join(n.dir, "claude"), filepath.Join(n.dir, "codex")
 	for _, p := range []string{scope, claude, codex} {

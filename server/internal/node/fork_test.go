@@ -27,7 +27,7 @@ const forkLines = `{"type":"user","uuid":"u1","sessionId":"S","message":{"role":
 func forkFixture(t *testing.T) (*Node, string, string) {
 	t.Helper()
 	n, home := testNode(t)
-	n.bgScans, n.metas = map[string]*bgScan{}, map[string]quickMeta{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-work")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

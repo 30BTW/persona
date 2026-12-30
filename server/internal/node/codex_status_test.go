@@ -195,9 +195,6 @@ func TestCodexStaleBlockedClearedByActiveRollout(t *testing.T) {
 		state:   &stateFile{},
 		codices: newCodexRegistry(),
 		panes:   panes.SeededForTest(nil, map[string]host.Agent{sid: {Agent: "codex", PaneID: "w2:p4", Cwd: dir, AgentStatus: proto.StatusBlocked, Attention: "waiting"}}, nil),
-
-		metas:   map[string]quickMeta{},
-		bgScans: map[string]*bgScan{},
 	}
 
 	n.localTranscripts.Paths().Replace(map[string]string{sid: rollout}, nil)
@@ -235,7 +232,7 @@ func TestCodexStaleBlockedClearedByActiveRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	delete(n.metas, rollout)
+	n.transcriptMetaCache.Metas().Delete(rollout)
 	n.blockedAt[sid] = now.Add(-15 * time.Second)
 	n.mu.Unlock()
 	if row := paneRow(t, n, sid); row.Status != proto.StatusBlocked {
@@ -252,7 +249,7 @@ func TestCodexStaleBlockedClearedByActiveRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	delete(n.metas, rollout)
+	n.transcriptMetaCache.Metas().Delete(rollout)
 	n.blockedAt[sid] = now.Add(-25 * time.Second)
 	n.mu.Unlock()
 	if row := paneRow(t, n, sid); row.Status != proto.StatusBlocked {
@@ -285,9 +282,6 @@ func TestCodexVisibleApprovalWithQuestionHistoryAndActivityKeepsBlocked(t *testi
 		state:   &stateFile{},
 		codices: newCodexRegistry(),
 		panes:   panes.SeededForTest(nil, map[string]host.Agent{sid: {Agent: "codex", PaneID: "w2:p4", Cwd: dir, AgentStatus: proto.StatusBlocked, Attention: "waiting"}}, nil),
-
-		metas:   map[string]quickMeta{},
-		bgScans: map[string]*bgScan{},
 		blockedAt: map[string]time.Time{
 			sid: now.Add(-25 * time.Second),
 		},

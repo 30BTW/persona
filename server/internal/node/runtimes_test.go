@@ -739,8 +739,7 @@ func testRuntimeStartForwardsAgyImageOnlyPrompt(t *testing.T, runtimeID string) 
 func TestPollAgentsPublishesWithoutHerdr(t *testing.T) {
 	n, hub := runtimeNode(t)
 	n.events = newHerdrEvents()
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.panePIDs = map[string]panePID{}
 	n.modes = map[string]sessionModes{}
 	n.driving = map[string]bool{}

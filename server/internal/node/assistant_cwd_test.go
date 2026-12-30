@@ -83,7 +83,7 @@ func TestQuickMetaKeepsAnAssistantConversationWhereItStarted(t *testing.T) {
 func TestMetaWithoutAHeadGoesByTheAssistantProject(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	write := func(project, id, start, later string) string {
 		dir := filepath.Join(n.home, ".claude", "projects", project)
@@ -225,7 +225,7 @@ func TestOfflineAssistantConversationIsListedWhereItStarted(t *testing.T) {
 func TestStartRecordPlacesARowAtRest(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.state = newState()
 	realHome := filepath.Join(n.home, "real")
 	link := filepath.Join(n.home, "link")

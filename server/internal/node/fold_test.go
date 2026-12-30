@@ -117,7 +117,7 @@ func TestCodexTurnOverOverridesWorking(t *testing.T) {
 		}
 		return p
 	}
-	n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+	n := &Node{}
 	now := time.Now()
 	for _, tc := range []struct {
 		events []string

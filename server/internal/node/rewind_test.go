@@ -185,7 +185,7 @@ func TestRewindWaitsForALateRestoredPrompt(t *testing.T) {
 				}
 				n.localTranscripts.Files().Replace(map[string]*transcript.File{"s1": f})
 				n.watches = map[string]*watch{}
-				n.metas = map[string]quickMeta{}
+				n.transcriptMetaCache.Metas().Replace(map[string]quickMeta{})
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -525,7 +525,7 @@ func TestRewindLeavesTheRewoundTurnsOutOfTheTranscript(t *testing.T) {
 	if _, err := f.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{watches: map[string]*watch{}, metas: map[string]quickMeta{}}
+	n := &Node{watches: map[string]*watch{}}
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{"s1": f})
 	n.forgetRewound("s1", rewindOpts{Prompt: "二", Occurrence: 1})
 	items, _, span := f.Page(0, 100)
@@ -595,7 +595,8 @@ func TestSessionListRewindKeepsVisibleFailureWhenHiddenTurnSucceeded(t *testing.
 		n := rewindNode(t, sim, "claude", proto.StatusDone)
 		seedLiveAgents(n, map[string]host.Agent{id: n.panes.View().Agent("s1")})
 		n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
-		n.metas, n.bgScans, n.watches = map[string]quickMeta{}, map[string]*bgScan{}, map[string]*watch{}
+		n.transcriptMetaCache.ClearMetaAndScans()
+		n.watches = map[string]*watch{}
 		return n
 	}
 	lastText := func(n *Node) string {
@@ -718,7 +719,8 @@ func TestAppRewindLeavesTheRewoundTurnOutOfTheSessionList(t *testing.T) {
 			n := rewindNode(t, sim, "claude", proto.StatusIdle)
 			seedLiveAgents(n, map[string]host.Agent{id: n.panes.View().Agent("s1")})
 			n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
-			n.metas, n.bgScans, n.watches = map[string]quickMeta{}, map[string]*bgScan{}, map[string]*watch{}
+			n.transcriptMetaCache.ClearMetaAndScans()
+			n.watches = map[string]*watch{}
 			row := func() proto.Session {
 				t.Helper()
 				for _, s := range n.sessionList(context.Background(), false) {
@@ -774,7 +776,8 @@ func TestRewindOverALocalCommand(t *testing.T) {
 		n := rewindNode(t, sim, "claude", proto.StatusIdle)
 		seedLiveAgents(n, map[string]host.Agent{id: n.panes.View().Agent("s1")})
 		n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
-		n.metas, n.bgScans, n.watches = map[string]quickMeta{}, map[string]*bgScan{}, map[string]*watch{}
+		n.transcriptMetaCache.ClearMetaAndScans()
+		n.watches = map[string]*watch{}
 		return n, sim
 	}
 
@@ -866,7 +869,8 @@ func TestRewindTerminalByTargetItemID(t *testing.T) {
 		n := rewindNode(t, sim, "claude", proto.StatusIdle)
 		seedLiveAgents(n, map[string]host.Agent{id: n.panes.View().Agent("s1")})
 		n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
-		n.metas, n.bgScans, n.watches = map[string]quickMeta{}, map[string]*bgScan{}, map[string]*watch{}
+		n.transcriptMetaCache.ClearMetaAndScans()
+		n.watches = map[string]*watch{}
 		return n, sim
 	}
 

@@ -194,8 +194,7 @@ func TestLiveTerminalRewind(t *testing.T) {
 	t.Cleanup(func() { paneDialogEvery = old })
 	ctx := context.Background()
 	n := &Node{hosts: herdrHosts(herdr.New()), state: newState(),
-		panes: panes.SeededForTest(nil, map[string]host.Agent{id: {PaneID: pane, Agent: "claude", AgentStatus: "done"}}, nil),
-		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{},
+		panes:   panes.SeededForTest(nil, map[string]host.Agent{id: {PaneID: pane, Agent: "claude", AgentStatus: "done"}}, nil),
 		watches: map[string]*watch{}}
 	n.localTranscripts.Paths().Replace(map[string]string{id: path}, nil)
 	row := func() proto.Session {
@@ -311,9 +310,9 @@ func TestLiveTerminalRewind(t *testing.T) {
 		}
 	}
 	n.mu.Lock()
-	m := n.metas[path]
+	m := n.transcriptMetaCache.Metas().Value(path)
 	m.readAt = time.Time{}
-	n.metas[path] = m
+	n.transcriptMetaCache.Metas().Put(path, m)
 	n.mu.Unlock()
 	again := row()
 	items, _, span2 := f.Page(0, 1000)

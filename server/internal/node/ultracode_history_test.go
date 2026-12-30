@@ -54,7 +54,7 @@ func TestReadUltracodeHistoryUsesOnlyPreviousProcess(t *testing.T) {
 // A resume before the cold background scan finishes still notices that the old process had ultracode on.
 func TestUltracodeResumeRecoversLostFromLargeColdHistory(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	since := time.Now().Add(-time.Hour).UTC()
 	boundary := since.Add(30 * time.Minute)
 	path := filepath.Join(home, sidA+".jsonl")

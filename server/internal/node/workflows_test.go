@@ -161,7 +161,7 @@ func TestWorkflowStalled(t *testing.T) {
 // the session would be "Unread" without it).
 func TestWorkflowFromTranscript(t *testing.T) {
 	n, parent, sess := workflowSession(t)
-	n.bgScans, n.metas = map[string]*bgScan{}, map[string]quickMeta{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	writeRun(t, sess, "wf_t", `{"type":"started","agentId":"t1","label":"a","phase":"P"}`+"\n", map[string]string{"t1": "…"}, time.Second)
 	tp := n.localTranscripts.Paths().Path(parent)
 	launch := `"Workflow launched in background. Task ID: wt1\nSummary: s\nRun ID: wf_t\n"`
@@ -192,7 +192,7 @@ func TestWorkflowLongLaunchLine(t *testing.T) {
 	}{{"short", 1 << 10}, {"over 64 KiB", 70 << 10}, {"over the read buffer", 300 << 10}} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, parent, sess := workflowSession(t)
-			n.bgScans, n.metas = map[string]*bgScan{}, map[string]quickMeta{}
+			n.transcriptMetaCache.ClearMetaAndScans()
 			const run = "wf_0a1b2c3d-4e5"
 			writeRun(t, sess, run, `{"type":"started","agentId":"g1","label":"survey:a","phase":"Survey"}`+"\n", map[string]string{"g1": "…"}, time.Second)
 			script := filepath.Join(sess, "workflows", "scripts", "area-audit-"+run+".js")
@@ -216,7 +216,7 @@ func TestWorkflowLongLaunchLine(t *testing.T) {
 			}
 			list := func(n *Node) proto.Session {
 				n.mu.Lock()
-				n.metas = map[string]quickMeta{} // read again now, not after metaMinInterval
+				n.transcriptMetaCache.Metas().Replace(map[string]quickMeta{}) // read again now, not after metaMinInterval
 				n.mu.Unlock()
 				st, _ := os.Stat(tp)
 				s := proto.Session{SessionID: parent}
@@ -248,7 +248,7 @@ func TestWorkflowLongLaunchLine(t *testing.T) {
 			// A node that starts after the run ended reads the whole transcript, in the background when it is big.
 			defer func(v int64) { bgSyncLimit = v }(bgSyncLimit)
 			bgSyncLimit = 1 << 10
-			fresh := &Node{home: n.home, bgScans: map[string]*bgScan{}}
+			fresh := &Node{home: n.home}
 			fresh.localTranscripts.Paths().Replace(n.localTranscripts.Paths().Snapshot(), nil)
 			deadline := time.Now().Add(5 * time.Second)
 			poll := time.NewTicker(10 * time.Millisecond)

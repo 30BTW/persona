@@ -676,8 +676,7 @@ func codexTestNode(t testing.TB) *Node {
 	n, _ := testNode(t)
 
 	n.modes = map[string]sessionModes{}
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.logger = log.New(io.Discard, "", 0)
 	return n
 }

@@ -136,7 +136,7 @@ func TestClaudeDesktopCatalogAndRowsShareOriginalProject(t *testing.T) {
 	n, home := testNode(t)
 	home = realPath(home)
 	n.home = home
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	original, running := filepath.Join(home, "app"), filepath.Join(home, "worktree")
 	for _, dir := range []string{original, running} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

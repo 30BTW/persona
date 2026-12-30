@@ -22,7 +22,8 @@ import (
 func TestCodexPanesAreFoundByTheThreadInTheirTitle(t *testing.T) {
 	withCodexWaits(t)
 	n, home := testNode(t)
-	n.metas, n.bgScans, n.panePIDs = map[string]quickMeta{}, map[string]*bgScan{}, map[string]panePID{}
+	n.transcriptMetaCache.ClearMetaAndScans()
+	n.panePIDs = map[string]panePID{}
 	now := time.Now()
 	const (
 		oldThread  = "0a000000-0000-4000-8000-000000000001" // started 40 days ago, working now

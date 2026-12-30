@@ -15,7 +15,7 @@ import (
 
 func TestOfflineSessionHistoryMetadata(t *testing.T) {
 	n, profile := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	const id = "cccccccc-0000-0000-0000-000000000003"
 	activity := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	user, err := json.Marshal(map[string]any{
@@ -47,7 +47,7 @@ func TestOfflineSessionHistoryMetadata(t *testing.T) {
 
 func TestOfflineSessionHistoryActivity(t *testing.T) {
 	n, profile := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	const id = "cccccccc-0000-0000-0000-000000000004"
 	now := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
 	toolCall, err := json.Marshal(map[string]any{

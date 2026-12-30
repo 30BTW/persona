@@ -87,7 +87,7 @@ func (n *Node) refreshCodexAppHistoryCtx(ctx context.Context, id string) error {
 		return err
 	}
 	n.mu.Lock()
-	delete(n.metas, p)
+	n.transcriptMetaCache.Metas().Delete(p)
 	n.mu.Unlock()
 	live := map[string]codexAppThread{}
 	for id, row := range codexAppThreads(src.home) {

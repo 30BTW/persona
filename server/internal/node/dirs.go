@@ -18,12 +18,12 @@ func (n *Node) dirsByUse() map[string]time.Time {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	last := map[string]time.Time{}
-	for _, m := range n.metas {
+	for _, m := range n.transcriptMetaCache.Metas().Snapshot() {
 		if m.cwd != "" && m.mtime.After(last[m.cwd]) {
 			last[m.cwd] = m.mtime
 		}
 	}
-	for dir, at := range n.goneDirs { // transcripts pruned since they were deleted (meta_prune.go)
+	for dir, at := range n.transcriptMetaCache.GoneDirs().Snapshot() { // transcripts pruned since they were deleted (meta_prune.go)
 		if at.After(last[dir]) {
 			last[dir] = at
 		}

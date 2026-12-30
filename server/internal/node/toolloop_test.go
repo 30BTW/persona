@@ -19,7 +19,7 @@ func TestToolLoopIncrementalAndListPush(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{metas: map[string]quickMeta{}}
+	n := &Node{}
 	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	appendText := func(s string) {
 		t.Helper()
@@ -170,7 +170,7 @@ func TestToolLoopRetriesAfterReadFailure(t *testing.T) {
 			if err := os.WriteFile(path, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			n := &Node{metas: map[string]quickMeta{}}
+			n := &Node{}
 			n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 			var records [4]string
 			for i := range records {
@@ -189,8 +189,8 @@ func TestToolLoopRetriesAfterReadFailure(t *testing.T) {
 			if mode == "open failure" {
 				readPath += ".missing"
 			}
-			m := readToolLoop(readPath, toolLoopStaleInfo{FileInfo: st, size: st.Size() + 100}, n.metas[path])
-			n.metas[path] = m
+			m := readToolLoop(readPath, toolLoopStaleInfo{FileInfo: st, size: st.Size() + 100}, n.transcriptMetaCache.Metas().Value(path))
+			n.transcriptMetaCache.Metas().Put(path, m)
 			appendFile(t, path, records[3])
 			if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 				t.Fatalf("read failure lost the preceding calls: %+v", got)
@@ -204,7 +204,7 @@ func TestToolLoopLargeResultsIncremental(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{metas: map[string]quickMeta{}}
+	n := &Node{}
 	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	for i := 0; i < 4; i++ {
 		at := fmt.Sprintf("2026-01-01T00:00:0%dZ", i)
@@ -234,7 +234,7 @@ func TestToolLoopLargeTailAndRewrites(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{metas: map[string]quickMeta{}}
+	n := &Node{}
 	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 		t.Fatalf("tail missed large results: %+v", got)
@@ -263,7 +263,7 @@ func TestToolLoopSkipsOverlongPartialLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", toolLoopReadLimit+1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{metas: map[string]quickMeta{}}
+	n := &Node{}
 	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("unexpected candidate: %+v", got)
@@ -293,7 +293,7 @@ func TestToolLoopLargeGapDoesNotReuseOldCandidate(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{metas: map[string]quickMeta{}}
+	n := &Node{}
 	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {

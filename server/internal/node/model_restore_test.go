@@ -127,9 +127,9 @@ func (e *rsEnv) view(t *testing.T) proto.Session {
 		t.Fatal(err)
 	}
 	e.n.mu.Lock()
-	if m, ok := e.n.metas[e.path]; ok {
+	if m, ok := e.n.transcriptMetaCache.Metas().Get(e.path); ok {
 		m.readAt = time.Time{}
-		e.n.metas[e.path] = m
+		e.n.transcriptMetaCache.Metas().Put(e.path, m)
 	}
 	e.n.mu.Unlock()
 	m := e.n.meta(e.path, st)
@@ -599,7 +599,7 @@ func TestRestoreModelWhileScanPending(t *testing.T) {
 	blob := `{"type":"api-request-blob","content":"` + strings.Repeat("x", quickTail+1) + `"}`
 	e := newRestoreEnv(t, rsUser, rsRefusal, blob, rsNotFound)
 	e.n.mu.Lock()
-	e.n.bgScans[e.path] = &bgScan{pending: true} // the first read of a big transcript is running
+	e.n.transcriptMetaCache.Scans().Put(e.path, &bgScan{pending: true}) // the first read of a big transcript is running
 	e.n.mu.Unlock()
 	p, c := rsProc(rsID)
 	e.setProc(p)

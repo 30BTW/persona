@@ -111,7 +111,7 @@ func TestRoundForkInheritsAssistantIdentityAndStaysHidden(t *testing.T) {
 func TestScanOfflinePreservesAssistantDirWhenCwdDrifts(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, home := testNode(t)
-	n.bgScans, n.metas = map[string]*bgScan{}, map[string]quickMeta{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	const sid = "12345678-1234-4321-8765-123456789abc"
 	real, err := filepath.EvalSymlinks(home) // the home through its links, as Claude Code names the project
 	if err != nil {

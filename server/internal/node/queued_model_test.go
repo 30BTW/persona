@@ -91,7 +91,7 @@ func modelQueueFixture(t *testing.T, status string, record bool) (*Node, *modelQ
 	t.Helper()
 	n, home := testNode(t)
 	n.modes, n.driving = map[string]sessionModes{}, map[string]bool{}
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.hooks = newHookTurns()
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	f := &modelQueueHost{bareHost: bareHost{kind: host.Herdr}, agent: host.Agent{

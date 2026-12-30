@@ -39,7 +39,8 @@ func goalPlanLoopTranscript(cwd, prompt, condition, activeForm string, nextFire 
 func TestAssistantSessionsReportsGoal(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, proj := claudeHome(t)
-	n.metas, n.bgScans, n.state = map[string]quickMeta{}, map[string]*bgScan{}, newState()
+	n.transcriptMetaCache.ClearMetaAndScans()
+	n.state = newState()
 
 	const id = "11111111-1111-4111-8111-111111111111"
 	cwd := identity.AssistantDir(n.home)
@@ -64,7 +65,8 @@ func TestAssistantSessionsReportsGoal(t *testing.T) {
 func TestScanOfflineReportsGoal(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans, n.state = map[string]quickMeta{}, map[string]*bgScan{}, newState()
+	n.transcriptMetaCache.ClearMetaAndScans()
+	n.state = newState()
 
 	const id = "22222222-2222-4222-8222-222222222222"
 	cwd := identity.AssistantDir(n.home)

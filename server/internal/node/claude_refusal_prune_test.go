@@ -37,14 +37,14 @@ func TestHealClearsTheCaches(t *testing.T) {
 	n := assistantNode(t)
 	path := writePruneFile(t, append(refusalTurnLines("one"), pruningLine("summary", `"s":"x"`)))
 	n.localTranscripts.Paths().SetNow(pruneID, path)
-	n.metas[path] = quickMeta{}
+	n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	pruned, hasClean := n.healClaudeRefusalTranscript(pruneID)
 	if !pruned || hasClean {
 		t.Fatalf("pruned=%v hasClean=%v", pruned, hasClean)
 	}
 	n.mu.Lock()
 	_, _, _, hasPath := n.localTranscripts.Paths().Get(pruneID)
-	_, hasMeta := n.metas[path]
+	_, hasMeta := n.transcriptMetaCache.Metas().Get(path)
 	n.mu.Unlock()
 	if hasPath || hasMeta {
 		t.Fatalf("the caches still hold the removed transcript: path=%v meta=%v", hasPath, hasMeta)
@@ -59,13 +59,13 @@ func TestHealLeavesACleanSession(t *testing.T) {
 	n := assistantNode(t)
 	path := writePruneFile(t, cleanTurn("one"))
 	n.localTranscripts.Paths().SetNow(pruneID, path)
-	n.metas[path] = quickMeta{}
+	n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	if pruned, _ := n.healClaudeRefusalTranscript(pruneID); pruned {
 		t.Fatal("a clean session was pruned")
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if _, ok := n.metas[path]; !ok {
+	if _, ok := n.transcriptMetaCache.Metas().Get(path); !ok {
 		t.Fatal("a clean session's meta was cleared")
 	}
 	if n.localTranscripts.Paths().Path(pruneID) != path {
@@ -96,7 +96,7 @@ func TestAssistantSendHealsTheRefusalAndRestartsTheProcess(t *testing.T) {
 	}
 	f.n.mu.Lock()
 	f.n.localTranscripts.Paths().SetNow(id, path)
-	f.n.metas[path] = quickMeta{}
+	f.n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	f.n.mu.Unlock()
 	if _, err := f.n.assistantSend(context.Background(), id, "", "claude", "second", nil, "", "", cliExec()); err != nil {
 		t.Fatal(err)

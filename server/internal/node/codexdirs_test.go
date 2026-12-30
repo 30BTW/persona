@@ -31,8 +31,7 @@ func TestCodexInventoryReportWaitsForTheHubsInventory(t *testing.T) {
 		n.codices.scan = func() []codexProcess { return nil }
 		n.codices.checked = nil
 		n.logger = log.New(io.Discard, "", 0)
-		n.metas = map[string]quickMeta{}
-		n.bgScans = map[string]*bgScan{}
+		n.transcriptMetaCache.ClearMetaAndScans()
 		n.dir = filepath.Join(home, ".persona")
 		reports := make(chan proto.CodexConfig, 64)
 		n.codices.report = func(c proto.CodexConfig) { reports <- c }

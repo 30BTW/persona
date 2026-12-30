@@ -54,7 +54,7 @@ func TestClaudeNativeEnvironmentMembershipUsesProfileAndAccount(t *testing.T) {
 	n, home := testNode(t)
 	home = resolved(t, home) // as in TestClaudeNativeEnvironmentsWithoutSessions
 	n.home = home
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	first, second := useDesktopDirs(t)
 	original, running := filepath.Join(home, "original"), filepath.Join(home, "worktree")
 	for _, dir := range []string{original, running} {

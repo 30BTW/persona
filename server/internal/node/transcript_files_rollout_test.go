@@ -108,8 +108,7 @@ func TestTranscriptPathFollowsContinuationForRolloutAgent(t *testing.T) {
 func TestSessionListOfParkedRolloutRowsReadsProjectsOnce(t *testing.T) {
 	n, home := testNode(t)
 	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{})
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	writeTranscript(t, home, "/work/other", "0e000000-0000-4000-8000-0000000000e0", time.Now())
 	ids := make([]string, 0, 200)
 	for i := range 200 {

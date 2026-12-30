@@ -24,8 +24,7 @@ func TestSessionListIdleClaudeSharesListPass(t *testing.T) {
 	home := t.TempDir()
 	usageTempRootsAre(t, home)
 	n := &Node{
-		home: home, dir: t.TempDir(), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, panePIDs: map[string]panePID{},
+		home: home, dir: t.TempDir(), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), panePIDs: map[string]panePID{},
 		modes: map[string]sessionModes{}, driving: map[string]bool{},
 		hooks: newHookTurns(), runtimes: newRuntimeRegistry(), state: &stateFile{Sessions: map[string]sessionState{}},
 	}

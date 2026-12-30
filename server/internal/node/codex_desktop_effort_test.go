@@ -115,7 +115,7 @@ func TestCodexAppChatEffortIsSetInTheOwningWindowForItsNextTurn(t *testing.T) {
 	at := time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)
 	appendLines(t, rollout, `{"timestamp":"`+at+`","type":"turn_context","payload":{"model":"gpt-x","effort":"low"}}`)
 	n.mu.Lock()
-	clear(n.metas) // read again now, not after metaMinInterval
+	n.transcriptMetaCache.Metas().Clear() // read again now, not after metaMinInterval
 	n.mu.Unlock()
 	if s := appChatRow(t, n); s.Effort != "low" {
 		t.Fatalf("after a later turn the row shows %q, want the turn's", s.Effort)
@@ -221,7 +221,7 @@ func TestCodexAppChatSwitchesModelAndEffort(t *testing.T) {
 	at := time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)
 	appendLines(t, rollout, `{"timestamp":"`+at+`","type":"turn_context","payload":{"model":"gpt-x"}}`)
 	n.mu.Lock()
-	clear(n.metas)
+	n.transcriptMetaCache.Metas().Clear()
 	n.mu.Unlock()
 	if s := appChatRow(t, n); s.Model != "gpt-x" {
 		t.Fatalf("after later turn_context model=%q, want gpt-x", s.Model)
@@ -479,7 +479,7 @@ func TestCodexAppModelSwitchReconcilesEffortAfterNoEffortModel(t *testing.T) {
 	at := time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano)
 	appendLines(t, rollout, `{"timestamp":"`+at+`","type":"turn_context","payload":{"model":"gpt-x","effort":"high"}}`)
 	n.mu.Lock()
-	clear(n.metas)
+	n.transcriptMetaCache.Metas().Clear()
 	n.mu.Unlock()
 	bus.mu.Lock()
 	bus.effort = nil

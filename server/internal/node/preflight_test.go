@@ -439,11 +439,11 @@ func TestDoctorRunsThePreflightOnce(t *testing.T) {
 func TestNodeWorkDirs(t *testing.T) {
 	e := newDoctorEnv(t)
 	now := time.Now()
-	e.n.metas = map[string]quickMeta{
+	e.n.transcriptMetaCache.Metas().Replace(map[string]quickMeta{
 		"/p/a/1.jsonl": {cwd: "/w/a", mtime: now.Add(-time.Hour)},
 		"/p/a/2.jsonl": {cwd: "/w/a", mtime: now},
 		"/p/b/1.jsonl": {cwd: "/w/b", mtime: now.Add(-time.Minute)},
-	}
+	})
 	got := e.n.workDirs(3)
 	if len(got) != 3 || got[1] != "/w/a" || got[2] != "/w/b" || !strings.HasSuffix(got[0], "assistant") {
 		t.Errorf("%q", got)

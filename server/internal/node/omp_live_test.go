@@ -33,8 +33,7 @@ func TestOmpLiveAttachesToHerdrAndRuntime(t *testing.T) {
 	n.dir = filepath.Join(home, ".persona")
 	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
-	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.claudeDirs, n.codices = newTestClaudeDirs(n), newCodexRegistry()
 	testSetScan(n, func() map[int]claude.ProcEnv { return nil }) // only the explicitly attached herdr, not unrelated processes
 	n.logger = log.New(io.Discard, "", 0)

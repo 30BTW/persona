@@ -55,7 +55,7 @@ func TestHookBashOfAnOrdinaryAgentSkipsTheCardWork(t *testing.T) {
 		t.Fatalf("an ordinary agent's Bash got a decision: %v, %v", out, err)
 	}
 	n.mu.Lock()
-	_, read := n.metas[path]
+	_, read := n.transcriptMetaCache.Metas().Get(path)
 	n.mu.Unlock()
 	if read {
 		t.Fatal("read the transcript's meta for a card that is never shown")
@@ -76,7 +76,7 @@ func BenchmarkHookBashOrdinaryAgent(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		n.mu.Lock()
-		delete(n.metas, path)
+		n.transcriptMetaCache.Metas().Delete(path)
 		n.mu.Unlock()
 		if out, _ := n.handleHook(context.Background(), sockRequest{Kind: "hook", Input: raw, Attempt: "a1", AgentPID: os.Getpid(), AgentStart: "x"}); out != nil {
 			b.Fatal(out)

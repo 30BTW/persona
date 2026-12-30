@@ -20,7 +20,7 @@ import (
 // the user's: both the current and the older name are left out before the newest are counted.
 func TestLauncherCheckTranscriptsTakeNoSlots(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	projects := filepath.Join(n.home, ".claude", "projects")
 	writeIn := func(project, id, cwd string, age time.Duration) {
 		dir := filepath.Join(projects, project)
@@ -70,7 +70,7 @@ func TestLauncherCheckTranscriptsTakeNoSlots(t *testing.T) {
 // directory) or a probe that never said anything used to take a slot and push a listed session out.
 func TestOnlyListedSessionsTakeSlots(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	projects := filepath.Join(n.home, ".claude", "projects")
 	words := `{"type":"user","uuid":"u1","timestamp":"2026-11-10T10:00:00Z","cwd":"%s","message":{"role":"user","content":"hi"}}` + "\n" +
 		`{"type":"assistant","uuid":"a1","timestamp":"2026-11-10T10:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}` + "\n"
@@ -110,7 +110,7 @@ func TestOnlyListedSessionsTakeSlots(t *testing.T) {
 // after the resolved path while MkdirTemp returns the symlinked one (/var → /private/var): both names are removed.
 func TestRemoveCheckProjectRemovesOnlyItsOwn(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	projects := filepath.Join(n.home, ".claude", "projects")
 	dir := filepath.Join(t.TempDir(), "persona-check-1001641372") // not under n.home: the encoded name is what finds it
 	check := filepath.Join(projects, nonAlnum.ReplaceAllString(dir, "-"))
@@ -138,7 +138,7 @@ func TestRemoveCheckProjectResolvesTheTempSymlink(t *testing.T) {
 		t.Skip("macOS only: the raw encoding there is checked by TestRemoveCheckProjectRemovesOnlyItsOwn")
 	}
 	n, _ := claudeHome(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	projects := filepath.Join(n.home, ".claude", "projects")
 	raw, err := os.MkdirTemp("", launcherCheckDir) // /var/folders/…/T/persona-check-<digits>
 	if err != nil {

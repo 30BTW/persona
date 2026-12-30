@@ -36,7 +36,7 @@ func TestSideSessionsNameTheSessionThatStartedThem(t *testing.T) {
 		ofDetach = "eeeeeeee-0000-4000-8000-00000000000f" // a side chat of detached: under detached, which is a top row now
 	)
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestDesktopForksNestUnderTheSessionTheyCameFrom(t *testing.T) {
 		odd      = "f0f0f0f0-0000-4000-8000-00000000000c" // forkedFromSessionId of another shape: the entry is still read
 	)
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestScheduledTaskRunsFoldUnderTheNewest(t *testing.T) {
 		spawned = "abababab-0000-4000-8000-000000000007" // a run of daily that starter started: under starter
 	)
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestSideSessionsFollowTheNewestEntryOfTheirParent(t *testing.T) {
 		tieS    = "abababab-0000-4000-8000-00000000000d"
 	)
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

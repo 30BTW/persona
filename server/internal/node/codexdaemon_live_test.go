@@ -267,7 +267,7 @@ func (h *liveHub) isWithdrawn(id string) bool {
 func daemonNode(t *testing.T, c *herdr.Client, d *liveDaemon) (*Node, *liveHub) {
 	n := liveCodexNode(c)
 	n.logger = log.New(os.Stderr, "node: ", log.Lmicroseconds)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	n.dir = t.TempDir()
 	n.codices = newCodexRegistry()
 	n.codices.scan = func() []codexProcess { return nil } // never the processes (and daemons) in use

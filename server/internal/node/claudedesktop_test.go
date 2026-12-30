@@ -62,7 +62,7 @@ func TestOfflineListFollowsTheDesktopSidebar(t *testing.T) {
 		corrupted, oldOfDone, shared, newerNow, bothFirst, oversized}
 	listed := func(t *testing.T, withIndex bool) map[string]bool {
 		n, home := testNode(t)
-		n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+		n.transcriptMetaCache.ClearMetaAndScans()
 		n.forked = map[string]bool{fork: true}
 		n.listPolicy.ReplaceKeep(map[string]bool{kept: true})
 		dir := filepath.Join(home, ".claude", "projects", "-src-app")
@@ -127,7 +127,7 @@ func TestOfflineListFollowsTheDesktopSidebar(t *testing.T) {
 // an older session out.
 func TestDesktopRowsLeftOutDoNotTakeTheCap(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestDesktopRowsLeftOutDoNotTakeTheCap(t *testing.T) {
 // entry names, stay out as before.
 func TestDesktopSessionsAreListedWhateverTheirAge(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestDesktopSessionsAreListedWhateverTheirAge(t *testing.T) {
 // it.
 func TestDesktopSessionsHaveACountOfTheirOwn(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestDesktopSessionsHaveACountOfTheirOwn(t *testing.T) {
 // and a daily scheduled task's runs pushed the top-level sessions out.
 func TestDesktopFoldedSessionsDoNotTakeTheTopLevelPlaces(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestDesktopFoldedSessionsDoNotTakeTheTopLevelPlaces(t *testing.T) {
 // bound of 100 the older ones were cut while the app still showed them.
 func TestDesktopSidebarOfHundredsIsListedWhole(t *testing.T) {
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -326,7 +326,7 @@ func TestDesktopSidebarOfHundredsIsListedWhole(t *testing.T) {
 func TestDesktopListedOneShotTranscriptIsListed(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	first, _ := useDesktopDirs(t)
 	const (
@@ -359,7 +359,7 @@ func TestDesktopSessionDeletedInTheAppLeavesAtOnce(t *testing.T) {
 		kept      = "dddddddd-2222-4000-8000-000000000006"
 	)
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -390,7 +390,7 @@ func TestDesktopSessionDeletedInTheAppLeavesAtOnce(t *testing.T) {
 func TestOfflineClaudeKeepsReadableSubtasks(t *testing.T) {
 	const parent = "dddddddd-0000-4000-8000-000000000001"
 	n, home := testNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	subs := filepath.Join(dir, parent, "subagents")
 	if err := os.MkdirAll(subs, 0o700); err != nil {

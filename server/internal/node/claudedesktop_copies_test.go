@@ -73,7 +73,7 @@ func TestADesktopSessionWithStaleCopiesIsListedOnce(t *testing.T) {
 	)
 	n, home := testNode(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
+	n.transcriptMetaCache.ClearMetaAndScans()
 	dir := filepath.Join(home, ".claude", "projects", "-src-app")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
