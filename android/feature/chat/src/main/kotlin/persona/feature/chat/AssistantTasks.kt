@@ -353,7 +353,7 @@ internal fun SentLine(item: FeedItem, title: String, onOpenTask: (() -> Unit)?) 
         Row(Modifier.clickable(onClickLabel = toggleLabel) { open = !open }.semantics { stateDescription = toggleState }
             .padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.xs),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-            JIcon(if (item.interrupting) PhIcons.Stop else PhIcons.PaperPlaneTilt, decorative = true, size = Tokens.Space.m,
+            JIcon(if (item.interrupting) persona.core.designsystem.icons.PersonaIcons.interrupt else persona.core.designsystem.icons.PersonaIcons.handToAI, decorative = true, size = Tokens.Space.m,
                 tint = PersonaTheme.palette.ink2)
             Text(sentTitle(item, title), (if (onOpenTask != null) Modifier.clickable(onClickLabel = stringResource(R.string.chat_tasks_open_task),
                 onClick = onOpenTask) else Modifier).weight(1f, fill = false), style = PersonaTheme.type.caption,
@@ -374,7 +374,7 @@ private fun SentText(text: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().testTag("sent-detail"), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         SelectionContainer { Text(text, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink) }
         JButton(stringResource(R.string.chat_menu_copy), { copy(text, null) },
-            kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = PhIcons.Copy)
+            kind = JButtonKind.Quiet, size = JButtonSize.Small, icon = persona.core.designsystem.icons.PersonaIcons.copy)
     }
 }
 
@@ -402,7 +402,7 @@ internal fun TaskSentRows(sent: List<FeedItem>) {
         Row(Modifier.clip(PersonaTheme.shapes.controlShape).clickable { open = !open }.semantics { stateDescription = toggleState }
             .padding(vertical = Tokens.Space.xxs).testTag("task-sent"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-            JIcon(PhIcons.PaperPlaneTilt, decorative = true, size = Tokens.Space.m, tint = PersonaTheme.palette.ink2)
+            JIcon(persona.core.designsystem.icons.PersonaIcons.handToAI, decorative = true, size = Tokens.Space.m, tint = PersonaTheme.palette.ink2)
             Text(pluralStringResource(R.plurals.chat_tasks_sent_count, sent.size, sent.size), style = PersonaTheme.type.caption,
                 color = PersonaTheme.palette.ink2, maxLines = 1)
             JIcon(PhIcons.CaretRight, decorative = true, size = Tokens.Space.m, tint = PersonaTheme.palette.ink3,
@@ -427,7 +427,7 @@ private fun TaskSentEntry(item: FeedItem, open: Boolean, onToggle: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             AssistantLines.time(item.at)?.let { Text(LocalizedFormats.format(it, LocalizedFormats.TIME, locale),
                 style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1) }
-            if (item.interrupting) JIcon(PhIcons.Stop, decorative = true, size = Tokens.Space.m, tint = PersonaTheme.palette.ink2)
+            if (item.interrupting) JIcon(persona.core.designsystem.icons.PersonaIcons.interrupt, decorative = true, size = Tokens.Space.m, tint = PersonaTheme.palette.ink2)
             Text(SentToAgents.firstLine(text), Modifier.weight(1f), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             JIcon(PhIcons.CaretRight, decorative = true, size = Tokens.Space.m, tint = PersonaTheme.palette.ink3,
@@ -743,14 +743,14 @@ private fun TaskCard(todo: Todo, host: AssistantTaskHost, todos: List<Todo>) {
                 if (state == TaskState.Failed) {
                     // Nothing to say a word to: the ways out are on the card — start it again as it was, or let it go.
                     JButton(stringResource(R.string.chat_tasks_retry), { host.tasks.retryTask(todo, host.onError) }, kind = JButtonKind.Quiet, size = JButtonSize.Small,
-                        icon = PhIcons.ArrowClockwise, loading = TasksStore.retryKey(todo.id) in busy)
-                    TaskRemoveButton(todo, host, icon = PhIcons.Trash)
+                        icon = persona.core.designsystem.icons.PersonaIcons.retry, loading = TasksStore.retryKey(todo.id) in busy)
+                    TaskRemoveButton(todo, host, icon = persona.core.designsystem.icons.PersonaIcons.delete)
                 } else {
                     // The model service cut its turn off: "Continue" tells its agent to go on, as the chat's "Retry" does (#1516).
                     if (cut?.canContinue == true) JButton(stringResource(R.string.chat_tasks_continue), { host.tasks.retryTask(todo, host.onError) }, kind = JButtonKind.Quiet,
-                        size = JButtonSize.Small, icon = PhIcons.ArrowClockwise, loading = TasksStore.retryKey(todo.id) in busy)
+                        size = JButtonSize.Small, icon = persona.core.designsystem.icons.PersonaIcons.retry, loading = TasksStore.retryKey(todo.id) in busy)
                     JButton(stringResource(R.string.chat_tasks_say), { host.tasks.setRoute(host.conversation, todo.id) }, kind = JButtonKind.Quiet, size = JButtonSize.Small,
-                        icon = PhIcons.PaperPlaneTilt)
+                        icon = persona.core.designsystem.icons.PersonaIcons.handToAI)
                 }
             }
         }
@@ -813,7 +813,7 @@ private fun ReceiptCard(item: FeedItem, host: AssistantTaskHost, todos: List<Tod
             summary?.let { if (failed) Text(it, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 else ReceiptSummary(it) }
             if (failed && todo != null) JButton(stringResource(R.string.chat_tasks_retry), { host.tasks.retryTask(todo, host.onError) }, kind = JButtonKind.Secondary,
-                size = JButtonSize.Small, icon = PhIcons.ArrowClockwise, loading = TasksStore.retryKey(todo.id) in busy)
+                size = JButtonSize.Small, icon = persona.core.designsystem.icons.PersonaIcons.retry, loading = TasksStore.retryKey(todo.id) in busy)
             // its pull request and the task, as iOS's receipt offers them
             val pr = item.field("pr")?.let { url -> trayPullRequestNumber(url)?.let { url to it } }
             if (pr != null) Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
