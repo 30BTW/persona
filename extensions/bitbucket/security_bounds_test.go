@@ -603,7 +603,7 @@ func TestSecurityPaginationUsesNextPageStartAndBoundsRequests(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
-		items, _, err := a.collectPullRequests(t.Context(), "ENG", "reader", 25)
+		items, _, _, err := a.collectPullRequests(t.Context(), "ENG", "reader", 25, -1)
 		if err != nil {
 			t.Fatalf("collectPullRequests failed: %v", err)
 		}
@@ -625,7 +625,7 @@ func TestSecurityPaginationUsesNextPageStartAndBoundsRequests(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
-		if _, _, err := a.collectPullRequests(t.Context(), "ENG", "reader", 50); err == nil {
+		if _, _, _, err := a.collectPullRequests(t.Context(), "ENG", "reader", 50, -1); err == nil {
 			t.Error("collectPullRequests accepted stalled cursor")
 		}
 		if _, err := a.callTool(t.Context(), "bitbucket_prs", json.RawMessage(`{"project":"ENG","repo":"reader","start":0}`)); err == nil {
@@ -648,7 +648,7 @@ func TestSecurityPaginationUsesNextPageStartAndBoundsRequests(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
-		_, more, err := a.collectPullRequests(t.Context(), "ENG", "reader", maxViewStart)
+		_, _, more, err := a.collectPullRequests(t.Context(), "ENG", "reader", maxViewStart, -1)
 		if err != nil {
 			t.Fatalf("collectPullRequests failed: %v", err)
 		}

@@ -304,9 +304,12 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		st.Project, st.Repo, st.Start, st.Mode, st.PRID, st.DraftID = r.Values["project"], r.Values["repo"], 0, "list", 0, ""
 		st.FocusFilter, st.ShowMarkdown = "", false
 	case "more":
+		prevStart := st.Start
 		if st.Start < maxViewStart {
-			st.Start = min(st.Start+50, maxViewStart)
+			st.Start = min(st.Start+listPageStep, maxViewStart)
 		}
+		v, err := a.pageWithPrevStart(ctx, r, st, prevStart)
+		return &wire.ActionResult{View: v}, err
 	case "focus-filter":
 		if st.Mode != "" && st.Mode != "list" {
 			return nil, errors.New("focus filter is only available in the pull request list")
@@ -362,36 +365,74 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	return &wire.ActionResult{View: v}, err
 }
 
-// maxViewPullRequests keeps the accumulated list within the SDK's component limit.
-const maxViewPullRequests = 250
+const (
+	// maxViewPullRequests keeps the accumulated list within the SDK's component limit.
+	maxViewPullRequests = 250
+	// listPageStep is the local replay boundary stride for Load more actions.
+	listPageStep = 50
+)
+
+type listCursor struct {
+	start      int // effective replay boundary stored in pageState.Start
+	nextCursor int // next unfetched Bitbucket nextPageStart cursor when more is true
+}
+
+// nextMoreStart returns the first local replay boundary above start (stepping by
+// listPageStep, capped at maxViewStart) that reaches nextCursor when nextCursor
+// is a valid cursor within maxViewStart.
+func nextMoreStart(start, nextCursor int) int {
+	if start >= maxViewStart {
+		return maxViewStart
+	}
+	next := min(start+listPageStep, maxViewStart)
+	if nextCursor > next && nextCursor <= maxViewStart {
+		steps := (nextCursor - next + listPageStep - 1) / listPageStep
+		next = min(next+steps*listPageStep, maxViewStart)
+	}
+	return next
+}
 
 // collectPullRequests reads pages from start 0 through start following Bitbucket's
 // nextPageStart cursor so that Load more extends the list without skipping items
 // when the server page limit is smaller than 50, while bounding total requests.
-func (a *app) collectPullRequests(ctx context.Context, project, repo string, start int) ([]pullRequest, bool, error) {
+// When skipEmptyAfter >= 0 (used by the Load more action with the previous replay
+// boundary), empty replay boundaries that would fetch no cursor beyond
+// skipEmptyAfter are skipped in listPageStep increments up to maxViewStart.
+func (a *app) collectPullRequests(ctx context.Context, project, repo string, start, skipEmptyAfter int) ([]pullRequest, listCursor, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := validProjectRepo(project, repo); err != nil {
-		return nil, false, err
+		return nil, listCursor{}, false, err
 	}
-	if start < 0 || start > maxViewStart {
-		return nil, false, errors.New("invalid pagination start")
+	if start < 0 || start > maxViewStart || skipEmptyAfter > start {
+		return nil, listCursor{}, false, errors.New("invalid pagination start")
 	}
 	c, _, _ := a.snapshot()
 	var out []pullRequest
 	more := false
 	pos := 0
 	pages := 0
-	for pos <= start && len(out) < maxViewPullRequests && pages < maxListPages {
+	skipEmpty := skipEmptyAfter >= 0
+	loadedNew := false
+	for len(out) < maxViewPullRequests && pages < maxListPages {
+		if pos > start {
+			if !skipEmpty || loadedNew || !more || pos > maxViewStart {
+				break
+			}
+			start = nextMoreStart(start, pos)
+		}
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return nil, listCursor{}, false, err
 		}
 		page, err := c.pullRequests(ctx, project, repo, pos)
 		if err != nil {
-			return nil, false, err
+			return nil, listCursor{}, false, err
 		}
 		pages++
+		if skipEmpty && pos > skipEmptyAfter {
+			loadedNew = true
+		}
 		out = append(out, page.Values...)
 		if page.IsLastPage || page.NextPageStart == nil {
 			more = false
@@ -399,7 +440,7 @@ func (a *app) collectPullRequests(ctx context.Context, project, repo string, sta
 		}
 		next := *page.NextPageStart
 		if next <= pos {
-			return nil, false, errors.New("Bitbucket returned a non-advancing pagination cursor")
+			return nil, listCursor{}, false, errors.New("Bitbucket returned a non-advancing pagination cursor")
 		}
 		more = true
 		pos = next
@@ -407,7 +448,12 @@ func (a *app) collectPullRequests(ctx context.Context, project, repo string, sta
 	if len(out) > maxViewPullRequests {
 		out = out[:maxViewPullRequests]
 	}
-	return out, more && len(out) < maxViewPullRequests && pages < maxListPages && pos <= maxViewStart, nil
+	hasMore := more && len(out) < maxViewPullRequests && pages < maxListPages && pos <= maxViewStart
+	cur := listCursor{start: start}
+	if hasMore {
+		cur.nextCursor = pos
+	}
+	return out, cur, hasMore, nil
 }
 
 func detailRowAction(r *ext.UIRequest, id string) wire.Action {
@@ -469,6 +515,10 @@ func focusFilterSection(r *ext.UIRequest, t *texts, active string, matched int) 
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	return a.pageWithPrevStart(ctx, r, st, -1)
+}
+
+func (a *app) pageWithPrevStart(ctx context.Context, r *ext.UIRequest, st pageState, prevStart int) (*wire.View, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -507,11 +557,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if err := validProjectRepo(st.Project, st.Repo); err != nil {
 		return nil, errors.New("project and repository are required")
 	}
-	items, more, err := a.collectPullRequests(ctx, st.Project, st.Repo, st.Start)
+	items, cur, more, err := a.collectPullRequests(ctx, st.Project, st.Repo, st.Start, prevStart)
 	a.recordFor(c, err)
 	if err != nil {
 		return nil, err
 	}
+	st.Start = cur.start
 	loaded := make([]pullRequest, 0, min(len(items), maxViewPullRequests))
 	seen := map[int64]bool{}
 	for _, item := range items {
@@ -574,9 +625,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if more {
 		next := st
 		next.ShowMarkdown = false
-		if next.Start < maxViewStart {
-			next.Start = min(next.Start+50, maxViewStart)
-		}
+		next.Start = nextMoreStart(st.Start, cur.nextCursor)
 		if _, err := encodeViewState(next); err == nil {
 			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 		}
