@@ -1,6 +1,10 @@
 package taskcaps
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/nwverse/persona/server/internal/extwire"
+)
 
 // ModuleState is the default manager's live hello facts the module gates read: its connection state, capabilities,
 // effective module features and whether it publishes the modules marker. Fields stay unexported for the library
@@ -37,6 +41,33 @@ func (s ModuleState) Allowed(policy PhoneToolPolicy) bool {
 		return true
 	}
 	return s.SwitchAllowed(policy.module, policy.switchCapability)
+}
+
+// ChoiceOff reports whether the capability's module is authoritatively off. It is the single module-switch rule
+// shared by tool calls, pushes and operation receipts.
+//
+// Without the modules marker (or a disconnected manager) the handshake rule treats everything as on. When the hello
+// already announces the capability or the module.<id> flag, it is on. For an extension-owned capability
+// (extension=true, moduleID is the registry id) the approved report is authoritative: an explicit On=false drops
+// the feature, while a missing report or a provider still loading is treated as on. A built-in capability with no
+// extension registry entry follows the hello, which is authoritative once the marker is published.
+func (s ModuleState) ChoiceOff(capability, moduleID string, extension bool, providers []extwire.ModuleProvider) bool {
+	if !s.SwitchKnown() {
+		return false
+	}
+	if s.SwitchAllowed(moduleID, capability) {
+		return false
+	}
+	if extension {
+		for _, provider := range providers {
+			if string(provider.ID) == moduleID {
+				return !provider.On
+			}
+		}
+		// Report not arrived yet or the extension is still loading: never treat that as an explicit disablement.
+		return false
+	}
+	return true
 }
 
 // ModulesAnnounced reports whether the hello features contain the modules marker.

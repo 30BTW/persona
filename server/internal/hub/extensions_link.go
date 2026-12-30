@@ -256,18 +256,8 @@ func (h *Hub) features() []string {
 	out = append(out, h.agentSessionArchiveFeatures()...)
 	out = append(out, h.agentAutonameFeatures()...)
 	out = append(out, h.sessionsManagerFeatures()...)
-	out = append(out, h.meetingAttendanceFeatures()...)
-	out = append(out, h.meetingConversationFeatures()...)
-	out = append(out, h.meetingPhotosFeatures()...)
-	out = append(out, h.meetingLiveViewFeatures()...)
-	out = append(out, h.meetingHighlightsFeatures()...)
-	out = append(out, h.meetingNotesFeatures()...)
-	out = append(out, h.meetingEchoFeatures()...)
-	out = append(out, h.meetingTranscriptionFeatures()...)
-	out = append(out, h.meetingSpeakersFeatures()...)
-	if h.defaultManagerNames(assistantwire.CapabilityRecordingDay) {
-		out = append(out, assistantwire.CapabilityRecordingDay)
-	}
+	_, defaultManager, defaultOnline, _ := h.defaultManagerFeaturesState()
+	out = append(out, assistantwire.ManagerFeatures(defaultOnline, defaultManager.Capabilities, assistantwire.BeforeDefaultManager)...)
 	out = append(out, h.assistantSearchFeatures()...)
 	if h.defaultManagerNames(assistantwire.CapabilityConversationTopics) {
 		out = append(out, assistantwire.CapabilityConversationTopics)
@@ -278,8 +268,7 @@ func (h *Hub) features() []string {
 		out = append(out, assistantwire.UIPlacementCapabilities(capabilities)...)
 	}
 	out = h.appendDefaultManagerFeatures(out)
-	_, defaultManager, defaultOnline, _ := h.defaultManagerFeaturesState()
-	out = append(out, assistantwire.ManagerFeatures(defaultOnline, defaultManager.Capabilities)...)
+	out = append(out, assistantwire.ManagerFeatures(defaultOnline, defaultManager.Capabilities, assistantwire.AfterDefaultManager)...)
 	for _, capability := range []string{
 		assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityAssistantTimelineV1,
 		assistantwire.CapabilityExecutionPools, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityQuickActions,
@@ -322,8 +311,7 @@ func (h *Hub) features() []string {
 		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityNavigationSidebarVisibilityV2, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityAssistantAsideImages, assistantwire.CapabilityDecisionReplyImages, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityAssistantTimelineV1, assistantwire.CapabilityQuickActions:
 			continue // reserved for negotiation with the live managers
 		case assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks,
-			assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, featureAgentSessionArchives, featureAgentSessionArchiveClose, featureAgentSessionIdleArchive, featureAgentSessionVisibility, featureAgentAutoname, featureMeetingAttendance, featureMeetingConversation,
-			featureMeetingPhotos, featureMeetingLiveView, featureMeetingHighlights, featureMeetingNotes, featureMeetingEcho, featureMeetingTranscription, featureMeetingSpeakers, featureRecordingDay,
+			assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, featureAgentSessionArchives, featureAgentSessionArchiveClose, featureAgentSessionIdleArchive, featureAgentSessionVisibility, featureAgentAutoname,
 			assistantwire.CapabilityTaskInput, featureAssistantSearch, featureConversationTopics, featureAssistantPages, featureDirectionSessions, featureQuietExternalMessages, featureAssistantStartServiceTier, featureSessionsSideFold, featureSessionsSpaceOrder, featureRemoteImages, featureTodoView, featureTodoRevision, featureTodoPlaces, featureTodoAsks, featureTodoTimeline, featurePreviewOrigin, featureSandboxOrigin:
 			continue // only manager hello can promise fleet archives, requested names, meetings, all-day recordings, chat search, dashboards, direction sessions, start speed, the side-session fold, the space order, remote images, the To-dos view, its answers and its history
 		}
@@ -373,12 +361,35 @@ func (h *Hub) appendDefaultManagerFeatures(out []string) []string {
 	return out
 }
 
+// defaultManagerNames reports whether the default manager (the one the recordings' routes go to) is connected and
+// named capability in its hello.
+func (h *Hub) defaultManagerNames(capability string) bool {
+	id, _, _, _ := h.defaultManagerFeaturesState()
+	return h.archiveManagerHas(id, capability) == http.StatusOK
+}
+
 // managerModuleFeatures is the module list of one manager from the live bus roster.
 func (h *Hub) managerModuleFeatures(manager busPresence) []string {
 	if mods := taskcaps.ModuleFeatures(manager.Features); len(mods) > 0 {
 		return h.reportedModules(manager.ID, mods)
 	}
 	return nil
+}
+
+// moduleChoiceOff reports whether manager id has the module owning capability authoritatively off. It reads that
+// manager's hello and approved extension report and applies the single taskcaps rule: a push asks about the manager
+// that sent it, a receipt about the one its call is bound to. Core names only the capability a declaration passes.
+func (h *Hub) moduleChoiceOff(id, capability string) bool {
+	manager, online, _ := h.liveManagerHello(id)
+	state := h.moduleStateOf(manager, online)
+	moduleID, extension := modapi.ModuleIDForHelloCapability(capability)
+	var providers []extwire.ModuleProvider
+	if extension {
+		if report := h.extReportOf(id); report != nil {
+			providers = report.Modules
+		}
+	}
+	return state.ChoiceOff(capability, string(moduleID), extension, providers)
 }
 
 // reportedModules applies approved installed providers from a live manager that announced the modules marker
@@ -600,14 +611,14 @@ func (h *Hub) extensionAPIs(next http.Handler, mux *http.ServeMux) http.Handler 
 			}
 			h.relayToManager(w, r, false)
 		}
-		if route, ok := assistantwire.MeetingReceiptRoute(r.Method, path); ok {
-			h.withBodyIDReceipt(meetingReceiptRoutes[route], relay)(w, withManager(r, ownerID))
+		if _, receipt, ok := assistantwire.RecordingBodyIDReceiptForRequest(r.Method, path); ok {
+			h.withBodyIDReceipt(string(receipt.Kind), relay)(w, withManager(r, ownerID))
 			return
 		}
 		if api != nil {
 			for _, rc := range api.Receipts {
 				if rc.Matches(r.Method, "/"+under) {
-					h.withReplyReceipt(rc.Kind, relay)(w, r)
+					h.withReplyReceipt(string(rc.Kind), relay)(w, r)
 					return
 				}
 			}

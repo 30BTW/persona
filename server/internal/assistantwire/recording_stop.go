@@ -1,5 +1,9 @@
 package assistantwire
 
+import (
+	"strings"
+)
+
 // recordingStopRoutes: the owner's Stop of a meeting through the hub, from any device (#22551,
 // docs/assistant/meeting-minutes.md "Stopping a meeting from anywhere"), and Keep Recording after a reminder while it
 // records (#22603, "Reminders while a meeting records"); served by the recording module, full credentials only (not in
@@ -19,3 +23,12 @@ const (
 	MeetingReminderKeyPrefix = "meeting-reminder:"
 	MeetingReminderCategory  = "MEETING_GUARD"
 )
+
+// RecordingPushCategory returns the APNs category a recording push carries: the End button category for a
+// meeting reminder, and "" for an ordinary recording push. recordingID must be the normalized id the push names.
+func RecordingPushCategory(recordingID, relatedKey string) string {
+	if recordingID == "" || !strings.HasPrefix(relatedKey, MeetingReminderKeyPrefix) {
+		return ""
+	}
+	return MeetingReminderCategory
+}

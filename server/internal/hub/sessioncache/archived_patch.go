@@ -30,6 +30,7 @@ func TakeArchived(
 	list []proto.Session,
 	incomplete bool,
 ) {
+	list = NormalizeLegacyOrigins(list)
 	if incomplete && *by == manager {
 		list = MergeIncompleteArchived(list, *rows)
 	}
@@ -50,6 +51,7 @@ func ApplyArchivedPatch(
 	if state.Asked(epoch) {
 		return false, true
 	}
+	p.Upsert = NormalizeLegacyOrigins(p.Upsert)
 	next, nextAt, ok := state.Apply(epoch, manager, *rows, *at, p)
 	if !ok {
 		return false, false

@@ -1087,12 +1087,18 @@ func (h *Hub) defaultManagerFeaturesState() (id string, hello busPresence, onlin
 	if err != nil {
 		return "", busPresence{}, false, nil
 	}
+	hello, online, held = h.liveManagerHello(id)
+	return id, hello, online, held
+}
+
+// liveManagerHello is manager id's live hello, or the module flags held for it while it is away.
+func (h *Hub) liveManagerHello(id string) (hello busPresence, online bool, held []string) {
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
 	if c := h.bus.current[id]; c != nil && !c.tokenRevoked.Load() {
-		return id, c.presence, true, nil
+		return c.presence, true, nil
 	}
-	return id, busPresence{}, false, h.bus.moduleHold.Active(id)
+	return busPresence{}, false, h.bus.moduleHold.Active(id)
 }
 
 // busManagersList returns the managers the hub has tokens for, and which of them are connected.

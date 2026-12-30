@@ -148,3 +148,33 @@ func TestArchivedListOldManagerFullSyncCompatibility(t *testing.T) {
 		t.Fatal("base 0 did not apply after fresh full Take")
 	}
 }
+
+func TestApplyArchivedPatchNormalizesLegacyMeetingOrigin(t *testing.T) {
+	var state ArchivedList
+	epoch := new(byte)
+	rows := []proto.Session{{MachineID: "m1", SessionID: "s1", Archived: true}}
+	at := ArchivedIndex(rows)
+	state.Take(epoch, "assistant", false)
+
+	applied, asked := ApplyArchivedPatch(&rows, &at, &state, epoch, "assistant", assistantwire.FleetArchivedPatch{
+		MachineID: "m1",
+		Base:      intPtr(0),
+		Upsert: []proto.Session{{
+			MachineID: "m1",
+			SessionID: "s2",
+			Archived:  true,
+			Cwd:       "/state/guest-meeting/room-1",
+		}},
+	})
+	if asked || !applied {
+		t.Fatalf("patch not applied: applied=%v asked=%v", applied, asked)
+	}
+	idx, ok := at["s2"]
+	if !ok {
+		t.Fatalf("upserted session s2 missing from index: %+v", at)
+	}
+	got := rows[idx]
+	if got.Origin != MeetingOrigin {
+		t.Fatalf("legacy meeting cwd stored without origin: %+v", got)
+	}
+}

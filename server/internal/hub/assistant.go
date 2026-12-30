@@ -5,6 +5,7 @@ import (
 	"path"
 
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
+	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,28 +37,15 @@ func (m *Machine) isAssistant(s proto.Session) bool {
 	return isAssistantOf(s, m.assistantCwdOf(owner), owner)
 }
 
-// isMeetingRoomCwd checks whether cwd is a meeting room conversation's working directory (<state dir>/guest-meeting/<id>).
-func isMeetingRoomCwd(cwd string) bool {
-	if cwd == "" {
-		return false
-	}
-	clean := path.Clean(path.Clean(cwd))
-	parent := path.Base(path.Dir(clean))
-	if parent != "guest-meeting" {
-		return false
-	}
-	name := path.Base(clean)
-	return name != "" && name != "." && name != "/"
-}
-
 // isAssistantOf identifies manager owner's headless conversations in its directory dir, its health space's,
-// or a meeting room guest conversation (guest-meeting/<id>, #6048). A host pane is stronger evidence than
-// a shared working directory.
+// or a meeting room guest conversation (Origin meeting). Another manager's, left on m when m moved away from it, is not:
+// the new manager does not read it (docs/assistant/managers.md "Directories on a computer"). A host pane is stronger
+// evidence than a shared working directory.
 func isAssistantOf(s proto.Session, dir, owner string) bool {
 	if s.PaneID != "" || s.Cwd == "" || s.IsAssistantSubagent() {
 		return false
 	}
-	if isMeetingRoomCwd(s.Cwd) || s.Origin == "meeting" {
+	if s.Origin == sessioncache.MeetingOrigin {
 		return true
 	}
 	if dir == "" {

@@ -9,6 +9,10 @@ import (
 // defaultModuleState reads the default manager's live hello once for the module gates.
 func (h *Hub) defaultModuleState() taskcaps.ModuleState {
 	_, manager, online, _ := h.defaultManagerFeaturesState()
+	return h.moduleStateOf(manager, online)
+}
+
+func (h *Hub) moduleStateOf(manager busPresence, online bool) taskcaps.ModuleState {
 	return taskcaps.NewModuleState(
 		online,
 		manager.Capabilities,

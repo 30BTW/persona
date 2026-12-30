@@ -44,7 +44,7 @@ func TestManagerOnlyFeatureComesFromDecls(t *testing.T) {
 	if !ManagerOnlyFeature(CapabilityPhoneHealth) {
 		t.Fatal("phone_health must be reserved for the default manager's hello")
 	}
-	if ManagerOnlyFeature("meeting_attendance") {
+	if ManagerOnlyFeature("feature_not_declared") {
 		t.Fatal("a feature without a ManagerOnly row must not be reserved by this table")
 	}
 }
@@ -67,9 +67,13 @@ func TestManagerFeaturesIncludesPhoneHealth(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ManagerFeatures(tc.connected, tc.caps)
+			got := ManagerFeatures(tc.connected, tc.caps, AfterDefaultManager)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("ManagerFeatures = %v, want %v", got, tc.want)
+			}
+			before := ManagerFeatures(tc.connected, tc.caps, BeforeDefaultManager)
+			if slices.Contains(before, CapabilityPhoneHealth) {
+				t.Fatalf("phone_health must stay in the AfterDefaultManager group: %v", before)
 			}
 		})
 	}

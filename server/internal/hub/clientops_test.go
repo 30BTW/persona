@@ -180,7 +180,7 @@ func TestClientOpsCleanupRetention(t *testing.T) {
 
 // #13360: which answers release an operation's receipt for retry vs stay recorded.
 func TestClientOpRetryNodeGotNothing(t *testing.T) {
-	clientoptest.CheckRetryRules(t, clientOpRetry, meetingJustMeOp, meetingFollowupOp, todoAnswerOp, todoRouteOp, todoCreateOp)
+	clientoptest.CheckRetryRules(t, clientOpRetry, string(assistantwire.RecordingJustMeKind), string(assistantwire.RecordingFollowupKind), todoAnswerOp, todoRouteOp, todoCreateOp)
 }
 
 func newGroupReceiptHub(t *testing.T) (*Hub, *receiptStore) {

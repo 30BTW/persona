@@ -319,10 +319,13 @@ func Retry(kind string, body []byte) bool {
 	_ = json.Unmarshal(body, &res)
 	offline, inDoubt := res.Code == assistantwire.CodeAssistantOffline, res.Code == assistantwire.CodeAssistantInDoubt
 	gotNothing := res.Delivered == "none" && res.Retryable
+	if receipt, ok := assistantwire.BodyIDReceiptByKind(assistantwire.OperationKind(kind)); ok && receipt.RetryWhenOffline {
+		return offline
+	}
 	switch kind {
 	case "todo_answer", "todo_create":
 		return offline || res.Code == assistantwire.CodeTaskContractsUnavailable
-	case "choose", "message", "meeting_just_me", "meeting_followup", "todo_route":
+	case "choose", "message", "todo_route":
 		return offline
 	case "modes":
 		return offline || gotNothing

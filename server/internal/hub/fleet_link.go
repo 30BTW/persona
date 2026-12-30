@@ -1084,8 +1084,13 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 		if assistantwire.PushLinkOK(n.Link) {
 			policy.link = n.Link // anything else is dropped: the push opens what it would without one
 		}
+		recordingID := pushburst.RecordingID(n.RecordingID)
+		if recordingID != "" && h.moduleChoiceOff(from, assistantwire.CapabilityMeetingConversation) {
+			// The module owning this push's feature is authoritatively off; drop it before device transport.
+			return &pushOutcome{dropped: pushburst.DropReasonModuleDisabled}, nil
+		}
 		o := h.notifyDoneUnder(from, "assistant", n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, wants, pushburst.ManagerCollapseID(from, n.ID),
-			pushburst.RecordingID(n.RecordingID), policy)
+			recordingID, policy)
 		out = &o
 	case assistantwire.NotifyDone:
 		o := h.notifyDoneUnder(from, "done", n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body,

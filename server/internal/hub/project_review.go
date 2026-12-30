@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -44,10 +45,10 @@ func (h *Hub) projectReviewAppSource(r *http.Request, machine, session, id strin
 	if m := h.machineByID(machine); m != nil {
 		row, ok := m.session(session)
 		if !ok && started != nil && started.SessionID == session {
-			row, ok = *started, true
+			row, ok = sessioncache.NormalizeLegacyOrigin(*started), true
 		}
 		if ok {
-			if row.Space == identity.SpaceHealth || row.Origin == "meeting" || projectReviewExcludedCwd(row.Cwd) || m.isGuestCwd(row.Cwd) {
+			if row.Space == identity.SpaceHealth || row.Origin == sessioncache.MeetingOrigin || identity.InHealthSpace(row.Cwd) || m.isGuestCwd(row.Cwd) {
 				return db.ProjectReviewOwnerRelay{}, false
 			}
 			unscoped = unscoped || row.Assistant || m.isAssistant(row)
@@ -55,13 +56,6 @@ func (h *Hub) projectReviewAppSource(r *http.Request, machine, session, id strin
 	}
 	return db.ProjectReviewOwnerRelay{MessageID: id, Manager: h.sessionOwner(machine, session), Machine: machine, Session: session,
 		Unscoped: unscoped}, true
-}
-
-// projectReviewExcludedCwd: a conversation working in cwd is never project review input, whatever its row says: the
-// health space (or a folder in it) and a meeting room's. A start is classified by where it runs before its computer
-// lists it with the metadata that would say so.
-func projectReviewExcludedCwd(cwd string) bool {
-	return identity.InHealthSpace(cwd) || isMeetingRoomCwd(cwd)
 }
 
 // isGuestCwd: cwd is where m's guest conversations run (<state dir>/guest, assistant/guest.go guestDir): other

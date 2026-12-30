@@ -508,6 +508,7 @@ func (m *Machine) setSessionListRaws(list []proto.Session, raws []string) {
 }
 
 func (m *Machine) setSessionListState(list []proto.Session, raws []string, incomplete bool) []proto.Session {
+	list = sessioncache.NormalizeLegacyOrigins(list)
 	var newDeletions []string
 	for _, row := range list {
 		if row.IsDeleted() && !m.conversationDeleted(row.SessionID) {

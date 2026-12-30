@@ -102,15 +102,79 @@ func CoreLiteralRecordingRoute(method, path string) bool {
 	return extwire.MatchRoutePatterns(literalRecordingRoutes, method, path)
 }
 
-// MeetingReceiptRoute returns the declared meeting-conversation route matching an escaped request path. Matching is
-// per decoded segment, so an escaped recording id remains one path segment during extension API delegation.
-func MeetingReceiptRoute(method, path string) (string, bool) {
-	for _, route := range []string{RecordingJustMeRoute, RecordingFollowupRoute} {
-		if extwire.MatchRoutePatterns([]string{route}, method, path) {
-			return route, true
+// OperationKind is the operation kind persisted in client_ops. It is a permanent database identity, so its
+// literal values must not change. Callers at a storage or clientop boundary convert to and from string.
+type OperationKind string
+
+const (
+	RecordingJustMeKind   OperationKind = "meeting_just_me"
+	RecordingFollowupKind OperationKind = "meeting_followup"
+)
+
+// BodyIDReceipt declares how a relayed route's operation receipt behaves. The Hub applies these attributes by
+// rule and never branches on the operation kind itself.
+type BodyIDReceipt struct {
+	// Kind is the client_ops kind stored for the receipt.
+	Kind OperationKind
+	// Feature is the manager capability that owns the receipt's feature; the Hub asks the generic module-state
+	// rule whether that feature is explicitly switched off. It is a capability name, not an extension id.
+	Feature string
+	// ManagerBound binds the receipt target to the manager selected for the route.
+	ManagerBound bool
+	// MayRerun lets an unknown receipt run again after a hub restart; the body id and followup-<id> prevent
+	// duplicates (docs/assistant/meeting-minutes.md "Retries").
+	MayRerun bool
+	// ReplayUnknown replays a recorded result while the operation is still unknown instead of answering unknown.
+	ReplayUnknown bool
+	// RetryWhenOffline forgets a failed receipt when the manager is offline so the client can safely retry.
+	RetryWhenOffline bool
+}
+
+// BodyIDReceipts is the declared operation-receipt table for relayed routes. The map key is the registered
+// route pattern; adding a row declares a receipt's kind and module feature, and the Hub applies it generically.
+var BodyIDReceipts = map[string]BodyIDReceipt{
+	RecordingJustMeRoute: {
+		Kind:             RecordingJustMeKind,
+		Feature:          CapabilityMeetingConversation,
+		ManagerBound:     true,
+		ReplayUnknown:    true,
+		RetryWhenOffline: true,
+	},
+	RecordingFollowupRoute: {
+		Kind:             RecordingFollowupKind,
+		Feature:          CapabilityMeetingConversation,
+		ManagerBound:     true,
+		MayRerun:         true,
+		ReplayUnknown:    true,
+		RetryWhenOffline: true,
+	},
+}
+
+// RecordingBodyIDReceipt returns the receipt declaration for a registered route pattern.
+func RecordingBodyIDReceipt(pattern string) (BodyIDReceipt, bool) {
+	r, ok := BodyIDReceipts[pattern]
+	return r, ok
+}
+
+// RecordingBodyIDReceiptForRequest matches an escaped request path to its declared receipt. Matching is per
+// decoded segment, so an escaped recording id remains one path segment during extension API delegation.
+func RecordingBodyIDReceiptForRequest(method, path string) (route string, receipt BodyIDReceipt, ok bool) {
+	for pattern, r := range BodyIDReceipts {
+		if extwire.MatchRoutePatterns([]string{pattern}, method, path) {
+			return pattern, r, true
 		}
 	}
-	return "", false
+	return "", BodyIDReceipt{}, false
+}
+
+// BodyIDReceiptByKind returns the declaration for a persisted operation kind.
+func BodyIDReceiptByKind(kind OperationKind) (BodyIDReceipt, bool) {
+	for _, r := range BodyIDReceipts {
+		if r.Kind == kind {
+			return r, true
+		}
+	}
+	return BodyIDReceipt{}, false
 }
 
 // RecordingRouteDelegable says whether one API contribution may take a matched recording request. A narrowed item

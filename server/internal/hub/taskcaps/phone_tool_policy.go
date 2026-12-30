@@ -53,6 +53,17 @@ func PhoneToolPolicyFor(name string) (PhoneToolPolicy, bool) {
 	return phoneToolPolicyFor(name, phoneToolFamilies)
 }
 
+// HealthWaterPolicy returns the phone-tool declaration governing the health water reminder. The reminder reuses
+// the health family's module switch instead of restating the module and capability names in its handler.
+func HealthWaterPolicy() (PhoneToolPolicy, bool) {
+	for _, family := range phoneToolFamilies {
+		if slices.Contains(family.prefixes, "phone_health_") {
+			return family.policy, true
+		}
+	}
+	return PhoneToolPolicy{}, false
+}
+
 func phoneToolPolicyFor(name string, families []phoneToolFamily) (PhoneToolPolicy, bool) {
 	for _, family := range families {
 		if slices.Contains(family.names, name) {

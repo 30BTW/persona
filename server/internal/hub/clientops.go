@@ -59,7 +59,8 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			return
 		}
 		query := r.URL.Query()
-		managerBound := clientop.IsGroup(kind) || kind == "assistant_start" || kind == meetingJustMeOp || kind == meetingFollowupOp
+		receipt, _ := assistantwire.BodyIDReceiptByKind(assistantwire.OperationKind(kind))
+		managerBound := clientop.IsGroup(kind) || kind == "assistant_start" || receipt.ManagerBound
 		if managerBound {
 			// Query credentials do not reach the manager (relayQuery); do not persist them in its receipt target.
 			query.Del("token")
@@ -108,9 +109,10 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 		var original *db.ClientOp
 		var release func()
 		var fence time.Time
+		mayRerun := receipt.MayRerun && !h.moduleChoiceOff(managerOfContext(r), receipt.Feature)
 		if claimed {
 			fence = op.UpdatedAt
-		} else if !clientop.Reclaim(h.store, op, meetingMayRerun(op.Kind)) {
+		} else if !clientop.Reclaim(h.store, op, mayRerun) {
 			if nextFence, ok := h.reopenMessageOp(op); ok {
 				fence = nextFence
 			} else if nextFence, rel := h.clientOps.active.RecoverOrphan(h.store, op); rel != nil {
@@ -346,8 +348,9 @@ func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *db.Client
 				break // the slot switched away from may still write its outcome: wait for it like a pending one
 			}
 			// Replay recorded outcomes, including refusals. A recovered pending operation has no result.
+			featureReceipt, _ := assistantwire.BodyIDReceiptByKind(assistantwire.OperationKind(op.Kind))
 			if op.Kind == "start" || op.Kind == "assistant_start" || op.Kind == "worktree_create" || op.Kind == "lark_send" || op.Kind == "inbox_reply" || op.Kind == "inbox_handoff" || op.Kind == "lark_thread_reply" ||
-				op.Kind == meetingJustMeOp || op.Kind == meetingFollowupOp || op.Kind == todoAnswerOp || op.Kind == todoRouteOp || op.Kind == todoCreateOp || clientop.IsGroup(op.Kind) {
+				featureReceipt.ReplayUnknown || op.Kind == todoAnswerOp || op.Kind == todoRouteOp || op.Kind == todoCreateOp || clientop.IsGroup(op.Kind) {
 				var result clientOpResult
 				if json.Unmarshal(op.Result, &result) == nil && result.Status >= 200 && result.Status <= 599 {
 					writeClientOpResultForKind(w, op.Kind, result)

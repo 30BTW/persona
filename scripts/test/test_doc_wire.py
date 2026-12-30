@@ -273,6 +273,20 @@ def returned(package, method):
     raise AssertionError(f"no {opening!r} in {INTERNAL}/{package}")
 
 
+def manager_feature_decl_features(directory):
+    """Feature expressions declared in managerFeatureDecls, or None when the table is absent."""
+    for source in sorted(directory.glob("*.go")):
+        if source.name.endswith("_test.go"):
+            continue
+        code = source.read_text()
+        match = re.search(r"var\s+managerFeatureDecls\s*=\s*\[\]ManagerFeatureDecl\s*\{", code)
+        if not match:
+            continue
+        table = block(code, match.group(0))
+        return re.findall(r"\bFeature\s*:\s*([A-Za-z_]\w*)", strip_comments(table))
+    return None
+
+
 def returned_subpackage(package, qualifier, function):
     """The values of a free `func function(...) []string` in internal/<package>/<qualifier>/*.go that returns a
     local slice built from `[]string{…}` with append (or a literal / nil). This follows feature assembly the hub root
@@ -283,6 +297,12 @@ def returned_subpackage(package, qualifier, function):
     if not directory.is_dir():
         raise AssertionError(f"no subpackage {package}/{qualifier} or {imported_package(package, qualifier)} "
                              f"for {qualifier}.{function}")
+    # assistantwire.ManagerFeatures derives the list from the ManagerFeatureDecl table; read the declared
+    # Feature constants directly so doc coverage follows the declaration instead of the derivation body.
+    if function == "ManagerFeatures":
+        declared = manager_feature_decl_features(directory)
+        if declared is not None:
+            return {resolve(element, qualifier) for element in declared}
     signature = re.compile(r"func\s+" + re.escape(function) + r"\([^)]*\)\s*\[\]string\s*\{")
     for source in sorted(directory.glob("*.go")):
         if source.name.endswith("_test.go"):
