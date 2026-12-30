@@ -99,51 +99,47 @@ func TestOutwardWriteTakesOwnerAnswerWithEditableTextAndAudit(t *testing.T) {
 	var gotOp approval.Operation
 	h.opts.AskPrepared = func(ctx context.Context, ix proto.Interaction, op approval.Operation) (approval.Outcome, error) {
 		got, gotOp = ix, op
-		allow := true
-		text, err := op.Apply(ctx, proto.Resolution{Allow: &allow, EditedText: "Plan B, ETA Friday.",
-			ApprovedTextSHA256: proto.DraftSHA256("Plan B, ETA Friday.")})
+		answer := proto.Resolution{Allow: proto.Bool(true)}
+		if ix.EditableText != "" {
+			answer.EditedText = "Plan B, ETA Friday."
+			answer.ApprovedTextSHA256 = proto.DraftSHA256(answer.EditedText)
+		}
+		text, err := op.Apply(ctx, answer)
 		return approval.Outcome{Text: text}, err
 	}
 	res, handled := h.CallTool(t.Context(), "server", "sess-outward", "mcptest_send", json.RawMessage(`{"to":"design","text":"Plan B."}`), true)
-	if !handled || res.IsError {
-		t.Fatalf("outward write = handled:%v %+v", handled, res)
-	}
-	if !got.OutwardWrite || got.EditableText != "Plan B." || got.DecisionClass != proto.DecisionOutward {
-		t.Fatalf("outward card = outward:%v editable:%q class:%q, want an outward card with its text", got.OutwardWrite, got.EditableText, got.DecisionClass)
-	}
-	if !gotOp.OwnerOnly || gotOp.InitialWait != mcpOutwardInitialWait {
-		t.Fatalf("outward operation OwnerOnly=%v InitialWait=%v, want owner-only with %v", gotOp.OwnerOnly, gotOp.InitialWait, mcpOutwardInitialWait)
-	}
-	if ttl := got.ExpiresAt.Sub(got.CreatedAt); ttl != mcpWriteCardTTL {
-		t.Fatalf("outward card TTL = %v, want the full %v while only the initial wait is short", ttl, mcpWriteCardTTL)
-	}
-	if text := mcpToolResultText(res); !strings.Contains(text, `"text":"Plan B, ETA Friday."`) || !strings.Contains(text, `"to":"design"`) {
-		t.Fatalf("do sent %q, want the owner's edited text with the other arguments kept", text)
-	}
+	requireOutward(t, handled && !res.IsError, "outward write = handled:%v %+v", handled, res)
+	requireOutward(t, got.OutwardWrite && got.EditableText == "Plan B." && got.DecisionClass == proto.DecisionOutward && got.MessagePreview != nil && got.MessagePreview.Body == "Plan B." && got.MessagePreview.BodySHA256 == proto.DraftSHA256("Plan B.") && got.MessagePreview.OriginalRunes == len("Plan B.") && got.RequiresReview, "outward card = %+v review:%v", got, got.RequiresReview)
+	requireOutward(t, gotOp.OwnerOnly && gotOp.InitialWait == mcpOutwardInitialWait, "outward operation OwnerOnly=%v InitialWait=%v", gotOp.OwnerOnly, gotOp.InitialWait)
+	ttl := got.ExpiresAt.Sub(got.CreatedAt)
+	requireOutward(t, ttl == mcpWriteCardTTL, "outward card TTL = %v, want %v", ttl, mcpWriteCardTTL)
+	text := mcpToolResultText(res)
+	requireOutward(t, strings.Contains(text, `"text":"Plan B, ETA Friday."`) && strings.Contains(text, `"to":"design"`), "do sent %q, want the owner's edited text with the other arguments kept", text)
 	audit.mu.Lock()
 	rows, outcomes := append([]db.SentAsUser(nil), audit.rows...), audit.outcomes
 	audit.mu.Unlock()
-	if len(rows) != 1 || rows[0].Connector != "mcptest" || rows[0].Action != "mcptest_send" || rows[0].Text != "Plan B, ETA Friday." {
-		t.Fatalf("sent-as-user rows = %+v, want one row with the edited text", rows)
-	}
-	if rows[0].Authored != proto.SentAuthoredModelEdited || outcomes[1] != "sent" {
-		t.Fatalf("audit row authored=%q outcome=%q, want model_edited and sent", rows[0].Authored, outcomes[1])
-	}
+	requireOutward(t, len(rows) == 1 && rows[0].Connector == "mcptest" && rows[0].Action == "mcptest_send" && rows[0].Text == "Plan B, ETA Friday.", "sent-as-user rows = %+v, want one row with the edited text", rows)
+	requireOutward(t, rows[0].Authored == proto.SentAuthoredModelEdited && outcomes[1] == "sent", "audit row authored=%q outcome=%q, want model_edited and sent", rows[0].Authored, outcomes[1])
 
-	// An ordinary write keeps the existing path: no outward card, no owner-only operation, no audit row.
+	// Ordinary writes keep the non-outward path and add no audit row.
 	got, gotOp = proto.Interaction{}, approval.Operation{}
-	if res, _ := h.CallTool(t.Context(), "server", "sess-outward", "mcptest_save", json.RawMessage(`{"title":"note"}`), true); res.IsError {
-		t.Fatalf("ordinary write failed: %+v", res)
-	}
-	if got.OutwardWrite || got.EditableText != "" || gotOp.OwnerOnly || gotOp.InitialWait != 0 {
-		t.Fatalf("ordinary write got the outward rule: card=%+v op OwnerOnly=%v InitialWait=%v", got, gotOp.OwnerOnly, gotOp.InitialWait)
-	}
+	res, _ = h.CallTool(t.Context(), "server", "sess-outward", "mcptest_save", json.RawMessage(`{"title":"note"}`), true)
+	requireOutward(t, !res.IsError && !got.OutwardWrite && got.MessagePreview == nil && got.EditableText == "" && !got.RequiresReview && !gotOp.OwnerOnly && gotOp.InitialWait == 0, "ordinary write changed outward behavior: result=%+v card=%+v op=%+v", res, got, gotOp)
 	audit.mu.Lock()
-	n := len(audit.rows)
+	ordinaryRows := len(audit.rows)
 	audit.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("ordinary write added a sent-as-user row: %d rows", n)
-	}
+	requireOutward(t, ordinaryRows == 1, "ordinary write added %d audit rows, want 1", ordinaryRows)
+
+	got, gotOp = proto.Interaction{}, approval.Operation{}
+	res, _ = h.CallTool(t.Context(), "server", "sess-outward", "mcptest_send", json.RawMessage(`{"to":"design"}`), true)
+	requireOutward(t, !res.IsError && got.MessagePreview == nil && got.EditableText == "" && got.RequiresReview && gotOp.OwnerOnly && strings.Contains(mcpToolResultText(res), `"to":"design"`), "empty-text card/result = %+v op:%+v result:%s", got, gotOp, mcpToolResultText(res))
+	got = proto.Interaction{}
+	manyArgs := json.RawMessage(`{"to":"design","text":[` + strings.Repeat(`"x",`, 256) + `"x"]}`)
+	res, _ = h.CallTool(t.Context(), "server", "sess-outward", "mcptest_send", manyArgs, true)
+	requireOutward(t, res.IsError && got.ID == "" && strings.Contains(strings.ToLower(mcpToolResultText(res)), "visible text"), "incomplete extraction: result=%+v card=%+v", res, got)
+	got = proto.Interaction{}
+	res, _ = h.CallTool(t.Context(), "server", "sess-outward", "mcptest_send", json.RawMessage(`{"to":"design","text":{"nested":"x"}}`), true)
+	requireOutward(t, res.IsError && got.ID == "" && strings.Contains(strings.ToLower(mcpToolResultText(res)), "structure"), "structured field rejection: result=%+v card=%+v", res, got)
 }
 
 // On the legacy one-shot path (no AskPrepared), an outward write runs only on the owner's own answer: an autonomous
@@ -158,9 +154,7 @@ func TestOutwardWriteLegacyAskRefusesAutonomousAllow(t *testing.T) {
 		return proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant, Reason: "autonomous"}, nil
 	}
 	res, handled := h.CallTool(t.Context(), "server", "sess-legacy", "mcptest_send", json.RawMessage(`{"to":"design","text":"Plan B."}`), true)
-	if !handled || !res.IsError || asked != 1 {
-		t.Fatalf("legacy outward write with an autonomous allow = handled:%v asked:%d %+v, want one card and no write", handled, asked, res)
-	}
+	requireOutward(t, handled && res.IsError && asked == 1, "legacy outward write must refuse an autonomous allow: handled:%v asked:%d %+v", handled, asked, res)
 	audit.mu.Lock()
 	defer audit.mu.Unlock()
 	if len(audit.rows) != 0 {
@@ -207,8 +201,8 @@ func TestOutwardWriteChecksItsWholeTextAgainstTheCardLint(t *testing.T) {
 		return approval.Outcome{Text: out}, err
 	}
 	res, _ := h.CallTool(t.Context(), "server", "sess-lint", "mcptest_mail", args, true)
-	if !card.HasVoiceLintHardBlocks() || !res.IsError || strings.Contains(mcpToolResultText(res), "sent:") {
-		t.Fatalf("unacknowledged hard block in the body: card hard blocks=%v result=%q, want the write refused", card.HasVoiceLintHardBlocks(), mcpToolResultText(res))
+	if card.MessagePreview == nil || card.MessagePreview.Body != "Quick sync\n"+body || card.MessagePreview.BodySHA256 != proto.DraftSHA256("Quick sync\n"+body) || !card.HasVoiceLintHardBlocks() || !res.IsError || strings.Contains(mcpToolResultText(res), "sent:") {
+		t.Fatalf("mail preview=%+v hardBlocks=%v result=%q", card.MessagePreview, card.HasVoiceLintHardBlocks(), mcpToolResultText(res))
 	}
 	audit.mu.Lock()
 	n := len(audit.rows)
@@ -293,9 +287,15 @@ func TestMCPOutwardTextField(t *testing.T) {
 	if field, _ := mcpOutwardTextField(item, json.RawMessage(`{"blocks":[{"text":"x"}]}`)); field != "" {
 		t.Fatalf("nested-only text gave an editable field %q", field)
 	}
-	edited, err := withMCPOutwardText(json.RawMessage(`{"to":"a","text":"hello"}`), "text", "bye")
-	if err != nil || !strings.Contains(string(edited), `"text":"bye"`) || !strings.Contains(string(edited), `"to":"a"`) {
-		t.Fatalf("withMCPOutwardText = %s, %v", edited, err)
+	fallback := mcpOutwardItemForTest(nil)
+	preview, complete := mcpOutwardPreview("mcptest_send", "Ext", fallback, json.RawMessage(`{"body":{"nested":"x"}}`), "")
+	requireOutward(t, !complete && preview != nil && preview.Truncated, "default-field structural mismatch preview=%+v complete=%v", preview, complete)
+}
+
+func requireOutward(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
 	}
 }
 

@@ -133,8 +133,11 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	// (mcp_tools_outward.go).
 	outward, textField := mcpOutward(t.item), mcpOutwardCard(&ix, t.item, approvedArgs)
 	if outward {
-		ix.MessagePreview = mcpOutwardPreview(name, extName, fullSummary, summary, textField)
-		ix.EnforceMessagePreviewReviewFloor()
+		preview, complete := mcpOutwardPreview(name, extName, t.item, approvedArgs, textField)
+		if !complete && len(t.item.VisibleTextFields) > 0 {
+			return proto.TextResult(name+": "+i18n.T(h.userLang(), "extmgr-assistant_tools.text_fields_unreadable"), true)
+		}
+		ix.MessagePreview, ix.RequiresReview = preview, true
 	}
 	unansweredText := prompts.RenderSettingUnanswered()
 	// The replacement scope names the tool so a newer card for the same conversation/tool replaces a pending one,

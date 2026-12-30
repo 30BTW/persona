@@ -538,6 +538,9 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		ix.NoExpiry = false
 	}
 	ix = s.bindInteractionTodo(ctx, ix)
+	if ix.Kind == proto.IxPermission {
+		ix.EnforceMessagePreviewReviewFloor()
+	}
 	freshLogical, err := s.logicalHistory().LogicalPublishInteraction(ctx, ix)
 	if err != nil {
 		return proto.Resolution{}, err
@@ -1535,10 +1538,7 @@ func (s *Service) OwnCard(ctx context.Context, ix proto.Interaction) proto.Inter
 	ix = s.resolveInteractionSessionTitle(ctx, ix)
 	ix.LoopPathsVerified, ix.WorkspaceWriteVerified, ix.ReadPathsVerified, ix.ExternalReadVerified = false, false, false, false
 	ix.PlanSelfEntered = false
-	ix.NoHandBack, ix.ReadOnlyCommand, ix.ReadPathsUnconfirmed, ix.RequiresReview = true, false, false, false // only a node's shell card carries the manager's read-only proof
-	if priorReview && ix.IsOutwardCard() {
-		ix.RequiresReview = true
-	}
+	ix.NoHandBack, ix.ReadOnlyCommand, ix.ReadPathsUnconfirmed, ix.RequiresReview = true, false, false, priorReview && ix.IsOutwardCard() // only a node's shell card carries the manager's read-only proof
 	ix.EnforceMessagePreviewReviewFloor()
 	if ix.Kind != proto.IxPermission {
 		return ix

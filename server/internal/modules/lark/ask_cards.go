@@ -624,10 +624,9 @@ func renderInteractivePermission(l i18n.Lang, c *botcard.Card, ix proto.Interact
 // (which show their complete arguments unclipped in Summary) keep their existing
 // behavior. An upstream-truncated preview always fails, as does a preview whose
 // non-empty body exceeds maxMessagePreviewRunes; with no usable preview the card
-// must carry editable text within maxEditInputRunes. MCP preview bodies describe
-// the write rather than replacing its editable payload, so that payload must fit
-// the edit input too. Rendering and the allow callback share this gate so a card
-// whose body was cut or missing cannot approve one click.
+// must carry editable text within maxEditInputRunes. Rendering and the allow
+// callback share this gate so a card whose body was cut or missing cannot
+// approve one click.
 func outwardBodyFullyVisible(ix proto.Interaction) bool {
 	// An exact owner proposal shows its complete arguments in Summary, unclipped;
 	// preparation refuses one that cannot be displayed in full.
@@ -640,9 +639,6 @@ func outwardBodyFullyVisible(ix proto.Interaction) bool {
 	}
 	if p != nil && strings.TrimSpace(p.Body) != "" {
 		if len([]rune(p.Body)) > maxMessagePreviewRunes {
-			return false
-		}
-		if p.Channel == "mcp_outward" && len([]rune(ix.EditableText)) > maxEditInputRunes {
 			return false
 		}
 		return true

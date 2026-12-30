@@ -104,11 +104,13 @@ func TestWaitInteractionResolved(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("interaction was not announced")
 	}
-	if got := s.pendingInteractions(); len(got) != 1 || got[0].ID != ix.ID {
-		t.Fatalf("pending after announcement = %+v, want %s", got, ix.ID)
+	if got := s.pendingInteractions(); len(got) != 1 || got[0].ID != ix.ID || !ft.hubCards()[ix.ID] || len(ft.toldOf(assistantwire.EventFleetResolved)) != 0 {
+		t.Fatalf("pending/hub after announcement = %+v hub:%v resolved:%d", got, ft.hubCards()[ix.ID], len(ft.toldOf(assistantwire.EventFleetResolved)))
 	}
-	if !ft.hubCards()[ix.ID] || len(ft.toldOf(assistantwire.EventFleetResolved)) != 0 {
-		t.Fatalf("expected the Hub to hold %s before answering, told %s", ix.ID, ft.toldText())
+	eventJSON := string(ft.toldOf(assistantwire.EventFleetInteraction)[0])
+	topLevel, cardJSON, _ := strings.Cut(eventJSON, `"card":`)
+	if !strings.Contains(topLevel, `"requires_review":true`) || !strings.Contains(cardJSON, `"requires_review":true`) {
+		t.Fatalf("top-level/card review fields differ: %s", eventJSON)
 	}
 	if err := s.resolve("ix_1", proto.Resolution{Allow: proto.Bool(true)}); err != nil {
 		t.Fatalf("resolve: %v", err)
@@ -125,12 +127,10 @@ func TestWaitInteractionResolved(t *testing.T) {
 	if err := s.resolve("ix_1", proto.Resolution{}); err == nil || !strings.Contains(err.Error(), "no longer pending") {
 		t.Fatalf("a second resolve should fail, got %v", err)
 	}
-	// The hub was told: the card, then its end.
 	if len(ft.toldOf(assistantwire.EventFleetInteraction)) != 1 || len(ft.toldOf(assistantwire.EventFleetResolved)) != 1 || ft.hubCards()[ix.ID] {
 		t.Fatalf("told %s", ft.toldText())
 	}
 }
-
 func TestWaitInteractionExpiresAsDismiss(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	ix := proto.Interaction{ID: "ix_exp", MachineID: "mac", Kind: proto.IxQuestion, ExpiresAt: time.Now().Add(50 * time.Millisecond)}

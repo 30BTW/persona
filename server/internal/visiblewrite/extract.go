@@ -29,42 +29,69 @@ type pathStep struct {
 // (for example 2D spreadsheet rows under "values"). Bounded in depth and output count; skips blank
 // strings and non-string leaves cleanly and never panics on invalid, truncated, or non-object JSON.
 func ExtractFieldValues(argsJSON []byte, fieldPaths []string) []string {
-	entries := extractFieldEntries(argsJSON, fieldPaths)
-	if len(entries) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, e.value)
-	}
-	return out
+	values, _ := ExtractFieldValuesWithCompleteness(argsJSON, fieldPaths)
+	return values
 }
 
-func extractFieldEntries(argsJSON []byte, fieldPaths []string) []extractedField {
+// ExtractFieldValuesWithCompleteness returns the same bounded values as ExtractFieldValues and reports
+// whether the traversal saw every matching value. Complete is false when more than maxExtractedValues
+// non-blank leaves exist or a leaf array goes deeper than maxLeafArrayDepth.
+func ExtractFieldValuesWithCompleteness(argsJSON []byte, fieldPaths []string) ([]string, bool) {
+	entries := extractFieldEntries(argsJSON, fieldPaths)
+	if len(entries.entries) == 0 {
+		return nil, entries.complete
+	}
+	out := make([]string, 0, len(entries.entries))
+	for _, e := range entries.entries {
+		out = append(out, e.value)
+	}
+	return out, entries.complete
+}
+
+type extractedFieldSet struct {
+	entries  []extractedField
+	complete bool
+	stopped  bool
+}
+
+func extractFieldEntries(argsJSON []byte, fieldPaths []string) extractedFieldSet {
 	trimmed := bytes.TrimSpace(argsJSON)
 	if len(trimmed) == 0 || len(fieldPaths) == 0 || trimmed[0] != '{' {
-		return nil
+		return extractedFieldSet{complete: true}
 	}
 	var root any
 	if err := json.Unmarshal(trimmed, &root); err != nil {
-		return nil
+		return extractedFieldSet{complete: true}
 	}
 	obj, ok := root.(map[string]any)
 	if !ok || len(obj) == 0 {
-		return nil
+		return extractedFieldSet{complete: true}
 	}
-	var out []extractedField
+	set := extractedFieldSet{complete: true}
 	for _, rawPath := range fieldPaths {
-		if len(out) >= maxExtractedValues {
+		if set.stopped {
 			break
 		}
 		steps, ok := parseFieldPath(rawPath)
 		if !ok {
 			continue
 		}
-		walkFieldPath(obj, steps, rawPath, &out)
+		walkFieldPath(obj, steps, rawPath, &set)
 	}
-	return out
+	return set
+}
+
+func structuralFieldMismatch(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v) != ""
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return true
+	default:
+		return false
+	}
 }
 
 func parseFieldPath(raw string) ([]pathStep, bool) {
@@ -91,16 +118,19 @@ func parseFieldPath(raw string) ([]pathStep, bool) {
 	return steps, true
 }
 
-func walkFieldPath(node any, steps []pathStep, fullPath string, out *[]extractedField) {
-	if len(*out) >= maxExtractedValues {
+func walkFieldPath(node any, steps []pathStep, fullPath string, set *extractedFieldSet) {
+	if set.stopped {
 		return
 	}
 	if len(steps) == 0 {
-		collectStringLeaves(node, fullPath, 0, out)
+		collectStringLeaves(node, fullPath, 0, set)
 		return
 	}
 	obj, ok := node.(map[string]any)
 	if !ok {
+		if structuralFieldMismatch(node) {
+			set.complete = false
+		}
 		return
 	}
 	step := steps[0]
@@ -112,21 +142,24 @@ func walkFieldPath(node any, steps []pathStep, fullPath string, out *[]extracted
 	if step.isArray {
 		arr, ok := next.([]any)
 		if !ok {
+			if structuralFieldMismatch(next) {
+				set.complete = false
+			}
 			return
 		}
 		for _, elem := range arr {
-			if len(*out) >= maxExtractedValues {
+			walkFieldPath(elem, rest, fullPath, set)
+			if set.stopped {
 				return
 			}
-			walkFieldPath(elem, rest, fullPath, out)
 		}
 		return
 	}
-	walkFieldPath(next, rest, fullPath, out)
+	walkFieldPath(next, rest, fullPath, set)
 }
 
-func collectStringLeaves(node any, fullPath string, depth int, out *[]extractedField) {
-	if len(*out) >= maxExtractedValues || node == nil {
+func collectStringLeaves(node any, fullPath string, depth int, set *extractedFieldSet) {
+	if set.stopped || node == nil {
 		return
 	}
 	switch v := node.(type) {
@@ -134,17 +167,25 @@ func collectStringLeaves(node any, fullPath string, depth int, out *[]extractedF
 		if strings.TrimSpace(v) == "" {
 			return
 		}
-		*out = append(*out, extractedField{path: fullPath, value: v})
+		if len(set.entries) >= maxExtractedValues {
+			set.complete = false
+			set.stopped = true
+			return
+		}
+		set.entries = append(set.entries, extractedField{path: fullPath, value: v})
 	case []any:
 		if depth >= maxLeafArrayDepth {
+			set.complete = false
 			return
 		}
 		for _, elem := range v {
-			if len(*out) >= maxExtractedValues {
+			collectStringLeaves(elem, fullPath, depth+1, set)
+			if set.stopped {
 				return
 			}
-			collectStringLeaves(elem, fullPath, depth+1, out)
 		}
+	case map[string]any:
+		set.complete = false
 	}
 }
 

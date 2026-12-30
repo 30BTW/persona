@@ -25,13 +25,16 @@ import (
 // acknowledgement. op's Apply then runs with that card (OutwardCardOf), so the write checks the text it finally sends
 // against it.
 func LintOutwardIngress(ix *proto.Interaction, op *approval.Operation, mode proto.OutboundVoiceGateMode, lang i18n.Lang, text string) {
-	if ix == nil || !ix.OutwardWrite || ix.Kind != proto.IxPermission || strings.TrimSpace(text) == "" {
+	if ix == nil || !ix.OutwardWrite || ix.Kind != proto.IxPermission {
 		return
 	}
-	ix.LintReport, _, _ = outboundvoice.LintMessageSend(mode, text, "", string(connectorwire.OutboundIdentityUser), nil, nil)
 	if strings.TrimSpace(ix.EditableText) != "" {
 		ix.DraftSHA256 = voicelint.DraftSHA256(ix.EditableText)
 	}
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	ix.LintReport, _, _ = outboundvoice.LintMessageSend(mode, text, "", string(connectorwire.OutboundIdentityUser), nil, nil)
 	if ix.HasVoiceLintHardBlocks() {
 		ix.Summary = outboundvoice.PrependHardBlockSummary(lang, ix.Summary, ix.LintReport)
 	}

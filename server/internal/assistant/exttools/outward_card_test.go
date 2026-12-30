@@ -27,10 +27,10 @@ func TestPrepareOutwardWriteCard(t *testing.T) {
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(15 * time.Minute),
 	}
-	// A tool that does not declare sensitivity outward is not linted; one that does gets the lint and draft hash.
+	// A tool that does not declare sensitivity outward is not linted, but its editable draft still gets a digest.
 	plain := ix
 	LintOutwardIngress(&plain, nil, proto.OutboundVoiceGateModeStrict, i18n.En, "")
-	if plain.LintReport != nil || plain.DraftSHA256 != "" {
+	if plain.LintReport != nil || plain.DraftSHA256 != proto.DraftSHA256("Agree with plan B.") {
 		t.Fatalf("non-outward sensitivity card was linted: %+v", plain)
 	}
 	LintOutwardIngress(&ix, nil, proto.OutboundVoiceGateModeStrict, i18n.En, ix.EditableText)

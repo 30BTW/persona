@@ -182,7 +182,7 @@ func TestConnectorGateOutwardWritePushesToOwnerAndCountsAsCategory3(t *testing.T
 	mainOutward := proto.Interaction{
 		ID: "ix_gate_main", MachineID: "server", SessionID: "conv1", SessionTitle: "Main",
 		Kind: proto.IxPermission, ToolName: "Feishu", Summary: "Send chat message",
-		OutwardWrite: true, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		OutwardWrite: true, CreatedAt: now, ExpiresAt: now.Add(time.Hour), RequiresReview: true, EditableText: strings.Repeat("x", 300),
 		GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandWrite, LineCount: 1},
 	}
 	mainDone := raiseNode(mainOutward)
@@ -209,8 +209,8 @@ func TestConnectorGateOutwardWritePushesToOwnerAndCountsAsCategory3(t *testing.T
 	if got := e.lastShown(spoofedQuestion.ID); got.OutwardWrite || got.GatedCommand != nil {
 		t.Fatalf("nodeInteraction did not strip permission metadata on question card: %+v", got)
 	}
-	if got := e.lastShown(mainOutward.ID).GatedCommand; got == nil || got.Risk != proto.GatedCommandWrite || got.LineCount != 1 {
-		t.Fatalf("nodeInteraction did not preserve gated command facts on permission card: %+v", got)
+	if got := e.lastShown(mainOutward.ID); got.GatedCommand == nil || got.GatedCommand.Risk != proto.GatedCommandWrite || got.GatedCommand.LineCount != 1 || !got.RequiresReview {
+		t.Fatalf("nodeInteraction did not preserve gated command facts or review flag: %+v", got)
 	}
 	failSupervisionIf(t, hasRelayFrom(e.s, "conv1", cardOutboundWrite, "interaction_id="+agentOutward.ID), "connector gate outward write was diverted from owner")
 	waitFor(t, "outbound_write ledger recorded", func() bool {

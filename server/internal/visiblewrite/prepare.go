@@ -168,7 +168,7 @@ func PrepareVisibleWrite(policy ToolPolicy, opts ...PrepareOption) Result {
 		if len(fields) == 0 {
 			fields = fallbackVisibleTextFields
 		}
-		for _, entry := range extractFieldEntries(cfg.argsJSON, fields) {
+		for _, entry := range extractFieldEntries(cfg.argsJSON, fields).entries {
 			appendVisible(entry.value, formatForField(policy.Format(), entry.path))
 		}
 	}

@@ -195,6 +195,107 @@ func TestExtractFieldValues(t *testing.T) {
 	if !slices.Equal(sheetVals, wantSheet) {
 		t.Fatalf("2D sheet ExtractFieldValues = %#v, want %#v", sheetVals, wantSheet)
 	}
+	testExtractFieldValuesCompleteness(t)
+}
+
+func testExtractFieldValuesCompleteness(t *testing.T) {
+	for _, n := range []int{maxExtractedValues, maxExtractedValues + 1} {
+		items := make([]any, n)
+		for i := range items {
+			items[i] = "value"
+		}
+		raw, err := json.Marshal(map[string]any{"items": items})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values, complete := ExtractFieldValuesWithCompleteness(raw, []string{"items[]"})
+		wantLen := min(n, maxExtractedValues)
+		if len(values) != wantLen || complete != (n <= maxExtractedValues) {
+			t.Fatalf("n=%d len=%d complete=%v, want %d/%v", n, len(values), complete, wantLen, n <= maxExtractedValues)
+		}
+	}
+	for _, depth := range []int{maxLeafArrayDepth, maxLeafArrayDepth + 1} {
+		var node any = "deep"
+		for range depth {
+			node = []any{node}
+		}
+		raw, err := json.Marshal(map[string]any{"items": []any{node}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, complete := ExtractFieldValuesWithCompleteness(raw, []string{"items[]"})
+		if complete != (depth <= maxLeafArrayDepth) {
+			t.Fatalf("array depth %d complete=%v, want %v", depth, complete, depth <= maxLeafArrayDepth)
+		}
+	}
+
+	items := make([]any, maxExtractedValues)
+	for i := range items {
+		items[i] = "value"
+	}
+	items = append(items, "  ", nil)
+	raw, err := json.Marshal(map[string]any{"items": items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, complete := ExtractFieldValuesWithCompleteness(raw, []string{"items[]"})
+	if len(values) != maxExtractedValues || !complete {
+		t.Fatalf("blanks/null after cap: len=%d complete=%v, want %d/true", len(values), complete, maxExtractedValues)
+	}
+
+	for _, n := range []int{256, 257} {
+		a := make([]any, n/2)
+		b := make([]any, n-n/2)
+		for i := range a {
+			a[i] = "a"
+		}
+		for i := range b {
+			b[i] = "b"
+		}
+		raw, err := json.Marshal(map[string]any{"a": a, "b": b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values, complete := ExtractFieldValuesWithCompleteness(raw, []string{"a[]", "b[]"})
+		if len(values) != min(n, maxExtractedValues) || complete != (n <= maxExtractedValues) {
+			t.Fatalf("two paths n=%d len=%d complete=%v", n, len(values), complete)
+		}
+	}
+
+	for _, tc := range []struct {
+		name         string
+		fields       []string
+		raw          string
+		wantComplete bool
+	}{
+		{"object at leaf", []string{"body"}, `{"body":{"nested":"x"}}`, false},
+		{"object where array expected", []string{"blocks[].text"}, `{"blocks":{"text":"x"}}`, false},
+		{"string where array expected", []string{"mention_names[]"}, `{"mention_names":"Bob"}`, false},
+		{"string element where object expected", []string{"blocks[].text"}, `{"blocks":["hi"]}`, false},
+		{"string where object expected", []string{"body.content"}, `{"body":"hi"}`, false},
+		{"number is not a mismatch", []string{"body"}, `{"body":123}`, true},
+		{"blank text is not a mismatch", []string{"body"}, `{"body":"  "}`, true},
+	} {
+		values, complete := ExtractFieldValuesWithCompleteness([]byte(tc.raw), tc.fields)
+		if complete != tc.wantComplete || (!tc.wantComplete && len(values) != 0) {
+			t.Errorf("%s: values=%v complete=%v, want complete=%v", tc.name, values, complete, tc.wantComplete)
+		}
+	}
+
+	raw = []byte(`{"body":[[[[["deep"]]]]],"title":"tail"}`)
+	values, complete = ExtractFieldValuesWithCompleteness(raw, []string{"body", "title"})
+	if complete || !slices.Contains(values, "tail") {
+		t.Fatalf("deep branch must not stop later fields: values=%v complete=%v", values, complete)
+	}
+	if got := ExtractFieldValues(raw, []string{"body", "title"}); !slices.Contains(got, "tail") {
+		t.Fatalf("ExtractFieldValues = %v, want tail from later field", got)
+	}
+
+	raw = []byte(`{"body":{"nested":"x"},"title":"tail"}`)
+	values, complete = ExtractFieldValuesWithCompleteness(raw, []string{"body", "title"})
+	if complete || !slices.Contains(values, "tail") {
+		t.Fatalf("object mismatch must skip only that field: values=%v complete=%v", values, complete)
+	}
 }
 
 func TestExtractVisibleTextXMLAndHTML(t *testing.T) {

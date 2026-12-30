@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 // outwardGateView is a complete AskView with an open-app link so every rendered
@@ -190,28 +191,31 @@ func TestOutwardPermissionReviewGateRendering(t *testing.T) {
 			wantAllow: false,
 		},
 		{
-			name: "mcp summary preview does not cover a long editable payload",
+			name: "mcp complete 1500 rune preview with 1500 rune editable payload keeps allow",
 			ix: func() proto.Interaction {
+				body := strings.Repeat("m", 1500)
 				ix := outwardGateInteraction("ext_send_message", &proto.ApprovalMessagePreview{
 					Channel: "mcp_outward", Operation: "write", TargetName: "Ext",
-					Body: strings.Repeat("s", 200), OriginalRunes: 200,
-				}, strings.Repeat("m", maxEditInputRunes+200), false)
-				ix.OutwardWrite = true
-				return ix
-			}(),
-			wantAllow: false,
-		},
-		{
-			name: "mcp summary with short editable payload keeps the edit input",
-			ix: func() proto.Interaction {
-				ix := outwardGateInteraction("ext_send_message", &proto.ApprovalMessagePreview{
-					Channel: "mcp_outward", Operation: "write", TargetName: "Ext",
-					Body: strings.Repeat("s", 200), OriginalRunes: 200,
-				}, strings.Repeat("m", 300), false)
+					Body: body, OriginalRunes: 1500,
+				}, body, false)
 				ix.OutwardWrite = true
 				return ix
 			}(),
 			wantAllow: true,
+		},
+		{
+			name: "mcp truncated preview with 1500 rune editable payload hides allow",
+			ix: func() proto.Interaction {
+				body := strings.Repeat("m", 1500)
+				ix := outwardGateInteraction("ext_send_message", &proto.ApprovalMessagePreview{
+					Channel: "mcp_outward", Operation: "write", TargetName: "Ext",
+					Body: body, Truncated: true,
+					TruncationReason: proto.MessagePreviewTruncationPreview, OriginalRunes: 1501,
+				}, body, false)
+				ix.OutwardWrite = true
+				return ix
+			}(),
+			wantAllow: false,
 		},
 		{
 			name:      "non-outward card keeps allow unchanged",
@@ -371,11 +375,13 @@ func TestOutwardPermissionReviewGate(t *testing.T) {
 				return ix
 			}(),
 		},
-		"mcp summary hides long editable payload": {
+		"mcp truncated preview hides long editable payload": {
 			func() proto.Interaction {
+				body := strings.Repeat("m", 1500)
 				ix := outwardGateInteraction("ext_send_message", &proto.ApprovalMessagePreview{
-					Channel: "mcp_outward", Body: strings.Repeat("s", 200),
-				}, strings.Repeat("m", maxEditInputRunes+200), false)
+					Channel: "mcp_outward", Body: body, Truncated: true,
+					TruncationReason: proto.MessagePreviewTruncationPreview, OriginalRunes: 1501,
+				}, body, false)
 				ix.OutwardWrite = true
 				return ix
 			}(),
@@ -456,10 +462,11 @@ func TestOutwardPermissionReviewGate(t *testing.T) {
 			ix.ApprovalBatchID = "batch_1"
 			return ix
 		}(),
-		"mcp summary with short editable payload": func() proto.Interaction {
+		"mcp complete 1500 preview with matching editable payload": func() proto.Interaction {
+			body := strings.Repeat("m", 1500)
 			ix := outwardGateInteraction("ext_send_message", &proto.ApprovalMessagePreview{
-				Channel: "mcp_outward", Body: strings.Repeat("s", 200),
-			}, strings.Repeat("m", 300), false)
+				Channel: "mcp_outward", Body: body, OriginalRunes: 1500,
+			}, body, false)
 			ix.OutwardWrite = true
 			return ix
 		}(),
@@ -481,4 +488,105 @@ func TestOutwardPermissionReviewGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func rapidOutwardLength(rt *rapid.T, name string) int {
+	switch rapid.IntRange(0, 4).Draw(rt, name+"_bucket") {
+	case 0:
+		return 0
+	case 1:
+		return rapid.IntRange(maxEditInputRunes-1, maxEditInputRunes+1).Draw(rt, name+"_edit_boundary")
+	case 2:
+		return rapid.IntRange(maxMessagePreviewRunes-1, maxMessagePreviewRunes+1).Draw(rt, name+"_preview_boundary")
+	case 3:
+		return rapid.IntRange(maxEditInputRunes+2, maxMessagePreviewRunes).Draw(rt, name+"_middle")
+	default:
+		return rapid.IntRange(0, maxMessagePreviewRunes+500).Draw(rt, name+"_wide")
+	}
+}
+
+// TestRapidOutwardReviewGateRenderAndCallback independently checks the gate rule,
+// the rendered allow control and the real card-action resolution together.
+func TestRapidOutwardReviewGateRenderAndCallback(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		bodyLen := rapidOutwardLength(rt, "body")
+		editLen := rapidOutwardLength(rt, "edit")
+		hasPreview := rapid.Bool().Draw(rt, "has_preview")
+		truncated := rapid.Bool().Draw(rt, "truncated")
+		senders := rapid.Bool().Draw(rt, "senders")
+		exactProposal := rapid.Bool().Draw(rt, "exact_proposal")
+		channel := []string{"message_send", "larkx_send", "mcp_outward"}[rapid.IntRange(0, 2).Draw(rt, "channel")]
+
+		var preview *proto.ApprovalMessagePreview
+		if hasPreview {
+			preview = &proto.ApprovalMessagePreview{
+				Channel:       channel,
+				Operation:     "write",
+				TargetName:    "Ops room",
+				Body:          strings.Repeat("a", bodyLen),
+				Truncated:     truncated,
+				OriginalRunes: bodyLen,
+			}
+		}
+		edit := strings.Repeat("e", editLen)
+		ix := outwardGateInteraction("ext_send_message", preview, edit, senders)
+		ix.OutwardWrite = true
+		if exactProposal {
+			ix.OwnerProposal = true
+			ix.ApprovalBatchID = "batch_1"
+			ix.ApprovalItemID = "item_1"
+			ix.Summary = strings.Repeat("p", 300)
+		}
+
+		// Expected value is written from the product rule, not computed by
+		// outwardBodyFullyVisible or another implementation under test.
+		wantAllow := true
+		if !exactProposal {
+			switch {
+			case preview != nil && preview.Truncated:
+				wantAllow = false
+			case preview != nil && strings.TrimSpace(preview.Body) != "":
+				wantAllow = len([]rune(preview.Body)) <= maxMessagePreviewRunes
+			default:
+				wantAllow = strings.TrimSpace(edit) != "" &&
+					len([]rune(edit)) <= maxEditInputRunes
+			}
+		}
+
+		view := outwardGateView()
+		view.ExactProposal = exactProposal
+		_, root := parseCardMap(t, interactionCard(i18n.En, ix, view))
+		renderedAllow := hasAllowCallback(root)
+		if renderedAllow != wantAllow {
+			t.Fatalf("render allow=%v, want %v: bodyLen=%d editLen=%d preview=%v truncated=%v senders=%v proposal=%v",
+				renderedAllow, wantAllow, bodyLen, editLen, hasPreview, truncated, senders, exactProposal)
+		}
+
+		s, c := setupCardActionTest(t, i18n.En, ix)
+		form := map[string]any{}
+		if senders {
+			form["sender"] = string(ix.DefaultSender)
+		}
+		if edit != "" {
+			form["edited_text"] = edit
+		}
+		ev := makeCardActionEvent(t, map[string]any{
+			"a":          "ix",
+			"id":         ix.ID,
+			"allow":      "1",
+			"created_at": ix.CreatedAt.Format(time.RFC3339Nano),
+		}, form)
+		if _, err := c.FeishuAction(context.Background(), FeishuAction{Event: ev, Action: "act_allow"}); err != nil {
+			t.Fatalf("allow action error: %v", err)
+		}
+		resolved := len(s.ch().resolved)
+		callbackAllow := resolved == 1 && s.ch().resolved[0].r.Allow != nil && *s.ch().resolved[0].r.Allow
+		if callbackAllow != wantAllow || (wantAllow && resolved != 1) || (!wantAllow && resolved != 0) {
+			t.Fatalf("callback allow=%v resolved=%d, want %v: bodyLen=%d editLen=%d preview=%v truncated=%v senders=%v proposal=%v",
+				callbackAllow, resolved, wantAllow, bodyLen, editLen, hasPreview, truncated, senders, exactProposal)
+		}
+		if renderedAllow != callbackAllow {
+			t.Fatalf("render and callback disagree: rendered=%v callback=%v", renderedAllow, callbackAllow)
+		}
+	})
 }

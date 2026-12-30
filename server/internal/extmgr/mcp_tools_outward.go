@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -480,29 +481,22 @@ func mcpOutwardCard(ix *proto.Interaction, item wire.MCPToolItem, args json.RawM
 	return field
 }
 
-// mcpOutwardPreview builds the canonical additive message preview for an outward MCP write: the
-// describe summary is the card's outgoing body, cut at the 500-rune summary cap with explicit metadata.
-func mcpOutwardPreview(name, extName, fullSummary, summary, textField string) *proto.ApprovalMessagePreview {
-	p := &proto.ApprovalMessagePreview{
-		Channel:        "mcp_outward",
-		Operation:      "write",
-		TargetName:     extName,
-		TargetID:       proto.ApprovalMessageTargetID(name),
-		SenderIdentity: "user",
-		BodyFormat:     "plain",
-		Body:           summary,
-		BodySHA256:     proto.DraftSHA256(summary),
-		Editable:       textField != "",
-		OriginalRunes:  len([]rune(fullSummary)),
+// mcpOutwardPreview builds the preview from frozen approved args; complete=false means extraction was incomplete.
+func mcpOutwardPreview(name, extName string, item wire.MCPToolItem, args json.RawMessage, textField string) (*proto.ApprovalMessagePreview, bool) {
+	values, complete := visiblewrite.ExtractFieldValuesWithCompleteness(args, mcpOutwardFields(item))
+	body := strings.Join(values, "\n")
+	if body == "" && complete {
+		return nil, true
 	}
-	if p.TargetName == "" {
-		p.TargetName = name
+	reason := ""
+	if !complete {
+		reason = proto.MessagePreviewTruncationPreview
 	}
-	if len([]rune(fullSummary)) > len([]rune(summary)) {
-		p.Truncated = true
-		p.TruncationReason = proto.MessagePreviewTruncationSummary
-	}
-	return p
+	return &proto.ApprovalMessagePreview{
+		Channel: "mcp_outward", Operation: "write", TargetName: cmp.Or(extName, name), TargetID: proto.ApprovalMessageTargetID(name),
+		SenderIdentity: "user", BodyFormat: "plain", Body: body, BodySHA256: proto.DraftSHA256(body),
+		Editable: textField != "", OriginalRunes: len([]rune(body)), Truncated: !complete, TruncationReason: reason,
+	}, complete
 }
 
 // OutwardWrite reports whether name is an outward write offered to assistant conversations (mcpOutward) and, when it
