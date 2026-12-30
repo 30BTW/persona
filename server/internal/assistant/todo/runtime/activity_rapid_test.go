@@ -77,27 +77,19 @@ func TestRapidActivityHandsEachFailureOverOnce(t *testing.T) {
 			if able[task] {
 				owner = task
 			}
-			recovered, err := box.RecoveredActivity(ctx, "recovery", own, at)
-			if err != nil {
-				return err
-			}
-			return box.RouteActivity(ctx, "failure", at, recovered, owner, true,
-				func() (bool, error) { return true, nil },
-				func(time.Time) (bool, error) {
+			return box.RouteActivity(ctx, runtime.NewFailure("failure", at, []string{"unit"}).PassedAt(own), owner, true, nil, nil,
+				func(runtime.Notice) (bool, error) {
 					if err := step(); err != nil {
 						return false, err
 					}
 					rows[stretch]++
 					return false, nil
 				},
-				func(again time.Time) error {
+				func(n runtime.Notice) error {
 					if err := step(); err != nil {
 						return err
 					}
-					if again.After(episode) {
-						episode = again
-					}
-					id := identity{task, episode.UnixNano()}
+					id := identity{task, n.At().UnixNano()}
 					if sent[id] {
 						t.Fatalf("stretch %d reaches %s as the failure it was sent before", stretch, task)
 					}
@@ -110,12 +102,10 @@ func TestRapidActivityHandsEachFailureOverOnce(t *testing.T) {
 			at, task := start.Add(time.Duration(i+1)*time.Second), rapid.SampledFrom(tasks).Draw(t, "task")
 			prev := was[task]
 			if !rapid.Bool().Draw(t, "failing") {
-				if prev.failed {
-					if err := runtime.NewOutbox(store).RecoverActivity(ctx, "recovery", at); err != nil {
-						t.Fatal(err)
-					}
-					recovery = at
+				if err := runtime.NewOutbox(store).PassActivity(ctx, "failure", at, true, false); err != nil {
+					t.Fatal(err)
 				}
+				recovery = at
 				was[task], passed = look{recovered: at}, true
 				continue
 			}
@@ -156,18 +146,14 @@ func TestActivityRecoverySeenByAnotherTask(t *testing.T) {
 	box, ctx, at := runtime.NewOutbox(store), t.Context(), time.Now().UTC()
 	handed := 0
 	fail := func(task string, at time.Time) {
-		recovered, err := box.RecoveredActivity(ctx, "recovery", time.Time{}, at)
-		if err == nil {
-			err = box.RouteActivity(ctx, "failure", at, recovered, task, true, func() (bool, error) { return true, nil },
-				func(time.Time) (bool, error) { return false, nil }, func(time.Time) error { handed++; return nil })
-		}
-		if err != nil {
+		if err := box.RouteActivity(ctx, runtime.NewFailure("failure", at, []string{"unit"}), task, true, nil, nil,
+			func(runtime.Notice) (bool, error) { return false, nil }, func(runtime.Notice) error { handed++; return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
 	fail("a", at)
 	fail("b", at.Add(time.Second))
-	if err := box.RecoverActivity(ctx, "recovery", at.Add(3*time.Second)); err != nil {
+	if err := box.PassActivity(ctx, "failure", at.Add(3*time.Second), true, false); err != nil {
 		t.Fatal(err)
 	}
 	fail("b", at.Add(2*time.Second)) // looked before the recovery

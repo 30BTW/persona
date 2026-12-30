@@ -10,10 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -223,39 +226,46 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *sta
 	return false
 }
 
-// tellNeedsUserCI tells the supervisor of a failure the Inbox claim took while t waits on the owner: once per commit and
-// recovery, as its item in the Inbox does not (superviseInbox). A failure t met before it asked went the usual way.
+// tellNeedsUserCI tells the supervisor of a failure the Inbox claim took while t waits on the owner, as its item in the
+// Inbox does not (superviseInbox), unless t was told of it before it asked. Told is what the outbox holds.
 func (s *Service) tellNeedsUserCI(ctx context.Context, t Todo, p stages.TodoPRStatus, previous *stages.TodoPRStatus, wake func(superviseSignal) error) error {
+	if !needsUserWakeEligible(t) {
+		return nil
+	}
 	box, ok := s.todoOutbox()
 	if !ok {
 		return errors.New("missing CI receipt store")
 	}
-	recovered, err := ciRecoveredAt(ctx, box, p, previous)
+	key, passes := "inbox.ci_told."+namedClientID(t.ID+"\ninbox.ci_recovered."+namedClientID(taskapp.NormalizePRURL(p.URL)+"\n"+p.HeadOID)), stages.CILedgerKey(p.URL, p.HeadOID, namedClientID)
+	failure, err := p.CIFailure(key, previous, namedClientID)
 	if err != nil {
 		return err
 	}
-	seen := previous != nil && previous.Checks == "failure" && previous.HeadOID == p.HeadOID && !recovered.After(previous.CheckedAt)
-	return box.TellActivity(ctx, "inbox.ci_told."+namedClientID(t.ID+"\n"+ciRecoveryKey(p)), p.CheckedAt, recovered, seen, func(since time.Time) error {
-		if !needsUserWakeEligible(t) {
-			return nil
+	return box.TellActivity(ctx, failure, passes, t.ID, func(at time.Time) bool {
+		return s.inboxLinks().ToldCI(t.ID, stages.CIRow(namedClientID, passes, at))
+	}, func(n todoruntime.Notice) error {
+		p, err := p.Announced(n)
+		if err != nil {
+			return err
 		}
-		key := "pr:" + cmp.Or(triageNormalizePRURL(p.URL), p.URL) + ":checks:failure@" + p.HeadOID + ":" + since.UTC().Format(time.RFC3339Nano)
-		summary := fmt.Sprintf("PR %s at head %s has a CI failure: %s.", p.URL, shortSHA(p.HeadOID), cmp.Or(oneLine(p.FailingCheck.Name), "checks failed"))
-		g := superviseSignal{Key: key, Detail: clip(summary, 500), ExternalSource: clip(p.URL, 160), PRURL: p.URL}
-		if g, ok := s.needsUserExternalInfoSignal(ctx, t, g, s.needsUserRoundKey(t)); ok {
-			return wake(g)
+		summary, id := p.CINews(taskapp.NormalizePRURL(p.URL), namedClientID(n.Failure()))
+		g, ok := s.needsUserExternalInfoSignal(ctx, t, superviseSignal{Key: id, Detail: clip(summary, 500), ExternalSource: clip(p.URL, 160), PRURL: p.URL,
+			Telling: todoruntime.NewTelling(key, n.At(), "")}, s.needsUserRoundKey(t))
+		if !ok {
+			return todoruntime.ErrNotSent
 		}
-		return nil
+		return box.Sent(ctx, wakeDeliveryKey(g), wake(g))
 	})
 }
 
-// claimedCIPRs are t's PRs whose CI notifications the PR status claim tells of, once forwarding reads the pull request.
-func (s *Service) claimedCIPRs(ctx context.Context, t Todo) []string {
-	forward := s.inboxTodoForwardOn(ctx)
-	return slices.DeleteFunc(append([]string{t.PRURL}, t.PRs...), func(url string) bool {
-		p := todobook.PrFacts(t, url)
-		return !forward || p == nil || !p.Own || !inboxlink.FilesCI(url)
-	})
+// ciToldElsewhere: the PR status, not the Inbox, tells t's Agent or supervisor of a CI item, or has yet to look at the
+// pull request since a notification of it came.
+func (s *Service) ciToldElsewhere(ctx context.Context, t Todo, it *record.InboxItem) bool {
+	ci, asks := s.inboxLinks().CIOf(it), needsUserWakeEligible(t)
+	if p := todobook.PrFacts(t, ci.URL()); p != nil && inboxlink.FilesCI(p.URL) {
+		return ci.ToldElsewhere(p.Own, p.CheckedAt, time.Now(), asks || t.CIGoesToAgent(p.URL, s.inboxTodoForwardOn(ctx), false, s.prEventsRouteToAgentOn(ctx)))
+	}
+	return ci.Filed() && asks
 }
 
 // needsUserAgentTurn wakes t's supervisor when one of t's agents ended a turn while t still waits on an open owner

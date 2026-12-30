@@ -171,6 +171,7 @@ type superviseSignal struct {
 	CoveredByDone  *coveredByDoneSignal `json:"covered_by_done,omitempty"`
 	PREventID      string               `json:"pr_event_id,omitempty"` // names a review or comment, including during owner decisions
 	Deliveries     []todoruntime.Key    `json:"todo_deliveries,omitempty"`
+	Telling        todoruntime.Telling  `json:"telling,omitzero"` // what counts as told while its delivery stands
 	BlockerPRs     []string             `json:"blocker_prs,omitempty"`
 	MergeTrainTurn *mergeTrainTurnWake  `json:"merge_train_turn,omitempty"`
 	WriteConflict  *writeConflictWake   `json:"write_conflict,omitempty"`

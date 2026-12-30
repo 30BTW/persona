@@ -10,11 +10,11 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -159,7 +159,7 @@ func (b *Book) Follows(id, url string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := b.stages[id]
-	return st.PR == url || slices.Contains(st.PRs, url)
+	return taskapp.PRAmong(append([]string{st.PR}, st.PRs...), url) != ""
 }
 
 // Return puts the stages of to-dos back that left the memory with SweepSection.Forget, as publish puts the to-dos

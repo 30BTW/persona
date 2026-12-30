@@ -421,6 +421,18 @@ func TestReadGitHubChecksJudgesEachCheckByNewestRun(t *testing.T) {
 			wantDigest:      "go archguard delta gate:cancelled",
 		},
 		{
+			name: "timed out run is not a real failure either",
+			pages: []string{`{"total_count":2,"check_runs":[` +
+				`{` + gha + `"id":100,"name":"Go Tests","status":"completed","conclusion":"timed_out","started_at":"2026-12-17T22:39:45Z","check_suite":{"id":10}},` +
+				`{` + gha + `"id":101,"name":"Lint","status":"completed","conclusion":"failure","started_at":"2026-12-17T22:39:45Z","check_suite":{"id":10}}` +
+				`]}`},
+			wantChecks:      "failure",
+			wantFailingName: "Go Tests, Lint",
+			wantFailingID:   100,
+			wantFailingCnt:  2,
+			wantDigest:      "go tests:cancelled,lint",
+		},
+		{
 			name: "mixed checks report only the genuinely failing check",
 			pages: []string{`{"total_count":3,"check_runs":[` +
 				`{` + gha + `"id":201,"name":"Go archguard Delta Gate","status":"completed","conclusion":"success","started_at":"2026-12-17T22:40:27Z","check_suite":{"id":20}},` +

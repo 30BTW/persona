@@ -950,8 +950,9 @@ func readGitHubChecks(ctx context.Context, get Getter, repo, headSHA string) (st
 			}
 			baseKey := NormalizedFailingCheckIdentity(item.name, item.id)
 			key := baseKey
-			if item.conclusion == "cancelled" && key != "" {
-				// Cancellation is not a real failed re-run: suffix its identity so a later genuine
+			stopped := item.conclusion == "cancelled" || item.conclusion == "timed_out"
+			if stopped && key != "" {
+				// A cancelled or timed out run is not a real failed one: suffix its identity so a later genuine
 				// failure observed without the intervening pending snapshot announces as a new episode.
 				key += ":cancelled"
 			}
@@ -959,7 +960,7 @@ func readGitHubChecks(ctx context.Context, get Getter, repo, headSHA string) (st
 				digestSeen[key] = true
 				digest = append(digest, key)
 			}
-			if item.conclusion != "cancelled" {
+			if !stopped {
 				allCancelled = false
 			}
 			if item.fromStatus {
@@ -1049,13 +1050,6 @@ func CIFailureEventID(digest string, id int64, name string, episodeAt time.Time)
 		base += "#" + episodeAt.UTC().Format(time.RFC3339Nano)
 	}
 	return base
-}
-
-// CIFailureEpisode is the episode start that ends an identity from CIFailureEventID or a key that ends in one, zero
-// when it names none.
-func CIFailureEpisode(id string) time.Time {
-	at, _ := time.Parse(time.RFC3339Nano, id[strings.LastIndex(id, "#")+1:])
-	return at
 }
 
 // CheckState collapses GitHub status/conclusion strings to success, failure, or pending.

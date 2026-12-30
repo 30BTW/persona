@@ -60,7 +60,7 @@ func (b *Book) TaskArchiveID(id, version, task string) string {
 // Those at the commit current stay: another task may have filed them.
 func (b *Book) SettleActivity(ctx context.Context, kind, url, prefix, current string, at time.Time) error {
 	return b.settleMatching(ctx, at, func(it *record.InboxItem) bool {
-		return it.Kind == kind && it.Connector != nil && it.Connector.URL == url && strings.HasPrefix(it.Last, prefix) && !it.UpdatedAt.After(at) &&
+		return it.Kind == kind && it.Connector != nil && strings.EqualFold(it.Connector.URL, url) && strings.HasPrefix(it.Last, prefix) && !it.UpdatedAt.After(at) &&
 			(current == "" || string(it.Connector.HeadOID) != current)
 	})
 }

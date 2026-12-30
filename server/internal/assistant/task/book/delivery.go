@@ -119,20 +119,16 @@ func ObservedPRsExcept(t Todo, excluded map[string]bool, round uint64) []string 
 	return out
 }
 
-// PrFacts are t's last observed facts for PR url: its current PR's, or an earlier one's.
+// PrFacts are t's last observed facts for PR url, however it is spelled: its current PR's, or an earlier one's.
 func PrFacts(t Todo, url string) *stages.TodoPRStatus {
-	if url == t.PRURL {
-		if t.PRStatus != nil && t.PRStatus.URL == url {
-			return t.PRStatus
-		}
-		return nil
-	}
-	for i := range t.OtherPRs {
-		if t.OtherPRs[i].URL == url {
-			return &t.OtherPRs[i]
-		}
-	}
-	return nil
+	return stages.FactsOf(url, t.PRURL, t.PRStatus, t.OtherPRs)
+}
+
+// CIGoesToAgent: the PR status hands t's CI failures on url to its Agent, once the task neither waits nor asks. direct is
+// the setting that hands PR events to the Agent without the Inbox.
+func (t Todo) CIGoesToAgent(url string, forward, parked, direct bool) bool {
+	supervised := t.Supervision != nil || forward && (t.Origin != "" || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.ReleasedAt == nil && a.DismissedAt == nil }))
+	return supervised && (forward || parked || direct && taskapp.SamePR(url, t.PRURL))
 }
 
 // ParkWaitsOnPR adapts the full review's park facts to the pure PR-wait rule.

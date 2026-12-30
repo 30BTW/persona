@@ -104,6 +104,19 @@ func PRKey(raw string) string {
 	return ""
 }
 
+// SamePR reports whether two links name one pull or merge request, however each is spelled.
+func SamePR(a, b string) bool { return a == b || NormalizePRURL(a) == NormalizePRURL(b) }
+
+// PRAmong is the link in raws to the pull request of url, as raws spells it, "" without one.
+func PRAmong(raws []string, url string) string {
+	for _, raw := range raws {
+		if raw != "" && SamePR(raw, url) {
+			return raw
+		}
+	}
+	return ""
+}
+
 // PRKeys is the PRKey of each link in raws that names a PR or MR, once each.
 func PRKeys(raws []string) []string {
 	var keys []string

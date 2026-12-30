@@ -565,8 +565,9 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 	}
 	inboxConflict := !parkedRoute && s.inboxTodoForwardOn(ctx) && inboxcontext.ReviewConflictPublishable(status.Own, status.State, status.Conflicts, status.HeadOID, status.BaseOID)
 	eventStatus := status
-	if prev := claim.Previous; !claim.ExternalOnly && prev != nil && prev.Own && prev.Checks == "failure" && (status.State != "open" || status.HeadOID != prev.HeadOID || status.Checks != "failure") {
-		if err := s.leaveInboxFailure(ctx, status); err != nil {
+	if prev := claim.Previous; !claim.ExternalOnly && (prev != nil && prev.State == "open" && (status.State != "open" || status.HeadOID != prev.HeadOID) ||
+		status.State == "open" && status.Checks == "success" && (prev == nil || prev.Checks != "success")) {
+		if err := s.leaveInboxFailure(ctx, t, status); err != nil {
 			return err
 		}
 	}

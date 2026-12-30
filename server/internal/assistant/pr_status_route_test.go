@@ -2160,9 +2160,17 @@ func (st *ciHandoffStore) UpdateSetting(ctx context.Context, key string, edit fu
 	return st.inboxMemStore.UpdateSetting(ctx, key, edit)
 }
 
+// holdInboxPasses keeps the background passes that forward too from running, so that a test runs every pass itself.
+func holdInboxPasses(t *testing.T, s *Service) {
+	s.inbox.handing.Lock()
+	t.Cleanup(s.inbox.handing.Unlock)
+	s.inbox.forwarding.Lock()
+	t.Cleanup(s.inbox.forwarding.Unlock)
+}
+
 func TestInboxOwnedCIFailureDelivery(t *testing.T) {
 	for _, mode := range []string{"direct", "forward", "mute", "retry", "new-head", "recovered", "parked", "stopped", "shared", "external", "upgrade", "wait", "switch", "notifyFirst", "notifyLater", "notifyOverlap", "greenOnVerify", "addedCheck", "otherForge",
-		"missedRecovery", "missedRecoveryStopped", "unsupervised", "unsupervisedStopped"} {
+		"missedRecovery", "missedRecoveryStopped", "unsupervised", "unsupervisedStopped", "unsupervisedQueued"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			st := &ciHandoffStore{inboxMemStore: newInboxMemStore(), cut: mode == "switch"}
@@ -2181,11 +2189,7 @@ func TestInboxOwnedCIFailureDelivery(t *testing.T) {
 			}
 			turnInboxSignalsOn(t, s)
 			mustDo(t, s.inboxReady(ctx))
-			// Collection starts background passes that forward too. Hold them: a case runs every pass itself.
-			s.inbox.handing.Lock()
-			defer s.inbox.handing.Unlock()
-			s.inbox.forwarding.Lock()
-			defer s.inbox.forwarding.Unlock()
+			holdInboxPasses(t, s)
 			if mode == "parked" {
 				if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 					t.Fatal(err)
@@ -2237,6 +2241,8 @@ func TestInboxOwnedCIFailureDelivery(t *testing.T) {
 				mustDo(t, s.replayPRStatusClaims(ctx))
 			case "external":
 				mustDo(t, s.applyPRStatusClaim(ctx, prStatusClaim{TodoID: task.ID, Status: p, ExternalOnly: true}))
+			case "unsupervisedQueued":
+				feedbackTestSendReceipt(f, agentSendReply{OK: true, Queued: true})
 			case "upgrade":
 				feedbackTestSendReceipt(f, agentSendReply{OK: true, Queued: true})
 				old := p
@@ -2327,7 +2333,17 @@ func TestInboxOwnedCIFailureDelivery(t *testing.T) {
 				if mode == "missedRecoveryStopped" && (!strings.Contains(g.Key, "#") || !s.prEventSignalStillHolds(ctx, todoNow(s, task.ID), g)) {
 					t.Fatalf("the supervisor is not told of the second failure: %s", g.Key)
 				}
-			case "unsupervisedStopped":
+			case "unsupervisedStopped", "unsupervisedQueued":
+				if mode == "unsupervisedQueued" { // its Agent stops with the message unread, while no conversation can be reached
+					f.setSessions("box", prWorker("worker-ci", proto.StopUser))
+					from := func(conv string) { s.todos.mu.Lock(); defer s.todos.mu.Unlock(); s.todos.todos[task.ID].Origin = conv }
+					from("")
+					if s.replayTodoOutbox(ctx) == nil {
+						t.Fatal("a message nobody got was settled")
+					}
+					from("conv1")
+					observe(task)
+				}
 				observe(task)
 				if got := f.sentTexts("conv1"); len(got) != 1 || !strings.Contains(got[0], p.URL) {
 					t.Fatalf("the conversation got %q, want the failure once", got)
@@ -2371,10 +2387,7 @@ func TestNeedsUserCIFailureWakesSupervisorOnce(t *testing.T) {
 				v.InboxTodoForward, v.InboxSignals = &forward, &signals
 			})
 			mustDo(t, s.inboxReady(ctx))
-			s.inbox.handing.Lock()
-			defer s.inbox.handing.Unlock()
-			s.inbox.forwarding.Lock()
-			defer s.inbox.forwarding.Unlock()
+			holdInboxPasses(t, s)
 			p := stages.TodoPRStatus{URL: task.PRURL, State: "open", Own: true, HeadOID: "one", CheckedAt: time.Now().UTC(), FailingCheck: stages.PrFailingCheck{Name: "unit", Branch: "feature"}}
 			look := func(checks string) error {
 				p.Checks, p.CheckedAt = checks, p.CheckedAt.Add(time.Second)
@@ -2512,6 +2525,107 @@ func TestNeedsUserCIFailureKnownOnlyWithoutRecovery(t *testing.T) {
 		}
 		if got := told() - before; before != 1 || len(rows) == 0 || got != want {
 			t.Fatalf("recovered=%t: told %d times at first and %d after, want 1 and %d", recovered, before, got, want)
+		}
+	}
+}
+
+// One failure is filed and told once, whoever looks. A step is what the forge shows: failing checks, "running", "passed", "push".
+func TestCIFailureIsAnnouncedOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		steps       []string
+		items, told int
+	}{
+		{"part of a rerun still shows the old result", []string{"cross:cancelled,gate", "gate", "cross:cancelled,gate"}, 1, 1}, // #50124
+		{"the same check fails again after running", []string{"unit", "running", "unit"}, 1, 1},
+		{"a list that shrinks and comes back", []string{"lint,unit", "lint", "unit", "lint,unit"}, 1, 1},
+		{"a check runs again just before the message goes out", []string{"unit/running", "unit"}, 1, 1},
+		{"two tasks read different lists", []string{"gate,unit", "other:gate", "other:gate,unit"}, 1, 1},
+		{"a check not told of before", []string{"gate", "running", "gate,unit"}, 2, 2},
+		{"a cancelled check fails for real", []string{"unit:cancelled", "running", "unit", "unit:cancelled"}, 2, 2},
+		{"after a pass", []string{"unit", "running", "passed", "running", "unit"}, 2, 2},
+		{"after a pass another task saw", []string{"unit", "other:passed", "unit"}, 2, 2},
+		{"after a push", []string{"unit", "push", "unit"}, 2, 2},
+		{"asks: a rerun", []string{"asks", "gate,unit", "gate", "running", "gate,unit"}, 1, 1},
+		{"asks: a notification follows", []string{"asks", "unit", "notice", "unit"}, 1, 1},
+		{"asks: a notification comes first", []string{"asks", "notice", "unit", "notice"}, 1, 1},
+		{"asks: after a wait of its Agent", []string{"waits", "unit", "asks", "unit", "unit"}, 1, 1},
+		{"asks: after its Agent heard", []string{"unit", "asks", "unit"}, 1, 1},
+		{"asks: again before the supervisor heard", []string{"asks", "unit", "asks", "unit", "unit"}, 1, 1},
+		{"asks: again after a pass", []string{"asks", "unit", "passed", "unit", "notice"}, 2, 2},
+	} {
+		for i, forward := range []bool{true, false, true, false} { // the task may spell the repository its own way
+			t.Run(fmt.Sprintf("%s/forward=%t/%s", tc.name, forward, []string{"example", "Example"}[i/2]), func(t *testing.T) {
+				ctx, st := t.Context(), &ciHandoffStore{inboxMemStore: newInboxMemStore()}
+				s, f, task := newBoundPRTask(t, st, prWorker("worker-ci"))
+				s.stopSuperviseTimers()
+				turnInboxSignalsOn(t, s)
+				setSettings(t, s, func(v *Settings) { v.InboxTodoForward, v.PREventsRouteToAgent = &forward, new(true) })
+				mustDo(t, s.inboxReady(ctx))
+				holdInboxPasses(t, s)
+				s.setTaskStage(ctx, task.ID, "review", strings.Replace(task.PRURL, "example", []string{"example", "Example"}[i/2], 1))
+				p := stages.TodoPRStatus{State: "open", Own: true, HeadOID: "one", CheckedAt: time.Now().UTC()}
+				other, asks := "", false
+				for _, step := range append([]string{"running"}, tc.steps...) {
+					id, checks := task.ID, step
+					if rest, ok := strings.CutPrefix(step, "other:"); ok {
+						if other == "" {
+							other = supervisedTodo(t, s, "second task").ID
+							s.setTaskStage(ctx, other, "review", task.PRURL)
+						}
+						id, checks = other, rest
+					}
+					checks, late, _ := strings.Cut(checks, "/")
+					p.URL, p.CheckedAt = todoNow(s, id).PRURL, p.CheckedAt.Add(time.Second)
+					switch checks {
+					case "asks":
+						if asks {
+							reviewTask(t, s, task.ID, map[string]any{"verdict": "rework", "note": "Go on."})
+						}
+						reviewTask(t, s, task.ID, rolloutDecision())
+						asks = true
+						continue
+					case "waits":
+						held := TaskReview{At: p.CheckedAt, Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent, AgentWait: &agentWaitState{ID: "wait"}}
+						_, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
+							v.State, v.Reviews = todobook.ReviewParked, append(v.Reviews, held)
+							return true
+						})
+						mustDo(t, err)
+						continue
+					case "push":
+						p.HeadOID = "two"
+						continue
+					case "notice":
+						mustDo(t, s.InboxCollected(ctx, platformtest.CINotification("github", p.URL, p.CheckedAt)))
+					case "running", "passed":
+						p.Checks = map[string]string{"running": "pending", "passed": "success"}[checks]
+					default:
+						p.Checks, p.FailingCheck = "failure", stages.PrFailingCheck{Name: checks, Digest: checks, Branch: "feature"}
+					}
+					now := p
+					now.Checks = cmp.Or(map[string]string{"running": "pending"}[late], p.Checks)
+					s.deploy.forge = &statusForge{status: now}
+					if checks != "notice" {
+						mustDo(t, s.applyPRStatus(ctx, todoNow(s, id), p))
+					}
+					s.linkInboxTaskURLs(ctx)
+					s.forwardInboxToTodos(ctx)
+					mustDo(t, s.replayTodoOutbox(ctx))
+				}
+				told := len(slices.DeleteFunc(sentToAgent(f), func(m string) bool { return !strings.Contains(m, "/pull/12") }))
+				wakes := slices.DeleteFunc(pendingKinds(s, task.ID), func(k string) bool {
+					return strings.Contains(k, ":checks:success") || !strings.HasPrefix(k, sigNeedsUserExternalInfo) && !strings.HasPrefix(k, sigInbox) && !strings.HasPrefix(k, sigPREvent)
+				})
+				if !asks && len(wakes) != 0 || asks && told*len(wakes) != 0 {
+					t.Fatalf("both the Agent (%d) and the supervisor heard: %v", told, wakes)
+				}
+				s.inbox.Hold()
+				defer s.inbox.Release()
+				if items := len(s.inbox.look().Items()); items != tc.items || told+len(wakes) != tc.told {
+					t.Fatalf("%d items, told %d times, want %d and %d: %v", items, told+len(wakes), tc.items, tc.told, wakes)
+				}
+			})
 		}
 	}
 }

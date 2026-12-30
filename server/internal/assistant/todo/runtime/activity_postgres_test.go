@@ -13,23 +13,24 @@ func TestInboxFailurePostgresHandoff(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
 	var rows, sends int
-	confirm := func() (bool, error) { return true, nil }
-	file := func(at time.Time) (bool, error) { rows++; return false, nil }
-	deliver := func(time.Time) error { sends++; return nil }
-	const key = "inbox.ci_failed.test"
+	look := func(at, passed time.Time) runtime.Failure {
+		return runtime.NewFailure("inbox.ci_ledger.test", at, []string{"unit"}).PassedAt(passed)
+	}
+	file := func(runtime.Notice) (bool, error) { rows++; return false, nil }
+	deliver := func(runtime.Notice) error { sends++; return nil }
 	interrupted := errors.New("interrupted")
-	if err := box.RouteActivity(ctx, key, now, time.Time{}, "task", true, confirm, file, func(time.Time) error { return interrupted }); !errors.Is(err, interrupted) {
+	if err := box.RouteActivity(ctx, look(now, time.Time{}), "task", true, nil, nil, file, func(runtime.Notice) error { return interrupted }); !errors.Is(err, interrupted) {
 		t.Fatal(err)
 	}
 	// A second task cannot take over a saved handoff while the original
 	// observation is replayed. A setting change uses the same receipt.
 	for _, task := range []string{"other", "task", "other", "task"} {
 		restarted := runtime.NewOutbox(store)
-		if err := restarted.RouteActivity(ctx, key, now.Add(time.Second), time.Time{}, task, false, confirm, file, func(time.Time) error {
+		if err := restarted.RouteActivity(ctx, look(now.Add(time.Second), time.Time{}), task, false, nil, nil, file, func(runtime.Notice) error {
 			if task != "task" {
 				t.Fatal("second task took over")
 			}
-			return deliver(time.Time{})
+			return deliver(runtime.Notice{})
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +38,7 @@ func TestInboxFailurePostgresHandoff(t *testing.T) {
 	if rows != 1 || sends != 1 {
 		t.Fatalf("rows=%d sends=%d", rows, sends)
 	}
-	if err := box.RouteActivity(ctx, key, now.Add(3*time.Second), now.Add(2*time.Second), "task", true, confirm, file, deliver); err != nil {
+	if err := box.RouteActivity(ctx, look(now.Add(3*time.Second), now.Add(2*time.Second)), "task", true, nil, nil, file, deliver); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 2 || sends != 2 {
