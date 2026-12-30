@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,14 +189,25 @@ func TestHotWebPublishingSettlesTheOriginalCall(t *testing.T) {
 				return proto.Resolution{Dismiss: true}, nil
 			}
 			port := webpublishadapt.Bind(publishingSwitchHost{host, hub}, func() any { return manager }, nil)
+			port.SetExternalReviews(func(context.Context) bool { return true })
 			set := func(state assistantwire.ModuleSwitchState) {
 				t.Helper()
 				integration.Check(t, manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: webpublishadapt.ID, State: state}, "test"))
 				if state == "enabled" {
 					integration.Ready(t, manager)
 				}
-				if got := len(port.Tools(ctx)); state == "enabled" && got != 3 || state == "disabled" && got != 0 {
-					t.Fatalf("%s: %d tools", state, got)
+				tools := port.Tools(ctx)
+				if state == "enabled" {
+					names := make([]string, len(tools))
+					for i, tool := range tools {
+						names[i] = tool.Name
+					}
+					want := []string{assistantwire.ArtifactToolName, "review_shares_list", "review_comments_get"}
+					if !slices.Equal(names, want) {
+						t.Fatalf("%s: tools %v, want %v", state, names, want)
+					}
+				} else if len(tools) != 0 {
+					t.Fatalf("%s: %d tools", state, len(tools))
 				}
 			}
 			type toolReply struct {

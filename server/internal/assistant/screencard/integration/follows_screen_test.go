@@ -398,7 +398,7 @@ func TestScreenCardFollowsItsTerminal(t *testing.T) {
 // chatReply answers in the chat and is what it hears back.
 func chatReply(t *testing.T, d *terminal, svc *assistant.Service, id, text string) string {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"id": id, "text": text})
+	raw, err := json.Marshal(map[string]any{"id": id, "text": text, "owner": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,6 +445,31 @@ func TestTextChatAnswersAQuestionThatCameBack(t *testing.T) {
 			})
 		})
 	}
+	t.Run("a reply without the owner marker does not answer the card", func(t *testing.T) {
+		onTerminal(t, "codex", pickModel, func(t *testing.T, d *terminal, svc *assistant.Service) {
+			if got := d.heard(0); len(got) != 1 || !strings.Contains(got[0], modelQuestion) {
+				t.Fatalf("asked in the chat: %q", got)
+			}
+			beforeKeys := d.count(&d.keys)
+			raw, err := json.Marshal(map[string]any{"id": "m0", "text": "2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.ChannelReceive(t.Context(), assistantwire.ChannelReceive{Channel: "examplechat", Message: raw, Action: "action"}); err != nil {
+				t.Fatal(err)
+			}
+			after(5 * time.Second)
+			if got := d.count(&d.keys); got != beforeKeys {
+				t.Fatalf("an unmarked reply pressed %d keys, want %d", got, beforeKeys)
+			}
+			if got := d.cards(); got != modelQuestion {
+				t.Fatalf("an unmarked reply consumed the card: %q", got)
+			}
+			if got := d.ended(); got != "" {
+				t.Fatalf("an unmarked reply ended the card as %q", got)
+			}
+		})
+	})
 }
 
 // One read that shows something else between two that show the dialog never takes the card down.

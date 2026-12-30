@@ -77,7 +77,7 @@ func TestPublishingHandoffAndRestart(test *testing.T) {
 		})
 		port.SetExternalReviews(func(context.Context) bool { return true })
 	}
-	verify := func(on bool, source string) {
+	verify := func(on bool, source string, persisted bool) {
 		test.Helper()
 		if on {
 			integration.Ready(test, market.host)
@@ -89,9 +89,30 @@ func TestPublishingHandoffAndRestart(test *testing.T) {
 		}
 		rows, err := store.Extensions(ctx)
 		integration.Check(test, err)
-		index := slices.IndexFunc(rows, func(row extension.Record) bool { return row.ID == id })
-		if index < 0 || rows[index].Source != source || rows[index].Enabled != on || rows[index].StorageKey() != id || (source == extension.SourceInstalled) != rows[index].VerifiedBuiltinPredecessor() || rows[index].Granted.FullHub() || len(rows[index].Granted.Hub) != 0 {
-			test.Fatalf("wrong installation: want source=%s enabled=%t", source, on)
+		var matches []extension.Record
+		for _, row := range rows {
+			if row.ID == id {
+				matches = append(matches, row)
+			}
+		}
+		if !persisted {
+			if len(matches) != 0 {
+				test.Fatalf("fresh built-in must stay memory-only before the first owner change, got %d rows", len(matches))
+			}
+			var detail extmgr.ExtensionDetail
+			raw := market.admin(test, "GET", publishingAdmin, "", 200)
+			integration.Check(test, json.Unmarshal(raw, &detail))
+			if detail.Source != extension.SourceBuiltin || detail.Enabled != on {
+				test.Fatalf("memory-only installation: source=%q enabled=%t, want %s/%t", detail.Source, detail.Enabled, extension.SourceBuiltin, on)
+			}
+		} else {
+			if len(matches) != 1 {
+				test.Fatalf("want exactly one installation row, got %d", len(matches))
+			}
+			row := matches[0]
+			if row.Source != source || row.Enabled != on || row.StorageKey() != id || (source == extension.SourceInstalled) != row.VerifiedBuiltinPredecessor() || row.Granted.FullHub() || len(row.Granted.Hub) != 0 {
+				test.Fatalf("wrong installation: want source=%s enabled=%t", source, on)
+			}
 		}
 		tools := port.Tools(ctx)
 		text, err := port.Call(ctx, "local", "chat", "web_publish", json.RawMessage(`{"action":"list"}`))
@@ -115,38 +136,38 @@ func TestPublishingHandoffAndRestart(test *testing.T) {
 		integration.Check(test, market.host.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: id, State: state}, "test"))
 	}
 	start()
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, false)
 	start()
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, false)
 	change("disabled")
-	verify(false, extension.SourceBuiltin)
+	verify(false, extension.SourceBuiltin, true)
 	start()
-	verify(false, extension.SourceBuiltin)
+	verify(false, extension.SourceBuiltin, true)
 	change("enabled")
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, true)
 	previous, err := market.host.BuiltinInstallation(ctx, id)
 	integration.Check(test, err)
 	if _, ok := previous.ReviewTool(ctx, "webpublishing_publish"); ok {
 		test.Fatal("unprivileged program received a review grant")
 	}
 	market.handoff(test)
-	verify(true, extension.SourceInstalled)
+	verify(true, extension.SourceInstalled, true)
 	if _, ok := previous.ReadTool(ctx, "webpublishing_publish"); ok || !previous.CallReadTool(ctx, "", "", "webpublishing_publish", json.RawMessage(`{"action":"list"}`), true).IsError {
 		test.Fatal("retired installation reached the replacement runtime")
 	}
 	start()
-	verify(true, extension.SourceInstalled)
+	verify(true, extension.SourceInstalled, true)
 	market.admin(test, "POST", publishingAdmin+"rollback", "{}", 200)
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, true)
 	for _, keep := range []bool{true, false} {
 		market.handoff(test)
-		verify(true, extension.SourceInstalled)
+		verify(true, extension.SourceInstalled, true)
 		market.admin(test, "DELETE", fmt.Sprintf("%s?keep_data=%t", publishingAdmin, keep), "", 200)
-		verify(false, extension.SourceBuiltin)
+		verify(false, extension.SourceBuiltin, true)
 		start()
-		verify(false, extension.SourceBuiltin)
+		verify(false, extension.SourceBuiltin, true)
 		change("enabled")
-		verify(true, extension.SourceBuiltin)
+		verify(true, extension.SourceBuiltin, true)
 	}
 }
 

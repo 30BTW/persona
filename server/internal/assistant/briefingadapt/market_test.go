@@ -228,7 +228,7 @@ func testBriefingProvider(test *testing.T, marketID string) {
 		}
 	}
 	data := json.RawMessage(`{"At":"2026-12-01T00:00:00Z","Waiting":31,"Failed":1}`)
-	verify := func(on bool, source string) {
+	verify := func(on bool, source string, persisted bool) {
 		test.Helper()
 		call := resolve(ctx)
 		if (call != nil) != on {
@@ -252,8 +252,29 @@ func testBriefingProvider(test *testing.T, marketID string) {
 		}
 		rows, err := store.Extensions(ctx)
 		check(test, err)
-		index := slices.IndexFunc(rows, func(row extension.Record) bool { return row.ID == id })
-		if index < 0 || rows[index].Source != source || rows[index].Enabled != on || rows[index].StorageKey() != id || (source == extension.SourceInstalled) != rows[index].VerifiedBuiltinPredecessor() || rows[index].Granted.FullHub() || len(rows[index].Granted.Hub) != 0 {
+		var matches []extension.Record
+		for _, row := range rows {
+			if row.ID == id {
+				matches = append(matches, row)
+			}
+		}
+		if !persisted {
+			if len(matches) != 0 {
+				test.Fatalf("fresh built-in must stay memory-only before the first owner change, got %d rows", len(matches))
+			}
+			var detail extmgr.ExtensionDetail
+			raw := market.admin(test, "GET", briefingAdmin, "", 200)
+			check(test, json.Unmarshal(raw, &detail))
+			if detail.Source != extension.SourceBuiltin || detail.Enabled != on {
+				test.Fatalf("memory-only installation: source=%q enabled=%t, want %s/%t", detail.Source, detail.Enabled, extension.SourceBuiltin, on)
+			}
+			return
+		}
+		if len(matches) != 1 {
+			test.Fatalf("want exactly one installation row, got %d", len(matches))
+		}
+		row := matches[0]
+		if row.Source != source || row.Enabled != on || row.StorageKey() != id || (source == extension.SourceInstalled) != row.VerifiedBuiltinPredecessor() || row.Granted.FullHub() || len(row.Granted.Hub) != 0 {
 			test.Fatalf("wrong installation: want source=%s enabled=%t", source, on)
 		}
 	}
@@ -309,7 +330,7 @@ func testBriefingProvider(test *testing.T, marketID string) {
 		checkRoutine(false)
 		return
 	}
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, false)
 	revoke := switchOnDecode(func() {
 		change("disabled")
 		change("enabled")
@@ -319,37 +340,37 @@ func testBriefingProvider(test *testing.T, marketID string) {
 		test.Fatalf("accepted a plan across disable and re-enable: %v", err)
 	}
 	start()
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, true)
 	change("disabled")
-	verify(false, extension.SourceBuiltin)
+	verify(false, extension.SourceBuiltin, true)
 	start()
-	verify(false, extension.SourceBuiltin)
+	verify(false, extension.SourceBuiltin, true)
 	change("enabled")
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, true)
 	previous := resolve(ctx)
 	market.handoff(test)
-	verify(true, extension.SourceInstalled)
+	verify(true, extension.SourceInstalled, true)
 	if previous(ctx, data, new(any)) == nil {
 		test.Fatal("retired installation reached the replacement runtime")
 	}
 	start()
-	verify(true, extension.SourceInstalled)
+	verify(true, extension.SourceInstalled, true)
 	market.admin(test, "PUT", briefingAdmin+"contributions/api/"+id, `{"enabled":false}`, 200)
 	if resolve(ctx) != nil {
 		test.Fatal("offered preparation with its API switched off")
 	}
 	market.admin(test, "PUT", briefingAdmin+"contributions/api/"+id, `{"enabled":true}`, 200)
 	market.admin(test, "POST", briefingAdmin+"rollback", "{}", 200)
-	verify(true, extension.SourceBuiltin)
+	verify(true, extension.SourceBuiltin, true)
 	for _, keep := range []bool{true, false} {
 		market.handoff(test)
-		verify(true, extension.SourceInstalled)
+		verify(true, extension.SourceInstalled, true)
 		market.admin(test, "DELETE", fmt.Sprintf("%s?keep_data=%t", briefingAdmin, keep), "", 200)
-		verify(false, extension.SourceBuiltin)
+		verify(false, extension.SourceBuiltin, true)
 		start()
-		verify(false, extension.SourceBuiltin)
+		verify(false, extension.SourceBuiltin, true)
 		change("enabled")
-		verify(true, extension.SourceBuiltin)
+		verify(true, extension.SourceBuiltin, true)
 	}
 }
 

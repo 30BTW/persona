@@ -108,6 +108,8 @@ type cutoverHost struct {
 	zone            *time.Location
 	reads           atomic.Int32
 	reading, resume chan struct{}
+	firstFrom       time.Time
+	firstTo         time.Time
 }
 
 func (host *cutoverHost) Calls() *urgentcall.Component { return urgentcall.New(host.phone) }
@@ -123,6 +125,7 @@ func (host *cutoverHost) request(ctx context.Context, method string, params json
 			return nil, errors.New("unexpected activity request")
 		}
 		if query.To.Sub(query.From) <= 7*24*time.Hour && host.reads.Add(1) == 1 {
+			host.firstFrom, host.firstTo = query.From, query.To
 			close(host.reading)
 			select {
 			case <-ctx.Done():
@@ -159,6 +162,8 @@ func checkDueCutover(test *testing.T, previousState assistantwire.WeeklyReviewSt
 		}
 	}
 	due := time.Now().In(zone).Truncate(time.Minute).Add(-time.Minute)
+	savedTo := due
+	savedFrom := time.Date(due.Year(), due.Month(), due.Day(), 0, 0, 0, 0, zone).AddDate(0, 0, -6)
 	year, week := due.ISOWeek()
 	id := assistantwire.WeeklyReviewID(fmt.Sprintf("%04d-W%02d", year, week))
 	todo := appointments.PersonalTodo("Meeting", "", due)
@@ -171,7 +176,7 @@ func checkDueCutover(test *testing.T, previousState assistantwire.WeeklyReviewSt
 	}{preferences})
 	putLegacy(test, database, weeklyReviewKeys+"review."+id.String(), assistantwire.WeeklyReview{
 		ID: id, State: previousState, Version: previousVersion, Title: "Previous review", UpdatedAt: due.Add(-time.Hour).Format(time.RFC3339),
-		From: due.AddDate(0, 0, -6).Format(time.RFC3339), To: due.Format(time.RFC3339),
+		From: savedFrom.Format(time.RFC3339), To: savedTo.Format(time.RFC3339),
 		Meeting: &assistantwire.WeeklyReviewMeeting{State: "booked", TodoID: wireids.TodoID(todo.ID), At: due.Format(time.RFC3339), Minutes: 30},
 	})
 	host := &cutoverHost{phone: &cutoverPhone{replayPhone: replayPhone{database: database}}, zone: zone, reading: make(chan struct{}), resume: make(chan struct{})}
@@ -195,6 +200,11 @@ func checkDueCutover(test *testing.T, previousState assistantwire.WeeklyReviewSt
 				case <-host.reading:
 				case <-time.After(10 * time.Second):
 					test.Fatal("preparing review did not resume")
+				}
+				if !host.firstFrom.Equal(savedFrom) || !host.firstTo.Equal(savedTo) {
+					test.Fatalf("first read window %s..%s, want saved %s..%s",
+						host.firstFrom.Format(time.RFC3339), host.firstTo.Format(time.RFC3339),
+						savedFrom.Format(time.RFC3339), savedTo.Format(time.RFC3339))
 				}
 				var started assistantwire.WeeklyReview
 				if err := json.Unmarshal(client.send(test, "POST", collection, "", "full", 202), &started); err != nil || started.ID != id || started.Version != 7 || started.State != "preparing" || started.Meeting == nil {

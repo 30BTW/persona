@@ -124,7 +124,8 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 	putLegacy(test, database, "assistant", json.RawMessage(`{"weekly_review":`+custom+`}`))
 	putLegacy(test, database, "weekly_review.review.2026-W40", assistantwire.WeeklyReview{ID: "2026-W40", State: "ready", Version: 2,
 		Pages: []assistantwire.WeeklyReviewPage{{Kind: "summary", Lead: lead}}})
-	due := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	savedFrom := time.Date(2026, time.October, 5, 0, 0, 0, 0, time.UTC)
+	due := time.Date(2026, time.October, 11, 18, 0, 0, 0, time.UTC)
 	todo := appointments.PersonalTodo("Meeting", "", due)
 	checkWeekly(test, database.CreateTodo(ctx, todo))
 	call := urgentcall.NewReviewCall("2026-W41", "Meeting", "Review", due)
@@ -132,7 +133,7 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 	checkWeekly(test, database.InsertUrgentCall(ctx, call))
 	putLegacy(test, database, "weekly_review.meeting", meetingClock{Review: "2026-W41", At: due.Format(time.RFC3339), Call: wire.AppointmentCallReceipt(call.ID)})
 	putLegacy(test, database, "weekly_review.review.2026-W41", assistantwire.WeeklyReview{
-		ID: "2026-W41", State: "preparing", Version: 7, From: due.AddDate(0, 0, -6).Format(time.RFC3339), To: due.Format(time.RFC3339),
+		ID: "2026-W41", State: "preparing", Version: 7, From: savedFrom.Format(time.RFC3339), To: due.Format(time.RFC3339),
 		Meeting: &assistantwire.WeeklyReviewMeeting{State: "booked", TodoID: wireids.TodoID(todo.ID), At: due.Format(time.RFC3339), Minutes: 30},
 	})
 	host := &cutoverHost{phone: &cutoverPhone{replayPhone: replayPhone{database: database}}, zone: time.UTC, reading: make(chan struct{}), resume: make(chan struct{})}
@@ -142,6 +143,11 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 		case <-host.reading:
 		case <-time.After(15 * time.Second):
 			test.Fatal("preparation did not start")
+		}
+		if !host.firstFrom.Equal(savedFrom) || !host.firstTo.Equal(due) {
+			test.Fatalf("first read window %s..%s, want saved %s..%s",
+				host.firstFrom.Format(time.RFC3339), host.firstTo.Format(time.RFC3339),
+				savedFrom.Format(time.RFC3339), due.Format(time.RFC3339))
 		}
 		var review assistantwire.WeeklyReview
 		checkWeekly(test, json.Unmarshal(client.send(test, "GET", collection+"/2026-W41", "", "answer", 200), &review))
