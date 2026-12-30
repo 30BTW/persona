@@ -4,6 +4,7 @@ import { Component, createContext, Fragment, Suspense, useCallback, useContext, 
 import ReactMarkdown, { type Components } from "react-markdown";
 import { cardOffer, offersHandBack } from "../../lib/card-actions";
 import { api, ApiError, enc } from "../../lib/api";
+import { canonicalAskRound } from "../../lib/ask-round";
 import { answerCard, interruptCardAnswer, usePendingLine, type AnswerFrom } from "../../lib/card-answer";
 import { isCommandPrompt } from "../../lib/command-prompt";
 import { cardKeyAction, focusComposer } from "../../lib/card-keys";
@@ -72,7 +73,7 @@ import { isChunkError } from "../PageBoundary";
 import { OverlayBoundary } from "../LazyOverlay";
 import { useChatCardTapGuard, useChatTapGuardView } from "./card-tap-guard";
 import { decisionKey } from "../../lib/decision-pager";
-import { readQuestionCardDraft, writeQuestionCardDraft } from "../../lib/card-drafts";
+import { readQuestionCardDraft, writeQuestionCardDraft, type TodoAskDraftBinding } from "../../lib/card-drafts";
 import { isConversationReplyCard } from "../../lib/conversation-reply-card";
 import { ApprovalHostChat } from "./chat-context";
 import { DecisionCardContext, editorVersion, useDecisionEditor } from "./decision-card";
@@ -708,20 +709,24 @@ function QuestionBodyPreview({ text, markdown, option = false }: { text: string;
   );
 }
 
-export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; canApprove: boolean; onAnswer?: (answers: Record<string, string>) => Promise<boolean> }) {
+export function QuestionCard({ ix, canApprove, onAnswer, todoAsk, persistDraft = true }: { ix: Interaction; canApprove: boolean; onAnswer?: (answers: Record<string, string>) => Promise<boolean>; todoAsk?: TodoAskDraftBinding; persistDraft?: boolean }) {
   const ime = useComposition();
   const qs = ix.questions ?? [];
   const localOnly = ix.tool_name === "persona_triage" && !canApprove;
   const decision = useContext(DecisionCardContext);
   const cardKey = decisionKey(ix);
   const draftKey = decision && cardKey;
-  const version = `${ix.created_at ?? ""}\0${JSON.stringify(qs)}`;
+  const todoAskId = todoAsk?.todoId;
+  const todoAskRound = todoAsk?.round;
+  const canonicalRound = todoAskRound ? canonicalAskRound(todoAskRound) : undefined;
+  const version = `${canonicalRound ?? ix.created_at ?? ""}\0${JSON.stringify(qs)}`;
+  const scopeCardKey = todoAskId && canonicalRound ? `${ix.manager ?? ""}\0${todoAskId}:${canonicalRound}` : cardKey;
   const readInitial = () => {
     const pagerDraft = draftKey ? decision?.drafts.get(draftKey) : undefined;
     if (pagerDraft?.version === version) return pagerDraft;
-    return readQuestionCardDraft(ix, version);
+    return readQuestionCardDraft(ix, version, todoAskId && todoAskRound ? { todoId: todoAskId, round: todoAskRound } : undefined);
   };
-  const [scope, setScope] = useState(() => `${cardKey}\0${version}`);
+  const [scope, setScope] = useState(() => `${scopeCardKey}\0${version}`);
   const initialDraft = readInitial();
   const [qi, setQi] = useState(() => {
     const page = initialDraft?.page ?? 0;
@@ -732,7 +737,7 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
   const [busy, setBusy] = useState(false);
   const [skipError, setSkipError] = useState<string>();
   const submitting = useRef(false);
-  const nextScope = `${cardKey}\0${version}`;
+  const nextScope = `${scopeCardKey}\0${version}`;
   if (scope !== nextScope) {
     const nextDraft = readInitial();
     const nextPage = nextDraft?.page ?? 0;
@@ -748,10 +753,14 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
   const slide = useRef<number | undefined>(undefined);
   const drafts = decision?.drafts;
   useLayoutEffect(() => {
+    if (!persistDraft) {
+      if (draftKey) drafts?.delete(draftKey);
+      return;
+    }
     const snapshot = { version, page: qi, picks: picked, custom };
     if (draftKey) drafts?.set(draftKey, snapshot);
-    writeQuestionCardDraft(ix, snapshot);
-  }, [drafts, draftKey, ix, version, qi, picked, custom]);
+    writeQuestionCardDraft(ix, snapshot, todoAskId && todoAskRound ? { todoId: todoAskId, round: todoAskRound } : undefined);
+  }, [drafts, draftKey, ix, version, qi, picked, custom, todoAskId, todoAskRound, persistDraft]);
   const clearSlide = () => clearTimeout(slide.current);
   useEffect(() => () => clearTimeout(slide.current), [ix.id]);
   const goTo = (next: number | ((i: number) => number)) => {
@@ -851,7 +860,7 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
       const ok = onAnswer ? await onAnswer(answers) : await resolve(ix, { answers });
       if (ok) {
         if (draftKey) drafts?.delete(draftKey);
-        writeQuestionCardDraft(ix, undefined);
+        writeQuestionCardDraft(ix, undefined, todoAskId && todoAskRound ? { todoId: todoAskId, round: todoAskRound } : undefined);
       }
     } finally {
       submitting.current = false;

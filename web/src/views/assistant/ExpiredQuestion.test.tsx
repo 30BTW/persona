@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { assistantEntries } from "../../lib/assistant-entries";
-import { getState, reset } from "../../lib/store";
+import { resetCardDraftsForTests } from "../../lib/card-drafts";
+import { getState, refresh, refreshTodos, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import * as atoms from "../../ui/atoms";
 import { QuestionCard } from "../chat/Interactions";
@@ -34,6 +35,9 @@ const choice = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("
 const mount = () => act(() => root.render(<TaskDecision todo={todo} rowKey={`task:${todo.id}`} />));
 
 beforeEach(() => {
+  localStorage.clear();
+  reset();
+  resetCardDraftsForTests();
   posts = [];
   status = 200;
   gate = undefined;
@@ -66,7 +70,9 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  resetCardDraftsForTests();
   reset();
+  localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -196,6 +202,126 @@ describe("expired ask_user questions", () => {
     expect(posts[0].body).toEqual({
       asked_at: at, answers: { "Which follow-up should run next?": "Docs", "Which clients?": "Web, Phone" },
     });
+  });
+
+  it("keeps its persisted multiline draft across an authoritative /interactions sweep and clears it once the todo ask closes", async () => {
+    let listedTodos: Todo[] = [todo];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://hub").pathname;
+      if (path.endsWith("/interactions")) return Response.json({ interactions: [] });
+      if (path.endsWith("/todos")) return Response.json({ todos: listedTodos });
+      return Response.json({});
+    }));
+
+    mount();
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(field).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(field, "Ship tests first\nthen write docs");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(field.value).toBe("Ship tests first\nthen write docs");
+
+    // Authoritative refresh returns [] for live interactions while the todo ask is still open.
+    await act(async () => { await refresh(); });
+    await flush();
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Ship tests first\nthen write docs");
+
+    // Once the todo's ask closes on the server, the persisted ExpiredQuestion draft is cleared automatically.
+    listedTodos = [{ ...todo, ask: undefined }];
+    await act(async () => { await refreshTodos({ invalidate: true }); });
+    await flush();
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("");
+  });
+
+  it("stamps X-Persona-Manager on acceptBrief for a non-default manager todo", async () => {
+    todo = { ...todo, manager: "mgr-remote" };
+    const seenHeaders: Headers[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        seenHeaders.push(new Headers(init.headers));
+        return Response.json({ ok: true });
+      }
+      return Response.json({ todos: [todo] });
+    }));
+    mount();
+    await submitAnswer(() => choice("Tests").click());
+    await flush();
+    expect(seenHeaders).toHaveLength(1);
+    expect(seenHeaders[0].get("X-Persona-Manager")).toBe("mgr-remote");
+  });
+
+  it("does not re-persist a stale draft after 409 ask_stale, and resumes persisting on a subsequent round in the same instance", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://hub").pathname;
+      if (init?.method === "POST") {
+        return new Response(JSON.stringify({ code: "ask_stale", error: "Already handled" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (path.endsWith("/todos")) {
+        return new Response("down", { status: 503 });
+      }
+      return Response.json({});
+    }));
+
+    mount();
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    const field1 = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => {
+      setter.call(field1, "Stale custom draft");
+      field1.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const submit = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.send_answer")}"]`)!;
+    await submitAnswer(() => submit.click());
+    await flush();
+
+    // Without unmounting, advance the same todo to round 2 and type a new draft: persistence must re-enable for round 2.
+    const round2At = "2026-11-17T07:00:00Z";
+    const round1Todo = todo;
+    todo = { ...todo, ask: { ...todo.ask!, asked_at: round2At } };
+    mount();
+    const field2 = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => {
+      setter.call(field2, "Round 2 fresh draft");
+      field2.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Remount round 1: cleared stale draft must still be absent.
+    todo = round1Todo;
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("");
+
+    // Remount round 2: round 2 draft must have persisted cleanly.
+    todo = { ...round1Todo, ask: { ...round1Todo.ask!, asked_at: round2At } };
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Round 2 fresh draft");
+  });
+
+  it("keeps QuestionCard state and persisted draft across equivalent RFC3339 timezone re-renders", () => {
+    mount();
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => {
+      setter.call(field, "Keep across timezone format");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Same instant as 2026-11-17T06:00:00Z, rendered with +08:00 offset without unmounting.
+    todo = { ...todo, ask: { ...todo.ask!, asked_at: "2026-11-17T14:00:00.000+08:00" } };
+    mount();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Keep across timezone format");
   });
 });
 

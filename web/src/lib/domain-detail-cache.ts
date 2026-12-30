@@ -47,7 +47,11 @@ export function invalidateDomainDetailCache(id?: string): void {
     globalGeneration += 1;
     return;
   }
-  for (const cache of domainDetailCache.values()) cache.delete(id);
+  for (const cache of domainDetailCache.values()) {
+    for (const key of cache.keys()) {
+      if (key === id || key.endsWith(`/${id}`)) cache.delete(key);
+    }
+  }
   domainDetailGenerations.set(id, (domainDetailGenerations.get(id) ?? 0) + 1);
 }
 

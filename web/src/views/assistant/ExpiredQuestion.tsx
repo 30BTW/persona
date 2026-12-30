@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
+import { canonicalAskRound } from "../../lib/ask-round";
 import { writeQuestionCardDraft } from "../../lib/card-drafts";
 import { acceptBrief } from "../../lib/feed";
 import { recordedRefusal } from "../../lib/answer-taken";
@@ -22,27 +23,35 @@ export function ExpiredQuestion({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [recorded, setRecorded] = useState(false);
+  const [recordedRound, setRecordedRound] = useState<string | null>(null);
+  const [handledRound, setHandledRound] = useState<string | null>(null);
   const setAnswerBusy = (next: boolean) => {
     setBusy(next);
     onBusyChange?.(next);
   };
-  const ix: Interaction = {
+  const canonicalRound = canonicalAskRound(ask.asked_at);
+  const roundScope = `${todo.manager ?? ""}\0${todo.id}\0${canonicalRound}`;
+  const recorded = recordedRound === roundScope;
+  const handled = handledRound === roundScope;
+  const ix: Interaction = useMemo(() => ({
     id: `${todo.id}:${ask.asked_at}`, manager: todo.manager, machine_id: "", session_id: "",
     kind: "question", tool_name: "ask_user", questions: ask.questions,
     created_at: ask.asked_at,
-  };
+  }), [todo.id, todo.manager, ask.asked_at, ask.questions]);
+  const todoAsk = useMemo(() => ({ todoId: todo.id, round: ask.asked_at }), [todo.id, ask.asked_at]);
   const answer = async (answers: Record<string, string>) => {
     setAnswerBusy(true);
     try {
-      const result = await acceptBrief(todo.id, ask.asked_at, { answers });
+      const result = await acceptBrief(todo.id, ask.asked_at, { answers }, todo.manager);
       void refreshTodos();
       if (result === "handled") {
-        writeQuestionCardDraft(ix, undefined);
+        setHandledRound(roundScope);
+        writeQuestionCardDraft(ix, undefined, todoAsk);
         toast(t("assistant-brief.handled"));
         return false;
       }
-      setRecorded(true);
+      setHandledRound(null);
+      setRecordedRound(roundScope);
       return true;
     } catch (error) {
       if (recordedRefusal(error)) toast(t("assistant-brief.recorded_refused")); // kept; answering again sends it (#25289)
@@ -55,7 +64,7 @@ export function ExpiredQuestion({
   return <div data-needs-row={rowKey} data-expired-question className="flex min-w-0 flex-col gap-2">
     {recorded
       ? <p className="text-sm text-ink-2">{t("assistant-decisionrow.answer_recorded")}</p>
-      : <QuestionCard ix={ix} canApprove onAnswer={answer} />}
+      : <QuestionCard ix={ix} canApprove onAnswer={answer} todoAsk={todoAsk} persistDraft={!handled} />}
     <div className="flex items-center gap-2">
       {laterAction}
       <Button className="min-h-11" disabled={busy} onClick={() => openTask(todo.id)}>{t("assistant-decisionrow.another")}</Button>

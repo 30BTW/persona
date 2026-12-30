@@ -5,16 +5,19 @@
 //
 // Loaded only by card chunks and lifecycle listeners outside the first-screen bundle so FIRST_SCREEN_BUDGET stays flat.
 import { credentialOwner, getToken, onCredentialChange } from "./api";
+import { canonicalAskRound, sameAskRound } from "./ask-round";
 import { BASE } from "./base";
 import { browserStorage, storedCredentials } from "./compatibility";
 import { conversationDeleted, onConversationDeleted } from "./conversation-deleted";
 import { credentialEpoch } from "./credential-epoch";
 import { decisionKey } from "./decision-pager";
 import { fingerprint } from "./feed-cache";
+import { defaultKnown, defaultManager, sameManager } from "./manager-choice";
+import { currentRoster } from "./managers";
 import type { PlanNote } from "./plan-review";
 import { registerSignInPreserver } from "./sign-in-preservation";
-import { getState, subscribe } from "./store";
-import { openAsk } from "./todos";
+import { getState, storeReconcileState, subscribe } from "./store";
+import { isClosedForHistory, openAsk, type Todo } from "./todos";
 import type { Interaction } from "./types";
 import type { VoiceLintEditReason } from "./voice-lint-wire";
 
@@ -72,11 +75,25 @@ interface StoredEnvelope {
   v: 1;
   updatedAt: number;
   interactionId?: string;
+  manager?: string;
   conversation?: { mid: string; sid: string };
   todoId?: string;
   round?: string;
   draft: CardDraftRecord;
 }
+
+export interface TodoAskDraftBinding {
+  todoId: string;
+  round: string;
+}
+
+const VALID_DRAFT_KINDS = new Set<CardDraftRecord["kind"]>([
+  "question",
+  "editor",
+  "permission_text",
+  "delegated",
+  "decision_reply",
+]);
 
 const fp = (...parts: unknown[]) => fingerprint(JSON.stringify(parts));
 const retiredScopes = new Map<string, number>();
@@ -160,12 +177,47 @@ function removeKeySafely(store: Storage, key: string) {
   }
 }
 
+function isValidDraftRecord(draft: unknown): draft is CardDraftRecord {
+  if (!draft || typeof draft !== "object") return false;
+  const d = draft as Record<string, unknown>;
+  if (typeof d.kind !== "string" || !VALID_DRAFT_KINDS.has(d.kind as CardDraftRecord["kind"])) return false;
+  if (typeof d.version !== "string") return false;
+  switch (d.kind) {
+    case "question":
+      return typeof d.page === "number" && typeof d.picks === "object" && d.picks !== null
+        && typeof d.custom === "object" && d.custom !== null;
+    case "editor":
+      return typeof d.open === "boolean" && typeof d.text === "string";
+    case "permission_text":
+      return typeof d.editing === "boolean" && typeof d.denyOpen === "boolean"
+        && typeof d.text === "string" && typeof d.note === "string";
+    case "delegated":
+      return typeof d.open === "boolean" && typeof d.picked === "object" && d.picked !== null
+        && typeof d.custom === "object" && d.custom !== null;
+    case "decision_reply":
+      return typeof d.text === "string";
+    default:
+      return false;
+  }
+}
+
 function readEnvelope(store: Storage, fullKey: string): StoredEnvelope | null {
   try {
     const raw = store.getItem(fullKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredEnvelope> | null;
-    if (!parsed || typeof parsed !== "object" || parsed.v !== 1 || !parsed.draft || typeof parsed.draft !== "object") return null;
+    if (!parsed || typeof parsed !== "object" || parsed.v !== 1 || !isValidDraftRecord(parsed.draft)) return null;
+    if (parsed.interactionId !== undefined && typeof parsed.interactionId !== "string") return null;
+    if (parsed.manager !== undefined && typeof parsed.manager !== "string") return null;
+    if (parsed.todoId !== undefined && typeof parsed.todoId !== "string") return null;
+    if (parsed.round !== undefined && typeof parsed.round !== "string") return null;
+    if (
+      parsed.conversation !== undefined
+      && (!parsed.conversation || typeof parsed.conversation !== "object"
+        || typeof parsed.conversation.mid !== "string" || typeof parsed.conversation.sid !== "string")
+    ) {
+      return null;
+    }
     return parsed as StoredEnvelope;
   } catch {
     return null;
@@ -255,7 +307,7 @@ export function delegatedCardDraftKey(id: string, manager?: string): string {
 }
 
 export function decisionReplyDraftKey(todoId: string, askedAt: string, manager?: string): string {
-  return `decision_reply:${JSON.stringify([manager ?? "", todoId, askedAt])}`;
+  return `decision_reply:${JSON.stringify([manager ?? "", todoId, canonicalAskRound(askedAt)])}`;
 }
 
 function conversationMeta(ix: Pick<Interaction, "machine_id" | "session_id">): { mid: string; sid: string } | undefined {
@@ -263,6 +315,81 @@ function conversationMeta(ix: Pick<Interaction, "machine_id" | "session_id">): {
 }
 
 // ── QuestionCard ─────────────────────────────────────────
+
+function matchTodoAskSuffix(id: string, round: string | undefined): TodoAskDraftBinding | undefined {
+  if (!round) return undefined;
+  const suffix = `:${round}`;
+  if (!id.endsWith(suffix) || id.length <= suffix.length) return undefined;
+  return { todoId: id.slice(0, id.length - suffix.length), round };
+}
+
+function syntheticTodoAskFromInteraction(
+  ix: Pick<Interaction, "machine_id" | "session_id" | "id"> & { created_at?: string },
+  version: string,
+): TodoAskDraftBinding | undefined {
+  if (ix.machine_id || ix.session_id) return undefined;
+  const versionRound = version.split("\0", 1)[0];
+  return matchTodoAskSuffix(ix.id, ix.created_at) ?? matchTodoAskSuffix(ix.id, versionRound);
+}
+
+function canonicalQuestionVersion(version: string, round: string): string {
+  const canon = canonicalAskRound(round);
+  if (version.startsWith(`${round}\0`)) return `${canon}${version.slice(round.length)}`;
+  if (version === round) return canon;
+  return version;
+}
+
+function canonicalExpiredQuestionKey(
+  ix: Pick<Interaction, "manager" | "machine_id" | "session_id" | "id">,
+  binding: TodoAskDraftBinding,
+): string {
+  const canonRound = canonicalAskRound(binding.round);
+  return interactionCardDraftKey("question", {
+    ...ix,
+    id: `${binding.todoId}:${canonRound}`,
+  });
+}
+
+function envelopeManager(key: string, scopePrefix: string, env: StoredEnvelope): string | undefined {
+  if (env.manager) return env.manager;
+  const local = key.startsWith(scopePrefix) ? key.slice(scopePrefix.length) : key;
+  const sep = local.indexOf(":");
+  if (sep < 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(local.slice(sep + 1));
+    if (Array.isArray(parsed) && typeof parsed[0] === "string" && parsed[0]) return parsed[0];
+  } catch {
+    // Ignore malformed key shapes.
+  }
+  return undefined;
+}
+
+function todoAskBinding(
+  env: StoredEnvelope,
+  key?: string,
+  scopePrefix?: string,
+): (TodoAskDraftBinding & { manager?: string }) | undefined {
+  const manager = key && scopePrefix ? envelopeManager(key, scopePrefix, env) : env.manager;
+  if (env.todoId && env.round) {
+    return { todoId: env.todoId, round: env.round, manager };
+  }
+  // Legacy ExpiredQuestion envelopes written before explicit todoId/round tagging carried only the synthetic
+  // `${todo.id}:${ask.asked_at}` interactionId without a conversation scope.
+  if (env.draft.kind === "question" && env.interactionId && !env.conversation) {
+    const versionRound = env.draft.version.split("\0", 1)[0];
+    if (versionRound) {
+      const suffix = `:${versionRound}`;
+      if (env.interactionId.endsWith(suffix) && env.interactionId.length > suffix.length) {
+        return {
+          todoId: env.interactionId.slice(0, env.interactionId.length - suffix.length),
+          round: versionRound,
+          manager,
+        };
+      }
+    }
+  }
+  return undefined;
+}
 
 function hasQuestionDraftContent(draft: Omit<QuestionCardDraft, "kind">): boolean {
   if (draft.page > 0) return true;
@@ -272,25 +399,84 @@ function hasQuestionDraftContent(draft: Omit<QuestionCardDraft, "kind">): boolea
 }
 
 export function readQuestionCardDraft(
-  ix: Pick<Interaction, "manager" | "machine_id" | "session_id" | "id">,
+  ix: Pick<Interaction, "manager" | "machine_id" | "session_id" | "id"> & { created_at?: string },
   version: string,
+  todoAsk?: TodoAskDraftBinding,
 ): QuestionCardDraft | undefined {
-  return readTypedDraft(interactionCardDraftKey("question", ix), "question", version);
+  const binding = todoAsk ?? syntheticTodoAskFromInteraction(ix, version);
+  if (!binding) {
+    return readTypedDraft(interactionCardDraftKey("question", ix), "question", version);
+  }
+  const canonVersion = canonicalQuestionVersion(version, binding.round);
+  const canonKey = canonicalExpiredQuestionKey(ix, binding);
+  const direct = readTypedDraft(canonKey, "question", canonVersion);
+  if (direct) return { ...direct, version };
+  const exactKey = interactionCardDraftKey("question", ix);
+  if (exactKey !== canonKey) {
+    const exact = readTypedDraft(exactKey, "question", version);
+    if (exact) return exact;
+  }
+  // Legacy / equivalent RFC3339 representation fallback (e.g. `+08:00` vs `Z` for the same ask instant).
+  const store = storage();
+  if (!store) return undefined;
+  const scopePrefix = activeScope();
+  for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
+    if (env.draft.kind !== "question") continue;
+    const found = todoAskBinding(env, key, scopePrefix);
+    if (!found || found.todoId !== binding.todoId || !sameManager(found.manager, ix.manager)) continue;
+    if (!sameAskRound(found.round, binding.round)) continue;
+    if (canonicalQuestionVersion(env.draft.version, found.round) !== canonVersion) continue;
+    return { ...env.draft, version };
+  }
+  return undefined;
 }
 
 export function writeQuestionCardDraft(
-  ix: Pick<Interaction, "manager" | "machine_id" | "session_id" | "id">,
+  ix: Pick<Interaction, "manager" | "machine_id" | "session_id" | "id"> & { created_at?: string },
   draft: Omit<QuestionCardDraft, "kind"> | undefined,
+  todoAsk?: TodoAskDraftBinding,
 ): void {
-  const key = interactionCardDraftKey("question", ix);
+  const binding = todoAsk ?? (draft ? syntheticTodoAskFromInteraction(ix, draft.version) : syntheticTodoAskFromInteraction(ix, ""));
+  const key = binding ? canonicalExpiredQuestionKey(ix, binding) : interactionCardDraftKey("question", ix);
   if (!draft || !hasQuestionDraftContent(draft)) {
     deleteDraft(key);
+    if (binding) {
+      const exactKey = interactionCardDraftKey("question", ix);
+      if (exactKey !== key) deleteDraft(exactKey);
+      const store = storage();
+      if (store) {
+        const scopePrefix = activeScope();
+        for (const { key: fullKey, env } of listScopedEnvelopes(store, scopePrefix)) {
+          if (env.draft.kind !== "question") continue;
+          const found = todoAskBinding(env, fullKey, scopePrefix);
+          if (found && found.todoId === binding.todoId && sameManager(found.manager, ix.manager) && sameAskRound(found.round, binding.round)) {
+            removeKeySafely(store, fullKey);
+          }
+        }
+      }
+    }
+    return;
+  }
+  if (binding) {
+    const canonRound = canonicalAskRound(binding.round);
+    const canonVersion = canonicalQuestionVersion(draft.version, binding.round);
+    const exactKey = interactionCardDraftKey("question", ix);
+    if (exactKey !== key) deleteDraft(exactKey);
+    writeEnvelope(key, {
+      v: 1,
+      updatedAt: Date.now(),
+      ...(ix.manager ? { manager: ix.manager } : {}),
+      todoId: binding.todoId,
+      round: canonRound,
+      draft: { kind: "question", ...draft, version: canonVersion },
+    });
     return;
   }
   writeEnvelope(key, {
     v: 1,
     updatedAt: Date.now(),
     interactionId: ix.id,
+    ...(ix.manager ? { manager: ix.manager } : {}),
     conversation: conversationMeta(ix),
     draft: { kind: "question", ...draft },
   });
@@ -322,6 +508,7 @@ export function writeEditorCardDraft(
     v: 1,
     updatedAt: Date.now(),
     interactionId: ix.id,
+    ...(ix.manager ? { manager: ix.manager } : {}),
     conversation: conversationMeta(ix),
     draft: {
       kind: "editor",
@@ -364,6 +551,7 @@ export function writePermissionTextDraft(
     v: 1,
     updatedAt: Date.now(),
     interactionId: ix.id,
+    ...(ix.manager ? { manager: ix.manager } : {}),
     conversation: conversationMeta(ix),
     draft: { kind: "permission_text", ...draft },
   });
@@ -394,23 +582,20 @@ export function writeDelegatedCardDraft(
     v: 1,
     updatedAt: Date.now(),
     interactionId: id,
+    ...(manager ? { manager } : {}),
     conversation,
     draft: { kind: "delegated", ...draft },
   });
 }
 
 export function dropDelegatedCardDraft(id: string, manager?: string): void {
-  if (manager !== undefined) {
-    deleteDraft(delegatedCardDraftKey(id, manager));
-    return;
-  }
   const store = storage();
   if (!store) return;
   const scopePrefix = activeScope();
   for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
-    if (env.draft.kind === "delegated" && env.interactionId === id) {
-      removeKeySafely(store, key);
-    }
+    if (env.draft.kind !== "delegated" || env.interactionId !== id) continue;
+    if (!sameManager(envelopeManager(key, scopePrefix, env), manager)) continue;
+    removeKeySafely(store, key);
   }
 }
 
@@ -421,8 +606,19 @@ export function readDecisionReplyDraft(
   askedAt: string,
   manager?: string,
 ): string {
-  const found = readTypedDraft(decisionReplyDraftKey(todoId, askedAt, manager), "decision_reply", askedAt);
-  return found?.text ?? "";
+  const canon = canonicalAskRound(askedAt);
+  const direct = readTypedDraft(decisionReplyDraftKey(todoId, canon, manager), "decision_reply", canon);
+  if (direct) return direct.text;
+  // Legacy / non-canonical RFC3339 format fallback (e.g. written under a timezone-offset timestamp before canonicalization).
+  const store = storage();
+  if (!store) return "";
+  const scopePrefix = activeScope();
+  for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
+    if (env.draft.kind !== "decision_reply" || env.todoId !== todoId) continue;
+    if (!sameManager(envelopeManager(key, scopePrefix, env), manager)) continue;
+    if (sameAskRound(env.round, askedAt)) return env.draft.text;
+  }
+  return "";
 }
 
 export function hasDecisionReplyDraft(
@@ -439,46 +635,49 @@ export function writeDecisionReplyDraft(
   text: string,
   manager?: string,
 ): void {
-  const key = decisionReplyDraftKey(todoId, askedAt, manager);
+  const canon = canonicalAskRound(askedAt);
+  const key = decisionReplyDraftKey(todoId, canon, manager);
   if (!text) {
-    deleteDraft(key);
+    dropDecisionReplyDraft(todoId, askedAt, manager);
     return;
+  }
+  // Remove any legacy non-canonical key for the same manager/todo/round so duplicate entries never linger.
+  if (askedAt !== canon) {
+    deleteDraft(`decision_reply:${JSON.stringify([manager ?? "", todoId, askedAt])}`);
   }
   writeEnvelope(key, {
     v: 1,
     updatedAt: Date.now(),
+    ...(manager ? { manager } : {}),
     todoId,
-    round: askedAt,
-    draft: { kind: "decision_reply", version: askedAt, text },
+    round: canon,
+    draft: { kind: "decision_reply", version: canon, text },
   });
 }
 
 export function dropDecisionReplyDraft(todoId: string, askedAt?: string, manager?: string): void {
-  if (askedAt !== undefined && manager !== undefined) {
-    deleteDraft(decisionReplyDraftKey(todoId, askedAt, manager));
-    return;
-  }
   const store = storage();
   if (!store) return;
   const scopePrefix = activeScope();
   for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
     if (env.draft.kind !== "decision_reply" || env.todoId !== todoId) continue;
-    if (askedAt !== undefined && env.round !== askedAt) continue;
+    if (askedAt !== undefined && !sameAskRound(env.round, askedAt)) continue;
+    if (!sameManager(envelopeManager(key, scopePrefix, env), manager)) continue;
     removeKeySafely(store, key);
   }
 }
 
 // ── Lifecycle cleanup & sign-in preservation ─────────────
 
-/** Removes every non-delegated card draft tied to an ended interaction id (across question, editor, permission_text). */
-export function dropInteractionCardDrafts(id: string): void {
+/** Removes non-delegated live interaction card drafts tied to an ended interaction id, scoped to its manager. */
+export function dropInteractionCardDrafts(id: string, manager?: string): void {
   const store = storage();
   if (!store) return;
   const scopePrefix = activeScope();
   for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
-    if (env.interactionId === id && env.draft.kind !== "delegated") {
-      removeKeySafely(store, key);
-    }
+    if (env.interactionId !== id || env.draft.kind === "delegated" || todoAskBinding(env, key, scopePrefix)) continue;
+    if (!sameManager(envelopeManager(key, scopePrefix, env), manager)) continue;
+    removeKeySafely(store, key);
   }
 }
 
@@ -503,103 +702,272 @@ export function purgeAllStoredCardDrafts(): void {
   }
 }
 
+type TodoAskStatus =
+  | { kind: "open"; round: string }
+  | { kind: "unknown" }
+  | { kind: "closed" };
+
+function todoAskStatus(todo: Todo): TodoAskStatus {
+  if (isClosedForHistory(todo)) return { kind: "closed" };
+  const ask = openAsk(todo);
+  if (ask?.asked_at) return { kind: "open", round: ask.asked_at };
+  // An explicit own `ask: undefined | null` is a confirmed clear (e.g. `reconcileTodoAnswerRow` / `putTodo({ ask: undefined })`)
+  // and must win even when merging over a prior row that still held `ask_pending: true`.
+  const hasOwnAsk = Object.prototype.hasOwnProperty.call(todo, "ask");
+  if (hasOwnAsk && todo.ask == null) return { kind: "closed" };
+  // A Core task summary whose detail enrichment failed or hit the bounded cap keeps `ask_pending` (or the narrow
+  // waiting fallback) without an `ask` payload. Missing detail must never be equated with a closed round.
+  if (todo.ask_pending === true) return { kind: "unknown" };
+  const unenrichedCoreSummary =
+    todo.core_summary === true
+    && !hasOwnAsk
+    && todo.notes === undefined
+    && todo.card_version === undefined
+    && todo.notes_preview === undefined;
+  if (
+    unenrichedCoreSummary
+    && todo.ask_pending !== false
+    && (todo.phase === "needs_you" || todo.phase === "pending_review" || todo.supervision?.state === "needs_user")
+  ) {
+    return { kind: "unknown" };
+  }
+  return { kind: "closed" };
+}
+
+/** Whether a non-default or multi-manager draft's owner is proven online and covered by a fresh hub snapshot. */
+function managerCoveredForAbsence(
+  manager: string | undefined,
+  opts?: {
+    legacyAnswer?: {
+      boards_by_manager?: Record<string, unknown>;
+      count_revisions_by_manager?: Record<string, unknown>;
+      closed_cursors?: Record<string, unknown>;
+    } | null;
+    listedRows?: readonly Todo[];
+  },
+): boolean {
+  let roster: ReturnType<typeof currentRoster> = null;
+  try {
+    roster = currentRoster();
+  } catch {
+    roster = null;
+  }
+  const explicitOther = Boolean(manager && !sameManager(manager, defaultManager()));
+  if (!roster) {
+    // Before the roster loads (or when a roster read failed): single-manager hubs omit `manager` or use the default,
+    // while an explicit non-default manager cannot be proved online.
+    return !explicitOther;
+  }
+  const entry = roster.managers.find((m) => sameManager(m.id, manager));
+  if (entry) {
+    if (!entry.online) return false;
+  } else if (explicitOther || defaultKnown()) {
+    return false;
+  }
+  // Legacy GET /todos merges managers best-effort and may silently omit a manager that failed to answer while still
+  // returning HTTP 200 (hub/ownership_lists.go mergeList). When multiple managers exist, require proof from THIS
+  // response's own payload (never cumulative state.closedCursors) that the manager answered before pruning due to absence.
+  if (opts?.legacyAnswer && roster.managers.length > 1) {
+    const answer = opts.legacyAnswer;
+    const managerId = entry?.id ?? manager ?? defaultManager();
+    const answeredIn = (map?: Record<string, unknown>) =>
+      Boolean(map && Object.keys(map).some((id) => sameManager(id, managerId)));
+    const answeredInRows = Boolean(opts.listedRows?.some((row) => sameManager(row.manager, managerId)));
+    if (
+      !answeredIn(answer.boards_by_manager)
+      && !answeredIn(answer.count_revisions_by_manager)
+      && !answeredIn(answer.closed_cursors)
+      && !answeredInRows
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function reconcileTodoRowAgainstDrafts(row: Todo): void {
+  const store = storage();
+  if (!store) return;
+  const scopePrefix = activeScope();
+  const status = todoAskStatus(row);
+  if (status.kind === "unknown") return;
+  for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
+    try {
+      const binding = todoAskBinding(env, key, scopePrefix);
+      if (!binding || binding.todoId !== row.id || !sameManager(binding.manager, row.manager)) continue;
+      if (status.kind === "closed" || (status.kind === "open" && !sameAskRound(status.round, binding.round))) {
+        removeKeySafely(store, key);
+      }
+    } catch {
+      // Isolate any malformed entry so one record never breaks reconciliation or other store subscribers.
+    }
+  }
+}
+
 /**
  * Reconciles persisted card drafts against authoritative store transitions so a card resolved, cancelled,
  * replaced, or dismissed (here or on another device) drops its stale draft automatically, without adding any
  * first-screen imports to `lib/store.ts`.
  */
+let prevRev = -1;
 let prevInteractions: readonly Interaction[] = [];
-let prevDelegated: Readonly<Record<string, unknown>> = {};
+let prevInteractionsSeq = 0;
+let prevDelegated: Readonly<Record<string, { ix?: { manager?: string } } | undefined>> = {};
 let prevReanswered: Readonly<Record<string, unknown>> = {};
-let prevTodos: ReturnType<typeof getState>["todos"] = [];
-let prevLoaded = false;
+let prevTodosSnap: ReturnType<typeof storeReconcileState>[1];
+let prevTodoWrite: Todo | undefined;
 
-function reconcileWithStore(): void {
+function readReconcileMeta() {
+  try {
+    return typeof storeReconcileState === "function" ? storeReconcileState() : ([0, undefined, undefined] as const);
+  } catch {
+    return [0, undefined, undefined] as const;
+  }
+}
+
+function reconcileWithStoreInner(): void {
   let snap: ReturnType<typeof getState>;
   try {
     snap = getState();
   } catch {
     return;
   }
-  const { interactions, delegated, reanswered, todos, loaded } = snap;
-  // Interactions: drop drafts for any interaction that left `state.interactions` (resolved, cancelled, expired,
-  // handed back, or removed by snapshot refresh).
-  if (interactions !== prevInteractions || (loaded && !prevLoaded)) {
-    const liveIds = new Set(interactions.map((ix) => ix.id));
-    if (interactions !== prevInteractions) {
+  const [interactionsSeq, todosSnap, lastTodoWrite] = readReconcileMeta();
+  const { rev, interactions, delegated, reanswered } = snap;
+  // A login reset (`reset()`) clears store slices back to empty; do not treat that reset as authoritative card closure.
+  if (rev !== prevRev) {
+    prevRev = rev;
+    prevInteractions = interactions;
+    prevInteractionsSeq = 0;
+    prevDelegated = delegated;
+    prevReanswered = reanswered;
+    prevTodosSnap = undefined;
+    prevTodoWrite = undefined;
+    if (interactionsSeq === 0 && !todosSnap && !lastTodoWrite) return;
+  }
+
+  // Interactions:
+  // 1. Authoritative GET /interactions snapshot (`interactionsSeq` advanced): sweep live interaction drafts whose id is
+  //    absent from the newly received snapshot, only for managers proven online/covered at snapshot arrival.
+  // 2. Incremental transitions (WS `interaction_resolved` / `endInteraction`) when `interactionsSeq` did not advance:
+  //    drop only the specific interaction that left `prevInteractions`, scoped to its manager.
+  const gotInteractionSnapshot = interactionsSeq > prevInteractionsSeq;
+  if (interactions !== prevInteractions || gotInteractionSnapshot) {
+    const liveByKey = new Set(interactions.map((ix) => `${ix.manager || defaultManager()}\0${ix.id}`));
+    const isLive = (id: string, manager: string | undefined) => liveByKey.has(`${manager || defaultManager()}\0${id}`);
+    if (interactions !== prevInteractions && !gotInteractionSnapshot) {
       for (const prev of prevInteractions) {
-        if (!liveIds.has(prev.id)) dropInteractionCardDrafts(prev.id);
+        if (!isLive(prev.id, prev.manager) && managerCoveredForAbsence(prev.manager)) {
+          dropInteractionCardDrafts(prev.id, prev.manager ?? defaultManager());
+        }
       }
     }
-    if (loaded && !prevLoaded) {
-      // Initial authoritative snapshot after reload: prune drafts whose interaction is already gone.
+    if (gotInteractionSnapshot) {
+      prevInteractionsSeq = interactionsSeq;
       const store = storage();
       if (store) {
         const scopePrefix = activeScope();
         for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
-          if (env.interactionId && env.draft.kind !== "delegated" && !liveIds.has(env.interactionId)) {
-            removeKeySafely(store, key);
+          try {
+            if (!env.interactionId || env.draft.kind === "delegated" || todoAskBinding(env, key, scopePrefix)) continue;
+            const mgr = envelopeManager(key, scopePrefix, env);
+            if (!isLive(env.interactionId, mgr) && managerCoveredForAbsence(mgr)) {
+              removeKeySafely(store, key);
+            }
+          } catch {
+            // Isolate malformed records.
           }
         }
       }
     }
     prevInteractions = interactions;
   }
+
   // Delegated answers: drop draft when dismissed or reanswered on this or another device.
   if (delegated !== prevDelegated) {
     for (const id of Object.keys(prevDelegated)) {
-      if (!(id in delegated)) dropDelegatedCardDraft(id);
+      if (!(id in delegated)) dropDelegatedCardDraft(id, prevDelegated[id]?.ix?.manager);
     }
     prevDelegated = delegated;
   }
   if (reanswered !== prevReanswered) {
     for (const id of Object.keys(reanswered)) {
-      if (reanswered[id] !== prevReanswered[id]) dropDelegatedCardDraft(id);
+      if (reanswered[id] !== prevReanswered[id]) {
+        const mgr = (delegated as Record<string, { ix?: { manager?: string } } | undefined>)[id]?.ix?.manager
+          ?? prevDelegated[id]?.ix?.manager;
+        dropDelegatedCardDraft(id, mgr);
+      }
     }
     prevReanswered = reanswered;
   }
-  // Task decisions: drop drafts for any ask round that closed or advanced to a new round.
-  if (todos !== prevTodos || (loaded && !prevLoaded)) {
-    const prevOpen = new Map<string, string>();
-    for (const todo of prevTodos) {
-      const ask = openAsk(todo);
-      if (ask?.asked_at) prevOpen.set(todo.id, ask.asked_at);
-    }
-    const nextOpen = new Map<string, string>();
-    for (const todo of todos) {
-      const ask = openAsk(todo);
-      if (ask?.asked_at) nextOpen.set(todo.id, ask.asked_at);
-    }
-    if (todos !== prevTodos) {
-      for (const [todoId, round] of prevOpen) {
-        if (nextOpen.get(todoId) !== round) dropDecisionReplyDraft(todoId, round);
-      }
-    }
-    if (loaded && !prevLoaded && todos.length > 0) {
-      const store = storage();
-      if (store) {
-        const scopePrefix = activeScope();
-        for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
-          if (env.draft.kind === "decision_reply" && env.todoId && env.round) {
-            const match = todos.find((todo) => todo.id === env.todoId);
-            if (match && nextOpen.get(match.id) !== env.round) removeKeySafely(store, key);
+
+  // Single-row confirmed writes (`putTodo`): reconcile ONLY the written task row so local cache mutations
+  // (e.g. `previewTodoSeen`, unrelated `putTodo`, or `olderClosedTodos` lookup appends) never sweep other drafts.
+  if (lastTodoWrite && lastTodoWrite !== prevTodoWrite) {
+    prevTodoWrite = lastTodoWrite;
+    reconcileTodoRowAgainstDrafts(lastTodoWrite);
+  }
+
+  // Authoritative list snapshot (`applyTodos`, including 304 Not Modified re-validation):
+  // Reconcile against the actual server-listed rows (`todosSnap[2]`, never stale `olderClosedTodos`).
+  if (todosSnap && todosSnap !== prevTodosSnap) {
+    prevTodosSnap = todosSnap;
+    const [complete, legacyAnswer, listedRows] = todosSnap;
+    const store = storage();
+    if (store) {
+      const scopePrefix = activeScope();
+      const canPruneAbsent = Boolean(
+        complete
+        && snap.todosSupported
+        && snap.todosError === null
+        && !snap.todosRecovering,
+      );
+      for (const { key, env } of listScopedEnvelopes(store, scopePrefix)) {
+        try {
+          const binding = todoAskBinding(env, key, scopePrefix);
+          if (!binding) continue;
+          const match = listedRows.find((todo) => todo.id === binding.todoId && sameManager(todo.manager, binding.manager));
+          if (match) {
+            const status = todoAskStatus(match);
+            if (status.kind === "closed" || (status.kind === "open" && !sameAskRound(status.round, binding.round))) {
+              removeKeySafely(store, key);
+            }
+          } else if (
+            canPruneAbsent
+            && managerCoveredForAbsence(binding.manager, { legacyAnswer, listedRows })
+          ) {
+            removeKeySafely(store, key);
           }
+        } catch {
+          // Isolate malformed records.
         }
       }
     }
-    prevTodos = todos;
   }
-  prevLoaded = loaded;
+}
+
+function reconcileWithStore(): void {
+  try {
+    reconcileWithStoreInner();
+  } catch {
+    // Never let draft reconciliation throw inside store.notify() and break downstream subscribers.
+  }
 }
 
 try {
   const initial = getState();
+  const [initialIxSeq, initialTodosSnap, initialTodoWrite] = readReconcileMeta();
+  prevRev = initial.rev;
   prevInteractions = initial.interactions;
+  prevInteractionsSeq = 0;
   prevDelegated = initial.delegated;
   prevReanswered = initial.reanswered;
-  prevTodos = initial.todos;
-  prevLoaded = initial.loaded;
+  prevTodosSnap = undefined;
+  prevTodoWrite = undefined;
   subscribe(reconcileWithStore);
+  if (initialIxSeq > 0 || initialTodosSnap || initialTodoWrite) {
+    reconcileWithStore();
+  }
 } catch {
   // Minimal unit test environments may mock ./store without getState/subscribe.
 }
@@ -627,16 +995,21 @@ export function resetCardDraftsForTests(): void {
   trackedBase = "";
   try {
     const initial = getState();
+    const [initialIxSeq, initialTodosSnap, initialTodoWrite] = readReconcileMeta();
+    prevRev = initial.rev;
     prevInteractions = initial.interactions;
+    prevInteractionsSeq = initialIxSeq;
     prevDelegated = initial.delegated;
     prevReanswered = initial.reanswered;
-    prevTodos = initial.todos;
-    prevLoaded = initial.loaded;
+    prevTodosSnap = initialTodosSnap;
+    prevTodoWrite = initialTodoWrite;
   } catch {
+    prevRev = -1;
     prevInteractions = [];
+    prevInteractionsSeq = 0;
     prevDelegated = {};
     prevReanswered = {};
-    prevTodos = [];
-    prevLoaded = false;
+    prevTodosSnap = undefined;
+    prevTodoWrite = undefined;
   }
 }

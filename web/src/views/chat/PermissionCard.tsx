@@ -83,7 +83,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     setBusy(kind);
     setValues({});
     try {
-      if (await resolve(ix, body)) dropInteractionCardDrafts(ix.id);
+      if (await resolve(ix, body)) dropInteractionCardDrafts(ix.id, ix.manager);
     } finally {
       sending.current = false;
       setBusy(null);
@@ -105,7 +105,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
         const sha = effective !== "" ? await draftSha256(effective) : ix.draft_sha256;
         if (sha) payload.approved_text_sha256 = sha;
       }
-      if (await resolve(ix, payload)) dropInteractionCardDrafts(ix.id);
+      if (await resolve(ix, payload)) dropInteractionCardDrafts(ix.id, ix.manager);
     } finally {
       sending.current = false;
       setBusy(null);

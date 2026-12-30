@@ -8,6 +8,7 @@ import { apiTaskTwin, taskOwnerHeaders } from "../../lib/task-twin";
 import type { TaskDetailsResponse } from "./types";
 import { TODO_LIST_CLOSED_LIMIT, type Todo } from "../../lib/todos";
 import {
+  domainTaskKey,
   moduleFeatureEnabled,
   TASK_WORKSPACE_MODULE_FEATURE,
   taskDetailToTodoRow,
@@ -88,14 +89,15 @@ export async function enrichMissingDomainDetails(
   const now = Date.now();
   const pending: DomainTaskSummary[] = [];
   for (const summary of candidates) {
-    const kept = cache.get(summary.id);
+    const key = domainTaskKey(summary);
+    const kept = cache.get(key) ?? (!summary.manager ? cache.get(summary.id) : undefined);
     // A clock boundary can change the decision group without a task edit.
     if (kept && kept.updatedAt === summary.updated_at && kept.todo.freshness === summary.freshness &&
         kept.todo.freshness_reason === summary.freshness_reason && kept.todo.freshness_checked_at === summary.freshness_checked_at &&
         now - kept.at < DOMAIN_DETAIL_REMEMBER_MS) {
-      details.set(summary.id, kept.todo);
+      details.set(key, kept.todo);
     } else {
-      cache.delete(summary.id);
+      cache.delete(key);
       pending.push(summary);
     }
   }
@@ -106,6 +108,7 @@ export async function enrichMissingDomainDetails(
     while (cursor < pending.length && budgetLeft()) {
       const summary = pending[cursor++];
       const id = summary.id;
+      const key = domainTaskKey(summary);
       const current = () => owner === credentialOwner();
       // Capture the invalidation generation before the request: a decision write landing while this read is in
       // flight must not let the stale answer repopulate the cache (#38691 P2).
@@ -123,11 +126,12 @@ export async function enrichMissingDomainDetails(
         if (!current()) return;
         const todo = "task" in body ? taskDetailToTodoRow(body.task) : body.todo;
         if (todo && todo.id === id) {
-          details.set(id, todo);
+          const stamped = summary.manager && !todo.manager ? { ...todo, manager: summary.manager } : todo;
+          details.set(key, stamped);
           // Only cache when no write/change invalidated this id during the read. The returned map may still paint
           // this read; the next read refetches the post-write detail.
           if (domainDetailGenerationCurrent(id, generation)) {
-            cache.set(id, { updatedAt: summary.updated_at, at: Date.now(), todo });
+            cache.set(key, { updatedAt: summary.updated_at, at: Date.now(), todo: stamped });
           }
         }
       } catch {

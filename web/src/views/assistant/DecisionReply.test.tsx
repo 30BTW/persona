@@ -619,4 +619,32 @@ describe("DecisionReply keyboard, IME safety, and error handling", () => {
     expect(heightWrites).toContain("0px");
     expect(textarea.style.height).toBe("42px");
   });
+
+  it("keeps reply draft and focus state when ask.asked_at re-renders with an equivalent RFC3339 timezone", () => {
+    const baseAsk = { ...ASK, asked_at: "2026-12-30T10:00:00Z" };
+    act(() => root.render(
+      <DecisionReply
+        id="reply-tz"
+        todo={makeTodo()}
+        ask={baseAsk}
+        target={{ conversation: "conv-main" }}
+        disabled={false}
+      />,
+    ));
+    const textarea = host.querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
+    act(() => { textarea.dispatchEvent(new FocusEvent("focus", { bubbles: true })); });
+    setTextarea(textarea, "Preserved across offset format");
+
+    // Re-render same instant with +08:00 offset: roundKey must stay canonical so draft and UI state do not reset.
+    act(() => root.render(
+      <DecisionReply
+        id="reply-tz"
+        todo={makeTodo()}
+        ask={{ ...baseAsk, asked_at: "2026-12-30T18:00:00.000+08:00" }}
+        target={{ conversation: "conv-main" }}
+        disabled={false}
+      />,
+    ));
+    expect(host.querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")?.value).toBe("Preserved across offset format");
+  });
 });

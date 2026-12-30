@@ -50,6 +50,7 @@ import { nextLaunchExpiry, registerLaunchRowObserver, settledLaunches } from "./
 import type { AgentLaunch } from "./new-agent";
 import { isClosedForHistory, isSpacesSupported, makeSessionLookup, TODO_LIST_CLOSED_LIMIT, type SessionLookup, type Todo } from "./todos";
 import {
+  domainTaskKey,
   waitingCardRows,
   enrichDomainTaskRows,
   mergeDomainTodoRows,
@@ -307,6 +308,21 @@ const pendingNotedMachines = new Set<string>();
 let pendingNotedSummaries = false;
 let flushingDerived = false;
 let inSeeViewed = false;
+
+type LegacyTodosSnapshotMeta = Pick<TodosListAnswer, "boards_by_manager" | "count_revisions_by_manager" | "closed_cursors">;
+
+const reconcileMeta: [
+  number,
+  [boolean, LegacyTodosSnapshotMeta | null, readonly Todo[]]?,
+  Todo?,
+] = [0];
+
+/** Authoritative snapshot/write metadata for lazy draft reconciliation: [ixSeq, todoSnap, todoWrite]. */
+export const storeReconcileState = (): readonly [
+  number,
+  (readonly [boolean, LegacyTodosSnapshotMeta | null, readonly Todo[]])?,
+  Todo?,
+] => reconcileMeta;
 
 let linkRuns = 0;
 let linkSliceScans = 0;
@@ -2846,6 +2862,8 @@ function numbered(path: string) {
 type TodosListAnswer = TodoBoardRead & TodoReadMetadata & { todos: Todo[]; todo_write_seq?: number };
 
 let todoBoardReads: typeof import("../features/tasks/board-reads") | undefined;
+const loadTodoBoardReads = () =>
+  import("../features/tasks/board-reads").then((m) => (todoBoardReads = m), () => undefined);
 let keptTodos: { owner: string; etag: string; revision: string } | null = null;
 
 /** The normalized result every backbone reader returns; applyTodos consumes exactly this shape. */
@@ -2860,6 +2878,9 @@ interface TodosRead {
   /** Legacy list rows carry every direct conversation field, so an omitted `conversation_id`/supervisor is an
    *  authoritative clear. Narrow Core summaries omit them and must never invalidate overlay-only memberships. */
   completeConversationFields?: boolean;
+  /** False when active task pagination stopped early (failed later page, page cap, count mismatch, or revision drift),
+   *  or when a 200 payload omitted the list array (`todos` / `tasks`). */
+  complete?: boolean;
 }
 
 /** The legacy merged `/todos` backbone read, unchanged for N-1 hubs and as the single strict fallback. */
@@ -2879,8 +2900,12 @@ async function readTodosLegacy(dedupe: boolean, kept: { etag: string } | null, o
   writeSeq ||= answer?.todo_write_seq ?? 0;
   // A failed chunk load leaves the rows usable and lets another read try the board again.
   const boardReady = !(answer?.board || answer?.boards_by_manager)
-    || !!(todoBoardReads ??= await import("../features/tasks/board-reads").catch(() => undefined));
-  return { answer, owner, etag, revision, writeSeq, notModified, boardReady, completeConversationFields: true };
+    || Boolean(todoBoardReads ?? await loadTodoBoardReads());
+  return {
+    answer, owner, etag, revision, writeSeq, notModified, boardReady,
+    completeConversationFields: true,
+    complete: notModified || Array.isArray(answer?.todos),
+  };
 }
 
 interface DomainTasksPage {
@@ -2908,9 +2933,9 @@ async function enrichDomainWaitingRows(
   owner: string,
 ): Promise<Map<string, Todo>> {
   const details = waitingCardRows(summaries, cards);
-  const candidates = summaries.filter((s) => taskDetailEnrichmentNeeded(s) && !details.has(s.id)).slice(0, DOMAIN_DETAIL_ENRICH_MAX);
+  const candidates = summaries.filter((s) => taskDetailEnrichmentNeeded(s) && !details.has(domainTaskKey(s))).slice(0, DOMAIN_DETAIL_ENRICH_MAX);
   if (!candidates.length) return details;
-  const mod = todoBoardReads ??= await import("../features/tasks/board-reads").catch(() => undefined);
+  const mod = todoBoardReads ?? await loadTodoBoardReads();
   return mod ? mod.enrichMissingDomainDetails(candidates, details, owner) : details;
 }
 
@@ -3016,7 +3041,7 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
   // Page the active domain to the whole open list the legacy `/todos` backbone carried (the Core route caps one
   // page at 200). A safety bound keeps a pathological cursor from looping; the closed window stays bounded below.
   // The include opt-in repeats on every cursor page: the cursor binds to the owner_rows projection.
-  let activeCloseGuardHonored = true, activeNotMod = false, activePages = 0;
+  let activeCloseGuardHonored = true, activeNotMod = false, activePages = 0, activeComplete = true;
   for (let page = 0; page < 10; page += 1) {
     let pageBody: DomainTasksPage;
     let pageHonored = false;
@@ -3026,11 +3051,14 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
         dedupe: page === 0 ? dedupe : false,
         headers: page === 0 ? condHeaders(keptActive?.[0]) : undefined,
         onResponse: (headers, status) => {
+          const revHeader = headers?.get("X-Persona-Tasks-Revision") ?? "";
           if (page === 0) {
             activeNotMod = status === 304 && !!keptActive;
             tasksEtag = readEtag(headers, activeNotMod, keptActive?.[0]);
-            tasksRevision = headers?.get("X-Persona-Tasks-Revision") || (activeNotMod ? keptActive![1] : "");
+            tasksRevision = revHeader || (activeNotMod ? keptActive![1] : "");
             if (activeNotMod) return;
+          } else if (tasksRevision && revHeader && revHeader !== tasksRevision) {
+            activeComplete = false;
           }
           pageHonored = headers?.get(TASK_OWNER_ROWS_HEADER) === "1";
           if (headers?.get(TASK_CLOSE_GUARD_HEADER) !== "1") activeCloseGuardHonored = false;
@@ -3040,6 +3068,7 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
       // Only the first request may trigger the single N-1 legacy fallback; a later page failure keeps the rows read.
       if (page === 0 && isPreHandlerRouteAbsent(error)) return readTodosLegacy(dedupe, null, owner);
       if (page === 0) throw error;
+      activeComplete = false;
       break;
     }
     if (activeNotMod) {
@@ -3051,7 +3080,8 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
     // concerns and expired asks, so the complete legacy /todos ledger is the authoritative whole list.
     if (!pageHonored) return readTodosLegacy(dedupe, null, owner);
     activePages += 1;
-    if (Array.isArray(pageBody.tasks)) activeTasks.push(...pageBody.tasks);
+    if (Array.isArray(pageBody?.tasks)) activeTasks.push(...pageBody.tasks);
+    else activeComplete = false;
     if (Array.isArray(pageBody.cards)) cards.push(...pageBody.cards);
     counts = pageBody.counts; // of the whole list, as of the page read last
     cursor = pageBody.next_cursor;
@@ -3131,8 +3161,11 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
   };
   // The lazy board-read chunk still powers scoped per-manager board refresh.
   const boardReady = !board
-    || !!(todoBoardReads ??= await import("../features/tasks/board-reads").catch(() => undefined));
-  const read: TodosRead = { answer, owner, etag: tasksEtag, revision: tasksRevision, writeSeq: 0, notModified: false, boardReady };
+    || Boolean(todoBoardReads ?? await loadTodoBoardReads());
+  const read: TodosRead = {
+    answer, owner, etag: tasksEtag, revision: tasksRevision, writeSeq: 0, notModified: false, boardReady,
+    complete: activeComplete && !cursor && !(counts && activeTasks.length < counts.open),
+  };
   pendingDomainCaches.set(read, [cacheEpoch, [
     owner,
     activePages === 1 && !cursor && tasksEtag ? [tasksEtag, tasksRevision, activeTasks, cards, counts, activeCloseGuardHonored] : undefined,
@@ -3342,7 +3375,10 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
     }
     patch.sessions = by;
   }
-  if (interactions.status === "fulfilled") patch.interactions = mergeInteractions(interactions.value.interactions ?? [], before);
+  if (interactions.status === "fulfilled" && Array.isArray(interactions.value?.interactions)) {
+    patch.interactions = mergeInteractions(interactions.value.interactions, before);
+    reconcileMeta[0]++;
+  }
   const prevMachines = state.machines;
   if (machines.status === "fulfilled" && machinesAt === machinesRev) patch.machines = receivedMachines(machines.value.machines ?? null);
   if (mutes.status === "fulfilled" && mutesAt === mutesSaves.rev) patch.mutes = { spaces: mutes.value.spaces ?? [], sessions: mutes.value.sessions ?? [], allowed: mutes.value.allowed ?? [] };
@@ -3366,18 +3402,21 @@ function keepDecisionClears(previous: Todo | undefined, next: Todo): Todo {
     if (Object.prototype.hasOwnProperty.call(next, key) || !Object.prototype.hasOwnProperty.call(previous, key)
       || previous[key] !== undefined || (key === "ask" && next.ask_pending === true)) continue;
     if (row === next) row = { ...next };
-    if (key === "ask") row.ask = undefined;
-    else if (key === "decision_review") row.decision_review = undefined;
-    else row.decision_later = undefined;
+    row[key] = undefined;
   }
   return row;
 }
+
+const noteTodoManager = (t: Todo) => {
+  if (t.manager) noteItemManager(`/todos/${encodeURIComponent(t.id)}`, t.manager);
+};
 
 function applyTodos(read: TodosRead) {
   const { answer, owner, etag, revision, writeSeq, notModified, boardReady, completeConversationFields } = read;
   if (notModified) {
     if (revision && keptTodos && keptTodos.etag === etag) keptTodos.revision = revision;
     todosRecovery.reset();
+    if (reconcileMeta[1]) reconcileMeta[1] = [...reconcileMeta[1]];
     set({ todosLoaded: true, todosSupported: true, todosError: null, todosRecovering: false, ...(writeSeq ? { todoWriteSeq: writeSeq } : {}) });
     return;
   }
@@ -3391,25 +3430,25 @@ function applyTodos(read: TodosRead) {
   const { settings_revision, settings_revisions_by_manager, todo_contract, count_revision, count_revisions_by_manager } = answer;
   const listed = new Set<string>();
   flushDerived();
-  const previousById = new Map(state.todos.map((todo) => [todo.id, todo]));
-  for (const t of list) {
-    listed.add(t.id);
-    if (t.manager) noteItemManager(`/todos/${encodeURIComponent(t.id)}`, t.manager);
-    const previous = previousById.get(t.id);
+  const previousByKey = new Map(state.todos.map((todo) => [domainTaskKey(todo), todo]));
+  const firstSeen = { ...state.todoFirstSeen };
+  const refetchDone = { ...state.todoRefetchDone };
+  const rows = list.map((t) => {
+    const k = domainTaskKey(t);
+    listed.add(k);
+    noteTodoManager(t);
+    const previous = previousByKey.get(k);
     // Only a relation-complete legacy refresh can disprove an old direct conversation. A narrow Core summary keeps
     // the overlay: its missing conversation_id is not a clear, and a global refresh must not drop scoped proofs.
     if (previous && completeConversationFields) invalidateRemovedDirectConversations(previous, t);
-  }
-  const firstSeen = { ...state.todoFirstSeen };
-  const refetchDone = { ...state.todoRefetchDone };
-  for (const id of listed) {
-    delete firstSeen[id];
-    delete refetchDone[id];
-  }
+    delete firstSeen[t.id];
+    delete refetchDone[t.id];
+    return keepDecisionClears(previous, t);
+  });
   // A fresh row replaces its history copy. Rows outside the bounded window stay until an explicit write.
-  const older = olderClosedTodos.filter(({ id }) => !listed.has(id));
+  const older = olderClosedTodos.filter((row) => !listed.has(domainTaskKey(row)));
   todosRecovery.reset();
-  const rows = list.map((t) => keepDecisionClears(previousById.get(t.id), t));
+  reconcileMeta[1] = [read.complete !== false, completeConversationFields ? answer : null, rows];
   publishTodoCache({
     todos: [...rows, ...older],
     olderClosedTodos: older,
@@ -3526,15 +3565,17 @@ export function previewTodoSeen(todo: Todo, at: string | null) {
 export function putTodo(todo: Todo, insert = false) {
   const cache = confirmedTodoCache();
   const before = cache.todos.find((t) => t.id === todo.id && (!todo.manager || sameManager(t.manager, todo.manager)));
-  if (before) invalidateRemovedDirectConversations(before, { ...before, ...todo });
+  const merged = { ...before, ...todo, primary_wait: todo.primary_wait, wait: todo.wait };
+  if (before) invalidateRemovedDirectConversations(before, merged);
   todoReadsChanged({ id: todo.id, manager: todo.manager ?? before?.manager });
   // A confirmed local write may have changed projections that do not move `updated_at` (decision_later,
   // decision_review); drop the enriched detail so the next backbone refresh refetches it (#38691 P2).
   invalidateDomainDetailCache(todo.id);
   if (!before && !insert) return;
   todosAsked.forget();
-  if (todo.manager) noteItemManager(`/todos/${encodeURIComponent(todo.id)}`, todo.manager);
-  publishTodoCache(replaceTodo(cache, before, { ...before, ...todo, primary_wait: todo.primary_wait, wait: todo.wait }));
+  noteTodoManager(todo);
+  reconcileMeta[2] = merged;
+  publishTodoCache(replaceTodo(cache, before, merged));
 }
 
 export function setClosedHistoryLoading(closedLoading: boolean) {
@@ -4292,6 +4333,8 @@ export function reset() {
   cursor = NO_CURSOR; // another login: another stream
   hubAway = false; // and its own first connection
   ixChanges.clear();
+  reconcileMeta.length = 1;
+  reconcileMeta[0] = 0;
   resolvedSeen.clear();
   endedHere.clear();
   // a /todos or /assistant answer still on its way belongs to the old login
