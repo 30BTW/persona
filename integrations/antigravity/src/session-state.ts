@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 const SESSION_STATE = ".persona-session.json";
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const OPTIONAL_STRING_KEYS = ["model", "explicit_model", "title", "supervision_policy", "origin"] as const;
+const OPTIONAL_STRING_KEYS = ["model", "explicit_model", "title", "supervision_policy", "task_instructions", "origin"] as const;
 
 export interface SessionIdentity {
   runtime: string;
@@ -23,6 +23,7 @@ export interface SessionStateInput {
   title?: string;
   title_manual?: boolean;
   supervision_policy?: string;
+  task_instructions?: string;
   origin?: string;
   inbox_policy?: Record<string, unknown> | null;
   mode_info?: Record<string, unknown> | null;

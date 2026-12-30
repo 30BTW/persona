@@ -105,9 +105,9 @@
       "outSha256": "0325cd89617c6bc51c5b3765e7369f75e038e79981510f5d387f2ccd7ee573f6"
     },
     "src/policy.js": {
-      "srcSha256": "4b9e2a01d6e4d2167914ababa041ae308163858231ef30ec54fc217203ada978",
+      "srcSha256": "e5b00651761a1dd702e1464881e21eb68ab4396aa565cf5c44959ab6f27f772d",
       "out": "lib/policy.js",
-      "outSha256": "cb93a28c02c37809020f295879908398b284f54655057371af27009a531adc1b"
+      "outSha256": "2a9bb9d49db68a37c9eaa0c7ed9986d775656805ab4310c3d1aaec79f2f6ac9c"
     },
     "src/pool.js": {
       "srcSha256": "40139fce56c2d52553396a1a7fff809aa1473401829dc877353cb43f3328d711",
@@ -155,9 +155,9 @@
       "outSha256": "425d579fd99f28f81fe40513d1a3ffa6302688b224ba6cf25783519a07d47717"
     },
     "src/session-state.ts": {
-      "srcSha256": "4a4187c392bb8f98fc33ef6caf142a4160cf6c16648a81deef36a3d0384949d5",
+      "srcSha256": "17821cb8c773b659f019fa3fa897eb3a33b15f899d69fcb1f02becb14ed5e0bd",
       "out": "lib/session-state.js",
-      "outSha256": "51a5e997af0851512cf63572afc3d0ffdf84164ac091df17a40bc7b15b02ce8c"
+      "outSha256": "d3d75ec8d1e4b36c157d82436a2d9e5104af0571690ca297f867f7f511b54974"
     },
     "src/sign-in.ts": {
       "srcSha256": "7a7452c5b4f18a54a252e31a845611b8758085daf3dc08b0eb643ab18202d84c",

@@ -10,6 +10,22 @@ func DeferredTaskPrompt(prompt string, params map[string]any) string {
 	return AppendSection(AppendSection(prompt, instructions), attachments)
 }
 
+// DeferredTaskPromptForChannel selects the Phase-2 deferred activation prompt based on whether Phase 1 confirmed a
+// dedicated system-rule channel for task_instructions.
+func DeferredTaskPromptForChannel(prompt string, params map[string]any, dedicated bool) string {
+	if dedicated {
+		return DeferredTaskPromptDedicated(prompt, params)
+	}
+	return DeferredTaskPrompt(prompt, params)
+}
+
+// DeferredTaskPromptDedicated builds the Phase-2 activation prompt when Phase 1 confirmed that task_instructions
+// were mounted on the runtime's dedicated system-rule channel, keeping only the task prompt and attachments.
+func DeferredTaskPromptDedicated(prompt string, params map[string]any) string {
+	attachments, _ := params["task_attachments"].(string)
+	return AppendSection(prompt, attachments)
+}
+
 func AppendSection(prompt, section string) string {
 	if strings.TrimSpace(section) == "" {
 		return prompt

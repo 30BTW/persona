@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -268,15 +269,14 @@ func TestTaskInstructionsFollowAnEngineSwitch(t *testing.T) {
 
 func TestTaskInstructionsResumeFallbackDoesNotDropPolicy(t *testing.T) {
 	const rules = "Keep the task's rules."
-	got, err := taskResumeFallback(t.Context(), "Continue the assignment", rules, true, "claude")
+	got, err := nodekit.TaskResumeFallback(t.Context(), "Continue the assignment", rules, true, "claude")
 	if err != nil || got != "Continue the assignment\n\n"+rules {
 		t.Fatalf("continuation=%q %v", got, err)
 	}
-	if _, err = taskResumeFallback(t.Context(), "", rules, true, "claude"); rpcCode(err) != "task_instructions_resume" {
+	if _, err = nodekit.TaskResumeFallback(t.Context(), "", rules, true, "claude"); rpcCode(err) != "task_instructions_resume" {
 		t.Fatalf("bare Resume=%v", err)
 	}
-	got, err = taskResumeFallback(t.Context(), "Continue", rules, true, "")
-	if err != nil || got != "Continue" {
+	if got, err = nodekit.TaskResumeFallback(t.Context(), "Continue", rules, true, ""); err != nil || got != "Continue" {
 		t.Fatalf("history policy repeated: %q %v", got, err)
 	}
 }

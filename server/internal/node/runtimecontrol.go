@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -187,11 +188,14 @@ type runtimeStartParams struct {
 	// DeferMCP asks an Antigravity Companion to return its real session id before attaching MCP or sending the first
 	// prompt. The manager activates that starting row with an ordinary send after linking the task role. Older nodes and
 	// Companions ignore the field; only an answer that actually says Starting is activated again.
-	DeferMCP        bool `json:"defer_mcp"`
-	EnforceReadonly bool `json:"enforce_readonly,omitempty"`
-	Visitor         bool // manager-vouched private-DM visitor session
-	Shell           bool // Launcher is a login shell's launcher: the runtime picks its own of that name (no caps.same_kind)
-	OpenElsewhere   bool // a running claude has Resume open: only a runtime running it may take it
+	DeferMCP         bool   `json:"defer_mcp"`
+	EnforceReadonly  bool   `json:"enforce_readonly,omitempty"`
+	TaskInstructions string `json:"task_instructions,omitempty"`
+	TaskAttachments  string `json:"-"`
+	ContinueFollowUp bool   `json:"-"`
+	Visitor          bool   // manager-vouched private-DM visitor session
+	Shell            bool   // Launcher is a login shell's launcher: the runtime picks its own of that name (no caps.same_kind)
+	OpenElsewhere    bool   // a running claude has Resume open: only a runtime running it may take it
 }
 
 // engineRuntimes maps the engines that are a runtime to that runtime's id (engine.go).
@@ -368,7 +372,18 @@ func (n *Node) continueInRuntime(ctx context.Context, id, text string, images []
 	if h == nil {
 		return n.engineRuntimeAway(ctx)
 	}
-	s, err := n.takeOverInRuntime(ctx, h, runtimeStartParams{Resume: id})
+	var clearTaskChannel bool
+	wireText := text
+	if !h.supportsTaskInstructions() && n.state != nil {
+		if st, ok := n.state.get(id); ok && st.TaskInstructions != "" && st.TaskInstructionChannel != "" {
+			var err error
+			if wireText, err = nodekit.TaskResumeFallback(ctx, wireText, st.TaskInstructions, true, st.TaskInstructionChannel); err != nil {
+				return err
+			}
+			clearTaskChannel = true
+		}
+	}
+	s, err := n.takeOverInRuntime(ctx, h, runtimeStartParams{Resume: id, ContinueFollowUp: true})
 	if err != nil {
 		return err
 	}
@@ -378,7 +393,7 @@ func (n *Node) continueInRuntime(ctx context.Context, id, text string, images []
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
-	wireText := n.attachOriginalImageNotes(text, images)
+	wireText = n.attachOriginalImageNotes(wireText, images)
 	req := agentexec.SendRequest{Delivery: agentexec.Delivery{ClientMsgID: wireids.ClientMsgID(clientMsgID), Text: wireText, Images: images}, EmptyID: true}
 	n.invalidateRuntimeReadFlights(to)
 	defer n.invalidateRuntimeReadFlights(to)
@@ -392,6 +407,8 @@ func (n *Node) continueInRuntime(ctx context.Context, id, text string, images []
 			err = fmt.Errorf("%s: %w", h.label(), err)
 		}
 		n.logRuntimeSendErr(h, "session.send", to, err)
+	} else if clearTaskChannel && n.state != nil {
+		n.state.clearTaskInstructionChannel(id)
 	}
 	return err
 }

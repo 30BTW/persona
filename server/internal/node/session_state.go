@@ -511,6 +511,8 @@ func (s *stateFile) adoptPending(newest *atomic.Pointer[stateFile]) {
 // acceptedStart is what a runtime's accepted start says of its session; runtime is the one that enforces read-only, if any.
 type acceptedStart struct {
 	launcher, cwd, model, effort, insteadModel, runtime string
+	taskInstructions, taskInstructionChannel            string
+	hasTaskInstructions                                 bool
 	dispatch, sandbox, remote, keepDefaultModel         bool
 }
 
@@ -519,8 +521,14 @@ type acceptedStart struct {
 func (v *sessionState) admit(st acceptedStart) bool {
 	runtime, sandbox := v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox
 	record.MergeReadonlyBinding(&runtime, &sandbox, st.runtime, st.sandbox)
-	return cmp.Or(record.SetIf(&v.EnforceReadonlyRuntime, runtime, true), record.SetIf(&v.EnforceReadonlyOSSandbox, sandbox, true), record.SetIf(&v.DispatchReadonly, true, st.dispatch),
+	changed := cmp.Or(record.SetIf(&v.EnforceReadonlyRuntime, runtime, true), record.SetIf(&v.EnforceReadonlyOSSandbox, sandbox, true), record.SetIf(&v.DispatchReadonly, true, st.dispatch),
 		record.SetIf(&v.RemoteAgent, true, st.remote), record.SetIf(&v.Launcher, st.launcher, v.Launcher == ""), record.SetIf(&v.Cwd, st.cwd, v.Cwd == ""))
+	if st.hasTaskInstructions {
+		changed = cmp.Or(changed,
+			record.SetIf(&v.TaskInstructions, st.taskInstructions, st.taskInstructions != ""),
+			record.SetIf(&v.TaskInstructionChannel, st.taskInstructionChannel, true))
+	}
+	return changed
 }
 
 // acceptStart records a runtime's new session: the first transcript it names stays, and engine is for a record made here.
@@ -564,8 +572,17 @@ func (s *stateFile) acceptAgyStart(id string, st acceptedStart, mode string, ask
 // acceptAgyResume records what a resumed Antigravity session proved; one that proved nothing gets no record.
 func (s *stateFile) acceptAgyResume(id string, st acceptedStart, src modelhttp.Source) {
 	now := time.Now().UTC()
-	s.updateOrCreate(id, sessionState{ModelSource: src, Launcher: st.launcher, Cwd: st.cwd, StartedAt: now}, func(v *sessionState) bool {
+	initial := sessionState{ModelSource: src, Launcher: st.launcher, Cwd: st.cwd, StartedAt: now}
+	initial.admit(st)
+	s.updateOrCreate(id, initial, func(v *sessionState) bool {
 		return cmp.Or(v.admit(st), record.SetIf(&v.ModelSource, src, src.Role != ""), record.SetIf(&v.StartedAt, now, v.StartedAt.IsZero()))
+	})
+}
+
+// clearTaskInstructionChannel marks formerly dedicated task instructions as folded into conversation history.
+func (s *stateFile) clearTaskInstructionChannel(id string) {
+	s.update(id, func(v *sessionState) bool {
+		return record.SetIf(&v.TaskInstructionChannel, "", v.TaskInstructionChannel != "")
 	})
 }
 

@@ -617,6 +617,10 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		ctx = context.WithValue(ctx, reopenWorktreeWorkspaceKey{}, true)
 	}
 	// Capture the resume boundary before launching, so an identical historical input cannot match.
+	var tiReceipt nodekit.RuntimeTaskInstructionReceipt
+	ctx = nodekit.WithRuntimeTaskInstructionReceipt(ctx, &tiReceipt)
+	defer func() { tiReceipt.AttachResult(result, resultErr) }()
+	var echoPrompt string
 	var echo *echoRecord
 	if p.ClientMsgID != "" {
 		after := echoAfter{in: echoInTranscript}
@@ -628,7 +632,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 			out, _ := result.(map[string]any)
 			session, _ := out["session"].(*proto.Session)
 			if resultErr == nil && echo != nil && session != nil {
-				echo.recordStart(n, session.SessionID, rp.Prompt)
+				echo.recordStart(n, session.SessionID, tiReceipt.EchoText(echoPrompt))
 			}
 		}()
 	}
@@ -738,12 +742,15 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		}
 	}
 	tab := runtimeextras.DerefString(p.TabName)
-	rp = runtimeStartParams{Cwd: p.Cwd, Prompt: nodekit.TaskFallback(nodekit.TaskFallback(p.Prompt, p.TaskInstructions), p.TaskAttachments), Launcher: p.Launcher, Model: p.Model, PermissionMode: p.PermissionMode,
-		Effort: p.Effort, Title: runtimeextras.ExplicitRuntimeTitle(p.Title, p.TabName, p.TitlePlaceholder), PlanThen: p.PlanThen, EnforceReadonly: p.EnforceReadonly, Orchestrator: p.Orchestrator, ModelSource: p.ModelSource, WorkspaceID: p.WorkspaceID, DesktopProjectID: p.DesktopProjectID, Resume: p.ResumeSessionID, AgentType: p.AgentType, ClientMsgID: p.ClientMsgID, Images: runtimeImages, RequireLauncher: p.RequireLauncher, DeferMCP: p.DeferMCP}
-	if (isDesktopLauncher(p.Launcher) || isCodexAppLauncher(p.Launcher)) &&
-		strings.TrimSpace(p.Prompt) == "" && strings.TrimSpace(p.TaskAttachments) == "" {
-		// Platform instructions configure a task; they are not a desktop conversation's first message.
-		rp.Prompt = ""
+	rp = runtimeStartParams{Cwd: p.Cwd, Prompt: p.Prompt, Launcher: p.Launcher, Model: p.Model, PermissionMode: p.PermissionMode,
+		Effort: p.Effort, Title: runtimeextras.ExplicitRuntimeTitle(p.Title, p.TabName, p.TitlePlaceholder), PlanThen: p.PlanThen, EnforceReadonly: p.EnforceReadonly, Orchestrator: p.Orchestrator, ModelSource: p.ModelSource, WorkspaceID: p.WorkspaceID, DesktopProjectID: p.DesktopProjectID, Resume: p.ResumeSessionID, AgentType: p.AgentType, ClientMsgID: p.ClientMsgID, Images: runtimeImages, RequireLauncher: p.RequireLauncher, DeferMCP: p.DeferMCP, TaskInstructions: p.TaskInstructions, TaskAttachments: p.TaskAttachments}
+	echoPrompt = nodekit.TaskFallbackPrompt(rp.Prompt, rp.TaskInstructions, rp.TaskAttachments)
+	if isDesktopLauncher(p.Launcher) || isCodexAppLauncher(p.Launcher) {
+		rp.Prompt, rp.TaskInstructions, rp.TaskAttachments = echoPrompt, "", ""
+		if strings.TrimSpace(p.Prompt) == "" && strings.TrimSpace(p.TaskAttachments) == "" {
+			// Platform instructions configure a task; they are not a desktop conversation's first message.
+			rp.Prompt, echoPrompt = "", ""
+		}
 	}
 	if p.ResumeSessionID == "" && runtimeIDRe.MatchString(p.SessionID) {
 		// Preserve the hub ID for recovery after a lost start response.

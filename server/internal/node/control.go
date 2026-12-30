@@ -370,7 +370,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		default:
 			if clearingSession(ctx) == nil {
 				previous, _ := n.state.get(resume)
-				prompt, err = taskResumeFallback(ctx, prompt, execution.TaskInstructions, resume != "", previous.TaskInstructionChannel)
+				prompt, err = nodekit.TaskResumeFallback(ctx, prompt, execution.TaskInstructions, resume != "", previous.TaskInstructionChannel)
 				if err != nil {
 					return nil, err
 				}

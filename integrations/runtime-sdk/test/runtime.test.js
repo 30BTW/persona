@@ -2032,6 +2032,21 @@ test('supervision_policy_rotates is advertised only beside supervision_policy', 
   assert.equal((await hello({ assistant: false, supervisionPolicy: true, supervisionPolicyRotates: true })).supervision_policy_rotates, undefined)
 })
 
+test('task_instructions is advertised only when opted in with start support', async (t) => {
+  const hello = async (driverOverrides, options) => {
+    const node = await startFakeNode(t)
+    const rt = createRuntime(minimal(driverOverrides), { runtime: 'task-inst', socketPath: node.path, retryMs: 20, ...options })
+    t.after(() => rt.stop())
+    rt.start()
+    await node.ready
+    return node.hello.caps
+  }
+  const start = async () => ({ session: { session_id: 's1', status: 'idle' } })
+  assert.equal((await hello({ start }, { taskInstructions: true })).task_instructions, true)
+  assert.equal((await hello({ start }, {})).task_instructions, undefined, 'absent unless opted in')
+  assert.equal((await hello({}, { taskInstructions: true })).task_instructions, undefined, 'never without start')
+})
+
 test('remote_agent is an explicit assistant-only capability that excludes a local environment and listening', async (t) => {
   const remote = await startFakeNode(t)
   const rt = createRuntime(

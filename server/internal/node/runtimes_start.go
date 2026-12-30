@@ -344,7 +344,18 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if h.agent() == agyAgent && p.Model != "" && p.Effort != "" {
 		p.Model, p.Effort = n.agyRuntimeModelEffort(p.Launcher, p.Model, p.Effort)
 	}
-	params := runtimeextras.BuildRuntimeStartParams(p.Cwd, p.Prompt, p.Launcher, p.Model, p.PermissionMode, p.Effort, p.Title, p.WorkspaceID, p.Resume, p.SessionID, p.AgentType, p.ClientMsgID, p.Images, p.Shell, p.OpenElsewhere, p.DeferMCP, p.EnforceReadonly || enforceRO)
+	var prevTaskState sessionState
+	if p.Resume != "" && n.state != nil {
+		prevTaskState, _ = n.state.get(p.Resume)
+	}
+	wirePrompt, wireTaskInstructions, effectiveTaskInstructions, taskChannel, trackTaskState, taskErr := nodekit.ResolveRuntimeTaskInstructions(ctx, p.Prompt, p.TaskInstructions, p.TaskAttachments, p.Resume, p.ContinueFollowUp, h.supportsTaskInstructions(), prevTaskState.TaskInstructions, prevTaskState.TaskInstructionChannel)
+	if taskErr != nil {
+		return nil, nil, taskErr
+	}
+	params := runtimeextras.BuildRuntimeStartParams(p.Cwd, wirePrompt, p.Launcher, p.Model, p.PermissionMode, p.Effort, p.Title, p.WorkspaceID, p.Resume, p.SessionID, p.AgentType, p.ClientMsgID, p.Images, p.Shell, p.OpenElsewhere, p.DeferMCP, p.EnforceReadonly || enforceRO)
+	if wireTaskInstructions != "" {
+		params["task_instructions"] = wireTaskInstructions
+	}
 	inputSession := p.SessionID
 	if p.Resume == "" && h.reportsInput() && inputSession == "" {
 		inputSession = newUUID()
@@ -374,8 +385,9 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		return nil, nil, errRuntimeUnsupported(h.label(), "Orchestrator")
 	}
 	var res struct {
-		Session json.RawMessage     `json:"session"`
-		Instead *proto.StartInstead `json:"instead"`
+		Session                  json.RawMessage     `json:"session"`
+		Instead                  *proto.StartInstead `json:"instead"`
+		TaskInstructionsFallback bool                `json:"task_instructions_fallback,omitempty"`
 	}
 	if b := localws.LaunchFrom(ctx); b != nil {
 		h.mu.Lock()
@@ -434,7 +446,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		plainStartSeq = seq
 	}
 	sentAt := time.Now()
-	if p.SessionID != "" && p.Prompt != "" {
+	if p.SessionID != "" && wirePrompt != "" {
 		n.ttft.armOwned(n.runtimeTrackKey(h, startGen, p.SessionID), h.serial, startGen, sentAt, "")
 	}
 	if ms := runtimeextras.RuntimeStartTimeoutMS(ctx); ms > 0 {
@@ -464,7 +476,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		if grace > 0 && (errors.Is(err, rpc.ErrNotSent) || errors.Is(err, rpc.ErrNotWritten)) {
 			return nil, nil, refusal("backend_workspace_start_refused", err.Error(), nil)
 		}
-		if p.SessionID != "" && p.Prompt != "" && !maybeDelivered(err) {
+		if p.SessionID != "" && wirePrompt != "" && !maybeDelivered(err) {
 			n.ttft.disarmOwned(n.runtimeTrackKey(h, startGen, p.SessionID), h.serial, startGen, sentAt)
 		}
 		n.logf("runtime %s session.start failed (reason=%s)", h.id(), creationFailureReason(err))
@@ -516,7 +528,12 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		}
 	}
 	instead := runtimereg.CleanInstead(res.Instead, func(effort string) bool { return validModes("", effort) == nil }, maxLauncherText)
-	roEvidence := acceptedStart{runtime: runtimeextras.ReadonlyRuntimeBinding(enforceRO, h.id()), sandbox: agyOSSandbox, dispatch: enforceRO || p.EnforceReadonly && isEngineRuntime, keepDefaultModel: modelswitch.KeepRuntimeDefaultModel(h.agent(), p.Resume == "", p.Model)}
+	taskChannel, echoPrompt := nodekit.ApplyRuntimeTaskInstructionFallback(res.TaskInstructionsFallback, p.DeferMCP, p.Prompt, p.TaskInstructions, p.TaskAttachments, wirePrompt, taskChannel)
+	roEvidence := acceptedStart{
+		runtime: runtimeextras.ReadonlyRuntimeBinding(enforceRO, h.id()), sandbox: agyOSSandbox,
+		dispatch: enforceRO || p.EnforceReadonly && isEngineRuntime, keepDefaultModel: modelswitch.KeepRuntimeDefaultModel(h.agent(), p.Resume == "", p.Model),
+		taskInstructions: effectiveTaskInstructions, taskInstructionChannel: taskChannel, hasTaskInstructions: trackTaskState,
+	}
 	if instead != nil {
 		roEvidence.insteadModel = instead.Model
 	}
@@ -535,7 +552,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			return
 		}
 		n.recordAgyRuntimeStart(h, accepted, p, roEvidence)
-		if !h.isDaemon() && (enforceRO || (p.Resume == "" && accepted.StartError == "")) {
+		if !h.isDaemon() && (enforceRO || roEvidence.hasTaskInstructions || (p.Resume == "" && accepted.StartError == "")) {
 			n.recordRuntimeStart(h, accepted, p, acceptedTranscript, roEvidence)
 		}
 	})
@@ -548,9 +565,10 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		binding.confirmed = true
 		n.runtimes.mu.Unlock()
 	}
-	if p.Prompt != "" && started.SessionID != "" && p.SessionID == "" {
+	if wirePrompt != "" && started.SessionID != "" && p.SessionID == "" {
 		n.ttft.armIfUnarmedOwned(n.runtimeTrackKey(h, startGen, started.SessionID), h.serial, startGen, sentAt, "")
 	}
+	nodekit.RecordRuntimeTaskInstructionReceipt(ctx, echoPrompt, taskChannel)
 	return started, instead, nil
 }
 
@@ -578,7 +596,7 @@ func (n *Node) recordAgyRuntimeStart(h *runtimeConn, s *proto.Session, p runtime
 	if src.Role != "" {
 		src = sourceSession(src, s.SessionID)
 	}
-	if p.Resume == "" && p.PermissionMode == "" && !managedAgy && !start.dispatch && src.Role == "" {
+	if p.Resume == "" && p.PermissionMode == "" && !managedAgy && !start.dispatch && src.Role == "" && !start.hasTaskInstructions {
 		return
 	}
 	start.launcher, start.cwd, start.dispatch = cmp.Or(p.Launcher, s.Launcher, agyAgent), cmp.Or(s.Cwd, p.Cwd), start.dispatch || p.EnforceReadonly

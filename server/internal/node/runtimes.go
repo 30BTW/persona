@@ -115,6 +115,8 @@ type runtimeHello struct {
 		RemoteAgent bool `json:"remote_agent"`
 		// StandingMemory: local runtime reads MEMORY.md into its per-session system layer.
 		StandingMemory bool `json:"standing_memory,omitempty"`
+		// TaskInstructions: session.start accepts task_instructions on a dedicated system-rule channel.
+		TaskInstructions bool `json:"task_instructions,omitempty"`
 		// SupervisionPolicy: manager-owned supervision_instructions on its own policy channel (separate from user
 		// messages) on start/send; a nonempty policy it cannot apply fails closed (#11173).
 		SupervisionPolicy bool `json:"supervision_policy"`
@@ -518,6 +520,15 @@ func (h *runtimeConn) standingMemory() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.hello.Caps.Assistant && h.hello.Caps.StandingMemory && !h.hello.Caps.RemoteAgent
+}
+
+func (h *runtimeConn) supportsTaskInstructions() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hello.Caps.Start && h.hello.Caps.TaskInstructions
 }
 
 // supervisionPolicy: the runtime runs assistant conversations and accepts supervision_instructions on its own policy
