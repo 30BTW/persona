@@ -2605,19 +2605,14 @@ class CoreUIGovernanceTests(CommandCase):
         # leaving the sibling direction-handoff/auto-rename cases hidden (a blanket return replacement would drift them).
         web_source = web_source.replace(
             'if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;', '')
-        shared = ('    case CONVERSATION_DIRECTION_HANDOFF:\n'
-                  '    case CONVERSATION_CHAT_WIDTH:\n'
-                  '    case CONVERSATION_GROUP:\n'
-                  '    case CONVERSATION_AUTO_RENAME:\n'
-                  '      return "hidden";')
-        separate = ('    case CONVERSATION_DIRECTION_HANDOFF:\n'
-                    '    case CONVERSATION_GROUP:\n'
-                    '    case CONVERSATION_AUTO_RENAME:\n'
-                    '      return "hidden";\n'
-                    '    case CONVERSATION_CHAT_WIDTH:\n'
-                    f'      return formFactor === "compact" ? "{client_visibility or visibility}" : "hidden";')
-        self.assertIn(shared, web_source)
-        web_source = web_source.replace(shared, separate, 1)
+        # Its line may stand anywhere in that group, whatever other entries the group has.
+        own, hidden = '    case CONVERSATION_CHAT_WIDTH:\n', '      return "hidden";\n'
+        self.assertEqual(web_source.count(own), 1)
+        before, after = web_source.split(own)
+        self.assertRegex(after, r'\A(?:    case \w+:\n)*' + re.escape(hidden))
+        group, rest = after.split(hidden, 1)
+        web_source = (before + group + hidden + own
+                      + f'      return formFactor === "compact" ? "{client_visibility or visibility}" : "hidden";\n' + rest)
         self.add_catalog_entry("core/conversation.chat-width", visibility, ["web:compact"],
                                released_visibility=visibility if released_visibility is None else released_visibility)
         self.write(header, web_source)
