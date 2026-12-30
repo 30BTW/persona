@@ -477,12 +477,12 @@ class SidebarPagesSettingsPageTest {
         assertEquals(listOf("p:fin/budget" to true), v2Store.enabledEdits)
         assertEquals(listOf("p:fin/budget" to false), v2Store.visibilityEdits)
         assertEquals(listOf("p:fin/budget"), v2Store.state.value.prefs.shown)
-        // Hiding it again disables via sidebar_enabled without adding to sidebar_omitted.
+        // Hiding it again disables via sidebar_enabled and mirrors to v1 sidebar_omitted for N-1 clients.
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-p:fin/budget"))
         rule.onNodeWithContentDescription("Hide Budget from the sidebar and More").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(listOf("p:fin/budget" to true, "p:fin/budget" to false), v2Store.enabledEdits)
-        assertEquals(listOf("p:fin/budget" to false), v2Store.visibilityEdits)
+        assertEquals(listOf("p:fin/budget" to false, "p:fin/budget" to true), v2Store.visibilityEdits)
     }
 
     @Test fun legacyV1HubKeepsExtensionsVisibleAndUsesOmitForHideAndRestore() {
