@@ -127,7 +127,24 @@ func (s *Service) markAllowed(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *Service) todoMarkRoutes() {
-	s.handleTask(assistantwire.RouteTaskRestored, s.restoreTask)
+	taskMark := func(mutate func(context.Context, string) (Todo, error)) http.HandlerFunc {
+		return lifecycleapi.ServeTaskMark(s.markAllowed,
+			func(id string) bool {
+				current, ok := s.todoNow(id)
+				return ok && taskapp.ClassifyTodo(todoRowOf(current), false, workspaceHasTaskWork(current, false)).HasTask()
+			},
+			func(ctx context.Context, id string) (assistantwire.TaskWritten, error) {
+				t, err := mutate(ctx, id)
+				if err != nil {
+					return assistantwire.TaskWritten{}, err
+				}
+				return s.taskWritten(t), nil
+			})
+	}
+	s.handleTask(assistantwire.RouteTaskRestored, taskMark(s.restoreTodo))
+	s.handleTask(assistantwire.RouteTaskClearSomeday, taskMark(func(ctx context.Context, id string) (Todo, error) {
+		return s.setTodoSomeday(ctx, id, nil)
+	}))
 	s.handle("PUT /api/v1/todos/{id}/restored", lifecycleapi.ServeMarkRestored(s.markAllowed, func(ctx context.Context, id string) (any, error) { return s.restoreTodo(ctx, id) }))
 	set := func(ctx context.Context, id string, until *time.Time) (any, error) {
 		return s.setTodoSomeday(ctx, id, until)

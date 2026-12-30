@@ -270,7 +270,7 @@ extension TodoStore {
 
     /// Someday on to-do `id`, back on `until` (nil: on no set day); `clearSomeday` brings it back now (#10226,
     /// docs/assistant/todos.md "Restores and Someday"). Strict dual-domain Hubs allow new deferrals only on Personal
-    /// rows; clearing an older Core deferral stays available through the legacy Someday route.
+    /// rows; clearing an older Core deferral goes through the task Someday route, with the legacy route as fallback.
     func setSomeday(id: String, until: Date?, api injected: APIClient? = nil) async throws {
         let api = try requireClient(for: id, api: injected)
         let domain = byID[id]?.domain ?? .personal
@@ -282,7 +282,16 @@ extension TodoStore {
         let api = try requireClient(for: id, api: injected)
         let domain = byID[id]?.domain ?? .personal
         try validateSomedayDomain(id: id, on: false, domain: domain, api: api)
-        try await confirmed(id, api: api) { try await $0.clearSomeday(id: id, domain: domain) }
+        let targetGeneration = generation
+        let res = try await stamped(api.clearSomeday(id: id, domain: domain),
+                                     as: byID[id]?.manager, routes: api.taskRouteFeatures)
+        // The Core route answers a narrow Task receipt and Core list/detail reads omit `someday_until`, so the generic
+        // merge keeps the legacy mark; the successful DELETE is authoritative for it and folds it locally (#34278).
+        var resolved = res
+        resolved.somedayUntil = nil
+        guard generation == targetGeneration else { return }
+        replace(resolved)
+        await confirmWrite(api: api)
     }
 
     /// Applies a write's returned to-do immediately, then confirms it with the same list read as other confirmed writes.

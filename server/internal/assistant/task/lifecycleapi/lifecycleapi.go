@@ -661,6 +661,35 @@ func ServeMarkSomeday(allowed func(http.ResponseWriter, *http.Request) bool, cle
 	}
 }
 
+// ServeTaskMark handles a Core task owner mark (restore or clear Someday): full credentials once the book is loaded,
+// a task-only id (a personal checklist row or an unknown id answers task-not-found), and the Task write receipt. The
+// root Service supplies the book lookup and the mark; the component keeps the shared reply and not-found mapping.
+func ServeTaskMark(
+	allowed func(http.ResponseWriter, *http.Request) bool,
+	isTask func(id string) bool,
+	mark func(context.Context, string) (assistantwire.TaskWritten, error),
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !allowed(w, r) {
+			return
+		}
+		id := r.PathValue("id")
+		if !isTask(id) {
+			routes.WriteTaskItemNotFound(w, r)
+			return
+		}
+		written, err := mark(r.Context(), id)
+		switch {
+		case errors.Is(err, db.ErrTodoNotFound):
+			routes.WriteTaskItemNotFound(w, r)
+		case err != nil:
+			apierr.Write(w, http.StatusInternalServerError, err)
+		default:
+			apierr.WriteJSON(w, assistantwire.TaskWriteReply{Task: written})
+		}
+	}
+}
+
 // Host supplies the narrow to-do lifecycle seam needed by ServeCancel.
 type Host interface {
 	TodosReadable(ctx context.Context, w http.ResponseWriter) bool

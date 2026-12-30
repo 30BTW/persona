@@ -201,11 +201,21 @@ nonisolated extension APIClient {
         }
     }
 
-    /// Back from Someday (`DELETE …/someday`). A Core Task can have a deferral written through the old route; clearing
-    /// that existing state uses the same legacy route, while no new Core deferral is created.
+    /// Back from Someday (`DELETE …/someday`). A Core Task can have a deferral written through the old route; the
+    /// task route clears it, and an older hub without that route falls back to the legacy twin with the same op id.
+    /// No new Core deferral is created.
     func clearSomeday(id: String, opID: UUID? = nil, domain: TodoDomain = .personal) async throws -> TodoItem {
         let path = Self.todoPath(id)
         if domain == .task {
+            if taskWriteRoutes {
+                return try await TaskRouteFallback.twinWrite(canonical: true) {
+                    let data = try await request("DELETE", "/api/v1/tasks/\(path)/someday", opID: opID)
+                    return try decodeCoreTaskWrite(data, expected: id).todo
+                } legacy: {
+                    let data = try await request("DELETE", "/api/v1/todos/\(path)/someday", opID: opID)
+                    return try decodeLegacyTodoWrite(data, expected: id).todo
+                }
+            }
             let data = try await request("DELETE", "/api/v1/todos/\(path)/someday", opID: opID)
             return try decodeLegacyTodoWrite(data, expected: id).todo
         }
