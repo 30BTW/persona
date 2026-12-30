@@ -81,7 +81,7 @@ describe("model providers by their display names", () => {
     history.replaceState(null, "", "/settings?tab=models");
     await act(async () => root.render(<Settings onToggleSidebar={() => {}} />));
     await flush();
-    const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索供应商"]')!;
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索连接"]')!;
     expect(host.textContent).toContain("cc_glm");
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "中转");

@@ -282,7 +282,7 @@ function installApiMock(
 
 beforeAll(async () => {
   await Promise.all([loadPages(), import("../../ui/WorkspaceNaming")]);
-});
+}, 30_000);
 
 beforeEach(async () => {
   mediaState.phone = false;

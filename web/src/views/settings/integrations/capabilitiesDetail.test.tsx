@@ -981,6 +981,9 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     let capabilityItem: {
       effective?: { next_action?: string; provider_missing?: boolean };
     } | null = null;
+    const setCapabilityItem = (item: { effective?: { next_action?: string; provider_missing?: boolean } }) => {
+      capabilityItem = item;
+    };
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
       const url = new URL(input, "http://hub.example.com");
       requestedPaths.push(url.pathname);
@@ -1007,7 +1010,7 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
           },
           sections: [],
         };
-        capabilityItem = payload.item;
+        setCapabilityItem(payload.item);
         return Response.json(payload);
       }
       if (url.pathname.startsWith("/api/v1/extensions/health")) {
@@ -1024,9 +1027,10 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     ));
     await settle();
 
+    const seen = capabilityItem as { effective?: { next_action?: string; provider_missing?: boolean } } | null;
     if (enabled && !loaded) {
-      expect(capabilityItem?.effective?.next_action).toBe("restart");
-      expect(capabilityItem?.effective?.provider_missing).toBe(true);
+      expect(seen?.effective?.next_action).toBe("restart");
+      expect(seen?.effective?.provider_missing).toBe(true);
       expect(host.querySelector('[data-testid="detail-module-restart-button"]')).not.toBeNull();
     }
 

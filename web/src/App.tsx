@@ -54,7 +54,6 @@ import { formatDate, t } from "./i18n";
 import { Button, Collapse, cx, EASE, IconButton, Loading, PageLoading, Spinner, toast, Toasts } from "./ui/atoms";
 import { focusables, trapTabIn } from "./ui/overlay";
 import { Empty } from "./ui/Empty";
-import { AgentsPage } from "./views/AgentsPage";
 import { ChatView } from "./views/shell/chat/ChatView";
 import { preloadCloseout } from "./views/chat/closeout-chunks";
 import { PersonaAssistant } from "./views/shell/overlays/PersonaAssistant";
@@ -74,7 +73,6 @@ import { closePalette, openPalette, usePalette } from "./lib/palette-state";
 import { revealSidebar, sidebarRail, sidebarShown, useLayout } from "./lib/layout";
 import { useShellChromeMode } from "./lib/mac-chrome";
 import { useSidebarTransition, type MacContourDriver, type SidebarMode, preloadSidebarMotion } from "./lib/sidebar-transition";
-import { MacBayTools, MacMainContour } from "./views/shell/overlays/MacChrome";
 import { SIDEBAR_LABEL, useShortcuts } from "./lib/use-shortcuts";
 import { Sidebar, SidebarRail } from "./views/shell/navigation/Sidebar";
 import { startConversationWaitObserver } from "./views/use-conversation-subtask-status";
@@ -122,6 +120,9 @@ const Login = lazyPage(() => import("./views/Login").then((m) => m.Login));
 // (fetched when a pointer first comes onto the rail, which a peek has to rest on anyway; the idle tier has no room)
 const SidebarPeek: RootOverlay<"SidebarPeek"> = lazyPage(() => import("./views/shell/overlays/SidebarPeek").then((m) => m.default));
 const AgentsView = lazyPage(() => import("./views/agents/AgentsView").then((m) => m.AgentsView), { routes: ["agents"] });
+const AgentsPage = lazyPage(() => import("./views/AgentsPage").then((m) => m.AgentsPage), { routes: ["agent-list"] });
+const MacBayTools = lazyPage(() => import("./views/shell/overlays/MacChrome").then((m) => m.MacBayTools));
+const MacMainContour = lazyPage(() => import("./views/shell/overlays/MacChrome").then((m) => m.MacMainContour));
 const AgentArchives = lazyPage(() => import("./views/agents/AgentArchives").then((m) => m.AgentArchives), { routes: ["agent-archives"] });
 const CompareRuns = lazyPage(() => import("./views/CompareRuns").then((m) => m.CompareRuns), { routes: ["compare"] });
 const SplitStage: RootOverlay<"core/shell.split-stage"> = lazyPage(() => import("./views/shell/overlays/SplitStage").then((m) => m.SplitStage), { routes: ["split"] });
@@ -1149,7 +1150,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
         onClick={close}
       />
       <main ref={setMainRef} inert={a11y.modal || narrowSidePanelModal || undefined} className="@container relative flex min-w-0 flex-1 flex-col">
-        {macChrome !== undefined && <MacMainContour mainEl={mainEl} bay={macBay} animating={macWindowed && sidebarAnimating} contourRef={contourDriverRef} />}
+        {macChrome !== undefined && <Suspense fallback={null}><MacMainContour mainEl={mainEl} bay={macBay} animating={macWindowed && sidebarAnimating} contourRef={contourDriverRef} /></Suspense>}
         {/* dropped after loading: which phase, and a click explains with "Retry now" (views/ConnectionPill.tsx). A strip
             over the page that pushes it down while it shows, never a layer over its header, its fields or its title
             (web usability audit item 87); its details open over the page. */}
@@ -1183,7 +1184,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
         {/* Settings › Advanced › Appearance › Phone navigation: Tab bar puts the four main places along the bottom (#16761) */}
         {narrow && phoneNav === "tabs" && <Suspense fallback={null}><PhoneTabBar route={route} /></Suspense>}
       </main>
-      {macBay && <MacBayTools bay={macBay} onSearch={() => openPalette("jump")} />}
+      {macBay && <Suspense fallback={null}><MacBayTools bay={macBay} onSearch={() => openPalette("jump")} /></Suspense>}
       {/* Shell owns the global mounts in DOM order. Anchored overlays stay with their triggers. */}
       <SidebarRowHoverHost />
       <SidePanelHost />

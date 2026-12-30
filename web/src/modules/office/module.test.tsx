@@ -30,6 +30,13 @@ it("opens a text and photo Word document above 16 MiB and marks omitted media", 
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(data as Uint8Array<ArrayBuffer>)));
   vi.stubGlobal("Blob", NodeBlob);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const timers: number[] = [];
+  const realSetTimeout = window.setTimeout.bind(window);
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const id = realSetTimeout(fn, delay, ...args);
+    timers.push(id);
+    return id;
+  }) as unknown as typeof setTimeout);
   try {
     const file = { name: "Review.docx", path: "/Review.docx", size: data.length, stream: true, is_dir: false, truncated: false };
     await act(async () => root.render(<FilePreview mid="demo" file={file} onDownload={() => {}} />));
@@ -39,7 +46,9 @@ it("opens a text and photo Word document above 16 MiB and marks omitted media", 
     });
     expect(host.textContent).toContain(t("office.partial_preview"));
   } finally {
+    for (const id of timers) clearTimeout(id);
     act(() => root.unmount());
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });
