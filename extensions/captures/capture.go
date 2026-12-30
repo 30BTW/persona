@@ -227,8 +227,32 @@ func (c Capture) SafeTitle() (string, bool) {
 	if c.Sensitive() {
 		return "", false
 	}
-	title := c.title()
+	title := oneLine(c.Classification.Title)
+	if title == "" {
+		title = oneLine(strings.Join([]string{c.Text, safeFallbackURL(c.URL)}, " "))
+	}
+	title = clipRunes(title, briefTitleMost)
 	return title, title != ""
+}
+
+// safeFallbackURL strips userinfo credentials, query parameters, and fragments before a raw URL can
+// appear in a shared projection (cards, push notifications, or routine briefings). Malformed URLs
+// fail closed to empty so unparseable credentials cannot leak into public projections.
+func safeFallbackURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
 }
 
 // title is the sorted title, or the start of the note when sorting gave none. It ignores sensitivity: outside the owner's
@@ -246,8 +270,10 @@ func (c Capture) SafeTrack() (string, bool) {
 	if c.Sensitive() {
 		return "", false
 	}
-	if c.FiledTo != nil && strings.TrimSpace(c.FiledTo.Track) != "" {
-		return clipRunes(oneLine(c.FiledTo.Track), briefTitleMost), true
+	if c.FiledTo != nil {
+		if track := oneLine(c.FiledTo.Track); track != "" {
+			return clipRunes(track, briefTitleMost), true
+		}
 	}
 	if track := oneLine(c.Classification.Track); track != "" {
 		return clipRunes(track, briefTitleMost), true
@@ -337,8 +363,13 @@ func normalizeCreate(in CreateInput) (normalizedCreate, error) {
 		return out, invalidCapture("url_required")
 	}
 	if out.URL != "" {
+		if len(out.URL) > urlMost || strings.ContainsFunc(out.URL, func(r rune) bool {
+			return unicode.IsControl(r) || unicode.IsSpace(r)
+		}) {
+			return out, invalidCapture("url")
+		}
 		u, err := url.Parse(out.URL)
-		if err != nil || len(out.URL) > urlMost || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 			return out, invalidCapture("url")
 		}
 	}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -48,6 +50,9 @@ func (n *hubNotifier) NotifySorted(ctx context.Context, capture Capture) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if n == nil || n.hub == nil || n.client == nil {
+		return errNoticeUnavailable
+	}
 	ctx, cancel := context.WithTimeout(ctx, noticeWait)
 	defer cancel()
 	info, err := n.hub.RuntimeInfo(ctx)
@@ -63,7 +68,7 @@ func (n *hubNotifier) NotifySorted(ctx context.Context, capture Capture) error {
 	title, body := noticeText(capture, info.Locale)
 	// Muted, held and duplicate answers are final too: the owner's settings decided.
 	_, err = n.client.SendNotify(ctx, ext.NotifyRequest{
-		OccurrenceKey: wire.NotifyOccurrenceKey("sorted:" + string(capture.ID)),
+		OccurrenceKey: noticeOccurrenceKey(capture.ID),
 		Title:         title,
 		Body:          body,
 		PushLevel:     ext.PushLevelP2,
@@ -72,6 +77,32 @@ func (n *hubNotifier) NotifySorted(ctx context.Context, capture Capture) error {
 		return fmt.Errorf("%w: %w", errNoticeUnavailable, err)
 	}
 	return err
+}
+
+func noticeOccurrenceKey(id CaptureID) wire.NotifyOccurrenceKey {
+	if id != "" {
+		candidate := "sorted:" + string(id)
+		if validNotifyOccurrenceKey(candidate) {
+			return wire.NotifyOccurrenceKey(candidate)
+		}
+	}
+	sum := sha256.Sum256([]byte(id))
+	return wire.NotifyOccurrenceKey("sorted:h-" + hex.EncodeToString(sum[:16]))
+}
+
+func validNotifyOccurrenceKey(key string) bool {
+	if len(key) == 0 || len(key) > 192 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == '.' || c == '_' || c == ':' || c == '+' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func noticeUnavailable(err error) bool {

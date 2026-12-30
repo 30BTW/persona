@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -176,12 +177,21 @@ func (s *hubRecordStore) GetByOperation(ctx context.Context, scope Scope, operat
 		return Capture{}, false, errors.New("capture operation points at a missing record")
 	}
 	capture, err := decodeCapture(captureRecord)
-	return capture, err == nil, err
+	if err != nil {
+		return Capture{}, false, err
+	}
+	if capture.ClientOperationID != operation {
+		return Capture{}, false, errors.New("capture operation index is corrupt: operation mismatch")
+	}
+	return capture, true, nil
 }
 
 func (s *hubRecordStore) List(ctx context.Context, scope Scope, filter Filter) ([]Capture, error) {
 	if err := s.checkScope(scope); err != nil {
 		return nil, err
+	}
+	if filter.Limit < 0 {
+		return nil, nil
 	}
 	activeOnly := len(filter.Statuses) > 0
 	for _, status := range filter.Statuses {
@@ -532,8 +542,11 @@ func parseRecordRevision(record wire.StorageRecord) (int64, error) {
 
 func decodeRecordData(record wire.StorageRecord) ([]byte, error) {
 	data, err := base64.StdEncoding.Strict().DecodeString(record.DataB64)
-	if err != nil {
-		return nil, fmt.Errorf("capture record is not canonical base64: %w", err)
+	if err != nil || base64.StdEncoding.EncodeToString(data) != record.DataB64 {
+		if err != nil {
+			return nil, fmt.Errorf("capture record is not canonical base64: %w", err)
+		}
+		return nil, errors.New("capture record is not canonical base64")
 	}
 	return data, nil
 }
@@ -543,12 +556,18 @@ func decodeCapture(record wire.StorageRecord) (Capture, error) {
 	if err != nil {
 		return Capture{}, err
 	}
+	if !utf8.Valid(data) {
+		return Capture{}, errors.New("capture record is corrupt: invalid UTF-8")
+	}
 	var capture Capture
 	if err := json.Unmarshal(data, &capture); err != nil {
 		return Capture{}, fmt.Errorf("capture record is corrupt: %w", err)
 	}
 	if capture.ID == "" {
 		return Capture{}, errors.New("capture record is corrupt: missing id")
+	}
+	if record.Key != "" && string(capture.ID) != record.Key {
+		return Capture{}, errors.New("capture record is corrupt: id does not match storage key")
 	}
 	return capture, nil
 }

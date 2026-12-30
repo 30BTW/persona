@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +47,9 @@ func (f *kbFiler) File(ctx context.Context, capture Capture) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if f == nil || f.kb == nil {
+		return "", errFilerUnavailable
+	}
 	ctx, cancel := context.WithTimeout(ctx, fileWait)
 	defer cancel()
 	doc := captureDocument(capture, f.locale)
@@ -84,7 +89,7 @@ func captureDocument(capture Capture, locale string) wire.KBPutDocParams {
 	}
 	create := int64(0)
 	doc := wire.KBPutDocParams{
-		ID:               wire.KBDocID("captures-" + string(capture.ID)),
+		ID:               captureDocID(capture.ID),
 		Title:            title,
 		Body:             docBody,
 		Sensitive:        capture.Sensitive(),
@@ -100,6 +105,35 @@ func captureDocument(capture Capture, locale string) wire.KBPutDocParams {
 		}
 	}
 	return doc
+}
+
+func captureDocID(id CaptureID) wire.KBDocID {
+	if id != "" {
+		candidate := "captures-" + string(id)
+		if validKBDocID(candidate) {
+			return wire.KBDocID(candidate)
+		}
+	}
+	sum := sha256.Sum256([]byte(id))
+	return wire.KBDocID("captures-h-" + hex.EncodeToString(sum[:16]))
+}
+
+func validKBDocID(id string) bool {
+	if len(id) == 0 || len(id) > 120 || strings.Contains(id, "..") {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		alnum := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		sep := c == '.' || c == '_' || c == '-'
+		if !alnum && !sep {
+			return false
+		}
+		if (i == 0 || i == len(id)-1) && !alnum {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizeKBCategory(raw string) (string, bool) {

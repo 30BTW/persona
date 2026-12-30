@@ -264,10 +264,10 @@ func (s *Service) ClassifyPending(ctx context.Context, limit int) (Classificatio
 			return batch, ctx.Err()
 		}
 		result, classifyErr := s.classifier.Classify(ctx, row)
+		if ctx.Err() != nil {
+			return batch, ctx.Err()
+		}
 		if classifyErr != nil {
-			if ctx.Err() != nil {
-				return batch, ctx.Err()
-			}
 			if errors.Is(classifyErr, errClassifierUnavailable) {
 				return batch, nil // the rest would meet the same model
 			}

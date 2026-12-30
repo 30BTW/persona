@@ -19,22 +19,29 @@ const (
 
 var errCaptureQuickConflict = errors.New("capture operation reused with different text")
 
+const (
+	quickCapUnknown     int32 = 0
+	quickCapUnsupported int32 = 1
+	quickCapSupported   int32 = 2
+)
+
 type quickCapability struct {
-	known     atomic.Bool
-	supported atomic.Bool
+	state atomic.Int32
 }
 
 func (q *quickCapability) record(capabilities []string) {
 	if q == nil {
 		return
 	}
-	// Publish supported before known so concurrent readers that observe known never see a stale false.
-	q.supported.Store(quickCapabilitySupported(capabilities))
-	q.known.Store(true)
+	if quickCapabilitySupported(capabilities) {
+		q.state.Store(quickCapSupported)
+	} else {
+		q.state.Store(quickCapUnsupported)
+	}
 }
 
 func (q *quickCapability) unsupported() bool {
-	return q != nil && q.known.Load() && !q.supported.Load()
+	return q != nil && q.state.Load() == quickCapUnsupported
 }
 
 func quickCaptureShortcuts(services *atomic.Pointer[Service], capability *quickCapability) map[string]ext.Shortcut {
