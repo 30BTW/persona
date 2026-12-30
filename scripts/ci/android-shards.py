@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Map literal Gradle project includes to two balanced CI lanes with disjoint, exhaustive unit tests."""
+"""Map literal Gradle project includes to four balanced CI lanes with disjoint, exhaustive unit tests."""
 import argparse
 from pathlib import Path
 import re
 import sys
 
 # Each lane is one Gradle invocation, so the upstream tasks its parts share run once per lane. The parts are
-# balanced by measured task time: lint-build with feature tests shard 0 and the modules (:module:*, #13433), and core,
-# feature shard 1 and platform/app.
+# balanced by measured task time across four concurrent lanes: all-module lint and the debug APK, the heavier
+# feature shard (agents/chat/inbox/settings), core plus :module:* (#13433), and the lighter feature shard with
+# platform/app/spacepro.
 PARTS = {
-    "lint-build-test-0": ("lint-build", "feature-0", "module"),
-    "test-1": ("core", "feature-1", "platform-app"),
+    "lint-build": ("lint-build",),
+    "test-feature-0": ("feature-0",),
+    "test-core-module": ("core", "module"),
+    "test-feature-1-app": ("feature-1", "platform-app"),
 }
 LANES = ("full", *PARTS)
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z_0-9]*|\S')

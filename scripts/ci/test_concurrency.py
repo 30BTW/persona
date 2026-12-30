@@ -1,7 +1,17 @@
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'test'))  # scripts/test/, for fake_exe
+import fake_exe  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "${{ github.repository }}"
@@ -69,20 +79,60 @@ class ConcurrencyTests(unittest.TestCase):
         job = workflow('web-test.yml')['jobs']['web']
         self.assertIn('strategy', job)
         strategy = job['strategy']
-        self.assertEqual(int(strategy['max-parallel']), 2)
+        self.assertEqual(int(strategy['max-parallel']), 4)
         self.assertEqual(strategy['fail-fast'], 'false')
-        self.assertEqual(strategy['matrix']['shard'], ['1/2', '2/2'])
+        self.assertEqual(strategy['matrix']['shard'], ['1/4', '2/4', '3/4', '4/4'])
         self.assertEqual(job['env']['PERSONA_WEB_TEST_SHARD'], '${{ matrix.shard }}')
 
     def test_heavy_matrices_keep_all_shards_with_bounded_parallelism(self):
         for filename, job, maximum, size in [('server-test.yml', 'server', 2, 8),
-                                              ('android-test.yml', 'android', 2, 2),
+                                              ('android-test.yml', 'android', 4, 4),
                                               ('scripts-tests.yml', 'scripts', 2, 2)]:
             with self.subTest(filename=filename):
                 strategy = workflow(filename)['jobs'][job]['strategy']
                 self.assertEqual(int(strategy['max-parallel']), maximum)
                 self.assertEqual(strategy['fail-fast'], 'false')
                 self.assertEqual(len(next(iter(strategy['matrix'].values()))), size)
+
+
+    def test_web_sh_runs_shared_checks_on_unsharded_and_first_shard_only(self):
+        with tempfile.TemporaryDirectory(prefix='persona-web-sh-') as tmp:
+            root = Path(tmp)
+            (root / 'scripts/ci').mkdir(parents=True)
+            (root / 'web').mkdir()
+            (root / 'bin').mkdir()
+            for name in ('web.sh', 'common.sh', 'run.py'):
+                shutil.copyfile(ROOT / 'scripts/ci' / name, root / 'scripts/ci' / name)
+            log = root / 'npm-log.txt'
+            fake_exe.write(root / 'bin/npm', '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$MOCK_NPM_LOG"\n')
+            base_env = dict(
+                os.environ,
+                MOCK_NPM_LOG=str(log),
+                PATH=str(root / 'bin') + os.pathsep + os.environ.get('PATH', ''),
+            )
+            base_env.pop('PERSONA_WEB_TEST_SHARD', None)
+
+            for shard, expect_shared in ((None, True), ('1/4', True), ('2/4', False), ('4/4', False)):
+                with self.subTest(shard=shard):
+                    log.unlink(missing_ok=True)
+                    env = dict(base_env)
+                    if shard is not None:
+                        env['PERSONA_WEB_TEST_SHARD'] = shard
+                    proc = subprocess.run(
+                        [host_bash.bash(), str(root / 'scripts/ci/web.sh')],
+                        cwd=root,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                    calls = log.read_text().splitlines()
+                    self.assertEqual(calls[0], 'ci --no-audit --no-fund')
+                    self.assertIn('test', calls)
+                    self.assertIn('run test:core-only', calls)
+                    for shared_cmd in ('run lint', 'run typecheck', 'run build', 'run build:core-only'):
+                        self.assertEqual(shared_cmd in calls, expect_shared, (shard, shared_cmd, calls))
 
 
 if __name__ == '__main__':

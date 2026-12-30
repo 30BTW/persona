@@ -5,12 +5,12 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 usage() {
   printf '%s\n' \
-    'Usage: scripts/ci/android.sh [--lane full|lint-build-test-0|test-1|compile-release] [--profile]' \
+    'Usage: scripts/ci/android.sh [--lane full|lint-build|test-feature-0|test-core-module|test-feature-1-app|compile-release] [--profile]' \
     '       scripts/ci/android.sh --help' \
     'Requires Bash, Python 3, timeout (or gtimeout), JAVA_HOME pointing to JDK 21,' \
     'and ANDROID_HOME (or ANDROID_SDK_ROOT) pointing to an installed Android SDK.' \
-    'Lane 0 also needs Go and Docker for the disposable real-hub client check.' \
-    'Swift builds the source-pinned Refract CLI for the explicit About Version regeneration check in lane 0.' \
+    'test-core-module also needs Go and Docker for the disposable real-hub client check.' \
+    'Swift builds the source-pinned Refract CLI for the explicit About Version regeneration check in lint-build.' \
     'The check fetches that exact public commit, verifies its deterministic source archive and never skips.' \
     'Also requires rustup and NDK 29.0.14206865: core:rustcore tests build the host JNI library;' \
     'core:rustcore-android packages arm64-v8a and x86_64 for the debug APK.' \
@@ -19,13 +19,13 @@ usage() {
     'Install the Android Rust targets: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android' \
     'Accept SDK licenses using sdkmanager --licenses if required by your SDK tools.' \
     'Toolchain versions are read from android/gradle/libs.versions.toml.' \
-    'No arguments runs the original complete verification. lint-build-test-0 owns checker tests,' \
-    'translation/token checks, all-module lint, the debug APK, the module guard (:app:moduleGuard),' \
-    'feature test shard 0, the :module:* tests and the app with an empty module list' \
-    '(-Ppersona.modules=: app unit tests and lint); test-1' \
-    'runs core, feature shard 1, platform and app tests. Together the two lanes run every' \
-    'included module once using its all-variant test lifecycle task (release unit tests included).' \
-    'Lane 0 also runs the production Android hub client against disposable core-only and full hubs.' \
+    'No arguments runs the original complete verification. lint-build owns checker tests,' \
+    'translation/token/motion/Compose/domain checks, all-module lint, the debug APK, and :app:moduleGuard;' \
+    'test-feature-0 runs feature test shard 0; test-core-module runs :core:* and :module:* tests,' \
+    'the app with an empty module list (-Ppersona.modules=: app unit tests and lint), and the production' \
+    'Android hub client against disposable core-only and full hubs; test-feature-1-app runs feature' \
+    'shard 1, platform, app and fallback tests. Together the four lanes run every included module once' \
+    'using its all-variant test lifecycle task (release unit tests included).' \
     'compile-release compiles only the Kotlin the release APK compiles (:app:compileReleaseKotlin and the' \
     'modules it depends on), as the PR-time check does (#27133): no NDK, Rust, lint, tests or signing.' \
     '--profile writes Gradle timing reports to android/build/reports/profile/.' \
@@ -40,8 +40,8 @@ usage() {
 }
 LANE=full
 PROFILE=()
-# The lane that also runs the app with an empty module list (the one with room, by measured lane times).
-CORE_ALONE_LANE=lint-build-test-0
+# The lane that also runs the app with an empty module list and the real-hub client check (the one with room, by measured lane times).
+CORE_ALONE_LANE=test-core-module
 while [[ $# -gt 0 ]]; do
   case $1 in
     --help|-h) usage; exit 0 ;;
@@ -55,7 +55,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case $LANE in
-  full|lint-build-test-0|test-1|compile-release) ;;
+  full|lint-build|test-feature-0|test-core-module|test-feature-1-app|compile-release) ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -162,7 +162,7 @@ run_check() {
 }
 
 # The checker tests and resource checks run in the lane that runs lint.
-if [[ $LANE == full || $LANE == lint-build-test-0 ]]; then
+if [[ $LANE == full || $LANE == lint-build ]]; then
   cd "$ROOT"
   run_check 'Refract About Version regeneration' python3 -I scripts/app/refract_about_version.py check --download
   run_check 'Refract About Build regeneration' python3 -I scripts/app/refract_about_build.py check --download

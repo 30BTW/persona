@@ -246,14 +246,13 @@ package, and only on packages the change did not reach
 (`docs/lessons/testing.md`, "Go's test cache can repeat a pass the change broke").
 A plain `go test` while editing is fine; a result reported as verification comes from `-count=1`.
 
-Android runs two independently isolated lanes, both at once: `lint-build-test-0` (checker tests, all-module lint, the debug APK and
-the first of two disjoint sorted feature-test shards) and `test-1` (core tests, the second feature shard, and platform/app tests).
+Android runs four independently isolated lanes at once: `lint-build` (checker tests, Refract/i18n/token/motion/Compose/domain guards, all-module lint, the debug APK, and `:app:moduleGuard`), `test-feature-0` (the first of two disjoint sorted feature-test shards, carrying the heaviest Robolectric feature modules), `test-core-module` (`:core:*` and `:module:*` tests, plus the empty-module-list check `-Ppersona.modules=` and the disposable real-hub client check), and `test-feature-1-app` (the second feature shard plus `:app`, `:platform:*`, `:spacepro`, and any fallback modules).
 The parts are balanced by measured task time, and each lane runs its parts in one Gradle invocation, so the upstream compilation they
-share runs once per lane rather than once per part (#3056). Module declarations are dynamically partitioned; unknown module prefixes
+share runs once per lane rather than once per part (#3056, #50336). Module declarations are dynamically partitioned; unknown module prefixes
 use a fallback part, while unsupported declarations fail rather than skip coverage. Every module's complete test selector retains all
 variants. Gradle workers remain bounded; build and public Robolectric dependency caches do not contain private config. Per-lane Gradle
 profiles and test/lint reports are uploaded for diagnosis. An independent exact-source result job then verifies run-bound receipts from
-both lanes and publishes one aggregate artifact even when a lane fails or disappears; missing receipts are recorded as unavailable rather
+all four lanes and publishes one aggregate artifact even when a lane fails or disappears; missing receipts are recorded as unavailable rather
 than as passes or ordinary test failures, and release signing consumes only a verified aggregate. Local entry points without lane
 options still run complete verification.
 The Robolectric-heavy feature modules (`:feature:chat`, `:feature:agents`, `:feature:inbox`, `:feature:settings`) run unit tests
@@ -264,8 +263,8 @@ Compose state are periodically reclaimed instead of stalling in Full GC. A two-w
 | Platform / reusable workflow | Local entry | Checks | Hosted runner | Planning duration (warm / cold) |
 | --- | --- | --- | --- | --- |
 | Server / `.github/workflows/server-test.yml` | `scripts/ci/server.sh` | gofmt, vet, complete Go tests against disposable Postgres 18, build, Windows cross-build/vet, the programs and tunnel tests with `server/build-tags.txt`, extension schema/examples/SDK bundle, Go SDK tests; hub route/architecture, prompts and hub i18n guards are Go tests; CI's routine dispatch runs the build shard and the core-only install from packages only, without the test shards (`ci.yml`'s `server_tests`, off by default; a direct dispatch of `server-test.yml` runs everything) | ubuntu-latest | 8–15 / 15–30 min |
-| Web / `.github/workflows/web-test.yml` | `scripts/ci/web.sh` | npm ci, scoped ESLint, TypeScript, complete Vitest in two disjoint native file shards, production build and privacy; the core-only build and suite use the same two shards | ubuntu-latest, two lanes | 2–4 / 4–7 min |
-| Android / `.github/workflows/android-test.yml` | `scripts/ci/android.sh` | i18n/token/motion/Compose-budget/nested-exception checker tests, translations/literals, token, motion and Compose budget ratchets, nested exception name rules, all-module lint and unit-test variants, debug APK | ubuntu-latest, two lanes | 8–15 / 15–30 min (branch runs with main's caches measured 15–18 min, #3056); each shard's job timeout is 90 minutes, while individual checks retain their own timeout and final verdict |
+| Web / `.github/workflows/web-test.yml` | `scripts/ci/web.sh` | npm ci, scoped ESLint, TypeScript, complete Vitest in four disjoint native file shards, production build and privacy; the core-only build and suite use the same four shards | persona-linux-fast, four lanes | 4–6 min (warm) |
+| Android / `.github/workflows/android-test.yml` | `scripts/ci/android.sh` | i18n/token/motion/Compose-budget/nested-exception checker tests, translations/literals, token, motion and Compose budget ratchets, nested exception name rules, all-module lint and unit-test variants, debug APK, empty-module-list and real-hub checks | persona-linux-heavy, four lanes | ~20–25 min across four balanced lanes (#50336); each shard's job timeout is 90 minutes, while individual checks retain their own timeout and final verdict |
 | Apple / `.github/workflows/apple-test.yml` | `scripts/ci/apple.sh ios` and `scripts/ci/apple.sh macos` | PersonaKit/iOS/Watch/HTML and Mac build/unit tests, and in the iOS lane the isolation lint with its own tests (`scripts/test/isolation-lint.sh`; `docs/apple/performance.md`, "Isolation lint") and the no-CallKit check of the device and simulator apps (`scripts/release/check_no_callkit.py`; `docs/operations/release.md`, "No CallKit"); synthetic configuration, no distribution signing; real results remain visible | macos-26 runners, Xcode 26.0.1 (Swift 6.2) | queue and execution measured separately |
 | iOS 18.6 compatibility / `.github/workflows/apple-test.yml` | `scripts/ci/apple.sh ios18` | offline `PersonaTests` at the deployment floor, with iPhone 16 Pro and iPad layout coverage, separate HTML batches and a test-host restart check | macos-15 (arm64), Xcode 26.3 | one runner for up to 150 minutes per manual dispatch, about 8.86 GB to download a missing runtime |
 | Scripts/docs / `.github/workflows/scripts-tests.yml` | `scripts/ci/scripts.sh` | every Python script test, doc/code paths and index, layout/shell/Python compatibility, privacy-rule regression, catalog/translation/token checks, actionlint, issue-link logic, website worker | ubuntu-latest | 2–4 / 4–7 min |
@@ -273,12 +272,9 @@ Compose state are periodically reclaimed instead of stalling in Full GC. A two-w
 | Runtimes / `.github/workflows/runtimes-test.yml` | `scripts/ci/runtimes.sh` | TypeScript SDK typecheck/test/portability, every runtime integration's npm tests | ubuntu-latest | 2–4 / 4–7 min |
 | Container and Release / `.github/workflows/release.yml` | `scripts/ci/hub-image.sh` | amd64 build; isolated Compose Postgres, HTTP/TLS health, pairing, web, admin isolation, file ownership/0600; publication remains amd64+arm64, then a version-tag run creates the GitHub Release | ubuntu-latest | 8–15 / 15–30 min |
 
-Web's hosted workflow sets `PERSONA_WEB_TEST_SHARD` to `1/2` and `2/2` on two independent runners, with `fail-fast: false`.
+Web's hosted workflow sets `PERSONA_WEB_TEST_SHARD` to `1/4`, `2/4`, `3/4`, and `4/4` on four independent runners (`max-parallel: 4`), with `fail-fast: false`.
 Vitest partitions both the ordinary and core-only test files natively, so their shard union is the complete suite and the
-partitions do not overlap. The small Node regression wrapper runs only on shard 1; local `npm test` and `npm run
-test:core-only` leave the variable unset and still run everything. An explicitly requested local shard uses the same
-contract. Each hosted lane repeats lint, typecheck and the production/core-only builds: this reduces wall-clock latency at
-the cost of repeated runner setup and compilation, not by dropping tests or raising a deadline (#14907).
+partitions do not overlap. Shard 1 (`1/4`) runs the small Node regression wrapper, scoped ESLint, TypeScript typecheck, and the production/core-only builds alongside its Vitest slice; shards `2/4`–`4/4` skip duplicate lint, typecheck, and builds and run only their disjoint full and core-only Vitest partitions. Local `npm test`, `npm run test:core-only`, and `scripts/ci/web.sh` leave the variable unset and still run everything. An explicitly requested local shard uses the same contract (#14907, #50336).
 
 `scripts/ci/server.sh compile` is the optional first-stage compile precheck: it runs only the same Go formatting, server vet,
 server build and Windows build/vet steps that `build` and `all` run, then exits before Postgres and the test shards. It is not

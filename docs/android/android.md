@@ -1731,9 +1731,8 @@ graph: only `:app` may depend on a `:module:*` project, and in `:app` only `Modu
 `:core:*` project depends on no `:feature:*`, `:platform:*` or `:app` project. Today's violations
 are in `android/module-guard-baseline.txt`, which only shrinks: a new violation fails, and so does a line that no longer
 happens. It is empty: the Inbox's shared types moved into `:core:inbox` (#13847), so `:core:data` no longer depends
-on `:feature:inbox`. `scripts/ci/android.sh` runs the guard with the lint lane's tasks and its tests on their own, and the lint lane also runs
-the app's unit tests and lint with an empty module list (`-Ppersona.modules=`);
-`scripts/ci/android-shards.py` puts the `:module:*` tests in the lint lane.
+on `:feature:inbox`. `scripts/ci/android.sh` runs the guard with the `lint-build` lane's tasks and its tests on their own, while the `test-core-module` lane runs
+the `:module:*` tests, the app's unit tests and lint with an empty module list (`-Ppersona.modules=`), and the real-hub client check.
 
 **Adding a module:**
 
