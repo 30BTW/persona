@@ -733,7 +733,9 @@ test('refreshing a listed native cut still checks a later summary change', async
 
 test('cold history cannot retain a page mapped before the native cut check finishes', { timeout: 20_000 }, async (t) => {
   const now = Date.now
-  Date.now = () => now() + 2_000
+  let mappingTicks = 0
+  let stepping = false
+  Date.now = () => now() + 2_000 + (stepping ? (mappingTicks += 10) : 0)
   t.after(() => { Date.now = now })
   const steps = [baseRecords[0], ...Array.from({ length: 512 }, (_, i) => ({
     ...baseRecords[1], step_index: i + 1, content: 'Answer ' + 'x'.repeat(20 * 1024),
@@ -750,6 +752,7 @@ test('cold history cannot retain a page mapped before the native cut check finis
   globalThis.setImmediate = (callback, ...args) => {
     if (!paused && mappingFrame.test(new Error().stack)) {
       paused = true
+      stepping = false
       return immediate(async () => {
         await until('native cut check verifies the exported reply', () =>
           node.last('runtime.sessions')?.sessions.some((row) => row.session_id === SESSION && row.status === 'done'),
@@ -761,7 +764,9 @@ test('cold history cannot retain a page mapped before the native cut check finis
   }
   t.after(() => { globalThis.setImmediate = immediate })
   const latest = () => node.peer.call('session.items', { session_id: SESSION, limit: 1 })
+  stepping = true
   const before = await latest()
+  stepping = false
   assert.ok(paused, 'the first page had to yield while its native cut check was outstanding')
   assert.ok(before.items.every((item) => item.kind !== 'turn_duration'))
   const after = await latest()

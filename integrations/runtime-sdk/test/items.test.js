@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clipInput, clipTo, light, MAX_INPUT, page, PAGE_OUTPUT, PAGE_REPLY, PAGE_TEXT, summaryOf } from '../index.js'
+import { clipInput, clipTo, light, MAX_INPUT, page, PAGE_OUTPUT, PAGE_REPLY, PAGE_TEXT, snippet, summaryOf } from '../index.js'
 
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v), 'utf8')
 
@@ -505,4 +505,62 @@ test('light() avoids Buffer.from allocation on already-truncated and short items
   const paged = page(already, { limit: 10 }, { history: 'h', toSeq: 4 })
   assert.equal(paged.items.length, 4)
   assert.equal(bufFrom.mock.calls.length, 0, 're-lightening already-lightened and short items must not allocate via Buffer.from')
+})
+
+test('snippet() streaming scanner matches whitespace collapse and 200-codepoint boundary', () => {
+  const legacySnippet = (s) => {
+    const one = String(s).trim().split(/\s+/).filter(Boolean).join(' ')
+    const chars = [...one]
+    return chars.length > 200 ? chars.slice(0, 200).join('') + '…' : one
+  }
+  const samples = [
+    '',
+    '   \t\n\r\u00a0\u3000  ',
+    '  hello\t\nworld  ',
+    'a'.repeat(200),
+    'a'.repeat(200) + '   \n\t  ',
+    'a'.repeat(200) + ' b',
+    'a'.repeat(199) + ' b',
+    'a'.repeat(199) + '   ',
+    'a'.repeat(198) + '  x',
+    '🙂'.repeat(200) + '  ',
+    '🙂'.repeat(201),
+    'a\u2003b\u3000c\u00a0d',
+    'word '.repeat(600),
+  ]
+  for (const s of samples) {
+    assert.equal(snippet(s), legacySnippet(s), `mismatch for sample of length ${s.length}`)
+  }
+})
+
+test('light() ASCII fast path and non-ASCII surrogate-safe prefix avoid full Buffer.from', (t) => {
+  const asciiItem = { id: 'a#0', seq: 1, role: 'user', kind: 'tool_result', text: 'line1\n' + 'x'.repeat(PAGE_OUTPUT + 2000) }
+  const bufFrom = t.mock.method(Buffer, 'from')
+  const clippedAscii = light(asciiItem)
+  assert.equal(bufFrom.mock.calls.length, 0, 'pure-ASCII light() must slice directly without Buffer.from')
+  assert.equal(clippedAscii.full_size, asciiItem.text.length)
+  assert.ok(clippedAscii.text.startsWith('line1\n' + 'x'.repeat(PAGE_OUTPUT - 6)))
+
+  // Snap to trailing newline within 512 bytes for pure ASCII.
+  const nlText = 'a'.repeat(PAGE_OUTPUT - 100) + '\n' + 'b'.repeat(500)
+  const snapped = light({ id: 'nl#0', seq: 2, role: 'user', kind: 'tool_result', text: nlText })
+  assert.ok(snapped.text.startsWith('a'.repeat(PAGE_OUTPUT - 100) + '\n…（已截断'))
+  assert.equal(bufFrom.mock.calls.length, 0)
+
+  // Non-ASCII surrogate pair straddling the PAGE_OUTPUT UTF-16 boundary stays well-formed.
+  const emojiText = 'a'.repeat(PAGE_OUTPUT - 1) + '🙂'.repeat(500)
+  const clippedEmoji = light({ id: 'e#0', seq: 3, role: 'user', kind: 'tool_result', text: emojiText })
+  assert.ok(clippedEmoji.text.isWellFormed())
+  assert.equal(clippedEmoji.full_size, Buffer.byteLength(emojiText, 'utf8'))
+})
+
+test('clipInput() smallJson fast path preserves custom toJSON, bigint, and boxed primitives', () => {
+  assert.throws(() => clipInput({ n: 1n }), TypeError)
+  const withToJson = { toJSON: () => ({ big: 'x'.repeat(MAX_INPUT + 100) }) }
+  assert.notEqual(clipInput(withToJson), withToJson)
+  const withDate = { at: new Date('2026-12-05T00:00:00Z'), text: 'ok' }
+  assert.strictEqual(clipInput(withDate), withDate)
+  const denseEscapes = { s: '\u0000'.repeat(4500) }
+  assert.ok(jsonBytes(denseEscapes) > MAX_INPUT)
+  assert.ok(jsonBytes(clipInput(denseEscapes)) <= MAX_INPUT)
 })
