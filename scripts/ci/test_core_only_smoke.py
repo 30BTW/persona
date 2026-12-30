@@ -170,6 +170,10 @@ class CoreOnlySmokeDiscoveryTests(unittest.TestCase):
                 smoke.opt_in_ids(server)
 
     def test_opt_in_ids_parses_legacy_alias_loop_and_rejects_unresolvable_append(self):
+        # Verify against real repo modapi.ExtensionAliases() which carries nested []string{...} literals.
+        self.assertEqual(smoke._legacy_opt_in_alias_ids(), {"weekly-review", "cache-monitor"})
+        self.assertEqual(smoke._settings_opt_in_ids(), {"weekly-review", "cache-monitor", "external-review"})
+
         with tempfile.TemporaryDirectory() as work:
             server = Path(work)
             (server / "internal/modapi").mkdir(parents=True)
@@ -180,8 +184,8 @@ class CoreOnlySmokeDiscoveryTests(unittest.TestCase):
                 'func OptInModules() []string { return []string{"health"} }\n'
                 'func ExtensionAliases() []ExtensionModule {\n'
                 '\treturn []ExtensionModule{\n'
-                '\t\t{ID: "weekly-review", LegacyOptIn: true},\n'
-                '\t\t{ID: "briefing"},\n'
+                '\t\t{ID: "weekly-review", Contributions: []string{"ui/reviews"}, RequiresHTTP: true, LegacyOptIn: true},\n'
+                '\t\t{ID: "briefing", Contributions: []string{"api/briefing"}, RequiresHTTP: true},\n'
                 '\t}\n'
                 '}\n',
                 encoding="utf-8",

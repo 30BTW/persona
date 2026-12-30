@@ -340,21 +340,70 @@ def module_ids(server=SERVER):
     return sorted(manifests | builtin_module_ids(server))
 
 
+def _balanced_braces(text, open_index):
+    """Return (inner_text, close_index) for the `{...}` starting at `open_index`, or (None, -1)."""
+    depth = 1
+    i = open_index + 1
+    in_string = False
+    escaped = False
+    while i < len(text) and depth > 0:
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+        i += 1
+    if depth != 0:
+        return None, -1
+    return text[open_index + 1:i - 1], i - 1
+
+
 def _go_func_body(src, name):
     """Return the brace-balanced body of Go function `name`, or None if absent."""
     match = re.search(rf"\bfunc\s+{re.escape(name)}\([^)]*\)[^{{]*\{{", src)
     if not match:
         return None
-    depth = 1
-    i = match.end()
-    while i < len(src) and depth > 0:
-        ch = src[i]
+    inner, _ = _balanced_braces(src, match.end() - 1)
+    return inner
+
+
+def _top_level_brace_blocks(text):
+    """Yield brace-balanced top-level `{...}` inner texts inside `text`, ignoring nested `{...}`."""
+    i = 0
+    in_string = False
+    escaped = False
+    while i < len(text):
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            i += 1
+            continue
         if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
+            inner, close_idx = _balanced_braces(text, i)
+            check(inner is not None, "unbalanced struct literal in Go source")
+            yield inner
+            i = close_idx + 1
+            continue
         i += 1
-    return src[match.end():i - 1] if depth == 0 else None
 
 
 def _legacy_opt_in_alias_ids(server=SERVER):
@@ -362,9 +411,12 @@ def _legacy_opt_in_alias_ids(server=SERVER):
     src = (Path(server) / "internal/modapi/modapi.go").read_text(encoding="utf-8")
     body = _go_func_body(src, "ExtensionAliases")
     check(body is not None, "no ExtensionAliases list in internal/modapi/modapi.go")
+    slice_match = re.search(r"return\s+\[\]ExtensionModule\s*\{", body)
+    check(slice_match, "no []ExtensionModule literal in modapi.ExtensionAliases()")
+    slice_inner, _ = _balanced_braces(body, slice_match.end() - 1)
+    check(slice_inner is not None, "unbalanced []ExtensionModule literal in modapi.ExtensionAliases()")
     ids = set()
-    for entry in re.finditer(r"\{([^{}]*)\}", body):
-        fields = entry.group(1)
+    for fields in _top_level_brace_blocks(slice_inner):
         if not re.search(r"\bLegacyOptIn\s*:\s*true\b", fields):
             continue
         id_match = re.search(r'\bID\s*:\s*"([a-z0-9-]+)"', fields)
