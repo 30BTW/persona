@@ -336,6 +336,18 @@ func legacyNoticeSource(it proto.Item) *proto.MessageSource {
 	if !managerDerivedID(it.ClientMsgID) {
 		return nil
 	}
+	// Some transcripts retain the source block but drop the structured field.
+	// Only manager-derived IDs qualify. An app send can quote the entire update.
+	if src, found := sourceMetadata(it.Text); found {
+		if src != nil && src.Kind == proto.SourceNotice && src.Title == "Inbox" {
+			return src
+		}
+		return nil
+	}
+	// Older scoped deliveries bound the event to the same ID in the transcript.
+	if strings.HasPrefix(it.Text, "<persona_inbox_event>"+it.ClientMsgID+"</persona_inbox_event>") {
+		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"}
+	}
 	return AutomatedDeliverySource(it.Text)
 }
 

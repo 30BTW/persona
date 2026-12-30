@@ -847,11 +847,7 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *record.Inbo
 	if err != nil {
 		return todoForwardDelivery{status: TodoForwardFailed, reason: err.Error()}
 	}
-	params := map[string]any{
-		"session_id":    c.SessionID,
-		"text":          text,
-		"client_msg_id": clientMsgID,
-	}
+	params := inboxcontext.ForwardParams(c.SessionID, text, clientMsgID)
 	if err := s.call(sctx, c.MachineID, DeviceSessionSend, params, nil); err != nil {
 		if sendUnknown(err) {
 			return todoForwardDelivery{
@@ -934,11 +930,7 @@ func (s *Service) retryUncertainInboxForward(ctx context.Context, it *record.Inb
 		if err := s.resumeAllowed(ctx, supervisorSelf, am, *matched, resumeWhy, nil, resumeReview{}); err != nil {
 			return stayUncertain(err.Error())
 		}
-		params := map[string]any{
-			"session_id":    matched.SessionID,
-			"text":          envelope,
-			"client_msg_id": clientMsgID,
-		}
+		params := inboxcontext.ForwardParams(matched.SessionID, envelope, clientMsgID)
 		if _, err := s.resumeAndSend(ctx, supervisorSelf, am, *matched, params, resumeWhy, envelope, "", nil); err != nil {
 			return stayUncertain(err.Error())
 		}
@@ -954,11 +946,7 @@ func (s *Service) retryUncertainInboxForward(ctx context.Context, it *record.Inb
 	working := matched.Status == proto.StatusWorking || matched.State == proto.StateWorking
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
-	params := map[string]any{
-		"session_id":    matched.SessionID,
-		"text":          envelope,
-		"client_msg_id": clientMsgID,
-	}
+	params := inboxcontext.ForwardParams(matched.SessionID, envelope, clientMsgID)
 	if err := s.call(sctx, matched.MachineID, DeviceSessionSend, params, nil); err != nil {
 		return stayUncertain(err.Error())
 	}

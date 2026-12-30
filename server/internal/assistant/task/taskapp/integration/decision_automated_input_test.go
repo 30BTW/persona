@@ -419,3 +419,44 @@ func TestAttestedCompactInSupervisorConversationDoesNotHandBack(t *testing.T) {
 	}
 	e.waitPaused(t)
 }
+
+// The event id survives a retry, while an owner quoting the same update has an app id.
+func TestScopedInboxUpdateKeepsOwnerDecisionOpen(t *testing.T) {
+	text := prompts.RenderExternalInboxUpdate(prompts.ExternalInboxUpdate{Language: "English", Event: hubSendID, Summary: "Review the release notes."})
+	e := newDecisionEnv(t)
+	params := inboxcontext.ForwardParams(e.session, text, hubSendID)
+	if err := e.svc.Call(t.Context(), "box", assistantwire.DeviceSessionSend, params, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.hub.mu.Lock()
+	sends := append([]json.RawMessage(nil), e.hub.sends...)
+	e.hub.mu.Unlock()
+	var notice proto.Item
+	for _, raw := range sends {
+		var send struct {
+			ID     string               `json:"client_msg_id"`
+			Text   string               `json:"text"`
+			Source *proto.MessageSource `json:"message_source"`
+		}
+		if err := json.Unmarshal(raw, &send); err != nil {
+			t.Fatal(err)
+		}
+		if send.ID == hubSendID {
+			notice = proto.Item{Text: send.Text, ClientMsgID: send.ID, Source: send.Source}
+		}
+	}
+	if notice.Source == nil || notice.Source.Kind != proto.SourceNotice || notice.Source.Title != "Inbox" || notice.Text != prompts.MessageSourceText(text, notice.Source) {
+		t.Fatal("missing Inbox provenance on the device request")
+	}
+	t.Run("recorded", func(t *testing.T) { checkDecisionTurnInput(t, notice, false) })
+	t.Run("source block only", func(t *testing.T) {
+		checkDecisionTurnInput(t, proto.Item{Text: notice.Text, ClientMsgID: hubSendID}, false)
+	})
+	t.Run("older scoped delivery", func(t *testing.T) { checkDecisionTurnInput(t, proto.Item{Text: text, ClientMsgID: hubSendID}, false) })
+	t.Run("owner quotes update", func(t *testing.T) {
+		checkDecisionTurnInput(t, proto.Item{Text: notice.Text, ClientMsgID: appSendID}, true)
+	})
+	t.Run("owner reply", func(t *testing.T) {
+		checkDecisionTurnInput(t, proto.Item{Text: "Please limit the rollout.", ClientMsgID: appSendID}, true)
+	})
+}

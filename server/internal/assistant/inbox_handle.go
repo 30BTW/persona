@@ -120,7 +120,7 @@ func (s *Service) deliverPending(ctx context.Context) {
 // inboxProcessingSource tags hub-generated Inbox processing prompts and handling notes so unattended permission
 // checks recognize them as non-owner provenance while ProtectUserMessage keeps pasted blocks owner-authored.
 func inboxProcessingSource() *proto.MessageSource {
-	return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"}
+	return inboxcontext.ProcessingSource()
 }
 
 func inboxProcessingPrompt(turn, text string) string {

@@ -9,6 +9,7 @@ import (
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -110,9 +111,7 @@ func (h externalDispatch) SendOwner(ctx context.Context, work w.ExternalInboxWor
 		return err
 	}
 	if dest.Method == "session" {
-		err := s.call(ctx, dest.Machine, DeviceSessionSend, map[string]any{
-			"session_id": dest.Session, "text": text, "client_msg_id": work.Key,
-		}, nil)
+		err := s.call(ctx, dest.Machine, DeviceSessionSend, inboxcontext.ForwardParams(dest.Session, text, work.Key), nil)
 		if err != nil && writeDelivered(err) == "none" {
 			// A definite refusal permits a fallback within the same owning task.
 			dest.Tried = false
