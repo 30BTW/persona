@@ -297,8 +297,8 @@ struct HorizontalPrimitivesConsolidationTests {
 
         let compactSource = try Self.read("Persona/Views/Chat/CompactFloatingChrome.swift")
         let dotStart = try #require(compactSource.range(of: "struct CompactFloatingWaitingDot:"))
-        let ringStart = try #require(compactSource.range(of: "struct CompactContextRingButton:"))
-        let dotBody = String(compactSource[dotStart.lowerBound..<ringStart.lowerBound])
+        let offlineStart = try #require(compactSource.range(of: "struct CompactFloatingOfflineStatus:"))
+        let dotBody = String(compactSource[dotStart.lowerBound..<offlineStart.lowerBound])
         #expect(dotBody.contains("SidebarWaitingBadge.dot()"))
         #expect(!dotBody.contains("model.agentsWaiting"))
 

@@ -352402,29 +352402,6 @@
         }
       }
     },
-    "Context %lld%% used, %lld%% left [Compact Floating]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Context %1$lld%% used, %2$lld%% left"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コンテキスト使用率 %1$lld%%、残り %2$lld%%"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上下文已用 %1$lld%%，剩余 %2$lld%%"
-          }
-        }
-      }
-    },
     "Stop [Compact Floating]": {
       "extractionState": "manual",
       "localizations": {

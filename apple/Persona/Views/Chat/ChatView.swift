@@ -1881,7 +1881,7 @@ struct ChatView: View {
     #if os(iOS)
     /// Minimalist top-left floating Liquid Glass capsule for compact single-screen Agent chats:
     /// 1) Back / Sidebar button,
-    /// 2) Context progress ring (taps open Context Inspector directly when usage exists, else Session Overview),
+    /// 2) Offline-only connection status icon button (when `link != .online`, taps open Connection Details),
     /// 3) Optional soft-tinted Files button when the session has workspace files,
     /// 4) `•••` More menu mounting full `moreMenuItems`.
     func agentCompactFloatingTopBar() -> some View {
@@ -1904,18 +1904,11 @@ struct ChatView: View {
                         if backShowsList { CompactFloatingWaitingDot() }
                     }
                 }
-                CompactFloatingSessionContextRing(
-                    key: key,
+                CompactFloatingOfflineStatus(
                     connection: link,
-                    id: "chat-top-context"
+                    id: "chat-top-connection"
                 ) {
-                    if link != .online {
-                        showLink = true
-                    } else if ContextUsage(session) != nil {
-                        duoExtras.showContextInspector = true
-                    } else {
-                        overviewUI.openOverview()
-                    }
+                    showLink = true
                 }
                 if hasFiles {
                     CompactFloatingTintedCircleButton(
@@ -1930,6 +1923,7 @@ struct ChatView: View {
                 moreMenu {
                     CompactFloatingTopIconLabel(symbol: Theme.Icon.more)
                 }
+                .connectionDetails($showLink)
             }
             .padding(.leading, Theme.Space.m)
             .padding(.top, AssistantTopBar.topInset)

@@ -13,16 +13,21 @@ struct CompactFloatingChromeTests {
         )
     }
 
-    @Test func preferenceDefaultsEnabledAndIsOptOutable() {
+    @Test func preferenceDefaultsDisabledAndIsOptIn() {
         #expect(CompactFloatingChromePrefs.enabledKey == "chat.compactFloatingChrome")
-        #expect(CompactFloatingChromePrefs.enabledByDefault == true)
+        #expect(CompactFloatingChromePrefs.enabledByDefault == false)
         var state = CompactFloatingChromeState()
-        let disabled = baseInputs(preferenceEnabled: false, isCompactWidth: true)
+        let disabled = baseInputs(preferenceEnabled: CompactFloatingChromePrefs.enabledByDefault, isCompactWidth: true)
         #expect(!disabled.isEligible)
         #expect(state.mode(for: disabled) == .expanded)
         #expect(!state.isCollapsed(for: disabled))
         let disabledDrag = state.recordDrag(delta: 80, userDragging: true, inputs: disabled)
         #expect(!disabledDrag)
+
+        let enabled = baseInputs(preferenceEnabled: true, isCompactWidth: true)
+        #expect(enabled.isEligible)
+        #expect(state.mode(for: enabled) == .floatingPill)
+        #expect(state.isCollapsed(for: enabled))
     }
 
     @Test func regularWidthAndNonStandardChatPosturesNeverEnableFloatingChrome() {
@@ -218,19 +223,58 @@ struct CompactFloatingChromeTests {
         #expect(state.isCollapsed(for: idle))
     }
 
-    @Test func contextRingToneAndProgressMatchWarningAndCriticalThresholds() {
-        #expect(CompactContextRingTone.resolve(usedPercent: 0) == .normal)
-        #expect(CompactContextRingTone.resolve(usedPercent: 35) == .normal)
-        #expect(CompactContextRingTone.resolve(usedPercent: 79) == .normal)
-        #expect(CompactContextRingTone.resolve(usedPercent: 80) == .warning)
-        #expect(CompactContextRingTone.resolve(usedPercent: 89) == .warning)
-        #expect(CompactContextRingTone.resolve(usedPercent: 90) == .critical)
-        #expect(CompactContextRingTone.resolve(usedPercent: 100) == .critical)
+    @MainActor @Test func offlineConnectionButtonOnlyAppearsWhenNotOnline() {
+        #expect(!CompactFloatingChromeState.showsOfflineConnectionButton(connection: .online))
+        for phase in [
+            ConnectionStatus.Phase.waitingForNetwork,
+            .connecting,
+            .updating,
+            .rejected,
+            .appTooOld,
+            .hubTooOld,
+        ] {
+            #expect(CompactFloatingChromeState.showsOfflineConnectionButton(connection: phase))
+        }
+    }
 
-        #expect(CompactContextRingTone.progress(usedPercent: 0) == 0)
-        #expect(CompactContextRingTone.progress(usedPercent: 1) == 0.04)
-        #expect(CompactContextRingTone.progress(usedPercent: 57) == 0.57)
-        #expect(CompactContextRingTone.progress(usedPercent: 120) == 1.0)
+    @Test func compactFloatingTopBarsUseHistoryMarkOnPhoneHeaderAndOmitContextRing() throws {
+        let appleRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let topBarSource = try String(
+            contentsOf: appleRoot.appending(path: "Persona/Views/Assistant/AssistantTopBar.swift"),
+            encoding: .utf8
+        )
+        let compactStart = try #require(topBarSource.range(of: "private func compactFloatingTopBar()"))
+        let subtitleStart = try #require(topBarSource.range(of: "static func showsWorkingSubtitle("))
+        let compactBody = String(topBarSource[compactStart.lowerBound..<subtitleStart.lowerBound])
+        #expect(compactBody.contains("usesPhoneChatHeader"))
+        #expect(compactBody.contains("CompactFloatingHistoryMarkLabel()"))
+        #expect(compactBody.contains("Theme.Icon.sidebarMenu"))
+        #expect(compactBody.contains("CompactFloatingOfflineStatus("))
+        #expect(!compactBody.contains("CompactFloatingSessionContextRing"))
+        #expect(!compactBody.contains("assistant-top-context"))
+
+        let chatSource = try String(
+            contentsOf: appleRoot.appending(path: "Persona/Views/Chat/ChatView.swift"),
+            encoding: .utf8
+        )
+        let agentStart = try #require(chatSource.range(of: "func agentCompactFloatingTopBar()"))
+        let titleStart = try #require(chatSource.range(of: "var compactTitleControl:"))
+        let agentBody = String(chatSource[agentStart.lowerBound..<titleStart.lowerBound])
+        #expect(agentBody.contains("CompactFloatingOfflineStatus("))
+        #expect(agentBody.contains(".connectionDetails($showLink)"))
+        #expect(!agentBody.contains("CompactFloatingSessionContextRing"))
+        #expect(!agentBody.contains("chat-top-context"))
+
+        let compactChromeSource = try String(
+            contentsOf: appleRoot.appending(path: "Persona/Views/Chat/CompactFloatingChrome.swift"),
+            encoding: .utf8
+        )
+        #expect(compactChromeSource.contains("HistoryMark()"))
+        #expect(!compactChromeSource.contains("CompactContextRingButton"))
+        #expect(!compactChromeSource.contains("CompactFloatingSessionContextRing"))
+        #expect(!compactChromeSource.contains("CompactContextRingTone"))
     }
 
     @Test func scrollMetricsAccountForSafeBottomAndClampNegativeInsets() {
