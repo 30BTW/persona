@@ -535,7 +535,7 @@ export function bindIndexDeviceAndUrgentCalls(
       nativeVoipCall.reportAudioEvent('voice-call', muted).catch(() => {});
     },
     onEnd: (): void => {
-      nativeVoipCall.deactivateVoiceCallSession().catch(() => {});
+      nativeVoipCall.deactivateVoiceCallSession('voice-call').catch(() => {});
     }
   });
   urgentCallCenter.bind(

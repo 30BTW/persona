@@ -190,6 +190,23 @@ test('ringIncoming stops prior TTS and disconnects orphaned VoIP call if cancell
   assert.equal(center.phase, 'idle');
 });
 
+test('a superseded native ring does not open the fallback overlay or start a missed-call timer', async t => {
+  const gate = Promise.withResolvers();
+  globalThis.__uccRReportIncomingImpl = () => gate.promise;
+  const center = new UrgentCallCenter();
+  t.after(() => {
+    globalThis.__uccRReportIncomingImpl = null;
+    center.clearTimers();
+  });
+  const { model } = makeModel('hub', async () => ({}));
+  const ring = center.ringIncoming(model, 'A', makeCallInfo('A'));
+  gate.resolve({ systemCallUiShown: false, avSessionActive: false, superseded: true });
+  assert.equal(await ring, false);
+  assert.equal(center.overlayVisible, false);
+  assert.equal(center.phase, 'idle');
+  assert.equal(center.ringTimer, -1);
+});
+
 test('applyTurnOutcome does not speak after hangUp while resolveCardOnHub or forwardWordsToConversation is in flight', async (t) => {
   globalThis.__uccRSpoken.length = 0;
   const forwardGate = Promise.withResolvers();

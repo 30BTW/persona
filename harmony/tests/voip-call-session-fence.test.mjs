@@ -8,6 +8,7 @@ let createAvSessionImpl = null;
 let createPixelMapImpl = null;
 let uiEventListener = null;
 const voipStateChanges = [];
+const audioChanges = [];
 const createdSessions = [];
 const createdPixelMaps = [];
 
@@ -18,8 +19,9 @@ function makeMockSession(id) {
     deactivated: false,
     destroyed: false,
     states: [],
-    on() {},
-    async setCallMetadata() {},
+    handlers: {},
+    on(event, callback) { this.handlers[event] = callback; },
+    async setCallMetadata(meta) { this.name = meta.name; },
     async setAVCallState(st) { this.states.push(st); },
     async activate() { this.activated = true; },
     async deactivate() { this.deactivated = true; },
@@ -48,6 +50,7 @@ globalThis.__voipTestHooks = {
     createPixelMapImpl = async () => makeMockPixelMap(createdPixelMaps.length + 1);
     uiEventListener = null;
     voipStateChanges.length = 0;
+    audioChanges.length = 0;
     createdSessions.length = 0;
     createdPixelMaps.length = 0;
   },
@@ -61,7 +64,7 @@ globalThis.__voipTestHooks = {
   createdPixelMaps,
   reportIncomingCall: (attr) => reportIncomingImpl(attr),
   reportCallStateChange: async (callId, state) => { voipStateChanges.push({ callId, state }); },
-  reportCallAudioEventChange: async () => {},
+  reportCallAudioEventChange: async (callId, event) => { audioChanges.push({ callId, event }); },
   on(_ev, cb) { uiEventListener = cb; },
   off(_ev, cb) { if (uiEventListener === cb) uiEventListener = null; },
   emitUiEvent(info) { if (uiEventListener) uiEventListener(info); },
@@ -351,4 +354,391 @@ test('stale VoIP UI mute event for superseded call does not mutate active call m
   hooks.emitUiEvent({ callId: 'call-B', voipCallUiEvent: 5 }); // VOIP_CALL_EVENT_MUTED for active call-B
   assert.equal(bridge.isMuted(), true, 'active call-B mute UI event must update mute state');
   await bridge.cleanup();
+});
+
+const hooks = globalThis.__voipTestHooks;
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function pauseRegistration() {
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  hooks.setReportIncoming(() => {
+    started.resolve();
+    return result.promise;
+  });
+  return { started: started.promise, ...result };
+}
+
+test('an in-app call takes ownership during avatar creation or registration, including late failure', async () => {
+  for (const phase of ['avatar', 'success', 'failure']) {
+    hooks.reset();
+    const bridge = new NativeVoipCallBridge();
+    const gate = pauseRegistration();
+    const avatar = Promise.withResolvers();
+    if (phase === 'avatar') hooks.setCreatePixelMap(() => avatar.promise);
+    const ring = bridge.reportIncomingCall({}, 'A', 'Old');
+    if (phase !== 'avatar') await gate.started;
+    await bridge.reportCallStateChange('A', 'active');
+    await bridge.reportAudioEvent('A', true, true);
+    await bridge.activateVoiceCallSession({}, 'New', 'active', false, 'B');
+    const session = createdSessions.at(-1);
+    if (phase === 'avatar') avatar.resolve(makeMockPixelMap(1));
+    if (phase === 'failure') gate.reject(new Error('busy'));
+    else gate.resolve(0);
+    const result = await ring;
+    assert.equal(result.systemCallUiShown, false, phase);
+    assert.equal(result.avSessionActive, false, phase);
+    assert.equal(bridge.activeSessionCallId(), 'B', phase);
+    assert.equal(session.name, 'New');
+    assert.equal(session.destroyed, false);
+    assert.deepEqual(session.states, [{ state: 2, muted: false }]);
+    assert.deepEqual(voipStateChanges, phase === 'success' ? [{ callId: 'A', state: 5 }] : []);
+    assert.deepEqual(audioChanges, []);
+    await bridge.cleanup();
+  }
+});
+
+test('late registration replays the latest answer and audio only to the registered owner', async () => {
+  for (const reason of [0, 1]) {
+    hooks.reset();
+    const bridge = new NativeVoipCallBridge();
+    const gate = pauseRegistration();
+    const ring = bridge.reportIncomingCall({}, 'A', 'Caller');
+    await gate.started;
+    await bridge.reportCallStateChange('A', 'active');
+    await bridge.reportAudioEvent('A', false, true);
+    await bridge.reportAudioEvent('A', true, false);
+    assert.deepEqual([voipStateChanges, audioChanges], [[], []]);
+    gate.resolve(reason);
+    assert.equal((await ring).systemCallUiShown, reason === 0);
+    assert.deepEqual(createdSessions[0].states, [{ state: 2, muted: true }]);
+    assert.deepEqual(voipStateChanges, reason ? [] : [{ callId: 'A', state: 3 }]);
+    assert.deepEqual(audioChanges, reason ? [] : [{ callId: 'A', event: 1 }, { callId: 'A', event: 4 }]);
+    await bridge.cleanup();
+  }
+});
+
+test('late session creation and metadata cannot regress an answered, held or muted call', async () => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const create = Promise.withResolvers();
+  const metadata = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  hooks.setCreateAvSession(() => create.promise);
+  const session = makeMockSession(1);
+  session.setCallMetadata = async ({ name }) => {
+    if (name === 'First') {
+      started.resolve();
+      await metadata.promise;
+    }
+    session.name = name;
+  };
+  const first = bridge.activateVoiceCallSession({}, 'First', 'incoming', false, 'A');
+  await bridge.reportCallStateChange('A', 'active');
+  create.resolve(session);
+  await started.promise;
+  const second = bridge.activateVoiceCallSession({}, 'Second', 'active', false, 'A');
+  const hold = bridge.reportCallStateChange('A', 'holding');
+  const mute = bridge.reportAudioEvent('A', true);
+  await tick();
+  metadata.resolve();
+  await Promise.all([first, second, hold, mute]);
+  assert.equal(session.name, 'Second');
+  assert.deepEqual(session.states.at(-1), { state: 3, muted: true });
+  assert.ok(session.states.every(st => st.state !== 1));
+  await bridge.cleanup();
+});
+
+test('blocked system and AV writes settle in order, suppressing obsolete speaker events', async t => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  await bridge.reportIncomingCall({}, 'A', 'Caller');
+  const session = createdSessions[0];
+  async function race(target, method, blocked, first, second) {
+    const gate = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const original = target[method].bind(target);
+    const mock = t.mock.method(target, method, async (...args) => {
+      if (blocked(...args)) {
+        started.resolve();
+        await gate.promise;
+      }
+      return original(...args);
+    });
+    const a = first();
+    await started.promise;
+    const b = second();
+    await tick();
+    gate.resolve();
+    await Promise.all([a, b]);
+    mock.mock.restore();
+  }
+  const resume = () => bridge.reportCallStateChange('A', 'active');
+  const hold = () => bridge.reportCallStateChange('A', 'holding');
+  await race(hooks, 'reportCallStateChange', (_, state) => state === 3, resume, hold);
+  assert.deepEqual(voipStateChanges.map(c => c.state), [3, 4]);
+  assert.deepEqual(session.states.at(-1), { state: 3, muted: false });
+  await race(hooks, 'reportCallAudioEventChange', (_, event) => event === 1,
+    () => bridge.reportAudioEvent('A', true, true), () => bridge.reportAudioEvent('A', false, false));
+  assert.deepEqual(audioChanges.map(c => c.event), [1, 2, 4]);
+  await race(session, 'setAVCallState', st => st.state === 2, resume, hold);
+  assert.deepEqual(session.states.at(-1), { state: 3, muted: false });
+  await bridge.cleanup();
+});
+
+test('the wired voice end hook cannot retire an urgent call awaiting registration', async () => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const source = readFileSync(new URL('../entry/src/main/ets/pages/IndexRouteHelpers.ets', import.meta.url), 'utf8');
+  const start = source.indexOf('export function bindIndexDeviceAndUrgentCalls(');
+  const body = stripTypeScriptTypes(source.slice(start + 7, source.indexOf('\n}', start) + 2));
+  let voice;
+  const bind = new Function('nativeVoipCall', 'deviceFeatures', 'urgentCallCenter',
+    body + '\nreturn bindIndexDeviceAndUrgentCalls')(bridge, {
+    setVoiceCallSessionHooks(value) { voice = value; }
+  }, { bind() {} });
+  bind({ getHostContext() {} }, { setCallEvents() {} });
+  voice.onStart({}, 'Voice', false);
+  await tick();
+  const gate = pauseRegistration();
+  const ring = bridge.reportIncomingCall({}, 'urgent', 'Urgent');
+  await gate.started;
+  voice.onEnd();
+  assert.equal(bridge.activeSessionCallId(), 'urgent');
+  gate.resolve(0);
+  assert.equal((await ring).avSessionActive, true);
+  voice.onEnd();
+  await tick();
+  assert.equal(createdSessions.at(-1).destroyed, false);
+  await bridge.cleanup();
+  voice.onStart({}, 'Voice', false);
+  await tick();
+  voice.onEnd();
+  await tick();
+  assert.equal(bridge.activeSessionCallId(), '');
+  assert.equal(createdSessions.at(-1).destroyed, true);
+});
+
+test('retired session and stale UI callbacks cannot answer, reject, mute or end a replacement', async () => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const events = [];
+  bridge.setCallbacks({
+    onAnswer: id => events.push(['answer', id]),
+    onReject: id => events.push(['reject', id]),
+    onHangUp: id => events.push(['hangUp', id]),
+    onMuteChanged: (id, muted) => events.push(['mute', id, muted]),
+    onSpeakerChanged: id => events.push(['speaker', id])
+  });
+  await bridge.reportIncomingCall({}, 'A', 'First');
+  const stale = createdSessions.at(-1).handlers;
+  const retiredListener = uiEventListener;
+  await bridge.reportIncomingCall({}, 'B', 'Second');
+  assert.equal(createdSessions[0].destroyed, true);
+  stale.answer();
+  stale.hangUp();
+  stale.toggleCallMute();
+  for (let event = 1; event <= 8; event++) {
+    hooks.emitUiEvent({ callId: 'A', voipCallUiEvent: event });
+    retiredListener({ callId: 'B', voipCallUiEvent: event });
+  }
+  assert.deepEqual(events, []);
+  assert.equal(bridge.isMuted(), false);
+  const live = createdSessions.at(-1).handlers;
+  live.answer();
+  live.toggleCallMute();
+  hooks.emitUiEvent({ callId: 'B', voipCallUiEvent: 6 });
+  live.hangUp();
+  assert.deepEqual(events, [['answer', 'B'], ['mute', 'B', true], ['mute', 'B', false], ['hangUp', 'B']]);
+  await bridge.cleanup();
+  live.toggleCallMute();
+  await bridge.reportAudioEvent('B', true, true);
+  await bridge.reportCallStateChange('B', 'active');
+  assert.equal(bridge.currentAvState, 'disconnected');
+  assert.equal(bridge.isMuted(), false);
+});
+
+test('overlapping incoming calls share one pending avatar and release it on cleanup', async () => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const gate = Promise.withResolvers();
+  hooks.setCreatePixelMap(async () => {
+    const pm = makeMockPixelMap(createdPixelMaps.length);
+    await gate.promise;
+    return pm;
+  });
+  const first = bridge.reportIncomingCall({}, 'A', 'First');
+  await tick();
+  const second = bridge.reportIncomingCall({}, 'B', 'Second');
+  await tick();
+  gate.resolve();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.systemCallUiShown, false);
+  assert.equal(b.systemCallUiShown, true);
+  assert.equal(createdPixelMaps.length, 1);
+  await bridge.cleanup();
+  assert.equal(createdPixelMaps[0].released, true);
+});
+
+test('disconnect invalidates the speaker continuation and late cleanup cannot clear the next call', async t => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  await bridge.reportIncomingCall({}, 'A', 'Caller');
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  t.mock.method(hooks, 'reportCallAudioEventChange', async (callId, event) => {
+    audioChanges.push({ callId, event });
+    started.resolve();
+    await gate.promise;
+  });
+  const mute = bridge.reportAudioEvent('A', true, true);
+  await started.promise;
+  const cleanup = bridge.cleanup();
+  await bridge.activateVoiceCallSession({}, 'New', 'active', true, 'B');
+  gate.resolve();
+  await Promise.all([mute, cleanup]);
+  assert.deepEqual(audioChanges, [{ callId: 'A', event: 1 }]);
+  assert.equal(bridge.activeSessionCallId(), 'B');
+  assert.deepEqual(createdSessions.at(-1).states, [{ state: 2, muted: true }]);
+  await bridge.cleanup();
+});
+
+test('seeded interleavings converge to the last live state and mute intent', async () => {
+  for (let seed = 1; seed <= 50; seed++) {
+    hooks.reset();
+    let value = seed;
+    const random = () => (value = (Math.imul(value, 1664525) + 1013904223) >>> 0);
+    const bridge = new NativeVoipCallBridge();
+    const gate = pauseRegistration();
+    const ops = [bridge.reportIncomingCall({}, 'A', 'Caller')];
+    await gate.started;
+    let id = 'A', state = 1, muted = false;
+    const registerAt = random() % 16;
+    const switchAt = random() % 32;
+    for (let i = 0; i < 16; i++) {
+      if (i === registerAt) gate.resolve(0);
+      if (i === switchAt) {
+        id = 'B';
+        state = 2;
+        muted = false;
+        ops.push(bridge.activateVoiceCallSession({}, 'New', 'active', false, id));
+      }
+      const action = random() % 5;
+      if (action < 2) {
+        state = action + 2;
+        ops.push(bridge.reportCallStateChange(id, action ? 'holding' : 'active'));
+      } else if (action === 2) {
+        muted = !muted;
+        ops.push(bridge.reportAudioEvent(id, muted));
+      } else if (action === 3) {
+        ops.push(bridge.reportCallStateChange('old', 'disconnected'));
+      } else {
+        await tick();
+      }
+    }
+    await Promise.all(ops);
+    assert.equal(bridge.activeSessionCallId(), id, 'seed ' + seed);
+    assert.deepEqual(createdSessions.at(-1).states.at(-1), { state, muted }, 'seed ' + seed);
+    await bridge.cleanup();
+    assert.ok(createdSessions.every(s => s.destroyed), 'seed ' + seed);
+  }
+});
+
+test('answer and mute during AV creation reach the first AV write without an incoming snapshot', async () => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const gate = Promise.withResolvers();
+  hooks.setCreateAvSession(() => gate.promise);
+  const start = bridge.activateVoiceCallSession({}, 'Incoming', 'incoming', false, 'A');
+  await bridge.reportCallStateChange('A', 'answered');
+  await bridge.reportAudioEvent('A', true);
+  const session = makeMockSession(1);
+  gate.resolve(session);
+  assert.equal(await start, true);
+  assert.deepEqual(session.states, [{ state: 2, muted: true }]);
+  await bridge.cleanup();
+});
+
+test('UI or AV mute supersedes a blocked audio write without sending the old speaker event', async t => {
+  for (const source of ['UI', 'AV']) {
+    hooks.reset();
+    const bridge = new NativeVoipCallBridge();
+    await bridge.reportIncomingCall({}, 'A', 'Caller');
+    const gate = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const mock = t.mock.method(hooks, 'reportCallAudioEventChange', async (callId, event) => {
+      audioChanges.push({ callId, event });
+      started.resolve();
+      await gate.promise;
+    });
+    const pending = bridge.reportAudioEvent('A', false, true);
+    await started.promise;
+    if (source === 'UI') hooks.emitUiEvent({ callId: 'A', voipCallUiEvent: 5 });
+    else createdSessions[0].handlers.toggleCallMute();
+    gate.resolve();
+    await pending;
+    await tick();
+    assert.equal(bridge.isMuted(), true);
+    assert.equal(createdSessions[0].states.at(-1).muted, true);
+    assert.ok(audioChanges.every(c => c.event !== 3));
+    mock.mock.restore();
+    await bridge.cleanup();
+  }
+});
+
+test('a rejected registration detaches its UI listener but leaves the in-app fallback usable', async () => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const gate = pauseRegistration();
+  const ring = bridge.reportIncomingCall({}, 'A', 'Caller');
+  await gate.started;
+  const stale = uiEventListener;
+  gate.reject(new Error('registration failed'));
+  assert.equal((await ring).avSessionActive, true);
+  stale({ callId: 'A', voipCallUiEvent: 5 });
+  assert.equal(bridge.isMuted(), false);
+  assert.equal(uiEventListener, null);
+  await bridge.reportCallStateChange('A', 'active');
+  assert.deepEqual(createdSessions[0].states.at(-1), { state: 2, muted: false });
+  assert.deepEqual(voipStateChanges, []);
+  await bridge.cleanup();
+});
+
+test('same-call metadata refresh does not cancel queued answer and mute reports', async () => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  await bridge.reportIncomingCall({}, 'A', 'First');
+  await Promise.all([
+    bridge.reportCallStateChange('A', 'active'),
+    bridge.reportAudioEvent('A', true),
+    bridge.activateVoiceCallSession({}, 'Second', 'active', true, 'A')
+  ]);
+  assert.deepEqual(voipStateChanges, [{ callId: 'A', state: 3 }]);
+  assert.deepEqual(audioChanges, [{ callId: 'A', event: 1 }]);
+  assert.equal(createdSessions[0].name, 'Second');
+  await bridge.cleanup();
+});
+
+test('a queued disconnect cannot end a newly registered generation with the same ID', async t => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  await bridge.reportIncomingCall({}, 'A', 'First');
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  t.mock.method(hooks, 'reportCallAudioEventChange', async () => {
+    started.resolve();
+    await gate.promise;
+  });
+  const muted = bridge.reportAudioEvent('A', true);
+  await started.promise;
+  const ended = bridge.reportCallStateChange('A', 'disconnected');
+  const next = await bridge.reportIncomingCall({}, 'A', 'Second');
+  assert.equal(next.systemCallUiShown, true);
+  gate.resolve();
+  await Promise.all([muted, ended]);
+  assert.deepEqual(voipStateChanges, []);
+  assert.equal(bridge.activeSessionCallId(), 'A');
+  assert.equal(bridge.isMuted(), false);
+  await bridge.cleanup();
+  assert.deepEqual(voipStateChanges, [{ callId: 'A', state: 5 }]);
 });

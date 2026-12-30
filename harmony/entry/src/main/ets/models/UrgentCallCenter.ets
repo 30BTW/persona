@@ -560,6 +560,10 @@ export class UrgentCallCenter {
       }
       return false;
     }
+    if (nativeResult.superseded) {
+      this.resetCallState();
+      return false;
+    }
     this.systemCallUiActive = nativeResult.systemCallUiShown;
     try { UrgentCallCenter.onUrgentCallLifecycle?.(true, callerTitle); } catch (_) {}
     // Always show the in-app overlay so emulator / non-CallUI devices and active app sessions can answer immediately.
