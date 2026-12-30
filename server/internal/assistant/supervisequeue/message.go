@@ -42,24 +42,33 @@ func RecheckExpiredReceipt[Request, Reply any](m *db.RelayMessage[Request, Reply
 	}
 }
 
-// PendingRelayOrder holds later routine messages from the same sender during
-// verification. Aging and persistent outages release the order constraint.
+// PendingRelayOrder holds later routine messages from the same sender behind an
+// earlier one still being verified. Enqueue time decides first and the queue
+// index only breaks equal timestamps; the earliest message never blocks itself.
+// The hold releases five minutes after enqueue or after three transcript read failures.
 func PendingRelayOrder[R, C any](count int, at func(int) *db.RelayMessage[R, C], now time.Time, maxWait time.Duration, limit int) func(int, bool) bool {
-	pending := make(map[string]time.Time)
+	pending := make(map[string]int)
 	for i := range count {
 		m := at(i)
 		since := QueuedSince(m.QueuedAt, m.At)
 		if m.Tool == "conversation_send" && !m.Withdrawn && m.From != "" && m.ReadFailures < limit &&
-			now.Sub(since) < maxWait && (m.ScanFrom > 0 || m.ReadFailures > 0 || m.Looks > 0) {
-			if prev := pending[m.From]; prev.IsZero() || since.Before(prev) {
-				pending[m.From] = since
+			now.Sub(since) < maxWait &&
+			(!m.TriedAt.IsZero() || !m.DoubtedAt.IsZero() ||
+				m.ScanFrom > 0 || m.ReadFailures > 0 || m.Looks > 0) {
+			if j, ok := pending[m.From]; !ok || since.Before(QueuedSince(at(j).QueuedAt, at(j).At)) {
+				pending[m.From] = i
 			}
 		}
 	}
 	return func(i int, urgent bool) bool {
 		m := at(i)
-		first := pending[m.From]
-		return !first.IsZero() && m.Tool == "conversation_send" && QueuedSince(m.QueuedAt, m.At).After(first) && !m.Owner && !urgent
+		j, ok := pending[m.From]
+		if !ok || m.Tool != "conversation_send" || m.Owner || urgent {
+			return false
+		}
+		first := QueuedSince(at(j).QueuedAt, at(j).At)
+		current := QueuedSince(m.QueuedAt, m.At)
+		return current.After(first) || (current.Equal(first) && i > j)
 	}
 }
 

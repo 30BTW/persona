@@ -161,3 +161,50 @@ func TestReviewUnreadableTimer(t *testing.T) {
 		}
 	})
 }
+
+func TestRelayPendingOrder(t *testing.T) {
+	// A head that has been tried but not yet scanned, and a head whose
+	// enqueue time ties with the next message, must both hold the sender's
+	// later routine messages until verification settles.
+	for _, tc := range []struct {
+		name         string
+		prepare      func(head map[string]any)
+		secondOffset time.Duration
+	}{
+		{
+			name: "tried with queued receipt before first scan",
+			prepare: func(head map[string]any) {
+				head["delivery_queued"] = true
+				head["doubted_at"] = head["tried_at"]
+			},
+			secondOffset: time.Millisecond,
+		},
+		{
+			name: "same enqueue time keeps queue order",
+			prepare: func(head map[string]any) {
+				head["looks"] = 1
+			},
+			secondOffset: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now().UTC()
+				at := now.Add(-time.Second)
+				head := scanMessage("source", "first", at)
+				head["tried_at"] = at
+				head["look_after"] = now.Add(10 * time.Second)
+				tc.prepare(head)
+				second := scanMessage("source", "second", at.Add(tc.secondOffset))
+				st := scanStore(head, second)
+				h := scanDrain(t, st, nil)
+				if sends := h.snapshotSends(); len(sends) != 0 {
+					t.Fatalf("later message sent before the head settled: %+v", sends)
+				}
+				if got := queueLenFor(st, scanTarget); got != 2 {
+					t.Fatalf("queue length = %d, want 2: %s", got, st.rawSetting(relaySettingKey))
+				}
+			})
+		})
+	}
+}

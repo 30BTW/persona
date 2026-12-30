@@ -682,7 +682,7 @@ func TestRelayMixedNodeReceiptsReconcileByID(t *testing.T) {
 	pending := map[string]bool{}
 	for i := range 9 {
 		tool := [3]string{"conversation_send", extensionEventTool, noticeTool}[i/3]
-		msg := relayMsg{From: "conv2", Tool: tool, Text: "Same words for every delivery", At: at.Add(time.Duration(i))}
+		msg := relayMsg{From: map[bool]string{true: "conv3", false: "conv2"}[i == 2], Tool: tool, Text: "Same words for every delivery", At: at.Add(time.Duration(i))}
 		id := relayMsgID(idle.SessionID, msg)
 		index[id] = i
 		if i%3 != 0 {
