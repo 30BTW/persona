@@ -187,7 +187,8 @@ describe.each(SETTINGS)("a failed round with %s", (_name, layout) => {
 
   it("shows its text at the end of an older page, before what came after it", async () => {
     await open();
-    expect(reads.some((query) => query.get("before_seq") === "10")).toBe(true);
+    await act(async () => { await vi.waitFor(() => expect(reads.some((query) => query.get("before_seq") === "10")).toBe(true), { timeout: 3_000 }); });
+    await settle();
     shown();
     const order = [FAILURE, "Answer to First", "Answer to Second"].map((text) => host.textContent!.indexOf(text));
     expect(order).toEqual([...order].sort((a, b) => a - b));
