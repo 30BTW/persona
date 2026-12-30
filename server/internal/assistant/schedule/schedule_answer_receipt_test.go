@@ -30,7 +30,7 @@ func answerItems(at time.Time) []proto.Item {
 // Exercise the actual watcher, late state write, observation on turn end and
 // reconstruction from the durable task and run documents.
 func TestScheduledOwnerAnswerReceipt(t *testing.T) {
-	for _, path := range []string{"wait", "nonblocking", "restart", "fast answer", "late state", "logical conversation"} {
+	for _, path := range []string{"wait", "nonblocking", "restart", "fast answer", "late state", "logical conversation", "unchanged"} {
 		t.Run(path, func(t *testing.T) {
 			lateBubble(t, func(t *testing.T, ctx context.Context) {
 				r := newLateRun(t, ctx, time.Now().UTC())
@@ -57,7 +57,11 @@ func TestScheduledOwnerAnswerReceipt(t *testing.T) {
 				}
 				r.c.TrackScheduledQuestion(ctx, ix)
 				r.c.TrackScheduledQuestion(ctx, ix)
-				if path != "late state" {
+				if path == "late state" {
+					// A missing draft must still need a late save. A normally closed
+					// draft with nothing staged is covered separately.
+					r.c.takeTaskStateDraft(r.key)
+				} else if path != "unchanged" {
 					if _, err := r.set(lateChat, "cursor-1"); err != nil {
 						t.Fatal(err)
 					}
@@ -92,7 +96,7 @@ func TestScheduledOwnerAnswerReceipt(t *testing.T) {
 					}
 					advance(35 * time.Minute)
 					restart := func() { r.c = NewWithFeatures(r.host, nil, nil, r.host.PushRoutine, fakeWaits{}.wired()) }
-					if path == "restart" {
+					if path == "restart" || path == "unchanged" {
 						restart()
 					}
 					stale := ix
@@ -126,14 +130,18 @@ func TestScheduledOwnerAnswerReceipt(t *testing.T) {
 						r.c.ReconcileRun(ctx, "mac", lateChat)
 					}
 				}
+				wantSaved, wantRevision := uint64(2), uint64(2)
+				if path == "unchanged" {
+					wantSaved, wantRevision = 0, 1
+				}
 				got := r.record()
-				if got.Phase != assistantwire.ScheduleSucceeded || got.WaitingAtExit || got.ConclusionRelayed || got.OwnerAnswer.Delivery != ownerDelivery || got.CompletedAt.IsZero() || got.StateClaim.Saved != 2 {
+				if got.Phase != assistantwire.ScheduleSucceeded || got.WaitingAtExit || got.ConclusionRelayed || got.OwnerAnswer.Delivery != ownerDelivery || got.CompletedAt.IsZero() || got.StateClaim.Saved != wantSaved {
 					t.Fatalf("settlement: phase=%s wait=%v relayed=%v saved=%d binding=%+v", got.Phase, got.WaitingAtExit, got.ConclusionRelayed, got.StateClaim.Saved, got.OwnerAnswer)
 				}
 				n := len(r.base.Events())
 				r.c.ReconcileRun(ctx, "mac", lateChat)
 				r.c.ReconcileMachineRuns(ctx, "mac")
-				if len(r.base.Events()) != n || len(r.host.sendTimes) != 0 || len(r.host.pushList()) != 0 || r.stored().Revision != 2 {
+				if len(r.base.Events()) != n || len(r.host.sendTimes) != 0 || len(r.host.pushList()) != 0 || r.stored().Revision != wantRevision {
 					t.Fatal("duplicate receipt replayed a side effect")
 				}
 				var saved []ScheduleRun
@@ -141,7 +149,7 @@ func TestScheduledOwnerAnswerReceipt(t *testing.T) {
 					t.Fatal("original run was not settled in the store")
 				}
 				raw, err := json.Marshal(historyResponse(saved))
-				if err != nil || strings.Contains(string(raw), "owner_answer") || strings.Contains(string(raw), ownerDelivery) {
+				if err != nil || strings.Contains(string(raw), "owner_answer") || strings.Contains(string(raw), ownerDelivery) || strings.Contains(string(raw), "closed_empty") {
 					t.Fatal("private receipt exposed in run history")
 				}
 			})
@@ -151,6 +159,8 @@ func TestScheduledOwnerAnswerReceipt(t *testing.T) {
 
 func TestScheduledOwnerAnswerEvidence(t *testing.T) {
 	for _, tc := range []string{
+		"direct", "direct envelope", "wrong direct", "wrong source", "wrong embedded ID", "protected paste",
+		"uncommitted late write", "unbound close", "no action after close",
 		"current", "native prior", "reply only runtime", "wrong end", "wrong relay", "owner paste",
 		"later question", "other session", "refusal", "denied", "interrupted", "read only", "orphan result",
 		"exit only", "empty command", "negative receipt", "structured error", "no tool", "duplicate result", "missing credentials", "missing receipt", "stale", "offline",
@@ -170,6 +180,32 @@ func TestScheduledOwnerAnswerEvidence(t *testing.T) {
 			task := Task{ID: run.RefID, LastPhase: run.Phase, LastRun: at, Repeat: RepeatInterval, StateNote: &TaskStateNote{Revision: 1}}
 			want := assistantwire.ScheduleUnconfirmed
 			switch tc {
+			case "direct", "direct envelope", "wrong direct", "wrong source", "wrong embedded ID", "protected paste":
+				items[0].ClientMsgID = ownerDelivery
+				items[0].Source = &proto.MessageSource{Kind: proto.SourceNotice, OwnerSubscribed: true}
+				switch tc {
+				case "direct":
+					want = assistantwire.ScheduleSucceeded
+				case "direct envelope":
+					items[0].Source = nil
+					want = assistantwire.ScheduleSucceeded
+				case "wrong direct":
+					items[0].ClientMsgID = "relay-other"
+				case "wrong source":
+					items[0].Source.Kind = proto.SourceSupervision
+				case "wrong embedded ID":
+					items[0].Text = prompts.RelayMessageText("Continue", items[0].Source, "relay-other")
+				case "protected paste":
+					items[0].Text = prompts.ProtectUserMessage(items[0].Text)
+				}
+			case "uncommitted late write":
+				run.StateClaim = runStateClaim{Bound: true, ClosedEmpty: true}
+				items[1].ToolName = "schedule_state_set"
+			case "unbound close":
+				run.StateClaim = runStateClaim{ClosedEmpty: true}
+			case "no action after close":
+				run.StateClaim = runStateClaim{Bound: true, ClosedEmpty: true}
+				items = append(items[:1], items[3:]...)
 			case "current":
 				want = assistantwire.ScheduleSucceeded
 			case "native prior", "newer task":

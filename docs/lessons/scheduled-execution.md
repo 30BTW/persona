@@ -9,6 +9,8 @@ Keep Task dispatch helpers in Task-owned modules and leave shared scheduler and 
   (#49753). Test that the question's own final reply and a cursor saved before the answer cannot close the run.
   Keep the original card occurrence and the exact answer delivery ID across restarts. A later message in the same
   conversation is insufficient evidence, even when its tools and reply look identical.
+  Check both the raw delivery ID from `session.send_once` and its logical conversation form (#49805). An empty
+  original draft can prove an unchanged close, while a rebuilt draft may have lost a staged write.
 
 - After a restart, a scheduled turn can outlive the hub's in-memory round (#32639). Check the latest prompt's
   source when deciding whether a caller is unattended. Clearing `user_requested` alone left audited dispatch

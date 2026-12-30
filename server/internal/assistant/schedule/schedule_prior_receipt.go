@@ -54,7 +54,7 @@ func nativeReceiptEnd(ask, answer, end proto.Item) bool {
 // continues it. A previous turn always needs its own matching native end.
 func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current bool) {
 	card := r.OwnerAnswer.Card != ""
-	if card && (r.OwnerAnswer.Delivery == "" || !r.WaitingAtExit || !r.StateClaim.Bound || r.StateClaim.Saved == 0) {
+	if card && (r.OwnerAnswer.Delivery == "" || !r.WaitingAtExit) {
 		return nil, false
 	}
 	start := -1
@@ -104,7 +104,7 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 		}
 		proof = proof[:len(proof)-1]
 	}
-	if len(proof) < 3 || card && !answerWorkRecorded(turn) {
+	if len(proof) < 3 || card && !answerWorkRecorded(turn, r.StateClaim) {
 		return nil, false
 	}
 	ask, end := proof[0], proof[len(proof)-1]

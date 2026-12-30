@@ -112,6 +112,11 @@ func (c *Component) ownerAnswer(id string) ownerAnswerReceipt {
 // A notice is never a new scheduled input. Only the exact manager relay
 // carrying the owner's answer can open this run's separate completion turn.
 func (a ownerAnswerReceipt) matches(it proto.Item) bool {
+	// session.send_once echoes the raw delivery ID. Only normalize an exact
+	// match on this copy so the same envelope checks apply on both transports.
+	if it.ClientMsgID != "" && it.ClientMsgID == a.Delivery {
+		it.ClientMsgID = proto.SegmentOnceIDPrefix + a.Delivery
+	}
 	if a.Delivery == "" || a.Asked.IsZero() || a.Ambiguous || it.ToolUseID != "" || it.Queued || it.From != "" || it.TS.Before(a.Asked) ||
 		it.ClientMsgID != "" && it.ClientMsgID != proto.SegmentOnceIDPrefix+a.Delivery {
 		return false
@@ -122,7 +127,10 @@ func (a ownerAnswerReceipt) matches(it proto.Item) bool {
 
 // This proves execution only. A saved cursor can predate the answer, and
 // neither a process exit nor a final message proves any external delivery.
-func answerWorkRecorded(turn []proto.Item) bool {
+func answerWorkRecorded(turn []proto.Item, state runStateClaim) bool {
+	if !state.Bound || state.Saved == 0 && !state.ClosedEmpty {
+		return false
+	}
 	segment, _, valid := receiptItemID(turn[0].ID)
 	if !valid {
 		return false
@@ -151,7 +159,12 @@ func answerWorkRecorded(turn []proto.Item) bool {
 				return false
 			}
 		case proto.KindToolUse:
-			if it.Role != "assistant" || it.ToolName == "" || paired[i] == nil || personaTool(it) == "ask_user" {
+			if it.Role != "assistant" || it.ToolName == "" || paired[i] == nil {
+				return false
+			}
+			// An earlier unchanged close cannot confirm a later state write.
+			name := personaTool(it)
+			if name == "ask_user" || name == "schedule_state_set" && state.Saved == 0 {
 				return false
 			}
 		case proto.KindToolResult:

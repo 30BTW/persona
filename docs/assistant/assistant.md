@@ -2238,9 +2238,11 @@ When a recurring run asks the owner a question without holding the conversation,
 and still recognize the answer in a separate turn (#49753). It keeps the card occurrence and the expected answer
 delivery ID privately with the original run. A saved cursor alone may describe work before the question. To confirm
 execution, the scheduler also requires the owner's exact answer relay, paired action results, a complete final reply
-and the usual checks for that run. Reconnect uses the same bounded history read. A later input can supersede the
-session status, so only a native end tied to the earlier answer can settle it then. Missing or ambiguous evidence
-leaves the result unconfirmed. This check never sends another message, renews a grant or confirms external delivery.
+and the usual checks for that run. A recurring task only needs to save its note when the note changes. The scheduler
+records an unchanged close of the original draft separately from a saved revision. A missing draft or a placeholder
+rebuilt after a restart cannot establish that nothing changed (#49805). Reconnect uses the same bounded history read.
+A later input can supersede the session status, so only a native end tied to the earlier answer can settle it then.
+Missing or ambiguous evidence leaves the result unconfirmed. This check never sends another message, renews a grant or confirms external delivery.
 
 A user edit takes precedence over updates from a run that started before that edit. The editor sends the note's
 revision when changing its text. If a run already saved a newer note, the hub rejects the stale edit so the user can
