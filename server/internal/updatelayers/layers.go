@@ -9,7 +9,6 @@
 package updatelayers
 
 import (
-	"reflect"
 	"slices"
 	"time"
 
@@ -279,17 +278,51 @@ func Find(l assistantwire.UpdateLayers, id string) (assistantwire.UpdateLayer, b
 }
 
 // Equal says whether two snapshots say the same, ignoring when they were generated and their revision. The caller
-// bumps the revision when they differ.
+// bumps the revision when they differ. Time fields compare instants (ignoring monotonic readings and locations), and
+// nil and empty slices are treated as equal.
 func Equal(a, b assistantwire.UpdateLayers) bool {
-	a.GeneratedAt, b.GeneratedAt = time.Time{}, time.Time{}
-	a.Revision, b.Revision = 0, 0
-	return reflect.DeepEqual(a, b)
+	return a.Epoch == b.Epoch &&
+		a.Target == b.Target &&
+		a.Overall == b.Overall &&
+		slices.EqualFunc(a.Items, b.Items, equalLayer)
+}
+
+func equalLayer(a, b assistantwire.UpdateLayer) bool {
+	return a.Layer == b.Layer &&
+		a.ID == b.ID &&
+		a.Name == b.Name &&
+		a.State == b.State &&
+		a.From == b.From &&
+		a.To == b.To &&
+		a.Since.Equal(b.Since) &&
+		a.Deadline.Equal(b.Deadline) &&
+		slices.Equal(a.Degraded, b.Degraded) &&
+		slices.EqualFunc(a.Blockers, b.Blockers, equalBlock) &&
+		equalError(a.Error, b.Error)
+}
+
+func equalBlock(a, b assistantwire.SwitchBlock) bool {
+	return a.Code == b.Code &&
+		a.Count == b.Count &&
+		slices.Equal(a.Refs, b.Refs)
+}
+
+func equalError(a, b *assistantwire.UpdateLayerError) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+type sinceKey struct {
+	layer string
+	id    assistantwire.UpdateLayerID
 }
 
 // Since keeps when each item entered its current state, for items whose source does not say (the hub's, a node's).
 // Stamp fills Since on every item that has none: the time the item took its present state.
 type Since struct {
-	at map[string]sinceEntry
+	at map[sinceKey]sinceEntry
 }
 
 type sinceEntry struct {
@@ -297,19 +330,37 @@ type sinceEntry struct {
 	since time.Time
 }
 
+func normalizeTime(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Time{}
+	}
+	return t.UTC().Round(0)
+}
+
 // Stamp sets Since on each item lacking one, keeping the time an item has been in its state.
 func (s *Since) Stamp(items []assistantwire.UpdateLayer, now time.Time) {
-	if s.at == nil {
-		s.at = map[string]sinceEntry{}
+	if s == nil {
+		return
 	}
-	seen := map[string]bool{}
+	if s.at == nil {
+		s.at = map[sinceKey]sinceEntry{}
+	}
+	now = normalizeTime(now)
+	seen := make(map[sinceKey]bool, len(items))
 	for i := range items {
 		it := &items[i]
-		key := it.Layer + "/" + string(it.ID)
+		key := sinceKey{layer: it.Layer, id: it.ID}
 		seen[key] = true
 		prev, ok := s.at[key]
 		if !ok || prev.state != it.State {
-			prev = sinceEntry{state: it.State, since: now}
+			since := now
+			if !it.Since.IsZero() {
+				since = normalizeTime(it.Since)
+			}
+			prev = sinceEntry{state: it.State, since: since}
+			s.at[key] = prev
+		} else if !it.Since.IsZero() && !prev.since.Equal(it.Since) {
+			prev.since = normalizeTime(it.Since)
 			s.at[key] = prev
 		}
 		if it.Since.IsZero() {
