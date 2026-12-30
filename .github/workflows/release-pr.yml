@@ -275,12 +275,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
-          cache-dependency-path: |
-            android/**/*.gradle.kts
-            android/gradle.properties
-            android/gradle/libs.versions.toml
-            android/gradle/wrapper/gradle-wrapper.properties
       - uses: android-actions/setup-android@v3
         with:
           # The default also installs the legacy `tools` package, which the SDK repository no longer has.
@@ -322,6 +316,10 @@ jobs:
           assert {lane: value['status'] for lane, value in result['lanes'].items()} == {
               'lint-build-test-0': 'verified', 'test-1': 'verified'}
           PY
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Only post-merge main runs populate shared caches; release PR runs restore without writing (#33471).
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
       - name: Prepare protected Android signing configuration without logging secrets
         env:
           PERSONA_ANDROID_CERTIFICATE_SHA256: ${{ secrets.PERSONA_ANDROID_CERTIFICATE_SHA256 }}

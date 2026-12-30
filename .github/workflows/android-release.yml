@@ -87,6 +87,11 @@ jobs:
           "$HOME/.cargo/bin/rustup" target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android
           printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Only runs dispatched from main populate shared caches; other refs restore without writing (#33471).
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
       - name: Prepare protected Android signing configuration without logging secrets
         env:
           PERSONA_ANDROID_CERTIFICATE_SHA256: ${{ secrets.PERSONA_ANDROID_CERTIFICATE_SHA256 }}

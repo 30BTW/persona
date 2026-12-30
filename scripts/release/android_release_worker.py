@@ -27,10 +27,190 @@ CHANNEL_STABLE = "stable"
 CHANNEL_RANK = {CHANNEL_BETA: 0, CHANNEL_STABLE: 1}
 BETA_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+-beta\.\d+(?:[.-][0-9A-Za-z]+)*$")
 
+GRADLE_MAX_ATTEMPTS = 3
+GRADLE_RETRY_BACKOFF_SECONDS = (5, 15)
+# Extend per-request HTTP timeouts and repository retries inside Gradle without
+# forcing --refresh-dependencies, tolerating brief mirror hiccups (#33471).
+GRADLE_NETWORK_ARGS = (
+    "-Dorg.gradle.internal.http.connectionTimeout=60000",
+    "-Dorg.gradle.internal.http.socketTimeout=60000",
+    "-Dorg.gradle.internal.repository.max.retries=5",
+    "-Dorg.gradle.internal.repository.initial.backoff=1000",
+)
+
+# Genuine build, compile, R8, signing, test, OOM, or local plugin/script errors
+# must fail immediately and never be masked by resolution retries.
+_GRADLE_NON_RETRYABLE_PATTERNS = (
+    re.compile(r"(?m)^e:\s+(?:file://|\S+\.(?:kt|kts|java):)"),
+    re.compile(r"\b(?:Script\s+)?Compilation error\b", re.IGNORECASE),
+    re.compile(r"\bUnresolved reference(?::|\s+')", re.IGNORECASE),
+    re.compile(r"\bCould not compile (?:build|settings|initialization) (?:file|script)\b", re.IGNORECASE),
+    re.compile(r"\berror: (?:cannot find symbol|incompatible types)\b"),
+    re.compile(r"\bMissing classes detected while running R8\b", re.IGNORECASE),
+    re.compile(r"\bcom\.android\.tools\.r8\.(?:CompilationFailedException|AbortException|internal\.\w*Exception)\b"),
+    re.compile(r"(?m)^ERROR:\s*R8\b"),
+    re.compile(r"\bR8\s+(?:compilation|shrinking|minification)\s+failed\b", re.IGNORECASE),
+    re.compile(r"\bAndroid resource linking failed\b", re.IGNORECASE),
+    re.compile(r"\bProGuard\b.*\b(?:error|failed)\b", re.IGNORECASE),
+    re.compile(r"\b(?:Keystore|keystore)\b.*\b(?:not found|incorrect|tampered|corrupt|invalid|failed)\b"),
+    re.compile(r"\bFailed to read key\b", re.IGNORECASE),
+    re.compile(r"\b(?:apksigner|zipalign)\b.*\b(?:failed|error)\b", re.IGNORECASE),
+    re.compile(r"\bSigningConfig\b"),
+    re.compile(r"\bThere were failing tests\b", re.IGNORECASE),
+    re.compile(r"\bLint found errors in the project\b", re.IGNORECASE),
+    re.compile(r"\berror\[E\d{4}\]:"),
+    re.compile(
+        r"Execution failed for task '[^']*:(?:minify\w*WithR8|validateSigning\w*|package\w*|sign\w*)'\.\s*\n>\s*(?!Could not resolve)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bOutOfMemoryError\b"),
+    re.compile(r"\bGC overhead limit exceeded\b", re.IGNORECASE),
+    re.compile(r"\bJVM heap space is exhausted\b", re.IGNORECASE),
+    re.compile(r"\bNo space left on device\b", re.IGNORECASE),
+    re.compile(r"\bPKIX path building failed\b", re.IGNORECASE),
+    re.compile(r"\bunable to find valid certification path\b", re.IGNORECASE),
+    re.compile(r"\bplugin dependency must include a version number\b", re.IGNORECASE),
+    re.compile(r"\bInvalid plugin request\b", re.IGNORECASE),
+    re.compile(r"\bPlugin with id '[^']+' not found\b", re.IGNORECASE),
+)
+
+_GRADLE_RESOLUTION_CONTEXT_PATTERNS = (
+    re.compile(r"\bcould not resolve plugin artifact\b", re.IGNORECASE),
+    re.compile(r"\bwas not found in any of the following sources\b", re.IGNORECASE),
+    re.compile(r"\bCould not resolve all (?:files|artifacts|dependencies) for configuration\b", re.IGNORECASE),
+    re.compile(r"\bCould not resolve\s+\S+:\S+", re.IGNORECASE),
+    re.compile(r"\bCould not (?:GET|HEAD)\s+['\"]?https?://", re.IGNORECASE),
+    re.compile(r"\bCould not get resource\s+['\"]?https?://", re.IGNORECASE),
+    re.compile(r"\b(?:Could not|Failed to) download\b", re.IGNORECASE),
+    re.compile(r"\bDownloading https://services\.gradle\.org/distributions/", re.IGNORECASE),
+)
+
+_GRADLE_TRANSIENT_NETWORK_PATTERNS = (
+    re.compile(r"\bReceived status code (?:408|429|5\d\d)\b", re.IGNORECASE),
+    re.compile(r"\bServer returned HTTP response code:\s*(?:408|429|5\d\d)\b", re.IGNORECASE),
+    re.compile(r"\bHTTP(?:/\d(?:\.\d)?)?\s+(?:408|429|5\d\d)\b"),
+    re.compile(r"\bRead timed out\b", re.IGNORECASE),
+    re.compile(r"\bConnect(?:ion)? timed out\b", re.IGNORECASE),
+    re.compile(r"\bSocketTimeoutException\b"),
+    re.compile(r"\bConnection reset\b", re.IGNORECASE),
+    re.compile(r"\bConnection refused\b", re.IGNORECASE),
+    re.compile(r"\bRemote host (?:closed connection|terminated the handshake)\b", re.IGNORECASE),
+    re.compile(r"\bNoHttpResponseException\b"),
+    re.compile(r"\bPremature end of Content-Length\b", re.IGNORECASE),
+    re.compile(r"\bTruncatedChunkException\b"),
+    re.compile(r"\bUnexpected end of file from server\b", re.IGNORECASE),
+    re.compile(r"\bUnknownHostException\b"),
+    re.compile(r"\bTemporary failure in name resolution\b", re.IGNORECASE),
+    re.compile(r"\bSSL(?:Handshake)?Exception\b"),
+)
+
+_GRADLE_PLUGIN_NOT_FOUND_PATTERN = re.compile(
+    r"\bwas not found in any of the following sources\b", re.IGNORECASE
+)
+_GRADLE_PLUGIN_ARTIFACT_PATTERN = re.compile(
+    r"\bcould not resolve plugin artifact\b", re.IGNORECASE
+)
+_GRADLE_PERMANENT_RESOLUTION_PATTERNS = (
+    re.compile(r"\bReceived status code (?!408\b|429\b)4\d\d\b", re.IGNORECASE),
+    re.compile(r"\bServer returned HTTP response code:\s*(?!408\b|429\b)4\d\d\b", re.IGNORECASE),
+    re.compile(r"\bHTTP(?:/\d(?:\.\d)?)?\s+(?!408\b|429\b)4\d\d\b"),
+    re.compile(r"\bModuleVersionNotFoundException\b"),
+    re.compile(r"\bCould not find\s+[^\s]+:[^\s]+:[^\s]+", re.IGNORECASE),
+)
+
+
+def run_tee(args, cwd=None, env=None):
+    """Run args, streaming combined stdout/stderr live while capturing it for inspection."""
+    chunks = []
+    proc = subprocess.Popen(
+        args,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        errors="replace",
+    )
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            chunks.append(line)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+    returncode = proc.wait()
+    output = "".join(chunks)
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, args, output=output)
+    return output
+
 
 def run(args, cwd=None, capture=False, env=None):
+    """Run args; capture=True returns stdout, capture='tee' streams and captures combined output."""
+    if capture == "tee":
+        return run_tee(args, cwd=cwd, env=env)
     return subprocess.run(args, cwd=cwd, env=env, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
+
+
+def _error_output(error):
+    parts = []
+    for value in (error.output, error.stderr):
+        if isinstance(value, bytes):
+            parts.append(value.decode("utf-8", errors="replace"))
+        elif isinstance(value, str):
+            parts.append(value)
+    return "\n".join(part for part in parts if part)
+
+
+def is_transient_gradle_resolution_failure(output):
+    """Return True only when Gradle failed on a transient plugin/dependency repository error."""
+    if not output or not output.strip():
+        return False
+    if any(pattern.search(output) for pattern in _GRADLE_NON_RETRYABLE_PATTERNS):
+        return False
+    has_context = any(pattern.search(output) for pattern in _GRADLE_RESOLUTION_CONTEXT_PATTERNS)
+    if has_context and any(pattern.search(output) for pattern in _GRADLE_TRANSIENT_NETWORK_PATTERNS):
+        return True
+    # Gradle's default plugin-repository summary omits underlying HTTP details; retry a
+    # plugin-marker artifact failure only when no permanent 4xx/NotFound cause is present.
+    if (_GRADLE_PLUGIN_NOT_FOUND_PATTERN.search(output)
+            and _GRADLE_PLUGIN_ARTIFACT_PATTERN.search(output)
+            and not any(pattern.search(output) for pattern in _GRADLE_PERMANENT_RESOLUTION_PATTERNS)):
+        return True
+    return False
+
+
+def run_gradle(args, cwd=None, env=None, max_attempts=GRADLE_MAX_ATTEMPTS,
+               backoff_seconds=GRADLE_RETRY_BACKOFF_SECONDS, runner=None, sleep=None):
+    """Run Gradle with bounded retries for transient plugin/dependency resolution failures."""
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+    execute = run if runner is None else runner
+    pause = time.sleep if sleep is None else sleep
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return execute(args, cwd, capture="tee", env=env)
+        except subprocess.CalledProcessError as error:
+            output = _error_output(error)
+            if attempt >= max_attempts or not is_transient_gradle_resolution_failure(output):
+                raise
+            delay = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)] if backoff_seconds else 0
+            print(
+                f"Transient Gradle plugin/dependency resolution failure "
+                f"(attempt {attempt}/{max_attempts}); retrying in {delay}s",
+                file=sys.stderr,
+                flush=True,
+            )
+            if delay > 0:
+                pause(delay)
 
 
 def atomic_json(path, value):
@@ -174,12 +354,13 @@ def build(config, checkout, sha, directory, name=None, release_only=False, chann
                     [":core:hub:test", ":feature:settings:testDebugUnitTest",
                      ":feature:agents:testDebugUnitTest", ":platform:notify:testDebugUnitTest",
                      ":app:assembleRelease"])
-    run(["./gradlew", "--no-daemon", "--console=plain",
-         "-PpersonaApplicationId=" + config["application_id"],
-         f"-PpersonaVersionCode={code}", "-PpersonaVersionName=" + name,
-         # The About page shows the commit this APK is built from: the checkout's full sha, passed explicitly.
-         "-PpersonaBuildCommit=" + sha,
-         *gradle_tasks], checkout / "android", env=env)
+    run_gradle(["./gradlew", "--no-daemon", "--console=plain",
+                *GRADLE_NETWORK_ARGS,
+                "-PpersonaApplicationId=" + config["application_id"],
+                f"-PpersonaVersionCode={code}", "-PpersonaVersionName=" + name,
+                # The About page shows the commit this APK is built from: the checkout's full sha, passed explicitly.
+                "-PpersonaBuildCommit=" + sha,
+                *gradle_tasks], checkout / "android", env=env)
     apk = outputs / "apk/release/app-release-unsigned.apk"
     # R8 keeps only what code references; stop before signing when it dropped something reached by name.
     run(["python3", "scripts/release/check_android_shrink.py", str(apk), str(outputs / "mapping/release")],
