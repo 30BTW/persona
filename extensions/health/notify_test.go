@@ -32,7 +32,7 @@ func TestHubReminderNotifierUsesOccurrenceAndThreeQuickActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notifier := &hubReminderNotifier{client: client, locale: "en"}
+	notifier := &hubReminderNotifier{client: client, locale: "en", offers: (*ext.Init)(nil).On}
 	result, err := notifier.SendWaterReminder(context.Background(), intake.ReminderNotification{
 		OccurrenceID: "water-1", OccurrenceRef: "occurrence-ref", Title: "Time for water", Body: "Drink",
 	})
@@ -53,7 +53,14 @@ func TestHubReminderNotifierUsesOccurrenceAndThreeQuickActions(t *testing.T) {
 		quickReminderLog:    quickReminderLog,
 		quickReminderSnooze: quickReminderSnooze,
 	}
-	for _, action := range received.Actions {
+	notifier.offers = func(_, id string) bool { return id != quickReminderSnooze }
+	all := received.Actions
+	received = ext.NotifyRequest{}
+	if _, err := notifier.SendWaterReminder(context.Background(), intake.ReminderNotification{OccurrenceID: "water-2"}); err != nil ||
+		len(received.Actions) != 2 {
+		t.Fatalf("a reminder offers a button that is switched off: %+v, %v", received.Actions, err)
+	}
+	for _, action := range all {
 		if action.Quick == nil || action.Quick.OccurrenceRef != "occurrence-ref" ||
 			action.Quick.Shortcut != want[action.Quick.Shortcut] || action.Title == "" {
 			t.Fatalf("bad quick action: %+v", action)
@@ -87,7 +94,7 @@ func TestHealthLocationAcceptsOffsetsAndFailsClosed(t *testing.T) {
 	}
 }
 
-func TestRuntimeEligibilityRequiresFullActiveInventory(t *testing.T) {
+func TestRuntimeEligibilityRequiresRecordsAndOwner(t *testing.T) {
 	params := wire.InitializeParams{
 		Hub: wire.HubInfo{
 			OwnerRef: "owner", InstallationRef: "installation",
@@ -98,7 +105,7 @@ func TestRuntimeEligibilityRequiresFullActiveInventory(t *testing.T) {
 	init := &ext.Init{InitializeParams: params}
 	hub := &ext.Hub{}
 	if !healthRuntimeEligible(init, hub) {
-		t.Fatal("complete record and contribution inventory should qualify")
+		t.Fatal("complete record inventory should qualify")
 	}
 	missing := params
 	missing.Granted.Storage = &wire.StoragePermission{Records: []string{"entries"}}
@@ -108,8 +115,8 @@ func TestRuntimeEligibilityRequiresFullActiveInventory(t *testing.T) {
 	inactiveParams := params
 	inactiveParams.Active = map[string][]string{"shortcuts": {quickTell}}
 	inactive := &ext.Init{InitializeParams: inactiveParams}
-	if healthRuntimeEligible(inactive, hub) {
-		t.Fatal("inactive required shortcuts must not qualify")
+	if !healthRuntimeEligible(inactive, hub) {
+		t.Fatal("switching some features off stopped the reminders and the Tell delivery")
 	}
 	noBinding := params
 	noBinding.Hub.OwnerRef = ""

@@ -173,7 +173,7 @@ func TestClaimedModuleSwitchControlsEnablementWithoutRevokingMatch(t *testing.T)
 	}
 }
 
-func TestClaimedInstallationDisabledRecordOrContributionDoesNotRevokeMatch(t *testing.T) {
+func TestClaimedInstallationSwitchesDoNotRevokeMatch(t *testing.T) {
 	p := claimedTestExtension(t)
 	contract := claimedTestContract(p)
 	target := claimedTestTarget(p, contract)
@@ -188,8 +188,8 @@ func TestClaimedInstallationDisabledRecordOrContributionDoesNotRevokeMatch(t *te
 	target = claimedTestTarget(p, contract)
 	p.Manifest = p.Full.Without(contract.RequiredContributions[:1])
 	matched, enabled = claimedInstallationMatches(p, target.SpaceID, true, target, modapi.PackageEvidence{}, contract, true)
-	if !matched || enabled {
-		t.Fatalf("disabled contribution: matched=%v enabled=%v", matched, enabled)
+	if !matched || !enabled {
+		t.Fatalf("one contribution switched off: matched=%v enabled=%v", matched, enabled)
 	}
 }
 

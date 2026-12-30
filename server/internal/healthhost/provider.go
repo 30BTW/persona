@@ -17,7 +17,8 @@ type ProviderIdentity = modapi.InstallationIdentity
 type Provider = modapi.InstallationProvider
 
 // ProviderStatus is the authority and current selection snapshot. Matched covers provenance, stable space,
-// generation, grants and required contributions; Enabled covers the owner's switches; Active is process readiness.
+// generation, grants and required contributions; Enabled covers the installation's and the module's
+// switches; Active is process readiness.
 type ProviderStatus = modapi.InstallationProviderStatus
 
 // ProviderSource is the Manager's generic module-installation status seam.

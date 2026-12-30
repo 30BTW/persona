@@ -819,7 +819,7 @@ A `401` written by the Hub's own credential-auth layer also carries `X-Persona-A
 
 `delivered` is `none` / `unknown` / `yes`; absent does not mean not executed. In particular, a plain timeout never gets a made-up `none`. Absent `retryable` does not mean automatic retry is OK either. Node 409 details stay flat (e.g. `draft`, `clearable`) and are not wrapped in a new `data`.
 
-When a hub call to a computer fails with 5xx (or a computer-specific mode refusal), the error body also includes optional `user_message` (a localized plain-language sentence naming the computer, what went wrong, and what the user can do) and optional `machine_name` (the computer's display name when known). Existing fields (`error`, `code`, `detail`, `retryable`, `delivered`) remain unchanged so older clients keep working, while newer clients prefer `user_message` over generic HTTP 5xx copy and show HTTP status / `X-Request-Id` as secondary detail.
+When a hub call to a computer fails with 5xx (or a computer-specific mode refusal), the error body also includes optional `user_message` (a localized plain-language sentence naming the computer, what went wrong, and what the user can do) and optional `machine_name` (the computer's display name when known). Existing fields (`error`, `code`, `detail`, `retryable`, `delivered`) remain unchanged so older clients keep working, while newer clients prefer `user_message` over generic HTTP 5xx copy and show HTTP status / `X-Request-Id` as secondary detail. An extension page's 502 `plugin_failed` has `user_message` too when the extension refused with `permission_denied` or `unavailable` (`docs/extensions/extensions.md`, "Declarative UI").
 
 | code | Typical HTTP status | Meaning |
 | --- | --- | --- |

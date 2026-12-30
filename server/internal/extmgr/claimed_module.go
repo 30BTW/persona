@@ -128,14 +128,8 @@ func claimedInstallationMatches(p *extension.Extension, spaceID modapi.StorageSp
 		(evidence.PackageDigest != "" && evidence.PackageDigest != p.Record.PackageDigest) {
 		return false, false
 	}
-	enabled = p.Record.Enabled && moduleOn
-	for _, required := range contract.RequiredContributions {
-		point, id, _ := strings.Cut(required, "/")
-		if p.Manifest == nil || !slices.Contains(p.Manifest.Items(point), id) {
-			enabled = false
-		}
-	}
-	return true, enabled
+	// One contribution the owner switched off is not offered (p.Manifest leaves it out); it does not stop the module.
+	return true, p.Record.Enabled && moduleOn
 }
 
 // claimedInstallationInvariants verifies the stable identity, provenance, grant and contribution facts that must

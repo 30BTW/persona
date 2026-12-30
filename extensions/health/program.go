@@ -73,6 +73,7 @@ type service struct {
 	location  *time.Location
 
 	accessProvided bool
+	init           *ext.Init // which contributions are on, for this run
 	quickKnown     bool
 	quickSupported bool
 
@@ -216,7 +217,7 @@ func (svc *service) initializeFeatures(_ context.Context, init *ext.Init, hub *e
 	notifyGranted := init != nil && slices.Contains(init.Granted.Hub, "notify")
 	if notifier == nil && notifyGranted {
 		if client, err := init.HubHTTPClient(); err == nil {
-			notifier = &hubReminderNotifier{client: client, locale: locale}
+			notifier = &hubReminderNotifier{client: client, locale: locale, offers: svc.offers}
 		}
 	}
 
@@ -353,6 +354,7 @@ func (svc *service) initializeFeatures(_ context.Context, init *ext.Init, hub *e
 	svc.mu.Lock()
 	svc.hubLocale = locale
 	svc.location = location
+	svc.init = init
 	svc.quickKnown = init != nil
 	svc.quickSupported = quickCapabilitySupported(capabilities)
 	svc.mu.Unlock()

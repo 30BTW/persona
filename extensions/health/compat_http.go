@@ -61,10 +61,10 @@ func (svc *service) compatHTTP() http.Handler {
 	mux.HandleFunc("POST "+compatIntakePath, svc.compatPostIntake)
 	mux.HandleFunc("DELETE "+compatIntakePath+"/{id}", svc.compatDeleteIntake)
 	mux.HandleFunc("GET "+compatChangesPath, svc.compatIntakeChanges)
-	mux.HandleFunc("POST "+compatUIPath, svc.compatIntakeUI)
+	mux.HandleFunc("POST "+compatUIPath, svc.compatWhenOn("ui", homeUI, svc.compatIntakeUI))
 	mux.HandleFunc("POST "+compatImportPath, svc.compatImportWater)
 	mux.HandleFunc("POST "+compatReminderPath, svc.compatWaterReminder)
-	mux.HandleFunc("POST "+compatTellPath, svc.compatTell)
+	mux.HandleFunc("POST "+compatTellPath, svc.compatWhenOn("shortcuts", quickTell, svc.compatTell))
 	mux.HandleFunc("POST "+compatWorkoutsPath, svc.compatWorkout)
 	mux.HandleFunc("GET "+compatWorkoutIDPath, svc.compatWorkoutReceipt)
 	mux.HandleFunc("GET "+compatMediaPath, svc.compatMedia)
@@ -83,6 +83,17 @@ func (svc *service) compatHTTP() http.Handler {
 		}
 		admitted.ServeHTTP(w, r)
 	})
+}
+
+// compatWhenOn serves an older entry only while the contribution that does the same is on.
+func (svc *service) compatWhenOn(point, id string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !svc.offers(point, id) {
+			compatWriteError(w, http.StatusServiceUnavailable, "unavailable", compatMessage(svc.compatLanguage(r), "compat.error.unavailable"))
+			return
+		}
+		next(w, r)
+	}
 }
 
 func compatWriteJSON(w http.ResponseWriter, status int, value any) {
@@ -518,6 +529,10 @@ func (svc *service) compatWaterReminder(w http.ResponseWriter, r *http.Request) 
 		strings.ContainsAny(req.Reminder, "\x00\r\n") ||
 		req.Action != string(intake.ReminderDrink) && req.Action != string(intake.ReminderLog) && req.Action != string(intake.ReminderSnooze) {
 		compatWriteError(w, http.StatusBadRequest, "invalid_reminder", compatMessage(lang, "compat.error.reminder"))
+		return
+	}
+	if !svc.offers("shortcuts", "reminder_"+req.Action) {
+		compatWriteError(w, http.StatusServiceUnavailable, "unavailable", compatMessage(lang, "compat.error.unavailable"))
 		return
 	}
 	amount := req.Amount

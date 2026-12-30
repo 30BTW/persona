@@ -487,8 +487,8 @@ func putNodePackage(ctx context.Context, m *Machine, prog proto.PluginNodeProgra
 	return m.call(ctx, "plugin.node.put.commit", map[string]string{"upload_id": begun.UploadID}, nil)
 }
 
-// nodeInit is the initialize p's program on a computer gets: the configuration, and only the secrets its manifest
-// sends to computers (node.secrets); no hub token (no hub_api on computers, plan "Decisions").
+// nodeInit is the initialize p's program on a computer gets: the configuration, only the secrets its manifest sends to
+// computers (node.secrets), no hub token (no hub_api there, plan "Decisions") and no Active: {} would say none is on.
 func (ps *extensions) nodeInit(ctx context.Context, p *extension.Extension) (json.RawMessage, error) {
 	live := ps.reg.SnapshotExact(p.Record.ID)
 	stored, err := ps.reg.Secrets(ctx, p.Record.ID)
@@ -510,8 +510,7 @@ func (ps *extensions) nodeInit(ctx context.Context, p *extension.Extension) (jso
 		return nil, err
 	}
 	params := extension.InitializeParams{Hub: extension.HubInfo{ExtensionPoints: extension.PointVersions(), Capabilities: extension.HubCapabilities()},
-		Extension: extension.ExtensionInfo{ID: p.Record.ID, Version: p.Record.Version}, Config: ps.reg.Config(p), Secrets: secrets,
-		Active: map[string][]string{}}
+		Extension: extension.ExtensionInfo{ID: p.Record.ID, Version: p.Record.Version}, Config: ps.reg.Config(p), Secrets: secrets}
 	if ps.h != nil {
 		params.Hub.Build = ps.h.build.Number
 		params.Hub.Timezone = ps.h.userWireTZName()

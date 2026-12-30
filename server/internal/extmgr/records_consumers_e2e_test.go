@@ -3,6 +3,10 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +20,9 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/healthhost"
+	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // These are the D2 release gates from the formal top-level Program binaries:
@@ -277,4 +284,120 @@ func cleanupRecordConsumerRows(ctx context.Context, database *db.DB, id string) 
 		}
 		return nil
 	})
+}
+
+// TestClaimedHealthWithOneFeatureOff drives the real write gate of a claimed Health: a feature that is off stops alone.
+func TestClaimedHealthWithOneFeatureOff(t *testing.T) {
+	h, ctx, key := newRecordConsumerHarness(t, "health", "../../../extensions/health"), t.Context(), newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	h.manager.extensions.markets = markets{loaded: true, byID: map[string]*marketState{"official": {rec: extension.MarketRecord{ID: "official", Spec: "github:example/plugins"}}}}
+	p := h.manager.extensions.reg.SnapshotExact("health")
+	row, root, contract := p.Record, t.TempDir(), healthhost.ClaimedModule(nil).Contract()
+	row.Origin, row.MarketKey, row.PackageDigest, row.GrantedDigest = extension.MarketOrigin("official", "health"), key.text, "sha256:package", extension.Digest(p.Full)
+	dir, reg := filepath.Join(root, "installed", row.StorageKey(), row.Version), extension.NewRegistry(root, h.database, nil, 0)
+	if err := errors.Join(h.database.PutExtension(ctx, row), os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, extension.ManifestFile), row.Manifest, 0o644), reg.Load(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	h.manager.extensions.reg = reg
+	run := func() { // the program as the registry has it now
+		h.restart()
+		if _, err := h.render("home", ""); err != nil {
+			t.Fatal(err)
+		}
+		p = reg.SnapshotExact("health")
+		rt := h.manager.extensions.runtimeAt("health")
+		rt.recallNotBefore, rt.recordUpdatedAt = p.Record.InstalledAt, p.Record.UpdatedAt
+	}
+	run()
+	space, _, err := h.database.ExtensionStorageSpaceID(ctx, row.StorageKey(), row.InstalledAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := claimedTestTarget(p, contract)
+	target.SpaceID = modapi.StorageSpaceID(space)
+	h.manager.opts.ClaimedModule = &testClaimedPolicy{contract: contract, ownership: modapi.ModuleOwnership{State: modapi.ModuleOwnershipClaimed, Epoch: 3,
+		Target: target, Evidence: modapi.PackageEvidence{PackageDigest: row.PackageDigest}}}
+	module := func(set moduleswitch.Set) { h.manager.moduleSwitch.Store(&set) }
+	write := func(action string) bool { // whether the archive's switch was stored
+		view, before := &wire.View{}, h.highSeq("archive_settings")
+		if view, err = h.render("home", `{"page":"archive"}`); err == nil {
+			_, err = h.action("home", view.State, action, nil)
+		}
+		return err == nil && h.highSeq("archive_settings") > before
+	}
+	press := func(id string, request wire.QuickRequest) (*wire.QuickResult, error) {
+		quick := withPrincipal(ctx, principal{ID: "watch-1", Hub: "hub-1", Role: roleAnswer})
+		answer, err := h.manager.shortcutCall(quick, "health", id, wire.ShortcutRequest{Quick: &request})
+		return answer.Quick, err
+	}
+
+	module(moduleswitch.Off("health"))
+	if write("settings.enable") {
+		t.Fatal("Health wrote while its own switch is off")
+	}
+	module(moduleswitch.Set{})
+	if !write("settings.enable") {
+		t.Fatalf("everything on: %v", err)
+	}
+	if !h.manager.moduleCallAllowed(ctx, p, false) || h.manager.moduleCallAllowed(ctx, p, true) {
+		t.Fatal("a call that is not the running program's must be refused, and only that")
+	}
+	if err := reg.SetContribution(ctx, "health", "shortcuts", "water_today", false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if _, err := press("water_today", wire.QuickRequest{Mode: wire.QuickModeSnapshot}); !errors.Is(err, errNoShortcut) {
+		t.Fatalf("the feature that is off answered: %v", err)
+	}
+	drink := wire.QuickRequest{Mode: wire.QuickModePrepare, OperationID: "operation-drink", Input: &wire.QuickInput{OptionID: "cup"}}
+	ready, err := press("water_drink", drink)
+	if err == nil {
+		_, err = press("water_drink", wire.QuickRequest{Mode: wire.QuickModeExecute, OperationID: drink.OperationID, Ticket: ready.Ticket.Token})
+	}
+	if err != nil || h.recordCount("entries") != 1 {
+		t.Fatalf("water_drink stopped with water_today: %v", err)
+	}
+	if !write("settings.disable") {
+		t.Fatalf("the archive stopped with water_today: %v", err)
+	}
+	if err := reg.SetContribution(ctx, "health", "shortcuts", "water_today", true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if _, err := press("water_today", wire.QuickRequest{Mode: wire.QuickModeSnapshot}); err != nil {
+		t.Fatalf("water_today after it is switched on again: %v", err)
+	}
+
+	for _, feature := range contract.RequiredContributions { // all eight: the program is told that nothing is on
+		point, item, _ := strings.Cut(feature, "/")
+		if err := reg.SetContribution(ctx, "health", point, item, false, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	for _, older := range [][3]string{{"intake/ui", `{}`, "503"}, {"tell", `{"client_id":"client-all-off","text":"hello"}`, "503"},
+		{"water/reminder", `{"reminder":"r-1","action":"drink"}`, "503"}, {"water/reminder", `{"reminder":"r-1","action":"log","amount":"200"}`, "503"},
+		{"water/reminder", `{"reminder":"r-1","action":"snooze"}`, "503"}, {"intake", "", "200"}} {
+		method := http.MethodPost
+		if older[1] == "" {
+			method = http.MethodGet
+		}
+		req, err := http.NewRequestWithContext(ctx, method, "http://health.invalid/__health_compat/v1/assistant/health/"+older[0], strings.NewReader(older[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Persona-Health-Compat", "1")
+		answer, err := h.proc.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(answer.Body)
+		_ = answer.Body.Close()
+		if fmt.Sprint(answer.StatusCode) != older[2] || older[2] == "503" && !strings.Contains(string(body), `"unavailable"`) {
+			t.Errorf("everything off: %s %s = %d %s", older[0], older[1], answer.StatusCode, body)
+		}
+	}
+	if !write("settings.enable") {
+		t.Fatalf("the archive stopped with everything off: %v", err)
+	}
 }

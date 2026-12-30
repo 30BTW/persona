@@ -96,8 +96,9 @@ type InitializeParams struct {
 	Secrets map[string]string `json:"secrets,omitempty"`
 	// Granted are the permissions the user accepted.
 	Granted Permissions `json:"granted"`
-	// Active are the contributions this run is for, by extension point (a switched-off connector is not in it).
-	Active map[string][]string `json:"active,omitempty"`
+	// Active are the contributions this run is for, by extension point (a switched-off connector is not in it). Empty is
+	// sent as {}: nothing is on. A program takes one it is not sent (nil) for a hub that does not say, and has all on.
+	Active map[string][]string `json:"active,omitzero"`
 	// ContributionsToMe are the other extensions' contributions to the points it exports (docs/extensions/extensions.md "Exported extension points"),
 	// by point id; the event extension.contributions_changed says them again when they change.
 	ContributionsToMe map[string][]ExportedContribution `json:"contributions_to_me,omitempty"`

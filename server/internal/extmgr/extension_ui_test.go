@@ -116,6 +116,8 @@ func serveUIExtensionForTest() {
 		case method == "action" && p.Action == "badge":
 			_ = hub.Notify("ui.badge", map[string]any{"contribution": "nav", "text": p.Values["n"], "tone": "danger"})
 			return map[string]any{"toast": "ok"}, nil
+		case strings.HasPrefix(p.Action, "fail:"): // fails with this code; none: a program's bare error
+			return nil, &rpc.Error{Code: strings.TrimPrefix(p.Action, "fail:"), Message: c.State}
 		case p.Contribution == "nav":
 			said := fmt.Sprintf("%s %s %s %s %s v%d", c.Placement, c.Size, c.TZ, c.Locale, c.Platform, c.UIVersion)
 			return map[string]any{"refresh_after": 5, "sections": []any{map[string]any{"items": []any{

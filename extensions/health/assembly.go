@@ -25,16 +25,6 @@ var healthRequiredRecords = []string{
 	"devices_tells", "devices_clients", "devices_workouts", "devices_workout_parts",
 }
 
-var healthRequiredContributions = []struct {
-	point string
-	id    string
-}{
-	{"ui", homeUI},
-	{"shortcuts", quickWaterToday}, {"shortcuts", quickWaterDrink}, {"shortcuts", quickWaterAmount},
-	{"shortcuts", quickTell}, {"shortcuts", quickReminderDrink}, {"shortcuts", quickReminderLog},
-	{"shortcuts", quickReminderSnooze},
-}
-
 func (svc *service) initialize(ctx context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	svc.lifecycleMu.Lock()
 	defer svc.lifecycleMu.Unlock()
@@ -132,15 +122,15 @@ func healthRuntimeEligible(init *ext.Init, hub *ext.Hub) bool {
 		init.Granted.Storage == nil || !slices.Contains(init.Hub.Capabilities, wire.HubCapabilityStorageRecords) {
 		return false
 	}
-	if !hasRecordCollections(init.Granted.Storage, healthRequiredRecords...) {
-		return false
-	}
-	for _, required := range healthRequiredContributions {
-		if !init.On(required.point, required.id) {
-			return false
-		}
-	}
-	return true
+	return hasRecordCollections(init.Granted.Storage, healthRequiredRecords...)
+}
+
+// offers reports whether the owner left this one contribution on. The hub refuses its own entry when it is off; the
+// older entries that do the same ask here.
+func (svc *service) offers(point, id string) bool {
+	svc.mu.RLock()
+	defer svc.mu.RUnlock()
+	return svc.init.On(point, id)
 }
 
 // qualifyAndStart waits until the host's write-admission gate recognizes this

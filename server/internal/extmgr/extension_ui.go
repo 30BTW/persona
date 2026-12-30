@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/programerr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -495,13 +496,12 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		var out json.RawMessage
 		if err := hp.proc.Call(cctx, method, params, &out); err != nil {
 			var re *rpc.Error
-			if errors.As(err, &re) {
-				if re.Code == extension.CodeUnsupported {
-					return res, errUnsupportedGateway
-				}
-				return res, errors.New(re.Message)
+			if errors.As(err, &re) && re.Code == extension.CodeUnsupported {
+				return res, errUnsupportedGateway
 			}
-			return res, err
+			failed, code := programerr.Mark(err)
+			h.extensions.logf("extension %s: %s of %s failed: %s", id, method, uiID, code)
+			return res, failed
 		}
 		fit := func(v *extension.View) error {
 			dropped, err := extension.FitForExtension(v, slot, params.UIVersion, id, unsupported, h.uiFallbackLang(ctx, params.Locale))

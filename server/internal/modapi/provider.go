@@ -84,7 +84,8 @@ type ClaimedModulePolicy interface {
 
 // InstallationProviderStatus combines persisted module ownership with current installation and runtime facts.
 // Matched means provenance, stable space, generation and required grants all agree; Enabled records the owner's
-// installation, contribution and persisted module-switch choices; Active means the current process generation is ready.
+// installation and persisted module-switch choices, not one contribution's; Active means the current process generation is
+// ready.
 type InstallationProviderStatus struct {
 	Authority string
 	Epoch     int64

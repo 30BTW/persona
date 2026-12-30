@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -16,6 +17,7 @@ import (
 type hubReminderNotifier struct {
 	client *ext.HubHTTPClient
 	locale string
+	offers func(point, id string) bool
 }
 
 var _ intake.ReminderNotifier = (*hubReminderNotifier)(nil)
@@ -36,6 +38,7 @@ func (n *hubReminderNotifier) SendWaterReminder(ctx context.Context, notificatio
 			Shortcut: quickReminderSnooze, OccurrenceRef: notification.OccurrenceRef,
 		}},
 	}
+	actions = slices.DeleteFunc(actions, func(a wire.NotifyAction) bool { return !n.offers("shortcuts", a.ID) })
 	result, err := n.client.SendNotify(ctx, ext.NotifyRequest{
 		OccurrenceKey: wire.NotifyOccurrenceKey("health-water-" + notification.OccurrenceID),
 		Title:         notification.Title,

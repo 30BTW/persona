@@ -850,6 +850,7 @@ go server/internal/extmgr/nodecallback core
 go server/internal/extmgr/outboundhooks core
 go server/internal/extmgr/owneraction core
 go server/internal/extmgr/procdrain core
+go server/internal/extmgr/programerr core
 go server/internal/extmgr/settingspatch core
 go server/internal/extmgr/sourcesubs core
 go server/internal/extmgr/storage core

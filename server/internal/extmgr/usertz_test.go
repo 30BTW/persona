@@ -78,6 +78,9 @@ func TestHubTimezonePublishesOnlyValidatedIANAZones(t *testing.T) {
 		if nodeParams.Hub.Timezone != tc.wantWire {
 			t.Errorf("%q: nodeInit Hub.Timezone = %q, want %q", tc.setting, nodeParams.Hub.Timezone, tc.wantWire)
 		}
+		if strings.Contains(string(nodeRaw), `"active"`) {
+			t.Errorf("%q: nodeInit says which contributions are on, which it does not know: %s", tc.setting, nodeRaw)
+		}
 		if tc.wantWire == "" && strings.Contains(string(nodeRaw), `"timezone"`) {
 			t.Errorf("%q: nodeInit JSON unexpectedly included timezone field: %s", tc.setting, nodeRaw)
 		}

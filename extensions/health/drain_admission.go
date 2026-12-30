@@ -9,13 +9,18 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
+// errHealthDraining answers a model's tool call; people get healthDraining's words.
 var errHealthDraining = &ext.Error{Code: "unavailable", Message: "Health is draining for package replacement"}
+
+func healthDraining(lang string) error {
+	return &ext.Error{Code: errHealthDraining.Code, Message: text(lang, "compat.error.unavailable")}
+}
 
 func (svc *service) admitRender(next func(context.Context, *ext.UIRequest) (*wire.View, error)) func(context.Context, *ext.UIRequest) (*wire.View, error) {
 	return func(ctx context.Context, req *ext.UIRequest) (*wire.View, error) {
 		finish, ok := svc.business.Begin()
 		if !ok {
-			return nil, errHealthDraining
+			return nil, healthDraining(svc.language(req))
 		}
 		defer finish()
 		return next(ctx, req)
@@ -26,7 +31,7 @@ func (svc *service) admitAction(next func(context.Context, *ext.UIRequest) (*wir
 	return func(ctx context.Context, req *ext.UIRequest) (*wire.ActionResult, error) {
 		finish, ok := svc.business.Begin()
 		if !ok {
-			return nil, errHealthDraining
+			return nil, healthDraining(svc.language(req))
 		}
 		defer finish()
 		return next(ctx, req)

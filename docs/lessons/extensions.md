@@ -1,5 +1,27 @@
 # Lessons: extension settings lifecycle
 
+- Two checks of the same requirement must read the same list (#49966). The
+  Health takeover checked what the package declares (`p.Full`), the write
+  gate what is switched on (`p.Manifest`). With one shortcut off, the
+  takeover succeeded and every Health write was refused from then on, while
+  the pages still opened. Replay a takeover with each owner switch off, and
+  change a value for real: pressing Enable twice writes nothing. Before
+  removing such a check, list what only it stopped: the program had a copy
+  that left Tell messages undelivered, and the older HTTP entries had none.
+
+- An error code does not make the message fit for people (#49966). Reporting
+  every failure as a view that cannot be drawn hid a refused write for a
+  whole release, but `invalid` also carries server paths and parser errors.
+  Only `permission_denied` and `unavailable` are shown; write those two for
+  people. Everything else goes to `detail`. Log the code, never the text.
+
+- `omitempty` drops an empty map, and the reader may take a missing one for
+  something else (#49966). With all of Health's features off, the hub sent no
+  `active`, which programs read as a hub that does not say, so everything was
+  on. Use `omitzero` where empty and missing differ, and check every sender:
+  the one for computers passed an empty map that it had never filled, and
+  Messages refuses to start when it is told that its connector is off.
+
 - A seeded sandbox on the second start can belong to a brand new server
   (#38391). Freeze the old manager evidence before the first seed and
   exercise three starts. Compare a direct upgrade with the same database

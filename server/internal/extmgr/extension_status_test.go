@@ -234,8 +234,18 @@ func TestExtensionUILocaleAndDiagnosticsHTTP(t *testing.T) {
 			t.Fatalf("header/body/fallback composition %s: %v", l, fallback)
 		}
 		code, out = extensionLanguageRequest(t, server, h.cfg.Token, l, "POST", "/api/v1/extensions/example-ui/-/ui/broken", `{}`)
-		if code != 502 || out["code"] != "plugin_failed" || out["error"] != i18n.T(l, "extension-status.view_invalid") || out["detail"] == nil {
+		if code != 502 || out["code"] != "plugin_failed" || out["error"] != i18n.T(l, "extension-status.view_invalid") || out["detail"] == nil || out["user_message"] != nil {
 			t.Fatalf("SDK diagnostic: HTTP %d %v", code, out)
+		}
+	}
+	// What the extension says to people, its own diagnostics, and a client that names no language (programerr has the codes).
+	failed := i18n.T(i18n.En, "extension-status.failed")
+	for _, c := range [][5]any{{i18n.En, "fail:permission_denied", "原文", nil, "原文"}, {i18n.En, "fail:unavailable", "原文", nil, "原文"},
+		{i18n.En, "fail:invalid", failed, "原文", nil}, {i18n.En, "fail:internal", failed, "原文", nil}, {i18n.En, "fail:own_code", failed, "原文", nil}, {i18n.En, "fail:", failed, "原文", nil},
+		{i18n.Lang(""), "fail:unavailable", "原文", nil, nil}, {i18n.Lang(""), "fail:invalid", "原文", nil, nil}, {i18n.Lang(""), "fail:", "原文", nil, nil}} {
+		code, out := extensionLanguageRequest(t, server, h.cfg.Token, c[0].(i18n.Lang), "POST", "/api/v1/extensions/example-ui/-/ui/home", fmt.Sprintf(`{"action":%q,"state":"原文"}`, c[1]))
+		if code != 502 || out["code"] != "plugin_failed" || out["error"] != c[2] || out["detail"] != c[3] || out["user_message"] != c[4] {
+			t.Fatalf("%v: HTTP %d %v", c, code, out)
 		}
 	}
 	code, legacy := extensionLanguageRequest(t, server, h.cfg.Token, "", "POST", "/api/v1/extensions/example-ui/-/ui/nav", `{"context":{"locale":"en-US","ui_version":5}}`)

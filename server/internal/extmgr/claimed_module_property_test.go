@@ -1,21 +1,39 @@
 package extmgr
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"pgregory.net/rapid"
 )
 
-// TestClaimedInstallationMatchesRapidProperty mutates one stable identity, provenance, grant, contribution or
-// evidence dimension at a time. The match gate must fail closed for every non-equivalent mutation; only the explicit
-// module switch may change enabled without changing matched.
+// drawContributionsOff switches off any of the contributions the contract requires, all of them included. The package
+// goes on declaring them (p.Full).
+func drawContributionsOff(rt *rapid.T, p *extension.Extension, contract modapi.ClaimedModuleContract) []string {
+	all := rapid.SampledFrom([]bool{false, false, false, true}).Draw(rt, "all-off")
+	var off []string
+	for _, contribution := range contract.RequiredContributions {
+		if rapid.Bool().Draw(rt, contribution+" off") || all {
+			off = append(off, contribution)
+		}
+	}
+	p.Manifest = p.Full.Without(off)
+	return off
+}
+
+// TestClaimedInstallationMatchesRapidProperty mutates one stable identity, provenance or evidence dimension at a time,
+// and independently of it and of each other what the owner switched off, both switches, the declared contributions and
+// the granted records. The match gate must fail closed for every non-equivalent mutation and never for a contribution
+// that is only off; a match can be written to exactly while the extension and the module are on.
 func TestClaimedInstallationMatchesRapidProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		p := claimedTestExtension(t)
 		contract := claimedTestContract(p)
+		contract.RequiredContributions = healthhost.ClaimedModule(nil).Contract().RequiredContributions
 		target := claimedTestTarget(p, contract)
 		// The host resolves the stable space independently from the persisted target; mutating the target must not
 		// also mutate the caller's observed space argument.
@@ -24,14 +42,32 @@ func TestClaimedInstallationMatchesRapidProperty(t *testing.T) {
 		if rapid.Bool().Draw(rt, "empty-evidence") {
 			evidence = modapi.PackageEvidence{}
 		}
-		moduleOn := rapid.Bool().Draw(rt, "module-on")
-		dimension := rapid.SampledFrom([]string{
-			"none", "evidence-version", "evidence-digest", "official", "source", "remote", "problem",
-			"target-extension", "storage-key", "space", "generation", "grant-digest", "record-grant",
-			"contribution",
-		}).Draw(rt, "dimension")
-
+		mostly, seldom := []bool{true, true, true, false}, []bool{false, false, false, true}
+		moduleOn := rapid.SampledFrom(mostly).Draw(rt, "module-on")
+		p.Record.Enabled = rapid.SampledFrom(mostly).Draw(rt, "extension-on")
 		wantMatched := true
+		if rapid.SampledFrom(seldom).Draw(rt, "contribution-missing") {
+			missing := rapid.SampledFrom(contract.RequiredContributions).Draw(rt, "missing-contribution")
+			p.Full = p.Full.Without([]string{missing})
+			p.Record.GrantedDigest = extension.Digest(p.Full) // only the missing contribution is wrong
+			wantMatched = false
+		}
+		if rapid.SampledFrom(seldom).Draw(rt, "grant-missing") {
+			missing := rapid.SampledFrom(contract.RequiredRecords).Draw(rt, "missing-grant")
+			granted := *p.Record.Granted.Storage
+			granted.Records = slices.DeleteFunc(slices.Clone(granted.Records), func(c string) bool { return c == missing })
+			p.Record.Granted.Storage = &granted
+			wantMatched = false
+		}
+		off := drawContributionsOff(rt, p, contract)
+		dimension := "none"
+		if rapid.Bool().Draw(rt, "mutated") {
+			dimension = rapid.SampledFrom([]string{
+				"evidence-version", "evidence-digest", "official", "source", "remote", "problem",
+				"target-extension", "storage-key", "space", "generation", "grant-digest",
+			}).Draw(rt, "dimension")
+		}
+
 		switch dimension {
 		case "evidence-version":
 			evidence.PackageVersion = p.Record.Version + "-wrong"
@@ -65,32 +101,16 @@ func TestClaimedInstallationMatchesRapidProperty(t *testing.T) {
 		case "grant-digest":
 			p.Record.GrantedDigest = "stale-digest"
 			wantMatched = false
-		case "record-grant":
-			granted := *p.Record.Granted.Storage
-			granted.Records = nil
-			for _, collection := range p.Record.Granted.Storage.Records {
-				if collection != contract.RequiredRecords[0] {
-					granted.Records = append(granted.Records, collection)
-				}
-			}
-			p.Record.Granted.Storage = &granted
-			wantMatched = false
-		case "contribution":
-			point, _, _ := strings.Cut(contract.RequiredContributions[0], "/")
-			p.Full.Contributes[point] = []byte(`[]`)
-			wantMatched = false
 		}
 
 		matched, enabled := claimedInstallationMatches(p, spaceID, dimension != "official", target,
 			evidence, contract, moduleOn)
 		if matched != wantMatched {
-			rt.Fatalf("dimension=%s matched=%v, want %v", dimension, matched, wantMatched)
+			rt.Fatalf("dimension=%s off=%v matched=%v, want %v", dimension, off, matched, wantMatched)
 		}
-		if matched && enabled != moduleOn {
-			rt.Fatalf("module switch=%v enabled=%v for dimension=%s", moduleOn, enabled, dimension)
-		}
-		if !matched && enabled {
-			rt.Fatalf("invalid installation was reported enabled for dimension=%s", dimension)
+		if want := wantMatched && p.Record.Enabled && moduleOn; enabled != want {
+			rt.Fatalf("dimension=%s off=%v extension=%v module=%v enabled=%v, want %v",
+				dimension, off, p.Record.Enabled, moduleOn, enabled, want)
 		}
 	})
 }
@@ -130,6 +150,7 @@ func TestClaimedEvidenceRefreshRapidAdmission(t *testing.T) {
 			policy.ownership.Evidence.PackageDigest = "sha256:package-old"
 		}
 
+		off := drawContributionsOff(rt, p, policy.contract) // an upgrade keeps what the owner switched off
 		dimension := rapid.SampledFrom([]string{
 			"valid", "target-extension", "storage-key", "space", "generation", "grant-digest",
 			"record-grant", "contribution", "source", "remote", "problem",
@@ -177,8 +198,8 @@ func TestClaimedEvidenceRefreshRapidAdmission(t *testing.T) {
 
 		h.refreshClaimedModuleEvidenceAfterUpgrade(t.Context(), p, "rapid property")
 		if got := len(policy.refreshed); got != map[bool]int{true: 1, false: 0}[wantRefresh] {
-			rt.Fatalf("state=%s epoch=%d evidence=%s dimension=%s refresh calls=%d want=%v",
-				authorityState, policy.ownership.Epoch, evidenceMode, dimension, got, wantRefresh)
+			rt.Fatalf("state=%s epoch=%d evidence=%s dimension=%s off=%v refresh calls=%d want=%v",
+				authorityState, policy.ownership.Epoch, evidenceMode, dimension, off, got, wantRefresh)
 		}
 		if wantRefresh {
 			refresh := policy.refreshed[0]

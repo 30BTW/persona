@@ -31,8 +31,7 @@ legacy `LEGACY` writer. Publication and cutover remain separate explicit steps.
 
 ## Runtime lifecycle
 
-The root starts resident work only after the required contributions and record
-inventory are active and a host-guarded, check-only record commit proves that
+The root starts resident work only after the record inventory is granted and a host-guarded, check-only record commit proves that
 this live runtime is admitted. Each assembly has at most one Intake reminder
 loop and one Tell delivery loop. `drain` stops admitting new rounds and asks the
 current generation to finish its in-flight durable operation; `status` reports
