@@ -7,7 +7,11 @@
 // flight and the hub's answer, and a waiting join across a reload (localStorage), since no recording lists it anywhere
 // else until its meeting starts. The page reads a waiting join again every 15 seconds while it shows (LarkJoin.tsx).
 // What a failed join offers is the hub's to say (`retryable`, `action`): the page never reads it from the reason.
-import { api, ApiError } from "../../../lib/api";
+import { api, ApiError, credentialOwner, getToken, onCredentialChange, subscribeCredentialOwner } from "../../../lib/api";
+import { BASE } from "../../../lib/base";
+import { storedCredentials } from "../../../lib/compatibility";
+import { credentialEpoch } from "../../../lib/credential-epoch";
+import { fingerprint } from "../../../lib/feed-cache";
 import { safeWebURL } from "../../../lib/format";
 import { calendarGrantRedirect, parseManualGrant, readKeptJoin, refusalWords, writeKeptJoin, type ManualGrant } from "./meeting-parts";
 import {
@@ -104,8 +108,18 @@ export interface LarkState {
 
 const EMPTY_PICK: LarkPick = { number: "", event: null, password: "", passwordOpen: false, numberRefused: false };
 
-let state: LarkState = { pick: EMPTY_PICK, join: restore(), off: false };
+// Establish the initial owner before restoring persisted state and subscribing so the realm's first
+// credentialOwner() publication never wipes a restored waiting join, while every subsequent owner
+// retirement (including forced same-token setPairedToken() when epoch storage is blocked) resets.
+credentialOwner();
+let persistedOwner = persistedJoinOwner();
+
+const fresh = (): LarkState => ({ pick: EMPTY_PICK, join: restore(), off: false });
+
+let state: LarkState = fresh();
 const listeners = new Set<() => void>();
+/** Moves on with every credential-owner change or test reset: responses and locks from an earlier owner are dropped. */
+let ownerEpoch = 0;
 /** Moves on with every join asked or left: an answer that comes after is not this join's. */
 let gen = 0;
 /** Moves on with every upcoming-meetings read and every grant state change: an older read's answer is dropped. */
@@ -113,6 +127,47 @@ let upcomingGen = 0;
 /** Moves on with every calendar grant request or reset: deduplicates concurrent grants and fences resets. */
 let grantGen = 0;
 let grantInFlight = false;
+
+function sameScope(epoch: number, owner: string): boolean {
+  return epoch === ownerEpoch && credentialOwner() === owner;
+}
+
+function persistedJoinOwner(): string {
+  const token = getToken();
+  const epoch = credentialEpoch();
+  const hub = (globalThis.location?.origin ?? "") + BASE;
+  const deviceId = storedCredentials().tokenId;
+  return fingerprint(JSON.stringify([hub, token, deviceId, epoch]));
+}
+
+function resetOnCredentialChange() {
+  ownerEpoch++;
+  gen++;
+  upcomingGen++;
+  grantGen++;
+  grantInFlight = false;
+  const nextPersistedOwner = persistedJoinOwner();
+  const samePersistedOwner = nextPersistedOwner === persistedOwner;
+  persistedOwner = nextPersistedOwner;
+  let restoredJoin: LarkJoinView | null = null;
+  if (samePersistedOwner) {
+    // Forced same-token retirement when epoch storage is blocked: persistedJoinOwner() could not advance,
+    // so any record under this fingerprint belongs to the retired owner and must be purged.
+    writeKeptJoin(KEPT_KEY, null);
+  } else {
+    // Keep and hydrate a waiting join already persisted by the incoming owner (for example from another tab),
+    // while purging any stale, foreign, or unscoped record left behind by the outgoing owner.
+    restoredJoin = restore();
+  }
+  state = { pick: EMPTY_PICK, join: restoredJoin, off: false };
+  listeners.forEach((l) => l());
+}
+
+if (typeof window !== "undefined") {
+  subscribeCredentialOwner(resetOnCredentialChange);
+} else {
+  onCredentialChange(resetOnCredentialChange);
+}
 
 export const larkState = () => state;
 export function subscribeLark(l: () => void): () => void {
@@ -128,25 +183,66 @@ function set(next: Partial<LarkState>) {
 }
 
 export function setPick(p: Partial<LarkPick>) {
+  credentialOwner();
   set({ pick: { ...state.pick, ...p } });
+}
+
+export interface KeptLarkJoinRecord {
+  request: LarkMeetingJoinRequest;
+  title: string;
+  recording_id: string;
+  give_up_at?: string;
+}
+
+/** Persists a waiting-join record bound to a non-secret fingerprint of the active credential, or clears it when null. */
+export function storeKeptLarkJoin(record: KeptLarkJoinRecord | null): void {
+  if (!record) {
+    writeKeptJoin(KEPT_KEY, null);
+    return;
+  }
+  const { password: _password, ...request } = record.request;
+  writeKeptJoin(KEPT_KEY, {
+    owner: persistedJoinOwner(),
+    request,
+    title: record.title,
+    recording_id: record.recording_id,
+    give_up_at: record.give_up_at,
+  });
 }
 
 /** A waiting join outlives a reload: until its meeting starts the hub lists no recording for it. */
 function keep(join: LarkJoinView | null) {
   if (join?.phase === "waiting" && join.recordingId) {
-    const { password: _password, ...request } = join.request;
-    writeKeptJoin(KEPT_KEY, { request, title: join.title, recording_id: join.recordingId, give_up_at: join.giveUpAt });
+    storeKeptLarkJoin({
+      request: join.request,
+      title: join.title,
+      recording_id: join.recordingId,
+      give_up_at: join.giveUpAt,
+    });
   } else {
-    writeKeptJoin(KEPT_KEY, null);
+    storeKeptLarkJoin(null);
   }
+}
+
+function stripPassword(req: LarkMeetingJoinRequest): LarkMeetingJoinRequest {
+  const { password: _password, ...clean } = req;
+  return clean;
+}
+
+function purgeKeptJoin(): null {
+  writeKeptJoin(KEPT_KEY, null);
+  return null;
 }
 
 function restore(): LarkJoinView | null {
   const raw = readKeptJoin(KEPT_KEY);
   const request = raw?.request as LarkMeetingJoinRequest | undefined;
-  if (!raw || typeof raw.recording_id !== "string" || typeof request?.meeting_no !== "string") return null;
+  if (!raw || typeof raw.recording_id !== "string" || typeof request?.meeting_no !== "string") return raw ? purgeKeptJoin() : null;
+  // Fail closed when ownership is missing or belongs to another credential so a lazy-loaded module never
+  // restores, displays, polls, or cancels a previous account's waiting join after sign-out or account switch.
+  if (!raw.recording_id || Array.isArray(request) || typeof raw.owner !== "string" || raw.owner !== persistedJoinOwner()) return purgeKeptJoin();
   return {
-    phase: "waiting", request, title: typeof raw.title === "string" ? raw.title : "", recordingId: raw.recording_id, message: "",
+    phase: "waiting", request: stripPassword(request), title: typeof raw.title === "string" ? raw.title : "", recordingId: raw.recording_id, message: "",
     retryable: false, action: "none", giveUpAt: typeof raw.give_up_at === "string" ? raw.give_up_at : undefined, readAt: 0,
   };
 }
@@ -195,6 +291,8 @@ function refused(e: unknown) {
 
 /** Asks the hub's bot to join; the page shows Joining at once, then the hub's answer. */
 export async function joinLark(request: LarkMeetingJoinRequest, title: string): Promise<void> {
+  const owner = credentialOwner();
+  const epoch = ownerEpoch;
   const mine = ++gen;
   set({
     join: { phase: "joining", request, title, message: "", retryable: false, action: "none", readAt: Date.now() },
@@ -202,9 +300,9 @@ export async function joinLark(request: LarkMeetingJoinRequest, title: string): 
   });
   try {
     const answer = await api<LarkMeetingJoin>("/meetings/lark/join", { method: "POST", json: request });
-    if (mine === gen) take(answer, Date.now());
+    if (sameScope(epoch, owner) && mine === gen) take(answer, Date.now());
   } catch (e) {
-    if (mine !== gen) return;
+    if (!sameScope(epoch, owner) || mine !== gen) return;
     if (refusal(e) === "invalid_meeting_no" && !request.event_id) {
       // the field says so, with what was typed still in it (a password can't be too long: the field takes 64)
       set({ join: null, pick: { ...state.pick, numberRefused: true } });
@@ -216,6 +314,9 @@ export async function joinLark(request: LarkMeetingJoinRequest, title: string): 
 
 /** Asks again, with the password the owner typed for a meeting that asks for one. */
 export function retryLark(password?: string): Promise<void> {
+  const beforeEpoch = ownerEpoch;
+  credentialOwner();
+  if (ownerEpoch !== beforeEpoch) return Promise.resolve();
   const cur = state.join;
   if (!cur) return Promise.resolve();
   const typed = password?.trim();
@@ -225,11 +326,15 @@ export function retryLark(password?: string): Promise<void> {
 /** Reads a waiting join again: joined, still waiting, failed (the hub stopped waiting), or gone (404: the hub no
  *  longer tracks it, as after a restart; done). Anything else is asked again at the next turn. */
 export async function pollLark(): Promise<void> {
+  const beforeEpoch = ownerEpoch;
+  const owner = credentialOwner();
+  if (ownerEpoch !== beforeEpoch) return;
   const cur = state.join;
   if (!cur || cur.phase !== "waiting" || !cur.recordingId || cur.cancelling) return;
+  const epoch = ownerEpoch;
   const mine = gen;
   const stale = () =>
-    mine !== gen || state.join?.phase !== "waiting" || state.join.recordingId !== cur.recordingId || state.join.cancelling === true;
+    !sameScope(epoch, owner) || mine !== gen || state.join?.phase !== "waiting" || state.join.recordingId !== cur.recordingId || state.join.cancelling === true;
   try {
     const answer = await api<LarkMeetingJoin>(`/meetings/lark/join/${encodeURIComponent(cur.recordingId)}`);
     if (!stale()) take(answer, Date.now());
@@ -244,31 +349,38 @@ export async function pollLark(): Promise<void> {
 /** Stops a waiting join through the recording's stop (the wait is the recording to be): back to the picker. False:
  *  the hub refused or could not be reached, and the wait goes on. */
 export async function cancelLark(): Promise<boolean> {
+  const beforeEpoch = ownerEpoch;
+  const owner = credentialOwner();
+  if (ownerEpoch !== beforeEpoch) return true;
   const cur = state.join;
   if (!cur || cur.cancelling) return true;
   if (!cur.recordingId) {
     leaveLark();
     return true;
   }
+  const epoch = ownerEpoch;
   const mine = gen;
   set({ join: { ...cur, cancelling: true } });
   try {
     await api<{ state?: string }>(`/recordings/${encodeURIComponent(cur.recordingId)}/stop`, { method: "POST" });
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) {
-      if (mine === gen && state.join?.recordingId === cur.recordingId) {
+      if (sameScope(epoch, owner) && mine === gen && state.join?.recordingId === cur.recordingId) {
         set({ join: { ...state.join, cancelling: false } });
       }
       return false;
     }
     // nothing left to stop
   }
-  if (mine === gen && state.join?.recordingId === cur.recordingId) leaveLark();
+  if (sameScope(epoch, owner) && mine === gen && state.join?.recordingId === cur.recordingId) leaveLark();
   return true;
 }
 
 /** Back to the picker, with what was picked still there. */
 export function leaveLark() {
+  const beforeEpoch = ownerEpoch;
+  credentialOwner();
+  if (ownerEpoch !== beforeEpoch) return;
   gen++;
   set({ join: null });
 }
@@ -294,10 +406,12 @@ const usable = (e: unknown): e is LarkUpcomingMeeting => {
  *  forbidden); the option goes. Throws on anything else, lark_calendar_failed included (the page says it couldn't load
  *  them, and typing a number still works). */
 export async function readUpcoming(): Promise<Upcoming | null> {
+  const owner = credentialOwner();
+  const epoch = ownerEpoch;
   const mine = ++upcomingGen;
   try {
     const r = await api<LarkUpcomingMeetings>("/meetings/lark/upcoming");
-    if (mine !== upcomingGen) return null;
+    if (!sameScope(epoch, owner) || mine !== upcomingGen) return null;
     const access = parseLarkCalendarAccess(String(r?.calendar ?? ""));
     const calendar: LarkCalendarAccess = typeof access === "string" ? access : "unavailable";
     const events = calendar === "ready" && Array.isArray(r.events) ? r.events.filter(usable) : [];
@@ -311,7 +425,7 @@ export async function readUpcoming(): Promise<Upcoming | null> {
     // a pending grant without a page this app can open reads as none open: Allow asks for one
     return { calendar, events, grantPending: grantLink !== null, grantLink };
   } catch (e) {
-    if (mine !== upcomingGen) return null;
+    if (!sameScope(epoch, owner) || mine !== upcomingGen) return null;
     if (hides(refusal(e))) {
       set({ off: true });
       return null;
@@ -326,18 +440,20 @@ export async function readUpcoming(): Promise<Upcoming | null> {
  *  owner taps: a tab opened after the answer comes is one Safari blocks. "unavailable": the hub doesn't offer it (lark_calendar_grant_unavailable), so the number is typed; null: the
  *  hub can't join meetings after all, or a grant request is already in flight. Throws otherwise. */
 export async function askCalendarGrant(): Promise<string | ManualGrant | "unavailable" | null> {
+  const owner = credentialOwner();
   if (grantInFlight) return null;
+  const epoch = ownerEpoch;
   grantInFlight = true;
   const mine = ++grantGen;
   try {
     const r = await api<LarkCalendarGrant>("/meetings/lark/calendar-grant", { method: "POST", json: { redirect_uri: calendarGrantRedirect() } });
-    if (mine !== grantGen) return null;
+    if (!sameScope(epoch, owner) || mine !== grantGen) return null;
     const link = safeWebURL(r?.link, true);
     if (!link) throw new Error("no link");
     upcomingGen++;
     return link;
   } catch (e) {
-    if (mine !== grantGen) return null;
+    if (!sameScope(epoch, owner) || mine !== grantGen) return null;
     const code = refusal(e);
     if (hides(code)) {
       set({ off: true });
@@ -351,16 +467,19 @@ export async function askCalendarGrant(): Promise<string | ManualGrant | "unavai
     }
     throw e;
   } finally {
-    if (mine === grantGen) grantInFlight = false;
+    if (sameScope(epoch, owner) && mine === grantGen) grantInFlight = false;
   }
 }
 
 /** For tests: a fresh page. */
 export function resetLarkForTest() {
+  ownerEpoch++;
   gen++;
   upcomingGen++;
   grantGen++;
   grantInFlight = false;
-  state = { pick: EMPTY_PICK, join: restore(), off: false };
+  credentialOwner();
+  persistedOwner = persistedJoinOwner();
+  state = fresh();
   listeners.forEach((l) => l());
 }

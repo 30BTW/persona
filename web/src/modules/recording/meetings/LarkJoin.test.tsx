@@ -10,7 +10,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../../i18n";
-import { ApiError } from "../../../lib/api";
+import { ApiError, clearTemporaryViewToken, setPairedToken, setTemporaryViewToken, setToken } from "../../../lib/api";
+import { CREDENTIAL_EPOCH_KEY } from "../../../lib/credential-epoch";
 import { clock } from "../../../lib/format";
 import { oauthRedirectURI } from "../../../lib/lark-sync";
 import { getState } from "../../../lib/store";
@@ -47,7 +48,7 @@ vi.mock("./recorder", async (orig) => ({
 }));
 
 const { MeetingsPage } = await import("./MeetingsPage");
-const { resetLarkForTest } = await import("./lark-join");
+const { askCalendarGrant, cancelLark, joinLark, larkState, leaveLark, pollLark, readUpcoming, resetLarkForTest, retryLark, setPick, storeKeptLarkJoin } = await import("./lark-join");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -121,6 +122,8 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  clearTemporaryViewToken();
+  localStorage.clear();
   Object.assign(getState(), { features: [] });
 });
 
@@ -419,7 +422,8 @@ describe("joining", () => {
   });
 
   it("shows a wait kept from before a reload and reads it at once; a 404 means the hub no longer tracks it", async () => {
-    localStorage.setItem("persona.meetings.lark_join", JSON.stringify({ request: { meeting_no: "123456789" }, title: "Weekly sync", recording_id: "rec-kept" }));
+    setToken("tok-reload-owner");
+    storeKeptLarkJoin({ request: { meeting_no: "123456789" }, title: "Weekly sync", recording_id: "rec-kept" });
     answer("GET /meetings/lark/join/rec-kept", refusal(404, "join_not_found"));
     Object.assign(getState(), { features: ["lark_meeting_join"] });
     resetLarkForTest();
@@ -640,5 +644,288 @@ describe("calendar grant and upcoming read races", () => {
     act(() => root.unmount());
     await releaseGrant(new Error("network lost"));
     expect(toasts).toEqual([]);
+  });
+});
+
+describe("credential isolation", () => {
+  it("binds persisted waiting joins to a non-secret owner fingerprint and purges legacy unscoped records", async () => {
+    setToken("tok-secret-owner-a");
+    resetLarkForTest();
+    answer("POST /meetings/lark/join", { recording_id: "rec-owner-a", state: "waiting", reason: "not_started" });
+    await open();
+    await type('[data-testid="lark-number"]', "123456789");
+    await click('[data-testid="lark-password-toggle"]');
+    await type('[data-testid="lark-password"]', "pass-owner-a");
+    await act(async () => main().click());
+    await flush();
+
+    const rawStored = localStorage.getItem("persona.meetings.lark_join") ?? "";
+    expect(rawStored).toContain("rec-owner-a");
+    expect(rawStored).not.toContain("tok-secret-owner-a");
+    expect(rawStored).not.toContain("pass-owner-a");
+    const parsed = JSON.parse(rawStored) as Record<string, unknown>;
+    expect(typeof parsed.owner).toBe("string");
+    expect((parsed.owner as string).length).toBeGreaterThan(0);
+
+    // Unscoped legacy record without owner fingerprint must fail closed and be removed from storage.
+    localStorage.setItem(
+      "persona.meetings.lark_join",
+      JSON.stringify({ request: { meeting_no: "123456789" }, title: "Legacy Sync", recording_id: "rec-legacy" }),
+    );
+    resetLarkForTest();
+    expect(larkState().join).toBeNull();
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+  });
+
+  it("clears waiting card, in-memory password, storage, and in-flight requests on account switch or sign-out", async () => {
+    setToken("tok-account-a");
+    resetLarkForTest();
+    answer("POST /meetings/lark/join", { recording_id: "rec-account-a", state: "waiting", reason: "not_started" });
+    await open();
+    await type('[data-testid="lark-number"]', "123456789");
+    await click('[data-testid="lark-password-toggle"]');
+    await type('[data-testid="lark-password"]', "secret-meeting-pass");
+    await act(async () => main().click());
+    await flush();
+
+    expect(q('[data-testid="lark-join"]')?.getAttribute("data-phase")).toBe("waiting");
+    expect(larkState().pick.password).toBe("secret-meeting-pass");
+    expect(localStorage.getItem("persona.meetings.lark_join")).toContain("rec-account-a");
+
+    const releasePoll = hold("GET /meetings/lark/join/rec-account-a");
+    const pollPromise = pollLark();
+
+    const releaseUpcoming = hold("GET /meetings/lark/upcoming");
+    const upcomingPromise = readUpcoming();
+    answer("GET /meetings/lark/upcoming", UPCOMING);
+
+    const releaseGrantA = hold("POST /meetings/lark/calendar-grant");
+    const grantAPromise = askCalendarGrant();
+
+    // Switch to Account B while Account A has a waiting join, password, and in-flight requests.
+    await act(async () => setToken("tok-account-b"));
+    await flush();
+
+    expect(larkState().join).toBeNull();
+    expect(larkState().pick.password).toBe("");
+    expect(larkState().pick.number).toBe("");
+    expect(larkState().off).toBe(false);
+    expect(q('[data-testid="lark-join"]')).toBeNull();
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+
+    // Account B can start its own calendar grant immediately without being blocked by Account A's grantInFlight lock.
+    const releaseGrantB = hold("POST /meetings/lark/calendar-grant");
+    const grantBPromise = askCalendarGrant();
+
+    // Account A's in-flight responses settle late: must be dropped and must not pollute Account B or release grantB's lock.
+    await releasePoll({ recording_id: "rec-account-a", state: "waiting", message: "Still waiting for A" });
+    await pollPromise;
+    await releaseUpcoming(refusal(409, "lark_meeting_join_off"));
+    expect(await upcomingPromise).toBeNull();
+    await releaseGrantA({ link: "https://accounts.example.com/grant-stale-a" });
+    expect(await grantAPromise).toBeNull();
+
+    expect(larkState().join).toBeNull();
+    expect(larkState().off).toBe(false);
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+
+    // Duplicate click under Account B is still deduplicated while grantB is in flight.
+    expect(await askCalendarGrant()).toBeNull();
+    await releaseGrantB({ link: "https://accounts.example.com/grant-fresh-b" });
+    expect(await grantBPromise).toBe("https://accounts.example.com/grant-fresh-b");
+  });
+
+  it("fences in-flight cancelLark and joinLark across sign-out and temporary read-only view session transitions", async () => {
+    setToken("tok-primary");
+    resetLarkForTest();
+    answer("POST /meetings/lark/join", { recording_id: "rec-primary", state: "waiting", reason: "not_started" });
+    await joinLark({ meeting_no: "123456789" }, "Primary Review");
+    expect(larkState().join?.recordingId).toBe("rec-primary");
+
+    const releaseCancel = hold("POST /recordings/rec-primary/stop");
+    const cancelPromise = cancelLark();
+    expect(larkState().join?.cancelling).toBe(true);
+
+    // Sign out and enter a temporary read-only view session.
+    setToken("");
+    expect(larkState().join).toBeNull();
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+
+    setTemporaryViewToken("jv_readonly_first");
+    setPick({ number: "987 654 321", password: "view-secret" });
+    const releaseJoinView = hold("POST /meetings/lark/join");
+    const joinViewPromise = joinLark({ meeting_no: "987654321" }, "View Session Meeting");
+    expect(larkState().join?.phase).toBe("joining");
+
+    // Exit temporary read-only view session.
+    clearTemporaryViewToken();
+    expect(larkState().join).toBeNull();
+    expect(larkState().pick.password).toBe("");
+
+    // Late settlements from prior scopes must not restore stale join cards or flip off.
+    await releaseCancel(new Error("stop failed"));
+    await cancelPromise;
+    await releaseJoinView({ recording_id: "rec-view", state: "waiting" });
+    await joinViewPromise;
+    expect(larkState().join).toBeNull();
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+  });
+
+  it("resets on cross-tab storage event and blocks stale poll, cancel, retry, and leave before storage event arrives", async () => {
+    setToken("tok-tab-a");
+    resetLarkForTest();
+    answer("POST /meetings/lark/join", { recording_id: "rec-tab-a", state: "waiting", reason: "not_started" });
+    await joinLark({ meeting_no: "123456789" }, "Tab A Standup");
+    setPick({ password: "tab-a-password" });
+    expect(larkState().join?.recordingId).toBe("rec-tab-a");
+
+    // Another tab switches credentials and triggers a storage event.
+    localStorage.setItem("persona.token", "tok-tab-b");
+    window.dispatchEvent(new StorageEvent("storage", { key: "persona.token", newValue: "tok-tab-b", storageArea: localStorage }));
+
+    expect(larkState().join).toBeNull();
+    expect(larkState().pick.password).toBe("");
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+
+    // Tab B starts a waiting join, then another tab writes tok-tab-c before any storage event fires.
+    answer("POST /meetings/lark/join", { recording_id: "rec-tab-b", state: "waiting", reason: "not_started" });
+    await joinLark({ meeting_no: "222333444" }, "Tab B Sync");
+    expect(larkState().join?.recordingId).toBe("rec-tab-b");
+
+    const callsBefore = hub.calls.length;
+    localStorage.setItem("persona.token", "tok-tab-c");
+
+    // Stale pollLark / cancelLark / retryLark / leaveLark must detect the owner change and send zero requests for rec-tab-b.
+    await pollLark();
+    expect(await cancelLark()).toBe(true);
+    await retryLark("stale-pw");
+    leaveLark();
+
+    expect(hub.calls.length).toBe(callsBefore);
+    expect(larkState().join).toBeNull();
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+  });
+
+  it("resets waiting join, password, storage, and grant lock on forced same-token setPairedToken when epoch storage is blocked", async () => {
+    setToken("tok-repair-same");
+    resetLarkForTest();
+    answer("POST /meetings/lark/join", { recording_id: "rec-same-tok", state: "waiting", reason: "not_started" });
+    await joinLark({ meeting_no: "123456789" }, "Same Token Sync");
+    setPick({ password: "same-token-password" });
+    expect(larkState().join?.recordingId).toBe("rec-same-tok");
+    expect(localStorage.getItem("persona.meetings.lark_join")).toContain("rec-same-tok");
+
+    const releaseGrantA = hold("POST /meetings/lark/calendar-grant");
+    const grantAPromise = askCalendarGrant();
+
+    // Block persona.credentialEpoch writes so setPairedToken falls back to in-memory owner retirement.
+    const origSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === CREDENTIAL_EPOCH_KEY) throw new DOMException("blocked", "SecurityError");
+      return origSetItem.call(this, k, v);
+    });
+    try {
+      setPairedToken("tok-repair-same");
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    expect(larkState().join).toBeNull();
+    expect(larkState().pick.password).toBe("");
+    expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+
+    // New owner can immediately start its own calendar grant; retired grant settling must not release its lock.
+    const releaseGrantB = hold("POST /meetings/lark/calendar-grant");
+    const grantBPromise = askCalendarGrant();
+    await releaseGrantA({ link: "https://accounts.example.com/grant-retired" });
+    expect(await grantAPromise).toBeNull();
+    expect(await askCalendarGrant()).toBeNull();
+
+    await releaseGrantB({ link: "https://accounts.example.com/grant-active" });
+    expect(await grantBPromise).toBe("https://accounts.example.com/grant-active");
+  });
+
+  it("hydrates an incoming owner's waiting join written by another tab without cancelling it on stale actions", async () => {
+    setToken("tok-cross-owner-a");
+    resetLarkForTest();
+    answer("POST /meetings/lark/join", { recording_id: "rec-cross-a", state: "waiting", reason: "not_started" });
+    await joinLark({ meeting_no: "123456789" }, "Owner A Meeting");
+    expect(larkState().join?.recordingId).toBe("rec-cross-a");
+
+    // Another tab switches to Owner B and writes Owner B's waiting join before storage event arrives.
+    localStorage.setItem("persona.token", "tok-cross-owner-b");
+    storeKeptLarkJoin({ request: { meeting_no: "987654321" }, title: "Owner B Tab Meeting", recording_id: "rec-cross-b" });
+
+    const callsBefore = hub.calls.length;
+    expect(await cancelLark()).toBe(true);
+    expect(hub.calls.length).toBe(callsBefore);
+    expect(larkState().join?.recordingId).toBe("rec-cross-b");
+    expect(larkState().join?.title).toBe("Owner B Tab Meeting");
+    expect(localStorage.getItem("persona.meetings.lark_join")).toContain("rec-cross-b");
+
+    // Duplicate storage event for the same already-observed token preserves Owner B's waiting join.
+    window.dispatchEvent(new StorageEvent("storage", { key: "persona.token", newValue: "tok-cross-owner-b", storageArea: localStorage }));
+    expect(larkState().join?.recordingId).toBe("rec-cross-b");
+    expect(localStorage.getItem("persona.meetings.lark_join")).toContain("rec-cross-b");
+  });
+
+  it("preserves same-account cold reload and blocks cross-account or re-paired restore in fresh module realms", async () => {
+    localStorage.clear();
+    setToken("tok-cold-owner-a");
+    storeKeptLarkJoin({
+      request: { meeting_no: "123456789" },
+      title: "Cold Reload Standup",
+      recording_id: "rec-cold-a",
+    });
+
+    vi.resetModules();
+    vi.doUnmock("../../../lib/api");
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL) =>
+      Response.json({ state: "waiting", recording_id: "rec-cold-a", message: "Still waiting" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // 1. Same-account fresh realm preserves waiting join on initial credentialOwner() publication and polls it.
+      const mod1 = await import("./lark-join");
+      const api1 = await import("../../../lib/api");
+      expect(api1.credentialOwner()).toBe("credential-1");
+      expect(mod1.larkState().join?.recordingId).toBe("rec-cold-a");
+      await mod1.pollLark();
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/meetings/lark/join/rec-cold-a");
+
+      // 2. Sign out and switch to Account B while module is unloaded: fresh realm rejects and purges Account A's record.
+      fetchMock.mockClear();
+      vi.resetModules();
+      vi.doUnmock("../../../lib/api");
+      const api2 = await import("../../../lib/api");
+      api2.setToken("");
+      api2.setPairedToken("tok-cold-owner-b");
+      const mod2 = await import("./lark-join");
+      expect(mod2.larkState().join).toBeNull();
+      expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+      await mod2.pollLark();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // 3. Same-token re-pair while unloaded rotates credentialEpoch: fresh realm rejects and purges prior session's record.
+      mod2.storeKeptLarkJoin({
+        request: { meeting_no: "456789123" },
+        title: "Prior Session Meeting",
+        recording_id: "rec-cold-b",
+      });
+      expect(localStorage.getItem("persona.meetings.lark_join")).toContain("rec-cold-b");
+
+      vi.resetModules();
+      vi.doUnmock("../../../lib/api");
+      const api3 = await import("../../../lib/api");
+      api3.setPairedToken("tok-cold-owner-b");
+      const mod3 = await import("./lark-join");
+      expect(mod3.larkState().join).toBeNull();
+      expect(localStorage.getItem("persona.meetings.lark_join")).toBeNull();
+      await mod3.pollLark();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
