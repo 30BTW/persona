@@ -111,6 +111,7 @@ export const V2_EXTRA_SEARCH: readonly {
   { category: "interface-layout", anchor: "interface-layout", labelKey: "settings-v2.cat_interface_layout", keywordsKey: "settings-v2.search_interface_layout_keywords" },
   { category: "appearance", anchor: "safe-ui-escape", labelKey: "settings-v2.safe_ui_title", keywordsKey: "settings-v2.search_safe_ui_keywords" },
   { category: "appearance", anchor: "scroll-mode", labelKey: "settings-v2.scroll_mode_label", keywordsKey: "settings-v2.search_scroll_mode_keywords" },
+  { category: "appearance", anchor: "keep-panel-composer-open", labelKey: "settings-v2.keep_panel_composer_open", keywordsKey: "settings-v2.search_panel_composer_keywords" },
   { category: "appearance", anchor: "sidebar-visibility", labelKey: "sidebar-display.nav_header", keywordsKey: "settings-v2.search_sidebar_visibility_keywords" },
   { category: "memory", anchor: "knows", labelKey: "settings-assistantsettings.about_me", keywordsKey: "settings-v2.search_about_me_keywords" },
   { category: "repositories", anchor: "repositories", labelKey: "settings-repositories.title", keywordsKey: "settings-v2.search_repositories_keywords" },

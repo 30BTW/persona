@@ -23,6 +23,7 @@ import { COMPOSER_INPUT, focusComposerInput } from "../../../lib/dock-focus";
 import { onDraftEvent, useLeftDraft, useQuotes } from "../../../lib/drafts";
 import { draftText } from "../../../lib/inline-mentions";
 import { useContexts } from "../../../lib/links";
+import { useKeepPanelComposerOpen } from "../../../lib/settings/panel-composer";
 import { NARROW, useMedia } from "../../../lib/viewport";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
@@ -68,6 +69,9 @@ export function CollapsibleComposer({
   const surfaceMode = useComposerSurfaceMode();
   const isNarrow = useMedia(NARROW);
   const collapsible = isComposerCollapsibleSurface(surfaceMode, isNarrow);
+  // Only the automatic behavior changes. Keep the manual controls and compact focus policy.
+  const keepOpen = useKeepPanelComposerOpen();
+  const autoCollapse = collapsible && (isNarrow || !keepOpen);
   const leftDraft = useLeftDraft(draftKey);
   const liveQuotes = useQuotes(draftKey);
   const liveContexts = useContexts(draftKey);
@@ -83,14 +87,14 @@ export function CollapsibleComposer({
 
   const computeDefaultCollapsed = useCallback(
     () =>
-      shouldDefaultCollapseComposer({
+      autoCollapse && shouldDefaultCollapseComposer({
         surfaceMode,
         isNarrowViewport: isNarrow,
         isEmptyWelcome,
         hasDraftContent,
         needsImmediateInput: needsImmediateInput || loadingDraft,
       }),
-    [hasDraftContent, isEmptyWelcome, isNarrow, loadingDraft, needsImmediateInput, surfaceMode],
+    [autoCollapse, hasDraftContent, isEmptyWelcome, isNarrow, loadingDraft, needsImmediateInput, surfaceMode],
   );
 
   // Keep Composer's autoFocus prop stable per draftKey so manual collapse/expand never triggers
@@ -106,7 +110,7 @@ export function CollapsibleComposer({
   const isComposingRef = useRef(false);
   const idleTimerRef = useRef<number | null>(null);
   const prevKeyRef = useRef(draftKey);
-  const prevCompactRef = useRef(collapsible);
+  const prevAutoCollapseRef = useRef(autoCollapse);
   const prevEmptyRef = useRef(isEmptyWelcome);
   const userInteractedRef = useRef(false);
   const manualCollapsedRef = useRef(false);
@@ -144,16 +148,15 @@ export function CollapsibleComposer({
   // Re-evaluate default collapsed state when switching conversations, entering/leaving collapsible layout,
   // or when an existing session's transcript finishes loading on a narrow screen.
   useEffect(() => {
-    const compactNow = collapsible;
     const keyChanged = prevKeyRef.current !== draftKey;
-    const enteredCompact = !prevCompactRef.current && compactNow;
-    const leftCompact = prevCompactRef.current && !compactNow;
+    const startedAutoCollapse = !prevAutoCollapseRef.current && autoCollapse;
+    const stoppedAutoCollapse = prevAutoCollapseRef.current && !autoCollapse;
     const transcriptLoaded = prevEmptyRef.current && !isEmptyWelcome;
     prevKeyRef.current = draftKey;
-    prevCompactRef.current = compactNow;
+    prevAutoCollapseRef.current = autoCollapse;
     prevEmptyRef.current = isEmptyWelcome;
 
-    if (leftCompact) {
+    if (stoppedAutoCollapse && (!collapsible || !manualCollapsedRef.current)) {
       setCollapsed(false);
       return;
     }
@@ -162,7 +165,7 @@ export function CollapsibleComposer({
       userInteractedRef.current = false;
       manualCollapsedRef.current = false;
       setCollapsed(computeDefaultCollapsed());
-    } else if (enteredCompact || (transcriptLoaded && compactNow && !userInteractedRef.current)) {
+    } else if (startedAutoCollapse || (transcriptLoaded && autoCollapse && !userInteractedRef.current)) {
       const dom = probeComposerDomGuard(editorRef.current);
       const allowed = canAutoCollapseComposer({
         hasDraftText: hasDraftContent,
@@ -179,7 +182,7 @@ export function CollapsibleComposer({
         setCollapsed(true);
       }
     }
-  }, [collapsible, computeDefaultCollapsed, draftKey, hasDraftContent, hasQuotes, isEmptyWelcome, loadingDraft, needsImmediateInput]);
+  }, [autoCollapse, collapsible, computeDefaultCollapsed, draftKey, hasDraftContent, hasQuotes, isEmptyWelcome, loadingDraft, needsImmediateInput]);
 
   // Any draft, quote, edit-last, or immediate-input requirement expands the composer immediately.
   useEffect(() => {
@@ -249,6 +252,8 @@ export function CollapsibleComposer({
 
     const schedule = () => {
       clearTimer();
+      // Still track IME start/end if the preference changes during composition.
+      if (!autoCollapse) return;
       idleTimerRef.current = window.setTimeout(() => {
         idleTimerRef.current = null;
         const g = latestGuardsRef.current;
@@ -314,7 +319,7 @@ export function CollapsibleComposer({
         el.removeEventListener("compositionend", onCompEnd, true);
       }
     };
-  }, [collapsible, effectiveCollapsed, idleTimeoutMs]);
+  }, [autoCollapse, collapsible, effectiveCollapsed, idleTimeoutMs]);
 
   const hideTop = effectiveCollapsed && hideTopWhenCollapsed;
   const topSlot = useMemo(() => top && (

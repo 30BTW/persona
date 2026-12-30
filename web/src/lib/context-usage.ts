@@ -1,7 +1,7 @@
 // A session's context usage (#2430): how much of the model's window the latest reply used, read by the node off the
 // transcript (Session.context_tokens / context_window, omitted while unknown) and shown as a second line in the sidebar's
 // agent rows and as a thin bar below the composer. "Show agent details" turns on the sidebar line for this browser.
-import { useSyncExternalStore } from "react";
+import { browserFlag } from "./browser-flag";
 import { t } from "../i18n";
 import { ago, baseName } from "./format";
 import { modelDisplayName } from "./model-display";
@@ -109,38 +109,7 @@ export function rowDetail(s: Session, now = Date.now(), { age: withAge = true }:
 
 // ── sidebar details preference (this browser only) ──
 
-const listeners = new Set<() => void>();
-
-function flag(key: string) {
-  const get = (): boolean => {
-    try {
-      return localStorage.getItem(key) === "1";
-    } catch {
-      return false;
-    }
-  };
-  const set = (on: boolean): void => {
-    try {
-      if (on) localStorage.setItem(key, "1");
-      else localStorage.removeItem(key);
-    } catch {
-      // storage unavailable: nothing is kept, the default (off) stays
-    }
-    listeners.forEach((l) => l());
-  };
-  const subscribe = (l: () => void) => {
-    listeners.add(l);
-    if (typeof window !== "undefined") window.addEventListener("storage", l);
-    return () => {
-      listeners.delete(l);
-      if (typeof window !== "undefined") window.removeEventListener("storage", l);
-    };
-  };
-  const use = (): boolean => useSyncExternalStore(subscribe, get, get);
-  return { get, set, use };
-}
-
-const details = flag("agent.details");
+const details = browserFlag("agent.details");
 
 /** Settings › Appearance › "Show agent details": the sidebar rows' second line. */
 export const setAgentDetails = details.set;

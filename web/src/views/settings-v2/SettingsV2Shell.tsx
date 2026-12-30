@@ -40,6 +40,7 @@ import {
   writeSettingsFocusMode,
 } from "../../lib/settings/focus-mode";
 import { isSafeUiMode, preserveSafeUi } from "../../lib/settings/safe-ui";
+import { useKeepPanelComposerOpen } from "../../lib/settings/panel-composer";
 import {
   readSettingsScrollMode,
   subscribeSettingsScrollMode,
@@ -154,6 +155,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const hasInboxSources = useInboxSourcesShown() === true;
   const taskContracts = useManagerTaskContracts(targetManager);
   const taskWorkspace = taskContracts && moduleOn("task-workspace");
+  const keepPanelOpen = useKeepPanelComposerOpen();
   const scrollMode = useSyncExternalStore(subscribeSettingsScrollMode, readSettingsScrollMode, () => false);
   const focusMode = useSyncExternalStore(subscribeSettingsFocusMode, readSettingsFocusMode, () => false);
 
@@ -583,7 +585,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     () => (modifiedOnly
       ? detectModifiedCategories(modifiedAssistant, hasHiddenModules)
       : null),
-    [modifiedOnly, modifiedAssistant, hasHiddenModules, sidebarKeepPlaceLocal, loc.search, scrollMode],
+    [modifiedOnly, modifiedAssistant, hasHiddenModules, sidebarKeepPlaceLocal, loc.search, scrollMode, keepPanelOpen],
   );
   const inSidebarNav = (id: V2CategoryId) =>
     (!modifiedOnly || (modifiedSet?.has(id) ?? false)) &&

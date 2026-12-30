@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
+import { hasModifiedAppearancePreferences } from "../../lib/settings/modified-preferences";
 import { readSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { avatarParts } from "../../ui/CodingAgentAvatar";
 import { SETTINGS_TOC_REVEAL_EVENT } from "../settings/SettingsToc";
@@ -93,6 +94,7 @@ const deepLinks = [
     "conversation-topics-bar",
     "nav-rail-side",
     "scroll-mode",
+    "keep-panel-composer-open",
   ].map((target) => ({ group: "icons-nav", target })),
   ...["turn-loading-icon", "turn-loading-surface", "assistant-token-speed"]
     .map((target) => ({ group: "turn-loading", target })),
@@ -184,6 +186,23 @@ describe("Settings v2 AppearancePage low-frequency folds", () => {
     await settleFold();
     await renderPage(`manual-${anchor}`);
     expectGroupOpen(anchor, false);
+  });
+
+  it("keeps the panel composer preference in this browser and removes the override when off", async () => {
+    const anchor = "keep-panel-composer-open";
+    history.replaceState(null, "", `/settings?tab=appearance#${anchor}`);
+    await renderPage();
+    const toggle = () => row(anchor).querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(hasModifiedAppearancePreferences()).toBe(false);
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(hasModifiedAppearancePreferences()).toBe(true);
+    await renderPage("reopened");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle().click());
+    expect(localStorage.getItem("persona.keep-panel-composer-open")).toBeNull();
+    expect(hasModifiedAppearancePreferences()).toBe(false);
   });
 
   it("keeps expanded controls writable", async () => {

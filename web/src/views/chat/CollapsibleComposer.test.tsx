@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerSurfaceContext } from "../../lib/composer-collapse";
+import { setKeepPanelComposerOpen } from "../../lib/settings/panel-composer";
 import { fromDraftImage, setComposerImages } from "../../lib/composer-images";
 import { addComposerPasted, getComposerPasted, removeComposerPasted } from "../../lib/composer-pasted";
 import { sendDraft, storeDraft } from "../../lib/drafts";
@@ -61,6 +62,81 @@ afterEach(() => {
 });
 
 describe("CollapsibleComposer", () => {
+  it.each(["split", "side-panel"] as const)("keeps %s expanded by choice without overriding manual collapse", (surface) => {
+    const render = (key: string, welcome = false) => act(() => root.render(
+      <ComposerSurfaceContext.Provider value={surface}>
+        <CollapsibleComposer draftKey={key} isEmptyWelcome={welcome}>
+          {({ autoFocus }) => <textarea data-autofocus={String(autoFocus)} />}
+        </CollapsibleComposer>
+      </ComposerSurfaceContext.Provider>,
+    ));
+    const bar = () => host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]");
+    const collapse = () => host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]");
+    setKeepPanelComposerOpen(true);
+    render("m1/first", true);
+    render("m1/first");
+    expect(bar()).toBeNull();
+    expect(host.querySelector("textarea")?.dataset.autofocus).toBe("false");
+    act(() => vi.advanceTimersByTime(16_000));
+    expect(bar()).toBeNull();
+    act(() => collapse()!.click());
+    act(() => vi.advanceTimersByTime(16_000));
+    expect(bar()).not.toBeNull();
+    act(() => bar()!.click());
+    act(() => vi.advanceTimersByTime(16_000));
+    expect(bar()).toBeNull();
+    render("m1/second");
+    expect(bar()).toBeNull();
+    host.querySelector("textarea")!.blur();
+    act(() => stubMedia(true));
+    expect(bar()).not.toBeNull();
+    act(() => bar()!.click());
+    // The next animation frame focuses the editor and starts a fresh 15-second interval.
+    act(() => vi.advanceTimersByTime(15_100));
+    expect(bar()).not.toBeNull();
+    act(() => stubMedia(false));
+    expect(bar()).toBeNull();
+  });
+
+  it("cancels a running timer on opt-in and restores automatic collapse on reset", () => {
+    act(() => root.render(
+      <ComposerSurfaceContext.Provider value="split">
+        <CollapsibleComposer draftKey="m1/live" isEmptyWelcome={false}>{() => <textarea />}</CollapsibleComposer>
+      </ComposerSurfaceContext.Provider>,
+    ));
+    const bar = () => host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]");
+    act(() => bar()!.click());
+    act(() => vi.advanceTimersByTime(14_000));
+    const key = "persona.keep-panel-composer-open";
+    localStorage.setItem(key, "1");
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+    act(() => vi.advanceTimersByTime(16_000));
+    expect(bar()).toBeNull();
+    localStorage.removeItem(key);
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+    // Re-enabling the timer must not immediately hide a focused editor.
+    expect(bar()).toBeNull();
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(bar()).not.toBeNull();
+  });
+
+  it("does not close a composing editor when automatic collapse is restored", () => {
+    setKeepPanelComposerOpen(true);
+    act(() => root.render(
+      <ComposerSurfaceContext.Provider value="side-panel">
+        <CollapsibleComposer draftKey="m1/ime" isEmptyWelcome={false}>{() => <textarea />}</CollapsibleComposer>
+      </ComposerSurfaceContext.Provider>,
+    ));
+    const editor = host.querySelector("textarea")!;
+    act(() => { editor.dispatchEvent(new Event("compositionstart", { bubbles: true })); });
+    act(() => setKeepPanelComposerOpen(false));
+    act(() => vi.advanceTimersByTime(16_000));
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    act(() => { editor.dispatchEvent(new Event("compositionend", { bubbles: true })); });
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
+  });
+
   it("starts collapsed in split mode and expands on click or EXPAND_COMPOSER_EVENT", () => {
     act(() => {
       root.render(
