@@ -562,7 +562,7 @@ class AssistantSidebarContentTest {
         // Legacy filed-only direction without tasks has no sidebar tree children or disclosure arrow.
         val filedDirection = dirTree.direction("dir-1")!!
         assertFalse(filedDirection.hasSidebarChildren())
-        val visibleLines = directionLines(filedDirection, emptySet(), SidebarTreeMode.Conversation, hiddenFiledKeys = setOf(pinnedChat.key))
+        val visibleLines = directionLines(filedDirection, emptySet())
         assertTrue(visibleLines.isEmpty())
 
         // Ordinary chat: Pin takes effect immediately with no confirmation dialog.
@@ -828,7 +828,7 @@ class AssistantSidebarContentTest {
         rule.setContent {
             val context = LocalContext.current
             val styles = remember(context) {
-                AppStyleStore(context).apply { setSidebarConversationTreeEnabled(false) }
+                AppStyleStore(context)
             }
             PersonaTheme(style = AppStyle.Glass, reduceMotion = true) {
                 CompositionLocalProvider(

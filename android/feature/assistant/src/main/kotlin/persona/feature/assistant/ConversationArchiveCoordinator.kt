@@ -474,7 +474,6 @@ internal fun archiveVisibleOrderKeys(
     words: ConversationWords,
     archivedKey: SessionKey,
     excludedKeys: Set<SessionKey> = emptySet(),
-    conversationTreeEnabled: Boolean = false,
     activeTag: String? = null,
 ): List<SessionKey> {
     val background = snapshot.backgroundSupervisor?.takeIf(String::isNotBlank)
@@ -489,7 +488,6 @@ internal fun archiveVisibleOrderKeys(
         query = "",
         words = words,
         activeTag = activeTag,
-        conversationTreeEnabled = conversationTreeEnabled,
     )
     val externalIds = groups.externalDirections.keys
     val ordered = ArrayList<SessionKey>()

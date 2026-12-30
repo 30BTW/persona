@@ -133,10 +133,6 @@
     <string name="assistant_archive_leader_text">Archiving “%1$s” unpins it and hands open tasks back to the main chat to follow up; nothing is closed or deleted. Unarchiving it later won\'t pin it again automatically.</string>
     <string name="assistant_leader_needs_you">%1$d need you</string>
     <string name="assistant_direction_todos_of">To-dos of %1$s</string>
-    <string name="assistant_sidebar_tree_stuck_count">%1$d stuck</string>
-    <string name="assistant_sidebar_tree_review_count">%1$d in review</string>
-    <string name="assistant_sidebar_tree_verify_count">%1$d to verify</string>
-    <string name="assistant_sidebar_tree_open_task">Open task %1$s</string>
     <string name="assistant_direction_agents_of">Agents of %1$s</string>
     <string name="assistant_conversation_actions">Chat actions</string>
     <string name="assistant_arrange_chats">Arrange chats</string>

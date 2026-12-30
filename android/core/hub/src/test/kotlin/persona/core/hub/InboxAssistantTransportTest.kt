@@ -23,22 +23,22 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class InboxAssistantTransportTest {
-    @Test fun directionTreeAddsConversationHomesOnlyWhenRequested() = runBlocking {
+    @Test fun directionTreeNeverRequestsConversationHomes() = runBlocking {
         MockWebServer().use { server ->
             val transport = HttpInboxAssistantTransport("scope", server.url("/").toString(), "test-token", OkHttpClient())
             repeat(2) { server.enqueue(MockResponse().setBody("""{"directions":[]}""")) }
 
             transport.directionsTreeOf(null)
-            val classic = server.takeRequest()
-            assertEquals("GET", classic.method)
-            assertEquals("/api/v1/assistant/directions/tree", classic.requestUrl?.encodedPath)
-            assertNull(classic.requestUrl?.queryParameter("conversation_homes"))
+            val defaultCall = server.takeRequest()
+            assertEquals("GET", defaultCall.method)
+            assertEquals("/api/v1/assistant/directions/tree", defaultCall.requestUrl?.encodedPath)
+            assertNull(defaultCall.requestUrl?.queryParameter("conversation_homes"))
 
             transport.directionsTreeOf(null, conversationHomes = true)
-            val optIn = server.takeRequest()
-            assertEquals("GET", optIn.method)
-            assertEquals("/api/v1/assistant/directions/tree", optIn.requestUrl?.encodedPath)
-            assertEquals(listOf("1"), optIn.requestUrl?.queryParameterValues("conversation_homes"))
+            val forcedOff = server.takeRequest()
+            assertEquals("GET", forcedOff.method)
+            assertEquals("/api/v1/assistant/directions/tree", forcedOff.requestUrl?.encodedPath)
+            assertNull(forcedOff.requestUrl?.queryParameter("conversation_homes"))
         }
     }
 

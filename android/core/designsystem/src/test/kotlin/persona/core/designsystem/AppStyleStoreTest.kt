@@ -210,76 +210,16 @@ class AppStyleStoreTest {
         assertEquals(true, isScreenshotBannerSupported(Build.VERSION_CODES.VANILLA_ICE_CREAM))
     }
 
-    @Test fun sidebarConversationTreeDefaultsOnForFreshInstallsAndSurvivesOtherAppearanceEdits() {
-        val fresh = reopen()
-        assertEquals(true, fresh.sidebarConversationTreeEnabled.value)
-        assertEquals(true, preferences.all["sidebar_conversation_tree_v2"])
+    @Test fun legacySidebarConversationTreeKeysAreIgnoredWithoutBlockingOtherPreferences() {
+        preferences.edit()
+            .putString("style", AppStyle.Brief.key)
+            .putBoolean("sidebar_conversation_tree", true)
+            .putBoolean("sidebar_conversation_tree_v2", true)
+            .commit()
 
-        // Editing unrelated appearance preferences on a fresh install must not reclassify it as legacy on restart.
-        fresh.setStyle(AppStyle.Brief)
-        fresh.setColor(ThemeColor.Coral)
-        assertEquals(true, reopen().sidebarConversationTreeEnabled.value)
-
-        fresh.setSidebarConversationTreeEnabled(false)
-        assertEquals(false, fresh.sidebarConversationTreeEnabled.value)
-        assertEquals(false, reopen().sidebarConversationTreeEnabled.value)
-
-        val restored = reopen()
-        restored.setSidebarConversationTreeEnabled(true)
-        assertEquals(true, restored.sidebarConversationTreeEnabled.value)
-        assertEquals(true, reopen().sidebarConversationTreeEnabled.value)
-    }
-
-    @Test fun sidebarConversationTreePreservesLegacyOffOnUpgradedPackageEvenWithoutAppearanceKeys() {
-        // Upgraded modern install whose legacy `pairing` file was already cleared and no appearance keys were customized.
-        val info = shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName)
-        info.firstInstallTime = 1_000L
-        info.lastUpdateTime = 2_000L
-
-        val upgraded = reopen()
-        assertEquals(false, upgraded.sidebarConversationTreeEnabled.value)
-        assertEquals(false, preferences.all["sidebar_conversation_tree"])
-        assertEquals(true, preferences.all["sidebar_conversation_tree_v2"])
-        assertEquals(false, reopen().sidebarConversationTreeEnabled.value)
-    }
-
-    @Test fun sidebarConversationTreePreservesLegacyOffWhenModernHubDataExists() {
-        val hubDir = java.io.File(context.noBackupFilesDir, "hub-data").apply { mkdirs() }
-        java.io.File(hubDir, "groups.enc").writeText("encrypted-registry")
-
-        val upgraded = reopen()
-        assertEquals(false, upgraded.sidebarConversationTreeEnabled.value)
-        assertEquals(false, reopen().sidebarConversationTreeEnabled.value)
-    }
-
-    @Test fun sidebarConversationTreePreservesLegacyOffOnUpgradeWhenAppearanceExists() {
-        // Legacy build: user had another appearance preference saved and explicitly turned off the tree (which removed the key).
-        preferences.edit().putString("style", AppStyle.Brief.key).commit()
-
-        val upgraded = reopen()
-        assertEquals(false, upgraded.sidebarConversationTreeEnabled.value)
-        assertEquals(false, preferences.all["sidebar_conversation_tree"])
-        assertEquals(true, preferences.all["sidebar_conversation_tree_v2"])
-
-        // User can opt back in after upgrade and the choice sticks across restarts.
-        upgraded.setSidebarConversationTreeEnabled(true)
-        assertEquals(true, reopen().sidebarConversationTreeEnabled.value)
-    }
-
-    @Test fun sidebarConversationTreePreservesLegacyOffOnUpgradeWhenPairedDeviceExists() {
-        context.getSharedPreferences("pairing", Context.MODE_PRIVATE).edit().putString("hub", "https://hub.example").commit()
-
-        val upgraded = reopen()
-        assertEquals(false, upgraded.sidebarConversationTreeEnabled.value)
-        assertEquals(false, reopen().sidebarConversationTreeEnabled.value)
-    }
-
-    @Test fun sidebarConversationTreeKeepsLegacyOptInOnUpgrade() {
-        preferences.edit().putString("style", AppStyle.Brief.key).putBoolean("sidebar_conversation_tree", true).commit()
-
-        val upgraded = reopen()
-        assertEquals(true, upgraded.sidebarConversationTreeEnabled.value)
-        assertEquals(true, reopen().sidebarConversationTreeEnabled.value)
+        val reopened = reopen()
+        assertEquals(AppStyle.Brief, reopened.style.value)
+        assertEquals(SidebarIconMode.Default, reopened.sidebarIconMode.value)
     }
 
     private fun reopen() = AppStyleStore(context).apply { restoreGlassThrottle() }

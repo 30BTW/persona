@@ -721,8 +721,7 @@ class PersonaShellOverlayTest {
             assertFalse("a sidebar Agent root must not show Back", hasDisplayedContentDescription("Back"))
 
             // Pick Main conversation in the sidebar again: the conversation's pushed Agent returns in front with Back.
-            rule.onNodeWithTag("merged-sidebar-list").performScrollToNode(hasText("Main chat"))
-            clickText("Main chat")
+            clickText("Main conversation")
             awaitText("The trip outline is ready.")
             assertTrue("returning to Main conversation must restore the pushed Agent with Back", hasDisplayedContentDescription("Back"))
 
@@ -736,8 +735,7 @@ class PersonaShellOverlayTest {
             frames()
             awaitText("The trip outline is ready.")
             assertTrue(hasDisplayedContentDescription("Back"))
-            rule.onNodeWithTag("merged-sidebar-list").performScrollToNode(hasText("Main chat"))
-            clickText("Main chat")
+            clickText("Main conversation")
             awaitText("Main conversation reply.")
             assertFalse(hasDisplayedContentDescription("Back"))
         }

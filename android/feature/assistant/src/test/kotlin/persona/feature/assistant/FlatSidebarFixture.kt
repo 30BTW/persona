@@ -12,7 +12,7 @@ import persona.core.designsystem.LocalAppStyleStore
 internal fun ComposeContentTestRule.setFlatSidebarContent(content: @Composable () -> Unit) {
     setContent {
         val context = LocalContext.current
-        val styles = remember(context) { AppStyleStore(context).apply { setSidebarConversationTreeEnabled(false) } }
+        val styles = remember(context) { AppStyleStore(context) }
         CompositionLocalProvider(LocalAppStyleStore provides styles, content = content)
     }
 }

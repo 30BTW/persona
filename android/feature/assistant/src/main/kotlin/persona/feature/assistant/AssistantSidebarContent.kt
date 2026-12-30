@@ -80,7 +80,6 @@ private class SidebarArchiveLatest(
     val main: State<SessionKey?>,
     val previewedSnapshot: State<AssistantSnapshot>,
     val words: State<ConversationWords>,
-    val conversationTreeEnabled: State<Boolean>,
     val conversationInFront: State<Boolean>,
     val onOpen: State<(SessionKey) -> Unit>,
     val onAction: State<(AssistantSidebarAction) -> Unit>,
@@ -92,7 +91,6 @@ private fun rememberSidebarArchiveLatest(
     mainSession: SessionKey?,
     previewedSnapshot: AssistantSnapshot,
     words: ConversationWords,
-    conversationTreeEnabled: Boolean,
     conversationInFront: Boolean,
     onOpen: (SessionKey) -> Unit,
     onAction: (AssistantSidebarAction) -> Unit,
@@ -101,7 +99,6 @@ private fun rememberSidebarArchiveLatest(
     main = rememberUpdatedState(mainSession),
     previewedSnapshot = rememberUpdatedState(previewedSnapshot),
     words = rememberUpdatedState(words),
-    conversationTreeEnabled = rememberUpdatedState(conversationTreeEnabled),
     conversationInFront = rememberUpdatedState(conversationInFront),
     onOpen = rememberUpdatedState(onOpen),
     onAction = rememberUpdatedState(onAction),
@@ -257,7 +254,6 @@ fun AssistantSidebarContent(
         received.copy(conversationOrder = conversationArrangeUi.order)
     } else received
     val previewedSnapshot = mutations.applyPreview(groupController.applyPreview(orderedSnapshot))
-    val conversationTreeEnabled = sidebarConversationTreeEnabled()
     // The coordinator outlives the composition that started an archive (a late undo-failure callback can land seconds
     // later); read the current selection, projection and navigation callbacks through stable remembered state so those
     // callbacks never capture a stale parameter (#33698 P1-1). Bundled in one holder to keep the large composable
@@ -267,7 +263,6 @@ fun AssistantSidebarContent(
         mainSession = received.mainSession,
         previewedSnapshot = previewedSnapshot,
         words = words,
-        conversationTreeEnabled = conversationTreeEnabled,
         conversationInFront = shadedPlace == null || shadedPlace == AssistantSidebarShade.Conversation,
         onOpen = onOpen,
         onAction = onAction,
@@ -276,7 +271,6 @@ fun AssistantSidebarContent(
     val latestMain = archiveLatest.main
     val latestPreviewedSnapshot = archiveLatest.previewedSnapshot
     val latestWords = archiveLatest.words
-    val latestConversationTreeEnabled = archiveLatest.conversationTreeEnabled
     val latestConversationInFront = archiveLatest.conversationInFront
     val latestOnOpen = archiveLatest.onOpen
     val latestOnAction = archiveLatest.onAction
@@ -303,7 +297,6 @@ fun AssistantSidebarContent(
                             archivedKey = session.key,
                             excludedKeys = history.archiving + history.deleted,
                             activeTag = history.activeTag,
-                            conversationTreeEnabled = latestConversationTreeEnabled.value,
                         ),
                         session.key, mainKey,
                     )
@@ -318,12 +311,12 @@ fun AssistantSidebarContent(
             ),
         )
     }
-    val groups = remember(conversationTreeEnabled, previewedSnapshot, query, ended, archived, history.deleted, words, history.titles, history.tagEdits, history.activeTag) {
+    val groups = remember(previewedSnapshot, query, ended, archived, history.deleted, words, history.titles, history.tagEdits, history.activeTag) {
         orthogonalConversationGroups(previewedSnapshot.copy(conversations = history.tagged(previewedSnapshot.conversations.filter {
             !it.deleted && it.key !in archived && it.key !in history.deleted
         }.map {
             if (it.key in ended) it.copy(status = "offline", state = "offline") else it
-        })), query, words, activeTag = history.activeTag, conversationTreeEnabled = conversationTreeEnabled)
+        })), query, words, activeTag = history.activeTag)
     }
     val latestArrangeActivityIds = rememberUpdatedState(groups.others.map { it.sessionId })
     val beginArrange: (() -> Unit)? = conversationArranger?.let { controller ->

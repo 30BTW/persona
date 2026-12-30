@@ -15,13 +15,6 @@
     <string name="settings_sidebar_icons_colored">彩色</string>
     <string name="settings_sidebar_icons_hint">单色时侧栏的页面图标保持中性灰色，和以前一样；彩色时每个页面各有一种颜色。仅保存在本机。</string>
     <string name="settings_icons_and_navigation">图标与导航</string>
-    <string name="settings_sidebar_conversation_tree">侧栏展开对话任务与 Agent</string>
-    <string name="settings_sidebar_conversation_tree_hint">在主对话和未置顶对话显示进度环，并在对话下方直接展开任务与 Agent。默认开启，可随时关闭以恢复紧凑侧栏。仅保存在本机。</string>
-    <string name="settings_sidebar_conversation_preview_before">预览 · 开启前</string>
-    <string name="settings_sidebar_conversation_preview_after">预览 · 开启后</string>
-    <string name="settings_sidebar_conversation_preview_task">规划行程</string>
-    <string name="settings_sidebar_conversation_preview_recent">周末计划</string>
-    <string name="settings_sidebar_conversation_preview_agent">旅行 Agent</string>
     <string name="settings_needs_you_auto_open">进入主对话时自动展开「需要你」</string>
     <string name="settings_needs_you_auto_open_hint">进入主对话且有待处理事项时自动展开。底部数量胶囊始终保留，可随时手动展开或收起。</string>
     <string name="settings_return_key_sends">按回车发送</string>

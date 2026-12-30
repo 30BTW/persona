@@ -96,8 +96,6 @@ fun AppearanceSettings(modifier: Modifier = Modifier, agentsDisplay: AgentListDi
         SidebarIconOptions(store)
         SidebarDirectionsOption(store)
         Spacer(Modifier.height(Tokens.Space.m))
-        SidebarConversationTreeOption(store)
-        Spacer(Modifier.height(Tokens.Space.m))
         NeedsYouAutoOpenOption(store)
         Spacer(Modifier.height(Tokens.Space.m))
         ReturnKeySendsOption(store)

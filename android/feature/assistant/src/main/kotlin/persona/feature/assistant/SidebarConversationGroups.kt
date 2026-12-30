@@ -219,8 +219,7 @@ internal fun LazyListScope.sidebarTagGroupsSection(
     counts: Map<String, LeaderCounts>,
     narrowDrawer: Boolean,
     editable: Boolean,
-    pinnedKeys: Set<SessionKey>,
-    conversationHome: (Session) -> persona.core.contracts.Direction?,
+    treeNode: (Session) -> persona.core.contracts.Direction? = { null },
     onEditGroup: (ConversationGroup) -> Unit,
     onGroupMenu: (ConversationGroup) -> Unit,
     row: @Composable (Session, GroupPosition, Boolean, String) -> Unit,
@@ -233,7 +232,7 @@ internal fun LazyListScope.sidebarTagGroupsSection(
         val group = section.group
         val folded = foldState.isFolded(group.tag, visibleActive, activeGroupTag)
         val tally = if (folded) directionFoldedCounts(section.items, counts) else null
-        val hasDisclosure = section.items.any { conversationHome(it).hasSidebarChildren(hiddenFiledKeys = pinnedKeys) }
+        val hasDisclosure = section.items.any { treeNode(it).hasSidebarChildren() }
         item(key = "tag-group-head:${group.tag}") {
             SidebarConversationGroupCapsuleRow(
                 group = group,

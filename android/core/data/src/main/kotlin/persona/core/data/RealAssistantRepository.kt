@@ -48,7 +48,6 @@ class RealAssistantRepository(
     private val preferences: HubPreferences? = null,
     /** The hub's pushes: `{"type":"directions"}` (#4352) and a new hello read the direction tree again. */
     events: Flow<ServerEvent> = emptyFlow(),
-    private val conversationHomesEnabled: StateFlow<Boolean> = MutableStateFlow(false),
 ) : AssistantConversations {
     private var base = AssistantSnapshot()
     private val current = MutableStateFlow(AssistantSnapshot())
@@ -170,21 +169,20 @@ class RealAssistantRepository(
      */
     private suspend fun directionTree(request: Request): DirectionRead? {
         if (request.manager != null) return null
-        val (version, conversationHomes) = lock.withLock { ++nextDirectionRead to conversationHomesEnabled.value }
+        val version = lock.withLock { ++nextDirectionRead }
         val tree = try {
-            directionTreeOf(request.transport.directionsTreeOf(request.manager, conversationHomes))
-                ?.copy(conversationHomes = conversationHomes)
+            directionTreeOf(request.transport.directionsTreeOf(request.manager, conversationHomes = false))
+                ?.copy(conversationHomes = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             null
         }
-        return DirectionRead(version, conversationHomes, tree)
+        return DirectionRead(version, tree)
     }
 
     // A newer direction-only read can finish while a full assistant refresh is still in flight.
-    private fun DirectionRead.canApply() =
-        conversationHomes == conversationHomesEnabled.value && version >= appliedDirectionRead
+    private fun DirectionRead.canApply() = version >= appliedDirectionRead
 
     /**
      * What the drawer shows: the tree's ids in the hub's order, names and the tree itself where it answers. A hub without
@@ -340,14 +338,6 @@ class RealAssistantRepository(
                     }
                     else -> Unit
                 }
-            }
-        }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            // Startup already reads the persisted mode. Later changes refresh only the tree.
-            var refreshJob: Job? = null
-            conversationHomesEnabled.drop(1).collect {
-                refreshJob?.cancel()
-                refreshJob = launch { refreshDirections() }
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1455,7 +1445,7 @@ private fun directionAgentOf(data: JsonObject): DirectionAgent? {
         assistant = data.flag("assistant"))
 }
 
-private data class DirectionRead(val version: Long, val conversationHomes: Boolean, val tree: DirectionTree?)
+private data class DirectionRead(val version: Long, val tree: DirectionTree?)
 
 /**
  * The directions to show: their ids in the hub's order (null: not read, keep the ones we have), their names and the tree

@@ -161,9 +161,8 @@ internal fun directionFoldedCounts(
 
 /**
  * Compact folded tally across the Pinned section, using the same `needs_you > bg_waiting > working > unread` priority as
- * [directionFoldedCounts]. Leader and external rows read [ConversationGroups.counts]; an ordinary pinned conversation
- * has no leader count row, so its subtask activity comes from [ConversationGroups.conversationHome] (running and the
- * needs-you total shared with the expanded row's label), merged with the conversation's own state.
+ * [directionFoldedCounts]. Leader and external rows read [ConversationGroups.counts]; ordinary pinned conversations
+ * report their own conversation status.
  */
 internal fun pinnedFoldedCounts(groups: ConversationGroups): DirectionFoldedCounts {
     var needsYou = 0
@@ -173,14 +172,11 @@ internal fun pinnedFoldedCounts(groups: ConversationGroups): DirectionFoldedCoun
     for (entry in groups.pinned) {
         val counts = groups.counts[entry.sessionId]
         val isExternal = entry.sessionId in groups.externalDirections
-        val isLeader = !isExternal && entry.sessionId in groups.leaderIds
         val status = if (isExternal) null else entry.conversationStatus()
-        val home = if (isExternal || isLeader) null else groups.conversationHome(entry)
-        val homeNeedsYou = home?.needsYouWithLooseRequests() ?: 0
         when {
-            status == Status.NeedsYou || (counts?.needsYou ?: 0) > 0 || homeNeedsYou > 0 -> needsYou++
+            status == Status.NeedsYou || (counts?.needsYou ?: 0) > 0 -> needsYou++
             !isExternal && entry.waitsInBackground -> backgroundWaiting++
-            status == Status.Working || counts?.running == true || home?.running == true -> working++
+            status == Status.Working || counts?.running == true -> working++
             status == Status.Unread -> unread++
         }
     }

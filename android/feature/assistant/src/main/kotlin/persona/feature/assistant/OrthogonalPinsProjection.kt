@@ -9,12 +9,12 @@ import persona.core.domain.ConversationGroupSection
 import persona.core.domain.effectiveConversationGroups
 import persona.core.domain.partitionConversationsByGroup
 
-/** Direction tree node for a direction lead (pinned or unpinned) or an ordinary conversation home. */
+/** Direction tree node for a direction lead (pinned or unpinned); ordinary conversations stay single-line rows. */
 internal fun ConversationGroups.sidebarTreeNode(session: Session): Direction? =
     if (!session.archived && session.sessionId in leaderIds) {
         tree?.direction(session.sessionId)?.takeUnless { it.secretary }
     } else {
-        conversationHome(session)
+        null
     }
 
 /**
@@ -52,10 +52,9 @@ internal fun orthogonalConversationGroups(
     query: String,
     words: ConversationWords,
     activeTag: String? = null,
-    conversationTreeEnabled: Boolean = false,
 ): ConversationGroups {
     if (!snapshot.conversationPinsOrthogonal) {
-        return conversationGroups(snapshot, query, words, activeTag = activeTag, conversationTreeEnabled = conversationTreeEnabled)
+        return conversationGroups(snapshot, query, words, activeTag = activeTag)
     }
     val source = snapshot.withoutSideChats()
     val filtered = if (activeTag.isNullOrEmpty()) source
@@ -115,9 +114,9 @@ internal fun orthogonalConversationGroups(
         val eligible = eligibleOrthogonalRecent(filtered, allPinned)
         if (effectiveGroups.isNotEmpty()) {
             val partitioned = partitionConversationsByGroup(eligible, effectiveGroups, Session::tags)
-            partitioned.sections to sliceOrthogonalRecent(partitioned.ungrouped, filtered, RECENT_LIMIT, conversationTreeEnabled)
+            partitioned.sections to sliceOrthogonalRecent(partitioned.ungrouped, filtered, RECENT_LIMIT)
         } else {
-            emptyList<ConversationGroupSection<Session>>() to sliceOrthogonalRecent(eligible, filtered, RECENT_LIMIT, conversationTreeEnabled)
+            emptyList<ConversationGroupSection<Session>>() to sliceOrthogonalRecent(eligible, filtered, RECENT_LIMIT)
         }
     } else {
         emptyList<ConversationGroupSection<Session>>() to emptyList()
@@ -133,7 +132,6 @@ internal fun orthogonalConversationGroups(
         background = background,
         externalDirections = shownExternal,
         leaderIds = leaderIds,
-        conversationTreeEnabled = conversationTreeEnabled,
         mainSession = filtered.mainSession,
         pinned = pinned,
         pinnedIds = pinnedIds,
@@ -165,13 +163,10 @@ private fun sliceOrthogonalRecent(
     ordered: List<Session>,
     snapshot: AssistantSnapshot,
     limit: Int,
-    conversationTreeEnabled: Boolean,
 ): List<Session> {
-    val tree = snapshot.directionTree?.takeIf { conversationTreeEnabled && it.conversationHomes }
-    val runningHomes = tree?.conversations?.filter { it.running }?.mapTo(HashSet()) { it.id }.orEmpty()
     val activeLeaders = snapshot.leaderCounts.filterValues { it.running || it.needsYou > 0 }.keys
-    return if (runningHomes.isEmpty() && activeLeaders.isEmpty()) ordered.take(limit)
+    return if (activeLeaders.isEmpty()) ordered.take(limit)
     else ordered.filterIndexed { index, session ->
-        index < limit || session.sessionId in runningHomes || session.sessionId in activeLeaders
+        index < limit || session.sessionId in activeLeaders
     }
 }

@@ -417,8 +417,6 @@ internal fun PhoneChatsHistoryContent(
                         counts = groups.counts,
                         narrowDrawer = true,
                         editable = canEditGroups,
-                        pinnedKeys = groups.pinnedKeys,
-                        conversationHome = { null },
                         onEditGroup = { group -> groupEditor = ConversationGroupEditorTarget.Edit(group.tag) },
                         onGroupMenu = { group -> groupMenu = group },
                         row = { session, pos, _, tag ->

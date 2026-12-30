@@ -271,7 +271,6 @@
         "android/feature/settings/src/main/kotlin/persona/feature/settings/KnowledgeChatSources.kt",
         "android/feature/settings/src/main/kotlin/persona/feature/settings/MessagesConnector.kt",
         "android/feature/settings/src/main/kotlin/persona/feature/settings/OrcaChatStarts.kt",
-        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarConversationTreeOption.kt",
         "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarDirectionsOption.kt",
         "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarPagesSettingsPage.kt",
         "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarVisibility.kt",

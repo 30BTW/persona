@@ -15,13 +15,6 @@
     <string name="settings_sidebar_icons_colored">カラー</string>
     <string name="settings_sidebar_icons_hint">モノクロではサイドバーのページアイコンをこれまでどおりニュートラルな色で表示し、カラーではページごとに色を付けます。この端末にのみ保存されます。</string>
     <string name="settings_icons_and_navigation">アイコンとナビゲーション</string>
-    <string name="settings_sidebar_conversation_tree">サイドバーでタスクとエージェントを展開</string>
-    <string name="settings_sidebar_conversation_tree_hint">メインチャットと固定していないチャットに進捗リングを表示し、チャットのすぐ下にタスクとエージェントを展開できます。既定ではオンで、いつでもオフにしてコンパクトなサイドバーに戻せます。この端末にのみ保存されます。</string>
-    <string name="settings_sidebar_conversation_preview_before">プレビュー · オンにする前</string>
-    <string name="settings_sidebar_conversation_preview_after">プレビュー · オンにした後</string>
-    <string name="settings_sidebar_conversation_preview_task">旅行の計画を立てる</string>
-    <string name="settings_sidebar_conversation_preview_recent">週末の予定</string>
-    <string name="settings_sidebar_conversation_preview_agent">旅行エージェント</string>
     <string name="settings_needs_you_auto_open">メインチャットを開いたときに「要対応」を自動展開</string>
     <string name="settings_needs_you_auto_open_hint">対応待ちがある状態でメインチャットを開いたときに展開します。件数のカプセルは常に残り、手動で開閉できます。</string>
     <string name="settings_return_key_sends">Returnキーで送信</string>

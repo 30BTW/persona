@@ -118,39 +118,16 @@ class SidebarPinnedFoldLogicTest {
         )
     }
 
-    @Test fun needsYouWithLooseRequestsDeduplicatesTaskAgentsAndCountsLooseSessions() {
-        val taskAgent = DirectionAgent("hub", "task-agent", state = "needs_you")
-        val looseWaiting = DirectionAgent("hub", "loose-agent", state = "needs_you")
-        val home = Direction(
-            id = "home",
-            counts = DirectionCounts(needsYou = 1),
-            tasks = listOf(DirectionTask("t", "Task", agents = listOf(taskAgent))),
-            sessions = listOf(taskAgent, looseWaiting),
-        )
-
-        // Hub count 1 + the loose session only; the task agent listed under tasks is deduplicated.
-        assertEquals(2, home.needsYouWithLooseRequests())
-    }
-
-    @Test fun pinnedFoldedCountsMergeConversationHomeAndOwnStateByPriority() {
-        // Task agent is deduplicated; only the loose filed session adds to the hub's needsYou count.
-        val taskAgent = DirectionAgent("hub", "task-agent", state = "needs_you")
-        val looseWaiting = DirectionAgent("hub", "loose-agent", state = "needs_you")
-        val homeForNeedsYou = Direction(
-            id = "p3",
-            counts = DirectionCounts(needsYou = 1),
-            tasks = listOf(DirectionTask("t", "Task", agents = listOf(taskAgent))),
-            sessions = listOf(taskAgent, looseWaiting),
-        )
+    @Test fun pinnedFoldedCountsUseLeaderCountsAndOwnStateWithoutConversationHomes() {
         val homeRunning = Direction(id = "p2", running = true)
-        val homeNeedsYouWinsOverOwnWorking = Direction(id = "p7", counts = DirectionCounts(needsYou = 2))
+        val homeForNeedsYou = Direction(id = "p3", counts = DirectionCounts(needsYou = 2))
 
         val entries = listOf(
             // Own NeedsYou wins over everything.
             pinned("p1", status = "blocked", state = "needs_you"),
-            // Idle conversation whose home is running counts as working.
+            // Idle ordinary pinned conversation ignores conversation home running state.
             pinned("p2", status = "idle"),
-            // Home needsYou (hub count + loose request) counts even when the conversation itself is idle.
+            // Idle ordinary pinned conversation ignores conversation home needsYou state.
             pinned("p3", status = "idle"),
             // Background waiting wins over its working state.
             pinned("p4", status = "working", state = "working", backgroundWaiting = true),
@@ -158,7 +135,7 @@ class SidebarPinnedFoldLogicTest {
             pinned("p5", status = "done", state = "unread"),
             // Idle conversation without a home contributes nothing.
             pinned("p6", status = "idle"),
-            // Home needsYou wins over the conversation's own working state.
+            // Own working state.
             pinned("p7", status = "working", state = "working"),
             // External direction ignores its fabricated own state and reads LeaderCounts.
             pinned("ext1", status = "done", state = "unread"),
@@ -166,14 +143,13 @@ class SidebarPinnedFoldLogicTest {
             pinned("leader1", status = "idle"),
         )
         val tree = DirectionTree(
-            conversations = listOf(homeRunning, homeForNeedsYou, homeNeedsYouWinsOverOwnWorking),
+            conversations = listOf(homeRunning, homeForNeedsYou),
             conversationHomes = true,
         )
         val groups = ConversationGroups(
             main = main,
             pinned = entries,
             tree = tree,
-            conversationTreeEnabled = true,
             counts = mapOf(
                 "ext1" to LeaderCounts(running = true, needsYou = 0),
                 "leader1" to LeaderCounts(running = false, needsYou = 1),
@@ -183,7 +159,7 @@ class SidebarPinnedFoldLogicTest {
         )
 
         val tally = pinnedFoldedCounts(groups)
-        assertEquals(4, tally.needsYou)
+        assertEquals(2, tally.needsYou)
         assertEquals(1, tally.backgroundWaiting)
         assertEquals(2, tally.working)
         assertEquals(1, tally.unread)
@@ -193,7 +169,6 @@ class SidebarPinnedFoldLogicTest {
             main = main,
             pinned = listOf(pinned("idle1")),
             tree = tree,
-            conversationTreeEnabled = true,
         )
         assertFalse(pinnedFoldedCounts(idleOnly).hasAny)
     }
