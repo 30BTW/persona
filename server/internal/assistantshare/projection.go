@@ -76,7 +76,10 @@ type LedgerItem struct {
 }
 
 // NewLedgerItem constructs an immutable LedgerItem from one persisted row.
+// The raw payload bytes stay verbatim for prefix hashing; the decoded item
+// never carries legacy memory capsules into projection.
 func NewLedgerItem(itemID string, seq, position int, complete bool, sourceBytes int, rawPayload []byte, item proto.Item) LedgerItem {
+	item.MemoryInjections = nil
 	return LedgerItem{
 		itemID:      itemID,
 		seq:         seq,
@@ -330,7 +333,9 @@ func sha256Hex(b []byte) string {
 }
 
 // ComputeSegmentPrefixHash returns the deterministic chain SHA-256 over every
-// ledger item with seq <= committedSeq in canonical order.
+// ledger item with seq <= committedSeq in canonical order. Stored payloads that
+// differ only by stripped memory_injections metadata keep their legacy bytes so
+// existing frontiers stay valid across rolling upgrades.
 func ComputeSegmentPrefixHash(items []LedgerItem, committedSeq int) string {
 	h := sha256.New()
 	h.Write([]byte("assistantshare-seg-v1\x00"))

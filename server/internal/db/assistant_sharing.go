@@ -167,6 +167,9 @@ func (d *DB) ConversationItemsForShare(ctx context.Context, machine, session, hi
 			if err := json.Unmarshal(row.RawPayload, &row.Item); err != nil {
 				return err
 			}
+			// Keep RawPayload verbatim for prefix hashing; the decoded item
+			// never exposes legacy memory capsules to projection.
+			row.Item.MemoryInjections = nil
 			out = append(out, row)
 		}
 		return rows.Err()

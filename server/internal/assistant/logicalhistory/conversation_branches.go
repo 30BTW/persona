@@ -590,6 +590,9 @@ func readCutReport(out json.RawMessage, conv *db.LogicalConversation) (r cutRepo
 			}
 		}
 	}
+	if r.Cut != nil {
+		r.Cut.Items = proto.WithoutMemoryInjections(r.Cut.Items)
+	}
 	if r.Cut != nil && len(r.Cut.Items) == 0 {
 		r.Cut = nil
 	}
@@ -757,6 +760,8 @@ func (c *Component) readBack(ctx context.Context, machine, sid string, logicalCo
 		if json.Unmarshal(pageData, &page) != nil {
 			return nil, "", false
 		}
+		page.Items = proto.WithoutMemoryInjections(page.Items)
+		page.TurnOrigin = page.TurnOrigin.WithoutMemoryInjections()
 		if history == "" {
 			history = page.History
 		}
@@ -1595,6 +1600,7 @@ func (c *Component) ArchivedItem(ctx context.Context, machine string, raw json.R
 		return nil, false
 	}
 	it := found.Item
+	it.MemoryInjections = nil
 	ref := found.Ref
 	it.BranchRef = &ref
 	out, err := json.Marshal(it)
@@ -1899,7 +1905,7 @@ func (s *Component) readNodeSubtree(ctx context.Context, mid, sid, rootUUID stri
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return out, fmt.Errorf("%w: %w", errBadSubtree, err)
 	}
-	out.items, out.partial = res.Items, res.Partial
+	out.items, out.partial = proto.WithoutMemoryInjections(res.Items), res.Partial
 	if out.segment != "" {
 		for i := range out.items {
 			item := &out.items[i]
@@ -1970,10 +1976,13 @@ func (s *Component) serveNodeBranchSubtree(w http.ResponseWriter, ctx context.Co
 
 // historicalBranchItems returns typed transcript records only. Live reply previews belong
 // to the session stream and are discarded by decoding older node or stored JSON into proto.Item.
+// Legacy memory capsules stored in pre-upgrade branch snapshots are stripped without changing
+// message content.
 func historicalBranchItems(items []proto.Item, lazyImages bool) []proto.Item {
 	if lazyImages {
 		items = proto.WithoutImageData(items)
 	}
+	items = proto.WithoutMemoryInjections(items)
 	if items == nil {
 		return []proto.Item{}
 	}

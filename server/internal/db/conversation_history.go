@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,6 +80,77 @@ type preparedConversationItem struct {
 	sourceBytes int
 	position    int
 	nav         logwire.NavigationRow
+}
+
+type existingConversationItem struct {
+	payload     []byte
+	sourceBytes int
+}
+
+func canonicalItemPayloadWithoutMemoryInjections(raw []byte) ([]byte, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return nil, false
+	}
+	delete(obj, "memory_injections")
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func equivalentItemPayloadIgnoringMemoryInjections(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	ca, oka := canonicalItemPayloadWithoutMemoryInjections(a)
+	cb, okb := canonicalItemPayloadWithoutMemoryInjections(b)
+	return oka && okb && bytes.Equal(ca, cb)
+}
+
+// preserveLegacyMemoryInjectionPayloads keeps the stored payload bytes when a
+// rewrite differs only by removed memory_injections metadata, so assistant
+// share prefix frontiers stay valid across rolling upgrades.
+func preserveLegacyMemoryInjectionPayloads(prepared []preparedConversationItem, existing map[string]existingConversationItem) {
+	for i := range prepared {
+		old, ok := existing[prepared[i].id]
+		if !ok || bytes.Equal(old.payload, prepared[i].payload) {
+			continue
+		}
+		if !equivalentItemPayloadIgnoringMemoryInjections(old.payload, prepared[i].payload) {
+			continue
+		}
+		prepared[i].payload = old.payload
+		prepared[i].sourceBytes = old.sourceBytes
+	}
+}
+
+func loadExistingConversationPayloads(ctx context.Context, tx pgx.Tx, machine, session string, prepared []preparedConversationItem) (map[string]existingConversationItem, error) {
+	ids := make([]string, 0, len(prepared))
+	for _, row := range prepared {
+		ids = append(ids, row.id)
+	}
+	rows, err := tx.Query(ctx, `SELECT item_id, payload, source_bytes FROM conversation_items
+		WHERE machine_id=$1 AND session_id=$2 AND item_id = ANY($3::text[])`,
+		machine, session, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	existing := make(map[string]existingConversationItem, len(ids))
+	for rows.Next() {
+		var id string
+		var row existingConversationItem
+		if err := rows.Scan(&id, &row.payload, &row.sourceBytes); err != nil {
+			return nil, err
+		}
+		existing[id] = row
+	}
+	return existing, rows.Err()
 }
 
 // prepareConversationPageRows validates, bounds, and JSON-marshals every item before
@@ -237,6 +309,13 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 				navBackfillSeq, navBackfillPos, navBackfillItem = 0, 0, ""
 				navBackfillDone = inserted.RowsAffected() > 0
 			}
+		}
+		if !generationChanged && len(prepared) > 0 {
+			existing, err := loadExistingConversationPayloads(ctx, tx, p.MachineID, p.SessionID, prepared)
+			if err != nil {
+				return err
+			}
+			preserveLegacyMemoryInjectionPayloads(prepared, existing)
 		}
 		if p.ClearFloorSeq != nil {
 			floor := *p.ClearFloorSeq
