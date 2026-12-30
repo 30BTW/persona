@@ -255,3 +255,137 @@ describe("with the trial on", () => {
     expect(document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")?.value).toBe("Is this the phone score?");
   });
 });
+
+function LinkPane() {
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const chat: ChatActions = { draftKey, title: "Chat", canCompose: true, speaker: "Assistant", images: () => [] };
+  return (
+    <ChatActionsContext.Provider value={chat}>
+      <div ref={scroller}>
+        <div data-items="reply#0">
+          <p>See <a href="https://example.com/docs">Example guide</a> for details.</p>
+          <p>Another plain paragraph.</p>
+        </div>
+        <CommentMarks scroller={scroller} />
+      </div>
+    </ChatActionsContext.Provider>
+  );
+}
+
+function mountLinkPane() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  mounted.push({ root, host });
+  act(() => root.render(<LinkPane />));
+  const scroller = host.firstElementChild as HTMLElement;
+  scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
+  const link = scroller.querySelector("a")!;
+  const other = scroller.querySelectorAll("p")[1]!;
+  return { scroller, link, other };
+}
+
+describe("right-clicking unselected hyperlinks on macOS", () => {
+  it("does not open the floating comment bar when macOS auto-selects a word inside an unselected link", async () => {
+    const { link } = mountLinkPane();
+    const event = await rightClick(link, ON, {}, () => {
+      const auto = document.createRange();
+      auto.setStart(link.firstChild!, 0);
+      auto.setEnd(link.firstChild!, 7);
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(auto);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(bar()).toBeNull();
+  });
+
+  it("also suppresses the floating comment bar on macOS Control+click over an unselected link", async () => {
+    const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+    Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+    try {
+      const { link } = mountLinkPane();
+      link.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: true, clientX: ON.x, clientY: ON.y }));
+      const auto = document.createRange();
+      auto.setStart(link.firstChild!, 0);
+      auto.setEnd(link.firstChild!, 7);
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(auto);
+      document.dispatchEvent(new Event("selectionchange"));
+      await act(async () => {
+        link.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: ON.x, clientY: ON.y }));
+        await new Promise(requestAnimationFrame);
+      });
+      expect(bar()).toBeNull();
+    } finally {
+      if (platform) Object.defineProperty(navigator, "platform", platform);
+    }
+  });
+
+  it("still opens the floating comment bar for a deliberate drag selection inside the link afterward", async () => {
+    const { link } = mountLinkPane();
+    await rightClick(link, ON, {}, () => {
+      const auto = document.createRange();
+      auto.setStart(link.firstChild!, 0);
+      auto.setEnd(link.firstChild!, 7);
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(auto);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(bar()).toBeNull();
+
+    await act(async () => {
+      link.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: ON.x, clientY: ON.y }));
+      const manual = document.createRange();
+      manual.setStart(link.firstChild!, 0);
+      manual.setEnd(link.firstChild!, 13);
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(manual);
+      document.dispatchEvent(new Event("selectionchange"));
+      link.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0, clientX: ON.x + 20, clientY: ON.y }));
+      await new Promise(requestAnimationFrame);
+    });
+    expect(bar()).not.toBeNull();
+  });
+
+  it("keeps the floating comment bar when right-clicking directly on a deliberate selection over a link", async () => {
+    const { link } = mountLinkPane();
+    const manual = document.createRange();
+    manual.setStart(link.firstChild!, 0);
+    manual.setEnd(link.firstChild!, 13);
+    await act(async () => {
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(manual);
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise(requestAnimationFrame);
+    });
+    expect(bar()).not.toBeNull();
+
+    await rightClick(link, ON);
+    expect(bar()).not.toBeNull();
+  });
+
+  it("closes an unfocused selection elsewhere instead of opening a bar on an unselected right-clicked link", async () => {
+    const { link, other } = mountLinkPane();
+    const existing = document.createRange();
+    existing.setStart(other.firstChild!, 0);
+    existing.setEnd(other.firstChild!, 7);
+    await act(async () => {
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(existing);
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise(requestAnimationFrame);
+    });
+    expect(bar()).not.toBeNull();
+
+    await rightClick(link, BESIDE, {}, () => {
+      const auto = document.createRange();
+      auto.setStart(link.firstChild!, 0);
+      auto.setEnd(link.firstChild!, 7);
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(auto);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(bar()).toBeNull();
+  });
+});

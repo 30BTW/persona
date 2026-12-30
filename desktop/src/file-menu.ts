@@ -70,6 +70,7 @@ export function installFileMenu(
   entries: EntryPreferences,
   isLocal = localFile,
   nativeWindow: BaseWindow = window,
+  onEmpty?: (params: ContextMenuParams) => void,
 ): void {
   const contents = window.webContents;
   let menuGeneration = 0;
@@ -105,7 +106,10 @@ export function installFileMenu(
         if (target.video) items.push({ label: strings[FILE.player]!, click: () => { void open(true).catch(failed); } });
         items.push({ label: strings[FILE.reveal]!, click: () => { void open(false).catch(failed); } });
       }
-      if (!items.length) return;
+      if (!items.length) {
+        if (params.mediaType !== "video") onEmpty?.(params);
+        return;
+      }
       items.unshift({ label: basename(target.path), enabled: false }, { type: "separator" });
       Menu.buildFromTemplate(items).popup({ window: nativeWindow, x: params.x, y: params.y });
     }).catch(failed);

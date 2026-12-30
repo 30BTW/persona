@@ -19,6 +19,10 @@ export const FILE = {
   browser: "file_play_browser", player: "file_play_default", reveal: "file_show_finder",
 } as const;
 
+export const LINK = {
+  copy: "link_copy",
+} as const;
+
 // Always reachable. Open brings back the current window, connects or returns to recovery.
 // Only the updater phase decides when Check and Restart are offered.
 export const TRAY = { open: "tray_open", quit: "tray_quit" } as const;

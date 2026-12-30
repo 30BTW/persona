@@ -3,6 +3,7 @@
   "file_play_default": "Play with Default Player",
   "file_show_finder": "Show in Finder",
   "file_open_failed": "Couldn’t open the file. Check that it’s still available and try again.",
+  "link_copy": "Copy Link",
   "welcome": "Connect to Persona",
   "welcome_subtitle": "Paste a device pairing link to sign in in one step, or enter your Hub address. Persona Link is optional.",
   "settings_title": "Local Settings",

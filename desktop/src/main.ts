@@ -3,8 +3,8 @@ import { hubViewWindow } from "./hub-view-window.js";
 import { HubSwitcher, applyKnownHubEntries, extractHubsHandoff, savedHubRoutes, cleanHubEntries, type HubConnection, type HubHandoffEntry } from "./hub-switch.js";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { BaseWindow, WebContentsView, BrowserWindow, Menu, app, desktopCapturer, dialog, nativeTheme, net, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
-import type { Session, WebContents } from "electron";
+import { BaseWindow, WebContentsView, BrowserWindow, Menu, app, clipboard, desktopCapturer, dialog, nativeTheme, net, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
+import type { ContextMenuParams, Session, WebContents } from "electron";
 import { parseDeepLink, parseHubAddress, inHub, allowHubPermission } from "./urls.js";
 import { AdminWindow, bindImagePreviewCleanup, ImagePreviewWindow, keepNavigation, openNewWindowLink, type HubLinkTargets } from "./hub-links.js";
 import type { HubAddress } from "./urls.js";
@@ -46,6 +46,7 @@ import type { DesktopTray } from "./tray.js";
 import { desktopLocale, loadStrings, type DesktopStrings } from "./strings.js";
 import { appMenuTemplate } from "./app-menu.js";
 import { installFileMenu } from "./file-menu.js";
+import { installLinkMenu } from "./link-menu.js";
 import { updateMenu } from "./update-state.js";
 import type { UpdateMenuItem } from "./update-state.js";
 import { hubPartition } from "./sessions.js";
@@ -1115,6 +1116,7 @@ function createAdminWindow(owner: HubAddress | undefined): BrowserWindow {
   });
   windowZoom.attach(admin.webContents);
   secureHubWindow(admin, undefined, owner);
+  installLinkMenu(admin, () => owner, desktopStrings, { Menu, clipboard });
   admin.once("ready-to-show", () => {
     if (!quitting && !admin.isDestroyed()) admin.show();
   });
@@ -1557,9 +1559,13 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
       preview.open(url);
     }
   });
+  let showLinkMenu: ((params: ContextMenuParams) => boolean) | undefined;
   if (process.platform === "darwin") {
-    installFileMenu(current, () => mainWindow === current ? hub : undefined, desktopStrings, { Menu, shell, dialog }, entries, undefined, host);
+    installFileMenu(current, () => mainWindow === current ? hub : undefined, desktopStrings, { Menu, shell, dialog }, entries, undefined, host, params => {
+      showLinkMenu?.(params);
+    });
   }
+  showLinkMenu = installLinkMenu(current, () => mainWindow === current ? hub : undefined, desktopStrings, { Menu, clipboard }, host);
   // Tier 1 native HTML sandbox (ADR-2): frame-level navigation + webRequest blocking and non-persistent detached views.
   const htmlSandbox = new HtmlSandboxController(current, {
     getPin: () => activePinFor(owner),

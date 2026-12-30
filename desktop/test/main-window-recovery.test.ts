@@ -1274,6 +1274,7 @@ const electronStub = {
   Notification: Object.assign(class FakeNotification extends EventEmitter { show() {} close() {} }, { isSupported: () => true }),
   dialog: { showMessageBoxSync: () => 1, showErrorBox(t, c) { state.startupErrors.push(t + ": " + c); } },
   desktopCapturer: { getSources: async () => [] },
+  clipboard: { writeText() {} },
   crashReporter: { start() {} },
   session: { fromPartition: makeSession },
   webContents: { getAllWebContents: () => [] },

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { FILE, LIVE, NATIVE_ROLES, SHORTCUTS, TRAY, UPDATE } from "../src/shell-actions.js";
+import { FILE, LINK, LIVE, NATIVE_ROLES, SHORTCUTS, TRAY, UPDATE } from "../src/shell-actions.js";
 
 // Count the actual bindings, including duplicates. Copy, styles, status lines and
 // separators have no identity here. A new host cannot silently publish a second menu.
@@ -37,6 +37,7 @@ function bindings(path: string, source: string): string[] {
       if (fields.has("click") && (fields.has("label") || path.endsWith("-menu.ts"))) {
         const click = fields.get("click")!;
         if (path === "file-menu.ts") found.push("file " + name(fields.get("label")));
+        else if (path === "link-menu.ts") found.push("link " + name(fields.get("label")));
         else if (ts.isArrowFunction(click) && ts.isCallExpression(click.body)) found.push("dispatch " + name(click.body.expression));
         else found.push("click " + name(click));
       }
@@ -83,6 +84,7 @@ const expected: Record<string, string[]> = {
   "tray.ts": ["new Tray", "Menu.buildFromTemplate", "tray.setContextMenu", "tray click open"],
   "tray-menu.ts": [...Object.keys(TRAY).map(key => "click run." + key), "dispatch act"],
   "file-menu.ts": [...Object.keys(FILE).map(key => "file strings.FILE." + key), "Menu.buildFromTemplate", "preference fileMenu", "preference fileMenu"],
+  "link-menu.ts": [...Object.keys(LINK).map(key => "link strings.LINK." + key), "Menu.buildFromTemplate"],
   "live.ts": [...tray.map(id => "action " + id), ...Object.values(LIVE).flatMap(p => "tray" in p && p.tray !== "required" ? ["preference " + p.tray] : [])],
   "update-state.ts": Object.keys(UPDATE).map(id => "action " + id),
   "window-zoom.ts": ["key listener"],
@@ -103,6 +105,7 @@ test("a new entry, duplicate, accelerator or direct island dispatch changes the 
   for (const [path, addition] of [
     ["app-menu.ts", 'const extra = { label: "Extra", click: run };'],
     ["file-menu.ts", 'items.push({ label: strings.extra, click: () => launch() });'],
+    ["link-menu.ts", 'items.push({ label: strings.extra, click: () => launch() });'],
     ["tray-menu.ts", 'items.push({ label: labels.open, click: run.open });'],
     ["tray.ts", 'tray.on("click", other);'],
     ["live.ts", 'items.push({ label: labels.extra, action: "share" });'],

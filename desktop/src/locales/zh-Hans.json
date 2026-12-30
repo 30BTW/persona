@@ -3,6 +3,7 @@
   "file_play_default": "用默认播放器播放",
   "file_show_finder": "在访达中显示",
   "file_open_failed": "无法打开文件。请确认文件仍然可用，然后重试。",
+  "link_copy": "复制链接",
   "welcome": "连接到 Persona",
   "welcome_subtitle": "粘贴设备配对链接一步登录，或输入 Hub 地址。日常使用无需配置 Persona Link。",
   "settings_title": "本地设置",

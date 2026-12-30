@@ -67,6 +67,12 @@ function pointIn(range: Range, x: number, y: number): boolean {
   return [...range.getClientRects()].some((r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2);
 }
 
+function linkTarget(target: EventTarget | null, host: HTMLElement): HTMLAnchorElement | null {
+  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  const link = el?.closest<HTMLAnchorElement>("a[href]");
+  return link && host.contains(link) ? link : null;
+}
+
 /** The tall table whose header holds the words: that header stays at the top of the chat as the table scrolls
  *  (ui/table-head.css), so its words are placed, and jumped to, where it is at rest, at the table's top. */
 function tableOfHead(range: Range): HTMLElement | null | undefined {
@@ -184,6 +190,8 @@ export function CommentMarks({ scroller, scrollEl, jump, visitMessage, onAddImag
   const menuOpen = useRef(false);
   menuOpen.current = Boolean(menuAt);
   const pressed = useRef<{ words: Range | null; at: number } | null>(null);
+  // macOS Chromium selects the word under an unselected hyperlink on right-click; suppress opening the floating bar for it.
+  const suppressedLinkSelection = useRef<{ link: HTMLAnchorElement; at: number } | null>(null);
 
   const linkManager = useLinkManager();
   const shownManager = useShownManager();
@@ -364,6 +372,16 @@ export function CommentMarks({ scroller, scrollEl, jump, visitMessage, onAddImag
     const range = scopeRange(sel.getRangeAt(0), el);
     const text = sel.toString();
     if (!text.trim() || !range) return hide();
+    const suppressed = suppressedLinkSelection.current;
+    if (suppressed) {
+      const fresh = Date.now() - suppressed.at < 2000;
+      const inLink = fresh && suppressed.link.isConnected && (
+        suppressed.link.contains(range.commonAncestorContainer) ||
+        (typeof range.intersectsNode === "function" && range.intersectsNode(suppressed.link))
+      );
+      if (!focused && inLink) return hide();
+      if (!fresh || !inLink) suppressedLinkSelection.current = null;
+    }
     const bounds = el.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0) return hide();
     const rect = rectInBounds(range, bounds);
@@ -417,8 +435,13 @@ export function CommentMarks({ scroller, scrollEl, jump, visitMessage, onAddImag
         const selection = document.getSelection();
         const live = selection && !selection.isCollapsed && selection.rangeCount ? scopeRange(selection.getRangeAt(0), host) : null;
         pressed.current = { words: live ? live.cloneRange() : null, at: Date.now() };
+        const link = linkTarget(e.target, host);
+        suppressedLinkSelection.current = link && (!live || !pointIn(live, e.clientX, e.clientY))
+          ? { link, at: Date.now() }
+          : null;
         return;
       }
+      suppressedLinkSelection.current = null;
       if (e.target instanceof Node && host?.contains(e.target) && !onScrollerScrollbar(e, host)) {
         dragging.current = true;
         mouseDrag = e.button === 0 && e.pointerType === "mouse" ? e.pointerId : undefined;
@@ -448,10 +471,14 @@ export function CommentMarks({ scroller, scrollEl, jump, visitMessage, onAddImag
     const soonIfOpen = () => {
       if (draftRef.current || editingPinRef.current || menuOpen.current) soonReposition();
     };
+    const clearSuppressedOnKey = (e: KeyboardEvent) => {
+      if (e.key !== "Control" && e.key !== "Escape") suppressedLinkSelection.current = null;
+    };
     document.addEventListener("selectionchange", soon);
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("pointerup", up, true);
     document.addEventListener("pointercancel", up, true);
+    document.addEventListener("keydown", clearSuppressedOnKey, true);
     el?.addEventListener("scroll", soonIfOpen, { passive: true });
     window.addEventListener("resize", soonIfOpen);
     return () => {
@@ -461,6 +488,7 @@ export function CommentMarks({ scroller, scrollEl, jump, visitMessage, onAddImag
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("pointerup", up, true);
       document.removeEventListener("pointercancel", up, true);
+      document.removeEventListener("keydown", clearSuppressedOnKey, true);
       el?.removeEventListener("scroll", soonIfOpen);
       window.removeEventListener("resize", soonIfOpen);
     };
