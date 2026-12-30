@@ -157,37 +157,33 @@ type ccGoMod struct {
 }
 
 // ccParseGoMod parses the subset of go.mod the boundary gate needs: module, single-line and parenthesized
-// require/replace directives. Comments are stripped the same way the Go grammar allows trailing comments.
+// require/replace directives, including quoted paths and no-space block headers.
 func ccParseGoMod(data []byte) ccGoMod {
 	mod := ccGoMod{require: map[string]bool{}}
 	inRequire, inReplace := false, false
 	for _, rawLine := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(rawLine)
-		if idx := strings.Index(line, "//"); idx >= 0 {
-			line = strings.TrimSpace(line[:idx])
-		}
+		line := ecoStripGoModComment(rawLine)
 		if line == "" {
 			continue
 		}
+		fields := ecoSplitGoModTokens(line)
 		switch {
-		case line == "require (":
+		case ecoIsBlockDirective(line, "require"):
 			inRequire, inReplace = true, false
-		case line == "replace (":
+		case ecoIsBlockDirective(line, "replace"):
 			inReplace, inRequire = true, false
 		case line == ")":
 			inRequire, inReplace = false, false
-		case strings.HasPrefix(line, "module "):
-			mod.module = strings.TrimSpace(strings.TrimPrefix(line, "module "))
-		case strings.HasPrefix(line, "require "):
-			if fields := strings.Fields(strings.TrimPrefix(line, "require ")); len(fields) > 0 {
-				mod.require[fields[0]] = true
-			}
-		case strings.HasPrefix(line, "replace "):
-			if directive, ok := ccParseReplace(strings.TrimPrefix(line, "replace ")); ok {
+		case len(fields) >= 2 && fields[0] == "module":
+			mod.module = fields[1]
+		case len(fields) >= 2 && fields[0] == "require":
+			mod.require[fields[1]] = true
+		case len(fields) >= 1 && fields[0] == "replace" && strings.Contains(line, "=>"):
+			if directive, ok := ccParseReplace(strings.TrimSpace(line[len("replace"):])); ok {
 				mod.replace = append(mod.replace, directive)
 			}
 		case inRequire:
-			if fields := strings.Fields(line); len(fields) > 0 {
+			if len(fields) > 0 {
 				mod.require[fields[0]] = true
 			}
 		case inReplace && strings.Contains(line, "=>"):
@@ -204,8 +200,8 @@ func ccParseReplace(line string) (ccReplaceDirective, bool) {
 	if !ok {
 		return ccReplaceDirective{}, false
 	}
-	leftFields := strings.Fields(strings.TrimSpace(left))
-	rightFields := strings.Fields(strings.TrimSpace(right))
+	leftFields := ecoSplitGoModTokens(strings.TrimSpace(left))
+	rightFields := ecoSplitGoModTokens(strings.TrimSpace(right))
 	if len(leftFields) == 0 || len(rightFields) == 0 {
 		return ccReplaceDirective{}, false
 	}
@@ -286,7 +282,8 @@ func ccCheckGoModuleBoundaries(root string) []ccFinding {
 				continue
 			}
 
-			resolved := filepath.Clean(filepath.Join(modDir, filepath.FromSlash(directive.target)))
+			normalizedTarget := strings.ReplaceAll(directive.target, `\`, "/")
+			resolved := filepath.Clean(filepath.Join(modDir, filepath.FromSlash(normalizedTarget)))
 			rel, relErr := filepath.Rel(root, resolved)
 			if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				findings = append(findings, ccFinding{
@@ -419,6 +416,8 @@ func ccCheckProperty(name string, schema map[string]any, loc, relPath string) []
 		if _, isString := rawType.(string); !isString {
 			if list, isList := rawType.([]any); !isList {
 				findings = append(findings, detail("config_type_invalid", "type must be a string or a list of strings"))
+			} else if len(list) == 0 {
+				findings = append(findings, detail("config_type_invalid", "type list must not be empty"))
 			} else {
 				for _, item := range list {
 					t, ok := item.(string)
@@ -432,11 +431,19 @@ func ccCheckProperty(name string, schema map[string]any, loc, relPath string) []
 		}
 	}
 
-	// Bounds ordering.
-	if minimum, minOK := ccRat(schema["minimum"]); minOK {
-		if maximum, maxOK := ccRat(schema["maximum"]); maxOK && minimum.Cmp(maximum) > 0 {
-			findings = append(findings, detail("config_bound_order", fmt.Sprintf("minimum %s is greater than maximum %s", minimum.RatString(), maximum.RatString())))
-		}
+	// Bounds validity and ordering.
+	rawMin, hasMin := schema["minimum"]
+	minimum, minOK := ccRat(rawMin)
+	if hasMin && !minOK {
+		findings = append(findings, detail("config_bound_invalid", "minimum must be a JSON number"))
+	}
+	rawMax, hasMax := schema["maximum"]
+	maximum, maxOK := ccRat(rawMax)
+	if hasMax && !maxOK {
+		findings = append(findings, detail("config_bound_invalid", "maximum must be a JSON number"))
+	}
+	if minOK && maxOK && minimum.Cmp(maximum) > 0 {
+		findings = append(findings, detail("config_bound_order", fmt.Sprintf("minimum %s is greater than maximum %s", minimum.RatString(), maximum.RatString())))
 	}
 	// Integer length/count keywords must be non-negative integral values that fit int64. A non-integer or
 	// overflowing value is a schema error rather than silently skipping the comparison.
@@ -569,27 +576,31 @@ func ccCheckSecretEntryDefaults(schema map[string]any, loc, relPath string) []cc
 	report := func(at, detail string) {
 		findings = append(findings, ccFinding{Rule: "config_secret_default", Path: relPath, Detail: at + ": " + detail})
 	}
-	if _, present := schema["default"]; present {
-		report(loc, "x-secret entry list must not declare a default key; entry secrets are write-only")
-	}
-	items, _ := schema["items"].(map[string]any)
-	if items == nil {
-		return findings
-	}
-	if _, present := items["default"]; present {
-		report(loc+"[]", "x-secret entry must not declare a default key; entry secrets are write-only")
-	}
-	if props, ok := items["properties"].(map[string]any); ok {
-		for name, rawField := range props {
-			field, ok := rawField.(map[string]any)
-			if !ok {
-				continue
+	var walk func(node map[string]any, at, label string)
+	walk = func(node map[string]any, at, label string) {
+		if _, present := node["default"]; present {
+			report(at, label+" must not declare a default key; entry secrets are write-only")
+		}
+		if items, ok := node["items"].(map[string]any); ok {
+			walk(items, at+"[]", "x-secret entry")
+		} else if tuple, ok := node["items"].([]any); ok {
+			for idx, rawItem := range tuple {
+				if item, ok := rawItem.(map[string]any); ok {
+					walk(item, fmt.Sprintf("%s[%d]", at, idx), "x-secret entry")
+				}
 			}
-			if _, present := field["default"]; present {
-				report(loc+"."+name, "x-secret entry field must not declare a default key; entry secrets are write-only")
+		}
+		if props, ok := node["properties"].(map[string]any); ok {
+			for _, name := range rcSortedKeys(props) {
+				field, ok := props[name].(map[string]any)
+				if !ok {
+					continue
+				}
+				walk(field, at+"."+name, "x-secret entry field")
 			}
 		}
 	}
+	walk(schema, loc, "x-secret entry list")
 	return findings
 }
 
@@ -953,8 +964,8 @@ func ccCheckOneSkill(root, extensionsDir, extName, extDir, dir, loc, relPath str
 	}
 	segments := strings.Split(dir, "/")
 	for _, seg := range segments {
-		if seg == "" || seg == ".." {
-			findings = append(findings, report("skill_path_traversal", "path contains an empty or '..' segment: "+dir))
+		if seg == "" || seg == "." || seg == ".." {
+			findings = append(findings, report("skill_path_traversal", "path contains an empty, '.' or '..' segment: "+dir))
 			return findings
 		}
 	}
@@ -2046,4 +2057,129 @@ func TestConfigContractSkillDataSourceIsSkipped(t *testing.T) {
 func TestConfigContractOrchestratorCleanTree(t *testing.T) {
 	tr := ccNewValidTree(t)
 	ccAssertNoFindings(t, ccCheckContract(tr.root))
+}
+
+func TestConfigContractGoModQuotedAndBackslashBypass(t *testing.T) {
+	t.Run("quoted server require in no-space block", func(t *testing.T) {
+		tr := ccNewValidTree(t)
+		tr.goMod("alpha", `module github.com/nwverse/persona-extensions/extensions/alpha
+
+go 1.27.1
+
+require(
+	"github.com/nwverse/persona/server" v0.0.0
+)
+`)
+		ccAssertRule(t, ccCheckGoModuleBoundaries(tr.root), "gomod_server_dependency")
+	})
+
+	t.Run("quoted local replace escape", func(t *testing.T) {
+		tr := ccNewValidTree(t)
+		tr.goMod("alpha", `module github.com/nwverse/persona-extensions/extensions/alpha
+
+go 1.27.1
+
+replace(
+	example.com/dep => "../../../outside/dep"
+)
+`)
+		ccAssertRule(t, ccCheckGoModuleBoundaries(tr.root), "gomod_replace_escape")
+	})
+
+	t.Run("backslash relative replace to server", func(t *testing.T) {
+		tr := ccNewValidTree(t)
+		tr.mkdir("server")
+		tr.goMod("alpha", `module github.com/nwverse/persona-extensions/extensions/alpha
+
+go 1.27.1
+
+replace example.com/dep => ..\..\server\internal\extmgr
+`)
+		ccAssertRule(t, ccCheckGoModuleBoundaries(tr.root), "gomod_server_dependency")
+	})
+
+	t.Run("backslash relative replace escaping root", func(t *testing.T) {
+		tr := ccNewValidTree(t)
+		tr.goMod("alpha", `module github.com/nwverse/persona-extensions/extensions/alpha
+
+go 1.27.1
+
+replace example.com/dep => ..\..\..\outside\dep
+`)
+		ccAssertRule(t, ccCheckGoModuleBoundaries(tr.root), "gomod_replace_escape")
+	})
+}
+
+func TestConfigContractEmptyTypeArrayAndNonNumericBounds(t *testing.T) {
+	t.Run("empty type array", func(t *testing.T) {
+		tr := ccNewTree(t)
+		manifest := ccValidManifest()
+		manifest["configuration"] = map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"x": map[string]any{"type": []any{}}},
+		}
+		tr.manifest("alpha", manifest)
+		ccAssertRule(t, ccCheckConfigurationContracts(tr.root), "config_type_invalid")
+	})
+
+	for _, tc := range []struct {
+		name   string
+		schema map[string]any
+	}{
+		{"string minimum", map[string]any{"type": "integer", "minimum": "10"}},
+		{"null maximum", map[string]any{"type": "number", "maximum": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := ccNewTree(t)
+			manifest := ccValidManifest()
+			manifest["configuration"] = map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"n": tc.schema},
+			}
+			tr.manifest("alpha", manifest)
+			ccAssertRule(t, ccCheckConfigurationContracts(tr.root), "config_bound_invalid")
+		})
+	}
+}
+
+func TestConfigContractSecretEntryNestedDefaultBlocked(t *testing.T) {
+	tr := ccNewTree(t)
+	manifest := ccValidManifest()
+	manifest["configuration"] = map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"accounts": map[string]any{
+				"type":     "array",
+				"x-secret": map[string]any{"name": "account_key", "title": "Account key"},
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"nested": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"token": map[string]any{"type": "string", "default": "leaked"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	tr.manifest("alpha", manifest)
+	ccAssertRule(t, ccCheckConfigurationContracts(tr.root), "config_secret_default")
+}
+
+func TestConfigContractSkillDotSegmentRejected(t *testing.T) {
+	for _, dir := range []string{".", "./skills/alpha", "skills/./alpha"} {
+		t.Run(dir, func(t *testing.T) {
+			tr := ccNewTree(t)
+			manifest := ccValidManifest()
+			manifest["contributes"].(map[string]any)["skills"] = []any{
+				map[string]any{"id": "s", "dir": dir},
+			}
+			tr.manifest("alpha", manifest)
+			tr.skill("alpha", "skills/alpha", ccValidSkillMarkdown)
+			ccAssertRule(t, ccCheckSkillAssets(tr.root), "skill_path_traversal")
+		})
+	}
 }

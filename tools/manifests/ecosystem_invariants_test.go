@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -245,9 +246,9 @@ func ecoCheckIDs(exts []ecoExtension) []ecoFinding {
 			firstExact[id] = ext.name
 		}
 		fold := strings.ToLower(id)
-		if owner, ok := firstFold[fold]; ok && !strings.EqualFold(owner, ext.name) {
+		if owner, ok := firstFold[fold]; ok && owner != ext.name {
 			findings = append(findings, ecoFinding{Rule: "duplicate_id_casefold", Path: ext.rel, Detail: fmt.Sprintf("id %q collides case-insensitively with %s", id, owner)})
-		} else {
+		} else if !ok {
 			firstFold[fold] = ext.name
 		}
 	}
@@ -585,11 +586,17 @@ func ecoFormatScope(key string) string {
 	return key
 }
 
+// ecoReplaceDirective is one parsed replace line from go.mod.
+type ecoReplaceDirective struct {
+	old    string
+	target string
+}
+
 // ecoGoMod is the small part of go.mod the build contract needs.
 type ecoGoMod struct {
 	module  string
 	require map[string]bool
-	replace map[string]string // module -> local/version target
+	replace []ecoReplaceDirective
 }
 
 var (
@@ -601,20 +608,125 @@ var (
 // (server/internal/extension/configured.go ConfigNetworkPrefix).
 const ecoConfigHostPrefix = "config:"
 
-// ecoParseGoMod parses module, require and replace directives, including parenthesized blocks.
+// ecoStripGoModComment strips a trailing // comment outside double-quoted or backtick strings.
+func ecoStripGoModComment(line string) string {
+	inDouble, inBacktick, escaped := false, false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inDouble {
+			if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '/':
+			if i+1 < len(line) && line[i+1] == '/' {
+				return strings.TrimSpace(line[:i])
+			}
+		}
+	}
+	return strings.TrimSpace(line)
+}
+
+// ecoSplitGoModTokens tokenizes a go.mod line segment, unquoting double-quoted and backtick tokens.
+func ecoSplitGoModTokens(s string) []string {
+	var tokens []string
+	i := 0
+	for i < len(s) {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		if s[i] == '"' {
+			start := i
+			i++
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				if s[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+			raw := s[start:i]
+			if unquoted, err := strconv.Unquote(raw); err == nil {
+				tokens = append(tokens, unquoted)
+			} else {
+				tokens = append(tokens, raw)
+			}
+			continue
+		}
+		if s[i] == '`' {
+			start := i
+			i++
+			for i < len(s) && s[i] != '`' {
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+			raw := s[start:i]
+			if unquoted, err := strconv.Unquote(raw); err == nil {
+				tokens = append(tokens, unquoted)
+			} else {
+				tokens = append(tokens, raw)
+			}
+			continue
+		}
+		start := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' {
+			i++
+		}
+		tokens = append(tokens, s[start:i])
+	}
+	return tokens
+}
+
+// ecoIsBlockDirective reports whether line starts a parenthesized directive block such as "require (" or "require(".
+func ecoIsBlockDirective(line, keyword string) bool {
+	rest, ok := strings.CutPrefix(line, keyword)
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(rest) == "("
+}
+
+// ecoParseGoMod parses module, require and replace directives, including parenthesized blocks and quoted paths.
 func ecoParseGoMod(data []byte) ecoGoMod {
-	mod := ecoGoMod{require: map[string]bool{}, replace: map[string]string{}}
+	mod := ecoGoMod{require: map[string]bool{}}
 	inRequire, inReplace := false, false
 	for _, rawLine := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(strings.SplitN(rawLine, "//", 2)[0])
+		line := ecoStripGoModComment(rawLine)
 		if line == "" {
 			continue
 		}
-		if line == "require (" {
+		if ecoIsBlockDirective(line, "require") {
 			inRequire, inReplace = true, false
 			continue
 		}
-		if line == "replace (" {
+		if ecoIsBlockDirective(line, "replace") {
 			inReplace, inRequire = true, false
 			continue
 		}
@@ -622,34 +734,38 @@ func ecoParseGoMod(data []byte) ecoGoMod {
 			inRequire, inReplace = false, false
 			continue
 		}
-		fields := strings.Fields(line)
+		fields := ecoSplitGoModTokens(line)
 		switch {
-		case strings.HasPrefix(line, "module "):
-			mod.module = strings.TrimSpace(strings.TrimPrefix(line, "module "))
+		case len(fields) >= 2 && fields[0] == "module":
+			mod.module = fields[1]
 		case inRequire && len(fields) >= 1:
 			mod.require[fields[0]] = true
 		case inReplace && strings.Contains(line, "=>"):
-			ecoRecordReplace(line, mod.replace)
-		case strings.HasPrefix(line, "require ") && len(fields) >= 2:
+			if d, ok := ecoParseReplace(line); ok {
+				mod.replace = append(mod.replace, d)
+			}
+		case len(fields) >= 2 && fields[0] == "require":
 			mod.require[fields[1]] = true
-		case strings.HasPrefix(line, "replace ") && strings.Contains(line, "=>"):
-			ecoRecordReplace(strings.TrimPrefix(line, "replace "), mod.replace)
+		case len(fields) >= 1 && fields[0] == "replace" && strings.Contains(line, "=>"):
+			if d, ok := ecoParseReplace(strings.TrimSpace(line[len("replace"):])); ok {
+				mod.replace = append(mod.replace, d)
+			}
 		}
 	}
 	return mod
 }
 
-func ecoRecordReplace(line string, out map[string]string) {
+func ecoParseReplace(line string) (ecoReplaceDirective, bool) {
 	left, right, ok := strings.Cut(line, "=>")
 	if !ok {
-		return
+		return ecoReplaceDirective{}, false
 	}
-	leftFields := strings.Fields(strings.TrimSpace(left))
-	rightFields := strings.Fields(strings.TrimSpace(right))
+	leftFields := ecoSplitGoModTokens(strings.TrimSpace(left))
+	rightFields := ecoSplitGoModTokens(strings.TrimSpace(right))
 	if len(leftFields) == 0 || len(rightFields) == 0 {
-		return
+		return ecoReplaceDirective{}, false
 	}
-	out[leftFields[0]] = rightFields[0]
+	return ecoReplaceDirective{old: leftFields[0], target: rightFields[0]}, true
 }
 
 // ecoCheckGoMods scans every extensions/**/go.mod for the module identity and the local sdk/go and pluginkit
@@ -684,20 +800,22 @@ func ecoCheckGoMods(root string) []ecoFinding {
 
 		// Every replace target, including third-party modules, must stay relative: an absolute host path cannot be
 		// reproduced on another machine and would leak the maintainer's filesystem layout.
-		for dep, target := range mod.replace {
-			if ecoIsAbsoluteTarget(target) {
+		replacesByDep := map[string][]string{}
+		for _, directive := range mod.replace {
+			replacesByDep[directive.old] = append(replacesByDep[directive.old], directive.target)
+			if ecoIsAbsoluteTarget(directive.target) {
 				findings = append(findings, ecoFinding{
 					Rule:   "gomod_replace_absolute",
 					Path:   relPath,
-					Detail: "replace " + dep + " uses an absolute path: " + target,
+					Detail: "replace " + directive.old + " uses an absolute path: " + directive.target,
 				})
 			}
 		}
 
 		for _, dep := range []string{ecoSDKModule, ecoPKModule} {
 			required := mod.require[dep]
-			target, replaced := mod.replace[dep]
-			if required && !replaced {
+			targets := replacesByDep[dep]
+			if required && len(targets) == 0 {
 				findings = append(findings, ecoFinding{
 					Rule:   "gomod_replace_missing",
 					Path:   relPath,
@@ -705,34 +823,44 @@ func ecoCheckGoMods(root string) []ecoFinding {
 				})
 				continue
 			}
-			if !replaced || ecoIsAbsoluteTarget(target) {
-				continue // missing reported above; absolute reported once by the replace loop
-			}
-			expectedRel, relErr := filepath.Rel(modDir, filepath.Join(root, filepath.FromSlash("sdk/go")))
-			if dep == ecoPKModule {
-				expectedRel, relErr = filepath.Rel(modDir, filepath.Join(root, filepath.FromSlash("pluginkit")))
-			}
-			if relErr != nil {
-				findings = append(findings, ecoFinding{Rule: "gomod_replace_bad_path", Path: relPath, Detail: relErr.Error()})
-				continue
-			}
-			actualRel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(target)))
-			expectedSlash := filepath.ToSlash(filepath.Clean(expectedRel))
-			if actualRel != expectedSlash {
-				findings = append(findings, ecoFinding{
-					Rule:   "gomod_replace_wrong_target",
-					Path:   relPath,
-					Detail: fmt.Sprintf("replace %s => %q, expected %q", dep, actualRel, expectedSlash),
-				})
-				continue
-			}
-			resolved := filepath.Join(modDir, filepath.FromSlash(target))
-			if info, statErr := os.Stat(resolved); statErr != nil || !info.IsDir() {
-				findings = append(findings, ecoFinding{
-					Rule:   "gomod_replace_target_missing",
-					Path:   relPath,
-					Detail: "local replace target does not exist: " + target,
-				})
+			for _, target := range targets {
+				if ecoIsAbsoluteTarget(target) {
+					continue // absolute already reported above
+				}
+				if strings.Contains(target, `\`) {
+					findings = append(findings, ecoFinding{
+						Rule:   "gomod_replace_wrong_target",
+						Path:   relPath,
+						Detail: fmt.Sprintf("replace %s => %q must use forward slashes", dep, target),
+					})
+					continue
+				}
+				expectedRel, relErr := filepath.Rel(modDir, filepath.Join(root, filepath.FromSlash("sdk/go")))
+				if dep == ecoPKModule {
+					expectedRel, relErr = filepath.Rel(modDir, filepath.Join(root, filepath.FromSlash("pluginkit")))
+				}
+				if relErr != nil {
+					findings = append(findings, ecoFinding{Rule: "gomod_replace_bad_path", Path: relPath, Detail: relErr.Error()})
+					continue
+				}
+				actualRel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(target)))
+				expectedSlash := filepath.ToSlash(filepath.Clean(expectedRel))
+				if actualRel != expectedSlash {
+					findings = append(findings, ecoFinding{
+						Rule:   "gomod_replace_wrong_target",
+						Path:   relPath,
+						Detail: fmt.Sprintf("replace %s => %q, expected %q", dep, actualRel, expectedSlash),
+					})
+					continue
+				}
+				resolved := filepath.Join(modDir, filepath.FromSlash(target))
+				if info, statErr := os.Stat(resolved); statErr != nil || !info.IsDir() {
+					findings = append(findings, ecoFinding{
+						Rule:   "gomod_replace_target_missing",
+						Path:   relPath,
+						Detail: "local replace target does not exist: " + target,
+					})
+				}
 			}
 		}
 		return nil
@@ -1326,4 +1454,46 @@ replace github.com/nwverse/persona/sdk/go => ../../../sdk/go
 			t.Errorf("nested module should resolve its relative replace, got %s", f)
 		}
 	}
+}
+
+func TestEcoSyntheticDuplicateIDCaseFold(t *testing.T) {
+	// On case-sensitive filesystems two directories such as Alpha and alpha can coexist
+	// while colliding on case-insensitive macOS/Windows checkouts.
+	tr := ecoNewSyntheticTree(t)
+	tr.writeManifest("Alpha", map[string]any{
+		"manifest_version": 1, "id": "Alpha", "name": "Alpha Upper", "version": "1.0.0", "icon": "assets/icon.png",
+	})
+	tr.write("extensions/Alpha/assets/icon.png", []byte("icon"))
+	ecoAssertRule(t, tr.root, "duplicate_id_casefold")
+}
+
+func TestEcoSyntheticGoModQuotedAndShadowedReplace(t *testing.T) {
+	t.Run("no-space require block without replace", func(t *testing.T) {
+		tr := ecoNewSyntheticTree(t)
+		tr.write("extensions/alpha/go.mod", []byte(`module github.com/nwverse/persona-extensions/extensions/alpha
+
+go 1.27.1
+
+require(
+	github.com/nwverse/persona/sdk/go v0.0.0
+)
+`))
+		ecoAssertRule(t, tr.root, "gomod_replace_missing")
+	})
+
+	t.Run("quoted absolute replace shadowed by later relative replace", func(t *testing.T) {
+		tr := ecoNewSyntheticTree(t)
+		tr.write("extensions/alpha/go.mod", []byte(`module github.com/nwverse/persona-extensions/extensions/alpha
+
+go 1.27.1
+
+require github.com/nwverse/persona/sdk/go v0.0.0
+
+replace(
+	"github.com/nwverse/persona/sdk/go" => "/var/tmp/outside/sdk/go"
+	github.com/nwverse/persona/sdk/go => ../../sdk/go
+)
+`))
+		ecoAssertRule(t, tr.root, "gomod_replace_absolute")
+	})
 }

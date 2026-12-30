@@ -432,20 +432,27 @@ func toolSchemaContractDiscoverToolDefs(root string) []toolSchemaContractToolDef
 		}
 		return nil
 	})
-	sort.Slice(out, func(i, j int) bool { return out[i].relPath < out[j].relPath })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].relPath != out[j].relPath {
+			return out[i].relPath < out[j].relPath
+		}
+		return out[i].name < out[j].name
+	})
 	return out
 }
 
 // toolSchemaContractIsTestFixturePath reports whether a JSON path is test-only
-// data rather than a shipped tool definition.
+// data rather than a shipped tool definition. Both POSIX and Windows path
+// separators are normalized before inspection.
 func toolSchemaContractIsTestFixturePath(rel string) bool {
-	for _, segment := range strings.Split(rel, "/") {
+	normalized := strings.ReplaceAll(filepath.ToSlash(rel), `\`, "/")
+	for _, segment := range strings.Split(normalized, "/") {
 		switch segment {
 		case "testdata", "test", "tests", "__tests__":
 			return true
 		}
 	}
-	return strings.HasSuffix(rel, "_test.json")
+	return strings.HasSuffix(normalized, "_test.json")
 }
 
 // toolSchemaContractToolList accepts a bare array of tools or an object with a
@@ -626,7 +633,8 @@ func toolSchemaContractToolDefsInDir(extDir string) []toolSchemaContractToolDef 
 			return nil
 		}
 		rel, _ := filepath.Rel(extDir, full)
-		if toolSchemaContractIsTestFixturePath(rel) {
+		relSlash := filepath.ToSlash(rel)
+		if toolSchemaContractIsTestFixturePath(relSlash) {
 			return nil
 		}
 		raw, rerr := os.ReadFile(full)
@@ -641,7 +649,7 @@ func toolSchemaContractToolDefsInDir(extDir string) []toolSchemaContractToolDef 
 		}
 		for _, tool := range toolSchemaContractToolList(doc) {
 			if name, _ := tool["name"].(string); name != "" {
-				out = append(out, toolSchemaContractToolDef{relPath: rel, name: name})
+				out = append(out, toolSchemaContractToolDef{relPath: relSlash, name: name})
 			}
 		}
 		return nil
@@ -784,7 +792,8 @@ func toolSchemaContractParsePackage(dir string, files []*ast.File) *toolSchemaCo
 	// Classify tool-slice vars by name / explicit Read field. When a registry
 	// carries a Read field, every entry is classified from it (a missing Read
 	// is the zero value = write), which is stronger than var-name guessing.
-	for varName, info := range pkg.vars {
+	for _, varName := range rcSortedKeys(pkg.vars) {
+		info := pkg.vars[varName]
 		lower := strings.ToLower(varName)
 		kind := toolSchemaContractVarKind(lower)
 		usesReadField := false
@@ -1140,12 +1149,8 @@ func toolSchemaContractCollectListHandlers(pkg *toolSchemaContractPkg, file *ast
 				continue
 			}
 			for _, expr := range cc.List {
-				lit, ok := expr.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					continue
-				}
-				method, err := strconv.Unquote(lit.Value)
-				if err != nil {
+				method, ok := toolSchemaContractEvalString(expr, pkg.consts)
+				if !ok {
 					continue
 				}
 				kind, recognized := toolSchemaContractListMethodKind(method)
@@ -1488,10 +1493,8 @@ func toolSchemaContractPkgHasMethod(pkg *toolSchemaContractPkg, method string) b
 							continue
 						}
 						for _, expr := range cc.List {
-							if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-								if k, err := strconv.Unquote(lit.Value); err == nil && k == method {
-									found = true
-								}
+							if k, ok := toolSchemaContractEvalString(expr, pkg.consts); ok && k == method {
+								found = true
 							}
 						}
 					}
@@ -1505,11 +1508,7 @@ func toolSchemaContractPkgHasMethod(pkg *toolSchemaContractPkg, method string) b
 					if !ok {
 						continue
 					}
-					key, ok := kv.Key.(*ast.BasicLit)
-					if !ok || key.Kind != token.STRING {
-						continue
-					}
-					if k, err := strconv.Unquote(key.Value); err == nil && k == method {
+					if k, ok := toolSchemaContractEvalString(kv.Key, pkg.consts); ok && k == method {
 						found = true
 					}
 				}
@@ -1802,12 +1801,48 @@ func toolSchemaContractEvalSchemaExpr(expr ast.Expr, pkg *toolSchemaContractGoSc
 				return nil, false
 			}
 			return s, true
-		case token.INT:
-			return json.Number(e.Value), true
-		case token.FLOAT:
-			return json.Number(e.Value), true
+		case token.INT, token.FLOAT:
+			if num, ok := toolSchemaContractNumberLiteral(e.Kind, e.Value); ok {
+				return num, true
+			}
+			return nil, false
 		}
 		return nil, false
+	case *ast.UnaryExpr:
+		if e.Op != token.SUB && e.Op != token.ADD {
+			return nil, false
+		}
+		inner, ok := toolSchemaContractEvalSchemaExpr(e.X, pkg, seen, depth+1)
+		if !ok {
+			return nil, false
+		}
+		num, ok := inner.(json.Number)
+		if !ok {
+			return nil, false
+		}
+		if e.Op == token.ADD {
+			return num, true
+		}
+		s := string(num)
+		if strings.HasPrefix(s, "-") {
+			return json.Number(s[1:]), true
+		}
+		return json.Number("-" + s), true
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return nil, false
+		}
+		left, okL := toolSchemaContractEvalSchemaExpr(e.X, pkg, seen, depth+1)
+		right, okR := toolSchemaContractEvalSchemaExpr(e.Y, pkg, seen, depth+1)
+		if !okL || !okR {
+			return nil, false
+		}
+		ls, okLS := left.(string)
+		rs, okRS := right.(string)
+		if !okLS || !okRS {
+			return nil, false
+		}
+		return ls + rs, true
 	case *ast.Ident:
 		if e.Name == "true" {
 			return true, true
@@ -1853,6 +1888,28 @@ func toolSchemaContractEvalSchemaExpr(expr ast.Expr, pkg *toolSchemaContractGoSc
 		return nil, false
 	}
 	return nil, false
+}
+
+// toolSchemaContractNumberLiteral normalizes Go integer and float literals
+// (including underscore separators and non-decimal integer bases) into JSON
+// number literals accepted by big.Rat and encoding/json.
+func toolSchemaContractNumberLiteral(kind token.Token, raw string) (json.Number, bool) {
+	cleaned := strings.ReplaceAll(raw, "_", "")
+	if kind == token.INT {
+		if n, ok := new(big.Int).SetString(cleaned, 0); ok {
+			return json.Number(n.String()), true
+		}
+		return "", false
+	}
+	if json.Valid([]byte(cleaned)) {
+		if _, ok := new(big.Rat).SetString(cleaned); ok {
+			return json.Number(cleaned), true
+		}
+	}
+	if f, err := strconv.ParseFloat(cleaned, 64); err == nil {
+		return json.Number(strconv.FormatFloat(f, 'g', -1, 64)), true
+	}
+	return "", false
 }
 
 func toolSchemaContractEvalComposite(lit *ast.CompositeLit, pkg *toolSchemaContractGoSchemaPackage, seen map[string]bool, depth int) (any, bool) {
@@ -3217,5 +3274,69 @@ func TestToolSchemaContractRecursesIntoPrefixItemsAdditionalItemsDependencies(t 
 	}`)
 	if findings := toolSchemaContractCheckNode("ext/x.json", "tool", "$", legal, true); len(findings) != 0 {
 		t.Fatalf("legal prefixItems/additionalItems/dependencies should pass: %v", findings)
+	}
+}
+
+func TestToolSchemaContractIsTestFixturePathWindowsBackslashes(t *testing.T) {
+	for _, rel := range []string{`testdata\tools.json`, `sub\tests\tools.json`, `pkg\__tests__\a.json`, `foo_test.json`} {
+		if !toolSchemaContractIsTestFixturePath(rel) {
+			t.Errorf("expected %q to be treated as a test fixture path", rel)
+		}
+	}
+	if toolSchemaContractIsTestFixturePath(`pkg\tools.json`) {
+		t.Errorf("production path should not be treated as a test fixture")
+	}
+}
+
+func TestToolSchemaContractGoSchemaUnaryConcatAndUnderscoreEvaluated(t *testing.T) {
+	pkg := toolSchemaContractParseSchemaPkg(t, `package x
+const descPart = "second"
+var schema = map[string]any{
+  "type": "object",
+  "properties": map[string]any{
+    "delta": map[string]any{
+      "type": "number",
+      "description": "first " + descPart,
+      "minimum": -10,
+      "maximum": 1_000,
+      "enum": []any{.5, 1.},
+    },
+    "bad": map[string]any{
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 2,
+    },
+  },
+}
+`)
+	value, ok := toolSchemaContractEvalSchemaExpr(pkg.exprs["schema"], pkg, map[string]bool{}, 0)
+	if !ok {
+		t.Fatal("schema with unary negative, string concat, and underscored int must evaluate")
+	}
+	findings := toolSchemaContractCheckNode("ext/x.go", "Go schema", "$", value.(map[string]any), true)
+	if got := toolSchemaContractRuleSet(findings)[toolSchemaContractRuleLengthOrder]; got != 1 {
+		t.Fatalf("want length-order finding inside evaluated Go schema, got %v", findings)
+	}
+}
+
+func TestToolSchemaContractConstMethodNameResolved(t *testing.T) {
+	root := t.TempDir()
+	manifest := `{"contributes":{"mcp_tools":[
+		{"id":"alpha_write","access":"write","input_schema":{"type":"object"}}
+	]}}`
+	src := map[string]string{"main.go": `package main
+const methodDescribe = "describe"
+type params struct{ Contribution string }
+func call(p params) { switch p.Contribution { case "alpha_write": } }
+func handle(method string) {
+	switch method {
+	case methodDescribe:
+	}
+}
+`}
+	dir := toolSchemaContractWriteExt(t, root, "alpha", manifest, src)
+	findings := toolSchemaContractScanExt(t, root, "alpha", dir, manifest)
+	if got := toolSchemaContractRuleSet(findings)[toolSchemaContractRuleMCPWriteNoConfirm]; got != 0 {
+		t.Fatalf("constant describe method name should satisfy describe surface, got %v", findings)
 	}
 }

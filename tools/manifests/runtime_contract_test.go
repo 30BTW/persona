@@ -381,7 +381,15 @@ func rcCheckAsset(baseDir, manifestRel, locator, ref string, kind rcAssetKind, r
 		}}
 	}
 
-	// Lstat every segment from baseDir down: Lstat never follows a symlink, so a symlinked segment is detected.
+	// Lstat baseDir itself and every segment below it: Lstat never follows a symlink, so any symlinked
+	// directory or file segment (including the extension directory itself) is detected.
+	if baseInfo, baseErr := os.Lstat(baseDir); baseErr == nil && baseInfo.Mode()&os.ModeSymlink != 0 {
+		return []rcFinding{{
+			Rule:   "rc_asset_symlink",
+			Path:   manifestRel,
+			Detail: fmt.Sprintf("%s %q lives under symlinked directory %s; packages must not link outside themselves", locator, ref, filepath.Base(baseDir)),
+		}}
+	}
 	current := baseDir
 	var finalInfo os.FileInfo
 	missing := false
@@ -535,9 +543,36 @@ func rcCheckRuntimeAssets(exts []rcExt) []rcFinding {
 			if tier == "" || uiID == "" {
 				continue // reported by the schema/hub validator
 			}
-			pageDir := filepath.Join(ext.dir, "web", tier, uiID)
+			if reason := rcUnsafeRelativePath(tier); reason != "" || strings.Contains(tier, "/") {
+				findings = append(findings, rcFinding{
+					Rule:   "rc_runtime_path_unsafe",
+					Path:   manifestRel,
+					Detail: fmt.Sprintf("contributes.ui.web_bundle.tier %q: must be a single clean path segment", tier),
+				})
+				continue
+			}
+			if reason := rcUnsafeRelativePath(uiID); reason != "" || strings.Contains(uiID, "/") {
+				findings = append(findings, rcFinding{
+					Rule:   "rc_runtime_path_unsafe",
+					Path:   manifestRel,
+					Detail: fmt.Sprintf("contributes.ui.id %q: must be a single clean path segment for web_bundle", uiID),
+				})
+				continue
+			}
+			pagePrefix := "web/" + tier + "/" + uiID
+			checkBundleFile := func(locator, ref string) {
+				if reason := rcUnsafeRelativePath(ref); reason != "" {
+					findings = append(findings, rcFinding{
+						Rule:   "rc_runtime_path_unsafe",
+						Path:   manifestRel,
+						Detail: fmt.Sprintf("%s %q: %s", locator, ref, reason),
+					})
+					return
+				}
+				findings = append(findings, rcCheckAsset(ext.dir, manifestRel, locator, pagePrefix+"/"+ref, rcAssetFile, true)...)
+			}
 			if entry := rcString(bundle, "entry"); entry != "" {
-				findings = append(findings, rcCheckAsset(pageDir, manifestRel, "contributes.ui.web_bundle.entry", entry, rcAssetFile, true)...)
+				checkBundleFile("contributes.ui.web_bundle.entry", entry)
 			}
 			for index, rawFile := range rcAnyList(bundle, "files") {
 				var filePath string
@@ -550,7 +585,7 @@ func rcCheckRuntimeAssets(exts []rcExt) []rcFinding {
 				if filePath == "" {
 					continue
 				}
-				findings = append(findings, rcCheckAsset(pageDir, manifestRel, fmt.Sprintf("contributes.ui.web_bundle.files[%d]", index), filePath, rcAssetFile, true)...)
+				checkBundleFile(fmt.Sprintf("contributes.ui.web_bundle.files[%d]", index), filePath)
 			}
 		}
 
@@ -902,36 +937,59 @@ func rcCheckSchemaNode(manifestRel, locator, jsonPath string, node map[string]an
 
 	// Numeric constraints are decoded with exact rationals so fractional and scientific literals
 	// (0.5, 1e3) are accepted. A present but non-numeric value is invalid; an absent key is ignored.
-	if rcSchemaTypeIncludes(node["type"], "integer") || rcSchemaTypeIncludes(node["type"], "number") {
-		var minimum, maximum *big.Rat
-		haveMin, haveMax := false, false
-		for _, keyword := range []string{"minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum"} {
-			bound := rcNumericKeyword(node, keyword)
-			if !bound.present {
-				continue
-			}
-			if !bound.valid {
-				findings = append(findings, rcFinding{
-					Rule:   "rc_input_schema_bound_invalid",
-					Path:   manifestRel,
-					Detail: fmt.Sprintf("%s%s %s must be a JSON number", locator, jsonPath, keyword),
-				})
-				continue
-			}
-			switch keyword {
-			case "minimum":
-				minimum, haveMin = bound.rat, true
-			case "maximum":
-				maximum, haveMax = bound.rat, true
-			}
+	// Validate whenever any numeric bound keyword is declared (including untyped or combinator nodes).
+	var minimum, exclusiveMin, maximum, exclusiveMax *big.Rat
+	for _, keyword := range []string{"minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum"} {
+		bound := rcNumericKeyword(node, keyword)
+		if !bound.present {
+			continue
 		}
-		if haveMin && haveMax && minimum.Cmp(maximum) > 0 {
+		if !bound.valid {
 			findings = append(findings, rcFinding{
-				Rule:   "rc_input_schema_bounds_order",
+				Rule:   "rc_input_schema_bound_invalid",
 				Path:   manifestRel,
-				Detail: fmt.Sprintf("%s%s minimum %s exceeds maximum %s", locator, jsonPath, minimum.RatString(), maximum.RatString()),
+				Detail: fmt.Sprintf("%s%s %s must be a JSON number", locator, jsonPath, keyword),
 			})
+			continue
 		}
+		switch keyword {
+		case "minimum":
+			minimum = bound.rat
+		case "exclusiveMinimum":
+			exclusiveMin = bound.rat
+		case "maximum":
+			maximum = bound.rat
+		case "exclusiveMaximum":
+			exclusiveMax = bound.rat
+		}
+	}
+	if minimum != nil && maximum != nil && minimum.Cmp(maximum) > 0 {
+		findings = append(findings, rcFinding{
+			Rule:   "rc_input_schema_bounds_order",
+			Path:   manifestRel,
+			Detail: fmt.Sprintf("%s%s minimum %s exceeds maximum %s", locator, jsonPath, minimum.RatString(), maximum.RatString()),
+		})
+	}
+	if exclusiveMin != nil && maximum != nil && exclusiveMin.Cmp(maximum) >= 0 {
+		findings = append(findings, rcFinding{
+			Rule:   "rc_input_schema_bounds_order",
+			Path:   manifestRel,
+			Detail: fmt.Sprintf("%s%s exclusiveMinimum %s must be strictly less than maximum %s", locator, jsonPath, exclusiveMin.RatString(), maximum.RatString()),
+		})
+	}
+	if minimum != nil && exclusiveMax != nil && minimum.Cmp(exclusiveMax) >= 0 {
+		findings = append(findings, rcFinding{
+			Rule:   "rc_input_schema_bounds_order",
+			Path:   manifestRel,
+			Detail: fmt.Sprintf("%s%s minimum %s must be strictly less than exclusiveMaximum %s", locator, jsonPath, minimum.RatString(), exclusiveMax.RatString()),
+		})
+	}
+	if exclusiveMin != nil && exclusiveMax != nil && exclusiveMin.Cmp(exclusiveMax) >= 0 {
+		findings = append(findings, rcFinding{
+			Rule:   "rc_input_schema_bounds_order",
+			Path:   manifestRel,
+			Detail: fmt.Sprintf("%s%s exclusiveMinimum %s must be strictly less than exclusiveMaximum %s", locator, jsonPath, exclusiveMin.RatString(), exclusiveMax.RatString()),
+		})
 	}
 
 	// Length and item-count keywords are non-negative integers. A scientific literal such as 1e3 is
@@ -969,21 +1027,6 @@ func rcCheckSchemaNode(manifestRel, locator, jsonPath string, node map[string]an
 		}
 	}
 	return findings
-}
-
-// rcSchemaTypeIncludes reports whether a JSON Schema "type" (string or list of strings) includes want.
-func rcSchemaTypeIncludes(raw any, want string) bool {
-	switch t := raw.(type) {
-	case string:
-		return t == want
-	case []any:
-		for _, entry := range t {
-			if s, ok := entry.(string); ok && s == want {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // rcNumericValue is the tri-state decode of a numeric schema keyword. A zero value means the keyword is
@@ -1054,11 +1097,68 @@ func rcNonNegativeInteger(bound rcNumericValue) (string, bool) {
 }
 
 func rcCanonicalJSON(value any) string {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return fmt.Sprintf("%v", value)
+	var b strings.Builder
+	rcWriteCanonicalJSON(&b, value)
+	return b.String()
+}
+
+// rcWriteCanonicalJSON encodes value with exact numeric normalization (so 1, 1.0, and 1e0 produce
+// the same canonical key while remaining distinct from "1" and true) and sorted object keys.
+func rcWriteCanonicalJSON(b *strings.Builder, value any) {
+	if rat, ok := rcRat(value); ok {
+		b.WriteString("num:")
+		b.WriteString(rat.RatString())
+		return
 	}
-	return string(encoded)
+	switch v := value.(type) {
+	case nil:
+		b.WriteString("null")
+	case bool:
+		if v {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
+	case string:
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			b.WriteString(strconv.Quote(v))
+			return
+		}
+		b.Write(encoded)
+	case []any:
+		b.WriteByte('[')
+		for i, elem := range v {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			rcWriteCanonicalJSON(b, elem)
+		}
+		b.WriteByte(']')
+	case map[string]any:
+		b.WriteByte('{')
+		for i, k := range rcSortedKeys(v) {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			encoded, err := json.Marshal(k)
+			if err != nil {
+				b.WriteString(strconv.Quote(k))
+			} else {
+				b.Write(encoded)
+			}
+			b.WriteByte(':')
+			rcWriteCanonicalJSON(b, v[k])
+		}
+		b.WriteByte('}')
+	default:
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			fmt.Fprintf(b, "%v", value)
+			return
+		}
+		b.Write(encoded)
+	}
 }
 
 func rcValuePreview(value any) string {
@@ -1248,7 +1348,7 @@ func (tr *rcTree) symlink(rel, target string) {
 		tr.t.Fatal(err)
 	}
 	if err := os.Symlink(target, full); err != nil {
-		tr.t.Fatal(err)
+		tr.t.Skipf("symlinks unsupported: %v", err)
 	}
 }
 
@@ -1990,4 +2090,142 @@ func TestRcCheckContractCleanSyntheticTree(t *testing.T) {
 	})
 	findings := rcCheckContract(tr.root)
 	rcAssertNoFindings(t, findings)
+}
+
+func TestRcWebBundleTraversalAndSymlinkEscape(t *testing.T) {
+	t.Run("tier traversal escapes extension dir", func(t *testing.T) {
+		tr := rcNewTree(t)
+		tr.writeString("outside/page/index.html", "<html/>")
+		tr.manifest("alpha", map[string]any{
+			"manifest_version": 1, "id": "alpha", "name": "Alpha", "version": "1.0.0",
+			"contributes": map[string]any{
+				"ui": []any{map[string]any{
+					"id":        "page",
+					"placement": "nav_page",
+					"web_bundle": map[string]any{
+						"tier":  "../../../outside",
+						"entry": "index.html",
+					},
+				}},
+			},
+		})
+		rcAssertRule(t, rcCheckRuntimeAssets(tr.load()), "rc_runtime_path_unsafe")
+	})
+
+	t.Run("ui id traversal escapes extension dir", func(t *testing.T) {
+		tr := rcNewTree(t)
+		tr.writeString("outside/index.html", "<html/>")
+		tr.manifest("alpha", map[string]any{
+			"manifest_version": 1, "id": "alpha", "name": "Alpha", "version": "1.0.0",
+			"contributes": map[string]any{
+				"ui": []any{map[string]any{
+					"id":        "../../../../outside",
+					"placement": "nav_page",
+					"web_bundle": map[string]any{
+						"tier":  "privileged",
+						"entry": "index.html",
+					},
+				}},
+			},
+		})
+		rcAssertRule(t, rcCheckRuntimeAssets(tr.load()), "rc_runtime_path_unsafe")
+	})
+
+	t.Run("entry traversal escapes page dir into sibling bundle", func(t *testing.T) {
+		tr := rcNewTree(t)
+		tr.writeString("extensions/alpha/web/privileged/other/index.html", "<html/>")
+		tr.manifest("alpha", map[string]any{
+			"manifest_version": 1, "id": "alpha", "name": "Alpha", "version": "1.0.0",
+			"contributes": map[string]any{
+				"ui": []any{map[string]any{
+					"id":        "page",
+					"placement": "nav_page",
+					"web_bundle": map[string]any{
+						"tier":  "privileged",
+						"entry": "../other/index.html",
+					},
+				}},
+			},
+		})
+		rcAssertRule(t, rcCheckRuntimeAssets(tr.load()), "rc_runtime_path_unsafe")
+	})
+
+	t.Run("symlinked web directory rejected", func(t *testing.T) {
+		tr := rcNewTree(t)
+		tr.writeString("outside/privileged/page/index.html", "<html/>")
+		tr.symlink("extensions/alpha/web", filepath.Join(tr.root, "outside"))
+		tr.manifest("alpha", map[string]any{
+			"manifest_version": 1, "id": "alpha", "name": "Alpha", "version": "1.0.0",
+			"contributes": map[string]any{
+				"ui": []any{map[string]any{
+					"id":        "page",
+					"placement": "nav_page",
+					"web_bundle": map[string]any{
+						"tier":  "privileged",
+						"entry": "index.html",
+					},
+				}},
+			},
+		})
+		rcAssertRule(t, rcCheckRuntimeAssets(tr.load()), "rc_asset_symlink")
+	})
+}
+
+func TestRcInputSchemaUntypedAndExclusiveBounds(t *testing.T) {
+	t.Run("untyped schema checks bound order", func(t *testing.T) {
+		findings := rcSchemaTree(t, map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"n": map[string]any{"minimum": 10, "maximum": 2},
+			},
+		})
+		rcAssertRule(t, findings, "rc_input_schema_bounds_order")
+	})
+
+	t.Run("untyped schema rejects non-numeric bound", func(t *testing.T) {
+		findings := rcSchemaTree(t, map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"n": map[string]any{"minimum": "bad"},
+			},
+		})
+		rcAssertRule(t, findings, "rc_input_schema_bound_invalid")
+	})
+
+	for _, tc := range []struct {
+		name string
+		prop map[string]any
+	}{
+		{"exclusiveMinimum equals maximum", map[string]any{"type": "integer", "exclusiveMinimum": 5, "maximum": 5}},
+		{"minimum equals exclusiveMaximum", map[string]any{"type": "number", "minimum": 5, "exclusiveMaximum": 5}},
+		{"exclusiveMinimum equals exclusiveMaximum", map[string]any{"type": "number", "exclusiveMinimum": 5, "exclusiveMaximum": 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := rcSchemaTree(t, map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"n": tc.prop},
+			})
+			rcAssertRule(t, findings, "rc_input_schema_bounds_order")
+		})
+	}
+}
+
+func TestRcInputSchemaEnumDuplicateNumericEquivalence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		enum []any
+	}{
+		{"integer and decimal zero", []any{json.RawMessage("1"), json.RawMessage("1.0")}},
+		{"integer and exponent", []any{json.RawMessage("100"), json.RawMessage("1e2")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := rcSchemaTree(t, map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"n": map[string]any{"type": "number", "enum": tc.enum},
+				},
+			})
+			rcAssertRule(t, findings, "rc_input_schema_enum_duplicate")
+		})
+	}
 }
