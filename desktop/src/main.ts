@@ -15,6 +15,7 @@ import {
   HubRouteController,
   HubRoutePreferences,
   buildSavedHubRoute,
+  inspectCandidate,
   isConnectivityFailureError,
   pairingCandidates,
   parseSavedHubRoute,
@@ -133,6 +134,7 @@ function syncHubShell(): void {
   const rosterByKey = new Map(multiHub.rosterSnapshot().map(roster => [roster.url, roster]));
   for (const kept of shellOwners.values()) {
     multiHub.setHubLabel(kept.key, deriveHubLabel(kept.owner, hubLabels, owners, kept.key, rosterByKey.get(kept.key)?.hubName));
+    multiHub.setHubAliases(kept.key, hubAliasAddresses(kept));
   }
   multiHub.setForeground(hubViews.active?.key);
   syncBadge();
@@ -220,17 +222,122 @@ function routeMemberAddresses(route: SavedHubRoute | undefined): readonly string
   return [...members];
 }
 
-function routeMatchesAddress(route: SavedHubRoute | undefined, address: string): boolean {
-  return Boolean(route && (route.primary === address || routeMemberAddresses(route).includes(address)));
+function routeDirectAddresses(route: SavedHubRoute | undefined): readonly string[] {
+  if (!route) return [];
+  const addresses = new Set<string>();
+  for (const candidate of route.alt ?? []) {
+    const value = candidate.trim();
+    if (value && value !== route.primary) addresses.add(value);
+  }
+  return [...addresses];
 }
 
-function findSavedHubRoute(address: string): SavedHubRoute | undefined {
-  return hubRoutes[address] ?? Object.values(hubRoutes).find(route => routeMatchesAddress(route, address));
+function routeViaAddresses(route: SavedHubRoute | undefined): readonly string[] {
+  if (!route) return [];
+  const direct = routeDirectAddresses(route);
+  const addresses = new Set<string>();
+  for (const candidate of route.via ?? []) {
+    const value = candidate.trim();
+    if (value && value !== route.primary && !direct.includes(value)) addresses.add(value);
+  }
+  return [...addresses];
 }
 
-function retainedHub(address: string): KeptHub | undefined {
-  return hubViews.get(address) ?? hubViews.views.find(kept =>
-    kept.owner.url.href === address || routeMatchesAddress(kept.route, address));
+/** 2 for a primary or direct alternate address, 1 for a relay member address, 0 otherwise. */
+function routeAddressRank(route: SavedHubRoute | undefined, address: string): 0 | 1 | 2 {
+  if (!route) return 0;
+  if (route.primary === address || routeDirectAddresses(route).includes(address)) return 2;
+  if (routeViaAddresses(route).includes(address)) return 1;
+  return 0;
+}
+
+function keptHubAddressRank(kept: KeptHub, address: string): 0 | 1 | 2 {
+  if (kept.route) return routeAddressRank(kept.route, address);
+  return kept.key === address || kept.owner.url.href === address ? 2 : 0;
+}
+
+type AddressMatch<T> =
+  | { readonly kind: "none" }
+  | { readonly kind: "unique"; readonly match: T }
+  | { readonly kind: "ambiguous" };
+
+type AddressEntry =
+  | { readonly kind: "route"; readonly route: SavedHubRoute; readonly rank: 1 | 2 }
+  | { readonly kind: "view"; readonly kept: KeptHub; readonly route: SavedHubRoute | undefined; readonly rank: 1 | 2 };
+
+function routeIdentity(route: SavedHubRoute): string {
+  return `${route.primary}\u0000${route.hubId ?? ""}`;
+}
+
+/** Saved routes and retained views matching an address: exact primary or direct alternate matches win over relay
+ *  members, and a supplied hubId requires an exact identity match first, so a relay address shared by different
+ *  groups is refused rather than attributed to whichever route or view happens to come first. */
+function addressEntries(address: string, hubId?: string): readonly AddressEntry[] {
+  const entries: AddressEntry[] = [];
+  for (const route of Object.values(hubRoutes)) {
+    const rank = routeAddressRank(route, address);
+    if (rank !== 0) entries.push({ kind: "route", route, rank });
+  }
+  for (const kept of hubViews.views) {
+    const rank = keptHubAddressRank(kept, address);
+    if (rank !== 0) entries.push({ kind: "view", kept, route: kept.route, rank });
+  }
+  const selected = hubId ? entries.filter(entry => entry.route?.hubId === hubId) : entries;
+  const exact = selected.filter(entry => entry.rank === 2);
+  return exact.length > 0 ? exact : selected;
+}
+
+function lookupSavedHubRoute(address: string, hubId?: string): AddressMatch<SavedHubRoute> {
+  const routes = new Map<string, SavedHubRoute>();
+  for (const entry of addressEntries(address, hubId)) {
+    if (entry.route) routes.set(routeIdentity(entry.route), entry.route);
+  }
+  if (routes.size === 0) return { kind: "none" };
+  if (routes.size > 1) return { kind: "ambiguous" };
+  const route = routes.values().next().value;
+  return route ? { kind: "unique", match: route } : { kind: "none" };
+}
+
+function findSavedHubRoute(address: string, hubId?: string): SavedHubRoute | undefined {
+  const match = lookupSavedHubRoute(address, hubId);
+  return match.kind === "unique" ? match.match : undefined;
+}
+
+function lookupRetainedHub(address: string, hubId?: string): AddressMatch<KeptHub> {
+  const entries = addressEntries(address, hubId);
+  const routes = new Set<string>();
+  const views: KeptHub[] = [];
+  for (const entry of entries) {
+    if (entry.route) routes.add(routeIdentity(entry.route));
+    if (entry.kind === "view") views.push(entry.kept);
+  }
+  if (routes.size > 1) return { kind: "ambiguous" };
+  const first = views[0];
+  if (!first) return { kind: "none" };
+  return views.length === 1 ? { kind: "unique", match: first } : { kind: "ambiguous" };
+}
+
+function retainedHub(address: string, hubId?: string): KeptHub | undefined {
+  const match = lookupRetainedHub(address, hubId);
+  return match.kind === "unique" ? match.match : undefined;
+}
+
+/** Register only addresses that resolve uniquely to this view: the active connection address and relay members
+ *  shared with another saved route or another group's exact address are left out so badges and rosters never
+ *  attribute them to one group by iteration order. */
+function hubAliasAddresses(kept: KeptHub): readonly string[] {
+  if (!kept.route) return [...new Set<string>([kept.key, kept.owner.url.href])];
+  const aliases = new Set<string>([kept.key]);
+  for (const address of new Set<string>([kept.owner.url.href, ...routeMemberAddresses(kept.route)])) {
+    if (!address || address === kept.key) continue;
+    const routeMatch = lookupSavedHubRoute(address);
+    if (routeMatch.kind !== "unique" || routeIdentity(routeMatch.match) !== routeIdentity(kept.route)) continue;
+    const retainedMatch = lookupRetainedHub(address);
+    if (retainedMatch.kind === "ambiguous") continue;
+    if (retainedMatch.kind === "unique" && retainedMatch.match !== kept) continue;
+    aliases.add(address);
+  }
+  return [...aliases];
 }
 
 function syncKnownHubs(entries: readonly HubHandoffEntry[]): void {
@@ -438,6 +545,13 @@ async function pickSavedRoute(route: SavedHubRoute, signal?: AbortSignal): Promi
   return (await pickRoute(candidates, options))?.hub;
 }
 
+/** Read the group identity a switch target reports, to resolve an ambiguous relay address to its saved route. */
+async function probeHubId(address: HubAddress): Promise<string | undefined> {
+  const result = await inspectCandidate({ hub: address, center: false, address: 0, allowCenter: true });
+  if (result.outcome !== "answers") return undefined;
+  return result.identity?.centerHubId ?? result.identity?.hubId;
+}
+
 async function openSwitchedHub(target: HubConnection, initialURL?: string, options?: DesktopSwitchHubOptions): Promise<void> {
   if (quitting) throw new Error("The desktop app is closing.");
   pendingHubHandoff = extractHubsHandoff(initialURL);
@@ -473,7 +587,16 @@ const hubSwitcher = new HubSwitcher({
   resolve: async target => {
     const cached = retainedHub(target.url.href);
     if (cached?.usable()) return { hub: cached.owner, route: cached.route };
-    const targetRoute = findSavedHubRoute(target.url.href);
+    let lookup = lookupSavedHubRoute(target.url.href);
+    if (lookup.kind === "ambiguous") {
+      const hubId = await probeHubId(target);
+      if (hubId) {
+        const matched = retainedHub(target.url.href, hubId);
+        if (matched?.usable()) return { hub: matched.owner, route: matched.route };
+        lookup = lookupSavedHubRoute(target.url.href, hubId);
+      }
+    }
+    const targetRoute = lookup.kind === "unique" ? lookup.match : undefined;
     const next = targetRoute ? await pickSavedRoute(targetRoute) ?? target : target;
     return { hub: next, route: targetRoute };
   },
@@ -1007,12 +1130,15 @@ async function prewarmRecentHubs(): Promise<void> {
     for (const key of [...recentHubs].reverse()) {
       if (quitting || switchingHub || hubViews.views.length >= hubViews.limit) break;
       const primary = parseHubAddress(key);
-      if (retainedHub(primary.url.href) || !recentHubs.includes(key)) continue;
-      const route = findSavedHubRoute(primary.url.href);
+      const routeLookup = lookupSavedHubRoute(primary.url.href);
+      if (routeLookup.kind === "ambiguous") continue;
+      const route = routeLookup.kind === "unique" ? routeLookup.match : undefined;
+      const retained = (address: string) => retainedHub(address) ?? (route?.hubId ? retainedHub(address, route.hubId) : undefined);
+      if (retained(primary.url.href) || !recentHubs.includes(key)) continue;
       const signal = AbortSignal.timeout(10_000);
       try {
         const owner = route ? await pickSavedRoute(route, signal) ?? primary : primary;
-        if (signal.aborted || quitting || switchingHub || retainedHub(owner.url.href) || (route && retainedHub(route.primary)) || !recentHubs.includes(key)) continue;
+        if (signal.aborted || quitting || switchingHub || retained(owner.url.href) || (route && retainedHub(route.primary)) || !recentHubs.includes(key)) continue;
         const candidate = await createHubView(owner, route, undefined, true, signal);
         const kept = candidate && keptWindows.get(candidate);
         if (!kept) continue;
@@ -1197,7 +1323,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     if (shellOwners.has(kept.key)) multiHub.removeHub(kept.key);
     shellOwners.set(kept.key, kept);
     multiHub.setHubLabel(kept.key, deriveHubLabel(owner, hubLabels, undefined, kept.key));
-    multiHub.setHubAliases(kept.key, [kept.key, kept.owner.url.href, ...routeMemberAddresses(kept.route)]);
+    multiHub.setHubAliases(kept.key, hubAliasAddresses(kept));
     multiHub.setBadge(kept.key, initialBadge);
     multiHub.setIsland(kept.key, initialIsland);
     if (initialRoster) multiHub.setRoster(kept.key, initialRoster);

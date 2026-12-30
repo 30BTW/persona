@@ -126,6 +126,7 @@ interface ViaMainScenarioResult {
   readonly rosters: readonly RosterSnapshotEntry[];
   readonly badges: Readonly<Record<string, number>>;
   readonly switchResult?: { readonly ok: boolean; readonly error?: string };
+  readonly connectResult?: { readonly ok: boolean; readonly error?: string };
   readonly saved: SavedStateSnapshot | undefined;
 }
 
@@ -136,7 +137,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 
-const { userData, localesDir, mainUrl, scenario, healthMap, failLoadUrls } = workerData;
+const { userData, localesDir, mainUrl, scenario, healthMap, failLoadUrls, targetUrl, connectInput } = workerData;
 
 const state = {
   inFlightReads: 0,
@@ -556,6 +557,7 @@ await waitFor(() => foregroundView()?.webContents.getURL(), "initial foreground 
 await waitQuiescent("initial startup");
 
 let switchResult;
+let connectResult;
 if (scenario === "via-retained-dedupe-and-aliases") {
   const fg = foregroundView();
   emitBadge(fg, 4);
@@ -599,6 +601,76 @@ if (scenario === "via-retained-dedupe-and-aliases") {
 } else if (scenario === "via-prewarm-dedupes-recent-via-entry") {
   await waitFor(() => liveViews().length >= 2, "prewarmed hub-b view");
   await waitQuiescent("after prewarm with duplicate via entry");
+} else if (scenario === "via-shared-relay-cold-switch-ambiguous") {
+  const fg = foregroundView();
+  switchResult = await invokeSwitchHub(fg, targetUrl);
+  await waitQuiescent("after ambiguous cold switch");
+} else if (scenario === "via-shared-relay-remove-keeps-other-view") {
+  await waitFor(() => liveViews().length === 2, "prewarmed background hub view");
+  await waitQuiescent("after prewarm");
+  const fg = foregroundView();
+  emitKnownHubs(fg, [
+    { removed: targetUrl, at: 300 },
+  ]);
+  await waitQuiescent("after removing shared via address");
+} else if (scenario === "via-shared-relay-prewarm-skips-ambiguous") {
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await waitQuiescent("after prewarm with ambiguous shared via entry");
+} else if (scenario === "via-shared-relay-hub-id-switch") {
+  const fg = foregroundView();
+  switchResult = await invokeSwitchHub(fg, targetUrl);
+  await waitQuiescent("after hub-id disambiguated switch");
+} else if (scenario === "via-exact-primary-over-via-switch") {
+  const fg = foregroundView();
+  switchResult = await invokeSwitchHub(fg, targetUrl);
+  await waitQuiescent("after exact primary switch");
+} else if (scenario === "via-exact-direct-over-via-switch") {
+  const fg = foregroundView();
+  switchResult = await invokeSwitchHub(fg, targetUrl);
+  await waitQuiescent("after exact direct switch");
+} else if (scenario === "via-exact-primary-removal-keeps-via-view") {
+  const fg = foregroundView();
+  emitKnownHubs(fg, [
+    { removed: targetUrl, at: 300 },
+  ]);
+  await waitQuiescent("after removing exact primary address");
+} else if (scenario === "via-shared-relay-connected-alias-no-leak") {
+  const fg = foregroundView();
+  emitBadge(fg, 4);
+  await waitQuiescent("after badge on shared relay connection");
+} else if (scenario === "via-exact-primary-relay-connected-alias-no-leak") {
+  const fg = foregroundView();
+  emitBadge(fg, 5);
+  await waitQuiescent("after badge on exact primary relay connection");
+} else if (scenario === "via-probe-rejects-failed-health") {
+  const fg = foregroundView();
+  switchResult = await invokeSwitchHub(fg, targetUrl);
+  await waitQuiescent("after switch with failed health probe");
+} else if (scenario === "via-probe-ignores-unknown-hub-id") {
+  const fg = foregroundView();
+  switchResult = await invokeSwitchHub(fg, targetUrl);
+  await waitQuiescent("after switch with unknown hub identity");
+} else if (scenario === "via-prewarm-legacy-routeless-view-dedupes") {
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await waitQuiescent("after prewarm with legacy routeless view");
+} else if (scenario === "via-dynamic-route-refreshes-stale-aliases") {
+  await waitFor(() => liveViews().length === 2, "prewarmed background hub view");
+  await waitQuiescent("after prewarm");
+  healthMap["https://relay.example.test/api/v1/health"] = {
+    body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "beta-hub-id" } },
+    delayMs: 20,
+  };
+  const fg = foregroundView();
+  fg.webContents.ipc.emit("desktop:open-local-settings", { sender: fg.webContents, senderFrame: fg.webContents.mainFrame });
+  const setup = await waitFor(() => state.setupWindows.find(w => !w.isDestroyed() && w.webContents.getURL() === "persona-setup://app/setup.html"), "setup window loaded");
+  const handler = state.ipcHandlers.get("desktop:hub-set");
+  if (!handler) throw new Error("desktop:hub-set handler missing");
+  connectResult = await handler({ sender: setup.webContents, senderFrame: setup.webContents.mainFrame }, connectInput);
+  await waitFor(() => setup.isDestroyed(), "setup closed after connect");
+  await waitQuiescent("after dynamic route connect");
+  const active = foregroundView();
+  emitKnownHubs(active, []);
+  await waitQuiescent("after shell refresh with new shared via route");
 } else {
   throw new Error("Unknown scenario: " + scenario);
 }
@@ -614,6 +686,7 @@ const result = {
   rosters,
   badges,
   switchResult,
+  connectResult,
   saved,
 };
 
@@ -626,6 +699,8 @@ async function runViaMainScenario(params: {
   readonly initialPreferences: Record<string, unknown>;
   readonly healthMap?: Record<string, { readonly status?: number; readonly body: Record<string, unknown>; readonly delayMs?: number }>;
   readonly failLoadUrls?: readonly string[];
+  readonly targetUrl?: string;
+  readonly connectInput?: string;
 }): Promise<ViaMainScenarioResult> {
   const dir = await mkdtemp(join(tmpdir(), "persona-via-route-"));
   try {
@@ -640,6 +715,8 @@ async function runViaMainScenario(params: {
         scenario: params.scenario,
         healthMap: params.healthMap ?? {},
         failLoadUrls: params.failLoadUrls ?? [],
+        targetUrl: params.targetUrl ?? "",
+        connectInput: params.connectInput ?? "",
       },
     });
     return await new Promise<ViaMainScenarioResult>((resolve, reject) => {
@@ -840,4 +917,385 @@ test("prewarmRecentHubs deduplicates stored via member entries against the saved
   const hubBRoster = result.rosters.find(entry => entry.url === hubB);
   assert.ok(hubBRoster, "prewarmed hub must register under its canonical primary key");
   assert.ok(hubBRoster?.aliases.includes("https://relay-b.example"), "prewarmed hub aliases must include via member");
+});
+
+test("shared via relay cold switch refuses to guess a saved route when the target identity is unavailable", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", via: [relay] };
+  const result = await runViaMainScenario({
+    scenario: "via-shared-relay-cold-switch-ambiguous",
+    targetUrl: relay,
+    initialPreferences: {
+      hub: hubA,
+      hubRoute: routeA,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+      recentHubs: ["https://alpha.example.test"],
+    },
+    healthMap: {
+      "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+    },
+  });
+
+  assert.equal(result.switchResult?.ok, true, "ambiguous relay switch must still open the requested address");
+  assert.equal(result.saved?.hub, "https://relay.example.test/", "ambiguous relay switch must not persist the stale primary of either saved route");
+  assert.equal(result.saved?.hubRoute, undefined, "ambiguous relay switch must not reuse either saved route");
+  assert.deepEqual(result.saved?.hubRoutes?.[hubA], routeA, "saved routes must remain available after an ambiguous switch");
+  assert.deepEqual(result.saved?.hubRoutes?.[hubB], routeB, "saved routes must remain available after an ambiguous switch");
+});
+
+test("removing a shared via relay keeps retained views, recent hubs, labels, and aliases of both groups", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", via: [relay] };
+  const result = await runViaMainScenario({
+    scenario: "via-shared-relay-remove-keeps-other-view",
+    targetUrl: relay,
+    initialPreferences: {
+      hub: hubB,
+      hubRoute: routeB,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+      recentHubs: ["https://beta.example.test", "https://alpha.example.test"],
+      hubLabels: {
+        "https://alpha.example.test": "Alpha Hub",
+        "https://beta.example.test": "Beta Hub",
+        "https://relay.example.test": "Shared Relay",
+      },
+    },
+    healthMap: {
+      "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+      "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id" } },
+      "https://relay.example.test/api/v1/health": { body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "beta-hub-id" } }, delayMs: 20 },
+    },
+  });
+
+  assert.equal(result.liveViews.length, 2, "removing a shared via relay must not dispose either retained view");
+  assert.equal(result.liveViews.find(view => view.visible)?.url, hubB, "foreground hub must remain active");
+  assert.equal(result.rosters.length, 2, "both groups must remain registered in the multi-hub shell");
+  assert.deepEqual([...(result.saved?.recentHubs ?? [])].sort(), ["https://alpha.example.test", "https://beta.example.test"], "removing a shared via relay must not evict either group from recent hubs");
+  assert.equal(result.saved?.hubLabels?.["https://alpha.example.test"], "Alpha Hub", "the other group's label must survive");
+  assert.equal(result.saved?.hubLabels?.["https://beta.example.test"], "Beta Hub", "the active group's label must survive");
+  assert.equal(result.saved?.hubLabels?.["https://relay.example.test"], undefined, "the removed relay label must be cleared");
+  for (const roster of result.rosters) {
+    assert.equal(roster.aliases.includes("https://relay.example.test"), false, "a shared via alias must not be attributed to either group");
+  }
+});
+
+test("prewarmRecentHubs skips a recent entry that matches several saved routes through the same via member", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const hubX = "https://gamma.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", via: [relay] };
+  const result = await runViaMainScenario({
+    scenario: "via-shared-relay-prewarm-skips-ambiguous",
+    initialPreferences: {
+      hub: hubX,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+      recentHubs: ["https://gamma.example.test", "https://relay.example.test"],
+    },
+    healthMap: {
+      "https://gamma.example.test/api/v1/health": { body: { ok: true, hub_id: "gamma-hub-id" } },
+      "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+      "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id" } },
+      "https://relay.example.test/api/v1/health": { body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "beta-hub-id" } } },
+    },
+  });
+
+  assert.equal(result.liveViews.length, 1, "an ambiguous shared via entry must not prewarm a background view");
+  assert.equal(result.totalCreatedViews, 1, "no view may be created for an ambiguous shared via entry");
+  assert.equal(result.loadCounts[hubA] ?? 0, 0, "the first matching saved route must not be opened");
+  assert.equal(result.loadCounts[relay] ?? 0, 0, "the ambiguous relay address must not be opened directly");
+  assert.deepEqual(result.saved?.recentHubs, ["https://gamma.example.test", "https://relay.example.test"], "recent hubs must stay intact when prewarm skips an ambiguous entry");
+});
+
+test("shared via relay switch disambiguates saved routes by the hub identity reported at the target", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", via: [relay] };
+  const sharedHealth = {
+    "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+    "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id" } },
+  };
+  const basePreferences = {
+    hub: hubB,
+    hubRoute: routeB,
+    hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+    recentHubs: ["https://beta.example.test"],
+  };
+
+  const sameGroup = await runViaMainScenario({
+    scenario: "via-shared-relay-hub-id-switch",
+    targetUrl: relay,
+    initialPreferences: basePreferences,
+    healthMap: {
+      ...sharedHealth,
+      "https://relay.example.test/api/v1/health": { body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "beta-hub-id" } }, delayMs: 20 },
+    },
+  });
+  assert.equal(sameGroup.switchResult?.ok, true, "switch resolved by the reported hub identity must succeed");
+  assert.equal(sameGroup.saved?.hub, hubB, "a target reporting beta's group must resolve to beta's saved route");
+  assert.deepEqual(sameGroup.saved?.hubRoute, routeB, "the resolved route must keep beta's hub identifier");
+  assert.equal(sameGroup.liveViews.length, 1, "reusing the retained beta view must not create a duplicate");
+
+  const otherGroup = await runViaMainScenario({
+    scenario: "via-shared-relay-hub-id-switch",
+    targetUrl: relay,
+    initialPreferences: basePreferences,
+    healthMap: {
+      ...sharedHealth,
+      "https://relay.example.test/api/v1/health": { body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "alpha-hub-id" } }, delayMs: 20 },
+    },
+  });
+  assert.equal(otherGroup.switchResult?.ok, true, "switch resolved to the other group's route must succeed");
+  assert.equal(otherGroup.saved?.hub, hubA, "a target reporting alpha's group must resolve to alpha's saved route");
+  assert.deepEqual(otherGroup.saved?.hubRoute, routeA, "the resolved route must keep alpha's hub identifier");
+  assert.deepEqual(otherGroup.saved?.hubRoutes?.[hubB], routeB, "the previous route must remain saved");
+});
+
+test("an exact primary or direct alt address wins over another saved route's via match", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const altB = "https://alt-beta.example.test/";
+  const primaryViaRoute = { primary: hubA, hubId: "alpha-hub-id", via: [hubB] };
+  const directRoute = { primary: hubB, hubId: "beta-hub-id", alt: [altB] };
+  const healthMap = {
+    "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+  };
+  const basePreferences = {
+    hub: hubA,
+    hubRoute: primaryViaRoute,
+    hubRoutes: { [hubA]: primaryViaRoute, [hubB]: directRoute },
+    recentHubs: ["https://alpha.example.test"],
+  };
+
+  const byPrimary = await runViaMainScenario({
+    scenario: "via-exact-primary-over-via-switch",
+    targetUrl: hubB,
+    initialPreferences: basePreferences,
+    healthMap,
+  });
+  assert.equal(byPrimary.switchResult?.ok, true, "switch to an exact primary address must succeed");
+  assert.equal(byPrimary.saved?.hub, hubB, "an exact primary address must resolve to its own saved route");
+  assert.deepEqual(byPrimary.saved?.hubRoute, directRoute, "the exact primary route must keep its hub identifier and alt");
+  assert.deepEqual(byPrimary.saved?.hubRoutes?.[hubA], primaryViaRoute, "the route that only lists the address as a via member must remain saved");
+
+  const directViaRoute = { primary: hubA, hubId: "alpha-hub-id", via: [altB] };
+  const byDirect = await runViaMainScenario({
+    scenario: "via-exact-direct-over-via-switch",
+    targetUrl: altB,
+    initialPreferences: {
+      ...basePreferences,
+      hubRoute: directViaRoute,
+      hubRoutes: { [hubA]: directViaRoute, [hubB]: directRoute },
+    },
+    healthMap,
+  });
+  assert.equal(byDirect.switchResult?.ok, true, "switch to an exact direct alt address must succeed");
+  assert.equal(byDirect.saved?.hub, hubB, "an exact direct alt address must resolve to its own saved route");
+  assert.deepEqual(byDirect.saved?.hubRoute, directRoute, "the exact direct route must keep its hub identifier and alt");
+});
+
+test("removing an exact primary address keeps the route that only lists it as a via member", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const altB = "https://alt-beta.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [hubB] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", alt: [altB] };
+  const result = await runViaMainScenario({
+    scenario: "via-exact-primary-removal-keeps-via-view",
+    targetUrl: hubB,
+    initialPreferences: {
+      hub: hubA,
+      hubRoute: routeA,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+      recentHubs: ["https://alpha.example.test"],
+      hubLabels: {
+        "https://alpha.example.test": "Alpha Hub",
+        "https://beta.example.test": "Beta Hub",
+        "https://alt-beta.example.test": "Alt Beta",
+      },
+    },
+    healthMap: {
+      "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+      "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id" } },
+      "https://alt-beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id" } },
+    },
+  });
+
+  assert.equal(result.liveViews.length, 1, "removing beta's primary address must not dispose alpha's retained view");
+  assert.equal(result.liveViews[0]?.url, hubA, "alpha's foreground view must remain active");
+  assert.deepEqual(result.saved?.recentHubs, ["https://alpha.example.test"], "removing beta must not evict alpha from recent hubs");
+  assert.equal(result.saved?.hubLabels?.["https://alpha.example.test"], "Alpha Hub", "removing beta must not clear alpha's label");
+  assert.equal(result.saved?.hubLabels?.["https://beta.example.test"], undefined, "beta's label must be cleared");
+  assert.equal(result.saved?.hubLabels?.["https://alt-beta.example.test"], undefined, "beta's alt label must be cleared");
+});
+
+test("a view connected through a shared via relay never exposes the relay as an alias or badge", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", via: [relay] };
+  const result = await runViaMainScenario({
+    scenario: "via-shared-relay-connected-alias-no-leak",
+    initialPreferences: {
+      hub: hubA,
+      hubRoute: routeA,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+      recentHubs: ["https://alpha.example.test"],
+    },
+    healthMap: {
+      "https://relay.example.test/api/v1/health": { body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "alpha-hub-id" } } },
+    },
+  });
+
+  assert.equal(result.liveViews.length, 1, "only the alpha view must be created");
+  assert.equal(result.liveViews[0]?.url, relay, "the alpha view must connect through the reachable relay when its primary is offline");
+  assert.equal(result.rosters.length, 1, "only the alpha group must be registered");
+  assert.deepEqual(result.rosters[0]?.aliases, ["https://alpha.example.test"], "the shared relay must not be registered as an alpha alias");
+  assert.equal(result.badges["https://alpha.example.test"], 4, "the badge must stay under alpha's own address");
+  assert.equal(result.badges["https://relay.example.test"], undefined, "the shared relay must not receive a badge");
+});
+
+test("a view connected through another group's exact primary address never exposes that primary as an alias or badge", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const altB = "https://alt-beta.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [hubB] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", alt: [altB] };
+  const result = await runViaMainScenario({
+    scenario: "via-exact-primary-relay-connected-alias-no-leak",
+    initialPreferences: {
+      hub: hubA,
+      hubRoute: routeA,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+      recentHubs: ["https://alpha.example.test"],
+    },
+    healthMap: {
+      "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id", center: { hub_id: "alpha-hub-id" } } },
+    },
+  });
+
+  assert.equal(result.liveViews.length, 1, "only the alpha view must be created");
+  assert.equal(result.liveViews[0]?.url, hubB, "the alpha view must connect through beta's reachable primary address");
+  assert.equal(result.rosters.length, 1, "only the alpha group must be registered");
+  assert.deepEqual(result.rosters[0]?.aliases, ["https://alpha.example.test"], "beta's primary address must not be registered as an alpha alias");
+  assert.equal(result.badges["https://alpha.example.test"], 5, "the badge must stay under alpha's own address");
+  assert.equal(result.badges["https://beta.example.test"], undefined, "beta's primary address must not receive an alpha badge");
+});
+
+test("an ambiguous relay switch ignores a health response that is not ok", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const routeB = { primary: hubB, hubId: "beta-hub-id", via: [relay] };
+  const result = await runViaMainScenario({
+    scenario: "via-probe-rejects-failed-health",
+    targetUrl: relay,
+    initialPreferences: {
+      hub: hubA,
+      hubRoute: routeA,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeB },
+      recentHubs: ["https://alpha.example.test"],
+    },
+    healthMap: {
+      "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+      "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id" } },
+      "https://relay.example.test/api/v1/health": { body: { ok: false, hub_id: "relay-hub-id", center: { hub_id: "beta-hub-id" } } },
+    },
+  });
+
+  assert.equal(result.switchResult?.ok, true, "switch must still open the requested address");
+  assert.equal(result.saved?.hub, relay, "a failed health probe must not select a saved route");
+  assert.equal(result.saved?.hubRoute, undefined, "a failed health probe must not reuse either saved route");
+});
+
+test("an ambiguous relay switch never falls back to a saved route without a hub identifier when the target reports another hub", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const routeLegacy = { primary: hubB, via: [relay] };
+  const result = await runViaMainScenario({
+    scenario: "via-probe-ignores-unknown-hub-id",
+    targetUrl: relay,
+    initialPreferences: {
+      hub: hubA,
+      hubRoute: routeA,
+      hubRoutes: { [hubA]: routeA, [hubB]: routeLegacy },
+      recentHubs: ["https://alpha.example.test"],
+    },
+    healthMap: {
+      "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+      "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "legacy-hub-id" } },
+      "https://relay.example.test/api/v1/health": { body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "third-party-hub-id" } } },
+    },
+  });
+
+  assert.equal(result.switchResult?.ok, true, "switch must still open the requested address");
+  assert.equal(result.saved?.hub, relay, "an unrelated reported hub identity must not select a saved route without a hub identifier");
+  assert.equal(result.saved?.hubRoute, undefined, "no saved route may be reused for an unrelated reported hub identity");
+});
+
+test("prewarmRecentHubs keeps a legacy retained view without a saved route instead of creating a duplicate", async () => {
+  const hubA = "https://alpha.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const result = await runViaMainScenario({
+    scenario: "via-prewarm-legacy-routeless-view-dedupes",
+    initialPreferences: {
+      hub: relay,
+      hubRoutes: { [hubA]: routeA },
+      recentHubs: ["https://relay.example.test", "https://alpha.example.test"],
+    },
+    healthMap: {
+      "https://relay.example.test/api/v1/health": { body: { ok: true, hub_id: "relay-hub-id", center: { hub_id: "alpha-hub-id" } } },
+    },
+  });
+
+  assert.equal(result.liveViews.length, 1, "the existing routeless view must remain the only view");
+  assert.equal(result.totalCreatedViews, 1, "prewarm must not create a duplicate view for the address already shown");
+  assert.equal(result.loadCounts[relay] ?? 0, 1, "prewarm must not reload the address already shown by the routeless view");
+});
+
+test("syncHubShell refreshes stale aliases of a retained view after a new route shares its via member", async () => {
+  const hubA = "https://alpha.example.test/";
+  const hubB = "https://beta.example.test/";
+  const hubX = "https://gamma.example.test/";
+  const relay = "https://relay.example.test/";
+  const routeA = { primary: hubA, hubId: "alpha-hub-id", via: [relay] };
+  const connectInput = JSON.stringify({ url: hubB, token: "pair-token", hub_id: "beta-hub-id", via: [relay] });
+  const result = await runViaMainScenario({
+    scenario: "via-dynamic-route-refreshes-stale-aliases",
+    connectInput,
+    initialPreferences: {
+      hub: hubX,
+      hubRoutes: { [hubA]: routeA },
+      recentHubs: ["https://gamma.example.test", "https://alpha.example.test"],
+    },
+    healthMap: {
+      "https://gamma.example.test/api/v1/health": { body: { ok: true, hub_id: "gamma-hub-id" } },
+      "https://alpha.example.test/api/v1/health": { body: { ok: true, hub_id: "alpha-hub-id" } },
+      "https://beta.example.test/api/v1/health": { body: { ok: true, hub_id: "beta-hub-id" } },
+    },
+  });
+
+  assert.equal(result.connectResult?.ok, true, "setup connect must add the new saved route");
+  assert.equal(result.liveViews.length, 2, "the background alpha view and the new beta view must both stay live");
+  const alphaRoster = result.rosters.find(entry => entry.url === hubA);
+  const betaRoster = result.rosters.find(entry => entry.url === hubB);
+  assert.ok(alphaRoster, "the retained alpha view must remain registered");
+  assert.ok(betaRoster, "the new beta view must be registered");
+  assert.equal(alphaRoster?.aliases.includes("https://relay.example.test"), false, "the stale relay alias must be dropped after the shared route is added");
+  assert.deepEqual(alphaRoster?.aliases, ["https://alpha.example.test"], "alpha must keep only its own address after refresh");
+  assert.deepEqual(betaRoster?.aliases, ["https://beta.example.test"], "beta must keep only its own address after refresh");
 });
