@@ -14,13 +14,13 @@ jobs:
     timeout-minutes: 18
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       CI_PYTHON_SHARD_INDEX: ${{ matrix.shard }}
-      CI_PYTHON_SHARD_COUNT: '4'
-      CI_PYTHON_JOBS: '8'
+      CI_PYTHON_SHARD_COUNT: '8'
+      CI_PYTHON_JOBS: '10'
       # The lockfile-pinned TypeScript activates the heavier governance/ratchet suites; give them more than the
       # 180s default per-suite cap (the launcher still bounds the whole shard).
       CI_PYTHON_SUITE_SECONDS: '450'
@@ -35,9 +35,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            sdk/go/go.sum
+          cache: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: web/.nvmrc
@@ -46,16 +44,49 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: pip
-          cache-dependency-path: scripts/ci/requirements.txt
       - name: Install script validation dependencies
-        run: python3 -m pip install -r scripts/ci/requirements.txt
+        shell: bash
+        run: |
+          if ! python3 - <<'PY'
+          from importlib.metadata import PackageNotFoundError, version
+          from pathlib import Path
+          import sys
+
+          for raw in Path("scripts/ci/requirements.txt").read_text(encoding="utf-8").splitlines():
+              line = raw.strip()
+              if not line or line.startswith("#"):
+                  continue
+              if "==" not in line:
+                  sys.exit(1)
+              name, expected = line.split("==", 1)
+              try:
+                  if version(name.strip()) != expected.strip():
+                      sys.exit(1)
+              except PackageNotFoundError:
+                  sys.exit(1)
+          PY
+          then
+            python3 -m pip install -r scripts/ci/requirements.txt
+          fi
       # The scripts lane contract runs every Python script test, including the TS-gated UI governance suites.
       # Supply the lockfile-pinned compiler so they execute instead of skipping or failing closed; the dedicated
       # ui-governance-ts job additionally asserts the named suites finish with zero skips.
+      - name: Restore Web node_modules cache
+        id: web-node-modules
+        uses: actions/cache/restore@v4
+        with:
+          path: web/node_modules
+          key: web-node-modules-ts-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/.nvmrc', 'web/package-lock.json') }}
       - name: Install pinned Web TypeScript
+        if: steps.web-node-modules.outputs.cache-hit != 'true'
         working-directory: web
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save Web node_modules cache
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && matrix.shard == 0 && steps.web-node-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: web/node_modules
+          key: ${{ steps.web-node-modules.outputs.cache-primary-key }}
       - name: Expose the Swift toolchain's plist converter when installed
         shell: bash
         run: |
@@ -118,13 +149,40 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: pip
-          cache-dependency-path: scripts/ci/requirements.txt
       - name: Install script validation dependencies
-        run: python3 -m pip install -r scripts/ci/requirements.txt
+        shell: bash
+        run: |
+          if ! python3 - <<'PY'
+          from importlib.metadata import PackageNotFoundError, version
+          from pathlib import Path
+          import sys
+
+          for raw in Path("scripts/ci/requirements.txt").read_text(encoding="utf-8").splitlines():
+              line = raw.strip()
+              if not line or line.startswith("#"):
+                  continue
+              if "==" not in line:
+                  sys.exit(1)
+              name, expected = line.split("==", 1)
+              try:
+                  if version(name.strip()) != expected.strip():
+                      sys.exit(1)
+              except PackageNotFoundError:
+                  sys.exit(1)
+          PY
+          then
+            python3 -m pip install -r scripts/ci/requirements.txt
+          fi
+      - name: Restore Web node_modules cache
+        id: web-node-modules
+        uses: actions/cache/restore@v4
+        with:
+          path: web/node_modules
+          key: web-node-modules-ts-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/.nvmrc', 'web/package-lock.json') }}
       - name: Install pinned Web TypeScript
+        if: steps.web-node-modules.outputs.cache-hit != 'true'
         working-directory: web
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run TS-gated UI governance suites with zero skips
         shell: bash
         run: |

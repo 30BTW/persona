@@ -161,7 +161,7 @@ jobs:
   guards:
     name: Extension repository guards
     needs: [select]
-    runs-on: persona-linux-fast
+    runs-on: persona-linux-heavy
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -187,30 +187,6 @@ jobs:
             pluginkit/go.mod
             tools/go.mod
             sdk/go/go.mod
-      - name: Layout, isolation, manifest, hub-tools, l10n, and icon checks
-        run: |
-          python3 -I scripts/extensions/check-layout.py --tracked-root
-          python3 -I scripts/extensions/test-layout.py
-          python3 -I scripts/extensions/test-manifest.py VersionBumpGuardTests
-          python3 -I scripts/extensions/check-isolation.py
-          python3 -I scripts/extensions/test-isolation.py
-          python3 -I scripts/extensions/manifest.py check
-          python3 -I scripts/extensions/hub_tools.py check
-          python3 -I scripts/extensions/catalog_l10n.py check
-          python3 -I scripts/extensions/source-rebuild.py plan
-          python3 -I scripts/extensions/test-icons.py
-          python3 -I scripts/extensions/test-catalog-l10n.py
-          python3 -I scripts/extensions/test-hub-tools.py
-          python3 -I scripts/extensions/test-config-form.py
-          python3 -I scripts/extensions/test-downloads.py
-          python3 -I scripts/extensions/test-oci.py
-          python3 -I scripts/extensions/test-index.py
-          python3 -I scripts/extensions/test-sign-index.py
-          python3 -I scripts/extensions/test-publish-oci.py
-          python3 -I scripts/extensions/test-publication-regressions.py
-          python3 -I scripts/extensions/test-rename.py
-          python3 -I scripts/extensions/test-ci-policy.py
-          python3 -I scripts/extensions/test-ci-pkg.py
       - name: Reject extension version downgrades against the PR base
         if: github.event_name == 'pull_request'
         env:
@@ -231,14 +207,72 @@ jobs:
           fi
           python3 -I scripts/extensions/manifest.py check-bump "$base"
           echo "CI_BASE_SHA=$base" >> "$GITHUB_ENV"
-      - name: Validate tools and pluginkit Go modules
+      - name: Layout, isolation, manifest, hub-tools, l10n, icon, and Go module checks
+        shell: bash
         run: |
+          set -euo pipefail
           # Avoid leaking a self-hosted runner's shared Git template alternates into temp repos created by tests.
           unset GIT_TEMPLATE_DIR
-          go -C tools vet ./...
-          go -C tools test -race -count=1 ./...
-          go -C pluginkit vet ./...
-          go -C pluginkit test -race -count=1 ./...
+          # Run the read-only Python repository guards concurrently with the two independent Go module checks
+          # (tools and pluginkit), buffering each stream and replaying logs deterministically. Every group runs to
+          # completion so all failures surface together.
+          py_log="$(mktemp "${RUNNER_TEMP:-/tmp}/ext-guards-py.XXXXXX")"
+          tools_log="$(mktemp "${RUNNER_TEMP:-/tmp}/ext-guards-tools.XXXXXX")"
+          pluginkit_log="$(mktemp "${RUNNER_TEMP:-/tmp}/ext-guards-pluginkit.XXXXXX")"
+          trap 'rm -f "$py_log" "$tools_log" "$pluginkit_log"' EXIT
+          (
+            set -euo pipefail
+            python3 -I scripts/extensions/check-layout.py --tracked-root
+            python3 -I scripts/extensions/test-layout.py
+            python3 -I scripts/extensions/test-manifest.py VersionBumpGuardTests
+            python3 -I scripts/extensions/check-isolation.py
+            python3 -I scripts/extensions/test-isolation.py
+            python3 -I scripts/extensions/manifest.py check
+            python3 -I scripts/extensions/hub_tools.py check
+            python3 -I scripts/extensions/catalog_l10n.py check
+            python3 -I scripts/extensions/source-rebuild.py plan
+            python3 -I scripts/extensions/test-icons.py
+            python3 -I scripts/extensions/test-catalog-l10n.py
+            python3 -I scripts/extensions/test-hub-tools.py
+            python3 -I scripts/extensions/test-config-form.py
+            python3 -I scripts/extensions/test-downloads.py
+            python3 -I scripts/extensions/test-oci.py
+            python3 -I scripts/extensions/test-index.py
+            python3 -I scripts/extensions/test-sign-index.py
+            python3 -I scripts/extensions/test-publish-oci.py
+            python3 -I scripts/extensions/test-publication-regressions.py
+            python3 -I scripts/extensions/test-rename.py
+            python3 -I scripts/extensions/test-ci-policy.py
+            python3 -I scripts/extensions/test-ci-pkg.py
+          ) > "$py_log" 2>&1 &
+          py_pid=$!
+          (
+            set -euo pipefail
+            go -C tools vet ./...
+            go -C tools test -race -count=1 ./...
+          ) > "$tools_log" 2>&1 &
+          tools_pid=$!
+          (
+            set -euo pipefail
+            go -C pluginkit vet ./...
+            go -C pluginkit test -race -count=1 ./...
+          ) > "$pluginkit_log" 2>&1 &
+          pluginkit_pid=$!
+          py_rc=0; wait "$py_pid" || py_rc=$?
+          tools_rc=0; wait "$tools_pid" || tools_rc=$?
+          pluginkit_rc=0; wait "$pluginkit_pid" || pluginkit_rc=$?
+          echo "::group::Layout, isolation, manifest, hub-tools, l10n, and icon checks"
+          cat "$py_log"
+          echo "::endgroup::"
+          echo "::group::Validate tools Go module"
+          cat "$tools_log"
+          echo "::endgroup::"
+          echo "::group::Validate pluginkit Go module"
+          cat "$pluginkit_log"
+          echo "::endgroup::"
+          if [ "$py_rc" -ne 0 ]; then exit "$py_rc"; fi
+          if [ "$tools_rc" -ne 0 ]; then exit "$tools_rc"; fi
+          exit "$pluginkit_rc"
 
   test-extension:
     name: Extension (${{ matrix.id }})

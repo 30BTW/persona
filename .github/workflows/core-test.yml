@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - name: Restore Cargo caches
         id: cargo-cache
-        # Only a manual main run saves (below); other refs restore main's entries and never write their own.
+        # Only main runs (workflow_dispatch or push) save (below); other refs restore main's entries and never write their own.
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -32,7 +32,7 @@ jobs:
       - name: Rust core checks
         run: scripts/ci/core.sh
       - name: Save Cargo caches
-        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |

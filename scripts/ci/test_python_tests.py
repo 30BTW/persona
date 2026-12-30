@@ -62,6 +62,24 @@ class ToolchainHomeTests(unittest.TestCase):
                 "RUSTUP_HOME": str(rust.resolve()), "CARGO_HOME": str(cargo.resolve()),
             })
 
+    def test_split_suite_targets_is_disjoint_and_exhaustive_for_oversized_suites(self):
+        module = load_module()
+        for rel in (
+            "scripts/ci/test_merge_verify.py",
+            "scripts/ci/test_changed_ratchets.py",
+            "scripts/ci/test_web_host_guard.py",
+            "scripts/test/test_merge_pr_sh.py",
+            "scripts/ci/test_affected_drift.py",
+        ):
+            suite = ROOT / rel
+            parts = module.split_suite_targets(suite)
+            self.assertIsNotNone(parts, rel)
+            self.assertEqual(len(parts), module.SPLIT_PARTS, rel)
+            flat = [item for bucket in parts for item in bucket]
+            self.assertEqual(len(flat), len(set(flat)), rel)
+            self.assertGreaterEqual(len(flat), module.SPLIT_PARTS * 4, rel)
+        self.assertIsNone(module.split_suite_targets(Path(__file__)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -96,18 +96,22 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertIn('workflow_dispatch', workflow('apple-test.yml')['on'])
 
     def test_web_matrix_shards_full_and_core_only_suites(self):
-        job = workflow('web-test.yml')['jobs']['web']
+        jobs = workflow('web-test.yml')['jobs']
+        self.assertIn('build', jobs)
+        self.assertEqual(jobs['build']['env']['PERSONA_WEB_MODE'], 'build-only')
+        job = jobs['web']
         self.assertIn('strategy', job)
         strategy = job['strategy']
-        self.assertEqual(int(strategy['max-parallel']), 8)
+        self.assertEqual(int(strategy['max-parallel']), 12)
         self.assertEqual(strategy['fail-fast'], 'false')
-        self.assertEqual(strategy['matrix']['shard'], [f'{i}/8' for i in range(1, 9)])
+        self.assertEqual(strategy['matrix']['shard'], [f'{i}/12' for i in range(1, 13)])
         self.assertEqual(job['env']['PERSONA_WEB_TEST_SHARD'], '${{ matrix.shard }}')
+        self.assertEqual(job['env']['PERSONA_WEB_SKIP_BUILD_ON_SHARD'], '1')
 
     def test_heavy_matrices_keep_all_shards_with_bounded_parallelism(self):
         for filename, job, maximum, size in [('server-test.yml', 'server', 8, 8),
                                               ('android-test.yml', 'android', 16, 16),
-                                              ('scripts-tests.yml', 'scripts', 4, 4)]:
+                                              ('scripts-tests.yml', 'scripts', 8, 8)]:
             with self.subTest(filename=filename):
                 strategy = workflow(filename)['jobs'][job]['strategy']
                 self.assertEqual(int(strategy['max-parallel']), maximum)
@@ -117,7 +121,18 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(int(server_build['max-parallel']), 18)
         self.assertEqual(server_build['fail-fast'], 'false')
 
+    def test_core_workflow_saves_cargo_cache_on_main_push_and_dispatch(self):
+        steps = workflow('core-test.yml')['jobs']['core']['steps']
+        save = next(step for step in steps if step.get('name') == 'Save Cargo caches')
+        cond = save['if']
+        self.assertIn("github.event_name == 'workflow_dispatch'", cond)
+        self.assertIn("github.event_name == 'push'", cond)
+        self.assertIn("github.ref == 'refs/heads/main'", cond)
+        self.assertIn("steps.cargo-cache.outputs.cache-hit != 'true'", cond)
+
     def test_no_linux_workflows_remain_on_ubuntu_latest(self):
+        # Container smoke/publish jobs in release.yml intentionally stay on ubuntu-latest (#50648) for DinD/QEMU binfmt.
+        allowed = {'release.yml:smoke', 'release.yml:publish'}
         remaining = []
         for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
             data = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
@@ -130,7 +145,7 @@ class ConcurrencyTests(unittest.TestCase):
                         remaining.append(f'{path.name}:{job_name}:matrix')
                 if 'ubuntu-latest' in (matrix.get('os') or []):
                     remaining.append(f'{path.name}:{job_name}:matrix.os')
-        self.assertEqual(remaining, [])
+        self.assertEqual([item for item in remaining if item not in allowed], [])
 
     def test_scripts_sh_runs_shared_checks_on_unsharded_and_shard_zero_only(self):
         with tempfile.TemporaryDirectory(prefix='persona-scripts-sh-') as tmp:
@@ -168,13 +183,35 @@ class ConcurrencyTests(unittest.TestCase):
             base_env.pop('CI_PYTHON_SHARD_INDEX', None)
             base_env.pop('CI_PYTHON_SHARD_COUNT', None)
 
-            for shard, expect_shared in ((None, True), ('0', True), ('1', False), ('3', False)):
-                with self.subTest(shard=shard):
+            group_a = (
+                'node scripts/test/pr_needs_issue_test.mjs',
+                'python3 scripts/i18n/apple_l10n.py check',
+                'actionlint',
+                'node --test site/worker.test.mjs site/releases.test.mjs site/i18n.test.mjs site/home-layout.test.mjs',
+                'node --test browser-extension/test/sample.test.mjs',
+            )
+            group_b = (
+                'python3 scripts/app/android_i18n_check.py',
+                'python3 scripts/app/android_token_baseline.py',
+                'python3 scripts/app/android_motion_baseline.py',
+                'python3 scripts/app/android_slot_order.py',
+                'python3 scripts/app/android_compose_budget.py',
+                'python3 scripts/app/android_nested_throwables.py',
+            )
+            for shard, count, expect_a, expect_b in (
+                (None, None, True, True),
+                ('0', '1', True, True),
+                ('0', '8', True, False),
+                ('1', '8', False, True),
+                ('2', '8', False, False),
+                ('7', '8', False, False),
+            ):
+                with self.subTest(shard=shard, count=count):
                     log.unlink(missing_ok=True)
                     env = dict(base_env)
                     if shard is not None:
                         env['CI_PYTHON_SHARD_INDEX'] = shard
-                        env['CI_PYTHON_SHARD_COUNT'] = '4'
+                        env['CI_PYTHON_SHARD_COUNT'] = count
                     proc = subprocess.run(
                         [host_bash.bash(), str(root / 'scripts/ci/scripts.sh')],
                         cwd=root,
@@ -186,20 +223,10 @@ class ConcurrencyTests(unittest.TestCase):
                     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                     calls = [line.replace(str(root) + '/', '') for line in log.read_text().splitlines()]
                     self.assertIn('python3 scripts/ci/python-tests.py', calls)
-                    for shared_cmd in (
-                        'node scripts/test/pr_needs_issue_test.mjs',
-                        'python3 scripts/i18n/apple_l10n.py check',
-                        'python3 scripts/app/android_i18n_check.py',
-                        'python3 scripts/app/android_token_baseline.py',
-                        'python3 scripts/app/android_motion_baseline.py',
-                        'python3 scripts/app/android_slot_order.py',
-                        'python3 scripts/app/android_compose_budget.py',
-                        'python3 scripts/app/android_nested_throwables.py',
-                        'actionlint',
-                        'node --test site/worker.test.mjs site/releases.test.mjs site/i18n.test.mjs site/home-layout.test.mjs',
-                        'node --test browser-extension/test/sample.test.mjs',
-                    ):
-                        self.assertEqual(shared_cmd in calls, expect_shared, (shard, shared_cmd, calls))
+                    for shared_cmd in group_a:
+                        self.assertEqual(shared_cmd in calls, expect_a, (shard, shared_cmd, calls))
+                    for shared_cmd in group_b:
+                        self.assertEqual(shared_cmd in calls, expect_b, (shard, shared_cmd, calls))
 
     def test_web_sh_runs_shared_checks_on_unsharded_and_balances_across_first_three_shards(self):
         with tempfile.TemporaryDirectory(prefix='persona-web-sh-') as tmp:
@@ -211,6 +238,7 @@ class ConcurrencyTests(unittest.TestCase):
                 shutil.copyfile(ROOT / 'scripts/ci' / name, root / 'scripts/ci' / name)
             log = root / 'npm-log.txt'
             fake_exe.write(root / 'bin/npm', '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$MOCK_NPM_LOG"\n')
+            fake_exe.write(root / 'bin/node', '#!/usr/bin/env bash\nprintf \'node %s\\n\' "$*" >> "$MOCK_NPM_LOG"\n')
             base_env = dict(
                 os.environ,
                 MOCK_NPM_LOG=str(log),
@@ -223,11 +251,11 @@ class ConcurrencyTests(unittest.TestCase):
                 ('1/1', True, True, True),
                 ('1/2', True, True, False),
                 ('2/2', False, False, True),
-                ('1/8', False, True, False),
-                ('2/8', False, False, True),
-                ('3/8', True, False, False),
-                ('4/8', False, False, False),
-                ('8/8', False, False, False),
+                ('1/12', False, True, False),
+                ('2/12', False, False, True),
+                ('3/12', True, False, False),
+                ('4/12', False, False, False),
+                ('12/12', False, False, False),
             )
             for shard, expect_lint, expect_build, expect_core_build in cases:
                 with self.subTest(shard=shard):
@@ -246,12 +274,77 @@ class ConcurrencyTests(unittest.TestCase):
                     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                     calls = log.read_text().splitlines()
                     self.assertEqual(calls[0], 'ci --no-audit --no-fund')
-                    self.assertIn('test', calls)
-                    self.assertIn('run test:core-only', calls)
+                    self.assertTrue(any(c == 'test' or c.startswith('test -- ') for c in calls), (shard, calls))
+                    self.assertTrue(any(c == 'run test:core-only' or c.startswith('run test:core-only -- ') for c in calls), (shard, calls))
                     self.assertEqual('run lint' in calls, expect_lint, (shard, calls))
-                    for build_cmd in ('run typecheck', 'run build'):
-                        self.assertEqual(build_cmd in calls, expect_build, (shard, build_cmd, calls))
+                    self.assertEqual('run typecheck' in calls, expect_build, (shard, 'run typecheck', calls))
+                    if expect_build:
+                        if shard in (None, '1/1'):
+                            self.assertIn('run build', calls, (shard, calls))
+                        else:
+                            self.assertIn('run prebuild', calls, (shard, calls))
+                            self.assertIn('node scripts/heap.mjs vite build', calls, (shard, calls))
+                            self.assertIn('node scripts/build-subapps.mjs', calls, (shard, calls))
+                    else:
+                        self.assertNotIn('run build', calls, (shard, calls))
+                        self.assertNotIn('run prebuild', calls, (shard, calls))
                     self.assertEqual('run build:core-only' in calls, expect_core_build, (shard, calls))
+
+
+    def test_web_sh_reuses_preinstalled_node_modules_when_signaled(self):
+        with tempfile.TemporaryDirectory(prefix='persona-web-sh-cached-') as tmp:
+            root = Path(tmp)
+            (root / 'scripts/ci').mkdir(parents=True)
+            (root / 'web/node_modules/.bin').mkdir(parents=True)
+            (root / 'web/node_modules/vitest').mkdir(parents=True)
+            (root / 'web/node_modules/vitest/vitest.mjs').write_text('')
+            (root / 'bin').mkdir()
+            for name in ('web.sh', 'common.sh', 'run.py'):
+                shutil.copyfile(ROOT / 'scripts/ci' / name, root / 'scripts/ci' / name)
+            log = root / 'npm-log.txt'
+            fake_exe.write(root / 'bin/npm', '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$MOCK_NPM_LOG"\n')
+            env = dict(
+                os.environ,
+                MOCK_NPM_LOG=str(log),
+                PATH=str(root / 'bin') + os.pathsep + os.environ.get('PATH', ''),
+                PERSONA_WEB_TEST_SHARD='4/12',
+                CI_WEB_NODE_MODULES_READY='1',
+            )
+            proc = subprocess.run(
+                [host_bash.bash(), str(root / 'scripts/ci/web.sh')],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            calls = log.read_text().splitlines()
+            self.assertEqual(calls, ['test', 'run test:core-only'])
+
+            # Dedicated build-only mode runs typecheck + prebuild + vite build + subapps + core-only build, no tests.
+            log.unlink(missing_ok=True)
+            fake_exe.write(root / 'bin/node', '#!/usr/bin/env bash\nprintf \'node %s\\n\' "$*" >> "$MOCK_NPM_LOG"\n')
+            build_env = dict(env, PERSONA_WEB_MODE='build-only')
+            build_env.pop('PERSONA_WEB_TEST_SHARD', None)
+            proc = subprocess.run(
+                [host_bash.bash(), str(root / 'scripts/ci/web.sh')],
+                cwd=root,
+                env=build_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            build_calls = log.read_text().splitlines()
+            self.assertIn('run lint', build_calls)
+            self.assertIn('run typecheck', build_calls)
+            self.assertIn('run prebuild', build_calls)
+            self.assertIn('node scripts/heap.mjs vite build', build_calls)
+            self.assertIn('node scripts/build-subapps.mjs', build_calls)
+            self.assertIn('run build:core-only', build_calls)
+            self.assertNotIn('test', build_calls)
+            self.assertNotIn('run test:core-only', build_calls)
 
 
 if __name__ == '__main__':

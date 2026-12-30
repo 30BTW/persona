@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -12,8 +13,15 @@ import (
 const baselineFilename = "outbound_http_baseline.json"
 
 // Each repository scan reads the same sources with an independent analyzer.
-// Bound concurrent syntax trees even on hosts with a high default -parallel.
-var extensionScanSlots = make(chan struct{}, 4)
+// Bound concurrent syntax trees even on hosts with a high default -parallel;
+// scale with available CPUs (capped at 8) so multi-core runners utilize CPU without thrashing.
+var extensionScanSlots = func() chan struct{} {
+	slots := 4
+	if cpus := runtime.GOMAXPROCS(0); cpus >= 8 {
+		slots = 8
+	}
+	return make(chan struct{}, slots)
+}()
 
 func parallelExtensionScan(t *testing.T) {
 	t.Helper()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import ast
 import concurrent.futures
 import json
 import os
@@ -26,10 +27,56 @@ def is_suite(path):
     return "unittest" in text and ("TestCase" in text or "unittest.main" in text)
 
 
+# Measured heavy suites (seconds on self-hosted CI runners) used only as deterministic scheduling hints so
+# longest-processing-time (LPT) sharding spreads slow suites evenly across shards and splits them across workers.
+# Adding/removing entries only affects balancing, never coverage: every discovered suite is still assigned to
+# exactly one shard.
+HEAVY_SUITE_SECONDS = {
+    "scripts/ci/test_changed_ratchets.py": 184,
+    "scripts/ci/test_merge_verify.py": 141,
+    "scripts/ci/test_web_host_guard.py": 129,
+    "scripts/ci/test_affected_drift.py": 125,
+    "scripts/test/test_external_service_refs.py": 116,
+    "scripts/test/test_merge_pr_sh.py": 109,
+    "scripts/test/test_persona_install.py": 108,
+    "scripts/test/test_apple_readiness_results.py": 94,
+    "scripts/ci/test_sleep_ratchet.py": 92,
+    "scripts/test/test_compatibility_identifiers.py": 91,
+    "scripts/test/test_go_test_partitioned.py": 89,
+    "scripts/test/test_check_fast_inputs.py": 85,
+    "scripts/deploy/test_deploy_hardening.py": 85,
+    "scripts/ci/test_everyday_copy_ratchet.py": 83,
+    "scripts/ci/test_ci.py": 83,
+    "scripts/test/test_deployment_rolling_compat.py": 80,
+    "scripts/test/test_apple_readiness.py": 72,
+    "scripts/test/test_new_component.py": 70,
+    "scripts/test/test_apple_module_refs.py": 70,
+}
+
+
+def suite_weight(path):
+    try:
+        rel = path.relative_to(ROOT).as_posix()
+    except ValueError:
+        rel = str(path)
+    hint = HEAVY_SUITE_SECONDS.get(rel, 0)
+    size = path.stat().st_size if path.exists() else 0
+    return hint * 5000 + size
+
+
 def select_suites(suites, index=0, count=1):
     if count < 1 or not 0 <= index < count:
         raise ValueError("Shard count must be positive and index must be within the count")
-    return sorted(suites)[index::count]
+    # Longest-processing-time-first (LPT) greedy assignment guarantees every suite lands in exactly one shard
+    # while spreading the heaviest suites across all shards instead of clustering them.
+    ordered = sorted(suites, key=lambda path: (-suite_weight(path), str(path)))
+    loads = [0] * count
+    buckets = [[] for _ in range(count)]
+    for suite in ordered:
+        target = min(range(count), key=lambda i: (loads[i], i))
+        buckets[target].append(suite)
+        loads[target] += suite_weight(suite)
+    return buckets[index]
 
 
 # Each suite is its own python process and most wait on subprocesses, sockets or files, not the CPU: run in turn they
@@ -54,14 +101,52 @@ def toolchain_homes(environment):
     return homes
 
 
-def run_suite(suite, home_root, lock, homes):
-    """Run one suite with captured output; print its block whole; return (label, exit code)."""
+# Heavy or oversized unittest files can dominate a whole shard when run serially on one worker.
+# Split those files internally across multiple disjoint method-level workers within the same shard when they have
+# no module-level setup/loader hooks, so wall-clock time drops by ~3x while preserving 100% test coverage.
+SPLIT_MIN_BYTES = 150_000
+SPLIT_PARTS = 3
+
+
+def split_suite_targets(suite, parts=SPLIT_PARTS):
+    """Return disjoint dotted unittest target lists for a heavy/oversized suite, or None to run the whole module."""
+    try:
+        rel = suite.relative_to(ROOT).as_posix()
+    except ValueError:
+        rel = str(suite)
+    try:
+        if suite.stat().st_size < SPLIT_MIN_BYTES and rel not in HEAVY_SUITE_SECONDS:
+            return None
+        source = suite.read_text(encoding="utf-8", errors="replace")
+        tree = ast.parse(source)
+    except (OSError, SyntaxError):
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in {"load_tests", "setUpModule", "tearDownModule"}:
+            return None
+    methods = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            for child in node.body:
+                if isinstance(child, ast.FunctionDef) and child.name.startswith("test_"):
+                    methods.append(f"{suite.stem}.{node.name}.{child.name}")
+    if len(methods) < parts * 4:
+        return None
+    buckets = [methods[i::parts] for i in range(parts)]
+    return [bucket for bucket in buckets if bucket]
+
+
+def run_suite(suite, home_root, lock, homes, targets=None, part_label=None):
+    """Run one suite (or one disjoint partition of an oversized suite) with captured output; return (label, exit code)."""
     label = str(suite.relative_to(ROOT))
+    if part_label:
+        label = f"{label} [{part_label}]"
     home = tempfile.mkdtemp(prefix="h-", dir=home_root)
     env = dict(os.environ, HOME=home, **homes)
     started = time.monotonic()
+    cmd = [sys.executable, "-B", "-m", "unittest", "-q", *(targets if targets else [suite.stem])]
     with tempfile.TemporaryFile(dir=home_root) as output:
-        process = subprocess.Popen(resolve([sys.executable, "-B", "-m", "unittest", "-q", suite.stem]), cwd=suite.parent,
+        process = subprocess.Popen(resolve(cmd), cwd=suite.parent,
                                    env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             code = process.wait(timeout=SUITE_SECONDS)
@@ -116,12 +201,21 @@ def main():
         finally:
             for reservation in reservations:
                 reservation.close()
-        # Start the largest suites first (by source size) so long-running suites do not start near the tail of the shard
-        # and serialize on a single remaining worker.
-        suites = sorted(suites, key=lambda path: (-path.stat().st_size, str(path)))
+        # Start the heaviest suites first (by weight) so long-running suites do not start near the tail of the shard
+        # and serialize on a single remaining worker. Heavy/oversized suites split into disjoint method partitions when
+        # multiple workers are available so no single file caps the shard's wall-clock time.
+        suites = sorted(suites, key=lambda path: (-suite_weight(path), str(path)))
+        tasks = []
+        for suite in suites:
+            parts = split_suite_targets(suite) if args.jobs > 1 else None
+            if parts:
+                for idx, bucket in enumerate(parts, start=1):
+                    tasks.append((suite, bucket, f"{idx}/{len(parts)}"))
+            else:
+                tasks.append((suite, None, None))
         lock = threading.Lock()
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            for label, code in pool.map(lambda suite: run_suite(suite, home, lock, homes), suites):
+            for label, code in pool.map(lambda item: run_suite(item[0], home, lock, homes, item[1], item[2]), tasks):
                 if code:
                     failed.append(label)
     print(f"Python suites: {len(suites)}; failed: {len(failed)}")
