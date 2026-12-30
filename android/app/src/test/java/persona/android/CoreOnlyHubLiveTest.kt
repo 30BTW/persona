@@ -95,8 +95,11 @@ class CoreOnlyHubLiveTest {
                     .flatMap { module -> module.settingsPages().map { it.id } }
                     .toSet()
                 assertEquals(expectedSettingsPages, Modules.carried.settingsPages(features).map { it.id }.toSet())
+                // CoreOnlyHubLiveTest validates the hub modules expected by android-core-only-hub.py, honoring
+                // default_off_modules so opt-in modules stay off on a fresh full hub (#38749, #39775).
                 for (module in HubModule.entries) {
-                    if (expectModules) assertTrue("$edition ${module.feature}", ModuleRegistry.isActive(module, features))
+                    val expectedOn = expectModules && module.id !in defaultOff
+                    if (expectedOn) assertTrue("$edition ${module.feature}", ModuleRegistry.isActive(module, features))
                     else assertFalse("$edition ${module.feature}", ModuleRegistry.isActive(module, features))
                 }
 
@@ -155,7 +158,9 @@ class CoreOnlyHubLiveTest {
                     put("unregistered_active_module_debug_pages", unregisteredActive.size)
                     put("inactive_module_debug_pages", inactiveDebugPages.size)
                     putJsonObject("hub_modules") {
-                        HubModule.entries.forEach { module -> put(module.id, ModuleRegistry.isActive(module, features)) }
+                        listOf(HubModule.Recording, HubModule.Lark, HubModule.Mail).forEach { module ->
+                            put(module.id, ModuleRegistry.isActive(module, features))
+                        }
                     }
                     put("module_flags", kotlinx.serialization.json.JsonArray(features.filter {
                         it == ModuleRegistry.MODULES_MARKER || it.startsWith("module.")

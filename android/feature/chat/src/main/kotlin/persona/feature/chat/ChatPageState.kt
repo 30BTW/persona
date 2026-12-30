@@ -83,6 +83,57 @@ import kotlinx.coroutines.withContext
 
 /** ChatPage's cards and tasks: the taps, the requests shown here, the tasks' state and the bubbles (moved as is). */
 @Composable
+internal fun rememberChatEngineWindowSnapshot(
+    key: SessionKey,
+    renderStyle: ChatRenderStyle,
+    engineHistory: List<EngineLeg>,
+    sourceSnapshot: persona.core.contracts.api.ChatSnapshot,
+): Pair<List<persona.core.domain.lines.EngineHistoryWindow>, persona.core.contracts.api.ChatSnapshot> {
+    val windows = remember(key, renderStyle, engineHistory) {
+        if (renderStyle == ChatRenderStyle.Agent) persona.core.domain.lines.EngineHistoryWindows.of(key, engineHistory)
+        else emptyList()
+    }
+    val snapshot = remember(sourceSnapshot, windows) { currentEngineSnapshot(sourceSnapshot, windows) }
+    return windows to snapshot
+}
+
+internal class ChatPageDecisionBundle(
+    val ids: List<String>,
+    val state: ToDecideState,
+    val autoShow: ToDecideAutoShow,
+)
+
+@Composable
+internal fun rememberChatPageDecisionBundle(
+    key: SessionKey,
+    decisions: List<ToDecideCard>,
+    appContext: android.content.Context,
+): ChatPageDecisionBundle {
+    val ids = remember(decisions) { decisions.map(ToDecideCard::id) }
+    val shownStore = remember(appContext) { DecisionCardShownStore(appContext) }
+    val state = rememberToDecideState(key)
+    val autoShow = remember(key, state, shownStore) { ToDecideAutoShow(key, state, shownStore) }
+    return ChatPageDecisionBundle(ids, state, autoShow)
+}
+
+@Composable
+internal fun rememberChatComputerActivity(
+    readOnly: Boolean,
+    items: List<Item>,
+    machines: List<Machine>,
+    machineId: String,
+    lines: List<ChatLine>,
+): Pair<persona.core.domain.ComputerActivity?, ChatLine.Work?> {
+    val computer = remember(readOnly, items, machines, machineId) {
+        if (!readOnly) persona.core.domain.ComputerActivity.latest(items, machineId, machines) else null
+    }
+    val line = remember(computer, lines) {
+        computer?.let { a -> computerWorkLine(lines, a.toolUseId) }
+    }
+    return computer to line
+}
+
+@Composable
 internal fun rememberChatPageRequests(key: SessionKey, chrome: ChatChromeBindings, renderStyle: ChatRenderStyle,
     composerService: ChatComposerService?, snapshot: persona.core.contracts.api.ChatSnapshot, sessionList: List<Session>,
     machines: List<Machine>, allRequests: List<Interaction>, allMessages: List<OutboxMessage>,

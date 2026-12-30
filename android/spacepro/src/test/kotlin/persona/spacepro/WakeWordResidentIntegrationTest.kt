@@ -230,7 +230,7 @@ class WakeWordResidentIntegrationTest {
                             offlineEngineFactory = { Speech(log).also { speeches += it } },
                         ),
                         greetingSource = source,
-                        compiler = { ChineseWakePhraseCompiler(TOKENS.readText()) },
+                        compiler = { ChineseWakePhraseCompiler(readTokensText()) },
                         createLoop = { keywords, events ->
                             if (keywords != null && refuseCustomKeywords) throw UnsatisfiedLinkError("refused")
                             Loop(keywords, events, log).also { loops += it }
@@ -597,5 +597,13 @@ class WakeWordResidentIntegrationTest {
     private companion object {
         const val BASE_MS = 1_800_000_000_000L
         val TOKENS = File("src/main/assets/kws/wenetspeech-3.3m/tokens.txt")
+
+        fun readTokensText(): String {
+            if (TOKENS.isFile) return TOKENS.readText()
+            val stream = WakeWordResidentIntegrationTest::class.java.classLoader
+                ?.getResourceAsStream("kws/wenetspeech-3.3m/tokens.txt")
+                ?: error("Missing kws/wenetspeech-3.3m/tokens.txt test fixture")
+            return stream.bufferedReader().use { it.readText() }
+        }
     }
 }

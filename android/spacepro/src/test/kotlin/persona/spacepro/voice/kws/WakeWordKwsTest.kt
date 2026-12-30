@@ -196,8 +196,8 @@ class WakeWordKwsTest {
 
     private fun readTokensText(): String {
         val relativeModelDir = "src/main/assets/kws/wenetspeech-3.3m"
-        var directory = File(System.getProperty("user.dir")).canonicalFile
-        while (true) {
+        var directory: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
+        while (directory != null) {
             val direct = File(directory, "$relativeModelDir/tokens.txt")
             val fromRepoRoot = File(
                 directory,
@@ -209,11 +209,13 @@ class WakeWordKwsTest {
                 else -> null
             }
             if (tokens != null) return tokens.readText()
-
-            directory = directory.parentFile ?: error(
-                "Could not locate $relativeModelDir/tokens.txt from " +
+            directory = directory.parentFile
+        }
+        val stream = javaClass.classLoader?.getResourceAsStream("kws/wenetspeech-3.3m/tokens.txt")
+            ?: error(
+                "Could not locate $relativeModelDir/tokens.txt or test resource kws/wenetspeech-3.3m/tokens.txt from " +
                     System.getProperty("user.dir"),
             )
-        }
+        return stream.bufferedReader().use { it.readText() }
     }
 }

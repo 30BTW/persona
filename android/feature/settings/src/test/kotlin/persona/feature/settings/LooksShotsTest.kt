@@ -216,7 +216,7 @@ class LooksShotsTest {
 
     @Test fun drawsOnlyTheTwoBundledLooksInEveryStyleAndAppearance() {
         val frog = generateSequence(File("").absoluteFile) { it.parentFile }
-            .map { File(it, "server/internal/hub/personas/nwverse") }.first { it.isDirectory }
+            .map { File(it, "extensions/custom-looks/looks/nwverse") }.first { it.isDirectory }
         android.graphics.BitmapFactory.decodeFile(File(frog, "tiers/frog/avatar/256.png").path)
         val manifest = JsonCodec.decodeFromString<PersonaManifest>(File(frog, "tiers/frog/persona.json").readText())
         val hub = FakeHub(LookCurrent("persona", "persona"), listOf(

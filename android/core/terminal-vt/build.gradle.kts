@@ -1,3 +1,4 @@
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -53,10 +54,20 @@ val nativeWorkspace = rootProject.layout.projectDirectory.dir("../native/termina
 val hostOs = providers.systemProperty("os.name").get()
 val hostArch = providers.systemProperty("os.arch").get()
 val macHost = hostOs.startsWith("Mac")
+// Prefer explicit CC, then clang, then gcc/cc on Linux hosts (e.g. minimal Linux CI images without clang).
 // Windows has no system C compiler to rely on: build-host.sh uses the pinned Zig's `zig cc`, which upstream.json (a
 // source above) identifies, and ignores CC.
+fun findOnPath(command: String): Boolean {
+    val path = System.getenv("PATH") ?: return false
+    return path.split(File.pathSeparatorChar).any { dir ->
+        dir.isNotEmpty() && File(dir, command).let { it.isFile && it.canExecute() }
+    }
+}
 val hostCompiler = if (NativeHost.isWindows) providers.provider { "zig cc" }
-    else providers.environmentVariable("CC").filter { it.isNotEmpty() }.orElse("clang")
+    else providers.environmentVariable("CC").filter { it.isNotEmpty() }.orElse(providers.provider {
+        if (macHost) "clang"
+        else listOf("clang", "gcc", "cc").firstOrNull(::findOnPath) ?: "clang"
+    })
 val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
 val buildHostTerminalVt = tasks.register<BuildHostTerminalVt>("buildHostTerminalVt") {
     description = "Builds the host Terminal VT library for checked JNI tests."

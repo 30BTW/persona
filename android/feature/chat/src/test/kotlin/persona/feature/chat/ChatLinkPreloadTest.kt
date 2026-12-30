@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -46,7 +47,7 @@ class ChatLinkPreloadTest {
         CompositionLocalProvider(LocalLifecycleOwner provides tab) {
             ChatLinkHostEffects(pool, rule.activity, tab.lifecycle, url = null) {}
             val state by tab.lifecycle.currentStateAsState()
-            ChatLinkPrefetch(listOf(link), isScrolling = false, scrolling = null, state, pool, mutableStateOf(null), LarkFeatures.All, manager = null)
+            ChatLinkPrefetch(listOf(link), isScrolling = false, scrolling = null, state, pool, remember { mutableStateOf(null) }, LarkFeatures.All, manager = null)
         }
     }
 

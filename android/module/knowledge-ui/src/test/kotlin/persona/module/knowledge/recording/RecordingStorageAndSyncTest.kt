@@ -139,6 +139,7 @@ class RecordingStorageAndSyncTest {
             scope = backgroundScope,
             repositoryProvider = { activeRepo },
             assistantIdProvider = { activeAssistant },
+            nowMillis = { TEST_NOW_MS },
         )
 
         // Syncing on (hub-b, a1): ONLY uploads recHubB1; NEVER uploads or deletes Hub A's recordings!
@@ -198,6 +199,7 @@ class RecordingStorageAndSyncTest {
             storage = storage,
             scope = backgroundScope,
             repositoryProvider = { repo },
+            nowMillis = { TEST_NOW_MS },
         )
 
         assertTrue(engine.syncOnce(forceReconcile = true))
@@ -248,6 +250,7 @@ class RecordingStorageAndSyncTest {
             storage = storage,
             scope = backgroundScope,
             repositoryProvider = { repo },
+            nowMillis = { TEST_NOW_MS },
         )
 
         // Pass 1: initial PUT (complete=false), then audio fails transiently
@@ -301,6 +304,7 @@ class RecordingStorageAndSyncTest {
             storage = storage,
             scope = backgroundScope,
             repositoryProvider = { repo },
+            nowMillis = { TEST_NOW_MS },
         )
 
         assertTrue(engine.syncOnce(forceReconcile = true))
@@ -329,7 +333,12 @@ class RecordingStorageAndSyncTest {
             ),
         )
         val repo = FakeRecordingRepository().apply { putStatusOverride = RecordingPutStatus.UNKNOWN }
-        val engine = RecordingSyncEngine(storage = storage, scope = backgroundScope, repositoryProvider = { repo })
+        val engine = RecordingSyncEngine(
+            storage = storage,
+            scope = backgroundScope,
+            repositoryProvider = { repo },
+            nowMillis = { TEST_NOW_MS },
+        )
 
         assertFalse(engine.syncOnce(forceReconcile = true))
         val state = storage.readSyncState(RecordingScope("test", ""))
@@ -360,6 +369,7 @@ class RecordingStorageAndSyncTest {
             storage = storage,
             scope = backgroundScope,
             repositoryProvider = { repo },
+            nowMillis = { TEST_NOW_MS },
             baseBackoffMillis = 60_000L,
             maxBackoffMillis = 600_000L,
         )
@@ -392,6 +402,7 @@ class RecordingStorageAndSyncTest {
             storage = storage,
             scope = backgroundScope,
             repositoryProvider = { repo },
+            nowMillis = { TEST_NOW_MS },
         )
 
         assertFalse(engine.syncOnce(forceReconcile = true))
@@ -435,6 +446,7 @@ class RecordingStorageAndSyncTest {
             storage = storage,
             scope = backgroundScope,
             repositoryProvider = { repo },
+            nowMillis = { TEST_NOW_MS },
         )
 
         assertTrue(engine.syncOnce(forceReconcile = true))
@@ -479,6 +491,7 @@ class RecordingStorageAndSyncTest {
             scope = backgroundScope,
             repositoryProvider = { activeRepo },
             assistantIdProvider = { "a1" },
+            nowMillis = { TEST_NOW_MS },
             baseBackoffMillis = 60_000L,
             maxBackoffMillis = 600_000L,
         )
@@ -557,6 +570,7 @@ class RecordingStorageAndSyncTest {
             scope = backgroundScope,
             repositoryProvider = { activeRepo },
             assistantIdProvider = { "a1" },
+            nowMillis = { TEST_NOW_MS },
             baseBackoffMillis = 60_000L,
             maxBackoffMillis = 600_000L,
         )
@@ -653,6 +667,11 @@ class RecordingStorageAndSyncTest {
             override val status: Int = statusCode
             override val code: String = errorCode
         }
+
+    private companion object {
+        // Fixed clock right after the 2026-12-15 fixture recordings so 14-day retention pruning stays deterministic.
+        val TEST_NOW_MS: Long = Instant.parse("2026-12-16T12:00:00Z").toEpochMilli()
+    }
 }
 
 internal class FakeRecordingRepository(hubId: String = "test") : KnowledgeRepository {
