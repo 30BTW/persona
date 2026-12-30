@@ -76,3 +76,32 @@ func TestScreenVideoHelperJSON(t *testing.T) {
 		t.Fatalf("helper round-trip: %+v", back.Helper)
 	}
 }
+
+func TestMacBrowserDesktop(t *testing.T) {
+	if raw, err := json.Marshal(Browser{Installed: true}); err != nil || strings.Contains(string(raw), `"desktop"`) {
+		t.Fatalf("empty Browser.Desktop must be omitted: %s %v", raw, err)
+	}
+	if raw, err := json.Marshal(Browser{Installed: true, Desktop: "away"}); err != nil || !strings.Contains(string(raw), `"desktop":"away"`) {
+		t.Fatalf("Browser.Desktop JSON = %s %v", raw, err)
+	}
+	for _, tc := range []struct {
+		name string
+		goos string
+		b    *Browser
+		c    *Computer
+		want string
+	}{
+		{"browser away", "darwin", &Browser{Desktop: "away"}, nil, "away"},
+		{"browser active overrides computer away", "darwin", &Browser{Desktop: "active"}, &Computer{Desktop: "away"}, "active"},
+		{"browser locked", "darwin", &Browser{Desktop: "locked"}, nil, "locked"},
+		{"legacy fallback to computer away", "darwin", &Browser{}, &Computer{Desktop: "away"}, "away"},
+		{"legacy unreported", "darwin", &Browser{}, nil, ""},
+		{"no browser", "darwin", nil, &Computer{Desktop: "away"}, ""},
+		{"linux cdp", "linux", &Browser{Backend: "cdp", Desktop: "away"}, &Computer{Desktop: "away"}, ""},
+		{"darwin cdp", "darwin", &Browser{Backend: "cdp", Desktop: "away"}, nil, ""},
+	} {
+		if got := MacBrowserDesktop(tc.goos, tc.b, tc.c); got != tc.want {
+			t.Errorf("%s: MacBrowserDesktop = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

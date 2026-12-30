@@ -196,6 +196,11 @@ func runBuiltinBrowserBackend(ctx context.Context, h *Manager, backendName, extI
 	if backendName == DefaultBrowserBackend && isCDP {
 		return wire.BrowserRunResult{}, &rpc.Error{Code: "browser_unavailable", Message: m.cfg.ID + " uses the cdp browser backend, not ego"}
 	}
+	if !isCDP {
+		if why := h.browserDesktopRefusal(ctx, m); why != "" {
+			return wire.BrowserRunResult{}, &rpc.Error{Code: "browser_unavailable", Message: why}
+		}
+	}
 	if !policy.Legacy {
 		m.mu.Lock()
 		supported := slices.Contains(m.info.Capabilities, nodeproto.BrowserSiteAllowlist)

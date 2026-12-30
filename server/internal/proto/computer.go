@@ -125,6 +125,10 @@ type Browser struct {
 	Imported bool `json:"imported"`
 	// Analytics: Chromium's usage statistics, on | off | unknown.
 	Analytics string `json:"analytics,omitempty"`
+	// Desktop: active (this user's desktop is on screen) | locked (its screen is locked) | away (logged out, or another
+	// user is on the console, e.g. the login window). macOS ego lite needs a logged-in desktop; empty on Linux CDP or
+	// older nodes.
+	Desktop string `json:"desktop,omitempty"`
 	// Ready: a read-only call through ego-browser worked a moment ago. Note: what is missing, in Chinese for the app.
 	Ready bool   `json:"ready"`
 	Note  string `json:"note,omitempty"`
@@ -142,6 +146,22 @@ type Browser struct {
 	ScreenInput *ScreenInput `json:"screen_input,omitempty"`
 	// PhoneScreen: as in Computer (#9314).
 	PhoneScreen *PhoneScreen `json:"phone_screen,omitempty"`
+}
+
+// MacBrowserDesktop reports the macOS desktop state ("active", "locked", "away", or "") for a computer's browser.
+// It prefers Browser.Desktop when present and falls back to Computer.Desktop for older nodes. Non-macOS computers,
+// Linux CDP browsers, and machines without browser status return "".
+func MacBrowserDesktop(goos string, b *Browser, c *Computer) string {
+	if goos != "darwin" || b == nil || b.Backend == "cdp" {
+		return ""
+	}
+	if b.Desktop != "" {
+		return b.Desktop
+	}
+	if c != nil {
+		return c.Desktop
+	}
+	return ""
 }
 
 // Display is one of a Mac's displays: its frame in points in the global display space (origin at the top-left corner

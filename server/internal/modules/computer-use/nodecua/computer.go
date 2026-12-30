@@ -12,14 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/machineops/displays"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -73,9 +70,7 @@ func computerStatus(ctx context.Context) proto.Computer {
 			}
 		}
 	}
-	if out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-n", "Root", "-d1").Output(); err == nil {
-		c.Desktop = parseConsole(string(out), os.Getuid())
-	}
+	c.Desktop = nodekit.ConsoleDesktop(ctx)
 	c.ScreenSharing = host.ScreenSharing(ctx)
 	c.Displays = displays.ScreenDisplays(ctx, c.ScreenSharing)
 	c.ScreenVideo = host.ScreenVideo(ctx) // #3954: nil until advertiseScreenVideo
@@ -93,28 +88,8 @@ func computerStatus(ctx context.Context) proto.Computer {
 // screenPort and the RFB probe live in nodekit (ScreenPort / ScreenSharing) so the node root's desktop and browser
 // surfaces share the same probe without importing this module.
 
-var consoleLocked = lazyre.New(`"IOConsoleLocked" = Yes`)
-
-// parseConsole reads `ioreg -n Root -d1`: whose desktop is on screen (IOConsoleUsers) and whether it is locked.
-// active: uid's desktop is on the console and unlocked; locked; away: uid has no desktop on the console (logged out,
-// another user switched in, the login window). "" when ioreg says nothing about it.
-func parseConsole(out string, uid int) string {
-	_, users, ok := strings.Cut(out, `"IOConsoleUsers" = (`)
-	if !ok {
-		return ""
-	}
-	mine := regexp.MustCompile(`"kCGSSessionUserIDKey"=` + strconv.Itoa(uid) + `\b`)
-	for _, d := range strings.Split(users, "{") {
-		if !mine.MatchString(d) || !strings.Contains(d, `"kCGSSessionOnConsoleKey"=Yes`) {
-			continue
-		}
-		if strings.Contains(d, `"CGSSessionScreenIsLocked"=Yes`) || consoleLocked.MatchString(out) {
-			return "locked"
-		}
-		return "active"
-	}
-	return "away"
-}
+// parseConsole delegates to nodekit.ParseConsole so browser and computer probes share one ioreg parser.
+func parseConsole(out string, uid int) string { return nodekit.ParseConsole(out, uid) }
 
 // computerReady: whether the assistant can operate the Mac now, and if not what is missing, for the app.
 func computerReady(c proto.Computer) (bool, string) {

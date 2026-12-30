@@ -141,3 +141,25 @@ func TestRedeployRequiresOneSelector(t *testing.T) {
 		t.Fatalf("machine_redeploy must require one machine selector: %s", raw)
 	}
 }
+
+func TestListIncludesMacBrowserLoginWindowFact(t *testing.T) {
+	call := platformtest.RegisterTools(machinetools.NewModule(machinetools.Ports{
+		Snapshots: func(context.Context) ([]placement.ResourceSnapshot, bool, int, error) {
+			facts := placement.NewMachineFacts("mac-1", "Studio Mac", placement.UnknownFact("off"))
+			var sum assistantwire.MachineResourceSummary
+			placement.RecordPlatform(&facts, &sum, assistantwire.Device{ID: "mac-1", Reachable: true, BrowserDesktop: "away"}, nil, nil)
+			return []placement.ResourceSnapshot{placement.NewResourceSnapshot(facts, sum, assistantwire.Device{ID: "mac-1"}, nil)}, true, 0, nil
+		},
+		Recommend: func(_ context.Context, snaps []placement.ResourceSnapshot) []assistantwire.MachinePlacementRecommendation {
+			return make([]assistantwire.MachinePlacementRecommendation, 0, len(snaps))
+		},
+	}))
+	text, err := call(t.Context(), "", "", "machines_list", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `"browser_desktop":{"value":"away","reason":"no one is logged in to this Mac's desktop (login window)`) ||
+		strings.Contains(strings.ToLower(text), "automatic login") {
+		t.Fatalf("machines_list output missing login window fact: %s", text)
+	}
+}

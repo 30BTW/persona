@@ -21,6 +21,7 @@
   "rpc_probe": "ego-browser did not run successfully: {detail}",
   "rpc_ego_touch_id": "ego lite can't start: this Mac's Touch ID service (biometrickitd) isn't responding, and ego lite waits for it while starting. Restart this Mac (or run sudo killall biometrickitd in Terminal), then try again",
   "rpc_ego_not_answering": "ego lite isn't answering: it is running, but its browser service never came up. Quit ego lite on this Mac (Force Quit if it doesn't respond) and try again; if that doesn't help, restart this Mac",
+  "rpc_desktop_away": "No one is logged in to this Mac's desktop (login window), so ego lite cannot start. Log in to the desktop at the Mac or through Screen Sharing, then try again",
   "rpc_applications_step": "Installing in Applications",
   "rpc_applications": "Could not install in Applications: {detail}",
   "rpc_download_step": "Downloading ego lite",

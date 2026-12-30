@@ -222,9 +222,10 @@ func fakeEgoHome(t *testing.T, setUp, imported, stats bool, cli string) string {
 		_ = os.MkdirAll(bin, 0o700)
 		_ = os.WriteFile(filepath.Join(bin, "ego-browser"), []byte(cli), 0o755)
 	}
-	old := egoHome
+	old, oldDesktop := egoHome, consoleDesktop
 	egoHome = func() string { return home }
-	t.Cleanup(func() { egoHome = old })
+	consoleDesktop = func(context.Context) string { return "active" }
+	t.Cleanup(func() { egoHome, consoleDesktop = old, oldDesktop })
 	return home
 }
 
@@ -1134,4 +1135,83 @@ func TestEgoTestHelpersPinDarwinWhenHostIsLinux(t *testing.T) {
 	if browserOS != "linux" {
 		t.Fatalf("browserOS after withDarwinBrowser cleanup = %q, want linux", browserOS)
 	}
+}
+
+func TestBrowserDesktopStateProbeAndFastRefusal(t *testing.T) {
+	resetProbe := func(t *testing.T) {
+		t.Helper()
+		egoProbe.mu.Lock()
+		at, ok, note := egoProbe.at, egoProbe.ok, egoProbe.note
+		egoProbe.at, egoProbe.ok, egoProbe.note = time.Time{}, false, ""
+		egoProbe.mu.Unlock()
+		t.Cleanup(func() {
+			egoProbe.mu.Lock()
+			egoProbe.at, egoProbe.ok, egoProbe.note = at, ok, note
+			egoProbe.mu.Unlock()
+		})
+	}
+	withDesktop := func(t *testing.T, state string) {
+		t.Helper()
+		old := consoleDesktop
+		consoleDesktop = func(context.Context) string { return state }
+		t.Cleanup(func() { consoleDesktop = old })
+	}
+
+	t.Run("away reports login window and skips ego probe and call", func(t *testing.T) {
+		resetProbe(t)
+		marker := filepath.Join(t.TempDir(), "ego-ran")
+		fakeEgoHome(t, true, false, false, "#!/bin/sh\necho ran > "+osproc.ShellQuote(marker)+"\nprintf 'ready 1\\n'\n")
+		fakeEgoTarget(t, "15.0", t.TempDir())
+		withDesktop(t, "away")
+
+		b := Status(t.Context())
+		if b.Desktop != "away" || b.Ready || b.Note != egoDesktopAwayMessage {
+			t.Fatalf("Status(away) = %+v", b)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("probeEgo ran while desktop is away (stat err=%v)", err)
+		}
+		if err := openEgo(t.Context(), func(step string) { t.Fatalf("openEgo reached step %q while away", step) }); err == nil || err.Error() != egoDesktopAwayMessage {
+			t.Fatalf("openEgo(away) = %v, want %q", err, egoDesktopAwayMessage)
+		}
+		if _, err := browserCall(t.Context(), json.RawMessage(`{"session":"persona-away","script":"return 1"}`)); err == nil ||
+			!strings.Contains(err.Error(), "no one is logged in to this Mac's desktop (login window)") ||
+			!strings.Contains(err.Error(), "Screen Sharing") || strings.Contains(strings.ToLower(err.Error()), "automatic login") {
+			t.Fatalf("browserCall(away) = %v", err)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("browserCall launched ego-browser while desktop is away (stat err=%v)", err)
+		}
+	})
+
+	for _, state := range []string{"active", "locked", ""} {
+		t.Run("allows desktop="+state, func(t *testing.T) {
+			resetProbe(t)
+			fakeEgoHome(t, true, false, false, "#!/bin/sh\ncat >/dev/null\nprintf 'ready 1\\n@@persona-browser@@{\"value\":\"ok\"}\\n'\n")
+			fakeEgoTarget(t, "15.0", t.TempDir())
+			withDesktop(t, state)
+
+			b := Status(t.Context())
+			if b.Desktop != state || !b.Ready || b.Note != "" {
+				t.Fatalf("Status(%q) = %+v, want ready with desktop=%q", state, b, state)
+			}
+			res, err := browserCall(t.Context(), json.RawMessage(`{"session":"persona-ok","script":"return 'ok'"}`))
+			if err != nil || !strings.Contains(string(res.Output), "ok") {
+				t.Fatalf("browserCall(%q) = (%+v, %v)", state, res, err)
+			}
+		})
+	}
+
+	t.Run("linux CDP leaves desktop empty", func(t *testing.T) {
+		oldOS := browserOS
+		browserOS = "linux"
+		t.Cleanup(func() { browserOS = oldOS })
+		withDesktop(t, "away")
+		t.Setenv("PERSONA_BROWSER_CDP_URL", "")
+		t.Setenv("PERSONA_BROWSER_CDP_PORT", "")
+		b := Status(t.Context())
+		if b.Desktop != "" {
+			t.Fatalf("Linux CDP Status().Desktop = %q, want empty", b.Desktop)
+		}
+	})
 }

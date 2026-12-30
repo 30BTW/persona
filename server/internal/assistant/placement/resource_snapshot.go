@@ -167,6 +167,16 @@ func RecordPlatform(row *MachineFacts, sum *assistantwire.MachineResourceSummary
 			row.SetNodeOutdated(UnknownFact("target_version_not_confirmed"))
 		}
 	}
+	desktop := d.BrowserDesktop
+	if desktop == "" && m != nil {
+		desktop = proto.MacBrowserDesktop(PlatformOS(m), m.Browser, m.Computer)
+	}
+	switch desktop {
+	case "away":
+		row.SetBrowserDesktop(ExplainedFact("away", "no one is logged in to this Mac's desktop (login window); log in at the Mac or through Screen Sharing"))
+	case "active", "locked":
+		row.SetBrowserDesktop(KnownFact(desktop))
+	}
 }
 
 // RecordWorkingAgents projects the same count into the tool and the public summary.

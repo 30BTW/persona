@@ -170,3 +170,21 @@ func TestBrowserLinuxCDPLocalization(t *testing.T) {
 		t.Errorf("legacy English err_linux_cdp_jobs = %q, want %q", got, want)
 	}
 }
+
+func TestBrowserDesktopAwayLanguages(t *testing.T) {
+	const original = "这台 Mac 的桌面无人登录（停留在登录界面），ego lite 无法启动。请到这台 Mac 本机或通过屏幕共享登录桌面后再试"
+	raw := &proto.Browser{Desktop: "away", Note: original}
+	for _, lang := range []Lang{En, ZhHans, Ja} {
+		want := T(lang, "hub-browser.rpc_desktop_away")
+		if got := ComputerText(lang, original); got != want {
+			t.Errorf("%s ComputerText = %q, want %q", lang, got, want)
+		}
+		got := BrowserStatus(lang, raw)
+		if got.Note != want || got.Desktop != "away" {
+			t.Errorf("%s BrowserStatus = %+v, want note %q", lang, got, want)
+		}
+	}
+	if raw.Note != original {
+		t.Fatal("mutated shared browser status")
+	}
+}

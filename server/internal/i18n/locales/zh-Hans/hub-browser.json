@@ -21,6 +21,7 @@
   "rpc_probe": "ego-browser 没跑通：{detail}",
   "rpc_ego_touch_id": "ego lite 起不来：这台 Mac 的触控 ID 系统服务（biometrickitd）没有响应，ego lite 启动时要等它。重启这台 Mac（或在终端运行 sudo killall biometrickitd）后再试",
   "rpc_ego_not_answering": "ego lite 没有响应：它在运行，但它的浏览器服务一直没起来。在这台 Mac 上退出 ego lite（不响应就强制退出）再试；还不行就重启这台 Mac",
+  "rpc_desktop_away": "这台 Mac 的桌面无人登录（停留在登录界面），ego lite 无法启动。请到这台 Mac 本机或通过屏幕共享登录桌面后再试",
   "rpc_applications_step": "装进「应用程序」",
   "rpc_applications": "没装进「应用程序」：{detail}",
   "rpc_download_step": "下载 ego lite",

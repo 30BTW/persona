@@ -3,7 +3,6 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -24,16 +23,15 @@ func inspectFakeMac(
 ) (*Machine, func() ([]proto.ComputerInspectRequest, []computerCallSeen)) {
 	t.Helper()
 	builtin := fakeNodesBuiltin
-	ctx, cancel := context.WithCancel(context.Background())
-	h2nR, h2nW := io.Pipe()
-	n2hR, n2hW := io.Pipe()
-	hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
-
 	var mu sync.Mutex
 	var inspects []proto.ComputerInspectRequest
 	var calls []computerCallSeen
-
-	nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+	caps := []string{nodeproto.MCPWait}
+	if announceInspect {
+		caps = append(caps, nodeproto.ComputerInspect)
+	}
+	info := proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: caps, OS: "darwin", BuiltinPrograms: fakeBuiltinPrograms(builtin)}
+	m := attachFakeNode(t, h, id, info, func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		method, params = fakeBuiltinRoute(t, builtin, method, params)
 		mu.Lock()
 		defer mu.Unlock()
@@ -106,22 +104,7 @@ func inspectFakeMac(
 			return proto.ComputerResult{Output: json.RawMessage(`{"ok": true}`)}, nil
 		}
 		return nil, &rpc.Error{Message: "unknown method " + method}
-	}
-
-	go func() { _ = hubSide.Serve(ctx, n2hR) }()
-	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
-
-	caps := []string{nodeproto.MCPWait}
-	if announceInspect {
-		caps = append(caps, nodeproto.ComputerInspect)
-	}
-	m := newMachine(h, MachineConfig{ID: id, Name: id})
-	m.peer, m.online = hubSide, true
-	m.info = proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: caps, OS: "darwin", BuiltinPrograms: fakeBuiltinPrograms(builtin)}
-	h.fleetMu.Lock()
-	h.machines, h.byID[id] = append(h.machines, m), m
-	h.fleetMu.Unlock()
+	})
 
 	return m, func() ([]proto.ComputerInspectRequest, []computerCallSeen) {
 		mu.Lock()

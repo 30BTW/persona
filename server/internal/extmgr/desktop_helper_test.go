@@ -3,7 +3,6 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -106,11 +105,7 @@ type helperRig struct {
 func newHelperRig(t *testing.T, h *Manager, id, goos string, answer *proto.Desktop, installErr error) *helperRig {
 	t.Helper()
 	r := &helperRig{stop: make(chan struct{}), answer: answer, installErr: installErr, installSHA: "abc"}
-	ctx, cancel := context.WithCancel(context.Background())
-	h2nR, h2nW := io.Pipe()
-	n2hR, n2hW := io.Pipe()
-	hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
-	nodeSide.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+	r.machine = attachFakeNode(t, h, id, proto.NodeInfo{OS: goos, Arch: "amd64"}, func(_ context.Context, method string, _ json.RawMessage) (any, error) {
 		r.mu.Lock()
 		switch method {
 		case "desktop.status":
@@ -140,16 +135,8 @@ func newHelperRig(t *testing.T, h *Manager, id, goos string, answer *proto.Deskt
 		}
 		r.mu.Unlock()
 		return nil, &rpc.Error{Message: "unknown method " + method}
-	}
-	go func() { _ = hubSide.Serve(ctx, n2hR) }()
-	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { cancel(); close(r.stop); _ = h2nW.Close(); _ = n2hW.Close() })
-	m := newMachine(h, MachineConfig{ID: id, Name: id})
-	m.peer, m.online, m.info = hubSide, true, proto.NodeInfo{OS: goos, Arch: "amd64"}
-	h.fleetMu.Lock()
-	h.machines, h.byID[id] = append(h.machines, m), m
-	h.fleetMu.Unlock()
-	r.machine = m
+	})
+	t.Cleanup(func() { close(r.stop) })
 	return r
 }
 

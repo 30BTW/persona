@@ -349,6 +349,9 @@ type Device struct {
 	// herdr, orca, paseo…); "" while it has not said. The manager holds a new Agent to what that host can run
 	// (launcher_fit.go, #8140).
 	Engine string `json:"engine,omitempty"`
+	// BrowserDesktop is the macOS console desktop state reported for this machine's browser (active, locked, away),
+	// falling back to computer control's desktop state on older nodes. Empty off macOS, on Linux CDP, or when unreported.
+	BrowserDesktop string `json:"browser_desktop,omitempty"`
 }
 
 // ClientApp is one Persona app as it last described itself in client_hello (docs/protocol/protocol.md "Client

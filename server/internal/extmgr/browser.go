@@ -6,7 +6,6 @@ package extmgr
 // and tool results it shares.
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -79,7 +78,7 @@ func (h *Manager) browserOf(m *Machine) *proto.Browser {
 				Note:      i18n.T(i18n.En, "hub-browser.rpc_linux_cdp_unconfigured"),
 			}
 		} else {
-			b.Backend = CDPBrowserBackend
+			b.Backend, b.Desktop = CDPBrowserBackend, ""
 		}
 		if opensScreen(h.desktopOf(m)) {
 			b.ScreenPath = "/screen/" + url.PathEscape(m.cfg.ID)
@@ -276,6 +275,9 @@ func (h *Manager) callBrowserTool(ctx context.Context, callerMachine, sessionID,
 	if err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
+	if why := h.browserDesktopRefusal(ctx, m); why != "" {
+		return proto.TextResult(why, true)
+	}
 	in := map[string]any{"session": "persona-" + convID(sessionID)}
 	if name == "browser_look" {
 		in["look"], in["full"] = true, a.Full
@@ -312,37 +314,25 @@ func (h *Manager) callBrowserTool(ctx context.Context, callerMachine, sessionID,
 	return browserResult(&res)
 }
 
-// enrichLinuxTakeover appends the existing hub VNC screen path when a Linux CDP call reports needs_login and the
-// machine already exposes desktop VNC (desktop.go), avoiding any duplicate noVNC proxy.
+// browserDesktopRefusal refuses macOS ego calls before launching ego when no user is logged in to the Mac's desktop.
+func (h *Manager) browserDesktopRefusal(ctx context.Context, m *Machine) string {
+	m.mu.Lock()
+	goos := m.info.OS
+	m.mu.Unlock()
+	return devicecontrol.RefuseAwayBrowser(ctx, goos, m.name(), h.browserOf(m), h.computerOf(m),
+		func(ctx context.Context) *proto.Browser { return h.refreshBrowser(ctx, m) },
+		func(ctx context.Context) *proto.Computer { return h.refreshComputer(ctx, m) })
+}
+
+// enrichLinuxTakeover appends the hub VNC screen path when a Linux CDP call reports needs_login and desktop VNC is up.
 func (h *Manager) enrichLinuxTakeover(m *Machine, res *proto.ComputerResult) {
-	if res == nil || len(res.Output) == 0 {
-		return
-	}
 	m.mu.Lock()
 	isLinux := m.info.OS == "linux"
 	m.mu.Unlock()
 	if !isLinux || !opensScreen(h.desktopOf(m)) {
 		return
 	}
-	var obj map[string]any
-	dec := json.NewDecoder(bytes.NewReader(res.Output))
-	dec.UseNumber()
-	if err := dec.Decode(&obj); err != nil || obj == nil {
-		return
-	}
-	needsLogin, _ := obj["needs_login"].(bool)
-	if !needsLogin {
-		return
-	}
-	screenPath := "/screen/" + url.PathEscape(m.cfg.ID)
-	obj["takeover_screen"] = screenPath
-	obj["takeover_hint"] = fmt.Sprintf(
-		"Manual sign-in, 2FA, or CAPTCHA completion is required. Ask the user to open %s (Web) or the Desktop VNC screen for %s in the Persona app to complete login, then continue.",
-		screenPath, m.name(),
-	)
-	if raw, err := json.Marshal(obj); err == nil {
-		res.Output = json.RawMessage(raw)
-	}
+	devicecontrol.EnrichLinuxTakeover(m.cfg.ID, m.name(), res)
 }
 
 func (h *Manager) fetchBrowserDownload(ctx context.Context, callerMachine, sessionID string, args json.RawMessage) proto.ToolResult {
