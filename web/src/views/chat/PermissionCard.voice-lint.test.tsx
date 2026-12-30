@@ -96,6 +96,14 @@ const flush = async () => {
     await act(async () => { await Promise.resolve(); });
   }
 };
+// `draftSha256` runs `crypto.subtle.digest` on Node's libuv threadpool, which settles on an I/O turn rather than a
+// pure microtask, so wait for `apiOp` to be recorded instead of assuming microtask-only completion.
+const waitForCalls = async (count = 1) => {
+  await vi.waitFor(() => {
+    expect(apiState.calls.length).toBeGreaterThanOrEqual(count);
+  });
+  await flush();
+};
 const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
 const setValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
@@ -135,7 +143,7 @@ describe("PermissionCard outbound voice-gate UI", () => {
     expect(allowBtn.disabled).toBe(false);
 
     act(() => allowBtn.click());
-    await flush();
+    await waitForCalls();
     expect(apiState.calls).toEqual([
       {
         path: "/interactions/p_voice_1/resolve",
@@ -190,7 +198,7 @@ describe("PermissionCard outbound voice-gate UI", () => {
     expect(chip.getAttribute("aria-pressed")).toBe("true");
 
     act(() => allowBtn.click());
-    await flush();
+    await waitForCalls();
     expect(apiState.calls).toEqual([
       {
         path: "/interactions/p_voice_1/resolve",
@@ -272,7 +280,7 @@ describe("PermissionCard outbound voice-gate UI", () => {
     // Editing resets ackHardBlocks so stale ack is never silently carried onto the new text.
     expect(ack.checked).toBe(false);
     act(() => button(t("chat-interactions.allow"))!.click());
-    await flush();
+    await waitForCalls();
     expect(apiState.calls).toEqual([
       {
         path: "/interactions/p_voice_1/resolve",
@@ -300,7 +308,7 @@ describe("PermissionCard outbound voice-gate UI", () => {
       allowBtn.click();
       allowBtn.click();
     });
-    await flush();
+    await waitForCalls();
     expect(apiState.calls).toHaveLength(1);
     releaseGate();
     await flush();
@@ -321,7 +329,7 @@ describe("PermissionCard outbound voice-gate UI", () => {
 
     // Second click on confirm submits ack_hard_blocks + approved_text_sha256.
     act(() => button(t("approval-impact.confirm"))!.click());
-    await flush();
+    await waitForCalls();
     expect(apiState.calls).toEqual([
       {
         path: "/interactions/p_voice_1/resolve",
@@ -461,7 +469,7 @@ describe("PermissionCard outbound voice-gate UI", () => {
     const allowBtn = button(t("chat-interactions.allow"))!;
     expect(allowBtn.disabled).toBe(false);
     act(() => allowBtn.click());
-    await flush();
+    await waitForCalls();
 
     expect(apiState.calls).toEqual([
       {

@@ -126,11 +126,15 @@ describe("jump-to-call cold detail-chunk readiness (#34740)", () => {
     expect(callResult).toBeUndefined();
     expect(domResult).toBeUndefined();
 
-    // Release the cold chunk and drive animation frames to settle both jumps.
+    // Release the cold chunk and drive animation frames until both jumps settle.
     gate.release();
     await act(async () => { await vi.dynamicImportSettled(); });
     await drain();
-    for (let step = 0; step < 6; step++) {
+    for (let step = 0; step < 60 && (callResult === undefined || domResult === undefined); step++) {
+      if (!queuedFrames.length) {
+        await act(async () => { await vi.dynamicImportSettled(); });
+        await drain(2);
+      }
       const batch = queuedFrames.splice(0);
       await act(async () => {
         for (const cb of batch) cb(performance.now());
