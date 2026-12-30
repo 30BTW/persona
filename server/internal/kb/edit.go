@@ -684,6 +684,16 @@ func (s *Store) saveSummary(kind, id, text string, manual, retain bool, writer .
 	}
 	path := s.path(kind, id, "summary.md")
 	next := []byte(strings.TrimSpace(text) + "\n")
+	// An explicit kb_update/API write (writer names its source) must fail with actionable guidance instead of
+	// silently truncating what the caller asked to persist. Background and derived writers carry no writer and are
+	// clipped so a model's oversized reply cannot fail every round and retry forever.
+	if len(next) > SummaryMaxBytes {
+		if len(writer) > 0 {
+			unlock()
+			return summaryTooLargeError(len(next))
+		}
+		next = clampSummaryBytes(next)
+	}
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		unlock()

@@ -1183,7 +1183,7 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 				return "", err
 			}
 			if u.Summary != "" {
-				if err := e.Store.putSummary(KindChat, c.ID, u.Summary, true); err != nil {
+				if err := e.Store.putSummary(KindChat, c.ID, u.Summary, true, writer); err != nil {
 					return "", err
 				}
 			}

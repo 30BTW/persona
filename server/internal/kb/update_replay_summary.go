@@ -28,6 +28,11 @@ func replaySummaryBody(kind, summary string) []byte {
 }
 
 func (s *Store) saveInitialReplay(path, kind, id, summary string, receipt *opReplayEntry) error {
+	if summary != "" && (kind == KindProject || kind == KindChat) {
+		if body := replaySummaryBody(kind, summary); len(body) > SummaryMaxBytes {
+			return summaryTooLargeError(len(body))
+		}
+	}
 	if summary == "" || (kind != KindProject && kind != KindChat) {
 		return saveOpReplay(path, *receipt)
 	}

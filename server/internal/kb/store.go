@@ -603,6 +603,11 @@ func writeJSON(p string, v any) error {
 // .json, so listings and search skip it. It does not fsync: it backs frequent small writes (metadata, judged files,
 // handles). Rewrites of archive text that holds live lines go through archiveWrite, which does.
 func writeFile(p string, data []byte) error {
+	// The 14 KB summary.md cap is enforced at every atomic write, including derived paths that do not go through
+	// saveSummary. Callers that own a model-derived summary clamp it beforehand so the write succeeds.
+	if err := checkSummaryBytes(p, data); err != nil {
+		return err
+	}
 	dir := filepath.Dir(p)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

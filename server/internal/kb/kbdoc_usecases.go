@@ -582,6 +582,11 @@ func (k *KBDoc) writeDomainPart(rid, name string, content []byte) error {
 		return kbdocLegacyFailure(ErrRecordingDeleted)
 	}
 	path := st.path(KindRecording, rid, name)
+	if name == "summary.md" {
+		// Recording summaries are produced by the background summary/recap writers; clamp rather than fail the
+		// whole commit group and retry indefinitely. Explicit kb_update writes go through saveSummary.
+		content = clampSummaryBytes(content)
+	}
 	var err error
 	if st.recordingWrite != nil {
 		err = st.recordingWrite(path, content)
