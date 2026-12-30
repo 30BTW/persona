@@ -189,3 +189,81 @@ func TestWorkoutReportContextIncludesDeletedExerciseName(t *testing.T) {
 		t.Fatalf("deleted exercise name missing: %+v", report.Exercises)
 	}
 }
+
+func TestDeviceWorkoutReportContextKeepsSetsOnTheOwnerStartDay(t *testing.T) {
+	env := newTestEnv(t)
+	env.strength.location = time.FixedZone("owner", -8*60*60)
+	start := time.Date(2026, 12, 23, 7, 45, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	_, err := env.store.AddSets(t.Context(), []Set{
+		{ID: "before-workout", ExerciseID: "ex-bench", At: start.Add(-time.Minute), WeightKg: 35, Reps: 5},
+		{ID: "in-workout", ExerciseID: "ex-bench", At: start, WeightKg: 45, Reps: 5},
+		{ID: "next-day", ExerciseID: "ex-bench", At: start.Add(20 * time.Minute), WeightKg: 55, Reps: 5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planID := seedReportPlan(t, env, "draft-owner-day", start, PlanEntry{ExerciseID: "ex-bench", Sets: 1, Reps: 5})
+
+	report, err := env.strength.DeviceWorkoutReportContext(t.Context(), start, end)
+	if err != nil || report == nil || report.WorkoutID != "" || report.Ambiguous || report.PlanDraft != planID || !report.Start.Equal(start) {
+		t.Fatalf("report = %+v, err = %v", report, err)
+	}
+	if len(report.Exercises) != 1 || len(report.Exercises[0].Sets) != 1 {
+		t.Fatalf("exercises = %+v", report.Exercises)
+	}
+	bench := report.Exercises[0]
+	if bench.Sets[0] != (StrengthReportSet{SetID: "in-workout", Weight: 45, Reps: 5, Record: true}) ||
+		bench.Previous == nil || bench.Previous.Day != "2026-12-22" || len(bench.Previous.Sets) != 1 || bench.Previous.Sets[0].Weight != 35 {
+		t.Fatalf("bench = %+v, previous = %+v", bench, bench.Previous)
+	}
+}
+
+func TestDeviceWorkoutReportContextSkipsOverlappingWorkoutFromAnotherDay(t *testing.T) {
+	env := newTestEnv(t)
+	start := time.Date(2026, 12, 23, 0, 10, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	id := WorkoutID("workout-previous-day")
+	env.store.workouts[id] = Workout{ID: id, Start: start.Add(-30 * time.Minute), End: start.Add(30 * time.Minute)}
+	if _, err := env.store.AddSets(t.Context(), []Set{{
+		ID: "set-other-day", ExerciseID: "ex-bench", At: start.Add(time.Minute), WorkoutID: id, WeightKg: 55, Reps: 5,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := env.strength.DeviceWorkoutReportContext(t.Context(), start, end)
+	if err != nil || report == nil || report.WorkoutID != "" || len(report.Exercises) != 0 {
+		t.Fatalf("report = %+v, err = %v", report, err)
+	}
+}
+
+func TestWorkoutReportContextUsesLatestSessionAndSharedOneRepMax(t *testing.T) {
+	env := newTestEnv(t)
+	workoutID := WorkoutID("current-workout")
+	env.store.workouts[workoutID] = Workout{ID: workoutID, Start: testNow, End: testNow}
+	sets, err := env.store.AddSets(t.Context(), []Set{
+		{ID: "older-single", ExerciseID: "ex-bench", At: testNow.Add(-4 * time.Hour), WorkoutID: "older-workout", WeightKg: 100, Reps: 1},
+		{ID: "last-warmup", ExerciseID: "ex-bench", At: testNow.Add(-2 * time.Hour), WorkoutID: "previous-workout", WeightKg: 140, Reps: 6, Warmup: true},
+		{ID: "last-working", ExerciseID: "ex-bench", At: testNow.Add(-time.Hour), WorkoutID: "previous-workout", WeightKg: 90, Reps: 3},
+		{ID: "current-warmup", ExerciseID: "ex-bench", At: testNow, WorkoutID: workoutID, WeightKg: 150, Reps: 5, Warmup: true},
+		{ID: "current-record", ExerciseID: "ex-bench", At: testNow, WorkoutID: workoutID, WeightKg: 95, Reps: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := env.strength.WorkoutReportContext(t.Context(), workoutID)
+	if err != nil || report == nil || len(report.Exercises) != 1 {
+		t.Fatalf("report = %+v, err = %v", report, err)
+	}
+	bench := report.Exercises[0]
+	if bench.Previous == nil || len(bench.Previous.Sets) != 2 || bench.Previous.Sets[0].Weight != 140 || bench.Previous.Sets[1].Weight != 90 {
+		t.Fatalf("previous session = %+v", bench.Previous)
+	}
+	if bench.Best["e1rm"] != 100 || bench.Best["weight"] != 100 || len(bench.Sets) != 2 || bench.Sets[0].Record || !bench.Sets[1].Record {
+		t.Fatalf("bench = %+v", bench)
+	}
+	grouped := BuildReport("", testNow.Add(-24*time.Hour), testNow, nil, sets[:3], nil)
+	if len(grouped.Exercises) != 1 || grouped.Exercises[0].EstimatedOneRMKg != 100 {
+		t.Fatalf("historical report = %+v", grouped)
+	}
+}

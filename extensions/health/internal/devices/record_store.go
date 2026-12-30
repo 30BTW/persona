@@ -524,14 +524,17 @@ func (s *RecordStore) GetWorkoutReceipt(ctx context.Context, key string) (Workou
 	if err != nil || !found {
 		return WorkoutReceipt{}, false, err
 	}
-	var dto workoutReceiptDTO
+	var dto legacyWorkoutReceiptDTO
 	if err := json.Unmarshal(record.Data, &dto); err != nil {
 		return WorkoutReceipt{}, false, err
 	}
-	if err := s.hydrateWorkoutRaw(ctx, &dto); err != nil {
+	if err := s.hydrateWorkoutRaw(ctx, &dto.workoutReceiptDTO); err != nil {
 		return WorkoutReceipt{}, false, err
 	}
-	return workoutReceiptFromDTO(dto), true, nil
+	if len(dto.CompatRaw) == 0 {
+		dto.CompatRaw = dto.LegacyReport
+	}
+	return workoutReceiptFromDTO(dto.workoutReceiptDTO), true, nil
 }
 
 func (s *RecordStore) SaveWorkoutReceipt(ctx context.Context, receipt WorkoutReceipt) (WorkoutReceipt, bool, error) {

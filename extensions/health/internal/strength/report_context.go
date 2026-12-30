@@ -14,9 +14,11 @@ type StrengthReportSet struct {
 	Reps   int     `json:"reps"`
 	Warmup bool    `json:"warmup"`
 	Record bool    `json:"record"`
+	SetID  SetID   `json:"set_id,omitempty"`
 }
 
-// StrengthReportPrevious is the most recent prior session for one exercise.
+// StrengthReportPrevious is the most recent logged session or loose set group
+// for one exercise.
 type StrengthReportPrevious struct {
 	Day  string              `json:"day"`
 	Sets []StrengthReportSet `json:"sets"`
@@ -48,6 +50,7 @@ type WorkoutReportContext struct {
 	Exercises []StrengthReportExercise
 	PlanDraft DraftID
 	Plan      []StrengthReportPlanSet
+	Ambiguous bool
 }
 
 // WorkoutReportContext assembles the same per-set, previous-session, record
@@ -65,6 +68,71 @@ func (s *Strength) WorkoutReportContext(ctx context.Context, id WorkoutID) (*Wor
 	if workout == nil {
 		return nil, nil
 	}
+	prior, err := s.store.ListSets(ctx, SetFilter{Until: workout.Start, ActiveOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	out := &WorkoutReportContext{WorkoutID: workout.ID, Start: workout.Start}
+	return s.assembleWorkoutReport(ctx, out, activeSets(currentAll), prior)
+}
+
+// DeviceWorkoutReportContext projects a link for this report using [start, end)
+// on the owner's start day. An overlapping strength workout takes precedence
+// over loose sets, and competing workouts prevent a match.
+func (s *Strength) DeviceWorkoutReportContext(ctx context.Context, start, end time.Time) (*WorkoutReportContext, error) {
+	if s.store == nil {
+		return nil, ErrUnavailable
+	}
+	out := &WorkoutReportContext{Start: start}
+	workouts, err := s.store.WorkoutsBetween(ctx, time.Time{}, end, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	var matched *Workout
+	for _, workout := range workouts {
+		// WorkoutsBetween already excludes starts at or after the device end.
+		// A draft without individual set times can have a point interval.
+		if workout.Start.IsZero() || workout.End.Before(workout.Start) ||
+			!(workout.End.After(start) || workout.Start.Equal(start)) {
+			continue
+		}
+		if matched != nil {
+			out.Ambiguous = true
+			return s.assembleWorkoutReport(ctx, out, nil, nil)
+		}
+		matched = &workout
+	}
+
+	loc := s.Location()
+	localStart := start.In(loc)
+	day := localStart.Format("2006-01-02")
+	priorUntil := start
+	if matched != nil {
+		if matched.Start.In(loc).Format("2006-01-02") != day {
+			return s.assembleWorkoutReport(ctx, out, nil, nil)
+		}
+		out.WorkoutID = matched.ID
+		if matched.Start.Before(priorUntil) {
+			priorUntil = matched.Start
+		}
+	}
+	sets, err := s.store.ListSets(ctx, SetFilter{Until: end, ActiveOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	var current, prior []Set
+	for _, set := range sets {
+		if set.At.Before(priorUntil) {
+			prior = append(prior, set)
+		} else if !set.At.Before(start) && set.WorkoutID == out.WorkoutID && set.At.In(loc).Format("2006-01-02") == day {
+			current = append(current, set)
+		}
+	}
+	return s.assembleWorkoutReport(ctx, out, current, prior)
+}
+
+func (s *Strength) assembleWorkoutReport(ctx context.Context, out *WorkoutReportContext, current, prior []Set) (*WorkoutReportContext, error) {
 	exercises, err := s.store.ListExercises(ctx, true)
 	if err != nil {
 		return nil, err
@@ -75,19 +143,13 @@ func (s *Strength) WorkoutReportContext(ctx context.Context, id WorkoutID) (*Wor
 	}
 	loc := s.Location()
 
-	current := activeSets(currentAll)
-	priorAll, err := s.store.ListSets(ctx, SetFilter{Until: workout.Start})
-	if err != nil {
-		return nil, err
-	}
-	// Pre-start sets linked to this workout belong to the current session;
-	// the inclusive store window can return them in the history query.
-	prior := make([]Set, 0, len(priorAll))
-	for _, set := range priorAll {
-		if set.DeletedAt != nil || set.WorkoutID == id || !set.At.Before(workout.Start) {
+	// Exclude pre-start sets linked to this workout from its own baseline.
+	historyByExercise := make(map[ExerciseID][]Set)
+	for _, set := range prior {
+		if out.WorkoutID != "" && set.WorkoutID == out.WorkoutID {
 			continue
 		}
-		prior = append(prior, set)
+		historyByExercise[set.ExerciseID] = append(historyByExercise[set.ExerciseID], set)
 	}
 
 	currentByExercise := make(map[ExerciseID][]Set)
@@ -95,30 +157,19 @@ func (s *Strength) WorkoutReportContext(ctx context.Context, id WorkoutID) (*Wor
 		currentByExercise[set.ExerciseID] = append(currentByExercise[set.ExerciseID], set)
 	}
 
-	out := &WorkoutReportContext{WorkoutID: workout.ID, Start: workout.Start, Exercises: []StrengthReportExercise{}}
+	out.Exercises = []StrengthReportExercise{}
 	for _, exercise := range exercises {
 		rows := currentByExercise[exercise.ID]
 		if len(rows) == 0 {
 			continue
 		}
-		history := setsForExercise(prior, exercise.ID)
+		history := historyByExercise[exercise.ID]
 		bestWeight, bestE1RM, hasBaseline := strengthBestHistory(history)
 		item := StrengthReportExercise{
 			Exercise: exercise.Name,
 			Sets:     []StrengthReportSet{},
+			Previous: previousReportSession(history, loc),
 			Best:     map[string]float64{"weight": bestWeight, "e1rm": bestE1RM},
-		}
-		if len(history) > 0 {
-			day := history[len(history)-1].At.In(loc).Format("2006-01-02")
-			previous := &StrengthReportPrevious{Day: day, Sets: []StrengthReportSet{}}
-			for _, set := range history {
-				if set.At.In(loc).Format("2006-01-02") == day {
-					previous.Sets = append(previous.Sets, StrengthReportSet{
-						Weight: set.WeightKg, Reps: set.Reps, Warmup: set.Warmup,
-					})
-				}
-			}
-			item.Previous = previous
 		}
 		for _, set := range rows {
 			record := false
@@ -128,14 +179,18 @@ func (s *Strength) WorkoutReportContext(ctx context.Context, id WorkoutID) (*Wor
 				bestWeight = max(bestWeight, set.WeightKg)
 				bestE1RM = max(bestE1RM, e1rm)
 			}
-			item.Sets = append(item.Sets, StrengthReportSet{
+			row := StrengthReportSet{
 				Weight: set.WeightKg, Reps: set.Reps, Warmup: set.Warmup, Record: record,
-			})
+			}
+			if out.WorkoutID == "" {
+				row.SetID = set.ID
+			}
+			item.Sets = append(item.Sets, row)
 		}
 		out.Exercises = append(out.Exercises, item)
 	}
 
-	if draft, plan, ok := s.matchingPlanDraft(ctx, workout.Start.In(loc), names); ok {
+	if draft, plan, ok := s.matchingPlanDraft(ctx, out.Start.In(loc), names); ok {
 		out.PlanDraft = draft.ID
 		out.Plan = plan
 	}
@@ -152,14 +207,27 @@ func activeSets(sets []Set) []Set {
 	return out
 }
 
-func setsForExercise(sets []Set, id ExerciseID) []Set {
-	out := make([]Set, 0, len(sets))
-	for _, set := range sets {
-		if set.ExerciseID == id {
-			out = append(out, set)
+func previousReportSession(history []Set, loc *time.Location) *StrengthReportPrevious {
+	if len(history) == 0 {
+		return nil
+	}
+	last := history[len(history)-1]
+	day := last.At.In(loc).Format("2006-01-02")
+	if last.WorkoutID == "" {
+		// Without a session ID, use the latest day's trailing loose sets.
+		first := len(history) - 1
+		for first > 0 && history[first-1].WorkoutID == "" && history[first-1].At.In(loc).Format("2006-01-02") == day {
+			first--
+		}
+		history = history[first:]
+	}
+	previous := &StrengthReportPrevious{Day: day}
+	for _, set := range history {
+		if set.WorkoutID == last.WorkoutID {
+			previous.Sets = append(previous.Sets, StrengthReportSet{Weight: set.WeightKg, Reps: set.Reps, Warmup: set.Warmup})
 		}
 	}
-	return out
+	return previous
 }
 
 // strengthBestHistory returns the best non-warm-up weight and estimated

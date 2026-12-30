@@ -281,10 +281,9 @@ type WorkoutReceipt struct {
 	TaskID      string      `json:"task_id"`
 	TrainingDay TrainingDay `json:"training_day"`
 	AcceptedAt  time.Time   `json:"accepted_at"`
-	// CompatRaw preserves the first legacy scheduled-workout JSON value,
-	// including heart-rate series, splits and fields this typed projection does
-	// not know. It is persisted by the record DTO but omitted from ordinary UI
-	// JSON.
+	// CompatRaw supplies the saved measurements to scheduled reports. The
+	// legacy upload keeps its first original JSON value, including unknown
+	// fields. The record DTO persists the data outside ordinary UI JSON.
 	CompatRaw json.RawMessage `json:"-"`
 }
 
@@ -466,6 +465,7 @@ func (w *Workouts) Submit(ctx context.Context, report WorkoutReport) (WorkoutRes
 		TaskID:      taskID,
 		TrainingDay: day,
 		AcceptedAt:  now,
+		CompatRaw:   document,
 	}
 	return w.saveReceipt(ctx, receipt, confirmation.Created)
 }

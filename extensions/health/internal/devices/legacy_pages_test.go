@@ -62,13 +62,14 @@ func readImported(t *testing.T, result legacyio.DomainResult) WorkoutReceipt {
 	return receipt
 }
 
-// A large report is read back byte for byte, up to the size the reader accepts, and is refused by name beyond it.
-func TestLegacyLargeReportIsReadBack(t *testing.T) {
+// Inline and chunked reports can both supply scheduled report measurements.
+func TestLegacyWorkoutReportIsReadBack(t *testing.T) {
 	sized := func(size int) []byte {
 		const frame = `{"id":"w1","n":1.50e2,"t":""}`
 		return []byte(frame[:len(frame)-2] + strings.Repeat("a", size-len(frame)) + `"}`)
 	}
 	for name, report := range map[string][]byte{
+		"inline": sized(100),
 		// Six times its size in the request and in a record: too large for both limits unless it is put back first.
 		"markup":           []byte(`{"id":"w1","t":"` + strings.Repeat("<&>\u2028", 60<<10) + `","k":"\\\u003c \\\\u003c"}`),
 		"over one record":  sized(ext.RecordValueBytes + 1),
