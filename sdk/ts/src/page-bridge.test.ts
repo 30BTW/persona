@@ -487,3 +487,43 @@ test("seeded interleavings across mount, event, suspend, resume, dispose, and ca
  }
 });
 
+test("PageBridge.close permanently fences post-close mounts while keeping dispose idempotent", async () => {
+ const { PageBridge } = await import("./page-bridge.ts");
+ let roots = 0;
+ const page = componentPage(() => {
+  roots++;
+  return createElement(View, { key: "root", title: "closed-fence" });
+ });
+ const bridge = new PageBridge({ home: page }, { notify() {} } as any);
+ const first = await bridge.call("mount", { session: "s1", params: { contribution: "home" } }) as Snapshot;
+ expect(first.rootKey).toBe("root");
+ expect(roots).toBe(1);
+
+ bridge.close();
+
+ await expect(bridge.call("mount", { session: "s2", params: { contribution: "home" } })).rejects.toThrow("page operation canceled");
+ await expect(bridge.call("snapshot", { session: "s1" })).rejects.toThrow();
+ await expect(bridge.call("resume", { session: "s1" })).rejects.toThrow();
+ await expect(bridge.call("dispose", { session: "s1" })).resolves.toEqual({});
+ expect(roots).toBe(1);
+
+ // Concurrent close racing an async root factory also fences late resurrection.
+ let releaseFactory!: () => void;
+ const factoryGate = new Promise<void>(resolve => { releaseFactory = resolve; });
+ let factoryRuns = 0;
+ const asyncPage = componentPage(async () => {
+  factoryRuns++;
+  await factoryGate;
+  return createElement(View, { key: "root", title: "late" });
+ });
+ const racing = new PageBridge({ home: asyncPage }, { notify() {} } as any);
+ const pendingMount = racing.call("mount", { session: "race", params: { contribution: "home" } });
+ await Promise.resolve();
+ racing.close();
+ releaseFactory();
+ await expect(pendingMount).rejects.toThrow("page operation canceled");
+ await expect(racing.call("mount", { session: "race-2", params: { contribution: "home" } })).rejects.toThrow("page operation canceled");
+ expect(factoryRuns).toBe(1);
+});
+
+

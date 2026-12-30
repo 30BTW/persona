@@ -907,3 +907,39 @@ test("Hub.busy clamps non-finite session counts to 0", () => {
   }
   conn.close();
 });
+
+test("connect().shutdown() aborts id-less queued page mounts and enforces active page quota without request IDs", async () => {
+  let releaseInit!: () => void;
+  const initGate = new Promise<void>((resolve) => { releaseInit = resolve; });
+  let rootCalls = 0;
+  const written: any[] = [];
+  const conn = connect(
+    {
+      id: "example",
+      version: "1.0.0",
+      init: async () => { await initGate; },
+      ui: {
+        home: componentPage(() => {
+          rootCalls++;
+          return View({ key: "root" });
+        }),
+      },
+    },
+    (line) => { written.push(JSON.parse(line)); },
+  );
+  conn.line(JSON.stringify({ id: "i1", method: "initialize", params: initParams }));
+  // Omitting id must not bypass shutdown cancellation or active page request quota.
+  for (let i = 0; i < 257; i++) {
+    conn.line(JSON.stringify({ method: "ui.page.mount", params: { session: `anon-${i}`, params: { contribution: "home" } } }));
+  }
+  await Promise.resolve();
+  expect(written.some((msg) => msg.error?.message === "page request quota")).toBe(true);
+
+  const shuttingDown = conn.shutdown();
+  releaseInit();
+  await shuttingDown;
+
+  expect(rootCalls).toBe(0);
+  expect(written.filter((msg) => msg.error?.message === "page operation canceled").length).toBe(256);
+});
+

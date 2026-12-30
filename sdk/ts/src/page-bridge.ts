@@ -135,6 +135,7 @@ function lookupPage(pages: Record<string, unknown>, key: unknown): unknown {
  * The bridge does not interpret a source authorize function as user approval. */
 export class PageBridge {
   private sessions = new Map<string, Mounted>();
+  private closed = false;
   constructor(private pages: Record<string, unknown>, private hub: Hub) {}
   async call(method: string, params: any, cancellation?: AbortSignal): Promise<unknown> {
     const id = params?.session;
@@ -143,6 +144,7 @@ export class PageBridge {
       const entry = this.sessions.get(id);
       entry?.controller.abort(); entry?.renderer.dispose(); this.sessions.delete(id); return {};
     }
+    if (this.closed) throw new Error("page operation canceled");
     if (method === "mount") {
       if (this.sessions.has(id) || this.sessions.size >= 256) throw new Error("page session quota");
       const contribution = params?.params?.contribution;
@@ -180,11 +182,11 @@ export class PageBridge {
         const signal = entry.controller.signal;
         if (signal.aborted) throw new Error("page operation canceled");
         const root = await active(page.root({ ...params.params, hub: this.hub, transport, signal }), signal);
-        if (signal.aborted || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
+        if (this.closed || signal.aborted || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
         renderer.mount(root);
-        if (signal.aborted || renderer.suspended || renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
+        if (this.closed || signal.aborted || renderer.suspended || renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
         const snapshot = transport === "snapshot" ? await this.snapshot(entry) : renderer.current();
-        if (signal.aborted || renderer.suspended || renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
+        if (this.closed || signal.aborted || renderer.suspended || renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
         entry.busy = false;
         return snapshot;
       } catch (error) {
@@ -215,7 +217,7 @@ export class PageBridge {
         if (entry.renderer.suspended) { entry.controller = new AbortController(); entry.renderer.resume(); }
         if (entry.controller.signal.aborted || entry.renderer.suspended || entry.renderer.disposed) throw new Error("inactive page recovery");
         const snapshot = entry.transport === "snapshot" ? await this.snapshot(entry) : entry.renderer.current();
-        if (entry.retired || entry.controller.signal.aborted || entry.renderer.suspended || entry.renderer.disposed || this.sessions.get(id) !== entry) {
+        if (this.closed || entry.retired || entry.controller.signal.aborted || entry.renderer.suspended || entry.renderer.disposed || this.sessions.get(id) !== entry) {
           throw new Error("inactive page recovery");
         }
         return snapshot;
@@ -244,7 +246,7 @@ export class PageBridge {
         const callback = active(work, entry.controller.signal).then(value => { result = value; }, () => { status = "ambiguous"; })
           .finally(() => { entry.ticket = undefined; entry.authorization = undefined; });
         const [, snapshot] = await Promise.all([callback, ready]);
-        if (entry.renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
+        if (this.closed || entry.renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
         return { snapshot: snapshot ?? entry.renderer.current(), status, ...(status === "accepted" ? { result } : {}) };
       }
       throw new Error("unknown page method");
@@ -269,6 +271,7 @@ export class PageBridge {
     }
   }
   close(): void {
+    this.closed = true;
     for (const entry of this.sessions.values()) { entry.controller.abort(); entry.renderer.dispose(); }
     this.sessions.clear();
   }

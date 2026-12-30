@@ -144,7 +144,7 @@ export class Renderer implements HookOwner {
       keys.add(key);
       return key;
     };
-    const lower = (value: unknown, key: string, depth: number, ancestors: Set<object>, slot: string): any => {
+    const lower = (value: unknown, key: string, depth: number, ancestors: Set<object>, slot: string, allowCallbacks = true): any => {
       if (++propCount > this.limits.props) throw new Error("UI prop limit exceeded");
       if (depth > this.limits.depth) throw new Error("UI depth limit exceeded");
       if (typeof value === "string") { strings.add(value); return value; }
@@ -152,14 +152,15 @@ export class Renderer implements HookOwner {
       if (typeof value === "number" && Number.isFinite(value)) return value;
       if (typeof value !== "object") throw new Error("only native JSON props and registered callbacks are allowed");
       if (callbackTag in value) {
+        if (!allowCallbacks) throw new Error("invalid callback action options");
         const cb = value as CallbackAction;
         const identity = JSON.stringify([key, slot]);
         if (registrations.size >= this.limits.callbacks) throw new Error("UI callback limit exceeded");
         const id = previousActions.get(identity) ?? `cb.${globalThis.crypto.randomUUID()}`;
-        const options = lower(cb.options === undefined ? {} : cb.options, key, depth + 1, ancestors, pathPart(slot, "options"));
+        const options = lower(cb.options === undefined ? {} : cb.options, key, depth + 1, ancestors, pathPart(slot, "options"), false);
         const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
         if (!isRecord(options) || Object.keys(options).some((name) => !["confirm", "submit", "push", "values"].includes(name))) throw new Error("invalid callback action options");
-        if (options.values !== undefined && !isRecord(options.values)) throw new Error("invalid callback action options");
+        if (options.values !== undefined && (!isRecord(options.values) || Object.values(options.values).some(v => typeof v !== "string"))) throw new Error("invalid callback action options");
         if (options.push !== undefined) {
           if (!isRecord(options.push)) throw new Error("invalid callback action options");
           if (options.push.page !== undefined || Object.keys(options.push).some((name) => !["ui", "state", "title", "presentation"].includes(name))) throw new Error("assistant-only action");
@@ -174,7 +175,7 @@ export class Renderer implements HookOwner {
         if (Array.isArray(value)) {
           const length = value.length;
           if (length > this.limits.props - propCount) throw new Error("UI prop limit exceeded");
-          return Array.from({ length }, (_, index) => lower(value[index], key, depth + 1, ancestors, pathPart(slot, "array", String(index))));
+          return Array.from({ length }, (_, index) => lower(value[index], key, depth + 1, ancestors, pathPart(slot, "array", String(index)), allowCallbacks));
         }
         if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new Error("native props must be plain JSON");
         if (elementTag in value) throw new Error("unsupported native prop");
@@ -185,7 +186,7 @@ export class Renderer implements HookOwner {
           if (propCount >= this.limits.props) throw new Error("UI prop limit exceeded");
           const item = (value as Record<string, unknown>)[name];
           if (item !== undefined) {
-            Object.defineProperty(out, name, { value: lower(item, key, depth + 1, ancestors, pathPart(slot, "prop", name)), enumerable: true });
+            Object.defineProperty(out, name, { value: lower(item, key, depth + 1, ancestors, pathPart(slot, "prop", name), allowCallbacks), enumerable: true });
           } else ++propCount;
         }
         return out;

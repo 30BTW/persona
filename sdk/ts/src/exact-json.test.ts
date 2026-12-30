@@ -117,3 +117,30 @@ test("deep unknown fields are scanned iteratively and special keys cannot pollut
   expect(Object.isFrozen(ExactJSON.parse("1"))).toBe(true);
   await conn.shutdown();
 });
+
+test("inherited and accessor exact-params markers leave legacy namespace dispatch unchanged", async () => {
+  const marker = Symbol.for("@persona/extension.exactParams");
+  for (const accessor of [false, true]) {
+    const arities: number[] = [];
+    const handler: Handler = function (_method, params) {
+      arities.push(arguments.length);
+      return params;
+    };
+    if (accessor) {
+      Object.defineProperty(handler, marker, { get() { throw new Error("must not invoke marker getter"); } });
+    } else {
+      Object.setPrototypeOf(handler, Object.create(Function.prototype, { [marker]: { value: true } }));
+    }
+    const { conn, rawCall } = harness({ id: "example", version: "1", namespaces: { legacy: handler } });
+    try {
+      await rawCall('{"id":"init","method":"initialize","params":{"protocol":1}}');
+      const reply = await rawCall('{"id":"call","method":"legacy.get","params":{"n":1}}');
+      expect(reply.error).toBeUndefined();
+      expect(reply.result).toEqual({ n: 1 });
+      expect(arities).toEqual([2]);
+    } finally {
+      await conn.shutdown();
+    }
+  }
+});
+

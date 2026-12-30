@@ -53,7 +53,6 @@ export interface ExactCall {
 /** Events still use legacy params and have no call metadata. */
 export type ExactHandler = (method: string, params: any, call: ExactCall | undefined) => unknown | Promise<unknown>;
 const EXACT_PARAMS = Symbol.for("@persona/extension.exactParams");
-type OptInHandler = Handler & { [EXACT_PARAMS]?: true };
 
 /** Explicitly opt one namespace into original JSON request params. The second argument
  * remains legacy JSON.parse data. Lexical int64 errors become public invalid_params errors. */
@@ -426,6 +425,7 @@ export function connect(prog: Program, write: Write) {
   const inflight = new Set<Promise<unknown>>();
   // Only negotiated page lifecycle calls are cancelable; services retain legacy semantics.
   const pageCalls = new Map<string, AbortController>();
+  const activePageControllers = new Set<AbortController>();
   const cancelablePage = (method: string) => ["ui.page.mount", "ui.page.event", "ui.page.resume"].includes(method);
   let initializing: Promise<void> | undefined;
   let accepting = true;
@@ -501,7 +501,8 @@ export function connect(prog: Program, write: Write) {
     const rest = method.slice(dot + 1);
     const h = own(prog.namespaces, ns);
     if (h) {
-      if ((h as OptInHandler)[EXACT_PARAMS] === true) {
+      // Only the wrapper's own inert data marker opts in; inherited/getter markers do not.
+      if (Object.getOwnPropertyDescriptor(h, EXACT_PARAMS)?.value === true) {
         const exact = ExactJSON.parse(rawFrame).field("params");
         return (h as ExactHandler)(rest, params ?? {}, Object.freeze({ rawParams: exact?.raw, params: exact }));
       }
@@ -648,10 +649,18 @@ export function connect(prog: Program, write: Write) {
     if (f.method) {
       const id = f.id;
       if (id && pageCalls.has(id)) { write(answer(id, { error: { message: "duplicate active page request ID" } })); return; }
-      const controller = id && cancelablePage(f.method) ? new AbortController() : undefined;
-      if (controller && pageCalls.size >= 256) { write(answer(id, { error: { message: "page request quota" } })); return; }
-      if (id && controller) pageCalls.set(id, controller);
-      const retirePageCall = () => { if (id && controller && pageCalls.get(id) === controller) pageCalls.delete(id); };
+      const controller = cancelablePage(f.method) ? new AbortController() : undefined;
+      if (controller && activePageControllers.size >= 256) { write(answer(id, { error: { message: "page request quota" } })); return; }
+      if (controller) {
+        activePageControllers.add(controller);
+        if (id) pageCalls.set(id, controller);
+      }
+      const retirePageCall = () => {
+        if (controller) {
+          activePageControllers.delete(controller);
+          if (id && pageCalls.get(id) === controller) pageCalls.delete(id);
+        }
+      };
       const done = Promise.resolve()
         .then(() => request(f.method!, f.params, text, controller?.signal))
         .then(
@@ -674,7 +683,8 @@ export function connect(prog: Program, write: Write) {
   }
 
   const abortPageCalls = () => {
-    for (const controller of pageCalls.values()) controller.abort();
+    for (const controller of activePageControllers) controller.abort();
+    activePageControllers.clear();
     pageCalls.clear();
   };
 
