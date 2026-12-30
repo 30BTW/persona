@@ -475,6 +475,9 @@ func (s *Service) publishListAtArchiveMarkLocked(machine string, fixed ...uint64
 	justFinishedDur := justFinishedFor(s.triageCfg(context.Background()))
 	due := fleetinventory.EarliestDue(fleetstate.FinishedDue(list, justFinishedDur), settleDue)
 	s.noteFinishedDue(machine, due)
+	if len(f.cards.Renamed(machine, s.lookupNodeSession)) > 0 {
+		defer func() { go s.refreshPendingCards(machine) }() // after the rows
+	}
 	f.shownMu.Lock()
 	if f.shown == nil {
 		f.shown = map[string][]proto.Session{}

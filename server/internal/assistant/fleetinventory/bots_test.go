@@ -86,3 +86,37 @@ func TestNameCardBot(t *testing.T) {
 		}
 	}
 }
+
+// The card is called what its chat is called now: the Home Chat it was raised in goes by the bot's name, and by its own once
+// the bot has another. A to-do's title lent to a chat that names nothing stays, and a row without a title gives none.
+func TestNameCardBotGivesTheChatsNameOfNow(t *testing.T) {
+	chat := func(title string) func(string, string) (proto.Session, bool) {
+		row := proto.Session{Title: title}
+		row.SetBot(&proto.BotRef{ID: "bot-1", Name: "Helper", Untitled: title == "Home"})
+		return func(machine, session string) (proto.Session, bool) { return row, machine == "mac" && session == "old" }
+	}
+	raised := proto.Interaction{MachineID: "mac", SessionID: "old", Bot: &proto.BotRef{ID: "bot-1", Name: "Helper", Home: true}}.WithOwnTitle("Helper")
+	for name, tc := range map[string]struct {
+		card proto.Interaction
+		row  string
+		want string
+	}{
+		"replaced":                 {raised, "Home", "Home"},
+		"renamed":                  {raised, "Release notes", "Release notes"},
+		"no title":                 {raised, "", "Helper"},
+		"lent a to-do's":           {raised.WithTodoTitle("Ship 2.4", "todo_1"), "Claude Code", "Ship 2.4"},
+		"another computer's chat":  {func() proto.Interaction { ix := raised; ix.MachineID = "box"; return ix }(), "Home", "Helper"},
+		"another chat of the same": {func() proto.Interaction { ix := raised; ix.SessionID = "new"; return ix }(), "Home", "Helper"},
+	} {
+		got := fleetinventory.NameCardBot(tc.card, chat(tc.row))
+		if got.SessionTitle != tc.want || got.Titles.SessionTodo != tc.card.Titles.SessionTodo {
+			t.Errorf("%s: %q (%+v), want %q", name, got.SessionTitle, got.Titles, tc.want)
+		}
+		if listed := tc.card.MachineID == "mac" && tc.card.SessionID == "old"; got.Bot.Home == listed || got.Bot.Untitled != (listed && tc.row == "Home") {
+			t.Errorf("%s: %+v", name, got.Bot)
+		}
+	}
+	if raised.SessionTitle != "Helper" || !raised.Bot.Home {
+		t.Errorf("the held card changed: %+v", raised)
+	}
+}

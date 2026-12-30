@@ -3263,5 +3263,9 @@ message by what it says and when, not by its place or number, and let one in dou
   in one row, so a new Home Chat was listed folded under the one it replaced, by the oldest of the three. State what must
   hold for any mix of them (the open Home Chat never folds) and test that with a property, not one order of events. Then
   let a change seen by the fast read make the slow ones due.
+- What is copied from a row onto a card when the card is told grows old there. A waiting question kept the name of its
+  chat from when it was asked, and was only told again when its fold changed, which came before the last of the names
+  (#50482). Whatever a message takes from another record needs its own answer to "what tells it again", and a test that
+  changes the record after the message went out, in a quiet system: right after a start everything is told anyway.
 - A field added to a type inside `Session` needs its line in `proto/session_wire.go` too. Without it every row silently
   takes the slow encoder. `go test ./internal/proto` says so, the tests of the package that sets the field do not.

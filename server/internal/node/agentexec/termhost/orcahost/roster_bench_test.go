@@ -24,7 +24,7 @@ func BenchmarkTellBots(b *testing.B) {
 			meta.homes[c.orca] = true
 		}
 	}
-	bridge.bots.setMeta(meta)
+	bridge.bots.setMeta(meta, 0)
 	b.ReportAllocs()
 	for b.Loop() {
 		bridge.tellBots(chats, orcaOf)

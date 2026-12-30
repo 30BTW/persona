@@ -376,22 +376,30 @@ type botsTold struct {
 	mu    sync.Mutex
 	chats map[string]proto.OrcaBot
 	list  string
-	open  map[string]bool // the chats open in the bots' home folders, by Orca session
+	// open are the chats open in the bots' home folders, by Orca session, and listed those of them worktree.ps lists.
+	open, listed map[string]bool
 }
 
-// opensBotChat: trees have a chat open in a bot's home folder that the last refresh did not have open there. It may be the
-// new Home Chat. Only its tab's title tells that from a chat the bot started, and only the tabs that the one it replaced is
-// closed: with the tabs of a moment ago it would fold under that one.
-func (b *Bridge) opensBotChat(trees []Worktree) bool {
-	meta := b.bots.botMeta()
+// botChatsMoved: trees have other chats in the bots' home folders than in the last refresh. One may be the new Home Chat, or
+// the one it replaced. Only a tab's title tells a new Home Chat from a chat the bot started, and only the tabs that a chat
+// is closed: with the tabs of a moment ago the one would fold under the other.
+func (b *Bridge) botChatsMoved(trees []Worktree) bool {
+	meta, listed := b.bots.botMeta(), map[string]bool{}
+	for _, w := range trees {
+		if !meta.botHome(w) {
+			continue
+		}
+		for _, a := range w.Agents {
+			if orca, ok := orcart.SessionOf(a.PaneKey); ok {
+				listed[orca] = true
+			}
+		}
+	}
 	b.told.mu.Lock()
 	defer b.told.mu.Unlock()
-	return slices.ContainsFunc(trees, func(w Worktree) bool {
-		return meta.botHome(w) && slices.ContainsFunc(w.Agents, func(a orcart.AgentRow) bool {
-			orca, ok := orcart.SessionOf(a.PaneKey)
-			return ok && !b.told.open[orca]
-		})
-	})
+	moved := !maps.Equal(b.told.listed, listed)
+	b.told.listed = listed
+	return moved
 }
 
 // botHome: w is a bot's home folder, by Orca's mark on it or, from an Orca without that, by the bots' list.

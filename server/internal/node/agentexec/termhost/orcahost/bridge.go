@@ -300,13 +300,16 @@ func (b *Bridge) refresh(ctx context.Context) {
 	trees = b.trees
 	snapshot := b.treesID
 	b.mu.Unlock()
-	if b.opensBotChat(trees) {
+	if b.botChatsMoved(trees) {
 		b.mu.Lock()
 		b.tabsAt = time.Time{}
 		b.mu.Unlock()
 	}
 	tabs, tabTitles, tabCustomTitles := b.chatTabs(ctx, running)
 	chats := orcaOpenChats(trees, tabs)
+	if running {
+		b.recheckBots(ctx, chats)
+	}
 	names := chatNames(chats, tabTitles, tabCustomTitles, b.bots.botMeta())
 	var st *orcart.Status
 	var agents []string // the agents Orca found installed and runs as chats (bridge_start.go)

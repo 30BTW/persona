@@ -1,8 +1,10 @@
 package cardbook
 
 import (
+	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,6 +22,39 @@ func (b *Book) NoteTold(ix proto.Interaction) {
 	if c := b.sameLocked(ix); c != nil {
 		c.told = true
 	}
+}
+
+// NoteNamed records that the apps are told ix under name, what its session's row calls a bot's chat.
+func (b *Book) NoteNamed(ix proto.Interaction, name fleetinventory.ChatName) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c := b.sameLocked(ix); c != nil {
+		c.named = name
+	}
+}
+
+// Renamed are the ids of machine's cards on a bot's chat that its row (row: a session of a machine) calls something else
+// than the apps were told last: they are to be told again. row is called without the book's lock.
+func (b *Book) Renamed(machine string, row func(machine, session string) (proto.Session, bool)) (ids []string) {
+	type told struct {
+		session string
+		name    fleetinventory.ChatName
+	}
+	waiting := map[string]told{}
+	b.mu.Lock()
+	for id, c := range b.cards {
+		if !c.claimed && c.ix.MachineID == machine {
+			waiting[id] = told{c.ix.SessionID, c.named}
+		}
+	}
+	b.mu.Unlock()
+	for id, card := range waiting {
+		if now, ok := row(machine, card.session); ok && now.IsBot() && fleetinventory.ChatNameOf(now) != card.name {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // NotePushed records that a phone was pushed for ix.

@@ -279,15 +279,9 @@ func (s *Service) foldSubset(machine string, list []proto.Session) {
 	f.Apply(list)
 }
 
-// foldedUnder is the session machine's session sid folded under in its last complete list, why when it is no child
-// (proto.FoldedAsWorker, proto.FoldedAsSide) and the side session it belongs to when it folds through one; "" for
-// none.
-func (s *Service) foldedUnder(machine, sid string) (under, as, side string) {
-	_, under, as, side = s.foldedUnderWithMachine(machine, sid)
-	return under, as, side
-}
-
-// foldedUnderWithMachine is foldedUnder plus the cross-machine parent machine ID ("" when same machine or none).
+// foldedUnderWithMachine is the session machine's session sid folded under in its last complete list, with that one's
+// machine ("" when same machine or none), why when it is no child (proto.FoldedAsWorker, proto.FoldedAsSide) and the side
+// session it belongs to when it folds through one; "" for none.
 func (s *Service) foldedUnderWithMachine(machine, sid string) (underMachine, under, as, side string) {
 	s.fleet.foldMu.Lock()
 	defer s.fleet.foldMu.Unlock()

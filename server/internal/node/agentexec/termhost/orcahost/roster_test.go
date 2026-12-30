@@ -298,7 +298,7 @@ func TestBridgeTellsOfChangedBots(t *testing.T) {
 		}
 	}
 	step("before the bots were read", chat("done", "Hello.", 1), sessions, 0)
-	b.bots.setMeta(&botChatMeta{names: map[string]string{"home": "mybot"}, homes: map[string]bool{"home": true}})
+	b.bots.setMeta(&botChatMeta{names: map[string]string{"home": "mybot"}, homes: map[string]bool{"home": true}}, 0)
 	step("first look", chat("done", "Hello.", 1), sessions, 1)
 	step("nothing new", chat("done", "Hello.", 1), sessions, 0)
 	step("it starts to work", chat("working", "Hello.", 2), sessions, 1)

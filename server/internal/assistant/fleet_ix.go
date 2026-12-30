@@ -302,6 +302,8 @@ func (s *Service) tellCard(ix proto.Interaction) {
 	if !screencard.CurrentOccurrence(ix, s.pendingIx) {
 		return // do not publish a late announcement for a withdrawn screen
 	}
+	ix, name := fleetinventory.PlaceCard(ix, s.lookupNodeSession, s.foldedUnderWithMachine) // as it is now: of two that tell a card, the one that looked first may come last
+	s.fleet.cards.NoteNamed(ix, name)
 	if err := s.hub.Tell(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: ix, Titles: ix.Titles}); err != nil {
 		return // the hub did not get it: nothing of it to take back (its handshake gets the pending cards again)
 	}
@@ -1318,14 +1320,15 @@ func (s *Service) visiblePendingInteractions() []proto.Interaction {
 	return out
 }
 
-// refreshPendingCards replays actionable state after session visibility changes.
-// It neither marks a card as told nor sends pushes or delegates it again. The cards
-// are copies, told through tellCard without their lock: a write
-// that stalls on the hub's connection must not hold up pendingIx or resolve, and
-// tellCard tells a card that ended meanwhile ended again, so none is resurrected.
-func (s *Service) refreshPendingCards() {
+// refreshPendingCards replays actionable state after session visibility changes; with renamed, only the cards on those
+// computers that the hub still has under an old name (Book.Renamed). It neither marks a card as told nor sends pushes or
+// delegates it again. The cards are copies, told through tellCard without their lock: a write that stalls on the hub's connection
+// must not hold up pendingIx or resolve, and tellCard tells a card that ended meanwhile ended again, so none is resurrected.
+func (s *Service) refreshPendingCards(renamed ...string) {
 	for _, ix := range fleetstate.UnclaimedDisplayCards(s.fleet.cards.Views(), true) {
-		s.tellCard(s.withTask(ix))
+		if len(renamed) == 0 || slices.Contains(renamed, ix.MachineID) && slices.Contains(s.fleet.cards.Renamed(ix.MachineID, s.lookupNodeSession), ix.ID) {
+			s.tellCard(s.withTask(ix))
+		}
 	}
 }
 

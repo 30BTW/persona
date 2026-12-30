@@ -49,6 +49,8 @@ type namedBots struct {
 	// of an open chat that has no title.
 	was            []string
 	wasNamed, tabs map[string]string
+	// items, when set, is called as Orca is asked for bot-c's items, the last thing a read of all bots asks.
+	items func()
 }
 
 func newNamedBots(t *testing.T) *namedBots {
@@ -106,6 +108,12 @@ func newNamedBots(t *testing.T) *namedBots {
 		return orcarttest.Params{"bot": bot, "chats": out}
 	})
 	o.fake.Handle("bots.items.list", func(p orcarttest.Params) any {
+		o.mu.Lock()
+		wait := o.items
+		o.mu.Unlock()
+		if wait != nil && p["botId"] == "bot-c" {
+			wait()
+		}
 		return orcarttest.Params{"botId": p["botId"], "botName": "", "items": []any{}, "counts": orcarttest.Params{}}
 	})
 	o.fake.Handle("session.tabs.listAll", func(orcarttest.Params) any {

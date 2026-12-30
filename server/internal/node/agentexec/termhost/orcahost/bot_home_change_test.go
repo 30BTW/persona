@@ -1,8 +1,12 @@
 package orcahost_test
 
 import (
+	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,4 +113,98 @@ func TestOrcaBotChatsThatNobodyNamedSayIt(t *testing.T) {
 	o.fake.Stop()
 	_, rows, _ = namesBridge(t, o.fake, orca.OpenBook(path))
 	untitled("the same while Orca is away", map[string]bool{helperRun: false, helperSide: false})
+}
+
+// apart has fn see the rows of bot-h's chats in every list from now on.
+func apart(h *rpcBridge, fn func(proto.Session)) {
+	h.onRows(func(rows []proto.Session) {
+		for _, s := range rows {
+			if s.Bot() != nil && s.Bot().ID == "bot-h" {
+				fn(s)
+			}
+		}
+	})
+}
+
+// The first list that has a chat just started in Orca, or a Home Chat that was replaced, says that nobody named it, and has
+// the new chat beside the Home Chat and not under it as a run (#50482). A chat its owner gave Orca's own word has it as a
+// name from the first list on, too. The bots are not due to be read for an hour: only the chats that moved are asked for.
+func TestOrcaBotChatIsRightInItsFirstList(t *testing.T) {
+	o := newNamedBots(t)
+	h := startRPCBridge(t, &orcart.Client{MetaPath: o.fake.MetaPath}, filepath.Join(t.TempDir(), "chats.json"),
+		20*time.Millisecond, 20*time.Millisecond, time.Hour, nil)
+	waitUntil(t, "the bots' list read", func() bool { b := h.homes.Load(); return b != nil && len(h.folded()) == len(o.chats) })
+	const started, named = "orca_started", "orca_named"
+	var mu sync.Mutex
+	wrong, seen := map[string]bool{}, map[string]bool{}
+	apart(h, func(s proto.Session) {
+		mu.Lock()
+		defer mu.Unlock()
+		word := !s.Bot().Home && (s.Title == "Home" || s.Title == "Claude Chat")
+		if seen[s.SessionID] = true; word && s.Bot().Untitled == (s.SessionID == named) || s.SessionID != helperHome && s.ParentAgentID() != "" {
+			wrong[fmt.Sprintf("%s: %q %+v under %q", s.SessionID, s.Title, *s.Bot(), s.ParentAgentID())] = true
+		}
+	})
+	has := func(id string) func() bool { return func() bool { mu.Lock(); defer mu.Unlock(); return seen[id] } }
+	o.set(func(o *namedBots) {
+		o.tabs = map[string]string{started: "Claude Chat"}
+		o.chats = append(o.chats, namedChat{started, "folder:h", ""})
+	})
+	waitUntil(t, "the chat started in Orca", has(started))
+	o.set(func(o *namedBots) { o.chats = append(o.chats, namedChat{named, "folder:h", "Claude Chat"}) })
+	waitUntil(t, "the chat its owner named so", has(named))
+	o.set(func(o *namedBots) {
+		o.homes["bot-h"], o.was = helperNew, []string{helperHome}
+		o.chats = append(o.chats[1:len(o.chats):len(o.chats)], namedChat{helperNew, "folder:h", "Home"})
+	})
+	waitUntil(t, "the replaced Home Chat", func() bool {
+		r, ok := h.row(helperHome)
+		return ok && has(helperNew)() && r.Bot != nil && !r.Bot.Home && r.Bot.Untitled
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(wrong) != 0 {
+		t.Errorf("lists had %q", slices.Sorted(maps.Keys(wrong)))
+	}
+}
+
+// A read of all bots that began before a bot got another Home Chat, and ends after it, changes nothing back: not which chat
+// is the Home Chat, nor that nobody named the one it replaced.
+func TestOrcaBotsReadFromBeforeAChangeIsDropped(t *testing.T) {
+	o := newNamedBots(t)
+	h := startRPCBridge(t, &orcart.Client{MetaPath: o.fake.MetaPath}, filepath.Join(t.TempDir(), "chats.json"),
+		20*time.Millisecond, 20*time.Millisecond, 30*time.Millisecond, nil)
+	waitUntil(t, "the bots' list read", func() bool { b := h.homes.Load(); return b != nil && len(h.folded()) == len(o.chats) })
+	reading, end := make(chan struct{}, 1), make(chan struct{})
+	o.set(func(o *namedBots) {
+		o.items = func() {
+			select {
+			case reading <- struct{}{}:
+			default:
+			}
+			<-end
+		}
+	})
+	<-reading // bot-h's chats are read by now, bot-c's items are not
+	o.set(func(o *namedBots) {
+		o.homes["bot-h"], o.was = helperNew, []string{helperHome}
+		o.chats = append(o.chats[1:len(o.chats):len(o.chats)], namedChat{helperNew, "folder:h", "Home"})
+	})
+	right := func() bool {
+		was, listed := h.row(helperHome)
+		now, too := h.row(helperNew)
+		return listed && too && was.Bot != nil && !was.Bot.Home && was.Bot.Untitled && now.Bot != nil && now.Bot.Home && now.Title == helperName
+	}
+	waitUntil(t, "the new Home Chat while the read goes on", right)
+	var back atomic.Bool
+	apart(h, func(s proto.Session) {
+		if s.SessionID == helperHome && (s.Bot().Home || !s.Bot().Untitled) || s.SessionID == helperNew && !s.Bot().Home {
+			back.Store(true)
+		}
+	})
+	close(end)
+	settle(t, o.fake)
+	if back.Load() || !right() {
+		t.Error("the read from before the change undid it")
+	}
 }

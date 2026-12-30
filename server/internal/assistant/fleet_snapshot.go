@@ -234,8 +234,7 @@ func (s *Service) withTask(ix proto.Interaction) proto.Interaction {
 	if ok && l.Task {
 		ix.TaskTitle, ix.Titles.TaskTodo = l.Title, wireids.TodoID(l.TodoID)
 	}
-	ix = fleetinventory.NameCardBot(s.resolveInteractionSessionTitleCached(ix), s.lookupNodeSession)
-	ix.FoldedUnderMachineID, ix.FoldedUnder, ix.FoldedAs, ix.FoldedSide = s.foldedUnderWithMachine(ix.MachineID, ix.SessionID)
+	ix, _ = fleetinventory.PlaceCard(s.resolveInteractionSessionTitleCached(ix), s.lookupNodeSession, s.foldedUnderWithMachine)
 	return s.withPreparedStaleness(ix)
 }
 

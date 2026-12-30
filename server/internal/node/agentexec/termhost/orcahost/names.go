@@ -50,6 +50,12 @@ func ChatTitle(e orcawire.BookEntry) string {
 	return firstOf(e.Title, filepath.Base(e.Cwd))
 }
 
+// NoLongerHome is e, a Home Chat, once its bot has another: a chat like any other. Orca takes back the name it gave it.
+func NoLongerHome(e orcawire.BookEntry) orcawire.BookEntry {
+	e.Home, e.Untitled = false, e.Named == "" && (e.Title == "" || e.Title == homeTitle)
+	return e
+}
+
 // bookEntry is what the book keeps of a chat Orca has in tree, but for its name.
 func bookEntry(orca, agent, provider string, tree Worktree, updated int64) orcawire.BookEntry {
 	return orcawire.BookEntry{Orca: orca, Agent: agent, Provider: provider, Cwd: tree.Path, Space: tree.WorktreeID,

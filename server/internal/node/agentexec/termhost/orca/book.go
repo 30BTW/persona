@@ -166,7 +166,7 @@ func (b *Book) Note(e Entry, now time.Time) Entry {
 			e.BotID, e.Bot, e.Home = old.BotID, old.Bot, old.Home
 		} else {
 			if e.BotID == "" { // worktree.ps may know the name before the bots' list supplies the id and authoritative Home
-				e.BotID = old.BotID
+				e.BotID, e.Untitled = old.BotID, old.Untitled && e.Title == old.Title && e.Named == old.Named
 				if !e.Home {
 					e.Home = old.Home
 				}
@@ -184,7 +184,7 @@ func (b *Book) Note(e Entry, now time.Time) Entry {
 	if e.Home { // a bot has one Home Chat: the one it had before a reset is a chat like any other from now on
 		for _, o := range b.byOrca {
 			if o.Home && o.Orca != e.Orca && ((o.Space == e.Space && (e.Space != "" || e.BotID == "")) || (e.BotID != "" && o.BotID == e.BotID)) {
-				o.Home, b.dirty = false, true
+				*o, b.dirty = orcahost.NoLongerHome(*o), true
 			}
 		}
 	}
