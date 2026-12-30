@@ -11,6 +11,7 @@ import { resetRoster, setRoster } from "../lib/managers";
 import { getState, reset, upsertSession } from "../lib/store";
 import type { Session } from "../lib/types";
 import { connectModuleHub, resetModulesForTest } from "../core/module-host";
+import { forgetModuleSwitches } from "../core/module-switch";
 import { PersonaAssistant } from "./shell/overlays/PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -170,6 +171,21 @@ describe("the same link with the module on", () => {
     expect(location.pathname).toBe("/persona/health-c1");
     expect(chat()?.dataset.chat).toBe("hub/health-c1");
     expect(chat()?.dataset.at).toBe("item-1");
+  });
+
+  it("ignores a stale browser switch listing health while the hub serves it", async () => {
+    localStorage.setItem("persona.modules.off", JSON.stringify(["health"]));
+    forgetModuleSwitches();
+    Object.assign(getState(), {
+      conn: "online",
+      features: ["modules", "module.health"],
+      loaded: true,
+      sessions: { hub: [healthRow] },
+      assistant: { machine_id: "hub", main: "main-a", conversations: [healthRow] },
+    });
+    await open("health-c1", "item-1");
+    expect(location.pathname).toBe("/persona/health-c1");
+    expect(chat()?.dataset.chat).toBe("hub/health-c1");
   });
 
   it("opens an ordinary conversation stored on another computer, on that computer", async () => {

@@ -3,6 +3,7 @@
 // archive at that message (starRoute), never to the writer chat; with the module on the address is unchanged.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { connectModuleHub, resetModulesForTest } from "../core/module-host";
+import { forgetModuleSwitches } from "../core/module-switch";
 import type { Star } from "../lib/starred-rows";
 import { getState, reset } from "../lib/store";
 import type { Session } from "../lib/types";
@@ -28,6 +29,8 @@ const advertiseHealth = (on: boolean) => {
 };
 
 beforeEach(() => {
+  localStorage.clear();
+  forgetModuleSwitches();
   reset();
   resetModulesForTest();
   advertiseHealth(true);
@@ -36,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   reset();
   resetModulesForTest();
+  forgetModuleSwitches();
 });
 
 describe("starRoute and the Health archive", () => {
@@ -51,6 +55,12 @@ describe("starRoute and the Health archive", () => {
   });
 
   it("keeps the conversation's own address while Health is on", () => {
+    expect(starRoute(star, row)).toEqual({ name: "persona", sid: "health-c1", at: "item-1" });
+  });
+
+  it("ignores a stale browser switch that once turned Health off while the hub serves it", () => {
+    localStorage.setItem("persona.modules.off", JSON.stringify(["health"]));
+    forgetModuleSwitches();
     expect(starRoute(star, row)).toEqual({ name: "persona", sid: "health-c1", at: "item-1" });
   });
 

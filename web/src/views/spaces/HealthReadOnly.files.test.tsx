@@ -8,9 +8,9 @@ import { t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { healthReadOnly } from "../../lib/health-archive";
 import { clearPanelHistory, closePanel, getPanel, type Panel } from "../../lib/panel";
-import { getState, reset } from "../../lib/store";
-import { registerModule, resetModulesForTest } from "../../core/module-host";
-import { setModuleSwitchedOff } from "../../core/module-switch";
+import { getState, reset, subscribe } from "../../lib/store";
+import { connectModuleHub, resetModulesForTest } from "../../core/module-host";
+import { forgetModuleSwitches } from "../../core/module-switch";
 import { Markdown } from "../../ui/Markdown";
 import { forgetMarkdown } from "../../ui/markdown-cache";
 import { SidePanel } from "../shell/overlays/SidePanel";
@@ -178,6 +178,7 @@ const copyPathButton = () => document.querySelector<HTMLButtonElement>(`button[a
 
 beforeEach(() => {
   reset();
+  connectModuleHub(getState, subscribe);
   resetModulesForTest();
   resetStalePullsForTests();
   forgetMarkdown();
@@ -206,24 +207,14 @@ afterEach(() => {
 });
 
 describe("Health read-only file panel boundary", () => {
-  it.each(["browser-off", "hub-off", "core-only"] as const)(
+  it.each(["hub-off", "core-only"] as const)(
     "%s: report file links stay readable and downloadable without exposing Edit, Show in Files, or files/write",
     async (mode) => {
       Object.assign(getState(), {
-        features: ["modules", "file_write", ...(mode === "browser-off" ? ["module.health"] : [])],
+        features: mode === "hub-off" ? ["modules", "file_write"] : ["file_write"],
         loaded: true,
         conn: "online",
       });
-      if (mode !== "core-only") {
-        registerModule({
-          id: "health",
-          title: () => "Health",
-          description: () => "Health",
-          feature: "module.health",
-          load: async () => ({}),
-        });
-      }
-      if (mode === "browser-off") setModuleSwitchedOff("health", true);
       expect(healthReadOnly("health")).toBe(true);
 
       await act(async () =>
@@ -277,6 +268,18 @@ describe("Health read-only file panel boundary", () => {
       expect(calls.some((c) => c.path.endsWith("/files/write"))).toBe(false);
     },
   );
+
+  it("does not lock Health when a stale browser switch remains but the hub serves module.health", () => {
+    // The retired web module's browser switch can be left in localStorage; the server flag is the only authority now.
+    localStorage.setItem("persona.modules.off", JSON.stringify(["health"]));
+    forgetModuleSwitches();
+    Object.assign(getState(), {
+      features: ["modules", "file_write", "module.health"],
+      loaded: true,
+      conn: "online",
+    });
+    expect(healthReadOnly("health")).toBe(false);
+  });
 
   it("opens read-only file panels from stored Health transcript links and attached file cards", async () => {
     Object.assign(getState(), { features: ["modules", "file_write"], loaded: true, conn: "online" });

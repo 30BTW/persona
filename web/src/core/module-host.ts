@@ -582,6 +582,32 @@ let hubState: () => HubState = () => NO_HUB;
 let managerModules: ManagerModules | undefined;
 let offHubConn: (() => void) | undefined;
 
+// Feature checks for ids with no registered descriptor still read the hub flag (Health after the built-in module's
+// retirement, #41609), so their readers subscribe here instead of the registry key `enabledKey()` keeps.
+const hubStateListeners = new Set<() => void>();
+let lastHubStateKey = "";
+function hubStateKey(s: HubState): string {
+  return [
+    s.conn ?? "",
+    s.loaded ? 1 : 0,
+    s.features.join(","),
+    managerModules?.read(undefined)?.join(",") ?? "",
+  ].join("|");
+}
+function notifyHubState(): void {
+  const key = hubStateKey(hubState());
+  if (key === lastHubStateKey) return;
+  lastHubStateKey = key;
+  hubStateListeners.forEach((l) => l());
+}
+
+/** Notifies when the hub hello/connection or the selected manager's module flags change, including flags for ids the
+ *  registry does not hold. Snapshot readers compare the value they derive themselves. */
+export function subscribeHubState(l: () => void): () => void {
+  hubStateListeners.add(l);
+  return () => { hubStateListeners.delete(l); };
+}
+
 const hasLiveHello = (s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">>) =>
   Boolean(s.features.length || s.loaded || s.conn === "online");
 
@@ -596,10 +622,12 @@ export function connectModuleHub(get: () => HubState, subscribe: (l: () => void)
     const s = get();
     if (s.features !== lastFeatures) rememberHubModules((lastFeatures = s.features));
     if (enabledKey() !== lastEnabled) changed();
+    notifyHubState();
   });
-  const offManager = manager?.subscribe(changed);
+  const offManager = manager?.subscribe(() => { changed(); notifyHubState(); });
   offHubConn = () => { offHello(); offManager?.(); };
   changed();
+  notifyHubState();
 }
 
 const MODULE_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
