@@ -33,8 +33,33 @@ func DirectMainFallbackKeys(b *assistantwire.ChannelTopics, keys Keys, now time.
 	return keys
 }
 
-// ResolveRouteKeys applies the guest main-window pin fallback and then the structured-key mismatch protection used at
-// admission. Keeping both steps here leaves the root call site to a single pure call.
+// legacyDirectFallbackKeys continues a live route saved under just the opaque thread key before chat_id was available.
+// The producer must still report that exact key. Other aliases or a structured topic marker make the old row ambiguous.
+// This does not attach the stable chat key to a row whose original chat was never recorded.
+func legacyDirectFallbackKeys(b *assistantwire.ChannelTopics, keys Keys, now time.Time, ttl time.Duration) Keys {
+	legacy := keys.legacyDirect
+	if legacy == "" || b == nil || b.Aliases[keys.primary] != "" {
+		return keys
+	}
+	id := b.Aliases[legacy]
+	if id == "" {
+		return keys
+	}
+	topic := b.Entities[id]
+	if topic.StructuredKey != "" || !BindingActive(topic.Binding, now, ttl) {
+		return keys
+	}
+	for key, owner := range b.Aliases {
+		if key != legacy && owner == id {
+			return keys
+		}
+	}
+	keys.primary = legacy
+	return keys
+}
+
+// ResolveRouteKeys applies the read-only fallbacks and structured-key mismatch protection used at admission.
 func ResolveRouteKeys(b *assistantwire.ChannelTopics, keys Keys, now time.Time, ttl time.Duration) Keys {
-	return MatchingKeys(b, DirectMainFallbackKeys(b, keys, now, ttl))
+	keys = DirectMainFallbackKeys(b, keys, now, ttl)
+	return MatchingKeys(b, legacyDirectFallbackKeys(b, keys, now, ttl))
 }

@@ -46,7 +46,7 @@ func RestoreTopics(rows map[string]*assistantwire.ChannelThreadBinding, seed ass
 		if binding.At.After(topic.Binding.At) {
 			topic.Binding = *binding
 		}
-		if strings.HasPrefix(key, "v2:topic:") {
+		if strings.HasPrefix(key, topicKeyPrefix) {
 			topic.StructuredKey = key
 		}
 		b.Entities[id] = topic

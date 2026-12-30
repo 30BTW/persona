@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -38,7 +39,7 @@ func CloneTopics(b *assistantwire.ChannelTopics) *assistantwire.ChannelTopics {
 	return next
 }
 
-// MatchingKeys protects a different structured topic from an opaque key that the producer has reused.
+// MatchingKeys keeps a reused opaque key from joining a split topic to a different topic or to a direct chat.
 func MatchingKeys(b *assistantwire.ChannelTopics, keys Keys) Keys {
 	if keys.alias == "" || b == nil || keys.groupPrimary {
 		return keys
@@ -47,13 +48,34 @@ func MatchingKeys(b *assistantwire.ChannelTopics, keys Keys) Keys {
 	if legacy == keys.topic {
 		legacy = keys.alias
 	}
-	if known := b.Entities[b.Aliases[legacy]].StructuredKey; known != "" && known != keys.topic {
+	if legacyKeyConflicts(b, legacy, keys.topic) {
 		keys.alias = ""
 		if keys.primary == legacy {
 			keys.topic = ""
 		}
 	}
 	return keys
+}
+
+func legacyKeyConflicts(b *assistantwire.ChannelTopics, legacy, topic string) bool {
+	id := b.Aliases[legacy]
+	if id == "" {
+		return false
+	}
+	if known := b.Entities[id].StructuredKey; known != "" && known != topic {
+		return true
+	}
+	if topic == "" {
+		return false
+	}
+	// Older shared routing could save a stable chat or topic key without filling StructuredKey. Look at all
+	// keys that point to this record, not just the incoming topic key, before allowing the opaque key to join it.
+	for key, owner := range b.Aliases {
+		if owner == id && (strings.HasPrefix(key, directKeyPrefix) || key != topic && strings.HasPrefix(key, topicKeyPrefix)) {
+			return true
+		}
+	}
+	return false
 }
 
 func BindKeys(current *assistantwire.ChannelTopics, keys Keys, id assistantwire.ChannelTopicID, now time.Time, ttl time.Duration) *assistantwire.ChannelTopics {

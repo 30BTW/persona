@@ -255,7 +255,7 @@ func (r Routing) policyKeys(m channel.Message) Keys {
 			case topicID != "" || chatID == "":
 				primary = legacy
 			default:
-				primary = DirectKey(chatID)
+				return bareDirectKeys(m, chatID, legacy)
 			}
 		}
 		// target policy: direct chats follow the channel destination, matching the legacy modes that leave DMs
