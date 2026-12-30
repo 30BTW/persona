@@ -248,7 +248,10 @@ def returned(package, method):
             continue
         found = set()
         body = strip_comments(block(code, opening))
-        for statement in re.findall(r"\breturn\b([^\n]*)", body):
+        # Strip inline function literals (`func(...) ... { ... }`) so their own `return` statements
+        # (e.g. predicate closures passed to slices.ContainsFunc) are not mistaken for returns of the outer method.
+        outer_body = re.sub(r"\bfunc\s*\([^)]*\)[^{]*\{[^{}]*\}", "func(){}", body)
+        for statement in re.findall(r"\breturn\b([^\n]*)", outer_body):
             statement = statement.strip()
             if statement == "nil":
                 continue

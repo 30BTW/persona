@@ -1953,6 +1953,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
       setPublishedImageLimits(msg.image_limits);
       // Manual mark as read (#7356): read the hub's switch again (another hub, or one that came back, may say otherwise)
       void import("./read-setting").then((m) => m.refreshReadSetting(), () => {});
+      void import("./machine-diagnosis").then((m) => m.onToolsReconnect(), () => {});
       const features = readFeatures(msg);
       const mesh = (msg.mesh as { hubs?: MeshHub[] } | undefined)?.hubs;
       set({

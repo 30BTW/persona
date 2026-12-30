@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { setToken } from "../../lib/api";
 import { runMbtAsync, type AsyncMbtModel, type Prng } from "../../test/mbt-engine";
 import { AvatarPosterLoader, resetAvatarPosterCache, type AvatarPosterFetch } from "./avatar-poster";
@@ -35,7 +36,7 @@ const flush = async () => {
 function switchCredentialViaStorage(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(
     new StorageEvent("storage", {
       key: "persona.token",

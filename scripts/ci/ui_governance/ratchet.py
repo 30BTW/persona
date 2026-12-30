@@ -196,6 +196,13 @@ def check(root, base_ref=None, update=False):
             retired = catalog.retirements_from(original)
             before.update({path: text.encode() for path, text in base.texts(retired).items()})
             after.update({path: b"" if os.path.lexists(root / path) else None for path in retired})
+            removed_paths = {entry[3] for entry in original.entries - catalog.entries
+                             if len(entry) == 6 and entry[4] in slots.ROLES}
+            missing_snapshots = removed_paths - before.keys()
+            if missing_snapshots:
+                before.update({path: text.encode() for path, text in base.texts(missing_snapshots).items()})
+                after.update({path: (root / path).read_bytes() for path in missing_snapshots
+                              if (root / path).is_file() and (root / path).resolve() == root.resolve() / path})
             problems.extend(original.losses(catalog, before=before, after=after))
         if BASELINE_REL in previous:
             problems.extend(baseline_raises(parse_baseline(previous[BASELINE_REL]), baseline))

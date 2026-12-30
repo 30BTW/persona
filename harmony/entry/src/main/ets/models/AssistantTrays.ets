@@ -2,12 +2,16 @@ import { planIsPendingStart, planTaskIsDeferred } from '../core/ExecutionPermiss
 import { ResourceRow, Wire } from './Wire';
 import { extractDriverDescriptor, resolveDriverDisplayTitle } from '../core/DriverDescriptor';
 import { TodoWorkspaceItem, TodoWorkspaceAgent, relatedTodoMembers } from './TodoWorkspace';
+import { TODO_LIST_SECTIONS, TODO_REASONS, type TodoListSection, type TodoReason } from './TodoViewWire';
 import type {
   ConversationTray,
   ConversationTrayEntries,
   ConversationTrayEntry,
   ConversationTrayRow
 } from './ConversationTrayWire';
+
+const sectionCanWait: TodoListSection = TODO_LIST_SECTIONS[1];
+const reasonCanWait: TodoReason = TODO_REASONS[8];
 
 type Fields = Record<string,Object>;
 const hour = 60*60*1000;
@@ -94,7 +98,7 @@ function recheckDecision(todo: TodoWorkspaceItem): boolean {
   if (wireObjectPresent(data, 'view')) {
     const view = Wire.object(data, 'view');
     const reason = Wire.text(view, 'reason');
-    if (reason !== 'owner_decides' && reason !== 'can_wait') return false;
+    if (reason !== 'owner_decides' && reason !== reasonCanWait) return false;
     const asks = Wire.rows(view, 'asks');
     for (const ask of asks) {
       if (Wire.text(ask, 'kind') !== 'decision' || Wire.text(ask, 'home') !== 'todo') return false;
@@ -206,7 +210,7 @@ function rolePipelineAttention(todo: TodoWorkspaceItem): string {
 
 function rolePipelineParked(todo: TodoWorkspaceItem): boolean {
   if (Wire.text(todo.supervision, 'state') === 'parked' || (Wire.has(todo.supervision, 'parked') && !!todo.supervision['parked'])) return true;
-  if (todo.hubView?.section === 'can_wait') return true;
+  if (todo.hubView?.section === sectionCanWait) return true;
   return todo.wait !== undefined && Wire.text(todo.supervision, 'state') !== 'needs_user';
 }
 
@@ -300,7 +304,7 @@ function canCarryParent(parent: TodoWorkspaceItem, includedById: Map<string, Tod
   const outcome = Wire.text(parent.ask, 'outcome');
   const direct = todoDirectDecision(parent, review, ask, outcome);
   const pipeline = rolePipelineNeedsOwner(parent);
-  const canWait = heldForBriefing(parent) && parent.hubView?.section === 'can_wait';
+  const canWait = heldForBriefing(parent) && parent.hubView?.section === sectionCanWait;
   const held = todoHeldDelivery(parent);
   const failed = !!parent.startError;
   const mainConv = isMain ? conversation : main;
@@ -623,7 +627,7 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
     const approvalElsewhere=!mainReviewOnly && ownerRequestElsewhere(todo,conversation,isMain);
     const deliveryApproval=!approvalElsewhere && held;
     const briefingHeld=heldForBriefing(todo) && !nowAsks.length && !deliveryApproval;
-    const canWaitListed=briefingHeld && todo.hubView?.section === 'can_wait';
+    const canWaitListed=briefingHeld && todo.hubView?.section === sectionCanWait;
     if (briefingHeld && !canWaitListed && !['working','waiting'].includes(status)) {
       for (const agent of active) folded.add(pair(agent.machineId,agent.sessionId));
       continue;

@@ -17,6 +17,7 @@ import (
 type fakeConn struct {
 	t            *testing.T
 	started      chan struct{}
+	canceled     chan struct{}
 	release      chan struct{}
 	done         chan struct{}
 	runs         atomic.Int32
@@ -32,6 +33,7 @@ func newFakeConn(t *testing.T, ignoreCancel bool) *fakeConn {
 	return &fakeConn{
 		t:            t,
 		started:      make(chan struct{}),
+		canceled:     make(chan struct{}),
 		release:      make(chan struct{}),
 		done:         make(chan struct{}),
 		ignoreCancel: ignoreCancel,
@@ -56,9 +58,17 @@ func (c *fakeConn) Run(ctx context.Context) {
 		defer c.live.Add(-1)
 	}
 	close(c.started)
+	go func() {
+		select {
+		case <-ctx.Done():
+			close(c.canceled)
+		case <-c.done:
+		}
+	}()
 	if c.autoExit {
 		if c.exitDelay > 0 {
-			time.Sleep(c.exitDelay)
+			timer := time.NewTimer(c.exitDelay)
+			<-timer.C
 		}
 		select {
 		case <-c.release:
@@ -172,13 +182,18 @@ func TestReplaceDisabledDuringWaitStartsNothing(t *testing.T) {
 	old.waitStarted(t)
 	cur = next
 
-	enabled := true
+	var enabled atomic.Bool
+	enabled.Store(true)
 	done := make(chan bool, 1)
 	go func() {
-		done <- l.Replace(context.Background(), func() Target { return TargetOf(nil, enabled) })
+		done <- l.Replace(context.Background(), func() Target { return TargetOf(nil, enabled.Load()) })
 	}()
-	time.Sleep(50 * time.Millisecond)
-	enabled = false
+	select {
+	case <-old.canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Replace never canceled old generation")
+	}
+	enabled.Store(false)
 	close(old.release)
 	old.waitDone(t)
 	if started := <-done; started {
@@ -285,7 +300,10 @@ func TestReplaceInterleavingsRapid(t *testing.T) {
 		writerDone := make(chan struct{})
 		go func() {
 			defer close(writerDone)
-			time.Sleep(time.Duration(writeMS) * time.Millisecond)
+			if writeMS > 0 {
+				timer := time.NewTimer(time.Duration(writeMS) * time.Millisecond)
+				<-timer.C
+			}
 			mu.Lock()
 			if disable {
 				enabled = false

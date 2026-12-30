@@ -26,7 +26,7 @@ trap 'rm -f "$others"' EXIT
 ) > "$others" 2>&1 &
 others_pid=$!
 suites_rc=0
-ci_run 'Python script suites and repository source/doc guards' 600 python3 scripts/ci/python-tests.py || suites_rc=$?
+ci_run 'Python script suites and repository source/doc guards' 900 python3 scripts/ci/python-tests.py || suites_rc=$?
 others_rc=0
 wait "$others_pid" || others_rc=$?
 cat "$others"

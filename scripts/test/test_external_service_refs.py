@@ -51,8 +51,14 @@ ALLOWED_REPOS = {
 }
 # Not repository references: keys in the hub's own Persona file store or GitHub org URLs/team handles.
 ALLOWED_IN_FILE = {
+    ("extensions/custom-looks/persona-extension.json", "tiers"),
+    ("scripts/extensions/test-package.py", "tiers"),
+    ("scripts/extensions/test-package.py", "pet"),
+    ("server/internal/hub/looks_test.go", "pet"),
     ("server/internal/hub/persona_tiers_test.go", "tiers"),
     ("server/internal/hub/persona_tiers_test.go", "dot"),
+    ("server/internal/hub/persona_tiers_test.go", "pet"),
+    ("server/internal/hub/personas/extension_look_test.go", "secret.txt"),
     # pet: the built-in Milk Frog's art in the organisation's persona package, which the watch's answer-only token reads
     # (#4910, #5069). The answer-role route rule and its cases now live in hub/httpauth.
     ("server/internal/hub/httpauth/scopes.go", "pet"),

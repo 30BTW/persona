@@ -1341,7 +1341,7 @@ class CoreUIGovernanceTests(CommandCase):
         body = "web/src/ui/MessageBody.tsx"
         markdown = "web/src/ui/Markdown.tsx"
         anchors = {
-            stream: ("{render(id)}", '<PriorityBadge />'),
+            stream: ("{body}", '<PriorityBadge />'),
             body: ("<MarkdownOnDemand ", '<span data-ui-placement="core/message.answer-body">New</span>'),
             markdown: ("{chunks ? (", '<button onClick={openReport}>Report</button>'),
         }
@@ -1970,11 +1970,11 @@ class CoreUIGovernanceTests(CommandCase):
                 ("{host && <span", "<PrioritySignal />{host && <span"),
             "web/src/views/shell/navigation/AllChatsPopover.tsx":
                 ("<SessionRow\n", "<PrioritySignal /><SessionRow\n"),
-            swift + "AssistantSidebar.swift": ("if directionMarkVisible {", "if isDirection {"),
+            swift + "AssistantSidebar.swift": ("                if isMain {\n", "                if isMain { PrioritySignal()\n"),
             swift + "AutoConversationsView.swift":
-                ("DirectionRowIndicator.isVisible(in: model, isDirection: isDirection)", "isDirection"),
+                ("if let from {", "if let from { PrioritySignal()\n"),
             "android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt":
-                ("if (showDirectionMark) {", "if (leader) {"),
+                ("if (showDirectionMark) {", "if (showDirectionMark) { JIcon(extra, null)\n"),
             "harmony/entry/src/main/ets/components/AssistantChatMarks.ets": ("this.showDirectionBadges && ", ""),
             "harmony/entry/src/main/ets/components/SidebarDirectionEntry.ets": ("this.showsDirectionBadge ?", "true ?"),
         }
@@ -2298,7 +2298,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.on_main(lambda: (
             self.seed_parity(),
             self.seed_header(),
-            self.write(path, (ROOT / path).read_text(encoding="utf-8")),
+            self.write(path, '"""Retired Loom guard helper fixture."""\n'),
         ))
         self.git("merge", "-q", "main")
         (self.repo / path).unlink()

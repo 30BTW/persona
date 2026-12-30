@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WeeklyReview } from "../../lib/weekly-review-wire";
@@ -72,7 +73,7 @@ const ringingReview: WeeklyReview = {
 function switchCredentialFromAnotherTab(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(new StorageEvent("storage", {
     key: "persona.token",
     oldValue: prev,
@@ -183,7 +184,7 @@ describe("MeetingBar credential owner fencing", () => {
     const beforeCount = hub.picks.length;
     const nextToken = `meeting-owner-d-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
     act(() => button(slotLabel)!.click());
     await flush();
     expect(hub.picks).toHaveLength(beforeCount);
@@ -210,7 +211,7 @@ describe("MeetingBar credential owner fencing", () => {
       // Another tab replaces the credential before the next poll tick fires.
       const nextToken = `meeting-poll-owner-b-${++seq}`;
       localStorage.setItem("persona.token", nextToken);
-      localStorage.setItem("jarvis.token", nextToken);
+      localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
       act(() => vi.advanceTimersByTime(5000));
       expect(stale).toBe(1);
     } finally {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WeeklyReview } from "../../lib/weekly-review-wire";
@@ -132,7 +133,7 @@ const failedReview = (id = "2026-W49"): WeeklyReview =>
 function switchCredentialFromAnotherTab(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(new StorageEvent("storage", {
     key: "persona.token",
     oldValue: prev,
@@ -209,7 +210,7 @@ describe("weekly-review call credential owner fencing", () => {
     expect(takeReviewCall(answered, 3000)).toBe(true);
     const nextToken = `review-call-owner-d-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
     expect(reviewCall(answered.id)).toBeUndefined();
   });
 

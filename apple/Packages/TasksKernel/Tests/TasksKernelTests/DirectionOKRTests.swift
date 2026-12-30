@@ -64,7 +64,7 @@ import Testing
 }
 
 @Test func directionOKRBoardIgnoresUnknownKeyResultsAndEmptyMetrics() throws {
-    // PR 甲 adds optional key_results to the cycle snapshot and allows cycles with no metrics.
+    // PR A adds optional key_results to the cycle snapshot and allows cycles with no metrics.
     // Older clients decode both without knowing the new field; unknown keys are ignored and an
     // absent/empty metrics array defaults to empty.
     let rawJSON = #"""

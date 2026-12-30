@@ -52,11 +52,12 @@ func TestFakeCodexConversation(t *testing.T) {
 		if m.Method == "thread/start" {
 			_ = os.WriteFile(filepath.Join(home, "opened"), nil, 0o600)
 			go func() {
-				for {
+				tick := time.NewTicker(5 * time.Millisecond)
+				defer tick.Stop()
+				for range tick.C {
 					if _, err := os.Stat(filepath.Join(home, "leave")); err == nil {
 						os.Exit(0)
 					}
-					time.Sleep(5 * time.Millisecond)
 				}
 			}()
 		}
@@ -96,7 +97,9 @@ func TestStartThatExitedLeavesTheProtectedRecord(t *testing.T) {
 			once.Do(func() { // the start waits for this answer
 				_ = os.WriteFile(filepath.Join(home, "leave"), nil, 0o600)
 				done := false
-				for late := time.Now().Add(patience); !done && time.Now().Before(late); time.Sleep(5 * time.Millisecond) {
+				tick := time.NewTicker(5 * time.Millisecond)
+				defer tick.Stop()
+				for late := time.Now().Add(patience); !done && time.Now().Before(late); <-tick.C {
 					// The last thing the node does about an exit is to clear the conversation's live text.
 					done = slices.ContainsFunc(n.events("session.delta"), func(p string) bool { return strings.Contains(p, conversationThread) })
 				}

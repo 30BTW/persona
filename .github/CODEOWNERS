@@ -103,7 +103,6 @@
 /server/internal/modules/screen-share/
 /server/internal/modules/task-workspace/
 /server/internal/modules/voice/
-/server/internal/modules/all/retired_manifests/
 /server/scripts/transcribelive/
 /spec/ui-governance/ @chyroc @szupzj18
 /web/eslint.modules.config.mjs @chyroc @szupzj18

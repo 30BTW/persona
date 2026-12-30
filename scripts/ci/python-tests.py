@@ -116,6 +116,9 @@ def main():
         finally:
             for reservation in reservations:
                 reservation.close()
+        # Start the largest suites first (by source size) so long-running suites do not start near the tail of the shard
+        # and serialize on a single remaining worker.
+        suites = sorted(suites, key=lambda path: (-path.stat().st_size, str(path)))
         lock = threading.Lock()
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for label, code in pool.map(lambda suite: run_suite(suite, home, lock, homes), suites):

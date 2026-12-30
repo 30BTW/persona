@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { runMbtAsync, type AsyncMbtModel, type Prng } from "../../test/mbt-engine";
 import type { VoiceAudio, VoiceConversation, VoiceDeps, VoiceSocket } from "./conversation";
 
@@ -96,7 +97,7 @@ function fakeDeps(): FakeCallHarness {
 function switchCredentialFromAnotherTab(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(new StorageEvent("storage", {
     key: "persona.token",
     oldValue: prev,
@@ -246,7 +247,7 @@ describe("voiceCalls credential owner fencing", () => {
     // Another tab updates localStorage without delivering storage event before rejection settles.
     const nextToken = `voice-pending-err-b-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
 
     rejectUi(new TypeError("Chunk failed for old owner"));
     expect(await pendingStart).toBeNull();
@@ -270,7 +271,7 @@ describe("voiceCalls credential owner fencing", () => {
     // Another tab changes credentials in localStorage BEFORE the storage event fires in this tab.
     const nextToken = `voice-sync-b-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
 
     // A live voice snapshot reaches calls.ts:syncOutside() before storage arrives.
     call1!.setMuted(true);

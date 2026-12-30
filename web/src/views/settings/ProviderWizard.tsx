@@ -920,7 +920,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
                           key={p}
                           className={cx(
                             "flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-meta transition-colors",
-                            on ? "bg-accent-tint/60 text-ink shadow-[inset_0_0_0_1px_var(--accent)]" : "bg-inset text-ink-2 shadow-hairline hover:text-ink",
+                            on ? "bg-accent-tint/60 text-ink ring-1 ring-inset ring-accent" : "bg-inset text-ink-2 shadow-hairline hover:text-ink",
                           )}
                         >
                           <input

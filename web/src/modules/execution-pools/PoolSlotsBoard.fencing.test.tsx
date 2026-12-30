@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { initI18n } from "../../i18n";
@@ -35,7 +36,7 @@ function deferred<T>(): Deferred<T> {
 function switchCredentialFromAnotherTab(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(new StorageEvent("storage", {
     key: "persona.token",
     oldValue: prev,
@@ -158,7 +159,7 @@ describe("PoolSlotsBoard credential owner fencing", () => {
     const inFlightB = reqs[3]!;
     const nextToken = `pool-slots-owner-c-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
 
     await act(async () => {
       inFlightB.d.resolve([{ poolId: "p1", label: "Owner B Pre-Event Leak" }]);

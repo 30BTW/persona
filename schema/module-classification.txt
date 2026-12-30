@@ -131,6 +131,7 @@ go server/internal/apns core
 go server/internal/approval core
 go server/internal/archguard core
 go server/internal/archguard/domainrules core
+go server/internal/archguard/portability core
 go server/internal/archguard/wirecount core
 go server/internal/assistant core
 go server/internal/assistant/a2adirectory core
@@ -386,6 +387,8 @@ go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
 go server/internal/assistant/freshness core
+go server/internal/assistant/inbox/assist core
+go server/internal/assistant/inbox/source core
 go server/internal/assistant/inboxautoagent core
 go server/internal/assistant/inboxautoagent/integration core
 go server/internal/assistant/inboxcontext core
@@ -538,6 +541,7 @@ go server/internal/assistant/saved core
 go server/internal/assistant/savedplaces core
 go server/internal/assistant/sceneuse core
 go server/internal/assistant/schedule core
+go server/internal/assistant/schedule/integration core
 go server/internal/assistant/schedule/radarview core
 go server/internal/assistant/schedule/scheduletest core
 go server/internal/assistant/schedulebackoff core
@@ -613,6 +617,7 @@ go server/internal/assistant/suggestnext core
 go server/internal/assistant/supervisepure core
 go server/internal/assistant/supervisequeue core
 go server/internal/assistant/supervisequeue/integration core
+go server/internal/assistant/supervisequeue/queuetest core
 go server/internal/assistant/supervisionrole core
 go server/internal/assistant/supervisionrole/supervisionroleadapt core
 go server/internal/assistant/supervisors core
@@ -632,6 +637,7 @@ go server/internal/assistant/task/decisionbridge core
 go server/internal/assistant/task/events core
 go server/internal/assistant/task/events/eventsadapt core
 go server/internal/assistant/task/gates core
+go server/internal/assistant/task/inboxlink core
 go server/internal/assistant/task/lifecycleapi core
 go server/internal/assistant/task/lifecycleapi/integration core
 go server/internal/assistant/task/links core
@@ -728,6 +734,7 @@ go server/internal/assistant/uiplacements/usage core
 go server/internal/assistant/undelivered core
 go server/internal/assistant/undeliveredbg core
 go server/internal/assistant/urgentcall core
+go server/internal/assistant/urgentcall/urgentcalltest core
 go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
 go server/internal/assistant/views/integration core
@@ -756,6 +763,7 @@ go server/internal/builtinext core
 go server/internal/bus core
 go server/internal/buswire core
 go server/internal/cachewarm core
+go server/internal/capabilitywire core
 go server/internal/captureshost core
 go server/internal/captureshost/adapt core
 go server/internal/captureswire core
@@ -803,6 +811,7 @@ go server/internal/deeplink core
 go server/internal/depguard core
 go server/internal/devicecontrol core
 go server/internal/devices core
+go server/internal/devices/devicestest core
 go server/internal/devices/maintenance core
 go server/internal/devicewire core
 go server/internal/dialogwire core
@@ -839,6 +848,7 @@ go server/internal/extmgr/agentprefix core
 go server/internal/extmgr/aggregatecursor core
 go server/internal/extmgr/autohandoff core
 go server/internal/extmgr/botguard core
+go server/internal/extmgr/botlink core
 go server/internal/extmgr/channelcall core
 go server/internal/extmgr/eventbus core
 go server/internal/extmgr/guestdm core
@@ -851,14 +861,20 @@ go server/internal/extmgr/larkxdm core
 go server/internal/extmgr/mailhost core
 go server/internal/extmgr/memoryhost core
 go server/internal/extmgr/memoryrpc core
+go server/internal/extmgr/moduleslot core
 go server/internal/extmgr/nodecallback core
 go server/internal/extmgr/outboundhooks core
 go server/internal/extmgr/owneraction core
 go server/internal/extmgr/procdrain core
 go server/internal/extmgr/programerr core
+go server/internal/extmgr/reviewowner core
+go server/internal/extmgr/sandboxmedia core
 go server/internal/extmgr/settingspatch core
+go server/internal/extmgr/sourcechat core
+go server/internal/extmgr/sourceguard core
 go server/internal/extmgr/sourcesubs core
 go server/internal/extmgr/storage core
+go server/internal/extmgr/syncsucc core
 go server/internal/extmgr/twinmigrate core
 go server/internal/extmgr/workspacetarget core
 go server/internal/extmgr/xcall core
@@ -886,6 +902,8 @@ go server/internal/hub/extterminal/socketflow core
 go server/internal/hub/federation core
 go server/internal/hub/federation/integration core
 go server/internal/hub/federation/tunneltest core
+go server/internal/hub/federation/voice core
+go server/internal/hub/federation/voice/voicetest core
 go server/internal/hub/files/archivehttp core
 go server/internal/hub/files/archivehttp/archivetest core
 go server/internal/hub/files/downloadtest core
@@ -908,6 +926,7 @@ go server/internal/hub/previeworigin core
 go server/internal/hub/publicshare core
 go server/internal/hub/push core
 go server/internal/hub/push/app core
+go server/internal/hub/push/headsetalert core
 go server/internal/hub/push/rules core
 go server/internal/hub/pushburst core
 go server/internal/hub/reviewshares core
@@ -1313,9 +1332,14 @@ go server/scripts/pushrec core
 # Module code still in core paths.
 go server/scripts/transcribelive voice
 go server/internal/lark lark
+go server/internal/node/agentexec/agy/agytest core
+go server/internal/node/resident/residenttest core
+go server/internal/node/sessionexec/record core
+go server/internal/node/sessionexec/record/recordwire core
 go server/internal/screen core
 go server/internal/screen/capture core
 go server/internal/protectedapps computer-use
+go server/internal/sessionhost/handover/handovertest core
 # --- Apple ------------------------------------------------------------------------------------------------------
 apple apple/AboutVersionAccessibilityHost core
 apple apple/AboutVersionAccessibilityUITests core
@@ -1413,6 +1437,8 @@ gradle :spacepro core
 # --- HarmonyOS (harmony/entry/src/main/ets) ---------------------------------------------------------------------
 harmony harmony/entry/src/main/ets/components core
 harmony harmony/entry/src/main/ets/components/health core
+harmony harmony/entry/src/main/ets/components/rewind core
+harmony harmony/entry/src/main/ets/components/settings core
 harmony harmony/entry/src/main/ets/core core
 harmony harmony/entry/src/main/ets/core/rustcore core
 harmony harmony/entry/src/main/ets/design core
@@ -1461,6 +1487,7 @@ web web/src/modules core
 web web/src/pages core
 web web/src/pages/background-ai core
 web web/src/pages/direction-outline core
+web web/src/pages/direction-summary core
 web web/src/pages/related-tasks core
 web web/src/pages/rewind core
 web web/src/pages/staged-new-agent core

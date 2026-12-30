@@ -3,7 +3,9 @@ package kb
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,8 +162,26 @@ func TestPutExtensionRecordingConcurrentProjectRemovalReturnsBadRecording(t *tes
 		done <- err
 	}()
 
-	// Wait briefly for the goroutine to finish checkRecordingWrite and wait on recMu, then delete the project.
-	time.Sleep(40 * time.Millisecond)
+	// Wait until PutExtensionRecording has finished checkRecordingWrite and is blocked on recMu, then delete the project.
+	buf := make([]byte, 1<<20)
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	blocked := false
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); <-tick.C {
+		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(g, "PutExtensionRecording") && strings.Contains(g, "sync.(*Mutex).Lock") {
+				blocked = true
+				break
+			}
+		}
+		if blocked {
+			break
+		}
+	}
+	if !blocked {
+		e.Store.recMu.Unlock()
+		t.Fatal("PutExtensionRecording never blocked on recMu")
+	}
 	if _, err := e.DeleteProject("ephemeral", now); err != nil {
 		e.Store.recMu.Unlock()
 		t.Fatal(err)

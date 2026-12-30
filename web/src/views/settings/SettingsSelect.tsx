@@ -16,7 +16,7 @@ export interface SettingsSelectOption<T extends string = string> {
 
 /** Trigger look shared by settings dropdown controls: elevated surface button rather than an inset text field. */
 export const settingsSelectTriggerClass =
-  "button-press inline-flex h-8 min-w-0 max-w-full cursor-pointer items-center justify-between gap-2 rounded-control bg-surface px-2.5 text-left text-meta font-normal text-ink shadow-btn outline-none transition-[background-color,box-shadow] duration-120 enabled:hover:bg-hover enabled:active:scale-[0.985] focus-visible:shadow-[0_0_0_2px_var(--accent)] disabled:cursor-not-allowed disabled:opacity-55 dark:disabled:bg-transparent dark:disabled:text-ink-3 dark:disabled:shadow-hairline pointer-coarse:min-h-11";
+  "button-press inline-flex h-8 min-w-0 max-w-full cursor-pointer items-center justify-between gap-2 rounded-control bg-surface px-2.5 text-left text-meta font-normal text-ink shadow-btn outline-none transition-[background-color,box-shadow] duration-120 enabled:hover:bg-hover enabled:active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-55 dark:disabled:bg-transparent dark:disabled:text-ink-3 dark:disabled:shadow-hairline pointer-coarse:min-h-11";
 
 /** Default harmonized width for adjacent dropdowns inside Settings rows; full width on phones. */
 export const settingsSelectWidthClass = "w-[216px] max-sm:w-full";
@@ -108,7 +108,7 @@ export function SettingsSelect<T extends string = string>({
         className={cx(
           settingsSelectTriggerClass,
           fullWidth ? "w-full" : !className?.includes("w-") && settingsSelectWidthClass,
-          open && "bg-hover shadow-[0_0_0_1px_var(--line-strong)]",
+          open && "bg-hover ring-1 ring-line-strong",
           className,
         )}
       >

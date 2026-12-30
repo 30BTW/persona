@@ -1,6 +1,8 @@
 """Swift that CI's Xcode 26.0 compiles but another Xcode miscompiles, crashes on or runs into a hang with
 (docs/lessons/ios.md, "Minimum compiler"), plus the zero-count bans in BANS (#22564)."""
 
+from __future__ import annotations
+
 from pathlib import Path
 import re
 import sys

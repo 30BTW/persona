@@ -118,7 +118,7 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
 
 ## The Recycle Bin (file.trash)
 
-`node/trash_windows.go` (#9933), checked on a Windows 11 machine on 2026-11-17:
+`node/machineops/local/trash_windows.go` (#9933), checked on a Windows 11 machine on 2026-11-17:
 
 - **With `FOF_NOCONFIRMATION` the shell deletes for good, silently, what it can't recycle**: `FOF_ALLOWUNDO` asks for the Recycle Bin only "if possible". A file on a network share (`\\localhost\C$\…`) or with a path over `MAX_PATH` would have been deleted permanently, and the warning about it is the confirmation `FOF_NOCONFIRMATION` answers. `SHFileOperation` can't tell beforehand. `IFileOperation` with a progress sink can: `PreDeleteItem` gets `TSF_DELETE_RECYCLE_IF_POSSIBLE` (0x80) only for an item that will be recycled; for any other the sink returns `E_ABORT`, and the item and a folder's contents stay.
 - **A recycled item's result is a success code that isn't `S_OK`**: `PostDeleteItem`'s `hrDelete` was `COPYENGINE_S_DONT_PROCESS_CHILDREN` (0x00270008) for a file and for a folder. Test failure by the sign (`int32(hr) < 0`), never `!= S_OK`: the first version answered an error for a file that was already in the bin. A file open in another program fails with `COPYENGINE_E_SHARING_VIOLATION_SRC` (0x80270027), which has no Windows message; word it.

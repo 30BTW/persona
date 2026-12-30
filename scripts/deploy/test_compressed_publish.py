@@ -243,7 +243,7 @@ class InstallHerdrTests(InstallTestCase):
     /opt/homebrew/bin, /usr/local/bin) does not count as this fake computer's (#5434).
     """
 
-    SYSTEM_DIRS = "/opt/homebrew/bin /usr/local/bin"
+    SYSTEM_DIRS = 'for d in "$HOME/.local/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin; do'
 
     def setUp(self):
         super().setUp()
@@ -261,7 +261,8 @@ class InstallHerdrTests(InstallTestCase):
         # Exactly one place to rewrite: if has_herdr's list changes, update SYSTEM_DIRS rather than test the real ones.
         self.assertEqual(source.count(self.SYSTEM_DIRS), 1, f"{name}: has_herdr's system directories changed")
         path = self.root / "scripts/deploy" / name
-        path.write_text(source.replace(self.SYSTEM_DIRS, " ".join(shlex.quote(str(d)) for d in self.system_dirs)))
+        replacement = 'for d in "$HOME/.local/bin" "$HOME/bin" ' + " ".join(shlex.quote(str(d)) for d in self.system_dirs) + "; do"
+        path.write_text(source.replace(self.SYSTEM_DIRS, replacement))
         return path
 
     def herdr_installer(self, ok=True):

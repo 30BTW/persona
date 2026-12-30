@@ -27,8 +27,8 @@ def read(path):
 
 
 def live_scopes(path, text, scopes):
-    """The registered names the source still declares: those with a body the guard scans, and Swift settings
-    (`@StoredValue(key) private var name`), which have none, while a scanned region binds them as `$name`."""
+    """The registered names the source still declares: those with a body the guard scans, Swift settings
+    (`@StoredValue(key) private var name`) bound as `$name`, and binding references used inside a scanned region."""
     source = guard.Source(text, Path(path).suffix[1:])
     words, regions = source.words, list(guard.regions(path, source, scopes))
     stored = set()
@@ -37,8 +37,22 @@ def live_scopes(path, text, scopes):
             end = source.after(index + 1, '(')
             if words[end:end + 2] == ['private', 'var']:
                 stored.add(words[end + 2])
-    bound = {word[1:] for start, end, _ in regions for word in words[start:end] if word.startswith('$')}
-    return {scope for _, _, scope in regions} | stored & bound
+    region_words = {word for start, end, _ in regions for word in words[start:end]}
+    bound = {word[1:] for word in region_words if word.startswith('$')}
+    # SwiftUI settings-navigation bindings can name referenced enum cases, placement types, or view helpers
+    # directly inside a scanned region; @StoredValue properties still require a live `$name` binding above.
+    stored_names = set(stored)
+    for index, word in enumerate(words):
+        if word == 'StoredValue' and words[index - 1] == '@':
+            end = source.after(index + 1, '(')
+            if words[end:end + 2] == ['private', 'var']:
+                stored_names.add(words[end + 2])
+    binding_names = {
+        name for name in CATALOG.roles.get(path, {}).get('bindings', ())
+        if name not in stored_names and f'${name}' not in text
+    }
+    referenced_bindings = binding_names & region_words
+    return {scope for _, _, scope in regions} | (stored & bound) | referenced_bindings
 
 
 def toolbar(contents):
@@ -187,7 +201,7 @@ class NativeHosts(unittest.TestCase):
         assistant = 'android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt'
         cases = [
             (assistant, 'if (showDirectionMark) {', 'JIcon(extra, null)\nif (showDirectionMark) {', 'ConversationRow'),
-            (assistant, 'isLeader && showDirectionBadges', 'isLeader', 'showDirectionBadges'),
+            (assistant, 'false && showDirectionBadges', 'isLeader', 'showDirectionBadges'),
             (assistant, '.pinned(SecondaryAction.ConversationDirectionMark)', '', 'secondary placement'),
             (ETS + 'components/AssistantChatMarks.ets', 'this.showDirectionBadges && this.isDirection',
              'this.isDirection', 'showDirectionBadges'),
@@ -231,9 +245,9 @@ class NativeHosts(unittest.TestCase):
     def test_conversation_row_marks_use_the_host_and_condition_not_an_icon_name(self):
         android = 'android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt'
         for path, anchor, mark in (
-            (guard.VIEWS + 'Assistant/AssistantSidebar.swift', 'if directionMarkVisible {',
+            (guard.VIEWS + 'Assistant/AssistantSidebar.swift', '                if isMain {\n',
              'DirectionRowIndicator(tinted: selected)'),
-            (guard.VIEWS + 'Assistant/AutoConversationsView.swift', 'if directionMarkVisible {',
+            (guard.VIEWS + 'Assistant/AutoConversationsView.swift', 'if let from {',
              'DirectionRowIndicator()'),
             (android, 'if (showDirectionMark) {', 'JIcon(extra, null)'),
             (ETS + 'components/AssistantChatMarks.ets', 'if (this.showDirectionBadges && this.isDirection)',

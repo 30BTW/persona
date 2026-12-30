@@ -232,9 +232,9 @@ func TestEvidenceBackfillReadOnlyVerifyKeepsColdKeepAndFiles(t *testing.T) {
 }
 
 func TestDefaultEvidenceBackupRootLivesInExtensionsBackups(t *testing.T) {
-	stateDir := filepath.Join(string(filepath.Separator), "volume1", "docker", "jarvis", "data", "extensions", "data", "enkeep-memory")
+	stateDir := filepath.Join(string(filepath.Separator), "volume1", "docker", "persona", "data", "extensions", "data", "enkeep-memory")
 	got := defaultEvidenceBackupRoot(stateDir)
-	wantParent := filepath.Join(string(filepath.Separator), "volume1", "docker", "jarvis", "data", "extensions", "backups")
+	wantParent := filepath.Join(string(filepath.Separator), "volume1", "docker", "persona", "data", "extensions", "backups")
 	if filepath.Dir(got) != wantParent {
 		t.Fatalf("default backup root = %s, want parent %s", got, wantParent)
 	}

@@ -74,8 +74,11 @@ def problems(links, tracked, read):
 def repository_links():
     """(source, line, url) for each link to this repository's files in the tracked files outside docs/archive."""
     # git grep finds the lines (its POSIX patterns lack \s and (?:), LINK reads the links out of them.
+    # server/internal/upgrade/testdata/retirements.json holds immutable historical release-tag evidence URLs checked by
+    # internal/upgrade's TestRetirementGuards.
     grep = subprocess.run(["git", "grep", "-I", "-n", "-E", r"github\.com/nwverse/persona/(blob|tree|raw)/", "--", ".",
-                           ":!docs/archive"], cwd=ROOT, capture_output=True, text=True)
+                           ":!docs/archive", ":!server/internal/upgrade/testdata/retirements.json"],
+                          cwd=ROOT, capture_output=True, text=True)
     if grep.returncode not in (0, 1):
         raise RuntimeError(grep.stderr)
     links = []

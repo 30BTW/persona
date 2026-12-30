@@ -5,7 +5,6 @@
 // the sheet turns into an "update" note while every other action keeps working (diagnosisFailure).
 import { t } from "../i18n";
 import { api, ApiError, credentialOwner, enc, errorText, onCredentialChange, pastHub, subscribeCredentialOwner } from "./api";
-import { onHubEvent } from "./store";
 
 export type DiagnosisSection = "processes" | "disk" | "tools";
 export type ProcessKind = "agent" | "engine" | "persona" | "other";
@@ -212,7 +211,6 @@ if (typeof window !== "undefined" && typeof subscribeCredentialOwner === "functi
 } else if (typeof onCredentialChange === "function") {
   onCredentialChange(resetToolsForCredential);
 }
-onHubEvent("hello", onToolsReconnect);
 
 /** For tests: forget every computer's tools. */
 export function resetTools() {

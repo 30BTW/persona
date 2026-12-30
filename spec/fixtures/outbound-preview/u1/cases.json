@@ -85,7 +85,7 @@
           "decision": "U1-V3-APPLE-NO-PREVIEW",
           "why": "Apple decodes no message_preview field and shows only summary/tool input.",
           "source": [
-            "apple/Shared/Models.swift:5114"
+            "apple/Shared/InteractionModels.swift:443"
           ],
           "replace": {
             "target_visible": false
@@ -222,7 +222,7 @@
           "decision": "U1-V3-APPLE-NO-PREVIEW",
           "why": "Apple decodes no message_preview field and shows only summary/tool input.",
           "source": [
-            "apple/Shared/Models.swift:5114"
+            "apple/Shared/InteractionModels.swift:443"
           ],
           "replace": {
             "shown_full_body": false
@@ -427,7 +427,7 @@
         "web/src/lib/quick-answers.ts:15",
         "web/src/lib/quick-answers.ts:62",
         "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:74",
-        "apple/Shared/Models.swift:4929"
+        "apple/Shared/InteractionModels.swift:257"
       ],
       "known_differences": [
         {
@@ -1097,8 +1097,8 @@
           "decision": "U1-V2-APPLE-MAIL-QUICK-ALLOW",
           "why": "Apple permissionPresentation offers quick Allow when requires_review is false and the mail card has no interactive outbound fields.",
           "source": [
-            "apple/Shared/Models.swift:4917",
-            "apple/Shared/Models.swift:4929"
+            "apple/Shared/InteractionModels.swift:245",
+            "apple/Shared/InteractionModels.swift:257"
           ],
           "replace": {
             "quick_allow_offered": true
@@ -1414,7 +1414,7 @@
           "decision": "U1-V3-APPLE-NO-PREVIEW",
           "why": "Apple decodes no message_preview field and shows only summary/tool input.",
           "source": [
-            "apple/Shared/Models.swift:5114"
+            "apple/Shared/InteractionModels.swift:443"
           ],
           "replace": {
             "target_visible": false,
@@ -1543,7 +1543,7 @@
           "decision": "U1-V3-APPLE-NO-PREVIEW",
           "why": "Apple decodes no message_preview field and shows only summary/tool input.",
           "source": [
-            "apple/Shared/Models.swift:5114"
+            "apple/Shared/InteractionModels.swift:443"
           ],
           "replace": {
             "target_visible": false,
@@ -1682,7 +1682,7 @@
           "decision": "U1-V2-APPLE-QUICK-ALLOW-NO-REVIEW-FLOOR",
           "why": "Apple permissionPresentation offers quick Allow when requires_review is false and the card is not interactive.",
           "source": [
-            "apple/Shared/Models.swift:4917"
+            "apple/Shared/InteractionModels.swift:245"
           ],
           "replace": {
             "quick_allow_offered": true
@@ -1813,7 +1813,7 @@
           "decision": "U1-V2-APPLE-QUICK-ALLOW-INLINE-PREVIEW-OFF",
           "why": "Apple permissionPresentation offers quick Allow when requires_review is false and the card is not interactive.",
           "source": [
-            "apple/Shared/Models.swift:4917"
+            "apple/Shared/InteractionModels.swift:245"
           ],
           "replace": {
             "quick_allow_offered": true
@@ -2220,9 +2220,9 @@
         }
       ],
       "source": [
-        "apple/Shared/Models.swift:4917",
-        "apple/Shared/Models.swift:4929",
-        "apple/Shared/Models.swift:5114"
+        "apple/Shared/InteractionModels.swift:245",
+        "apple/Shared/InteractionModels.swift:257",
+        "apple/Shared/InteractionModels.swift:443"
       ],
       "known_differences": [],
       "expected": {
@@ -2346,7 +2346,7 @@
           "decision": "U1-V3-APPLE-NO-PREVIEW",
           "why": "Apple decodes no message_preview field and shows only summary/tool input.",
           "source": [
-            "apple/Shared/Models.swift:5114"
+            "apple/Shared/InteractionModels.swift:443"
           ],
           "replace": {
             "preview_source": "summary"
@@ -2452,7 +2452,7 @@
           "decision": "U1-V3-APPLE-NO-PREVIEW",
           "why": "Apple decodes no message_preview field and shows only summary/tool input.",
           "source": [
-            "apple/Shared/Models.swift:5114"
+            "apple/Shared/InteractionModels.swift:443"
           ],
           "replace": {
             "shown_full_body": false,
@@ -2710,7 +2710,7 @@
           "decision": "U1-V3-APPLE-NO-PREVIEW",
           "why": "Apple decodes no message_preview field and shows only summary/tool input.",
           "source": [
-            "apple/Shared/Models.swift:5114"
+            "apple/Shared/InteractionModels.swift:443"
           ],
           "replace": {
             "preview_source": "summary",

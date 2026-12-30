@@ -511,7 +511,8 @@ def apple_registry(sources, host, size):
 
 def kotlin_entries(parameters, enum):
     fallback = required(r"defaultVisibility\s*:\s*UIPlacementVisibility\s*=\s*(?:UIPlacementVisibility\.)?(\w+)", parameters)
-    for item in parts(enum.split(";", 1)[0]):
+    head = re.sub(r"//[^\n]*", "", enum.split(";", 1)[0])
+    for item in parts(head):
         override = re.search(r"(?:UIPlacementVisibility\.)?\b(Pinned|More|Hidden)\s*,?\s*\)$", item)
         yield item, Default(True, visibility((override[1] if override else fallback).lower()))
 

@@ -13,6 +13,9 @@ import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+import fake_exe  # noqa: E402
+
 
 MODULE_PATH = Path(__file__).resolve().parent / "harmony_diagnostics.py"
 SPEC = importlib.util.spec_from_file_location("harmony_diagnostics_under_test", MODULE_PATH)
@@ -240,14 +243,13 @@ class MainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             terms = Path(root) / "terms"
             hvigorw = Path(root) / "hvigorw"
-            hvigorw.write_text(
+            fake_exe.write(
+                hvigorw,
                 "#!/bin/sh\n"
                 f"trap 'echo x >> {terms}; echo trapped; sleep 0.3; exit 42' TERM\n"
                 "echo ready\n"
                 "while :; do sleep 0.05; done\n",
-                encoding="utf-8",
             )
-            hvigorw.chmod(0o755)
             env = dict(os.environ, PATH=f"{root}:{os.environ.get('PATH', '')}")
             proc = subprocess.Popen(
                 [sys.executable, str(MODULE_PATH), "assembleHap"],

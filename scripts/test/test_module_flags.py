@@ -108,6 +108,14 @@ def alias_projected():
     return ids, unread
 
 
+def extension_modules():
+    """Module ids installed extensions may supply (modapi.ExtensionModules, #16254): the hub announces module.<id>
+    while an approved installed extension provides the required contributions."""
+    text = (ROOT / "server/internal/modapi/modapi.go").read_text(encoding="utf-8")
+    body = go_body(text, r"ExtensionModules\(") or ""
+    return set(re.findall(r'\bID:\s*"([a-z0-9-]+)"', body))
+
+
 def client_only():
     text = (ROOT / "server/internal/modapi/modapi.go").read_text(encoding="utf-8")
     body = re.search(r"func ClientModules\(\) \[\]string \{\s*return \[\]string\{([^}]*)\}", text)
@@ -133,7 +141,7 @@ func init() { modules = append(modules, example{}) }
         self.assertEqual([], list(registered_features(source.replace("example{}", "other{}"))))
 
     def test_every_gated_module_is_announced(self):
-        known = announced() | client_only() | alias_projected()[0]
+        known = announced() | client_only() | alias_projected()[0] | extension_modules()
         missing = [f"{mid} ({where})" for mid, where in sorted(gated().items()) if mid not in known]
         self.assertEqual([], missing, "gated by a client but announced by no hub: give the server module a feature in its "
                          "manifest or registered metadata, or add the id to modapi.ClientModules (server/internal/modapi/modapi.go)")

@@ -15,6 +15,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_exe  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SWAP = ROOT / 'scripts/deploy/web-swap.sh'
@@ -120,16 +122,15 @@ class WebSwapTests(unittest.TestCase):
         bin_dir.mkdir()
         counter = self.home / 'mv-count'
         fake_mv = bin_dir / 'mv'
-        fake_mv.write_text(
+        fake_exe.write(
+            fake_mv,
             '#!/bin/sh\n'
             f'c=0; [ -f "{counter}" ] && c=$(cat "{counter}")\n'
             'c=$((c + 1))\n'
             f'printf "%s" "$c" > "{counter}"\n'
             'if [ "$c" -eq 2 ]; then echo "simulated mv failure" >&2; exit 1; fi\n'
             f'exec "{real_mv}" "$@"\n',
-            encoding='utf-8',
         )
-        fake_mv.chmod(0o755)
         env = {**os.environ, 'PERSONA_HOME': str(self.home), 'PATH': f'{bin_dir}:{os.environ.get("PATH", "")}'}
         res = subprocess.run(['/bin/sh', str(SWAP)], input=tarball(build(2)), env=env, capture_output=True)
         self.assertNotEqual(res.returncode, 0)

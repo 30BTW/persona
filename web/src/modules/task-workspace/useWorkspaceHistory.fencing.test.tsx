@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialOwner, setToken } from "../../lib/api";
@@ -45,7 +46,7 @@ function makeItem(id: string): apiModule.WorkspaceHistoryItem {
 function switchCredentialFromAnotherTab(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(new StorageEvent("storage", {
     key: "persona.token",
     oldValue: prev,
@@ -248,7 +249,7 @@ describe("useWorkspaceHistoryFeed concurrency and credential fencing", () => {
     // Pre-storage-event localStorage write blocks loadMore synchronously without issuing a request.
     const nextToken = `wh-owner-c-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
     act(() => {
       h.current.loadMore();
     });

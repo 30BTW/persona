@@ -107,7 +107,7 @@ class PartialClonePrefetchTests(unittest.TestCase):
         package.mkdir(parents=True)
         for index in range(self.FILE_COUNT):
             (package / f"file{index}.go").write_text(
-                f"package assistant\n// fixture file {index}\n")
+                f"package assistant\n// fixture file {index}\n", encoding="utf-8")
         _git(seed, "add", "-A")
         _git(seed, "commit", "-q", "-m", "init")
         _git(seed, "remote", "add", "origin", str(remote))

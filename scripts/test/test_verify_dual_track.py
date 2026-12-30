@@ -240,8 +240,9 @@ class VerifyDualTrackRunnerTests(unittest.TestCase):
         return bin_dir, jar
 
     def _add_web_vitest_stub(self):
-        vitest = self._write("web/node_modules/.bin/vitest", "#!/usr/bin/env bash\nexit 0\n")
-        vitest.chmod(0o755)
+        vitest = self.repo / "web/node_modules/.bin/vitest"
+        vitest.parent.mkdir(parents=True, exist_ok=True)
+        fake_exe.write(vitest, "#!/usr/bin/env bash\nexit 0\n")
         self._git("add", "-A")
         self._git("commit", "-q", "-m", "web vitest stub")
         return self._git("rev-parse", "HEAD").stdout.strip()

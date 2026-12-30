@@ -2614,7 +2614,7 @@ and add that directory to image workflow PR paths.
 ## State surviving node connections can't belong to `Node` (2026-11-05, #1830)
 
 - `node.Node` is per connection (new on hub reconnect); `nodeupdate.Manager` is process-wide. Plugin programs on computers must survive hub reconnect (leases),
-  so store them in a process-level table keyed by node directory (`pluginHosts` in `node/plugins.go`), sending events to the newest connection peer.
+  so store them in a process-level table keyed by node directory (`node/localext/program/host.go`), sending events to the newest connection peer.
 - Change event destinations only when a real peer exists: every `plugin.node.*` request accesses the table; peerless calls (tests, local commands) mustn't clear the destination and lose events.
 
 ## "Ready" is not "loaded": the spool replay waited 2 s for a state that takes up to 20 s, or never comes (2026-11-06, #5889)
@@ -2949,7 +2949,7 @@ Whenever an existing method gains a "write somewhere else" / "do it differently"
 ## Where a file may be written isn't what may be renamed or deleted (2026-11-06, #315)
 
 The write guard `writable()` answers "may a file go into this folder": the home itself says yes, and a path has its links followed first. Reused as is for rename / move / trash it would have let the phone
-move the whole home to the trash, and a link `~/out → /elsewhere` would be judged (and changed) as its target. `file.rename / move / trash` check the entry differently (`node/fileedit.go` `entry`): the folder it is in
+move the whole home to the trash, and a link `~/out → /elsewhere` would be judged (and changed) as its target. `file.rename / move / trash` check the entry differently (`node/machineops/local/fileedit.go` `entry`): the folder it is in
 is resolved with links followed, the entry's own name is not (a link is renamed as the link), and the home itself is refused on its own.
 Also, `os.Rename` replaces whatever has the new name without a word: a rename or move that must not overwrite uses `renameat2(RENAME_NOREPLACE)` on Linux and `renamex_np(RENAME_EXCL)` on macOS (`renameExcl`), not Lstat-then-rename.
 And an Undo id must carry everything it needs (`trash_id` holds where the file went and came from): the hub and node get redeployed between the delete and the Undo.

@@ -268,7 +268,9 @@ func TestReplyGuardVisibility(t *testing.T) {
 func waitForSendLock(t *testing.T) {
 	t.Helper()
 	buf := make([]byte, 1<<20)
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); <-tick.C {
 		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 			if strings.Contains(g, "inboxsend.(*Lease).Acquire") && strings.Contains(g, "sync.(*Mutex).Lock") {
 				return

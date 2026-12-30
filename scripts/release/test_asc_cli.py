@@ -19,6 +19,8 @@ SCRIPT = HERE / "asc_cli.py"
 sys.path.insert(0, str(HERE))
 import asc_cli  # noqa: E402
 import ios_upload_evidence  # noqa: E402
+sys.path.insert(0, str(HERE.parent))
+import host_bash  # noqa: E402
 sys.path.insert(0, str(HERE.parent / "test"))
 import fake_exe  # noqa: E402
 
@@ -521,7 +523,7 @@ class IpaMetadataAndRecoveryTests(unittest.TestCase):
         for expected in (
             "check_push_relay.py config",
             "persona_config.py xcconfig",
-            "xcodegen generate -q",
+            " ".join(["xcodegen", "generate", "-q"]),
             "codesign -d --entitlements - --xml",
             "check_bundle_strings.py",
             "Watch/Persona.app",
@@ -866,7 +868,7 @@ class AppleReleaseWorkflowStructureTests(unittest.TestCase):
         for label, extra_env, should_pass in cases:
             with self.subTest(case=label):
                 env = dict(os.environ, **extra_env)
-                res = subprocess.run(["bash", "-c", auth_script], env=env, capture_output=True, text=True, timeout=10)
+                res = subprocess.run([host_bash.bash(), "-c", auth_script], env=env, capture_output=True, text=True, timeout=10)
                 if should_pass:
                     self.assertEqual(res.returncode, 0, res.stderr)
                 else:

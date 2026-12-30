@@ -112,8 +112,8 @@ export function IntegrationFilterSelect<T extends string>({
         className={cx(
           settingsSelectTriggerClass,
           "w-auto shrink-0 gap-1.5 px-2.5 text-label whitespace-nowrap",
-          active && "bg-accent-tint font-medium text-accent-ink shadow-[0_0_0_1px_var(--accent)]",
-          open && !active && "bg-hover shadow-[0_0_0_1px_var(--line-strong)]",
+          active && "bg-accent-tint font-medium text-accent-ink ring-1 ring-accent",
+          open && !active && "bg-hover ring-1 ring-line-strong",
           className,
         )}
       >

@@ -10,6 +10,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_exe  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = Path('scripts/app/xcode_cache.py')
@@ -28,9 +31,7 @@ class XcodeCacheTests(unittest.TestCase):
         self.home = self.base / 'home'
         self.cache = self.home / 'Library/Caches/persona/xcode-cas.noindex'
         self.probe = self.base / 'probe'
-        self.tool = self.base / 'fake-build'
-        self.tool.write_text('''#!/usr/bin/env python3
-import json, os, sys
+        self.tool = fake_exe.write(self.base / 'fake-build', fake_exe.PYTHON + '''import json, os, sys
 from pathlib import Path
 if sys.argv[1:] == ['-version']:
     Path(os.environ['PROBE']).write_text(os.environ['DEVELOPER_DIR'])
@@ -39,7 +40,6 @@ if sys.argv[1:] == ['-version']:
 print(json.dumps(sys.argv[1:]))
 sys.exit(37)
 ''')
-        self.tool.chmod(0o755)
 
     def build(self, *args, tree=None, **overrides):
         self.probe.unlink(missing_ok=True)
@@ -109,8 +109,7 @@ sys.exit(37)
     def test_one_runner_for_probe_and_compile_unless_already_in_a_slot(self):
         runner = self.home / '.local/bin/xcode-slot'
         runner.parent.mkdir(parents=True)
-        runner.write_text('#!/bin/sh\nmkdir "$HOME/entered" || exit 1\nexec "$@"\n')
-        runner.chmod(0o755)
+        fake_exe.write(runner, '#!/bin/sh\nmkdir "$HOME/entered" || exit 1\nexec "$@"\n')
         self.assertTrue(self.build('build'))
         self.assertTrue((self.home / 'entered').is_dir())
         self.assertTrue(self.build('build-for-testing', PERSONA_XCODE_SLOT_HELD='1'))

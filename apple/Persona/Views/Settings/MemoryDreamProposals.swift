@@ -122,7 +122,7 @@ nonisolated struct MemoryDreamProposalsPolicy: Equatable, Sendable {
     @ObservationIgnored private var activeLoadTicket: Int?
     @ObservationIgnored private var trailingLoad = false
     @ObservationIgnored private var trailingLoadEpoch: Int?
-    @ObservationIgnored private var gate = MemoryDreamProposalsVisibilityGate()
+    @ObservationIgnored private lazy var gate = MemoryDreamProposalsVisibilityGate()
 
     init(deps: AssistantDeps = .live, policy: MemoryDreamProposalsPolicy = MemoryDreamProposalsPolicy()) {
         self.deps = deps

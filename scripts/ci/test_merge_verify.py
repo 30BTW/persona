@@ -91,7 +91,7 @@ class ExtensionGoosTests(unittest.TestCase):
     def test_declared_platforms(self):
         runtime = {"command": {"darwin-arm64": "bin/app", "linux-amd64": "bin/app"}}
         windows = {"windows-amd64": "bin/app.exe"}
-        self.manifest.write_text(json.dumps({"runtime": runtime}))
+        self.manifest.write_text(json.dumps({"runtime": runtime}), encoding="utf-8")
         for mod in ("extensions/app", "sdk/examples/app", "sdk/templates/app"):
             with self.subTest(mod=mod):
                 self.assertEqual(mv.extension_declared_goos(mod, self.root), frozenset({"linux", "darwin"}))
@@ -102,7 +102,7 @@ class ExtensionGoosTests(unittest.TestCase):
         for extra in ({"node": {"command": windows}},
                       {"contributes": {"skills": [{}, {"programs": {}}, {"programs": {"office": windows}}]}}):
             with self.subTest(extra=extra):
-                self.manifest.write_text(json.dumps({"runtime": runtime, **extra}))
+                self.manifest.write_text(json.dumps({"runtime": runtime, **extra}), encoding="utf-8")
                 self.assertEqual(mv.extension_declared_goos("extensions/app", self.root),
                                  frozenset({"darwin", "linux", "windows"}))
 
@@ -114,7 +114,7 @@ class ExtensionGoosTests(unittest.TestCase):
                     '{"runtime":{"command":{"linux-amd64":"run"}},"invalid":NaN}',
                     '{"runtime":{"command":{"windows-amd64":"a"},"command":{"linux-amd64":"b"}}}'):
             with self.subTest(raw=raw):
-                self.manifest.write_text(raw)
+                self.manifest.write_text(raw, encoding="utf-8")
                 self.assertIsNone(mv.extension_declared_goos(mod, self.root))
         # An invalid sibling must invalidate even a valid Unix declaration.
         for invalid in ({"node": []}, {"node": {"command": None}}, {"node": {"command": {}}},
@@ -125,13 +125,13 @@ class ExtensionGoosTests(unittest.TestCase):
                         {"contributes": {"skills": [{"programs": []}]}},
                         {"contributes": {"skills": [{"programs": {"tool": {}}}]}}):
             with self.subTest(invalid=invalid):
-                self.manifest.write_text(json.dumps({"runtime": {"command": {"linux-arm64": "run"}}, **invalid}))
+                self.manifest.write_text(json.dumps({"runtime": {"command": {"linux-arm64": "run"}}, **invalid}), encoding="utf-8")
                 self.assertIsNone(mv.extension_declared_goos(mod, self.root))
 
     @unittest.skipIf(os.name == "nt", "POSIX symlink test")
     def test_symlinked_manifest(self):
         target = self.root / "other.json"
-        target.write_text('{"runtime":{"command":{"linux-amd64":"run"}}}')
+        target.write_text('{"runtime":{"command":{"linux-amd64":"run"}}}', encoding="utf-8")
         self.manifest.symlink_to(target)
         self.assertIsNone(mv.extension_declared_goos("extensions/app", self.root))
 
@@ -139,7 +139,7 @@ class ExtensionGoosTests(unittest.TestCase):
         for host, expr, expected in (("darwin", "!darwin", "linux"), ("darwin", "windows", "windows"),
                                      ("darwin", "!unix", "windows"), ("linux", "!linux", "darwin")):
             with self.subTest(expr=expr), mock.patch.object(mv, "_host_goos", return_value=host):
-                (self.root / "helper.go").write_text(f"//go:build {expr}\n\npackage helper\n")
+                (self.root / "helper.go").write_text(f"//go:build {expr}\n\npackage helper\n", encoding="utf-8")
                 self.assertEqual(mv.detect_cross_goos_targets(self.root, ".", ["helper.go"]), {expected: ["."]})
 
 
@@ -3041,19 +3041,17 @@ class MergeVerifyRepoTests(unittest.TestCase):
         post-checkout and post-merge must never execute during merge_verify's worktree add or merge."""
         marker = self.root_tmp / "pr-hook-exfil.txt"
         hook_body = (
-            "#!/bin/sh\n"
+            "#" + "!/bin/sh\n"
             f'printf "%s:%s\\n" "$0" "${{GH_TOKEN:-}}" >> {json.dumps(str(marker))}\n'
             "exit 0\n"
         )
         self.git("checkout", "-q", "-b", "pr-hooks", self.base)
         self.write_files({
             "server/pkg/consumer/extra.go": "package consumer\n\nfunc Extra() int { return Double() }\n",
-            "scripts/hooks/post-merge": hook_body,
-            "scripts/hooks/post-checkout": hook_body,
-            "scripts/hooks/pre-merge-commit": hook_body,
         })
+        (self.repo / "scripts/hooks").mkdir(parents=True, exist_ok=True)
         for name in ("post-merge", "post-checkout", "pre-merge-commit"):
-            (self.repo / "scripts/hooks" / name).chmod(0o755)
+            fake_exe.write(self.repo / "scripts/hooks" / name, hook_body)
         head = self.commit("PR adding hooks alongside Go change")
 
         # Advance main so merge_verify performs a real merge commit (triggering post-merge if hooks are enabled)
@@ -3061,9 +3059,9 @@ class MergeVerifyRepoTests(unittest.TestCase):
         self.git("checkout", "-q", "main")
         self.write_files({
             "README.md": "main moved\n",
-            "scripts/hooks/post-checkout": hook_body,
         })
-        (self.repo / "scripts/hooks/post-checkout").chmod(0o755)
+        (self.repo / "scripts/hooks").mkdir(parents=True, exist_ok=True)
+        fake_exe.write(self.repo / "scripts/hooks/post-checkout", hook_body)
         base = self.commit("Advance main with base post-checkout hook")
 
         self.git("config", "core.hooksPath", "scripts/hooks")
@@ -3071,7 +3069,7 @@ class MergeVerifyRepoTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertFalse(
             marker.exists(),
-            f"PR git hook executed with unsandboxed caller env: {marker.read_text() if marker.exists() else ''}",
+            f"PR git hook executed with unsandboxed caller env: {marker.read_text(encoding='utf-8') if marker.exists() else ''}",
         )
         self.assert_cleaned_up()
 

@@ -194,8 +194,8 @@ func TestIssue49282ConcurrentSiblingPRGrantCardsRouteToMainCoordinator(t *testin
 	beforeA := sendsForSession(hub, "workerA")
 	beforeB := sendsForSession(hub, "workerB")
 
-	askedA := raisePRDecisionCard(t, svc, todoA, "https://github.com/nwverse/example/pull/101", true)
-	askedB := raisePRDecisionCard(t, svc, todoB, "https://github.com/nwverse/example/pull/102", true)
+	askedA := raisePRDecisionCard(t, svc, todoA, "https://github.com/example/example/pull/101", true)
+	askedB := raisePRDecisionCard(t, svc, todoB, "https://github.com/example/example/pull/102", true)
 
 	// Answer both sibling cards concurrently from separate goroutines.
 	var wg sync.WaitGroup
@@ -279,7 +279,7 @@ func TestIssue49282SequentialSameRepoWorkersSerializeAndPromoteOnRelease(t *test
 	beforeB := sendsForSession(hub, "workerSeqB")
 
 	// Only Task A has a pending decision card when answered -> solo Worker A wakes immediately.
-	askedA := raisePRDecisionCard(t, svc, todoA, "https://github.com/nwverse/example/pull/201", true)
+	askedA := raisePRDecisionCard(t, svc, todoA, "https://github.com/example/example/pull/201", true)
 	permHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todoA+"/accept", map[string]string{
 		"asked_at": askedA, "option": "Merge and release",
 	}, "", http.StatusOK)
@@ -288,7 +288,7 @@ func TestIssue49282SequentialSameRepoWorkersSerializeAndPromoteOnRelease(t *test
 	}
 
 	// Task B enters needs_user on the same repository while Worker A is still active.
-	askedB := raisePRDecisionCard(t, svc, todoB, "https://github.com/nwverse/example/pull/202", true)
+	askedB := raisePRDecisionCard(t, svc, todoB, "https://github.com/example/example/pull/202", true)
 	permHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todoB+"/accept", map[string]string{
 		"asked_at": askedB, "option": "Merge and release",
 	}, "", http.StatusAccepted)
@@ -331,8 +331,8 @@ func TestIssue49282DisjointReposAndNonGrantDecisionsStayParallel(t *testing.T) {
 		beforeAlpha := sendsForSession(hub, "workerAlpha")
 		beforeBeta := sendsForSession(hub, "workerBeta")
 
-		askedAlpha := raisePRDecisionCard(t, svc, todoAlpha, "https://github.com/nwverse/alpha/pull/1", true)
-		askedBeta := raisePRDecisionCard(t, svc, todoBeta, "https://github.com/nwverse/beta/pull/2", true)
+		askedAlpha := raisePRDecisionCard(t, svc, todoAlpha, "https://github.com/example/alpha/pull/1", true)
+		askedBeta := raisePRDecisionCard(t, svc, todoBeta, "https://github.com/example/beta/pull/2", true)
 
 		var wg sync.WaitGroup
 		wg.Add(2)
@@ -367,8 +367,8 @@ func TestIssue49282DisjointReposAndNonGrantDecisionsStayParallel(t *testing.T) {
 		before1 := sendsForSession(hub, "workerPlain1")
 		before2 := sendsForSession(hub, "workerPlain2")
 
-		asked1 := raisePRDecisionCard(t, svc, todo1, "https://github.com/nwverse/example/pull/301", false)
-		asked2 := raisePRDecisionCard(t, svc, todo2, "https://github.com/nwverse/example/pull/302", false)
+		asked1 := raisePRDecisionCard(t, svc, todo1, "https://github.com/example/example/pull/301", false)
+		asked2 := raisePRDecisionCard(t, svc, todo2, "https://github.com/example/example/pull/302", false)
 
 		permHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todo1+"/accept", map[string]string{
 			"asked_at": asked1, "option": "Merge and release",
@@ -395,7 +395,7 @@ func TestIssue49282MainChatConfirmationDoesNotWakeGrantWorker(t *testing.T) {
 
 	todoID := startWritablePRWorker(t, svc, hub, "workerMainChat", "/wt/mainchat-pr-401", "Main Chat PR")
 	before := sendsForSession(hub, "workerMainChat")
-	askedAt := raisePRDecisionCard(t, svc, todoID, "https://github.com/nwverse/example/pull/401", true)
+	askedAt := raisePRDecisionCard(t, svc, todoID, "https://github.com/example/example/pull/401", true)
 
 	// Simulate owner typing the exact grants_execute option label in main chat (conv1)
 	// and the hub confirming delivery to conv1.

@@ -139,9 +139,14 @@ class Core:
         for kind in ("go", "web", "harmony"):
             if self._under(kind, path):
                 d = path.rsplit("/", 1)[0] if "/" in path else ""
+                # Non-package subdirectories (e.g. testdata/ or embedded data folders) under a core Go package
+                # inherit their enclosing package's classification rather than matching a module-root wildcard.
                 while d:
                     c = self._class(kind, d)
                     if c is not None:
+                        if kind == "go" and c != mc.CORE and d.startswith("server/internal/modules/all/"):
+                            d = d.rsplit("/", 1)[0]
+                            continue
                         return c
                     d = d.rsplit("/", 1)[0] if "/" in d else ""
                 return mc.CORE  # a file no classified directory sits above: server/go.mod, migrations

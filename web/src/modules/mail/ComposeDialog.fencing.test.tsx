@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "./test-register";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -95,7 +96,7 @@ async function flush(): Promise<void> {
 function switchCredentialFromAnotherTab(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(new StorageEvent("storage", {
     key: "persona.token",
     oldValue: prev,
@@ -279,7 +280,7 @@ describe("ComposeDialog credential owner fencing", () => {
     // Even before a storage event arrives, clicking Send after another tab wrote a new token must not send.
     const nextToken = `compose-owner-d-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
     await act(async () => {
       sendButton().click();
     });

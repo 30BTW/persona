@@ -22,7 +22,7 @@ func TestExecuteWakeGateIssue49282ConcurrentSiblingCardsRouteToCoordinator(t *te
 	now := time.Date(2026, 12, 29, 21, 29, 19, 0, time.UTC)
 	askedA := now.Add(-3 * time.Minute)
 	askedB := now.Add(-2*time.Minute - 57*time.Second)
-	target := []string{"repo:github.com/nwverse/app"}
+	target := []string{"repo:github.com/example/app"}
 
 	// Both Task A and Task B have overlapping pending grants_execute cards under coordinator "main".
 	// Answering Task A sees sibling overlap -> routes to "main" without waking Worker A.
@@ -62,7 +62,7 @@ func TestExecuteWakeGateIssue49282ConcurrentSiblingCardsRouteToCoordinator(t *te
 func TestExecuteWakeGateMainChatConfirmationPreemptsWorkerWakes(t *testing.T) {
 	var gate ExecuteWakeGate
 	now := time.Date(2026, 12, 29, 21, 29, 19, 0, time.UTC)
-	target := []string{"repo:github.com/nwverse/app"}
+	target := []string{"repo:github.com/example/app"}
 
 	// Owner confirms in main chat first -> main coordinator acquires the target.
 	ok := gate.AcquireCoordinator(now, "main", func(add func(string, []string)) {
@@ -111,7 +111,7 @@ func TestExecuteWakeGateMainChatConfirmationPreemptsWorkerWakes(t *testing.T) {
 func TestExecuteWakeGateSerializesSequentialWorkersAndPromotesFIFO(t *testing.T) {
 	var gate ExecuteWakeGate
 	now := time.Date(2026, 12, 29, 21, 30, 0, 0, time.UTC)
-	target := []string{"repo:github.com/nwverse/app"}
+	target := []string{"repo:github.com/example/app"}
 	askedA, askedB, askedC := now.Add(-3*time.Minute), now.Add(-2*time.Minute), now.Add(-time.Minute)
 
 	// Solo Task A enters first and wakes Worker A.
@@ -221,7 +221,7 @@ func TestExecuteWakeGateTTLExpiryPreventsDeadlock(t *testing.T) {
 	var gate ExecuteWakeGate
 	gate.SetTTL(5 * time.Minute)
 	start := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
-	target := []string{"repo:github.com/nwverse/app"}
+	target := []string{"repo:github.com/example/app"}
 
 	if action, _ := gate.Admit(start, "todo_stale", start, "main", target, false, false, nil); action != ExecWakeAllowWorker {
 		t.Fatalf("stale admit = %q, want allow_worker", action)

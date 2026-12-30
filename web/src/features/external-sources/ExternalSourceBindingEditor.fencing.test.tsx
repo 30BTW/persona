@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { storedKeyAlias } from "../../lib/compatibility";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
@@ -34,7 +35,7 @@ function deferred<T>(): Deferred<T> {
 function switchCredentialFromAnotherTab(nextToken: string): void {
   const prev = localStorage.getItem("persona.token");
   localStorage.setItem("persona.token", nextToken);
-  localStorage.setItem("jarvis.token", nextToken);
+  localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
   window.dispatchEvent(new StorageEvent("storage", {
     key: "persona.token",
     oldValue: prev,
@@ -331,7 +332,7 @@ describe("ExternalSourceBindingEditor scope and credential fencing", () => {
 
     const nextToken = `ext-editor-owner-c-${++seq}`;
     localStorage.setItem("persona.token", nextToken);
-    localStorage.setItem("jarvis.token", nextToken);
+    localStorage.setItem(storedKeyAlias("persona.token")!, nextToken);
     await act(async () => {
       buttonByText("Save", dlg2)!.click();
     });
