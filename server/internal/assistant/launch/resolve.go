@@ -961,10 +961,7 @@ func pickBestMachine(candidates []MachineFact, merged mergedDraft, finalCap Capa
 			cands := buildPairCandidates(m, rtDecl, chDecl, merged.model.val, finalCap, facts)
 			matched, mErr := outcome.Unpack(MatchModel(q, opt.None[Effort](), cands))
 			if mErr == nil {
-				score = matched.tier.rank()
-				if matched.verification != VerificationVerified() {
-					score += 4
-				}
+				score = matched.routeRank(chDecl.kind)
 			} else if isExplicitSource(merged.model.src) {
 				continue
 			} else {
@@ -1420,23 +1417,8 @@ func selectBestUnhealthyFallbackPair(
 			if launcherForPair(machine, rt, ch, sourcedLauncher{}, req.capability, facts).blocksReadonly() {
 				continue
 			}
-			score := pairTierRank(machine, rt, ch)
-			tier := EdgeTierNative()
-			if !req.model.IsNone() {
-				q := unwrapModelQuery(req.model)
-				mc := buildPairCandidatesNoAlts(machine, rt, ch)
-				matched, mErr := outcome.Unpack(MatchModel(q, opt.None[Effort](), mc))
-				if mErr == nil {
-					tier = matched.tier
-					score = matched.tier.rank()
-					if matched.verification != VerificationVerified() {
-						score += 5
-					}
-				} else {
-					score += 20
-				}
-			}
-			candidates = append(candidates, pairCandidate{runtime: rt.name, channel: ch.name, tier: tier, rank: Count{count: score}})
+			cand := rankPair(machine, rt, ch, req.model)
+			candidates = append(candidates, cand)
 		}
 	}
 	if len(candidates) == 0 {
@@ -1509,6 +1491,35 @@ func channelBlockOnMachine(machine MachineFact, ch ChannelDecl, unhealthy bool) 
 	return ChannelBlockIncompatible(), "launch.channel.incompatible"
 }
 
+// routeRank keeps verified edges (0..2) ahead of speculative routes. A verbatim
+// ID has no offer: its wire tier says nothing about whether a gateway serves it.
+// Prefer the runtime's own sign-in before breaking ties by channel name.
+func (m ModelMatch) routeRank(kind ChannelKind) int {
+	if m.IsVerified() {
+		return m.tier.rank()
+	}
+	if kind == ChannelKindNative() {
+		return 4
+	}
+	return 5
+}
+
+func rankPair(machine MachineFact, rt RuntimeDecl, ch ChannelDecl, model opt.Option[ModelQuery]) pairCandidate {
+	cand := pairCandidate{runtime: rt.name, channel: ch.name, tier: EdgeTierNative()}
+	if !model.IsNone() {
+		mc := buildPairCandidatesNoAlts(machine, rt, ch)
+		matched, err := outcome.Unpack(MatchModel(unwrapModelQuery(model), opt.None[Effort](), mc))
+		if err == nil {
+			cand.tier = matched.tier
+			cand.rank = Count{count: matched.routeRank(ch.kind)}
+			return cand
+		}
+		cand.rank = Count{count: 20}
+	}
+	cand.rank.count += pairTierRank(machine, rt, ch)
+	return cand
+}
+
 func comparePairCandidate(a, b pairCandidate) int {
 	return cmp.Or(
 		cmp.Compare(a.rank.count, b.rank.count),
@@ -1565,28 +1576,7 @@ func pickBestPair(
 			if !pairCompatible(rt, ch) {
 				continue
 			}
-			score := pairTierRank(machine, rt, ch)
-			tier := EdgeTierNative()
-			if !req.model.IsNone() {
-				q := unwrapModelQuery(req.model)
-				mc := buildPairCandidatesNoAlts(machine, rt, ch)
-				matched, mErr := outcome.Unpack(MatchModel(q, opt.None[Effort](), mc))
-				if mErr == nil {
-					tier = matched.tier
-					score = matched.tier.rank()
-					if matched.verification != VerificationVerified() {
-						score += 5
-					}
-				} else {
-					score += 20
-				}
-			}
-			cand := pairCandidate{
-				runtime: rt.name,
-				channel: ch.name,
-				tier:    tier,
-				rank:    Count{count: score},
-			}
+			cand := rankPair(machine, rt, ch, req.model)
 			if !runtimeSupportsCapability(machine, rt, req.capability, facts.caller.promptReadonly) {
 				skippedReadonly = append(skippedReadonly, cand)
 				continue
@@ -1733,21 +1723,11 @@ func readonlyAlternatives(
 			if machine.isPairUnhealthy(rt.name, ch.name) {
 				continue
 			}
-			tier := EdgeTierNative()
+			cand := pairCandidate{runtime: rt.name, channel: ch.name, tier: EdgeTierNative()}
 			if !wantModel.IsNone() {
-				q := unwrapModelQuery(wantModel)
-				mc := buildPairCandidatesNoAlts(machine, rt, ch)
-				matched, mErr := outcome.Unpack(MatchModel(q, opt.None[Effort](), mc))
-				if mErr == nil {
-					tier = matched.tier
-				}
+				cand = rankPair(machine, rt, ch, wantModel)
 			}
-			list = append(list, pairCandidate{
-				runtime: rt.name,
-				channel: ch.name,
-				tier:    tier,
-				rank:    Count{count: tier.rank()},
-			})
+			list = append(list, cand)
 		}
 	}
 	slices.SortStableFunc(list, comparePairCandidate)
