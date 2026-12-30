@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../i18n";
 import { receiveFeedItems } from "../lib/feed";
 import { DIRECTION_OUTLINE_LAB_KEY } from "../lib/labs";
@@ -48,6 +48,19 @@ function replaceToday(body: { done?: { id: string; title: string; at?: string }[
     body: { date: now.toLocaleDateString("sv"), meetings: [], ...body },
   }]);
 }
+
+function showBrief(body: { at?: string; hours?: number; done: { id: string; title: string; at: string }[]; done_total?: number }) {
+  const at = new Date().toISOString();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    tasks: [{ id: "morning", title: "Morning brief", prompt: "", repeat: "daily", enabled: true, facts: true, session_id: "briefing", last_run: at }],
+  })));
+  receiveFeedItems([{ id: "brief", conversation: "briefing", at, kind: "brief", body: { title: "Morning brief", failed: [], failed_total: 0, ...body } }]);
+}
+const tenDone = (at: string) => Array.from({ length: 10 }, (_, i) => ({ id: `listed-${i}`, title: `Finished ${i}`, at }));
+const briefLinks = () => [...host.querySelectorAll("[id^=overview-] a")]
+  .filter((a) => a.textContent === t("overview-morning.from_brief"))
+  .map((a) => a.closest("[id^=overview-]")!.id);
+const donePhrase = () => links().find((a) => a.querySelector(".text-green"))!;
 
 beforeAll(async () => { await loadPages(); }, 60_000);
 
@@ -273,6 +286,58 @@ it("uses the spanning wording and Today target when completions cross local cale
   expect(host.querySelector("#overview-today [data-recap-row='done:early']")).not.toBeNull();
   expect(host.querySelector("#overview-yesterday [data-recap-row='done:late']")).not.toBeNull();
   expect(host.querySelector("#overview-yesterday [data-recap-row='done:early']")).toBeNull();
+});
+
+describe.each(["en", "zh-Hans", "ja"] as const)("a brief that counts more completions than it lists, in %s", (lang) => {
+  beforeEach(() => initI18n(lang));
+
+  it.each([
+    ["today", { at: atLocalDay(0, 12), hours: 6 }, atLocalDay(0, 11), "#overview-today", { en: "59 things done today", "zh-Hans": "今天完成了 59 件事", ja: "今日 59 件完了" }], // i18n-ignore
+    ["yesterday", { at: atLocalDay(-1, 21), hours: 12 }, atLocalDay(-1, 20), "#overview-yesterday", { en: "59 things done yesterday", "zh-Hans": "昨天完成了 59 件事", ja: "昨日 59 件完了" }], // i18n-ignore
+    ["both days", { at: atLocalDay(0, 8), hours: 12 }, atLocalDay(0, 7), "#overview-today", { en: "59 things done since yesterday", "zh-Hans": "昨日至今完成了 59 件事", ja: "昨日から 59 件完了" }], // i18n-ignore
+    ["both days, listing only yesterday's", { at: atLocalDay(0, 8), hours: 12 }, atLocalDay(-1, 22), "#overview-yesterday", { en: "59 things done since yesterday", "zh-Hans": "昨日至今完成了 59 件事", ja: "昨日から 59 件完了" }], // i18n-ignore
+    ["an unknown time", {}, atLocalDay(0, 7), "#overview-today", { en: "59 things done since yesterday", "zh-Hans": "昨日至今完成了 59 件事", ja: "昨日から 59 件完了" }], // i18n-ignore
+  ] as const)("shows the full count for a window over %s", async (_, window, listedAt, hash, words) => {
+    showBrief({ ...window, done: tenDone(listedAt), done_total: 59 });
+    await render();
+    expect(donePhrase().textContent).toBe(words[lang]);
+    expect(donePhrase().querySelector(".text-green")?.textContent).toBe("59");
+    expect(donePhrase().hash).toBe(hash);
+    expect(host.querySelectorAll(`${hash} [data-recap-row^='done:listed-']`)).toHaveLength(10);
+  });
+});
+
+it("shows a brief's count even when it lists no completion", async () => {
+  showBrief({ at: atLocalDay(0, 12), hours: 6, done: [], done_total: 4 });
+  await render();
+  expect(donePhrase().textContent).toBe("4 things done today");
+  expect(donePhrase().hash).toBe("#overview-today");
+  expect(briefLinks()).toEqual(["overview-today"]);
+});
+
+it.each([
+  ["yesterday", { at: atLocalDay(-1, 21), hours: 12, done_total: 4 }, "4 things done yesterday"],
+  ["an unknown time", { done_total: 4 }, "4 things done since yesterday"],
+] as const)("puts the briefing link in Yesterday when the headline leads there without a listed completion: %s", async (_, body, words) => {
+  showBrief({ ...body, done: [] });
+  await render();
+  expect(donePhrase().textContent).toBe(words);
+  expect(donePhrase().hash).toBe("#overview-yesterday");
+  expect(briefLinks()).toEqual(["overview-yesterday"]);
+});
+
+it("keeps the briefing link in Today when nothing was done", async () => {
+  showBrief({ at: atLocalDay(-1, 21), hours: 12, done: [], done_total: 0 });
+  await render();
+  expect(donePhrase()).toBeUndefined();
+  expect(briefLinks()).toEqual(["overview-today"]);
+});
+
+it.each([undefined, 3])("falls back to the listed completions when the brief's total is %s", async (done_total) => {
+  showBrief({ at: atLocalDay(0, 8), hours: 12, done: tenDone(atLocalDay(0, 7)), done_total });
+  await render();
+  expect(donePhrase().textContent).toBe("10 things done today");
+  expect(donePhrase().hash).toBe("#overview-today");
 });
 
 it("does not call older-than-yesterday completions yesterday-only", async () => {

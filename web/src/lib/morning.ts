@@ -145,8 +145,7 @@ export function recapRows(
 export function recapDay(at: string | undefined, now: Date): "today" | "yesterday" | "earlier" | undefined {
   const ms = at ? Date.parse(at) : NaN;
   if (!Number.isFinite(ms)) return undefined;
-  const d = new Date(ms);
-  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / DAY_MS);
+  const days = daysLate(new Date(ms), now);
   return days <= 0 ? "today" : days === 1 ? "yesterday" : "earlier";
 }
 
@@ -169,6 +168,33 @@ export function splitRecapRows(rows: readonly RecapRow[], now: Date) {
     doneBeforeYesterday,
     failedToday: today.filter(isActiveRecapFailure).length,
     failedEarlier: earlier.filter(isActiveRecapFailure).length,
+  };
+}
+
+/** `day` is set only when every counted completion is known to fall on that local day; `target` is the section to open. */
+export type RecapHeadlineDone = { count: number; day?: "today" | "yesterday"; target: "today" | "yesterday" };
+
+/** What the headline says was done. A brief lists only its newest completions and counts the rest in `done_total`, so
+ *  the unlisted ones have no time of their own: they share a day with the listed ones only when the brief's whole window
+ *  (`hours` back from `at`) falls on that day. */
+export function recapHeadlineDone(
+  { doneToday, doneEarlier, doneBeforeYesterday }: Pick<ReturnType<typeof splitRecapRows>, "doneToday" | "doneEarlier" | "doneBeforeYesterday">,
+  brief: Pick<BriefBody, "at" | "hours" | "done_total"> | undefined,
+  now: Date,
+): RecapHeadlineDone {
+  const shown = doneToday + doneEarlier;
+  const total = brief?.done_total ?? 0;
+  const count = Math.max(Number.isFinite(total) ? Math.floor(total) : 0, shown);
+  if (!count) return { count, target: "yesterday" };
+  const end = validTimeMs(brief?.at) ?? NaN;
+  const hours = brief?.hours ?? 0;
+  const endDays = daysLate(new Date(end), now);
+  const startDays = Number.isFinite(hours) && hours > 0 ? daysLate(new Date(end - hours * 3_600_000), now) : NaN;
+  const allOn = (days: number) => count === shown || (startDays === days && endDays === days);
+  return {
+    count,
+    day: !doneEarlier && allOn(0) ? "today" : !doneToday && !doneBeforeYesterday && allOn(1) ? "yesterday" : undefined,
+    target: doneToday || (!doneEarlier && endDays === 0) ? "today" : "yesterday",
   };
 }
 

@@ -28,6 +28,8 @@ import {
   followRows,
   latestBrief,
   readDismissedRecapFailures,
+  recapHeadlineDone,
+  type RecapHeadlineDone,
   recapRows,
   splitRecapRows,
 } from "../lib/morning";
@@ -179,7 +181,11 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   );
 
   // switched-off, later-recovered, or dismissed failures stay in the list as history, not ones to see to now
-  const { today: todayRecap, earlier: earlierRecap, doneToday, doneEarlier, doneBeforeYesterday, failedToday, failedEarlier } = useMemo(() => splitRecapRows(recap, now), [recap, now]);
+  const split = useMemo(() => splitRecapRows(recap, now), [recap, now]);
+  const { today: todayRecap, earlier: earlierRecap, failedToday, failedEarlier } = split;
+  const done = recapHeadlineDone(split, brief, now);
+  // the briefing's link sits where its completions are, also when it only counts them
+  const briefInYesterday = !todayRecap.length && (earlierRecap.length > 0 || (done.count > 0 && done.target === "yesterday"));
   const failed = failedToday + failedEarlier;
   const meetings = agenda.filter((r) => r.kind === "meeting").length;
   const pressing = failed > 0 || needs > 0 || follow.rows.some((r) => !r.waitHeld && (r.due === "today" || r.due === "overdue"));
@@ -213,7 +219,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       </header>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-6xl flex-col px-5 pt-2 pb-16 sm:px-10">
-          <Headline link={link} greeting={greeting(now)} date={now} doneToday={doneToday} doneEarlier={doneEarlier} doneBeforeYesterday={doneBeforeYesterday} meetings={meetings} follow={follow.rows.length} failed={failed} failedToday={failedToday > 0} needs={needs} loading={loading || error} />
+          <Headline link={link} greeting={greeting(now)} date={now} done={done} meetings={meetings} follow={follow.rows.length} failed={failed} failedToday={failedToday > 0} needs={needs} loading={loading || error} />
           {recheck.length > 0 && (
             <div className="mb-5">
               <Suspense fallback={<Loading />}>
@@ -250,8 +256,8 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                   </Suspense>
                 </div>
               )}
-              <div {...target("today")}><Today rows={agenda} recap={todayRecap} fromBrief={Boolean(brief) && (todayRecap.length > 0 || earlierRecap.length === 0)} now={now} onDismiss={handleDismiss} /></div>
-              <div {...target("yesterday")}><Yesterday rows={earlierRecap} fromBrief={Boolean(brief) && todayRecap.length === 0 && earlierRecap.length > 0} now={now} onDismiss={handleDismiss} /></div>
+              <div {...target("today")}><Today rows={agenda} recap={todayRecap} fromBrief={Boolean(brief) && !briefInYesterday} now={now} onDismiss={handleDismiss} /></div>
+              <div {...target("yesterday")}><Yesterday rows={earlierRecap} fromBrief={Boolean(brief) && briefInYesterday} now={now} onDismiss={handleDismiss} /></div>
             </div>
             <div className="@container flex min-w-0 flex-col gap-10 lg:col-span-2 lg:border-l lg:border-line lg:pl-10">
               <OverviewBody editing={arranging} onDone={() => setArranging(false)} sections={sections} />
@@ -316,15 +322,16 @@ function useStoryJumps(scroller: React.RefObject<HTMLDivElement | null>, outline
 
 /** The page's sentence: what got done since yesterday, today's meetings and what to follow up (the numbers in their
  *  colours), or a calm start; with current requests first and failed work below. */
-function Headline({ link, greeting, date, doneToday, doneEarlier, doneBeforeYesterday, meetings, follow, failed, failedToday, needs, loading }: {
+function Headline({ link, greeting, date, done, meetings, follow, failed, failedToday, needs, loading }: {
   link: ReturnType<typeof useStoryJumps>["link"];
-  greeting: string; date: Date; doneToday: number; doneEarlier: number; doneBeforeYesterday: number; meetings: number; follow: number; failed: number; failedToday: boolean; needs: number; loading: boolean;
+  greeting: string; date: Date; done: RecapHeadlineDone; meetings: number; follow: number; failed: number; failedToday: boolean; needs: number; loading: boolean;
 }) {
   const n = (count: number, tone: string) => <span className={tone}>{count}</span>;
-  const done = doneToday + doneEarlier;
-  const donePhrase = doneBeforeYesterday > 0 || (doneToday > 0 && doneEarlier > 0)
-    ? tRich("overview-morning.head_done", { count: done, n: n(done, "text-green") })
-    : tRich("overview-morning.head_done_day", { count: done, n: n(done, "text-green"), day: t(doneToday > 0 ? "overview-morning.head_day_today" : "overview-morning.head_day_yesterday") });
+  const { count, day } = done;
+  const doneArgs = { count, n: n(count, "text-green") };
+  const donePhrase = day
+    ? tRich("overview-morning.head_done_day", { ...doneArgs, day: t(day === "today" ? "overview-morning.head_day_today" : "overview-morning.head_day_yesterday") })
+    : tRich("overview-morning.head_done", doneArgs);
   const parts = [
     needs > 0 && link("needs",
       <span className="text-status-needs-ink">
@@ -334,7 +341,7 @@ function Headline({ link, greeting, date, doneToday, doneEarlier, doneBeforeYest
     ),
     follow > 0 && link("follow", tRich("overview-morning.head_follow", { count: follow, n: n(follow, "text-attention") })),
     meetings > 0 && link("today", tRich("overview-morning.head_meetings", { count: meetings, n: n(meetings, "text-accent") })),
-    done > 0 && link(doneToday > 0 ? "today" : "yesterday", donePhrase),
+    count > 0 && link(done.target, donePhrase),
   ].filter((x) => x !== false);
   return (
     <OverviewHeadlineAtom

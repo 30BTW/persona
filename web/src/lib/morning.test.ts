@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BriefBody, FeedItem, TodayBody } from "./feed";
 import {
   agendaRows,
@@ -11,6 +11,7 @@ import {
   latestBrief,
   readDismissedRecapFailures,
   recapDay,
+  recapHeadlineDone,
   recapRows,
   splitRecapRows,
 } from "./morning";
@@ -238,6 +239,122 @@ describe("recap calendar-day buckets", () => {
     const failed = row("failed", iso(30, 21), false);
     expect(splitRecapRows([today, failed], now)).toMatchObject({ doneToday: 1, doneEarlier: 0, failedToday: 0, failedEarlier: 1 });
     expect(splitRecapRows([yesterday, earlier], now)).toMatchObject({ doneToday: 0, doneEarlier: 2, doneBeforeYesterday: 1, failedToday: 0, failedEarlier: 0 });
+  });
+});
+
+describe("recapHeadlineDone", () => {
+  const listed = (...ats: (string | undefined)[]) => ats.map((at, i) => ({ id: `d${i}`, title: `Done ${i}`, at: at as string }));
+  const ten = (d: number, h: number) => listed(...Array.from({ length: 10 }, (_, i) => iso(d, h, i)));
+  const of = (over: Partial<BriefBody>) => {
+    const body = brief(over);
+    return recapHeadlineDone(splitRecapRows(recapRows(body, undefined), now), body, now);
+  };
+
+  it.each([
+    ["today", { done: listed(iso(1, 7)), done_total: 1 }, { count: 1, day: "today", target: "today" }],
+    ["yesterday", { done: listed(iso(30, 22)), done_total: 1 }, { count: 1, day: "yesterday", target: "yesterday" }],
+    ["both days", { done: listed(iso(1, 7), iso(30, 22)), done_total: 2 }, { count: 2, day: undefined, target: "today" }],
+    ["an earlier day", { done: listed(iso(29, 22)), done_total: 1 }, { count: 1, day: undefined, target: "yesterday" }],
+  ] as const)("goes by the listed rows alone when the brief lists them all: %s", (_, over, want) => {
+    expect(of({ ...over, done: [...over.done] })).toEqual(want);
+    expect(of({ ...over, done: [...over.done], at: "", hours: NaN })).toEqual(want);
+  });
+
+  it("counts the completions a brief leaves out and names the day its whole window falls on", () => {
+    expect(of({ done: ten(1, 7), done_total: 59, at: iso(1, 8), hours: 8 })).toEqual({ count: 59, day: "today", target: "today" });
+    expect(of({ done: ten(30, 20), done_total: 59, at: iso(30, 21), hours: 12 })).toEqual({ count: 59, day: "yesterday", target: "yesterday" });
+  });
+
+  it("does not put unlisted completions on the listed ones' day when the window crosses midnight", () => {
+    expect(of({ done: ten(1, 7), done_total: 28, at: iso(1, 8), hours: 12 })).toEqual({ count: 28, day: undefined, target: "today" });
+    expect(of({ done: ten(30, 22), done_total: 28, at: iso(1, 8), hours: 12 })).toEqual({ count: 28, day: undefined, target: "yesterday" });
+    expect(of({ done: [...ten(1, 7).slice(5), ...ten(30, 22).slice(5)], done_total: 28, at: iso(1, 8), hours: 12 })).toEqual({ count: 28, day: undefined, target: "today" });
+    expect(of({ done: ten(1, 7), done_total: 28, at: new Date(2026, 11, 1, 8, 0, 0).toISOString(), hours: 8.01 }).day).toBeUndefined();
+  });
+
+  it("names no day when a listed completion falls outside the window's day", () => {
+    expect(of({ done: listed(iso(30, 22)), done_total: 5, at: iso(1, 8), hours: 6 })).toEqual({ count: 5, day: undefined, target: "yesterday" });
+    expect(of({ done: listed(iso(1, 7)), done_total: 5, at: iso(30, 21), hours: 6 })).toEqual({ count: 5, day: undefined, target: "today" });
+    expect(of({ done: listed(iso(29, 22)), done_total: 5, at: iso(30, 21), hours: 6 })).toEqual({ count: 5, day: undefined, target: "yesterday" });
+    expect(of({ done: listed(iso(29, 22)), done_total: 5, at: iso(29, 23), hours: 6 })).toEqual({ count: 5, day: undefined, target: "yesterday" });
+  });
+
+  it("goes by the window when the brief lists no completion at all", () => {
+    expect(of({ done_total: 4, at: iso(1, 8), hours: 6 })).toEqual({ count: 4, day: "today", target: "today" });
+    expect(of({ done_total: 4, at: iso(1, 8), hours: 12 })).toEqual({ count: 4, day: undefined, target: "today" });
+    expect(of({ done_total: 4, at: iso(30, 21), hours: 12 })).toEqual({ count: 4, day: "yesterday", target: "yesterday" });
+    expect(of({ done_total: 4, at: "", hours: 12 })).toEqual({ count: 4, day: undefined, target: "yesterday" });
+  });
+
+  it.each([
+    ["missing", undefined], ["NaN", NaN], ["infinite", Infinity], ["text", "59"], ["negative", -3], ["below the listed rows", 4],
+  ])("never counts fewer than the listed rows: done_total %s", (_, total) => {
+    expect(of({ done: ten(1, 7), done_total: total as number })).toEqual({ count: 10, day: "today", target: "today" });
+  });
+
+  it("rounds a fractional total down", () => {
+    expect(of({ done: ten(1, 7), done_total: 10.9 })).toEqual({ count: 10, day: "today", target: "today" });
+    expect(of({ done: ten(1, 7), done_total: 59.9 }).count).toBe(59);
+  });
+
+  it.each([
+    ["missing hours", { hours: undefined }], ["zero hours", { hours: 0 }], ["negative hours", { hours: -6 }], ["NaN hours", { hours: NaN }],
+    ["infinite hours", { hours: Infinity }], ["hours beyond the calendar", { hours: 1e300 }], ["text hours", { hours: "6" }],
+    ["missing at", { at: undefined }], ["unreadable at", { at: "not a time" }], ["Go's zero time", { at: "0001-01-01T00:00:00Z" }],
+  ])("keeps the full count but names no day when the window is unknown: %s", (_, over) => {
+    expect(of({ done: ten(1, 7), done_total: 59, at: iso(1, 8), hours: 6, ...over } as Partial<BriefBody>)).toEqual({ count: 59, day: undefined, target: "today" });
+  });
+
+  it("goes by the Today card's rows without a brief", () => {
+    const headline = (...ats: (string | undefined)[]) =>
+      recapHeadlineDone(splitRecapRows(recapRows(undefined, { date: "2026-12-01", done: listed(...ats) }), now), undefined, now);
+    expect(headline(undefined, iso(1, 7))).toEqual({ count: 2, day: "today", target: "today" });
+    expect(headline(iso(30, 7))).toEqual({ count: 1, day: "yesterday", target: "yesterday" });
+    expect(headline(iso(1, 7), iso(30, 7))).toEqual({ count: 2, day: undefined, target: "today" });
+    expect(headline()).toStrictEqual({ count: 0, target: "yesterday" });
+  });
+
+  it("names no day when nothing was done", () => {
+    expect(of({ at: iso(1, 8), hours: 6 })).toStrictEqual({ count: 0, target: "yesterday" });
+    expect(of({ at: iso(30, 21), hours: 6 })).toStrictEqual({ count: 0, target: "yesterday" });
+  });
+
+  it("does not say yesterday when yesterday morning's window reaches back to the day before", () => {
+    const midnight = new Date(2026, 11, 1, 0, 1);
+    const body = brief({ done: ten(30, 7), done_total: 11, at: iso(30, 8), hours: 12 });
+    expect(recapHeadlineDone(splitRecapRows(recapRows(body, undefined), midnight), body, midnight)).toEqual({ count: 11, day: undefined, target: "yesterday" });
+  });
+
+  it("does not take a window that ends on the next local day for today", () => {
+    const lastSecond = new Date(2026, 11, 1, 23, 59, 59);
+    const at = (over: Partial<BriefBody>) => {
+      const body = brief({ done_total: 59, hours: 6, ...over });
+      return recapHeadlineDone(splitRecapRows(recapRows(body, undefined), lastSecond), body, lastSecond);
+    };
+    const nextDay = new Date(2026, 11, 2, 0, 0, 1).toISOString();
+    expect(at({ done: ten(1, 22), at: nextDay })).toEqual({ count: 59, day: undefined, target: "today" });
+    expect(at({ at: nextDay })).toEqual({ count: 59, day: undefined, target: "yesterday" });
+    expect(at({ at: nextDay, hours: 0.0001 })).toEqual({ count: 59, day: undefined, target: "yesterday" });
+    // a clock a moment ahead within the same day is still today
+    expect(at({ at: new Date(2026, 11, 1, 23, 59, 59, 900).toISOString() })).toEqual({ count: 59, day: "today", target: "today" });
+  });
+
+  describe("on daylight-saving days", () => {
+    beforeEach(() => { vi.stubEnv("TZ", "America/Los_Angeles"); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it.each([
+      ["23-hour", 2, 8, 23, 22, 23],
+      ["25-hour", 10, 1, 25, 24, 25],
+    ])("goes by the calendar day on a %s day", (_, month, date, length, inside, across) => {
+      expect(new Date(2026, month, date + 1).getTime() - new Date(2026, month, date).getTime()).toBe(length * 3_600_000);
+      const at = new Date(2026, month, date, 23, 30).toISOString();
+      const day = (hours: number, when: Date) => recapHeadlineDone(splitRecapRows([], when), { at, hours, done_total: 5 }, when).day;
+      const sameDay = new Date(2026, month, date, 23, 45);
+      const nextDay = new Date(2026, month, date + 1, 0, 15);
+      expect([day(inside, sameDay), day(across, sameDay)]).toEqual(["today", undefined]);
+      expect([day(inside, nextDay), day(across, nextDay)]).toEqual(["yesterday", undefined]);
+    });
   });
 });
 
