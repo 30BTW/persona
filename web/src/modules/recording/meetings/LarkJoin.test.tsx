@@ -104,6 +104,7 @@ const click = (sel: string) => act(async () => q(sel)!.click());
 
 beforeEach(() => {
   localStorage.clear();
+  setToken("tok-default");
   hub.routes.clear();
   hub.calls = [];
   nav.to = [];
@@ -927,5 +928,297 @@ describe("credential isolation", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  const makeUpcoming = (id: string, title: string, meetingNo = "123456789"): LarkUpcomingMeetings => ({
+    calendar: "ready",
+    events: [
+      {
+        event_id: id as never,
+        title,
+        start: at(-5),
+        end: at(45),
+        meeting_no: meetingNo,
+        is_organizer: true,
+        in_progress: false,
+        private: false,
+      },
+    ],
+  });
+
+  const queueUpcoming = () => {
+    const pending: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    hub.routes.set(
+      "GET /meetings/lark/upcoming",
+      () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); }),
+    );
+    return pending;
+  };
+
+  it("reloads upcoming meetings when switching accounts during the initial in-flight load instead of staying stuck in loading", async () => {
+    setToken("token-alpha");
+    const pending = queueUpcoming();
+    await open();
+
+    expect(pending).toHaveLength(1);
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+
+    // Switch to account beta while account alpha's initial upcoming read is still in flight.
+    await act(async () => setToken("token-beta"));
+    await flush();
+
+    expect(pending).toHaveLength(2);
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+
+    // Account alpha's stale response arrives late and must be ignored.
+    await act(async () => pending[0].resolve(makeUpcoming("ev-alpha", "meeting-alpha", "111222333")));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+    expect(host.textContent).not.toContain("meeting-alpha");
+
+    // Account beta's response renders account beta's meetings.
+    await act(async () => pending[1].resolve(makeUpcoming("ev-beta", "meeting-beta", "444555666")));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("ready");
+    const rows = qa('[data-testid="lark-event"]');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("meeting-beta");
+    expect(host.textContent).not.toContain("meeting-alpha");
+  });
+
+  it("immediately clears loaded meetings and error state on account switch and reloads for the incoming account", async () => {
+    setToken("token-alpha");
+    const pending = queueUpcoming();
+    await open();
+    expect(pending).toHaveLength(1);
+
+    await act(async () => pending[0].resolve(makeUpcoming("ev-alpha", "meeting-alpha", "111222333")));
+    await flush();
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(1);
+    expect(host.textContent).toContain("meeting-alpha");
+
+    // Switch to account beta: old meetings must disappear immediately before account beta responds.
+    await act(async () => setToken("token-beta"));
+    await flush();
+    expect(pending).toHaveLength(2);
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(0);
+    expect(host.textContent).not.toContain("meeting-alpha");
+
+    await act(async () => pending[1].resolve(makeUpcoming("ev-beta", "meeting-beta", "444555666")));
+    await flush();
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(1);
+    expect(host.textContent).toContain("meeting-beta");
+
+    // Account gamma fails to load; switching to account delta immediately clears the failed state.
+    await act(async () => setToken("token-gamma"));
+    await flush();
+    expect(pending).toHaveLength(3);
+    await act(async () => pending[2].reject(refusal(502, "lark_calendar_failed")));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("failed");
+    expect(q('[data-testid="lark-calendar-retry"]')).not.toBeNull();
+
+    await act(async () => setToken("token-delta"));
+    await flush();
+    expect(pending).toHaveLength(4);
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+    expect(q('[data-testid="lark-calendar-retry"]')).toBeNull();
+
+    await act(async () => pending[3].resolve(makeUpcoming("ev-delta", "meeting-delta", "777888999")));
+    await flush();
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(1);
+    expect(host.textContent).toContain("meeting-delta");
+  });
+
+  it("clears meetings, exits loading, and sends no unauthenticated requests on sign-out or temporary preview exit", async () => {
+    setToken("token-alpha");
+    const pending = queueUpcoming();
+    await open();
+    expect(pending).toHaveLength(1);
+
+    await act(async () => pending[0].resolve(makeUpcoming("ev-alpha", "meeting-alpha", "111222333")));
+    await flush();
+    expect(host.textContent).toContain("meeting-alpha");
+
+    const upcomingCalls = () => hub.calls.filter((c) => c.path === "/meetings/lark/upcoming").length;
+    expect(upcomingCalls()).toBe(1);
+
+    // Sign out: clears events, exits loading, and sends no request (even on visibilitychange).
+    await act(async () => setToken(""));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("ready");
+    expect(q('[data-testid="lark-calendar-empty"]')).not.toBeNull();
+    expect(q('[data-testid="lark-calendar"] [role="status"]')).toBeNull();
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(0);
+    expect(host.textContent).not.toContain("meeting-alpha");
+    expect(upcomingCalls()).toBe(1);
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(upcomingCalls()).toBe(1);
+
+    // Sign back in during an in-flight load, then sign out before it settles.
+    await act(async () => setToken("token-beta"));
+    await flush();
+    expect(upcomingCalls()).toBe(2);
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+
+    await act(async () => setToken(""));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("ready");
+    expect(q('[data-testid="lark-calendar-empty"]')).not.toBeNull();
+    expect(upcomingCalls()).toBe(2);
+
+    await act(async () => pending[1].resolve(makeUpcoming("ev-beta", "meeting-beta", "444555666")));
+    await flush();
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(0);
+    expect(host.textContent).not.toContain("meeting-beta");
+
+    // Enter and exit a temporary read-only preview session.
+    await act(async () => setTemporaryViewToken("jv_preview_space_a"));
+    await flush();
+    expect(upcomingCalls()).toBe(3);
+    await act(async () => pending[2].resolve(makeUpcoming("ev-preview", "meeting-preview", "555666777")));
+    await flush();
+    expect(host.textContent).toContain("meeting-preview");
+
+    await act(async () => clearTemporaryViewToken());
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("ready");
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(0);
+    expect(host.textContent).not.toContain("meeting-preview");
+    expect(upcomingCalls()).toBe(3);
+  });
+
+  it("fences rapid A -> B -> C account switches so late responses or errors from earlier accounts never overwrite C", async () => {
+    setToken("token-alpha");
+    const pending = queueUpcoming();
+    await open();
+    expect(pending).toHaveLength(1);
+
+    await act(async () => setToken("token-beta"));
+    await flush();
+    expect(pending).toHaveLength(2);
+
+    await act(async () => setToken("token-gamma"));
+    await flush();
+    expect(pending).toHaveLength(3);
+
+    // Account gamma settles first and renders its meeting.
+    await act(async () => pending[2].resolve(makeUpcoming("ev-gamma", "meeting-gamma", "333444555")));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("ready");
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(1);
+    expect(host.textContent).toContain("meeting-gamma");
+
+    // Stale responses and errors from alpha and beta settle afterwards and must not overwrite gamma.
+    await act(async () => pending[1].resolve(makeUpcoming("ev-beta", "meeting-beta", "222333444")));
+    await act(async () => pending[0].reject(refusal(502, "lark_calendar_failed")));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("ready");
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(1);
+    expect(host.textContent).toContain("meeting-gamma");
+    expect(host.textContent).not.toContain("meeting-beta");
+
+    // Rapid switch again where earlier responses settle before the final account resolves.
+    await act(async () => setToken("token-delta"));
+    await flush();
+    await act(async () => setToken("token-epsilon"));
+    await flush();
+    expect(pending).toHaveLength(5);
+
+    await act(async () => pending[3].resolve(makeUpcoming("ev-delta", "meeting-delta", "666777888")));
+    await flush();
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+    expect(host.textContent).not.toContain("meeting-delta");
+
+    await act(async () => pending[4].resolve(makeUpcoming("ev-epsilon", "meeting-epsilon", "888999000")));
+    await flush();
+    expect(qa('[data-testid="lark-event"]')).toHaveLength(1);
+    expect(host.textContent).toContain("meeting-epsilon");
+  });
+
+  it("reloads on cross-tab storage switch and forced same-token re-pair and unsubscribes cleanly on unmount", async () => {
+    setToken("token-alpha");
+    const pending = queueUpcoming();
+    await open();
+    expect(pending).toHaveLength(1);
+
+    await act(async () => pending[0].resolve(makeUpcoming("ev-alpha", "meeting-alpha", "111222333")));
+    await flush();
+    expect(host.textContent).toContain("meeting-alpha");
+
+    // Cross-tab token change via storage event clears alpha and loads beta.
+    await act(async () => {
+      localStorage.setItem("persona.token", "token-beta");
+      window.dispatchEvent(new StorageEvent("storage", { key: "persona.token", newValue: "token-beta", storageArea: localStorage }));
+    });
+    await flush();
+    expect(pending).toHaveLength(2);
+    expect(host.textContent).not.toContain("meeting-alpha");
+    await act(async () => pending[1].resolve(makeUpcoming("ev-beta", "meeting-beta", "444555666")));
+    await flush();
+    expect(host.textContent).toContain("meeting-beta");
+
+    // Forced same-token re-pair with blocked epoch storage still clears and reloads.
+    const origSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === CREDENTIAL_EPOCH_KEY) throw new DOMException("blocked", "SecurityError");
+      return origSetItem.call(this, k, v);
+    });
+    try {
+      await act(async () => setPairedToken("token-beta"));
+    } finally {
+      setItemSpy.mockRestore();
+    }
+    await flush();
+    expect(pending).toHaveLength(3);
+    expect(q('[data-testid="lark-calendar"]')?.getAttribute("data-state")).toBe("loading");
+    expect(host.textContent).not.toContain("meeting-beta");
+    await act(async () => pending[2].resolve(makeUpcoming("ev-beta-next", "meeting-beta-repaired", "999888777")));
+    await flush();
+    expect(host.textContent).toContain("meeting-beta-repaired");
+
+    // Unmount must unsubscribe storage and credential listeners without issuing further requests.
+    const upcomingBeforeUnmount = hub.calls.filter((c) => c.path === "/meetings/lark/upcoming").length;
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+    act(() => root.unmount());
+    expect(removeSpy.mock.calls.some(([type]) => type === "storage")).toBe(true);
+    removeSpy.mockRestore();
+
+    await act(async () => {
+      setToken("token-after-unmount");
+      window.dispatchEvent(new StorageEvent("storage", { key: "persona.token", newValue: "token-after-unmount", storageArea: localStorage }));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await flush();
+    expect(hub.calls.filter((c) => c.path === "/meetings/lark/upcoming").length).toBe(upcomingBeforeUnmount);
+  });
+
+  it("clears manual calendar grant state and suppresses stale grant failure toasts across account switches", async () => {
+    setToken("token-alpha");
+    answer("GET /meetings/lark/upcoming", { calendar: "needs_grant", events: [] });
+    const releaseGrantA = hold("POST /meetings/lark/calendar-grant");
+    await open();
+    expect(q('[data-testid="lark-grant-allow"]')).not.toBeNull();
+
+    await click('[data-testid="lark-grant-allow"]');
+    await act(async () => setToken("token-beta"));
+    await flush();
+
+    // Account beta can start its own calendar grant immediately while account alpha's grant is still in flight.
+    const releaseGrantB = hold("POST /meetings/lark/calendar-grant");
+    await click('[data-testid="lark-grant-allow"]');
+    expect(hub.calls.filter((c) => c.method === "POST" && c.path === "/meetings/lark/calendar-grant")).toHaveLength(2);
+
+    // Account alpha's late grant failure must not fire a toast under account beta.
+    await releaseGrantA(new Error("alpha grant failed"));
+    expect(toasts).toEqual([]);
+
+    await releaseGrantB({ link: "https://accounts.example.com/authorize?code=BETA" });
+    await flush();
+    expect(q<HTMLAnchorElement>('a[data-testid="lark-grant-open"]')?.getAttribute("href")).toBe("https://accounts.example.com/authorize?code=BETA");
   });
 });
