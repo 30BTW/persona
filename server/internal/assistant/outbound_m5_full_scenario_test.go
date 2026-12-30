@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -633,8 +634,8 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 		forgedUser.ID = "sa_forged_user"
 		forgedUser.Messages.Target = ""
 		forgedUser.Messages.Identity = "user"
-		if err := st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{
-			Revision: 1, Authorizations: []StandingAuthorization{wildBot, forgedUser},
+		if err := st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{
+			Revision: 1, Authorizations: []standing.StandingAuthorization{wildBot, forgedUser},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -656,7 +657,7 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 						}},
 					}, nil
 				}
-				if !validMessageChat(req.Target) {
+				if !outboundvoice.ValidMessageChat(req.Target) {
 					return connector.OutboundPrepareResult{Supported: false}, nil
 				}
 				return connector.OutboundPrepareResult{
@@ -725,7 +726,7 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 
 		for _, tc := range mustBeManual {
 			t.Run(tc.name, func(t *testing.T) {
-				if err := st.PutSetting(context.Background(), outboundIdentityKey, tc.identity); err != nil {
+				if err := st.PutSetting(context.Background(), standing.IdentityKey, tc.identity); err != nil {
 					t.Fatal(err)
 				}
 				beforeSends := len(botConn.sentList()) + len(extPlug.sentList())
@@ -839,7 +840,7 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 				botConn := &stubSenderConnector{
 					id: "larkcli", name: "Lark via lark-cli",
 					prepareFn: func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
-						if !validMessageChat(req.Target) {
+						if !outboundvoice.ValidMessageChat(req.Target) {
 							return connector.OutboundPrepareResult{Supported: true, Options: []connector.OutboundOption{{
 								OptionKey: "bot", Label: "Bot", Identity: connector.OutboundIdentityBot, Disabled: true,
 							}}}, nil
@@ -938,7 +939,7 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 		botConn := &stubSenderConnector{
 			id: "larkcli", name: "Lark via lark-cli",
 			prepareFn: func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
-				if !validMessageChat(req.Target) {
+				if !outboundvoice.ValidMessageChat(req.Target) {
 					return connector.OutboundPrepareResult{Supported: true, Options: []connector.OutboundOption{{
 						OptionKey: "bot", Label: "Bot", Identity: connector.OutboundIdentityBot, Disabled: true,
 					}}}, nil
@@ -1004,7 +1005,8 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 			<-done
 		}
 		// Grant MUST still be intact and unconsumed!
-		if !h.Service.matchCompositeOneShot("server", "s1", "larkcli", "bot", targetGroup, approved, nil) {
+		matcher := approvaldurable.NewCompositeMatcher(&h.Service.oneShot, compositeFacts{s: h.Service, active: h.Service, sameMachine: inboxHost{s: h.Service}})
+		if !matcher.Probe("server", "s1", "larkcli", "bot", targetGroup, approved) {
 			t.Fatal("composite one-shot was prematurely consumed by non-plain-group request")
 		}
 		if len(botConn.sentList()) != 0 || len(extPlug.sentList()) != 0 {
@@ -1094,7 +1096,7 @@ func TestMessageSendM5PolicyAndVisibilityGuardsIntact(t *testing.T) {
 		botConn := &stubSenderConnector{
 			id: "larkcli", name: "Lark via lark-cli",
 			prepareFn: func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
-				if !validMessageChat(req.Target) {
+				if !outboundvoice.ValidMessageChat(req.Target) {
 					return connector.OutboundPrepareResult{Supported: true, Options: []connector.OutboundOption{{
 						OptionKey: "bot", Label: "Bot", Identity: connector.OutboundIdentityBot, Disabled: true,
 					}}}, nil
@@ -1210,7 +1212,7 @@ func TestMessageSendM5Pass1SecurityReviewRegressions(t *testing.T) {
 			t.Fatalf("cold-start standing grant err = %v, want prepare_failed", err)
 		}
 		// Manual card path (no grant) MUST ALSO fail closed without showing a card.
-		if err := st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2}); err != nil {
+		if err := st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{Revision: 2}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.toolMessageSend(context.Background(), "server", "s1", standingJSON(t, map[string]any{
@@ -1265,7 +1267,7 @@ func TestMessageSendM5Pass1SecurityReviewRegressions(t *testing.T) {
 		<-done
 
 		// Case B: prepErr != nil on manual approval MUST NEVER record owner_message_send or suggest rule.
-		if err := st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2}); err != nil {
+		if err := st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{Revision: 2}); err != nil {
 			t.Fatal(err)
 		}
 		for i := 1; i <= 4; i++ {
@@ -1470,7 +1472,7 @@ func TestMessageSendM5Pass1SecurityReviewRegressions(t *testing.T) {
 		botConn := &stubSenderConnector{
 			id: "larkcli", name: "Lark via lark-cli",
 			prepareFn: func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
-				if !validMessageChat(req.Target) {
+				if !outboundvoice.ValidMessageChat(req.Target) {
 					return connector.OutboundPrepareResult{
 						Supported: true,
 						Options: []connector.OutboundOption{{

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http/httptest"
 	"reflect"
 	"slices"
@@ -23,8 +24,8 @@ func TestStandingAuthorizationSettingStillRequiresApprovalWhenSwitchOn(t *testin
 	f.hello.Assistant.AutoApproveReversibleSettings = true
 	s := newServiceOn(t, f, database)
 	setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "conv1", "server" })
-	requireReversibleApproval(t, s, standingAuthorizationsKey, string(standingJSON(t, StandingAuthorizations{Authorizations: []StandingAuthorization{standingRegistryGrant()}})), false)
-	if list, err := s.standingAuthorizations(context.Background()); err != nil || list.Revision != 0 || len(list.Authorizations) != 0 {
+	requireReversibleApproval(t, s, standing.Key, string(standingJSON(t, standing.StandingAuthorizations{Authorizations: []standing.StandingAuthorization{standingRegistryGrant()}})), false)
+	if list, err := standing.Read(context.Background(), s); err != nil || list.Revision != 0 || len(list.Authorizations) != 0 {
 		t.Fatalf("declined standing authorization changed: %+v %v", list, err)
 	}
 }
@@ -32,20 +33,20 @@ func TestStandingAuthorizationSettingStillRequiresApprovalWhenSwitchOn(t *testin
 func TestStandingAuthorizationRegistryDatabaseAndRoutes(t *testing.T) {
 	ctx, database := context.Background(), taskRecoveryDatabase(t)
 	s := newServiceOn(t, newFakeHub().withMachine(), database)
-	if before, err := s.standingAuthorizations(ctx); err != nil || before.Revision != 0 || len(before.Authorizations) != 0 {
+	if before, err := standing.Read(ctx, s); err != nil || before.Revision != 0 || len(before.Authorizations) != 0 {
 		t.Fatalf("fresh registry: %+v %v", before, err)
 	}
 	grant := standingRegistryGrant()
 	grant.GrantedAt = time.Date(1999, 1, 1, 0, 0, 0, 0, time.UTC)
 	start := time.Now().Add(-time.Second)
-	change, err := s.setStandingAuthorizations(ctx, standingJSON(t, StandingAuthorizations{Authorizations: []StandingAuthorization{grant}}))
+	change, err := s.setStandingAuthorizations(ctx, standingJSON(t, standing.StandingAuthorizations{Authorizations: []standing.StandingAuthorization{grant}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out, err := change.apply(ctx); err != nil || !strings.Contains(out, `"revision":1`) {
 		t.Fatalf("save: %s %v", out, err)
 	}
-	list, err := s.standingAuthorizations(ctx)
+	list, err := standing.Read(ctx, s)
 	if err != nil || len(list.Authorizations) != 1 || list.Revision != 1 {
 		t.Fatalf("read after save: %+v %v", list, err)
 	}
@@ -60,14 +61,14 @@ func TestStandingAuthorizationRegistryDatabaseAndRoutes(t *testing.T) {
 	f.sessions["box"] = nil
 	mockGitStatusRoot(f, "/code/example/server", "/code/example")
 	s2 := newServiceOn(t, f, database)
-	if got, err := s2.standingAuthorizations(ctx); err != nil || !reflect.DeepEqual(list, got) {
+	if got, err := standing.Read(ctx, s2); err != nil || !reflect.DeepEqual(list, got) {
 		t.Fatalf("restart: %+v %v", got, err)
 	}
 	for _, c := range []struct {
 		machine, cwd string
 		count        int
 	}{{"box", "/code/example", 1}, {"box", "/code/example/server", 1}, {"box", "/code/example-copy", 0}, {"elsewhere", "/code/example", 0}, {"box", "/code/other", 0}, {"box", "~/code/example", 0}} {
-		if got, err := s2.standingForDirectory(ctx, c.machine, c.cwd); err != nil || len(got) != c.count {
+		if got, err := standing.ForDirectory(ctx, s2, c.machine, c.cwd); err != nil || len(got) != c.count {
 			t.Errorf("match %s %s: %+v %v", c.machine, c.cwd, got, err)
 		}
 	}
@@ -88,7 +89,7 @@ func TestStandingAuthorizationRegistryDatabaseAndRoutes(t *testing.T) {
 			t.Fatalf("revoke/retry: %d %s", w.Code, w.Body)
 		}
 	}
-	if got, _ := s.standingForDirectory(ctx, "box", "/code/example"); len(got) != 0 {
+	if got, _ := standing.ForDirectory(ctx, s, "box", "/code/example"); len(got) != 0 {
 		t.Fatal("old manager cached revoked grant")
 	}
 	if w := serve(s, "GET", base, ""); !strings.Contains(w.Body.String(), `"authorizations":[]`) {
@@ -106,7 +107,7 @@ func TestStandingAuthorizationSettingRequiresUserApproval(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newServiceOn(t, newFakeHub().withMachine(), taskRecoveryDatabase(t))
 			setSettings(t, s, func(v *Settings) { v.Main = "main-1" })
-			args := standingJSON(t, map[string]any{"action": "set", "key": standingAuthorizationsKey, "value": StandingAuthorizations{Authorizations: []StandingAuthorization{standingRegistryGrant()}}})
+			args := standingJSON(t, map[string]any{"action": "set", "key": standing.Key, "value": standing.StandingAuthorizations{Authorizations: []standing.StandingAuthorization{standingRegistryGrant()}}})
 			for _, caller := range []struct{ machine, session string }{{"server", "worker-1"}, {"box", "main-1"}} {
 				if r := s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: caller.machine, SessionID: caller.session, Arguments: args}); !r.IsError || !strings.Contains(r.Content[0].Text, "only the main conversation") {
 					t.Fatalf("non-main: %+v", r)
@@ -120,7 +121,7 @@ func TestStandingAuthorizationSettingRequiresUserApproval(t *testing.T) {
 			if !ok || card.Kind != proto.IxPermission || !strings.Contains(card.Summary, "/code/example") || !strings.Contains(card.Summary, standingRegistryGrant().Quote) || !strings.Contains(card.Summary, "ci_green") {
 				t.Fatalf("missing grant card/details: ok=%v card=%+v", ok, card)
 			}
-			if list, _ := s.standingAuthorizations(ctx); len(list.Authorizations) != 0 {
+			if list, _ := standing.Read(ctx, s); len(list.Authorizations) != 0 {
 				t.Fatal("grant active before approval")
 			}
 			if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, c.answer)}); err != nil {
@@ -129,27 +130,27 @@ func TestStandingAuthorizationSettingRequiresUserApproval(t *testing.T) {
 			if res := recvWithin(t, done, 5*time.Second, "setting did not finish"); res.IsError {
 				t.Fatalf("setting: %+v", res)
 			}
-			if list, err := s.standingAuthorizations(ctx); err != nil || (len(list.Authorizations) > 0) != c.saved {
+			if list, err := standing.Read(ctx, s); err != nil || (len(list.Authorizations) > 0) != c.saved {
 				t.Fatalf("save: %+v %v", list, err)
 			}
 		})
 	}
 }
 
-func seedPendingStandingSecondGrant(t *testing.T, s *Service) (StandingAuthorizations, StandingAuthorizations) {
+func seedPendingStandingSecondGrant(t *testing.T, s *Service) (standing.StandingAuthorizations, standing.StandingAuthorizations) {
 	t.Helper()
 	ctx := context.Background()
-	first, err := s.setStandingAuthorizations(ctx, standingJSON(t, StandingAuthorizations{Authorizations: []StandingAuthorization{standingRegistryGrant()}}))
+	first, err := s.setStandingAuthorizations(ctx, standingJSON(t, standing.StandingAuthorizations{Authorizations: []standing.StandingAuthorization{standingRegistryGrant()}}))
 	if err == nil {
 		_, err = first.apply(ctx)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := s.standingAuthorizations(ctx)
+	before, _ := standing.Read(ctx, s)
 	next := standingRegistryGrant()
 	next.Directory = "/code/another"
-	return before, StandingAuthorizations{Revision: before.Revision, Authorizations: append(slices.Clone(before.Authorizations), next)}
+	return before, standing.StandingAuthorizations{Revision: before.Revision, Authorizations: append(slices.Clone(before.Authorizations), next)}
 }
 
 type standingAtomicStore struct {
@@ -188,13 +189,13 @@ func TestStandingAuthorizationStaleApprovalCannotRestoreRevocation(t *testing.T)
 	if w := serve(s, "DELETE", "/api/v1/assistant/standing-authorizations/"+before.Authorizations[0].ID, ""); w.Code != 200 {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}
-	if _, err := change.apply(ctx); !errors.Is(err, errStandingConflict) {
+	if _, err := change.apply(ctx); !errors.Is(err, standing.ErrConflict) {
 		t.Fatalf("stale phone approval: %v", err)
 	}
-	if list, _ := s.standingAuthorizations(ctx); len(list.Authorizations) != 0 || list.Revision != 2 {
+	if list, _ := standing.Read(ctx, s); len(list.Authorizations) != 0 || list.Revision != 2 {
 		t.Fatalf("stale approval restored grant: %+v", list)
 	}
-	if _, err := s.setStandingAuthorizations(ctx, standingJSON(t, pending)); !errors.Is(err, errStandingConflict) {
+	if _, err := s.setStandingAuthorizations(ctx, standingJSON(t, pending)); !errors.Is(err, standing.ErrConflict) {
 		t.Fatalf("stale revision: %v", err)
 	}
 }
@@ -206,7 +207,7 @@ func TestStandingAuthorizationConflictReportsDefinitelyNotApplied(t *testing.T) 
 	before, pending := seedPendingStandingSecondGrant(t, s)
 	var setting ownSetting
 	for _, o := range s.ownSettings(t.Context()) {
-		if o.Key == standingAuthorizationsKey {
+		if o.Key == standing.Key {
 			setting = o
 		}
 	}
@@ -228,27 +229,11 @@ func TestStandingAuthorizationConflictReportsDefinitelyNotApplied(t *testing.T) 
 	if got := recvWithin(t, done, 5*time.Second, "the stale standing authorization approval did not finish"); got.isErr || !strings.Contains(got.text, "Nothing was applied") || strings.Contains(got.text, "uncertain") {
 		t.Fatalf("stale standing authorization outcome = %+v", got)
 	}
-	if list, _ := s.standingAuthorizations(ctx); len(list.Authorizations) != 0 || list.Revision != 2 {
+	if list, _ := standing.Read(ctx, s); len(list.Authorizations) != 0 || list.Revision != 2 {
 		t.Fatalf("stale approval restored a revoked grant: %+v", list)
 	}
 }
 
-func TestStandingAuthorizationRejectsBroadOrMutatedGrants(t *testing.T) {
-	for _, dir := range []string{"/", "/code/*", "/code/example/"} {
-		grant := standingRegistryGrant()
-		grant.Directory = dir
-		if _, err := prepareStandingChange(StandingAuthorizations{}, StandingAuthorizations{Authorizations: []StandingAuthorization{grant}}, time.Now()); err == nil {
-			t.Errorf("broad/ambiguous: %q", dir)
-		}
-	}
-	grant := standingRegistryGrant()
-	grant.ID, grant.GrantedAt = "sa_existing", time.Now()
-	before := StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{grant}}
-	grant.Actions = []string{"merge", "deploy-production"}
-	if _, err := prepareStandingChange(before, StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{grant}}, time.Now()); err == nil {
-		t.Fatal("existing grant silently expanded")
-	}
-}
 func TestGoldenStandingAuthorizationSettingsDescription(t *testing.T) {
 	golden(t, "standing_authorizations.settings_description", prompts.Tool("persona_settings").Description)
 }
@@ -256,7 +241,7 @@ func TestGoldenStandingAuthorizationSettingsDescription(t *testing.T) {
 type unavailableStandingStore struct{ Store }
 
 func (st unavailableStandingStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == standingAuthorizationsKey {
+	if key == standing.Key {
 		return false, errors.New("authorization registry unavailable")
 	}
 	return st.Store.Setting(ctx, key, out)
@@ -264,7 +249,7 @@ func (st unavailableStandingStore) Setting(ctx context.Context, key string, out 
 
 func TestStandingAuthorizationReadFailureIsNotEmptyRegistry(t *testing.T) {
 	s := newServiceOn(t, newFakeHub().withMachine(), unavailableStandingStore{Store: taskRecoveryDatabase(t)})
-	if _, err := s.standingForDirectory(context.Background(), "box", "/code/example"); err == nil {
+	if _, err := standing.ForDirectory(context.Background(), s, "box", "/code/example"); err == nil {
 		t.Fatal("failed registry read treated as no grants")
 	}
 	for _, r := range []struct{ method, path string }{{"GET", "/api/v1/assistant/standing-authorizations"}, {"DELETE", "/api/v1/assistant/standing-authorizations/sa_example"}} {

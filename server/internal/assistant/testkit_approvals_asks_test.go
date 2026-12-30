@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/direction/directiontest"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -707,7 +708,7 @@ type outboundMemoryStore struct {
 
 func (st *outboundMemoryStore) Setting(ctx context.Context, key string, out any) (bool, error) {
 	found, err := st.inboxMemStore.Setting(ctx, key, out)
-	if key == outboundIdentityKey && st.identityRead != nil {
+	if key == standing.IdentityKey && st.identityRead != nil {
 		select {
 		case st.identityRead <- struct{}{}:
 		default:
@@ -715,7 +716,6 @@ func (st *outboundMemoryStore) Setting(ctx context.Context, key string, out any)
 	}
 	return found, err
 }
-
 func (st *outboundMemoryStore) ClaimSend(_ context.Context, id, _, _ string) (string, error) {
 	st.auditMu.Lock()
 	defer st.auditMu.Unlock()
@@ -728,7 +728,6 @@ func (st *outboundMemoryStore) ClaimSend(_ context.Context, id, _, _ string) (st
 	}
 	return before, nil
 }
-
 func (st *outboundMemoryStore) SendState(_ context.Context, id string) (string, error) {
 	st.auditMu.Lock()
 	defer st.auditMu.Unlock()
@@ -753,7 +752,7 @@ func (st *outboundMemoryStore) SettleSend(_ context.Context, id, state string) e
 }
 
 func (st *outboundMemoryStore) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
-	var before StandingAuthorizations
+	var before standing.StandingAuthorizations
 	_, err := st.Setting(ctx, key, &before)
 	if err != nil || before.Revision != revision {
 		return false, err

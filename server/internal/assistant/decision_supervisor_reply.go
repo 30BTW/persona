@@ -16,7 +16,7 @@ import (
 
 // supervisorDecisionSpoke handles an owner message written in a supervisor / direction
 // conversation itself. The Agent-chat path (agentDecisionSpoke) anchors on the to-do's worker
-// session via activeTodoOf, which a supervisor conversation never is; this is the reverse
+// session via ActiveTodoOf, which a supervisor conversation never is; this is the reverse
 // lookup: the open needs_user to-dos supervised by the conversation the owner wrote in.
 //
 // An exact option label settles the single to-do it uniquely matches, but only once the hub says the message was
@@ -86,7 +86,7 @@ func relevantSupervisorTodos(text string, candidates []Todo, views []ownerwords.
 
 // supervisedDecisionCandidates returns the open to-dos that conversation supervisorID
 // supervises and whose decide ask is still waiting, as the caller's snapshot reads them. A
-// supervisor conversation is never an active worker session, so activeTodoOf cannot find these;
+// supervisor conversation is never an active worker session, so ActiveTodoOf cannot find these;
 // the Supervision.Supervisor relationship is the reverse index.
 func (s *Service) supervisedDecisionCandidates(supervisorID string) []Todo {
 	s.todos.mu.RLock()

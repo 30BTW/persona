@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/proto"
 	"reflect"
@@ -111,7 +112,7 @@ func (s *Service) ownerOnRecord(ctx context.Context, t Todo) string {
 			}
 		}
 	}
-	if all, err := s.standingAuthorizations(ctx); err == nil {
+	if all, err := standing.Read(ctx, s); err == nil {
 		for _, a := range all.Authorizations {
 			b.WriteString("\n" + strings.Join(a.Actions, " ") + "\n" + a.Quote)
 		}

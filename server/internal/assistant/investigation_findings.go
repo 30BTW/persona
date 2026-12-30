@@ -159,7 +159,7 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 	var version uint64
 	var blocked error
 	_, _, err := s.updateSupervisionGuardedAt(ctx, t.ID, now, func(cur Todo) bool {
-		if cur.closedForGood() || s.activeTodoOf(worker.MachineID, worker.SessionID) != cur.ID {
+		if cur.closedForGood() || s.ActiveTodoOf(worker.MachineID, worker.SessionID) != cur.ID {
 			blocked = errors.New("the task is no longer open for this reporting Agent")
 			return false
 		}

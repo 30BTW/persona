@@ -23,7 +23,7 @@ func (s *Service) waitOwnedQuestionReady(ctx context.Context, ix proto.Interacti
 			return proto.Resolution{}, fmt.Errorf("read owned question outcome: %w", err)
 		}
 		if status != "" && status != "pending" {
-			s.finishInteraction(ix.ID)
+			s.FinishInteraction(ix.ID)
 			if kept != nil && (status == "resolved" || status == "cancelled" && kept.Cancel) {
 				return *kept, nil
 			}

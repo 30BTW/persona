@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"slices"
 	"strings"
 	"testing"
@@ -15,16 +16,35 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func communicationFixture(t *testing.T) (*inboxHub, *outboundMemoryStore, *stubSenderConnector, StandingAuthorization) {
+func communicationDelegatedMessage(t *testing.T, channel, identity string, expiresAt time.Time) *standing.MessageAuthorization {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"channel": channel, "identity": identity, "scenario": "assistant_message",
+		"delegation": map[string]any{
+			"machine_id": "server", "session_id": "s1", "recipients": []string{"oc_example_dm"},
+			"topic": "Example task status", "expires_at": expiresAt,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var message standing.MessageAuthorization
+	if err := json.Unmarshal(raw, &message); err != nil {
+		t.Fatal(err)
+	}
+	return &message
+}
+
+func communicationFixture(t *testing.T) (*inboxHub, *outboundMemoryStore, *stubSenderConnector, standing.StandingAuthorization) {
 	t.Helper()
 	h, st, _, _ := outboundTestHub(t)
 	now := time.Now().UTC().Add(-time.Minute)
-	g := StandingAuthorization{ID: "sa_agent", Actions: []string{"send"}, Conditions: []string{}, Quote: "Allow this Agent to discuss the example task with this recipient for one hour.", Source: "owner conversation", GrantedAt: now, Reversible: true,
-		Messages: &MessageAuthorization{Channel: "larkcli", Identity: "user", Scenario: "assistant_message", Delegation: &agentCommunicationScope{MachineID: "server", SessionID: "s1", Recipients: []string{"oc_example_dm"}, Topic: "Example task status", ExpiresAt: now.Add(time.Hour)}}}
-	if err := st.PutSetting(t.Context(), agentCommunicationKey, true); err != nil {
+	g := standing.StandingAuthorization{ID: "sa_agent", Actions: []string{"send"}, Conditions: []string{}, Quote: "Allow this Agent to discuss the example task with this recipient for one hour.", Source: "owner conversation", GrantedAt: now, Reversible: true,
+		Messages: communicationDelegatedMessage(t, "larkcli", "user", now.Add(time.Hour))}
+	if err := st.PutSetting(t.Context(), standing.CommunicationKey, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{g}}); err != nil {
+	if err := st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 1, Authorizations: []standing.StandingAuthorization{g}}); err != nil {
 		t.Fatal(err)
 	}
 	c := &stubSenderConnector{id: "larkcli", name: "Example messaging", prepareFn: func(_ context.Context, r connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
@@ -80,7 +100,7 @@ func TestAgentCommunicationRejectsOutsideRecipient(t *testing.T) {
 func TestAgentCommunicationRejectsExpired(t *testing.T) {
 	h, st, c, g := communicationFixture(t)
 	g.Messages.Delegation.ExpiresAt = time.Now().Add(-time.Second)
-	_ = st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{g}})
+	_ = st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{g}})
 	_, err := communicationSend(t, h, "oc_example_dm", "expired")
 	if err == nil || !strings.Contains(err.Error(), "expired") || len(c.sentList()) != 0 {
 		t.Fatalf("err=%v sent=%d", err, len(c.sentList()))
@@ -92,13 +112,10 @@ func TestAgentCommunicationRejectsRevoked(t *testing.T) {
 	if _, err := communicationSend(t, h, "oc_example_dm", "before-revoke"); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.standingMu.Lock()
-	err := h.Service.saveStandingAuthorizations(t.Context(), 1, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{}})
-	h.Service.standingMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	if w := serve(h.Service, "DELETE", "/api/v1/assistant/standing-authorizations/sa_agent", ""); w.Code != 200 {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}
-	_, err = communicationSend(t, h, "oc_example_dm", "after-revoke")
+	_, err := communicationSend(t, h, "oc_example_dm", "after-revoke")
 	if err == nil || !strings.Contains(err.Error(), "revoked") || len(c.sentList()) != 1 {
 		t.Fatalf("err=%v sent=%d", err, len(c.sentList()))
 	}
@@ -109,16 +126,16 @@ func TestAgentCommunicationRejectsRevoked(t *testing.T) {
 
 func TestAgentCommunicationDefaultOffAndCallerIsolation(t *testing.T) {
 	h, st, c, _ := communicationFixture(t)
-	if _, err := st.TakeSetting(t.Context(), agentCommunicationKey, new(bool)); err != nil {
+	if _, err := st.TakeSetting(t.Context(), standing.CommunicationKey, new(bool)); err != nil {
 		t.Fatal(err)
 	}
-	if enabled, err := h.Service.agentCommunicationEnabled(t.Context()); err != nil || enabled {
+	if enabled, err := standing.Enabled(t.Context(), h.Service); err != nil || enabled {
 		t.Fatalf("default=%v err=%v", enabled, err)
 	}
 	if _, err := communicationSend(t, h, "oc_example_dm", "disabled"); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("err=%v", err)
 	}
-	_ = st.PutSetting(t.Context(), agentCommunicationKey, true)
+	_ = st.PutSetting(t.Context(), standing.CommunicationKey, true)
 	_, err := h.Service.toolAgentCommunication(t.Context(), "server", "other", standingJSON(t, map[string]any{"action": "send", "authorization_id": "sa_agent", "target": "oc_example_dm", "text": "Example update.", "idempotency_key": "other"}))
 	if err == nil || !strings.Contains(err.Error(), "another Agent") || len(c.sentList()) != 0 {
 		t.Fatalf("err=%v sent=%d", err, len(c.sentList()))
@@ -147,27 +164,27 @@ func TestAgentCommunicationAuditFailureAndGroupDefaultDeny(t *testing.T) {
 func TestAgentCommunicationSwitchRequiresOwnerAndPersistsBoolean(t *testing.T) {
 	database := taskRecoveryDatabase(t)
 	s, _ := newTaskServiceOn(t, database)
-	if enabled, err := s.agentCommunicationEnabled(t.Context()); err != nil || enabled {
+	if enabled, err := standing.Enabled(t.Context(), s); err != nil || enabled {
 		t.Fatalf("default=%v err=%v", enabled, err)
 	}
 	card := postOutboundSettingsCard(t, s, `{"agent_communication":true}`)
 	if w := answerOutboundSettingsCard(s, card.ID, false, `{"allow":true}`); w.Code != 403 {
 		t.Fatalf("non-owner=%d %s", w.Code, w.Body)
 	}
-	if enabled, _ := s.agentCommunicationEnabled(t.Context()); enabled {
+	if enabled, _ := standing.Enabled(t.Context(), s); enabled {
 		t.Fatal("enabled before owner confirmation")
 	}
 	if w := answerOutboundSettingsCard(s, card.ID, true, `{"allow":true}`); w.Code != 200 {
 		t.Fatalf("owner=%d %s", w.Code, w.Body)
 	}
-	if enabled, err := s.agentCommunicationEnabled(t.Context()); err != nil || !enabled {
+	if enabled, err := standing.Enabled(t.Context(), s); err != nil || !enabled {
 		t.Fatalf("enabled=%v err=%v", enabled, err)
 	}
 	card = postOutboundSettingsCard(t, s, `{"agent_communication":false}`)
 	if w := answerOutboundSettingsCard(s, card.ID, true, `{"allow":true}`); w.Code != 200 {
 		t.Fatalf("disable=%d %s", w.Code, w.Body)
 	}
-	if enabled, err := s.agentCommunicationEnabled(t.Context()); err != nil || enabled {
+	if enabled, err := standing.Enabled(t.Context(), s); err != nil || enabled {
 		t.Fatalf("disabled=%v err=%v", enabled, err)
 	}
 }
@@ -175,7 +192,7 @@ func TestAgentCommunicationSwitchRequiresOwnerAndPersistsBoolean(t *testing.T) {
 func TestAgentCommunicationUnchangedSwitchNeedsNoApproval(t *testing.T) {
 	h, st, _, _ := communicationFixture(t)
 	for _, value := range []bool{true, false} {
-		if err := st.PutSetting(t.Context(), agentCommunicationKey, value); err != nil {
+		if err := st.PutSetting(t.Context(), standing.CommunicationKey, value); err != nil {
 			t.Fatal(err)
 		}
 		change, err := h.Service.setAgentCommunication(t.Context(), standingJSON(t, value))
@@ -205,7 +222,7 @@ func TestAgentCommunicationTaskCompletionAndEveryoneDeny(t *testing.T) {
 		h.Service.todos.activeBySession[[2]string{"server", "s1"}] = "todo_example"
 		h.Service.todos.mu.Unlock()
 		g.Messages.Delegation.TodoID = "todo_example"
-		_ = st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{g}})
+		_ = st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{g}})
 		if _, err := communicationSend(t, h, "oc_example_dm", "task-active"); err != nil || len(c.sentList()) != 1 {
 			t.Fatalf("active task: err=%v sent=%d", err, len(c.sentList()))
 		}
@@ -231,7 +248,7 @@ func TestAgentCommunicationTaskCompletionAndEveryoneDeny(t *testing.T) {
 		h.Service.todos.activeBySession[[2]string{"server", "s1"}] = "todo_other"
 		h.Service.todos.mu.Unlock()
 		g.Messages.Delegation.TodoID = "todo_example"
-		_ = st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{g}})
+		_ = st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{g}})
 		if _, err := communicationSend(t, h, "oc_example_dm", "task-detached"); err == nil || !strings.Contains(err.Error(), "no longer attached") || len(c.sentList()) != 0 {
 			t.Fatalf("err=%v sent=%d", err, len(c.sentList()))
 		}
@@ -255,7 +272,7 @@ func TestAgentCommunicationReadOnlyNewMessagesAndRechecksRevocation(t *testing.T
 			h.f.answerApp(AppInbox, assistantwire.InboxConfigMethod, func(json.RawMessage) (any, error) { return assistantwire.InboxConfig{}, nil })
 			h.f.answerApp(AppInbox, assistantwire.InboxThreadPage, func(json.RawMessage) (any, error) {
 				if revoke {
-					_ = st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{}})
+					_ = st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{}})
 				}
 				return connectorwire.ThreadPage{Chat: connectorwire.ThreadChat{ID: "oc_example_dm", Kind: "dm", Name: "Private chat", Body: "side-panel secret", URL: "https://chat.example/private"}, Before: "older-cursor", Messages: []connectorwire.ThreadMessage{
 					{ID: "old", Text: "Old text", At: g.GrantedAt.Add(-time.Second)},
@@ -281,7 +298,7 @@ func TestAgentCommunicationFinalCheckAfterPrepare(t *testing.T) {
 	original := c.prepareFn
 	c.prepareFn = func(ctx context.Context, r connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
 		out, err := original(ctx, r)
-		_ = st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{}})
+		_ = st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{}})
 		return out, err
 	}
 	if _, err := communicationSend(t, h, "oc_example_dm", "revoked-in-prepare"); err == nil || !strings.Contains(err.Error(), "revoked") || len(c.sentList()) != 0 {
@@ -291,7 +308,7 @@ func TestAgentCommunicationFinalCheckAfterPrepare(t *testing.T) {
 
 func TestAgentCommunicationCannotIssueItsOwnGrant(t *testing.T) {
 	h, _, _, _ := communicationFixture(t)
-	for _, key := range []string{standingAuthorizationsKey, agentCommunicationKey} {
+	for _, key := range []string{standing.Key, standing.CommunicationKey} {
 		if err := h.Service.checkPersonaSettingLocation(t.Context(), ToolCall{MachineID: "server", SessionID: "s1"}, personaSettingsInput{Key: key, Action: "set"}); err == nil {
 			t.Fatalf("Agent may set %s", key)
 		}
@@ -315,11 +332,11 @@ func TestAgentCommunicationRechecksAfterAudit(t *testing.T) {
 				switch change {
 				case "expired":
 					g.Messages.Delegation.ExpiresAt = time.Now().Add(-time.Second)
-					return st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{g}})
+					return st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{g}})
 				case "revoked":
-					return st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{}})
+					return st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{}})
 				default:
-					return st.PutSetting(t.Context(), agentCommunicationKey, false)
+					return st.PutSetting(t.Context(), standing.CommunicationKey, false)
 				}
 			}
 			h.Service.setStore(func() Store { return st })
@@ -361,7 +378,7 @@ func TestAgentCommunicationReadRechecksAfterVisibility(t *testing.T) {
 	})
 	h.f.answerApp(AppInbox, assistantwire.InboxConfigMethod, func(json.RawMessage) (any, error) {
 		g.Messages.Delegation.ExpiresAt = time.Now().Add(-time.Second)
-		err := st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{g}})
+		err := st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{g}})
 		return assistantwire.InboxConfig{}, err
 	})
 	out, err := h.Service.toolAgentCommunication(t.Context(), "server", "s1", standingJSON(t, map[string]any{"action": "read", "authorization_id": "sa_agent", "target": "oc_example_dm"}))
@@ -382,7 +399,7 @@ func TestAgentCommunicationUserRecipientCanonicalDM(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, st, c, g := communicationFixture(t)
 			g.Messages.Delegation.Recipients = []string{"100001"}
-			if err := st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2, Authorizations: []StandingAuthorization{g}}); err != nil {
+			if err := st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 2, Authorizations: []standing.StandingAuthorization{g}}); err != nil {
 				t.Fatal(err)
 			}
 			c.prepareFn = func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
@@ -408,47 +425,5 @@ func TestAgentCommunicationUserRecipientCanonicalDM(t *testing.T) {
 				t.Fatalf("audit=%+v", st.audit)
 			}
 		})
-	}
-}
-
-func TestAgentCommunicationDelegationScopeAndLegacyTarget(t *testing.T) {
-	now := time.Now().UTC()
-	for _, target := range []string{"", agentCommunicationLegacyTarget} {
-		g := StandingAuthorization{ID: "sa_agent", Actions: []string{"send"}, Conditions: []string{}, Quote: "owner scope", Source: "owner", GrantedAt: now, Reversible: true,
-			Messages: &MessageAuthorization{Channel: "larkcli", Target: target, Scenario: "assistant_message", Identity: "bot", Delegation: &agentCommunicationScope{
-				MachineID: "server", SessionID: "s1", Recipients: []string{"oc_exact"}, Topic: "example", ExpiresAt: now.Add(time.Hour),
-			}}}
-		stored := StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{g}}
-		if err := checkStandingGrant(g); err != nil {
-			t.Fatalf("target=%q: %v", target, err)
-		}
-		if ruleMessageCovered(stored, MessageAuthorization{Channel: "larkcli", Target: "oc_other", Scenario: "assistant_message", Identity: "bot"}) {
-			t.Fatalf("target=%q: narrow delegation covered a general rule", target)
-		}
-	}
-	g := StandingAuthorization{ID: "sa_agent", Actions: []string{"send"}, Conditions: []string{}, Quote: "owner scope", Source: "owner", GrantedAt: now, Reversible: true,
-		Messages: &MessageAuthorization{Channel: "larkcli", Scenario: "assistant_message", Identity: "user", Delegation: &agentCommunicationScope{
-			MachineID: "server", SessionID: "s1", Recipients: []string{"oc_exact"}, Topic: "example", ExpiresAt: now.Add(time.Hour),
-		}}}
-	before := StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{g}}
-	after, err := prepareStandingChange(before, before, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(after.Authorizations) != 1 || after.Authorizations[0].ID != g.ID || after.Authorizations[0].Messages.Target != agentCommunicationLegacyTarget {
-		t.Fatalf("unexpected normalized grant: %+v", after.Authorizations)
-	}
-	// The old reader's validation is exactly validMessageChat: neither the reserved value nor an empty target may be
-	// interpreted as a valid exact chat. Empty was its explicit all-chats wildcard, hence the reserved non-oc_ value.
-	if validMessageChat(agentCommunicationLegacyTarget) {
-		t.Fatal("legacy reader would accept the delegation target as an exact chat")
-	}
-	bad := before
-	bad.Authorizations = []StandingAuthorization{g}
-	bad.Authorizations[0].ID = ""
-	bad.Authorizations[0].GrantedAt = time.Time{}
-	bad.Authorizations[0].Messages.Target = "oc_other_recipient"
-	if _, err := prepareStandingChange(before, bad, now); err == nil {
-		t.Fatal("an arbitrary delegation target was silently normalized")
 	}
 }

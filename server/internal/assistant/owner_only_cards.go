@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"net/http"
 	"strings"
 	"time"
@@ -27,12 +28,12 @@ func ownerOnlyApproval() ownerOnlyCard  { return newOwnerOnlyCard(ownercard.Only
 func (c ownerOnlyCard) ownerOnly() bool { return c.reason != "" }
 
 func ownerOnlyCardOf(ix proto.Interaction) ownerOnlyCard {
-	return newOwnerOnlyCard(ownercard.ClassifyOnly(ix, ownerSettingsCardID(ix.ID), extmgr.UIConfirmTool))
+	return newOwnerOnlyCard(ownercard.ClassifyOnly(ix, approvaldurable.OwnerCardID(ix.ID), extmgr.UIConfirmTool))
 }
 
 // extensionAnswerRefused says whether an extension's answer may not settle card ix, and why.
 func extensionAnswerRefused(ix proto.Interaction, r proto.Resolution) ownerOnlyCard {
-	return newOwnerOnlyCard(ownercard.ExtensionAnswerRefused(ix, r, ownerSettingsCardID(ix.ID), extmgr.UIConfirmTool))
+	return newOwnerOnlyCard(ownercard.ExtensionAnswerRefused(ix, r, approvaldurable.OwnerCardID(ix.ID), extmgr.UIConfirmTool))
 }
 
 // ownerOnlyReanswer is reanswerFor's refusal of an extension's changed answer to owner-only card ix.

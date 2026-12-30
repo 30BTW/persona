@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"strings"
 	"time"
 
@@ -27,11 +28,7 @@ const (
 // A timeout logs and fails open so slow screening never deadlocks sends; a var so tests can shorten it.
 var outboundPrivacyTimeout = 30 * time.Second
 
-func validOutboundPrivacyMode(mode string) bool {
-	return outboundtext.ValidOutboundPrivacyMode(mode)
-}
-
-func (s *Service) outboundPrivacyMode(ctx context.Context) (string, error) {
+func (s *Service) OutboundPrivacyMode(ctx context.Context) (string, error) {
 	mode := privacyCombined
 	if st := s.store(); st != nil {
 		if _, err := st.Setting(ctx, outboundPrivacyKey, &mode); err != nil {
@@ -49,7 +46,7 @@ func (s *Service) setOutboundPrivacy(ctx context.Context, raw json.RawMessage) (
 	if json.Unmarshal(raw, &mode) != nil || !outboundtext.ValidOutboundPrivacyMode(mode) {
 		return nil, errors.New("outbound privacy mode must be off, rules_only, model_only or rules_and_model")
 	}
-	before, err := s.outboundPrivacyMode(ctx)
+	before, err := s.OutboundPrivacyMode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +55,7 @@ func (s *Service) setOutboundPrivacy(ctx context.Context, raw json.RawMessage) (
 	}
 	return &ownChange{
 		decisionClass: proto.DecisionOwnerKnows,
-		cardText:      func(l i18n.Lang) string { return outboundPrivacyChange(l, before, mode) },
+		cardText:      func(l i18n.Lang) string { return standing.PrivacyChange(l, before, mode) },
 		apply: func(ctx context.Context) (string, error) {
 			if st := s.store(); st != nil {
 				return mode, st.PutSetting(ctx, outboundPrivacyKey, mode)
@@ -68,16 +65,10 @@ func (s *Service) setOutboundPrivacy(ctx context.Context, raw json.RawMessage) (
 	}, nil
 }
 
-func outboundPrivacyChange(l i18n.Lang, before, after string) string {
-	return i18n.T(l, "assistant-outbound.privacy_change", i18n.Args{
-		"before": i18n.T(l, "assistant-outbound."+before), "after": i18n.T(l, "assistant-outbound."+after),
-	})
-}
-
 // outboundPrivacyNeedsOwner is a content screen for sends that already have an
 // authorization. It can require current owner consent, never grant permission to send.
 func (s *Service) outboundPrivacyNeedsOwner(ctx context.Context, text string) (confirm bool) {
-	mode, err := s.outboundPrivacyMode(ctx)
+	mode, err := s.OutboundPrivacyMode(ctx)
 	result := "settings_unavailable"
 	defer func() {
 		s.logf("outbound privacy: mode=%s result=%s owner_confirmation=%t", mode, result, confirm)

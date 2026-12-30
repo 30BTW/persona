@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -345,9 +346,9 @@ func newGuidedPgService(t *testing.T, st *guidedPgStore, hub *guidedPgHub) *assi
 	return s
 }
 
-func seedStandingRow(t *testing.T, st *guidedPgStore, rev int64, grants ...assistant.StandingAuthorization) {
+func seedStandingRow(t *testing.T, st *guidedPgStore, rev int64, grants ...standing.StandingAuthorization) {
 	t.Helper()
-	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
+	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
 		Revision:       rev,
 		Authorizations: grants,
 	}); err != nil {
@@ -413,7 +414,7 @@ func TestGuidedRevokingLastStandingAuthDoesNotBlockUnrelatedDirsPostgres(t *test
 		}
 		return proto.RepositoryIdentity{}, errors.New("unknown path")
 	}
-	grant := assistant.StandingAuthorization{
+	grant := standing.StandingAuthorization{
 		ID: "sa_last", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge after green CI", Source: "Main", Reversible: true,
 	}
@@ -448,9 +449,9 @@ func TestGuidedRevokingLastStandingAuthDoesNotBlockUnrelatedDirsPostgres(t *test
 	// Revoking a message-only last grant must also leave all directories auto-startable.
 	stMsg, _ := openGuidedPgStore(t)
 	hubMsg := newGuidedPgHub()
-	msgGrant := assistant.StandingAuthorization{
+	msgGrant := standing.StandingAuthorization{
 		ID: "sa_msg", Actions: []string{"send"}, Conditions: []string{}, Quote: "Send status", Source: "Main", Reversible: true,
-		Messages: &assistant.MessageAuthorization{Channel: "lark", Target: "oc_123"},
+		Messages: &standing.MessageAuthorization{Channel: "lark", Target: "oc_123"},
 	}
 	seedStandingRow(t, stMsg, 1, msgGrant)
 	sMsg := newGuidedPgService(t, stMsg, hubMsg)
@@ -472,7 +473,7 @@ func TestGuidedActiveStandingAuthStillAllowsAuditedAutoStartPostgres(t *testing.
 	hub.gitStatus = func(machine, cwd string) (proto.RepositoryIdentity, error) {
 		return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: "/code/app", CommonDir: "/code/app/.git"}, nil
 	}
-	grant := assistant.StandingAuthorization{
+	grant := standing.StandingAuthorization{
 		ID: "sa_active", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{"CI green"}, Quote: "Merge after CI", Source: "Main", Reversible: true,
 	}
@@ -513,7 +514,7 @@ func TestGuidedRevokedTargetAndTerminalIntentBlockAllReleasePathsPostgres(t *tes
 		}
 		return proto.RepositoryIdentity{}, errors.New("unknown")
 	}
-	grant := assistant.StandingAuthorization{
+	grant := standing.StandingAuthorization{
 		ID: "sa_rev", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge", Source: "Main", Reversible: true,
 	}
@@ -563,11 +564,11 @@ func TestGuidedStandingRevocationAtomicWriteAndConsistentReadPostgres(t *testing
 	hub.gitStatus = func(machine, cwd string) (proto.RepositoryIdentity, error) {
 		return proto.RepositoryIdentity{Version: 1, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 	}
-	g1 := assistant.StandingAuthorization{
+	g1 := standing.StandingAuthorization{
 		ID: "sa_app", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 	}
-	g2 := assistant.StandingAuthorization{
+	g2 := standing.StandingAuthorization{
 		ID: "sa_other", MachineID: "box", Directory: "/code/other",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true,
 	}
@@ -581,7 +582,7 @@ func TestGuidedStandingRevocationAtomicWriteAndConsistentReadPostgres(t *testing
 	if w := deleteStandingHTTP(t, s, g1.ID); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("DELETE with failed write returned %d %s, want 503", w.Code, w.Body)
 	}
-	var saved assistant.StandingAuthorizations
+	var saved standing.StandingAuthorizations
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved); err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +597,7 @@ func TestGuidedStandingRevocationAtomicWriteAndConsistentReadPostgres(t *testing
 	if w := deleteStandingHTTP(t, s, g1.ID); w.Code != http.StatusOK {
 		t.Fatalf("DELETE after recovery = %d %s", w.Code, w.Body)
 	}
-	saved = assistant.StandingAuthorizations{}
+	saved = standing.StandingAuthorizations{}
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved); err != nil {
 		t.Fatal(err)
 	}
@@ -655,7 +656,7 @@ func TestGuidedStandingRevocationAtomicWriteAndConsistentReadPostgres(t *testing
 	if err != nil || len(plans) != 1 || plans[0].State != "open" {
 		t.Fatalf("expected plan to remain open in Postgres after DELETE race, err=%v plans=%+v", err, plans)
 	}
-	saved2 := assistant.StandingAuthorizations{}
+	saved2 := standing.StandingAuthorizations{}
 	if _, err := st2.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved2); err != nil {
 		t.Fatal(err)
 	}
@@ -685,7 +686,7 @@ func TestGuidedRevocationThreeStateAndAllRepoPathsPostgres(t *testing.T) {
 			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: false, NonRepoVerified: true, Cwd: cwd}, nil
 		}
 	}
-	grant := assistant.StandingAuthorization{
+	grant := standing.StandingAuthorization{
 		ID: "sa_app", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 	}
@@ -923,7 +924,7 @@ func TestGuidedAllAutoStartEntriesEnforceRevocationAndTerminalGatePostgres(t *te
 			}
 		}
 
-		gRev := assistant.StandingAuthorization{
+		gRev := standing.StandingAuthorization{
 			ID: "sa_second", MachineID: "box", Directory: "/code/second",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge second", Source: "Main", Reversible: true,
 		}
@@ -965,7 +966,7 @@ func TestGuidedAllAutoStartEntriesEnforceRevocationAndTerminalGatePostgres(t *te
 		hub.workspaceResFn = func(machine, p string) (proto.Workspace, error) {
 			return proto.Workspace{ID: p, Cwd: p, Available: true}, nil
 		}
-		gRev := assistant.StandingAuthorization{
+		gRev := standing.StandingAuthorization{
 			ID: "sa_repo", MachineID: "box", Directory: "/home/example/repo",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge repo", Source: "Main", Reversible: true,
 		}
@@ -1164,7 +1165,7 @@ func TestGuidedActualLaunchWorktreePathRecheckedPostgres(t *testing.T) {
 		return nil
 	}
 
-	gRev := assistant.StandingAuthorization{
+	gRev := standing.StandingAuthorization{
 		ID: "sa_engine", MachineID: "box", Directory: "/engine/actual-checkout",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge engine checkout", Source: "Main", Reversible: true,
 	}
@@ -1515,7 +1516,7 @@ func TestGuidedSameEditStandingReplacementNoFalseRevocationPostgres(t *testing.T
 	hub.gitStatus = func(machine, cwd string) (proto.RepositoryIdentity, error) {
 		return proto.RepositoryIdentity{Version: 1, IsRepo: true, Cwd: cwd, Root: "/code/example", CommonDir: "/code/example/.git"}, nil
 	}
-	g1 := assistant.StandingAuthorization{
+	g1 := standing.StandingAuthorization{
 		ID: "sa_ex1", MachineID: "box", Directory: "/code/example",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Original quote", Source: "Main", Reversible: true,
 	}
@@ -1540,7 +1541,7 @@ func TestGuidedSameEditStandingReplacementNoFalseRevocationPostgres(t *testing.T
 	if res.IsError || !sawCard {
 		t.Fatalf("same-edit replacement failed: sawCard=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 	}
-	var saved assistant.StandingAuthorizations
+	var saved standing.StandingAuthorizations
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved); err != nil {
 		t.Fatal(err)
 	}
@@ -1571,7 +1572,7 @@ func TestGuidedSameEditStandingReplacementNoFalseRevocationPostgres(t *testing.T
 	if res.IsError || !sawCard {
 		t.Fatalf("narrowing replacement failed: sawCard=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 	}
-	saved = assistant.StandingAuthorizations{}
+	saved = standing.StandingAuthorizations{}
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved); err != nil {
 		t.Fatal(err)
 	}
@@ -1599,13 +1600,13 @@ func TestGuidedStandingRevocationHistoryBoundedPostgres(t *testing.T) {
 		}
 		revoked = append(revoked, sc)
 	}
-	active := assistant.StandingAuthorization{
+	active := standing.StandingAuthorization{
 		ID: "sa_active_cap", MachineID: "box", Directory: "/code/active-cap",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Active at cap", Source: "Main", Reversible: true,
 	}
-	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
+	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
 		Revision:       10,
-		Authorizations: []assistant.StandingAuthorization{active},
+		Authorizations: []standing.StandingAuthorization{active},
 		RevokedScopes:  revoked,
 	}); err != nil {
 		t.Fatal(err)
@@ -1637,7 +1638,7 @@ func TestGuidedStandingRevocationHistoryBoundedPostgres(t *testing.T) {
 	if w := deleteStandingHTTP(t, s, active.ID); w.Code != http.StatusOK {
 		t.Fatalf("DELETE active grant at capacity failed: %d %s", w.Code, w.Body)
 	}
-	var afterDel assistant.StandingAuthorizations
+	var afterDel standing.StandingAuthorizations
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &afterDel); err != nil {
 		t.Fatal(err)
 	}
@@ -1661,7 +1662,7 @@ func TestGuidedStandingRevocationHistoryBoundedPostgres(t *testing.T) {
 	if clearRes.IsError || !sawCard {
 		t.Fatalf("owner clear_revoked_scopes failed: sawCard=%v err=%v text=%s", sawCard, clearRes.IsError, toolText(clearRes))
 	}
-	var afterClear assistant.StandingAuthorizations
+	var afterClear standing.StandingAuthorizations
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &afterClear); err != nil {
 		t.Fatal(err)
 	}

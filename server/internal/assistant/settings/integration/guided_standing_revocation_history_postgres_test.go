@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -47,9 +48,9 @@ func histOpenPlans(t *testing.T, database *db.DB, conv string) []db.TaskPlanRow 
 	return out
 }
 
-func histStanding(t *testing.T, st *guidedPgStore) (assistant.StandingAuthorizations, string) {
+func histStanding(t *testing.T, st *guidedPgStore) (standing.StandingAuthorizations, string) {
 	t.Helper()
-	var cur assistant.StandingAuthorizations
+	var cur standing.StandingAuthorizations
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur); err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +58,8 @@ func histStanding(t *testing.T, st *guidedPgStore) (assistant.StandingAuthorizat
 	return cur, string(raw)
 }
 
-func histGrant(id, dir string) assistant.StandingAuthorization {
-	return assistant.StandingAuthorization{ID: id, MachineID: "box", Directory: dir, Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true}
+func histGrant(id, dir string) standing.StandingAuthorization {
+	return standing.StandingAuthorization{ID: id, MachineID: "box", Directory: dir, Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true}
 }
 
 func histPlan(t *testing.T, s *assistant.Service, title, cwd string) (cardless, held bool, text string) {
@@ -134,8 +135,8 @@ func TestGuidedNestedRepoInsideRevokedDirAfterCompactionPostgres(t *testing.T) {
 					t.Fatalf("could not land just over the cap (over by %d)", over)
 				}
 			}
-			if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
-				Revision: 1, Authorizations: []assistant.StandingAuthorization{histGrant("sa_app", "/code/app")}, RevokedScopes: fillers,
+			if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
+				Revision: 1, Authorizations: []standing.StandingAuthorization{histGrant("sa_app", "/code/app")}, RevokedScopes: fillers,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +193,7 @@ func TestGuidedFallbackMarkerResealsOnLaterRevocationPostgres(t *testing.T) {
 			if mode != "control_identityless_entry" {
 				seed = `[{"machine_id":"box","directory":"*","overflowed":true,"machine_fallback":true}]`
 			}
-			if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", map[string]any{"revision": 1, "authorizations": []assistant.StandingAuthorization{histGrant("sa_x", "/code/x")}, "revoked_scopes": json.RawMessage(seed)}); err != nil {
+			if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", map[string]any{"revision": 1, "authorizations": []standing.StandingAuthorization{histGrant("sa_x", "/code/x")}, "revoked_scopes": json.RawMessage(seed)}); err != nil {
 				t.Fatal(err)
 			}
 			if _, held, text := histPlan(t, s, "X", "/code/x"); !held {
@@ -262,8 +263,8 @@ func TestGuidedUpgradeBaseTwoSlotHistoryPostgres(t *testing.T) {
 			entries = append(entries, fmt.Sprintf(`{"machine_id":"box","directory":"/code/%02d","resolved_cwd":%q,"common_dir_hash":%q,"is_repo":true,"has_identity":true}`, i, p, histCommonDirHash(t, p+"/.git")))
 		}
 	}
-	other := assistant.StandingAuthorization{ID: "sa_other", MachineID: "box2", Directory: "/code/other", Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true}
-	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", map[string]any{"revision": 1, "authorizations": []assistant.StandingAuthorization{other}, "revoked_scopes": json.RawMessage("[" + strings.Join(entries, ",") + "]")}); err != nil {
+	other := standing.StandingAuthorization{ID: "sa_other", MachineID: "box2", Directory: "/code/other", Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true}
+	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", map[string]any{"revision": 1, "authorizations": []standing.StandingAuthorization{other}, "revoked_scopes": json.RawMessage("[" + strings.Join(entries, ",") + "]")}); err != nil {
 		t.Fatal(err)
 	}
 	if w := deleteStandingHTTP(t, s, "sa_other"); w.Code != http.StatusOK {
@@ -526,8 +527,8 @@ func plainUtKeyAcrossRevocation(t *testing.T, targetCwd string, cardAfter bool) 
 	oldScope, _ := cardpolicy.NewRevokedScope("box", "/code/old", &oldID)
 	grant := histGrant("sa_app", "/code/app")
 	grant.Identity = &appID
-	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
-		Revision: 1, Authorizations: []assistant.StandingAuthorization{grant}, RevokedScopes: []cardpolicy.RevokedScope{oldScope},
+	if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
+		Revision: 1, Authorizations: []standing.StandingAuthorization{grant}, RevokedScopes: []cardpolicy.RevokedScope{oldScope},
 	}); err != nil {
 		t.Fatal(err)
 	}

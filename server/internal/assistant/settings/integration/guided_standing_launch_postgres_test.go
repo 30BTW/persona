@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -138,11 +139,11 @@ func TestGuidedInlineRetryRechecksRevocationAndRebuildsPromptPostgres(t *testing
 			Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git",
 		}, nil
 	}
-	gA := assistant.StandingAuthorization{
+	gA := standing.StandingAuthorization{
 		ID: "sa_a", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 	}
-	gB := assistant.StandingAuthorization{
+	gB := standing.StandingAuthorization{
 		ID: "sa_b", MachineID: "box", Directory: "/code/other",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true,
 	}
@@ -259,11 +260,11 @@ func TestGuidedLateLaunchRaceAndDurableHoldCardPostgres(t *testing.T) {
 		}, nil
 	}
 
-	gA := assistant.StandingAuthorization{
+	gA := standing.StandingAuthorization{
 		ID: "sa_engine_race", MachineID: "box", Directory: "/engine/actual-checkout",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge engine checkout", Source: "Main", Reversible: true,
 	}
-	gB := assistant.StandingAuthorization{
+	gB := standing.StandingAuthorization{
 		ID: "sa_other_race", MachineID: "box", Directory: "/code/other",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true,
 	}
@@ -404,9 +405,9 @@ func TestGuidedMissingRegistryRowSerializesWithAdmissionPostgres(t *testing.T) {
 	// Attempt to insert rev 1 via CompareSetting while admission holds the shared key lock.
 	writeDone := make(chan error, 1)
 	go func() {
-		ok, cerr := st.CompareSetting(ctx, "assistant.standing_authorizations", 0, assistant.StandingAuthorizations{
+		ok, cerr := st.CompareSetting(ctx, "assistant.standing_authorizations", 0, standing.StandingAuthorizations{
 			Revision: 1,
-			Authorizations: []assistant.StandingAuthorization{{
+			Authorizations: []standing.StandingAuthorization{{
 				ID: "sa_init", MachineID: "box", Directory: "/code/app",
 				Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge", Source: "Main", Reversible: true,
 			}},
@@ -481,11 +482,11 @@ func TestGuidedReusedWaitingCardSurvivesStandingHoldPostgres(t *testing.T) {
 		}, nil
 	}
 
-	gA := assistant.StandingAuthorization{
+	gA := standing.StandingAuthorization{
 		ID: "sa_reuse_a", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 	}
-	gB := assistant.StandingAuthorization{
+	gB := standing.StandingAuthorization{
 		ID: "sa_reuse_b", MachineID: "box", Directory: "/code/other",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true,
 	}
@@ -574,7 +575,7 @@ func TestGuidedLegacyNodeCompatAndAliasIdentityRetentionPostgres(t *testing.T) {
 				Version: 1, PathResolved: true, IsRepo: false, Cwd: cwd,
 			}, nil
 		}
-		g := assistant.StandingAuthorization{
+		g := standing.StandingAuthorization{
 			ID: "sa_legacy", MachineID: "box", Directory: "/code/app",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 		}
@@ -640,7 +641,7 @@ func TestGuidedLegacyNodeCompatAndAliasIdentityRetentionPostgres(t *testing.T) {
 		if res.IsError || !sawCard {
 			t.Fatalf("grant /code/current failed: sawCard=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 		}
-		var saved assistant.StandingAuthorizations
+		var saved standing.StandingAuthorizations
 		if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved); err != nil || len(saved.Authorizations) != 1 {
 			t.Fatalf("read saved grant: err=%v saved=%+v", err, saved)
 		}
@@ -854,7 +855,7 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 					t.Fatalf("approve 24 short aliases failed: sawCard=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 				}
 				moved.Store(true)
-				var cur assistant.StandingAuthorizations
+				var cur standing.StandingAuthorizations
 				if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur); err != nil {
 					t.Fatal(err)
 				}
@@ -863,7 +864,7 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 						t.Fatalf("DELETE %s = %d %s", g.ID, w.Code, w.Body)
 					}
 				}
-				var after assistant.StandingAuthorizations
+				var after standing.StandingAuthorizations
 				if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &after); err != nil {
 					t.Fatal(err)
 				}
@@ -890,11 +891,11 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 				return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: false, NonRepoVerified: true, Cwd: cwd}, nil
 			}
 		}
-		gParent := assistant.StandingAuthorization{
+		gParent := standing.StandingAuthorization{
 			ID: "sa_parent", MachineID: "box", Directory: "/code/projects",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "Parent", Source: "Main", Reversible: true,
 		}
-		gRepo := assistant.StandingAuthorization{
+		gRepo := standing.StandingAuthorization{
 			ID: "sa_repo", MachineID: "box", Directory: "/code/projects/app",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "Repo", Source: "Main", Reversible: true,
 		}
@@ -920,7 +921,7 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 		}
 
 		// Regranting non-Git parent must also NOT clear child Git repo's linked-worktree denial!
-		var cur assistant.StandingAuthorizations
+		var cur standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur)
 		regrantParent, _ := json.Marshal(map[string]any{
 			"action": "set", "key": "assistant.standing_authorizations",
@@ -967,7 +968,7 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 				return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: false, NonRepoVerified: true, Cwd: cwd}, nil
 			}
 		}
-		g1 := assistant.StandingAuthorization{
+		g1 := standing.StandingAuthorization{
 			ID: "sa_alias_1", MachineID: "box", Directory: "/code/current",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "Current A", Source: "Main", Reversible: true,
 		}
@@ -995,12 +996,12 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 		if res.IsError || !sawCard {
 			t.Fatalf("grant B failed: sawCard=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 		}
-		var saved assistant.StandingAuthorizations
+		var saved standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved)
 		if w := deleteStandingHTTP(t, s, saved.Authorizations[0].ID); w.Code != http.StatusOK {
 			t.Fatalf("DELETE B = %d %s", w.Code, w.Body)
 		}
-		saved = assistant.StandingAuthorizations{}
+		saved = standing.StandingAuthorizations{}
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved)
 		if len(saved.RevokedScopes) != 2 {
 			t.Fatalf("second revocation of repointed alias overwrote first identity: revoked=%d", len(saved.RevokedScopes))
@@ -1026,8 +1027,8 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 			sc, _ := cardpolicy.NewRevokedScope("box", dir, &id)
 			revoked = append(revoked, sc)
 		}
-		if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
-			Revision: 10, Authorizations: []assistant.StandingAuthorization{}, RevokedScopes: revoked,
+		if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
+			Revision: 10, Authorizations: []standing.StandingAuthorization{}, RevokedScopes: revoked,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1051,7 +1052,7 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 		if res.IsError || !sawCard {
 			t.Fatalf("reapproving /code/d00 at 64 revocations failed (expected 63 revoked + 1 active): sawCard=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 		}
-		var afterReapprove assistant.StandingAuthorizations
+		var afterReapprove standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &afterReapprove)
 		if len(afterReapprove.Authorizations) != 1 || len(afterReapprove.RevokedScopes) != 63 {
 			t.Fatalf("expected 1 active + 63 revoked, got active=%d revoked=%d", len(afterReapprove.Authorizations), len(afterReapprove.RevokedScopes))
@@ -1081,7 +1082,7 @@ func TestGuidedRevocationCapacityLosslessAndRecoveryPostgres(t *testing.T) {
 		if selRes.IsError || !selCard {
 			t.Fatalf("selective reconciliation failed: sawCard=%v err=%v text=%s", selCard, selRes.IsError, toolText(selRes))
 		}
-		var afterSel assistant.StandingAuthorizations
+		var afterSel standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &afterSel)
 		if len(afterSel.Authorizations) != 2 || len(afterSel.RevokedScopes) != 62 {
 			t.Fatalf("expected 2 active + 62 revoked after selective reconciliation, got active=%d revoked=%d", len(afterSel.Authorizations), len(afterSel.RevokedScopes))
@@ -1188,7 +1189,7 @@ func TestGuidedLateHoldDoesNotReopenStartedSiblingPostgres(t *testing.T) {
 		}
 		return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 	}
-	gRev := assistant.StandingAuthorization{
+	gRev := standing.StandingAuthorization{
 		ID: "sa_sib_rev", MachineID: "box", Directory: "/engine/revoked-sibling",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge sib", Source: "Main", Reversible: true,
 	}
@@ -1261,7 +1262,7 @@ func TestGuidedRuleGrantAlwaysClearsRevocationPostgres(t *testing.T) {
 			Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git",
 		}, nil
 	}
-	g := assistant.StandingAuthorization{
+	g := standing.StandingAuthorization{
 		ID: "sa_rule_rev", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 	}
@@ -1308,7 +1309,7 @@ func TestGuidedRuleGrantAlwaysClearsRevocationPostgres(t *testing.T) {
 		t.Fatalf("POST rule-suggestions/%s/always = %d %s", sugID, alwaysW.Code, alwaysW.Body)
 	}
 
-	var saved assistant.StandingAuthorizations
+	var saved standing.StandingAuthorizations
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved); err != nil {
 		t.Fatal(err)
 	}
@@ -1477,7 +1478,7 @@ func TestGuidedStaleClaimAndPromptFreezeBeforeClaimPostgres(t *testing.T) {
 			wtCreated.Store(true)
 			return proto.WorktreeCreateResult{Path: "/engine/actual-checkout", Branch: "feat/freeze"}, nil
 		}
-		gRepo := assistant.StandingAuthorization{
+		gRepo := standing.StandingAuthorization{
 			ID: "sa_engine_freeze", MachineID: "box", Directory: "/engine/repo",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge engine repo", Source: "Main", Reversible: true,
 		}
@@ -1546,8 +1547,8 @@ func TestGuidedDelayedRetryHoldTargetDriftAndLegacyDeletePostgres(t *testing.T) 
 		hub.gitStatus = func(machine, cwd string) (proto.RepositoryIdentity, error) {
 			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 		}
-		gA := assistant.StandingAuthorization{ID: "sa_429_a", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true}
-		gB := assistant.StandingAuthorization{ID: "sa_429_b", MachineID: "box", Directory: "/code/other", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true}
+		gA := standing.StandingAuthorization{ID: "sa_429_a", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true}
+		gB := standing.StandingAuthorization{ID: "sa_429_b", MachineID: "box", Directory: "/code/other", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true}
 		seedStandingRow(t, st, 1, gA, gB)
 		s := newGuidedPgService(t, st, hub)
 		if w := deleteStandingHTTP(t, s, gB.ID); w.Code != http.StatusOK {
@@ -1618,8 +1619,8 @@ func TestGuidedDelayedRetryHoldTargetDriftAndLegacyDeletePostgres(t *testing.T) 
 		hub.gitStatus = func(machine, cwd string) (proto.RepositoryIdentity, error) {
 			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 		}
-		gA := assistant.StandingAuthorization{ID: "sa_drift_a", MachineID: "box", Directory: "/engine/actual-checkout", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge A", Source: "Main", Reversible: true}
-		gB := assistant.StandingAuthorization{ID: "sa_drift_b", MachineID: "box", Directory: "/engine/other-revoked", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true}
+		gA := standing.StandingAuthorization{ID: "sa_drift_a", MachineID: "box", Directory: "/engine/actual-checkout", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge A", Source: "Main", Reversible: true}
+		gB := standing.StandingAuthorization{ID: "sa_drift_b", MachineID: "box", Directory: "/engine/other-revoked", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true}
 		seedStandingRow(t, st, 1, gA, gB)
 		s := newGuidedPgService(t, st, hub)
 		if w := deleteStandingHTTP(t, s, gA.ID); w.Code != http.StatusOK {
@@ -1718,7 +1719,7 @@ func TestGuidedDelayedRetryHoldTargetDriftAndLegacyDeletePostgres(t *testing.T) 
 		if res.IsError || !sawCard {
 			t.Fatalf("grant failed: sawCard=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 		}
-		var saved assistant.StandingAuthorizations
+		var saved standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved)
 
 		legacyDelete.Store(true)
@@ -1782,7 +1783,7 @@ func TestGuidedAliasLifecycleAndApprovalDriftPostgres(t *testing.T) {
 				if res.IsError || !sawCard {
 					t.Fatalf("grant A failed: %s", toolText(res))
 				}
-				var saved assistant.StandingAuthorizations
+				var saved standing.StandingAuthorizations
 				_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved)
 
 				// Repoint /code/current -> B while online BEFORE removing A.
@@ -1844,7 +1845,7 @@ func TestGuidedAliasLifecycleAndApprovalDriftPostgres(t *testing.T) {
 				return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: false, NonRepoVerified: true, Cwd: cwd}, nil
 			}
 		}
-		gB := assistant.StandingAuthorization{ID: "sa_b_drift", MachineID: "box", Directory: "/real/B", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true}
+		gB := standing.StandingAuthorization{ID: "sa_b_drift", MachineID: "box", Directory: "/real/B", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true}
 		seedStandingRow(t, st, 1, gB)
 		s := newGuidedPgService(t, st, hub)
 		if w := deleteStandingHTTP(t, s, gB.ID); w.Code != http.StatusOK {
@@ -1869,7 +1870,7 @@ func TestGuidedAliasLifecycleAndApprovalDriftPostgres(t *testing.T) {
 		if !sawCard {
 			t.Fatalf("expected approval card, got err=%v text=%s", res.IsError, toolText(res))
 		}
-		var saved assistant.StandingAuthorizations
+		var saved standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &saved)
 		if saved.Revision != 2 || len(saved.Authorizations) != 0 || len(saved.RevokedScopes) != 1 {
 			t.Fatalf("approval drift mutated registry or erased B denial: %+v", saved)
@@ -1942,8 +1943,8 @@ func TestGuidedPlanTimeCardEngineDriftAndConfirmedWorktreePostgres(t *testing.T)
 			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 		}
 		seedStandingRow(t, st, 1,
-			assistant.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true},
-			assistant.StandingAuthorization{ID: "sa_b", MachineID: "box", Directory: "/engine/other-revoked", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true},
+			standing.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true},
+			standing.StandingAuthorization{ID: "sa_b", MachineID: "box", Directory: "/engine/other-revoked", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true},
 		)
 		s := newGuidedPgService(t, st, hub)
 		for _, id := range []string{"sa_app", "sa_b"} {
@@ -2019,8 +2020,8 @@ func TestGuidedPlanTimeCardEngineDriftAndConfirmedWorktreePostgres(t *testing.T)
 			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 		}
 		seedStandingRow(t, st, 1,
-			assistant.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true},
-			assistant.StandingAuthorization{ID: "sa_b", MachineID: "box", Directory: "/engine/other-revoked", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true},
+			standing.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true},
+			standing.StandingAuthorization{ID: "sa_b", MachineID: "box", Directory: "/engine/other-revoked", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge B", Source: "Main", Reversible: true},
 		)
 		s := newGuidedPgService(t, st, hub)
 		for _, id := range []string{"sa_app", "sa_b"} {
@@ -2099,7 +2100,7 @@ func TestGuidedSameEditReplacementOfflinePreservesIdentityPostgres(t *testing.T)
 				offline.Store(true)
 			}
 			set(0, []string{})
-			var cur assistant.StandingAuthorizations
+			var cur standing.StandingAuthorizations
 			if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur); err != nil {
 				t.Fatal(err)
 			}
@@ -2107,7 +2108,7 @@ func TestGuidedSameEditReplacementOfflinePreservesIdentityPostgres(t *testing.T)
 				offline.Store(true)
 			}
 			set(cur.Revision, []string{"CI green"})
-			var after assistant.StandingAuthorizations
+			var after standing.StandingAuthorizations
 			if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &after); err != nil {
 				t.Fatal(err)
 			}
@@ -2169,7 +2170,7 @@ func TestGuidedLegacyNodeNonRepoRevocationScopedToDirectoryPostgres(t *testing.T
 	if res.IsError || !sawCard {
 		t.Fatalf("grant failed: saw=%v err=%v text=%s", sawCard, res.IsError, toolText(res))
 	}
-	var cur assistant.StandingAuthorizations
+	var cur standing.StandingAuthorizations
 	if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur); err != nil || len(cur.Authorizations) != 1 {
 		t.Fatalf("saved grant = %+v err=%v", cur, err)
 	}
@@ -2214,7 +2215,7 @@ func TestGuidedUnreadableTargetOwnerStartLaunchesOnFirstConfirmPostgres(t *testi
 			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 		}
 		seedStandingRow(t, st, 1,
-			assistant.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true})
+			standing.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true})
 		s := newGuidedPgService(t, st, hub)
 		if w := deleteStandingHTTP(t, s, "sa_app"); w.Code != http.StatusOK {
 			t.Fatalf("DELETE sa_app = %d %s", w.Code, w.Body)
@@ -2254,7 +2255,7 @@ func TestGuidedUnreadableTargetOwnerStartLaunchesOnFirstConfirmPostgres(t *testi
 			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 		}
 		seedStandingRow(t, st, 1,
-			assistant.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true})
+			standing.StandingAuthorization{ID: "sa_app", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true})
 		s := newGuidedPgService(t, st, hub)
 		if w := deleteStandingHTTP(t, s, "sa_app"); w.Code != http.StatusOK {
 			t.Fatalf("DELETE sa_app = %d %s", w.Code, w.Body)
@@ -2331,7 +2332,7 @@ func TestGuidedOfflineReplaceThenOnlineRepointPostgres(t *testing.T) {
 					t.Fatalf("set %v: saw=%v text=%s", conds, saw, toolText(res))
 				}
 			}
-			readList := func() (cur assistant.StandingAuthorizations) {
+			readList := func() (cur standing.StandingAuthorizations) {
 				if _, err := st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur); err != nil {
 					t.Fatal(err)
 				}
@@ -2426,7 +2427,7 @@ func TestGuidedLateAdmissionRevocationPersistsConfirmedKeysPostgres(t *testing.T
 				return proto.Workspace{ID: p, Cwd: p, Available: true}, nil
 			}
 			svc := newGuidedPgService(t, st, hub)
-			seedStandingRow(t, st, 1, assistant.StandingAuthorization{
+			seedStandingRow(t, st, 1, standing.StandingAuthorization{
 				ID: "sa_app", MachineID: "box", Directory: "/code/app",
 				Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true,
 			})
@@ -2568,7 +2569,7 @@ func TestGuidedUnreadableWorktreeUniquePathStartsOncePostgres(t *testing.T) {
 				return repo(cwd, cwd, cwd+"/.git")
 			}
 			svc := newGuidedPgService(t, st, hub)
-			seedStandingRow(t, st, 1, assistant.StandingAuthorization{
+			seedStandingRow(t, st, 1, standing.StandingAuthorization{
 				ID: "sa_app", MachineID: "box", Directory: "/code/app",
 				Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true,
 			})
@@ -2680,7 +2681,7 @@ func TestGuidedReusedWaitingCardLateAdmissionPersistsConfirmedKeysPostgres(t *te
 		return proto.Workspace{ID: p, Cwd: p, Available: true}, nil
 	}
 	svc := newGuidedPgService(t, st, hub)
-	seedStandingRow(t, st, 1, assistant.StandingAuthorization{
+	seedStandingRow(t, st, 1, standing.StandingAuthorization{
 		ID: "sa_app", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true,
 	})
@@ -2781,7 +2782,7 @@ func TestGuidedLateAdmissionWriteBackVersionCheckedAndLogsFailurePostgres(t *tes
 					logMu.Unlock()
 				},
 			})
-			seedStandingRow(t, st, 1, assistant.StandingAuthorization{
+			seedStandingRow(t, st, 1, standing.StandingAuthorization{
 				ID: "sa_app", MachineID: "box", Directory: "/code/app",
 				Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true,
 			})
@@ -2885,14 +2886,14 @@ func TestGuidedRevocationHistoryCapsAndOverflowIsolationPostgres(t *testing.T) {
 			t.Fatalf("approve 24 offline grants failed: saw=%v text=%s", saw, toolText(res))
 		}
 		online.Store(true)
-		var cur assistant.StandingAuthorizations
+		var cur standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur)
 		for _, g := range cur.Authorizations {
 			if w := deleteStandingHTTP(t, s, g.ID); w.Code != http.StatusOK {
 				t.Fatalf("DELETE %s = %d %s", g.ID, w.Code, w.Body)
 			}
 		}
-		var after assistant.StandingAuthorizations
+		var after standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &after)
 		raw, _ := json.Marshal(after.RevokedScopes)
 		if len(after.RevokedScopes) != 24 || len(raw) > cardpolicy.MaxRevokedScopesBytes {
@@ -2951,14 +2952,14 @@ func TestGuidedRevocationHistoryCapsAndOverflowIsolationPostgres(t *testing.T) {
 			t.Fatalf("approve 64 online grants failed: saw=%v text=%s", saw, toolText(res))
 		}
 		moved.Store(true)
-		var cur assistant.StandingAuthorizations
+		var cur standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur)
 		for _, g := range cur.Authorizations {
 			if w := deleteStandingHTTP(t, s, g.ID); w.Code != http.StatusOK {
 				t.Fatalf("DELETE %s = %d %s", g.ID, w.Code, w.Body)
 			}
 		}
-		var after assistant.StandingAuthorizations
+		var after standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &after)
 		raw, _ := json.Marshal(after.RevokedScopes)
 		if len(after.RevokedScopes) != cardpolicy.MaxRevokedScopes || len(raw) > cardpolicy.MaxRevokedScopesBytes {
@@ -2997,8 +2998,8 @@ func TestGuidedRevocationHistoryCapsAndOverflowIsolationPostgres(t *testing.T) {
 				return id, true
 			})
 		}
-		if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
-			Revision: 5, Authorizations: []assistant.StandingAuthorization{}, RevokedScopes: compacted,
+		if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
+			Revision: 5, Authorizations: []standing.StandingAuthorization{}, RevokedScopes: compacted,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -3021,7 +3022,7 @@ func TestGuidedRevocationHistoryCapsAndOverflowIsolationPostgres(t *testing.T) {
 		if res.IsError || !saw {
 			t.Fatalf("re-approving compacted repo 00 at capacity failed: saw=%v text=%s", saw, toolText(res))
 		}
-		var after assistant.StandingAuthorizations
+		var after standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &after)
 		if len(after.Authorizations) != 1 || len(after.RevokedScopes) != cardpolicy.MaxRevokedScopes-1 {
 			t.Fatalf("expected 1 active + 63 revoked, got active=%d revoked=%d", len(after.Authorizations), len(after.RevokedScopes))
@@ -3041,9 +3042,9 @@ func TestGuidedRevocationHistoryCapsAndOverflowIsolationPostgres(t *testing.T) {
 			sc, _ := cardpolicy.NewRevokedScope("box", dir, &id)
 			seeded = append(seeded, sc)
 		}
-		if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
+		if err := st.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
 			Revision: 1,
-			Authorizations: []assistant.StandingAuthorization{{
+			Authorizations: []standing.StandingAuthorization{{
 				ID: "sa_trigger", MachineID: "box", Directory: "/code/trigger",
 				Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true,
 			}},
@@ -3055,7 +3056,7 @@ func TestGuidedRevocationHistoryCapsAndOverflowIsolationPostgres(t *testing.T) {
 		if w := deleteStandingHTTP(t, s, "sa_trigger"); w.Code != http.StatusOK {
 			t.Fatalf("DELETE sa_trigger = %d %s", w.Code, w.Body)
 		}
-		var after assistant.StandingAuthorizations
+		var after standing.StandingAuthorizations
 		_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &after)
 		raw, _ := json.Marshal(after.RevokedScopes)
 		if len(after.RevokedScopes) != 1 || len(raw) > cardpolicy.MaxRevokedScopesBytes || !strings.Contains(string(raw), `"machine_fallback":true`) {
@@ -3099,8 +3100,8 @@ func TestGuidedParentPreservesChildAliasAndRepointedAliasRegrantPostgres(t *test
 			}
 		}
 		seedStandingRow(t, st, 1,
-			assistant.StandingAuthorization{ID: "sa_alias", MachineID: "box", Directory: "/alias/app-sub", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Child alias", Source: "Main", Reversible: true},
-			assistant.StandingAuthorization{ID: "sa_parent", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Parent", Source: "Main", Reversible: true},
+			standing.StandingAuthorization{ID: "sa_alias", MachineID: "box", Directory: "/alias/app-sub", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Child alias", Source: "Main", Reversible: true},
+			standing.StandingAuthorization{ID: "sa_parent", MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}, Conditions: []string{}, Quote: "Parent", Source: "Main", Reversible: true},
 		)
 		s := newGuidedPgService(t, st, hub)
 		if w := deleteStandingHTTP(t, s, "sa_alias"); w.Code != http.StatusOK {
@@ -3136,7 +3137,7 @@ func TestGuidedParentPreservesChildAliasAndRepointedAliasRegrantPostgres(t *test
 				return repo(cwd, cwd, cwd+"/.git")
 			}
 		}
-		seedStandingRow(t, st, 1, assistant.StandingAuthorization{
+		seedStandingRow(t, st, 1, standing.StandingAuthorization{
 			ID: "sa_cur", MachineID: "box", Directory: "/code/current",
 			Actions: []string{"merge"}, Conditions: []string{}, Quote: "A", Source: "Main", Reversible: true,
 		})
@@ -3218,7 +3219,7 @@ func TestGuidedIdentityOnlyCardLabelShowsPhysicalPathPostgres(t *testing.T) {
 	}
 
 	// Step 3: Selectively remove the identity_only entry and inspect the approval card text.
-	var cur assistant.StandingAuthorizations
+	var cur standing.StandingAuthorizations
 	_, _ = st.Store.Setting(t.Context(), "assistant.standing_authorizations", &cur)
 	args3, _ := json.Marshal(map[string]any{
 		"action": "set", "key": "assistant.standing_authorizations",

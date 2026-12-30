@@ -556,6 +556,8 @@ go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
 go server/internal/assistant/settings/describe core
+go server/internal/assistant/settings/standing core
+go server/internal/assistant/settings/standing/standingtest core
 go server/internal/assistant/settings/dispatchcatalog core
 go server/internal/assistant/settings/featurechoice core
 go server/internal/assistant/settings/featurechoice/choicetest core

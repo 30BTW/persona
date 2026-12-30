@@ -166,7 +166,9 @@ func (s *Service) changeRepositories(ctx context.Context, change func(*repositor
 	if err != nil {
 		return err
 	}
-	st, ok := s.store().(standingCASStore)
+	st, ok := s.store().(interface {
+		CompareSetting(context.Context, string, int64, any) (bool, error)
+	})
 	if !ok {
 		return repositoryProblem("store")
 	}

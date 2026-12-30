@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,7 +58,7 @@ func TestFirstTurnMessageSendKeepsItsStartsCard(t *testing.T) {
 	h, st, _, _ := outboundTestHub(t)
 	styleFleet(h.Service, "server")
 	ctx, yes, tc := context.Background(), true, h.Service.tonecards()
-	if err := st.PutSetting(ctx, outboundIdentityKey, "user"); err != nil {
+	if err := st.PutSetting(ctx, standing.IdentityKey, "user"); err != nil {
 		t.Fatal(err)
 	}
 	for i, origin := range []string{OriginLarkAgent, OriginExtension, OriginUser} {
@@ -139,7 +140,7 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 			v.Main, v.MainMachineID, v.MachineID = "s_main", "server", "server"
 			v.OutboundVoice.SetMode(m)
 		})
-		if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
+		if err := st.PutSetting(context.Background(), standing.IdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
 		h.Service.tonecards().Spoke("s_main", proto.ToneCardRef{ID: "tc_00000000000000e1", Version: 2}) // the card its prompt carried (#28985)
@@ -831,7 +832,7 @@ func TestMessageSendClarifyFlows(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("tool did not release on clarify")
 		}
-		if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
+		if err := st.PutSetting(context.Background(), standing.IdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
 		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})
@@ -1105,7 +1106,7 @@ func TestMessageSendStructuredBriefVoiceGate(t *testing.T) {
 		if out, err := h.Service.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(raw)); err != nil || out != `{"sent":true}` || len(c.got) != 1 {
 			t.Fatalf("default off standing grant blocked: out=%q err=%v got=%+v", out, err, c.got)
 		}
-		_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
+		_ = st.PutSetting(context.Background(), standing.IdentityKey, "user")
 		cardOff, doneOff := startMessageSendCard(t, h.Service, "server", "s1", `{"channel":"larkcli","target":"oc_example_group","text":"要不我先帮你改一下文档。","idempotency_key":"brief-off-card"}`) // i18n-ignore: test fixture
 		if cardOff.LintReport != nil || cardOff.DraftSHA256 == "" || cardOff.EditableText != "要不我先帮你改一下文档。" {                                                                                // i18n-ignore: test fixture
 			t.Fatalf("default off card mutated or linted: %+v", cardOff)
@@ -1160,7 +1161,7 @@ func TestMessageSendStructuredBriefVoiceGate(t *testing.T) {
 	t.Run("notify ask-tail and allow_long wired on user card", func(t *testing.T) {
 		h, st, _, _ := outboundTestHub(t)
 		setSettings(t, h.Service, func(v *Settings) { v.OutboundVoice.SetMode(proto.OutboundVoiceGateModeStrict) })
-		_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
+		_ = st.PutSetting(context.Background(), standing.IdentityKey, "user")
 		card, done := startMessageSendCard(t, h.Service, "server", "s1",
 			`{"channel":"larkcli","target":"oc_example_group","text":"发布完成了，你看下行吗？","idempotency_key":"brief-notify","msg_type":"notify"}`) // i18n-ignore: test fixture
 		if card.LintReport == nil || len(card.LintReport.SoftHints) == 0 || card.LintReport.SoftHints[0].Code != proto.VoiceLintSoftHintCodeNOTIFYASKTAIL {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -22,10 +23,10 @@ func TestGoldenStandingAuthorizationDispatch(t *testing.T) {
 		}},
 	}))
 }
-func dispatchAuthorization() StandingAuthorization {
-	return StandingAuthorization{ID: "auth_dispatch", MachineID: "box", Directory: "/code/app", Actions: []string{"merge", "deploy-test"}, Conditions: []string{"CI is green", "No merge conflicts"}, Quote: "Merge this repository after its checks pass without asking again.", Source: "Main conversation", GrantedAt: time.Date(2026, time.November, 11, 7, 36, 0, 0, time.UTC), Reversible: true}
+func dispatchAuthorization() standing.StandingAuthorization {
+	return standing.StandingAuthorization{ID: "auth_dispatch", MachineID: "box", Directory: "/code/app", Actions: []string{"merge", "deploy-test"}, Conditions: []string{"CI is green", "No merge conflicts"}, Quote: "Merge this repository after its checks pass without asking again.", Source: "Main conversation", GrantedAt: time.Date(2026, time.November, 11, 7, 36, 0, 0, time.UTC), Reversible: true}
 }
-func assertDispatchAuthorization(t *testing.T, text string, grant StandingAuthorization, want bool) {
+func assertDispatchAuthorization(t *testing.T, text string, grant standing.StandingAuthorization, want bool) {
 	t.Helper()
 	if strings.Contains(text, grant.ID) != want {
 		t.Fatalf("authorization present = %v, want %v:\n%s", strings.Contains(text, grant.ID), want, text)
@@ -160,5 +161,23 @@ func TestStandingAuthorizationReadFailureStopsDispatch(t *testing.T) {
 	}
 	if len(f.started()) != 0 || len(sentToAgent(f)) != 0 {
 		t.Fatalf("work dispatched despite unavailable grants: starts=%v, sent=%v", f.started(), sentToAgent(f))
+	}
+}
+
+func TestStandingAuthorizationMissingPlanWithZeroRevisionLaunches(t *testing.T) {
+	database := taskRecoveryDatabase(t)
+	s, _ := newQuietServiceOn(t, database)
+	t.Cleanup(func() { settleService(t, s) })
+	task := PlanTask{
+		planID: "missing-plan", Title: "Fix the login crash", Prompt: "Fix it",
+		Machine: "box", Cwd: "/code/app", Permission: "bypassPermissions",
+	}
+	prompt, err := s.prepareStandingLaunchAttempt(t.Context(), &task, "/code/app", "",
+		func(standing.StandingAuthorizations) (string, error) { return "launch prompt", nil })
+	if err != nil {
+		t.Fatalf("missing plan at revision zero should not block launch: %v", err)
+	}
+	if prompt != "launch prompt" {
+		t.Fatalf("prompt = %q", prompt)
 	}
 }

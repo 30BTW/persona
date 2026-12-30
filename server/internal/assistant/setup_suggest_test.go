@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"slices"
 	"strings"
 	"testing"
@@ -125,7 +126,7 @@ func TestSetupCountStandingIsRepeatedGoAheadsNoGrantCovers(t *testing.T) {
 		t.Fatalf("counted after a no: %+v", c)
 	}
 	// A grant covers the directory already.
-	grants := StandingAuthorizations{Authorizations: []StandingAuthorization{{MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}}}}
+	grants := standing.StandingAuthorizations{Authorizations: []standing.StandingAuthorization{{MachineID: "box", Directory: "/code/app", Actions: []string{"merge"}}}}
 	if c := setupCounted(setupEvidence{decisions: rows, scopeOf: boxScope, grants: grants})[setupStanding]; c.n != 0 {
 		t.Fatalf("counted what a grant covers: %+v", c)
 	}

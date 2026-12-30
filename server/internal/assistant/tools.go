@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"os"
 	"slices"
 	"sort"
@@ -578,7 +579,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", waitErr
 		}
 		var a struct {
-			CommunicationScope *MessageAuthorization `json:"communication_scope"`
+			CommunicationScope *standing.MessageAuthorization `json:"communication_scope"`
 			assistantwire.AgentSendInput
 			ReplyWake json.RawMessage     `json:"reply_wake"`
 			Message   json.RawMessage     `json:"message"`
@@ -618,11 +619,11 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if d == nil || d.MachineID != am.ID || d.SessionID != c.SessionID {
 				return "", errors.New("communication scope must bind this exact Agent")
 			}
-			before, err := s.standingAuthorizations(ctx)
+			before, err := standing.Read(ctx, s)
 			if err != nil {
 				return "", err
 			}
-			ix, err := s.createOutboundSettingsCard(ctx, outboundSettingsProposal{Revision: before.Revision, Scope: a.CommunicationScope})
+			ix, err := s.standing.CreateCard(ctx, s, s, outboundPrivacyKey, nil, "", "", before.Revision, a.CommunicationScope)
 			if err != nil {
 				return "", err
 			}
@@ -631,9 +632,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return string(b), err
 		}
 		if a.CommunicationAuthorizationID != "" {
-			s.standingMu.Lock()
-			_, err := s.agentCommunicationGrant(ctx, am.ID, c.SessionID, string(a.CommunicationAuthorizationID), "", time.Now())
-			s.standingMu.Unlock()
+			_, err := messageSendPortFor(s).Sender.LookupDelegated(ctx, am.ID, c.SessionID, string(a.CommunicationAuthorizationID), "")
 			if err != nil {
 				return "", err
 			}
@@ -2229,7 +2228,7 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	}
 	resume := mcpwaitreport.PushInteraction(ctx, ix)
 	defer resume()
-	ix = s.ownCard(ctx, ix)
+	ix = s.OwnCard(ctx, ix)
 	s.cardAsks.Store(ix.ID, cmp.Or(cardSourceOf(ctx), ownCardSource(ix))) // what its push is counted as (card_layers.go)
 	defer s.cardAsks.Delete(ix.ID)
 	q := &question{ix: ix, answer: make(chan proto.Resolution, 1), sourceFacts: outboundvoice.SourceFactsFromContext(ctx)}

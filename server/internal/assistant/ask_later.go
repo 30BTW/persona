@@ -25,7 +25,7 @@ type askLater = askround.AskLater
 func (s *Service) askLaterStart(ctx context.Context, ix proto.Interaction) (string, error) {
 	// Decision rights live in ToolInput; publication and restart use the same source classifier.
 	ix.Resumable = true // it outlives a manager restart and its node's connection: no call waits on it
-	ix = s.ownCard(ctx, ix)
+	ix = s.OwnCard(ctx, ix)
 	if err := s.keepAskLater(ctx, ix); err != nil {
 		return "", err
 	}

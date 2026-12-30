@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"iter"
 	"net/http"
 	"sync/atomic"
@@ -677,7 +678,7 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 		FleetInteractionLive:    s.fleet.cards.Has,
 		PersistentOwnerProposal: persistentOwnerProposal,
 		ReservedCardError: func(ix proto.Interaction) error {
-			if reservedCard(ix) {
+			if approvaldurable.ReservedCard(ix) {
 				return errReservedCard
 			}
 			return nil

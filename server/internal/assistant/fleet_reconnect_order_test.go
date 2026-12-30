@@ -101,7 +101,7 @@ func TestReconnectInventoryOrdersConcurrentCardChanges(t *testing.T) {
 			go func() {
 				close(started)
 				if withdrawing {
-					ft.s.finishInteraction(ix.ID)
+					ft.s.FinishInteraction(ix.ID)
 				} else {
 					ft.hold(ix)
 					ft.s.tellCard(ix)

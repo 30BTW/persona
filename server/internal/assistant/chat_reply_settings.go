@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"slices"
 	"sort"
 	"strings"
@@ -34,7 +35,7 @@ func (s *Service) chatReplyMutedChatsSetting() ownSetting {
 func normalizeChatReplyFeed(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if strings.HasPrefix(s, "chat:") {
-		feed, ok := larkChatFeed(s)
+		feed, ok := outboundvoice.LarkChatFeed(s)
 		if !ok {
 			return "", errors.New("invalid Lark chat ID")
 		}

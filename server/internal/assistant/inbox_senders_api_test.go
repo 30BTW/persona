@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -280,14 +281,14 @@ func TestInboxSendersRouteLazyResolutionAndDefaultPolicy(t *testing.T) {
 		connState.mu.Lock()
 		connState.botDisabled = true
 		connState.mu.Unlock()
-		if err := st.PutSetting(context.Background(), outboundIdentityKey, "bot"); err != nil {
+		if err := st.PutSetting(context.Background(), standing.IdentityKey, "bot"); err != nil {
 			t.Fatal(err)
 		}
 		code, out := inboxCall(t, mux, "GET", "/api/v1/inbox/cli:plain/senders", "")
 		if code != http.StatusOK || out["default_sender"] != "larkcli:bot" {
 			t.Fatalf("disabled bot default = %d %v, want larkcli:bot", code, out)
 		}
-		if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
+		if err := st.PutSetting(context.Background(), standing.IdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
 		code, out = inboxCall(t, mux, "GET", "/api/v1/inbox/cli:plain/senders", "")
@@ -729,7 +730,7 @@ func TestTwinOverrideCardForSuggestionsAndSends(t *testing.T) {
 	h.Service.inbox.Hold()
 	it.Agent.ToneCard = first
 	h.Service.inbox.Release()
-	if err := st.PutSetting(ctx, outboundIdentityKey, "user"); err != nil {
+	if err := st.PutSetting(ctx, standing.IdentityKey, "user"); err != nil {
 		t.Fatal(err)
 	}
 	place, _, _, _ := h.Service.twinPlace("s1", true)

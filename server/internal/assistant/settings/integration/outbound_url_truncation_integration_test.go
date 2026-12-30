@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"slices"
 	"strings"
 	"sync"
@@ -407,9 +408,9 @@ func TestMessageSendURLTruncationGuardEndToEnd(t *testing.T) {
 	if err := store.PutSetting(t.Context(), "assistant.outbound_identity", "bot"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutSetting(t.Context(), "assistant.standing_authorizations", assistant.StandingAuthorizations{
+	if err := store.PutSetting(t.Context(), "assistant.standing_authorizations", standing.StandingAuthorizations{
 		Revision: 1,
-		Authorizations: []assistant.StandingAuthorization{
+		Authorizations: []standing.StandingAuthorization{
 			{
 				ID:         "sa_bot_group_alpha",
 				GrantedAt:  now.Add(-time.Hour),
@@ -417,7 +418,7 @@ func TestMessageSendURLTruncationGuardEndToEnd(t *testing.T) {
 				Reversible: true,
 				Quote:      "allow bot updates in alpha group",
 				Source:     "Main",
-				Messages: &assistant.MessageAuthorization{
+				Messages: &standing.MessageAuthorization{
 					Channel:  "larkcli",
 					Target:   chatTarget,
 					Scenario: "assistant_message",

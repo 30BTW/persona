@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"maps"
 	"slices"
 	"strings"
@@ -215,7 +216,7 @@ func (s *Service) repoMappedCwd(ctx context.Context, task PlanTask, from, alt De
 	if len(paths) == 0 || task.Cwd == "" {
 		return "", false
 	}
-	identity, ok := readStandingIdentity(ctx, s, from.ID, taskRunDir(task))
+	identity, ok := standing.ReadIdentity(ctx, s, from.ID, taskRunDir(task))
 	if !ok || identity.Origin == "" {
 		return "", false
 	}
@@ -812,7 +813,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if len(t.Attachments)+len(t.Mentioned) > 0 {
 		handed = s.handAttachments(ctx, t.AttachFrom, m.ID, t.Attachments, t.Mentioned)
 	}
-	buildPrompt := func(list StandingAuthorizations) (string, error) {
+	buildPrompt := func(list standing.StandingAuthorizations) (string, error) {
 		pText, err := s.withStandingAuthorizationsFromList(ctx, list, m.ID, t.Cwd, basePrompt, repoPaths...)
 		if err != nil {
 			return "", err

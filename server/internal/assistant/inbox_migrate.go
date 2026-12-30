@@ -51,7 +51,7 @@ func (s *Service) replyMigrated(ctx context.Context, r inboxReplyReq) (bool, err
 			inThread := it.Lark.IsTopic || it.Lark.ThreadKind == LarkThreadTopic || it.Lark.ThreadKind == LarkThreadThread
 			ctx = approvaldurable.WithInboxReplyScope(ctx, max(it.Lark.AccountID, 1), it.Kind, it.Lark.ReplyTo, inThread)
 		}
-		_, err := s.connectorReply(ctx, migratedConnectorID, connector.InboxReply{Thread: record.MigratedThread(&it), ItemID: it.ID, Last: it.Last,
+		_, err := s.ConnectorReply(ctx, migratedConnectorID, connector.InboxReply{Thread: record.MigratedThread(&it), ItemID: it.ID, Last: it.Last,
 			Text: r.text, Mentions: r.mentions, ClientID: clientID, Changes: changes}, r.sendID)
 		return err
 	}); err != nil {
@@ -66,7 +66,7 @@ func (s *Service) replyMigrated(ctx context.Context, r inboxReplyReq) (bool, err
 // migratedDocStatus moves a document row's status through the plugin; the item's rows come back with its next things.
 // was is a copy of the item.
 func (s *Service) migratedDocStatus(ctx context.Context, was *record.InboxItem, ch DocChange) (record.InboxItem, error) {
-	if _, err := s.connectorReply(ctx, migratedConnectorID, connector.InboxReply{Thread: record.MigratedThread(was), ItemID: was.ID, Last: was.Last,
+	if _, err := s.ConnectorReply(ctx, migratedConnectorID, connector.InboxReply{Thread: record.MigratedThread(was), ItemID: was.ID, Last: was.Last,
 		Changes: []connector.StatusChange{{Ref: ch.Ref, Field: ch.Field, Value: ch.Value}}}, ""); err != nil {
 		return record.InboxItem{}, err
 	}

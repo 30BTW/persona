@@ -67,7 +67,7 @@ func TestWorkOnTheListsIsTheReport(t *testing.T) {
 	if sess := listed(t, s, "mac", "s1"); sess.Work.Phase != proto.WorkBlocked || sess.Work.Line != "删掉这个分支吗？" {
 		t.Fatalf("the agent's own question first: %+v", sess.Work)
 	}
-	s.finishInteraction("own")
+	s.FinishInteraction("own")
 
 	s1 := stopped("s1", "又改了一点")
 	s1.UpdatedAt = turnEnd.Add(time.Hour)

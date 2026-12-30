@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"slices"
 	"strings"
@@ -108,7 +109,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 				apierr.WriteCode(w, http.StatusConflict, proto.AnswerUnconfirmed, err)
 			case errors.Is(err, errInvalidCodexQuestionAnswer):
 				apierr.Write(w, http.StatusBadRequest, err)
-			case errors.Is(err, errOutboundSettingsChanged):
+			case errors.Is(err, standing.ErrSettingsChanged):
 				apierr.WriteCode(w, http.StatusConflict, "outbound_settings_changed", err)
 			case errors.Is(err, outboundvoice.ErrApprovedTextMismatch):
 				apierr.WriteCode(w, http.StatusConflict, "approved_text_mismatch", err)

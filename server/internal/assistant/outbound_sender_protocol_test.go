@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -381,11 +382,11 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 
 	t.Run("edited allow preserves edited_text when outboundIdentity read fails", func(t *testing.T) {
 		defer func() {
-			_ = st.PutSetting(context.Background(), outboundIdentityKey, "bot")
+			_ = st.PutSetting(context.Background(), standing.IdentityKey, "bot")
 		}()
 		card, done := startMessageSendCard(t, h.Service, "server", "s1",
 			`{"channel":"larkcli","target":"oc_example_group","text":"Draft before identity corruption.","idempotency_key":"plug-edit-iderr-1"}`)
-		if err := st.PutSetting(context.Background(), outboundIdentityKey, "corrupt"); err != nil {
+		if err := st.PutSetting(context.Background(), standing.IdentityKey, "corrupt"); err != nil {
 			t.Fatal(err)
 		}
 		yes := true
@@ -642,7 +643,7 @@ func TestMessageSendIdempotencyKeyAcrossSendersAndTransitions(t *testing.T) {
 			t.Fatalf("legacy grant sends = %d, want 1", len(legacyConn.got))
 		}
 		// Revoke grant and attach an OutboundSender plugin; retrying same key on card must hit ClaimSend dedup.
-		if err := st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2}); err != nil {
+		if err := st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{Revision: 2}); err != nil {
 			t.Fatal(err)
 		}
 		plugConn := &stubSenderConnector{

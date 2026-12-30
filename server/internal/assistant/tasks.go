@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"io"
 	"maps"
 	"net/http"
@@ -755,27 +756,12 @@ func (s *Service) planStateChanged(id, from, to string) {
 
 func (s *Service) movePlanWithStandingRevision(ctx context.Context, p *TaskPlan, from string, previous *time.Time, expectedRev int64) (bool, error) {
 	row := p.storedRow()
-	moved, err := s.tasks.planBook.MoveAuthorized(ctx, s.store(), &row, from, previous, standingAuthorizationsKey, expectedRev, s.withStandingRevision)
+	moved, err := s.tasks.planBook.MoveAuthorized(ctx, s.store(), &row, from, previous, standing.Key, expectedRev, &s.standing)
 	p.UpdatedAt = row.UpdatedAt
 	if moved && err == nil {
 		s.planStateChanged(p.ID, from, p.State)
 	}
 	return moved, err
-}
-
-// withStandingRevision keeps the settings check and the write together for
-// stores without a transaction that compares both revisions.
-func (s *Service) withStandingRevision(ctx context.Context, expectedRev int64, write func() (bool, error)) (bool, error) {
-	s.standingMu.Lock()
-	defer s.standingMu.Unlock()
-	list, err := s.standingAuthorizations(ctx)
-	if err != nil {
-		return false, err
-	}
-	if list.Revision != expectedRev {
-		return false, db.ErrSettingRevisionConflict
-	}
-	return write()
 }
 
 func (s *Service) publishTaskPlan(ctx context.Context, p *TaskPlan) {
@@ -792,7 +778,7 @@ func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, chang
 
 func (s *Service) editPlanTask(ctx context.Context, id string, i int, revision *int64, change func(*PlanTask) error) (bool, error) {
 	edit := &planTaskPatch{s: s, change: change}
-	changed, err := s.tasks.planBook.EditTask(ctx, s.store(), id, i, standingAuthorizationsKey, revision, s.withStandingRevision, edit)
+	changed, err := s.tasks.planBook.EditTask(ctx, s.store(), id, i, standing.Key, revision, &s.standing, edit)
 	if errors.Is(err, db.ErrTaskPlanNotFound) {
 		return false, errPlanNotFound
 	}

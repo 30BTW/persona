@@ -81,9 +81,9 @@ func (s *Service) noteBackgroundToolProgress(ctx context.Context, ref background
 	todoID := a.TodoID
 	if todoID == "" && call.Name == "agent_send" && a.SessionID != "" {
 		if m, ok := s.machineByName(ctx, a.Machine); ok {
-			todoID = s.activeTodoOf(m.ID, a.SessionID)
+			todoID = s.ActiveTodoOf(m.ID, a.SessionID)
 		} else if a.Machine != "" {
-			todoID = s.activeTodoOf(a.Machine, a.SessionID)
+			todoID = s.ActiveTodoOf(a.Machine, a.SessionID)
 		}
 	}
 	s.background.Progress(ref, call.Name, todoID)

@@ -27,14 +27,14 @@ internal/ai app-exported-record 6
 internal/ai app-named-primitive 1
 internal/apns app-exported-record 4
 internal/approval app-exported-record 2
-internal/assistant app-exported-record 52
+internal/assistant app-exported-record 49
 internal/assistant app-exported-record ConcernDirection #15068
 internal/assistant app-exported-record ConcernView #15068
 internal/assistant app-exported-record ConcernWord #15068
 internal/assistant app-exported-record InboxFeedback #4512
 internal/assistant app-exported-record InboxProgress #4512
 internal/assistant app-exported-record TaskFollow #15068
-internal/assistant app-lifecycle-write 17
+internal/assistant app-lifecycle-write 11
 internal/assistant app-named-primitive 14
 internal/assistant/agentnaming app-exported-record 1
 internal/assistant/agentwait app-exported-record 1
@@ -77,6 +77,7 @@ internal/assistant/sceneuse app-named-primitive 2
 internal/assistant/schedule app-exported-record 22
 internal/assistant/schedule app-named-primitive 1
 internal/assistant/sessionreview app-exported-record 1
+internal/assistant/settings/standing app-exported-record 3
 internal/assistant/task/acceptance app-exported-record 7
 internal/assistant/task/briefs app-exported-record 11
 internal/assistant/task/gates app-exported-record 3

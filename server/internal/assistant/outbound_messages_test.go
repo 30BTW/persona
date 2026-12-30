@@ -17,10 +17,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -30,16 +32,16 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func messageTestGrant(scenario string) StandingAuthorization {
-	return StandingAuthorization{ID: "sa_messages", Actions: []string{"send"}, Conditions: []string{}, Quote: "Send updates in the example group.",
+func messageTestGrant(scenario string) standing.StandingAuthorization {
+	return standing.StandingAuthorization{ID: "sa_messages", Actions: []string{"send"}, Conditions: []string{}, Quote: "Send updates in the example group.",
 		Source: "settings", GrantedAt: time.Now().UTC(), Reversible: true,
-		Messages: &MessageAuthorization{Channel: "larkcli", Target: "oc_example_group", Scenario: scenario, Identity: "bot"}}
+		Messages: &standing.MessageAuthorization{Channel: "larkcli", Target: "oc_example_group", Scenario: scenario, Identity: "bot"}}
 }
 
 func putMessageGrant(t *testing.T, st Store, scenario string) {
 	t.Helper()
-	if err := st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{
-		Revision: 1, Authorizations: []StandingAuthorization{messageTestGrant(scenario)},
+	if err := st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{
+		Revision: 1, Authorizations: []standing.StandingAuthorization{messageTestGrant(scenario)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +113,11 @@ func TestOutboundStandingStoredMessageScopesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.PutSetting(ctx, standingAuthorizationsKey, json.RawMessage(raw)); err != nil {
+	if err := database.PutSetting(ctx, standing.Key, json.RawMessage(raw)); err != nil {
 		t.Fatal(err)
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), database)
-	list, err := s.standingAuthorizations(ctx)
+	list, err := standing.Read(ctx, s)
 	if err != nil || list.Revision != 7 || len(list.Authorizations) != 3 {
 		t.Fatalf("read stored scopes: %+v, %v", list, err)
 	}
@@ -131,34 +133,9 @@ func TestOutboundStandingStoredMessageScopesPostgres(t *testing.T) {
 		{"larkcli", "oc_team", "inbox_reply", "bot", ""},
 		{"larkcli", "oc_team", "inbox_reply", "user", ""},
 	} {
-		g, err := s.messageGrant(ctx, tc.source, tc.target, tc.scenario, tc.identity)
+		g, err := standing.MatchMessage(ctx, s, tc.source, tc.target, tc.scenario, tc.identity)
 		if err != nil || (g != nil) != (tc.want != "") || g != nil && g.ID != tc.want {
 			t.Fatalf("scope %+v matched %+v, %v", tc, g, err)
-		}
-	}
-}
-
-func TestOutboundScopeIsStructuredAndConservative(t *testing.T) {
-	grant := messageTestGrant("inbox_reply")
-	if err := checkStandingGrant(grant); err != nil {
-		t.Fatal(err)
-	}
-	for _, mutate := range []func(*StandingAuthorization){
-		func(g *StandingAuthorization) { g.Messages.Channel = "other" },
-		func(g *StandingAuthorization) { g.Messages.Target = "oc_example_*" },
-		func(g *StandingAuthorization) { g.Messages.Target = "oc_example_group:thread:other" },
-		func(g *StandingAuthorization) { g.Messages.Scenario = "anything" },
-		func(g *StandingAuthorization) { g.Messages.Identity = "auto" },
-		func(g *StandingAuthorization) { g.Actions = []string{"send", "delete"} },
-		func(g *StandingAuthorization) { g.Conditions = []string{"safe messages only"} },
-		func(g *StandingAuthorization) { g.MachineID = "computer" },
-		func(g *StandingAuthorization) { g.Directory = "/code/example" },
-		func(g *StandingAuthorization) { g.Reversible = false },
-	} {
-		g := messageTestGrant("inbox_reply")
-		mutate(&g)
-		if checkStandingGrant(g) == nil {
-			t.Fatalf("unsafe grant accepted: %+v / %+v", g, g.Messages)
 		}
 	}
 }
@@ -196,7 +173,7 @@ func TestOutboundInboxAutomaticSendAndRevocation(t *testing.T) {
 	if len(c.got) != 1 || record.CurrentSuggestion(it) == nil {
 		t.Fatal("revoked grant still sent, or manual draft disappeared")
 	}
-	if grants, err := h.Service.standingForDirectory(ctx, "", "/code/example"); err != nil || len(grants) != 0 {
+	if grants, err := standing.ForDirectory(ctx, h.Service, "", "/code/example"); err != nil || len(grants) != 0 {
 		t.Fatalf("message scope leaked into repository grants: %+v %v", grants, err)
 	}
 }
@@ -213,7 +190,7 @@ func TestOutboundInboxDefaultsAndScopeMismatchesStayManual(t *testing.T) {
 			case "wrong scenario":
 				g.Messages.Scenario = "assistant_message"
 			case "changed identity":
-				_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
+				_ = st.PutSetting(context.Background(), standing.IdentityKey, "user")
 			case "handback":
 				body = `{"kind":"reply","text":"Please decide.","handback":true}`
 			case "document changes":
@@ -224,7 +201,7 @@ func TestOutboundInboxDefaultsAndScopeMismatchesStayManual(t *testing.T) {
 				g.Actions, g.Conditions = []string{"send"}, []string{}
 			}
 			if tc != "default" {
-				_ = st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{g}})
+				_ = st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{Revision: 1, Authorizations: []standing.StandingAuthorization{g}})
 			}
 			if _, err := suggestTool(t, h, body); err != nil {
 				t.Fatal(err)
@@ -542,19 +519,19 @@ func TestOutboundTransportRechecksTheActualScope(t *testing.T) {
 			case "recipient":
 				target = "oc_different_group"
 			case "identity":
-				_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
+				_ = st.PutSetting(context.Background(), standing.IdentityKey, "user")
 			case "invalid recipient":
 				g.Messages.Target, target = "", "unexpected"
 			}
-			list := StandingAuthorizations{Revision: 1, Authorizations: []StandingAuthorization{g}}
+			list := standing.StandingAuthorizations{Revision: 1, Authorizations: []standing.StandingAuthorization{g}}
 			if change == "revocation" {
 				list.Authorizations = nil
 			}
-			_ = st.PutSetting(context.Background(), standingAuthorizationsKey, list)
-			ctx := context.WithValue(context.Background(), outboundApprovalKey{}, outboundApproval{
+			_ = st.PutSetting(context.Background(), standing.Key, list)
+			ctx := context.WithValue(context.Background(), approvaldurable.OutboundApprovalKey{}, approvaldurable.OutboundApproval{
 				ID: g.ID, Kind: "standing_authorization", Scenario: "inbox_reply", Identity: "bot",
 			})
-			_, err := h.Service.connectorReply(ctx, "larkcli", connectorMessage(target, "Do not send outside the checked scope."), "scope-race")
+			_, err := h.Service.ConnectorReply(ctx, "larkcli", connectorMessage(target, "Do not send outside the checked scope."), "scope-race")
 			if err == nil || len(c.identities) != 0 || len(st.audit) != 0 {
 				t.Fatalf("changed %s escaped the final scope check: sends=%v audit=%+v err=%v", change, c.identities, st.audit, err)
 			}
@@ -567,8 +544,8 @@ func TestOutboundStandingSettingKeepsScopeAndProposalGuard(t *testing.T) {
 	ctx := context.Background()
 	grant := messageTestGrant("inbox_reply")
 	grant.ID = ""
-	change, err := h.Service.setStandingAuthorizations(ctx, standingJSON(t, StandingAuthorizations{
-		Authorizations: []StandingAuthorization{grant},
+	change, err := h.Service.setStandingAuthorizations(ctx, standingJSON(t, standing.StandingAuthorizations{
+		Authorizations: []standing.StandingAuthorization{grant},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -577,19 +554,19 @@ func TestOutboundStandingSettingKeepsScopeAndProposalGuard(t *testing.T) {
 		t.Fatal("standing settings must keep the original approved revision")
 	}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		if !strings.HasPrefix(change.card(lang), messageScopeText(lang, *grant.Messages)+"\n\n") {
+		if !strings.HasPrefix(change.card(lang), standing.MessageScopeText(lang, *grant.Messages)+"\n\n") {
 			t.Fatalf("%s card lost its explicit message scope: %s", lang, change.card(lang))
 		}
 	}
-	if err := st.PutSetting(ctx, standingAuthorizationsKey, StandingAuthorizations{
-		Revision: 1, Authorizations: []StandingAuthorization{},
+	if err := st.PutSetting(ctx, standing.Key, standing.StandingAuthorizations{
+		Revision: 1, Authorizations: []standing.StandingAuthorization{},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := change.apply(ctx); !errors.Is(err, errStandingConflict) {
+	if _, err := change.apply(ctx); !errors.Is(err, standing.ErrConflict) {
 		t.Fatalf("stale scope approval: %v", err)
 	}
-	list, err := h.Service.standingAuthorizations(ctx)
+	list, err := standing.Read(ctx, h.Service)
 	if err != nil || list.Revision != 1 || len(list.Authorizations) != 0 {
 		t.Fatalf("stale approval changed authorizations: %+v, %v", list, err)
 	}
@@ -597,13 +574,21 @@ func TestOutboundStandingSettingKeepsScopeAndProposalGuard(t *testing.T) {
 
 func TestOutboundManualMessageNeedsItsOwnPermission(t *testing.T) {
 	h, st, c, _ := outboundTestHub(t)
-	c.beforeReply = func() {
-		if h.Service.standingMu.TryLock() {
-			h.Service.standingMu.Unlock()
-			t.Error("manual send allowed an identity change during transport")
-		}
+	transportEntered := make(chan struct{})
+	releaseTransport := make(chan struct{})
+	transportReleased := make(chan struct{})
+	changeStarted := make(chan struct{})
+	changeDone := make(chan error, 1)
+	_ = st.PutSetting(context.Background(), standing.IdentityKey, "user")
+	identityChange, err := h.Service.setOutboundIdentity(context.Background(), standingJSON(t, "bot"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
+	c.beforeReply = func() {
+		close(transportEntered)
+		<-releaseTransport
+		close(transportReleased)
+	}
 	done := make(chan error, 1)
 	go func() {
 		_, err := h.Service.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Owner-approved example.","idempotency_key":"manual-one"}`))
@@ -617,9 +602,45 @@ func TestOutboundManualMessageNeedsItsOwnPermission(t *testing.T) {
 		t.Fatal("sent before owner approval")
 	}
 	yes := true
-	_, err := h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes})})
-	if err != nil {
-		t.Fatal(err)
+	actionDone := make(chan error, 1)
+	go func() {
+		_, err := h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes})})
+		actionDone <- err
+	}()
+	select {
+	case <-transportEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("transport did not start")
+	}
+	go func() {
+		close(changeStarted)
+		_, err := identityChange.apply(context.Background())
+		changeDone <- err
+	}()
+	<-changeStarted
+	select {
+	case err := <-changeDone:
+		close(releaseTransport)
+		t.Fatalf("identity change completed before the transport finished: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if identity, err := standing.Identity(context.Background(), h.Service); err != nil || identity != "user" {
+		close(releaseTransport)
+		t.Fatalf("identity persisted while transport was active: %q, %v", identity, err)
+	}
+	close(releaseTransport)
+	select {
+	case <-transportReleased:
+	case <-time.After(3 * time.Second):
+		t.Fatal("transport did not release")
+	}
+	select {
+	case err := <-actionDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner action did not finish")
 	}
 	select {
 	case err := <-done:
@@ -628,6 +649,12 @@ func TestOutboundManualMessageNeedsItsOwnPermission(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("manual send did not finish")
+	}
+	if err := <-changeDone; err != nil {
+		t.Fatal(err)
+	}
+	if identity, err := standing.Identity(context.Background(), h.Service); err != nil || identity != "bot" {
+		t.Fatalf("identity after transport = %q, %v", identity, err)
 	}
 	if len(c.got) != 1 || c.identities[0] != "user" || c.got[0].Thread != "larkcli:chat:oc_example_group" ||
 		c.got[0].Text != "Owner-approved example." {
@@ -645,7 +672,7 @@ func TestOutboundPendingCardRejectsChangedIdentity(t *testing.T) {
 			h, st, c, _ := outboundTestHub(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			if err := st.PutSetting(ctx, outboundIdentityKey, before); err != nil {
+			if err := st.PutSetting(ctx, standing.IdentityKey, before); err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
@@ -691,13 +718,52 @@ func TestOutboundPendingCardRejectsChangedIdentity(t *testing.T) {
 	}
 }
 
+type identityWriteStore struct {
+	*outboundMemoryStore
+	writeEntered, releaseWrite chan struct{}
+}
+
+func (st *identityWriteStore) PutSetting(ctx context.Context, key string, value any) error {
+	if key == standing.IdentityKey && st.writeEntered != nil {
+		select {
+		case st.writeEntered <- struct{}{}:
+		default:
+		}
+		if st.releaseWrite != nil {
+			<-st.releaseWrite
+		}
+	}
+	return st.outboundMemoryStore.PutSetting(ctx, key, value)
+}
+
 func TestOutboundQueuedMessageReadsTheNewDefaultAfterIdentityChange(t *testing.T) {
 	h, st, c, _ := outboundTestHub(t)
 	putMessageGrant(t, st, "assistant_message")
 	st.identityRead = make(chan struct{}, 1)
+	writeEntered := make(chan struct{}, 1)
+	releaseWrite := make(chan struct{})
+	writeStore := &identityWriteStore{outboundMemoryStore: st, writeEntered: writeEntered, releaseWrite: releaseWrite}
+	h.Service.setStore(func() Store { return writeStore })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h.Service.standingMu.Lock()
+	change, err := h.Service.setOutboundIdentity(ctx, standingJSON(t, "user"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeDone := make(chan error, 1)
+	go func() {
+		_, err := change.apply(ctx)
+		changeDone <- err
+	}()
+	select {
+	case <-writeEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("identity write did not enter its locked window")
+	}
+	select {
+	case <-st.identityRead:
+	default:
+	}
 	started, done := make(chan struct{}), make(chan error, 1)
 	go func() {
 		close(started)
@@ -706,21 +772,14 @@ func TestOutboundQueuedMessageReadsTheNewDefaultAfterIdentityChange(t *testing.T
 		done <- err
 	}()
 	<-started
-	readBeforeChange := false
 	select {
 	case <-st.identityRead:
-		readBeforeChange = true
+		t.Fatal("queued automatic send read identity before the locked write completed")
 	case <-time.After(100 * time.Millisecond):
 	}
-	_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
-	h.Service.standingMu.Unlock()
-	if readBeforeChange {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-		}
-		t.Fatal("queued automatic send read the old identity outside the grant/change lock")
+	close(releaseWrite)
+	if err := <-changeDone; err != nil {
+		t.Fatal(err)
 	}
 	card, ok := awaitCard(h.Service)
 	if !ok || len(c.got) != 0 {
@@ -779,13 +838,13 @@ func TestOutboundRegistryAndLedgerPersistInDatabase(t *testing.T) {
 	if _, err := restarted.toolMessageSend(ctx, "server", "s1", payload); err == nil || sends != 1 {
 		t.Fatalf("reconstruction resent a delivered intent: sends=%d err=%v", sends, err)
 	}
-	if g, err := restarted.messageGrant(ctx, "larkcli", "oc_example_group", "assistant_message", "bot"); err != nil || g == nil {
+	if g, err := standing.MatchMessage(ctx, restarted, "larkcli", "oc_example_group", "assistant_message", "bot"); err != nil || g == nil {
 		t.Fatalf("restart lost grant: %+v %v", g, err)
 	}
 	if response := serve(restarted, "DELETE", "/api/v1/assistant/standing-authorizations/sa_messages", ""); response.Code != 200 {
 		t.Fatal(response.Body)
 	}
-	if g, err := s.messageGrant(ctx, "larkcli", "oc_example_group", "assistant_message", "bot"); err != nil || g != nil {
+	if g, err := standing.MatchMessage(ctx, s, "larkcli", "oc_example_group", "assistant_message", "bot"); err != nil || g != nil {
 		t.Fatalf("revoked grant cached: %+v %v", g, err)
 	}
 }
@@ -969,7 +1028,7 @@ func TestOutboundMessageSendLearnsBotStandingRuleAndBlocksUserIdentity(t *testin
 		h, baseStore, _, _ := outboundTestHub(t)
 		st := &outboundRuleStore{outboundMemoryStore: baseStore}
 		h.Service.setStore(func() Store { return st })
-		if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
+		if err := st.PutSetting(context.Background(), standing.IdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
 		const target = "oc_example_user_group"
@@ -1221,12 +1280,12 @@ func TestOutboundMessageSendLearnsBotStandingRuleAndBlocksUserIdentity(t *testin
 		sendDecision("udr-1", true)
 		sendDecision("udr-2", true)
 		// Owner switches to personal user identity and declines a send to the same chat.
-		if err := st.PutSetting(ctx, outboundIdentityKey, "user"); err != nil {
+		if err := st.PutSetting(ctx, standing.IdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
 		sendDecision("udr-3-user-decline", false)
 		// Switch back to bot: streak must be reset to 0, so the next 2 bot approvals do NOT trigger suggestion.
-		if err := st.PutSetting(ctx, outboundIdentityKey, "bot"); err != nil {
+		if err := st.PutSetting(ctx, standing.IdentityKey, "bot"); err != nil {
 			t.Fatal(err)
 		}
 		if card := sendDecision("udr-4-bot", true); card.Suggestion != nil {
@@ -1274,7 +1333,7 @@ func newVerifiedBotReplyConnector(chatFn func(ctx context.Context, identity, mes
 			id:   "larkcli",
 			name: "Lark via lark-cli",
 			prepareFn: func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
-				if !validMessageChat(req.Target) {
+				if !outboundvoice.ValidMessageChat(req.Target) {
 					return connector.OutboundPrepareResult{Supported: false}, nil
 				}
 				scope := connector.OutboundChatScopeGroup
@@ -1497,8 +1556,8 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 		forgedUser.ID = "sa_forged_user"
 		forgedUser.Messages.Target = ""
 		forgedUser.Messages.Identity = "user"
-		if err := st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{
-			Revision: 1, Authorizations: []StandingAuthorization{wildBot, forgedUser},
+		if err := st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{
+			Revision: 1, Authorizations: []standing.StandingAuthorization{wildBot, forgedUser},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1577,11 +1636,11 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 				if tc.account {
 					payload["source_account"] = "1"
 				}
-				if err := st.PutSetting(context.Background(), outboundIdentityKey, identity); err != nil {
+				if err := st.PutSetting(context.Background(), standing.IdentityKey, identity); err != nil {
 					t.Fatal(err)
 				}
 				if tc.clearGrants {
-					if err := st.PutSetting(context.Background(), standingAuthorizationsKey, StandingAuthorizations{Revision: 2}); err != nil {
+					if err := st.PutSetting(context.Background(), standing.Key, standing.StandingAuthorizations{Revision: 2}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -1617,13 +1676,12 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 
 				inLookup := make(chan struct{})
 				releaseLookup := make(chan struct{})
-				var lockHeldDuringLookup bool
+				var releaseOnce sync.Once
+				releaseLookupBarrier := func() {
+					releaseOnce.Do(func() { close(releaseLookup) })
+				}
+				t.Cleanup(releaseLookupBarrier)
 				botConn := newVerifiedBotReplyConnector(func(_ context.Context, _, _ string) (string, bool, error) {
-					if h.Service.standingMu.TryLock() {
-						h.Service.standingMu.Unlock()
-					} else {
-						lockHeldDuringLookup = true
-					}
 					close(inLookup)
 					<-releaseLookup
 					return "oc_example_group", true, nil
@@ -1646,29 +1704,48 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 				select {
 				case <-inLookup:
 				case <-time.After(3 * time.Second):
+					releaseLookupBarrier()
 					t.Fatal("timed out waiting for MessageChat lookup")
 				}
-				if lockHeldDuringLookup {
-					close(releaseLookup)
-					<-done
-					t.Fatal("standingMu was held during MessageChat RPC")
-				}
-
-				if race == "revoke_grant" {
-					if w := serve(h.Service, "DELETE", "/api/v1/assistant/standing-authorizations/sa_messages", ""); w.Code != 200 {
-						close(releaseLookup)
-						t.Fatalf("revoke failed: %d %s", w.Code, w.Body)
+				mutationDone := make(chan error, 1)
+				go func() {
+					if race == "revoke_grant" {
+						w := serve(h.Service, "DELETE", "/api/v1/assistant/standing-authorizations/sa_messages", "")
+						if w.Code != 200 {
+							mutationDone <- fmt.Errorf("revoke failed: %d %s", w.Code, w.Body)
+							return
+						}
+						mutationDone <- nil
+						return
 					}
-				} else {
-					h.Service.standingMu.Lock()
-					if err := st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
-						h.Service.standingMu.Unlock()
-						close(releaseLookup)
-						t.Fatal(err)
+					change, err := h.Service.setOutboundIdentity(context.Background(), standingJSON(t, "user"))
+					if err != nil {
+						mutationDone <- err
+						return
 					}
-					h.Service.standingMu.Unlock()
+					_, err = change.apply(context.Background())
+					mutationDone <- err
+				}()
+				var mutationErr error
+				mutationTimedOut := false
+				select {
+				case mutationErr = <-mutationDone:
+				case <-time.After(3 * time.Second):
+					mutationTimedOut = true
+					releaseLookupBarrier()
+					mutationErr = <-mutationDone
 				}
-				close(releaseLookup)
+				releaseLookupBarrier()
+				if mutationTimedOut {
+					t.Fatalf("%s: revocation or identity switch stayed blocked while lookup was open", race)
+				}
+				if mutationErr != nil {
+					select {
+					case <-done:
+					case <-time.After(3 * time.Second):
+					}
+					t.Fatalf("%s: mutation failed: %v", race, mutationErr)
+				}
 
 				select {
 				case err := <-done:
@@ -1886,11 +1963,11 @@ func TestMessageSendPairedGroupBot(t *testing.T) {
 			case "wildcard":
 				g := messageTestGrant("assistant_message")
 				g.Messages.Target = ""
-				if err := st.PutSetting(t.Context(), standingAuthorizationsKey, StandingAuthorizations{Authorizations: []StandingAuthorization{g}}); err != nil {
+				if err := st.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Authorizations: []standing.StandingAuthorization{g}}); err != nil {
 					t.Fatal(err)
 				}
 			case "user default":
-				if err := st.PutSetting(t.Context(), outboundIdentityKey, "user"); err != nil {
+				if err := st.PutSetting(t.Context(), standing.IdentityKey, "user"); err != nil {
 					t.Fatal(err)
 				}
 			case "private":

@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -94,17 +95,17 @@ func TestStandingHoldCardImmediateStartOnBroadcastSucceeds(t *testing.T) {
 	}
 	seedGuidedOwner(t, st, "main-1")
 	// Seed two standing grants so guided-mode revocation enforcement is active.
-	gApp := assistant.StandingAuthorization{
+	gApp := standing.StandingAuthorization{
 		ID: "sa_hold_app", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 	}
-	gOther := assistant.StandingAuthorization{
+	gOther := standing.StandingAuthorization{
 		ID: "sa_hold_other", MachineID: "box", Directory: "/code/other",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true,
 	}
-	if err := st.PutSetting(ctx, "assistant.standing_authorizations", assistant.StandingAuthorizations{
+	if err := st.PutSetting(ctx, "assistant.standing_authorizations", standing.StandingAuthorizations{
 		Revision:       1,
-		Authorizations: []assistant.StandingAuthorization{gApp, gOther},
+		Authorizations: []standing.StandingAuthorization{gApp, gOther},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -101,6 +101,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistant/settings/toolbudget"
 	"github.com/nwverse/persona/server/internal/assistant/setuproutes"
 	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
@@ -423,7 +424,7 @@ type Service struct {
 	kernel             *seam.Registry
 	routing            *seam.Kernel
 	standingJudgeModel jsonModel                            // nil: the configured agent.delegate model; tests can supply a deterministic model.
-	standingMu         sync.Mutex                           // standing_authorizations.go: revocation and automatic answers serialize
+	standing           standing.Book                        // standing authorizations and communication settings serialize through their owner
 	oneShot            approvaldurable.CompositeOneShotBook // composite one-shot bot group send approvals (approvaldurable)
 	// rules: the answers to suggested rules, and the last count of what earns one (rule_suggest.go).
 	rules ruleSuggestState
@@ -1941,7 +1942,7 @@ func (s *Service) UserSpokeMessage(ctx context.Context, r SessionRef, text, clie
 	// A supervisor / direction conversation is never a task's active worker session, so the
 	// Agent-chat path above finds nothing for it. Settle the needs_user cards it supervises by
 	// reverse lookup instead (decision_supervisor_reply.go). Provenance-marked input is ignored.
-	if s.activeTodoOf(r.MachineID, r.SessionID) == "" {
+	if s.ActiveTodoOf(r.MachineID, r.SessionID) == "" {
 		s.supervisorDecisionSpoke(ctx, r, time.Now(), text, clientMsgID)
 	}
 	s.ownerHeard(r.SessionID)

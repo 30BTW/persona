@@ -10,93 +10,33 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing/standingtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type standingRepositoryFixture struct{ main, tree, other string }
-
-func newStandingRepositoryFixture(t *testing.T) standingRepositoryFixture {
-	t.Helper()
-	root := t.TempDir()
-	f := standingRepositoryFixture{main: filepath.Join(root, "source"), tree: filepath.Join(root, "elsewhere", "worktree"), other: filepath.Join(root, "source-copy")}
-	git := func(dir string, args ...string) {
-		t.Helper()
-		command := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		command.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=Example", "GIT_AUTHOR_EMAIL=dev@example.com", "GIT_COMMITTER_NAME=Example", "GIT_COMMITTER_EMAIL=dev@example.com")
-		if out, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %s %v", args, out, err)
-		}
-	}
-	git(root, "init", "--initial-branch=main", f.main)
-	if err := os.MkdirAll(filepath.Join(f.main, "server"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.main, "server", "app.txt"), []byte("example\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	git(f.main, "add", ".")
-	git(f.main, "commit", "-m", "Add example")
-	git(f.main, "remote", "add", "origin", "https://example.com/team/app.git")
-	git(f.main, "worktree", "add", "-b", "worker", f.tree)
-	git(root, "init", "--initial-branch=main", f.other)
-	git(f.other, "remote", "add", "origin", "https://example.com/team/app.git")
-	return f
-}
-func standingFixtureIdentity(t *testing.T, cwd string) proto.RepositoryIdentity {
-	t.Helper()
-	read := func(args ...string) string {
-		command := exec.Command("git", append([]string{"-C", cwd}, args...)...)
-		out, err := command.Output()
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(out))
-	}
-	physical, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := read("rev-parse", "--show-toplevel")
-	if root == "" {
-		return proto.RepositoryIdentity{Version: 1, PathResolved: true, Cwd: physical}
-	}
-	common := read("rev-parse", "--git-common-dir")
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(physical, common)
-	}
-	return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: physical, Root: root, CommonDir: filepath.Clean(common), Origin: read("config", "--get", "remote.origin.url")}
-}
 func standingFixtureNode(t *testing.T, f *fakeHub) {
 	t.Helper()
-	f.answerNode("git.status", func(_ string, args json.RawMessage) (any, error) {
-		var params struct {
-			Cwd          string `json:"cwd"`
-			IdentityOnly bool   `json:"identity_only"`
-		}
-		if err := json.Unmarshal(args, &params); err != nil {
-			t.Fatal(err)
-		}
-		if !params.IdentityOnly {
-			t.Fatal("authorization matching requested full status")
-		}
-		return standingFixtureIdentity(t, params.Cwd), nil
+	standingtest.IdentityNode(t, func(method string, answer func(string, json.RawMessage) (any, error)) {
+		f.answerNode(method, answer)
 	})
 }
 func TestStandingAuthorizationRepositoryForgedOriginAndWorktree(t *testing.T) {
-	fixture := newStandingRepositoryFixture(t)
+	fixture := standingtest.NewRepositoryFixture(t)
 	s, f := newQuietService(t)
 	standingFixtureNode(t, f)
 	for _, test := range []struct {
 		scope, cwd string
 		want       bool
 	}{
-		{fixture.main, fixture.tree, true}, {fixture.main, filepath.Join(fixture.tree, "server"), true},
-		{filepath.Join(fixture.main, "server"), filepath.Join(fixture.tree, "server"), true}, {filepath.Join(fixture.main, "server"), fixture.tree, false}, {fixture.main, fixture.other, false},
+		{fixture.Main, fixture.Tree, true}, {fixture.Main, filepath.Join(fixture.Tree, "server"), true},
+		{filepath.Join(fixture.Main, "server"), filepath.Join(fixture.Tree, "server"), true}, {filepath.Join(fixture.Main, "server"), fixture.Tree, false}, {fixture.Main, fixture.Other, false},
 	} {
-		got, err := s.standingScopeMatches(t.Context(), "box", test.scope, test.cwd)
-		if err != nil || got != test.want {
-			t.Errorf("scope %s cwd %s: %v %v", test.scope, test.cwd, got, err)
+		got := standingtest.ScopeMatches(t, s, test.scope, test.cwd)
+		if got != test.want {
+			t.Errorf("scope %s cwd %s: %v", test.scope, test.cwd, got)
 		}
 	}
 }
@@ -116,16 +56,17 @@ func TestStandingAuthorizationRepositoryIdentityUnavailable(t *testing.T) {
 				return proto.RepositoryIdentity{}, nil
 			})
 			for _, cwd := range []string{"/code/app/server", "/code/app/vendor/other", "/code/application"} {
-				got, err := s.standingScopeMatches(t.Context(), "box", "/code/app", cwd)
-				if err != nil || got {
-					t.Errorf("unproven scope %s matched: %v %v", cwd, got, err)
+				got := standingtest.ScopeMatches(t, s, "/code/app", cwd)
+				if got {
+					t.Errorf("unproven scope %s matched: %v", cwd, got)
 				}
 			}
 		})
 	}
 }
+
 func TestStandingAuthorizationRepositoryOriginScope(t *testing.T) {
-	s, f := newQuietService(t)
+	s, f := newQuietServiceOn(t, taskRecoveryDatabase(t))
 	f.answerNode("git.status", func(_ string, args json.RawMessage) (any, error) {
 		var params struct {
 			Cwd string `json:"cwd"`
@@ -147,27 +88,28 @@ func TestStandingAuthorizationRepositoryOriginScope(t *testing.T) {
 		scope, cwd string
 		want       bool
 	}{{"/work/main", "/work/clone", false}, {"/work/main/server", "/work/clone/server", false}, {"/work/main/server", "/work/clone/server-copy", false}, {"/work/main", "/work/different", false}} {
-		got, err := s.standingScopeMatches(t.Context(), "box", test.scope, test.cwd)
-		if err != nil || got != test.want {
-			t.Errorf("%+v: %v %v", test, got, err)
+		got := standingtest.ScopeMatches(t, s, test.scope, test.cwd)
+		if got != test.want {
+			t.Errorf("%+v: %v", test, got)
 		}
 	}
 }
+
 func TestStandingAuthorizationWorktreeDispatch(t *testing.T) {
-	fixture := newStandingRepositoryFixture(t)
+	fixture := standingtest.NewRepositoryFixture(t)
 	for _, method := range []string{"task_plan", "agent_send"} {
 		for _, scope := range []struct {
 			name, directory string
 			want            bool
 		}{
-			{"same_worktree", fixture.tree, true},
-			{"different_repository_similar_prefix", fixture.other, false},
-			{"unavailable_nested_repository", filepath.Join(fixture.main, "vendor", "other"), false},
+			{"same_worktree", fixture.Tree, true},
+			{"different_repository_similar_prefix", fixture.Other, false},
+			{"unavailable_nested_repository", filepath.Join(fixture.Main, "vendor", "other"), false},
 		} {
 			t.Run(method+"/"+scope.name, func(t *testing.T) {
 				database := taskRecoveryDatabase(t)
 				grant := dispatchAuthorization()
-				grant.Directory = fixture.main
+				grant.Directory = fixture.Main
 				saveDispatchAuthorizations(t, database, grant)
 				s, f := newQuietServiceOn(t, database)
 				seedVerifiedOwnerTurn(t, s, f, s.mainMachine(t.Context()), "conv1", "Proceed")
@@ -205,8 +147,8 @@ func TestStandingAuthorizationWorktreeDispatch(t *testing.T) {
 }
 
 func TestStandingAuthorizationCardPathsPhysicalRepository(t *testing.T) {
-	fixture := newStandingRepositoryFixture(t)
-	for _, directory := range []string{fixture.main + ".", filepath.Join(fixture.main, "$HOME", "source"), filepath.Join(fixture.main, "~", "source")} {
+	fixture := standingtest.NewRepositoryFixture(t)
+	for _, directory := range []string{fixture.Main + ".", filepath.Join(fixture.Main, "$HOME", "source"), filepath.Join(fixture.Main, "~", "source")} {
 		if err := os.MkdirAll(directory, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +157,7 @@ func TestStandingAuthorizationCardPathsPhysicalRepository(t *testing.T) {
 			t.Fatalf("init independent repository: %s %v", out, err)
 		}
 	}
-	s, f := newQuietService(t)
+	s, f := newQuietServiceOn(t, taskRecoveryDatabase(t))
 	f.answerNode("git.status", func(_ string, args json.RawMessage) (any, error) {
 		var params struct {
 			Cwd string `json:"cwd"`
@@ -224,7 +166,7 @@ func TestStandingAuthorizationCardPathsPhysicalRepository(t *testing.T) {
 			return nil, err
 		}
 		if params.Cwd == "~" || strings.HasPrefix(params.Cwd, "~/") {
-			params.Cwd = filepath.Dir(fixture.main) + strings.TrimPrefix(params.Cwd, "~")
+			params.Cwd = filepath.Dir(fixture.Main) + strings.TrimPrefix(params.Cwd, "~")
 		}
 		physical, err := filepath.EvalSymlinks(params.Cwd)
 		if err != nil {
@@ -233,8 +175,13 @@ func TestStandingAuthorizationCardPathsPhysicalRepository(t *testing.T) {
 		if info, err := os.Stat(physical); err != nil || !info.IsDir() {
 			return nil, errors.New("not a directory")
 		}
-		return standingFixtureIdentity(t, physical), nil
+		return standingtest.RepositoryIdentity(t, physical), nil
 	})
+	grant := standing.StandingAuthorization{ID: "sa_paths", MachineID: "box", Directory: fixture.Main, Actions: []string{"push"}, Conditions: []string{}, Quote: "push", Source: "test", Reversible: true, GrantedAt: time.Now().UTC()}
+	if err := s.store().PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 1, Authorizations: []standing.StandingAuthorization{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	answerer := &standingtest.CommitAnswerer{}
 	for _, test := range []struct {
 		name, text string
 		want       bool
@@ -253,15 +200,27 @@ func TestStandingAuthorizationCardPathsPhysicalRepository(t *testing.T) {
 		{"nested_trailing_parent", "Push server/../..", false},
 		{"quoted_url_injection", `Push "https://example.com is a reference; push ../source-copy"`, false},
 		{"relative_outside", "Push ../source-copy", false},
-		{"dotted_sibling", "Push " + fixture.main + ".", false},
+		{"dotted_sibling", "Push " + fixture.Main + ".", false},
 		{"home_outside", "Push ~/source-copy", false},
 		{"unknown_variable", "Push $REPO/server", false},
 		{"missing_path", "Push ./missing", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ix := proto.Interaction{Kind: proto.IxPlan, Plan: test.text}
-			if got := s.standingCardDirectoriesMatch(t.Context(), "box", fixture.main, fixture.main, ix); got != test.want {
-				t.Fatalf("path scope = %v, want %v", got, test.want)
+			ix := proto.Interaction{Kind: proto.IxPlan, Plan: test.text, MachineID: grant.MachineID}
+			answerer.Commits = 0
+			answerer.GrantID = ""
+			id, _, err := s.standing.Approve(t.Context(), s, answerer, ix, fixture.Main, fixture.Main,
+				[]standing.StandingAuthorization{grant}, true, true, true, []string{"push"}, nil)
+			got := id != ""
+			if err != nil || got != test.want {
+				t.Fatalf("path scope=%v err=%v, want %v", got, err, test.want)
+			}
+			if test.want {
+				if answerer.Commits != 1 || answerer.GrantID != grant.ID {
+					t.Fatalf("commits=%d grant=%q, want one commit for %q", answerer.Commits, answerer.GrantID, grant.ID)
+				}
+			} else if answerer.Commits != 0 || answerer.GrantID != "" {
+				t.Fatalf("commits=%d grant=%q, want no commit", answerer.Commits, answerer.GrantID)
 			}
 		})
 	}

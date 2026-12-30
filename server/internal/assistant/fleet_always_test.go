@@ -560,7 +560,7 @@ func TestAGYRuntimeAlwaysAllowLifecycleAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.finishInteraction(legacyWaiting.ID) })
+	t.Cleanup(func() { s.FinishInteraction(legacyWaiting.ID) })
 
 	// Trigger keepAlways from a non-space sibling card with the same session & key.
 	s.keepAlways(nonSpaceSibling, proto.Resolution{Allow: &yes, Always: true})

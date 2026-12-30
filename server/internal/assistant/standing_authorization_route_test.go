@@ -185,47 +185,6 @@ func TestStandingAuthorizationFailureAndRevocation(t *testing.T) {
 	}
 }
 
-func TestStandingAuthorizationConditions(t *testing.T) {
-	for _, test := range []string{"pass", "pending", "empty", "incomplete", "conflict", "unknown", "wrong_pr", "unavailable", "draft", "closed"} {
-		t.Run(test, func(t *testing.T) {
-			s, f := newQuietService(t)
-			f.answerNode("git.pr", func(_ string, _ json.RawMessage) (any, error) {
-				if test == "unavailable" {
-					return nil, errors.New("offline")
-				}
-				pr := map[string]any{"url": "https://github.com/example/app/pull/12", "head_oid": "abc123", "state": "OPEN", "mergeable": "MERGEABLE", "checks_complete": true, "checks": []map[string]string{{"state": "pass"}}}
-				switch test {
-				case "pending":
-					pr["checks"] = []map[string]string{{"state": "pending"}}
-				case "empty":
-					pr["checks"] = []any{}
-				case "incomplete":
-					pr["checks_complete"] = false
-				case "conflict":
-					pr["mergeable"] = "CONFLICTING"
-				case "draft":
-					pr["draft"] = true
-				case "closed":
-					pr["state"] = "MERGED"
-				}
-				return map[string]any{"pr": pr}, nil
-			})
-			conditions := []string{"ci_green", "no_conflicts"}
-			if test == "unknown" {
-				conditions = append(conditions, "trust me")
-			}
-			target := "https://github.com/example/app/pull/12"
-			if test == "wrong_pr" {
-				target = "https://github.com/example/another/pull/12"
-			}
-			got := s.standingConditions(t.Context(), "box", "/code/app", "merge", target, conditions)
-			if got != (test == "pass") {
-				t.Fatalf("verified=%v", got)
-			}
-		})
-	}
-}
-
 func TestStandingAuthorizationConcurrentTaskDecision(t *testing.T) {
 	database := taskRecoveryDatabase(t)
 	e := newRouteEnv(t, database, true)

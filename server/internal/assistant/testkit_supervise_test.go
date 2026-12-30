@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -596,19 +597,19 @@ func (s *selfCheckTestStore) SentAsUsersForArchive(_ context.Context, connector 
 	return out, nil
 }
 
-func saveDispatchAuthorizations(t *testing.T, database *db.DB, grants ...StandingAuthorization) {
+func saveDispatchAuthorizations(t *testing.T, database *db.DB, grants ...standing.StandingAuthorization) {
 	t.Helper()
-	requireSupervisionOK(t, database.PutSetting(t.Context(), standingAuthorizationsKey,
-		StandingAuthorizations{Revision: 1, Authorizations: grants}))
+	requireSupervisionOK(t, database.PutSetting(t.Context(), standing.Key,
+		standing.StandingAuthorizations{Revision: 1, Authorizations: grants}))
 }
 
-func routeStandingGrant() StandingAuthorization {
-	return StandingAuthorization{ID: "sa_route", MachineID: "mac", Directory: "/code/app", Actions: []string{"merge"},
+func routeStandingGrant() standing.StandingAuthorization {
+	return standing.StandingAuthorization{ID: "sa_route", MachineID: "mac", Directory: "/code/app", Actions: []string{"merge"},
 		Conditions: []string{}, Quote: "Merge changes in this repository without asking again.", Source: "Main conversation", GrantedAt: time.Now().UTC(), Reversible: true}
 }
 
-func standingRegistryGrant() StandingAuthorization {
-	return StandingAuthorization{MachineID: "box", Directory: "/code/example", Actions: []string{"merge"}, Conditions: []string{"ci_green", "no_conflicts"}, Quote: "Merge the example project when checks pass and there are no conflicts.", Source: "main conversation, user message", Reversible: true}
+func standingRegistryGrant() standing.StandingAuthorization {
+	return standing.StandingAuthorization{MachineID: "box", Directory: "/code/example", Actions: []string{"merge"}, Conditions: []string{"ci_green", "no_conflicts"}, Quote: "Merge the example project when checks pass and there are no conflicts.", Source: "main conversation, user message", Reversible: true}
 }
 
 func standingJSON(t *testing.T, v any) json.RawMessage {

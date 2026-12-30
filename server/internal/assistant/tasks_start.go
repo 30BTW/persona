@@ -1114,7 +1114,7 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 		if !a.active() {
 			continue
 		}
-		other := s.activeTodoOf(a.MachineID, a.SessionID)
+		other := s.ActiveTodoOf(a.MachineID, a.SessionID)
 		if other != "" && other != todo.ID {
 			// A historical link cannot authorize stopping an Agent that now belongs to another task.
 			// Return only this to-do's stale link for release, not the other to-do's live link.

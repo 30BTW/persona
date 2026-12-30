@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"slices"
 	"strings"
 	"time"
@@ -230,7 +231,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			if s.waitUntilAvailable(ctx, machine, session) {
 				tools = append(tools, prompts.WaitUntilTool(language, s.settings(ctx).DeployVerify.On()))
 			}
-			if enabled, err := s.agentCommunicationEnabled(ctx); err == nil && enabled {
+			if enabled, err := standing.Enabled(ctx, s); err == nil && enabled {
 				tools = append(tools, toolsNamed([]string{"agent_communication"})...)
 			}
 		}

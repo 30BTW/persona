@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
@@ -24,7 +25,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	}
 	store := s.store()
 	lang := s.commandInputLang(p.Interactions)
-	listed := codexq.BuildListed(machine, p, store, reservedCard,
+	listed := codexq.BuildListed(machine, p, store, approvaldurable.ReservedCard,
 		func(ix proto.Interaction) { s.logf("[%s] codex card %s: %v", machine, ix.ID, errReservedCard) },
 		func(ix proto.Interaction, input bool) proto.Interaction {
 			ix = screencard.CleanTitle(ix)

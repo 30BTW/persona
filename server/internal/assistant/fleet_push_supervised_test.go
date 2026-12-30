@@ -131,7 +131,7 @@ func TestSupervisedTaskClosedWhileThePushWaits(t *testing.T) {
 			if ok, err := e.s.reviewDoneTodo(context.Background(), todo.ID, "验收通过", accepted); err != nil || !ok {
 				t.Fatalf("close: %v %v", ok, err)
 			}
-			if e.s.activeTodoOf("mac", supAgent) != "" {
+			if e.s.ActiveTodoOf("mac", supAgent) != "" {
 				t.Fatal("the Agent still works on an open to-do")
 			}
 			e.finishNow()

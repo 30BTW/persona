@@ -205,7 +205,7 @@ func TestTaskStagePlanFollowsAgent(t *testing.T) {
 			if got := todoNow(s, next.ID).Stage; got != "plan" {
 				t.Fatalf("new task stage after relink = %s", got)
 			}
-			s.finishInteraction(ix.ID)
+			s.FinishInteraction(ix.ID)
 			if got := todoNow(s, next.ID).Stage; got != "develop" {
 				t.Fatalf("new task stage after approval = %s", got)
 			}
@@ -242,7 +242,7 @@ func TestTaskStagePendingPlan(t *testing.T) {
 	if todoNow(s, todo.ID).Stage != "plan" {
 		t.Fatal("working status cleared pending plan")
 	}
-	s.finishInteraction(ix.ID)
+	s.FinishInteraction(ix.ID)
 	if todoNow(s, todo.ID).Stage != "develop" {
 		t.Fatal("resolved plan still current")
 	}

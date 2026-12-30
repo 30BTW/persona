@@ -20,7 +20,7 @@ type standingCardAssessment struct {
 }
 
 func assessStandingWith(ctx context.Context, m jsonModel, ix proto.Interaction, task string, directory ...string) (standingCardAssessment, error) {
-	if !standingCardCandidate(ix) {
+	if !cardpolicy.StandingCardCandidate(ix) {
 		return standingCardAssessment{}, nil
 	}
 	cwd := ""
@@ -67,10 +67,6 @@ func assessStandingWith(ctx context.Context, m jsonModel, ix proto.Interaction, 
 		}
 	}
 	return a, nil
-}
-
-func standingAssessmentAllowed(grant StandingAuthorization, a standingCardAssessment, ix proto.Interaction) bool {
-	return a.WithinTask && a.Complete && a.Proceed && cardpolicy.StandingActionsAllowed(grant.Actions, grant.Reversible, a.Actions, ix)
 }
 
 func (s *Service) assessStandingInteraction(ctx context.Context, ix proto.Interaction, task string, directory ...string) (standingCardAssessment, error) {

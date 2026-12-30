@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/channelimages"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
@@ -596,7 +597,7 @@ func (p channelPorts) DrawsButtons(ctx context.Context, id string) bool {
 	return v.Capabilities.Asks == channel.AsksButtons
 }
 func (p channelPorts) CardRules(ix proto.Interaction) (bool, string) {
-	return ownerSettingsCardID(ix.ID), extmgr.UIConfirmTool
+	return approvaldurable.OwnerCardID(ix.ID), extmgr.UIConfirmTool
 }
 func (p channelPorts) SendCard(ctx context.Context, id, ref, text, replyTo string, ask *wire.ChannelAsk) (string, error) {
 	v, _ := p.s.pluginChannel(ctx, id)

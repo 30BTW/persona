@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,16 +171,16 @@ func TestSelfCheckSummaryAnswersAllThreeQuestionsAndLocales(t *testing.T) {
 	}
 
 	// Pre-populate standing authorization for oc_already_granted.
-	if err := st.PutSetting(ctx, standingAuthorizationsKey, StandingAuthorizations{
+	if err := st.PutSetting(ctx, standing.Key, standing.StandingAuthorizations{
 		Revision: 1,
-		Authorizations: []StandingAuthorization{{
+		Authorizations: []standing.StandingAuthorization{{
 			ID:         "sa_existing_1",
 			Actions:    []string{"send"},
 			Reversible: true,
 			Quote:      "Allow bot alerts to synthetic test group",
 			Source:     "test-fixture",
 			GrantedAt:  now.Add(-24 * time.Hour),
-			Messages: &MessageAuthorization{
+			Messages: &standing.MessageAuthorization{
 				Channel:  "larkcli",
 				Target:   "oc_already_granted",
 				Scenario: "assistant_message",

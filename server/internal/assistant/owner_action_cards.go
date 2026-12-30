@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
@@ -81,12 +82,12 @@ func ownerActionItemDecisionClass(item ownerActionItem) proto.DecisionClass {
 	return ownercard.ItemDecisionClass(item, func(input json.RawMessage) proto.DecisionClass {
 		var a personaSettingsInput
 		if json.Unmarshal(input, &a) == nil {
-			if a.Key == standingAuthorizationsKey {
+			if a.Key == standing.Key {
 				var wire struct {
-					Authorizations []StandingAuthorization `json:"authorizations"`
+					Authorizations []standing.StandingAuthorization `json:"authorizations"`
 				}
 				if json.Unmarshal(a.Value, &wire) == nil {
-					return standingChangeDecisionClass(nil, wire.Authorizations)
+					return standing.DecisionClass(nil, wire.Authorizations)
 				}
 			}
 			return proto.SettingDecisionClass(a.Key, a.Action, false)

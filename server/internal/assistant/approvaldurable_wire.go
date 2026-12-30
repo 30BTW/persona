@@ -25,18 +25,16 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
-	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
-	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -142,57 +140,67 @@ func (s *Service) applyPreparedMessageSend(
 	return (approvaldurable.MessageSendFlow{}).Apply(messageSendPortFor(s), applyCtx, machine, session, cardID, in, meta, prepared, res, liveCard, recordFailure)
 }
 
-// messageSendPort is the root side of the approved send execution. It is a local
-// seam, not the capped approvaldurable.Host interface.
+// messageSendPort is the root side of the approved send execution. It carries the standing sender, policy and
+// narrow decision/tone/error adapters without exposing the standing lock or the root Service.
 type messageSendPort struct {
 	platform.Base
-	s *Service
+	standing.Sender
+	standing.Policy
+	decisionRecorder
+	approvaldurable.TransportErrors
+	messageStyle
+}
+
+type decisionRecorder interface {
+	OwnerMessageSendDecided(ctx context.Context, machine, session, channel, target, scenario, identity string, approved bool, interactionID string)
+}
+
+type messageStyle struct{ s *Service }
+
+func (p messageStyle) ToneCardFor(text string, card proto.ToneCardRef) proto.ToneCardRef {
+	return p.s.ownerstyle().ToneCardFor(text, card)
+}
+
+type messagePolicy struct {
+	outboundBlocked interface {
+		OutboundSendBlocked(ctx context.Context, machine, session string) bool
+	}
+	inboxFresh interface {
+		InboxConfigFresh(ctx context.Context) (assistantwire.InboxConfig, error)
+	}
+}
+
+func (p messagePolicy) OutboundSendBlocked(ctx context.Context, machine, session string) bool {
+	return p.outboundBlocked.OutboundSendBlocked(ctx, machine, session)
+}
+
+func (p messagePolicy) InboxConfigFresh(ctx context.Context) (assistantwire.InboxConfig, error) {
+	return p.inboxFresh.InboxConfigFresh(ctx)
 }
 
 var _ approvaldurable.MessageSendPort = messageSendPort{}
 
-func messageSendPortFor(s *Service) approvaldurable.MessageSendPort {
-	return messageSendPort{Base: s, s: s}
+func messageSendPortFor(s *Service) messageSendPort {
+	policy := messagePolicy{
+		outboundBlocked: s,
+		inboxFresh:      inboxVisibilityHost{s: s},
+	}
+	sender := standing.NewSender(&s.standing, s, s, policy, s, errOutboundSendRefused, errOutboundSendUnavailable)
+	return messageSendPort{
+		Base:             s,
+		Sender:           sender,
+		Policy:           policy,
+		decisionRecorder: s,
+		TransportErrors: approvaldurable.NewTransportErrors(
+			errOutboundAlreadyAttempted,
+			errOutboundUpgradeTransport,
+			errOutboundAuditUnrecorded,
+			errOutboundSendRefused,
+			errOutboundSendUnavailable,
+		),
+		messageStyle: messageStyle{s: s},
+	}
 }
-
-func (p messageSendPort) OutboundSendBlocked(ctx context.Context, machine, session string) bool {
-	return p.s.outboundSendBlocked(ctx, machine, session)
-}
-
-func (p messageSendPort) InboxConfigFresh(ctx context.Context) (assistantwire.InboxConfig, error) {
-	return p.s.inboxConfigFresh(ctx)
-}
-
-func (p messageSendPort) OutboundIdentity(ctx context.Context) (string, error) {
-	return p.s.outboundIdentity(ctx)
-}
-
-func (p messageSendPort) OutboundPreTransportError(err error) bool {
-	return isOutboundPreTransportError(err)
-}
-
-func (p messageSendPort) ToneCardFor(text string, card proto.ToneCardRef) proto.ToneCardRef {
-	return p.s.ownerstyle().ToneCardFor(text, card)
-}
-
-func (p messageSendPort) OwnerMessageSendDecided(ctx context.Context, machine, session, channel, target, scenario, identity string, approved bool, interactionID string) {
-	p.s.ownerMessageSendDecided(ctx, machine, session, channel, target, scenario, identity, approved, interactionID)
-}
-
-func (p messageSendPort) StandingLock()   { p.s.standingMu.Lock() }
-func (p messageSendPort) StandingUnlock() { p.s.standingMu.Unlock() }
-
-func (p messageSendPort) ConnectorReply(ctx context.Context, source string, reply connector.InboxReply, sendID string) (bool, error) {
-	return p.s.connectorReply(ctx, source, reply, sendID)
-}
-
-func (p messageSendPort) SendPreparedOutbound(ctx context.Context, chosen *assistantwire.InboxOutboundOption, channel, dispatchTarget, sendText, auditText, sendID string, mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool, approval approvaldurable.OutboundApproval) (bool, error) {
-	return p.s.sendPreparedOutbound(ctx, chosen, channel, dispatchTarget, sendText, auditText, sendID, mentions, replyTo, replyInThread, approval)
-}
-
-// outboundApproval is the audit identity carried to the root's transport boundary.
-type outboundApproval = approvaldurable.OutboundApproval
-type outboundApprovalKey = approvaldurable.OutboundApprovalKey
 
 // approvaldurableHost is the durable approvals' Host: the Service it forwards to, held in a field (platform_host.go
 // says why).
@@ -326,7 +334,7 @@ func (h approvaldurableHost) RecordEndBy(ix proto.Interaction, status, by string
 }
 
 func (h approvaldurableHost) RestoresItself(ix proto.Interaction) bool {
-	return outboundSettingsCard(ix) || ownerActionProposal(ix)
+	return approvaldurable.OwnerCard(ix) || ownerActionProposal(ix)
 }
 
 func (h approvaldurableHost) TellResolved(done assistantwire.FleetResolved) { h.s.tellResolved(done) }
@@ -649,38 +657,33 @@ func (s *Service) issueCompositeOneShot(ctx context.Context, t Todo, a *acceptan
 	return true
 }
 
-// Check the task and session on a single snapshot, including after consumption.
-// A probe never writes approval details or spends the grant.
-func (s *Service) matchCompositeOneShot(machine, session, channel, identity, target, payloadHash string, send *outboundApproval) bool {
-	if session == "" {
-		return false
+type compositeFacts struct {
+	s      *Service
+	active interface {
+		ActiveTodoOf(machine, session string) string
 	}
-	activeTodo := s.activeTodoOf(machine, session)
-	scope := func(todoID, hubMachine, origin, supervisor string) (active, inScope bool) {
-		cur, ok := s.todoNow(todoID)
-		if !ok || cur.Cancelled() || cur.Supervision.state(cur) == reviewCancelled {
-			return false, false
-		}
-		if activeTodo == "" {
-			owner := session == supervisor || session == origin
-			return true, owner && (hubMachine == "" || machine != "" && s.sameMachine(machine, hubMachine))
-		}
-		if activeTodo != todoID {
-			return true, false
-		}
-		for _, ag := range cur.Agents {
-			if ag.SessionID == session && (ag.MachineID == machine || s.sameMachine(machine, ag.MachineID)) {
-				return true, ag.active()
-			}
-		}
-		return true, true
+	sameMachine interface{ SameMachine(a, b string) bool }
+}
+
+func (f compositeFacts) ActiveTodoOf(machine, session string) string {
+	return f.active.ActiveTodoOf(machine, session)
+}
+
+func (f compositeFacts) SameMachine(a, b string) bool {
+	return f.sameMachine.SameMachine(a, b)
+}
+
+func (f compositeFacts) CompositeTask(todoID, machine, session string) (found, cancelled, reviewCancelledTask, bound, active bool) {
+	cur, ok := f.s.todoNow(todoID)
+	if !ok || cur.Cancelled() || cur.Supervision.state(cur) == reviewCancelled {
+		return false, false, false, false, false
 	}
-	g, ok := s.oneShot.MatchScoped(s.oneShot.Now(), channel, identity, target, payloadHash, scope, send != nil)
-	if ok && send != nil {
-		send.ID, send.Decision, send.Todo = g.ID, g.DecisionID, g.TodoID
-		send.Kind = outboundvoice.KindCompositeOneShot
+	for _, ag := range cur.Agents {
+		if ag.SessionID == session && (ag.MachineID == machine || f.sameMachine.SameMachine(machine, ag.MachineID)) {
+			return true, false, false, true, ag.active()
+		}
 	}
-	return ok
+	return true, false, false, false, true
 }
 
 // Prepared-card registration, staleness and the clarify send handle.
@@ -709,7 +712,7 @@ var (
 // caller returns either its final tool result or, on the first accepted
 // question, a non-final Clarifying outcome while the card stays pending.
 func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
-	if reservedCard(ix) || ix.Kind != proto.IxPermission || op.Apply == nil {
+	if approvaldurable.ReservedCard(ix) || ix.Kind != proto.IxPermission || op.Apply == nil {
 		return approvalops.Outcome{}, cardbook.ErrCannotAsk
 	}
 	if out, planned, err := ownercard.ApplyPlanCard(ctx, ix, op); planned {
@@ -723,7 +726,7 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 		return out, err
 	}
 	state := cardbook.NewPrepared(ctx, op, !s.preparedCardHasLiveOrigin(ctx, ix.MachineID, ix.SessionID))
-	_, err := s.waitInteractionPrepared(ctx, s.ownCard(ctx, ix), state)
+	_, err := s.waitInteractionPrepared(ctx, s.OwnCard(ctx, ix), state)
 	outcome, _, waiting, resultErr := state.Result(&s.fleet.cards)
 	if errors.Is(err, errApprovalClarifying) {
 		if waiting {
@@ -763,7 +766,7 @@ func (s *Service) preparedCardHasLiveOrigin(ctx context.Context, machine, sessio
 // 24h approvalWaitingWindow). The caller must have pre-written the approval journal entry with
 // fixedCreatedAt before returning to the tool caller so crash/restart recovery remains lossless.
 func (s *Service) publishDetachedPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation, fixedCreatedAt time.Time) error {
-	if reservedCard(ix) || ix.Kind != proto.IxPermission || op.Apply == nil {
+	if approvaldurable.ReservedCard(ix) || ix.Kind != proto.IxPermission || op.Apply == nil {
 		return cardbook.ErrCannotAsk
 	}
 	if s.fleetOn() {
@@ -778,7 +781,7 @@ func (s *Service) publishDetachedPreparedCard(ctx context.Context, ix proto.Inte
 		}
 	}
 	defer releaseAdmission()
-	ix = screencard.CleanTitle(s.ownCard(ctx, ix))
+	ix = screencard.CleanTitle(s.OwnCard(ctx, ix))
 	ix.CanClarify, ix.NoHandBack = true, true
 	ix.Private = ix.Private || s.meetingHooks().JustMeNow(ix.MachineID, ix.SessionID)
 	ix.CreatedAt = fixedCreatedAt

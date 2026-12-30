@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -41,7 +41,7 @@ func TestStandingFallbackRefusalKeepsTheReusedCard(t *testing.T) {
 		return proto.Workspace{ID: p, Cwd: p, Available: true}, nil
 	}
 	svc := newGuidedPgService(t, st, hub)
-	seedStandingRow(t, st, 1, assistant.StandingAuthorization{
+	seedStandingRow(t, st, 1, standing.StandingAuthorization{
 		ID: "sa_app", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true,
 	})
@@ -100,11 +100,11 @@ func TestStandingHoldRefusalFailsTheStart(t *testing.T) {
 	hub.gitStatus = func(machine, cwd string) (proto.RepositoryIdentity, error) {
 		return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: cwd, Root: cwd, CommonDir: cwd + "/.git"}, nil
 	}
-	gA := assistant.StandingAuthorization{
+	gA := standing.StandingAuthorization{
 		ID: "sa_a", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge app", Source: "Main", Reversible: true,
 	}
-	gB := assistant.StandingAuthorization{
+	gB := standing.StandingAuthorization{
 		ID: "sa_b", MachineID: "box", Directory: "/code/other",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "Merge other", Source: "Main", Reversible: true,
 	}
@@ -193,7 +193,7 @@ func TestStandingFallbackRefusalRecordsItsReason(t *testing.T) {
 	}
 	hub.fleetTestHub.mu.Unlock()
 	svc := newGuidedPgService(t, st, hub)
-	seedStandingRow(t, st, 1, assistant.StandingAuthorization{
+	seedStandingRow(t, st, 1, standing.StandingAuthorization{
 		ID: "sa_app", MachineID: "box", Directory: "/code/app",
 		Actions: []string{"merge"}, Conditions: []string{}, Quote: "q", Source: "Main", Reversible: true,
 	})

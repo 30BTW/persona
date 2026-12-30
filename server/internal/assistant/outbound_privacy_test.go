@@ -194,7 +194,7 @@ func TestOutboundPrivacyScreenAtMessageSend(t *testing.T) {
 			h.f.fakeModel(t)
 			h.f.mu.Lock()
 			h.f.infoTag, h.f.infoTagFails = tc.answer, tc.down
-			h.f.outboundPrivacyModelDelay = tc.delay
+			h.f.OutboundPrivacyModelDelay = tc.delay
 			h.f.mu.Unlock()
 			raw := standingJSON(t, map[string]string{
 				"channel": "larkcli", "target": "oc_example_group", "text": tc.text, "idempotency_key": "privacy-test",

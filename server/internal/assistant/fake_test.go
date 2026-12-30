@@ -171,7 +171,7 @@ type fakeHub struct {
 	infoTag                   string
 	infoTagFails              bool
 	infoTagModelDelay         time.Duration
-	outboundPrivacyModelDelay time.Duration
+	OutboundPrivacyModelDelay time.Duration
 	infoTagAsked              []modelCall
 	// captureSort answers sorting a quick capture (captures/capture_sort.go): it fails when empty.
 	captureSort      string
@@ -1831,7 +1831,7 @@ func (f *fakeHub) fakeModel(t testing.TB) {
 			reply, fail = cmp.Or(f.infoTag, `{"categories":[]}`), f.infoTagFails
 			delay = f.infoTagModelDelay
 			if strings.Contains(in.System, "proposed for delivery outside Persona") {
-				delay = f.outboundPrivacyModelDelay
+				delay = f.OutboundPrivacyModelDelay
 			}
 		case strings.HasPrefix(in.System, "You sort a note the owner jotted down"): // quick capture (captures/capture_sort.go)
 			f.captureSortAsked = append(f.captureSortAsked, modelCall{in.System, user})

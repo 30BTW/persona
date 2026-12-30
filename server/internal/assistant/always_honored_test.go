@@ -143,7 +143,7 @@ func TestAlwaysHonoredIsTheManagersWord(t *testing.T) {
 		t.Fatalf("a card naming what it keeps: always_honored %s, tool_title %q", honored(got), got.ToolTitle)
 	}
 	// Not a permission card: nothing to say.
-	if got := s.ownCard(ctx, proto.Interaction{Kind: proto.IxQuestion, ToolName: "iphone_do"}); honored(got) != "absent" || got.ToolTitle != "" {
+	if got := s.OwnCard(ctx, proto.Interaction{Kind: proto.IxQuestion, ToolName: "iphone_do"}); honored(got) != "absent" || got.ToolTitle != "" {
 		t.Fatalf("a question: always_honored %s, tool_title %q", honored(got), got.ToolTitle)
 	}
 

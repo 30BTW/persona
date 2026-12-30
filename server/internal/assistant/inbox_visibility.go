@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -210,7 +211,7 @@ func (b *inboxBook) ownerStyleTargetLocked(it *record.InboxItem) ownerstyle.Targ
 		it.Lark != nil, larkFeed, larkSender, larkGroup, larkTopic,
 		it.Mail != nil, mailAcct, mailFrom,
 		it.Connector != nil, connThread, connTags,
-		migratedConnectorID, messageTarget, larkChatFeed, unambiguousConnectorSender,
+		migratedConnectorID, outboundvoice.MessageTarget, outboundvoice.LarkChatFeed, unambiguousConnectorSender,
 	)
 	out := ownerstyle.Target{Source: src, Conversation: conv, KbChat: b.sources.KBChat(it), ItemID: strings.TrimSpace(it.ID), TodoID: todoID, ContactID: contactID, Account: account, IsDirect: isDirect, IsBot: isBot}
 	if isMail {

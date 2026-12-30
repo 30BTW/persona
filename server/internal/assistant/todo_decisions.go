@@ -219,7 +219,7 @@ func (s *Service) bindInteractionTodo(ctx context.Context, ix proto.Interaction)
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			return "", err
 		}
-		return wireids.TodoID(s.activeTodoOf(ix.MachineID, ix.SessionID)), nil
+		return wireids.TodoID(s.ActiveTodoOf(ix.MachineID, ix.SessionID)), nil
 	}, s.logf)
 }
 

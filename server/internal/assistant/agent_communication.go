@@ -4,144 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
-
-const agentCommunicationKey = "assistant.agent_communication"
-
-// agentCommunicationLegacyTarget is deliberately not a valid oc_ chat id. Builds that predate delegation reject it
-// instead of reading the otherwise empty legacy target as permission for every chat in the channel. Recipients live
-// only in Delegation; this value is never used as a destination.
-const agentCommunicationLegacyTarget = "agent_communication"
-
-// agentCommunicationScope is immutable once the owner confirms its standing grant.
-// An optional task narrows the exact session binding; it never authorizes another session.
-type agentCommunicationScope struct {
-	MachineID     string    `json:"machine_id"`
-	SessionID     string    `json:"session_id"`
-	TodoID        string    `json:"todo_id,omitempty"`
-	Recipients    []string  `json:"recipients"`
-	Topic         string    `json:"topic"`
-	ExpiresAt     time.Time `json:"expires_at"`
-	AllowGroups   bool      `json:"allow_groups"`
-	AllowEveryone bool      `json:"allow_everyone"`
-}
-
-func checkAgentCommunicationAuthorization(g StandingAuthorization) error {
-	m := g.Messages
-	d := m.Delegation
-	if !outboundvoice.ValidOutboundChannel(m.Channel) || !validMessageIdentity(m.Identity) || m.Scenario != "assistant_message" ||
-		(m.Target != "" && m.Target != agentCommunicationLegacyTarget) ||
-		g.MachineID != "" || g.Directory != "" || len(g.Actions) != 1 || g.Actions[0] != "send" || len(g.Conditions) != 0 || !g.Reversible {
-		return errors.New("communication grants allow only reversible messaging with an explicit channel and identity")
-	}
-	if !outboundvoice.ValidOutboundToken(d.MachineID, 200) || !outboundvoice.ValidOutboundToken(d.SessionID, 200) ||
-		strings.TrimSpace(d.Topic) == "" || len(d.Topic) > 1000 || d.ExpiresAt.IsZero() || len(d.Recipients) == 0 || len(d.Recipients) > 32 {
-		return errors.New("communication grants need an exact machine/session, topic, deadline and 1–32 recipients")
-	}
-	seen := map[string]bool{}
-	for _, recipient := range d.Recipients {
-		if !outboundvoice.ValidOutboundTarget(recipient) || seen[recipient] {
-			return errors.New("communication recipients must be unique exact identifiers")
-		}
-		seen[recipient] = true
-	}
-	return nil
-}
-
-func (s *Service) agentCommunicationEnabled(ctx context.Context) (bool, error) {
-	var enabled bool
-	if s.store() == nil {
-		return false, nil
-	}
-	_, err := s.store().Setting(ctx, agentCommunicationKey, &enabled)
-	return enabled, err
-}
-
-func (s *Service) setAgentCommunication(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	var enabled bool
-	if json.Unmarshal(raw, &enabled) != nil || string(raw) == "null" {
-		return nil, errors.New("agent communication must be true or false")
-	}
-	before, err := s.agentCommunicationEnabled(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if before == enabled {
-		return &ownChange{summary: "assistant.agent_communication is unchanged."}, nil
-	}
-	return &ownChange{decisionClass: "outward", cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-agent_communication.setting_change", i18n.Args{"enabled": fmt.Sprint(enabled)})
-	}, apply: func(ctx context.Context) (string, error) {
-		s.standingMu.Lock()
-		defer s.standingMu.Unlock()
-		if s.store() == nil {
-			return "", errors.New("communication grants need persistent settings")
-		}
-		return fmt.Sprint(enabled), s.store().PutSetting(ctx, agentCommunicationKey, enabled)
-	}}, nil
-}
-
-// Caller identity comes only from the authenticated MCP session. This method is
-// called under standingMu, including the final check immediately before delivery.
-func (s *Service) agentCommunicationGrant(ctx context.Context, machine, session, id, target string, now time.Time) (*StandingAuthorization, error) {
-	enabled, err := s.agentCommunicationEnabled(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !enabled {
-		return nil, errors.New("agent communication is disabled")
-	}
-	list, err := s.standingAuthorizations(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, g := range list.Authorizations {
-		if g.ID != id {
-			continue
-		}
-		if g.Messages == nil || g.Messages.Delegation == nil || checkStandingGrant(g) != nil || g.GrantedAt.IsZero() {
-			break
-		}
-		d := g.Messages.Delegation
-		if d.MachineID != machine || d.SessionID != session {
-			return nil, errors.New("communication grant belongs to another Agent")
-		}
-		if now.Before(g.GrantedAt) || !now.Before(d.ExpiresAt) {
-			return nil, errors.New("communication grant expired")
-		}
-		if target != "" && !slices.Contains(d.Recipients, target) {
-			return nil, errors.New("recipient is outside the communication grant")
-		}
-		if d.TodoID != "" {
-			t, found, err := s.todo(ctx, d.TodoID)
-			if err != nil {
-				return nil, err
-			}
-			if !found || t.DoneAt != nil || t.CancelledAt != nil {
-				return nil, errors.New("communication grant task has ended")
-			}
-			// The task is an additional fence, not a replacement for the exact session: once this Agent is
-			// detached or reassigned, an old, still-open task must not keep the grant usable.
-			active, ok := s.openTodoOfAgent(d.MachineID, d.SessionID)
-			if !ok || active.ID != d.TodoID {
-				return nil, errors.New("communication grant task is no longer attached to this Agent")
-			}
-		}
-		return &g, nil
-	}
-	return nil, errors.New("communication grant was revoked or does not exist")
-}
 
 func (s *Service) toolAgentCommunication(ctx context.Context, machine, session string, raw json.RawMessage) (string, error) {
 	var in struct {
@@ -158,24 +29,12 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	if _, guest, err := s.guestOf(ctx, machine, session); err != nil || guest {
 		return "", errors.New("communication grants are unavailable to guests")
 	}
-	if s.outboundSendBlocked(ctx, machine, session) {
+	if s.OutboundSendBlocked(ctx, machine, session) {
 		return "", errors.New("this conversation cannot use communication grants")
 	}
+	sender := messageSendPortFor(s).Sender
 	if in.Action == "list" {
-		s.standingMu.Lock()
-		defer s.standingMu.Unlock()
-		list, err := s.standingAuthorizations(ctx)
-		if err != nil {
-			return "", err
-		}
-		grants := []StandingAuthorization{}
-		for _, g := range list.Authorizations {
-			if current, err := s.agentCommunicationGrant(ctx, machine, session, g.ID, "", time.Now()); err == nil {
-				grants = append(grants, *current)
-			}
-		}
-		b, err := json.Marshal(grants)
-		return string(b), err
+		return sender.ListDelegated(ctx, machine, session)
 	}
 	if in.Action != "send" && in.Action != "read" {
 		return "", errors.New("action must be list, send or read")
@@ -183,9 +42,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	if !outboundvoice.ValidOutboundTarget(in.Target) {
 		return "", errors.New("an exact recipient is required")
 	}
-	s.standingMu.Lock()
-	g, err := s.agentCommunicationGrant(ctx, machine, session, in.AuthorizationID, in.Target, time.Now())
-	s.standingMu.Unlock()
+	g, err := sender.LookupDelegated(ctx, machine, session, in.AuthorizationID, in.Target)
 	if err != nil {
 		return "", err
 	}
@@ -200,44 +57,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 		if page.Chat.ID != in.Target || (page.Chat.Kind != "dm" && !(page.Chat.Kind == "group" && g.Messages.Delegation.AllowGroups)) {
 			return "", errors.New("read destination is outside the communication grant")
 		}
-		s.standingMu.Lock()
-		defer s.standingMu.Unlock()
-		current, err := s.agentCommunicationGrant(ctx, machine, session, in.AuthorizationID, in.Target, time.Now())
-		if err != nil {
-			return "", err
-		}
-		page.Messages = slices.DeleteFunc(page.Messages, func(m connectorwire.ThreadMessage) bool { return m.At.Before(current.GrantedAt) })
-		// A quote carries the quoted text without its original timestamp. Do not let a new message disclose
-		// something said before approval through that embedded copy; expose only the new message itself.
-		for i := range page.Messages {
-			page.Messages[i].ReplyTo = nil
-		}
-		// The Agent needs the conversation identity and new messages, not the thread's side-panel body,
-		// labels, URLs, avatar or reply action.
-		page.Chat = connectorwire.ThreadChat{ID: page.Chat.ID, Kind: page.Chat.Kind}
-		cfg, err := s.inboxConfigFresh(ctx)
-		if err != nil {
-			return "", err
-		}
-		scope := connectorwire.OutboundChatScopeOwnerDM
-		if page.Chat.Kind == "group" {
-			scope = connectorwire.OutboundChatScopeGroup
-		}
-		if outboundvoice.TargetExcludedByVisibility(cfg.Visibility, g.Messages.Channel, g.Messages.Channel, in.Target, in.Target, page.Chat.ID, scope) {
-			return "", errors.New("recipient excluded by visibility settings")
-		}
-		// Privacy policy may have changed while the connector read was in flight, and a visibility query may
-		// outlast the grant as well. Release nothing unless both the grant and the current conversation policy
-		// still allow it.
-		if s.outboundSendBlocked(ctx, machine, session) {
-			return "", errors.New("this conversation cannot read communication grant messages")
-		}
-		if _, err := s.agentCommunicationGrant(ctx, machine, session, in.AuthorizationID, in.Target, time.Now()); err != nil {
-			return "", err
-		}
-		page.Before = ""
-		b, err := json.Marshal(page)
-		return string(b), err
+		return sender.ReadDelegated(ctx, machine, session, in.AuthorizationID, in.Target, g.Messages.Channel, page)
 	}
 	if strings.TrimSpace(in.Key) == "" || len(in.Key) > 200 {
 		return "", errors.New("a stable idempotency_key is required")
@@ -307,21 +127,32 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	if chosen == nil {
 		return "", errors.New("no verified sender within the communication grant (group permission or identity unavailable)")
 	}
-	s.standingMu.Lock()
-	defer s.standingMu.Unlock()
-	current, err := s.agentCommunicationGrant(ctx, machine, session, in.AuthorizationID, in.Target, time.Now())
-	if err != nil {
-		return "", err
+	a := approvaldurable.OutboundApproval{
+		ID: g.ID, EventID: outboundvoice.NewOutboundEventID(), Kind: "agent_communication",
+		Scenario: g.Messages.Delegation.Topic, Identity: g.Messages.Identity, Machine: machine, Session: session,
+		Todo: g.Messages.Delegation.TodoID, SelectedSender: string(chosen.Key), Recipient: in.Target,
 	}
-	if s.outboundSendBlocked(ctx, machine, session) {
-		return "", errors.New("this conversation cannot send outward messages")
-	}
-	a := outboundApproval{ID: current.ID, EventID: outboundvoice.NewOutboundEventID(), Kind: "agent_communication", Scenario: current.Messages.Delegation.Topic, Identity: current.Messages.Identity, Machine: machine, Session: session, Todo: current.Messages.Delegation.TodoID, SelectedSender: string(chosen.Key), Recipient: in.Target}
 	sendID := "agent-communication:" + namedClientID(machine+"\n"+session+"\n"+in.Key)
-	already, err := s.sendPreparedOutbound(ctx, chosen, g.Messages.Channel, in.Target, prepared.WireText, prepared.WireText, sendID, outboundtext.PreparedMentions(prepared.Bindings), "", false, a)
+	already, err := sender.SendPreparedOutbound(ctx, chosen, g.Messages.Channel, in.Target, prepared.WireText, prepared.WireText, sendID, outboundtext.PreparedMentions(prepared.Bindings), "", false, a)
 	if err != nil {
 		return "", err
 	}
 	b, err := json.Marshal(map[string]bool{"sent": !already, "already_delivered": already})
 	return string(b), err
+}
+
+func (s *Service) CommunicationTask(ctx context.Context, id string) (found, done, cancelled bool, err error) {
+	t, found, err := s.todo(ctx, id)
+	if err != nil || !found {
+		return found, false, false, err
+	}
+	return true, t.DoneAt != nil, t.CancelledAt != nil, nil
+}
+
+func (s *Service) AttachedTask(machine, session string) (string, bool) {
+	t, ok := s.openTodoOfAgent(machine, session)
+	if !ok {
+		return "", false
+	}
+	return t.ID, true
 }

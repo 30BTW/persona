@@ -189,6 +189,12 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 	return record.InboxItem{}, record.ErrSuggestionStale
 }
 
+// ConfirmAutomatic confirms a persisted automatic suggestion through the normal action path.
+func (s *Service) ConfirmAutomatic(ctx context.Context, id string, version int) error {
+	_, err := s.actOnSuggestion(ctx, id, suggestionReq{Version: version, Action: suggestConfirm}, true)
+	return err
+}
+
 // authorizeConfirm reads the rules a confirmed reply or Agent start goes by, and judges the user's own text under them.
 // The edit veto runs before consuming any card or reserving a send, and a second fresh read closes a policy transition
 // during its model call. A veto that is to be recorded on the reply comes back as judgeErr.

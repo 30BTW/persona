@@ -120,7 +120,7 @@ func (s *Service) decisionReplyTurnEnded(ctx context.Context, t Todo, last proto
 	turn := s.accept.BeginTurn(id)
 	defer turn.End()
 	t, ok = s.todoNow(id)
-	if !ok || t.DoneAt != nil || s.activeTodoOf(last.MachineID, last.SessionID) != id {
+	if !ok || t.DoneAt != nil || s.ActiveTodoOf(last.MachineID, last.SessionID) != id {
 		return false
 	}
 	a, ok := s.accept.Ask(id)
@@ -221,7 +221,7 @@ func (s *Service) agentDecisionSpoke(ctx context.Context, r SessionRef, at time.
 		s.logf("decision: agent reply: load tasks: %v", err)
 		return
 	}
-	id := s.activeTodoOf(r.MachineID, r.SessionID)
+	id := s.ActiveTodoOf(r.MachineID, r.SessionID)
 	if id == "" {
 		return
 	}
@@ -383,7 +383,7 @@ func (s *Service) agentDecisionPrompt(machine, session string, p map[string]any)
 	var settle func()
 	settle = func() {
 		_ = s.ensureTodosLoaded(context.Background())
-		t, ok := s.todoNow(s.activeTodoOf(machine, session))
+		t, ok := s.todoNow(s.ActiveTodoOf(machine, session))
 		if state := t.Supervision.state(t); ok && t.DoneAt == nil && (state == reviewNeedsUser || state == reviewUserCheck) {
 			allow, seen := s.hookPromptAllowsDecision(context.Background(), r, at)
 			if !(allow && seen) && time.Since(at) < hookPromptSyncWait {
@@ -411,7 +411,7 @@ var promptHoldFor = ownerwords.PromptHoldFor // how long a prompt waits for its 
 // deadline default too (supervisorSettlePending); only the owner's line, or none by promptHoldFor, pauses the default,
 // with its words, so an exact option still answers (#28478). Elsewhere it pauses it now, as before.
 func (s *Service) holdForLine(r SessionRef, at time.Time) {
-	todo := s.activeTodoOf(r.MachineID, r.SessionID)
+	todo := s.ActiveTodoOf(r.MachineID, r.SessionID)
 	if todo == "" || !s.ownerWords().LinesReported(r.MachineID, s.logicalHistory().PhysicalDevices()) {
 		s.agentDecisionSpoke(context.Background(), r, at, "")
 		return

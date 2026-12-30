@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -164,12 +165,12 @@ var (
 
 // connectorReply sends a reply (or a document's status moves) through connector source at the hub, once per sendID
 // ("": no such guard; inboxSent).
-func (s *Service) connectorReply(ctx context.Context, source string, r connector.InboxReply, sendID string) (bool, error) {
+func (s *Service) ConnectorReply(ctx context.Context, source string, r connector.InboxReply, sendID string) (bool, error) {
 	var sent assistantwire.InboxSent
 	params := map[string]any{"source": source, "reply": r, "send_id": sendID, "draft": inboxDraftSent(ctx)}
 	// Old reply records carry the source and native chat in the thread.
-	if strings.HasPrefix(r.Thread, source+":") && messageTarget(r.Thread) != "" {
-		identity, err := s.outboundIdentity(ctx)
+	if strings.HasPrefix(r.Thread, source+":") && outboundvoice.MessageTarget(r.Thread) != "" {
+		identity, err := standing.Identity(ctx, s)
 		if err != nil {
 			return false, err
 		}
@@ -178,25 +179,11 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 	if expected, _ := ctx.Value(inboxExpectedSenderKey{}).(string); expected != "" && params["sender_identity"] != expected {
 		return false, errInboxSenderChanged
 	}
-	approval, automatic := ctx.Value(outboundApprovalKey{}).(outboundApproval)
-	if automatic && params["sender_identity"] != approval.Identity {
-		return false, i18n.Err("assistant-outbound.scope_changed")
-	}
-	if automatic && approval.Kind == "standing_authorization" {
-		// Collection may have updated the item after its suggestion was checked.
-		// Authorize the actual recipient at the transport boundary, not the snapshot.
-		grant, err := s.messageGrant(ctx, source, messageTarget(r.Thread), approval.Scenario, approval.Identity)
-		if err != nil {
+	approval, automatic := ctx.Value(approvaldurable.OutboundApprovalKey{}).(approvaldurable.OutboundApproval)
+	if automatic {
+		if err := standing.CheckReply(ctx, s, source, r.Thread, params["sender_identity"], approval); err != nil {
 			return false, err
 		}
-		if grant == nil || grant.ID != approval.ID {
-			return false, i18n.Err("assistant-outbound.scope_changed")
-		}
-	}
-	if automatic && approval.Kind == outboundvoice.KindCompositeOneShot {
-		// Composite one-shot approvals require verified group ChatScope through
-		// InboxOutboundSend and must never travel over legacy connectorReply.
-		return false, i18n.Err("assistant-outbound.scope_changed")
 	}
 	if automatic && (((approval.Kind == "card" || approval.Kind == "autonomous") && !approval.LegacyNoPayloadHash) || approval.ApprovedPayloadHash != "") {
 		sentHash := outboundvoice.ComputeConnectorReplyPayloadHash(source, r.Thread, approval.Identity, r.Text, approval.RendererVersion)
@@ -229,7 +216,7 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 			sendID = "auto-reply:" + namedClientID(source+"\n"+r.Thread+"\n"+r.Last+"\n"+approval.Identity)
 			params["send_id"] = sendID
 		}
-		already, err = s.auditedMessage(ctx, source, messageTarget(r.Thread), r.Text, sendID, approval, send)
+		already, err = s.auditedMessage(ctx, source, outboundvoice.MessageTarget(r.Thread), r.Text, sendID, approval, send)
 		if errors.Is(err, errOutboundAuditUnrecorded) {
 			return false, record.ErrReplyUnrecorded()
 		}

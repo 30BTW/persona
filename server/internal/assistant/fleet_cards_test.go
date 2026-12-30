@@ -306,7 +306,7 @@ func TestScreenCardUpgradeAbortedWhenCardEnded(t *testing.T) {
 		t.Fatalf("card before dialog: %v", got)
 	}
 	// Finish the card before the dialog is parsed.
-	s.finishInteraction("scr_mac_s1")
+	s.FinishInteraction("scr_mac_s1")
 	n.setScreen(pickModel)
 	time.Sleep(100 * time.Millisecond)
 	if list := s.pendingInteractions(); len(list) != 0 {

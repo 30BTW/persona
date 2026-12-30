@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -747,15 +748,15 @@ func TestCompositeOneShotPreparedOutboundGroupAndDMGuard(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		legacyConn := &legacyOnlyCompositeConnector{}
 		e.f.inbox.conns = []connector.Connector{legacyConn}
-		ctx := context.WithValue(context.Background(), outboundApprovalKey{}, outboundApproval{
+		ctx := context.WithValue(context.Background(), approvaldurable.OutboundApprovalKey{}, approvaldurable.OutboundApproval{
 			ID:       "cos_forged",
 			Kind:     outboundvoice.KindCompositeOneShot,
 			Scenario: "assistant_message",
 			Identity: "bot",
 		})
-		_, err := e.s.connectorReply(ctx, "larkcli", connectorMessage(targetGroup, msgText), "send-1")
+		_, err := e.s.ConnectorReply(ctx, "larkcli", connectorMessage(targetGroup, msgText), "send-1")
 		if !isOutboundScopeChanged(err) {
-			t.Fatalf("connectorReply(composite_one_shot) err = %v, want scope_changed", err)
+			t.Fatalf("ConnectorReply(composite_one_shot) err = %v, want scope_changed", err)
 		}
 	})
 }
@@ -878,7 +879,7 @@ func TestCompositeOneShotP0SecurityRejections(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		const msgText = "Bot-only approved status."
 		e.approveGroupMessage(t, "oc_example_group", msgText)
-		if err := e.st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
+		if err := e.st.PutSetting(context.Background(), standing.IdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
 		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{

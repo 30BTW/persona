@@ -5,6 +5,7 @@ package assistant
 import (
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestChangelogSummaryModelLanguages(t *testing.T) {
 			f := newFakeHub()
 			f.replies = []string{"Here are the highlights.\n```json\n" + changelogModelReply + "\n```\nReady to show."}
 			s := newTestService(t, f)
-			if err := s.store().PutSetting(t.Context(), agentCommunicationKey, true); err != nil {
+			if err := s.store().PutSetting(t.Context(), standing.CommunicationKey, true); err != nil {
 				t.Fatal(err)
 			}
 			draft, err := s.summarizeChangelog(t.Context(), assistantwire.ChangelogSummaryInput{

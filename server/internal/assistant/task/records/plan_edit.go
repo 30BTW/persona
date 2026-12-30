@@ -10,11 +10,48 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-// CheckStanding checks the setting under the standing authorization lock
-// for stores without a transaction that compares both revisions.
-type CheckStanding func(context.Context, int64, func() (bool, error)) (bool, error)
+// PlanAuthority performs the revision check and write for stores without a transaction that compares both revisions.
+type PlanAuthority interface {
+	MovePlan(ctx context.Context, store platform.Store, rev int64, b *Plans, row *db.TaskPlanRow, from string, previous *time.Time) (bool, error)
+	EditPlan(ctx context.Context, store platform.Store, rev int64, edit StartedEdit) (bool, error)
+}
 
-func (b *Plans) MoveAuthorized(ctx context.Context, store platform.Store, row *db.TaskPlanRow, from string, previous *time.Time, key string, rev int64, check CheckStanding) (bool, error) {
+// StartedEdit is the private edit operation committed after the authority's revision check.
+type StartedEdit struct {
+	b      *Plans
+	store  platform.Store
+	id     string
+	index  int
+	change PlanTaskChange
+}
+
+// Commit executes the loaded or row-editor edit and publishes the saved plan.
+func (e StartedEdit) Commit(ctx context.Context) (bool, error) {
+	publish := func(row *db.TaskPlanRow, changed bool, err error) (bool, error) {
+		if err == nil && changed {
+			e.change.PublishSaved(ctx, *row)
+		}
+		return changed, err
+	}
+	if writer, ok := e.store.(interface {
+		EditStartedPlanTask(context.Context, string, int, func(json.RawMessage) (json.RawMessage, error)) (*db.TaskPlanRow, bool, error)
+	}); ok {
+		return publish(writer.EditStartedPlanTask(ctx, e.id, e.index, e.change.EditStored))
+	}
+	row, err := e.b.Load(ctx, e.store, e.id)
+	if err != nil || row.State != "started" {
+		return false, err
+	}
+	tasks, ok, err := e.change.EditSnapshot(row, e.index)
+	if err != nil || !ok {
+		return false, err
+	}
+	row.Tasks = tasks
+	moved, err := e.b.Move(ctx, e.store, &row, "started", nil)
+	return publish(&row, moved, err)
+}
+
+func (b *Plans) MoveAuthorized(ctx context.Context, store platform.Store, row *db.TaskPlanRow, from string, previous *time.Time, key string, rev int64, authority PlanAuthority) (bool, error) {
 	if writer, ok := store.(interface {
 		UpdateTaskPlanWithSettingRevision(context.Context, string, string, string, json.RawMessage, time.Time, *time.Time, string, int64) (bool, error)
 	}); ok {
@@ -25,7 +62,7 @@ func (b *Plans) MoveAuthorized(ctx context.Context, store platform.Store, row *d
 		}
 		return moved, err
 	}
-	return check(ctx, rev, func() (bool, error) { return b.Move(ctx, store, row, from, previous) })
+	return authority.MovePlan(ctx, store, rev, b, row, from, previous)
 }
 
 // PlanTaskChange translates between the service's task and the stored form.
@@ -37,7 +74,7 @@ type PlanTaskChange interface {
 	PublishSaved(context.Context, db.TaskPlanRow)
 }
 
-func (b *Plans) EditTask(ctx context.Context, store platform.Store, id string, index int, key string, revision *int64, check CheckStanding, change PlanTaskChange) (bool, error) {
+func (b *Plans) EditTask(ctx context.Context, store platform.Store, id string, index int, key string, revision *int64, authority PlanAuthority, change PlanTaskChange) (bool, error) {
 	defer b.editing(id)()
 	publish := func(row *db.TaskPlanRow, changed bool, err error) (bool, error) {
 		if err == nil && changed {
@@ -45,33 +82,16 @@ func (b *Plans) EditTask(ctx context.Context, store platform.Store, id string, i
 		}
 		return changed, err
 	}
-	edit := func() (bool, error) {
-		if writer, ok := store.(interface {
-			EditStartedPlanTask(context.Context, string, int, func(json.RawMessage) (json.RawMessage, error)) (*db.TaskPlanRow, bool, error)
-		}); ok {
-			return publish(writer.EditStartedPlanTask(ctx, id, index, change.EditStored))
-		}
-		row, err := b.Load(ctx, store, id)
-		if err != nil || row.State != "started" {
-			return false, err
-		}
-		tasks, ok, err := change.EditSnapshot(row, index)
-		if err != nil || !ok {
-			return false, err
-		}
-		row.Tasks = tasks
-		moved, err := b.Move(ctx, store, &row, "started", nil)
-		return publish(&row, moved, err)
-	}
+	edit := StartedEdit{b: b, store: store, id: id, index: index, change: change}
 	if revision == nil {
-		return edit()
+		return edit.Commit(ctx)
 	}
 	if writer, ok := store.(interface {
 		EditStartedPlanTaskWithSettingRevision(context.Context, string, int, string, int64, func(json.RawMessage) (json.RawMessage, error)) (*db.TaskPlanRow, bool, error)
 	}); ok {
 		return publish(writer.EditStartedPlanTaskWithSettingRevision(ctx, id, index, key, *revision, change.EditStored))
 	}
-	return check(ctx, *revision, edit)
+	return authority.EditPlan(ctx, store, *revision, edit)
 }
 
 // retrySave repeats a compare-and-save step that lost to another writer, up to attempts times.

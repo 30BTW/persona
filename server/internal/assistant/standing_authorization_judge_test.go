@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing/standingtest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -102,7 +104,7 @@ func TestStandingAuthorizationJudgeConservativeFailures(t *testing.T) {
 			ix := proto.Interaction{Kind: proto.IxPlan, Plan: "Merge the pull request and verify it locally."}
 			m := &standingJudgeTestModel{reply: test.reply, err: test.err}
 			a, err := assessStandingWith(t.Context(), m, ix, "Finish the existing task.")
-			if err == nil && standingAssessmentAllowed(routeStandingGrant(), a, ix) {
+			if err == nil && standing.AllowsAssessment(routeStandingGrant(), a.WithinTask, a.Complete, a.Proceed, a.Actions, ix) {
 				t.Fatalf("unclear or failed assessment was approved: %+v", a)
 			}
 		})
@@ -173,15 +175,15 @@ func TestStandingAuthorizationNaturalCardsDatabase(t *testing.T) {
 			grant.Actions = test.granted
 			grant.Conditions = []string{"ci_green", "no_conflicts"}
 			if test.worktree {
-				fixture := newStandingRepositoryFixture(t)
-				grant.Directory = fixture.main
+				fixture := standingtest.NewRepositoryFixture(t)
+				grant.Directory = fixture.Main
 				standingFixtureNode(t, e.f)
 				agents := append([]proto.Session(nil), e.agents...)
-				agents[0].Cwd = fixture.tree
+				agents[0].Cwd = fixture.Tree
 				e.sessions("mac", agents...)
 				e.f.setSessions("mac", agents...)
 				e.s.todos.mu.Lock()
-				e.s.todos.todos[e.todo.ID].Agents[0].Cwd = fixture.tree
+				e.s.todos.todos[e.todo.ID].Agents[0].Cwd = fixture.Tree
 				e.s.todos.mu.Unlock()
 			} else {
 				e.f.answerNode("git.status", func(_ string, args json.RawMessage) (any, error) {

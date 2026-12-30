@@ -247,7 +247,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 	case cardbook.NodeEndCard:
 		if p.CreatedAt.IsZero() {
 			s.recordEnd(p.ID, status, resolution)
-			s.finishInteraction(p.ID)
+			s.FinishInteraction(p.ID)
 			return
 		}
 		if err := s.recordEndOccurrenceStrict(ix, status, resolution); err != nil {
@@ -272,7 +272,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 		cancel()
 		if err == nil && !protected {
 			s.recordEnd(p.ID, status, resolution)
-			s.finishInteraction(p.ID)
+			s.FinishInteraction(p.ID)
 			return
 		}
 	}
@@ -318,7 +318,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 	}
 	if p.CreatedAt.IsZero() {
 		s.recordEnd(p.ID, status, resolution)
-		s.finishInteraction(p.ID)
+		s.FinishInteraction(p.ID)
 	}
 }
 

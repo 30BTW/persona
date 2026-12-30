@@ -68,7 +68,7 @@ func (s *Service) taskCloseWorkSnapshot(t Todo, now time.Time) *taskCloseWork {
 // Only owner-message events supply excerpts. The transcript's user role can also
 // represent a dispatch, a supervisor message or a scheduled injection.
 func (s *Service) rememberTaskCloseExcerpt(ref SessionRef, text string) {
-	if text = strings.TrimSpace(text); text == "" || s.activeTodoOf(ref.MachineID, ref.SessionID) == "" {
+	if text = strings.TrimSpace(text); text == "" || s.ActiveTodoOf(ref.MachineID, ref.SessionID) == "" {
 		return
 	}
 	b := &s.taskActivity

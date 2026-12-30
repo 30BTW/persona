@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentref"
@@ -45,7 +46,7 @@ func (h inboxHost) Lang() i18n.Lang                    { return h.s.lang(context
 func (h inboxHost) Logf(format string, args ...any)    { h.s.logf(format, args...) }
 func (h inboxHost) SameMachine(a, b string) bool       { return h.s.sameMachine(a, b) }
 func (h inboxHost) SourceName(source string) string    { return h.s.inbox.sourceName(source) }
-func (h inboxHost) MessageTarget(thread string) string { return messageTarget(thread) }
+func (h inboxHost) MessageTarget(thread string) string { return outboundvoice.MessageTarget(thread) }
 func (h inboxHost) Handoffs(ctx context.Context)       { h.s.refreshInboxMainHandoff(ctx) }
 func (h inboxHost) ItemsLoaded(ctx context.Context)    { h.s.inbox.SyncRuleVisibility(ctx) } // extension-created rules are judged by a live snapshot from the start, not an empty one
 func (h inboxHost) Account() int                       { return h.s.inbox.larkDefault() }

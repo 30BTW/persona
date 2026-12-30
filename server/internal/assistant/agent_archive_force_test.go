@@ -102,7 +102,7 @@ func TestForceArchiveHTTPAndQuestionBoundary(t *testing.T) {
 	if err == nil || len(ft.d.callsTo("mac", "session.close")) != 0 {
 		t.Fatal("force archive bypassed an ordinary question")
 	}
-	ft.s.finishInteraction(ix.ID)
+	ft.s.FinishInteraction(ix.ID)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/?force=1", nil)
 	r.SetPathValue("sid", row.SessionID)

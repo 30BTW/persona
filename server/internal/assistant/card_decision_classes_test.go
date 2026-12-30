@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"testing"
 	"time"
 
@@ -131,11 +132,11 @@ func TestPersonaSettingsDecisionClassesAndZeroBugs(t *testing.T) {
 	waitFor(t, "settings_in_person recorded", func() bool { return cardsToday(t, e.s)[cardSettingsInPerson].N == 1 })
 
 	// Standing authorizations adding an outward message grant classify as category 3 (settings_outward).
-	standingClass := standingChangeDecisionClass(nil, []StandingAuthorization{{
+	standingClass := standing.DecisionClass(nil, []standing.StandingAuthorization{{
 		ID:         "g1",
 		Actions:    []string{"send"},
 		Reversible: true,
-		Messages:   &MessageAuthorization{Channel: "larkcli", Scenario: "assistant_message", Identity: "user"},
+		Messages:   &standing.MessageAuthorization{Channel: "larkcli", Scenario: "assistant_message", Identity: "user"},
 	}})
 	if standingClass != proto.DecisionOutward {
 		t.Fatalf("standing message grant class = %q, want %q", standingClass, proto.DecisionOutward)
@@ -610,7 +611,7 @@ func TestUnparsedAndNonSupervisableScreenCardsClassifyInPerson(t *testing.T) {
 		if tally.ByKind[cardCatInPerson] != 1 {
 			t.Fatalf("unparsed screen ledger = %+v, want 1 in category 6", tally)
 		}
-		s.finishInteraction(ix.ID)
+		s.FinishInteraction(ix.ID)
 	})
 }
 

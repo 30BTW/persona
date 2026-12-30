@@ -603,7 +603,7 @@ func (s *Service) loadWork(ctx context.Context) bool {
 	for _, id := range retiredInferredIDs {
 		// The interaction inventory can restore a legacy card before work loads.
 		// Ending history alone would leave that live card keeping sessionBusy true.
-		s.finishInteraction(id)
+		s.FinishInteraction(id)
 	}
 	return true
 }

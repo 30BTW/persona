@@ -247,13 +247,11 @@ type MessageSendPort interface {
 
 	OutboundSendBlocked(ctx context.Context, machine, session string) bool
 	InboxConfigFresh(ctx context.Context) (assistantwire.InboxConfig, error)
-	OutboundIdentity(ctx context.Context) (string, error)
 	OutboundPreTransportError(err error) bool
 	ToneCardFor(text string, card proto.ToneCardRef) proto.ToneCardRef
 	OwnerMessageSendDecided(ctx context.Context, machine, session, channel, target, scenario, identity string, approved bool, interactionID string)
-	StandingLock()
-	StandingUnlock()
-	ConnectorReply(ctx context.Context, source string, reply connector.InboxReply, sendID string) (bool, error)
+	SendApprovedReply(ctx context.Context, source string, reply connector.InboxReply, sendID string, approval OutboundApproval) (bool, error)
+	ApprovalIdentity(ctx context.Context) (string, error)
 	SendPreparedOutbound(ctx context.Context, chosen *assistantwire.InboxOutboundOption, channel, dispatchTarget, sendText, auditText, sendID string, mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool, approval OutboundApproval) (bool, error)
 }
 
@@ -404,15 +402,11 @@ func (f messageSendFlow) Apply(p MessageSendPort,
 			}
 		}
 		msg := outboundConnectorMessage(in.Target, sendText)
-		p.StandingLock()
 		sendCtx := context.WithValue(applyCtx, outboundApprovalKey{}, sendApproval)
-		already, sendErr = p.ConnectorReply(sendCtx, in.Channel, msg, meta.SendID)
-		p.StandingUnlock()
+		already, sendErr = p.SendApprovedReply(sendCtx, in.Channel, msg, meta.SendID, sendApproval)
 	} else {
 		if res.SelectedSender == "" {
-			p.StandingLock()
-			curIdentity, idErr := p.OutboundIdentity(applyCtx)
-			p.StandingUnlock()
+			curIdentity, idErr := p.ApprovalIdentity(applyCtx)
 			if idErr != nil {
 				if edited {
 					idErr = commandgate.WrapEditedExecutionError(idErr, finalEditableText)

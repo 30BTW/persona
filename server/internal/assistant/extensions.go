@@ -105,7 +105,7 @@ func (host appointmentHost) request(ctx context.Context, method string, params j
 }
 
 func (host appointmentHost) Ask(ctx context.Context, summary string, raw json.RawMessage) (string, error) {
-	card, err := host.service.ownerSettingsCard(ctx, appointments.CardPrefix, summary, raw, proto.DecisionOwnerKnows)
+	card, err := host.service.OwnerSettingsCard(ctx, appointments.CardPrefix, summary, raw, proto.DecisionOwnerKnows)
 	if err == nil {
 		host.service.tellApps(card)
 	}

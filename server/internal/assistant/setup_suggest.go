@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/availability"
@@ -73,7 +74,7 @@ var setupOrder = []string{setupDelegate, setupStanding, setupTrust, setupDecide,
 var setupSettings = map[string]string{
 	setupLeaders: "assistant.leaders", setupDelegate: ruleDelegateSetting,
 	setupDecide: triageSettingKey + ".decide", setupAutoContinue: triageSettingKey + ".auto_continue", setupWake: triageSettingKey + ".wake",
-	setupStanding: standingAuthorizationsKey, setupTrust: trustSetting,
+	setupStanding: standing.Key, setupTrust: trustSetting,
 	setupSample: "assistant.review_sample_percent", setupReview: "agents.review.launcher",
 	setupSupervisorTier: models.PurposeSupervise,
 }
@@ -148,7 +149,7 @@ type setupEvidence struct {
 	// What is already granted: a kind tasks.trust holds or a scope a standing authorization covers is not counted.
 	trusted map[string]bool
 	homes   map[string]trustHome // the machines' homes, for a kind a remembered directory holds (trustCovers)
-	grants  StandingAuthorizations
+	grants  standing.StandingAuthorizations
 }
 
 // setupCount counts, per mechanism, what it would have removed in [since, now). Each definition takes only what the
@@ -226,7 +227,7 @@ func setupCount(ctx context.Context, ev setupEvidence, since, now time.Time) map
 		}
 	}
 	for _, g := range scopes {
-		if g.refused || ruleCovered(ev.grants, g.machineID, g.directory, g.action) {
+		if g.refused || standing.Covers(ev.grants, g.machineID, g.directory, g.action) {
 			continue
 		}
 		for i, at := range g.at {
@@ -374,7 +375,7 @@ func (s *Service) setupRead(ctx context.Context, now time.Time) (setupEvidence, 
 		return ev, err
 	}
 	ev.homes = s.trustHomes(ctx)
-	if ev.grants, err = s.standingAuthorizations(ctx); err != nil {
+	if ev.grants, err = standing.Read(ctx, s); err != nil {
 		return ev, err
 	}
 	seen := map[string]*TaskPlan{}
