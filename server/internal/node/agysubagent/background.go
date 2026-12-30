@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -74,19 +75,24 @@ func AgyDoneErrorOutput(out string) bool {
 	return agyDoneErrorPrefixRe.MatchString(strings.TrimSpace(out))
 }
 
-// AttachBackgroundMetadata joins locally verified log paths, daemon flags, and timer expiry by ID.
+// AttachBackgroundMetadata joins locally verified log paths, daemon flags, timer expiry, and cron descriptions by ID.
 // The companion owns the inventory after a rewind. Keep its rows and leave its cached slices untouched.
 func AttachBackgroundMetadata(s *proto.Session, running, ended []proto.BackgroundTask) {
 	type metadata struct {
 		log       string
 		daemon    bool
 		expiresAt *time.Time
+		cronDesc  string
 	}
 	local := make(map[proto.BackgroundTaskID]metadata)
 	for _, tasks := range [][]proto.BackgroundTask{running, ended} {
 		for _, task := range tasks {
-			if task.OutputFile != "" || task.Daemon || task.ExpiresAt != nil {
-				local[task.ID] = metadata{task.OutputFile, task.Daemon, task.ExpiresAt}
+			cronDesc := ""
+			if task.Kind == proto.BackgroundTaskKindMonitor && agy.HasValidCronDescription(task.Description) {
+				cronDesc = task.Description
+			}
+			if task.OutputFile != "" || task.Daemon || task.ExpiresAt != nil || cronDesc != "" {
+				local[task.ID] = metadata{task.OutputFile, task.Daemon, task.ExpiresAt, cronDesc}
 			}
 		}
 	}
@@ -102,6 +108,9 @@ func AttachBackgroundMetadata(s *proto.Session, running, ended []proto.Backgroun
 			if tasks[i].ExpiresAt == nil && info.expiresAt != nil {
 				exp := *info.expiresAt
 				tasks[i].ExpiresAt = &exp
+			}
+			if tasks[i].Kind == proto.BackgroundTaskKindMonitor && info.cronDesc != "" && !agy.HasValidCronDescription(tasks[i].Description) {
+				tasks[i].Description = info.cronDesc
 			}
 		}
 		return tasks

@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
+	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -172,5 +174,153 @@ func TestBackgroundTimerExpiryWithoutTranscriptUpdate(t *testing.T) {
 	tasks = agy.BackgroundAt(steps, bgRulesTestID, "", nil, fallbackExpiry)
 	if len(tasks.Running()) != 1 || tasks.Running()[0].ID != bgRulesTestID+"/task-2" || len(tasks.Ended()) != 2 || !tasks.NextExpiry().IsZero() {
 		t.Fatalf("expected only cron to stay running after both timers expire: %+v", tasks)
+	}
+}
+
+func TestBackgroundCronExpressionPreservedForAllStoppedSupervision(t *testing.T) {
+	start := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	started := start.Format(time.RFC3339)
+	const quietWindow = 30 * time.Minute
+
+	cases := []struct {
+		name         string
+		cronArg      string
+		rawDesc      string
+		wantDesc     string
+		beforeNext   time.Time
+		expectedTick time.Time
+	}{
+		{
+			name:         "hourly cron overrides misleading timer description",
+			cronArg:      "0 * * * *",
+			rawDesc:      "Timer: 60s",
+			wantDesc:     "Cron: 0 * * * *",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "hourly cron strips timer prefix and keeps prompt",
+			cronArg:      "0 * * * *",
+			rawDesc:      "Timer: 60s, Prompt: Check status",
+			wantDesc:     "Cron: 0 * * * * Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "daily cron prepends normalized expression before plain description",
+			cronArg:      "  0   9 * * *  ",
+			rawDesc:      "Daily check",
+			wantDesc:     "Cron: 0 9 * * * Daily check",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC),
+		},
+		{
+			name:         "existing Cron prefix is not duplicated",
+			cronArg:      "0 * * * *",
+			rawDesc:      "Cron: 0 * * * * Check status",
+			wantDesc:     "Cron: 0 * * * * Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "existing Cron prefix with trailing comma before Prompt parses cleanly",
+			cronArg:      "0 * * * *",
+			rawDesc:      "Cron: 0 * * * *, Prompt: Check status",
+			wantDesc:     "Cron: 0 * * * *, Prompt: Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "invalid Cron description falls back to the tool expression",
+			cronArg:      "0 * * * *",
+			rawDesc:      "cron: 65 * * * *, Prompt: Check status",
+			wantDesc:     "Cron: 0 * * * * Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "existing cron alias preserves the schedule when the tool expression is invalid",
+			cronArg:      "invalid",
+			rawDesc:      "Cron: @daily, Prompt: Check status",
+			wantDesc:     "Cron: @daily, Prompt: Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			planner := fmt.Sprintf(`{"step_index":0,"type":"PLANNER_RESPONSE","created_at":%q,"tool_calls":[{"name":"schedule","args":{"CronExpression":%q}}]}`+"\n", started, tc.cronArg)
+			raw := planner + bgRulesStep(1, "RUNNING", started, 1, tc.rawDesc, "")
+			steps, _ := agytranscript.ParseSteps([]byte(raw), bgRulesTestID)
+			tasks := agy.BackgroundAt(steps, bgRulesTestID, "", nil, tc.beforeNext)
+			if len(tasks.Running()) != 1 || len(tasks.Ended()) != 0 {
+				t.Fatalf("unexpected background tasks: running=%+v ended=%+v", tasks.Running(), tasks.Ended())
+			}
+			got := tasks.Running()[0]
+			if got.Kind != proto.BackgroundTaskKindMonitor {
+				t.Fatalf("Kind = %q, want %q", got.Kind, proto.BackgroundTaskKindMonitor)
+			}
+			if got.ExpiresAt != nil {
+				t.Fatalf("ExpiresAt = %v, want nil for cron task", got.ExpiresAt)
+			}
+			if got.Description != tc.wantDesc {
+				t.Fatalf("Description = %q, want %q", got.Description, tc.wantDesc)
+			}
+
+			verifySupervision := func(t *testing.T, row proto.Session) {
+				t.Helper()
+				if latest, waiting := todoruntime.AllStoppedBackground(row, tc.beforeNext); !waiting {
+					t.Fatalf("at %v (40m quiet before next tick %v): AllStoppedBackground waiting=false (latest=%v), want true", tc.beforeNext, tc.expectedTick, latest)
+				}
+				if since, stopped := todoruntime.AllStoppedSince(row, tc.beforeNext); stopped {
+					t.Fatalf("at %v before next tick: AllStoppedSince unexpectedly stopped at %v", tc.beforeNext, since)
+				}
+
+				overdueAt := tc.expectedTick.Add(quietWindow)
+				latest, waiting := todoruntime.AllStoppedBackground(row, overdueAt)
+				if waiting || !latest.Equal(tc.expectedTick) {
+					t.Fatalf("at %v (overdue past missed tick %v): AllStoppedBackground = (%v, %v), want (%v, false)", overdueAt, tc.expectedTick, latest, waiting, tc.expectedTick)
+				}
+				since, stopped := todoruntime.AllStoppedSince(row, overdueAt)
+				if !stopped || !since.Equal(tc.expectedTick) || overdueAt.Sub(since) < quietWindow {
+					t.Fatalf("at %v (overdue past missed tick %v): AllStoppedSince = (%v, %v), want (%v, true)", overdueAt, tc.expectedTick, since, stopped, tc.expectedTick)
+				}
+			}
+
+			direct := proto.Session{
+				MachineID:         "box",
+				SessionID:         "worker",
+				Status:            proto.StatusDone,
+				State:             proto.StateWorking,
+				BackgroundWorking: true,
+				UpdatedAt:         start,
+				StateSince:        start,
+			}
+			tasks.Apply(&direct)
+			t.Run("direct projection", func(t *testing.T) {
+				verifySupervision(t, direct)
+			})
+
+			companion := proto.Session{
+				MachineID:         "box",
+				SessionID:         "worker",
+				Status:            proto.StatusDone,
+				State:             proto.StateWorking,
+				BackgroundWorking: true,
+				UpdatedAt:         start,
+				StateSince:        start,
+				Background: []proto.BackgroundTask{
+					{ID: got.ID, Kind: proto.BackgroundTaskKindMonitor, StartedAt: start, Description: tc.rawDesc},
+				},
+			}
+			agysubagent.AttachBackgroundMetadata(&companion, tasks.Running(), tasks.Ended())
+			if companion.Background[0].Description != tc.wantDesc {
+				t.Fatalf("companion Description after AttachBackgroundMetadata = %q, want %q", companion.Background[0].Description, tc.wantDesc)
+			}
+			t.Run("companion metadata attach", func(t *testing.T) {
+				verifySupervision(t, companion)
+			})
+		})
 	}
 }

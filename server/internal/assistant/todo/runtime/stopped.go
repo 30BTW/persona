@@ -183,7 +183,7 @@ func parseMonitorCron(description string) (cronrule.Rule, bool) {
 	default:
 		return cronrule.Rule{}, false
 	}
-	rule, err := cronrule.Parse(expr, 1)
+	rule, err := cronrule.Parse(strings.TrimSuffix(expr, ","), 1)
 	if err != nil {
 		return cronrule.Rule{}, false
 	}

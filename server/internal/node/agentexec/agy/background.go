@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/cronrule"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	agytext "github.com/nwverse/persona/server/internal/node/agentexec/agy/agyfulltext"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/filelinks"
@@ -514,7 +515,10 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 					}
 				}
 				finiteShell := call != nil && setAgyTaskKind(&task, call.Name(), call.Args())
-				oneShot, condition, duration, maxIterations := agyScheduleConfig(task.Description, call, conversation)
+				oneShot, condition, duration, maxIterations, cronExpr := agyScheduleConfig(task.Description, call, conversation)
+				if cronExpr != "" {
+					task.Description = agyCronDescription(task.Description, cronExpr)
+				}
 				record = &agyTaskRecord{
 					task:          task,
 					finiteShell:   finiteShell,
@@ -881,9 +885,56 @@ func agySubagentAction(step *agyStep, slot agyBackgroundCall, calledAt, at time.
 	return agySubagentOp{}, false
 }
 
+func agyHasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// HasValidCronDescription reports whether Hub supervision can read a recurring
+// schedule from this task description.
+func HasValidCronDescription(description string) bool {
+	const prefix = "Cron:"
+	trimmed := strings.TrimSpace(description)
+	if !agyHasPrefixFold(trimmed, prefix) {
+		return false
+	}
+	fields := strings.Fields(trimmed[len(prefix):])
+	switch {
+	case len(fields) > 0 && strings.HasPrefix(fields[0], "@"):
+		fields = fields[:1]
+	case len(fields) >= 5:
+		fields = fields[:5]
+	default:
+		return false
+	}
+	_, err := cronrule.Parse(strings.TrimSuffix(strings.Join(fields, " "), ","), 1)
+	return err == nil
+}
+
+// agyCronDescription adds the schedule tool's cadence when the start notice has
+// no usable cron description.
+func agyCronDescription(description, cronExpr string) string {
+	if HasValidCronDescription(description) {
+		return description
+	}
+	rule, err := cronrule.Parse(cronExpr, 1)
+	if err != nil {
+		return description
+	}
+	trimmed := strings.TrimSpace(description)
+	if agyHasPrefixFold(trimmed, "Timer:") || agyHasPrefixFold(trimmed, "Cron:") {
+		_, prompt, _ := strings.Cut(trimmed, ", Prompt:")
+		trimmed = strings.TrimSpace(prompt)
+	}
+	prefix := "Cron: " + rule.Expr()
+	if trimmed == "" {
+		return prefix
+	}
+	return prefix + " " + trimmed
+}
+
 // agyScheduleConfig extracts timer/cron settings from the schedule tool call or task description.
 // Cron takes precedence over one-shot timer classification.
-func agyScheduleConfig(description string, call *agyToolCall, conversation string) (oneShot bool, condition string, duration time.Duration, maxIterations int) {
+func agyScheduleConfig(description string, call *agyToolCall, conversation string) (oneShot bool, condition string, duration time.Duration, maxIterations int, cronExpr string) {
 	var args map[string]json.RawMessage
 	if call != nil && bgAgyToolName(call.Name()) == "schedule" {
 		_ = json.Unmarshal(call.Args(), &args)
@@ -891,12 +942,14 @@ func agyScheduleConfig(description string, call *agyToolCall, conversation strin
 	if rawMax, ok := agyToolFloat(args["MaxIterations"]); ok && rawMax > 0 && rawMax == math.Trunc(rawMax) && rawMax < 1e9 {
 		maxIterations = int(rawMax)
 	}
-	if strings.HasPrefix(description, "Cron:") || strings.TrimSpace(agyToolString(args["CronExpression"])) != "" {
-		return false, "", 0, maxIterations
+	cronExpr = strings.TrimSpace(agyToolString(args["CronExpression"]))
+	trimmedDesc := strings.TrimSpace(description)
+	if agyHasPrefixFold(trimmedDesc, "Cron:") || cronExpr != "" {
+		return false, "", 0, maxIterations, cronExpr
 	}
 	rawDur := args["DurationSeconds"]
 	hasDur := rawDur != nil && string(rawDur) != "null"
-	if hasDur || strings.HasPrefix(description, "Timer:") {
+	if hasDur || agyHasPrefixFold(trimmedDesc, "Timer:") {
 		condition = strings.TrimSpace(agyToolString(args["TimerCondition"]))
 		switch lower := strings.ToLower(condition); lower {
 		case "never":
@@ -915,9 +968,9 @@ func agyScheduleConfig(description string, call *agyToolCall, conversation strin
 		} else {
 			duration = agyParseTimerDescription(description)
 		}
-		return true, condition, duration, 0
+		return true, condition, duration, 0, ""
 	}
-	return false, "", 0, maxIterations
+	return false, "", 0, maxIterations, ""
 }
 
 // setAgyTaskKind reports whether this is a finite shell with a verified tool call.

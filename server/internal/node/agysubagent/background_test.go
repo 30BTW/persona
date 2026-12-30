@@ -39,6 +39,43 @@ func TestAttachBackgroundMetadataAttachesExpiresAt(t *testing.T) {
 	}
 }
 
+func TestAttachBackgroundMetadataAttachesCronDescription(t *testing.T) {
+	rows := []proto.BackgroundTask{
+		{ID: "cron-1", Kind: proto.BackgroundTaskKindMonitor, Description: "Timer: 60s"},
+		{ID: "cron-2", Kind: proto.BackgroundTaskKindMonitor, Description: "Daily check"},
+		{ID: "cron-3", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * * Existing"},
+		{ID: "rewound-shell", Kind: proto.BackgroundTaskKindShell, Description: "Build"},
+		{ID: "invalid-local-cron", Kind: proto.BackgroundTaskKindMonitor, Description: "Timer: 60s"},
+	}
+	s := proto.Session{Background: rows}
+	AttachBackgroundMetadata(&s, []proto.BackgroundTask{
+		{ID: "cron-1", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * *"},
+		{ID: "cron-2", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 9 * * * Daily check"},
+		{ID: "cron-3", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * *"},
+		{ID: "rewound-shell", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * *"},
+		{ID: "invalid-local-cron", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 65 * * * *"},
+	}, nil)
+
+	if s.Background[0].Description != "Cron: 0 * * * *" {
+		t.Fatalf("cron-1 Description = %q, want %q", s.Background[0].Description, "Cron: 0 * * * *")
+	}
+	if s.Background[1].Description != "Cron: 0 9 * * * Daily check" {
+		t.Fatalf("cron-2 Description = %q, want %q", s.Background[1].Description, "Cron: 0 9 * * * Daily check")
+	}
+	if s.Background[2].Description != "Cron: 0 * * * * Existing" {
+		t.Fatalf("cron-3 existing Cron description overwritten: %q", s.Background[2].Description)
+	}
+	if s.Background[3].Description != "Build" {
+		t.Fatalf("non-monitor row Description overwritten: %q", s.Background[3].Description)
+	}
+	if s.Background[4].Description != "Timer: 60s" {
+		t.Fatalf("invalid local cron overwrote Description: %q", s.Background[4].Description)
+	}
+	if rows[0].Description != "Timer: 60s" {
+		t.Fatalf("AttachBackgroundMetadata mutated input slice: %q", rows[0].Description)
+	}
+}
+
 func TestAgyBackgroundHelpers(t *testing.T) {
 	if got := AgyToolName(" default_api:manage_task "); got != "manage_task" {
 		t.Fatalf("AgyToolName = %q, want manage_task", got)
