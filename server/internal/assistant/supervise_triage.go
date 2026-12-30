@@ -11,7 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
-	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -113,10 +112,9 @@ func (s *Service) screenModelSupervision(ctx context.Context, recipient string, 
 		}
 	}
 	s.estimateDueTold(ctx, deferred)
-	settled := append(deferred, obsolete...)
-	if len(settled) > 0 {
-		s.tasks.turns.RememberTold(ctx, turnReceipts(settled), turns.Batch{})
-		s.ackSupervisePending(settled)
+	if len(deferred) > 0 || len(obsolete) > 0 {
+		s.tasks.turns.SettleReceipts(ctx, turnReceipts(deferred), turnReceipts(obsolete))
+		s.ackSupervisePending(append(deferred, obsolete...))
 	}
 	if len(retry) > 0 {
 		if len(wake) > 0 {

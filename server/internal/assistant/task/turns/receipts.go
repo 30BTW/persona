@@ -196,19 +196,43 @@ func (b *Ledger) Retarget(ctx context.Context, id, recipient string) {
 	_ = b.saveLocked(ctx)
 }
 
-// RememberTold marks the signals in sent as told and those in back as taken back. An untouched ledger with no turn-scoped
-// signal in either batch is not loaded; otherwise it is read and markLocked runs. A failed write rolls the candidates
-// back.
-func (b *Ledger) RememberTold(ctx context.Context, sent, back Batch) {
+// RememberTold records that the supervisor was told of the turns in handled: matching turn receipts are marked told and
+// TurnHandled is updated so late sibling turn-scoped signals for the same turn are suppressed. An untouched ledger with
+// no turn-scoped signal in handled is not loaded; otherwise it is read and markLocked runs. A failed write rolls both
+// receipts and TurnHandled back.
+func (b *Ledger) RememberTold(ctx context.Context, handled Batch) {
+	if len(handled.receipts) == 0 && len(handled.scopes) == 0 {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.loaded && !(anyScoped(sent) || anyScoped(back)) {
+	if !b.loaded && !anyScoped(handled) {
 		return
 	}
 	if !b.loadLocked(ctx, true) {
 		return
 	}
-	b.markLocked(ctx, sent, back, Batch{})
+	b.markLocked(ctx, handled, Batch{}, Batch{}, true)
+}
+
+// SettleReceipts marks individual turn signal receipts without waking the supervisor: signals in settled are marked told
+// and those in takenBack are marked taken back, without recording TurnHandled sibling suppression. Use this when a stop
+// is deferred to a briefing, dropped as outdated/routine-suppressed, mechanically parked, or cleared as a stale outage
+// hold so it cannot swallow an explicit sibling report for the same turn. An untouched ledger with no turn-scoped
+// signal in either batch is not loaded; a failed write rolls the receipts back.
+func (b *Ledger) SettleReceipts(ctx context.Context, settled, takenBack Batch) {
+	if len(settled.receipts) == 0 && len(takenBack.receipts) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.loaded && !(anyScoped(settled) || anyScoped(takenBack)) {
+		return
+	}
+	if !b.loadLocked(ctx, true) {
+		return
+	}
+	b.markLocked(ctx, settled, takenBack, Batch{}, false)
 }
 
 // ConfirmTold is the strict form used before a confirmed start or resumed stretch discards its durable signals. False
@@ -220,7 +244,7 @@ func (b *Ledger) ConfirmTold(ctx context.Context, sent, back Batch) bool {
 	if !b.loadLocked(ctx, false) {
 		return false
 	}
-	return b.markLocked(ctx, sent, back, Batch{})
+	return b.markLocked(ctx, sent, back, Batch{}, true)
 }
 
 // ConfirmWithdrawal notes that the accepted copies of stops left their queues before any send began: told on the ledger
@@ -228,12 +252,13 @@ func (b *Ledger) ConfirmTold(ctx context.Context, sent, back Batch) bool {
 func (b *Ledger) ConfirmWithdrawal(ctx context.Context, stops Batch) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.loadLocked(ctx, false) && b.markLocked(ctx, Batch{}, Batch{}, stops)
+	return b.loadLocked(ctx, false) && b.markLocked(ctx, Batch{}, Batch{}, stops, true)
 }
 
-// markLocked writes matching receipts and rolls their in-memory marks back when persistence fails; mu is held. The
-// three batches' scopes are merged once for RecordTurnHandled, with the agent and cutoff attached inside the lock.
-func (b *Ledger) markLocked(ctx context.Context, sent, back, withdrawn Batch) bool {
+// markLocked writes matching receipts and rolls their in-memory marks back when persistence fails; mu is held. When
+// recordHandled is true, the three batches' scopes are merged once for RecordTurnHandled, with the agent and cutoff
+// attached inside the lock.
+func (b *Ledger) markLocked(ctx context.Context, sent, back, withdrawn Batch, recordHandled bool) bool {
 	changed := false
 	previous := map[string]*TurnSignal{}
 	now := time.Now().UTC()
@@ -264,12 +289,17 @@ func (b *Ledger) markLocked(ctx context.Context, sent, back, withdrawn Batch) bo
 	for _, g := range withdrawn.receipts {
 		mark(true, true)(g)
 	}
-	scopes := make([]Said, 0, len(sent.scopes)+len(back.scopes)+len(withdrawn.scopes))
-	scopes = append(scopes, sent.scopes...)
-	scopes = append(scopes, back.scopes...)
-	scopes = append(scopes, withdrawn.scopes...)
-	prevHandled, hadHandled, handledChanged := supervisequeue.RecordTurnHandled(&b.doc.TurnHandled, scopes, b.scopedLocked, now)
-	changed = changed || handledChanged
+	var prevHandled map[string]supervisequeue.TurnHandledMark
+	var hadHandled map[string]bool
+	if recordHandled {
+		scopes := make([]Said, 0, len(sent.scopes)+len(back.scopes)+len(withdrawn.scopes))
+		scopes = append(scopes, sent.scopes...)
+		scopes = append(scopes, back.scopes...)
+		scopes = append(scopes, withdrawn.scopes...)
+		var handledChanged bool
+		prevHandled, hadHandled, handledChanged = supervisequeue.RecordTurnHandled(&b.doc.TurnHandled, scopes, b.scopedLocked, now)
+		changed = changed || handledChanged
+	}
 	if !changed || b.saveLocked(ctx) == nil {
 		return true
 	}
@@ -278,7 +308,9 @@ func (b *Ledger) markLocked(ctx context.Context, sent, back, withdrawn Batch) bo
 		e.Signal = sig // the write did not land: a later confirmation or watch must retry the told-mark
 		b.doc.Turns[id] = e
 	}
-	supervisequeue.RestoreTurnHandled(b.doc.TurnHandled, prevHandled, hadHandled)
+	if recordHandled {
+		supervisequeue.RestoreTurnHandled(b.doc.TurnHandled, prevHandled, hadHandled)
+	}
 	return false
 }
 

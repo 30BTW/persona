@@ -22,7 +22,6 @@ import (
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
-	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -525,7 +524,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		s.topicFollowupsTold(ctx, holds)
 		s.todoReadyTold(ctx, holds)
 		s.parentCloseoutTold(ctx, holds)
-		s.tasks.turns.RememberTold(ctx, turnReceipts(holds), turns.Batch{}) // already covered by the deduplication history
+		s.tasks.turns.RememberTold(ctx, turnReceipts(holds)) // already covered by the deduplication history
 		return false
 	}
 	delivered := func(ctx context.Context) {
@@ -661,7 +660,7 @@ func (s *Service) finishLeaderDelivery(ctx context.Context, all, sent, receipts 
 	s.todoReadyTold(ctx, receipts)
 	s.prMergeWakeTold(ctx, sent)
 	s.parentCloseoutTold(ctx, receipts)
-	s.tasks.turns.RememberTold(ctx, turnReceipts(receipts), turns.Batch{})
+	s.tasks.turns.RememberTold(ctx, turnReceipts(receipts))
 }
 
 func (s *Service) sendToLeaderNow(ctx context.Context, lead TodoAgent, text string, kept []superviseSignal) error {
@@ -773,7 +772,7 @@ func (s *Service) escalateLeaderMessage(lead TodoAgent, all, sent, receipts []su
 				s.ackSupervisePending(all)
 				s.parkedDueTold(ctx, sent)
 				s.parkedDueDelivered(ctx, sent)
-				s.tasks.turns.RememberTold(ctx, turnReceipts(receipts), turns.Batch{})
+				s.tasks.turns.RememberTold(ctx, turnReceipts(receipts))
 			}
 		})
 }

@@ -541,7 +541,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		s.agentDecisionRepliesTold(ctx, holds)
 		s.handoffResultsTold(ctx, holds)
 		s.topicFollowupsTold(ctx, holds)
-		s.tasks.turns.RememberTold(ctx, turnReceipts(holds), turns.Batch{}) // said the same within the window: told
+		s.tasks.turns.RememberTold(ctx, turnReceipts(holds)) // said the same within the window: told
 		s.finishFailedStartBatches(ctx, to, nil, holds, now)
 		b.mu.Lock()
 		if b.last.Equal(now) {
@@ -602,7 +602,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		s.agentDecisionRepliesTold(ctx, kept)
 		s.handoffResultsTold(ctx, kept)
 		s.topicFollowupsTold(ctx, holds)
-		s.tasks.turns.RememberTold(ctx, turnReceipts(holds), turns.Batch{}) // and how a turn ended: kept went, the rest of them was said the same within the window
+		s.tasks.turns.RememberTold(ctx, turnReceipts(holds)) // and how a turn ended: kept went, the rest of them was said the same within the window
 		s.finishFailedStartBatches(ctx, to, kept, settled, now)
 		s.noteDigestRoutineTodos(to, delivered, now, digestPolicy)
 	}()

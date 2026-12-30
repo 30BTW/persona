@@ -50,7 +50,7 @@ func (s *Service) screenMechanicalSignals(ctx context.Context, list []superviseS
 			g.hold = g.hold.Defer(now, retry, "")
 			s.restoreScreened(g, now, prev)
 		case handled:
-			s.tasks.turns.RememberTold(ctx, turnReceipts([]superviseSignal{g}), turns.Batch{})
+			s.tasks.turns.SettleReceipts(ctx, turnReceipts([]superviseSignal{g}), turns.Batch{})
 			s.logf("supervise: task %s %s handled without a model", g.Todo, g.Kind)
 		default:
 			if t, ok := s.todoNow(g.Todo); ok && !actionable[g.Todo] {

@@ -618,7 +618,7 @@ func (s *Service) recheckOutageHolds(ctx context.Context, now time.Time) {
 			}
 		}
 		b.mu.Unlock()
-		s.tasks.turns.RememberTold(ctx, turnReceipts(drop), turns.Batch{})
+		s.tasks.turns.SettleReceipts(ctx, turnReceipts(drop), turns.Batch{})
 		s.ackSupervisePending(drop)
 	}
 	if len(release) > 0 {

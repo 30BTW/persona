@@ -333,7 +333,7 @@ func TestAllStoppedRestartDedup(t *testing.T) {
 	entry := prompts.SuperviseEntry{ID: task.ID, Kind: g.Kind, Detail: g.Detail}
 	_, kept, _, err := first.reserveSupervision(ctx, []prompts.SuperviseEntry{entry}, []superviseSignal{g}, now.Add(-31*time.Minute))
 	failSupervisionIf(t, err != nil || len(kept) != 1, "initial checkpoint: %d %v", len(kept), err)
-	first.tasks.turns.RememberTold(ctx, turnReceipts(kept), turnReceipts(nil))
+	first.tasks.turns.RememberTold(ctx, turnReceipts(kept))
 	restarted, _ := newQuietServiceOn(t, store)
 	entry.Detail = "The same wait, reworded by triage"
 	for _, later := range []time.Time{now, now.Add(7 * 24 * time.Hour)} {

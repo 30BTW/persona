@@ -255,7 +255,7 @@ func (s *Service) backfillCloseout(ctx context.Context, t Todo, lists machineSes
 	if s.parkCloseout(ctx, t, agents[0], now) {
 		if e, ok, _ := s.tasks.turns.Lookup(ctx, t.ID); ok && e.Machine == agents[0].MachineID &&
 			e.Session == agents[0].SessionID && e.Rev == agents[0].Rev && e.Signal != nil && e.Signal.Kind == sigIdle {
-			s.tasks.turns.RememberTold(ctx, turnReceipts([]superviseSignal{{Todo: t.ID, Kind: sigIdle, Key: e.Signal.Key}}), turns.Batch{})
+			s.tasks.turns.SettleReceipts(ctx, turnReceipts([]superviseSignal{{Todo: t.ID, Kind: sigIdle, Key: e.Signal.Key}}), turns.Batch{})
 		}
 		b.mu.Lock()
 		for key, g := range b.pending {

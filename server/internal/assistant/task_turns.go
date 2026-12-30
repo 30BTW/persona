@@ -174,9 +174,8 @@ func turnSignalKind(g superviseSignal) bool {
 	return !g.supervisorFollowUp() && !g.externalPRReview() && (g.Kind == supervisequeue.SigReview || g.Kind == sigIdle || g.Kind == supervisequeue.SigUnjudged || g.Kind == sigInterrupted)
 }
 
-// turnsOutdated is Ledger.RememberTold for what is dropped because it does not hold just now. Nobody got a turn's stop that goes
-// this way, so it is kept as taken back; one that a supervisor's directive or a handled sibling covers was dealt with
-// and is told (Ledger.SignalNotice), and so is every other kind, which a verdict or a rewind may stand behind.
+// turnsOutdated settles receipts for dropped signals without recording TurnHandled: undealt turn stops are taken back,
+// while signals already covered by a directive or handled sibling (Ledger.SignalNotice) and other kinds are marked told.
 func (s *Service) turnsOutdated(ctx context.Context, moot []superviseSignal) {
 	var told, back []superviseSignal
 	for _, g := range moot {
@@ -189,7 +188,7 @@ func (s *Service) turnsOutdated(ctx context.Context, moot []superviseSignal) {
 		}
 		told = append(told, g)
 	}
-	s.tasks.turns.RememberTold(ctx, turnReceipts(told), turnReceipts(back))
+	s.tasks.turns.SettleReceipts(ctx, turnReceipts(told), turnReceipts(back))
 }
 
 // turnAgain: task t's stretch of work since since ended with turn e, which was taken up before. It gets no second
