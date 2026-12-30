@@ -757,8 +757,8 @@ describe("main conversation first-screen cache", () => {
     render();
     await answer({ items: saved().items, history: "v1", has_more: true, to_seq: 11 });
     push({ items: [], history: "v2" });
-    // A live push frame carries neither backlog nor has_more: it is a genuine new item, not a replay.
-    push({ items: [item("live-late", 5, "Live late item")], to_seq: 5 });
+    // A tagged same-history live push carries neither backlog nor has_more: it is a genuine new item, not a replay.
+    push({ items: [item("live-late", 5, "Live late item")], history: "v2", to_seq: 5 });
     await answer({ items: [item("new-history", 1, "New history")], history: "v2", has_more: false, to_seq: 1 });
     expect(ids()).toEqual(["new-history", "live-late"]);
   });
