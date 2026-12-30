@@ -172,6 +172,11 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 			"See [x](<//evil.example/" + angleTail + " (" + inner + ">) in the appendix.",
 			"See [x](<//evil.example/" + angleTail + " (" + inner + "> in the appendix.",
 			"See [x](<" + parenURL + " (" + angleTail + ">) in the appendix.",
+			"See [x](<//evil.example/" + angleTail + "<" + inner + "> in the appendix.",
+			"See [x](<//evil.example/" + angleTail + "<" + inner + ">) in the appendix.",
+			"See [x](<//evil.example/" + angleTail,
+			"See [x](<//evil.example/" + angleTail + "\nin the appendix.",
+			"See [x](<//evil.example/" + angleTail + ") in the appendix.",
 		} {
 			if !hasInventedURL(cand, angleSourceBody) {
 				rt.Fatalf("angle-bracket unclosed destination %q must be rejected", cand)

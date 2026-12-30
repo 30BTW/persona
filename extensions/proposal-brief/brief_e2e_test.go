@@ -1081,10 +1081,12 @@ func TestHasInventedURLUnclosedLinkScanBounds(t *testing.T) {
 	}{
 		{"repeated_angle_open", strings.Repeat("[a](<", 2000)},
 		{"repeated_angle_space", strings.Repeat("[a](<x ", 2000)},
+		{"repeated_angle_nested_scheme", strings.Repeat("[a](<//x<", 2000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if hasInventedURL(tc.input, body) {
-				t.Fatalf("benign %s must not be rejected", tc.name)
+			wantReject := tc.name == "repeated_angle_nested_scheme"
+			if got := hasInventedURL(tc.input, body); got != wantReject {
+				t.Fatalf("%s: hasInventedURL = %v, want %v", tc.name, got, wantReject)
 			}
 			if srcDests := extractSourceLinkDestinations(tc.input); len(srcDests) != 0 {
 				t.Fatalf("source extraction must ignore unclosed %s, got %d", tc.name, len(srcDests))
@@ -1153,6 +1155,69 @@ func TestCandidateGuardRejectsAngleBracketUnclosedDestinationsWithSpacesAndParen
 	}
 	if codes := validateBriefCandidate(unclosedAngleBody, "", "", replaceBriefAppendix("See https://docs.example.org/Go_(programming_language) in the appendix."), DocPrecheckReport{}); len(codes) != 0 {
 		t.Fatalf("grounded full URL from unclosed angle source link must pass, got %v", codes)
+	}
+}
+
+// TestCandidateGuardRejectsUnclosedAngleLeadingLT covers angle-bracketed inline
+// link destinations that terminate without a closing '>' (nested '<', newline,
+// EOF, or outer ')' without '>') so an orphan leading '<' cannot mask "//",
+// ungrounded http(s) URLs, or dangerous schemes.
+func TestCandidateGuardRejectsUnclosedAngleLeadingLT(t *testing.T) {
+	body := "Proposal citing [Go](<https://docs.example.org/Go_(programming_language)>) and https://docs.example.org/a in the source."
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"nested_lt_protocol_relative", "See [x](<//evil.example/a<b> in the appendix."},
+		{"nested_lt_protocol_relative_closed_paren", "See [x](<//evil.example/a<b>) in the appendix."},
+		{"nested_lt_protocol_relative_space_paren", "See [x](<//evil.example/a (b<b>) in the appendix."},
+		{"closed_paren_without_gt_protocol_relative", "See [x](<//evil.example/a) in the appendix."},
+		{"eof_without_gt_protocol_relative", "See [x](<//evil.example/a"},
+		{"double_lt_without_gt_protocol_relative", "See [x](<<//evil.example/a"},
+		{"newline_without_gt_protocol_relative", "See [x](<//evil.example/a\nin the appendix."},
+		{"nested_lt_ungrounded_https", "See [x](<https://evil.example/a<b> in the appendix."},
+		{"nested_lt_grounded_prefix_with_space", "See [x](<https://docs.example.org/a foo<b> in the appendix."},
+		{"nested_lt_dangerous_scheme", "See [x](<javascript:alert(1)<b> in the appendix."},
+		{"eof_unclosed_angle_missing_url_paren", "See [Go](<https://docs.example.org/Go_(programming_language)"},
+		{"ref_link_orphan_lt_protocol_relative", "[ref]: <//evil.example/a"},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+				t.Fatalf("expected invented_url for %q, got %v", tc.text, codes)
+			}
+		})
+	}
+
+	if dests := extractCandidateLinkDestinations("[x](<//evil.example/a<b>"); !containsCode(dests, "//evil.example/a") {
+		t.Fatalf("expected unmasked destination //evil.example/a, got %v", dests)
+	}
+	if dests := extractCandidateLinkDestinations("[x](<javascript:alert(1)<b>"); !containsCode(dests, "javascript:alert(1") {
+		t.Fatalf("expected unmasked dangerous destination without orphan '<', got %v", dests)
+	}
+
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"benign_unclosed_angle_empty", "See [a](< in the appendix."},
+		{"benign_unclosed_angle_token", "See [a](<x  in the appendix."},
+		{"grounded_closed_angle_link", "See [Go](<https://docs.example.org/Go_(programming_language)>) in the appendix."},
+	} {
+		t.Run("allow_"+tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+				t.Fatalf("benign/grounded %q must pass, got %v", tc.text, codes)
+			}
+		})
+	}
+
+	unclosedNoGTSource := "Proposal citing [Go](<https://docs.example.org/Go_(programming_language) in the source."
+	if codes := validateBriefCandidate(unclosedNoGTSource, "", "", replaceBriefAppendix("See https://docs.example.org/Go_(programming_language in the appendix."), DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+		t.Fatalf("unclosed angle source without '>' must not pollute allowlist, got %v", codes)
+	}
+	if codes := validateBriefCandidate(unclosedNoGTSource, "", "", replaceBriefAppendix("See https://docs.example.org/Go_(programming_language) in the appendix."), DocPrecheckReport{}); len(codes) != 0 {
+		t.Fatalf("grounded full URL from unclosed angle source without '>' must pass, got %v", codes)
 	}
 }
 

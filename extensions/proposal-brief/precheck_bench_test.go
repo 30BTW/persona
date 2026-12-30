@@ -57,6 +57,7 @@ func BenchmarkHasInventedURLUnclosedAngleLinksPathological(b *testing.B) {
 	}{
 		{"repeated_angle_open", strings.Repeat("[a](<", 24000)},
 		{"repeated_angle_space", strings.Repeat("[a](<x ", 24000)},
+		{"repeated_angle_nested_scheme", strings.Repeat("[a](<//x<", 24000)},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {

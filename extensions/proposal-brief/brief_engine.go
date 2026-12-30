@@ -971,6 +971,8 @@ func isDisallowedLinkDestination(rawDest string, allowed map[string]struct{}) bo
 	dest := strings.TrimSpace(rawDest)
 	if len(dest) >= 2 && dest[0] == '<' && dest[len(dest)-1] == '>' {
 		dest = strings.TrimSpace(dest[1 : len(dest)-1])
+	} else if strings.HasPrefix(dest, "<") {
+		dest = strings.TrimSpace(strings.TrimLeft(dest, "<"))
 	}
 	unescaped := strings.TrimSpace(html.UnescapeString(dest))
 	if unescaped == "" {
@@ -1191,7 +1193,12 @@ func extractMarkdownInlineLinkDests(norm string, includeUnclosed bool) []string 
 		}
 		if closeParen > openParen {
 			if dest := parseMarkdownLinkDest(norm[openParen+1 : closeParen]); dest != "" {
-				out = append(out, dest)
+				if includeUnclosed && dest[0] == '<' && dest[len(dest)-1] != '>' {
+					dest = strings.TrimSpace(strings.TrimLeft(dest, "<"))
+				}
+				if dest != "" {
+					out = append(out, dest)
+				}
 			}
 			continue
 		}
@@ -1207,13 +1214,18 @@ func extractMarkdownInlineLinkDests(norm string, includeUnclosed bool) []string 
 			start++
 		}
 		end := start
+		closedAngle := false
 		if start < n && norm[start] == '<' {
 			// Angle-bracketed destinations may contain spaces, '(' / ')', and
-			// "](". Scan to the closing '>' while stopping on newlines or any
-			// unescaped '<'. Because every start entering this branch is
-			// preceded by '(', ' ', or '\t' (never '\\'), another unclosed
-			// angle destination's opening '<' is always unescaped, so scan
-			// intervals are pairwise disjoint and total work stays O(N).
+			// "](". Advance past any consecutive leading '<' and scan to the
+			// closing '>' while stopping on newlines or any unescaped '<'.
+			// Because the first '<' of every run entering this branch is
+			// preceded by '(', ' ', or '\t' (never '\\'), any earlier scan
+			// stops at that unescaped '<', keeping scan intervals pairwise
+			// disjoint and total work strictly O(N).
+			for start+1 < n && norm[start+1] == '<' {
+				start++
+			}
 			end = start + 1
 			escaped := false
 			for end < n {
@@ -1236,24 +1248,41 @@ func extractMarkdownInlineLinkDests(norm string, includeUnclosed bool) []string 
 				}
 				if c == '>' {
 					end++
+					closedAngle = true
 					break
 				}
 				end++
 			}
-		} else {
-			for end < n {
-				c := norm[end]
-				if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-					break
+			if closedAngle {
+				if dest := parseMarkdownLinkDest(norm[start:end]); dest != "" {
+					out = append(out, dest)
 				}
-				if c == ']' && end+1 < n && norm[end+1] == '(' {
-					break
-				}
-				end++
+				continue
 			}
+			// Unclosed '<...' (stopped at nested '<', newline, or EOF): strip
+			// the orphan leading '<' so it cannot mask "//", an ungrounded
+			// http(s) URL, or a dangerous scheme.
+			dest := strings.TrimSpace(norm[start+1 : end])
+			if strings.HasSuffix(dest, ")") {
+				dest = strings.TrimSuffix(dest, ")")
+			}
+			if dest != "" {
+				out = append(out, dest)
+			}
+			continue
+		}
+		for end < n {
+			c := norm[end]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				break
+			}
+			if c == ']' && end+1 < n && norm[end+1] == '(' {
+				break
+			}
+			end++
 		}
 		if dest := parseMarkdownLinkDest(norm[start:end]); dest != "" {
-			if dest[0] != '<' && strings.HasSuffix(dest, ")") {
+			if strings.HasSuffix(dest, ")") {
 				dest = strings.TrimSuffix(dest, ")")
 			}
 			if dest != "" {
