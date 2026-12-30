@@ -380,6 +380,33 @@ func TestAssistantUrgentInterruptOrder(t *testing.T) {
 	})
 }
 
+// TestAssistantUrgentInterruptNativeCodex goes through session.a2a.send for a local Codex assistant with no runtime
+// carrier. The urgent parameters interrupt the current generation through Target.Interrupt and ask the sender to retry.
+func TestAssistantUrgentInterruptNativeCodex(t *testing.T) {
+	n := startNode(t, nil)
+	n.configure()
+	id, ctl, alive := startHostedCodex(t, n, false)
+	n.untilRow("the native Codex turn is working", id, func(s proto.Session) bool {
+		return s.Status == proto.StatusWorking
+	})
+
+	before := len(codexInterrupts(t, ctl))
+	have := n.call("session.a2a.send", map[string]any{
+		"session_id": id, "text": "now", "client_msg_id": "m-1",
+		"a2a_priority": "p0", "a2a_interrupt": true,
+	})
+	if have.code != "a2a_turn_interrupted" {
+		t.Fatalf("urgent send read %+v, want a2a_turn_interrupted", have)
+	}
+	if !alive() {
+		t.Fatal("the urgent interrupt ended the Codex process")
+	}
+	want := `{"threadId":"` + codexThread + `","turnId":"turn-1"}`
+	if got := codexInterrupts(t, ctl)[before:]; !slices.Equal(got, []string{want}) {
+		t.Fatalf("Codex got %v interrupts, want one %s", got, want)
+	}
+}
+
 // ---- local Codex stdio fake ----
 
 const codexThread = "019a0000-2000-7000-8000-333333333309"
