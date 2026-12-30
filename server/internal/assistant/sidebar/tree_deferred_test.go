@@ -107,3 +107,46 @@ func TestDeferredWireJSONSortAndHiddenDetection(t *testing.T) {
 		t.Error("VisitTreeRows reported a hidden row for visible deferred tasks")
 	}
 }
+
+func TestVisitTreeRowsDoesNotPassDeferredIDsToSessionLookup(t *testing.T) {
+	rows := []sidebar.TreeDirection{{
+		ID:       "dir-1",
+		Sessions: []sidebar.DirectionSession{{SessionID: "sess-1"}, {SessionID: "sess-2"}},
+		Tasks: []sidebar.TreeTask{{
+			ID: "task-1",
+			Agents: []sidebar.TreeAgent{{
+				SessionID: "agent-1",
+				Children:  []sidebar.TreeAgent{{SessionID: "agent-2"}},
+			}},
+		}},
+		Deferred: []sidebar.DeferredTask{
+			{ID: "deferred-todo-1", Title: "One"},
+			{ID: "deferred-todo-2", Title: "Two"},
+		},
+	}}
+	deferredIDs := []string{"deferred-todo-1", "deferred-todo-2"}
+	var seen []string
+	fn := func(id string) bool { seen = append(seen, id); return false }
+	if sidebar.VisitTreeRows(rows, map[string]bool{"other": true}, fn) {
+		t.Fatal("VisitTreeRows returned true for visible rows")
+	}
+	for _, want := range []string{"dir-1", "sess-1", "sess-2", "agent-1", "agent-2"} {
+		if !slices.Contains(seen, want) {
+			t.Errorf("VisitTreeRows did not invoke fn for %q; saw %v", want, seen)
+		}
+	}
+	for _, deferred := range deferredIDs {
+		if slices.Contains(seen, deferred) {
+			t.Errorf("VisitTreeRows invoked session lookup fn for deferred todo ID %q; saw %v", deferred, seen)
+		}
+	}
+	seen = nil
+	if !sidebar.VisitTreeRows(rows, map[string]bool{"deferred-todo-1": true}, fn) {
+		t.Error("VisitTreeRows missed a hidden deferred task")
+	}
+	for _, deferred := range deferredIDs {
+		if slices.Contains(seen, deferred) {
+			t.Errorf("VisitTreeRows invoked session lookup fn for hidden deferred todo ID %q; saw %v", deferred, seen)
+		}
+	}
+}

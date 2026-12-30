@@ -169,7 +169,7 @@ func VisitTreeRows(rows []treeDirection, hiddenTasks map[string]bool, fn func(st
 		if fn(row.ID) || slices.ContainsFunc(row.Sessions, func(s directionSession) bool { return fn(s.SessionID) }) {
 			return true
 		}
-		if slices.ContainsFunc(row.Deferred, func(d deferredTask) bool { return hiddenTasks[d.ID] || fn(d.ID) }) {
+		if slices.ContainsFunc(row.Deferred, func(d deferredTask) bool { return hiddenTasks[d.ID] }) {
 			return true
 		}
 		for _, task := range row.Tasks {
