@@ -1601,23 +1601,28 @@ func (s *State) EntryEvidence(e *entry.Entry) []entry.Evidence {
 
 // ForEachEntryEvidence visits every entry matching filter (nil means all non-nil entries) with its
 // complete evidence slice. Under lazy evidence mode, externalized entries are streamed in a single
-// sequential pass without building a large in-memory map, keeping peak heap minimal.
+// sequential pass without building a large in-memory map, keeping peak heap minimal. If sidecar
+// streaming fails mid-way or the file cannot be opened, ForEachEntryEvidence logs the error and
+// fallback count and invokes fn once with the resident representative slice e.Evidence for each
+// unvisited externalized entry (already-visited entries are never invoked twice).
 //
 // Contract: fn runs while the evidence sidecar read lock (es.ioMu.RLock) may be held; callbacks MUST
 // NOT re-enter State write paths or evSidecar mutations. Callers that must abort on sidecar I/O or
 // corruption errors should call ForEachEntryEvidenceE instead.
 func (s *State) ForEachEntryEvidence(filter func(e *entry.Entry) bool, fn func(e *entry.Entry, ev []entry.Evidence)) {
-	if err := s.ForEachEntryEvidenceE(filter, fn); err != nil {
-		log.Printf("enkeep-memory: evidence sidecar stream failed: %v", err)
-	}
+	_ = s.forEachEntryEvidence(filter, fn, true)
 }
 
 // ForEachEntryEvidenceE is ForEachEntryEvidence returning any sidecar I/O or corruption error
-// encountered while streaming externalized entries, instead of silently falling back to single-row
-// representative slices.
+// encountered while streaming externalized entries, without falling back to resident representative
+// slices on error.
 //
 // Contract: fn runs while es.ioMu.RLock may be held and MUST NOT re-enter State write paths or evSidecar.
 func (s *State) ForEachEntryEvidenceE(filter func(e *entry.Entry) bool, fn func(e *entry.Entry, ev []entry.Evidence)) error {
+	return s.forEachEntryEvidence(filter, fn, false)
+}
+
+func (s *State) forEachEntryEvidence(filter func(e *entry.Entry) bool, fn func(e *entry.Entry, ev []entry.Evidence), fallbackOnErr bool) error {
 	if s == nil || fn == nil || len(s.Entries) == 0 {
 		return nil
 	}
@@ -1648,13 +1653,16 @@ func (s *State) ForEachEntryEvidenceE(filter func(e *entry.Entry) bool, fn func(
 	if err := s.evSidecar.streamLazy(
 		func(id string) bool { _, ok := lazyWant[id]; return ok },
 		func(id string, ev []entry.Evidence) {
-			if e := lazyWant[id]; e != nil {
+			if e := lazyWant[id]; e != nil && !visited[id] {
 				visited[id] = true
 				fn(e, ev)
 			}
 		},
 	); err != nil {
-		return err
+		if !fallbackOnErr {
+			return err
+		}
+		log.Printf("enkeep-memory: evidence sidecar stream failed (%d entries falling back to resident representative): %v", len(lazyWant)-len(visited), err)
 	}
 	for id, e := range lazyWant {
 		if !visited[id] {

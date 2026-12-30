@@ -43,11 +43,11 @@ func TestWireUpdatedAtNormalizedToRFC3339(t *testing.T) {
 
 	// Standing entry gets RFC3339; non-standing recall entry keeps date-only unchanged.
 	st := &store.State{}
-	stand := enrichContract2WireEntry(st, Entry{ID: "lr-stand-1", Standing: true, Text: "Verify first."}, nil, "2026-12-10")
+	stand := enrichContract2WireEntry(st, Entry{ID: "lr-stand-1", Standing: true, Text: "Verify first."}, nil, "2026-12-10", "")
 	if stand.UpdatedAt != "2026-12-10T00:00:00Z" {
 		t.Fatalf("standing UpdatedAt = %q, want RFC3339", stand.UpdatedAt)
 	}
-	recall := enrichContract2WireEntry(st, Entry{ID: "lr-recall-1", Standing: false, Text: "Verify first."}, nil, "2026-12-10")
+	recall := enrichContract2WireEntry(st, Entry{ID: "lr-recall-1", Standing: false, Text: "Verify first."}, nil, "2026-12-10", "")
 	if recall.UpdatedAt != "2026-12-10" {
 		t.Fatalf("non-standing recall UpdatedAt = %q, want unchanged date-only 2026-12-10", recall.UpdatedAt)
 	}

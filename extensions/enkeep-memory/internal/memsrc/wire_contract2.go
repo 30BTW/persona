@@ -242,13 +242,9 @@ func hasHealthCategoryOrSubject(categories, subjects []string) bool {
 		ClassifyRecallPrivacy(RecallPrivacyInput{Categories: subjects}) == RecallPrivacyBlock
 }
 
-// formatSourceRef derives a compact canonical KB source reference from e's
-// strongest/most recent evidence row (e.g. "chats/conv-1@2026-12-10#n42").
-func formatSourceRef(st *store.State, e *entry.Entry) string {
-	if e == nil {
-		return ""
-	}
-	evs := st.EntryEvidence(e)
+// formatSourceRefFromEvidence derives a compact canonical KB source reference
+// from an entry's evidence rows (e.g. "chats/conv-1@2026-12-10#n42").
+func formatSourceRefFromEvidence(evs []entry.Evidence) string {
 	if len(evs) == 0 {
 		return ""
 	}
@@ -373,7 +369,7 @@ func cleanWireTopicToken(raw string) string {
 // from its backing entry/metadata without altering any legacy field or where/who/when block.
 // SpeakerVerified remains nil by default (omitted on wire) unless explicitly
 // set by a caller or downstream stance layer.
-func enrichContract2WireEntry(st *store.State, x Entry, e *entry.Entry, last string) Entry {
+func enrichContract2WireEntry(st *store.State, x Entry, e *entry.Entry, last, sourceRef string) Entry {
 	if x.Layer == "" {
 		x.Layer = deriveWireLayer(st, e, x)
 	}
@@ -384,7 +380,7 @@ func enrichContract2WireEntry(st *store.State, x Entry, e *entry.Entry, last str
 		x.Topic = deriveWireTopic(e, x)
 	}
 	if x.SourceRef == "" {
-		x.SourceRef = formatSourceRef(st, e)
+		x.SourceRef = sourceRef
 	}
 	if x.UpdatedAt == "" {
 		x.UpdatedAt = deriveWireUpdatedAt(e, last)
