@@ -31,6 +31,21 @@ func TestDiagnosticGroupingUsesToolAndTemplate(t *testing.T) {
 	if toolErrorKey("reader", "at example.go:42:3 session_id=sample-blue") != toolErrorKey("reader", "at example.go:57:1 session_id=sample-red") {
 		t.Fatal("source positions or session IDs split a diagnostic")
 	}
+	if toolErrorKey("reader", "at a.go:12") != toolErrorKey("reader", "at a.go:34:5") {
+		t.Fatal("same file with different line numbers split a diagnostic")
+	}
+	if toolErrorKey("reader", "at a.go:12") == toolErrorKey("reader", "at b.go:34") {
+		t.Fatal("distinct source files merged into the same toolErrorKey")
+	}
+	if got := normalizeToolErrorDiagnostic("at a.go:12"); got != "at a.go:<line>" {
+		t.Fatalf("normalized file line = %q, want %q", got, "at a.go:<line>")
+	}
+	if got := normalizeToolErrorDiagnostic("session_id=sample-blue"); got != "session_id=<id>" {
+		t.Fatalf("normalized session_id = %q, want %q", got, "session_id=<id>")
+	}
+	if toolErrorKey("reader", "session_id=sample-blue") == toolErrorKey("reader", "task_id=sample-blue") {
+		t.Fatal("distinct identifier field names merged into the same toolErrorKey")
+	}
 	got := groupErrors(cs)
 	if len(got) != 3 || got[0].Count != 2 || got[0].Seq != 1 || got[0].errorKey == "" || got[1].Count != 1 || got[2].Count != 1 {
 		t.Fatalf("grouped diagnostics: %+v", got)

@@ -12,14 +12,14 @@ var errorVariables = []struct {
 	replacement string
 }{
 	{regexp.MustCompile(`(?i)(?:[a-z]:[\\/](?:[^\\/\s]+[\\/])*temp[\\/]|/(?:private/)?(?:var/(?:tmp|folders)|tmp)/)[^\s'"\x60,;)]+`), "<temp>"},
-	{regexp.MustCompile(`(?i)\b(task|todo|session|run|call)[_ -]?id\s*[:=]\s*["']?[a-z0-9][a-z0-9._-]*["']?`), "$1_id=<id>"},
+	{regexp.MustCompile(`(?i)\b(task|todo|session|run|call)[_ -]?id\s*[:=]\s*["']?[a-z0-9][a-z0-9._-]*["']?`), "${1}_id=<id>"},
 	{regexp.MustCompile(`(?i)\b(?:task|todo|session|run|call)(?:[_ -]?id)?[:= _-]+(?:[0-9a-f-]{4,}|[a-z][a-z0-9]*-[0-9][a-z0-9-]*)\b`), "<id>"},
 	{regexp.MustCompile(`(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b|\b[0-9a-f]{7,40}\b`), "<rev>"},
 	{regexp.MustCompile(`(?i)\bline\s+[0-9]+(?::[0-9]+)?\b`), "<line>"},
-	{regexp.MustCompile(`(?i)(\b[\w.-]+\.[a-z][a-z0-9]*):[0-9]+(?::[0-9]+)?\b`), "1:<line>"},
+	{regexp.MustCompile(`(?i)(\b[\w.-]+\.[a-z][a-z0-9]*):[0-9]+(?::[0-9]+)?\b`), "${1}:<line>"},
 }
 
-func toolErrorKey(tool, diagnostic string) string {
+func normalizeToolErrorDiagnostic(diagnostic string) string {
 	template := strings.TrimSpace(verify.Redact(diagnostic))
 	if template == "" {
 		return ""
@@ -27,7 +27,15 @@ func toolErrorKey(tool, diagnostic string) string {
 	for _, rule := range errorVariables {
 		template = rule.pattern.ReplaceAllString(template, rule.replacement)
 	}
-	return hash("tool diagnostic", strings.TrimSpace(tool), strings.Join(strings.Fields(template), " "))[:10]
+	return strings.Join(strings.Fields(template), " ")
+}
+
+func toolErrorKey(tool, diagnostic string) string {
+	template := normalizeToolErrorDiagnostic(diagnostic)
+	if template == "" {
+		return ""
+	}
+	return hash("tool diagnostic", strings.TrimSpace(tool), template)[:10]
 }
 
 func groupErrors(cs []call) []call {

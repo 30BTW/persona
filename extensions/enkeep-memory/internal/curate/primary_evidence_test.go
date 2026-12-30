@@ -76,3 +76,96 @@ func TestSecondaryEvidenceCannotEnterPrimaryPool(t *testing.T) {
 		}
 	}
 }
+
+func TestSettleHonorsExplicitConfirmationAndMixedPrimaryEvidence(t *testing.T) {
+	st := &store.State{}
+	tallyOne := Tally{For: []occurrence{{"example", "2025-01-01"}}}
+	directPrimary := entry.Evidence{
+		Source:    entry.SrcAssistant,
+		Ref:       "chats/direct-1",
+		Day:       "2025-01-01",
+		Who:       entry.WhoSelf,
+		Role:      "user",
+		Authority: entry.AuthDirectSelfStatement,
+		Quote:     "Always verify the dry run output first",
+	}
+	memoryRow := entry.Evidence{
+		Source: entry.SrcMemory,
+		Ref:    "memory/notes.md",
+		Day:    "2025-01-01",
+		Quote:  "Always verify the dry run output first",
+	}
+
+	pinnedNote := &entry.Entry{
+		Facet:  entry.Interaction,
+		Grain:  entry.Action,
+		Origin: entry.OriginAssistantNote,
+		Status: entry.Stable,
+		Pinned: true,
+		Count:  1,
+		Last:   "2025-01-01",
+	}
+	for _, mode := range []string{ApplicabilityMergeOn, ApplicabilityMergeOff} {
+		if d, _ := SettleWithMode(st, pinnedNote, tallyOne, "2025-01-01", mode); d.Status != entry.Stable {
+			t.Fatalf("pinned assistant note (%s) = %s, want stable", mode, d.Status)
+		}
+	}
+
+	confirmedSeed := &entry.Entry{
+		Facet:      entry.Interaction,
+		Grain:      entry.Action,
+		Origin:     entry.Seed,
+		TrustLevel: entry.SeedTrustUserConfirmed,
+		Status:     entry.Stable,
+		Count:      1,
+		Last:       "2025-01-01",
+		Evidence:   []entry.Evidence{memoryRow},
+	}
+	for _, mode := range []string{ApplicabilityMergeOn, ApplicabilityMergeOff} {
+		if d, _ := SettleWithMode(st, confirmedSeed, tallyOne, "2025-01-01", mode); d.Status != entry.Stable {
+			t.Fatalf("confirmed seed (%s) = %s, want stable", mode, d.Status)
+		}
+	}
+
+	mixedPrimary := &entry.Entry{
+		Facet:    entry.Interaction,
+		Grain:    entry.Action,
+		Status:   entry.Stable,
+		Count:    1,
+		Last:     "2025-01-01",
+		Flags:    []string{"durable"},
+		Evidence: []entry.Evidence{memoryRow, directPrimary},
+	}
+	if d, _ := Settle(st, mixedPrimary, tallyOne, "2025-01-01"); d.Status != entry.Stable {
+		t.Fatalf("mixed primary evidence settled to %s, want stable", d.Status)
+	}
+
+	pureSecondary := &entry.Entry{
+		Facet:    entry.Interaction,
+		Grain:    entry.Action,
+		Status:   entry.Stable,
+		Count:    2,
+		Last:     "2025-01-01",
+		Flags:    []string{"durable"},
+		Evidence: []entry.Evidence{{Source: entry.SrcAgent, Ref: "agents/host/s1", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthAutomatedDispatch, Quote: "Use short checklist"}},
+	}
+	for _, mode := range []string{ApplicabilityMergeOn, ApplicabilityMergeOff} {
+		if d, _ := SettleWithMode(st, pureSecondary, Tally{For: []occurrence{{"a", "2025-01-01"}, {"b", "2025-01-02"}}}, "2025-01-02", mode); d.Status != entry.Candidate {
+			t.Fatalf("pure dispatch (%s) = %s, want candidate", mode, d.Status)
+		}
+	}
+
+	wrongPinned := &entry.Entry{
+		Facet:    entry.Interaction,
+		Grain:    entry.Action,
+		Origin:   entry.OriginAssistantNote,
+		Status:   entry.Stable,
+		Pinned:   true,
+		Count:    1,
+		Last:     "2025-01-01",
+		Verdicts: []entry.Verdict{{By: "user", Mark: "right"}, {By: "user", Mark: "wrong"}},
+	}
+	if !st.SecondaryObservation(wrongPinned) {
+		t.Fatal("latest user verdict wrong bypassed SecondaryObservation")
+	}
+}
