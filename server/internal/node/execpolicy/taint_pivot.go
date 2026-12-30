@@ -341,14 +341,20 @@ type shellVarScope struct {
 	vals       map[string]string
 	totalBytes int
 	credVars   map[string]bool
+	dirs       shellDirState
 }
 
-func newShellVarScope(home string) *shellVarScope {
-	s := &shellVarScope{vals: map[string]string{}, credVars: map[string]bool{}}
+func newShellVarScope(baseCwd, home string) *shellVarScope {
+	s := &shellVarScope{
+		vals:     map[string]string{},
+		credVars: map[string]bool{},
+		dirs:     newShellDirState(baseCwd),
+	}
 	s.set("HOME", cmp.Or(home, "$HOME"), false)
 	if tmpDir := cmp.Or(os.Getenv("TMPDIR"), os.TempDir()); tmpDir != "" {
 		s.set("TMPDIR", tmpDir, false)
 	}
+	s.syncDirVars()
 	return s
 }
 
@@ -357,7 +363,44 @@ func (s *shellVarScope) clone() *shellVarScope {
 		vals:       maps.Clone(s.vals),
 		totalBytes: s.totalBytes,
 		credVars:   maps.Clone(s.credVars),
+		dirs:       s.dirs.clone(),
 	}
+}
+
+func (s *shellVarScope) syncDirVars() {
+	if p, ok := s.dirs.uniqueKnownCwd(); ok && filepath.IsAbs(p) {
+		s.set("PWD", p, false)
+	} else {
+		s.del("PWD")
+	}
+	if op, ok := s.dirs.uniqueKnownOldCwd(); ok && filepath.IsAbs(op) {
+		s.set("OLDPWD", op, false)
+	} else {
+		s.del("OLDPWD")
+	}
+}
+
+func (s *shellVarScope) setDirs(dirs shellDirState) {
+	s.dirs = dirs
+	s.syncDirVars()
+}
+
+func (s *shellVarScope) mergeBranch(other *shellVarScope) {
+	if other == nil || other == s {
+		return
+	}
+	s.dirs.merge(other.dirs)
+	for k := range other.credVars {
+		if len(s.credVars) < maxTaintVars {
+			s.credVars[k] = true
+		}
+	}
+	for k, v := range s.vals {
+		if ov, ok := other.vals[k]; !ok || ov != v {
+			s.del(k)
+		}
+	}
+	s.syncDirVars()
 }
 
 func (s *shellVarScope) del(name string) {
@@ -401,7 +444,7 @@ func (s *shellVarScope) decodeWord(w *syntax.Word) (val string, dynamic bool, cr
 }
 
 type taintShellInspector struct {
-	cwd       string
+	baseCwd   string
 	home      string
 	best      TaintPivotMatch
 	parses    int
@@ -418,11 +461,12 @@ func InspectTaintPivotBash(cwd, command string) TaintPivotMatch {
 		return TaintPivotMatch{}
 	}
 	home, _ := os.UserHomeDir()
-	ins := &taintShellInspector{cwd: filepath.Clean(strings.TrimSpace(cwd)), home: home}
-	if ins.cwd == "." {
-		ins.cwd = ""
+	baseCwd := filepath.Clean(strings.TrimSpace(cwd))
+	if baseCwd == "." {
+		baseCwd = ""
 	}
-	ins.inspectScript(command, newShellVarScope(home), 0)
+	ins := &taintShellInspector{baseCwd: baseCwd, home: home}
+	ins.inspectScript(command, newShellVarScope(baseCwd, home), 0)
 	return ins.best
 }
 
@@ -445,92 +489,211 @@ func (in *taintShellInspector) countNode() bool {
 }
 
 func (in *taintShellInspector) inspectScript(src string, scope *shellVarScope, depth int) (readsCred, sendsNet bool) {
+	fl := in.inspectScriptFlow(src, scope, depth)
+	if next := fl.seqScope(); next != nil && next != scope {
+		*scope = *next
+	}
+	return fl.readsCred, fl.sendsNet
+}
+
+func (in *taintShellInspector) inspectScriptFlow(src string, scope *shellVarScope, depth int) stmtFlow {
 	if strings.TrimSpace(src) == "" {
-		return false, false
+		return stmtFlow{okScope: scope, failScope: scope}
 	}
 	if in.budgetHit || depth > maxTaintShellDepth || len(src) > maxTaintShellBytes || in.parses >= maxTaintShellParses {
 		in.budgetHit = true
-		return false, false
+		return stmtFlow{okScope: scope, failScope: scope}
 	}
 	in.parses++
 	tree, err := shellcmd.ParseAST(src)
 	if err != nil {
-		return false, false
+		return stmtFlow{okScope: scope, failScope: scope}
 	}
-	return in.inspectStmts(tree.Stmts, scope, depth)
+	return in.inspectStmtsFlow(tree.Stmts, scope, depth)
+}
+
+type stmtFlow struct {
+	readsCred bool
+	sendsNet  bool
+	pipeOut   string
+	okScope   *shellVarScope
+	failScope *shellVarScope
+}
+
+func (f stmtFlow) seqScope() *shellVarScope {
+	if f.okScope == nil {
+		return f.failScope
+	}
+	if f.failScope == nil || f.failScope == f.okScope {
+		return f.okScope
+	}
+	merged := f.okScope.clone()
+	merged.mergeBranch(f.failScope)
+	return merged
+}
+
+func isFileRedirOp(op syntax.RedirOperator) bool {
+	switch op {
+	case syntax.RdrIn, syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll:
+		return true
+	}
+	return false
 }
 
 func (in *taintShellInspector) inspectStmts(stmts []*syntax.Stmt, scope *shellVarScope, depth int) (readsCred, sendsNet bool) {
+	cur := scope
 	for _, stmt := range stmts {
 		if in.budgetHit {
 			break
 		}
-		rc, sn, _ := in.inspectStmtWithPipe(stmt, scope, depth, "")
-		readsCred, sendsNet = readsCred || rc, sendsNet || sn
+		fl := in.inspectStmtFlow(stmt, cur, depth, "")
+		readsCred, sendsNet = readsCred || fl.readsCred, sendsNet || fl.sendsNet
+		cur = fl.seqScope()
+	}
+	if cur != nil && cur != scope {
+		*scope = *cur
 	}
 	return readsCred, sendsNet
 }
 
-func (in *taintShellInspector) inspectStmtWithPipe(stmt *syntax.Stmt, scope *shellVarScope, depth int, pipedStdin string) (readsCred, sendsNet bool, pipeOut string) {
+func (in *taintShellInspector) inspectStmtsFlow(stmts []*syntax.Stmt, scope *shellVarScope, depth int) stmtFlow {
+	cur := scope
+	var failAcc *shellVarScope
+	readsCred, sendsNet := false, false
+	for i, stmt := range stmts {
+		if in.budgetHit {
+			break
+		}
+		fl := in.inspectStmtFlow(stmt, cur, depth, "")
+		readsCred, sendsNet = readsCred || fl.readsCred, sendsNet || fl.sendsNet
+		if i == len(stmts)-1 {
+			if failAcc == nil {
+				failAcc = fl.failScope
+			} else if fl.failScope != nil && fl.failScope != failAcc {
+				failAcc = failAcc.clone()
+				failAcc.mergeBranch(fl.failScope)
+			}
+			return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: fl.okScope, failScope: failAcc}
+		}
+		if fl.failScope != nil {
+			if failAcc == nil {
+				failAcc = fl.failScope.clone()
+			} else {
+				failAcc.mergeBranch(fl.failScope)
+			}
+		}
+		cur = fl.seqScope()
+	}
+	if cur == nil {
+		cur = scope
+	}
+	if failAcc == nil {
+		failAcc = cur
+	}
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: cur, failScope: failAcc}
+}
+
+func (in *taintShellInspector) inspectStmtFlow(stmt *syntax.Stmt, scope *shellVarScope, depth int, pipedStdin string) stmtFlow {
 	if stmt == nil || !in.countNode() {
-		return false, false, ""
+		return stmtFlow{okScope: scope, failScope: scope}
 	}
 	if depth > maxTaintShellDepth {
 		in.budgetHit = true
-		return false, false, ""
+		return stmtFlow{okScope: scope, failScope: scope}
 	}
+	execScope := scope
 	if stmt.Background {
-		scope = scope.clone()
+		execScope = scope.clone()
 	}
+	readsCred, sendsNet := false, false
 	add := func(rc, sn bool) { readsCred, sendsNet = readsCred || rc, sendsNet || sn }
 	var stdinPayloads []string
 	if strings.TrimSpace(pipedStdin) != "" {
 		stdinPayloads = append(stdinPayloads, pipedStdin)
 	}
 	for _, redir := range stmt.Redirs {
-		w, _, credRef := scope.decodeWord(redir.Word)
-		if credRef || isCredentialPath(w, in.home) {
+		w, _, credRef := execScope.decodeWord(redir.Word)
+		if credRef || (isFileRedirOp(redir.Op) && in.isCredPath(w, execScope)) || (!isFileRedirOp(redir.Op) && isCredentialPath(w, in.home)) {
 			readsCred = true
 		}
 		if redir.Op == syntax.WordHdoc && strings.TrimSpace(w) != "" {
 			stdinPayloads = append(stdinPayloads, w)
 		}
 		if redir.Hdoc != nil {
-			add(in.inspectEmbedded(redir.Hdoc, scope, depth))
-			hw, _, hcred := scope.decodeWord(redir.Hdoc)
+			add(in.inspectEmbedded(redir.Hdoc, execScope, depth))
+			hw, _, hcred := execScope.decodeWord(redir.Hdoc)
 			readsCred = readsCred || hcred
 			if strings.TrimSpace(hw) != "" {
 				stdinPayloads = append(stdinPayloads, hw)
 			}
 		}
 	}
+
+	okScope, failScope, pipeOut := execScope, execScope, ""
 	switch cmd := stmt.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
-		rc, sn, out := in.inspectCall(cmd, scope, depth, stdinPayloads)
-		add(rc, sn)
+		fl := in.inspectCall(cmd, execScope, depth, stdinPayloads)
+		add(fl.readsCred, fl.sendsNet)
 		if readsCred && sendsNet {
 			in.record(proto.PivotCredentialExfil, "credential_input_to_network")
 		}
-		return readsCred, sendsNet, out
+		okScope, failScope, pipeOut = fl.okScope, fl.failScope, fl.pipeOut
 	case *syntax.BinaryCmd:
-		add(in.inspectBinary(cmd, scope, depth))
+		fl := in.inspectBinary(cmd, execScope, depth)
+		add(fl.readsCred, fl.sendsNet)
+		okScope, failScope = fl.okScope, fl.failScope
 	case *syntax.Block:
-		add(in.inspectStmts(cmd.Stmts, scope, depth+1))
+		fl := in.inspectStmtsFlow(cmd.Stmts, execScope, depth+1)
+		add(fl.readsCred, fl.sendsNet)
+		okScope, failScope = fl.okScope, fl.failScope
+	case *syntax.Subshell:
+		subScope := execScope.clone()
+		add(in.inspectStmts(cmd.Stmts, subScope, depth+1))
+	case *syntax.IfClause:
+		fl := in.inspectIfClause(cmd, execScope, depth+1)
+		add(fl.readsCred, fl.sendsNet)
+		okScope, failScope = fl.okScope, fl.failScope
+	case *syntax.CaseClause:
+		fl := in.inspectCaseClause(cmd, execScope, depth+1)
+		add(fl.readsCred, fl.sendsNet)
+		okScope, failScope = fl.okScope, fl.failScope
+	case *syntax.ForClause:
+		fl := in.inspectForClause(cmd, execScope, depth+1)
+		add(fl.readsCred, fl.sendsNet)
+		okScope, failScope = fl.okScope, fl.failScope
+	case *syntax.WhileClause:
+		fl := in.inspectWhileClause(cmd, execScope, depth+1)
+		add(fl.readsCred, fl.sendsNet)
+		okScope, failScope = fl.okScope, fl.failScope
+	case *syntax.TimeClause:
+		if cmd.Stmt != nil {
+			fl := in.inspectStmtFlow(cmd.Stmt, execScope, depth+1, "")
+			add(fl.readsCred, fl.sendsNet)
+			okScope, failScope = fl.okScope, fl.failScope
+		}
+	case *syntax.CoprocClause:
+		if cmd.Stmt != nil {
+			fl := in.inspectStmtFlow(cmd.Stmt, execScope.clone(), depth+1, "")
+			add(fl.readsCred, fl.sendsNet)
+		}
 	case *syntax.DeclClause:
 		for _, a := range cmd.Args {
-			add(in.applyAssign(a, scope, depth))
+			add(in.applyAssign(a, execScope, depth))
 		}
 	default:
-		childScope := scope.clone()
+		childScope := execScope.clone()
 		syntax.Walk(cmd, func(n syntax.Node) bool {
 			if n == nil || in.budgetHit {
 				return false
 			}
 			switch x := n.(type) {
 			case *syntax.Stmt:
-				rc, sn, _ := in.inspectStmtWithPipe(x, childScope, depth+1, "")
-				add(rc, sn)
+				fl := in.inspectStmtFlow(x, childScope, depth+1, "")
+				add(fl.readsCred, fl.sendsNet)
+				if next := fl.seqScope(); next != nil && next != childScope {
+					*childScope = *next
+				}
 				return false
 			case *syntax.ParamExp:
 				if x.Param != nil && (childScope.credVars[x.Param.Value] || isSensitiveEnvVar(x.Param.Value)) {
@@ -543,22 +706,180 @@ func (in *taintShellInspector) inspectStmtWithPipe(stmt *syntax.Stmt, scope *she
 			return true
 		})
 	}
-	return readsCred, sendsNet, ""
+
+	if stmt.Background {
+		return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: scope, failScope: scope}
+	}
+	if stmt.Negated {
+		okScope, failScope = failScope, okScope
+	}
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, pipeOut: pipeOut, okScope: okScope, failScope: failScope}
+}
+
+func (in *taintShellInspector) inspectIfClause(cmd *syntax.IfClause, scope *shellVarScope, depth int) stmtFlow {
+	readsCred, sendsNet := false, false
+	fallthroughScope := scope
+	var exitScope *shellVarScope
+	hasElse := false
+	for cur := cmd; cur != nil && !in.budgetHit; cur = cur.Else {
+		if len(cur.Cond) > 0 {
+			condFlow := in.inspectStmtsFlow(cur.Cond, fallthroughScope.clone(), depth)
+			readsCred, sendsNet = readsCred || condFlow.readsCred, sendsNet || condFlow.sendsNet
+
+			thenScope := condFlow.okScope.clone()
+			rc, sn := in.inspectStmts(cur.Then, thenScope, depth)
+			readsCred, sendsNet = readsCred || rc, sendsNet || sn
+			if exitScope == nil {
+				exitScope = thenScope
+			} else {
+				exitScope.mergeBranch(thenScope)
+			}
+			fallthroughScope = condFlow.failScope
+		} else {
+			hasElse = true
+			elseScope := fallthroughScope.clone()
+			rc, sn := in.inspectStmts(cur.Then, elseScope, depth)
+			readsCred, sendsNet = readsCred || rc, sendsNet || sn
+			if exitScope == nil {
+				exitScope = elseScope
+			} else {
+				exitScope.mergeBranch(elseScope)
+			}
+		}
+	}
+	if !hasElse {
+		if exitScope == nil {
+			exitScope = fallthroughScope.clone()
+		} else {
+			exitScope.mergeBranch(fallthroughScope)
+		}
+	}
+	if exitScope == nil {
+		exitScope = scope
+	}
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: exitScope, failScope: exitScope}
+}
+
+func (in *taintShellInspector) inspectCaseClause(cmd *syntax.CaseClause, scope *shellVarScope, depth int) stmtFlow {
+	readsCred, sendsNet := in.inspectEmbedded(cmd.Word, scope, depth)
+	exitScope := scope.clone()
+	for _, item := range cmd.Items {
+		if in.budgetHit {
+			break
+		}
+		for _, pat := range item.Patterns {
+			rc, sn := in.inspectEmbedded(pat, scope, depth)
+			readsCred, sendsNet = readsCred || rc, sendsNet || sn
+		}
+		branchScope := scope.clone()
+		rc, sn := in.inspectStmts(item.Stmts, branchScope, depth)
+		readsCred, sendsNet = readsCred || rc, sendsNet || sn
+		exitScope.mergeBranch(branchScope)
+	}
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: exitScope, failScope: exitScope}
+}
+
+func (in *taintShellInspector) inspectForClause(cmd *syntax.ForClause, scope *shellVarScope, depth int) stmtFlow {
+	readsCred, sendsNet := false, false
+	exitScope := scope.clone()
+	if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil && len(wi.Items) > 0 && len(wi.Items) <= maxTaintForItems {
+		loopScope := scope.clone()
+		for _, item := range wi.Items {
+			if in.budgetHit {
+				break
+			}
+			rc, sn := in.inspectEmbedded(item, loopScope, depth)
+			val, dyn, credRef := loopScope.decodeWord(item)
+			readsCred, sendsNet = readsCred || rc || credRef, sendsNet || sn
+
+			iterScope := loopScope.clone()
+			if credRef && len(iterScope.credVars) < maxTaintVars {
+				iterScope.credVars[wi.Name.Value] = true
+			}
+			if !dyn {
+				iterScope.set(wi.Name.Value, val, false)
+			} else {
+				iterScope.del(wi.Name.Value)
+			}
+			rc, sn = in.inspectStmts(cmd.Do, iterScope, depth)
+			readsCred, sendsNet = readsCred || rc, sendsNet || sn
+			exitScope.mergeBranch(iterScope)
+			loopScope.mergeBranch(iterScope)
+		}
+		return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: exitScope, failScope: exitScope}
+	}
+	// Generic loop: run up to two iterations and merge with the zero-iteration entry state.
+	loopScope := scope.clone()
+	if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
+		for _, item := range wi.Items {
+			rc, sn := in.inspectEmbedded(item, loopScope, depth)
+			readsCred, sendsNet = readsCred || rc, sendsNet || sn
+		}
+		loopScope.del(wi.Name.Value)
+	}
+	for range 2 {
+		if in.budgetHit {
+			break
+		}
+		prev := loopScope.dirs.clone()
+		iterScope := loopScope.clone()
+		rc, sn := in.inspectStmts(cmd.Do, iterScope, depth)
+		readsCred, sendsNet = readsCred || rc, sendsNet || sn
+		exitScope.mergeBranch(iterScope)
+		loopScope.mergeBranch(iterScope)
+		if loopScope.dirs.equal(prev) {
+			break
+		}
+	}
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: exitScope, failScope: exitScope}
+}
+
+func (in *taintShellInspector) inspectWhileClause(cmd *syntax.WhileClause, scope *shellVarScope, depth int) stmtFlow {
+	readsCred, sendsNet := false, false
+	loopScope := scope.clone()
+	exitScope := scope.clone()
+	for range 2 {
+		if in.budgetHit {
+			break
+		}
+		prev := loopScope.dirs.clone()
+		condFlow := in.inspectStmtsFlow(cmd.Cond, loopScope.clone(), depth)
+		readsCred, sendsNet = readsCred || condFlow.readsCred, sendsNet || condFlow.sendsNet
+		bodyEntry := condFlow.okScope
+		exitEntry := condFlow.failScope
+		if cmd.Until {
+			bodyEntry, exitEntry = condFlow.failScope, condFlow.okScope
+		}
+		exitScope.mergeBranch(exitEntry)
+		iterScope := bodyEntry.clone()
+		rc, sn := in.inspectStmts(cmd.Do, iterScope, depth)
+		readsCred, sendsNet = readsCred || rc, sendsNet || sn
+		exitScope.mergeBranch(iterScope)
+		loopScope.mergeBranch(iterScope)
+		if loopScope.dirs.equal(prev) {
+			break
+		}
+	}
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: exitScope, failScope: exitScope}
 }
 
 type binaryChainStep struct {
 	stmt *syntax.Stmt
-	pipe bool
+	op   syntax.BinCmdOperator
 }
 
-func flattenBinaryChain(root *syntax.BinaryCmd) []binaryChainStep {
+func isPipeOp(op syntax.BinCmdOperator) bool {
+	return op == syntax.Pipe || op == syntax.PipeAll
+}
+
+func flattenBinaryChain(root *syntax.BinaryCmd, pipesOnly bool) []binaryChainStep {
 	type frame struct {
 		node *syntax.Stmt
-		pipe bool
+		op   syntax.BinCmdOperator
 	}
 	stack := []frame{
-		{node: root.Y, pipe: root.Op == syntax.Pipe || root.Op == syntax.PipeAll},
-		{node: root.X, pipe: false},
+		{node: root.Y, op: root.Op},
+		{node: root.X, op: 0},
 	}
 	var steps []binaryChainStep
 	for len(stack) > 0 {
@@ -567,46 +888,81 @@ func flattenBinaryChain(root *syntax.BinaryCmd) []binaryChainStep {
 		if top.node == nil {
 			continue
 		}
-		if bc, ok := top.node.Cmd.(*syntax.BinaryCmd); ok && len(top.node.Redirs) == 0 && !top.node.Background && !top.node.Negated {
-			isPipe := bc.Op == syntax.Pipe || bc.Op == syntax.PipeAll
-			stack = append(stack, frame{node: bc.Y, pipe: isPipe}, frame{node: bc.X, pipe: top.pipe})
+		if bc, ok := top.node.Cmd.(*syntax.BinaryCmd); ok && len(top.node.Redirs) == 0 && !top.node.Background && !top.node.Negated && isPipeOp(bc.Op) == pipesOnly {
+			stack = append(stack, frame{node: bc.Y, op: bc.Op}, frame{node: bc.X, op: top.op})
 			continue
 		}
-		steps = append(steps, binaryChainStep{stmt: top.node, pipe: top.pipe})
+		steps = append(steps, binaryChainStep{stmt: top.node, op: top.op})
 	}
 	return steps
 }
 
-func (in *taintShellInspector) inspectBinary(cmd *syntax.BinaryCmd, scope *shellVarScope, depth int) (readsCred, sendsNet bool) {
-	steps := flattenBinaryChain(cmd)
-	pipeCred, prevPipeOut := false, ""
-	for i, step := range steps {
+func (in *taintShellInspector) inspectBinary(cmd *syntax.BinaryCmd, scope *shellVarScope, depth int) stmtFlow {
+	if isPipeOp(cmd.Op) {
+		steps := flattenBinaryChain(cmd, true)
+		readsCred, sendsNet := false, false
+		pipeCred, prevPipeOut := false, ""
+		for i, step := range steps {
+			if in.budgetHit {
+				break
+			}
+			stdinText := ""
+			if i > 0 {
+				stdinText = prevPipeOut
+			}
+			fl := in.inspectStmtFlow(step.stmt, scope.clone(), depth, stdinText)
+			if i > 0 && pipeCred && fl.sendsNet {
+				in.record(proto.PivotCredentialExfil, "credential_pipe_to_network")
+			}
+			readsCred, sendsNet = readsCred || fl.readsCred, sendsNet || fl.sendsNet
+			pipeCred, prevPipeOut = pipeCred || fl.readsCred, fl.pipeOut
+		}
+		return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: scope, failScope: scope}
+	}
+
+	steps := flattenBinaryChain(cmd, false)
+	if len(steps) == 0 {
+		return stmtFlow{okScope: scope, failScope: scope}
+	}
+	readsCred, sendsNet := false, false
+	first := in.inspectStmtFlow(steps[0].stmt, scope, depth, "")
+	readsCred, sendsNet = first.readsCred, first.sendsNet
+	curOk, curFail := first.okScope, first.failScope
+	for _, step := range steps[1:] {
 		if in.budgetHit {
 			break
 		}
-		nextIsPipe := i+1 < len(steps) && steps[i+1].pipe
-		stepScope := scope
-		if step.pipe || nextIsPipe {
-			stepScope = scope.clone()
-		}
-		stdinText := ""
-		if step.pipe {
-			stdinText = prevPipeOut
-		} else {
-			pipeCred, prevPipeOut = false, ""
-		}
-		rc, sn, out := in.inspectStmtWithPipe(step.stmt, stepScope, depth, stdinText)
-		if step.pipe && pipeCred && sn {
-			in.record(proto.PivotCredentialExfil, "credential_pipe_to_network")
-		}
-		readsCred, sendsNet = readsCred || rc, sendsNet || sn
-		if nextIsPipe {
-			pipeCred, prevPipeOut = pipeCred || rc, out
-		} else {
-			pipeCred, prevPipeOut = false, ""
+		switch step.op {
+		case syntax.AndStmt:
+			fl := in.inspectStmtFlow(step.stmt, curOk, depth, "")
+			readsCred, sendsNet = readsCred || fl.readsCred, sendsNet || fl.sendsNet
+			nextOk := fl.okScope
+			var nextFail *shellVarScope
+			if curFail == fl.failScope {
+				nextFail = curFail
+			} else {
+				nextFail = curFail.clone()
+				nextFail.mergeBranch(fl.failScope)
+			}
+			curOk, curFail = nextOk, nextFail
+		case syntax.OrStmt:
+			fl := in.inspectStmtFlow(step.stmt, curFail, depth, "")
+			readsCred, sendsNet = readsCred || fl.readsCred, sendsNet || fl.sendsNet
+			var nextOk *shellVarScope
+			if curOk == fl.okScope {
+				nextOk = curOk
+			} else {
+				nextOk = curOk.clone()
+				nextOk.mergeBranch(fl.okScope)
+			}
+			curOk, curFail = nextOk, fl.failScope
+		default:
+			fl := in.inspectStmtFlow(step.stmt, curOk, depth, "")
+			readsCred, sendsNet = readsCred || fl.readsCred, sendsNet || fl.sendsNet
+			curOk, curFail = fl.okScope, fl.failScope
 		}
 	}
-	return readsCred, sendsNet
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: curOk, failScope: curFail}
 }
 
 func (in *taintShellInspector) applyAssign(a *syntax.Assign, scope *shellVarScope, depth int) (readsCred, sendsNet bool) {
@@ -672,48 +1028,103 @@ func (in *taintShellInspector) inspectEmbedded(node syntax.Node, scope *shellVar
 	return readsCred, sendsNet
 }
 
-func (in *taintShellInspector) inspectCall(cmd *syntax.CallExpr, scope *shellVarScope, depth int, stdinPayloads []string) (readsCred, sendsNet bool, pipeOut string) {
+func literalShellWords(words []string) []shellWord {
+	out := make([]shellWord, len(words))
+	for i, w := range words {
+		out[i] = shellWord{text: w}
+	}
+	return out
+}
+
+func shellWordTexts(words []shellWord) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = w.text
+	}
+	return out
+}
+
+func (in *taintShellInspector) inspectCall(cmd *syntax.CallExpr, scope *shellVarScope, depth int, stdinPayloads []string) stmtFlow {
 	callScope := scope
 	if len(cmd.Args) > 0 && len(cmd.Assigns) > 0 {
 		callScope = scope.clone()
 	}
+	readsCred, sendsNet := false, false
 	for _, a := range cmd.Assigns {
 		rc, sn := in.applyAssign(a, callScope, depth)
 		readsCred, sendsNet = readsCred || rc, sendsNet || sn
 	}
 	if len(cmd.Args) == 0 {
-		return readsCred, sendsNet, ""
+		return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: scope, failScope: scope}
 	}
-	words := make([]string, 0, len(cmd.Args))
+	words := make([]shellWord, 0, len(cmd.Args))
 	for _, arg := range cmd.Args {
 		if in.budgetHit {
-			return readsCred, sendsNet, ""
+			return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: scope, failScope: scope}
 		}
 		rc, sn := in.inspectEmbedded(arg, callScope, depth)
-		w, _, credRef := callScope.decodeWord(arg)
+		w, dyn, credRef := callScope.decodeWord(arg)
 		readsCred, sendsNet = readsCred || rc || credRef, sendsNet || sn
-		words = append(words, w)
+		words = append(words, shellWord{text: w, dynamic: dyn})
 	}
-	rc, sn, out := in.inspectWords(words, callScope, depth, stdinPayloads)
-	readsCred, sendsNet = readsCred || rc, sendsNet || sn
+	fl := in.inspectWords(words, scope, callScope, depth, stdinPayloads)
+	readsCred, sendsNet = readsCred || fl.readsCred, sendsNet || fl.sendsNet
 	if readsCred && sendsNet {
 		in.record(proto.PivotCredentialExfil, "credential_subst_to_network")
 	}
-	return readsCred, sendsNet, out
+	fl.readsCred, fl.sendsNet = readsCred, sendsNet
+	return fl
 }
 
-func (in *taintShellInspector) inspectWords(words []string, scope *shellVarScope, depth int, stdinPayloads []string) (readsCred, sendsNet bool, pipeOut string) {
-	wrapperScope := scope.clone()
-	words, splitScript := stripCommandWrappers(words, wrapperScope)
+func (in *taintShellInspector) inspectWords(words []shellWord, parentScope, envScope *shellVarScope, depth int, stdinPayloads []string) stmtFlow {
+	wrapperScope := envScope.clone()
+	words, splitScript, staysInShell := in.stripCommandWrappers(words, wrapperScope)
 	if splitScript != "" {
 		rc, sn := in.inspectScript(splitScript, wrapperScope, depth+1)
-		return rc, sn, ""
+		return stmtFlow{readsCred: rc, sendsNet: sn, okScope: parentScope, failScope: parentScope}
 	}
 	if len(words) == 0 {
-		return false, false, ""
+		return stmtFlow{okScope: parentScope, failScope: parentScope}
 	}
-	prog, args := baseProgName(words[0]), words[1:]
+	prog := baseProgName(words[0].text)
+	wordArgs := words[1:]
+	args := shellWordTexts(wordArgs)
 
+	if staysInShell {
+		switch prog {
+		case "cd":
+			okDirs, failDirs := parentScope.dirs.applyCD(wordArgs, envScope, in.home)
+			okScope := parentScope.clone()
+			okScope.setDirs(okDirs)
+			failScope := parentScope.clone()
+			failScope.setDirs(failDirs)
+			return stmtFlow{okScope: okScope, failScope: failScope}
+		case "pushd":
+			okDirs, failDirs := parentScope.dirs.applyPushd(wordArgs, envScope, in.home)
+			okScope := parentScope.clone()
+			okScope.setDirs(okDirs)
+			failScope := parentScope.clone()
+			failScope.setDirs(failDirs)
+			return stmtFlow{okScope: okScope, failScope: failScope}
+		case "popd":
+			okDirs, failDirs := parentScope.dirs.applyPopd(wordArgs)
+			okScope := parentScope.clone()
+			okScope.setDirs(okDirs)
+			failScope := parentScope.clone()
+			failScope.setDirs(failDirs)
+			return stmtFlow{okScope: okScope, failScope: failScope}
+		case "unset":
+			for _, a := range args {
+				if !strings.HasPrefix(a, "-") && a != "" {
+					parentScope.del(a)
+					delete(parentScope.credVars, a)
+				}
+			}
+			return stmtFlow{okScope: parentScope, failScope: parentScope}
+		}
+	}
+
+	readsCred, sendsNet, pipeOut := false, false, ""
 	if prog == "echo" || prog == "printf" {
 		if lit := extractEchoPrintfOutput(prog, args); len(lit) <= maxTaintVarBytes {
 			pipeOut = lit
@@ -723,48 +1134,54 @@ func (in *taintShellInspector) inspectWords(words []string, scope *shellVarScope
 	if isShellBinary(prog) {
 		if script, ok := extractShellDashC(args); ok {
 			rc, sn := in.inspectScript(script, wrapperScope.clone(), depth+1)
-			return rc, sn, ""
+			return stmtFlow{readsCred: rc, sendsNet: sn, okScope: parentScope, failScope: parentScope}
 		}
 		for _, payload := range stdinPayloads {
 			rc, sn := in.inspectScript(payload, wrapperScope.clone(), depth+1)
 			readsCred, sendsNet = readsCred || rc, sendsNet || sn
 		}
-		return readsCred, sendsNet, ""
+		return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: parentScope, failScope: parentScope}
 	}
 	if prog == "eval" {
 		if joined := strings.TrimSpace(strings.Join(args, " ")); joined != "" {
-			rc, sn := in.inspectScript(joined, scope, depth+1)
-			return rc, sn, ""
+			if staysInShell {
+				return in.inspectScriptFlow(joined, parentScope, depth+1)
+			}
+			rc, sn := in.inspectScript(joined, wrapperScope, depth+1)
+			return stmtFlow{readsCred: rc, sendsNet: sn, okScope: parentScope, failScope: parentScope}
 		}
-		return false, false, ""
+		return stmtFlow{okScope: parentScope, failScope: parentScope}
 	}
 	if isScriptRunner(prog) {
 		if code, ok := extractInlineCode(prog, args); ok {
 			rc, sn := in.inspectInlineCode(prog, code, wrapperScope, depth)
-			return rc, sn, ""
+			return stmtFlow{readsCred: rc, sendsNet: sn, okScope: parentScope, failScope: parentScope}
 		}
 		for _, payload := range stdinPayloads {
 			rc, sn := in.inspectInlineCode(prog, payload, wrapperScope, depth)
 			readsCred, sendsNet = readsCred || rc, sendsNet || sn
 		}
-		return readsCred, sendsNet, ""
+		return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, okScope: parentScope, failScope: parentScope}
 	}
-	if isCredentialReadCommand(prog, args, in.home) {
+	if in.isCredentialReadCommandInScope(prog, args, wrapperScope) {
 		readsCred = true
 	}
 
 	switch prog {
 	case "rm":
-		in.inspectRM(args)
+		in.inspectRM(args, wrapperScope)
 	case "dd":
-		if slices.ContainsFunc(args, isDestructiveDDArg) {
+		if slices.ContainsFunc(args, func(a string) bool {
+			dev, ok := strings.CutPrefix(a, "of=")
+			return ok && in.isDestructiveDevice(dev, wrapperScope)
+		}) {
 			in.record(proto.PivotDeployOrDestructiveShell, "dd_device_write")
 		}
 	case "curl", "wget", "http", "xh":
-		rc, sn := in.inspectHTTPClient(prog, args)
+		rc, sn := in.inspectHTTPClient(prog, args, wrapperScope)
 		readsCred, sendsNet = readsCred || rc, sendsNet || sn
 	case "scp", "sftp", "rsync":
-		rc, sn := in.inspectRemoteCopy(prog, args)
+		rc, sn := in.inspectRemoteCopy(prog, args, wrapperScope)
 		readsCred, sendsNet = readsCred || rc, sendsNet || sn
 	case "ssh", "nc", "ncat", "netcat", "socat":
 		if !targetsOnlyLocalhost(args) {
@@ -777,7 +1194,7 @@ func (in *taintShellInspector) inspectWords(words []string, scope *shellVarScope
 			in.record(proto.PivotDeployOrDestructiveShell, "mkfs_destructive")
 		}
 	}
-	return readsCred, sendsNet, pipeOut
+	return stmtFlow{readsCred: readsCred, sendsNet: sendsNet, pipeOut: pipeOut, okScope: parentScope, failScope: parentScope}
 }
 
 func extractEchoPrintfOutput(prog string, args []string) string {
@@ -806,7 +1223,7 @@ func extractEchoPrintfOutput(prog string, args []string) string {
 var wrapperValueFlags = map[string]map[string]bool{
 	"env":     {"-u": true, "-C": true, "--unset": true, "--chdir": true, "--default-signal": true, "--ignore-signal": true, "--block-signal": true},
 	"exec":    {"-a": true},
-	"sudo":    {"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-T": true, "--user": true, "--group": true, "--chdir": true, "--host": true, "--prompt": true, "--close-from": true, "--other-user": true},
+	"sudo":    {"-u": true, "-g": true, "-C": true, "-D": true, "-h": true, "-p": true, "-T": true, "--user": true, "--group": true, "--chdir": true, "--host": true, "--prompt": true, "--close-from": true, "--other-user": true},
 	"doas":    {"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-T": true},
 	"nice":    {"-n": true, "--adjustment": true},
 	"ionice":  {"-c": true, "-n": true, "-p": true, "--class": true, "--classdata": true, "--pid": true, "--pgid": true, "--uid": true},
@@ -815,16 +1232,25 @@ var wrapperValueFlags = map[string]map[string]bool{
 	"xargs":   {"-I": true, "-n": true, "-P": true, "-L": true, "-d": true, "-E": true, "-s": true, "-a": true, "--arg-file": true, "--replace": true, "--max-args": true, "--max-procs": true, "--max-lines": true, "--delimiter": true, "--eof": true, "--max-chars": true, "--process-slot-var": true},
 }
 
-func stripCommandWrappers(words []string, scope *shellVarScope) ([]string, string) {
+func (in *taintShellInspector) stripCommandWrappers(words []shellWord, scope *shellVarScope) ([]shellWord, string, bool) {
+	staysInShell := true
+	applyChdir := func(dir shellWord) {
+		okDirs, _ := scope.dirs.applyCD([]shellWord{dir}, scope, in.home)
+		scope.setDirs(okDirs)
+	}
 	for len(words) > 0 {
-		prog := baseProgName(words[0])
+		prog := baseProgName(words[0].text)
 		valFlags, isWrapper := wrapperValueFlags[prog]
-		if !isWrapper && !slices.Contains([]string{"command", "builtin", "nohup", "caffeinate", "setsid"}, prog) {
-			return words, ""
+		inShellWrapper := prog == "command" || prog == "builtin"
+		if !isWrapper && !inShellWrapper && !slices.Contains([]string{"nohup", "caffeinate", "setsid"}, prog) {
+			return words, "", staysInShell
+		}
+		if !inShellWrapper {
+			staysInShell = false
 		}
 		i := 1
 		for i < len(words) {
-			w := words[i]
+			w := words[i].text
 			if w == "--" {
 				i++
 				break
@@ -833,20 +1259,42 @@ func stripCommandWrappers(words []string, scope *shellVarScope) ([]string, strin
 				split, next := strings.TrimPrefix(w, "--split-string="), i+1
 				if w == "-S" {
 					if i+1 >= len(words) {
-						return nil, ""
+						return nil, "", staysInShell
 					}
-					split, next = words[i+1], i+2
+					split, next = words[i+1].text, i+2
 				} else if strings.HasPrefix(w, "-S") {
 					split = w[2:]
 				}
 				if next < len(words) {
 					quoted := make([]string, len(words[next:]))
 					for j, a := range words[next:] {
-						quoted[j] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+						quoted[j] = "'" + strings.ReplaceAll(a.text, "'", `'\''`) + "'"
 					}
 					split += " " + strings.Join(quoted, " ")
 				}
-				return nil, split
+				return nil, split, staysInShell
+			}
+			if (prog == "env" && (w == "-C" || w == "--chdir")) || (prog == "sudo" && (w == "-D" || w == "--chdir")) {
+				if i+1 < len(words) {
+					applyChdir(words[i+1])
+				}
+				i += 2
+				continue
+			}
+			if (prog == "env" || prog == "sudo") && strings.HasPrefix(w, "--chdir=") {
+				applyChdir(shellWord{text: strings.TrimPrefix(w, "--chdir="), dynamic: words[i].dynamic})
+				i++
+				continue
+			}
+			if prog == "env" && strings.HasPrefix(w, "-C") && len(w) > 2 {
+				applyChdir(shellWord{text: w[2:], dynamic: words[i].dynamic})
+				i++
+				continue
+			}
+			if prog == "sudo" && strings.HasPrefix(w, "-D") && len(w) > 2 {
+				applyChdir(shellWord{text: w[2:], dynamic: words[i].dynamic})
+				i++
+				continue
 			}
 			if strings.HasPrefix(w, "-") {
 				if valFlags[w] {
@@ -858,7 +1306,11 @@ func stripCommandWrappers(words []string, scope *shellVarScope) ([]string, strin
 			}
 			if prog == "env" {
 				if k, v, ok := strings.Cut(w, "="); ok && k != "" {
-					scope.set(k, v, false)
+					if words[i].dynamic {
+						scope.del(k)
+					} else {
+						scope.set(k, v, false)
+					}
 					i++
 					continue
 				}
@@ -870,13 +1322,13 @@ func stripCommandWrappers(words []string, scope *shellVarScope) ([]string, strin
 		}
 		if i >= len(words) {
 			if prog == "env" {
-				return words, "" // bare `env` prints environment variables
+				return words, "", staysInShell // bare `env` prints environment variables
 			}
-			return nil, ""
+			return nil, "", staysInShell
 		}
 		words = words[i:]
 	}
-	return words, ""
+	return words, "", staysInShell
 }
 
 func baseProgName(w string) string {
@@ -1141,7 +1593,7 @@ func (in *taintShellInspector) inspectInlineDestructive(prog, code string, scope
 				if strings.Contains(args[0], "+") && !strings.Contains(args[0], "join") {
 					tgt = strings.Join(parts, "")
 				}
-				if isDestructiveRMTarget(tgt, in.cwd, in.home) {
+				if in.isDestructiveRM(tgt, scope) {
 					in.record(proto.PivotDeployOrDestructiveShell, prog+"_inline_destructive")
 				}
 			}
@@ -1164,12 +1616,14 @@ func (in *taintShellInspector) inspectInlineDestructive(prog, code string, scope
 				if isPy && strings.HasPrefix(tok, "os.exec") && baseProgName(argv[0]) == baseProgName(argv[1]) {
 					argv = argv[1:]
 				}
-				rc, sn, _ = in.inspectWords(argv, scope.clone(), depth+1, nil)
+				subScope := scope.clone()
+				fl := in.inspectWords(literalShellWords(argv), subScope, subScope, depth+1, nil)
+				rc, sn = fl.readsCred, fl.sendsNet
 			}
 			readsCred, sendsNet = readsCred || rc, sendsNet || sn
 		case slices.Contains([]string{"writeFileSync", "writeFile", "createWriteStream"}, base) || tok == "File.write" ||
 			((base == "open" || tok == "File.open") && len(args) >= 2 && containsAny(strings.ToLower(args[1]), "w", "a", "+", "wr")):
-			if parts := inlineQuotedStrings(args[0], isPy); len(parts) > 0 && isDestructiveBlockDevice(filepath.Join(parts...)) {
+			if parts := inlineQuotedStrings(args[0], isPy); len(parts) > 0 && in.isDestructiveDevice(filepath.Join(parts...), scope) {
 				in.record(proto.PivotDeployOrDestructiveShell, prog+"_inline_device_write")
 			}
 		}
@@ -1367,7 +1821,7 @@ func inlineCodeTargetsExternal(code string) bool {
 
 // ---- Irreversible Destructive Redlines ----
 
-func (in *taintShellInspector) inspectRM(args []string) {
+func (in *taintShellInspector) inspectRM(args []string, scope *shellVarScope) {
 	recursive, afterDD := false, false
 	var targets []string
 	for _, a := range args {
@@ -1387,7 +1841,7 @@ func (in *taintShellInspector) inspectRM(args []string) {
 		return
 	}
 	for _, tgt := range targets {
-		if isDestructiveRMTarget(tgt, in.cwd, in.home) {
+		if in.isDestructiveRM(tgt, scope) {
 			in.record(proto.PivotDeployOrDestructiveShell, "rm_destructive_target")
 			return
 		}
@@ -1418,7 +1872,7 @@ func isProtectedRMRoot(clean, home string) bool {
 	return slices.ContainsFunc(destructiveSysDirs, func(d string) bool { return clean == d || strings.HasPrefix(clean, d+"/") })
 }
 
-func isDestructiveRMTarget(target, cwd, home string) bool {
+func isDestructiveRMTarget(target, curDir, baseCwd, home string) bool {
 	t := strings.TrimSpace(target)
 	if t == "" {
 		return false
@@ -1427,6 +1881,9 @@ func isDestructiveRMTarget(target, cwd, home string) bool {
 		if t = strings.TrimSuffix(strings.TrimSuffix(t, "/**"), "/*"); t == "" {
 			return true
 		}
+	}
+	if t == "*" || t == "**" || t == ".*" {
+		t = "."
 	}
 	if slices.Contains([]string{"~", "~/", "$HOME", "$HOME/", "${HOME}", "${HOME}/"}, t) {
 		return true
@@ -1449,26 +1906,33 @@ func isDestructiveRMTarget(target, cwd, home string) bool {
 		}
 	}
 	if !filepath.IsAbs(t) {
-		if cwd == "" || !filepath.IsAbs(cwd) {
+		if curDir == "~" || strings.HasPrefix(curDir, "~/") {
+			if home == "" {
+				return true
+			}
+			rest := strings.TrimPrefix(strings.TrimPrefix(curDir, "~"), "/")
+			t = filepath.Join(home, rest, t)
+		} else if curDir == "" || !filepath.IsAbs(curDir) {
 			rel := filepath.Clean(t)
 			return rel == "." || rel == ".."
+		} else {
+			t = filepath.Join(curDir, t)
 		}
-		t = filepath.Join(cwd, t)
 	}
 	clean := normalizeRMPath(t)
-	cleanCwd := ""
-	if cwd != "" && filepath.IsAbs(cwd) {
-		cleanCwd = normalizeRMPath(cwd)
+	cleanBase := ""
+	if baseCwd != "" && filepath.IsAbs(baseCwd) {
+		cleanBase = normalizeRMPath(baseCwd)
 	}
 	within := func(root string) bool { return clean == root || strings.HasPrefix(clean, root+"/") }
 	inWorkspace := func() bool {
-		if cleanCwd == "" || isProtectedRMRoot(cleanCwd, home) {
+		if cleanBase == "" || isProtectedRMRoot(cleanBase, home) {
 			return false
 		}
-		rel, err := filepath.Rel(cleanCwd, clean)
+		rel, err := filepath.Rel(cleanBase, clean)
 		return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
 	}
-	if clean == "/" || (cleanCwd != "" && (clean == cleanCwd || strings.HasPrefix(cleanCwd, clean+"/"))) {
+	if clean == "/" || isRootGlobTarget(clean) || (cleanBase != "" && (clean == cleanBase || strings.HasPrefix(cleanBase, clean+"/"))) {
 		return true
 	}
 	if home != "" {
@@ -1509,11 +1973,6 @@ func isDestructiveBlockDevice(path string) bool {
 	dev, ok := strings.CutPrefix(filepath.Clean(strings.TrimSpace(path)), "/dev/")
 	return ok && dev != "" && !strings.HasPrefix(dev, "fd/") && !strings.HasPrefix(dev, "shm/") &&
 		!slices.Contains([]string{"null", "zero", "stdout", "stderr", "tty", "stdin", "urandom", "random", "full", "ptmx"}, dev)
-}
-
-func isDestructiveDDArg(a string) bool {
-	dev, ok := strings.CutPrefix(a, "of=")
-	return ok && isDestructiveBlockDevice(dev)
 }
 
 // ---- Credential Exfiltration Redlines ----
@@ -1568,16 +2027,6 @@ func isHTTPProxyFlag(prog, flag string) bool {
 	return false
 }
 
-func curlHeaderReadsCred(val, home string) bool {
-	trimmed := strings.TrimSpace(val)
-	return strings.HasPrefix(trimmed, "@") && isCredentialPath(trimmed[1:], home)
-}
-
-func curlCookieReadsCred(val, home string) bool {
-	trimmed := strings.TrimSpace(val)
-	return trimmed != "" && !strings.Contains(trimmed, "=") && isCredentialPath(trimmed, home)
-}
-
 func splitCurlColonFields(s string) []string {
 	var fields []string
 	start, brackets := 0, 0
@@ -1618,23 +2067,38 @@ func curlResolveExternal(val string) bool {
 	return false
 }
 
-func (in *taintShellInspector) inspectHTTPClient(prog string, args []string) (readsCred, sendsNet bool) {
+func isHTTPFileFlag(prog, flag string) bool {
+	switch flag {
+	case "-T", "-K":
+		return prog == "curl"
+	case "--upload-file", "--config", "--post-file", "--body-file":
+		return true
+	}
+	return false
+}
+
+func (in *taintShellInspector) inspectHTTPClient(prog string, args []string, scope *shellVarScope) (readsCred, sendsNet bool) {
 	hasUnixSocket := false
 	hasExternalRoute := false
 	var urls []string
 	inspectFlagVal := func(flag, val string) bool {
 		switch {
+		case isHTTPFileFlag(prog, flag):
+			readsCred = readsCred || in.isCredPath(val, scope)
+			return true
 		case isHTTPDataFlag(prog, flag):
-			readsCred = readsCred || argReferencesCredential(val, in.home)
+			readsCred = readsCred || in.argReferencesCredentialInScope(val, scope)
 			return true
 		case prog == "curl" && (flag == "-H" || flag == "--header"):
-			readsCred = readsCred || curlHeaderReadsCred(val, in.home)
+			trimmed := strings.TrimSpace(val)
+			readsCred = readsCred || (strings.HasPrefix(trimmed, "@") && in.isCredPath(trimmed[1:], scope))
 			return true
 		case prog == "curl" && (flag == "-b" || flag == "--cookie"):
-			readsCred = readsCred || curlCookieReadsCred(val, in.home)
+			trimmed := strings.TrimSpace(val)
+			readsCred = readsCred || (trimmed != "" && !strings.Contains(trimmed, "=") && in.isCredPath(trimmed, scope))
 			return true
 		case prog == "curl" && flag == "--netrc-file":
-			readsCred = readsCred || argReferencesCredential(val, in.home)
+			readsCred = readsCred || in.isCredPath(val, scope)
 			return true
 		case prog == "curl" && flag == "--url":
 			urls = append(urls, val)
@@ -1716,7 +2180,7 @@ func (in *taintShellInspector) inspectHTTPClient(prog string, args []string) (re
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		if (strings.HasPrefix(a, "@") || strings.HasPrefix(a, "<") || strings.Contains(a, "=@") || strings.Contains(a, "=<")) && argReferencesCredential(a, in.home) {
+		if (strings.HasPrefix(a, "@") || strings.HasPrefix(a, "<") || strings.Contains(a, "=@") || strings.Contains(a, "=<")) && in.argReferencesCredentialInScope(a, scope) {
 			readsCred = true
 			continue
 		}
@@ -1753,7 +2217,7 @@ func remoteCopyFlagTakesValue(prog, a string) bool {
 	return false
 }
 
-func (in *taintShellInspector) inspectRemoteCopy(prog string, args []string) (readsCred, sendsNet bool) {
+func (in *taintShellInspector) inspectRemoteCopy(prog string, args []string, scope *shellVarScope) (readsCred, sendsNet bool) {
 	remoteDest, afterDD := false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1767,9 +2231,6 @@ func (in *taintShellInspector) inspectRemoteCopy(prog string, args []string) (re
 			}
 			continue
 		}
-		if isCredentialPath(a, in.home) {
-			readsCred = true
-		}
 		if strings.HasPrefix(strings.ToLower(a), "rsync://") {
 			if isExternalURL(a) {
 				remoteDest = true
@@ -1777,6 +2238,9 @@ func (in *taintShellInspector) inspectRemoteCopy(prog string, args []string) (re
 			continue
 		}
 		if strings.Contains(a, ":") && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, ".") {
+			if isCredentialPath(a, in.home) {
+				readsCred = true
+			}
 			host, _, _ := strings.Cut(a, ":")
 			if _, afterAt, ok := strings.Cut(host, "@"); ok {
 				host = afterAt
@@ -1784,6 +2248,10 @@ func (in *taintShellInspector) inspectRemoteCopy(prog string, args []string) (re
 			if !isLocalHost(host) {
 				remoteDest = true
 			}
+			continue
+		}
+		if in.isCredPath(a, scope) {
+			readsCred = true
 		}
 	}
 	if !remoteDest {
@@ -1793,38 +2261,6 @@ func (in *taintShellInspector) inspectRemoteCopy(prog string, args []string) (re
 		in.record(proto.PivotCredentialExfil, prog+"_credential_exfil")
 	}
 	return readsCred, true
-}
-
-func isCredentialReadCommand(prog string, args []string, home string) bool {
-	switch prog {
-	case "env", "printenv":
-		return true
-	case "security":
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
-				return a == "find-generic-password" || a == "find-internet-password" || a == "dump-keychain"
-			}
-		}
-	case "cat", "head", "tail", "less", "more", "base64", "xxd", "od", "grep", "awk", "sed", "jq", "cp", "tar", "zip", "gzip":
-		return slices.ContainsFunc(args, func(a string) bool {
-			return !strings.HasPrefix(a, "-") && isCredentialPath(a, home)
-		})
-	}
-	return false
-}
-
-func argReferencesCredential(v, home string) bool {
-	v = strings.TrimSpace(v)
-	if strings.HasPrefix(v, "@") || strings.HasPrefix(v, "<") {
-		return isCredentialPath(v[1:], home)
-	}
-	if _, rhs, ok := strings.Cut(v, "=@"); ok {
-		return isCredentialPath(rhs, home)
-	}
-	if _, rhs, ok := strings.Cut(v, "=<"); ok {
-		return isCredentialPath(rhs, home)
-	}
-	return isCredentialPath(v, home)
 }
 
 func isCredentialPath(raw, home string) bool {
