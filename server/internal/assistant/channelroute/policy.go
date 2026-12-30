@@ -306,23 +306,27 @@ func (r Routing) policyKeys(m channel.Message) Keys {
 	}
 
 	keys := Keys{primary: primary}
+	// Shared mode's alias and topic suppression applies only to non-direct chats, including unknown or empty
+	// ChatKind. Direct chats keep their private-policy rules, so per_chat direct topics (including guest direct
+	// topics) keep the structured topic key, and only the target guest branch in Keys() keeps its legacy delegation.
+	shared := groupPolicy == channel.GroupPolicyShared() && kind != channel.ChatKindDirect
 	if groupPolicy == channel.GroupPolicyMessage() && isGroupLike(kind) && topic != "" && primary == GroupKey(chatID) {
 		// The stable group and topic keys can join existing bindings. There is no opaque key in this pair.
 		keys.groupPrimary = true
 		keys.alias = topic
-	} else if legacy != "" && topic != "" && legacy != topic && groupPolicy != channel.GroupPolicyShared() {
-		// Hybrid/topic modes keep the old dual-key pairing: the two candidate keys swap primary/alias. Shared mode
-		// never exposes the structured topic, so only the opaque thread can be aliased.
+	} else if legacy != "" && topic != "" && legacy != topic && !shared {
+		// Hybrid/topic modes keep the old dual-key pairing: the two candidate keys swap primary/alias. For non-direct
+		// chats under shared mode, the structured topic is never exposed, so only the opaque thread can be aliased.
 		switch primary {
 		case legacy:
 			keys.alias = topic
 		case topic:
 			keys.alias = legacy
 		}
-	} else if legacy != "" && legacy != primary && groupPolicy == channel.GroupPolicyShared() {
+	} else if legacy != "" && legacy != primary && shared {
 		keys.alias = legacy
 	}
-	if groupPolicy != channel.GroupPolicyShared() && (keys.primary == topic || keys.alias == topic) {
+	if !shared && (keys.primary == topic || keys.alias == topic) {
 		keys.topic = topic
 	}
 	switch {
