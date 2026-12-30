@@ -173,7 +173,7 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 	snapshot := proto.CodexInteractions{NativeEvidence: true, Facts: n.nativeQuestionFacts(ctx)}
 	if r := n.codices; r != nil {
 		r.mu.Lock()
-		snapshot.ArchivedSessions = r.archivedQuestions
+		snapshot.ArchivedSessions, snapshot.ArchivedThrough = r.archivedQuestions, r.archivedThrough
 		r.mu.Unlock()
 	}
 	now := time.Now()

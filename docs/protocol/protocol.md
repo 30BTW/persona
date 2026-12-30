@@ -7613,7 +7613,7 @@ with `sessions: true` in that reply, a live bucket also carries `sessions`, a ma
 A minute has a bucket per model, launcher and agent (`agent`: `proto.Session.Agent`'s names, absent from an older node, #9984); `launchers: true`: the buckets name their launcher;
 the first one after connecting is `full: true` with the whole last 26 hours of file-metered agents (plus legacy unknown-agent rows), preserving runtime-only agents; `add: true` instead adds the buckets as per-request deltas, without replacing load/CPU metadata, and cannot be combined with `full`; `docs/apple/live-activity.md` ("Usage")),
 `metrics {sample: MetricSample}` (every 10 seconds, aligned to whole 10 seconds; the manager stores it in `machine_metrics`, `docs/server/machines.md`),
-`codex.interactions {interactions, native_evidence?, question_facts?, skippable_questions?, archived_sessions?}` (all open Codex / compatible forks questions and approvals on this machine, the questions of Claude sessions outside Persona's terminals and the commands waiting for input in agy panes ("Commands waiting for input"), sent in full on any change; the manager adds and removes cards; old versions that don't know it keep using screen cards).
+`codex.interactions {interactions, native_evidence?, question_facts?, skippable_questions?, archived_sessions?, archived_through?}` (all open Codex / compatible forks questions and approvals on this machine, the questions of Claude sessions outside Persona's terminals and the commands waiting for input in agy panes ("Commands waiting for input"), sent in full on any change; the manager adds and removes cards; old versions that don't know it keep using screen cards).
 (All of these first reach the manager connected to this computer; interactions, status, usage and monitoring belong to it, and it forwards what the App needs to the hub; see "Computer events" below.)
 
 node → manager / hub requests (`interaction.create`, `computer.elicit`, `mcp.*`, `assistant.lark`, `lark.sent`, `gate.relay`, `mail.attachment` answered by the manager; `notify` answered by the hub; `agents.owner_lines` the manager's alone, never passed on):
@@ -11420,12 +11420,17 @@ uses a 5-minute fallback interval. If native rollout facts do not already settle
 update can trigger an immediate recheck when it drops a queued card or changes its native source status or
 terminal-only flag. For a missing non-native card, the delivery loop uses the node's reply to settle the delivery.
 
-With `native_evidence: true`, the optional `archived_sessions` list identifies native archives on the sending machine
-for which the node previously published a Codex question (#50234). The manager withdraws only unlisted native
-questions in those sessions. An answer receipt or a delivery already in progress takes precedence. The node tracks
-session IDs in memory until the question deadlines, across resident reconnects. It sends a new snapshot when the
-archive evidence changes, even when both question lists are empty. Older nodes omit this field and older managers
-ignore it. A missing session alone is inconclusive.
+With `native_evidence: true`, the optional `archived_sessions` list reports confirmed native archives on the sending
+machine (#50234). The node checks sessions whose questions it published and the manager's current
+`node.configure.pending_interaction_sessions` snapshot. This recovers questions after a cold restart, including when
+the manager restores them after the first inventory (#50470). A pending ID or a missing session alone proves nothing.
+
+The optional `archived_through` map bounds each listed archive by a timestamp on the node. Evidence can come from
+a moved rollout's last write, a dated SQLite archive (last thread update on older schemas), or an app-server archive
+event. A whole-second database timestamp does not cover a later fractional timestamp in that second. The manager
+withdraws only unlisted native questions in the matching session at or before its bound. A reported answer or
+in-flight delivery takes precedence. Both fields participate in snapshot change detection even when there are no
+open cards. Older nodes can omit the bounds and older managers ignore them.
 
 For a queued occurrence advertising `can_interrupt_answer`, resolve with `action: "interrupt_and_deliver"` signals its
 existing worker to try delivery immediately and reset the backoff. The manager retains the first accepted answers

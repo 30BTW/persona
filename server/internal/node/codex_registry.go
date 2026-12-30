@@ -70,6 +70,7 @@ type codexRegistry struct {
 	rolloutSnaps       map[string]*rolloutSnapshot      // home → last rolloutSnapshot registered into threads
 	archiveWatch       *codexask.ArchiveWatch
 	archivedQuestions  []proto.CodexSessionID
+	archivedThrough    map[proto.CodexSessionID]time.Time
 	desktopAsks        map[string]codexSource
 	unknownDesktopAsks map[string]bool
 	remotes            map[string]*codexRemote
@@ -1147,7 +1148,7 @@ func (p *codexRound) appState(home string) *codexAppState {
 
 func (p *rolloutRound) appThreads(home string) map[string]codexAppThread {
 	if p.refreshingRollouts(home) {
-		return cachedCodexAppThreads(home)
+		return cachedCodexApp(home).byID
 	}
 	return codexAppThreads(home)
 }
@@ -1228,17 +1229,19 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 	seq := n.codices.listSeq
 	n.codices.mu.Unlock()
 	cfg := n.codexInventory()
+	cdx.questionArchives = n.codices.archiveWatch.Begin(time.Now(), n.pendingIxSessions.Load())
 	deadline := time.Now().Add(n.codexHomeListBudget())
 	for _, home := range cfg.Homes {
 		if n.codexDirBlockedIn(home, pass.files()) {
 			continue
 		}
-		if ok, _, failure := n.codexListHomeStatus(home, deadline, cdx.rolloutFacts()); !ok {
+		if ok, absent, failure := n.codexListHomeStatus(home, deadline, cdx.rolloutFacts()); !ok {
 			cdx.rolloutFacts().markHomeUnavailable(home, failure)
+		} else if !absent && cdx.questionArchives.Watching() && !cdx.rolloutFacts().refreshingRollouts(home) {
+			cdx.questionArchives.Database(seen, cachedCodexApp(home).questionArchives.Current(home == cfg.LegacyHome))
 		}
 	}
 	n.codices.mu.Lock()
-	cdx.questionArchives = n.codices.archiveWatch.Begin(time.Now())
 	previous := n.codices.lastRows
 	sources := make(map[string]codexSource, len(n.codices.threads))
 	writers := n.codices.writers
@@ -1278,7 +1281,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			// (#26964): an archived thread does not come back from the last listing, and one with no rollout yet,
 			// which needs nothing from disk, is listed from its owner (unavailableCodexRow) even with no last row.
 			if t.archived {
-				cdx.questionArchives.Confirm(id)
+				cdx.questionArchives.Confirm(id, t.archivedAt)
 				return
 			}
 			if !ok && src.path == "" && !n.isAssistantSessionIn(id, pass) && !n.ownedAssistantSource(src.thread) {
@@ -1734,6 +1737,6 @@ func (r *codexRegistry) publishQuestionSources(seq uint64, pass *codexRound, row
 			return pass.rolloutFacts().homeUnavailable(h) || pass.rolloutFacts().refreshingRollouts(h)
 		})
 	}
-	r.archivedQuestions = pass.questionArchives.Confirmed()
+	r.archivedQuestions, r.archivedThrough = pass.questionArchives.Confirmed()
 	r.lastRows, r.desktopAsks, r.unknownDesktopAsks, r.savedSeq = rows, sources, unknown, seq
 }

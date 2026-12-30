@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -31,6 +32,7 @@ type Node struct {
 	results  chan error
 	closed   chan struct{}
 	first    *proto.CodexInteractions
+	onConfig func(json.RawMessage)
 }
 
 // SetCloseErr configures the error returned for subsequent session.close RPCs.
@@ -62,6 +64,9 @@ func NewNode() *Node {
 
 // Call answers the manager's node calls. A codex.answer waits for Settle, or for Close.
 func (n *Node) Call(method string, params json.RawMessage) (any, error) {
+	if method == "node.configure" && n.onConfig != nil {
+		n.onConfig(params)
+	}
 	if method == "session.close" {
 		n.mu.Lock()
 		n.closes = append(n.closes, append(json.RawMessage(nil), params...))
@@ -144,7 +149,7 @@ type SkipFleet struct {
 	Save   func(write SaveFunc) SaveFunc
 	OnSave func(before, after func(proto.Interaction))
 	// Restore runs the fixture's restore of the stored cards, after a listing its node sends first (Node.ListsFirst).
-	Restore func(node *Node, restore func())
+	Restore func(node *Node, configure func(context.Context, string) (devicewire.NodeCall, bool), restore func())
 	// Stop ends the manager's run, as when its process exits (NewManager's run).
 	Stop func()
 }
@@ -183,15 +188,26 @@ func NewSkipFleet(h http.Handler, event func(machine, name string, params any) b
 			defer mu.Unlock()
 			beforeSave, afterSave = before, after
 		},
-		Restore: func(node *Node, restore func()) {
+		Restore: func(node *Node, configure func(context.Context, string) (devicewire.NodeCall, bool), restore func()) {
 			node.mu.Lock()
 			first := node.first
 			node.first = nil
 			node.mu.Unlock()
+			connect := func() {
+				if node.onConfig != nil {
+					if c, ok := configure(running, overMachine); ok {
+						node.Call(c.Method, c.Params)
+					}
+				}
+			}
 			if first != nil {
+				connect()
 				list(*first)
 			}
 			restore()
+			if first == nil {
+				connect()
+			}
 		},
 		Manager: manager,
 		Fleet: Fleet{HTTP: h, Pending: pending, Cards: cards,

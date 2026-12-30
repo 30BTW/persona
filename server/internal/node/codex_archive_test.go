@@ -3,6 +3,7 @@
 package node
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,38 +18,9 @@ func TestCodexInventoryArchiveRestoreAndStaleRegistry(t *testing.T) {
 	home := n.codexHome()
 	writeRollout(t, n.home, remoteRaw, "/work/project", time.Now(), time.Now())
 	writeRollout(t, n.home, remoteOther, "/other/project", time.Now(), time.Now())
-	active := rolloutPath(home, remoteRaw)
-	archived := filepath.Join(mkdir(t, filepath.Join(home, "archived_sessions")), filepath.Base(active))
-	assertIDs := func(want ...string) {
-		t.Helper()
-		rows := n.codexSessions(map[string]bool{})
-		got := rowsByThread(rows)
-		if len(rows) != len(want) {
-			t.Fatalf("inventory=%v, want %v", got, want)
-		}
-		for _, id := range want {
-			if _, ok := got[id]; !ok {
-				t.Fatalf("missing %s: %v", id, got)
-			}
-		}
-	}
-	assertIDs(remoteRaw, remoteOther)
-	codexapptest.MoveRollout(t, home, active, true)
-	// Both the rollout scan and the registry still remember the old path.
-	assertIDs(remoteOther)
-	expireRollouts(home, true)
-	assertIDs(remoteOther)
-	if got := rolloutPath(home, remoteRaw); got != archived {
-		t.Fatalf("archive must remain readable: %s", got)
-	}
-	if err := os.Rename(archived, active); err != nil {
-		t.Fatal(err)
-	}
-	assertIDs(remoteRaw, remoteOther)
-	if err := os.Remove(active); err != nil {
-		t.Fatal(err)
-	}
-	assertIDs(remoteOther)
+	codexapptest.CheckArchiveRestore(t, home, remoteRaw, remoteOther, rolloutPath, expireRollouts, func() []proto.Session {
+		return n.codexSessions(map[string]bool{})
+	})
 }
 
 func TestCodexInventoryArchiveOverridesLoadedCache(t *testing.T) {
@@ -129,13 +101,41 @@ func TestCodexDesktopNativeQuestionArchive(t *testing.T) {
 	n, id, _, path := appEffortChat(t)
 	src, _ := n.codexSource(id)
 	appendLine(t, path, cxToday(cxAsyncItemLine))
-	hub := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
-	n.peer = hub.n.peer
 	n.claudeDirs = newTestClaudeDirs(n)
 	codexapptest.CheckNativeQuestionArchive(t, src.home, id, path, appArchived, n.claudeDirsOwner().SetBlockedClaude, func() {
 		expireRollouts(src.home, true)
 		n.sessionList(t.Context(), false)
-	}, func(step string, index int) proto.CodexInteractions {
+	}, archiveQuestionPublisher(t, n))
+}
+
+func TestCodexDesktopNativeQuestionArchiveColdStart(t *testing.T) {
+	check := func(t *testing.T, n *Node, id string, through time.Time) {
+		t.Helper()
+		codexapptest.CheckColdQuestionArchive(t, id, appChat, appDeleted, through, n.setPendingInteractionSessions,
+			func() { n.codexSessions(map[string]bool{}) }, archiveQuestionPublisher(t, n))
+	}
+	t.Run("rollout", func(t *testing.T) {
+		n := remoteTestNode(t)
+		through := codexapptest.ArchiveQuestionRollout(t, n.codexHome(), appChat, appArchived, cxToday(cxAsyncItemLine))
+		check(t, n, appChat, through)
+	})
+	t.Run("scoped SQLite only", func(t *testing.T) {
+		n := remoteTestNode(t)
+		home, cwd := canonicalCodexHome(t.TempDir(), n.home), t.TempDir()
+		n.configureCodex(proto.CodexConfig{Homes: []string{home}})
+		at := time.Now().Add(-time.Minute).Truncate(time.Second)
+		sqliteWrite(t, filepath.Join(home, "state_5.sqlite"), codexAppSchema+codexAppRow(appChat, "", cwd, "Archived", at.Add(-time.Hour), 1)+
+			codexAppRow(appArchived, "", cwd, "Unrelated", at, 1)+
+			fmt.Sprintf("ALTER TABLE threads ADD COLUMN archived_at INTEGER; UPDATE threads SET archived_at = %d;", at.Unix()))
+		check(t, n, codexSourceID(home, appChat, n.legacyCodexHome()), at)
+	})
+}
+
+func archiveQuestionPublisher(t *testing.T, n *Node) func(string, int) proto.CodexInteractions {
+	t.Helper()
+	hub := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
+	n.peer = hub.n.peer
+	return func(step string, index int) proto.CodexInteractions {
 		n.syncCodexCards(t.Context())
 		waitFor(t, step, func() bool {
 			hub.mu.Lock()
@@ -145,5 +145,5 @@ func TestCodexDesktopNativeQuestionArchive(t *testing.T) {
 		hub.mu.Lock()
 		defer hub.mu.Unlock()
 		return hub.codexLists[index]
-	})
+	}
 }

@@ -22,6 +22,7 @@ type nodeList struct {
 	Evidence         bool
 	Facts            []proto.CodexQuestionFact
 	ArchivedSessions []proto.CodexSessionID
+	ArchivedThrough  map[proto.CodexSessionID]time.Time
 	Cards            map[string]proto.Interaction
 	Record           func(id string) (*db.InteractionRecord, error)
 	Intent           func(rec *db.InteractionRecord, ix proto.Interaction) (intent *db.CodexQuestionIntent, skip bool)
@@ -75,7 +76,11 @@ func (b *Book) SyncListed(l NodeList, now time.Time) Listed {
 	diff.EachListing(func(id string, unlisted bool) {
 		c := b.cards[id]
 		c.nativeUnlisted = unlisted
-		c.nativeArchived = unlisted && slices.Contains(l.ArchivedSessions, proto.CodexSessionID(c.ix.SessionID))
+		session := proto.CodexSessionID(c.ix.SessionID)
+		// Both timestamps come from the node. A later question can follow an unarchive.
+		through, bounded := l.ArchivedThrough[session]
+		c.nativeArchived = unlisted && slices.Contains(l.ArchivedSessions, session) &&
+			(!bounded || !c.ix.CreatedAt.IsZero() && !c.ix.CreatedAt.After(through))
 	})
 	diff.EachChanged(func(id string, sourceUnknown, terminalOnly, setTerminal bool) {
 		c := b.cards[id]

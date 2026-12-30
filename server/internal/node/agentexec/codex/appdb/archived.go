@@ -39,3 +39,21 @@ func MergeArchivedForRealHome(realHome string, entries []ArchivedEntry) map[stri
 	}
 	return merged
 }
+
+// CachedArchivedIDs prefers an exact home and merges aliases only on a miss.
+// The caller holds the cache lock and shares one lazy path resolution across caches.
+func CachedArchivedIDs[T any](byHome map[string]*T, home string, real func() string, entry func(*T) ArchivedEntry) map[string]bool {
+	if c := byHome[home]; c != nil {
+		return entry(c).archived
+	}
+	if len(byHome) == 0 {
+		return nil
+	}
+	entries := make([]ArchivedEntry, 0, len(byHome))
+	for _, c := range byHome {
+		if c != nil {
+			entries = append(entries, entry(c))
+		}
+	}
+	return MergeArchivedForRealHome(real(), entries)
+}

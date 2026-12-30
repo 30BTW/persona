@@ -13,8 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexrewrite"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
@@ -464,6 +466,68 @@ func readCodexHistoryReply(ctx context.Context, db, thread string, read func(con
 		return historyReplyRow{}, nil
 	}
 	return rows[0], nil
+}
+
+// QuestionArchives indexes both public spellings once per SQLite revision. Only the
+// spelling for the configured home is eligible in a given inventory.
+type QuestionArchives struct {
+	db, stamp   string
+	raw, scoped map[string]time.Time
+	verified    atomic.Bool
+}
+
+// ReadArchives obtains the question bounds in the same query as the inventory's
+// archived IDs. Older schemas have the flag but no timestamp.
+func ReadArchives(ctx context.Context, home, db, stamp string, read func(context.Context, string, string, any) error) (map[string]bool, *QuestionArchives) {
+	var rows []struct {
+		ID string `json:"id"`
+		At int64  `json:"archived_at"`
+	}
+	if err := read(ctx, db, `SELECT id, archived_at FROM threads WHERE archived != 0`, &rows); err != nil {
+		// Before archived_at existed, the thread's last update bounds the history it contains.
+		if err := read(ctx, db, `SELECT id, updated_at AS archived_at FROM threads WHERE archived != 0`, &rows); err != nil {
+			return ReadArchivedIDs(ctx, db, read), nil
+		}
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	ids := make(map[string]bool, len(rows))
+	a := &QuestionArchives{db: db, stamp: stamp, raw: make(map[string]time.Time), scoped: make(map[string]time.Time)}
+	for _, row := range rows {
+		if row.ID == "" {
+			continue
+		}
+		ids[row.ID] = true
+		if row.At <= 0 || row.At > 253402300799 { // last second representable by RFC 3339
+			continue
+		}
+		// Codex stores whole seconds. A later fractional timestamp in the same
+		// second cannot be ordered against the archive, so keep that question.
+		at := time.Unix(row.At, 0).UTC()
+		a.raw[row.ID] = at
+		a.scoped[codexhome.SourceID(home, row.ID, "")] = at
+	}
+	return ids, a
+}
+
+// Verify runs inside the bounded home worker. A retained inventory can still be useful
+// to display chats after a database failure, but it cannot authorize a withdrawal.
+func (a *QuestionArchives) Verify() {
+	if a != nil {
+		a.verified.Store(a.stamp == FileStamp(a.db)+FileStamp(a.db+"-wal"))
+	}
+}
+
+// Current returns only the verified public IDs for this home, without filesystem work.
+func (a *QuestionArchives) Current(legacy bool) map[string]time.Time {
+	if a == nil || !a.verified.Load() {
+		return nil
+	}
+	if legacy {
+		return a.raw
+	}
+	return a.scoped
 }
 
 // ReadArchivedIDs reads thread ids marked archived in state_*.sqlite.

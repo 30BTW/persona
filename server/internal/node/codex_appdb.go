@@ -77,12 +77,13 @@ func (t codexAppThread) computeOrigin() codexdesktop.Origin {
 }
 
 type codexAppDB struct {
-	at       time.Time // when the database was last looked at
-	stamp    string    // the database's files and the sidebar's ids when last read
-	realHome string    // realPath(home) when cached, so symlinked and canonical homes match
-	byID     map[string]codexAppThread
-	archived map[string]bool // thread ids with archived != 0 in state_*.sqlite
-	gen      uint64          // incremented whenever byID is updated from SQLite
+	at               time.Time // when the database was last looked at
+	stamp            string    // the database's files and the sidebar's ids when last read
+	realHome         string    // realPath(home) when cached, so symlinked and canonical homes match
+	byID             map[string]codexAppThread
+	questionArchives *codexdesktop.QuestionArchives
+	archived         map[string]bool // thread ids with archived != 0 in state_*.sqlite
+	gen              uint64          // incremented whenever byID is updated from SQLite
 	// sqliteMissingUntil backs off database reads (and their path Globs) after the system sqlite3 CLI was found absent.
 	// Unlike at, this also bounds fresh callers, which otherwise bypass the refresh TTL on every high-frequency re-entry.
 	sqliteMissingUntil time.Time
@@ -111,21 +112,21 @@ func codexAppDBPath(home string) string {
 // the App's state or its database. The list is rebuilt every second and asks for each row: within codexAppDBRefresh the
 // last answer is given without touching a file. A read that fails keeps the last rows read.
 func codexAppThreads(home string) map[string]codexAppThread {
-	rows, _ := codexAppThreadsWithCursor(home)
+	rows, _ := codexAppThreadsWithCursor(home, false)
 	return rows
 }
 
-// cachedCodexAppThreads returns the last indexed App threads for home without touching the filesystem.
-func cachedCodexAppThreads(home string) map[string]codexAppThread {
+// cachedCodexApp returns a snapshot of the last indexed threads and archives without filesystem I/O.
+func cachedCodexApp(home string) codexAppDB {
 	codexAppDBs.Lock()
 	defer codexAppDBs.Unlock()
 	if c := codexAppDBs.byHome[home]; c != nil {
-		return c.byID
+		return *c
 	}
-	return nil
+	return codexAppDB{}
 }
 
-func codexAppThreadsWithCursor(home string) (map[string]codexAppThread, codexAppThreadsCursor) {
+func codexAppThreadsWithCursor(home string, pending bool) (map[string]codexAppThread, codexAppThreadsCursor) {
 	codexAppDBs.Lock()
 	c := codexAppDBs.byHome[home]
 	if c == nil {
@@ -144,29 +145,37 @@ func codexAppThreadsWithCursor(home string) (map[string]codexAppThread, codexApp
 
 	app := loadCodexAppState(home)
 	db := ""
-	if app != nil { // the migrated App's sidebar is the database alone: read it even with no legacy ids (#6388)
+	if app != nil || pending { // a cold archive check needs no sidebar (#50470)
 		db = codexAppDBPath(home)
 	}
-	stamp := ""
+	stamp, files := "", ""
 	if db != "" {
-		stamp = fileStamp(db) + fileStamp(db+"-wal") + strings.Join(app.sidebar, ",")
+		files = fileStamp(db) + fileStamp(db+"-wal")
+		stamp = files + "archive-only"
+		if app != nil {
+			stamp = files + "sidebar:" + strings.Join(app.sidebar, ",")
+		}
 	}
 	if stamp == lastStamp {
 		return last, codexAppThreadsCursor{db: c, gen: lastGen}
 	}
 	var rows map[string]codexAppThread
 	var archived map[string]bool
-	if db != "" {
+	var questions *codexdesktop.QuestionArchives
+	if db != "" && app != nil {
 		var err error
 		if rows, err = readCodexAppThreads(context.Background(), db, app.sidebar); err != nil {
 			return last, codexAppThreadsCursor{db: c, gen: lastGen}
 		}
-		archived = readCodexArchivedIDs(context.Background(), db)
+	}
+	if db != "" {
+		archived, questions = codexdesktop.ReadArchives(context.Background(), home, db, files, querySQLite)
 	}
 	realHome := realPath(home)
 	codexAppDBs.Lock()
 	defer codexAppDBs.Unlock()
 	c.gen++
+	c.questionArchives = questions
 	c.realHome, c.byID, c.archived, c.stamp = realHome, rows, archived, stamp
 	return rows, codexAppThreadsCursor{db: c, gen: c.gen}
 }
@@ -181,27 +190,11 @@ func cachedCodexArchivedInDBMaps(home string) [2]map[string]bool {
 	if home == "" {
 		return [2]map[string]bool{}
 	}
-	var real string
-	var realResolved bool
+	real := sync.OnceValue(func() string { return realPath(home) })
 	lookup := func(byHome map[string]*codexAppDB) map[string]bool {
-		if c := byHome[home]; c != nil {
-			return c.archived
-		}
-		if len(byHome) == 0 {
-			return nil
-		}
-		if !realResolved {
-			real = realPath(home)
-			realResolved = true
-		}
-		entries := make([]appdb.ArchivedEntry, 0, len(byHome))
-		for _, c := range byHome {
-			if c == nil {
-				continue
-			}
-			entries = append(entries, appdb.NewArchivedEntry(c.realHome, c.archived))
-		}
-		return appdb.MergeArchivedForRealHome(real, entries)
+		return appdb.CachedArchivedIDs(byHome, home, real, func(c *codexAppDB) appdb.ArchivedEntry {
+			return appdb.NewArchivedEntry(c.realHome, c.archived)
+		})
 	}
 	codexAppDBs.Lock()
 	appArch := lookup(codexAppDBs.byHome)
@@ -267,17 +260,10 @@ func readCodexThreads(ctx context.Context, db, where string) (map[string]codexAp
 	byID := map[string]codexAppThread{}
 	for id, r := range rows {
 		t := codexAppThread{
-			ID:             r.ID,
-			RolloutPath:    r.RolloutPath,
-			Title:          r.Title,
-			Cwd:            r.Cwd,
-			Source:         r.Source,
-			Originator:     r.Originator,
-			UpdatedAtMs:    r.UpdatedAtMs,
-			AttachedParent: r.AttachedParent,
-			ThreadSource:   r.ThreadSource,
-			Model:          r.Model,
-			Effort:         r.Effort,
+			ID: r.ID, RolloutPath: r.RolloutPath, Title: r.Title, Cwd: r.Cwd,
+			Source: r.Source, Originator: r.Originator, UpdatedAtMs: r.UpdatedAtMs,
+			AttachedParent: r.AttachedParent, ThreadSource: r.ThreadSource,
+			Model: r.Model, Effort: r.Effort,
 		}
 		t.includeRunning = t.Originator == "codex-tui" || strings.TrimSpace(t.Source) == "cli"
 		t.parsedOrigin = t.computeOrigin()
@@ -306,7 +292,7 @@ func (n *Node) linkCodexSidesIn(list []proto.Session, pass *rolloutRound) {
 		if absent {
 			continue
 		}
-		for id, row := range cachedCodexAppThreads(home) {
+		for id, row := range cachedCodexApp(home).byID {
 			if !validID(row.AttachedParent) || row.AttachedParent == id {
 				continue
 			}
@@ -348,7 +334,8 @@ func codexAppThreadOfIn(src codexSource, pass *rolloutRound) (codexAppThread, bo
 // older than its two weeks or gone: with the rollout the App's database names while it exists (including .jsonl.zst
 // when Codex compressed a rollout whose SQLite row still points to .jsonl), else with none.
 func (n *Node) registerCodexAppThreads(home string, pass *listFS) {
-	threads, cursor := codexAppThreadsWithCursor(home)
+	threads, cursor := codexAppThreadsWithCursor(home, n.pendingIxSessions.Load() != nil)
+	cachedCodexApp(home).questionArchives.Verify()
 	if len(threads) == 0 || n.codices == nil {
 		return
 	}

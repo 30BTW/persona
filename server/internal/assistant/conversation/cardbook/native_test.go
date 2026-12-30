@@ -108,6 +108,31 @@ func TestEndDepartedEndsRestoredCardWithNodeClockAhead(t *testing.T) {
 	}
 }
 
+func TestEndDepartedNativeArchiveOnlyThroughKnownOccurrence(t *testing.T) {
+	var b Book
+	ix := codexQuestion("cxq_restored")
+	restored, err := b.Restore(ix, nativeRestoreStub{rec: &db.InteractionRecord{Interaction: ix, Status: "pending"}}, Grace{})
+	if err != nil || restored.Card() == nil {
+		t.Fatalf("Restore = (%+v, %v)", restored, err)
+	}
+	later, unknown := codexQuestion("cxq_later"), codexQuestion("cxq_undated")
+	later.CreatedAt, unknown.CreatedAt = ix.CreatedAt.Add(time.Nanosecond), time.Time{}
+	newCard, undated := putNative(t, &b, later), putNative(t, &b, unknown)
+	session := proto.CodexSessionID(ix.SessionID)
+	list := NodeList{Machine: ix.MachineID, Evidence: true, ArchivedThrough: map[proto.CodexSessionID]time.Time{session: ix.CreatedAt}}
+	end := func() []*Card {
+		b.SyncListed(list, time.Now())
+		return b.EndDeparted(ix.MachineID, codexq.Weighed{}, &nativeStore{})
+	}
+	if len(end()) != 0 {
+		t.Fatal("a cutoff alone cannot confirm an archive")
+	}
+	list.ArchivedSessions = []proto.CodexSessionID{session}
+	if ended := end(); len(ended) != 1 || ended[0] != restored.Card() || !b.IsCurrent(newCard) || !b.IsCurrent(undated) {
+		t.Fatal("only the restored question at the cutoff should end")
+	}
+}
+
 func TestEndDepartedNativeArchiveUsesLatestListingOnItsMachine(t *testing.T) {
 	var b Book
 	ix := codexQuestion("cxq_archived")

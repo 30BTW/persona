@@ -43,8 +43,8 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 			return s.bindInteractionTodo(context.Background(), ix)
 		})
 	got := s.fleet.cards.SyncListed(cardbook.NodeList{
-		Machine: machine, Evidence: p.NativeEvidence, Facts: p.Facts, ArchivedSessions: p.ArchivedSessions, Cards: listed,
-		Record: codexq.RecordLoader(store, s.runCtx, historyTimeout),
+		Machine: machine, Evidence: p.NativeEvidence, Facts: p.Facts, Cards: listed, Record: codexq.RecordLoader(store, s.runCtx, historyTimeout),
+		ArchivedSessions: p.ArchivedSessions, ArchivedThrough: p.ArchivedThrough,
 		Intent: func(rec *db.InteractionRecord, ix proto.Interaction) (*db.CodexQuestionIntent, bool) {
 			intent, skip, err := codexq.RestoreListedIntent(s.runCtx(), store, rec, ix, askround.SameDurableOccurrence, historyTimeout)
 			if err != nil {

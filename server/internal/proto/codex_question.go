@@ -41,6 +41,9 @@ type CodexInteractions struct {
 	// ArchivedSessions names sessions whose native questions this node has published and whose
 	// archive Codex confirmed. Absence from the inventory alone does not establish an archive.
 	ArchivedSessions []CodexSessionID `json:"archived_sessions,omitempty"`
+	// ArchivedThrough bounds a native archive to questions at or before this time on the node.
+	// Keys only qualify entries in ArchivedSessions. Older nodes omit these bounds.
+	ArchivedThrough map[CodexSessionID]time.Time `json:"archived_through,omitempty"`
 }
 
 func (ix Interaction) IsNativeCodexQuestion() bool {

@@ -72,6 +72,7 @@ type remoteThread struct {
 	startingPersonaTurn bool
 	externalTurn        bool
 	joined              bool
+	archivedAt          time.Time
 	archived            bool // app-server notified thread/archived; cleared on thread/unarchived or new turn
 	// provisional marks an in-flight coldResume pre-registration: incoming requests and notifications for the thread
 	// are accepted, while codexOwner does not advertise ownership until thread/resume succeeds.
@@ -1600,7 +1601,7 @@ func (c *codexRemote) message(m agentexec.CodexMessage) {
 		t.ended = firstNonEmpty(t.turn, t.ended)
 		t.status, t.turn, t.partial, t.buffer = proto.StatusIdle, "", "", nil
 		t.externalTurn, t.personaTurn, t.startingPersonaTurn, t.interrupted = false, "", false, false
-		t.archived = true
+		t.archived, t.archivedAt = true, time.Now()
 		emit, refresh = true, true
 	case "thread/unarchived":
 		t.archived = false

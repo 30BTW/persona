@@ -1,6 +1,7 @@
 package codexask
 
 import (
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -35,12 +36,22 @@ func (w *ArchiveWatch) Published(cards []proto.Interaction) {
 	}
 }
 
-// ArchiveCheck belongs to one inventory pass. Only that pass can confirm its candidates.
-type ArchiveCheck struct{ sessions map[string]bool }
+// ArchiveCheck combines the manager's pending sessions with questions this process published.
+// Manager hints apply to this inventory only. They never prove an archive on their own.
+type ArchiveCheck struct {
+	sessions map[string]bool
+	through  map[proto.CodexSessionID]time.Time
+}
 
-// Begin takes a private copy before the node reads the inventory outside the lock.
-func (w *ArchiveWatch) Begin(now time.Time) ArchiveCheck {
+// Begin takes a private copy so a later manager snapshot can drop a restored candidate.
+func (w *ArchiveWatch) Begin(now time.Time, pending *map[string]bool) ArchiveCheck {
 	var check ArchiveCheck
+	if pending != nil {
+		check.sessions = make(map[string]bool, len(*pending))
+		for id := range *pending {
+			check.sessions[id] = false
+		}
+	}
 	if w == nil {
 		return check
 	}
@@ -59,15 +70,48 @@ func (w *ArchiveWatch) Begin(now time.Time) ArchiveCheck {
 	return check
 }
 
-// Confirm records an explicit native archive before the inventory drops its row.
-func (c ArchiveCheck) Confirm(id string) {
-	if _, watched := c.sessions[id]; watched {
-		c.sessions[id] = true
+// Confirm records a native archive for this machine. Prefer the narrower bound when
+// the database and the archived file both give evidence.
+func (c *ArchiveCheck) Confirm(id string, through time.Time) {
+	if _, watched := c.sessions[id]; !watched || through.IsZero() {
+		return
+	}
+	c.sessions[id] = true
+	sid := proto.CodexSessionID(id)
+	if c.through[sid].IsZero() || through.Before(c.through[sid]) {
+		if c.through == nil {
+			c.through = make(map[proto.CodexSessionID]time.Time)
+		}
+		c.through[sid] = through.UTC()
 	}
 }
 
-// Confirmed returns the session IDs in stable order for snapshot change detection.
-func (check ArchiveCheck) Confirmed() []proto.CodexSessionID {
+// Rollout bounds the withdrawal by the last write to the archived transcript. A rename
+// preserves that time. A stale path or a failed stat is not evidence.
+func (c *ArchiveCheck) Rollout(id, path string, stat func(string) (os.FileInfo, error)) {
+	if _, watched := c.sessions[id]; !watched || path == "" {
+		return
+	}
+	if info, err := stat(path); err == nil && info.Mode().IsRegular() {
+		c.Confirm(id, info.ModTime())
+	}
+}
+
+// Database intersects a fresh home-specific archive index with pending public IDs.
+// A live pane may own a thread that an old snapshot still considers archived.
+func (c *ArchiveCheck) Database(seen map[string]bool, archived map[string]time.Time) {
+	for id := range c.sessions {
+		if at, ok := archived[id]; ok && !seen[id] {
+			c.Confirm(id, at)
+		}
+	}
+}
+
+// Watching allows the inventory to skip looking up evidence when no question is pending.
+func (c ArchiveCheck) Watching() bool { return len(c.sessions) != 0 }
+
+// Confirmed returns an immutable pair from one inventory generation.
+func (check ArchiveCheck) Confirmed() ([]proto.CodexSessionID, map[proto.CodexSessionID]time.Time) {
 	var ids []proto.CodexSessionID
 	for id, archived := range check.sessions {
 		if archived {
@@ -75,5 +119,5 @@ func (check ArchiveCheck) Confirmed() []proto.CodexSessionID {
 		}
 	}
 	slices.Sort(ids)
-	return ids
+	return ids, check.through
 }

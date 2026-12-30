@@ -134,20 +134,20 @@ func TestQuestionArchivesAcrossConnections(t *testing.T) {
 		SessionID: "chat", ToolUseID: "ask", NativeQuestionIndices: []int{0},
 		Questions: []proto.Question{{Question: "Which color?"}}, ExpiresAt: now.Add(time.Hour)}
 	kernel.QuestionArchives().Published([]proto.Interaction{ix})
-	first := kernel.QuestionArchives().Begin(now)
-	first.Confirm("chat")
-	next := kernel.QuestionArchives().Begin(now)
-	next.Confirm("other")
-	if ids := next.Confirmed(); len(ids) != 0 {
+	first := kernel.QuestionArchives().Begin(now, nil)
+	first.Confirm("chat", now)
+	next := kernel.QuestionArchives().Begin(now, nil)
+	next.Confirm("other", now)
+	if ids, _ := next.Confirmed(); len(ids) != 0 {
 		t.Fatalf("reported an archive without fresh evidence for a published question: %v", ids)
 	}
-	next.Confirm("chat")
-	if ids := next.Confirmed(); len(ids) != 1 || ids[0] != "chat" {
+	next.Confirm("chat", now)
+	if ids, _ := next.Confirmed(); len(ids) != 1 || ids[0] != "chat" {
 		t.Fatalf("lost question across reconnect: %v", ids)
 	}
-	expired := kernel.QuestionArchives().Begin(ix.ExpiresAt)
-	expired.Confirm("chat")
-	if ids := expired.Confirmed(); len(ids) != 0 {
+	expired := kernel.QuestionArchives().Begin(ix.ExpiresAt, nil)
+	expired.Confirm("chat", now)
+	if ids, _ := expired.Confirmed(); len(ids) != 0 {
 		t.Fatalf("reported an archive past the question deadline: %v", ids)
 	}
 }

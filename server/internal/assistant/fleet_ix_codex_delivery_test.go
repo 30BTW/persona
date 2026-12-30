@@ -33,7 +33,7 @@ func codexSkipBoot(t *testing.T) func(*codexqtest.Node) codexqtest.SkipFleet {
 		ft.d.mu.Lock()
 		ft.d.machines["mac"].call = node.Call
 		ft.d.mu.Unlock()
-		fleet.Restore(node, func() { ft.s.restoreStoredInteractions(t.Context(), &restoreMem{st}) })
+		fleet.Restore(node, ft.s.agyNodeConfigureCall, func() { ft.s.restoreStoredInteractions(t.Context(), &restoreMem{st}) })
 		return fleet
 	}
 }

@@ -284,3 +284,37 @@ func TestLastTurnCache(t *testing.T) {
 		t.Fatalf("cached ReadHome = %v, calls=%d", rows, homeCalls)
 	}
 }
+
+func TestQuestionArchivesRequireCurrentSnapshot(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		home := t.TempDir()
+		db := filepath.Join(home, "state_5.sqlite")
+		if err := os.WriteFile(db, []byte("v1"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		read := func(_ context.Context, _ string, query string, into any) error {
+			if legacy && strings.Contains(query, "id, archived_at") {
+				return errors.New("no such column: archived_at")
+			}
+			return json.Unmarshal([]byte(`[{"id":"s","archived_at":100},{"id":"invalid","archived_at":1780000000000}]`), into)
+		}
+		ids, index := ReadArchives(t.Context(), home, db, FileStamp(db)+FileStamp(db+"-wal"), read)
+		if !ids["s"] || !ids["invalid"] || index.Current(true) != nil {
+			t.Fatal("unverified evidence, or lost archived ID")
+		}
+		index.Verify()
+		if got := index.Current(true); len(got) != 1 || !got["s"].Equal(time.Unix(100, 0)) {
+			t.Fatalf("invalid archive boundary: %v", got)
+		}
+		if _, ok := index.Current(false)["s"]; ok {
+			t.Fatal("raw id escaped its home")
+		}
+		if err := os.WriteFile(db+"-wal", []byte("v2"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		index.Verify()
+		if index.Current(true) != nil || index.Current(false) != nil {
+			t.Fatal("stale archive after a database write")
+		}
+	}
+}
