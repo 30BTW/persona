@@ -375,8 +375,46 @@ struct WebMarkdownImages: ImageProvider {
     func makeImage(url: URL?) -> some View {
         if let url, ReplyImages.isWeb(url.absoluteString) || ReplyImages.isLocal(url.absoluteString) {
             ReplyPictureRun(block: ReplyImageBlock(all: [ReplyImage(url: url.absoluteString, alt: "")], shown: 0 ..< 1))
+        } else if let url, let tex = MathMarkdown.tex(url) {
+            LoneFormula(tex: tex)
         } else {
             DefaultImageProvider.default.makeImage(url: url)
+        }
+    }
+}
+
+/// A formula with no words beside it in its table cell: MarkdownUI takes a cell of pictures alone for a run of them and asks
+/// for each here, not as a picture in a line (`MathInlineImages`). Its source until it is drawn, and when KaTeX cannot read it.
+struct LoneFormula: View {
+    let tex: String
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var drawn: UIImage?
+    /// `drawn` for a line of text, made once with it: that can take drawing it again (`InlineFormula.lineImage`).
+    @State private var inLine: Image?
+
+    var body: some View {
+        let points = RenderedText.points
+        Group {
+            if let image = drawn ?? MarkdownRenderer.shared.cached(.inlineMath, tex, dark: false, points: points) {
+                ViewThatFits(in: .horizontal) {
+                    Text(inLine ?? InlineFormula.lineImage(image, points: points)) // on the line's baseline, as `formulaBaselines` sets it
+                    // Wider than its column it would run over the next one's words: smaller, and where that is too small to read
+                    // its source, which goes over several lines.
+                    ForEach([0.8, 0.65], id: \.self) { scale in
+                        Image(uiImage: image).renderingMode(.template).resizable()
+                            .frame(width: image.size.width * scale, height: image.size.height * scale)
+                    }
+                    Text(tex).font(Theme.Font.code)
+                }
+            } else {
+                Text(tex).font(Theme.Font.code)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tex)
+        .task(id: "\(points) \(textSize) " + tex) {
+            let image = try? await MarkdownRenderer.shared.image(.inlineMath, tex, dark: false, points: points, cancellable: true)
+            (drawn, inLine) = (image, image.map { InlineFormula.lineImage($0, points: points) })
         }
     }
 }

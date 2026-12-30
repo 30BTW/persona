@@ -14,9 +14,13 @@ public nonisolated enum MathMarkdown {
     public static func rewrite(_ md: String) -> String {
         guard md.contains("$") || md.contains("\\(") || md.contains("\\[") else { return md }
         var out: [String] = []
-        var fence: MarkdownFence?
+        /// `within`: its opener stands behind a list or quote marker, and it ends with that item or quote too.
+        var fence: (opener: MarkdownFence, within: Bool)?
         var block: (end: String, lines: [String])?
-        var table: Table?
+        /// Display math that stays as written, until `end` or the end of the item it is in.
+        var written: String?
+        var blocks = Blocks()
+        var inTable = false
         let lines = md.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         for (n, line) in lines.enumerated() {
             let t = line.trimmingCharacters(in: .whitespaces)
@@ -31,35 +35,64 @@ public nonisolated enum MathMarkdown {
                 continue
             }
             if let f = fence {
-                if f.isClosed(by: t) { fence = nil }
+                let inside = f.within ? blocks.inside(line) : t
+                if let inside {
+                    if !f.within { blocks.pass(line) }
+                    if f.opener.isClosed(by: inside) { fence = nil }
+                    out.append(line)
+                    continue
+                }
+                fence = nil
+            }
+            let goesOn = written == nil ? nil : blocks.goesOn(line)
+            let read = blocks.read(line, inTable: inTable)
+            if let end = written {
+                if let goesOn {
+                    if goesOn.hasPrefix(end) { written = nil } // `$$.` ends it too
+                    out.append(line)
+                    continue
+                }
+                written = nil
+            }
+            if read.kind != .code, let f = MarkdownFence.opening(read.text) {
+                fence = (f, MarkdownFence.opening(t) == nil)
+                inTable = false
                 out.append(line)
                 continue
             }
-            if let f = MarkdownFence.opening(t) {
-                fence = f
-                table = nil
+            if read.kind == .code {
+                inTable = false
                 out.append(line)
                 continue
             }
-            if isIndentedCode(line) {
-                table = nil
+            inTable = read.kind == .row || read.kind == .paragraph && n + 1 < lines.count && blocks.isHeader(read.text, over: lines[n + 1])
+            // Deeper than that it stays as written: its fence would go out of the list item it is in and end the list.
+            let mayDisplay = columns(line) < 4
+            if read.text == "$$" || read.text == "\\[", !mayDisplay || t != read.text {
+                written = read.text == "$$" ? "$$" : "\\]"
+                inTable = false
                 out.append(line)
                 continue
             }
-            table = table.flatMap { goesOn($0, line, t) ? $0 : nil } ?? (n + 1 < lines.count ? opens(t, lines[n + 1]) : nil)
-            if t == "$$" || t == "\\[" {
+            if mayDisplay, t == "$$" || t == "\\[" {
                 block = (t == "$$" ? "$$" : "\\]", [])
-                table = nil
+                blocks.end()
+                inTable = false
                 continue
             }
             let displayed = display(t)
-            if table != nil, t.contains("|"), displayed == nil || !t.hasPrefix("$$") && !t.hasPrefix("\\[") {
+            if !mayDisplay, displayed != nil, t.hasPrefix("$$") || t.hasPrefix("\\[") {
+                out.append(line)
+                continue
+            }
+            if inTable, t.contains("|"), displayed == nil || !t.hasPrefix("$$") && !t.hasPrefix("\\[") {
                 out.append(row(line))
                 continue
             }
-            if let tex = displayed {
+            if mayDisplay, let tex = displayed {
                 out += ["```" + Self.fence, tex, "```"]
-                table = nil
+                blocks.end()
+                inTable = false
                 continue
             }
             out.append(inline(line))
@@ -68,6 +101,15 @@ public nonisolated enum MathMarkdown {
             out += [b.end == "$$" ? "$$" : "\\["] + b.lines
         }
         return out.joined(separator: "\n")
+    }
+
+    /// How far a line is indented, a tab to the next multiple of four.
+    private static func columns(_ line: String) -> Int {
+        var n = 0
+        for c in line {
+            if c == " " { n += 1 } else if c == "\t" { n += 4 - n % 4 } else { break }
+        }
+        return n
     }
 
     /// A line that is one formula: `$$x$$`, `\[x\]`, or `$x$` alone.
@@ -116,7 +158,7 @@ public nonisolated enum MathMarkdown {
                     if c[j] == "\\" { j += 2; continue }
                     if c[j] == "$" {
                         let afterDigit = j + 1 < c.count && c[j + 1].isNumber
-                        if !c[j - 1].isWhitespace, !afterDigit, j + 1 >= c.count || c[j + 1] != "$" { close = j }
+                        if !c[j - 1].isWhitespace, !afterDigit, j + 1 >= c.count || c[j + 1] != "$", !isVariable(c, at: j) { close = j }
                         break
                     }
                     j += 1
@@ -130,6 +172,13 @@ public nonisolated enum MathMarkdown {
             i += 1
         }
         return spans
+    }
+
+    /// The `$` at `j` starts a shell variable, it ends no formula: `$HOME/bin:$PATH`, `$FOO/$BAR`, `${A}-${B}`. A name comes right after it, and
+    /// what is before it is no end of a formula.
+    private static func isVariable(_ c: [Character], at j: Int) -> Bool {
+        guard j + 1 < c.count, c[j + 1].isASCII, c[j + 1].isLetter || c[j + 1] == "_" || c[j + 1] == "{" else { return false }
+        return "/:;,.-=@\"".contains(c[j - 1])
     }
 
     /// A formula has no Chinese or Japanese words in it (outside `\text{…}`): between 「$10 一个月：」 and the next `$`
@@ -151,34 +200,203 @@ public nonisolated enum MathMarkdown {
 
     // MARK: - Tables
 
-    /// A table: how many quote markers deep, and whether its header is on a list item's own line.
-    private struct Table {
-        var depth: Int
-        var inItem: Bool
-    }
+    /// Which quotes and list items the lines are in, as the app's parser (cmark-gfm) keeps them. It says where a paragraph goes
+    /// on, and so which of its lines is a table's header: the last one, when the line under it is a delimiter row in the same
+    /// quote and item. A paragraph's line may leave the marker or the indent out, a table's may not.
+    private struct Blocks {
+        enum Kind { case blank, code, row, paragraph, other }
+        private enum Container: Equatable {
+            case quote
+            /// How far its text is indented.
+            case item(Int)
+        }
 
-    private static func isIndentedCode(_ line: String) -> Bool { line.hasPrefix("    ") || line.hasPrefix("\t") }
+        private var open: [Container] = []
+        private var inParagraph = false
+        /// The paragraph had a delimiter row of another width: the parser looks for no table in it again.
+        private var isPlain = false
+        /// The last line opened an item and had nothing more: a blank line ends that item.
+        private var isEmptyItem = false
+        /// In a block of HTML, until a blank line.
+        private var inHTML = false
 
-    /// The table whose header row is `t`: over a delimiter row of as many cells, in the same quote, after a list item's marker
-    /// or not; nil when it is not one.
-    private static func opens(_ t: String, _ next: String) -> Table? {
-        guard next.contains("|"), t.contains("|") else { return nil }
-        let (depth, head) = CJKEmphasis.unquoted(t), (under, divider) = CJKEmphasis.unquoted(next.trimmingCharacters(in: .whitespaces))
-        let item = CJKEmphasis.listContent(head)
-        // Under a list item's text the delimiter row is indented with it; under anything else that much is code, or none is a
-        // new paragraph's line.
-        guard depth == under, depth > 0 || (item == nil ? !isIndentedCode(next) : next.first?.isWhitespace == true),
-              AnswerParts.isDelimiterRow(divider), AnswerParts.atxLevel(head) == nil,
-              AnswerParts.cells(item ?? head) == AnswerParts.cells(divider) else { return nil }
-        return Table(depth: depth, inItem: item != nil)
-    }
+        /// What `line` is, and its text without the markers before it.
+        mutating func read(_ line: String, inTable: Bool) -> (kind: Kind, text: String) {
+            var at = Cursor(line)
+            let kept = at.enter(open)
+            if at.isBlank {
+                if kept < open.count, open[kept] == .quote { open.removeLast(open.count - kept) } else if isEmptyItem { open.removeLast() }
+                inParagraph = false
+                isEmptyItem = false
+                inHTML = false
+                return (.blank, "")
+            }
+            if inHTML, kept == open.count { return (.code, at.rest) }
+            inHTML = false
+            var opened: [Container] = []
+            // The parser takes no list marker past the hundredth on a line either: each looks at the whole of what is left.
+            while at.indent < 4, let next = at.opens(interrupting: inParagraph && kept == open.count && opened.isEmpty, mayList: opened.count < 100) { opened.append(next) }
+            let text = at.rest, stays = kept == open.count && opened.isEmpty
+            let ends = at.indent < 4 && (AnswerParts.atxLevel(text) != nil || Self.isRule(text) || MarkdownFence.opening(text) != nil
+                || startsHTML(text) || inParagraph && stays && isUnderline(text))
+            if inParagraph, opened.isEmpty, !ends {
+                // The parser keeps the indent of a line outside the paragraph's quote or item, and reads it as a cell.
+                return (.paragraph, kept < open.count && at.indent > 0 && text.hasPrefix("|") ? "|" + text : text)
+            }
+            open = open.prefix(kept) + opened
+            inParagraph = false
+            isEmptyItem = text.isEmpty && opened.last != .quote
+            if at.indent >= 4 { return (.code, text) }
+            if startsHTML(text) {
+                inHTML = true
+                return (.code, text)
+            }
+            if ends { return (.other, text) }
+            if inTable, stays { return (.row, text) }
+            inParagraph = !text.isEmpty
+            isPlain = false
+            return (inParagraph ? .paragraph : .other, text)
+        }
 
-    /// Whether `table` goes on with `line` (trimmed: `t`): until a blank line, one that starts another block, or one that is out
-    /// of its list item.
-    private static func goesOn(_ table: Table, _ line: String, _ t: String) -> Bool {
-        let (quotes, rest) = CJKEmphasis.unquoted(t)
-        return quotes == table.depth && !rest.isEmpty && (!table.inItem || table.depth > 0 || line.first?.isWhitespace == true) && AnswerParts.atxLevel(rest) == nil && !AnswerParts.isThematicBreak(rest)
-            && CJKEmphasis.listContent(rest) == nil
+        /// Whether `text`, a paragraph's last line until now, is a table's header with `next` under it.
+        mutating func isHeader(_ text: String, over next: String) -> Bool {
+            guard !isPlain, next.contains("|") else { return false }
+            var at = Cursor(next)
+            guard at.enter(open) == open.count, at.indent < 4, AnswerParts.isDelimiterRow(at.rest) else { return false }
+            guard AnswerParts.cells(text) == AnswerParts.cells(at.rest) else {
+                isPlain = true
+                return false
+            }
+            inParagraph = false
+            return true
+        }
+
+        /// A formula's own fence follows, which stands in no item or quote and ends them all.
+        mutating func end() {
+            open = []
+            inParagraph = false
+            isEmptyItem = false
+            inHTML = false
+        }
+
+        /// `line` is in a code block: the items it is out of are over for the parser, whatever the writer meant.
+        mutating func pass(_ line: String) {
+            var at = Cursor(line)
+            let kept = at.enter(open)
+            if !at.isBlank, kept < open.count { open.removeLast(open.count - kept) }
+        }
+
+        /// What `line` is inside the open quotes and items, nil when it is out of them.
+        func inside(_ line: String) -> String? {
+            var at = Cursor(line)
+            return at.enter(open) == open.count ? at.rest : nil
+        }
+
+        /// `line`'s text while it is still in the open item or quote, or a line of the open paragraph; nil when that is over.
+        func goesOn(_ line: String) -> String? {
+            if !open.isEmpty, let text = inside(line) { return text }
+            var after = self
+            let next = after.read(line, inTable: false)
+            return inParagraph && next.kind == .paragraph && after.open == open ? next.text : nil
+        }
+
+        private static func isRule(_ text: String) -> Bool {
+            guard let mark = text.first, "-*_".contains(mark), text.allSatisfy({ $0 == mark || $0 == " " || $0 == "\t" }) else { return false }
+            return AnswerParts.isThematicBreak(text)
+        }
+
+        /// The line under a heading.
+        private func isUnderline(_ text: String) -> Bool { text.first.map { c in "=-".contains(c) && text.allSatisfy { $0 == c } } ?? false }
+
+        /// A block of HTML that goes on until a blank line: a page's own tags, not one in a line of text.
+        private func startsHTML(_ text: String) -> Bool {
+            guard text.first == "<" else { return false }
+            let tag = text.dropFirst().drop { $0 == "/" }, name = tag.prefix { $0.isASCII && ($0.isLetter || $0.isNumber) }, after = tag.dropFirst(name.count)
+            guard Self.htmlBlocks.contains(name.lowercased()) else { return false }
+            return after.isEmpty || " \t>".contains(after.first ?? " ") || after.hasPrefix("/>") // not `<table_name>`
+        }
+
+        private static let htmlBlocks: Set<String> = [
+            "address", "article", "aside", "blockquote", "body", "caption", "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div",
+            "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html",
+            "iframe", "legend", "li", "link", "main", "menu", "menuitem", "nav", "ol", "optgroup", "option", "p", "param", "section", "source",
+            "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul",
+        ]
+
+        /// Goes through a line's start, marker by marker.
+        private struct Cursor {
+            private var left: Substring
+            /// The columns of white space before `left`.
+            private(set) var indent = 0
+            private var column = 0
+
+            init(_ line: String) {
+                left = Substring(line)
+                skip()
+            }
+
+            /// What is left, without the white space after it.
+            var rest: String {
+                var end = left.endIndex
+                while end > left.startIndex, left[left.index(before: end)].isWhitespace { end = left.index(before: end) }
+                return String(left[..<end])
+            }
+            var isBlank: Bool { left.isEmpty }
+
+            private mutating func skip() {
+                while let c = left.first, c == " " || c == "\t" {
+                    let width = c == " " ? 1 : 4 - column % 4
+                    indent += width
+                    column += width
+                    left = left.dropFirst()
+                }
+            }
+
+            private mutating func pass(_ marker: Int) {
+                left = left.dropFirst(marker)
+                column += marker
+                indent = 0
+                skip()
+            }
+
+            /// How many of `containers` the line goes on in.
+            mutating func enter(_ containers: [Container]) -> Int {
+                for (n, container) in containers.enumerated() {
+                    switch container {
+                    case .quote:
+                        guard indent < 4, left.first == ">" else { return n }
+                        pass(1)
+                        indent = max(0, indent - 1)
+                    case .item(let width):
+                        guard isBlank || indent >= width else { return n }
+                        indent = max(0, indent - width)
+                    }
+                }
+                return containers.count
+            }
+
+            /// The quote or list item that starts here. `interrupting`: over a paragraph, which only an item with text in it ends,
+            /// and a number only when it is 1.
+            mutating func opens(interrupting: Bool, mayList: Bool) -> Container? {
+                if left.first == ">" {
+                    pass(1)
+                    indent = max(0, indent - 1)
+                    return .quote
+                }
+                guard mayList else { return nil }
+                let digits = left.prefix { $0.isASCII && $0.isNumber }
+                guard let first = left.first, "-*+".contains(first) || !digits.isEmpty else { return nil }
+                let bare = digits.isEmpty && left.dropFirst().allSatisfy { $0 == " " || $0 == "\t" } // a mark and nothing after it
+                guard let content = bare ? "" : CJKEmphasis.listContent(rest), !Blocks.isRule(rest) else { return nil }
+                if interrupting, content.isEmpty || !digits.isEmpty && Int(digits) != 1 { return nil }
+                let before = indent, marker = digits.count + 1
+                pass(marker)
+                // More than four spaces after the marker are code in the item.
+                let gap = isBlank || indent > 4 ? 1 : indent
+                indent = max(0, indent - gap)
+                return .item(before + marker + gap)
+            }
+        }
     }
 
     /// A table's row, each cell rewritten on its own. A cell ends at every `|` without a backslash right before it, in code

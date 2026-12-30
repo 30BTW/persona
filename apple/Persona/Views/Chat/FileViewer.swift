@@ -1420,6 +1420,8 @@ struct MachineImageProvider: ImageProvider {
     func makeImage(url: URL?) -> some View {
         if let url, url.isFileURL {
             MachineMarkdownImage(path: url.path, load: load)
+        } else if let url, let tex = MathMarkdown.tex(url) {
+            LoneFormula(tex: tex)
         } else {
             DefaultImageProvider.default.makeImage(url: url)
         }

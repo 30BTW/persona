@@ -792,9 +792,10 @@ enum ExportParts {
         return Array(block.images)
     }
 
-    /// A plain paragraph: not a list, a quote, a heading, a table or code.
+    /// A plain paragraph: not a list, a quote, a heading, a table or code, nor a list item's second one, which would leave the rest
+    /// of its item behind as code.
     static func isParagraph(_ lines: [String]) -> Bool {
-        lines.allSatisfy { line in
+        !["    ", "\t"].contains { lines.first?.hasPrefix($0) == true } && lines.allSatisfy { line in
             let t = line.trimmingCharacters(in: .whitespaces)
             if t.hasPrefix("#") || t.hasPrefix(">") || t.hasPrefix("|") || t.hasPrefix("```") || t.hasPrefix("~~~") { return false }
             if t.hasPrefix("- ") || t.hasPrefix("* ") || t.hasPrefix("+ ") { return false }
