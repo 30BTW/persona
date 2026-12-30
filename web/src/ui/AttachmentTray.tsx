@@ -74,7 +74,7 @@ export function AttachmentTiles({ attachments, onRemove, onOpen, openLabel, acti
                 className="size-full scale-105 rounded-chip object-cover opacity-50 blur-[2px]"
               />
             )}
-            <span aria-hidden="true" className="attachment-shimmer pointer-events-none absolute inset-0" />
+            <span aria-hidden="true" className="attachment-shimmer pointer-events-none absolute inset-y-0 left-0 w-3/5" />
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <span className="flex size-5 items-center justify-center rounded-full bg-surface/85 shadow-hairline">
                 <Spinner size={12} />

@@ -66,11 +66,8 @@ export function StatusMark({ state, size = "md", label = true, awaiting = false,
 export function PersonaProgressOrbit({ shape = "circle", size }: { shape?: "circle" | "tile"; size?: 22 | 24 }) {
   if (shape === "tile") {
     const box = size ?? 24;
-    const span = box - 1.5;
-    // Concentric radius = inner tile radius (25% of inner icon) + 1.25px stroke-center offset: 5 + 1.25 = 6.25 (24px), 4.5 + 1.25 = 5.75 (22px).
-    const rx = box === 22 ? 5.75 : 6.25;
     return (
-      <svg
+      <span
         aria-hidden
         data-persona-orbit
         data-orbit-shape="tile"
@@ -78,24 +75,9 @@ export function PersonaProgressOrbit({ shape = "circle", size }: { shape?: "circ
         data-shape="arc"
         data-state="working"
         style={{ "--sidebar-tile-orbit": `${box}px` } as CSSProperties}
-        viewBox={`0 0 ${box} ${box}`}
       >
-        <rect
-          x="0.75"
-          y="0.75"
-          width={span}
-          height={span}
-          rx={rx}
-          ry={rx}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray="28 72"
-          className={`sidebar-tile-orbit-track ${BUSY_MOTION}`}
-        />
-      </svg>
+        <span className={`sidebar-tile-orbit-track ${BUSY_MOTION}`} />
+      </span>
     );
   }
   return (

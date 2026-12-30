@@ -179,7 +179,7 @@ describe("AttachmentTray", () => {
     const css = readFileSync(join(__dirname, "../styles.css"), "utf8");
     const motionBlock = /@media \(prefers-reduced-motion: no-preference\) and \(forced-colors: none\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
     expect(motionBlock).toContain(".attachment-shimmer");
-    expect(motionBlock).toContain("animation: shimmer-text");
+    expect(motionBlock).toContain("animation: indeterminate 1.5s linear infinite");
     expect(motionBlock).toContain(".attachment-progress-fill");
     expect(motionBlock).toContain("animation: indeterminate");
     expect(css).toMatch(/\.attachment-progress-fill\s*\{\s*width:\s*45%;\s*\}\s*\n@media \(prefers-reduced-motion: no-preference\)/);

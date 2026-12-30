@@ -4,7 +4,7 @@ import { STATE_LABEL } from "../lib/state-labels";
 import { foldedCounts } from "../lib/folded-counts";
 import type { AgentState, StatusMarkState, Session } from "../lib/types";
 import { Icon } from "./icons";
-import { markOf, StateTally, StatusMark, type MarkShape } from "./StatusMark";
+import { markOf, PersonaProgressOrbit, StateTally, StatusMark, type MarkShape } from "./StatusMark";
 
 const ALL = Object.keys(STATE_LABEL) as StatusMarkState[];
 
@@ -87,6 +87,15 @@ describe("folded counts", () => {
     expect(order).toEqual(["needs_you", "working", "unread"]);
     expect(html).toMatch(/data-state="needs_you"[^>]*>.*?<\/span>2</);
     expect(html).toContain('class="state-tally"');
+  });
+
+  it("renders tile PersonaProgressOrbit with a compositor-only spinning track and busy-motion class", () => {
+    const html = renderToStaticMarkup(<PersonaProgressOrbit shape="tile" size={22} />);
+    expect(html).toContain('data-persona-orbit="true"');
+    expect(html).toContain('data-orbit-shape="tile"');
+    expect(html).toContain("--sidebar-tile-orbit:22px");
+    expect(html).toContain('class="sidebar-tile-orbit-track busy-motion"');
+    expect(html).not.toContain("stroke-dasharray");
   });
 
   it("renders nothing for a group with nothing to tally", () => {

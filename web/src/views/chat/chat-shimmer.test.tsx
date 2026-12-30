@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { ShimmerBand } from "../../ui/atoms";
+import { Shimmer, ShimmerBand } from "../../ui/atoms";
 import { TurnStatusVerb } from "./TurnStatusCapsuleBody";
 
 const css = readFileSync(join(__dirname, "../../styles.css"), "utf8");
@@ -41,4 +41,20 @@ it("draws the bright copy outside the text that is read, found and copied", () =
   expect(host.querySelector<HTMLElement>(".chat-shimmer > .chat-shimmer-band")?.dataset.text).toBe("Running tests");
   host.innerHTML = renderToStaticMarkup(<TurnStatusVerb label="Done" shimmer={false} />);
   expect(host.querySelector(".chat-shimmer-band")).toBeNull();
+
+  // <Shimmer> reuses the same compositor-only ShimmerBand instead of animating background-position.
+  const shimmerHost = document.createElement("div");
+  shimmerHost.innerHTML = renderToStaticMarkup(<Shimmer className="truncate">Loading…</Shimmer>);
+  expect(shimmerHost.textContent).toBe("Loading…");
+  expect(shimmerHost.querySelector<HTMLElement>(".chat-shimmer > .chat-shimmer-band")?.dataset.text).toBe("Loading…");
+  expect(shimmerHost.innerHTML).not.toContain("background-position");
+  expect(shimmerHost.innerHTML).not.toContain("shimmer-text");
+});
+
+it("keeps styles.css keyframes free of non-composited background-position and stroke-dashoffset animations", () => {
+  const allKeyframes = [...css.matchAll(/@keyframes\s+[\w-]+\s*\{(?:[^{}]*\{[^}]*\})*\}/g)].map((m) => m[0]);
+  expect(allKeyframes.length).toBeGreaterThan(0);
+  for (const frame of allKeyframes) {
+    expect(frame).not.toMatch(/\b(?:background-position|stroke-dashoffset)\s*:/);
+  }
 });

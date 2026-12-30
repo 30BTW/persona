@@ -546,7 +546,6 @@ body {
 }
 
 /* ── Keyframes & Interactive Surfaces ──────────────────── */
-@keyframes shimmer-text{0%{background-position:150%}to{background-position:-50%}}
 /* the band is four labels wide and moves two to the right; its copy, one label wide, moves two back */
 @keyframes chat-shimmer-band{0%{transform:translateX(-87.5%)}to{transform:translateX(-37.5%)}}
 @keyframes chat-shimmer-hold{0%{transform:translateX(350%)}to{transform:translateX(150%)}}
@@ -559,7 +558,6 @@ body {
    animationiteration event, and the page a style recalc, every cycle; at 100 turns that is once a minute or so, not every
    turn. --busy-cycles tells the reduced-motion rule below how many turns one cycle is. */
 @keyframes spin-long{to{transform:rotate(100turn)}}
-@keyframes orbit-dash-long{to{stroke-dashoffset:-10000}}
 @property --busy-cycles { syntax: "<number>"; inherits: false; initial-value: 1; }
 @keyframes indeterminate{0%{transform:translateX(-100%)}to{transform:translateX(300%)}}
 @keyframes pixel-on{0%,to{opacity:.15}18%,42%{opacity:1}62%{opacity:.15}}
@@ -1211,12 +1209,11 @@ body {
     animation: chat-shimmer-hold 2.2s linear infinite;
   }
   .attachment-shimmer {
-    background-image: linear-gradient(105deg, transparent 22%, color-mix(in srgb, var(--surface) 68%, transparent) 50%, transparent 78%);
-    background-size: 220% 100%;
-    animation: shimmer-text 1.5s linear infinite;
+    background: linear-gradient(105deg, transparent 15%, color-mix(in srgb, var(--surface) 68%, transparent) 50%, transparent 85%);
+    animation: indeterminate 1.5s linear infinite;
   }
   .dark .attachment-shimmer {
-    background-image: linear-gradient(105deg, transparent 22%, color-mix(in srgb, var(--ink) 14%, transparent) 50%, transparent 78%);
+    background: linear-gradient(105deg, transparent 15%, color-mix(in srgb, var(--ink) 14%, transparent) 50%, transparent 85%);
   }
   .attachment-progress-fill {
     width: 34%;
@@ -1883,12 +1880,21 @@ select:not([multiple], [size], .appearance-none) {
 .status-mark.sidebar-persona-orbit[data-orbit-shape="tile"] {
   --mark-spin-size: var(--sidebar-tile-orbit, 24px);
   inset: calc((100% - var(--mark-spin-size)) / 2);
+  border-radius: calc(var(--mark-spin-size) / 4 + 1px);
+  padding: 1.5px;
+  overflow: hidden;
   will-change: auto;
   animation: none;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
 }
 .sidebar-tile-orbit-track {
+  position: absolute;
+  inset: -50%;
+  background: conic-gradient(transparent 255deg, currentColor 260deg 355deg, transparent);
+  will-change: transform;
   --busy-cycles: 100;
-  animation: orbit-dash-long calc(var(--mark-spin-dur) * 100) linear infinite;
+  animation: spin-long calc(var(--mark-spin-dur) * 100) linear infinite;
 }
 /* Under reduced motion the arc carries .busy-motion (lib/busy-motion.ts): it turns at 2.4s instead of freezing. */
 /* A folded group's tally: the mark, then a monospace count (ui/StatusMark.tsx StateTally). */

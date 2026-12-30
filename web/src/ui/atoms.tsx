@@ -44,18 +44,14 @@ export function ShimmerBand({ text }: { text: string }) {
   return <span aria-hidden className="chat-shimmer-band" data-text={text} />;
 }
 
-// A light sweep across a label: work in progress.
+// A light sweep across a label: work in progress. Reuses the compositor-only `.chat-shimmer` + `ShimmerBand`
+// transforms so loading and preparing labels never restyle or paint on the main thread 60 times a second.
 export function Shimmer({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  const text = typeof children === "string" || typeof children === "number" ? String(children) : null;
   return (
-    <span
-      className={`bg-clip-text text-transparent ${BUSY_MOTION} ${className}`}
-      style={{
-        backgroundImage: "linear-gradient(90deg, var(--ink-3) 35%, var(--ink) 50%, var(--ink-3) 65%)",
-        backgroundSize: "200% 100%",
-        animation: "shimmer-text 1.4s linear infinite",
-      }}
-    >
+    <span className={cx("inline-block max-w-full text-ink-3", text !== null && "chat-shimmer", className)}>
       {children}
+      {text !== null && <ShimmerBand text={text} />}
     </span>
   );
 }
