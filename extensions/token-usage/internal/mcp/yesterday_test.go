@@ -68,7 +68,7 @@ func TestYesterdayCalendarBoundaries(t *testing.T) {
 		}
 		reads := 0
 		s := server{st: store.Open(""), loc: zone, now: func() time.Time { reads++; return now }}
-		r, err := s.readUsage("yesterday", nil)
+		r, err := s.readUsage(usageSelection{Range: "yesterday"})
 		if err != nil || reads != 1 || len(r.Trend) != 1 || r.Trend[0].Date != tc.want {
 			t.Errorf("%s: got %v, %v, clock reads %d", tc.utc, r.Trend, err, reads)
 		}

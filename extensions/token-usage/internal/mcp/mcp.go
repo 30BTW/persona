@@ -43,8 +43,12 @@ func usageDimensions() []string {
 }
 
 func usageRangeProp() map[string]any {
-	return enumProp("Use the reporting time zone. Yesterday is the previous calendar day. week_to_date runs from Monday through today and last_week covers the previous Monday through Sunday. month_to_date runs from the first of this month through today and last_month covers the previous month. 7d and 30d are rolling windows.",
-		[]string{"today", yesterday, "7d", "30d", monthToDate, lastMonth, weekToDate, lastWeek})
+	return enumProp("Use the reporting time zone. For a specific day use range=date and supply date. Yesterday is the previous calendar day. week_to_date runs from Monday through today and last_week covers the previous Monday through Sunday. month_to_date runs from the first of this month through today and last_month covers the previous month. 7d and 30d are rolling windows.",
+		[]string{"today", yesterday, "7d", "30d", monthToDate, lastMonth, weekToDate, lastWeek, onDate})
+}
+
+func usageDateProp() map[string]any {
+	return map[string]any{"type": "string", "format": "date", "description": "Required for range=date only. Use YYYY-MM-DD in the reporting time zone, today or earlier."}
 }
 
 func usageFilterProp() map[string]any {
@@ -60,12 +64,14 @@ func Tools() []Tool {
 		{Name: "usage_summary", Read: true, About: "Summarize recorded token usage, trends and rankings. Use group_by=model for totals and model leaders in one snapshot. Only rolling ranges and today include a previous period.",
 			Schema: object(map[string]any{
 				"range":    usageRangeProp(),
+				"date":     usageDateProp(),
 				"filter":   usageFilterProp(),
 				"group_by": enumProp("Return just this breakdown", usageDimensions()),
 			}, "range")},
 		{Name: "usage_top", Read: true, About: "Rank models, machines, launchers or days by recorded counts in the selected period. Day rankings include only dates with matching records in the reporting time zone. Use usage_summary for the full trend and usage_changes for differences between periods.",
 			Schema: object(map[string]any{
 				"range":  usageRangeProp(),
+				"date":   usageDateProp(),
 				"filter": usageFilterProp(),
 				"metric": enumProp("Rank by total tokens (default), input, output, cache writes, cache reads or request count. Equal counts sort by name.", usage.ChangeMetrics()),
 				"dim":    enumProp("Rank by this dimension", usageDimensions()),

@@ -98,6 +98,14 @@ Each row includes `token_count` even when ranking by requests.
 zero tokens still qualifies. Dates with no matching records appear as zeros in
 the daily trend and are omitted from the ranking. Today can still be in progress.
 
+For “Which model used the most tokens on that day?”, take the date from the
+ranked day's `name`. For example, call `usage_summary` with
+`{"range":"date","date":"2026-11-11","group_by":"model"}`. For a short list
+of computers on that date, use `usage_top` with the same range and date and
+`"dim":"machine"`. Keep any filters. The date must be today or earlier in the
+reporting time zone. A result with `recorded_days: 0` means no matching records
+were found. History may be incomplete or the date may be outside retention.
+
 For “Which model used the most tokens last month?”, use
 `usage_summary` with `{"range":"last_month","group_by":"model"}`. For the top three computers
 last month, use `usage_top` with `{"range":"last_month","dim":"machine","n":3}`.

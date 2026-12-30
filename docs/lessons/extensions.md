@@ -343,6 +343,11 @@
   Put an unrelated cell inside an XML extension between a real error and the next implicit address.
   Verify that both error locations survive and that a text lookalike adds no warning.
 
+- The busiest day can have a different leading model from the whole week
+  (#50314). Pass the ranked date back in the reporting time zone. Check
+  records on both sides of local midnight and reject calendar dates the
+  zone skipped instead of letting them roll into an adjacent day.
+
 - A stable sort can hide a tie when the user asks for a short ranking
   (#49987). Count the omitted entries tied with the last visible row before
   truncating. Test both a shared lead and a tie below a unique leader.

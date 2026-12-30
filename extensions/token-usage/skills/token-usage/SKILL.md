@@ -92,6 +92,18 @@ Give the range and `recorded_days`. A missing date has no matching records.
 Today's count can still change. If the command lacks the day dimension, explain
 the limitation. Never rank the zero-filled trend as if every date had records.
 
+## Follow up about a specific day
+
+For “Which model used the most tokens that day?”, use the date from the ranked
+day's `name` in its reporting time zone. For example, call `usage_summary` with
+`{"range":"date","date":"2026-11-11","group_by":"model"}`. Report the total and
+all tied leaders. For a short ranking use `usage_top` with the same range and date.
+Keep any filters and the requested measure. Omit `date` for other ranges.
+
+Check the returned dates and time zone. If `recorded_days` is zero, say that
+no matching records were found. If the tool cannot report that date, explain
+the limitation. Never substitute the leader for the whole period.
+
 ## Changes over complete days
 
 For “What drove the increase over the last seven complete days?”, use `usage_changes` with

@@ -91,7 +91,7 @@ func checkCalendarWindow(t *testing.T, zone *time.Location, name, utc, start, en
 			reads++
 			return now
 		}}
-		r, err := s.readUsage(name, nil)
+		r, err := s.readUsage(usageSelection{Range: name})
 		if err != nil {
 			t.Fatal(err)
 		}
