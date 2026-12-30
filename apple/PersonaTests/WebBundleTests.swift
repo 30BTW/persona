@@ -3,6 +3,7 @@ import Foundation
 import PersonaWire
 import PersonaExtensionWire
 import Testing
+import UIKit
 import WebKit
 @testable import Persona
 
@@ -474,5 +475,205 @@ struct WebBundleTests {
         page.receive(.webBundleRevoked(grant: "grant", manager: "library"))
         #expect(await call.value == nil)
         #expect(cancelled && page.web == nil && UIPasteboard.general.changeCount == count)
+    }
+
+    private func viewportDirectives(_ web: WKWebView) async throws -> [String] {
+        let raw = try await web.evaluateJavaScript("""
+        (() => {
+          const metas = document.querySelectorAll('meta[name="viewport" i]');
+          return metas.length ? (metas[metas.length - 1].getAttribute('content') || '') : '';
+        })()
+        """) as? String ?? ""
+        return raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func waitForViewport(_ web: WKWebView, timeout: Duration = .seconds(5),
+                                 matching: ([String]) -> Bool) async throws -> [String] {
+        let deadline = ContinuousClock.now + timeout
+        var last: [String] = []
+        while ContinuousClock.now < deadline {
+            last = try await viewportDirectives(web)
+            if matching(last) { return last }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw URLError(.timedOut)
+    }
+
+    @Test func viewportLockPreservesAttributesAndPreventsInputFocusAutoZoom() async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub, html: """
+        <!doctype html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <style>
+            body { margin: 0; padding: 16px; }
+            input { font-size: 13.5px; width: 100%; box-sizing: border-box; }
+          </style>
+          <script>
+            (() => {
+              const before = new Set(Object.getOwnPropertyNames(window));
+              window.__testViewportLeaks = () => Object.getOwnPropertyNames(window)
+                .filter(name => !before.has(name) && name !== '__testViewportLeaks');
+            })();
+          </script>
+        </head>
+        <body>
+          <input id="field" type="text" value="Profile">
+        </body>
+        </html>
+        """)
+        defer { page.close() }
+        page.open()
+        let web = try await loaded(page)
+
+        #expect(web.configuration.ignoresViewportScaleLimits == false)
+        let directives = try await viewportDirectives(web)
+        #expect(directives == [
+            "width=device-width", "initial-scale=1", "viewport-fit=cover", "maximum-scale=1", "user-scalable=no"
+        ])
+
+        let leaks = try #require(try await web.evaluateJavaScript("window.__testViewportLeaks()") as? [String])
+        #expect(leaks.isEmpty)
+        let personaGlobals = try #require(try await web.evaluateJavaScript(
+            "Object.getOwnPropertyNames(window).filter(name => name === 'persona' || /^__persona/i.test(name) || /viewportlock/i.test(name)).sort()"
+        ) as? [String])
+        #expect(personaGlobals == ["__personaInvalidate", "__personaNotifyHostContext", "persona"])
+
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = bounds
+        } else {
+            window = UIWindow(frame: bounds)
+        }
+        let root = UIViewController()
+        window.rootViewController = root
+        root.view.frame = bounds
+        web.frame = bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.view.addSubview(web)
+        window.isHidden = false
+        window.layoutIfNeeded()
+        web.layoutIfNeeded()
+        defer {
+            web.removeFromSuperview()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        _ = try await web.callAsyncJavaScript(
+            "await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); return true;",
+            arguments: [:], in: nil, contentWorld: .page
+        )
+        #expect(web.scrollView.maximumZoomScale <= 1.01)
+
+        let focusResult = try #require(try await web.callAsyncJavaScript("""
+        const input = document.getElementById('field');
+        input.focus();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return {
+          active: document.activeElement === input,
+          scale: window.visualViewport ? window.visualViewport.scale : null
+        };
+        """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any])
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(focusResult["active"] as? Bool == true)
+        #expect(web.scrollView.maximumZoomScale <= 1.01)
+        #expect(abs(web.scrollView.zoomScale - 1.0) <= 0.01)
+        if let scale = (focusResult["scale"] as? NSNumber)?.doubleValue {
+            #expect(abs(scale - 1.0) <= 0.01)
+        }
+    }
+
+    @Test func viewportLockInsertsDefaultMetaWhenMissing() async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub, html: """
+        <!doctype html>
+        <html>
+        <head><title>Missing Viewport</title></head>
+        <body><input id="field" style="font-size:13.5px"></body>
+        </html>
+        """)
+        defer { page.close() }
+        page.open()
+        let web = try await loaded(page)
+
+        #expect(web.configuration.ignoresViewportScaleLimits == false)
+        let directives = try await viewportDirectives(web)
+        #expect(directives == [
+            "width=device-width", "initial-scale=1", "maximum-scale=1", "user-scalable=no"
+        ])
+    }
+
+    @Test func viewportLockConvergesInitialAndDynamicGuestOverrides() async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub, html: """
+        <!doctype html>
+        <html>
+        <head>
+          <meta name="viewport" content="width = device-width; initial-scale = 1, viewport-fit = cover, interactive-widget = resizes-content, maximum-scale = 5, user-scalable = yes">
+        </head>
+        <body><input id="field" style="font-size:13.5px"></body>
+        </html>
+        """)
+        defer { page.close() }
+        page.open()
+        let web = try await loaded(page)
+
+        let initial = try await viewportDirectives(web)
+        #expect(initial == [
+            "width=device-width", "initial-scale=1", "viewport-fit=cover",
+            "interactive-widget=resizes-content", "maximum-scale=1", "user-scalable=no"
+        ])
+
+        _ = try await web.evaluateJavaScript("""
+        (() => {
+          const meta = document.querySelector('meta[name="viewport"]');
+          meta.content = 'width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5, user-scalable=yes';
+          return true;
+        })()
+        """)
+        let afterMutate = try await waitForViewport(web) {
+            $0.contains("maximum-scale=1") && $0.contains("user-scalable=no")
+                && !$0.contains("maximum-scale=5") && !$0.contains("user-scalable=yes")
+        }
+        #expect(afterMutate == [
+            "width=device-width", "initial-scale=1", "viewport-fit=cover", "maximum-scale=1", "user-scalable=no"
+        ])
+
+        _ = try await web.evaluateJavaScript("""
+        (() => {
+          const appended = document.createElement('meta');
+          appended.name = 'viewport';
+          appended.content = 'width=device-width, initial-scale=1, maximum-scale=4, user-scalable=yes';
+          document.head.appendChild(appended);
+          return true;
+        })()
+        """)
+        let afterAppend = try await waitForViewport(web) {
+            $0 == ["width=device-width", "initial-scale=1", "maximum-scale=1", "user-scalable=no"]
+        }
+        #expect(afterAppend == [
+            "width=device-width", "initial-scale=1", "maximum-scale=1", "user-scalable=no"
+        ])
+
+        _ = try await web.evaluateJavaScript("""
+        (() => {
+          const metas = document.querySelectorAll('meta[name="viewport" i]');
+          metas[metas.length - 1].setAttribute('content', 'maximum-scale=3, user-scalable=yes');
+          return true;
+        })()
+        """)
+        let afterAppendedMutate = try await waitForViewport(web) {
+            $0 == ["width=device-width", "initial-scale=1", "maximum-scale=1", "user-scalable=no"]
+        }
+        #expect(afterAppendedMutate == [
+            "width=device-width", "initial-scale=1", "maximum-scale=1", "user-scalable=no"
+        ])
     }
 }

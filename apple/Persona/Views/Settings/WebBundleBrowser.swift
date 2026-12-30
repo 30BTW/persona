@@ -36,6 +36,8 @@ import PersonaExtensionWire
         content.addScriptMessageHandler(self, contentWorld: Self.world, name: Self.handler)
         content.addUserScript(WKUserScript(source: Self.relay, injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true, in: Self.world))
+        content.addUserScript(WKUserScript(source: Self.viewportLock, injectionTime: .atDocumentEnd,
+                                           forMainFrameOnly: true, in: Self.world))
         content.addUserScript(WKUserScript(source: Self.bridge + "\n" + theme.liveSyncScript,
                                            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: config)
@@ -146,6 +148,65 @@ import PersonaExtensionWire
         } catch {}
         dispatchEvent(new CustomEvent("persona-response", {detail:JSON.stringify({id, result})}));
       });
+    })();
+    """#
+
+    /// Keep iOS WKWebView from zooming the viewport when focusing controls smaller than 16px,
+    /// while preserving extension viewport attributes such as viewport-fit=cover.
+    private static let viewportLock = #"""
+    (() => {
+      let watched = null;
+      const metaObserver = new MutationObserver(() => enforce());
+      const headObserver = new MutationObserver(() => enforce());
+
+      function normalize(raw) {
+        const directives = new Map();
+        for (const token of (raw || "").split(/[,;]/)) {
+          const part = token.trim();
+          if (!part) continue;
+          const eq = part.indexOf("=");
+          if (eq < 0) continue;
+          const key = part.slice(0, eq).trim().toLowerCase();
+          const value = part.slice(eq + 1).trim();
+          if (!key || !value) continue;
+          if (key === "maximum-scale" || key === "user-scalable") continue;
+          directives.set(key, value);
+        }
+        const parts = [];
+        if (!directives.has("width")) parts.push("width=device-width");
+        if (!directives.has("initial-scale")) parts.push("initial-scale=1");
+        for (const [key, value] of directives) parts.push(`${key}=${value}`);
+        parts.push("maximum-scale=1", "user-scalable=no");
+        return parts.join(", ");
+      }
+
+      function enforce() {
+        const metas = document.querySelectorAll('meta[name="viewport" i]');
+        let meta = metas[metas.length - 1];
+        if (!meta) {
+          const host = document.head || document.documentElement;
+          if (!host) return;
+          meta = document.createElement("meta");
+          meta.setAttribute("name", "viewport");
+          host.appendChild(meta);
+          headObserver.takeRecords();
+        }
+        const next = normalize(meta.getAttribute("content"));
+        if (meta.getAttribute("content") !== next) {
+          meta.setAttribute("content", next);
+          metaObserver.takeRecords();
+        }
+        if (meta !== watched) {
+          metaObserver.disconnect();
+          metaObserver.observe(meta, {attributes: true, attributeFilter: ["content", "name"]});
+          watched = meta;
+        }
+      }
+
+      enforce();
+      if (document.head) {
+        headObserver.observe(document.head, {childList: true});
+      }
     })();
     """#
 

@@ -32,6 +32,9 @@ import WebKit
         config.allowsPictureInPictureMediaPlayback = false
         config.allowsAirPlayForMediaPlayback = false
         config.allowsInlineMediaPlayback = true
+        #if os(iOS)
+        config.ignoresViewportScaleLimits = false
+        #endif
         return config
     }
 }
