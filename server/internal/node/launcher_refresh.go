@@ -173,7 +173,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	if cwd == "" {
 		return false, refusal(notDelivered, "Cannot find the conversation's folder to resume it with updated provider settings.", nil)
 	}
-	execution := n.ranExecution(id, st)
+	execution := n.ranExecution(id, launchRestoreOf(st))
 	if _, _, err := n.checkSwitchLauncher(pctx, id, name, execution.Model); err != nil {
 		return false, asSwitchError(err, switchUnsupported)
 	}

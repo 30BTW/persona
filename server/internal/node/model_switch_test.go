@@ -212,7 +212,7 @@ func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
 	if got := shownModelOf(t, n); got != "opus" {
 		t.Fatalf("shown once recorded: %q", got)
 	}
-	if got := n.ranExecution(sidA, sessionState{}).Model; got != "opus" {
+	if got := n.ranExecution(sidA, launchRestoreOf(sessionState{})).Model; got != "opus" {
 		t.Fatalf("the pick a later start goes on with: %q", got)
 	}
 	n.mu.Lock()

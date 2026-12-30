@@ -417,30 +417,14 @@ func (s *stateFile) merge(m map[string]sessionState) {
 }
 
 func (v *sessionState) keepLaunchMetadata(previous sessionState) {
-	if !v.CompactProfile.Known() {
-		v.CompactProfile, v.CompactInstructions = previous.CompactProfile, previous.CompactInstructions
+	fields := func(s *sessionState) *record.MetadataFieldSet {
+		return record.NewMetadataFieldSet(
+			&s.CompactProfile, &s.CompactInstructions, &s.RetiredAtEpoch, &s.MinSegmentEpoch,
+			&s.Cwd, &s.Launcher, &s.VisitorProcess, &s.InheritedTitle, &s.Visitor, &s.StartedAt,
+			&s.MCPPolicy, &s.ContentTaint, &s.contentTaintCleared, &s.Guest, &s.Opening,
+			&s.SessionProfile, &s.SystemPrompt, &s.RouterPreassignedID, &s.StartOpID)
 	}
-	v.RetiredAtEpoch = max(v.RetiredAtEpoch, previous.RetiredAtEpoch)
-	v.MinSegmentEpoch = max(v.MinSegmentEpoch, previous.MinSegmentEpoch)
-	v.Cwd = cmp.Or(v.Cwd, previous.Cwd)
-	v.Launcher = cmp.Or(v.Launcher, previous.Launcher)
-	v.Visitor, v.VisitorProcess = v.Visitor || previous.Visitor, cmp.Or(v.VisitorProcess, previous.VisitorProcess)
-	v.InheritedTitle = cmp.Or(v.InheritedTitle, previous.InheritedTitle)
-	if v.StartedAt.IsZero() {
-		v.StartedAt = previous.StartedAt
-	}
-	if v.MCPPolicy == nil {
-		v.MCPPolicy = recordwire.CloneMCPPolicy(previous.MCPPolicy)
-	}
-	if !v.contentTaintCleared {
-		v.ContentTaint = proto.MergeContentTaint(v.ContentTaint, previous.ContentTaint)
-	}
-	if v.Guest == nil && !v.Visitor {
-		v.Opening = record.MergeOpening(previous.Opening, v.Opening)
-	} else {
-		v.Opening = nil
-	}
-	record.PreserveRouterState(&v.SessionProfile, &v.SystemPrompt, &v.RouterPreassignedID, &v.StartOpID, previous.SessionProfile, previous.SystemPrompt, previous.RouterPreassignedID, previous.StartOpID)
+	record.KeepLaunchMetadata(fields(v), fields(&previous))
 }
 
 func (s *stateFile) boundaryConstraints(id string) *proto.BoundaryConstraints {
@@ -615,11 +599,30 @@ type startPlace struct {
 
 // startTerminal records v, a start that has its pane, under the id its session has now (current), which it returns. The
 // record before, of which at keeps what stays, and the write are of that one id, with no move between them (handOverStart).
-func (s *stateFile) startTerminal(ctx context.Context, id string, current func(string) string, at startPlace, v sessionState) string {
+// resume is non-nil for a resumed Claude start: the fields that belong to a later writer are inherited from the row as
+// read under P, and only the pre-tab pick still current is marked failed. The second return reports that the failed pick
+// was committed and may be settled out of the switch book.
+func (s *stateFile) startTerminal(ctx context.Context, id string, current func(string) string, at startPlace, v sessionState, resume *resumePick) (string, bool) {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	id = current(id)
 	previous, had := s.get(id)
+	var failed *recordwire.QueuedModel
+	if resume != nil {
+		// Inherit the current row's values at write time, not the snapshot read before the tab opened.
+		vFields := record.NewResumeFieldSet(&v.StartedAt, &v.Cwd, &v.PendingSwitch, &v.PendingHandoff,
+			&v.EngineHistory, &v.FreshFork, &v.PendingModel)
+		prevFields := record.NewResumeFieldSet(&previous.StartedAt, &previous.Cwd, &previous.PendingSwitch,
+			&previous.PendingHandoff, &previous.EngineHistory, &previous.FreshFork, &previous.PendingModel)
+		memoryPick := resume.memoryCurrent != nil
+		memoryCurrent := false
+		if memoryPick {
+			memoryCurrent = resume.memoryCurrent(id)
+		}
+		failed = record.ResumeInherit(vFields, prevFields, resume.pick, memoryPick, memoryCurrent, errQueuedModelGone.Error())
+		v.Ultracode = previous.Ultracode
+	}
+
 	v.Pane, v.OrcaTerminal, v.OrcaBackendWorkspace = at.pane, at.owner, at.backend
 	if ts := at.task; ts != nil {
 		v.TaskID, v.WorkspaceHost = ts.task, at.taskHost
@@ -634,7 +637,14 @@ func (s *stateFile) startTerminal(ctx context.Context, id string, current func(s
 	}
 	v.inheritCleared(at.cleared)
 	s.putPersistLocked(id, v)
-	return id
+
+	clear := false
+	if failed != nil {
+		if cur, ok := s.get(id); ok && cur.PendingModel == failed {
+			clear = true
+		}
+	}
+	return id, clear
 }
 
 // inheritCleared keeps the Agent's identity in Persona without copying conversational state or history.
@@ -650,33 +660,25 @@ func (v *sessionState) inheritCleared(p *sessionClearLaunch) {
 	v.ParentSessionID, v.ParentMachineID, v.SubagentOrigin = old.ParentSessionID, old.ParentMachineID, old.SubagentOrigin
 }
 
-// claudeStartFacts is what a Claude start settled before it had a tab. prev is the record a resume goes on from, zero for none;
-// queued is the model pick the stop ended.
+// claudeStartFacts is what a Claude start settled before it had a tab. resume is the pre-tab pick a resume goes on; nil
+// for an ordinary new start.
 type claudeStartFacts struct {
 	effort, mode, planThen, instructionFile, instructionChannel string
-	explicitMode, readonly, visitor, resumed, skipLiveReplies   bool
+	explicitMode, readonly, visitor, skipLiveReplies            bool
 	policy                                                      *recordwire.MCPPolicy
-	queued                                                      *recordwire.QueuedModel
-	prev                                                        sessionState
+	resume                                                      *resumePick
 }
 
-func (s *stateFile) startClaude(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd string, e modelExecution, c claudeStartFacts) {
+// startClaude records a Claude start and reports whether its captured pick was committed as failed and may be settled
+// in the switch book.
+func (s *stateFile) startClaude(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd string, e modelExecution, c claudeStartFacts) bool {
 	v := sessionState{ModelSource: e.Source, Launcher: launcher, ConfigDir: e.ConfigDir, Cwd: cwd, MCPPolicy: recordwire.CloneMCPPolicy(c.policy), StartedAt: time.Now().UTC(), Model: e.Model, ModelEffort: c.effort, ModelFingerprint: e.Fingerprint,
 		PlanThen: c.planThen, DispatchReadonly: c.readonly, SkipLiveReplies: c.skipLiveReplies, Visitor: c.visitor, AppMode: c.mode, AppModeExplicit: c.explicitMode, TaskInstructions: e.TaskInstructions, TaskInstructionFile: c.instructionFile, TaskInstructionChannel: c.instructionChannel}
-	if prev := c.prev; c.resumed {
+	if c.resume != nil {
 		v.ExternalResume = !s.ownsLaunch(id)
-		if !prev.StartedAt.IsZero() { // a branch (fork.go) has none: it starts now
-			v.StartedAt = prev.StartedAt
-		}
-		v.Cwd, v.Ultracode, v.PendingModel = keepSpaceCwd(prev.Cwd, cwd), prev.Ultracode, c.queued
-		// A switch to another launcher still waits for the next message (launcher_switch.go): a Resume on the launcher
-		// the agent ran on keeps it; the switch's own start leaves it for the switch to clear.
-		v.PendingSwitch = prev.PendingSwitch
-		v.EngineHistory = prev.EngineHistory   // the conversation's earlier stretches (engine_switch.go)
-		v.PendingHandoff = prev.PendingHandoff // still waiting for a message to go in front of (send.go)
-		v.FreshFork = prev.FreshFork           // a branch stays one until it has run (forkStarted), a failed start included
 	}
-	s.startTerminal(ctx, id, current, at, v)
+	_, clear := s.startTerminal(ctx, id, current, at, v, c.resume)
+	return clear
 }
 
 // codexStarted is what a Codex start and its waiting row say alike.
@@ -693,7 +695,7 @@ func (s *stateFile) startCodex(ctx context.Context, id string, current func(stri
 	if dedicated {
 		v.TaskInstructionChannel = "codex"
 	}
-	s.startTerminal(ctx, id, current, at, v)
+	s.startTerminal(ctx, id, current, at, v, nil)
 }
 
 // startCodexWait records the waiting row of a Codex opened with no message, for its thread to take.
@@ -707,16 +709,18 @@ func (s *stateFile) startCodexWait(id string, at startPlace, launcher, cwd, mode
 // startWorkAgent records a pi, Cursor or Antigravity start; mode is the one its flags started it in.
 func (s *stateFile) startWorkAgent(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd, model, effort, mode, title string, src modelhttp.Source) string {
 	v := sessionState{ModelSource: src, Launcher: launcher, Cwd: cwd, Model: model, ModelEffort: effort, AppMode: mode, StartTitle: title, StartedAt: time.Now().UTC()}
-	return s.startTerminal(ctx, id, current, at, v)
+	id, _ = s.startTerminal(ctx, id, current, at, v, nil)
+	return id
 }
 
 // startOtherAgent records a start the host found by itself. A resume stays in the space it was recorded in.
 func (s *stateFile) startOtherAgent(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd, model, effort string, resumed bool) string {
 	v := sessionState{Launcher: launcher, Cwd: cwd, Model: model, ModelEffort: effort, StartedAt: time.Now().UTC(), ExternalResume: resumed && !s.ownsLaunch(id)}
 	if previous, _ := s.get(id); resumed {
-		v.Cwd = keepSpaceCwd(previous.Cwd, cwd)
+		v.Cwd = record.KeepSpaceCwd(previous.Cwd, cwd)
 	}
-	return s.startTerminal(ctx, id, current, at, v)
+	id, _ = s.startTerminal(ctx, id, current, at, v, nil)
+	return id
 }
 
 // resumeCodex records what a Codex thread was resumed with, also when the start was not confirmed: it may be up by now.
@@ -985,12 +989,26 @@ func (s *stateFile) noteCodexGoalPause(id string, released bool, generation, dig
 	})
 }
 
-// restoreLaunch puts back what a start that failed to carry out a launcher switch wrote over (start writes a whole new
-// record before the agent is up): the launcher, model, directory (and whose start it is), start time and plan mode of
-// prev, the record as it was, with the rest as it is now (an ultracode observation made since stays), and no pending
-// switch: a failed switch is dropped (launcher_switch.go). launcher is the one to put back when there was no record
-// before (the start made one).
-func (s *stateFile) restoreLaunch(id string, prev sessionState, had bool, launcher string) {
+// launchRestoreOf captures the launch fields restored after a failed launcher or mode-restart switch. The MCP policy
+// and boundary constraints are copied here so later writes to the row's pointers cannot reach the captured credential.
+func launchRestoreOf(v sessionState) *record.LaunchRestore {
+	var policy *recordwire.MCPPolicy
+	if v.MCPPolicy != nil {
+		policy = recordwire.CloneMCPPolicy(v.MCPPolicy)
+	}
+	var boundaries *proto.BoundaryConstraints
+	if v.BoundaryConstraints != nil {
+		boundaries = v.BoundaryConstraints.Clone()
+	}
+	return record.NewLaunchRestore(v.Launcher, v.Cwd, v.StartedAt, v.Model, v.ModelFingerprint, v.ModelEffort, v.ModelSource,
+		v.PlanThen, v.EngineRuntime, policy, v.DispatchReadonly, boundaries, v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox)
+}
+
+// undoLaunchSwitch rolls back a failed launcher/mode-restart switch: the start overwrote the record and did not come up
+// on the requested launcher, so the listed launch fields of restore (the credential captured for this same id) are put
+// back onto the row as it is now, restrictions merge, and a failed switch is dropped (PendingSwitch nil). With no record
+// before the start, only the original launcher and cleared model/fingerprint are restored.
+func (s *stateFile) undoLaunchSwitch(id string, restore *record.LaunchRestore, had bool, launcher string) {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
@@ -999,27 +1017,21 @@ func (s *stateFile) restoreLaunch(id string, prev sessionState, had bool, launch
 		s.mu.Unlock()
 		return
 	}
-	if had {
-		prev.keepLaunchMetadata(v)
-		v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort = prev.Launcher, prev.Model, prev.ModelFingerprint, prev.ModelEffort
-		v.Cwd, v.StartedAt, v.PlanThen, v.EngineRuntime = prev.Cwd, prev.StartedAt, prev.PlanThen, prev.EngineRuntime
-		v.DispatchReadonly = v.DispatchReadonly || prev.DispatchReadonly
-		v.BoundaryConstraints = proto.MergeBoundaryConstraints(v.BoundaryConstraints, prev.BoundaryConstraints)
-		record.MergeReadonlyBinding(&v.EnforceReadonlyRuntime, &v.EnforceReadonlyOSSandbox, prev.EnforceReadonlyRuntime, prev.EnforceReadonlyOSSandbox)
-		v.MCPPolicy = recordwire.CloneMCPPolicy(prev.MCPPolicy)
-	} else {
-		v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort = launcher, "", "", ""
-	}
-	v.PendingSwitch = nil
+	record.RestoreLaunchFields(restore, had, launcher,
+		&v.Launcher, &v.Cwd, &v.StartedAt, &v.Model, &v.ModelFingerprint, &v.ModelEffort,
+		&v.PlanThen, &v.EngineRuntime, &v.MCPPolicy, &v.DispatchReadonly, &v.BoundaryConstraints,
+		&v.EnforceReadonlyRuntime, &v.EnforceReadonlyOSSandbox, &v.PendingSwitch)
 	s.storeAndUnlock(id, v)
 }
 
-// adoptSwitch takes v, what a launcher switch carried out on another Node wrote of session id (switch_share.go), and
-// writes it through this Node's hub: the fields the switch owns (launcher, model, directory and the engine runtime whose
-// start it is, start time, plan mode, pane, pending switch, the conversation's earlier stretches and a handoff waiting
-// for the next message) over this Node's record, the rest of it as this Node has it (an ultracode observation the new
-// claude's hooks made on this connection); v whole when there is no record.
-func (s *stateFile) adoptSwitch(id string, v sessionState) {
+// adoptSwitch takes the immutable handoff of what a launcher switch carried out on another connection wrote of session
+// id (switch_share.go), and writes it through this connection's hub: the fields the switch owns (launcher, model,
+// directory and the engine runtime whose start it is, start time, plan mode, pane, pending switch, the conversation's
+// earlier stretches and a handoff waiting for the next message) over this connection's record, the rest of it as this
+// connection has it (an ultracode observation the new claude's hooks made on this connection); the whole copy when there
+// is no record.
+func (s *stateFile) adoptSwitch(id string, handoff switchHandoff) {
+	v := handoff.record
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
@@ -1029,21 +1041,21 @@ func (s *stateFile) adoptSwitch(id string, v sessionState) {
 	}
 	if cur, ok := s.Sessions[id]; ok {
 		v.keepLaunchMetadata(cur)
-		cur.ModelSource = v.ModelSource
-		cur.Launcher, cur.Model, cur.ModelFingerprint, cur.ModelEffort = v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort
-		cur.Cwd, cur.StartedAt, cur.PlanThen, cur.Pane, cur.PendingSwitch = v.Cwd, v.StartedAt, v.PlanThen, v.Pane, v.PendingSwitch
-		cur.DispatchReadonly, cur.BoundaryConstraints = cur.DispatchReadonly || v.DispatchReadonly, proto.MergeBoundaryConstraints(cur.BoundaryConstraints, v.BoundaryConstraints)
-		record.MergeReadonlyBinding(&cur.EnforceReadonlyRuntime, &cur.EnforceReadonlyOSSandbox, v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox)
-		cur.PendingModel = v.PendingModel
-		cur.EngineHistory, cur.PendingHandoff = v.EngineHistory, v.PendingHandoff // a switch to another engine (engine_switch.go)
-		cur.MCPPolicy = recordwire.CloneMCPPolicy(v.MCPPolicy)
-		cur.EngineRuntime = v.EngineRuntime
-		cur.RemoteAgent, cur.Visitor = cur.RemoteAgent || v.RemoteAgent, cur.Visitor || v.Visitor
+		curFields := record.NewSwitchFieldSet(
+			&cur.ModelSource, &cur.Launcher, &cur.Model, &cur.ModelFingerprint, &cur.ModelEffort,
+			&cur.Cwd, &cur.PlanThen, &cur.Pane, &cur.EngineRuntime, &cur.StartedAt, &cur.PendingSwitch,
+			&cur.DispatchReadonly, &cur.BoundaryConstraints, &cur.EnforceReadonlyRuntime,
+			&cur.EnforceReadonlyOSSandbox, &cur.PendingModel, &cur.EngineHistory, &cur.PendingHandoff,
+			&cur.MCPPolicy, &cur.RemoteAgent, &cur.Visitor, &cur.ContentTaint, &cur.contentTaintCleared)
+		inFields := record.NewSwitchFieldSet(
+			&v.ModelSource, &v.Launcher, &v.Model, &v.ModelFingerprint, &v.ModelEffort,
+			&v.Cwd, &v.PlanThen, &v.Pane, &v.EngineRuntime, &v.StartedAt, &v.PendingSwitch,
+			&v.DispatchReadonly, &v.BoundaryConstraints, &v.EnforceReadonlyRuntime,
+			&v.EnforceReadonlyOSSandbox, &v.PendingModel, &v.EngineHistory, &v.PendingHandoff,
+			&v.MCPPolicy, &v.RemoteAgent, &v.Visitor, &v.ContentTaint, &v.contentTaintCleared)
+		record.MergeSwitchFields(curFields, inFields)
 		if len(v.SegmentInputs) > 0 {
 			cur.SegmentInputs = assistant.Merge(cur.SegmentInputs, v.SegmentInputs)
-		}
-		if v.ContentTaint.Active() {
-			cur.ContentTaint, cur.contentTaintCleared = proto.MergeContentTaint(cur.ContentTaint, v.ContentTaint), false
 		}
 		v = cur
 	}
@@ -1167,20 +1179,16 @@ func (s *stateFile) updateRecordLocked(id string, initial *sessionState, change 
 	return s.storeLocked(id, v), s.persist, true
 }
 
-// putBack puts session id's record back as it was (prev) before a start that did not come up wrote over it: a switch
-// to the other engine resuming the conversation's earlier session (engine_switch.go). Without a record before (had
-// false), the one the start made keeps no history and no switch: it names nothing the list would leave out.
-func (s *stateFile) putBack(id string, prev sessionState, had bool) {
+// undoEngineSwitch rolls back an engine-switch or Clear Context failure. With a record before the start (had), the
+// original row copy is put back through the startup-replacement path; without one, history and pending switch are
+// cleared. The put-back window can cover a task, queued model or ultracode write made meanwhile; pre-existing behavior.
+func (s *stateFile) undoEngineSwitch(id string, restore switchHandoff, had bool) {
 	if had {
-		s.put(id, prev)
+		s.put(id, restore.record)
 		return
 	}
 	s.update(id, func(v *sessionState) bool {
-		if v.EngineHistory == nil && v.PendingSwitch == nil {
-			return false
-		}
-		v.EngineHistory, v.PendingSwitch = nil, nil
-		return true
+		return record.ClearEngineSwitchHistory(&v.EngineHistory, &v.PendingSwitch)
 	})
 }
 
@@ -1188,11 +1196,7 @@ func (s *stateFile) putBack(id string, prev sessionState, had bool) {
 // after a certainly failed start); unchanged stretches are skipped.
 func (s *stateFile) transferEngineHistory(id string, legs []proto.EngineLeg) {
 	s.update(id, func(v *sessionState) bool {
-		if proto.SameEngineHistory(v.EngineHistory, legs) {
-			return false
-		}
-		v.EngineHistory = slices.Clone(legs)
-		return true
+		return record.SetEngineHistory(&v.EngineHistory, legs)
 	})
 }
 
@@ -1200,17 +1204,9 @@ func (s *stateFile) transferEngineHistory(id string, legs []proto.EngineLeg) {
 func (s *stateFile) settleEngineSwitchTarget(c *engineCarry, id string) bool {
 	p := c.plan
 	return s.update(id, func(v *sessionState) bool {
-		v.EngineHistory, v.PendingSwitch = slices.Clone(c.legs), nil
-		v.DispatchReadonly = v.DispatchReadonly || c.prev.DispatchReadonly
-		v.BoundaryConstraints = proto.MergeBoundaryConstraints(v.BoundaryConstraints, c.prev.BoundaryConstraints)
-		if p.to == "codex" {
-			if c.ps.Model != "" && v.Model == "" {
-				v.Model = c.ps.Model // what a Resume of it runs (resumeOtherWith)
-			}
-			if v.ModelEffort == "" {
-				v.ModelEffort = p.fresh.Effort
-			}
-		}
+		record.SettleEngineSwitchTarget(&v.EngineHistory, &v.PendingSwitch, &v.DispatchReadonly,
+			&v.BoundaryConstraints, c.legs, c.prev.DispatchReadonly, c.prev.BoundaryConstraints)
+		v.Model, v.ModelEffort = modelswitch.CodexStartResumeModel(p.to, c.ps.Model, v.Model, v.ModelEffort, p.fresh.Effort)
 		return true
 	})
 }
@@ -1218,12 +1214,11 @@ func (s *stateFile) settleEngineSwitchTarget(c *engineCarry, id string) bool {
 // recordSwitchStart stores the switch-start row: directory/time, observed model pair/mode, and a parked resume's instructions/start time.
 func (s *stateFile) recordSwitchStart(c *engineCarry, id, cwd, model, effort, mode string, boundaries *proto.BoundaryConstraints, prev sessionState, hadPrev bool) {
 	p := c.plan
-	st := sessionState{Pane: p.a.PaneID, Launcher: c.ps.Launcher, Cwd: cwd, StartedAt: time.Now().UTC(), Model: model, ModelEffort: effort, EngineHistory: slices.Clone(c.legs), DispatchReadonly: c.prev.DispatchReadonly || prev.DispatchReadonly, BoundaryConstraints: boundaries, TaskInstructions: prev.TaskInstructions, TaskInstructionChannel: prev.TaskInstructionChannel}
-	if hadPrev && !prev.StartedAt.IsZero() {
-		st.StartedAt = prev.StartedAt
-	}
-	if mode == proto.ModePlan || mode == proto.ModeBypass {
-		st.AppMode = mode
+	startedAt := record.SwitchStartStartedAt(prev.StartedAt, hadPrev, time.Now().UTC())
+	appMode, explicit := record.SwitchStartAppMode(mode)
+	st := sessionState{Pane: p.a.PaneID, Launcher: c.ps.Launcher, Cwd: cwd, StartedAt: startedAt, Model: model, ModelEffort: effort, EngineHistory: slices.Clone(c.legs), DispatchReadonly: c.prev.DispatchReadonly || prev.DispatchReadonly, BoundaryConstraints: boundaries, TaskInstructions: prev.TaskInstructions, TaskInstructionChannel: prev.TaskInstructionChannel}
+	if explicit {
+		st.AppMode = appMode
 	}
 	s.put(id, st)
 }
@@ -1232,10 +1227,7 @@ func (s *stateFile) recordSwitchStart(c *engineCarry, id, cwd, model, effort, mo
 // while it still names the switch pane; the caller decides the session is still being yielded.
 func (s *stateFile) releaseEngineSession(id, pane string) {
 	s.update(id, func(v *sessionState) bool {
-		v.EngineHistory, v.PendingSwitch, v.PendingHandoff = nil, nil, nil
-		if v.Pane == pane {
-			v.Pane = "" // the pane is the new session's: a reload binds it to that one only
-		}
+		record.ReleaseEngineSession(&v.EngineHistory, &v.PendingSwitch, &v.PendingHandoff, &v.Pane, pane)
 		return true
 	})
 }
@@ -1272,15 +1264,12 @@ func (s *stateFile) holdHandoff(id string, h recordwire.Handoff) {
 // a nil claim clears whichever handoff is current. The pointer is the one stored at read time, so a record restored
 // from storage keeps the same identity within the loaded state.
 func (s *stateFile) consumeHandoff(id string, claim *handoffClaim) bool {
+	var claimed *recordwire.Handoff
+	if claim != nil {
+		claimed = claim.h
+	}
 	return s.update(id, func(v *sessionState) bool {
-		if v.PendingHandoff == nil {
-			return false
-		}
-		if claim != nil && v.PendingHandoff != claim.h {
-			return false
-		}
-		v.PendingHandoff = nil
-		return true
+		return record.ConsumeHandoff(&v.PendingHandoff, claimed)
 	})
 }
 

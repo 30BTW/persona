@@ -51,11 +51,6 @@ import (
 // apply_switch (switchSendWait, 8 minutes).
 const engineSwitchBudget = switchBudget + 30*time.Second
 
-// engineHistoryKey carries the conversation's earlier stretches into the start a switch makes (modelswitch.WithEngineHistory): the
-// start writes them on the new session's record (control.go, codex_start.go), so the list never shows the session
-// started and the one it continues as two rows.
-type engineHistoryKey struct{}
-
 // engineOwnLauncher is the launcher session id runs on with engine, and whether that is known: a Claude Code
 // session's as ownLauncher says, a Codex or Antigravity session's from its record (Persona started or resumed it);
 // else the engine's own name, not known.
@@ -231,7 +226,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 	var back modelExecution
 	modeNow := prev.AppMode // a Codex agent's mode is its record's
 	if from == "claude" {
-		r, back = n.resumeWith(id, sendOpts{}), n.ranExecution(id, prev)
+		r, back = n.resumeWith(id, sendOpts{}), n.ranExecution(id, launchRestoreOf(prev))
 		modeNow = r.mode
 	}
 	mode := secgate.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly)
@@ -483,7 +478,7 @@ func (n *Node) resumeParked(ctx context.Context, c *engineCarry, cwd, prompt str
 		err = n.resumeParkedCodex(ctx, c, prompt)
 	}
 	if err != nil && !maybeDelivered(err) {
-		n.state.putBack(p.parked, prev, had)
+		n.state.undoEngineSwitch(p.parked, switchHandoff{record: prev}, had)
 	}
 	return err
 }
@@ -631,10 +626,11 @@ func (n *Node) comeBack(ctx context.Context, c *engineCarry, shells []string, di
 	p := c.plan
 	sctx, cancel := switchStartCtx(ctx, p.a, p.h, p.ref, shells, dir, p.cwd)
 	defer cancel()
+	restore := launchRestoreOf(c.prev)
 	if p.from == "claude" {
-		n.state.restoreLaunch(c.id, c.prev, c.had, p.own)
+		n.state.undoLaunchSwitch(c.id, restore, c.had, p.own)
 		_, err := n.start(sctx, p.cwd, p.own, "", c.id, p.a.WorkspaceID, c.backMode, c.backEffort, "", "", "claude", c.back)
-		n.state.restoreLaunch(c.id, c.prev, c.had, p.own) // the start wrote a new record, whether it came up or not
+		n.state.undoLaunchSwitch(c.id, restore, c.had, p.own) // the start wrote a new record, whether it came up or not
 		return err
 	}
 	if p.from == agyAgent {
@@ -643,7 +639,7 @@ func (n *Node) comeBack(ctx context.Context, c *engineCarry, shells []string, di
 			return err
 		}
 		_, err = n.startWorkAgentWithResume(sctx, launch, p.cwd, p.own, agyAgent, c.prev.Model, c.prev.ModelEffort, c.prev.AppMode, "", p.a.WorkspaceID, "", c.agyConv)
-		n.state.restoreLaunch(c.id, c.prev, c.had, p.own)
+		n.state.undoLaunchSwitch(c.id, restore, c.had, p.own)
 		return err
 	}
 	launch, argv, err := n.codexResumeArgv(sctx, p.own, c.prev.AppMode, p.cwd, modelExecution{Model: c.prev.Model, Effort: c.prev.ModelEffort})
@@ -819,10 +815,6 @@ func (n *Node) codexHolds(path string) bool {
 	open, _ := n.codexOpenNow(path, true)
 	return open
 }
-
-// stretchGrace is how long after the conversation left a session that session's own last activity still counts as the
-// switch's (the agent quitting writes its transcript a moment after the first Ctrl+C).
-const stretchGrace = 2 * time.Minute
 
 // --- modelswitch compatibility aliases ---
 // Compact compatibility aliases for the engine/launcher rule core sunk into

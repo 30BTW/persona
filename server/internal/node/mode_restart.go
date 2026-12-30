@@ -10,8 +10,10 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -311,10 +313,6 @@ func (n *Node) reportModeRestart(id, mode, outcome, reason string) {
 	}
 	_ = n.peer.Notify(proto.EventModeRestart, proto.ModeRestartEvent{SessionID: id, Mode: mode, Outcome: outcome, Reason: reason})
 }
-
-// restartGoneError: the claude a restart was picked for is gone (restartGone), so it is dropped, not failed: why in
-// words for the log, and as a ModeRestartReason… code. It is the sink type the moved try body matches on.
-type restartGoneError = claude.RestartGoneError
 
 func (n *Node) agentProcessIn(id string, pass *claudeRound) (pid int, start string) {
 	if pid, start := n.hooks.Process(id); pid > 0 && processAlive(pid, start) {
@@ -746,13 +744,13 @@ func (p modePort) OwnLauncher(id string) (string, bool) { return p.n.ownLauncher
 
 func (p modePort) SwitchCwd(id string, a host.Agent) string { return p.n.switchCwd(id, a) }
 
-func (p modePort) StateGet(id string) (any, bool) {
+func (p modePort) StateGet(id string) (*record.LaunchRestore, bool) {
 	prev, had := p.n.state.get(id)
-	return prev, had
+	return launchRestoreOf(prev), had
 }
 
-func (p modePort) RanExecution(id string, prev any) any {
-	return p.n.ranExecution(id, prev.(sessionState))
+func (p modePort) RanExecution(id string, restore *record.LaunchRestore) modelswitch.Execution {
+	return p.n.ranExecution(id, restore).Execution
 }
 
 func (p modePort) ResumeWith(id string) (string, string) {
@@ -762,8 +760,8 @@ func (p modePort) ResumeWith(id string) (string, string) {
 
 func (p modePort) SwitchBusy(ctx context.Context, id string) string { return p.n.switchBusy(ctx, id) }
 
-func (p modePort) ClaudeStartSignInRefusal(ctx context.Context, launcher string, execution any) error {
-	return p.n.claudeStartSignInRefusal(ctx, launcher, execution.(modelExecution))
+func (p modePort) ClaudeStartSignInRefusal(ctx context.Context, launcher string, execution modelswitch.Execution) error {
+	return p.n.claudeStartSignInRefusal(ctx, launcher, modelExecution{Execution: execution})
 }
 
 func (p modePort) SwitchBegin(id string, row proto.Session) bool {
@@ -817,14 +815,14 @@ func (p modePort) SwitchStartCtx(ctx context.Context, a host.Agent, h host.Host,
 	return switchStartCtx(ctx, a, h, ref, shells, dir, cwd)
 }
 
-func (p modePort) Start(ctx context.Context, cwd, launcher, prompt, resume, workspaceID, mode, effort, tabName, newID, agentType string, execution any) (*proto.Session, error) {
-	return p.n.start(ctx, cwd, launcher, prompt, resume, workspaceID, mode, effort, tabName, newID, agentType, execution.(modelExecution))
+func (p modePort) Start(ctx context.Context, cwd, launcher, prompt, resume, workspaceID, mode, effort, tabName, newID, agentType string, execution modelswitch.Execution) (*proto.Session, error) {
+	return p.n.start(ctx, cwd, launcher, prompt, resume, workspaceID, mode, effort, tabName, newID, agentType, modelExecution{Execution: execution})
 }
 
 func (p modePort) NoteModes(id, mode, effort string) { p.n.noteModes(id, mode, effort) }
 
-func (p modePort) StateRestoreLaunch(id string, prev any, had bool, launcher string) {
-	p.n.state.restoreLaunch(id, prev.(sessionState), had, launcher)
+func (p modePort) StateRestoreLaunch(id string, prev *record.LaunchRestore, had bool, launcher string) {
+	p.n.state.undoLaunchSwitch(id, prev, had, launcher)
 }
 
 func (p modePort) ClearPane(ctx context.Context, id string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {

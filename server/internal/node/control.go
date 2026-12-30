@@ -641,6 +641,11 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly)
 	skipLive := secgate.SkipLiveRepliesForStart(execution.SkipLiveReplies, resume != "", hasPrev && prev.SkipLiveReplies)
 	spec.Display, spec.SkipLiveReplies = secgate.LiveRepliesPluginDir(n.dir, liveRepliesDir, hooks, n.live.off.Load(), skipLive, os.Stat), skipLive
+	// Capture the pick before the tab opens: a new pick queued while the tab opens must not be failed by this resume.
+	var resumePick *resumePick
+	if resume != "" {
+		resumePick = n.resumeSelection(id, prev.PendingModel)
+	}
 	effectiveMode, storedMode, planThen, resumeMode, explicitMode, acceptBypass := secgate.ResolveClaudeStart(mode, execution.PlanThen, enforceReadonly, resume == "", func() string {
 		return n.claudeGatewayDefaultMode(ctx, launcher, cwd, execution.ConfigDir, managed, managedHere)
 	}, proto.PermissionModes)
@@ -679,15 +684,9 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 
 	n.notePaneStart(launcher) // not in the agent sandbox unless a managed launcher (agentsandbox.go)
 	c := claudeStartFacts{effort: effort, mode: storedMode, planThen: planThen, instructionFile: instructionFile, instructionChannel: instructionChannel,
-		explicitMode: explicitMode, readonly: enforceReadonly, visitor: visitor, resumed: resume != "", skipLiveReplies: skipLive, policy: mcpPolicy, prev: prev}
-	if c.resumed {
-		if old := n.queuedModelOf(id); old != nil {
-			c.queued = old.Failed(errQueuedModelGone.Error())
-		}
-	}
-	n.state.startClaude(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, execution, c)
-	if c.queued != nil {
-		n.clearQueuedModelMemory(id)
+		explicitMode: explicitMode, readonly: enforceReadonly, visitor: visitor, skipLiveReplies: skipLive, policy: mcpPolicy, resume: resumePick}
+	if n.state.startClaude(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, execution, c) && resumePick != nil {
+		n.finishResumePick(id, resumePick.pick)
 	}
 	n.noteModes(id, storedMode, effort) // shown before the first prompt writes them down
 	// The fresh shell at rest first: a question its startup files ask would eat the typed line's head (#2570).
@@ -858,14 +857,6 @@ func (n *Node) resumeOutsideHealth(ctx context.Context, id string) bool {
 	return started
 }
 
-// keepSpaceCwd keeps a session record's folder inside its space when a resume names a directory outside that space (#12216).
-func keepSpaceCwd(prevCwd, cwd string) string {
-	if space := identity.SpaceAt(prevCwd); space != "" && identity.SpaceAt(cwd) != space {
-		return prevCwd
-	}
-	return cwd
-}
-
 // retypeStart types a start's line again into pane once its shell is at rest (settleShell), after leaving the
 // continuation prompt a cut quote left it at (Ctrl-C).
 func (n *Node) retypeStart(ctx context.Context, pane string, typed *typedStart) error {
@@ -905,7 +896,7 @@ func (n *Node) startTabFailed(ctx context.Context, launch host.Launcher, created
 	case errors.As(err, &stalled):
 		// The whole screen, as a dialog is read (screen.DialogLines): whoever remedies the start reads what stopped it
 		// (an unrecognized dialog's question and every choice), not only its last rows.
-		whole := stalledScreen(shown)
+		whole := screen.StalledScreen(shown)
 		return keep(refusal(proto.CodeAgentStartStalled, fmt.Sprintf("%v\n%s", err, whole), map[string]any{"screen": whole}))
 	case errors.As(err, &rejected):
 		n.closeFailedStartTab(ctx, launch, created, ws, id)
@@ -938,19 +929,6 @@ func (n *Node) closeFailedStartTab(ctx context.Context, launch host.Launcher, cr
 		return closed
 	}
 	return n.closeNewTab(ctx, launch, created, ws)
-}
-
-// stalledScreen is the last screen.DialogLines rows of a stalled start's pane, the blank rows under what it drew left
-// out (a tall pane's fresh screen is mostly blank rows below a dialog drawn from its top).
-func stalledScreen(shown string) string {
-	lines := strings.Split(strings.TrimRight(shown, "\n"), "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-	if len(lines) > screen.DialogLines {
-		lines = lines[len(lines)-screen.DialogLines:]
-	}
-	return strings.Join(lines, "\n")
 }
 
 // checkStart validates a start's arguments and returns the directory (~ expanded, home when empty) and launcher.

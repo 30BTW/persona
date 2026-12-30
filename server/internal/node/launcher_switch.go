@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -804,17 +805,11 @@ func (n *Node) liveBackground(path string, since time.Time) int {
 // last switched to from the app (model_switch.go's /model, kept for the node's lifetime), else the record's (prev; ""
 // lets --resume bring back the model the conversation last ran), and the mode a plan goes on in. Not the transcript's
 // model: a gateway may answer under another name than the id it takes.
-func (n *Node) ranExecution(id string, prev sessionState) modelExecution {
-	var picked string
-	n.mu.Lock()
-	if m, ok := n.modes[id]; ok && m.Model != nil {
-		picked = m.Model.Model
-	}
-	n.mu.Unlock()
+func (n *Node) ranExecution(id string, prev *record.LaunchRestore) modelExecution {
 	return modelExecution{Execution: modelswitch.RanExecution(modelswitch.SourceModel{
-		ModelSource: prev.ModelSource, Model: prev.Model, ModelFingerprint: prev.ModelFingerprint,
-		PlanThen: prev.PlanThen, DispatchReadonly: prev.DispatchReadonly,
-	}, picked)}
+		ModelSource: prev.ModelSource(), Model: prev.Model(), ModelFingerprint: prev.ModelFingerprint(),
+		PlanThen: prev.PlanThen(), DispatchReadonly: prev.DispatchReadonly(),
+	}, n.pickedModel(id))}
 }
 
 // markSwitching marks session id as having a switch carried out by a message, from before its checks until it ends
@@ -831,10 +826,6 @@ func (n *Node) restarting(id string) bool {
 	r := n.starts.get(id)
 	return r != nil && r.ended.IsZero()
 }
-
-// cdFirstKey marks a start that carries a switch out in a shell that is not in the conversation's folder: its typed
-// command changes there first (start, cdThen).
-type cdFirstKey struct{}
 
 // awaitSwitch waits, before the user's Resume of session id, for a message carrying out a launcher switch right now:
 // it quits the agent and starts it again in its terminal, listed as starting (applySwitch), maybe on the last
@@ -903,7 +894,7 @@ func (n *Node) applySwitch(ctx context.Context, id, pane string, ps proto.Pendin
 	}
 	prev, had := n.state.get(id)
 	r := n.resumeWith(id, sendOpts{}) // its modes
-	back := n.ranExecution(id, prev)
+	back := n.ranExecution(id, launchRestoreOf(prev))
 	// The last look before the first Ctrl+C: the checks took a while, and a turn may have started (a background task
 	// reporting back, a wakeup), a dialog come up or someone typed at the computer meanwhile.
 	if why := n.switchBusy(ctx, id); why != "" {
@@ -925,7 +916,7 @@ func (n *Node) applySwitch(ctx context.Context, id, pane string, ps proto.Pendin
 		n.logf("session %s: switch to launcher %s refused: another one is under way", id, ps.Launcher)
 		return "", false, switchUnderWay() // not typed into a pane that one is quitting and starting again (whether or not it ended since)
 	}
-	var serving switchEndpoint
+	var serving *Node
 	defer func() {
 		// last: what the switch wrote is written by then, here or by the Node serving now (the next connection's),
 		// whose list then shows the row on its launcher again
@@ -960,6 +951,7 @@ func (n *Node) applySwitch(ctx context.Context, id, pane string, ps proto.Pendin
 func (n *Node) carryOut(ctx context.Context, id, own string, ps proto.PendingSwitch, plan *switchPlan, mode, effort, backEffort string,
 	back modelExecution, backErr error, prev sessionState, had bool) (string, error) {
 	a, h, ref := plan.a, plan.h, plan.ref
+	restore := launchRestoreOf(prev)
 	n.logf("session %s: switching from launcher %s to %s (model %q) in %s", id, own, ps.Launcher, plan.forward.Model, a.PaneID)
 	shells, dir, err := n.quitForLauncherRestart(ctx, id, own, a, h, ref)
 	if err != nil {
@@ -975,13 +967,13 @@ func (n *Node) carryOut(ctx context.Context, id, own string, ps proto.PendingSwi
 		return s.PaneID, nil
 	}
 	n.logf("session %s: the agent did not come up on launcher %s: %v", id, ps.Launcher, startErr)
-	n.state.restoreLaunch(id, prev, had, own) // what the start wrote over: a Resume brings back the launcher it ran on
+	n.state.undoLaunchSwitch(id, restore, had, own) // what the start wrote over: a Resume brings back the launcher it ran on
 	err = backErr
 	if err == nil {
 		// What the start left in front (a claude stopped on a sign-in screen of the new launcher's directory) goes first.
 		if shells, dir, err = n.clearPane(ctx, id, a, h, ref); err == nil {
 			_, err = start(own, backEffort, back, shells, dir)
-			n.state.restoreLaunch(id, prev, had, own) // the start wrote a new record, whether it came up or not
+			n.state.undoLaunchSwitch(id, restore, had, own) // the start wrote a new record, whether it came up or not
 		}
 	}
 	if err != nil {

@@ -102,3 +102,18 @@ func holdsNewestCopy(copy, newest string) bool {
 	m, err := os.Stat(newest)
 	return err != nil || !m.ModTime().After(c.ModTime())
 }
+
+// CodexStartResumeModel fills the model and effort of a Codex switch target that has neither: the carried switch model
+// wins for the model, and the target's fresh effort fills the effort. Other engines keep the row's values unchanged.
+func CodexStartResumeModel(to, incomingModel, model, effort, freshEffort string) (string, string) {
+	if to != "codex" {
+		return model, effort
+	}
+	if incomingModel != "" && model == "" {
+		model = incomingModel
+	}
+	if effort == "" {
+		effort = freshEffort
+	}
+	return model, effort
+}

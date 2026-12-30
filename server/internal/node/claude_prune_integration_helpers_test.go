@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func pruneToolResult(uuid string) string {
@@ -79,4 +81,12 @@ func assertOverflowBackup(t *testing.T, path, original string) {
 	if got := readPruneFile(t, backup); got != original {
 		t.Fatal("the backup is not the complete original transcript")
 	}
+}
+
+func exitCode(n int) *proto.ToolOutcome {
+	status := proto.OutcomeOK
+	if n != 0 {
+		status = proto.OutcomeFailed
+	}
+	return &proto.ToolOutcome{Status: status, ExitCode: &n}
 }

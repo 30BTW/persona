@@ -44,7 +44,7 @@ func TestResolveDiscoveredClaudeEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := ConfiguredClaudeModelDefault(parsed, env, nil, []proto.AgentModel{{ID: "chosen", Efforts: []string{"low", "max"}}})
+	got, _ := ConfiguredClaudeModelDefault(parsed, nil, env, nil, []proto.AgentModel{{ID: "chosen", Efforts: []string{"low", "max"}}})
 	if got[0].DefaultEffort != "max" {
 		t.Fatalf("explicit settings env lost precedence: %+v", got)
 	}

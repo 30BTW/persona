@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -57,7 +58,7 @@ func typedClaudeSettings(raw map[string]any) modelswitch.ClaudeDefaultSettings {
 func TestConfiguredClaudeModelDefaultPreservesNativeAlias(t *testing.T) {
 	catalog := configuredDefaultCatalog()
 	before := slices.Clone(catalog)
-	got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "claude-fable-5-2[1m]", "effortLevel": "high"}), nil, nil, catalog)
+	got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "claude-fable-5-2[1m]", "effortLevel": "high"}), claude.SettingsEffortLevels(), nil, nil, catalog)
 	if got[0].Default || got[1].Default || !got[2].Default || got[2].DefaultEffort != "high" {
 		t.Fatalf("configured default: %+v", got)
 	}
@@ -86,7 +87,7 @@ func TestConfiguredClaudeModelDefaultLeavesUnknownOrAmbiguousDefaults(t *testing
 		{"duplicate IDs", map[string]any{"model": "same-model"}, []proto.AgentModel{{ID: "same-model", Default: true}, {ID: "same-model"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(test.settings), nil, nil, test.catalog); !reflect.DeepEqual(got, test.catalog) {
+			if got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(test.settings), claude.SettingsEffortLevels(), nil, nil, test.catalog); !reflect.DeepEqual(got, test.catalog) {
 				t.Fatalf("uncertain default changed: %+v", got)
 			}
 		})
@@ -95,7 +96,7 @@ func TestConfiguredClaudeModelDefaultLeavesUnknownOrAmbiguousDefaults(t *testing
 
 func TestConfiguredClaudeModelDefaultUsesUniqueResolvedAliasAndSupportedEffort(t *testing.T) {
 	catalog := []proto.AgentModel{{ID: "default", Resolved: "recommended", Default: true}, {ID: "chosen", Resolved: "configured-model", Efforts: []string{"low", "high"}, DefaultEffort: "low"}}
-	got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "configured-model", "effortLevel": "max"}), nil, nil, catalog)
+	got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "configured-model", "effortLevel": "max"}), claude.SettingsEffortLevels(), nil, nil, catalog)
 	if got[0].Default || !got[1].Default || got[1].DefaultEffort != "low" || got[1].Resolved != "configured-model" {
 		t.Fatalf("resolved alias/unsupported effort: %+v", got)
 	}
@@ -124,7 +125,7 @@ func TestConfiguredClaudeModelDefaultKeepsEffortPrecedence(t *testing.T) {
 				settings["env"] = map[string]any{"CLAUDE_CODE_EFFORT_LEVEL": tc.own}
 			}
 			env := map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": tc.inherited}
-			got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(settings), env, tc.args, catalog)
+			got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(settings), claude.SettingsEffortLevels(), env, tc.args, catalog)
 			if got[0].Default || !got[1].Default || got[1].DefaultEffort != tc.want {
 				t.Fatalf("effective default: %+v, want effort %s", got, tc.want)
 			}
@@ -147,14 +148,14 @@ func TestConfiguredClaudeModelDefaultKeepsHigherPriorityModels(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog := configuredDefaultCatalog()
-			got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "claude-fable-5-2[1m]"}), tc.env, tc.args, catalog)
+			got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "claude-fable-5-2[1m]"}), claude.SettingsEffortLevels(), tc.env, tc.args, catalog)
 			if !reflect.DeepEqual(got, catalog) {
 				t.Fatalf("a lower-priority setting replaced the native default: %+v", got)
 			}
 		})
 	}
 	// A command-line model wins over a competing environment model, as it does in the actual invocation.
-	got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "claude-fable-5-2[1m]"}),
+	got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(map[string]any{"model": "claude-fable-5-2[1m]"}), claude.SettingsEffortLevels(),
 		map[string]string{"ANTHROPIC_MODEL": "other"}, []string{"--model", "claude-fable-5-2[1m]"}, configuredDefaultCatalog())
 	if got[0].Default || !got[2].Default {
 		t.Fatalf("environment replaced the command-line model: %+v", got)
@@ -180,7 +181,7 @@ func TestConfiguredClaudeModelDefaultKeepsPerModelEffort(t *testing.T) {
 			catalog := []proto.AgentModel{{ID: "default", Default: true},
 				{ID: "chosen", Resolved: "claude-fable-5-2[1m]", Efforts: []string{"low", "high", "max"}, DefaultEffort: "low"}}
 			settings := map[string]any{"model": "chosen", "effortLevel": "high", "modelSettings": tc.perModel}
-			got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(settings), tc.env, tc.args, catalog)
+			got, _ := modelswitch.ConfiguredClaudeModelDefault(typedClaudeSettings(settings), claude.SettingsEffortLevels(), tc.env, tc.args, catalog)
 			if got[0].Default || !got[1].Default || got[1].DefaultEffort != tc.want {
 				t.Fatalf("per-model effort changed: %+v, want %s", got, tc.want)
 			}
@@ -280,7 +281,7 @@ func TestParseClaudeDefaultSettingsJSONToleratesNullEnvAndWrongTypedFields(t *te
 			{ID: "default", Default: true},
 			{ID: "chosen", Efforts: []string{"low", "high"}, DefaultEffort: "low"},
 		}
-		got, selected := modelswitch.ConfiguredClaudeModelDefault(parsed, inherited, nil, catalog)
+		got, selected := modelswitch.ConfiguredClaudeModelDefault(parsed, claude.SettingsEffortLevels(), inherited, nil, catalog)
 		if selected != 1 || !got[1].Default || got[1].DefaultEffort != "high" {
 			t.Fatalf("null env entry erased inherited effort: selected=%d got=%+v", selected, got)
 		}
@@ -327,7 +328,7 @@ func TestParseClaudeDefaultSettingsJSONToleratesNullEnvAndWrongTypedFields(t *te
 				if err != nil {
 					t.Fatalf("ParseClaudeDefaultSettingsJSON(%s): %v", tc.raw, err)
 				}
-				got, selected := modelswitch.ConfiguredClaudeModelDefault(parsed, nil, nil, catalog)
+				got, selected := modelswitch.ConfiguredClaudeModelDefault(parsed, claude.SettingsEffortLevels(), nil, nil, catalog)
 				if selected != 1 || !got[1].Default || got[1].ID != tc.wantModel || got[1].DefaultEffort != tc.wantEffort {
 					t.Fatalf("selected=%d got=%+v, want model=%s effort=%s", selected, got, tc.wantModel, tc.wantEffort)
 				}

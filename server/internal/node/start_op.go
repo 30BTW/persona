@@ -941,7 +941,7 @@ func (n *Node) reviewOwner() *Node {
 	if n.peer != nil && n.peer.Err() == nil {
 		return n
 	}
-	if next, ok := n.switches().serving().(*Node); ok && next.peer != nil && next.peer.Err() == nil {
+	if next := n.switches().serving(); next != nil && next.peer != nil && next.peer.Err() == nil {
 		return next
 	}
 	return nil

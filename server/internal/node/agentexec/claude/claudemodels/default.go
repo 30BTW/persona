@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/catalogsupport"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -37,7 +38,7 @@ func (c Catalog) settingsDefault(ctx context.Context, launcher, cwd string, mode
 	if !ok {
 		return models, nil
 	}
-	models, selected := modelswitch.ConfiguredClaudeModelDefault(settings, env, run.Args, models)
+	models, selected := modelswitch.ConfiguredClaudeModelDefault(settings, claude.SettingsEffortLevels(), env, run.Args, models)
 	if selected < 0 {
 		return models, nil
 	}

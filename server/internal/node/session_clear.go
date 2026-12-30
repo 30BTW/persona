@@ -164,7 +164,7 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 	}
 	prev, _ := n.state.get(id)
 	p := &sessionClearLaunch{id: id, launcher: launcher, engine: engine, previous: prev, title: cmp.Or(title, prev.InheritedTitle)}
-	p.execution = n.ranExecution(id, prev)
+	p.execution = n.ranExecution(id, launchRestoreOf(prev))
 	p.execution.TaskInstructions = prev.TaskInstructions
 	switch engine {
 	case "claude":
@@ -427,11 +427,11 @@ func (n *Node) restoreClearedSession(ctx context.Context, p *sessionClearLaunch,
 		}
 		_, err = n.startWorkAgentWithResume(ctx, launch, p.cwd, p.launcher, agyAgent, p.execution.Model,
 			p.execution.Effort, p.mode, "", a.WorkspaceID, "", p.agyConversation)
-		n.state.putBack(p.id, p.previous, p.previous.Launcher != "")
+		n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "")
 		return err
 	default:
 		_, err := n.startOnce(ctx, p.cwd, p.launcher, "", p.id, a.WorkspaceID, p.mode, p.effort, "", "", p.engine, p.execution)
-		n.state.putBack(p.id, p.previous, p.previous.Launcher != "")
+		n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "")
 		return err
 	}
 }

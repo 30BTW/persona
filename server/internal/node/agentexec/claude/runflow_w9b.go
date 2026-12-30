@@ -343,6 +343,16 @@ func (s SettingSpec) Options() []string { return s.options }
 // Default is the default value (nil when the account/plan decides).
 func (s SettingSpec) Default() any { return s.def }
 
+// SettingsEffortLevels are the values the setting catalog offers for effortLevel ("max" is not one of them).
+func SettingsEffortLevels() []string {
+	for _, spec := range SettingsCatalog() {
+		if spec.Key() == "effortLevel" {
+			return spec.Options()
+		}
+	}
+	return nil
+}
+
 // SettingsCatalog is the verbatim Claude setting catalog and default values. The Chinese title/detail strings are
 // product copy that must remain byte-identical to the node catalog.
 func SettingsCatalog() []SettingSpec {

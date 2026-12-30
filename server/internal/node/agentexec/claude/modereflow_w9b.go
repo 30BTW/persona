@@ -12,8 +12,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -79,20 +81,20 @@ type ModeReflowPort interface {
 	SwitchSession(ctx context.Context, id string, engine bool) (host.Agent, host.Host, host.PaneRef, error)
 	OwnLauncher(id string) (string, bool)
 	SwitchCwd(id string, a host.Agent) string
-	StateGet(id string) (prev any, had bool)
-	RanExecution(id string, prev any) any
+	StateGet(id string) (*record.LaunchRestore, bool)
+	RanExecution(id string, restore *record.LaunchRestore) modelswitch.Execution
 	ResumeWith(id string) (mode, effort string)
 	SwitchBusy(ctx context.Context, id string) string
-	ClaudeStartSignInRefusal(ctx context.Context, launcher string, execution any) error
+	ClaudeStartSignInRefusal(ctx context.Context, launcher string, execution modelswitch.Execution) error
 	SwitchBegin(id string, row proto.Session) bool
 	EndSwitch(id string)
 	SwitchBudget() time.Duration
 	QuitAgent(ctx context.Context, id, pane string) (bool, error)
 	ShellAfterQuit(ctx context.Context, id, engine string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error)
 	SwitchStartCtx(ctx context.Context, a host.Agent, h host.Host, ref host.PaneRef, shells []string, dir, cwd string) (context.Context, context.CancelFunc)
-	Start(ctx context.Context, cwd, launcher, prompt, resume, workspaceID, mode, effort, tabName, newID, agentType string, execution any) (*proto.Session, error)
+	Start(ctx context.Context, cwd, launcher, prompt, resume, workspaceID, mode, effort, tabName, newID, agentType string, execution modelswitch.Execution) (*proto.Session, error)
 	NoteModes(id, mode, effort string)
-	StateRestoreLaunch(id string, prev any, had bool, launcher string)
+	StateRestoreLaunch(id string, prev *record.LaunchRestore, had bool, launcher string)
 	ClearPane(ctx context.Context, id string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error)
 	Refusal(code, message string) error
 	SwitchUnsupported(message string) error

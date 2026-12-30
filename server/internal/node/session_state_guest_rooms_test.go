@@ -44,14 +44,14 @@ func TestHasGuestRoomIDFollowsEveryWrite(t *testing.T) {
 		t.Fatal("after update: room-a2 not found")
 	}
 
-	// setUltracode / restoreLaunch keep the room: the lookup returns the record as it is now.
+	// setUltracode / undoLaunchSwitch keep the room: the lookup returns the record as it is now.
 	s.setUltracode("agy-a", ultracodeRecord{})
 	if v, ok := live("room-a2"); !ok || v.Ultracode == nil {
 		t.Fatalf("after setUltracode: hasGuestRoomID(room-a2) = %+v, %v; want the record with its ultracode", v, ok)
 	}
-	s.restoreLaunch("agy-a", sessionState{}, false, "agy-other")
+	s.undoLaunchSwitch("agy-a", launchRestoreOf(sessionState{}), false, "agy-other")
 	if v, ok := live("room-a2"); !ok || v.Launcher != "agy-other" {
-		t.Fatalf("after restoreLaunch: hasGuestRoomID(room-a2) = %+v, %v", v, ok)
+		t.Fatalf("after undoLaunchSwitch: hasGuestRoomID(room-a2) = %+v, %v", v, ok)
 	}
 
 	// updateOrCreate, adoptSwitch and merge: new records with a room.
@@ -59,7 +59,7 @@ func TestHasGuestRoomIDFollowsEveryWrite(t *testing.T) {
 		v.GuestRoomID = "room-b"
 		return true
 	})
-	s.adoptSwitch("agy-c", sessionState{Launcher: agyAgent, Cwd: "/tmp/c", GuestRoomID: "room-c"})
+	s.adoptSwitch("agy-c", switchHandoff{record: sessionState{Launcher: agyAgent, Cwd: "/tmp/c", GuestRoomID: "room-c"}})
 	s.merge(map[string]sessionState{"agy-d": {Launcher: agyAgent, Cwd: "/tmp/d", StartedAt: time.Now(), GuestRoomID: "room-d"}})
 	for _, room := range []string{"room-b", "room-c", "room-d"} {
 		if _, ok := live(room); !ok {

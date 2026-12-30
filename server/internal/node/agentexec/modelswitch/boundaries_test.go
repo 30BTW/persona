@@ -424,7 +424,7 @@ func TestDefaultSettingsTrimmedOverrideDanglingFlagsAndEmptyHome(t *testing.T) {
 
 	// Whitespace-padded settings.Env["ANTHROPIC_MODEL"] must agree with ClaudeSettingsModel instead of self-rejecting.
 	got, selected := ConfiguredClaudeModelDefault(
-		ClaudeDefaultSettings{Env: map[string]string{"ANTHROPIC_MODEL": " chosen "}},
+		ClaudeDefaultSettings{Env: map[string]string{"ANTHROPIC_MODEL": " chosen "}}, nil,
 		nil, nil, catalog,
 	)
 	if selected != 1 || !got[1].Default {
@@ -433,7 +433,7 @@ func TestDefaultSettingsTrimmedOverrideDanglingFlagsAndEmptyHome(t *testing.T) {
 
 	// Whitespace-only env value must not act as a competing override.
 	got, selected = ConfiguredClaudeModelDefault(
-		ClaudeDefaultSettings{Model: "chosen", Env: map[string]string{"ANTHROPIC_MODEL": "   "}},
+		ClaudeDefaultSettings{Model: "chosen", Env: map[string]string{"ANTHROPIC_MODEL": "   "}}, nil,
 		nil, nil, catalog,
 	)
 	if selected != 1 || !got[1].Default {

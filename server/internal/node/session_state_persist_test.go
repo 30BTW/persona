@@ -5,9 +5,11 @@ package node
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -47,8 +49,8 @@ func TestStatePersistenceSerializesOlderWritesBeforeSwitches(t *testing.T) {
 		{name: "update", writeOlder: func(s *stateFile) {
 			s.update(id, func(v *sessionState) bool { v.AppMode = "older-mode"; return true })
 		}},
-		{name: "adoptSwitch", writeOlder: func(s *stateFile) { s.adoptSwitch(id, older) }},
-		{name: "restoreLaunch", writeOlder: func(s *stateFile) { s.restoreLaunch(id, older, true, "") }},
+		{name: "adoptSwitch", writeOlder: func(s *stateFile) { s.adoptSwitch(id, switchHandoff{record: older}) }},
+		{name: "undoLaunchSwitch", writeOlder: func(s *stateFile) { s.undoLaunchSwitch(id, launchRestoreOf(older), true, "") }},
 		{name: "setUltracode", writeOlder: func(s *stateFile) {
 			s.setUltracode(id, ultracodeRecord{Since: started, Value: ultraBool(true), At: started})
 		}},
@@ -85,7 +87,7 @@ func TestStatePersistenceSerializesOlderWritesBeforeSwitches(t *testing.T) {
 			secondDone := make(chan struct{})
 			go func() {
 				close(secondCalling)
-				s.adoptSwitch(id, newer)
+				s.adoptSwitch(id, switchHandoff{record: newer})
 				close(secondDone)
 			}()
 			<-secondCalling
@@ -194,8 +196,8 @@ func TestStatePersistenceOrdersActualRPCNotifications(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
-	n.state.adoptSwitch(id, sessionState{Launcher: "codex", Model: "gpt-5.3-codex", Cwd: "/private/tmp",
-		StartedAt: old.StartedAt.Add(time.Minute)})
+	n.state.adoptSwitch(id, switchHandoff{record: sessionState{Launcher: "codex", Model: "gpt-5.3-codex", Cwd: "/private/tmp",
+		StartedAt: old.StartedAt.Add(time.Minute)}})
 	<-oldDone
 	current, _ := n.state.get(id)
 	if current.Launcher != "codex" {
@@ -207,6 +209,293 @@ func TestStatePersistenceOrdersActualRPCNotifications(t *testing.T) {
 	}
 	if puts[1].Launcher != current.Launcher {
 		t.Fatalf("wire leaves durable launcher %q; memory has %q", puts[1].Launcher, current.Launcher)
+	}
+}
+
+// TestClaudeResumeKeepsInterveningChanges covers the three interleavings of a resumed Claude start with a pick or an
+// ultracode dismissal written meanwhile, in one table with a shared fixture. One row goes through the real Claude start
+// entry and blocks inside host tab creation; the others drive the record lock and the blocked persistence commit. The
+// field/identity rules themselves are tested in sessionexec/record.
+func TestClaudeResumeKeepsInterveningChanges(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000031"
+	at := startPlace{pane: "w1:p1"}
+	base := time.Unix(100, 0).UTC()
+	pick := func(add time.Duration, model string) *recordwire.QueuedModel {
+		return &recordwire.QueuedModel{QueuedModel: proto.QueuedModel{Model: model, At: base.Add(add)}}
+	}
+	seedRow := func(n *Node, model *recordwire.QueuedModel) {
+		n.state.Sessions[id] = sessionState{Launcher: "claude", Cwd: "/w", StartedAt: base, DispatchReadonly: true, PendingModel: model}
+	}
+	// persistRow checks the start write equals the in-memory row at commit time and captures it.
+	persistRow := func(s *stateFile, captured *sessionState) {
+		s.persist = func(wantID string, v sessionState) {
+			if wantID != id {
+				return
+			}
+			if cur, ok := s.get(wantID); !ok || !reflect.DeepEqual(v, cur) {
+				t.Errorf("the start write %+v differs from the in-memory row %+v", v, cur)
+			}
+			*captured = v
+		}
+	}
+	startClaude := func(n *Node, p *resumePick) bool {
+		return n.state.startClaude(t.Context(), id, func(string) string { return id }, at,
+			"claude", "/w", modelExecution{Model: "claude"}, claudeStartFacts{readonly: true, resume: p})
+	}
+	bookWith := func(n *Node, model *recordwire.QueuedModel) *switchShare {
+		sh := n.switches()
+		sh.mu.Lock()
+		if sh.queuedModels == nil {
+			sh.queuedModels = map[string]*recordwire.QueuedModel{}
+		}
+		if model != nil {
+			sh.queuedModels[id] = model
+		}
+		sh.mu.Unlock()
+		return sh
+	}
+
+	tests := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{"duringNewTab/realEntry", func(t *testing.T) {
+			// The real Claude start entry blocks inside the host's tab creation while the selection is changed and the
+			// ultracode prompt dismissed; the pre-tab capture must win on release.
+			n, f, home := herdrNode(t)
+			if err := n.writeClaudeConfig(); err != nil {
+				t.Fatal(err)
+			}
+			withLoginShellConfigDir(t, "", true)
+			withShellLaunchers(t)
+			cwd := mkdir(t, filepath.Join(home, "proj"))
+			writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
+				`{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"hi"},"uuid":"u1"}`)
+			f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+			f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"foreground_processes": []any{}}})
+			s := n.state
+			s.Sessions[sidA] = sessionState{Launcher: "claude", Cwd: cwd, StartedAt: base,
+				PendingModel: pick(time.Second, "opus"), DispatchReadonly: true}
+			f.reply("workspace.list", map[string]any{"workspaces": []any{}})
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var enterOnce sync.Once
+			f.handle("workspace.create", func(map[string]any) any {
+				enterOnce.Do(func() { close(entered) })
+				<-release
+				return map[string]any{
+					"workspace": map[string]any{"workspace_id": "w7"},
+					"tab":       map[string]any{"tab_id": "w7:t1"},
+					"root_pane": map[string]any{"pane_id": "w7:p1"},
+				}
+			})
+			var mu sync.Mutex
+			released := false
+			written := make(chan sessionState, 1)
+			var firstOnce sync.Once
+			s.persist = func(wantID string, v sessionState) {
+				if wantID != sidA {
+					return
+				}
+				mu.Lock()
+				open := released
+				mu.Unlock()
+				if !open {
+					return
+				}
+				firstOnce.Do(func() {
+					if cur, ok := s.get(wantID); !ok || !reflect.DeepEqual(v, cur) {
+						t.Errorf("the start write %+v differs from the in-memory row %+v", v, cur)
+					}
+					written <- v
+				})
+			}
+			startCtx, cancelStart := context.WithCancel(t.Context())
+			defer cancelStart()
+			reqDone := make(chan error, 1)
+			go func() {
+				launch, err := n.launcherFor(n.startKind(startCtx))
+				if err != nil {
+					reqDone <- err
+					return
+				}
+				_, err = n.claudeOwner("claude").Start(&claudeStartRequest{
+					Ctx: startCtx, Cwd: cwd, Launcher: "claude", Resume: sidA,
+					ResumeWithTranscript: true, Launch: launch,
+					Execution: modelExecution{Model: "claude"},
+				})
+				reqDone <- err
+			}()
+			select {
+			case <-entered:
+			case err := <-reqDone:
+				t.Fatalf("the start returned before tab creation: %v", err)
+			case <-time.After(5 * time.Second):
+				select {
+				case err := <-reqDone:
+					t.Fatalf("the start did not reach tab creation: %v", err)
+				default:
+					t.Fatal("the start did not reach tab creation")
+				}
+			}
+			b := pick(2*time.Second, "opus")
+			if !s.queueModel(sidA, b) {
+				t.Fatal("queue replacement failed")
+			}
+			if !s.setUltracode(sidA, ultracodeRecord{Since: base, Value: ultraBool(true), LostDismissed: true}) {
+				t.Fatal("ultracode dismiss failed")
+			}
+			mu.Lock()
+			released = true
+			mu.Unlock()
+			close(release)
+			var row sessionState
+			select {
+			case row = <-written:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the start did not write its record after tab creation")
+			}
+			cancelStart()
+			select {
+			case err := <-reqDone:
+				if err != nil {
+					t.Logf("the start ended after the record write: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				// The start may still be in shell readiness against the fake host; the record write under test is done.
+			}
+			if row.PendingModel != b || row.PendingModel.Error != "" {
+				t.Fatalf("the newer instance was failed or replaced: %+v", row.PendingModel)
+			}
+			if row.Ultracode == nil || !row.Ultracode.LostDismissed || row.Ultracode.LostAt != nil {
+				t.Fatalf("the dismissed prompt was revived: %+v", row.Ultracode)
+			}
+			if !row.DispatchReadonly {
+				t.Fatal("the read-only permission was weakened")
+			}
+		}},
+		{"waitingForRecordWrite/replaced", func(t *testing.T) {
+			n, _ := testNode(t)
+			a := pick(time.Second, "opus")
+			sh := bookWith(n, a)
+			p := n.resumeSelection(id, nil)
+			b := pick(2*time.Second, "opus")
+			sh.mu.Lock()
+			sh.queuedModels[id] = b // book changes before the record lock is taken
+			sh.mu.Unlock()
+			var sent sessionState
+			persistRow(n.state, &sent)
+			clear := startClaude(n, p)
+			got, ok := n.state.get(id)
+			if !ok {
+				t.Fatal("the memory pick start created no row")
+			}
+			if got.PendingModel != nil {
+				t.Fatalf("the stored pick was written: %+v", got.PendingModel)
+			}
+			sh.mu.Lock()
+			mem := sh.queuedModels[id]
+			sh.mu.Unlock()
+			if mem != b || mem.Error != "" {
+				t.Fatalf("the shared book kept %p, want the newer pointer %p", mem, b)
+			}
+			if clear {
+				n.finishResumePick(id, a)
+			}
+		}},
+		{"waitingForRecordWrite/cancelled", func(t *testing.T) {
+			n, _ := testNode(t)
+			sh := bookWith(n, pick(time.Second, "opus"))
+			p := n.resumeSelection(id, nil)
+			sh.mu.Lock()
+			delete(sh.queuedModels, id) // book changes before the record lock is taken
+			sh.mu.Unlock()
+			var sent sessionState
+			persistRow(n.state, &sent)
+			startClaude(n, p)
+			got, ok := n.state.get(id)
+			if !ok || got.PendingModel != nil {
+				t.Fatalf("cancellation not inherited: ok=%v model=%+v", ok, got.PendingModel)
+			}
+			sh.mu.Lock()
+			mem := sh.queuedModels[id]
+			sh.mu.Unlock()
+			if mem != nil {
+				t.Fatalf("the cancelled memory pick stayed: %+v", mem)
+			}
+		}},
+		{"waitingForRecordWrite/unchanged", func(t *testing.T) {
+			n, _ := testNode(t)
+			a := pick(time.Second, "opus")
+			sh := bookWith(n, a)
+			p := n.resumeSelection(id, nil)
+			var sent sessionState
+			persistRow(n.state, &sent)
+			clear := startClaude(n, p)
+			got, ok := n.state.get(id)
+			if !ok || got.PendingModel == nil || got.PendingModel.Error == "" {
+				t.Fatalf("the captured memory pick was not failed: ok=%v %+v", ok, got.PendingModel)
+			}
+			if !clear {
+				t.Fatal("the committed failed pick should report as clearable")
+			}
+			n.finishResumePick(id, a)
+			sh.mu.Lock()
+			left := sh.queuedModels[id]
+			sh.mu.Unlock()
+			if left != nil {
+				t.Fatal("the settled memory pick was not removed")
+			}
+		}},
+		{"afterRecordCommit", func(t *testing.T) {
+			n, _ := testNode(t)
+			a := pick(time.Second, "opus")
+			seedRow(n, a)
+			p := n.resumeSelection(id, a)
+			committed := make(chan struct{})
+			release := make(chan struct{})
+			var sent sessionState
+			n.state.persist = func(_ string, v sessionState) {
+				sent = v
+				close(committed)
+				<-release
+			}
+			done := make(chan bool, 1)
+			go func() { done <- startClaude(n, p) }()
+			<-committed
+			other, _ := testNode(t)
+			other.share.Store(n.switches())
+			sh := n.switches()
+			b := pick(2*time.Second, "opus")
+			other.putQueuedModel(id, b) // the other connection writes through the shared switch book
+			sh.mu.Lock()
+			if sh.modelRetries == nil {
+				sh.modelRetries = map[string]queuedModelRetry{}
+			}
+			sh.modelRetries[id] = queuedModelRetry{at: b.At, status: proto.StatusIdle}
+			sh.mu.Unlock()
+			close(release)
+			clear := <-done
+			if sent.PendingModel == nil || sent.PendingModel.Error == "" || sent.PendingModel.Model != "opus" {
+				t.Fatalf("the commit write did not carry only the captured failed pick: %+v", sent.PendingModel)
+			}
+			if cur, ok := n.state.get(id); !ok || !reflect.DeepEqual(sent, cur) {
+				t.Fatalf("the commit write %+v differs from the in-memory row %+v", sent, cur)
+			}
+			if !clear {
+				t.Fatal("the committed failed pick should report as clearable")
+			}
+			n.finishResumePick(id, a) // late cleanup must leave the newer instance and its retry
+			if sh.queuedModels[id] != b {
+				t.Fatalf("the newer memory pick was removed: %+v", sh.queuedModels[id])
+			}
+			if retry, ok := sh.modelRetries[id]; !ok || retry.at != b.At {
+				t.Fatalf("the newer retry was removed: %+v", sh.modelRetries[id])
+			}
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, tc.run)
 	}
 }
 
@@ -222,14 +511,14 @@ func TestStatePersistenceSendsPendingRestrictions(t *testing.T) {
 		want  *proto.BoundaryConstraints
 	}{
 		"put":               {func(s *stateFile) { s.put(id, row) }, pending},
-		"put back":          {func(s *stateFile) { s.putBack(id, row, true) }, pending},
-		"restore":           {func(s *stateFile) { s.Sessions[id] = row; s.restoreLaunch(id, row, true, "") }, pending},
+		"put back":          {func(s *stateFile) { s.undoEngineSwitch(id, switchHandoff{record: row}, true) }, pending},
+		"restore":           {func(s *stateFile) { s.Sessions[id] = row; s.undoLaunchSwitch(id, launchRestoreOf(row), true, "") }, pending},
 		"create":            {func(s *stateFile) { s.updateOrCreate(id, row, func(*sessionState) bool { return true }) }, pending},
 		"load":              {func(s *stateFile) { s.merge(map[string]sessionState{id: row}) }, pending},
 		"load over record":  {func(s *stateFile) { s.Sessions[id] = row; s.merge(map[string]sessionState{id: row}) }, pending},
-		"switch, no record": {func(s *stateFile) { s.adoptSwitch(id, row) }, pending},
-		"switch":            {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, switched) }, both},
-		"switch without":    {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, row) }, pending},
+		"switch, no record": {func(s *stateFile) { s.adoptSwitch(id, switchHandoff{record: row}) }, pending},
+		"switch":            {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, switchHandoff{record: switched}) }, both},
+		"switch without":    {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, switchHandoff{record: row}) }, pending},
 		"revoke":            {func(s *stateFile) { s.revokeGuest(id, guestMeeting) }, pending},
 		"delete":            {func(s *stateFile) { s.reserveGuestRoom(id, "room"); s.delete(id) }, pending},
 	} {
@@ -301,10 +590,12 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 		return acceptedStart{launcher: "agy", remote: v.RemoteAgent, dispatch: v.DispatchReadonly, runtime: v.EnforceReadonlyRuntime, sandbox: v.EnforceReadonlyOSSandbox}
 	}
 	writes := map[string]func(s *stateFile, id, other string, v sessionState){
-		"load":     func(s *stateFile, id, _ string, v sessionState) { s.merge(map[string]sessionState{id: v}) },
-		"put":      func(s *stateFile, id, _ string, v sessionState) { s.put(id, v) },
-		"put back": func(s *stateFile, id, _ string, v sessionState) { s.putBack(id, v, v.Visitor) },
-		"start":    func(s *stateFile, id, _ string, v sessionState) { s.acceptStart(id, startOf(v), "", "") },
+		"load": func(s *stateFile, id, _ string, v sessionState) { s.merge(map[string]sessionState{id: v}) },
+		"put":  func(s *stateFile, id, _ string, v sessionState) { s.put(id, v) },
+		"put back": func(s *stateFile, id, _ string, v sessionState) {
+			s.undoEngineSwitch(id, switchHandoff{record: v}, v.Visitor)
+		},
+		"start": func(s *stateFile, id, _ string, v sessionState) { s.acceptStart(id, startOf(v), "", "") },
 		"agy start": func(s *stateFile, id, _ string, v sessionState) {
 			s.acceptAgyStart(id, startOf(v), "", false, false, modelhttp.Source{}, v.Visitor)
 		},
@@ -314,12 +605,14 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 		"assistant": func(s *stateFile, id, _ string, v sessionState) {
 			s.acceptReadonlyAssistant(id, startOf(v), true, "", false)
 		},
-		"claim":           func(s *stateFile, id, _ string, _ sessionState) { s.claimVisitorThread(id, "/w", "codex") },
-		"boundary":        func(s *stateFile, id, _ string, v sessionState) { s.setBoundaryConstraints(id, v.BoundaryConstraints) },
-		"ultracode":       func(s *stateFile, id, _ string, _ sessionState) { s.setUltracode(id, ultracodeRecord{}) },
-		"adopt":           func(s *stateFile, id, _ string, v sessionState) { s.adoptSwitch(id, v) },
-		"restore":         func(s *stateFile, id, _ string, v sessionState) { s.restoreLaunch(id, v, true, "") },
-		"restore no past": func(s *stateFile, id, _ string, v sessionState) { s.restoreLaunch(id, v, false, "claude") },
+		"claim":     func(s *stateFile, id, _ string, _ sessionState) { s.claimVisitorThread(id, "/w", "codex") },
+		"boundary":  func(s *stateFile, id, _ string, v sessionState) { s.setBoundaryConstraints(id, v.BoundaryConstraints) },
+		"ultracode": func(s *stateFile, id, _ string, _ sessionState) { s.setUltracode(id, ultracodeRecord{}) },
+		"adopt":     func(s *stateFile, id, _ string, v sessionState) { s.adoptSwitch(id, switchHandoff{record: v}) },
+		"restore":   func(s *stateFile, id, _ string, v sessionState) { s.undoLaunchSwitch(id, launchRestoreOf(v), true, "") },
+		"restore no past": func(s *stateFile, id, _ string, v sessionState) {
+			s.undoLaunchSwitch(id, launchRestoreOf(v), false, "claude")
+		},
 		"promote": func(s *stateFile, id, other string, _ sessionState) {
 			var book panes.PaneBook
 			grants, w := new(Node).paneGrants(), panes.NewWait(other, "w1:p1", "", time.Time{}, false, "")
@@ -547,7 +840,9 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 		}
 		asked := &proto.Session{SessionID: fallback}
 		writes := []func(){
-			func() { n.state.startTerminal(t.Context(), fallback, n.resolveAlias, startPlace{pane: pane}, start) },
+			func() {
+				n.state.startTerminal(t.Context(), fallback, n.resolveAlias, startPlace{pane: pane}, start, nil)
+			},
 			func() {
 				_ = n.noteUnisolatedVisitorStart(map[string]bool{}, visitor, &proto.Session{SessionID: fallback}, nil, "omp")
 			},
@@ -625,7 +920,7 @@ func TestAStartsRecordDoesNotBringThePlaceholderBack(t *testing.T) {
 			go move()
 		}
 		return id
-	}, startPlace{pane: pane, adopted: true}, sessionState{Launcher: "omp", DispatchReadonly: true})
+	}, startPlace{pane: pane, adopted: true}, sessionState{Launcher: "omp", DispatchReadonly: true}, nil)
 	handed := <-moved
 	if st, _ := s.get(sidA); !handed || s.Sessions[fallback].Pane != "" || s.panes()[pane] != sidA || !st.DispatchReadonly {
 		t.Fatalf("handed over %v; %s keeps %q, restored as %s, readonly %v", handed, fallback, s.Sessions[fallback].Pane, s.panes()[pane], st.DispatchReadonly)

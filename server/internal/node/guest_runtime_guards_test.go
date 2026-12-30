@@ -1291,7 +1291,7 @@ func TestGuestRuntimeGuardsRound8Regressions(t *testing.T) {
 	if updated := n.state.update(extID, func(v *sessionState) bool { v.RuntimeAssistant = true; return true }); updated {
 		t.Fatal("state.update unexpectedly modified a revoked guest session")
 	}
-	n.state.adoptSwitch(extID, sessionState{RuntimeAssistant: true, Cwd: filepath.Join(home, "custom-ext-guest")})
+	n.state.adoptSwitch(extID, switchHandoff{record: sessionState{RuntimeAssistant: true, Cwd: filepath.Join(home, "custom-ext-guest")}})
 	if _, exists := n.state.get(extID); exists {
 		t.Fatal("adoptSwitch resurrected a revoked guest session into n.state.Sessions")
 	}

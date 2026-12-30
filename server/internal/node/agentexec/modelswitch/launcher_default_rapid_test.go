@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
@@ -140,7 +141,7 @@ func TestRapidClaudeDefaultEffortPrecedence(t *testing.T) {
 		if argEffort != "" {
 			args = []string{"--effort", argEffort}
 		}
-		out, selected := modelswitch.ConfiguredClaudeModelDefault(settings, env, args, catalog)
+		out, selected := modelswitch.ConfiguredClaudeModelDefault(settings, claude.SettingsEffortLevels(), env, args, catalog)
 		if selected != 1 {
 			t.Fatalf("selected=%d want 1", selected)
 		}

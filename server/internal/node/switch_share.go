@@ -16,6 +16,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// switchHandoff is the immutable copy of a switch-written record a connection hands to the next connection's store.
+// The share only stores and forwards it; the store's adoptSwitch is the sole reader and merges the fields the switch owns.
+type switchHandoff struct {
+	record sessionState
+}
+
 // What a node keeps of launcher switches (launcher_switch.go) outside a session's state record, in one place a
 // resident node's Nodes share (attach.go, as they carry background scans, carry.go): a resident node makes a new Node
 // for every hub connection, and a switch outlives the connection it began on (from the first Ctrl+C it runs on its own
@@ -25,16 +31,6 @@ import (
 // memory) survive the reconnect. A node that serves one connection has a share of its own.
 
 // switchShare is what a node's Nodes share of launcher switches. Its lock is never held while calling into a Node.
-type switchEndpoint interface {
-	notifySessions()
-	notifySessionsSoon() <-chan struct{}
-	noteModes(string, string, string)
-	noteSwitchedModel(string, proto.PendingSwitch)
-	adoptSwitch(string, sessionState)
-}
-
-func (n *Node) adoptSwitch(id string, v sessionState) { n.state.adoptSwitch(id, v) }
-
 type switchShare struct {
 	sessions assistant.Sessions
 	mu       sync.Mutex
@@ -63,8 +59,8 @@ type switchShare struct {
 	restarts map[string]*modeRestart
 	modelpool.TerminalPicks
 	modesInput sessionexec.Queue // serializes terminal mode and effort changes across hub connections
-	held       map[string]sessionState
-	to         sessionexec.ConnectionRef[switchEndpoint]
+	held       map[string]switchHandoff
+	to         sessionexec.ConnectionRef[*Node]
 	delivering bool
 }
 
@@ -221,7 +217,7 @@ func (s *switchShare) resuming(id string) (done func(), ok bool) {
 
 // end ends session id's switch under way: those waiting for it go on, and its records are no longer held for it. It
 // returns the Node serving now, the one whose state took the records (nil when none has loaded since).
-func (s *switchShare) end(id string) (serving switchEndpoint) {
+func (s *switchShare) end(id string) (serving *Node) {
 	s.mu.Lock()
 	f := s.flights[id]
 	delete(s.flights, id)
@@ -234,7 +230,7 @@ func (s *switchShare) end(id string) (serving switchEndpoint) {
 }
 
 // serving is the Node whose state takes the records switches write now, nil when none has loaded.
-func (s *switchShare) serving() switchEndpoint {
+func (s *switchShare) serving() *Node {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.to.Load()
@@ -312,9 +308,9 @@ func (s *switchShare) keep(from *Node, id string, v sessionState) bool {
 		s.to.Snapshot().Release()
 	}
 	if s.held == nil {
-		s.held = map[string]sessionState{}
+		s.held = map[string]switchHandoff{}
 	}
-	s.held[id] = v // the latest word of that session
+	s.held[id] = switchHandoff{record: v} // the latest word of that session
 	start := s.to.Load() != nil && !s.delivering
 	s.delivering = s.delivering || start
 	s.mu.Unlock()
@@ -343,9 +339,9 @@ func (s *switchShare) receive(n *Node) {
 	}
 }
 
-// drain gives the held records to the Node that takes them, a batch at a time, until none is left or no Node takes
-// them; one kept while a batch is given goes in the next. Only the call that set delivering drains; no lock is held
-// while a Node takes a record (adoptSwitch writes it through that Node's hub, and may keep it back here).
+// drain gives the held records to the connection's record owner, a batch at a time, until none is left or no owner
+// takes them; one kept while a batch is given goes in the next. Only the call that set delivering drains; no lock is
+// held while the owner takes a record (adoptSwitch writes it through that connection's hub, and may keep it back here).
 func (s *switchShare) drain() {
 	for {
 		s.mu.Lock()
@@ -357,8 +353,8 @@ func (s *switchShare) drain() {
 		}
 		s.held = nil
 		s.mu.Unlock()
-		for id, v := range held {
-			to.adoptSwitch(id, v) // over what that Node loaded, the fields the switch owns
+		for id, handoff := range held {
+			to.state.adoptSwitch(id, handoff) // over what that connection loaded, the fields the switch owns
 		}
 	}
 }

@@ -1,6 +1,4 @@
-//go:build !node_shard || node_launcher
-
-package node
+package modelswitch_test
 
 import (
 	"encoding/json"
@@ -13,6 +11,14 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func exitCode(n int) *proto.ToolOutcome {
+	status := proto.OutcomeOK
+	if n != 0 {
+		status = proto.OutcomeFailed
+	}
+	return &proto.ToolOutcome{Status: status, ExitCode: &n}
+}
 
 // The handoff note's builder on items made up here (agentexec/modelswitch/handoff.go); engine_handoff_test.go reads real
 // transcript files.
@@ -39,14 +45,6 @@ func hTool(seq int, id, name, input string) proto.Item {
 func hResult(seq int, id, text string, failed bool, o *proto.ToolOutcome) proto.Item {
 	return proto.Item{ID: fmt.Sprintf("r%d#1", seq), Seq: seq, Role: "user", Kind: proto.KindToolResult, ToolUseID: id,
 		Text: text, IsError: failed, Outcome: o}
-}
-
-func exitCode(n int) *proto.ToolOutcome {
-	status := proto.OutcomeOK
-	if n != 0 {
-		status = proto.OutcomeFailed
-	}
-	return &proto.ToolOutcome{Status: status, ExitCode: &n}
 }
 
 func handoffOf(items []proto.Item, from, to string, delta bool) string {

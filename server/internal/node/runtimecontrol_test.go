@@ -565,7 +565,7 @@ func TestEngineRuntimeRecordFollowsItsDirectory(t *testing.T) {
 	s := newState()
 	agent := sessionState{Launcher: "paseo-claude", Cwd: "/work/errands", EngineRuntime: proto.EnginePaseo}
 	s.put("a", agent)
-	s.adoptSwitch("a", sessionState{Launcher: "claude", Cwd: "/work/elsewhere"})
+	s.adoptSwitch("a", switchHandoff{record: sessionState{Launcher: "claude", Cwd: "/work/elsewhere"}})
 	if st, _ := s.get("a"); st.Cwd != "/work/elsewhere" || st.EngineRuntime != "" {
 		t.Fatalf("after a switch carried out elsewhere: %+v", st)
 	}
@@ -574,7 +574,7 @@ func TestEngineRuntimeRecordFollowsItsDirectory(t *testing.T) {
 	if st, _ := s.get("b"); st.EngineRuntime != "" {
 		t.Fatalf("after a terminal start: %+v", st)
 	}
-	s.restoreLaunch("b", agent, true, "")
+	s.undoLaunchSwitch("b", launchRestoreOf(agent), true, "")
 	if st, _ := s.get("b"); st.Cwd != agent.Cwd || st.EngineRuntime != proto.EnginePaseo {
 		t.Fatalf("after putting the record back: %+v", st)
 	}

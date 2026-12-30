@@ -23,7 +23,8 @@ import (
 // recordFieldRules says whose value each field has after an operation made one record of two: "own" is the record this
 // node has, "in" the one that comes to it (the hub's copy, the start's, the switch's, the one from before the switch).
 // testkit.FieldRule lists the rules. Each field is in one line, tried with nothing else set but a launcher, a directory
-// and a start time; what depends on another field is in recordFieldCases. put is also putBack over an earlier record.
+// and a start time; what depends on another field is in recordFieldCases. put also covers undoEngineSwitch's
+// put-back path.
 var recordFieldRules = []struct{ load, put, adopt, restore, fields string }{
 	// Restrictions: no operation drops one.
 	{"both", "both", "both", "both", "BoundaryConstraints"},
@@ -88,11 +89,15 @@ func testOpening(revision int, text string, refresh bool) *record.OpeningRecord 
 const recordFieldID = "00000000-0000-4000-8000-000000000003"
 
 var recordOperations = map[string]func(s *stateFile, in sessionState){
-	"load":     func(s *stateFile, in sessionState) { s.merge(map[string]sessionState{recordFieldID: in}) },
-	"put":      func(s *stateFile, in sessionState) { s.put(recordFieldID, in) },
-	"put back": func(s *stateFile, in sessionState) { s.putBack(recordFieldID, in, true) },
-	"adopt":    func(s *stateFile, in sessionState) { s.adoptSwitch(recordFieldID, in) },
-	"restore":  func(s *stateFile, in sessionState) { s.restoreLaunch(recordFieldID, in, true, "other") },
+	"load": func(s *stateFile, in sessionState) { s.merge(map[string]sessionState{recordFieldID: in}) },
+	"put":  func(s *stateFile, in sessionState) { s.put(recordFieldID, in) },
+	"put back": func(s *stateFile, in sessionState) {
+		s.undoEngineSwitch(recordFieldID, switchHandoff{record: in}, true)
+	},
+	"adopt": func(s *stateFile, in sessionState) { s.adoptSwitch(recordFieldID, switchHandoff{record: in}) },
+	"restore": func(s *stateFile, in sessionState) {
+		s.undoLaunchSwitch(recordFieldID, launchRestoreOf(in), true, "other")
+	},
 }
 
 func requireRecord(t *testing.T, got, want sessionState) {
@@ -232,27 +237,22 @@ func TestStateFieldsWithOneRecord(t *testing.T) {
 			requireRecord(t, got, full)
 		}
 	}
-	for op, tc := range map[string]struct {
-		write func(*stateFile)
-		want  func(*sessionState)
-	}{
-		"restore": {func(s *stateFile) { s.restoreLaunch(recordFieldID, sessionState{}, false, "back") },
-			func(v *sessionState) {
-				v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort, v.PendingSwitch = "back", "", "", "", nil
-			}},
-		"put back": {func(s *stateFile) { s.putBack(recordFieldID, sessionState{}, false) }, func(v *sessionState) { v.EngineHistory, v.PendingSwitch = nil, nil }},
-	} {
-		s, want := newState(), full
-		if tc.write(s); len(s.Sessions) != 0 {
-			t.Errorf("%s made a record", op)
-		}
-		s.Sessions[recordFieldID] = full
-		tc.write(s)
-		tc.want(&want)
-		requireRecord(t, s.Sessions[recordFieldID], want)
+	// The restore rule (credential merge and the missing-row reset) is covered with the rule in sessionexec/record.
+	s, want := newState(), full
+	s.undoLaunchSwitch(recordFieldID, &record.LaunchRestore{}, false, "back")
+	if len(s.Sessions) != 0 {
+		t.Error("restore made a record without an existing row")
 	}
+	s.undoEngineSwitch(recordFieldID, switchHandoff{}, false)
+	if len(s.Sessions) != 0 {
+		t.Error("put back made a record")
+	}
+	s.Sessions[recordFieldID] = full
+	s.undoEngineSwitch(recordFieldID, switchHandoff{}, false)
+	want.EngineHistory, want.PendingSwitch = nil, nil
+	requireRecord(t, s.Sessions[recordFieldID], want)
 	// A pending switch and a queued model take each other's place; a queue that failed leaves the switch.
-	s := newState()
+	s = newState()
 	s.Sessions[recordFieldID] = sessionState{PendingModel: &recordwire.QueuedModel{}}
 	s.queueSwitch(recordFieldID, &proto.PendingSwitch{Launcher: "x"})
 	requireRecord(t, s.Sessions[recordFieldID], sessionState{PendingSwitch: &proto.PendingSwitch{Launcher: "x"}})
