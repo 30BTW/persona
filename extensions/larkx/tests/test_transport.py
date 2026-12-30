@@ -136,6 +136,37 @@ class TransportTest(unittest.TestCase):
         self.backend.is_thread_chat.return_value = True
         self.assertTrue(self.c.outbound_prepare(p)["options"][0]["disabled"])
 
+    def test_draftless_picker_lookup_offers_verified_numeric_chat(self):
+        # The Messages page (channel larkx) and Inbox Feishu threads (channel lark) look up senders with a numeric chat
+        # id and no draft text; the picker must get the verified option, while send still requires text.
+        self.backend.outbound_chat.return_value = {"scope": "group", "name": "Example"}
+        expected = self.c.outbound_prepare(self.p)["options"][0]
+        self.assertFalse(expected.get("disabled"), expected)
+        for channel in ("larkx", "lark", "feishu"):
+            for discovery in ({"channel": channel, "target": "6001", "text": ""},
+                              {"channel": channel, "target": "6001"}):
+                with self.subTest(channel=channel, discovery=discovery):
+                    prep = self.c.outbound_prepare(discovery)
+                    self.assertFalse(prep["options"][0].get("disabled"), prep)
+                    self.assertEqual(prep["options"][0]["option_key"], expected["option_key"])
+                    self.assertEqual(prep["options"][0]["resolved_target"], "6001")
+                    self.assertEqual(prep.get("canonical_target"), "6001")
+        self.assertEqual(self.backend.sent, [])
+        self.backend.create_chat.assert_not_called()
+        self.backend.search.assert_not_called()
+        req = dict(self.p, option_key=expected["option_key"], resolved_target="6001", request_key="draftless")
+        self.assertEqual(self.c.outbound_send(dict(req, text=""))["outcome"], "refused")
+        self.assertEqual(self.c.outbound_send(dict(req, text="   "))["outcome"], "refused")
+        self.assertEqual(self.c.outbound_send(req)["outcome"], "sent")
+        self.assertEqual(self.backend.sent, [("6001", self.p["text"], None)])
+        # Mentions or whitespace without text and unknown destinations still return a disabled option.
+        for invalid in ({"channel": "larkx", "target": "6001", "text": "", "mentions": [{"ref": "7001", "name": "Example"}]},
+                        {"channel": "larkx", "target": "6001", "text": "   "}):
+            with self.subTest(invalid=invalid):
+                self.assertTrue(self.c.outbound_prepare(invalid)["options"][0]["disabled"])
+        self.backend.outbound_chat.return_value = {"scope": "unknown"}
+        self.assertTrue(self.c.outbound_prepare({"channel": "larkx", "target": "6002", "text": ""})["options"][0]["disabled"])
+
     def test_verified_source_chat_is_not_a_user_or_a_native_quote(self):
         # No recent chat and no openChatId on the returned metadata.
         self.backend.outbound_chat.return_value = {"scope": "group", "name": "Example", "plain_chat": True}

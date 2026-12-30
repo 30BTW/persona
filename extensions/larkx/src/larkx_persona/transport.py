@@ -124,8 +124,8 @@ def prepare(c, p):
     if p.get("channel") not in ("larkx", "lark", "feishu"):
         return {"supported": False}
     try:
-        # The sender picker can run before a draft exists. Send still requires text.
-        if p.get("text", "") != "" or p.get("mentions") or not (_is_open_chat(p) or _source_chat(p, True)):
+        # The sender picker can run before a draft exists, for any verified destination. Send still requires text.
+        if p.get("text", "") != "" or p.get("mentions"):
             _text(p)
         option = _option(c, p, preparing=True)
         if p.get("reply_to"):
