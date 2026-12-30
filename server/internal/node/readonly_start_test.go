@@ -46,7 +46,7 @@ func bindReadonlyReport(t *testing.T, n *Node, pane, session string) string {
 	n.mu.Unlock()
 	tok, err := n.issueReadonlyReports()
 	mustNoErr(t, err)
-	n.panes.BindGrant(n.paneGrants(), tok, pane, session)
+	n.panes.BindGrant(n.paneGrants(), tok, pane, session, 0)
 	return tok
 }
 
@@ -736,5 +736,55 @@ func TestReadOnlyRuntimeStartReachesReadonlyRuntime(t *testing.T) {
 		if err := json.Unmarshal(raw, &start); err != nil || start["permission_mode"] != "plan" {
 			t.Fatalf("start lost the plan mode: %s (%v)", raw, err)
 		}
+	}
+}
+
+// A late Herdr restore reissue for a session that no longer owns its pane must
+// not move the pane back or revoke the grant the newer session holds. With an
+// empty pane (after a restart) the same atomic bind still grants the token.
+func TestReissueGrantDoesNotStealPaneOrRevokeNewGrant(t *testing.T) {
+	n, _, _ := startNode(t)
+	pane := "w1:p1"
+
+	// Session B owns the pane and holds its bound grant.
+	tokB := bindReadonlyReport(t, n, pane, sidB)
+
+	// A's restore token was issued (unbound) before the reissue arrives late.
+	lateA, err := n.readonlyReports.Make().Issue(n.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if granted := n.reissueReadonlyGrant(lateA, pane, sidA, readonlyreport.ReissueGrace, time.Now); granted {
+		t.Fatal("the late reissue bound despite the pane being held by another session")
+	}
+	if got := boundTo(n, pane); got != sidB {
+		t.Fatalf("pane moved back to %q, want %s", got, sidB)
+	}
+	reg := n.readonlyReports.Get()
+	gB, ok := reg.Grant(tokB)
+	if !ok || gB.Session() != sidB || gB.Pane() != pane {
+		t.Fatalf("new session's grant was revoked or rebound: %+v ok=%v", gB, ok)
+	}
+	gA, ok := reg.Grant(lateA)
+	if !ok || gA.Session() != "" || gA.Pane() != "" {
+		t.Fatalf("late token must stay unbound, got %+v ok=%v", gA, ok)
+	}
+
+	// An empty pane after a restart binds the session and grants normally.
+	empty := "w1:p2"
+	tokC, err := n.readonlyReports.Make().Issue(n.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if granted := n.reissueReadonlyGrant(tokC, empty, sidA, readonlyreport.ReissueGrace, time.Now); !granted {
+		t.Fatal("reissue to an empty pane was refused")
+	}
+	if got := boundTo(n, empty); got != sidA {
+		t.Fatalf("empty pane bound to %q, want %s", got, sidA)
+	}
+	gC, ok := reg.Grant(tokC)
+	if !ok || gC.Session() != sidA || gC.Pane() != empty {
+		t.Fatalf("restored grant not bound: %+v ok=%v", gC, ok)
 	}
 }

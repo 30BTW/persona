@@ -1707,6 +1707,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				p.SessionID = n.codexSessionIDForRoute(p.SessionID, route)
 			}
 		}
+		if route.Kind == proto.SessionRouteTerminal {
+			if resolved := n.terminalRouteAliasSession(p.SessionID, route); resolved != p.SessionID {
+				p.SessionID = resolved
+			}
+		}
 		ctx = withSessionRoute(ctx, route)
 	}
 	if method == nodeproto.MethodSessionClear {

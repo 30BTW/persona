@@ -27,7 +27,7 @@ func TestDiscoveryDropsFoldingAndKeepsAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.reg.Bind(token, testPane, testSess1, false)
+	h.reg.bind(token, testPane, testSess1, false, 0)
 	reply, ok := HandleRPC(context.Background(), NewRPCRequest("mcp.tools", "", token, nil, nil, false, ""), h).(assistantwire.MCPLocalToolsReply)
 	if !ok || reply.Folding || reply.SOTASurface || len(reply.Tools) != 2 || reply.Tools[0].DeferLoading || reply.Tools[1].DeferLoading {
 		t.Fatalf("discovery reply = %+v", reply)
@@ -76,8 +76,8 @@ func TestPerHostReadinessKeepsUnobservedHostGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg.Bind(tokA, herdrPane, testSess1, false)
-	reg.Bind(tokB, orcaPane, testSess2, false)
+	reg.bind(tokA, herdrPane, testSess1, false, 0)
+	reg.bind(tokB, orcaPane, testSess2, false, 0)
 	partial := BuildPresence(map[string]string{herdrPane: testSess1, orcaPane: testSess2},
 		nil, map[string]host.Agent{testSess1: codexAgent(herdrPane, testSess1)}, nil, true).
 		WithHostReadiness(func(pane string) bool { return host.ParsePane(pane).Kind == host.Herdr })

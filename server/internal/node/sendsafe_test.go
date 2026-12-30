@@ -208,15 +208,15 @@ func TestCheckPaneRefusesDraftAndClearsWhenAsked(t *testing.T) {
 	n := &Node{hosts: herdrHosts(f.serve(t))}
 	ctx := context.Background()
 
-	code, data := refusalOf(t, n.checkPane(ctx, "w1:p1", "claude", ""))
+	code, data := refusalOf(t, n.checkPaneFor(ctx, "w1:p1", "claude", sendOpts{}))
 	if code != "input_draft" || data["delivered"] != "none" || data["clearable"] != "fix the flaky test" {
 		t.Fatalf("refusal %s %v", code, data)
 	}
 	// The user saw another draft: nothing is cleared.
-	if code, _ := refusalOf(t, n.checkPane(ctx, "w1:p1", "claude", "something else")); code != "input_draft" || len(f.keys) != 0 {
+	if code, _ := refusalOf(t, n.checkPaneFor(ctx, "w1:p1", "claude", sendOpts{ClearDraft: "something else"})); code != "input_draft" || len(f.keys) != 0 {
 		t.Fatalf("cleared a draft the user did not see: %s %v", code, f.keys)
 	}
-	if err := n.checkPane(ctx, "w1:p1", "claude", "fix the flaky test"); err != nil {
+	if err := n.checkPaneFor(ctx, "w1:p1", "claude", sendOpts{ClearDraft: "fix the flaky test"}); err != nil {
 		t.Fatalf("after clearing: %v", err)
 	}
 	if len(f.keys) != 1 || f.keys[0][0] != "ctrl+k" || f.keys[0][1] != "ctrl+u" {
@@ -265,14 +265,14 @@ func TestCheckPaneWaitsOutWhatWasJustTyped(t *testing.T) {
 	f := &fakePane{screens: []string{typed, screenFixture(t, "claude-2.1.312-empty-162.ansi")}, clearAfter: 3}
 	n := &Node{hosts: herdrHosts(f.serve(t))}
 	n.execution().Input().Typed("w1:p1", "fix the flaky test\nand the second line of the message")
-	if err := n.checkPane(context.Background(), "w1:p1", "claude", ""); err != nil {
+	if err := n.checkPaneFor(context.Background(), "w1:p1", "claude", sendOpts{}); err != nil {
 		t.Fatalf("our own message taken for a draft: %v", err)
 	}
 	// Someone else's draft in another pane is still a draft.
 	g := &fakePane{screens: []string{typed}}
 	m := &Node{hosts: herdrHosts(g.serve(t))}
 	m.execution().Input().Typed("w1:p2", "fix the flaky test")
-	if code, _ := refusalOf(t, m.checkPane(context.Background(), "w1:p1", "claude", "")); code != "input_draft" {
+	if code, _ := refusalOf(t, m.checkPaneFor(context.Background(), "w1:p1", "claude", sendOpts{})); code != "input_draft" {
 		t.Fatalf("a draft in another pane: %s", code)
 	}
 	if !n.ourInput("w1:p1", "[Pasted text #1 +500 lines] ") || n.ourInput("w1:p9", "fix") {
@@ -284,16 +284,16 @@ func TestCheckPaneRefusesDialog(t *testing.T) {
 	for _, name := range []string{"claude-2.1.312-trust-162.ansi", "claude-2.1.312-model-picker-162.ansi"} {
 		f := &fakePane{screens: []string{screenFixture(t, name)}}
 		n := &Node{hosts: herdrHosts(f.serve(t))}
-		if code, _ := refusalOf(t, n.checkPane(context.Background(), "w1:p1", "claude", "")); code != "dialog_open" {
+		if code, _ := refusalOf(t, n.checkPaneFor(context.Background(), "w1:p1", "claude", sendOpts{})); code != "dialog_open" {
 			t.Fatalf("%s: %s", name, code)
 		}
 	}
 	f := &fakePane{screens: []string{screenFixture(t, "claude-2.1.312-empty-162.ansi")}}
-	if err := (&Node{hosts: herdrHosts(f.serve(t))}).checkPane(context.Background(), "w1:p1", "claude", ""); err != nil {
+	if err := (&Node{hosts: herdrHosts(f.serve(t))}).checkPaneFor(context.Background(), "w1:p1", "claude", sendOpts{}); err != nil {
 		t.Fatalf("empty box: %v", err)
 	}
 	codex := &fakePane{screens: []string{"Allow command?\n\n› 1. Yes, proceed\n  2. No, and tell Codex what to do differently\n"}}
-	if code, _ := refusalOf(t, (&Node{hosts: herdrHosts(codex.serve(t))}).checkPane(context.Background(), "w1:p1", "codex", "")); code != "dialog_open" {
+	if code, _ := refusalOf(t, (&Node{hosts: herdrHosts(codex.serve(t))}).checkPaneFor(context.Background(), "w1:p1", "codex", sendOpts{})); code != "dialog_open" {
 		t.Fatal(code)
 	}
 }
@@ -320,6 +320,27 @@ func TestDialogKeysCheckRevision(t *testing.T) {
 		t.Fatal("answered into a changed screen")
 	} else if code, _ := refusalOf(t, err); code != "prompt_changed" {
 		t.Fatal(code)
+	}
+}
+
+// The pre-fix revision squashed every whitespace, so `rm -r f/` and `rm -rf /`
+// shared it (fa6e381257a4). That hash is never accepted now: a card carrying it
+// fails closed against either command's dialog.
+func TestSameDialogRejectsTheSquashedCommandRevision(t *testing.T) {
+	base := screenFixture(t, "claude-2.1.316-danger-rm-120.txt")
+	const oldSquashedRev = "fa6e381257a4"
+	for _, command := range []string{"rm -r f/", "rm -rf /"} {
+		text := strings.Replace(base, "\n rm -f $LAB_SCRATCH/*\n", "\n "+command+"\n", 1)
+		d := screen.ParseDialog(text)
+		if d == nil || !strings.Contains(d.Command, command) {
+			t.Fatalf("command %q did not parse: %+v", command, d)
+		}
+		if sameDialog(d, oldSquashedRev) {
+			t.Fatalf("the colliding squashed revision was accepted for %q", command)
+		}
+		if !sameDialog(d, d.Rev) || !sameDialog(d, d.LegacyRev) {
+			t.Fatalf("the dialog's own Rev/LegacyRev must match for %q", command)
+		}
 	}
 }
 
@@ -673,7 +694,7 @@ func TestCheckPaneReadsTheBoxDespiteCutAnswers(t *testing.T) {
 	ctx := context.Background()
 	check := func(f *fakePane, clear string) error {
 		t.Helper()
-		return (&Node{hosts: herdrHosts(f.serve(t))}).checkPane(ctx, "w1:p1", "claude", clear)
+		return (&Node{hosts: herdrHosts(f.serve(t))}).checkPaneFor(ctx, "w1:p1", "claude", sendOpts{ClearDraft: clear})
 	}
 	suggestion := screenFixture(t, "claude-2.1.312-suggestion-171.ansi")
 	f := &fakePane{screens: []string{suggestion}, cutOver: 20}

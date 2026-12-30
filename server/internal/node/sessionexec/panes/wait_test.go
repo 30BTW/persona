@@ -82,7 +82,7 @@ func TestEvictionEndsTheRowThatWaits(t *testing.T) {
 		switch bound {
 		case "b":
 			b.Bind(g, "p", "b")
-			b.BindGrant(g, "tok", "p", "b")
+			b.BindGrant(g, "tok", "p", "b", 0)
 		case "":
 			b.ReleaseIf(g, "p", b.View().Session("p"))
 		}
@@ -425,7 +425,7 @@ func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 				}
 				m.bound[p] = s
 			case "grant":
-				b.BindGrant(g, "tok", p, s)
+				b.BindGrant(g, "tok", p, s, 0)
 				if m.bound[p] == s {
 					m.grants[p] = s
 				}

@@ -35,6 +35,9 @@ func TestReplaced(t *testing.T) {
 		}
 		return q
 	}
+	questionDesc := func(text string, options ...proto.QuestionOption) proto.Question {
+		return proto.Question{Question: text, Options: options}
+	}
 	ask := func(qs ...proto.Question) proto.Interaction {
 		return proto.Interaction{Kind: proto.IxQuestion, ToolName: "AskUserQuestion", Questions: qs}
 	}
@@ -42,9 +45,16 @@ func TestReplaced(t *testing.T) {
 	env := question("示例一：先发哪个环境？", "预览", "正式")
 	platform := question("示例二：哪些平台要一起发？", "手机", "手表", "电脑")
 	tell := question("示例三：发完通知谁？", "测试组", "设计组")
-	fixes := question("示例清单里哪些现在就做？", "甲 低风险（推荐）", "乙 动画降耗", "丙 中等风险", "丁 顺手修扫描")
-	drain := question("示例排查找到了前 5 名，最大的是服务端每分钟推 25 次整张列表（约 105MB/小时，32% 和上一条一模一样），其次是「需要你」的脉冲圈和转圈动画（30fps，低电量模式也照跑）。下面哪些现在就做？",
-		"A+C+D 低风险（推荐）", "B 动画降耗", "E+F 中等风险", "顺手修端口扫描")
+	fixes := questionDesc("示例清单里哪些现在就做？",
+		proto.QuestionOption{Label: "甲 低风险（推荐）", Description: "示例说明一：只改服务端的推送频率，界面不变。"},
+		proto.QuestionOption{Label: "乙 动画降耗", Description: "示例说明二：减弱动态效果时停掉转圈。"},
+		proto.QuestionOption{Label: "丙 中等风险", Description: "示例说明三：会话列表改成增量协议，要多测几轮。"},
+		proto.QuestionOption{Label: "丁 顺手修扫描", Description: "示例说明四：和耗电无关的小修。"})
+	drain := questionDesc("示例排查找到了前 5 名，最大的是服务端每分钟推 25 次整张列表（约 105MB/小时，32% 和上一条一模一样），其次是「需要你」的脉冲圈和转圈动画（30fps，低电量模式也照跑）。下面哪些现在就做？",
+		proto.QuestionOption{Label: "A+C+D 低风险（推荐）", Description: "A 服务端不发没变的整表；C App 小修（预热、流式合并到 ≤5 次/秒）；D 非「需要你」的变化至少隔 30–60 秒。界面不变。"},
+		proto.QuestionOption{Label: "B 动画降耗", Description: "脉冲圈和转圈：遇到「减弱动态效果」或低电量模式时停掉，平时降帧率或改用系统动画。会改现有界面的动效，所以要你同意。"},
+		proto.QuestionOption{Label: "E+F 中等风险", Description: "E 后台同步最近 40 个会话时节流；F 会话列表改成增量协议，只发变了的会话。收益大，但动协议，要多测几轮。"},
+		proto.QuestionOption{Label: "顺手修端口扫描", Description: "电脑上的端口扫描把 lsof 退出码 1 当成错误，每次都打日志。和耗电无关。"})
 	native := bash("make deploy")
 	native.Agent = "codex"
 	for _, c := range []struct {
@@ -128,5 +138,47 @@ func TestReplaced(t *testing.T) {
 	leave()
 	if asks.Replaced("s1", dialog("claude-2.1.322-danger-shell-120")) {
 		t.Fatal("an ask that is over still counts")
+	}
+}
+
+// The waited option must equal the option the screen shows as a whole: a prefix
+// ("Run" vs "Run anyway") or a description the narrow pane cut off is another
+// question, so the answer is refused (#48436 follow-up).
+func TestAsksQuestionComparesTheWholeOption(t *testing.T) {
+	screenDialog := func(options ...screen.Option) *screen.Dialog {
+		return &screen.Dialog{Question: "Pick one.", Options: options}
+	}
+	waited := func(options ...proto.QuestionOption) proto.Question {
+		return proto.Question{Question: "Pick one.", Options: options}
+	}
+
+	if asksQuestion(screenDialog(screen.Option{Label: "Run anyway"}), waited(proto.QuestionOption{Label: "Run"})) {
+		t.Fatal("a prefix label matched a longer option")
+	}
+	if asksQuestion(
+		screenDialog(screen.Option{Label: "Run", Detail: "this is a long explanation the pane cut"}),
+		waited(proto.QuestionOption{Label: "Run", Description: "this is a long explanation the pane cut off before the end"}),
+	) {
+		t.Fatal("a truncated option description matched the whole one")
+	}
+	if !asksQuestion(
+		screenDialog(screen.Option{Label: "Run", Detail: "run the command"}),
+		waited(proto.QuestionOption{Label: "Run", Description: "run the command"}),
+	) {
+		t.Fatal("the same name and description did not match")
+	}
+	if !asksQuestion(
+		screenDialog(screen.Option{Label: "Run"}),
+		waited(proto.QuestionOption{Label: "Run"}),
+	) {
+		t.Fatal("the same label without a description did not match")
+	}
+	// Through ActiveAsks.Replaced: the prefix collision is a replaced question.
+	var asks ActiveAsks
+	ix := proto.Interaction{Kind: proto.IxQuestion, ToolName: "AskUserQuestion", Questions: []proto.Question{waited(proto.QuestionOption{Label: "Run"})}}
+	ix.SessionID = "s1"
+	asks.Enter(t.Context(), ix)
+	if !asks.Replaced("s1", screenDialog(screen.Option{Label: "Run anyway"})) {
+		t.Fatal("Replaced did not treat the longer option as another question")
 	}
 }

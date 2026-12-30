@@ -42,7 +42,7 @@ func TestOpenSharedHotRestartAndUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reg1.Bind(tok, testPane, testSess1, false) {
+	if !reg1.bind(tok, testPane, testSess1, false, 0) {
 		t.Fatal("bind failed")
 	}
 	reg1.Save()
@@ -170,7 +170,7 @@ func TestOpenSharedRejectsUnsafeFilesAndExpiredGrants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reg.Bind(tok, testPane, testSess1, false) {
+		if !reg.bind(tok, testPane, testSess1, false, 0) {
 			t.Fatal("bind failed")
 		}
 		reg.Save()
@@ -333,7 +333,7 @@ func TestHandleRPCVerificationAndStartReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg.Bind(tok, testPane, testSess1, false)
+	reg.bind(tok, testPane, testSess1, false, 0)
 	reg.Save()
 	if reg.Verified(tok) {
 		t.Fatal("fresh grant marked verified before discovery")
@@ -470,7 +470,7 @@ func TestHerdrRestoreHelpersAndGrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg.BindWithGrace(gTok, testPane, testSess1, false, 30*time.Second)
+	reg.bind(gTok, testPane, testSess1, false, 30*time.Second)
 	boundOnly := BuildPresence(map[string]string{testPane: testSess1}, nil, map[string]host.Agent{}, nil, true)
 	if _, st := reg.Check(gTok, boundOnly); st != StatusLive {
 		t.Fatalf("within grace status = %s, want live", st)
@@ -481,7 +481,7 @@ func TestHerdrRestoreHelpersAndGrace(t *testing.T) {
 		t.Fatalf("hijacked pane during grace status = %s, want dead", st)
 	}
 	gTok2, _ := reg.Issue(peerBinary)
-	reg.BindWithGrace(gTok2, testPane, testSess1, false, 30*time.Second)
+	reg.bind(gTok2, testPane, testSess1, false, 30*time.Second)
 	now = now.Add(31 * time.Second)
 	if _, st := reg.Check(gTok2, boundOnly); st != StatusDead {
 		t.Fatalf("after grace status = %s, want dead", st)
@@ -534,7 +534,7 @@ func TestRapidPersistedGrantLifecycle(t *testing.T) {
 				if err != nil {
 					rt.Fatal(err)
 				}
-				if !reg.Bind(tok, p, s, false) {
+				if !reg.bind(tok, p, s, false, 0) {
 					rt.Fatal("bind failed")
 				}
 				reg.Save()

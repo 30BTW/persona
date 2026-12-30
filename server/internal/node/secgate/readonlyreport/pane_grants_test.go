@@ -74,7 +74,7 @@ func TestRapidGrantsFollowTheBindings(t *testing.T) {
 					token, _ = grants.Make().Issue(peerBinary)
 					tokens.Store(token, true)
 					if !waiting {
-						book.BindGrant(NewPaneGrants(&grants), token, pane, session)
+						book.BindGrant(NewPaneGrants(&grants), token, pane, session, 0)
 					}
 				}
 				for step, op := range plan {
@@ -196,7 +196,7 @@ func TestAScanOfAnEndedConnectionEndsNoGrant(t *testing.T) {
 			t.Fatal(err)
 		}
 		next.Bind(NewPaneGrants(&grants), testPane, testSess1)
-		next.BindGrant(NewPaneGrants(&grants), token, testPane, testSess1)
+		next.BindGrant(NewPaneGrants(&grants), token, testPane, testSess1, 0)
 		life, end := context.WithCancel(t.Context())
 		sweep := NewSweepingGrants(&grants, NewSweeping(life, CodexSessions{}, false, nil, host.NewRegistry()))
 		if over {
@@ -211,5 +211,47 @@ func TestAScanOfAnEndedConnectionEndsNoGrant(t *testing.T) {
 			t.Errorf("%s: after a revocation by the scan the grant is kept %v, want %v", name, grants.Get().Has(token), over)
 		}
 		end()
+	}
+}
+
+// A late Herdr restore reissue for the session that left the pane must not
+// revoke the grant of the session that now owns it: the book binds the ticket
+// only while the pane row still names that session (the root no longer writes
+// the grant table past the book).
+func TestLateReissueDoesNotRevokeNewSessionGrant(t *testing.T) {
+	var book panes.PaneBook
+	var holder Holder
+	holder.Set(New())
+	grants := NewPaneGrants(&holder)
+	reg := holder.Get()
+
+	// The restore ticket is issued while the old session is still bound.
+	book.Bind(grants, testPane, testSess1)
+	lateToken, err := reg.Issue(peerBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A newer session takes the pane and gets its own grant.
+	book.Bind(grants, testPane, testSess2)
+	newToken, err := reg.Issue(peerBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book.BindGrant(grants, newToken, testPane, testSess2, 0)
+
+	// The old session's late restore arrives with the startup grace.
+	book.BindGrant(grants, lateToken, testPane, testSess1, ReissueGrace)
+
+	newGrant, ok := reg.Grant(newToken)
+	if !ok || newGrant.Session() != testSess2 || newGrant.Pane() != testPane {
+		t.Fatalf("new session's grant was revoked or rebound: %+v ok=%v", newGrant, ok)
+	}
+	lateGrant, ok := reg.Grant(lateToken)
+	if !ok || lateGrant.Session() != "" || lateGrant.Pane() != "" {
+		t.Fatalf("late ticket must stay unbound, got %+v ok=%v", lateGrant, ok)
+	}
+	if got := book.View().Session(testPane); got != testSess2 {
+		t.Fatalf("pane row moved back to %q", got)
 	}
 }

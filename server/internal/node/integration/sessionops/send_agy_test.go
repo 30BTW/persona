@@ -244,8 +244,8 @@ func TestSendAgyUnroutedSameMessageIDRetries(t *testing.T) {
 	more := map[string]any{"text": "retry me", "client_msg_id": "m-1"}
 	read(t, n.ask(send, agyRow, more), delivered)
 	read(t, n.ask(send, agyRow, more), delivered)
-	if got := h.typedMethods("agent.prompt"); len(got) != 2 {
-		t.Errorf("unrouted same-id sends: %v, want the current two attempts", got)
+	if got := h.typedMethods("agent.prompt"); len(got) != 1 {
+		t.Errorf("unrouted same-id sends: %v, want the first attempt's receipt to answer the retry", got)
 	}
 }
 
@@ -288,16 +288,33 @@ func TestSendAgyCompanionAddressGoesToPane(t *testing.T) {
 	}
 }
 
-// The same companion address together with a terminal route naming that very pane is refused
-// route_unavailable: paneForRoute only looks up the pane-derived row id, not the agy-<uuid> alias.
-// Pinned as current behavior; the checklist records the entry and code location.
-func TestSendAgyCompanionIDWithTerminalRouteRefused(t *testing.T) {
+// The companion address agy-<uuid> together with a terminal route naming the very pane that runs
+// the conversation is resolved to the pane row and delivered through the leased route. A lease for
+// another pane, or an address no live pane shows, is still refused by paneForRoute.
+func TestSendAgyCompanionIDWithTerminalRouteDelivered(t *testing.T) {
 	n, h, _ := agyTerminal(t, proto.StatusIdle)
 	params := map[string]any{"session_id": "agy-" + agyConvID, "text": "routed alias", "client_msg_id": "m-1"}
 	for k, v := range agyRoute() {
 		params[k] = v
 	}
-	read(t, n.call(send, params), unavailable(proto.SessionRouteTerminal, "herdr:w1:p1"))
+	read(t, n.call(send, params), delivered)
+	want := `{"target":"` + pane + `","text":"routed alias"}`
+	if got := h.typedMethods("agent.prompt"); !slices.Equal(got, []string{want}) {
+		t.Fatalf("routed companion address prompts %v, want one on the leased pane", got)
+	}
+}
+
+// The same companion address with a terminal route naming a different pane is refused, nothing typed.
+func TestSendAgyCompanionIDWithWrongTerminalRouteRefused(t *testing.T) {
+	n, h, _ := agyTerminal(t, proto.StatusIdle)
+	params := map[string]any{"session_id": "agy-" + agyConvID, "text": "routed alias", "client_msg_id": "m-1"}
+	for k, v := range agyRoute() {
+		if k == "route" {
+			v = proto.SessionRouteRef{Kind: proto.SessionRouteTerminal, ID: "herdr:w1:p9"}
+		}
+		params[k] = v
+	}
+	read(t, n.call(send, params), unavailable(proto.SessionRouteTerminal, "herdr:w1:p9"))
 	if got := h.got(); len(got) != 0 {
 		t.Errorf("the pane got %v, want no call", got)
 	}

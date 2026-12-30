@@ -2,6 +2,7 @@ package readonlyreport
 
 import (
 	"sync/atomic"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
@@ -73,8 +74,8 @@ func (s Sweeping) Presence(now panes.View) Presence {
 		WithCodexSessions(s.resolved)
 }
 
-func (g paneGrants) Bind(token, pane, session string, waiting bool) bool {
-	return g.holder.Make().Bind(token, pane, session, waiting)
+func (g paneGrants) Bind(token, pane, session string, waiting bool, grace time.Duration) bool {
+	return g.holder.Make().bind(token, pane, session, waiting, grace)
 }
 func (g paneGrants) RebindPane(pane, from, to string) {
 	g.holder.Make().RebindPane(pane, from, to, g.life)

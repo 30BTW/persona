@@ -143,7 +143,9 @@ func (n *Node) switchOrchDeps() agy.SwitchOrchDeps {
 	d.TakeWrites = func(id string) func() { return n.execution().Writes().Take(id) }
 	d.Agent = n.agent
 	d.WorkSentRecent = func(pane string, at time.Time) bool { return n.workSent.recent(pane, at) }
-	d.CheckPane = n.checkPane
+	d.CheckPane = func(ctx context.Context, pane, kind, clearDraft string) error {
+		return n.checkPaneFor(ctx, pane, kind, sendOpts{ClearDraft: clearDraft})
+	}
 	d.StartNotice = panebind.StartNotice
 	d.BusyRefusal = func() error {
 		return refusal(notDelivered, "Agent is busy; wait for the current turn to finish before switching model or effort", nil)

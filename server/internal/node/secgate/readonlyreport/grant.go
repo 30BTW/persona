@@ -196,22 +196,12 @@ func (r *Registry) Issue(binary string) (string, error) {
 	return token, nil
 }
 
-// Bind binds token to pane and session. waiting keeps the ready channel open
-// until a waiting row is attached to its thread, preserving the terminal waiting
-// start order. Binding revokes any other grant for the same pane or session. The
-// caller saves it.
-func (r *Registry) Bind(token, pane, session string, waiting bool) bool {
-	return r.bind(token, pane, session, waiting, 0)
-}
-
-// BindWithGrace behaves like Bind and optionally grants a bounded startup
-// liveness window (used when Herdr restores a Codex pane before the host
-// snapshot observes the restarted process).
-func (r *Registry) BindWithGrace(token, pane, session string, waiting bool, grace time.Duration) bool {
-	defer r.Save()
-	return r.bind(token, pane, session, waiting, grace)
-}
-
+// bind is the single write entry, reached through the pane book so a grant is
+// only bound to the session the book currently has in the pane. Binding revokes
+// any other grant for the same pane or session. waiting keeps the ready channel
+// open until a waiting row is attached to its thread, preserving the terminal
+// waiting start order; grace is a bounded startup liveness window (Herdr
+// restore). The caller saves the registry after the book lock is released.
 func (r *Registry) bind(token, pane, session string, waiting bool, grace time.Duration) bool {
 	if token == "" || pane == "" || session == "" {
 		return false

@@ -430,7 +430,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	n.bindPaneSeen(pane, id, time.Now)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the thread was known (personatab.go)
 	n.state.startCodex(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, mode, execution, began, dedicatedInstructions)
-	n.panes.BindGrant(n.paneGrants(), reportToken, pane, id)
+	n.panes.BindGrant(n.paneGrants(), reportToken, pane, id, 0)
 	reportKeep = reportToken != "" && prepared == nil
 	_ = n.refreshHosts(ctx)
 	n.joinCodexPanes(ctx)

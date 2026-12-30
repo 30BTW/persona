@@ -26,7 +26,7 @@ func TestLiveCheckPane(t *testing.T) {
 		t.Skip("PERSONA_LIVE_PANE not set")
 	}
 	n := &Node{hosts: herdrHosts(herdr.New())}
-	err := n.checkPane(context.Background(), pane, "claude", os.Getenv("PERSONA_LIVE_CLEAR"))
+	err := n.checkPaneFor(context.Background(), pane, "claude", sendOpts{ClearDraft: os.Getenv("PERSONA_LIVE_CLEAR")})
 	code := ""
 	if err != nil {
 		code, _ = refusalOf(t, err)

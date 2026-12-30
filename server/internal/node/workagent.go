@@ -687,49 +687,58 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 			}
 		}
 		owner, hasOwner := n.workAgentPaneOwner(a)
-		var timing telemetry.NodeSendTiming
-		var sendErr error
-		if hasOwner {
-			ctx, timing = runtimeextras.BeginNodeSend(ctx, n.logf, opts.ClientMsgID, "terminal")
-			defer func() { timing.End(sendErr) }()
-		}
-		// After the check of a start's first message (workAgentFirst): a message typed meanwhile could meet the first
-		// one typed again.
-		unlock := n.execution().Writes().Take(id)
-		defer unlock()
-		timing.Mark("typing_locked", true)
-		if err := opts.checkTerminalCompact(ctx); err != nil {
-			sendErr = err
-			return nil, err, true
-		}
 		if !hasOwner {
 			return nil, nil, false
 		}
-		if sw, isSwitcher := owner.(workAgentSwitchOwner); isSwitcher && opts.ApplySwitch {
-			handled, err := sw.ApplySwitch(ctx, id, opts, msg)
-			if handled {
+		var timing telemetry.NodeSendTiming
+		var sendErr error
+		ctx, timing = runtimeextras.BeginNodeSend(ctx, n.logf, opts.ClientMsgID, "terminal")
+		defer func() { timing.End(sendErr) }()
+		var answer agentexec.SendAnswer
+		// The common delivery receipt makes a retry of the same message number type once, without an Agy-specific
+		// dedup table. It runs before the typing write lock: a retry waits for the first attempt's receipt, and the
+		// first attempt takes the lock only inside the send below.
+		err := n.execution().Deliveries().Once(opts.ClientMsgID, func() error {
+			// After the check of a start's first message (workAgentFirst): a message typed meanwhile could meet the
+			// first one typed again.
+			unlock := n.execution().Writes().Take(id)
+			defer unlock()
+			timing.Mark("typing_locked", true)
+			if err := opts.checkTerminalCompact(ctx); err != nil {
 				sendErr = err
-				timing.Handed(err)
-				return okResult(nil), err, true
+				return err
 			}
-		}
-		answer, err := owner.Send(ctx, agentexec.SessionBinding(id), agentexec.SendRequest{
-			Delivery: agentexec.Delivery{
-				ClientMsgID: wireids.ClientMsgID(opts.ClientMsgID),
-				Text:        msg.Text,
-				Images:      msg.Images,
-			},
-			OnceID:      opts.OnceID,
-			Steer:       opts.Steer,
-			EchoSession: wireids.SessionID(msg.EchoSession),
-			Source:      msg.Source,
+			if sw, isSwitcher := owner.(workAgentSwitchOwner); isSwitcher && opts.ApplySwitch {
+				handled, err := sw.ApplySwitch(ctx, id, opts, msg)
+				if handled {
+					sendErr = err
+					timing.Handed(err)
+					return err
+				}
+			}
+			var err error
+			answer, err = owner.Send(ctx, agentexec.SessionBinding(id), agentexec.SendRequest{
+				Delivery: agentexec.Delivery{
+					ClientMsgID: wireids.ClientMsgID(opts.ClientMsgID),
+					Text:        msg.Text,
+					Images:      msg.Images,
+				},
+				OnceID:      opts.OnceID,
+				Steer:       opts.Steer,
+				EchoSession: wireids.SessionID(msg.EchoSession),
+				Source:      msg.Source,
+			})
+			if err != nil {
+				sendErr = err
+				return err
+			}
+			timing.Handed(nil)
+			n.finishWorkAgentSend(id, a.PaneID, opts, answer.Queued())
+			return nil
 		})
 		if err != nil {
-			sendErr = err
 			return nil, err, true
 		}
-		timing.Handed(nil)
-		n.finishWorkAgentSend(id, a.PaneID, opts, answer.Queued())
 		res := map[string]any{"ok": true}
 		if answer.Queued() {
 			res["queued"] = true

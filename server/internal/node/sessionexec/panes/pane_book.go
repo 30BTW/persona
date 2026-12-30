@@ -24,8 +24,9 @@ import (
 // session in it, so it ends, or moves on, together with the binding. The book's lock is held: the calls do not come back
 // to the book, and do no I/O.
 type PaneGrants interface {
-	// Bind gives token to session in pane; waiting: the pane's Codex has no thread yet.
-	Bind(token, pane, session string, waiting bool) bool
+	// Bind gives token to session in pane; waiting: the pane's Codex has no thread yet; grace keeps the grant
+	// live through a restarted pane's startup window (zero for ordinary binds).
+	Bind(token, pane, session string, waiting bool, grace time.Duration) bool
 	// RebindPane moves the pane's grant from oldSession to newSession.
 	RebindPane(pane, oldSession, newSession string)
 	// RevokePane ends the pane's grants.
@@ -131,13 +132,46 @@ func (b *PaneBook) Bind(grants GrantStore, pane, session string) (previous strin
 }
 
 // BindGrant gives token to session if pane is still bound to it. A start without a token has no grant to give.
-func (b *PaneBook) BindGrant(grants GrantStore, token, pane, session string) {
+// grace is the startup liveness window a Herdr restore may grant (zero otherwise).
+func (b *PaneBook) BindGrant(grants GrantStore, token, pane, session string, grace time.Duration) {
 	defer grants.Save()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if r := b.view().rows[pane]; token != "" && session != "" && r.session == session {
-		grants.Bind(token, pane, session, r.wait != nil)
+		grants.Bind(token, pane, session, r.wait != nil, grace)
 	}
+}
+
+// BindGrantOnReissue atomically serves a Herdr restore reissue: it binds the
+// pane to session and gives token its grant (with grace) in the same book lock.
+// A pane already held by another session is untouched and reports granted
+// false — no rebind, no revoke of the current session's grant, no bind of the
+// late token. An empty pane is bound, moving session off any other pane as
+// Bind does. previous is the session the pane held before the call ("" empty).
+func (b *PaneBook) BindGrantOnReissue(grants GrantStore, token, pane, session string, grace time.Duration) (previous string, granted bool) {
+	defer grants.Save()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.view()
+	r := now.rows[pane]
+	previous = r.session
+	if token == "" || pane == "" || session == "" || (previous != "" && previous != session) {
+		return previous, false
+	}
+	if previous != session {
+		var left []string
+		for other, bound := range now.All() {
+			if other != pane && bound == session {
+				left = append(left, other)
+			}
+		}
+		s := b.edit()
+		for _, other := range left {
+			s.forget(grants, other)
+		}
+		s.set(pane, session)
+	}
+	return previous, grants.Bind(token, pane, session, b.view().rows[pane].wait != nil, grace)
 }
 
 // CheckGrant has c judge its grant by what runs where now. No binding changes meanwhile, so a grant given to a session
@@ -302,7 +336,7 @@ func (b *PaneBook) AddWait(grants GrantStore, w *Wait, token string) (previous *
 		}
 	}
 	s.addWait(w)
-	if token == "" || !grants.Bind(token, w.pane, w.id, true) {
+	if token == "" || !grants.Bind(token, w.pane, w.id, true, 0) {
 		grants.RevokePane(w.pane)
 	}
 	return previous

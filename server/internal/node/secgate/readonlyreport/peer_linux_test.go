@@ -120,7 +120,7 @@ func TestLinuxPeerIsTheRunningBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg.Bind(token, testPane, testSess1, false)
+	reg.bind(token, testPane, testSess1, false, 0)
 	peer := NodePeer(nil, procArgv)
 	trusted := func(r *Registry, pid int) bool { return r.PeerTrusted(token, pid, current, peer) }
 

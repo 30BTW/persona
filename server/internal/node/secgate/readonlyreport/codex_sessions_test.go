@@ -116,7 +116,7 @@ func TestRapidSweepOfResolvedRows(t *testing.T) {
 			if g.grace {
 				grace = time.Hour
 			}
-			reg.BindWithGrace(token, pane, g.session, false, grace)
+			reg.bind(token, pane, g.session, false, grace)
 			grants[token], bindings[pane] = g, g.session
 			if rapid.IntRange(0, 5).Draw(t, "bound to another") == 5 {
 				bindings[pane] = ids.Draw(t, "binding")
@@ -194,7 +194,7 @@ func TestSweepOfAnUnresolvedRow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reg.Bind(token, testPane, publicID, false)
+			reg.bind(token, testPane, publicID, false, 0)
 			resolved := reg.ResolveCodex(tc.resolved, func(id string, a host.Agent) string {
 				return ResolveCodexSession(id, a, func(public, reported string) bool { return public == publicID && reported == otherUUID },
 					func(_, reported string) string { return reported })
@@ -222,7 +222,7 @@ func TestCheckOfAnUnresolvedRow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reg.Bind(token, testPane, publicID, false)
+		reg.bind(token, testPane, publicID, false, 0)
 		rows := map[string]host.Agent{publicID: row}
 		resolve := func(string, host.Agent) string { return tc.runs }
 		presence := readyPresence(map[string]string{testPane: publicID}, rows)

@@ -1101,9 +1101,25 @@ func hash(d *Dialog, asked, window string) {
 	hashWithLegacy(d, asked, d.Question, d.Detail, window)
 }
 
+// hashWithLegacy sets Rev from what the dialog asks (asked: its question and detail rows, in screen order) and offers, and
+// window: where a scrolled list's rows sit in it (the /rewind list's "↑ 1 more"), so the same rows one step further
+// down are another dialog. window is shown nowhere. Rev leaves out all white space in prose: the same dialog redrawn at
+// another width (the pane resized) wraps its question and its options' details at other places, and an option's long label
+// onto its detail row. Before #5538 that was another revision, and an answer to a card made before the resize was
+// refused. A shell command keeps its token-separating spaces in a separate segment: squashing them made `rm -r f/` and
+// `rm -rf /` share a revision, so an old card could answer a different command. That squashed formula is not accepted
+// as a fallback; LegacyRev stays the pre-#5538 formula for older hubs.
 func hashWithLegacy(d *Dialog, asked, legacyQuestion, legacyDetail, window string) {
+	d.Rev = revisionHash(d, asked, window)
+	legacyHash(d, legacyQuestion, legacyDetail, window)
+}
+
+func revisionHash(d *Dialog, asked, window string) string {
 	h := sha256.New()
 	h.Write([]byte(squash(d.Header) + "\x00" + stoppedClocks(squash(asked))))
+	if d.Command != "" {
+		h.Write([]byte("\x00" + commandRev(d.Command)))
+	}
 	if window != "" {
 		h.Write([]byte("\x00" + window))
 	}
@@ -1114,8 +1130,14 @@ func hashWithLegacy(d *Dialog, asked, legacyQuestion, legacyDetail, window strin
 		}
 		h.Write([]byte("\x00" + o.Key + "\x00" + squash(label+o.Detail)))
 	}
-	d.Rev = hex.EncodeToString(h.Sum(nil))[:12]
-	legacyHash(d, legacyQuestion, legacyDetail, window)
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// commandRev keeps the spaces between shell tokens while ignoring the line
+// wraps the pane inserted: `rm -r f/` and `rm -rf /` stay distinct, and the
+// same command wrapped at another width keeps one revision.
+func commandRev(command string) string {
+	return strings.Join(strings.Fields(command), " ")
 }
 
 // countdownClockRE is the clock of Claude Code's countdown (deadlineRE) in what a dialog asks, white space squashed out:

@@ -64,7 +64,7 @@ func (n *Node) codexStartGoal(ctx context.Context, id, pane, goal string, unlock
 		n.codexPath,
 		codexRolloutVersion,
 		codexGoalMinVersion,
-		func(ctx context.Context, pane string) error { return n.checkPane(ctx, pane, "codex", "") },
+		func(ctx context.Context, pane string) error { return n.checkPaneFor(ctx, pane, "codex", sendOpts{}) },
 		n.codexScreen,
 		func(ctx context.Context, pane, cmd string) error {
 			_, err := n.codexGoalPrompt(ctx, pane, cmd, false, false)
@@ -110,7 +110,7 @@ func (n *Node) codexTextGoal(ctx context.Context, id, pane, goal string, native 
 		n.logf,
 		func(id string) func() { return n.execution().Writes().Take(id) },
 		n.sessionOfPane,
-		func(ctx context.Context, pane string) error { return n.checkPane(ctx, pane, "codex", "") },
+		func(ctx context.Context, pane string) error { return n.checkPaneFor(ctx, pane, "codex", sendOpts{}) },
 		n.codexScreen,
 		func(ctx context.Context, pane, text string, tabToQueue bool) (string, error) {
 			return n.codexGoalPrompt(ctx, pane, text, true, tabToQueue)

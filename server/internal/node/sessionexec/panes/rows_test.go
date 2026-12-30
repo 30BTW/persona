@@ -12,7 +12,7 @@ type rowGrants struct {
 	rebound []string
 }
 
-func (g *rowGrants) Bind(string, string, string, bool) bool { return true }
+func (g *rowGrants) Bind(string, string, string, bool, time.Duration) bool { return true }
 func (g *rowGrants) RebindPane(pane, oldSession, newSession string) {
 	g.rebound = append(g.rebound, pane)
 }

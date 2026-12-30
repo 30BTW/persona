@@ -1693,3 +1693,31 @@ func BenchmarkParseDialogDenseRules393(b *testing.B) {
 		}
 	}
 }
+
+// The revision must distinguish shell commands whose squashed text is the same
+// ("rm -r f/" vs "rm -rf /"): token-separating spaces stay in the hash, and the
+// pre-#5538 LegacyRev preserves spaces as well.
+func TestDialogCommandRevKeepsTokenSpaces(t *testing.T) {
+	base := fixture(t, "claude-2.1.316-danger-rm-120.txt")
+	parseCommand := func(command string) *Dialog {
+		text := strings.Replace(base, "\n rm -f $LAB_SCRATCH/*\n", "\n "+command+"\n", 1)
+		d := ParseDialog(tailLines(text, DialogLines))
+		if d == nil || !strings.Contains(d.Command, command) {
+			t.Fatalf("command %q did not parse: %+v", command, d)
+		}
+		return d
+	}
+	separated := parseCommand("rm -r f/")
+	joined := parseCommand("rm -rf /")
+	if separated.Rev == joined.Rev {
+		t.Fatalf("commands differing only in token boundaries shared Rev %q", separated.Rev)
+	}
+	if separated.LegacyRev == joined.LegacyRev {
+		t.Fatalf("commands differing only in token boundaries shared LegacyRev %q", separated.LegacyRev)
+	}
+	// The same command wrapped with extra white space keeps one revision.
+	spaced := parseCommand("rm -r  f/")
+	if spaced.Rev != separated.Rev {
+		t.Fatalf("extra internal spaces changed Rev: %q vs %q", spaced.Rev, separated.Rev)
+	}
+}

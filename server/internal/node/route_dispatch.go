@@ -345,6 +345,20 @@ func (n *Node) paneForRoute(id string, route proto.SessionRouteRef) (string, err
 	return "", routeUnavailable(route)
 }
 
+// terminalRouteAliasSession resolves a companion address a manager leased a terminal route for
+// (agy-<conversation>) to the pane-derived row id the route names. An address no live pane shows,
+// or a lease for another pane, stays unresolved so paneForRoute refuses it as before.
+func (n *Node) terminalRouteAliasSession(id string, route proto.SessionRouteRef) string {
+	if _, ok := agyConversationID(id); !ok {
+		return id
+	}
+	rowID, a, _ := n.agyOpenIn(id)
+	if rowID == "" || terminalRouteID(a.PaneID) != route.ID || a.AgentStatus == proto.StatusOffline {
+		return id
+	}
+	return rowID
+}
+
 // codexServes reports whether an app-server answers for session id: the one the manager's route names, or, without a
 // route, that of a Codex which no terminal here runs. A session a connected runtime lists is the runtime's, also when
 // its thread is in this machine's own Codex inventory (a Codex CLI process the runtime hosts, #12604).

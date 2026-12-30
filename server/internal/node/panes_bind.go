@@ -208,6 +208,32 @@ func (n *Node) bindPaneSeen(pane, id string, seen func() time.Time) {
 	}
 }
 
+// reissueReadonlyGrant serves a Herdr restore reissue through the pane book's atomic bind. The state record's seen
+// timestamp is written only when the book granted the token; a pane already held by another session is left
+// untouched (no rebind, no revoke of the current grant, no bind of the late token).
+func (n *Node) reissueReadonlyGrant(token, pane, session string, grace time.Duration, seen func() time.Time) bool {
+	if pane == "" || (!validID(session) && !cursor.EIsCursorSessionID(session)) {
+		return false
+	}
+	granted := false
+	n.state.recordBinding(session, pane, func(record func(time.Time)) string {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		previous, ok := n.panes.BindGrantOnReissue(n.paneGrants(), token, pane, session, grace)
+		if !ok {
+			return previous
+		}
+		granted = true
+		if previous == session || n.processes.Has(session) {
+			record(time.Time{})
+		} else {
+			record(seen())
+		}
+		return previous
+	})
+	return granted
+}
+
 // observePlacement reads the current pane book under the node lock for a scan write: it reports the pane holder, id's
 // own placement and the seen instant; the storage layer writes the record from these values while holding the
 // persistence lock.

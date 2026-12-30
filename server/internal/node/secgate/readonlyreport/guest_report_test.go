@@ -56,7 +56,7 @@ func TestHandleRPCPropagatesHostGuestToAcceptReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reg.Bind(token, testPane, testSess1, false) {
+	if !reg.bind(token, testPane, testSess1, false, 0) {
 		t.Fatal("Bind failed")
 	}
 	p := readyPresence(
@@ -85,7 +85,7 @@ func TestRapidHandleRPCGuestPropagationConsistentAcrossTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reg.Bind(token, testPane, testSess1, false) {
+	if !reg.bind(token, testPane, testSess1, false, 0) {
 		t.Fatal("Bind failed")
 	}
 	p := readyPresence(

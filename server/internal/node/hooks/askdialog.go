@@ -81,8 +81,16 @@ func asksQuestion(d *dialogwire.Dialog, q proto.Question) bool {
 	if shown != len(asked) || len(d.Options) < len(q.Options) {
 		return false
 	}
+	// The option's name and its description are one whole text: a screen whose option
+	// starts with the waited label ("Run anyway" vs "Run"), or whose description was
+	// cut by a narrow pane, is a different question, never a prefix match.
 	for i, o := range q.Options {
-		if d.Options[i].Kind != "" || !strings.HasPrefix(squash(d.Options[i].Label+d.Options[i].Detail), squash(o.Label)) {
+		if d.Options[i].Kind != "" {
+			return false
+		}
+		shown := squash(d.Options[i].Label + d.Options[i].Detail)
+		askedOption := squash(o.Label + o.Description)
+		if shown != askedOption {
 			return false
 		}
 	}

@@ -145,7 +145,7 @@ func (n *Node) checkCodexGoalWakeInput(ctx context.Context, id string) error {
 		return errors.New("another message is being typed; wake delivery was not confirmed")
 	}
 	defer unlock()
-	return n.checkPane(ctx, pane, "codex", "")
+	return n.checkPaneFor(ctx, pane, "codex", sendOpts{})
 }
 
 // codexGoalErrorCode classifies a goal-sync failure into a stable wire code. The
@@ -239,7 +239,7 @@ func (n *Node) syncCodexGoalTerminal(ctx context.Context, id, path, status strin
 	// ownership proof is recorded by the sync after the command succeeds.
 	if _, err := codexhome.TypeGoalCommand(ctx, id, pane, path, plan.Command(), plan.Want(), codexhome.NewGoalCommandPorts(
 		func(id string) (func(), bool) { return n.execution().Writes().TryTake(id) },
-		func(ctx context.Context, pane string) error { return n.checkPane(ctx, pane, "codex", "") },
+		func(ctx context.Context, pane string) error { return n.checkPaneFor(ctx, pane, "codex", sendOpts{}) },
 		n.prompt,
 		func(pane, cmd string) { n.execution().Input().Typed(pane, cmd) },
 		uncertain,

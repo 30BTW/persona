@@ -151,7 +151,8 @@ func (n *Node) dialogPorts(id string) claude.DialogPorts {
 }
 
 // sameDialog: d is the dialog whose revision a card carries. A hub from before #5538 made the card with the old
-// formula (screen.Dialog.LegacyRev).
+// formula (screen.Dialog.LegacyRev). The squashed formula that ignored command spaces is deliberately not accepted:
+// it collided between commands, so a card carrying it fails closed.
 func sameDialog(d *screen.Dialog, rev string) bool {
 	return d != nil && rev != "" && (d.Rev == rev || d.LegacyRev == rev)
 }
@@ -317,12 +318,6 @@ func hostFailure(ctx context.Context, code string, err error) error {
 	}
 	return host.Mark(failure(code, i18n.T(i18n.From(ctx), "rpc-errors."+code, i18n.Args{"detail": err.Error()}),
 		map[string]any{"detail": err.Error()}), err)
-}
-
-// checkPane refuses a send into a pane that is not ready for typed text, after clearing the draft the user agreed
-// to clear. kind is the agent ("claude", "codex", a compatible CLI).
-func (n *Node) checkPane(ctx context.Context, pane, kind, clearDraft string) error {
-	return n.checkPaneFor(ctx, pane, kind, sendOpts{ClearDraft: clearDraft})
 }
 
 // checkPaneFor checks that a pane is ready for input and reconciles a vanished pane before refusing.

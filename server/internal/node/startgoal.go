@@ -99,7 +99,7 @@ func (n *Node) startGoalUnlocking(ctx context.Context, id, pane, goal string, un
 	defer release()
 	// The same look the ultracode switch takes first: never type into a dialog (Enter would answer it) or onto a
 	// draft in the box (the two would go as one message).
-	if err := n.checkPane(ctx, pane, "claude", ""); err != nil {
+	if err := n.checkPaneFor(ctx, pane, "claude", sendOpts{}); err != nil {
 		n.logf("start %s: goal not set: the terminal is not ready for it: %v", id, err)
 		return false
 	}

@@ -557,7 +557,7 @@ type recordingGrants struct {
 	revoked  []string
 }
 
-func (g *recordingGrants) Bind(token, pane, session string, waiting bool) bool {
+func (g *recordingGrants) Bind(token, pane, session string, waiting bool, grace time.Duration) bool {
 	g.bindings = append(g.bindings, pane)
 	return true
 }

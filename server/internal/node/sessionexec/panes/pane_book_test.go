@@ -42,7 +42,7 @@ func (g *paneGrantLog) note(what, pane string) {
 	g.log = append(g.log, what+" "+pane+" of "+g.book.view().Session(pane))
 }
 
-func (g *paneGrantLog) Bind(token, pane, session string, waiting bool) bool {
+func (g *paneGrantLog) Bind(token, pane, session string, waiting bool, grace time.Duration) bool {
 	if token == "" || token == "rejected" {
 		return false
 	}
@@ -104,11 +104,11 @@ func TestPaneBookOperations(t *testing.T) {
 			b.Bind(g, "p3", "c")
 			b.DropWait(g, w)
 		}, map[string]string{"p1": "a", "p2": "b", "p3": "c"}, []string{"revoke p3 of w"}},
-		{"grant", func(b *PaneBook, g GrantSweep) { b.BindGrant(g, "tok", "p1", "a") }, map[string]string{"p1": "a", "p2": "b"}, []string{"bind tok p1 of a"}},
-		{"grant after the pane moved on", func(b *PaneBook, g GrantSweep) { b.BindGrant(g, "tok", "p1", "b") }, map[string]string{"p1": "a", "p2": "b"}, nil},
+		{"grant", func(b *PaneBook, g GrantSweep) { b.BindGrant(g, "tok", "p1", "a", 0) }, map[string]string{"p1": "a", "p2": "b"}, []string{"bind tok p1 of a"}},
+		{"grant after the pane moved on", func(b *PaneBook, g GrantSweep) { b.BindGrant(g, "tok", "p1", "b", 0) }, map[string]string{"p1": "a", "p2": "b"}, nil},
 		{"no grant to give", func(b *PaneBook, g GrantSweep) {
-			b.BindGrant(g, "", "p1", "a")
-			b.BindGrant(g, "tok", "p3", "")
+			b.BindGrant(g, "", "p1", "a", 0)
+			b.BindGrant(g, "tok", "p3", "", 0)
 		}, map[string]string{"p1": "a", "p2": "b"}, nil},
 		{"scan", func(b *PaneBook, g GrantSweep) { relabelForTest(b, g, "p1", "b") }, map[string]string{"p1": "b", "p2": "b"}, nil},
 		{"forget", func(b *PaneBook, g GrantSweep) { b.ReleaseIf(g, "p1", "a") }, map[string]string{"p2": "b"}, []string{"revoke p1 of "}},
