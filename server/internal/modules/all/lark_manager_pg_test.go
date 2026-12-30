@@ -26,10 +26,28 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+func storageDB(t *testing.T) *db.DB {
+	t.Helper()
+	address := os.Getenv(dbtest.Env)
+	if address == "" {
+		t.Skip(dbtest.Env + " not set")
+	}
+	d, err := db.Open(t.Context(), address, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	if err := d.TruncateForTest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
 
 // larkPlatform is a made-up open platform: it takes the bot's calls and holds its long connections.
 type larkPlatform struct {

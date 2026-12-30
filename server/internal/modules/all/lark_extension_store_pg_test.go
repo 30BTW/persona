@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,28 +25,10 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
 	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
-
-func storageDB(t *testing.T) *db.DB {
-	t.Helper()
-	address := os.Getenv(dbtest.Env)
-	if address == "" {
-		t.Skip(dbtest.Env + " not set")
-	}
-	d, err := db.Open(t.Context(), address, db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(d.Close)
-	if err := d.TruncateForTest(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return d
-}
 
 // extensionRecords is one process of an installed extension on the host's real record storage.
 type extensionRecords struct {
