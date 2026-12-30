@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { displayLines, type DisplayLine } from "../../lib/feed";
 import { foldsMainChatBackground } from "../../lib/main-chat-fold";
@@ -284,5 +285,14 @@ describe("day bridging within the unified review group", () => {
     ];
     const grouped = groupAssistantLines(displayLines(chatLines(items, { main: true }), []), { internalReviews: true });
     expect(kinds(grouped)).toEqual(["day-2026-12-10", "group:2:r2:s0", "day-2026-12-11", "chat"]);
+  });
+
+  it("keeps auto-rollover dividers outside the background group when autoRollover is disabled", () => {
+    const autoSection: DisplayLine = { kind: "auto_section", id: "auto-1", sectionKind: "auto", divider: createElement("div") };
+    const input = [bgDisplay("b1"), autoSection, bgDisplay("b2")];
+    const keptOut = groupAssistantLines(input, { coalesceBackground: true, autoRollover: false });
+    expect(keptOut.map((row) => row.kind)).toEqual(["background_group", "auto_section", "background_group"]);
+    const foldedIn = groupAssistantLines(input, { coalesceBackground: true });
+    expect(foldedIn.map((row) => row.kind)).toEqual(["background_group"]);
   });
 });

@@ -273,4 +273,39 @@ describe("Background activity projection", () => {
     expect(split.activity).toHaveLength(1);
     expect(split.activity[0].line).toMatchObject({ kind: "supervision", activity: true });
   });
+
+  it("never absorbs locked_outside feed items or settled_dispatch=outside cards under an adopted timeline with pushGrading off", () => {
+    const scheduledInput = item(1, "user", "text", {
+      text: "Run daily check",
+      source: { kind: "scheduled_task", title: "Daily check" },
+    });
+    const bashUse = item(2, "assistant", "tool_use", { tool_name: "Bash", tool_use_id: "b1", tool_input: { command: "date" } });
+    const bashRes = item(3, "user", "tool_result", { tool_use_id: "b1", text: "ok" });
+    const lines = chatLines([scheduledInput, bashUse, bashRes, next], {
+      main: true, background: true, pushGrading: false, foldClasses: new Set(["scheduled_task"]),
+    });
+    const userRouted: FeedItem = {
+      ...feed("f-user-routed", "routed", 2),
+      body: { text: "Please double-check staging" },
+      timeline: { id: "feed:f-user-routed", class_id: "protected", eligibility: "locked_outside", lock_reason: "owner_content", anchor: { source_kind: "feed", item_id: "f-user-routed", at: at(2) } } as never,
+    };
+    const interruptedRouted: FeedItem = {
+      ...feed("f-interrupted", "routed", 3),
+      body: { from: "assistant", interrupted: true, text: "Routed work was interrupted" },
+      timeline: { id: "feed:f-interrupted", class_id: "settled_dispatch", eligibility: "locked_outside", lock_reason: "failure_or_alert", anchor: { source_kind: "feed", item_id: "f-interrupted", at: at(3) } } as never,
+    };
+    const settledTask: FeedItem = {
+      ...dispatchedTask("f-settled-task", 3, "todo-done"),
+      timeline: { id: "feed:f-settled-task", class_id: "settled_dispatch", eligibility: "movable", anchor: { source_kind: "feed", item_id: "f-settled-task", at: at(3) } } as never,
+    };
+    const split = splitBackgroundActivity(lines, [userRouted, interruptedRouted, settledTask], undefined, {
+      ...settled("todo-done"),
+      foldClasses: new Set(["scheduled_task"]),
+      insideFeedIds: new Set(),
+      timelineVerdictIds: new Set(["f-user-routed", "f-interrupted", "f-settled-task"]),
+    });
+    expect(split.activity).toHaveLength(1);
+    expect(split.activity[0].feed).toEqual([]);
+    expect(split.timelineFeed.map((item) => item.id)).toEqual(["f-user-routed", "f-interrupted", "f-settled-task"]);
+  });
 });

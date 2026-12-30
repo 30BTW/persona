@@ -115,6 +115,7 @@ const ItemsUpdatingNotice = lazy(() => import("../../chat/ItemsUpdatingNotice"))
 // The policy module stays lazy (its projection is not first-screen code); once loaded, later mounts and session
 // switches compute their initial read policy during render instead of after an effect changed the fold key.
 let timelineReadPolicyCache: typeof import("../../../lib/timeline-policy").timelineReadPolicy | undefined;
+const EMPTY_FOLD_CLASSES: ReadonlySet<string> = new Set();
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { segmentChanges, shiftAbove, type SizeChange } from "../../chat/offscreen";
 import { workHeadCover } from "../../chat/work-head";
@@ -954,6 +955,11 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
     ? timelineReadPolicyCache(timelineEffective, phoneViewport ? "compact" : "regular", publicPlacements?.layout.owner, publicPlacements?.effective !== undefined)
     : undefined;
   const adoptedPolicy = (foldSurface || (assistant && !fullLog && !detachBackground)) ? timelinePolicy : undefined;
+  // When an adopted timeline is active (including while the lazy policy chunk loads), client-side round folding is
+  // limited strictly to its configured inside classes rather than the legacy global fold switch.
+  const adoptedFoldClasses = timelineEffective && assistant && !fullLog && !detachBackground
+    ? (adoptedPolicy?.insideClasses ?? EMPTY_FOLD_CLASSES)
+    : undefined;
   // Adoption ends the legacy fold_background path, including the first load while the lazy chunk is pending; an
   // all-outside policy stays un-folded too.
   const requestFoldBackground = timelineEffective
@@ -4064,7 +4070,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
       live: !viewingHistory && lastLive && (!outgoing || liveStreamingOwner), background: foldBackground, main: isMain, fullLog,
       collaborationRoles, detachBackground, pushGrading, latestReplyNeedsAttention, stale,
       needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail,
-      activePending, roundLocks: viewingHistory ? undefined : live.roundLocks, asked: askedModel, replyModelAgent, activeModelFallback, reportedModels,
+      activePending, roundLocks: viewingHistory ? undefined : live.roundLocks, roundClasses: viewingHistory ? undefined : live.roundClasses, foldClasses: adoptedFoldClasses, asked: askedModel, replyModelAgent, activeModelFallback, reportedModels,
     });
     const stabilized = stabilizeLines(lastLines.current, lines);
     return {
@@ -4072,8 +4078,8 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
       inlineBackgroundFold: folded || (!detachBackground && !fullLog && (Boolean(adoptedPolicy?.foldClasses) || stabilized.some((line) => line.kind === "background_fold"))),
     };
   }, [displayItems, viewingHistory, lastLive, outgoing, liveStreamingOwner, foldBackground, isMain, fullLog, collaborationRoles,
-    detachBackground, pushGrading, adoptedPolicy, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown,
-    compactingTail, activePending, live.roundLocks, askedModel, replyModelAgent, activeModelFallback, reportedModels]);
+    detachBackground, pushGrading, adoptedPolicy, adoptedFoldClasses, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown,
+    compactingTail, activePending, live.roundLocks, live.roundClasses, askedModel, replyModelAgent, activeModelFallback, reportedModels]);
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.
   const oldestLoadedTime = useMemo(() => loadedFrom(displayItems), [displayItems]);
@@ -4086,12 +4092,24 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   // chat modes (a send's feedback must not make restored failures look anchored).
   const unanchoredTranscript = tr.loading && !tr.firstRead && !displayItems.length;
   const holdUnanchoredFeed = Boolean(assistant && unanchoredTranscript);
+  const insideFeedIds = useMemo(
+    () => adoptedPolicy?.inside(displayFeed.filter((item) => feedItemDrawn(item, assistantPlans, assistantLater))),
+    [adoptedPolicy, displayFeed, assistantPlans, assistantLater],
+  );
+  const timelineVerdictIds = useMemo(
+    () => adoptedPolicy
+      ? new Set(displayFeed.filter((item) => Boolean(item.timeline)).map((item) => item.id))
+      : undefined,
+    [adoptedPolicy, displayFeed],
+  );
   // Unpromoted supervision goes straight to Background activity, including its feed cards and live trace.
   const quiet = useMemo(() => {
     const through = detached && Date.parse(displayItems.at(-1)?.ts ?? "");
     const scoped = holdUnanchoredFeed ? NO_FEED : through === false ? displayFeed : Number.isFinite(through) ? displayFeed.filter((item) => Date.parse(item.at) <= through) : NO_FEED;
-    return splitBackgroundActivity(allLines, scoped, historyFrom, { plans: assistantPlans, todos: assistantTodos });
-  }, [allLines, displayFeed, historyFrom, detached, displayItems, holdUnanchoredFeed, assistantPlans, assistantTodos]);
+    return splitBackgroundActivity(allLines, scoped, historyFrom, {
+      plans: assistantPlans, todos: assistantTodos, foldClasses: adoptedFoldClasses, insideFeedIds, timelineVerdictIds,
+    });
+  }, [allLines, displayFeed, historyFrom, detached, displayItems, holdUnanchoredFeed, assistantPlans, assistantTodos, adoptedFoldClasses, insideFeedIds, timelineVerdictIds]);
   const detachedActivityNow = useRef(quiet.activity);
   detachedActivityNow.current = inlineBackgroundFold
     ? quiet.activity.filter((entry) => entry.line.foldCategory === undefined)
@@ -4482,16 +4500,6 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
         : new Set([...nextPlaced.before.keys(), ...nextUndelivered.before.keys()]),
     };
   }, [assistant, assistantLines, lines, unanchored, renderedOutbox, detached, viewingHistory, keptUndelivered, historyFrom, mid, sid]);
-  const insideFeedIds = useMemo(
-    () => adoptedPolicy?.inside(displayFeed.filter((item) => feedItemDrawn(item, assistantPlans, assistantLater))),
-    [adoptedPolicy, displayFeed, assistantPlans, assistantLater],
-  );
-  const timelineVerdictIds = useMemo(
-    () => adoptedPolicy
-      ? new Set(displayFeed.filter((item) => Boolean(item.timeline)).map((item) => item.id))
-      : undefined,
-    [adoptedPolicy, displayFeed],
-  );
   // A card pushed live has no class or lock yet. Ask once for each; until the answer it stays on the timeline.
   const askedFeedMeta = useRef(new WeakSet<FeedItem>());
   useEffect(() => {
@@ -4509,8 +4517,10 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   const groupedAssistantLines = useMemo(
     () => (assistant
       ? groupAssistantLines(assistantLines, {
-        internalReviews: inlineBackgroundFold,
+        internalReviews: inlineBackgroundFold && (!adoptedFoldClasses || adoptedFoldClasses.has("settled_dispatch")),
         coalesceBackground: inlineBackgroundFold,
+        autoRollover: !adoptedFoldClasses || adoptedFoldClasses.has("auto_rollover"),
+        foldClasses: adoptedFoldClasses,
         insideFeedIds,
         timelineVerdictIds,
         plans: assistantPlans,
@@ -4519,7 +4529,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
         blockedReviewIds,
       })
       : NO_DISPLAY_LINES),
-    [assistant, assistantLines, inlineBackgroundFold, insideFeedIds, timelineVerdictIds, assistantPlans, assistantTodos, failedAnchorIds, blockedReviewIds],
+    [assistant, assistantLines, inlineBackgroundFold, adoptedFoldClasses, insideFeedIds, timelineVerdictIds, assistantPlans, assistantTodos, failedAnchorIds, blockedReviewIds],
   );
   // Whether the replacement page paints any row on the main timeline. A page whose rounds are all unpromoted
   // background rounds is split into Background activity and leaves the timeline empty; the rewrite cascade guard

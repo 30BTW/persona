@@ -8,13 +8,15 @@ import { splitInlineTrailer } from "./inline-mentions";
 import { t } from "../i18n";
 import { errorSignature, CONTEXT_STALLED_CODE, CONTEXT_TOO_LONG_CODE, IMAGE_LIMIT_CODE, MEDIA_BUDGET_CODE, isRetryText, parseAPIError, parseRetryAPIError, type APIErrorInfo } from "./api-errors";
 import { compactionNotice, foldCompactions, isCompaction, isCompactionCommand, isStandaloneCompaction } from "./compaction";
-import { roundLocked, type RoundLocks } from "./background-fold";
+import { roundClass, roundLocked, type RoundClasses, type RoundLocks } from "./background-fold";
 import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
 import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } from "./model-change";
 import {
   backgroundFoldCategory,
+  backgroundRoundTimelineClass,
+  CLASS_BACKGROUND_FOLD,
   backgroundNewsNotice,
   canHideBackgroundReplay,
   continuesOwnerTurn,
@@ -1664,6 +1666,13 @@ export interface ChatLinesOptions {
   /** Rounds the hub locked outside every background group (`timeline_entries`). An older hub and several reads have none,
    *  so a failure never depends on them (roundFailed). */
   roundLocks?: RoundLocks;
+  /** Authoritative movable timeline classes from the hub (`timeline_entries`). Used before local class heuristics
+   *  when `foldClasses` is supplied. */
+  roundClasses?: RoundClasses;
+  /** Adopted unified-timeline classes set to position="inside". When supplied, client-side round folding is limited
+   *  strictly to these classes (an empty set keeps every round on the timeline) and never falls back to legacy
+   *  supervision hiding for unselected classes. Undefined keeps the legacy background-fold rules. */
+  foldClasses?: ReadonlySet<string>;
   /** The model the conversation was last asked to run (Session.requested_model): which model its latest replies were
    *  picked to run on, for their footers (markReplyModels, #26534). */
   asked?: string;
@@ -1774,11 +1783,14 @@ function absorbedOwnerSegment(out: ChatLine[], strictDetach = false, unansweredO
 }
 
 function projectTurnDisplay(opts: ChatLinesOptions) {
-  const background = opts.background === true;
+  const hasTimelinePolicy = opts.foldClasses !== undefined;
+  const background = hasTimelinePolicy ? opts.foldClasses!.size > 0 : opts.background === true;
   const fullLog = opts.fullLog === true;
   // Full-caliber background folding (lib/main-chat-fold.ts, #7711): the main chat with the hub push-grading
-  // switch on folds every category that module names.
-  const mainFullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
+  // switch on folds every category that module names. An adopted timeline policy replaces the legacy switches.
+  const mainFullFold = hasTimelinePolicy
+    ? opts.main === true && background
+    : foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
   // Direction (leader) conversations fold routine automated rounds by default with the leader-focused
   // classification; there is no longer a legacy/focused/full mode switch.
   const directionFold = background && opts.main !== true;
@@ -1906,7 +1918,7 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
     const roundCut = round.lines.some((line) => line.kind === "apiError" || line.kind === "segment" && line.seg.cut);
     // An absorbed round's final reply is the owner's answer, and in non-detach full-fold a running live tail stays fail-visible until settled.
     // A formal reply is for the owner whoever started the round, so its end never takes the reply away (#38608).
-    const answersOwner = locked || (!detachMain && round.live && fullFold) || (round.absorbed && !round.live && roundAnswered) ||
+    let answersOwner = locked || (!detachMain && round.live && fullFold) || (round.absorbed && !round.live && roundAnswered) ||
       !detachMain && !round.live && hasVisibleFormalReply(round.ordered, roundResults, roundAmbiguous);
     const needsAttention = (attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply)) ||
       (detachMain && opts.latestReplyNeedsAttention === true && (round.latest === true || Boolean(tailItem && round.ordered.some((i) => i.id === tailItem.id))));
@@ -1940,15 +1952,26 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
         leaderFold ? { leaderFocused: true } : detachMain ? { strictDetach: true } : undefined,
       );
       if (fold) {
-        out.push({
-          kind: "supervision", id: round.lines[0].id, lines: round.lines, live: round.live, source: round.source,
-          foldCategory: fold, activity: true, ...(detachMain ? { detached: true as const } : {}), start: round.ordered.find((i) => i.ts)?.ts, until,
-        });
-        round = undefined;
-        return;
+        const effectiveClass = opts.foldClasses
+          ? (roundClass(round.ordered, opts.roundClasses) ?? backgroundRoundTimelineClass(
+            { items: round.ordered, source: round.source, results: roundResults },
+            fold,
+            leaderFold ? { leaderFocused: true } : undefined,
+          ))
+          : undefined;
+        if (!opts.foldClasses || (effectiveClass !== undefined && opts.foldClasses.has(effectiveClass))) {
+          const foldCategory = effectiveClass ? (CLASS_BACKGROUND_FOLD[effectiveClass] ?? fold) : fold;
+          out.push({
+            kind: "supervision", id: round.lines[0].id, lines: round.lines, live: round.live, source: round.source,
+            foldCategory, activity: true, ...(detachMain ? { detached: true as const } : {}), start: round.ordered.find((i) => i.ts)?.ts, until,
+          });
+          round = undefined;
+          return;
+        }
       }
     }
     if (detachMain) disposition = "user";
+    if (opts.foldClasses !== undefined) answersOwner = true;
     // The `foldRoutineRelayReplies` token is the stable identity of this visibility gate in the
     // Core UI host guard. The user-facing switch was retired into the default background fold in
     // #35466; ChatView no longer passes it, and the projector defaults it to the converged behavior.

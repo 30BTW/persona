@@ -16,7 +16,7 @@ import { isEcho, type Sent } from "../../lib/echo";
 import { chosenManager } from "../../lib/manager-choice";
 import { discardFeedCache, discardMemoryPage, FEED_CACHE_MAX_SESSION_ITEMS, feedCacheAfterClear, feedCacheOutdated, feedCacheRunner, feedCacheScope, feedCacheStale, readFeedCache, readMemoryPage, writeFeedCache, writeMemoryPage, type FeedCache, type FeedCacheLive } from "../../lib/feed-cache";
 import type { CachedDeltaVerdict } from "../../lib/feed-cache-sync";
-import { mergeRoundLocks, type RoundLocks } from "../../lib/background-fold";
+import { mergeRoundClasses, mergeRoundLocks, type RoundClasses, type RoundLocks } from "../../lib/background-fold";
 import type { BranchSummary, Item, ItemsPage } from "../../lib/types";
 import { createTextThrottle, type TextThrottle } from "../../ui/stream/throttle";
 import { unlandedLive } from "../../lib/live-text";
@@ -269,6 +269,8 @@ export interface Transcript {
   reconcileEpoch?: number;
   /** Rounds the hub locked outside every background group, from the pages read so far. */
   roundLocks?: RoundLocks;
+  /** Authoritative movable timeline classes for rounds covered by `timeline_entries`. */
+  roundClasses?: RoundClasses;
   /** Monotonic counter bumped whenever a newest-page read without a fallback commits. */
   pageEpoch?: number;
   /** True when live pushes or after_seq pulls arrived/recovered after the last newest-page read without a fallback. */
@@ -400,6 +402,7 @@ const waitsForNewest = (page: FeedCache, live: FeedCacheLive) =>
  *  replaces its live words by their start. */
 const NO_TAIL_BRANCHES: BranchSummary[] = [];
 const NO_ROUND_LOCKS: RoundLocks = new Map();
+const NO_ROUND_CLASSES: RoundClasses = new Map();
 
 export function useTranscript(mid: string, sid: string, opts: {
   ephemeral?: Pick<EphemeralChat, "draftKey" | "request">;
@@ -478,6 +481,7 @@ export function useTranscript(mid: string, sid: string, opts: {
   const [reconcileEpoch, setReconcileEpoch] = useState(0);
   const [pageEpoch, setPageEpoch] = useState(0);
   const [roundLocks, setRoundLocks] = useState<RoundLocks>(NO_ROUND_LOCKS);
+  const [roundClasses, setRoundClasses] = useState<RoundClasses>(NO_ROUND_CLASSES);
   const [liveUpdatedAfterPage, setLiveUpdatedAfterPage] = useState(false);
   const [streaming, setStreaming] = useState("");
   const [streamingInput, setStreamingInput] = useState<string>();
@@ -862,6 +866,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     setSavedCopyAt(undefined);
     setPageEpoch(0);
     setRoundLocks(NO_ROUND_LOCKS);
+    setRoundClasses(NO_ROUND_CLASSES);
     setReconcileEpoch(0);
     setLiveUpdatedAfterPage(false);
     setError("");
@@ -1959,6 +1964,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         return;
       }
       setRoundLocks((have) => mergeRoundLocks(changed || clearChanged ? NO_ROUND_LOCKS : have, p.timeline_entries));
+      setRoundClasses((have) => mergeRoundClasses(changed || clearChanged ? NO_ROUND_CLASSES : have, p.timeline_entries));
       const hadAuthoritativeHistory = authoritative || everAuthoritative;
       const active = authoritative && !replacing.current && !changed && !clearChanged;
       const mends = mend(batch, isFallback);
@@ -2776,6 +2782,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         }
         const older = p.items ?? [];
         setRoundLocks((have) => mergeRoundLocks(have, p.timeline_entries));
+        setRoundClasses((have) => mergeRoundClasses(have, p.timeline_entries));
         if (include) {
           const next = p.from_seq !== undefined ? p.from_seq + 1 : older[0]?.seq;
           if (p.has_more && (next === undefined || next >= before)) throw new Error("Transcript page did not move back");
@@ -2948,7 +2955,7 @@ export function useTranscript(mid: string, sid: string, opts: {
   useEffect(() => recheckOutdated.current(), [mid, sid, opts.updatedAt]);
 
   const cacheRefreshing = hydratedRaw.current !== null && feedCacheStale(hydratedRaw.current, liveMeta());
-  return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, carried: carried.current, roundLocks, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, onFirstVisibleItems, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
+  return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, carried: carried.current, roundLocks, roundClasses, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, onFirstVisibleItems, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
     loadEarlier, expandFold, expandBackgroundFold, expandBackgroundInnerFold, backgroundFoldCache, streaming, streamingInput, retiredPreviews, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, reloading, tailBranches, cacheRefreshing, savedCopyAt,
     reload: () => { void reread.current(false); }, refresh: () => reread.current(true), catchUp: catchUp.current };
 }

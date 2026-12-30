@@ -1,5 +1,5 @@
 import type { FeedItem, TaskPlan } from "./feed";
-import { isConfirmedInboxAutoForward, isInboxAutoForwardFeed } from "./feed";
+import { isConfirmedInboxAutoForward, isInboxAutoForwardFeed, sentByPersona } from "./feed";
 import { isSettledDispatchedFeed } from "./dispatched-feed";
 import type { Todo } from "./todos";
 import type { ChatLine } from "./turns";
@@ -16,6 +16,12 @@ export interface BackgroundActivityRound {
 export interface BackgroundActivitySettlement {
   plans?: Readonly<Record<string, TaskPlan>>;
   todos?: readonly Todo[];
+  /** Adopted timeline classes configured to position="inside". Undefined keeps legacy time-window grouping. */
+  foldClasses?: ReadonlySet<string>;
+  /** Feed card ids allowed to move inside under the adopted timeline policy (`TimelineReadPolicy.inside`). */
+  insideFeedIds?: ReadonlySet<string>;
+  /** Feed card ids carrying an authoritative server `timeline` verdict under the adopted timeline policy. */
+  timelineVerdictIds?: ReadonlySet<string>;
 }
 
 const ROUND_FEED: ReadonlySet<FeedItem["kind"]> = new Set(["task", "routed", "answered"]);
@@ -65,12 +71,29 @@ function roundTaskEvidence(line: QuietRound, ref?: string): { hasTools: boolean;
 /** Feed written during a background round: [its first input, the next real input). Owner answer relays and other cards never move. */
 function inRound(item: FeedItem, line: QuietRound, settlement: BackgroundActivitySettlement): boolean {
   if (!ROUND_FEED.has(item.kind)) return false;
+  // A server locked_outside verdict never enters any background group (docs/protocol/protocol.md).
+  if (item.timeline?.eligibility === "locked_outside") return false;
   if (item.kind === "routed" && item.body?.relay === "answer") return false;
   // A task card may move only after its live to-do/plan proves terminal settlement. Running, waiting, failed,
   // interrupted or unknown cards stay on the main timeline even when their timestamp falls inside this round (#37329).
   if (item.kind === "task" && !isSettledDispatchedFeed(item, settlement.plans, settlement.todos)) return false;
   // Failed, fallback and unconfirmed Inbox delivery audits are recoverable owner-visible receipts, not routine noise.
   if (item.kind === "routed" && isInboxAutoForwardFeed(item) && !isConfirmedInboxAutoForward(item)) return false;
+  if (settlement.foldClasses !== undefined) {
+    // Under an adopted timeline policy, respect the server verdict and per-class inside/outside placement, and never
+    // absorb owner-authored routed messages into a background round.
+    if (item.kind === "routed" && !sentByPersona(item)) return false;
+    if (settlement.timelineVerdictIds?.has(item.id) === true) {
+      if (settlement.insideFeedIds?.has(item.id) !== true) return false;
+    } else if (item.kind === "task") {
+      if (!settlement.foldClasses.has("settled_dispatch")) return false;
+    } else if (item.kind === "routed") {
+      const classId = isInboxAutoForwardFeed(item) ? "inbox_auto_forward" : "settled_dispatch";
+      if (!settlement.foldClasses.has(classId)) return false;
+    } else if (item.kind === "answered") {
+      if (!settlement.foldClasses.has("answered_receipt")) return false;
+    }
+  }
   if (line.detached === true) {
     if (item.kind === "answered") return false;
     if (item.kind === "routed" && item.body?.from !== "assistant") return false;

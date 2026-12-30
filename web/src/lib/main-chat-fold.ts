@@ -1,5 +1,6 @@
 import { stripLeadingContextBlocks } from "./compatibility";
 import { agyQuotaLimit, inlineMediaBudgetError, parseAPIError } from "./api-errors";
+import type { TimelineEntryClass } from "./assistant-timeline-wire";
 import { injectedOf } from "./injected";
 import { hasOwnerRequestContext, sourceMetadataKind, sourceOf } from "./message-source";
 import { readPersonaToolCall } from "./persona-tool-call";
@@ -19,6 +20,75 @@ export type BackgroundFoldCategory =
   | "settled_approval"
   | "extension"
   | "notice";
+
+/** Maps a client background-fold category onto its configurable timeline entry class. */
+export const BACKGROUND_FOLD_CLASS: Readonly<Record<BackgroundFoldCategory, TimelineEntryClass>> = {
+  supervision: "supervision",
+  conversation: "conversation_relay",
+  patrol: "patrol_followup",
+  scheduled_task: "scheduled_task",
+  internal_review: "settled_dispatch",
+  settled_approval: "settled_approval",
+  extension: "extension_info",
+  notice: "task_done_notice",
+};
+
+/** Maps a movable timeline entry class back to its client background-fold summary category. */
+export const CLASS_BACKGROUND_FOLD: Partial<Readonly<Record<TimelineEntryClass, BackgroundFoldCategory>>> = {
+  supervision: "supervision",
+  conversation_relay: "conversation",
+  patrol_followup: "patrol",
+  scheduled_task: "scheduled_task",
+  settled_dispatch: "internal_review",
+  settled_approval: "settled_approval",
+  extension_info: "extension",
+  task_done_notice: "notice",
+};
+
+const APPROVAL_TOOL_NAMES = new Set([
+  "approval", "approve", "decision", "ask_decision", "ui_confirm", "request_plan", "plan_start",
+]);
+
+function isApprovalToolName(name?: string): boolean {
+  if (!name) return false;
+  const canonical = name.trim().toLowerCase();
+  return APPROVAL_TOOL_NAMES.has(canonical) || canonical.includes("approval") || canonical.includes("decision");
+}
+
+/** Resolves the configurable timeline class for a foldable background round, matching the server's
+ *  `settledApprovalCategory` rule (`fold_background.go`) when hub `timeline_entries` metadata is absent.
+ *  Ordinary `task_plan` calls keep their origin source class instead of being promoted to `settled_approval`. */
+export function backgroundRoundTimelineClass(
+  round: Pick<BackgroundRound, "items" | "source" | "results">,
+  category: BackgroundFoldCategory,
+  opts?: { leaderFocused?: boolean },
+): TimelineEntryClass {
+  let sawApproval = false;
+  let allPaired = true;
+  for (const it of round.items) {
+    if (it.kind !== "tool_use" || !it.tool_use_id) continue;
+    const res = pairedResult(it, round.results);
+    if (!res) {
+      allPaired = false;
+      break;
+    }
+    const { bareName, input } = readPersonaToolCall(it);
+    const name = bareName || it.tool_name;
+    if (name === "task_review") {
+      const verdict = isPlainObj(input) ? input.verdict : undefined;
+      if (res.is_error === true || verdict === "accepted" || verdict === "parked" || verdict === "rework") {
+        sawApproval = true;
+      }
+    } else if (name === "ask_user" || name === "ask_escalate" || isApprovalToolName(name)) {
+      sawApproval = true;
+    }
+  }
+  if (allPaired && sawApproval) return "settled_approval";
+  const origin = category === "settled_approval"
+    ? (backgroundSourceCategory(round.items, round.source, opts) ?? category)
+    : category;
+  return BACKGROUND_FOLD_CLASS[origin];
+}
 
 /** Live pending approval/decision/plan identifiers for keeping active cards fail-visible while letting settled rounds fold. */
 export interface ActivePendingSignals {
@@ -359,7 +429,8 @@ function roundSignal(items: readonly Item[], results?: ReadonlyMap<string, Item>
       } else if (input.verdict === "parked" || input.verdict === "rework") {
         if (taskReviewEscalatedToOwner(result)) return "owner";
         if (strictDetach && result?.is_error) return "owner";
-      } else if (strictDetach && taskReviewEscalatedToOwner(result)) {
+      } else {
+        // An empty, missing, or unknown verdict is not proven settled and owner-independent (fold_background.go).
         return "owner";
       }
     } else if (name === "ask_escalate" && (strictDetach ? !strictInternalEscalate(result) : receiptOf(result ?? it)?.background !== true)) {
@@ -594,6 +665,34 @@ function strictDetachCategory(round: BackgroundRound): BackgroundFoldCategory | 
   return textCount > 0 ? category : undefined;
 }
 
+function backgroundSourceCategory(
+  items: readonly Item[],
+  source: MessageSource | undefined,
+  opts?: { leaderFocused?: boolean },
+): BackgroundFoldCategory | undefined {
+  const input = items.find((it) => it.role === "user" && it.kind === "text"), injected = input ? injectedOf(input) : null;
+  if (source?.kind === "supervision" || !source && injected?.state === "supervise") return "supervision";
+  if (source?.kind === "conversation") return "conversation";
+  if (source?.kind === "patrol") {
+    if (injected?.state !== "limit_continue" && injected?.state !== "limit_fallback" && injected?.state !== "wake") {
+      return "patrol";
+    }
+    return undefined;
+  }
+  if (source?.kind === "followup") {
+    if (injected?.state !== "limit_continue" && injected?.state !== "limit_fallback" && injected?.state !== "wake"
+      && (Boolean(source.title?.trim()) || (Boolean(injected) && !opts?.leaderFocused))) {
+      return "patrol";
+    }
+    return undefined;
+  }
+  if (source?.kind === "scheduled_task") return "scheduled_task";
+  if (injected?.kind === "extension_event") return injected.state === "info" ? "extension" : undefined;
+  if (injected?.kind === "task_notice") return injected.state === "done" ? "notice" : undefined;
+  if (source?.kind === "notice") return "notice";
+  return undefined;
+}
+
 /** The category this round folds under; undefined (fail-visible) keeps it: an unknown source, an owner signal, an
  *  unmarked legacy reminder, or a notice that is not done. */
 export function backgroundFoldCategory(round: BackgroundRound, opts?: { leaderFocused?: boolean; strictDetach?: boolean }): BackgroundFoldCategory | undefined {
@@ -604,22 +703,6 @@ export function backgroundFoldCategory(round: BackgroundRound, opts?: { leaderFo
   // Detaching (#24004) is the owner's own choice to read routine conclusions in Background activity.
   if (opts?.strictDetach) return strictDetachCategory(round);
   if (hasVisibleFormalReply(items, results, ambiguous)) return undefined;
-  const input = items.find((it) => it.role === "user" && it.kind === "text"), injected = input ? injectedOf(input) : null;
-  let cat: BackgroundFoldCategory | undefined;
-  if (source?.kind === "supervision" || !source && injected?.state === "supervise") cat = "supervision";
-  else if (source?.kind === "conversation") cat = "conversation";
-  else if (source?.kind === "patrol") {
-    if (injected?.state !== "limit_continue" && injected?.state !== "limit_fallback" && injected?.state !== "wake") {
-      cat = "patrol";
-    }
-  } else if (source?.kind === "followup") {
-    if (injected?.state !== "limit_continue" && injected?.state !== "limit_fallback" && injected?.state !== "wake"
-      && (Boolean(source.title?.trim()) || (Boolean(injected) && !opts?.leaderFocused))) {
-      cat = "patrol";
-    }
-  } else if (source?.kind === "scheduled_task") cat = "scheduled_task";
-  else if (injected?.kind === "extension_event") cat = injected.state === "info" ? "extension" : undefined;
-  else if (injected?.kind === "task_notice") cat = injected.state === "done" ? "notice" : undefined;
-  else if (source?.kind === "notice") cat = "notice";
+  const cat = backgroundSourceCategory(items, source, opts);
   return cat && sig === "settled" ? "settled_approval" : cat;
 }

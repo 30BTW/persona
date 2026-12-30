@@ -558,6 +558,12 @@ export interface GroupAssistantOptions {
    *  dividers (`sectionKind === "auto"`) into inline background fold groups. True only when inline background folding
    *  is active; false in Leader legacy / Full log or when folding is off. */
   coalesceBackground?: boolean;
+  /** Allow automatic context-rollover dividers (`sectionKind === "auto"`) to coalesce into background fold groups
+   *  when `coalesceBackground` is active. Omitted defaults to true for legacy callers. */
+  autoRollover?: boolean;
+  /** Adopted timeline classes set to position="inside". When supplied, settled task/plan cards and unverdicted
+   *  automated routed notices coalesce only if their class is inside (and never when locked_outside). */
+  foldClasses?: ReadonlySet<string>;
   /** Feed cards the layout puts in the background group and the hub says may move (`TimelineReadPolicy.inside`).
    *  When the unified timeline is adopted, this set decides `lockedByBody` cards and automated routed receipts that
    *  carry a verdict. Cards without a verdict keep the source rules; task/plan cards always keep their live-state
@@ -632,6 +638,7 @@ function isVerdictedFeedDisplay(
   opts: GroupAssistantOptions,
 ): d is Extract<DisplayLine, { kind: "feed" }> {
   if (d.kind !== "feed" || opts.timelineVerdictIds === undefined) return false;
+  if (d.item.timeline?.eligibility === "locked_outside") return false;
   if (isCodexRouteNoticeDisplay(d)) return false;
   const verdict = opts.timelineVerdictIds.has(d.item.id);
   if (!verdict) return false;
@@ -646,21 +653,33 @@ function isSourceCoalescedFeedDisplay(
   opts: GroupAssistantOptions,
 ): d is Extract<DisplayLine, { kind: "feed" }> {
   if (d.kind !== "feed") return false;
+  const { item } = d;
+  if (item.timeline?.eligibility === "locked_outside") return false;
   if (isCodexRouteNoticeDisplay(d)) return false;
-  if (opts.timelineVerdictIds?.has(d.item.id) === true
-    && (lockedByBody(d.item) || d.item.kind === "routed")) return false;
-  return isAutomatedBackgroundFeed(d.item) || isInsideFeedDisplay(d, opts);
+  if (opts.timelineVerdictIds?.has(item.id) === true
+    && (lockedByBody(item) || item.kind === "routed")) return false;
+  const insideBody = lockedByBody(item) && opts.insideFeedIds?.has(item.id) === true;
+  if (opts.foldClasses !== undefined) {
+    if (insideBody) return true;
+    if (!isAutomatedBackgroundFeed(item)) return false;
+    const classId = isInboxAutoForward(item) ? "inbox_auto_forward" : "settled_dispatch";
+    return opts.foldClasses.has(classId);
+  }
+  return isAutomatedBackgroundFeed(item) || insideBody;
 }
 
 const isSettledDispatchedDisplay = (
   d: DisplayLine,
-  plans?: Readonly<Record<string, TaskPlan>>,
-  todos?: readonly Todo[],
-): d is Extract<DisplayLine, { kind: "feed" }> =>
-  d.kind === "feed" && isSettledDispatchedFeed(d.item, plans, todos);
-
-const isInsideFeedDisplay = (d: DisplayLine, opts: GroupAssistantOptions): d is Extract<DisplayLine, { kind: "feed" }> =>
-  d.kind === "feed" && lockedByBody(d.item) && opts.insideFeedIds?.has(d.item.id) === true;
+  opts: GroupAssistantOptions,
+): d is Extract<DisplayLine, { kind: "feed" }> => {
+  if (d.kind !== "feed" || !isSettledDispatchedFeed(d.item, opts.plans, opts.todos)) return false;
+  if (d.item.timeline?.eligibility === "locked_outside") return false;
+  if (opts.foldClasses !== undefined) {
+    if (opts.timelineVerdictIds?.has(d.item.id) === true) return opts.insideFeedIds?.has(d.item.id) === true;
+    return opts.foldClasses.has("settled_dispatch");
+  }
+  return true;
+};
 
 const isAutoRolloverDisplay = (d: DisplayLine): d is AutoSectionDisplayLine =>
   d.kind === "auto_section" && d.sectionKind === "auto";
@@ -694,7 +713,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
     || (opts.coalesceBackground === true && (
       isSourceCoalescedFeedDisplay(d, opts)
       || isVerdictedFeedDisplay(d, opts)
-      || isAutoRolloverDisplay(d)
+      || (opts.autoRollover !== false && isAutoRolloverDisplay(d))
     ));
   const skipDays = (from: number) => {
     let k = from, lastDay: DisplayLine | undefined;
@@ -737,7 +756,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
           feedCount++;
           if (!isAutomatedBackgroundFeed(d.item)) insideCount++;
           if (!isInboxAutoForward(d.item)) allInboxForward = false;
-        } else if (opts.coalesceBackground === true && isSettledDispatchedDisplay(d, opts.plans, opts.todos)) {
+        } else if (opts.coalesceBackground === true && isSettledDispatchedDisplay(d, opts)) {
           entries.push(d);
           feedCount++;
           allInboxForward = false;
@@ -753,7 +772,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
         const continues = Boolean(
           next && (
             isBackgroundFoldDisplay(next)
-            || (opts.coalesceBackground === true && isSettledDispatchedDisplay(next, opts.plans, opts.todos))
+            || (opts.coalesceBackground === true && isSettledDispatchedDisplay(next, opts))
           ),
         );
         if (!next || !continues) break;

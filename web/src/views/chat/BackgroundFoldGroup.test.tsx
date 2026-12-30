@@ -1140,3 +1140,30 @@ it("keeps task and plan cards on their live-state rule even when an old verdict 
     expect(out.map((g) => g.kind), verdictIds ? "verdict present" : "no verdict").toEqual(["background_group", "feed"]);
   }
 });
+
+it("keeps settled dispatched task/plan cards outside when settled_dispatch is outside or locked_outside (#45548)", () => {
+  const [bg1] = buildFoldLines([supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")), folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1")]);
+  const doneTodo = { id: "todo-done", title: "Finished task", done_at: at("2026-12-10T09:12:00Z"), created_at: at("2026-12-10T09:00:00Z"), updated_at: at("2026-12-10T09:12:00Z") } as unknown as Todo;
+  const settledTask = {
+    id: "task-done-1", conversation: "c", at: at("2026-12-10T09:12:00Z"), kind: "task", ref: "todo-done", body: { title: "Finished task" },
+    timeline: { id: "feed:task-done-1", class_id: "settled_dispatch", eligibility: "movable", anchor: { source_kind: "feed", item_id: "task-done-1", at: at("2026-12-10T09:12:00Z") } },
+  } as unknown as FeedItem;
+  const lockedTask = {
+    ...settledTask, id: "task-locked-1",
+    timeline: { id: "feed:task-locked-1", class_id: "settled_dispatch", eligibility: "locked_outside", lock_reason: "failure_or_alert", anchor: { source_kind: "feed", item_id: "task-locked-1", at: at("2026-12-10T09:12:00Z") } },
+  } as unknown as FeedItem;
+
+  // settled_dispatch=outside (both with verdict and without verdict) keeps the settled task card outside.
+  for (const verdictIds of [new Set(["task-done-1"]), undefined]) {
+    const out = groupAssistantLines([{ kind: "chat", id: bg1!.id, line: bg1! }, { kind: "feed", id: "feed-task-done-1", item: settledTask }], {
+      coalesceBackground: true, foldClasses: new Set(["scheduled_task"]), insideFeedIds: new Set(), timelineVerdictIds: verdictIds, todos: [doneTodo],
+    });
+    expect(out.map((g) => g.kind)).toEqual(["background_group", "feed"]);
+  }
+
+  // locked_outside keeps even a settled task card outside when settled_dispatch is inside.
+  const lockedOut = groupAssistantLines([{ kind: "chat", id: bg1!.id, line: bg1! }, { kind: "feed", id: "feed-task-locked-1", item: lockedTask }], {
+    coalesceBackground: true, foldClasses: new Set(["settled_dispatch"]), insideFeedIds: new Set(), timelineVerdictIds: new Set(["task-locked-1"]), todos: [doneTodo],
+  });
+  expect(lockedOut.map((g) => g.kind)).toEqual(["background_group", "feed"]);
+});

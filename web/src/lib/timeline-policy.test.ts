@@ -68,6 +68,7 @@ describe("timeline read policy", () => {
       .not.toBe(timelinePolicyFingerprint(a, owner, true));
     expect(timelineReadPolicy([a], "regular", owner, true)).toMatchObject({ foldClasses: "mode_change,patrol_followup" });
     const policy = timelineReadPolicy([a], "regular", owner, true)!;
+    expect([...policy.insideClasses].sort()).toEqual(["mode_change", "patrol_followup"]);
     expect(policy.inside([{ id: "missing-metadata" }]).size).toBe(0);
   });
 
