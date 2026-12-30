@@ -18,7 +18,7 @@ import (
 )
 
 // The background supervisor's rounds (#7315, assistant_round.go). The transcripts below are reduced to what Claude Code
-// 2.1.322 writes and roundAnchor reads.
+// 2.1.322 writes and nodeassistant.ParseRoundAnchor reads.
 
 const roundConversation = "7c1e2d3f-4a5b-4c6d-8e7f-901a2b3c4d5e"
 
@@ -127,17 +127,17 @@ func TestRoundAnchor(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := c.lines.write(t, filepath.Join(t.TempDir(), "t.jsonl"))
-			got, err := roundAnchor(path)
+			got, err := nodeassistant.ParseRoundAnchor(path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			st, _ := os.Stat(path)
-			if got.anchor != c.want || got.version != "2.1.322" || got.size != st.Size() {
-				t.Fatalf("roundAnchor = %+v, want anchor %q, version 2.1.322, size %d", got, c.want, st.Size())
+			if got.Anchor() != c.want || got.Version() != "2.1.322" || got.Size() != st.Size() {
+				t.Fatalf("ParseRoundAnchor = %+v, want anchor %q, version 2.1.322, size %d", got, c.want, st.Size())
 			}
 		})
 	}
-	if _, err := roundAnchor(filepath.Join(t.TempDir(), "none.jsonl")); err == nil {
+	if _, err := nodeassistant.ParseRoundAnchor(filepath.Join(t.TempDir(), "none.jsonl")); err == nil {
 		t.Fatal("a file that is not there has an anchor")
 	}
 }

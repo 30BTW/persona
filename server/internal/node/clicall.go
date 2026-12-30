@@ -675,8 +675,8 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 func (n *Node) a2aCaller(ctx context.Context, c net.Conn, req sockRequest, claimed string) (string, bool) {
 	if id, ok := n.assistantCaller(c); ok {
 		n.mu.Lock()
-		idn, found := n.Assistants().CurrentLocked(id)
-		round := found && idn.ToolSet == roundToolSet
+		p := n.processes.Session(id)
+		round := p != nil && p.StartedWith().ToolSet == roundToolSet
 		n.mu.Unlock()
 		if round && req.Name != assistantwire.ExpandEventTool {
 			return "", false

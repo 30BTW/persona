@@ -574,11 +574,4 @@ func TestInboxReadOnlyBashNodeWiringSmoke(t *testing.T) {
 		t.Fatal("disabled AllowInboxLocalReadOnlyBash switch unexpectedly allowed git status")
 	}
 
-	// The root white-box help wrapper still delegates to secgate.
-	if !inboxHelpOrVersionAllowed([]string{"git", "diff", "--help"}, nil) {
-		t.Fatal("root inboxHelpOrVersionAllowed wrapper should delegate to secgate")
-	}
-	if inboxHelpOrVersionAllowed([]string{"rm", "--help"}, nil) {
-		t.Fatal("root wrapper must keep the secgate help allowlist")
-	}
 }

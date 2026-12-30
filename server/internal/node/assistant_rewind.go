@@ -185,8 +185,8 @@ func (n *Node) rewindClaudeAssistant(ctx context.Context, id string, o rewindOpt
 		return nil, rewindError(rewindFailed, "Could not read the conversation history: %v", err)
 	}
 	if version == "" {
-		if tr, err := roundAnchor(f.Where()); err == nil {
-			version = tr.version
+		if tr, err := nodeassistant.ParseRoundAnchor(f.Where()); err == nil {
+			version = tr.Version()
 		}
 	}
 	if version == "" { // a current one: the pending rewind saved below stays when Claude Code refuses its anchor

@@ -50,7 +50,7 @@ func slotBusyData(t *testing.T, err error) (code string, data map[string]any) {
 	return re.Code, raw
 }
 
-// An asynchronous stop (sweepAssistants / stopSettled / assistantInterrupt all end in p.stop ->
+// An asynchronous stop (sweepAssistants / stopSettled / the interrupt owner all end in p.stop ->
 // runner.signal -> beginRetire) leaves the old slot retiring; a concurrent replacement acquisition waits for the old
 // runner's done and then takes the slot with no "runner conversation still running" failure.
 func TestAcquireRunnerSlotWaitsForRetiringRunner(t *testing.T) {

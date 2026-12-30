@@ -247,7 +247,7 @@ func (n *Node) ownedCodexAssistantDir(cwd string, manager *string, pass *listFS)
 func (n *Node) codexAssistantOwnedElsewhere(id string, src codexSource) bool {
 	n.mu.Lock()
 	_, agent := n.panes.View().AgentOK(id)
-	proc := n.Assistants().StatusLocked(id).Registered
+	proc := n.processes.Has(id)
 	cachedPath := n.paths[id]
 	n.mu.Unlock()
 	if agent || proc || n.paneOf(id) != "" || n.externalStarts.has(id) ||

@@ -68,8 +68,8 @@ func TestAssistantAccessSnapshotsRunningProcess(t *testing.T) {
 	if _, ok := n.node.Assistants().Local("no-such-provisional-key"); ok {
 		t.Fatal("Local resolved an unknown key")
 	}
-	for _, provisional := range n.node.Assistants().Provisional() {
-		if provisional.ID == agentexec.SessionID(id) {
+	for _, provisional := range n.node.Assistants().ProvisionalIdentities() {
+		if provisional.Identity().ID == agentexec.SessionID(id) {
 			t.Fatalf("a Claude session has no provisional key, got %+v", provisional)
 		}
 	}
@@ -115,7 +115,7 @@ func TestAssistantAccessEmptyIndexAndZeroRefs(t *testing.T) {
 	if got := (nodeassistant.Ref{}).ExitSignal(); got != nil {
 		t.Fatalf("ExitSignal(zero) = %v, want nil", got)
 	}
-	if got := n.node.Assistants().Provisional(); len(got) != 0 {
+	if got := n.node.Assistants().ProvisionalIdentities(); len(got) != 0 {
 		t.Fatalf("Provisional = %+v, want none", got)
 	}
 	if roots := n.node.Assistants().PIDRoots(); len(roots) != 0 {

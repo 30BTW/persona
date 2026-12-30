@@ -313,7 +313,7 @@ type Node struct {
 	launches  map[string]claudeLaunch // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
 	resumes   resumeLocks             // one resume report at a time per herdr pane (herdrresume.go reportResume)
 	panes     panes.PaneBook          // which session runs in which pane and what the hosts said; it has its own lock
-	processes nodeassistant.Table
+	processes nodeassistant.Owner
 	// assistantState is the single handle for assistant-Chat fields that no root
 	// white-box test pins by a bare Node selector; see assistantState.
 	assistantState assistantState
@@ -1767,7 +1767,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	}
 	runtimeMethod := method // what a runtime below is looked up for
 	if method == "session.interrupt" {
-		if owner, session, err := n.turnOwner(ctx, p.SessionID, route, hasRoute); err != nil {
+		if owner, session, err := n.turnOwner(ctx, p.SessionID, route, hasRoute, p.HubInputAt); err != nil {
 			return nil, err
 		} else if owner != nil {
 			var asked runtimeCallParams
@@ -3106,11 +3106,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "assistant.permissions.reset":
 		restart, err := n.resetAssistantPermissions(ctx, p.SessionID)
 		return map[string]any{"ok": err == nil, "restart_required": restart}, err
-	case "session.interrupt": // the assistant's: turnOwner found whoever has any other turn
-		if !n.isAssistantSession(p.SessionID) { // its pane closed after turnOwner left it to a branch above
-			return nil, fmt.Errorf("session %s is not running", p.SessionID)
-		}
-		return ok(n.assistantInterruptAt(p.SessionID, p.HubInputAt))
+	case "session.interrupt": // turnOwner resolved the assistant owner above; reaching here means no turn is running
+		return nil, fmt.Errorf("session %s is not running", p.SessionID)
 	case "session.screen.before":
 		var a struct {
 			SessionID string   `json:"session_id"`
@@ -3920,32 +3917,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				return nil, refusal("agent_busy", "the Agent is no longer waiting for confirmation", nil)
 			}
 		}
-		if n.runtimeAssistant(p.SessionID) { // the runtime keeps the conversation; a running turn stops, as a process would
-			n.runtimes.revokeOriginStartsForSession(nil, p.SessionID)
-			n.runtimes.revokeGuestStartsForSession(nil, p.SessionID)
-			if h, _, _ := n.runtimes.belongs(p.SessionID); h != nil && h.id() == cursor.ECursorACPRuntimeID {
-				return ok(n.closeCursorACPAssistantSession(ctx, h, p.SessionID))
-			} else if n.isCursorACPSession(p.SessionID) {
-				if ch := n.cursorACPRuntime(); ch != nil {
-					return ok(n.closeCursorACPAssistantSession(ctx, ch, p.SessionID))
-				}
-			}
-			if s, _, listed := n.runtimes.rowOf(p.SessionID); listed && s.Status == proto.StatusWorking {
-				if err := n.assistantInterruptRuntime(ctx, p.SessionID, "session_close", "assistant_session_close"); err != nil && rpcCode(err) != proto.CodeTurnOverBackground {
-					return nil, err
-				}
-			}
-			return ok(nil)
-		}
-		if n.isAssistantSession(p.SessionID) {
-			defer n.execution().Writes().Take(p.SessionID)()
-			if err := n.stopTUIInputs(p.SessionID); err != nil {
+		if n.runtimeAssistant(p.SessionID) || n.isAssistantSession(p.SessionID) {
+			target, _, err := n.resolveAssistant(ctx, p.SessionID, n.assistantInput(time.Time{}))
+			if err != nil {
 				return nil, err
 			}
-			n.forgetCacheWarm(p.SessionID)
-			n.cancelAssistantRecovery(p.SessionID)
-			n.stopAssistantProcessAndForgetTasks(p.SessionID)
-			return ok(nil)
+			_, err = target.Close(ctx, target.Binding(), agentexec.CloseRequest{})
+			return ok(err)
 		}
 		release := n.execution().Recovery().Take(p.SessionID)
 		defer release()
@@ -4222,17 +4200,14 @@ func (n *Node) stopLossProtected(id string) bool {
 	return n.activeAskTable().Active(id) || n.hasPendingInteraction(id) || n.waitsForInput(id) || n.ccPlugins.hasActivePermission(id)
 }
 func (n *Node) interruptStopLossMatches() []string {
-	var active [][2]string
-	for _, idn := range n.Assistants().Provisional() {
-		if idn.ID != "" {
-			active = append(active, [2]string{string(idn.ID), idn.Launcher})
-		}
-	}
+	active, pinned := nodeassistant.StopLossGroups(n.processes.ProvisionalIdentities())
 	var rtSessions []proto.Session
 	if n.runtimes != nil {
 		rtSessions = n.runtimes.appendSessions(nil)
 	}
-	return n.stopLoss.SweepAndInterrupt(active, rtSessions, n.lookupStopLossSession, n.stopLossProtected, n.assistantInterrupt, func(id string) error {
+	return n.stopLoss.SweepAndInterrupt(active, rtSessions, n.lookupStopLossSession, n.stopLossProtected, func(id string) error {
+		return n.interruptAssistantTarget(id, pinned[id]...)
+	}, func(id string) error {
 		ictx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return n.assistantInterruptRuntime(ictx, id, "stop_loss", "stop_loss_sweep")

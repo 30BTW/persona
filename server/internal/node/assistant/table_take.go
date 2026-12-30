@@ -9,9 +9,9 @@ import (
 )
 
 // takeLocked removes p from the conversation and provisional-key indexes and retires its runner. The caller holds the
-// Node mutex (the table's lock); a re-verification caller additionally holds p.mu, and c.mu while p.cx is used. It must
+// owner mutex and the Node mutex; a re-verification caller additionally holds p.mu, and c.mu while p.cx is used. It must
 // not call a Process method that takes p.mu again: use p.id and the *Locked checks instead.
-func (t *Table) takeLocked(p *Process) {
+func (o *Owner) takeLocked(p *Process) {
 	if p == nil {
 		return
 	}
@@ -20,17 +20,23 @@ func (t *Table) takeLocked(p *Process) {
 	if p.cx != nil {
 		key = p.cx.key
 	}
-	t.Forget(p.id, key, p)
+	o.forgetLocked(p.id, key, p)
 }
 
-// Take removes a process the table owner already resolved without re-verifying it. The caller holds Node.mu.
-func (t *Table) Take(p *Process) { t.takeLocked(p) }
+func (o *Owner) forgetLocked(id, key string, p *Process) {
+	if key != "" && o.byKey[key] == p {
+		delete(o.byKey, key)
+	}
+	o.leaveLocked(id, p)
+}
 
-// TakeWarmOverflowHeal re-verifies the overflow-heal claim and removes p in the same p.mu critical section. The caller
-// holds Node.mu. It returns false with p left registered when the table no longer names p, the process exited, or it
-// gained work during the scan.
-func (t *Table) TakeWarmOverflowHeal(id string, p *Process) bool {
-	if p == nil || t.Session(id) != p {
+// TakeWarmOverflowHeal re-verifies the overflow-heal claim and removes p in the same owner and p.mu critical section.
+// The caller holds Node.mu. It returns false with p left registered when the table no longer names p, the process
+// exited, or it gained work during the scan.
+func (o *Owner) TakeWarmOverflowHeal(id string, p *Process) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.bySession[id] != p {
 		return false
 	}
 	p.mu.Lock()
@@ -38,14 +44,16 @@ func (t *Table) TakeWarmOverflowHeal(id string, p *Process) bool {
 	if !p.Alive() || p.workingLocked() {
 		return false
 	}
-	t.takeLocked(p)
+	o.takeLocked(p)
 	return true
 }
 
 // DetachForRestart re-verifies the restart conditions and removes p while p.mu (and c.mu for a Codex connection) is
 // held, so a reader cannot mark p busy between the check and the removal. The caller holds Node.mu.
-func (t *Table) DetachForRestart(p *Process, tasksRevision *uint64, recovering bool) bool {
-	if t.Session(p.id) != p {
+func (o *Owner) DetachForRestart(p *Process, tasksRevision *uint64, recovering bool) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.bySession[p.id] != p {
 		return false
 	}
 	p.mu.Lock()
@@ -64,22 +72,27 @@ func (t *Table) DetachForRestart(p *Process, tasksRevision *uint64, recovering b
 		c.refuseAsks = true
 	}
 	p.invalidateUpdateTasksLocked()
-	t.takeLocked(p)
+	o.takeLocked(p)
 	return true
 }
 
 // EndQuietCodexTurn ends p's quiet turn and, for recycle, removes it from the table inside the idle-commit callback,
 // while p.mu, c.mu and the input commit lock are held. The caller holds Node.mu. The recycle=false branch does not
 // remove the process, matching the quiet-turn reconciliation path.
-func (t *Table) EndQuietCodexTurn(p *Process, owned bool, input *sessionexec.Input, turn agentexec.QuietTurn,
+func (o *Owner) EndQuietCodexTurn(p *Process, owned bool, input *sessionexec.Input, turn agentexec.QuietTurn,
 	timing StaleTurnTiming, recycle bool) bool {
-	if t.Session(p.id) != p {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.bySession[p.id] != p {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.cx.mu.Lock()
-	defer p.cx.mu.Unlock()
+	c := p.cx
+	if c != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+	}
 	return p.canReconcileCodexTurnLocked(owned) && p.cx.turnID == string(turn.ID) && p.lastOut.Load() == turn.Out &&
 		p.Quiet() >= timing.quiet && input.CommitIdle(p.id, func() bool {
 		if recycle && (p.Quiet() < timing.codexTimeout || !p.tasksEmptyLocked()) {
@@ -88,16 +101,18 @@ func (t *Table) EndQuietCodexTurn(p *Process, owned bool, input *sessionexec.Inp
 		p.finishQuietCodexTurnLocked()
 		if recycle {
 			p.invalidateUpdateTasksLocked()
-			t.takeLocked(p)
+			o.takeLocked(p)
 		}
 		return true
 	})
 }
 
-// LetGoAndTake performs the settle look and removes p in the same p.mu critical section when it may go. It reports the
-// look and whether the table still named p. The caller holds Node.mu.
-func (t *Table) LetGoAndTake(p *Process, held bool, settle time.Duration) (agentexec.Settling, bool) {
-	current := t.Session(p.id) == p
+// LetGoAndTake performs the settle look and removes p in the same owner and p.mu critical section when it may go. It
+// reports the look and whether the table still named p. The caller holds Node.mu.
+func (o *Owner) LetGoAndTake(p *Process, held bool, settle time.Duration) (agentexec.Settling, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	current := o.bySession[p.id] == p
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := agentexec.Settling{
@@ -110,7 +125,7 @@ func (t *Table) LetGoAndTake(p *Process, held bool, settle time.Duration) (agent
 		p.invalidateUpdateTasksLocked()
 	}
 	if s.Stop && current {
-		t.takeLocked(p)
+		o.takeLocked(p)
 	}
 	return s, current
 }

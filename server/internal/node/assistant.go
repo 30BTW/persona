@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/secgate/inboxpolicy"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
@@ -762,7 +763,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			current, _ = n.modesOf(id)
 			current = cmp.Or(current, st.AppMode, proto.ModeDefault)
 		}
-		mode = inboxPermissionMode(requested.InboxPermissionMode, current, keepCurrent)
+		mode = inboxpolicy.PermissionMode(requested.InboxPermissionMode, current, keepCurrent)
 	}
 	if err := checkFileReferenceAudience(ctx, text, origin, guest != nil || visitor, public); err != nil {
 		return "", err

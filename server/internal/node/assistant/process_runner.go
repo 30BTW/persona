@@ -8,18 +8,18 @@ import (
 	"github.com/nwverse/persona/server/internal/node/resident"
 )
 
-// OwnedBy has p follow router to the connection it is on (nil: a router of its own, unless it has one). owner is the
-// first one.
-func (p *Process) OwnedBy(owner Owner, router *resident.Router[Owner]) {
+// OnConnection has p follow router to the connection it is on (nil: a router of its own, unless it has one). first is
+// the first one.
+func (p *Process) OnConnection(first Connection, router *resident.Router[Connection]) {
 	if router != nil {
-		p.owner.Share(owner, router)
+		p.owner.Share(first, router)
 	} else if p.owner.Router() == nil {
-		p.owner.Bind(owner, nil)
+		p.owner.Bind(first, nil)
 	}
 }
 
-// Owner is the connection p is on, nil before it has one.
-func (p *Process) Owner() Owner { return p.owner.Load() }
+// Connection is the one p is on, nil before it has one.
+func (p *Process) Connection() Connection { return p.owner.Load() }
 
 // UnfinishedText is the live text of the turn p runs, "" when it runs none.
 func (p *Process) UnfinishedText() string {

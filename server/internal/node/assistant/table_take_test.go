@@ -16,7 +16,7 @@ type tableTakeCase struct {
 	codex bool
 	// prepare configures a fresh process/table; take runs the atomic Table method.
 	prepare func(p *Process)
-	take    func(t *Table, p *Process) bool
+	take    func(o *Owner, p *Process) bool
 	// mutate is the work a reader can acquire p.mu (and c.mu for Codex) to add while the take is in flight.
 	mutate func(p *Process)
 }
@@ -28,7 +28,7 @@ func tableTakeCases() []tableTakeCase {
 		{
 			id:      "overflow",
 			prepare: func(p *Process) {},
-			take:    func(t *Table, p *Process) bool { return t.TakeWarmOverflowHeal(p.id, p) },
+			take:    func(o *Owner, p *Process) bool { return o.TakeWarmOverflowHeal(p.id, p) },
 			mutate:  func(p *Process) { p.busy = true },
 		},
 		{
@@ -37,8 +37,8 @@ func tableTakeCases() []tableTakeCase {
 			prepare: func(p *Process) {
 				p.cx = &CodexConn{key: "provisional-restart"}
 			},
-			take: func(t *Table, p *Process) bool {
-				return t.DetachForRestart(p, nil, false)
+			take: func(o *Owner, p *Process) bool {
+				return o.DetachForRestart(p, nil, false)
 			},
 			mutate: func(p *Process) { p.busy = true },
 		},
@@ -50,8 +50,8 @@ func tableTakeCases() []tableTakeCase {
 				p.busy = true // a quiet turn is a running turn that is ending
 				p.tasksObserved = true
 			},
-			take: func(t *Table, p *Process) bool {
-				return t.EndQuietCodexTurn(p, true, &sessionexec.Input{}, turn, timing, true)
+			take: func(o *Owner, p *Process) bool {
+				return o.EndQuietCodexTurn(p, true, &sessionexec.Input{}, turn, timing, true)
 			},
 			// A background task appearing inside the idle-commit window makes recycle abort.
 			mutate: func(p *Process) { p.tasks = append(p.tasks, "background task") },
@@ -59,8 +59,8 @@ func tableTakeCases() []tableTakeCase {
 		{
 			id:      "settle",
 			prepare: func(p *Process) {},
-			take: func(t *Table, p *Process) bool {
-				s, _ := t.LetGoAndTake(p, false, 0)
+			take: func(o *Owner, p *Process) bool {
+				s, _ := o.LetGoAndTake(p, false, 0)
 				return s.Stop
 			},
 			mutate: func(p *Process) { p.busy = true },
@@ -79,7 +79,7 @@ func TestTableTakeRemovesIdleProcess(t *testing.T) {
 		t.Run(tc.id, func(t *testing.T) {
 			p := newTableTakeProcess(tc.id)
 			tc.prepare(p)
-			table := &Table{}
+			table := &Owner{}
 			table.Register(p.id, p.cxKey(), p)
 			if !tc.take(table, p) {
 				t.Fatalf("idle process was not taken")
@@ -104,7 +104,7 @@ func TestTableTakeAtomicWithConcurrentReader(t *testing.T) {
 			for i := 0; i < tableTakeIterations; i++ {
 				p := newTableTakeProcess(tc.id)
 				tc.prepare(p)
-				table := &Table{}
+				table := &Owner{}
 				table.Register(p.id, p.cxKey(), p)
 
 				var wg sync.WaitGroup
@@ -119,11 +119,13 @@ func TestTableTakeAtomicWithConcurrentReader(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
+					table.mu.Lock()
+					defer table.mu.Unlock()
 					p.mu.Lock()
 					if tc.codex {
 						p.cx.mu.Lock()
 					}
-					if table.Session(p.id) == p {
+					if table.bySession[p.id] == p {
 						markedPresent = true
 						tc.mutate(p)
 					}

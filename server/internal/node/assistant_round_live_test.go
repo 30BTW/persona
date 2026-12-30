@@ -34,6 +34,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -271,12 +272,12 @@ func TestAssistantRoundLive(t *testing.T) {
 		t.Fatalf("the start: %v\n%s", err, out)
 	}
 	path := l.transcriptOf(id)
-	tr, err := roundAnchor(path)
-	if err != nil || tr.anchor == "" || !versionAtLeast(tr.version, roundMinClaude) {
+	tr, err := nodeassistant.ParseRoundAnchor(path)
+	if err != nil || tr.Anchor() == "" || !versionAtLeast(tr.Version(), roundMinClaude) {
 		t.Fatalf("after the start: %+v %v", tr, err)
 	}
-	anchor := tr.anchor
-	t.Logf("claude %s, anchor %s", tr.version, anchor)
+	anchor := tr.Anchor()
+	t.Logf("claude %s, anchor %s", tr.Version(), anchor)
 
 	round := func(n int) string {
 		return prompts.RenderSupervise(prompts.Supervise{Leader: true, Background: true, Fresh: true,
@@ -307,7 +308,7 @@ func TestAssistantRoundLive(t *testing.T) {
 		if path2 := l.transcriptOf(id); path2 != path {
 			t.Fatalf("round %d wrote %s", n, path2)
 		}
-		if tr, err := roundAnchor(path); err != nil || tr.anchor != anchor {
+		if tr, err := nodeassistant.ParseRoundAnchor(path); err != nil || tr.Anchor() != anchor {
 			t.Fatalf("after round %d the anchor is %+v (%v), want %s", n, tr, err, anchor)
 		}
 	}
@@ -355,7 +356,7 @@ func TestAssistantRoundLive(t *testing.T) {
 			t.Fatalf("a made-up anchor printed %q", l.stdout)
 		}
 	}
-	if tr, err := roundAnchor(path); err != nil || tr.anchor != anchor {
+	if tr, err := nodeassistant.ParseRoundAnchor(path); err != nil || tr.Anchor() != anchor {
 		t.Fatalf("after a made-up anchor the anchor is %+v (%v)", tr, err)
 	}
 
@@ -370,9 +371,9 @@ func TestAssistantRoundLive(t *testing.T) {
 			t.Fatalf("a round at %d MiB: %v\n%s", size>>20, err, finalLine(out))
 		}
 		begun := time.Now()
-		tr, err := roundAnchor(path)
+		tr, err := nodeassistant.ParseRoundAnchor(path)
 		scan := time.Since(begun)
-		if err != nil || tr.anchor != anchor {
+		if err != nil || tr.Anchor() != anchor {
 			t.Fatalf("the anchor at %d MiB: %+v %v", size>>20, tr, err)
 		}
 		begun = time.Now()
@@ -381,7 +382,7 @@ func TestAssistantRoundLive(t *testing.T) {
 		}
 		read := time.Since(begun)
 		t.Logf("at %d MiB: the model was asked %v after the round's start; roundAnchor took %v, the app's reader's cold read %v",
-			tr.size>>20, took.Round(time.Millisecond), scan.Round(time.Millisecond), read.Round(time.Millisecond))
+			tr.Size()>>20, took.Round(time.Millisecond), scan.Round(time.Millisecond), read.Round(time.Millisecond))
 	}
 
 	// The ways that do not keep the conversation: an existing id cannot be started again, and /clear moves on to
@@ -399,8 +400,12 @@ func TestAssistantRoundLive(t *testing.T) {
 	first := ""
 	if raw, err := os.ReadFile(path); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
-			var l roundLine
-			if json.Unmarshal([]byte(line), &l) == nil && l.prompt() {
+			var l struct {
+				Type, UUID                            string
+				IsSidechain, IsMeta, IsCompactSummary bool
+				Message                               *struct{ Content json.RawMessage }
+			}
+			if json.Unmarshal([]byte(line), &l) == nil && l.Message != nil && nodeassistant.RoundLinePrompt(l.Type, l.IsSidechain, l.IsMeta, l.IsCompactSummary, true, l.Message.Content) {
 				first = l.UUID
 				break
 			}

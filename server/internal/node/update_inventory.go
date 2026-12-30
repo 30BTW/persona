@@ -191,7 +191,7 @@ func (n *Node) updateSourceCoverage(ctx context.Context, processes []nodeassista
 		if !ok || idn.PID == 0 || !idn.Alive {
 			return errors.New("assistant process identity is incomplete")
 		}
-		if idn.ForeignOwner {
+		if ownerOf(ref.Process(), n) != n {
 			return errors.New("resident assistant owner is changing")
 		}
 	}

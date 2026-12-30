@@ -49,17 +49,3 @@ func TestRetireWhileRestoring(t *testing.T) {
 		t.Fatal("unstable receipt snapshot")
 	}
 }
-
-func TestReapedProcessCannotUnregisterReplacement(t *testing.T) {
-	var d Processes[int]
-	d.Register("id", "first", 1)
-	d.Register("id", "second", 2)
-	if d.Forget("id", "first", 1) || d.Provisional("first") != 0 || d.Session("id") != 2 {
-		t.Fatal("late process exit lost the new session")
-	}
-	held := d.Drain()
-	d.Register("id", "third", 3)
-	if held["id"] != 2 || d.Session("id") != 3 || len(d.byKey) != 1 {
-		t.Fatal("directory ownership leaked across adoption")
-	}
-}

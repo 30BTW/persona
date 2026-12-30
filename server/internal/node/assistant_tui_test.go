@@ -80,7 +80,7 @@ func TestTUIOwnerInputsAcrossStopExitAndFallback(t *testing.T) {
 	setup := func(t *testing.T) (*Node, *tuisubmittest.Session, func(context.Context, *tuisubmittest.Bridge)) {
 		n, _ := testNode(t)
 		s := tuisubmittest.NewSession(t, sidA, n.tuiInputPath(sidA))
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: t.TempDir()})
+		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: t.TempDir(), RuntimeAssistant: true})
 		return n, s, func(ctx context.Context, k *tuisubmittest.Bridge) {
 			b := &tuiBridge{spec: tuiSpec{Session: sidA, ConfigDirs: []string{k.Config}}, out: tuisubmit.NewStream(tuisubmittest.Notices(k)), stderr: io.Discard,
 				dir: t.TempDir(), tr: tuisubmit.NewTranslator(), inputJournal: k.Journal, inputPane: k.Pane, replayInputs: k.Replay, typeText: k.TypeText}
@@ -89,7 +89,7 @@ func TestTUIOwnerInputsAcrossStopExitAndFallback(t *testing.T) {
 	}
 	t.Run("stop", func(t *testing.T) {
 		n, s, submit := setup(t)
-		s.CheckSendAfterStop(func() { _ = n.assistantInterrupt(sidA) }, func() { n.recoverTUIInputs(t.Context(), sidA) }, submit)
+		s.CheckSendAfterStop(func() { _ = interruptAssistantEntry(n, sidA) }, func() { n.recoverTUIInputs(t.Context(), sidA) }, submit)
 	})
 	t.Run("exit", func(t *testing.T) { _, s, submit := setup(t); s.CheckWaitingSurvives(submit) })
 	t.Run("failed replay", func(t *testing.T) { _, s, submit := setup(t); s.CheckFailedReplay(submit) })
@@ -113,7 +113,7 @@ func TestTUIOwnerInputsAcrossStopExitAndFallback(t *testing.T) {
 		p := testProc(agentexec.ProcessStart{ID: sidA, Agent: "claude", Stdin: in, InputJournal: n.tuiInputPath(sidA)})
 		s.CheckNodeWrites(&in.WriteCloser, func(id string, content ...map[string]any) error {
 			return p.WriteInput(agentexec.ProcessInput{RecoverID: wireids.ClientMsgID(id), Content: contentOf(content)})
-		}, func() { _ = n.assistantInterrupt(sidA) }, submit)
+		}, func() { _ = interruptAssistantEntry(n, sidA) }, submit)
 	})
 }
 

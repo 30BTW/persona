@@ -146,8 +146,8 @@ func (p *Process) WriteUrgent(ctx context.Context, in agentexec.ProcessInput) (r
 		return false, err
 	}
 	for _, err := range p.writeAllAgain(displaced) {
-		if owner := p.Owner(); owner != nil {
-			owner.AssistantLog("assistant %s: re-queue displaced normal input: %v", shortID(p.ID()), err)
+		if on := p.Connection(); on != nil {
+			on.AssistantLog("assistant %s: re-queue displaced normal input: %v", shortID(p.ID()), err)
 		}
 	}
 	return true, nil

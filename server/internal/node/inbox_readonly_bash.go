@@ -5,14 +5,11 @@ import (
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
-	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
+	"github.com/nwverse/persona/server/internal/node/secgate/inboxpolicy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// inboxReadOnlyMaxBytes is the root test/script alias of the secgate Layer-0 size bound.
-const inboxReadOnlyMaxBytes = secgate.InboxReadOnlyMaxBytes
 
 // inboxBashHost binds the secgate Inbox read-only Bash core to the authoritative Node
 // environment: home/state directories, symlink resolution, the Node secret-path guard,
@@ -37,10 +34,10 @@ func (n *Node) inboxBashHost() secgate.InboxBashHost {
 		secgate.WithInboxSearchCovers(nodeassistant.SearchCovers),
 		secgate.WithInboxGrepReadsCredentials(nodeassistant.GrepReadsCredentials),
 		secgate.WithInboxCredentialName(larkgate.CredentialName),
-		secgate.WithInboxJoinUncleaned(inboxJoinUncleaned),
-		secgate.WithInboxExpandHomeUncleaned(inboxExpandHomeUncleaned),
-		secgate.WithInboxLiteralTildePresent(inboxLiteralTildePresent),
-		secgate.WithInboxOriginalAndResolved(inboxOriginalAndResolved),
+		secgate.WithInboxJoinUncleaned(inboxpolicy.JoinUncleaned),
+		secgate.WithInboxExpandHomeUncleaned(inboxpolicy.ExpandHomeUncleaned),
+		secgate.WithInboxLiteralTildePresent(inboxpolicy.LiteralTildePresent),
+		secgate.WithInboxOriginalAndResolved(inboxpolicy.OriginalAndResolved),
 	)
 }
 
@@ -74,16 +71,4 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 // pathguard climb tests) to the secgate core with the Node host bound.
 func (n *Node) inboxReadOnlyPathAllowed(arg, baseCwd string, recursive bool) bool {
 	return secgate.CheckInboxPathAllowed(n.inboxBashHost(), arg, baseCwd, recursive)
-}
-
-// inboxHelpOrVersionAllowed keeps the root white-box test entry point; the rule itself lives
-// in secgate.
-func inboxHelpOrVersionAllowed(words []string, gates []proto.CommandGate) bool {
-	return secgate.InboxHelpOrVersionAllowed(words, gates)
-}
-
-// inboxSedScriptReadsOnly keeps the root AST test entry point; the allowlist scanner lives
-// in node/larkgateport.
-func inboxSedScriptReadsOnly(code string) bool {
-	return larkgateport.SedScriptReadsOnly(code)
 }

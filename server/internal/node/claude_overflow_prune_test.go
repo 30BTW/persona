@@ -377,42 +377,6 @@ func TestAssistantCompactFirstTurnOverflowSettlesDone(t *testing.T) {
 // A failed backup copy (the source is a directory fd, whose reads fail) removes the temp file and leaves the
 // previous backup's content and 0644 mode untouched.
 
-// takeWarmOverflowHeal claims an idle registered process and atomically removes it, but refuses a process holding a
-// queued/delivered message (workingLocked) and leaves it registered.
-func TestTakeWarmOverflowHealAtomicGuard(t *testing.T) {
-	n := assistantNode(t)
-	const id = pruneID
-	p := testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: &stdinBuf{}})
-	n.processes.Register(id, "", p)
-	held, ok := n.takeWarmOverflowHeal(id, p)
-	if !ok || held != p {
-		t.Fatalf("an idle proc was not claimed: held=%v ok=%v", held, ok)
-	}
-	n.mu.Lock()
-	still := n.processes.Has(id)
-	n.mu.Unlock()
-	if still {
-		t.Fatal("the claimed proc was not removed from the process map")
-	}
-
-	p2 := testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: &stdinBuf{}})
-	queued := holdsInput(t, p2, true, agentexec.ProcessInput{Text: "delivered but not started"})
-	n.processes.Register(id, "", p2)
-	held, ok = n.takeWarmOverflowHeal(id, p2)
-	if ok || held != nil {
-		t.Fatalf("a proc holding a queued message must not be claimed: held=%v ok=%v", held, ok)
-	}
-	n.mu.Lock()
-	current := n.processes.Session(id)
-	n.mu.Unlock()
-	if current != p2 {
-		t.Fatal("the guarded proc was removed or replaced in the process map")
-	}
-	if !slices.ContainsFunc(p2.Queued(), func(w agentexec.ProcessInput) bool { return string(w.ID) == queued }) {
-		t.Fatal("the queued message inventory was lost")
-	}
-}
-
 // End-to-end guard for the warm compaction path: when a queued delivered message is already held by the warm
 // Claude process while the overflow scan runs, the atomic re-check skips the kill. The process stays registered,
 // takes the ordinary in-place /compact, keeps the queued input, and the poisoned transcript is not pruned or backed

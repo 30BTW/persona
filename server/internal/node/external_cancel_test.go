@@ -146,7 +146,7 @@ func TestExternalCancelColdCompactionInitialization(t *testing.T) {
 	go func() { compacted <- f.n.assistantCompact(ctx, id, false) }()
 	cliWait(t, "cold compaction initialization", func() bool { return f.file("initializing") != "" })
 	stopped := make(chan error, 1)
-	go func() { stopped <- f.n.assistantInterrupt(id) }()
+	go func() { stopped <- interruptAssistantEntry(f.n, id) }()
 	select {
 	case err := <-stopped:
 		if err != nil {
@@ -279,7 +279,7 @@ func TestExternalCancelLeaderExitSweepsGroupBeforeSettingsCleanup(t *testing.T) 
 	if _, err := os.Stat(output); err != nil {
 		t.Fatal("the native fixture has no private settings output")
 	}
-	if err := f.n.assistantInterrupt(p.ID()); err != nil {
+	if err := interruptAssistantEntry(f.n, p.ID()); err != nil {
 		t.Fatal(err)
 	}
 	select {

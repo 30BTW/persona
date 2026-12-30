@@ -184,7 +184,7 @@ func (c *CodexConn) CleanBackgroundTerminals(ctx context.Context) error {
 	p.invalidateUpdateTasksLocked()
 	p.mu.Unlock()
 	if err != nil {
-		p.Owner().AssistantLog("assistant codex %s: clean background terminals: %v", shortID(thread), err)
+		p.Connection().AssistantLog("assistant codex %s: clean background terminals: %v", shortID(thread), err)
 	}
 	return err
 }

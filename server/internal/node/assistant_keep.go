@@ -72,8 +72,8 @@ func stopAndWait(procs []*nodeassistant.Process) int {
 type assistantKeeper struct {
 	cacheWarm *nodeassistant.WarmPool
 	mu        sync.Mutex
-	sessions  *nodeassistant.Residents              // sole live-process authority, guarded by mu
-	router    *resident.Router[nodeassistant.Owner] // shared owner, bound once per reconnect
+	sessions  *nodeassistant.Residents                   // sole live-process authority, guarded by mu
+	router    *resident.Router[nodeassistant.Connection] // shared owner, bound once per reconnect
 	// recovery is the process-long cross-generation table shared with every Node generation (#33387, W5-5).
 	recovery    *assistantrecovery.Registry[*assistantTurnRecovery]
 	fallbacks   map[string]*assistantFallback // the conversations' holds on a fallback (assistant_fallback_hold.go)
@@ -87,16 +87,16 @@ type assistantKeeper struct {
 }
 
 func newAssistantKeeper() *assistantKeeper {
-	return &assistantKeeper{sessions: nodeassistant.NewResidents(), router: resident.NewRouter[nodeassistant.Owner](), recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery]()}
+	return &assistantKeeper{sessions: nodeassistant.NewResidents(), router: resident.NewRouter[nodeassistant.Connection](), recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery]()}
 }
 
 // keeper returns the process-long compat view; a standalone/test Node has none (nil).
 func (n *Node) keeper() *assistantKeeper { return n.keeperState }
 func (n *Node) bindOwner(p *nodeassistant.Process) { // shared keeper router, or a private one standalone (#4259)
 	if k := n.keeper(); k != nil {
-		p.OwnedBy(n, k.router) // first use binds n; adopt owns every later reconnect rebind
+		p.OnConnection(n, k.router) // first use binds n; adopt owns every later reconnect rebind
 	} else {
-		p.OwnedBy(n, nil)
+		p.OnConnection(n, nil)
 	}
 }
 func (k *assistantKeeper) registerSession(p *nodeassistant.Process) { // nil-keeper safe
@@ -167,7 +167,7 @@ func (k *assistantKeeper) adopt(n *Node) []*nodeassistant.Process {
 	snapshot := k.policy
 	k.policy = nil
 	k.mu.Unlock()
-	resident.BindIfCurrent[nodeassistant.Owner](k.router, n) // W6-3a: direct birth bound n once; reconnect (other n) rebinds (#34694)
+	resident.BindIfCurrent[nodeassistant.Connection](k.router, n) // W6-3a: direct birth bound n once; reconnect (other n) rebinds (#34694)
 	if snapshot != nil {
 		n.policy.Handover(*snapshot)
 	}
@@ -319,7 +319,7 @@ func (k *assistantKeeper) rememberPendingTaskStopLocked(p *nodeassistant.Process
 
 // ownerOf is the Node p is on, n before it has one.
 func ownerOf(p *nodeassistant.Process, n *Node) *Node {
-	if o, _ := p.Owner().(*Node); o != nil {
+	if o, _ := p.Connection().(*Node); o != nil {
 		return o
 	}
 	return n

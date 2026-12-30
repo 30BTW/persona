@@ -3,11 +3,13 @@
 package node
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Reaping idle candidates after releasing n.mu must not kill a process that was replaced, became active, or is held
@@ -180,5 +182,28 @@ func TestSweepAndCompactIdleRespectRecoveriesHooksAndWorkingState(t *testing.T) 
 				t.Fatalf("compactIdle wrote %d message(s) during %s, want 0", writes-before, tc.name)
 			}
 		})
+	}
+}
+
+// One conversation has two provisional keys while an old generation exits and a new one is already published. Whichever
+// key the sweep reads first, a cancel directive stops the current generation and reports the conversation once.
+func TestStopLossSweepStopsTheCurrentOfTwoKeyedGenerations(t *testing.T) {
+	const id = "33333333-3333-4333-8333-333333333333"
+	for range 30 { // the keyed table is a map: both reading orders come up
+		n := assistantNode(t)
+		old := testProc(agentexec.ProcessStart{ID: id, Agent: "codex", Launcher: "codex-work"})
+		current := testProc(agentexec.ProcessStart{ID: id, Agent: "codex", Launcher: "codex-work"})
+		n.processes.Register(id, "proc-old", old)
+		n.processes.Register(id, "proc-new", current)
+		n.stopLoss.ApplySync(proto.StopLossSnapshot{Revision: 1, Directives: []proto.StopLossDirective{{
+			ID: "sl-1", Scope: proto.StopLossScopeLauncher, Target: "codex-work",
+			Action: proto.StopLossActionCancel, State: proto.StopLossStateActive, Revision: 1,
+		}}})
+		if got := n.interruptStopLossMatches(); !slices.Equal(got, []string{id}) {
+			t.Fatalf("interrupted %v, want the conversation once", got)
+		}
+		if !current.Stopped() || old.Stopped() {
+			t.Fatalf("current stopped %t, exiting generation stopped %t", current.Stopped(), old.Stopped())
+		}
 	}
 }

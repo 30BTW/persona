@@ -3,7 +3,6 @@ package node
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,7 +32,7 @@ import (
 // queue meanwhile. A message that needs every tool and comes anyway (the owner's, a relay racing the row) while the
 // process runs a turn waits for that turn, up to roundTurnWait (30 s), inside its send and holding the conversation's
 // locks, then goes into a plain resume with every tool (awaitRoundTurn); a Stop meanwhile ends the round at once and the
-// message goes in once that process exited (stopAwaited). Past the wait, with only background tasks running, or as Claude Code begins a turn of
+// message goes in once that process exited (the stop path's awaiter step). Past the wait, with only background tasks running, or as Claude Code begins a turn of
 // its own after the wait looked, the message goes into the working process as Claude Code queues it (the owner's
 // preempting a background round, as assistant/owner_preempt.go says) and runs once on the round's tools; the process is
 // then marked to retire and is let go once it settled (roundSettled), so the next message starts a process with every
@@ -41,7 +40,7 @@ import (
 //
 // --resume-session-at is a print-mode flag Claude Code does not document. It is used only where it was measured: Claude
 // Code (not Codex, an agent runtime or a guest), roundMinClaude or later, an idle
-// process with no background tasks, and an anchor found on the transcript's latest chain (roundAnchor). Anything else
+// process with no background tasks, and an anchor found on the transcript's latest chain (nodeassistant.ParseRoundAnchor). Anything else
 // sends as before and says why in the answer (context "kept"); a round whose process does not start is sent once more
 // as before. A round's process has started when it prints its init (readAssistant): one that refuses the anchor prints
 // only a result with no turn and exits 1.
@@ -301,7 +300,7 @@ var roundTurnWait = 30 * time.Second
 // starts a turn in p meanwhile. Not for background tasks alone (they may run for hours), nor once an earlier message
 // went into p (retire): this one joins it behind that one. A recovery of p's turn that begins meanwhile is cancelled,
 // as the message would have cancelled it had it come a moment later (assistantSend); a Stop ends p at once
-// (assistantInterrupt), and the message goes in once p exited. A wait says in one log line how it ended and how long it
+// (the assistant interrupt owner), and the message goes in once p exited. A wait says in one log line how it ended and how long it
 // took.
 func (n *Node) awaitRoundTurn(ctx context.Context, p *nodeassistant.Process) {
 	start := time.Now()
@@ -338,58 +337,6 @@ func (n *Node) awaitRoundTurn(ctx context.Context, p *nodeassistant.Process) {
 			return
 		}
 	}
-}
-
-// stopAwaited marks the round as stopping under the process lock so awaitRoundTurn waits for its exit.
-// It releases the lock before calling stop, which takes the same lock to read the exit snapshot.
-// If no message is waiting, false leaves the request to the normal Stop path.
-func (n *Node) stopAwaited(id string) bool {
-	p := n.localSessionProc(id)
-	return p != nil && p.StopForAwaiter()
-}
-
-// roundTranscript is what roundAnchor read in a transcript: the anchor ("" for none), the Claude Code version that wrote
-// its last line, and its size.
-type roundTranscript struct {
-	anchor, version string
-	size            int64
-}
-
-// roundLine is what roundAnchor reads of a line. The JSON DTO stays in the
-// node package for the white-box tests that unmarshal transcript lines; the
-// classification and ancestor walk live in node/assistant.
-type roundLine struct {
-	Type      string  `json:"type"`
-	UUID      string  `json:"uuid"`
-	Parent    *string `json:"parentUuid"`
-	Sidechain bool    `json:"isSidechain"`
-	Meta      bool    `json:"isMeta"`
-	Summary   bool    `json:"isCompactSummary"`
-	Version   string  `json:"version"`
-	Message   *struct {
-		StopReason string          `json:"stop_reason"`
-		Content    json.RawMessage `json:"content"`
-	} `json:"message"`
-}
-
-// prompt says the line is a message someone wrote to the conversation: a user line that is no tool result, meta line
-// or compaction summary.
-func (l roundLine) prompt() bool {
-	var content json.RawMessage
-	if l.Message != nil {
-		content = l.Message.Content
-	}
-	return nodeassistant.RoundLinePrompt(l.Type, l.Sidechain, l.Meta, l.Summary, l.Message != nil, content)
-}
-
-// roundAnchor finds where a round resumes in the transcript at path; the pure
-// parser and ancestor walk are in node/assistant.
-func roundAnchor(path string) (roundTranscript, error) {
-	parsed, err := nodeassistant.ParseRoundAnchor(path)
-	if err != nil {
-		return roundTranscript{}, err
-	}
-	return roundTranscript{anchor: parsed.Anchor(), version: parsed.Version(), size: parsed.Size()}, nil
 }
 
 // noteRoundFork records that a background supervision round for baseID produced a forked Claude session id forkID.

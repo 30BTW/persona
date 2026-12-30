@@ -20,12 +20,6 @@ const (
 	inboxMemoryWriteRefusal = "Inbox conversations do not write to shared auto-memory; record conclusions in the knowledge base with kb_update instead."
 )
 
-// inboxPermissionMode accepts only the manager's dedicated AI-twin field. The pure rule lives
-// in inboxpolicy; this wrapper preserves the node call sites.
-func inboxPermissionMode(configured, current string, keepCurrent bool) string {
-	return inboxpolicy.PermissionMode(configured, current, keepCurrent)
-}
-
 // assistantOrigin is the manager-recorded origin for a model call. Session state covers Claude from before process
 // start and every resumed conversation; the process record covers Codex while its proc-* key is becoming a thread id.
 func (n *Node) assistantOrigin(id string) string {
@@ -43,12 +37,13 @@ func (n *Node) assistantOriginCwd(id string) (string, string) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if idn, ok := n.Assistants().LocalLocked(id); ok {
+	if idn, ok := n.processes.Local(id); ok {
 		return idn.Origin, idn.Cwd
 	}
 	// The session and provisional lookups above miss a Codex process whose own
 	// id or connection key names this conversation under another entry.
-	for _, idn := range n.Assistants().ProvisionalLocked() {
+	for _, provisional := range n.processes.ProvisionalIdentities() {
+		idn := provisional.Identity()
 		if string(idn.ID) == id || idn.Key == id {
 			return idn.Origin, idn.Cwd
 		}
@@ -70,11 +65,6 @@ type inboxSecretEntry struct {
 	path      string
 	directory bool
 }
-
-// agySecretNames / agyInboxPolicyDirName are the canonical rule data owned by inboxpolicy.
-var agySecretNames = inboxpolicy.AgySecretNames
-
-const agyInboxPolicyDirName = inboxpolicy.AgyInboxPolicyDirName
 
 // inboxRuntimePolicy is the node-computed isolation policy delivered to the verified built-in
 // Antigravity companion. It is an alias so JSON field names stay identical.
@@ -246,29 +236,6 @@ func (n *Node) inboxRuntimePermissionSecretDenied(toolName string, toolInput jso
 func (n *Node) inboxRuntimePermissionSecretDeniedFor(own inboxOwnSteps, toolName string, toolInput json.RawMessage, baseCwd string) bool {
 	return n.inboxPolicyEngine().RuntimePermissionSecretDeniedFor(own, toolName, toolInput, baseCwd)
 }
-
-// Pure rule functions move to inboxpolicy; these aliases preserve the node package surface and
-// the existing white-box call sites and secgate option wiring.
-var (
-	inboxPathKey                 = inboxpolicy.PathKey
-	inboxDecodeFileURI           = inboxpolicy.DecodeFileURI
-	inboxJoinUncleaned           = inboxpolicy.JoinUncleaned
-	inboxExpandHomeUncleaned     = inboxpolicy.ExpandHomeUncleaned
-	inboxLiteralTildePresent     = inboxpolicy.LiteralTildePresent
-	inboxUncleanedCandidates     = inboxpolicy.UncleanedCandidates
-	inboxSensitiveVirtualRoot    = inboxpolicy.SensitiveVirtualRoot
-	inboxPathIsAncestorOfPattern = inboxpolicy.PathIsAncestorOfPattern
-	inboxDenyPatternMatches      = inboxpolicy.DenyPatternMatches
-	isInboxContentSearchTool     = inboxpolicy.IsContentSearchTool
-	isInboxTextEditTool          = inboxpolicy.IsTextEditTool
-	isInboxRecursiveSearchTool   = inboxpolicy.IsRecursiveSearchTool
-	isInboxFileOrSearchTool      = inboxpolicy.IsFileOrSearchTool
-	inboxPatternCheck            = inboxpolicy.PatternCheck
-	appendInboxStringOrSlice     = inboxpolicy.AppendStringOrSlice
-	collectInboxToolPaths        = inboxpolicy.CollectToolPaths
-	inboxOriginalAndResolved     = inboxpolicy.OriginalAndResolved
-	inboxReadDenyRule            = inboxpolicy.ReadDenyRule
-)
 
 // inboxLarkOutbound says whether a parsed command can make a Lark change or is too opaque to prove read-only. It runs
 // before configured allows, bypass-safe bot send/reply, and phone confirmation: none of those is an Inbox confirmation.

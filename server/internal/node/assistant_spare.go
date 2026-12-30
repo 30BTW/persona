@@ -14,9 +14,8 @@ import (
 )
 
 // A spare process started when the app opens the "Chat" tab, so the first message skips claude's startup.
-// It is only adopted while fresh (what it loaded at start — CLAUDE.md, memory, tools — may have changed since).
-const assistantSpareMaxAge = 10 * time.Minute
-
+// It is only adopted while fresh (what it loaded at start — CLAUDE.md, memory, tools — may have changed since):
+// nodeassistant.SpareMaxAge.
 func (n *Node) adoptSpareFor(cwd, launcher, mode string, options ...modelExecution) *nodeassistant.Process {
 	if mode == proto.ModeBypass { // a Codex spare is fine: its policy goes with each turn
 		n.mu.Lock()
@@ -60,7 +59,7 @@ func (n *Node) adoptSpareProc(cwd, launcher string, options ...modelExecution) *
 		return nil
 	}
 	defer n.mu.Unlock()
-	if !p.Alive() || time.Since(p.StartedWith().Born) > assistantSpareMaxAge ||
+	if !p.Alive() || time.Since(p.StartedWith().Born) > nodeassistant.SpareMaxAge ||
 		((p.StartedWith().Agent == "claude" || p.StartedWith().Agent == "codex") && !p.StartedWith().WritePolicy.Equal(writePolicy)) ||
 		(launcher != "" && p.StartedWith().Launcher != launcher) || (cwd != "" && p.StartedWith().Cwd != cwd) || !p.MadeFor(n.executionFingerprint(p.StartedWith().Launcher, executionOption(options))) ||
 		n.toolSearchStale(p) || n.categoriesStaleSpareLocked(p) { // its endpoint refused tool search (#10365) or its directory's categories changed (#13246)
@@ -75,8 +74,7 @@ func (n *Node) adoptSpareProc(cwd, launcher string, options ...modelExecution) *
 		p.StartedWith().MCPRevision != n.assistantPrepared[assistantPrepareDir(p.StartedWith().Cwd)].mcpMounts.Revision || p.NoAskStale()) {
 		return nil
 	}
-	n.processes.TakeSpare()
-	n.processes.Register(p.ID(), "", p)
+	n.processes.AdoptSpare()
 	n.keeper().registerSession(p) // n.mu held: n.mu -> k.mu
 	return p
 }
@@ -143,7 +141,7 @@ func (n *Node) assistantWarm(cwd, launcher string, options ...modelExecution) er
 		((old.StartedWith().Agent != "claude" && old.StartedWith().Agent != "codex") || old.StartedWith().WritePolicy.Equal(writePolicy)) &&
 		(old.StartedWith().Agent != "claude" || sameAssistantProfile(old.ConfigDir(), execution.ConfigDir) &&
 			old.StartedWith().MCPRevision == n.assistantPrepared[assistantPrepareDir(cwd)].mcpMounts.Revision && !old.NoAskStale()) &&
-		old.MadeFor(n.executionFingerprint(launcher, execution)) && time.Since(old.StartedWith().Born) < assistantSpareMaxAge/2 &&
+		old.MadeFor(n.executionFingerprint(launcher, execution)) && time.Since(old.StartedWith().Born) < nodeassistant.SpareMaxAge/2 &&
 		!n.toolSearchStale(old) && !n.categoriesStaleSpareLocked(old) { // one adoptSpare would refuse: replaced (#10365, #13246)
 		n.mu.Unlock()
 		return nil

@@ -50,32 +50,37 @@ func TestAdoptLeavesOutAProcessThatExitedAsItWasInstalled(t *testing.T) {
 	}
 }
 
-// adopt and the process exit race in every order: once both finish the dead process is in neither Node's tables nor kept. Run with -race.
+// adopt and the process exit race in every order, in every other round with the process's own publishing on that connection (a restore): once all finish the dead process is in neither Node's tables nor kept. Run with -race.
 func TestAdoptRacingAnExitNeverOrphansTheProcess(t *testing.T) {
 	const id, key = "conv-race", "codex-race"
 	a, b := assistantNode(t), assistantNode(t)
-	for i := range 200 {
+	for i := range 400 {
 		k := newAssistantKeeper()
 		a.keeperState, b.keeperState = k, k
 		p := fakeAssistantProc(id, 4100+i, "", false, false)
 		exitWatched(p)
 		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: key}, nil, nil, nil)
-		a.bindOwner(p)
-		a.processes.Register(id, key, p)
-		a.handOverAssistants()
-		if cur, ok := k.sessions.Get(id); !ok || cur != p {
-			t.Fatal("the running process was not kept")
-		}
 		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() { defer wg.Done(); k.adopt(b) }()
-		go func() {
-			defer wg.Done()
-			a.detachReaped(p, id, key, nil) // what the exit does the moment Wait returns
+		if i%2 == 1 { // a restore on b
+			b.bindOwner(p)
+			k.registerSession(p)
+			wg.Go(func() { b.publishSession(p) })
+		} else {
+			a.bindOwner(p)
+			a.processes.Register(id, key, p)
+			a.handOverAssistants()
+			if cur, ok := k.sessions.Get(id); !ok || cur != p {
+				t.Fatal("the running process was not kept")
+			}
+		}
+		wg.Go(func() { k.adopt(b) })
+		wg.Go(func() { // what the exit does the moment Wait returns, and once the group is swept
+			a.detachReaped(p, id, key, nil)
 			exits(p)
-		}()
+			a.retireAuthority(true, p, false)
+		})
 		wg.Wait()
-		if b.processes.Session(id) == p || b.processes.Provisional(key) == p || a.processes.Session(id) == p || a.processes.Provisional(key) == p || k.sessions.Has(id, p) {
+		if b.processes.Has(id) || b.processes.Provisional(key) != nil || a.processes.Has(id) || a.processes.Provisional(key) != nil || k.sessions.Has(id, p) {
 			t.Fatalf("round %d: the exited process stayed in a table", i)
 		}
 	}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -19,11 +21,10 @@ func (n *Node) assistantExecution(ctx context.Context, id string) proto.Assistan
 	if id == "" {
 		return out
 	}
-	recovering := false
-	status := n.Assistants().Status(id, func() {
-		recovery := n.recoveryReg().Lookup(id)
-		recovering = recovery != nil && recovery.running
-	})
+	n.mu.Lock()
+	status, recovery := n.processes.Status(id), n.recoveryReg().Lookup(id)
+	recovering := recovery != nil && recovery.running
+	n.mu.Unlock()
 	if status.Alive {
 		out.Source, out.Harness = "native", status.Agent
 		out.Mode, out.ModeNote = status.Mode, status.ModeNote
@@ -110,7 +111,57 @@ func executionLocation(in *proto.ExecutionLocation) *proto.ExecutionLocation {
 }
 
 // Assistants answers what n's assistant processes are.
-func (n *Node) Assistants() nodeassistant.View { return nodeassistant.NewView(&n.mu, &n.processes, n) }
+func (n *Node) Assistants() *nodeassistant.Owner { return &n.processes }
+
+// assistantInput builds the request input with the root-owned services the owner calls back into.
+func (n *Node) assistantInput(hubAt time.Time) nodeassistant.Input {
+	return nodeassistant.NewInput(hubAt, assistantRuntimeDriver{n}, assistantStopEffects{n}, n.assistantExec().Execution())
+}
+
+// resolveAssistant binds one request for assistant conversation id ("": a new one) to what acts on it. The caller has
+// settled that the conversation is the assistant's, and waited for the records where its operation does.
+func (n *Node) resolveAssistant(_ context.Context, id string, in nodeassistant.Input) (nodeassistant.Target, agentexec.Binding, error) {
+	target, err := n.processes.Bind(id, in)
+	if err != nil {
+		return nodeassistant.Target{}, agentexec.Binding{}, err
+	}
+	return target, target.Binding(), nil
+}
+
+// assistantRuntimeDriver reaches the runtime that has a conversation at the moment it is asked.
+type assistantRuntimeDriver struct{ n *Node }
+
+func (d assistantRuntimeDriver) Carries(id string) bool { return d.n.runtimeAssistant(id) }
+
+func (d assistantRuntimeDriver) Interrupt(ctx context.Context, b agentexec.Binding, req agentexec.InterruptRequest) (agentexec.InterruptOutcome, error) {
+	if err := d.n.assistantInterruptRuntime(ctx, string(b.SessionID), req.Source, req.Reason); err != nil {
+		return 0, err
+	}
+	return agentexec.InterruptRequested, nil
+}
+
+// Close stops a runtime-carried conversation: startup authorizations go, a Cursor ACP connection gets its empty close
+// request, and the other runtimes only have a Working turn interrupted. An idle or missing row is success.
+func (d assistantRuntimeDriver) Close(ctx context.Context, b agentexec.Binding, _ agentexec.CloseRequest) (agentexec.CloseAnswer, error) {
+	id := string(b.SessionID)
+	n := d.n
+	n.runtimes.revokeOriginStartsForSession(nil, id)
+	n.runtimes.revokeGuestStartsForSession(nil, id)
+	if h, _, _ := n.runtimes.belongs(id); h != nil && h.id() == cursor.ECursorACPRuntimeID {
+		return agentexec.CloseAnswer{}, n.closeCursorACPAssistantSession(ctx, h, id)
+	}
+	if n.isCursorACPSession(id) {
+		if ch := n.cursorACPRuntime(); ch != nil {
+			return agentexec.CloseAnswer{}, n.closeCursorACPAssistantSession(ctx, ch, id)
+		}
+	}
+	if s, _, listed := n.runtimes.rowOf(id); listed && s.Status == proto.StatusWorking {
+		if err := n.assistantInterruptRuntime(ctx, id, "session_close", "assistant_session_close"); err != nil && rpcCode(err) != proto.CodeTurnOverBackground {
+			return agentexec.CloseAnswer{}, err
+		}
+	}
+	return agentexec.CloseAnswer{}, nil
+}
 
 // ObserveUpdate runs the full assistant activity read for one referenced
 // process; the root assembles the inventory rows as before.

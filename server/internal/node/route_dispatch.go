@@ -361,15 +361,21 @@ func (n *Node) codexServes(id string, route proto.SessionRouteRef, hasRoute bool
 // session handleMethod has calls of its own for: a work agent's pane, also where it holds a plugin's session (Agy,
 // Cursor), a pane without a reader, a stopped omp and a stored Cursor conversation. The binding names the session as the
 // owner knows it.
-func (n *Node) turnOwner(ctx context.Context, id string, route proto.SessionRouteRef, hasRoute bool) (agentexec.Interrupter, agentexec.Binding, error) {
+func (n *Node) turnOwner(ctx context.Context, id string, route proto.SessionRouteRef, hasRoute bool, hubAt time.Time) (agentexec.Interrupter, agentexec.Binding, error) {
 	const method = "session.interrupt"
 	none := agentexec.Binding{}
+	assistantTarget := func() (agentexec.Interrupter, agentexec.Binding, error) {
+		return n.resolveAssistant(ctx, id, n.assistantInput(hubAt))
+	}
 	if n.codexServes(id, route, hasRoute) {
 		return codexTurn{n}, agentexec.SessionBinding(id), nil
 	}
 	paneNamed := hasRoute && route.Kind != proto.SessionRouteRuntime // by the manager: no plugin and no work agent is asked
-	if err := n.awaitStateLoaded(ctx); err != nil || n.runtimeAssistant(id) || paneNamed && n.isAssistantSession(id) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
 		return nil, none, err
+	}
+	if n.runtimeAssistant(id) || paneNamed && n.isAssistantSession(id) {
+		return assistantTarget()
 	}
 	if paneNamed {
 		return terminalTurn{n}, agentexec.SessionBinding(id), nil
@@ -396,8 +402,11 @@ func (n *Node) turnOwner(ctx context.Context, id string, route proto.SessionRout
 		if turn.h == nil {
 			a, _ := n.agent(id)
 			_, work := n.workAgentPaneOwner(a)
-			if _, unread := n.terminalOnly(id); work || unread || n.ompStopped(method, id) || n.cursorStored(method, id) || n.isAssistantSession(id) {
+			if _, unread := n.terminalOnly(id); work || unread || n.ompStopped(method, id) || n.cursorStored(method, id) {
 				return nil, none, nil
+			}
+			if n.isAssistantSession(id) {
+				return assistantTarget()
 			}
 			return terminalTurn{n}, agentexec.SessionBinding(id), nil
 		}

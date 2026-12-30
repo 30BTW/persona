@@ -152,7 +152,7 @@ func (b *tuiBridge) control(ctx context.Context, l []byte, started bool) bool {
 			b.taskInventory.Reset()
 			b.mu.Unlock()
 		}
-	case "interrupt": // the stream-json request; the apps' Stop ends the process, as for claude -p (assistantInterrupt)
+	case "interrupt": // the stream-json request; the apps' Stop ends the process, as for claude -p (assistant/stop.go)
 		if now, _ := c.Request["send_now"].(bool); now {
 			err = errors.New("send now is not available while the assistant runs in interactive Claude Code")
 		} else if !started {

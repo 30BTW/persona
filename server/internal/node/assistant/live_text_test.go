@@ -4,24 +4,35 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
-	processes "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"pgregory.net/rapid"
 )
 
-// liveProc is one process of the conversation: said is its answer so far, shown whether any of it went out.
+// liveProc is one process of the conversation: said is its answer so far.
 type liveProc struct {
-	name          string
-	said          string
-	shown, exited bool
+	*Process
+	name, said string
+	exited     bool
+}
+
+func newLiveProc(name string) *liveProc {
+	return &liveProc{Process: newProcess(agentexec.ProcessStart{}), name: name}
+}
+
+// show notes that text of p's goes out.
+func (p *liveProc) show(text string) {
+	if text != "" {
+		p.deltaSent = text
+	}
 }
 
 // liveConversation is the conversation's tables, the text its clients see, and the processes it ever had, wired the way
 // the node wires them: a connection's own table, which a reconnect starts empty, over the process-long one.
 type liveConversation struct {
-	view *processes.Processes[*liveProc]
-	kept *resident.Sessions[*liveProc]
+	view *Owner
+	kept *resident.Sessions[*Process]
 	out  *sessionexec.Output
 }
 
@@ -29,19 +40,19 @@ const liveID = "conversation"
 
 func (c *liveConversation) publish(p *liveProc) {
 	if !p.exited {
-		c.view.Register(liveID, "", p)
-		c.kept.Set(liveID, p)
+		c.view.Register(liveID, "", p.Process)
+		c.kept.Set(liveID, p.Process)
 	}
 }
 
 // send goes out on the connection whose table view is: the present one's, or one that has ended meanwhile.
-func (c *liveConversation) send(view *processes.Processes[*liveProc], p *liveProc, text string) {
+func (c *liveConversation) send(view *Owner, p *liveProc, text string) {
 	holder := view.Session(liveID)
 	if holder == nil {
 		holder, _ = c.kept.Get(liveID)
 	}
-	p.shown = p.shown || text != ""
-	if !LiveTextOutdated(holder, p, text, func(p *liveProc) bool { return p.shown }) {
+	p.show(text)
+	if !LiveTextOutdated(holder, p.Process, text, (*Process).HasShownText) {
 		c.out.RememberDelta(liveID, text)
 	}
 }
@@ -51,15 +62,16 @@ func (c *liveConversation) send(view *processes.Processes[*liveProc], p *livePro
 // nothing an earlier one sends changes them once there are any, and a clear with nobody else's words up always clears.
 func TestLiveTextFollowsTheConversationsProcess(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
-		c := &liveConversation{view: &processes.Processes[*liveProc]{}, kept: resident.NewSessions[*liveProc](), out: &sessionexec.Output{}}
+		c := &liveConversation{view: &Owner{}, kept: resident.NewSessions[*Process](), out: &sessionexec.Output{}}
 		var procs []*liveProc
 		var current *liveProc
-		ended := &processes.Processes[*liveProc]{} // the table of a connection that handed its conversations over
+		ended := &Owner{} // the table of a connection that handed its conversations over
 		steps := []string{"start", "start that exits first", "say", "clear", "say on the old connection", "clear on the old connection", "exit", "reconnect"}
 		for i, step := range rapid.SliceOfN(rapid.SampledFrom(steps), 1, 40).Draw(rt, "steps") {
 			before := c.out.Delta(liveID)
 			if step == "start" || step == "start that exits first" {
-				p := &liveProc{name: fmt.Sprintf("p%d:", i), exited: step != "start"}
+				p := newLiveProc(fmt.Sprintf("p%d:", i))
+				p.exited = step != "start"
 				procs = append(procs, p)
 				c.publish(p)
 				if !p.exited {
@@ -67,7 +79,7 @@ func TestLiveTextFollowsTheConversationsProcess(t *testing.T) {
 				}
 			} else if step == "reconnect" {
 				c.view.Drain()
-				c.view = &processes.Processes[*liveProc]{}
+				c.view = &Owner{}
 				if p, ok := c.kept.Get(liveID); ok {
 					c.view.Register(liveID, "", p)
 				}
@@ -80,8 +92,8 @@ func TestLiveTextFollowsTheConversationsProcess(t *testing.T) {
 					view = ended
 				case "exit":
 					p.exited = true
-					c.view.ForgetProc(liveID, p)
-					c.kept.DeleteIf(liveID, p)
+					c.view.ForgetProc(liveID, p.Process)
+					c.kept.DeleteIf(liveID, p.Process)
 					if current == p {
 						current = nil
 					}
@@ -95,7 +107,7 @@ func TestLiveTextFollowsTheConversationsProcess(t *testing.T) {
 				c.send(view, p, text)
 				after := c.out.Delta(liveID)
 				switch {
-				case others && (current.shown || text != ""):
+				case others && (current.HasShownText() || text != ""):
 					if after != before {
 						rt.Fatalf("step %d, %s by %s: %q became %q while %s has the conversation", i, step, p.name, before, after, current.name)
 					}
@@ -104,8 +116,12 @@ func TestLiveTextFollowsTheConversationsProcess(t *testing.T) {
 				}
 			}
 			inView := c.view.Session(liveID)
-			if inKept, _ := c.kept.Get(liveID); inView != current || inKept != current {
-				rt.Fatalf("step %d, %s: the tables hold %v and %v, want %v", i, step, inView, inKept, current)
+			var want *Process
+			if current != nil {
+				want = current.Process
+			}
+			if inKept, _ := c.kept.Get(liveID); inView != want || inKept != want {
+				rt.Fatalf("step %d, %s: the tables hold %p and %p, want %p", i, step, inView, inKept, want)
 			}
 		}
 	})
@@ -115,16 +131,16 @@ func TestLiveTextFollowsTheConversationsProcess(t *testing.T) {
 // has the conversation. Its clear goes out as long as that one is silent, or the half answer would stand under the new
 // message until its first word; from that word on the clear is dropped.
 func TestAHalfAnswerIsClearedUntilTheNextProcessSpeaks(t *testing.T) {
-	stopped, next := &liveProc{name: "stopped", shown: true}, &liveProc{name: "next"}
-	shown := func(p *liveProc) bool { return p.shown }
-	if LiveTextOutdated(next, stopped, "", shown) {
+	stopped, next := newLiveProc("stopped"), newLiveProc("next")
+	stopped.show("half")
+	if LiveTextOutdated(next.Process, stopped.Process, "", (*Process).HasShownText) {
 		t.Error("the half answer stays under the new message")
 	}
-	if !LiveTextOutdated(next, stopped, "half", shown) {
+	if !LiveTextOutdated(next.Process, stopped.Process, "half", (*Process).HasShownText) {
 		t.Error("the stopped process writes under the new message")
 	}
-	next.shown = true
-	if !LiveTextOutdated(next, stopped, "", shown) {
+	next.show("new")
+	if !LiveTextOutdated(next.Process, stopped.Process, "", (*Process).HasShownText) {
 		t.Error("the stopped process's exit takes the new answer down")
 	}
 }

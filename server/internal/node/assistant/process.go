@@ -171,7 +171,7 @@ type Process struct {
 	work      turnend.Work // what the running turn has done, for the line about one that ends with no reply; its reader's alone
 
 	// owner routes via the stable Resident Router: one shared per resident process, rebound on reconnect, or private per proc standalone (#4259); zero in synthetic tests.
-	owner resident.Owner[Owner]
+	owner resident.Owner[Connection]
 	// stopped: stop() was called, so its exit waiter sweeps stragglers from its process group before it closes exited.
 	stopFlag atomic.Bool
 	watched  atomic.Bool // WatchedOn was called
@@ -184,7 +184,7 @@ type Process struct {
 	retiring            atomic.Bool
 	// awaited: a message that needs every tool waits for this round's process to end its turn (assistant_round.go
 	// awaitRoundTurn); a Stop meanwhile ends the process at once and lets that message go in once it exited
-	// (assistantInterrupt), and awaitStopped says so to the wait.
+	// (the interrupt path), and awaitStopped says so to the wait.
 	awaited, awaitStopped bool
 	// lastOut: the last output or turn send, as nanoseconds since born on the monotonic clock (printed, quiet).
 	// reading: the line reader is on a line now, so the lines behind it are not read yet (readAssistant).

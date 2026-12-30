@@ -622,11 +622,21 @@ func TestTUICompactSerialDelivery(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				tr := tuisubmit.NewTranslator()
 				j := outputJournal(t)
+				// The submitter's callback runs on the Loop goroutine while the test reads the counters after synctest
+				// waits; guard them so the reads do not race with the writes.
+				var countersMu sync.Mutex
 				var typed []string
 				var failed int
+				snapshot := func() ([]string, int) {
+					countersMu.Lock()
+					defer countersMu.Unlock()
+					return append([]string(nil), typed...), failed
+				}
 				s := outputSubmitter(j, tr, func(_ context.Context, text string) error {
 					prompt := strings.SplitN(text, "\n", 2)[0]
+					countersMu.Lock()
 					typed = append(typed, prompt)
+					countersMu.Unlock()
 					if mode == "paste_failure" && prompt == "/compact" {
 						return tuisubmit.ReasonError(tuisubmit.ReasonPaste)
 					}
@@ -634,7 +644,11 @@ func TestTUICompactSerialDelivery(t *testing.T) {
 						return tuisubmit.ReasonError(tuisubmit.ReasonMismatch)
 					}
 					return nil
-				}).Telling(io.Discard, func([]devicewire.ModelInputReport) {}, func(_ error, count int) { failed += count })
+				}).Telling(io.Discard, func([]devicewire.ModelInputReport) {}, func(_ error, count int) {
+					countersMu.Lock()
+					failed += count
+					countersMu.Unlock()
+				})
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				lines := make(chan []byte, 3)
@@ -651,6 +665,7 @@ func TestTUICompactSerialDelivery(t *testing.T) {
 				go func() { defer close(done); s.Loop(ctx, nil, lines) }()
 				synctest.Wait()
 				if mode == "ordinary_mismatch" {
+					typed, failed := snapshot()
 					if failed != 1 || strings.Join(typed, ",") != "one" {
 						t.Fatalf("ordinary mismatch: %v failures=%d", typed, failed)
 					}
@@ -658,6 +673,7 @@ func TestTUICompactSerialDelivery(t *testing.T) {
 				}
 				if mode == "paste_failure" {
 					<-done
+					typed, failed := snapshot()
 					if failed != 1 || strings.Join(typed, ",") != "/compact,one,two" {
 						t.Fatalf("paste failure: %v failures=%d", typed, failed)
 					}
@@ -672,8 +688,9 @@ func TestTUICompactSerialDelivery(t *testing.T) {
 				}
 				<-time.After(13 * time.Minute)
 				synctest.Wait()
-				if failed != 0 || strings.Join(typed, ",") != "/compact" {
-					t.Fatalf("premature settlement: %v failures=%d", typed, failed)
+				seen, fails := snapshot()
+				if fails != 0 || strings.Join(seen, ",") != "/compact" {
+					t.Fatalf("premature settlement: %v failures=%d", seen, fails)
 				}
 				switch mode {
 				case "restart":
@@ -687,8 +704,8 @@ func TestTUICompactSerialDelivery(t *testing.T) {
 				case "timeout":
 					<-time.After(2*time.Minute + time.Second)
 					synctest.Wait()
-					if failed != 1 {
-						t.Fatalf("timeout failures=%d", failed)
+					if _, fails := snapshot(); fails != 1 {
+						t.Fatalf("timeout failures=%d", fails)
 					}
 				case "command_failure":
 					tr.Row([]byte(`{"type":"user","message":{"content":"<command-name>/compact</command-name>"}}`))
@@ -697,8 +714,9 @@ func TestTUICompactSerialDelivery(t *testing.T) {
 					tr.Row([]byte(`{"type":"system","subtype":"compact_boundary"}`))
 				}
 				<-done
-				if strings.Join(typed, ",") != "/compact,one,two" || mode != "timeout" && failed != 0 {
-					t.Fatalf("after compact: %v failures=%d", typed, failed)
+				seen, fails = snapshot()
+				if strings.Join(seen, ",") != "/compact,one,two" || mode != "timeout" && fails != 0 {
+					t.Fatalf("after compact: %v failures=%d", seen, fails)
 				}
 			})
 		})

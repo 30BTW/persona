@@ -553,18 +553,6 @@ func TestAssistantRecoveryIgnoresAReplacedProcessCleanup(t *testing.T) {
 	}
 }
 
-func TestAssistantInterruptCancelsRecovery(t *testing.T) {
-	n := assistantNode(t)
-	const id = "11111111-2222-3333-4444-555555555555"
-	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {running: true}})
-	if err := n.assistantInterrupt(id); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := n.recoveryReg().Get(id); ok {
-		t.Fatal("an explicit Stop left a recovery able to restart the conversation")
-	}
-}
-
 func TestAssistantFallbackNeverKillsUnknownOrRunningBackgroundTasks(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -1121,20 +1109,20 @@ func TestAssistantFallbackMarksTheResolvedDefaultUsed(t *testing.T) {
 func TestAssistantInterruptCancelsBeforeWaiting(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
+	n.state.put(id, sessionState{RuntimeAssistant: true})
 	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {running: true}})
 	unlock := n.execution().Writes().Take(id) // another send holds the conversation
-	done := make(chan struct{})
-	go func() {
-		_ = n.assistantInterrupt(id)
-		close(done)
-	}()
+	done := make(chan error, 1)
+	go func() { done <- interruptAssistantEntry(n, id) }()
 	waitWithin(t, time.Second, "Stop cancels the recovery before the send lock is released", func() bool {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		return n.recoveryReg().Lookup(id) == nil
 	})
 	unlock()
-	<-done
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A turn's first failure while the connection hands over is carried to the next one, not published as final (#3495).

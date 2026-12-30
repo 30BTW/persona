@@ -11,7 +11,7 @@ import (
 
 func (n *Node) ownedAssistantSource(id string) bool {
 	n.mu.Lock()
-	own := n.Assistants().StatusLocked(id).Registered
+	own := n.processes.Has(id)
 	path := n.paths[id]
 	n.mu.Unlock()
 	if own || compat.IsAssistantTranscript(path) {

@@ -128,7 +128,7 @@ func TestStopWhileAMessageWaitsForTheRound(t *testing.T) {
 	holdsTheConversation(t, n, sent)
 	stillWaiting(t, sent, input)
 	stopped := make(chan error, 1)
-	go func() { stopped <- n.assistantInterrupt(roundConversation) }()
+	go func() { stopped <- interruptAssistantEntry(n, roundConversation) }()
 	select {
 	case err := <-stopped:
 		if err != nil {
@@ -199,7 +199,7 @@ func TestAMessageWaitsForAStoppedRoundToExit(t *testing.T) {
 			waitFor(t, "the message to wait for the round's turn", func() bool {
 				return goroutineAt("select", "node.(*Node).awaitRoundTurn(")
 			})
-			if err := n.assistantInterrupt(roundConversation); err != nil {
+			if err := interruptAssistantEntry(n, roundConversation); err != nil {
 				t.Fatal(err)
 			}
 			if c.task {

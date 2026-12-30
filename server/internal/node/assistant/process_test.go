@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os/exec"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -127,19 +126,17 @@ func TestStopForAwaiterReleasesTheProcessBeforeStop(t *testing.T) {
 
 // Registered and running are two things: a process that exited stays in the index until its exit takes it out.
 func TestStatusTellsRegisteredFromAlive(t *testing.T) {
-	var mu sync.Mutex
-	var table Table
-	view := NewView(&mu, &table, nil)
+	var owner Owner
 	p := newProcess(agentexec.ProcessStart{ID: "conv", Agent: "claude"})
-	table.Register("conv", "", p)
-	if s := view.Status("conv"); !s.Registered || !s.Alive {
+	owner.Register("conv", "", p)
+	if s := owner.Status("conv"); !s.Registered || !s.Alive {
 		t.Fatalf("a running process: %+v", s)
 	}
 	close(p.exitCh)
-	if s := view.Status("conv"); !s.Registered || s.Alive {
+	if s := owner.Status("conv"); !s.Registered || s.Alive {
 		t.Fatalf("a process that exited: %+v", s)
 	}
-	if s := view.Status("another"); s.Registered || s.Alive {
+	if s := owner.Status("another"); s.Registered || s.Alive {
 		t.Fatalf("no process: %+v", s)
 	}
 }
