@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 
 from .real import owner_reaction_keys
 
@@ -33,6 +34,9 @@ CREATE TABLE IF NOT EXISTS guest_pace (
 CREATE TABLE IF NOT EXISTS trusted_requests (
   id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '',
   trigger TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL DEFAULT 0, account TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS reaction_triggers (
+  account TEXT NOT NULL, message TEXT NOT NULL, emoji TEXT NOT NULL, request TEXT NOT NULL UNIQUE,
+  reply_target TEXT NOT NULL, state TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (account, message, emoji));
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS command_threads (
   command_group TEXT NOT NULL, chat TEXT NOT NULL, thread TEXT NOT NULL, created_at REAL NOT NULL,
@@ -40,6 +44,11 @@ CREATE TABLE IF NOT EXISTS command_threads (
 CREATE TABLE IF NOT EXISTS reactions (
   id TEXT PRIMARY KEY, mine TEXT NOT NULL DEFAULT '[]', checked_at REAL NOT NULL DEFAULT 0);
 """
+
+
+# How long a reaction that already handed its message over is remembered. Longer than any message is kept, so taking
+# the reaction off and putting it back on does not hand the message over again once the message itself is pruned.
+REACTION_TRIGGER_KEEP_SECONDS = 400 * 86400
 
 
 _UPSERT_FEED_CHAT_SQL = """
@@ -148,6 +157,13 @@ class Store:
             self._db.execute("ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0")
         if "deleted" not in columns:
             self._db.execute("ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        # What the message itself said about its chat (said_kind), which outlives the chat's own row: any later message
+        # writes that one again. Older messages said nothing that was kept.
+        if "said_kind" not in columns:
+            self._db.execute("ALTER TABLE messages ADD COLUMN said_kind TEXT NOT NULL DEFAULT ''")
+        # Feishu gave no time for the message: at is when this computer first saw it, good for sorting only.
+        if "at_missing" not in columns:
+            self._db.execute("ALTER TABLE messages ADD COLUMN at_missing INTEGER NOT NULL DEFAULT 0")
         # Set only while guest answers are paced (guest_pace.py): held = a draft of this request went to the owner,
         # yielded = the owner took the conversation over after the request was handed to the hub.
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(guest_requests)")}
@@ -263,19 +279,35 @@ class Store:
         deleted = 1 if m.get("deleted") else 0
         inserted = self._do(
             "INSERT OR IGNORE INTO messages (id, chat, position, sender, sender_name, mine, type, text, at, root, parent,"
-            " at_me, at_all, sender_type, recalled, deleted, media, mentions, markdown, parts, in_topic, history_only)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " at_me, at_all, sender_type, recalled, deleted, media, mentions, markdown, parts, in_topic, history_only,"
+            " said_kind, at_missing)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             m["id"], m["chat"], m.get("position") or 0, m.get("sender") or "", sender_name, 1 if mine else 0,
             m.get("type") or "", m.get("text") or "", m.get("at") or 0, m.get("root") or "", m.get("parent") or "",
             1 if m.get("at_me") else 0, 1 if m.get("at_all") else 0, m.get("sender_type") or "",
             recalled, deleted, json.dumps(m.get("media") or [], ensure_ascii=False),
             json.dumps(m.get("mentions") or [], ensure_ascii=False), m.get("markdown") or "",
             json.dumps(m.get("parts") or [], ensure_ascii=False),
-            1 if m.get("in_topic") else 0, int(history_only)) > 0
+            1 if m.get("in_topic") else 0, int(history_only), said_kind(m), 1 if m.get("at_missing") else 0) > 0
+        if not inserted:
+            self.note_said_kind(m)
         if not inserted and (recalled or deleted):
             self._do("UPDATE messages SET recalled = MAX(recalled, ?), deleted = MAX(deleted, ?) WHERE id = ?",
                      recalled, deleted, m["id"])
         return inserted
+
+    def note_said_kind(self, m):
+        """Another copy of a stored message came in. A direct chat once said is never taken back, and what was not known
+        is filled in."""
+        kind = said_kind(m)
+        if kind:
+            self._do("UPDATE messages SET said_kind = ? WHERE id = ? AND chat = ? AND said_kind != ?"
+                     " AND (said_kind = '' OR ? = 'dm')", kind, m["id"], m["chat"], kind, kind)
+
+    def said_otherwise(self, chat, kind):
+        """Whether any stored message of the chat said it is the other one of a direct chat and a group."""
+        return self._one("SELECT 1 FROM messages WHERE chat = ? AND said_kind = ? LIMIT 1",
+                         chat, "group" if kind == "dm" else "dm") is not None
 
     def mark_recalled(self, msg_id):
         self._do("UPDATE messages SET recalled = 1 WHERE id = ?", str(msg_id))
@@ -551,6 +583,8 @@ class Store:
             self._db.execute("DELETE FROM guest_requests WHERE id NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM trusted_requests WHERE id NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM guest_pace WHERE updated_at < ?", (before_at,))
+            self._db.execute("DELETE FROM reaction_triggers WHERE created_at < ?",
+                             (min(before_at, time.time() - REACTION_TRIGGER_KEEP_SECONDS),))
             self._db.execute("DELETE FROM meta WHERE key GLOB 'route:*' AND substr(key, 7) NOT IN (SELECT id FROM messages)")
             self._db.commit()
             if gone > 0:
@@ -639,6 +673,40 @@ class Store:
 
     def clear_reaction(self, account, request):
         self._do("DELETE FROM pending_reactions WHERE account = ? AND request = ?", account, request)
+
+    def claim_reaction_trigger(self, account, message, emoji, request, reply_target, now):
+        """Takes one (account, message, emoji) for a hand-over; False when it was taken before, by an earlier run too.
+        Only one whose hand-over failed can be taken again, and only with the same answer target: the hub may have the
+        first one after all, and its answer has to go where that one said."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT INTO reaction_triggers (account, message, emoji, request, reply_target, state, created_at)"
+                " VALUES (?, ?, ?, ?, ?, 'claimed', ?)"
+                " ON CONFLICT (account, message, emoji) DO UPDATE SET state = 'claimed',"
+                " created_at = excluded.created_at"
+                " WHERE reaction_triggers.state = 'failed' AND reaction_triggers.reply_target = excluded.reply_target",
+                (account, message, emoji, request, reply_target, now))
+            return cur.rowcount > 0
+
+    def finish_reaction_trigger(self, request, handed):
+        self._do("UPDATE reaction_triggers SET state = ? WHERE request = ?", "handed" if handed else "failed", request)
+
+    def reaction_triggered(self, account, message, emoji):
+        return self._one("SELECT 1 FROM reaction_triggers WHERE account = ? AND message = ? AND emoji = ?"
+                         " AND state != 'failed'", account, message, emoji) is not None
+
+    def reaction_request(self, request):
+        """The trigger a hub answer belongs to, by the request id it was handed over under."""
+        row = self._one("SELECT * FROM reaction_triggers WHERE request = ?", request)
+        return dict(row) if row else None
+
+    def newest_messages(self, since, limit):
+        """(id, chat, at) of the latest stored messages sent since then, newest first. Bounded by row number, so a large
+        store is not scanned."""
+        return self._all(
+            "SELECT id, chat, at FROM (SELECT * FROM messages ORDER BY seq DESC LIMIT ?)"
+            " WHERE at >= ? AND type != 'SYSTEM' AND recalled = 0 AND deleted = 0 ORDER BY at DESC, seq DESC LIMIT ?",
+            limit * 5, since, limit)
 
     def register_guest_request(self, msg_id, chat, sender, created_at, account=""):
         """Records a request handed to the hub. The row is durable so a later answer can be checked after a restart."""
@@ -730,6 +798,14 @@ class Store:
             self._do("UPDATE sends SET owner = NULL WHERE key = ? AND owner = ? AND result IS NULL", key, owner)
 
 
+def said_kind(m):
+    """What a message as it came in says its chat is: dm, group, unknown when it says something else, "" when nothing."""
+    kind = m.get("chat_kind")
+    if m.get("chat_kind_unknown"):
+        return "unknown"
+    return kind if kind in ("dm", "group") else "unknown" if kind else ""
+
+
 def _message(row):
     if row is None:
         return None
@@ -747,4 +823,5 @@ def _message(row):
     row["recalled"] = bool(row.get("recalled"))
     row["deleted"] = bool(row.get("deleted"))
     row["in_topic"] = bool(row.get("in_topic"))
+    row["at_missing"] = bool(row.get("at_missing"))
     return row

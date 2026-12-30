@@ -1,5 +1,13 @@
 # larkx changelog
 
+## 0.28.0 - 2026-12-30
+
+- Hand a message to the assistant privately by putting a chosen reaction on it (`reaction_triggers`, empty and off by default). Rules set the reaction, prompt, chat scope, answer target and number of surrounding messages. Only the signed-in account's own reactions after sign-in and at most 10 minutes old count, at most once per message and reaction, and never in excluded chats, ones Feishu does not confirm, or ones whose stored, quoted or surrounding messages contradict the kind of chat. A failed hand-over is only tried again with the answer target it had.
+- Add the `larkx_reaction` channel for these requests. Its answers stay in the chosen Persona conversation or also go to your own Feishu chat with yourself, and are never posted in the original chat. The upgrade asks you to confirm the added channel, and **Settings › Channels** lists it even without a rule.
+- Read reaction pushes (commands 27 and 137, also compacted into 6000) from the long connection while a rule is set, with a bounded background lookup of recent messages as the fallback.
+- Send pushes and other answers for your own chat only when Feishu's proof names the very chat id they go to. A missing or different id is refused and not remembered.
+- Keep with each stored message which kind of chat it said it is in, and whether Feishu gave its time.
+
 ## 0.27.2 - 2026-12-30
 
 - Carry callback session generation and original account identity through `_on_live`, trusted lookup, `_hand_over`, `_hand_over_guest`, and `GuestPace` handover retries so mid-flight logouts or account switches abort handover and registration immediately.

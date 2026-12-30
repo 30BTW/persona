@@ -486,6 +486,17 @@ class MuteStateTest(unittest.TestCase):
         backend._client.api.return_value = None
         self.assertEqual(backend.chat_infos(["6001"]), {"6001": {"name": "", "last_position": 0, "mute": "unknown"}})
 
+    def test_chat_info_names_the_chat_it_is_about(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        backend._client.get_chat_info.return_value = {"id": "6002", "type": 1}
+        got = backend.chat_info("6001")
+        self.assertEqual((got["id"], got["kind"]), ("6002", "dm"))
+        for value in (6001, "", "0", None, ["6001"]):
+            with self.subTest(value=value):
+                backend._client.get_chat_info.return_value = {"id": value, "type": 1}
+                self.assertNotIn("id", backend.chat_info("6001"))
+
     def test_chat_info_says_a_member_count_only_when_feishu_does(self):
         # memberCount (Chat field 12 of the pinned proto) becomes members; anything but a positive whole number is no
         # count at all, so the connector leaves chat_members out instead of guessing.
@@ -3080,6 +3091,96 @@ class RealTest(unittest.TestCase):
         self.assertEqual(client.acks, ["outer"])
         self.assertEqual(client.calls, [("improto.PullPacketsBySidsRequest", {"sids": ["2", "3", "1"]})])
         self.assertEqual([m["id"] for m in delivered], ["m-sid-2", "m-sid-3", "m-sid-1"])
+
+    def ws_reactions(self, backend, raw, client=None):
+        """The reactions one frame hands on, and the messages it hands on."""
+        reactions, messages = [], []
+
+        async def received(message):
+            messages.append(message)
+
+        async def reacted(event):
+            reactions.append(event)
+
+        asyncio.run(backend._handle_ws_raw(
+            raw, object(), client or _WsClient({}), received, self.P, self.full_lark, reacted))
+        return reactions, messages
+
+    def reaction_push(self):
+        """Two people have VRHeadset on m1, somebody else has OK on m2, and m1 is being answered (Typing)."""
+        push = self.full_lark.reactions.PushReactions()
+        for mid, key, users in (("m1", "VRHeadset", {"7002": 1793000001, "7001": 1793000005}),
+                                ("m2", "OK", {"7002": 1793000002}), ("m1", "Typing", {"7001": 1793000003})):
+            item = push.messageReactions.add(messageId=mid)
+            reaction = item.reactions.add(type=key, count=len(users))
+            for user, at in users.items():
+                reaction.userIds.append(user)
+                reaction.nanoUpdateTimes[user] = at * 10 ** 9
+        return push
+
+    def reaction_status(self, user, cancelled=False):
+        push = self.full_lark.reactions.PushReactionStatus()
+        push.userReactionStatus.add(userId=user, messageId="m1", reactionType="VRHeadset", isCancelled=cancelled,
+                                    nanoUpdateTime=1793000005 * 10 ** 9)
+        return push
+
+    def test_ws_reaction_pushes_hand_on_only_the_users_own(self):
+        mine = [{"message": "m1", "key": "VRHeadset", "at": 1793000005.0, "user": "7001"}]
+        backend = self.ws_backend()
+        for cmd, push, expected in ((27, self.reaction_push(), mine), (137, self.reaction_status("7001"), mine),
+                                    (137, self.reaction_status("7002"), []),
+                                    (137, self.reaction_status("7001", cancelled=True), [])):
+            with self.subTest(cmd=cmd, expected=len(expected)):
+                client = _WsClient({})
+                raw = self.ws_frame(self.ws_packet(cmd, push.SerializeToString(), sid="s1"))
+                self.assertEqual(self.ws_reactions(backend, raw, client), (expected, []))
+                self.assertEqual(client.acks, ["s1"])
+
+    def test_ws_reaction_pushes_are_skipped_undecoded_without_a_listener(self):
+        backend = self.ws_backend()
+        with mock.patch.object(backend, "_handle_push_reactions") as decode:
+            raw = self.ws_frame(self.ws_packet(27, self.reaction_push().SerializeToString()))
+            self.assertEqual(self.ws_handle(backend, raw, _WsClient({})), [])
+        decode.assert_not_called()
+
+    def test_ws_reactions_compacted_into_cmd6000_are_handed_on(self):
+        from protobuf_to_dict import protobuf_to_dict
+        response = self.full_lark.improto.PullPacketsBySidsResponse()
+        for sid, cmd, payload in (("1", 27, self.reaction_push()), ("2", 137, self.reaction_status("7002"))):
+            response.packets[sid].sid, response.packets[sid].cmd = sid, cmd
+            response.packets[sid].payload = payload.SerializeToString()
+        inner = self.full_lark.improto.Packet(sid="1")
+        inner.compactedSids.append(2)
+        raw = self.ws_frame(self.ws_packet(6000, inner.SerializeToString(), sid="outer"))
+        client = _WsClient({"improto.PullPacketsBySidsRequest": protobuf_to_dict(response)})
+        reactions, messages = self.ws_reactions(self.ws_backend(), raw, client)
+        self.assertEqual([e["message"] for e in reactions], ["m1"])
+        self.assertEqual(messages, [])
+
+    def test_pulled_reactions_carry_the_users_own_time(self):
+        from protobuf_to_dict import protobuf_to_dict
+        response = self.full_lark.reactions.PullReactionsResponse()
+        response.messageReactions.extend(self.reaction_push().messageReactions)
+        backend = self.ws_backend()
+        backend._client = _WsClient({"reactions.PullReactionsRequest": protobuf_to_dict(response)})
+        self.assertEqual(backend.own_reaction_times(["m1", "m2"]),
+                         [{"message": "m1", "key": "VRHeadset", "at": 1793000005.0, "user": "7001"}])
+        self.assertEqual(backend._client.calls,
+                         [("reactions.PullReactionsRequest", {"messageIds": ["m1", "m2"], "fetchUsers": True})])
+        self.assertEqual(backend.own_reaction_times([]), [])
+
+    def test_a_message_is_read_by_id_without_knowing_its_chat(self):
+        from protobuf_to_dict import protobuf_to_dict
+        response = self.full_lark.messages.PullMessagesByIdsResponse()
+        m = response.messages["101"]
+        m.id, m.fromId, m.chatId, m.type, m.chatType, m.position = "101", "7002", "6001", 4, 1, 10
+        m.createTime, m.content = 1793000001, self.text("hello")
+        backend = self.ws_backend()
+        backend._client = _WsClient({"messages.PullMessagesByIdsRequest": protobuf_to_dict(response)})
+        got = backend.message_by_id("101")
+        self.assertEqual((got["id"], got["chat"], got["chat_kind"], got["text"]), ("101", "6001", "dm", "hello"))
+        self.assertIsNone(backend.message_by_id("102"))
+        self.assertIsNone(backend.message_by_id("0"))
 
     def test_ws_cmd134_batch_copy_wire_format_and_position_sort(self):
         from protobuf_to_dict import protobuf_to_dict

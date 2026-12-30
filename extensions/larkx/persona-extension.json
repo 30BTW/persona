@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "larkx",
   "name": "飞书（LarkAgentX）",
-  "version": "0.27.2",
+  "version": "0.28.0",
   "description": "用 LarkAgentX 以你本人的身份接飞书：扫码登录即可同步现有会话和未读消息，全部历史聊天、实时消息与云文档/Wiki 可进知识库并抓事件进收件箱（支持隐私排除会话、自动表情确认、飞书已读自动结单与实时快照），支持在 Persona 内原生打开飞书文档（docx/wiki/docs）与助手读取文档正文，经手机确认后以你的身份发送、编辑、转发或撤回；支持消息/文档搜索、上下文与完整话题回溯、已读状态查询、在任意会话里以触发前缀（默认 /agent）或 @自己交给助手、按规则授权受信任发送人触发完整助手，以及按人和群设置白名单访客的提问范围、话题和回复模式。走逆向的网页版协议，不是官方接口。",
   "publisher": "nwverse",
   "homepage": "https://github.com/cv-cat/LarkAgentX",
@@ -126,6 +126,18 @@
           "asks": "none",
           "threads": true,
           "push": true
+        }
+      },
+      {
+        "id": "larkx_reaction",
+        "name": "飞书表情触发 / Feishu reactions",
+        "kind": "im",
+        "connector": "larkx",
+        "description": "你本人给飞书消息贴上「表情触发规则」里的表情，就把那条消息私下交给助手。回答留在这个频道的 Persona 对话里，规则要求时另发到你和自己的飞书私聊，不会发回原会话。没有规则时不起作用。\nPut a chosen reaction on a Feishu message to hand it to the assistant privately. Answers are never posted in the original chat.\n選んだリアクションを Feishu のメッセージに付けると、非公開でアシスタントに渡します。回答は元のチャットに投稿されません。",
+        "capabilities": {
+          "format": "markdown",
+          "max_text": 4000,
+          "asks": "none"
         }
       }
     ]
@@ -303,6 +315,77 @@
               "type": "boolean",
               "title": "允许机器人触发",
               "description": "默认关闭（sender_id 为 * 时不可开启）：拦截机器人或应用发送人（sender_type 为 bot/agent 或群成员标记为 bot）以及机器人 1:1 会话，避免自动化循环。显式开启后，允许此精确发送者规则中指定的机器人发送人在满足 scope、chat_id、触发前缀与 @我 要求时触发完整 Agent；AI 回复末尾、撤回/删除、系统消息等防循环护栏仍严格生效。"
+            }
+          }
+        }
+      },
+      "reaction_triggers": {
+        "type": "array",
+        "title": "表情触发规则",
+        "section": "channel",
+        "description": "默认空列表，即关闭。每条规则指定一个飞书表情：你本人给任意一条消息（自己或别人发的）贴上它，这条消息和前后文就会私下交给助手。只认登录账号本人在本次登录之后新贴的表情，同一条消息的同一个表情只触发一次，撤回再贴也不会重来；排除的会话不触发。回答绝不发回原会话，也不在原消息上点表情。按顺序取第一条符合的规则，最多 20 条。处理结果进入「飞书表情触发」频道指定的 Persona 对话。",
+        "default": [],
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "required": [
+            "emoji"
+          ],
+          "properties": {
+            "emoji": {
+              "type": "string",
+              "title": "表情 Key",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-zA-Z0-9_+-]+$",
+              "description": "飞书的 reaction key，不区分大小写，如 VRHeadset、Pin、LGTM。不知道某个表情的 key 时，先贴到一条消息上，再让助手读那条消息上你贴的表情。建议选平时不用的表情。"
+            },
+            "prompt": {
+              "type": "string",
+              "title": "要助手做什么",
+              "maxLength": 2000,
+              "description": "贴上这个表情等于对助手说的话，如「把这条消息整理成待办并跟进」。留空时由助手判断：能做的直接做，要跟进的建待办。"
+            },
+            "scope": {
+              "type": "string",
+              "title": "生效范围",
+              "oneOf": [
+                {
+                  "const": "all",
+                  "title": "所有会话"
+                },
+                {
+                  "const": "dm",
+                  "title": "仅私聊"
+                },
+                {
+                  "const": "group",
+                  "title": "仅群聊"
+                }
+              ],
+              "description": "留空为所有会话。无法确认会话类型时不触发。"
+            },
+            "reply_target": {
+              "type": "string",
+              "title": "回答去向",
+              "oneOf": [
+                {
+                  "const": "private",
+                  "title": "只留在 Persona"
+                },
+                {
+                  "const": "self_chat",
+                  "title": "同时发到我和自己的飞书私聊"
+                }
+              ],
+              "description": "留空为只留在 Persona。两种都只有你自己能看到，没有发回原会话的选项。"
+            },
+            "context_messages": {
+              "type": "integer",
+              "title": "前后文条数",
+              "minimum": 0,
+              "maximum": 20,
+              "description": "目标消息之前和之后各最多带多少条，0–20，留空为 6。"
             }
           }
         }

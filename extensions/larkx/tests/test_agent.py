@@ -1172,6 +1172,7 @@ class AgentTopicTest(unittest.TestCase):
                 "agent_reply_suffix",
                 "agent_mention",
                 "agent_trusted_rules",
+                "reaction_triggers",
                 "guest_dm_enabled",
                 "guest_dm_allowed_senders",
                 "guest_dm_allowed_chats",
@@ -1518,16 +1519,19 @@ class AgentPushTest(unittest.TestCase):
     def test_only_a_one_person_direct_chat_counts_as_my_own(self):
         # Fails closed (review of #843): only a direct chat with memberCount 1 owned by the user counts. The user's
         # chat with themself on a real account reports type 1, memberCount 1 and ownerId the user, and no userCount.
-        self.assertTrue(own_chat_ok({"type": 1, "memberCount": 1, "ownerId": ME}, ME))
-        self.assertTrue(own_chat_ok({"type": "P2P", "memberCount": "1", "ownerId": ME, "userCount": 1}, ME))
-        for info in (None, {}, {"type": "P2P"}, {"type": 1, "ownerId": ME}, {"type": 1, "memberCount": 1},
-                     {"type": 1, "memberCount": 1, "ownerId": "u_other"}, {"type": 1, "memberCount": 2, "ownerId": ME},
-                     {"type": 1, "memberCount": 0, "ownerId": ME}, {"type": 1, "memberCount": True, "ownerId": ME},
-                     {"type": 1, "memberCount": "x", "ownerId": ME}, {"type": 1, "memberCount": 1, "ownerId": ME, "userCount": 2},
-                     {"type": 1, "memberCount": 1, "ownerId": ME, "userCount": None},
-                     {"type": 2, "memberCount": 1, "ownerId": ME}, {"type": "GROUP", "memberCount": 1, "ownerId": ME}):
-            self.assertFalse(own_chat_ok(info, ME), info)
-        self.assertFalse(own_chat_ok({"type": 1, "memberCount": 1, "ownerId": ""}, ""))
+        good = {"id": "7001", "type": 1, "memberCount": 1, "ownerId": ME}
+        self.assertTrue(own_chat_ok(good, ME, "7001"))
+        self.assertTrue(own_chat_ok(dict(good, type="P2P", memberCount="1", userCount=1), ME, "7001"))
+        lacking = [{k: v for k, v in good.items() if k != name} for name in good]
+        for info in (None, {}, *lacking, dict(good, ownerId="u_other"), dict(good, memberCount=2),
+                     dict(good, memberCount=0), dict(good, memberCount=True), dict(good, memberCount="x"),
+                     dict(good, userCount=2), dict(good, userCount=None), dict(good, type=2), dict(good, type="GROUP"),
+                     # Proof about another chat, or about none, says nothing of this one.
+                     dict(good, id="7002"), dict(good, id=""), dict(good, id=None), dict(good, id=7001)):
+            self.assertFalse(own_chat_ok(info, ME, "7001"), info)
+        self.assertFalse(own_chat_ok(dict(good, ownerId=""), "", "7001"))
+        for chat in ("", "0", None, 7001):
+            self.assertFalse(own_chat_ok(dict(good, id=chat), ME, chat), chat)
 
     def test_the_manifest_declares_push(self):
         with open(os.path.join(main.ROOT, "persona-extension.json"), encoding="utf-8") as f:

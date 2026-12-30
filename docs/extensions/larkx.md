@@ -22,6 +22,12 @@ the assistant-layer guest allowlist is the primary boundary and the guard is def
 depth. This does not cover images embedded in the final answer itself: the larkx channel does
 not declare `images_out`, and the local-image answer path is private-chat only.
 
+## Reaction triggers
+
+A reaction you choose can hand a message to the assistant. Others see the reaction, not a request message.
+Automatic answers stay in Persona or also go to your own chat with yourself, not to a chat with other people.
+This is off until you [add a rule](../../extensions/larkx/README.md#hand-a-message-over-with-a-reaction-0280).
+
 ## Command hooks
 
 A configured command in your own new message can send the command to an external service
