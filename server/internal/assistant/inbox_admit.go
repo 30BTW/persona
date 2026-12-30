@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -159,8 +160,12 @@ func (s *Service) inboxTriage() InboxTriage {
 	// named), so the apps name the one behind by its address.
 	for id, f := range mailErrs {
 		code := inboxcontext.KnownReadError(f.ReadError)
+		reasonKey := "assistant-inbox_admit.read_" + code
+		if code == assistantwire.ReadTimeout {
+			reasonKey = "assistant-inbox_admit.read_mail_timeout"
+		}
 		out.Sources = append(out.Sources, InboxTriageSource{Source: "mail:" + id, Name: f.Email, State: "ok", ReadError: code,
-			ReadReason: i18n.T(l, "assistant-inbox_admit.read_"+code)})
+			ReadReason: i18n.T(l, reasonKey)})
 	}
 	sort.Slice(out.Sources, func(i, j int) bool { return out.Sources[i].Source < out.Sources[j].Source })
 	return out

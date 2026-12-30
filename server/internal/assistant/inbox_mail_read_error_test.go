@@ -51,7 +51,7 @@ func TestInboxSaysWhichMailAccountCouldNotBeRead(t *testing.T) {
 		t.Fatalf("the account that could not be read lost its mail: %d items", len(items))
 	}
 	want := InboxTriageSource{Source: "mail:acc-work", Name: "work@example.com", State: "ok", ReadError: assistantwire.ReadTimeout,
-		ReadReason: i18n.T(h.Service.lang(context.Background()), "assistant-inbox_admit.read_timeout")}
+		ReadReason: i18n.T(h.Service.lang(context.Background()), "assistant-inbox_admit.read_mail_timeout")}
 	if len(tr.Sources) != 1 || tr.Sources[0] != want || tr.State != "ok" || tr.Waiting != 0 {
 		t.Fatalf("triage after a mail account could not be read: %+v, want the source %+v", tr, want)
 	}
