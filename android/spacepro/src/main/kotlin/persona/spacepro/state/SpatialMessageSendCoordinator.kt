@@ -856,14 +856,20 @@ internal class SpatialMessageSendCoordinator(
                         forgetRetryOpId(sessionKey, text, clientMsgId)
                         sentPhotos.forEach { photoCoordinator.deleteLocalPhoto(it) }
                         state.update { current ->
-                            val updated = current.optimisticMessages[sessionKey].orEmpty().map {
+                            val existing = current.optimisticMessages[sessionKey].orEmpty()
+                            if (existing.none { it.clientMessageId == clientMsgId }) return@update current
+                            val updated = existing.map {
                                 when {
                                     it.clientMessageId != clientMsgId || it.status == OptimisticStatus.Delivered -> it
                                     result == MessageTransportResult.Kept -> it.copy(status = OptimisticStatus.Kept, error = null, refusedByServer = false)
                                     else -> it.copy(status = OptimisticStatus.Delivered, error = null, refusedByServer = false)
                                 }
                             }
-                            current.copy(optimisticMessages = current.optimisticMessages + (sessionKey to updated))
+                            if (updated == existing) {
+                                current
+                            } else {
+                                current.copy(optimisticMessages = current.optimisticMessages + (sessionKey to updated))
+                            }
                         }
                         shouldReload = true
                     }

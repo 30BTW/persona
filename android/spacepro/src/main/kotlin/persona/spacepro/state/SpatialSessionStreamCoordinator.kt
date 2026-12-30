@@ -1526,9 +1526,15 @@ internal class SpatialSessionStreamCoordinator(
                             fallbackRetryArmed = fallbackRetryArmed,
                         )
                         epochChanged = mergedResult.historyEpochChanged
+                        val nextOptimistic = if (epochChanged) {
+                            pruneDeliveredOptimisticMessages(current.optimisticMessages, sessionKey)
+                        } else {
+                            current.optimisticMessages
+                        }
                         current.copy(
                             itemsBySession = current.itemsBySession + (sessionKey to mergedResult.items),
                             itemsLoadBySession = current.itemsLoadBySession + (sessionKey to mergedResult.loadState),
+                            optimisticMessages = nextOptimistic,
                         )
                     }
                     if (epochChanged) {
@@ -2244,9 +2250,10 @@ internal class SpatialSessionStreamCoordinator(
     )
 
     /**
-     * Reconciles echoed `clientMsgId`s from authoritative transcript items (backlog or live items) so a
-     * message already committed on the server can never remain restorable, sendable, or in `retryOpIds`
-     * even if the separate `MessageSendStateEvent(delivered)` was missed. Caller MUST hold `runtime.hubStorageLock`.
+     * Reconciles echoed `clientMsgId`s from authoritative transcript items (backlog or live items):
+     * records delivery anti-resend state (`deliveredClientIdsBySession`, purges `retryOpIds` and
+     * restored drafts) and retires confirmed-echoed optimistic placeholders so a later session rewind
+     * cannot resurrect them as phantom Delivered bubbles. Caller MUST hold `runtime.hubStorageLock`.
      */
     internal fun reconcileEchoedItemsLocked(sessionKey: SessionKey, items: List<persona.core.contracts.Item>) {
         if (items.isEmpty()) return
@@ -2259,18 +2266,12 @@ internal class SpatialSessionStreamCoordinator(
             onMessageDeliveredOrKeptLocked(sessionKey, cid)
         }
         state.update { current ->
-            val existing = current.optimisticMessages[sessionKey].orEmpty()
-            if (existing.isEmpty()) return@update current
-            var changed = false
-            val updated = existing.map { msg ->
-                if (msg.clientMessageId in echoedClientIds && msg.status != OptimisticStatus.Delivered) {
-                    changed = true
-                    msg.copy(status = OptimisticStatus.Delivered)
-                } else {
-                    msg
-                }
+            val nextOptimistic = retireEchoedOptimisticMessages(current.optimisticMessages, sessionKey, echoedClientIds)
+            if (nextOptimistic === current.optimisticMessages) {
+                current
+            } else {
+                current.copy(optimisticMessages = nextOptimistic)
             }
-            if (!changed) current else current.copy(optimisticMessages = current.optimisticMessages + (sessionKey to updated))
         }
     }
 

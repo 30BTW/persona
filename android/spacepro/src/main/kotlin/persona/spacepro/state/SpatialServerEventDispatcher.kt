@@ -509,9 +509,15 @@ internal class SpatialServerEventDispatcher(
                                 event = event,
                             )
                             epochChanged = result.historyEpochChanged
+                            val nextOptimistic = if (epochChanged) {
+                                pruneDeliveredOptimisticMessages(current.optimisticMessages, key)
+                            } else {
+                                current.optimisticMessages
+                            }
                             current.copy(
                                 itemsBySession = current.itemsBySession + (key to result.items),
                                 itemsLoadBySession = current.itemsLoadBySession + (key to result.loadState),
+                                optimisticMessages = nextOptimistic,
                             )
                         } else {
                             val merged = SpatialParityCodecs.mergeSessionItems(current.itemsBySession[key].orEmpty(), event.items)

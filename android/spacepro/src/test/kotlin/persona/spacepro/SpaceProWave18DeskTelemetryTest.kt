@@ -5149,9 +5149,8 @@ class SpaceProWave18DeskTelemetryTest {
             0,
             controller.retryOpIdCountForTest(),
         )
-        assertEquals(
-            persona.spacepro.state.OptimisticStatus.Delivered,
-            controller.state.value.optimisticMessages[r29SessionA.key]?.firstOrNull { it.clientMessageId == echoedCid }?.status,
+        assertNull(
+            controller.state.value.optimisticMessages[r29SessionA.key]?.firstOrNull { it.clientMessageId == echoedCid },
         )
 
         // (2) P2-3: Working session with an actionable pending interaction BEFORE its foldedState updates to NeedsYou
@@ -5579,9 +5578,8 @@ class SpaceProWave18DeskTelemetryTest {
             0,
             controller.retryOpIdCountForTest(),
         )
-        assertEquals(
-            persona.spacepro.state.OptimisticStatus.Delivered,
-            controller.state.value.optimisticMessages[r29SessionA.key]?.firstOrNull { it.clientMessageId == r44StarCid }?.status,
+        assertNull(
+            controller.state.value.optimisticMessages[r29SessionA.key]?.firstOrNull { it.clientMessageId == r44StarCid },
         )
 
         // Round 46 regressions:
