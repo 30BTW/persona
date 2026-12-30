@@ -121,7 +121,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 		return
 	}
 
-	inboxCfg, cfgErr := s.host.InboxConfigFresh(ctx)
+	inboxCfg, cfgErr := s.host.InboxConfig(ctx, true)
 	if cfgErr != nil {
 		// Authorization boundary: unknown visibility policy must fail closed.
 		return
@@ -160,7 +160,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		if s.memoryDreamStyleOriginBlocked(ctx, parsed.OriginMachine, parsed.OriginSession, parsed.OriginExtension, visCfg, getDevices(), originCache) {
+		if s.memoryDreamStyleOriginBlocked(ctx, b, parsed.OriginMachine, parsed.OriginSession, parsed.OriginExtension, visCfg, getDevices(), originCache) {
 			continue
 		}
 		ref, ok := resolveDreamStyleEntity(e, parsed.Source, parsed.Conversation, parsed.ContactID, parsed.AllowPersonFallback)
@@ -244,7 +244,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 			continue
 		}
 		if verified.CurrentStyle != "" {
-			if _, safeCur := ownerstyle.ProfileContentSafe(verified.CurrentStyle); !safeCur || !s.host.KBWriteAllowed(ctx, verified.CurrentStyle, "") {
+			if _, safeCur := ownerstyle.ProfileContentSafe(verified.CurrentStyle); !safeCur || !s.kbWriteAllowed(ctx, verified.CurrentStyle, "") {
 				continue
 			}
 		}
@@ -257,7 +257,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			if !s.host.KBWriteAllowed(ctx, r.Before+"\n"+r.After, r.OriginSession) {
+			if !s.kbWriteAllowed(ctx, r.Before+"\n"+r.After, r.OriginSession) {
 				continue
 			}
 			cleanRows = append(cleanRows, r)
@@ -306,7 +306,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 		}
 		allowWrite := func(after string) bool {
 			_, safe := ownerstyle.ProfileContentSafe(after)
-			return safe && s.host.KBWriteAllowed(ctx, after, "")
+			return safe && s.kbWriteAllowed(ctx, after, "")
 		}
 		for _, lang := range slices.Sorted(maps.Keys(toneByLang)) {
 			toneRows := toneByLang[lang]
@@ -335,7 +335,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 					maxRowID = r.ID
 				}
 			}
-			sources, allowedSrc := s.memoryDreamStyleSources(ctx, toneRows, visCfg, getDevices())
+			sources, allowedSrc := s.memoryDreamStyleSources(ctx, b, toneRows, visCfg, getDevices())
 			if !allowedSrc {
 				holdTone(lang, toneRows[0].ID)
 				continue
@@ -397,7 +397,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 			rawPairs[i] = assistantwire.MemoryDreamFewShotPair{Before: r.Before, After: r.After}
 			sentIDs[i] = r.ID
 		}
-		sources, allowedSrc := s.memoryDreamStyleSources(ctx, bkt.rows, visCfg, getDevices())
+		sources, allowedSrc := s.memoryDreamStyleSources(ctx, b, bkt.rows, visCfg, getDevices())
 		if !allowedSrc {
 			continue
 		}
@@ -429,12 +429,12 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 	}
 }
 
-func (c *Component) memoryDreamStyleSources(ctx context.Context, rows []dreamStyleEditRow, vis *assistantwire.InboxVisibilityConfig, devices []assistantwire.Device) ([]memoryDreamSource, bool) {
+func (c *Component) memoryDreamStyleSources(ctx context.Context, b Binding, rows []dreamStyleEditRow, vis *assistantwire.InboxVisibilityConfig, devices []assistantwire.Device) ([]memoryDreamSource, bool) {
 	origins := make(map[string]bool)
 	seen := make(map[string]bool)
 	var sources []memoryDreamSource
 	for _, row := range rows {
-		if c.memoryDreamStyleOriginBlocked(ctx, row.OriginMachine, row.OriginSession, row.OriginExtension, vis, devices, origins) {
+		if c.memoryDreamStyleOriginBlocked(ctx, b, row.OriginMachine, row.OriginSession, row.OriginExtension, vis, devices, origins) {
 			return nil, false
 		}
 		href := deeplink.ConversationOf(row.OriginSession, row.OriginMachine, c.host.Binding(ctx).manager)
@@ -791,10 +791,11 @@ func cleanDreamStyleDiffPair(rawBefore, rawAfter string) (before, after string, 
 	return before, after, true
 }
 
-// memoryDreamStyleOriginBlocked enforces fail-closed origin session isolation (checkDreamStyleOriginBlocked) for
-// one sent row's origin, an extension's always blocked, remembering each session's answer in cache.
+// memoryDreamStyleOriginBlocked enforces fail-closed origin session isolation for one sent row's origin, an
+// extension's always blocked, remembering each session's answer in cache.
 func (c *Component) memoryDreamStyleOriginBlocked(
 	ctx context.Context,
+	b Binding,
 	machine, session, ext string,
 	visCfg *assistantwire.InboxVisibilityConfig,
 	devices []assistantwire.Device,
@@ -807,7 +808,7 @@ func (c *Component) memoryDreamStyleOriginBlocked(
 	if blocked, ok := cache[cacheKey]; ok {
 		return blocked
 	}
-	blocked := c.host.OriginBlocked(ctx, machine, session, visCfg, devices)
+	blocked := c.originBlocked(ctx, b, machine, session, visCfg, devices)
 	cache[cacheKey] = blocked
 	return blocked
 }
@@ -1091,7 +1092,7 @@ func (c *Component) listMemoryDreamProposals(ctx context.Context) (assistantwire
 	if st == nil || c.host.Hello(ctx).Assistant.Standby {
 		return assistantwire.MemoryDreamProposalsResponse{}, ErrUnavailable
 	}
-	inboxCfg, err := c.host.InboxConfigFresh(ctx)
+	inboxCfg, err := c.host.InboxConfig(ctx, true)
 	if err != nil {
 		return assistantwire.MemoryDreamProposalsResponse{}, ErrUnavailable
 	}
@@ -1135,17 +1136,26 @@ func (c *Component) listMemoryDreamProposals(ctx context.Context) (assistantwire
 	// Run all KB/visibility checks outside the conversation write guard's read side; hold it only for the final tombstone check.
 	devices := c.host.DeviceList(ctx)
 	vctx, vcancel := context.WithTimeout(ctx, 2*time.Second)
-	refs := FilterProposalSourcesOnly(proposals, c.host.Binding(ctx).manager, func(machine, id string) bool {
-		return validSessionID(id) && c.host.ConversationIDAvailable(vctx, id) == nil &&
-			c.host.ConversationAvailable(vctx, machine, id) == nil && !c.host.ShadowedAssistant(vctx, machine, id) &&
-			!c.host.JustMeNow(machine, id) && !c.host.OriginBlocked(vctx, machine, id, inboxCfg.Visibility, devices)
+	b := c.host.Binding(ctx)
+	refs := FilterProposalSourcesOnly(proposals, b.manager, func(machine, id string) bool {
+		if !validSessionID(id) {
+			return false
+		}
+		if global, _ := c.host.ConversationAvailable(vctx, "", id); global != nil {
+			return false
+		}
+		available, shadowed := c.host.ConversationAvailable(vctx, machine, id)
+		if available != nil || shadowed || c.host.JustMeNow(machine, id) {
+			return false
+		}
+		return !c.originBlocked(vctx, b, machine, id, inboxCfg.Visibility, devices)
 	})
 	vcancel()
 
 	release := c.host.HoldDeletes()
 	tctx, tcancel := context.WithTimeout(ctx, 2*time.Second)
 	proposals, err = DropDeletedProposals(proposals, refs, func(id string) (bool, error) {
-		cerr := c.host.ConversationIDAvailable(tctx, id)
+		cerr, _ := c.host.ConversationAvailable(tctx, "", id)
 		if durablehistory.IsConversationDeleted(cerr) {
 			return true, nil
 		}
@@ -1191,7 +1201,7 @@ func (c *Component) approveMemoryDreamProposal(ctx context.Context, id assistant
 		return At(st).BeginWithID(c, dreamStyle, opID, now)
 	}
 	if rec.Scope == assistantwire.MemoryDreamProposalScopeGlobalBoundary {
-		if !c.host.KBWriteAllowed(ctx, rec.After, "") {
+		if !c.kbWriteAllowed(ctx, rec.After, "") {
 			release()
 			return assistantwire.MemoryDreamProposalDecisionResponse{}, ErrProposalConflict
 		}
@@ -1203,7 +1213,7 @@ func (c *Component) approveMemoryDreamProposal(ctx context.Context, id assistant
 		release()
 		return assistantwire.MemoryDreamProposalDecisionResponse{}, ErrUnavailable
 	}
-	inboxCfg, err := c.host.InboxConfigFresh(ctx)
+	inboxCfg, err := c.host.InboxConfig(ctx, true)
 	if err != nil {
 		release()
 		return assistantwire.MemoryDreamProposalDecisionResponse{}, err
@@ -1223,7 +1233,7 @@ func (c *Component) approveMemoryDreamProposal(ctx context.Context, id assistant
 		release()
 		return assistantwire.MemoryDreamProposalDecisionResponse{}, ErrProposalConflict
 	}
-	if _, safe := ownerstyle.ProfileContentSafe(cleanAfter); !safe || !c.host.KBWriteAllowed(ctx, cleanAfter, "") {
+	if _, safe := ownerstyle.ProfileContentSafe(cleanAfter); !safe || !c.kbWriteAllowed(ctx, cleanAfter, "") {
 		release()
 		return assistantwire.MemoryDreamProposalDecisionResponse{}, ErrProposalConflict
 	}

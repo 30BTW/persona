@@ -42,58 +42,68 @@ type Host interface {
 
 	// Binding is the owner's settings as a pass reads them, once (Binding's doc).
 	Binding(ctx context.Context) Binding
-	// ConversationAvailable is nil when conversation id on machine may be shown: an error for one deleted there, or
-	// one whose deletion record cannot be read.
-	ConversationAvailable(ctx context.Context, machine string, id string) error
-	// ConversationIDAvailable is nil when conversation id may be shown on any computer: an error for one deleted, or
-	// one whose deletion cannot be told.
-	ConversationIDAvailable(ctx context.Context, id string) error
+	// ConversationAvailable is nil when conversation id may be shown. The global deletion check runs first; with a
+	// non-empty machine the computer's own deletion record is checked next and, when available is still nil,
+	// shadowed says another assistant row shadows it. A read failure is an error.
+	ConversationAvailable(ctx context.Context, machine, id string) (available error, shadowed bool)
 	// ConversationRowSpace is row's own space and whether it is known; an offline logical conversation's placeholder
 	// is known only when its space is.
 	ConversationRowSpace(ctx context.Context, row proto.Session) (string, bool)
+	// OriginMachineRow is one per-machine step of the origin gate, in the old order: row is the session as that
+	// computer lists it and ok says it exists; offline says it is an offline logical placeholder; then the deletion
+	// record for the same id, with its noted space and read error. The root skips the deletion read when the row
+	// already names a space, matching the gate's short-circuit.
+	OriginMachineRow(ctx context.Context, machine, session string) (row proto.Session, ok, offline bool, deletedSpace string, deleted bool, delErr error)
 	// HasBotInboxItem says whether an Inbox item of the target conversation or contact (targetIDs, chats) is a bot's;
 	// true when the Inbox cannot be read.
 	HasBotInboxItem(ctx context.Context, target ownerstyle.Target, chats []*kb.Chat, targetIDs map[string]bool) bool
 	// HistorySession is session sid on machine as its history reads it: the physical row the fleet lists, else the
-	// session as its machine lists it.
-	HistorySession(ctx context.Context, machine string, sid string) (proto.Session, bool)
+	// session as its machine lists it; assistant says the row is one of this manager's assistant conversations.
+	HistorySession(ctx context.Context, machine string, sid string) (row proto.Session, assistant, ok bool)
 	// HoldDeletes holds conversation deletions off until the func it returns runs, so a deletion cannot commit
 	// between the last check of a source and the answer that shows it.
 	HoldDeletes() func()
-	// InboxConfigFresh is the hub's Inbox settings read now, for a decision that must not rest on an unknown policy;
-	// an error when the hub cannot say.
-	InboxConfigFresh(ctx context.Context) (assistantwire.InboxConfig, error)
-	// IsAssistantRow says whether c runs in one of the manager's assistant directories, or a meeting room.
-	IsAssistantRow(c proto.Session) bool
+	// InboxConfig reads the hub's Inbox settings now. cache selects the fresh read that also stores the result in
+	// the assistant's cached configuration; false asks the hub directly without touching that cache. An error when
+	// the hub cannot say.
+	InboxConfig(ctx context.Context, cache bool) (assistantwire.InboxConfig, error)
 	// JustMeNow says whether the owner asked for "just me" in session on machine now.
 	JustMeNow(machine string, session string) bool
-	// KBWriteAllowed says whether text, from session ("" none), may go into the knowledge base: the write check the
-	// request carries, the session's pending info tag and space, and the text's own info tag, failing closed.
-	KBWriteAllowed(ctx context.Context, text string, session string) bool
+	// KBWriteFacts is what the assistant's information policy says of text for the knowledge-base write gate. For a
+	// named session it first reports waiting (its tag is pending) or the session's non-empty space without tagging
+	// the text; otherwise it tags the text and reports whether tagging timed out and whether the text's track
+	// policy denies a knowledge-base write or redacts. The component applies the gate's order and decision.
+	KBWriteFacts(ctx context.Context, text string, session string) (deniesWrite, redacts, timedOut, waiting bool, space string)
 	// Knowledge is the assistant's knowledge base.
 	Knowledge() *knowledge.Component
 	// LogicalIndex is the logical conversations by machine and session, as last read.
 	LogicalIndex() (map[[2]string]*db.LogicalConversation, error)
 	// Models is the assistant's models, for the preferences pass's model.
 	Models() *models.Component
-	// OriginBlocked is the origin isolation of a sent row or a source (session on machine), failing closed: the
-	// session must be on the owner's own computer and positively personal (not a guest's, an extension's or a Lark
-	// agent's, in no space, not Just me, with no info tag pending, no excluded Inbox item as its origin, no to-do tied
-	// to it in a space or isolated, and no sensitive category). vis is the Inbox's visibility settings and devices the
-	// computers the session may be listed on. It reads the settings when it runs.
-	OriginBlocked(ctx context.Context, machine string, session string, vis *assistantwire.InboxVisibilityConfig, devices []assistantwire.Device) bool
+	// OriginRecord is the raw origin state the gate reads. guestBlocked says a meeting guest owns session or that
+	// cannot be told; untrusted says the origin is unknown, an extension or a Lark agent; waiting says an
+	// information tag of session is pending; inboxExcluded is the Inbox visibility result for an Inbox origin's
+	// item (read only for that kind of origin, failing closed). The root short-circuits the reads after a blocking
+	// earlier fact.
+	OriginRecord(ctx context.Context, session string, vis *assistantwire.InboxVisibilityConfig) (guestBlocked bool, kind, ref string, untrusted, waiting, inboxExcluded bool)
+	// OriginSpace is the space facts the origin gate reads for session: its own space from the supervisor seat,
+	// caller context or listed row; cwd from the request's caller context on dirMachine; dirMachine is the
+	// computer the direction lookup gives. When selfSpace is non-empty the later reads are skipped.
+	OriginSpace(ctx context.Context, session string, direction func(session string) string) (selfSpace, cwd, dirMachine string)
+	// OriginPolicy is the other owners' visibility facts for session, asked after its machine and personal-space
+	// facts. categoriesBlocked is the durable information-category policy result; todoSpace is the first non-empty
+	// space named on a to-do tied to session (origin, supervisor or bound agent); todosBlocked is the shared
+	// to-do/session visibility result; err says the category or to-do state could not be read. The origin gate
+	// combines them and fails closed on err. The root stops at the first blocking category or to-do, as the old
+	// ordered check did.
+	OriginPolicy(ctx context.Context, session string) (categoriesBlocked bool, todoSpace string, todosBlocked bool, err error)
 	// OwnerStyle is the owner's style samples and visibility rules.
 	OwnerStyle() *ownerstyle.Component
 	// PhysicalLogicalIndex is the logical conversation index holds for session on machine or one of its aliases; nil
 	// for none, and an error when two aliases name different ones.
-	PhysicalLogicalIndex(index map[[2]string]*db.LogicalConversation, machine string, session string) (*db.LogicalConversation, error)
-	// QueryInboxConfig is the hub's Inbox settings read now, without the cache; an error when the hub cannot say.
-	QueryInboxConfig(ctx context.Context) (assistantwire.InboxConfig, error)
+	PhysicalLogicalIndex(index map[[2]string]*db.LogicalConversation, machine, session string) (*db.LogicalConversation, error)
 	// ReadNotedSpaces is the space noted for each of the conversations ids, by id, with the store's error.
 	ReadNotedSpaces(ctx context.Context, ids []string) (map[string]string, error)
-	// ShadowedAssistant says whether conversation id on machine is an assistant conversation another row shadows, by
-	// the settings when it runs.
-	ShadowedAssistant(ctx context.Context, machine string, id string) bool
 }
 
 // Component is the memory dreaming. Persistent state lives in the store, while activeRuns and activeUndos track

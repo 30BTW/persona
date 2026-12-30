@@ -13,6 +13,7 @@ package feed
 
 import (
 	"context"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -30,9 +31,10 @@ type Host interface {
 	// machine for the main one, else the computer that lists it as the assistant's, else its direction's machine when
 	// offline, else the assistant's own.
 	ConversationMachine(ctx context.Context, sid string, machine string) string
-	// ConversationSpace is the space of conversation id ("" the assistant's own) as its note, a task leader's agent or
-	// the record of its deletion tells it, and whether it could be told.
-	ConversationSpace(ctx context.Context, id string) (string, bool)
+	// ConversationSpace is the space of conversation id ("" the assistant's own) and whether it could be told. With
+	// notedOnly it reads just the space noted for id, and known says a note exists; otherwise it resolves the space
+	// through the note, a task leader's agent and the record of its deletion.
+	ConversationSpace(ctx context.Context, id string, notedOnly bool) (string, bool)
 	// EnsureTodosLoaded reads the to-dos into memory once; an error when they cannot be read.
 	EnsureTodosLoaded(ctx context.Context) error
 	// ExtensionHides says whether the extension reading in ctx is not shown what comes from space.
@@ -43,33 +45,34 @@ type Host interface {
 	// InteractionStore is the store the cards' history is read from, nil when the manager keeps none, and machine as
 	// the fleet names it (an id another computer absorbed is that computer's), else as given.
 	InteractionStore(machine string) (InteractionStore, string)
-	// IsAssistantRow says whether c runs in one of the manager's assistant directories, or a meeting room.
-	IsAssistantRow(c proto.Session) bool
-	// IsLogicalOfflineRow says whether row is an offline logical conversation's placeholder, with no directory or
-	// space of its own.
-	IsLogicalOfflineRow(row proto.Session) bool
+	// AssistantRow says c is one of this manager's assistant conversations (or a meeting room), and offline says
+	// it is an offline logical conversation's placeholder with no directory or space of its own.
+	AssistantRow(c proto.Session) (assistant, offline bool)
 	// KeptFeed is the cards of the conversation's feed the assistant keeps without a database that Window keeps,
 	// in the feed's order. In open-read mode it also returns whether each plan ref is open.
 	KeptFeed(conversation string, w Window) ([]assistantwire.FeedItem, map[string]bool)
 	// LaterTodos is the to-do each ask put off for later was made for, by the ask's id; false when the later asks cannot
 	// be read.
 	LaterTodos(ctx context.Context) (map[string]string, bool)
-	// LogicalRowSpace is the space of an offline logical conversation's placeholder; false when it cannot be told.
-	LogicalRowSpace(ctx context.Context, row proto.Session) (string, bool)
+	// LogicalRowSpace is the space of an offline logical conversation's placeholder; known=false when it cannot be
+	// told. offline says row is such a placeholder with no directory or space of its own; when it is false the space
+	// is not read and known is false.
+	LogicalRowSpace(ctx context.Context, row proto.Session) (space string, known, offline bool)
 	// MachineAllowed says whether the settings allow machine for conversation id's space.
 	MachineAllowed(ctx context.Context, machine string, id string) bool
-	// NotedSpaces is the space noted of each of the conversations ids, by id; one noted nowhere, or not read, is left
-	// out.
-	NotedSpaces(ctx context.Context, ids []string) map[string]string
 	// PendingInteractions are the interactions pending now, every one of them.
 	PendingInteractions() []proto.Interaction
+	// PresentItem applies the other owners' presentation to one item: a task notice or plan snapshot worked out,
+	// or a brief acceptance row reconciled. The feed itself drops the Codex terminal notices older hubs stored.
+	PresentItem(ctx context.Context, item assistantwire.FeedItem) assistantwire.FeedItem
+	// CardDoneAt is the Inbox's send (sentOnly) or filing times for the message cards ids, projected onto a read.
+	CardDoneAt(ctx context.Context, ids []string, sentOnly bool) map[string]time.Time
+	// ArchivedFeed leaves out the cards attributed to committed historical branches of conversation.
+	ArchivedFeed(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem
 	// RoutineSessions is each routine's conversation, by the routine's id; false while the schedule cannot be read.
 	RoutineSessions(ctx context.Context) (map[string]string, bool)
 	// SessionTodos is, for each Agent session in want (machine, session), the to-dos it works on.
 	SessionTodos(want map[[2]string]bool) map[[2]string][]string
-	// Shown is items as the apps read them: task notices and plan snapshots worked out, message cards settled and
-	// filed, archived cards left out.
-	Shown(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem
 	// Todo says whether to-do id is kept, and whether it is not done.
 	Todo(id string) (kept, open bool)
 	// TodosHidden is which of the to-dos ids (and others it had to decide too) an extension's token is not shown, by

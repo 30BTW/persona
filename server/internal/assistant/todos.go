@@ -1083,6 +1083,32 @@ func (b *todoBook) resident(id string) (Todo, bool) {
 	return Todo{}, false
 }
 
+// relatedToSession copies every to-do tied to session as its origin or supervisor, or through one of its bound
+// agents, open or completed. The origin visibility gate uses the copies after releasing the lock.
+func (b *todoBook) relatedToSession(session string) []Todo {
+	var related []Todo
+	b.mu.RLock()
+	for _, t := range b.todos {
+		if t == nil {
+			continue
+		}
+		matched := t.Origin == session || (t.Supervision != nil && t.Supervision.Supervisor == session)
+		if !matched {
+			for _, ag := range t.Agents {
+				if ag.SessionID == session {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			related = append(related, copyTodoLocked(t))
+		}
+	}
+	b.mu.RUnlock()
+	return related
+}
+
 // todosOf are the todos opened from conversation ("*": from any) as tasks; none when they can't be read. A question's
 // to-do (ask_todo.go) is no task: it has its own line in the snapshot and its own row in the briefing. It has no origin;
 // the skip still keeps one out that carries an old origin, from a database 0453_ask_todo_no_origin.sql hasn't reached.

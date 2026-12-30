@@ -20,7 +20,7 @@ type exitReadHost struct {
 	*fakeHost
 }
 
-func (h *exitReadHost) InboxConfigFresh(context.Context) (assistantwire.InboxConfig, error) {
+func (h *exitReadHost) InboxConfig(context.Context, bool) (assistantwire.InboxConfig, error) {
 	return assistantwire.InboxConfig{}, nil
 }
 

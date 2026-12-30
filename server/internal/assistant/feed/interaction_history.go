@@ -138,7 +138,7 @@ func (s *Component) ExtensionHidesInteraction(ctx context.Context, rec db.Intera
 		return true
 	}
 	if sid := rec.Interaction.SessionID; sid != "" {
-		if space, ok := s.host.NotedSpaces(ctx, []string{sid})[sid]; ok && s.host.ExtensionHides(ctx, space) {
+		if space, ok := s.host.ConversationSpace(ctx, sid, true); ok && s.host.ExtensionHides(ctx, space) {
 			return true
 		}
 	}

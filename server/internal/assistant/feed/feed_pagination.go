@@ -55,7 +55,29 @@ func (s *Component) Page(ctx context.Context, conversation string, since time.Ti
 		feedwindow.SortItems(items)
 	}
 	items, next := c.Page(items, feedPage)
-	return s.host.Shown(ctx, conversation, items), next, nil
+	return s.shown(ctx, conversation, items), next, nil
+}
+
+// shown presents a page of a paged or open-feed read. Those reads cover a clipped window or a clear floor, so the
+// Inbox's send and filing facts are projected onto the response only: a read of old, cleared data must not repair
+// stored rows. Full and raw reads keep their separate durable reconciliation in the root.
+func (s *Component) shown(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem {
+	items = PresentItems(ctx, items, s.host.PresentItem)
+	items = PresentMessageCards(ctx, items, s.host.CardDoneAt)
+	return s.host.ArchivedFeed(ctx, conversation, items)
+}
+
+// PresentItems is items presented through present, without the Codex terminal notices earlier hubs stored as rows
+// of their own. Paged reads pass the Host's per-item projection; a full read passes the same root projection before
+// its durable card reconciliation.
+func PresentItems(ctx context.Context, items []assistantwire.FeedItem, present func(context.Context, assistantwire.FeedItem) assistantwire.FeedItem) []assistantwire.FeedItem {
+	out := make([]assistantwire.FeedItem, 0, len(items))
+	for _, item := range items {
+		if !feedwindow.IsCodexRouteFeed(item.ID, item.Kind, item.Ref, item.Body) {
+			out = append(out, present(ctx, item))
+		}
+	}
+	return out
 }
 
 // OpenFeed is page with what a bounded feed read adds from before its window: the cards in (floor, before] that
@@ -89,5 +111,5 @@ func (s *Component) OpenFeed(ctx context.Context, conversation string, before ti
 		feedwindow.SortItems(items)
 		items = items[max(0, len(items)-feedPage):]
 	}
-	return feedwindow.MergeOpen(s.host.Shown(ctx, conversation, items), page), nil
+	return feedwindow.MergeOpen(s.shown(ctx, conversation, items), page), nil
 }

@@ -30,7 +30,6 @@
 (*Service).availOpenTasks: mu
 (*Service).cachedDirectorySessionSupervised: mu
 (*Service).changeDecisionDismissalLocked: mu
-(*Service).checkDreamStyleOriginBlocked: mu
 (*Service).checkLeaderRoom: mu
 (*Service).ciClosedTodo: mu
 (*Service).claimSourceReport: mu
@@ -248,6 +247,7 @@
 (*todoBook).qualityRecords: mu
 (*todoBook).receivedFindings: mu
 (*todoBook).recoveredStarts: mu
+(*todoBook).relatedToSession: mu
 (*todoBook).releasedFromTasks: mu
 (*todoBook).repoTaskIDs: mu
 (*todoBook).rerouted: mu

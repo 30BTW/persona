@@ -60,9 +60,9 @@ func (h fakeHost) Binding(ctx context.Context) Binding {
 	return b
 }
 
-func (fakeHost) ConversationAvailable(context.Context, string, string) error { return errNoFake }
-
-func (fakeHost) ConversationIDAvailable(context.Context, string) error { return errNoFake }
+func (fakeHost) ConversationAvailable(context.Context, string, string) (error, bool) {
+	return errNoFake, false
+}
 
 func (h fakeHost) ConversationRowSpace(context.Context, proto.Session) (string, bool) {
 	return h.rowSpace, h.rowSpaceKnown
@@ -72,21 +72,21 @@ func (fakeHost) HasBotInboxItem(context.Context, ownerstyle.Target, []*kb.Chat, 
 	return true
 }
 
-func (fakeHost) HistorySession(context.Context, string, string) (proto.Session, bool) {
-	return proto.Session{}, false
+func (h fakeHost) HistorySession(context.Context, string, string) (proto.Session, bool, bool) {
+	return proto.Session{}, false, false
 }
 
 func (fakeHost) HoldDeletes() func() { return func() {} }
 
-func (fakeHost) InboxConfigFresh(context.Context) (assistantwire.InboxConfig, error) {
+func (fakeHost) InboxConfig(context.Context, bool) (assistantwire.InboxConfig, error) {
 	return assistantwire.InboxConfig{}, errNoFake
 }
 
-func (fakeHost) IsAssistantRow(proto.Session) bool { return false }
-
 func (fakeHost) JustMeNow(string, string) bool { return true }
 
-func (h fakeHost) KBWriteAllowed(context.Context, string, string) bool { return h.allowKB }
+func (h fakeHost) KBWriteFacts(context.Context, string, string) (bool, bool, bool, bool, string) {
+	return !h.allowKB, !h.allowKB, false, false, ""
+}
 
 func (fakeHost) Knowledge() *knowledge.Component { return nil }
 
@@ -96,18 +96,26 @@ func (fakeHost) ManagerID() string { return "manager" }
 
 func (fakeHost) Models() *models.Component { return nil }
 
-func (fakeHost) OriginBlocked(context.Context, string, string, *assistantwire.InboxVisibilityConfig, []assistantwire.Device) bool {
-	return true
+func (fakeHost) OriginMachineRow(context.Context, string, string) (proto.Session, bool, bool, string, bool, error) {
+	return proto.Session{}, false, false, "", false, nil
+}
+
+func (fakeHost) OriginRecord(context.Context, string, *assistantwire.InboxVisibilityConfig) (bool, string, string, bool, bool, bool) {
+	return true, "", "", true, true, false
+}
+
+func (fakeHost) OriginSpace(context.Context, string, func(string) string) (string, string, string) {
+	return "", "", ""
+}
+
+func (fakeHost) OriginPolicy(context.Context, string) (bool, string, bool, error) {
+	return true, "", false, nil
 }
 
 func (fakeHost) OwnerStyle() *ownerstyle.Component { return nil }
 
 func (fakeHost) PhysicalLogicalIndex(map[[2]string]*db.LogicalConversation, string, string) (*db.LogicalConversation, error) {
 	return nil, errNoFake
-}
-
-func (fakeHost) QueryInboxConfig(context.Context) (assistantwire.InboxConfig, error) {
-	return assistantwire.InboxConfig{}, errNoFake
 }
 
 func (fakeHost) ReadNotedSpaces(context.Context, []string) (map[string]string, error) {
@@ -122,8 +130,6 @@ func (h fakeHost) SessionBusy(context.Context, string, string) bool {
 	}
 	return true
 }
-
-func (fakeHost) ShadowedAssistant(context.Context, string, string) bool { return true }
 
 func (fakeHost) SpaceCwd(context.Context, assistantwire.Device, string) string { return "" }
 

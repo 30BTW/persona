@@ -165,9 +165,9 @@ func (env *dreamStyleTestEnv) addEditedCard(id int64, conn, chat, before, after 
 		Connector:  conn,
 		Action:     "message_send",
 		Text:       after,
-		Target:     mustMarshalDreamJSON(map[string]string{"chat": chat, "identity": "user", "connector": conn}),
-		Origin:     mustMarshalDreamJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
-		LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": before}),
+		Target:     mustJSON(map[string]string{"chat": chat, "identity": "user", "connector": conn}),
+		Origin:     mustJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
+		LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": before}),
 		OriginKind: connectorwire.SentOriginMain,
 	}
 	env.st.add(row)
@@ -219,21 +219,13 @@ func (env *dreamStyleTestEnv) pendingProposals(t *testing.T) assistantwire.Memor
 	return resp
 }
 
-func mustMarshalDreamJSON(v any) json.RawMessage {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return raw
-}
-
 func writeDreamStyleCrosswalk(t *testing.T, st *kb.Store, walk map[string]string) {
 	t.Helper()
 	walkPath := filepath.Join(st.Dir, kb.KindChat, ".crosswalk.json")
 	if err := os.MkdirAll(filepath.Dir(walkPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(walkPath, mustMarshalDreamJSON(walk), 0o600); err != nil {
+	if err := os.WriteFile(walkPath, mustJSON(walk), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -282,9 +274,9 @@ func TestMemoryDreamStyleFourWayRoutingProposalApproveRejectAndUndo(t *testing.T
 		Connector:  "lark",
 		Action:     "message_send",
 		Text:       "deviceModel 存的是设备型号，不是电话号码", // i18n-ignore: test fixture
-		Target:     mustMarshalDreamJSON(map[string]string{"chat": "f_team", "identity": "user"}),
-		Origin:     mustMarshalDreamJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
-		LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "deviceModel 存的是设备型号，电话号码"}), // i18n-ignore: test fixture
+		Target:     mustJSON(map[string]string{"chat": "f_team", "identity": "user"}),
+		Origin:     mustJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
+		LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "deviceModel 存的是设备型号，电话号码"}), // i18n-ignore: test fixture
 		OriginKind: connectorwire.SentOriginInboxAgent,
 		EditReason: proto.VoiceLintEditReasonFactError,
 	})
@@ -299,9 +291,9 @@ func TestMemoryDreamStyleFourWayRoutingProposalApproveRejectAndUndo(t *testing.T
 		Connector:  connector.Lark,
 		Action:     "POST /conversations/f_team/messages",
 		Text:       "行，按这个走", // i18n-ignore: test fixture
-		Target:     mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/f_team/messages", "conversation": "f_team"}),
-		Origin:     mustMarshalDreamJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
-		LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "interaction_id": "ix_1", "edited_from": "非常感谢，我们就按照这个方案推进。"}), // i18n-ignore: test fixture
+		Target:     mustJSON(map[string]string{"method": "POST", "path": "/conversations/f_team/messages", "conversation": "f_team"}),
+		Origin:     mustJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
+		LetThrough: mustJSON(map[string]string{"kind": "card", "interaction_id": "ix_1", "edited_from": "非常感谢，我们就按照这个方案推进。"}), // i18n-ignore: test fixture
 	})
 
 	env.s.memoryDreams().DreamStyleNow(ctx)
@@ -424,9 +416,9 @@ func TestMemoryDreamStyleFourWayRoutingProposalApproveRejectAndUndo(t *testing.T
 			Connector:  "mail",
 			Action:     "message_send",
 			Text:       pair[1],
-			Target:     mustMarshalDreamJSON(map[string]any{"to": []string{"alice@example.com"}, "account_id": "acct1", "identity": "user"}),
-			Origin:     mustMarshalDreamJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
-			LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": pair[0]}),
+			Target:     mustJSON(map[string]any{"to": []string{"alice@example.com"}, "account_id": "acct1", "identity": "user"}),
+			Origin:     mustJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
+			LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": pair[0]}),
 		})
 	}
 	env.s.memoryDreams().DreamStyleNow(ctx)
@@ -473,41 +465,41 @@ func TestMemoryDreamStyleFilteringRules(t *testing.T) {
 	}
 
 	recalledAt := time.Now().UTC().Add(-5 * time.Minute)
-	origin := mustMarshalDreamJSON(map[string]string{"machine_id": "server", "session_id": "main"})
-	userTarget := mustMarshalDreamJSON(map[string]string{"chat": "f_filter", "identity": "user"})
-	botTarget := mustMarshalDreamJSON(map[string]string{"chat": "f_filter", "identity": "bot"})
-	noIdentityTarget := mustMarshalDreamJSON(map[string]string{"chat": "f_filter"})
+	origin := mustJSON(map[string]string{"machine_id": "server", "session_id": "main"})
+	userTarget := mustJSON(map[string]string{"chat": "f_filter", "identity": "user"})
+	botTarget := mustJSON(map[string]string{"chat": "f_filter", "identity": "bot"})
+	noIdentityTarget := mustJSON(map[string]string{"chat": "f_filter"})
 
 	env.st.add(
-		db.SentAsUser{ID: 1, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "pending", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 2, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "failed_or_unknown", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 3, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "refused", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 4, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "already_delivered", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 5, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 6, At: time.Now(), Connector: "larkcli", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 7, At: time.Now(), Connector: "larkcli", Text: "收到", Target: botTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 28, At: time.Now(), Connector: "larkcli", Text: "好滴，这就看下", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "selected_sender": "larkcli:bot", "edited_from": "您好，我马上确认"})},                                                                                           // i18n-ignore: test fixture
-		db.SentAsUser{ID: 29, At: time.Now(), Connector: "larkcli", Text: "下午同步你", Target: mustMarshalDreamJSON(map[string]string{"chat": "f_filter", "identity": "user", "chat_scope": "bot_dm"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，下午给您同步"})},                                 // i18n-ignore: test fixture
-		db.SentAsUser{ID: 30, At: time.Now(), Connector: connector.Lark, Text: "行，按这个走", Target: mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/messages", "conversation": "f_filter", "identity": "bot"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "非常感谢，按此推进"})}, // i18n-ignore: test fixture
-		db.SentAsUser{ID: 8, At: time.Now(), Connector: "larkcli", Text: "收到", Target: noIdentityTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 9, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "standing_authorization", "outcome": "sent", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 10, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "user_direct", "outcome": "sent", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 11, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "answered_by": "assistant", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 12, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, RecalledAt: &recalledAt, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
-		db.SentAsUser{ID: 13, At: time.Now(), Connector: "lark", Text: "收到，我看下", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent"})},
-		db.SentAsUser{ID: 14, At: time.Now(), Connector: "lark", Text: "收到，我看下", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "收到，我看下"})},
-		db.SentAsUser{ID: 15, At: time.Now(), Connector: "lark", Text: "  收到，\n\t我看下  ", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "收到， 我看下"})},
-		db.SentAsUser{ID: 16, At: time.Now(), Connector: "lark", Text: "收到 [图片]", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "收到 [附件]"})},
-		db.SentAsUser{ID: 17, At: time.Now(), Connector: "lark", Text: strings.Repeat("今天下午三点开会，请大家准时参加，", 35) + "议题如下", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": strings.Repeat("今天下午三点开会，请大家准时参加，", 35) + "…"})},
-		db.SentAsUser{ID: 18, At: time.Now(), Connector: "lark", Text: "收到，我看下", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "[Message truncated]"})},
-		db.SentAsUser{ID: 22, At: time.Now(), Connector: "lark", Text: "Hello team please review the summary below", Target: userTarget, Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "Hello team please review the summary" + strings.Repeat("   ", connector.SentTextMost/3) + "…"})},
-		db.SentAsUser{ID: 23, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/reactions", "conversation": "f_filter"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
-		db.SentAsUser{ID: 24, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/files", "conversation": "f_filter"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
-		db.SentAsUser{ID: 25, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/*/messages/m1/replies", "conversation": "f_filter"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
-		db.SentAsUser{ID: 26, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/messages/*/replies", "conversation": "f_filter"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
-		db.SentAsUser{ID: 27, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustMarshalDreamJSON(map[string]string{"method": "POST", "path": "/conversations/f_other/messages/m1/replies", "conversation": "f_filter"}), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
-		db.SentAsUser{ID: 19, At: time.Now(), Connector: "lark", Text: "收到", Target: json.RawMessage(`{bad`), Origin: origin, LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好"})},
-		db.SentAsUser{ID: 20, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: json.RawMessage(`{bad`), LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好"})},
+		db.SentAsUser{ID: 1, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "pending", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 2, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "failed_or_unknown", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 3, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "refused", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 4, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "already_delivered", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 5, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 6, At: time.Now(), Connector: "larkcli", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 7, At: time.Now(), Connector: "larkcli", Text: "收到", Target: botTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 28, At: time.Now(), Connector: "larkcli", Text: "好滴，这就看下", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "selected_sender": "larkcli:bot", "edited_from": "您好，我马上确认"})},                                                                               // i18n-ignore: test fixture
+		db.SentAsUser{ID: 29, At: time.Now(), Connector: "larkcli", Text: "下午同步你", Target: mustJSON(map[string]string{"chat": "f_filter", "identity": "user", "chat_scope": "bot_dm"}), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，下午给您同步"})},                                 // i18n-ignore: test fixture
+		db.SentAsUser{ID: 30, At: time.Now(), Connector: connector.Lark, Text: "行，按这个走", Target: mustJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/messages", "conversation": "f_filter", "identity": "bot"}), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "edited_from": "非常感谢，按此推进"})}, // i18n-ignore: test fixture
+		db.SentAsUser{ID: 8, At: time.Now(), Connector: "larkcli", Text: "收到", Target: noIdentityTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 9, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "standing_authorization", "outcome": "sent", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 10, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "user_direct", "outcome": "sent", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 11, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "answered_by": "assistant", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 12, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, RecalledAt: &recalledAt, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好，已收到"})},
+		db.SentAsUser{ID: 13, At: time.Now(), Connector: "lark", Text: "收到，我看下", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent"})},
+		db.SentAsUser{ID: 14, At: time.Now(), Connector: "lark", Text: "收到，我看下", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "收到，我看下"})},
+		db.SentAsUser{ID: 15, At: time.Now(), Connector: "lark", Text: "  收到，\n\t我看下  ", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "收到， 我看下"})},
+		db.SentAsUser{ID: 16, At: time.Now(), Connector: "lark", Text: "收到 [图片]", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "收到 [附件]"})},
+		db.SentAsUser{ID: 17, At: time.Now(), Connector: "lark", Text: strings.Repeat("今天下午三点开会，请大家准时参加，", 35) + "议题如下", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": strings.Repeat("今天下午三点开会，请大家准时参加，", 35) + "…"})},
+		db.SentAsUser{ID: 18, At: time.Now(), Connector: "lark", Text: "收到，我看下", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "[Message truncated]"})},
+		db.SentAsUser{ID: 22, At: time.Now(), Connector: "lark", Text: "Hello team please review the summary below", Target: userTarget, Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "Hello team please review the summary" + strings.Repeat("   ", connector.SentTextMost/3) + "…"})},
+		db.SentAsUser{ID: 23, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/reactions", "conversation": "f_filter"}), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
+		db.SentAsUser{ID: 24, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/files", "conversation": "f_filter"}), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
+		db.SentAsUser{ID: 25, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustJSON(map[string]string{"method": "POST", "path": "/conversations/*/messages/m1/replies", "conversation": "f_filter"}), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
+		db.SentAsUser{ID: 26, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustJSON(map[string]string{"method": "POST", "path": "/conversations/f_filter/messages/*/replies", "conversation": "f_filter"}), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
+		db.SentAsUser{ID: 27, At: time.Now(), Connector: connector.Lark, Text: "Short edit", Target: mustJSON(map[string]string{"method": "POST", "path": "/conversations/f_other/messages/m1/replies", "conversation": "f_filter"}), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "edited_from": "Formal draft"})},
+		db.SentAsUser{ID: 19, At: time.Now(), Connector: "lark", Text: "收到", Target: json.RawMessage(`{bad`), Origin: origin, LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好"})},
+		db.SentAsUser{ID: 20, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: json.RawMessage(`{bad`), LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "您好"})},
 		db.SentAsUser{ID: 21, At: time.Now(), Connector: "lark", Text: "收到", Target: userTarget, Origin: origin, LetThrough: json.RawMessage(`{bad`)},
 	)
 
@@ -654,9 +646,9 @@ func TestMemoryDreamStyleLockConflictsAndEntityGuards(t *testing.T) {
 				Connector:  "mail",
 				Action:     "message_send",
 				Text:       "Short reply",
-				Target:     mustMarshalDreamJSON(map[string]any{"to": []string{"bob@example.com"}, "cc": []string{"carol@example.com"}, "identity": "user"}),
-				Origin:     mustMarshalDreamJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
-				LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "Dear Bob, formal draft"}),
+				Target:     mustJSON(map[string]any{"to": []string{"bob@example.com"}, "cc": []string{"carol@example.com"}, "identity": "user"}),
+				Origin:     mustJSON(map[string]string{"machine_id": "server", "session_id": "main"}),
+				LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": "Dear Bob, formal draft"}),
 			})
 		}
 		env.s.memoryDreams().DreamStyleNow(ctx)
@@ -751,9 +743,9 @@ func TestMemoryDreamStylePrivacyVisibilitySensitivityAndOriginIsolation(t *testi
 				Connector:  "lark",
 				Action:     "message_send",
 				Text:       after,
-				Target:     mustMarshalDreamJSON(map[string]string{"chat": "f_origin_test", "identity": "user"}),
-				Origin:     mustMarshalDreamJSON(map[string]string{"machine_id": mach, "session_id": sess}),
-				LetThrough: mustMarshalDreamJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": before}),
+				Target:     mustJSON(map[string]string{"chat": "f_origin_test", "identity": "user"}),
+				Origin:     mustJSON(map[string]string{"machine_id": mach, "session_id": sess}),
+				LetThrough: mustJSON(map[string]string{"kind": "card", "outcome": "sent", "edited_from": before}),
 			})
 		}
 		for i := range 2 {

@@ -65,6 +65,36 @@ type Binding struct {
 	sameMachine func(string, string) bool
 	sessionBusy func(context.Context, string, string) bool
 	spaceCwd    func(context.Context, assistantwire.Device, string) string
+	// canonical and originIdentity are the machine identities the origin gate compares: another id of the same
+	// computer, and the current manager machine plus the machine the main conversation is routed to. The identity
+	// is read per origin check, as the root's gate read settings when it ran.
+	canonical      func(string) string
+	originIdentity func(context.Context) (machine, mainRoute string, direction func(session string) string)
+}
+
+// WithMachineIdentity attaches the machine canonicalization and the current manager/main-route identity used by
+// the origin gate's per-machine check.
+func (b Binding) WithMachineIdentity(canonical func(string) string, identity func(context.Context) (string, string, func(string) string)) Binding {
+	b.canonical, b.originIdentity = canonical, identity
+	return b
+}
+
+// originMachines is the current manager machine and main route, falling back to the Binding's snapshot when a test
+// or embedder attached no live identity.
+func (b Binding) originMachines(ctx context.Context) (machine, mainRoute string, direction func(session string) string) {
+	if b.originIdentity != nil {
+		return b.originIdentity(ctx)
+	}
+	return b.machine, b.machine, func(string) string { return b.machine }
+}
+
+// canonicalMachine is mid trimmed and mapped to the id its computer is registered under.
+func (b Binding) canonicalMachine(mid string) string {
+	mid = strings.TrimSpace(mid)
+	if b.canonical != nil {
+		return b.canonical(mid)
+	}
+	return mid
 }
 
 // NewBinding is the binding of settings that name machine and main, with memory dreaming on or off; confirm
@@ -650,7 +680,7 @@ func (c *Component) writeMemoryDreamStatus(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	err = ProtectDeletedSources(&status, b.manager, references, func(id string) (bool, error) {
-		err := c.host.ConversationIDAvailable(ctx, id)
+		err, _ := c.host.ConversationAvailable(ctx, "", id)
 		if durablehistory.IsConversationDeleted(err) {
 			return true, nil
 		}
@@ -664,18 +694,25 @@ func (c *Component) filterMemoryDreamSources(ctx context.Context, status *assist
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	visibility := sync.OnceValues(func() (*assistantwire.InboxVisibilityConfig, error) {
-		inbox, err := c.host.QueryInboxConfig(ctx)
+		inbox, err := c.host.InboxConfig(ctx, false)
 		return inbox.Visibility, err
 	})
 	devices := sync.OnceValue(func() []assistantwire.Device { return c.host.DeviceList(ctx) })
+	b := c.host.Binding(ctx)
 	return FilterSources(status, manager, func(kind memoryDreamKind, machine, id string) bool {
-		if ctx.Err() != nil || !validSessionID(id) || c.host.ConversationIDAvailable(ctx, id) != nil ||
-			c.host.ConversationAvailable(ctx, machine, id) != nil || c.host.ShadowedAssistant(ctx, machine, id) ||
-			c.host.JustMeNow(machine, id) {
+		if ctx.Err() != nil || !validSessionID(id) {
 			return false
 		}
-		row, ok := c.host.HistorySession(ctx, machine, id)
-		if !ok || !c.host.IsAssistantRow(row) || row.IsDeleted() || runSpace(row) != "" {
+		global, _ := c.host.ConversationAvailable(ctx, "", id)
+		if global != nil {
+			return false
+		}
+		available, shadowed := c.host.ConversationAvailable(ctx, machine, id)
+		if available != nil || shadowed || c.host.JustMeNow(machine, id) {
+			return false
+		}
+		row, assistant, ok := c.host.HistorySession(ctx, machine, id)
+		if !ok || !assistant || row.IsDeleted() || runSpace(row) != "" {
 			return false
 		}
 		space, known := c.host.ConversationRowSpace(ctx, row)
@@ -688,7 +725,7 @@ func (c *Component) filterMemoryDreamSources(ctx context.Context, status *assist
 		}
 		if kind == dreamStyle {
 			vis, err := visibility()
-			return err == nil && !c.host.OriginBlocked(ctx, machine, id, vis, devices())
+			return err == nil && !c.originBlocked(ctx, b, machine, id, vis, devices())
 		}
 		return kind == assistantwire.MemoryDreamKindPreferences
 	}, c.visibleMemoryDreamMessage(ctx))

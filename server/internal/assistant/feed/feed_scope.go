@@ -43,7 +43,8 @@ func (s *Component) ExtensionViewConversations(ctx context.Context, list []proto
 // (#10941).
 func (s *Component) HiddenFromExtension(ctx context.Context, id string) bool {
 	if _, _, leader := parseLeaderRef(id); !leader {
-		if s.host.ExtensionHides(ctx, s.host.NotedSpaces(ctx, []string{id})[id]) {
+		noted, _ := s.host.ConversationSpace(ctx, id, true)
+		if s.host.ExtensionHides(ctx, noted) {
 			return true
 		}
 		if m := s.host.ConversationMachine(ctx, id, ""); m != "" {
@@ -51,14 +52,15 @@ func (s *Component) HiddenFromExtension(ctx context.Context, id string) bool {
 				if hidden := s.host.ExtensionHides(ctx, runSpace(c)); hidden {
 					return true
 				}
-				if s.host.IsAssistantRow(c) && !(s.host.IsLogicalOfflineRow(c) && c.Space == "" && c.Cwd == "") &&
+				assistant, offline := s.host.AssistantRow(c)
+				if assistant && !(offline && c.Space == "" && c.Cwd == "") &&
 					s.host.MachineAllowed(ctx, m, id) {
 					return false
 				}
 			}
 		}
 	}
-	space, known := s.host.ConversationSpace(ctx, id)
+	space, known := s.host.ConversationSpace(ctx, id, false)
 	return !known || s.host.ExtensionHides(ctx, space)
 }
 
@@ -475,7 +477,7 @@ func (f *extFeedDigestFilter) sessionShown(machine, session string) bool {
 			return false
 		}
 	}
-	if space := f.s.host.NotedSpaces(f.ctx, []string{session})[session]; f.s.host.ExtensionHides(f.ctx, space) {
+	if space, _ := f.s.host.ConversationSpace(f.ctx, session, true); f.s.host.ExtensionHides(f.ctx, space) {
 		return false
 	}
 	if !f.sessionOkByM[machine] {
@@ -492,13 +494,12 @@ func (f *extFeedDigestFilter) sessionShown(machine, session string) bool {
 		if f.s.host.ExtensionHides(f.ctx, runSpace(c)) {
 			return false
 		}
-		if f.s.host.IsLogicalOfflineRow(c) {
-			sp, known := f.s.host.LogicalRowSpace(f.ctx, c)
+		if sp, known, offline := f.s.host.LogicalRowSpace(f.ctx, c); offline {
 			return known && !f.s.host.ExtensionHides(f.ctx, sp)
 		}
 		return true
 	}
-	space, known := f.s.host.ConversationSpace(f.ctx, session)
+	space, known := f.s.host.ConversationSpace(f.ctx, session, false)
 	return known && !f.s.host.ExtensionHides(f.ctx, space)
 }
 
