@@ -746,4 +746,483 @@ import PersonaWire
         #expect(unprepared.composer.draft.text == "Not ready yet")
         #expect(unprepared.storageProblem == nil)
     }
+
+    @Test func threadEnqueueDoesNotHideFailedPendingDraftFlushOrDropParentDraft() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let queue = LarkChatOutbox(store: store)
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "unsaved-parent.txt", contents: "unsaved parent bytes")
+        let parentQuote = LarkReplyTo(id: "m-parent-fail", senderName: "Sender", text: "Parent quote")
+        let parentMention = LarkMention(userID: "user-9", name: "Pat")
+        let parentDraft = LarkDraft(text: "@Pat latest unsaved parent text", replyTo: parentQuote, mentions: [parentMention])
+        queue.scheduleDraft(parentDraft, attachments: [parentFile])
+
+        // Make saving the pending parent draft fail while saving a standalone thread item would succeed.
+        let parentFileBackup = root.appending(path: "missing-parent-staged.tmp")
+        try FileManager.default.moveItem(at: parentFile.file, to: parentFileBackup)
+
+        let threadFile = try await fileAttachment(in: root, name: "thread-valid.txt", contents: "thread bytes")
+        let threadItem = LarkOutgoing(text: "", replyTo: LarkReplyTo(id: "root-fail-flush", senderName: "Host", text: "Topic"),
+                                      thread: true, threadRoot: "root-fail-flush", attachment: threadFile)
+
+        await #expect(throws: (any Error).self) {
+            try await queue.enqueue([threadItem], clearsDraft: false)
+        }
+        #expect(queue.storageProblem != nil)
+        #expect(queue.items.isEmpty)
+        #expect(queue.composer.draft == parentDraft)
+        #expect(queue.composer.attachments.map(\.id) == [parentFile.id])
+
+        // Once the pending parent draft file is readable again, retrying thread enqueue commits both atomically.
+        try FileManager.default.moveItem(at: parentFileBackup, to: parentFile.file)
+        try await queue.enqueue([threadItem], clearsDraft: false)
+
+        #expect(queue.storageProblem == nil)
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+        #expect(queue.items.map(\.id) == [threadItem.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(restoredParent.id == parentFile.id)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "unsaved parent bytes")
+        #expect(restarted.items.map(\.id) == [threadItem.id])
+    }
+
+    private actor PersistenceGate {
+        private let failCalls: Set<Int>
+        private let pauseCalls: Set<Int>
+        private(set) var startedCalls = 0
+        private(set) var failedCalls = 0
+        private(set) var succeededCalls = 0
+        private var pausedCalls: Set<Int> = []
+        private var releasedCalls: Set<Int> = []
+        private var completedCalls: Set<Int> = []
+        private var pauseContinuations: [Int: CheckedContinuation<Void, Never>] = [:]
+
+        init(failCalls: Set<Int> = [], pauseCalls: Set<Int> = []) {
+            self.failCalls = failCalls
+            self.pauseCalls = pauseCalls
+        }
+
+        func persist(_ target: LarkOutboxStore, _ candidate: LarkOutboxSnapshot) async throws -> LarkOutboxSnapshot {
+            startedCalls += 1
+            let call = startedCalls
+            if pauseCalls.contains(call) {
+                pausedCalls.insert(call)
+                if !releasedCalls.contains(call) {
+                    await withCheckedContinuation { continuation in
+                        pauseContinuations[call] = continuation
+                    }
+                }
+            }
+            defer {
+                completedCalls.insert(call)
+            }
+            if failCalls.contains(call) {
+                failedCalls += 1
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            let saved = try await target.save(candidate)
+            succeededCalls += 1
+            return saved
+        }
+
+        func waitUntilPaused(call: Int, timeout: Duration = .seconds(5)) async -> Bool {
+            if pausedCalls.contains(call) { return true }
+            let deadline = ContinuousClock.now + timeout
+            while !pausedCalls.contains(call) {
+                if ContinuousClock.now >= deadline { return false }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return true
+        }
+
+        func release(call: Int) {
+            releasedCalls.insert(call)
+            pauseContinuations.removeValue(forKey: call)?.resume()
+        }
+
+        func waitUntilCompleted(call: Int, timeout: Duration = .seconds(5)) async -> Bool {
+            if completedCalls.contains(call) { return true }
+            let deadline = ContinuousClock.now + timeout
+            while !completedCalls.contains(call) {
+                if ContinuousClock.now >= deadline { return false }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return true
+        }
+    }
+
+    @Test func failedFirstPendingDraftSaveThenSuccessfulThreadEnqueuePersistsParentDraftAtomically() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(failCalls: [1])
+        let queue = LarkChatOutbox(store: store, draftDelay: .seconds(60)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "transient-parent.txt", contents: "durable parent bytes")
+        let parentQuote = LarkReplyTo(id: "m-quote-1", senderName: "Sender", text: "Original message")
+        let parentDraft = LarkDraft(text: "Latest parent text after transient failure", replyTo: parentQuote)
+        queue.scheduleDraft(parentDraft, attachments: [parentFile])
+
+        // 1st persistence attempt (flushDraft) fails transiently; draft stays in memory with visible error.
+        await queue.flushDraft()
+        #expect(await gate.startedCalls == 1)
+        #expect(queue.storageProblem != nil)
+        #expect(queue.composer.draft == parentDraft)
+        #expect(queue.composer.attachments.map(\.id) == [parentFile.id])
+
+        // 2nd persistence attempt (thread enqueue) succeeds and commits BOTH the pending parent draft and thread item in one transaction.
+        let threadFile = try await fileAttachment(in: root, name: "thread-after-fail.txt", contents: "thread payload")
+        let threadItem = LarkOutgoing(text: "", replyTo: LarkReplyTo(id: "root-t1", senderName: "Host", text: "Topic"),
+                                      thread: true, threadRoot: "root-t1", attachment: threadFile)
+        try await queue.enqueue([threadItem], clearsDraft: false)
+
+        #expect(await gate.startedCalls == 2)
+        #expect(queue.storageProblem == nil)
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+        #expect(queue.items.map(\.id) == [threadItem.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(restoredParent.id == parentFile.id)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "durable parent bytes")
+        let restoredThread = try #require(restarted.items.first?.attachment)
+        #expect(try String(contentsOf: restoredThread.file, encoding: .utf8) == "thread payload")
+    }
+
+    @Test func failedThreadEnqueueWithPendingDraftReportsFailureAndSchedulesRetry() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(failCalls: [1], pauseCalls: [2])
+        let queue = LarkChatOutbox(store: store, draftDelay: .milliseconds(50)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "retry-parent.txt", contents: "retry parent bytes")
+        let parentDraft = LarkDraft(text: "Parent draft awaiting retry")
+        queue.scheduleDraft(parentDraft, attachments: [parentFile])
+
+        // Single atomic save inside enqueue fails -> throws, keeps storageProblem visible, and arms retry.
+        // Call #2 (the debounced retry) is paused at the gate so failure-state assertions never race the timer.
+        let threadItem = LarkOutgoing(text: "Thread text", thread: true, threadRoot: "root-retry")
+        await #expect(throws: (any Error).self) {
+            try await queue.enqueue([threadItem], clearsDraft: false)
+        }
+        #expect(await gate.failedCalls == 1)
+        #expect(await gate.succeededCalls == 0)
+        #expect(queue.storageProblem != nil)
+        #expect(queue.items.isEmpty)
+        #expect(queue.snapshot.draft.isEmpty)
+        #expect(queue.composer.draft == parentDraft)
+        #expect(queue.composer.attachments.map(\.id) == [parentFile.id])
+
+        // Verify the scheduled retry timer fires automatically, then release it to persist the pending draft.
+        let retryStarted = await gate.waitUntilPaused(call: 2, timeout: .seconds(5))
+        try #require(retryStarted)
+        await gate.release(call: 2)
+        try #require(await gate.waitUntilCompleted(call: 2, timeout: .seconds(5)))
+        for _ in 0..<100 where queue.snapshot.draft != parentDraft || queue.storageProblem != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await gate.succeededCalls == 1)
+        #expect(queue.storageProblem == nil)
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "retry parent bytes")
+    }
+
+    @Test func consecutiveDraftAndThreadEnqueueFailuresPreserveDraftAndRescheduleRetry() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(failCalls: [1, 2], pauseCalls: [3])
+        let queue = LarkChatOutbox(store: store, draftDelay: .milliseconds(50)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "double-fail-parent.txt", contents: "still intact")
+        let parentDraft = LarkDraft(text: "Survives two consecutive disk failures")
+        queue.scheduleDraft(parentDraft, attachments: [parentFile])
+
+        // Failure #1: flushDraft fails and cancels the initial debounce timer without auto-spinning.
+        await queue.flushDraft()
+        #expect(await gate.failedCalls == 1)
+        #expect(await gate.succeededCalls == 0)
+        #expect(queue.storageProblem != nil)
+
+        // Failure #2: thread enqueue also fails -> preserves draft & attachment, keeps error visible, and arms retry.
+        // Call #3 (the rescheduled retry) is paused at the gate so failure-state assertions never race the timer.
+        await #expect(throws: (any Error).self) {
+            try await queue.enqueue([LarkOutgoing(text: "Thread blocked", thread: true, threadRoot: "root-2")], clearsDraft: false)
+        }
+        #expect(await gate.failedCalls == 2)
+        #expect(await gate.succeededCalls == 0)
+        #expect(queue.storageProblem != nil)
+        #expect(queue.items.isEmpty)
+        #expect(queue.snapshot.draft.isEmpty)
+        #expect(queue.composer.draft == parentDraft)
+        #expect(queue.composer.attachments.map(\.id) == [parentFile.id])
+
+        // Recovery #3: verify the rescheduled retry timer fires automatically, then release it to commit cleanly.
+        let retryStarted = await gate.waitUntilPaused(call: 3, timeout: .seconds(5))
+        try #require(retryStarted)
+        await gate.release(call: 3)
+        try #require(await gate.waitUntilCompleted(call: 3, timeout: .seconds(5)))
+        for _ in 0..<100 where queue.snapshot.draft != parentDraft || queue.storageProblem != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await gate.startedCalls == 3)
+        #expect(await gate.succeededCalls == 1)
+        #expect(queue.storageProblem == nil)
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "still intact")
+    }
+
+    @Test func concurrentDraftEditDuringSuspendedThreadEnqueueWriteIsPreserved() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(pauseCalls: [1])
+        let queue = LarkChatOutbox(store: store, draftDelay: .seconds(60)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        let fileV1 = try await fileAttachment(in: root, name: "parent-v1.txt", contents: "v1 bytes")
+        let draftV1 = LarkDraft(text: "Parent v1 before concurrent edit")
+        queue.scheduleDraft(draftV1, attachments: [fileV1])
+
+        let threadFile = try await fileAttachment(in: root, name: "thread-batch.txt", contents: "thread batch bytes")
+        let threadItem = LarkOutgoing(text: "", replyTo: LarkReplyTo(id: "root-ce", senderName: "Host", text: "Topic"),
+                                      thread: true, threadRoot: "root-ce", attachment: threadFile)
+
+        let enqueueTask = Task {
+            try await queue.enqueue([threadItem], clearsDraft: false)
+        }
+        try #require(await gate.waitUntilPaused(call: 1, timeout: .seconds(5)))
+
+        // While the merged enqueue write is suspended, the user edits the parent draft and attachment.
+        let fileV2 = try await fileAttachment(in: root, name: "parent-v2.txt", contents: "v2 bytes")
+        let draftV2 = LarkDraft(text: "Parent v2 edited during enqueue",
+                                replyTo: LarkReplyTo(id: "m-v2", senderName: "Sender", text: "Updated quote"))
+        queue.scheduleDraft(draftV2, attachments: [fileV2])
+
+        await gate.release(call: 1)
+        try await enqueueTask.value
+
+        // Completing the older write must not clear the newer pending draft from memory or composer.
+        #expect(await gate.succeededCalls == 1)
+        #expect(queue.snapshot.draft == draftV1)
+        #expect(queue.items.map(\.id) == [threadItem.id])
+        #expect(queue.composer.draft == draftV2)
+        #expect(queue.composer.attachments.map(\.id) == [fileV2.id])
+
+        // Flushing again persists the newer parent draft alongside the already-enqueued thread batch.
+        await queue.flushDraft()
+        #expect(await gate.succeededCalls == 2)
+        #expect(queue.storageProblem == nil)
+        #expect(queue.snapshot.draft == draftV2)
+        #expect(queue.snapshot.attachments.map(\.id) == [fileV2.id])
+        #expect(queue.items.map(\.id) == [threadItem.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == draftV2)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(restoredParent.id == fileV2.id)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "v2 bytes")
+        #expect(restarted.items.map(\.id) == [threadItem.id])
+        let restoredThread = try #require(restarted.items.first?.attachment)
+        #expect(try String(contentsOf: restoredThread.file, encoding: .utf8) == "thread batch bytes")
+    }
+
+    @Test func concurrentDraftEditDuringSuspendedFlushDraftWriteIsPreserved() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(pauseCalls: [2])
+        let queue = LarkChatOutbox(store: store, draftDelay: .seconds(60)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        // Seed an already-enqueued thread batch (call #1).
+        let threadFile = try await fileAttachment(in: root, name: "thread-seeded.txt", contents: "seeded thread bytes")
+        let threadItem = LarkOutgoing(text: "", replyTo: LarkReplyTo(id: "root-cf", senderName: "Host", text: "Topic"),
+                                      thread: true, threadRoot: "root-cf", attachment: threadFile)
+        try await queue.enqueue([threadItem], clearsDraft: false)
+        #expect(await gate.succeededCalls == 1)
+
+        let fileV1 = try await fileAttachment(in: root, name: "flush-v1.txt", contents: "flush v1 bytes")
+        let draftV1 = LarkDraft(text: "Draft v1 flushing")
+        queue.scheduleDraft(draftV1, attachments: [fileV1])
+
+        let flushTask = Task {
+            await queue.flushDraft()
+        }
+        try #require(await gate.waitUntilPaused(call: 2, timeout: .seconds(5)))
+
+        // While flushDraft is suspended on disk I/O, the user edits the draft and attachment.
+        let fileV2 = try await fileAttachment(in: root, name: "flush-v2.txt", contents: "flush v2 bytes")
+        let draftV2 = LarkDraft(text: "Draft v2 edited during flush",
+                                replyTo: LarkReplyTo(id: "m-f2", senderName: "Sender", text: "Flush quote"))
+        queue.scheduleDraft(draftV2, attachments: [fileV2])
+
+        await gate.release(call: 2)
+        await flushTask.value
+
+        // Completing the older flush must not clear the newer pending draft from memory or composer.
+        #expect(await gate.succeededCalls == 2)
+        #expect(queue.snapshot.draft == draftV1)
+        #expect(queue.composer.draft == draftV2)
+        #expect(queue.composer.attachments.map(\.id) == [fileV2.id])
+
+        // Flushing again persists the latest draft while preserving the enqueued batch on disk.
+        await queue.flushDraft()
+        #expect(await gate.succeededCalls == 3)
+        #expect(queue.storageProblem == nil)
+        #expect(queue.snapshot.draft == draftV2)
+        #expect(queue.snapshot.attachments.map(\.id) == [fileV2.id])
+        #expect(queue.items.map(\.id) == [threadItem.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == draftV2)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(restoredParent.id == fileV2.id)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "flush v2 bytes")
+        #expect(restarted.items.map(\.id) == [threadItem.id])
+        let restoredThread = try #require(restarted.items.first?.attachment)
+        #expect(try String(contentsOf: restoredThread.file, encoding: .utf8) == "seeded thread bytes")
+    }
+
+    @Test func failedFlushDraftPreservesPendingDraftWithoutSpinRetryingUntilNextTrigger() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(failCalls: [1])
+        let queue = LarkChatOutbox(store: store, draftDelay: .milliseconds(40)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "no-spin-parent.txt", contents: "no spin bytes")
+        let parentDraft = LarkDraft(text: "Retained without unbounded retry")
+        queue.scheduleDraft(parentDraft, attachments: [parentFile])
+
+        // Failing flushDraft preserves pendingDraft and shows storageProblem without scheduling an automatic spin loop.
+        await queue.flushDraft()
+        #expect(await gate.startedCalls == 1)
+        #expect(await gate.failedCalls == 1)
+        #expect(queue.storageProblem != nil)
+        #expect(queue.composer.draft == parentDraft)
+        #expect(queue.composer.attachments.map(\.id) == [parentFile.id])
+
+        // Waiting well past draftDelay confirms flushDraft did not arm an unbounded background retry timer.
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(await gate.startedCalls == 1)
+        #expect(queue.storageProblem != nil)
+        #expect(queue.composer.draft == parentDraft)
+
+        // The next explicit flush retries once, succeeds, clears storageProblem, and persists the draft to disk.
+        await queue.flushDraft()
+        #expect(await gate.startedCalls == 2)
+        #expect(await gate.succeededCalls == 1)
+        #expect(queue.storageProblem == nil)
+        #expect(queue.snapshot.draft == parentDraft)
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "no spin bytes")
+    }
+
+    @Test func mainChatEnqueueAfterFailedPendingDraftClearsDraftWithoutWritingItBack() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(failCalls: [1])
+        let queue = LarkChatOutbox(store: store, draftDelay: .milliseconds(40)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        let draftFile = try await fileAttachment(in: root, name: "main-send.txt", contents: "sent from main")
+        queue.scheduleDraft(LarkDraft(text: "Main chat message"), attachments: [draftFile])
+        await queue.flushDraft()
+        #expect(queue.storageProblem != nil)
+        #expect(queue.composer.draft.text == "Main chat message")
+
+        // Sending from main chat clears pending draft and never writes it back to disk.
+        let mainItem = LarkOutgoing(text: "Main chat message", attachment: draftFile)
+        try await queue.enqueue([mainItem])
+        await queue.flushDraft()
+        try await Task.sleep(for: .milliseconds(80))
+
+        #expect(queue.storageProblem == nil)
+        #expect(queue.snapshot.draft.isEmpty && queue.snapshot.attachments.isEmpty)
+        #expect(queue.composer.draft.isEmpty && queue.composer.attachments.isEmpty)
+        #expect(queue.items.map(\.id) == [mainItem.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft.isEmpty && restarted.snapshot.attachments.isEmpty)
+        #expect(restarted.items.map(\.id) == [mainItem.id])
+    }
+
+    @Test func unrelatedOutboxChangeDoesNotClearStorageProblemWhilePendingDraftUnsaved() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let gate = PersistenceGate(failCalls: [2])
+        let queue = LarkChatOutbox(store: store, draftDelay: .seconds(60)) { target, candidate in
+            try await gate.persist(target, candidate)
+        }
+        try await queue.prepare()
+
+        let existing = LarkOutgoing(text: "Existing item", state: .failed("offline"))
+        try await queue.enqueue([existing])
+
+        queue.scheduleDraft(LarkDraft(text: "Unsaved pending draft"), attachments: [])
+        await queue.flushDraft()
+        #expect(queue.storageProblem != nil)
+        #expect(queue.composer.draft.text == "Unsaved pending draft")
+
+        // Discarding an unrelated queue item succeeds on disk but must keep storageProblem visible while draft is unsaved.
+        try await queue.discard(existing.id)
+        #expect(queue.items.isEmpty)
+        #expect(queue.storageProblem != nil)
+        #expect(queue.composer.draft.text == "Unsaved pending draft")
+
+        // Once the pending draft actually flushes, storageProblem clears and disk holds the draft.
+        await queue.flushDraft()
+        #expect(queue.storageProblem == nil)
+        #expect(try await store.load()?.draft.text == "Unsaved pending draft")
+    }
 }
