@@ -1394,7 +1394,7 @@ class Connector:
             return False
         with self._outbound_lock:
             ref = self.store.consume_external_echo(
-                str(sender), str(chat), fingerprints, str(ident), now=time.time())
+                str(sender), str(chat), fingerprints, str(ident), at=message.get("at") or 0, now=time.time())
             self._wake_delivery(ref)
         return bool(ref)
 
@@ -2760,7 +2760,7 @@ class Connector:
                 return None
             self.store.create_outbound_delivery({
                 "ref": key, "account": account, "chat": request["chat"], "fingerprint": fingerprints.pop(),
-                "extension": waiter["extension"], "created_at": now, "deadline": deadline})
+                "extension": waiter["extension"], "created_at": request.get("at") or now, "deadline": deadline})
             self._outbound_waits[key] = threading.Event()
             self._outbound_waiters.remove(waiter)
             waiter["offer"] = offer

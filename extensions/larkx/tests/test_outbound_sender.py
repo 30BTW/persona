@@ -114,7 +114,7 @@ class OutboundSenderTest(unittest.TestCase):
         self.c.store.claim_send("channel:" + ref, account=ME, owner="earlier-process")
         self.c.store.create_outbound_delivery({
             "ref": "channel:" + ref, "account": ME, "chat": "direct", "fingerprint": text,
-            "extension": SENDER, "created_at": now, "deadline": now + ttl})
+            "extension": SENDER, "created_at": self.c.store.message("request")["at"], "deadline": now + ttl})
 
     def concurrent_same_ref(self, finish, self_sent, result):
         """Two calls hold one ref: the first owns the only wait, the second never waits, claims or sends."""
@@ -473,6 +473,92 @@ class OutboundSenderTest(unittest.TestCase):
                                        headers={"X-Persona-Role": "answer"})[0], 403)
         self.assertEqual(self.request("GET", "claim?wait=1",
                                        headers={"X-Persona-Device": "device-1"})[0], 403)
+
+    def scan_old_message(self, ident="old", text="body"):
+        """An own message with the answer's words from a day before the request, read live and from history."""
+        old = tc.message(ident, "direct", 0, sender=ME, text=text, at=time.time() - 86400)
+        self.c._on_live(old)
+        self.assertFalse(self.c._is_outgoing(old))
+        self.assertFalse(self.c._is_outgoing(self.c.store.message(ident), pushed=False))
+
+    def test_an_older_message_with_the_same_words_is_no_delivery(self):
+        self.scan_old_message()
+        with mock.patch.object(connector_mod, "OUTBOUND_REPORT_WAIT_SECONDS", 1):
+            claim = self.claim_async()
+            send = self.send("m1")
+            claim.result(5)
+            self.scan_old_message()
+            result = send.result(10)
+        self.assertNotEqual(result, {"message_id": "old"})
+        self.assertEqual(self.c.store.outbound_delivery("channel:m1")["state"], "closed")
+        self.assertEqual([m[1] for m in self.backend.sent], ["body\n\n" + self.c.suffix])
+        self.assertEqual(self.done_reactions(), 1)
+
+    def test_the_real_echo_or_report_still_counts_after_an_older_message(self):
+        at = self.c.store.message("request")["at"]
+        for ref, finish, result in (
+                ("m2", lambda: self.c._on_live(tc.message("same-second", "direct", 2, sender=ME, text="body", at=at)),
+                 "same-second"),
+                ("m3", lambda: self.assertEqual(self.report("m3", message_id="om_3"), 200), "om_3")):
+            with self.subTest(ref):
+                claim = self.claim_async()
+                send = self.send(ref)
+                claim.result(5)
+                self.scan_old_message()
+                finish()
+                self.assertEqual(send.result(5), {"message_id": result})
+        # The reported delivery still waits for its own echo.
+        self.scan_old_message()
+        self.assertFalse(self.c.store.outbound_delivery("channel:m3")["matched_at"])
+        self.assertTrue(self.c._is_outgoing(tc.message("echo-m3", "direct", 3, sender=ME, text="body"), pushed=False))
+        self.assertEqual(self.backend.sent, [])
+
+    def test_an_older_message_does_not_end_a_wait_resumed_after_a_restart(self):
+        self.deliver_row("m4", ttl=25)
+        send = self.send("m4")
+        self.wait_until(lambda: "channel:m4" in self.c._outbound_waits, "the resumed wait")
+        self.scan_old_message()
+        self.assertEqual(self.report("m4", message_id="om_4"), 200)
+        self.assertEqual(send.result(5), {"message_id": "om_4"})
+        self.assertEqual(self.backend.sent, [])
+
+    def test_the_echo_of_an_earlier_reply_does_not_confirm_the_next_one(self):
+        # Both answers are the same words, and the first one was read after the second request was sent.
+        echo = tc.message("echo-1", "direct", 5, sender=ME, text="body")
+        for ref in ("m5", "m6"):
+            claim = self.claim_async()
+            send = self.send(ref)
+            claim.result(5)
+            self.assertTrue(self.c._is_outgoing(echo, pushed=False))
+            if ref == "m6":
+                self.assertEqual(self.report(ref, message_id="om_6"), 200)
+            self.assertEqual(send.result(5), {"message_id": {"m5": "echo-1", "m6": "om_6"}[ref]})
+        self.assertEqual(self.backend.sent, [])
+
+    def test_a_request_without_a_time_counts_from_the_offer(self):
+        started = time.time()
+        self.c.store._do("UPDATE messages SET at = 0 WHERE id = 'request'")
+        claim = self.claim_async()
+        send = self.send("m7")
+        claim.result(5)
+        self.assertGreaterEqual(self.c.store.outbound_delivery("channel:m7")["created_at"], started)
+        self.scan_old_message()
+        self.assertEqual(self.report("m7", message_id="om_7"), 200)
+        self.assertEqual(send.result(5), {"message_id": "om_7"})
+
+    def test_a_malformed_report_gets_a_400_answer(self):
+        self.deliver_row("n1", ttl=25)
+        for raw in (b"not json", b'{"ref": ', b"\xff\xfe", b"[]", b""):
+            with self.subTest(raw):
+                conn = http.client.HTTPConnection("local", timeout=10)
+                conn.sock = socket.socket(socket.AF_UNIX)
+                self.addCleanup(conn.sock.close)
+                conn.sock.connect(self.sock_path)
+                conn.request("POST", SENDER_PREFIX + "report", raw,
+                             {"X-Persona-Role": "extension", "X-Persona-Device": DEVICE})
+                res = conn.getresponse()
+                self.assertEqual((res.status, json.loads(res.read())), (400, {"code": "invalid_params"}))
+        self.assertEqual(self.c.store.outbound_delivery("channel:n1")["state"], "offered")
 
     def test_only_an_open_offer_accepts_a_report(self):
         for ref, ok in (("k1", True), ("k2", False)):

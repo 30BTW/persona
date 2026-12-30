@@ -183,6 +183,10 @@ class DeliveryStoreTest(unittest.TestCase):
     def tearDown(self):
         self.store.close()
 
+    def consume(self, account, chat, text, message_id, *, now, at=None, store=None):
+        return (store or self.store).consume_external_echo(
+            account, chat, echo_fingerprints(text), message_id, at=now if at is None else at, now=now)
+
     def create(self, **kwargs):
         row = delivery(**kwargs)
         self.store.create_outbound_delivery(row)
@@ -190,8 +194,7 @@ class DeliveryStoreTest(unittest.TestCase):
 
     def test_consume_records_the_message_id_and_marks_matched(self):
         self.create()
-        ref = self.store.consume_external_echo(
-            ME, "c1", echo_fingerprints("answer"), "m1", now=self.now)
+        ref = self.consume(ME, "c1", "answer", "m1", now=self.now)
         self.assertEqual(ref, "channel:r1")
         self.assertTrue(self.store.sent_message("m1", ME))
         row = self.store.outbound_delivery("channel:r1")
@@ -200,12 +203,9 @@ class DeliveryStoreTest(unittest.TestCase):
 
     def test_account_and_chat_are_isolated(self):
         self.create()
-        self.assertEqual("", self.store.consume_external_echo(
-            "other", "c1", echo_fingerprints("answer"), "m1", now=self.now))
-        self.assertEqual("", self.store.consume_external_echo(
-            ME, "other-chat", echo_fingerprints("answer"), "m1", now=self.now))
-        self.assertEqual("channel:r1", self.store.consume_external_echo(
-            ME, "c1", echo_fingerprints("answer"), "m1", now=self.now))
+        self.assertEqual("", self.consume("other", "c1", "answer", "m1", now=self.now))
+        self.assertEqual("", self.consume(ME, "other-chat", "answer", "m1", now=self.now))
+        self.assertEqual("channel:r1", self.consume(ME, "c1", "answer", "m1", now=self.now))
 
     def test_only_a_confirmed_delivery_matches_after_its_deadline(self):
         for state, before, after in (("offered", True, False), ("succeeded", True, True), ("closed", False, False)):
@@ -215,28 +215,46 @@ class DeliveryStoreTest(unittest.TestCase):
                     self.create(ref=ref, chat=ref, ttl=10)
                     if state != "offered":
                         self.store.settle_outbound_delivery(ref, state)
-                    self.assertEqual(ref if matches else "", self.store.consume_external_echo(
-                        ME, ref, echo_fingerprints("answer"), "m:" + ref, now=now))
+                    self.assertEqual(ref if matches else "", self.consume(ME, ref, "answer", "m:" + ref, now=now))
                     self.assertEqual(self.store.outbound_delivery(ref)["state"], "succeeded" if matches else state)
 
     def test_an_ended_delivery_keeps_its_state_and_reported_id(self):
         self.create()
         self.store.settle_outbound_delivery("channel:r1", "succeeded", message_id="om_1")
         self.store.settle_outbound_delivery("channel:r1", "closed")
-        self.store.consume_external_echo(ME, "c1", echo_fingerprints("answer"), "m1", now=self.now)
+        self.consume(ME, "c1", "answer", "m1", now=self.now)
         row = self.store.outbound_delivery("channel:r1")
         self.assertEqual((row["state"], row["message_id"]), ("succeeded", "om_1"))
         self.assertTrue(self.store.sent_message("m1", ME))
 
+    def test_a_message_older_than_the_request_never_matches(self):
+        for state in ("offered", "succeeded"):
+            with self.subTest(state):
+                ref = "channel:" + state
+                self.create(ref=ref, chat=ref)
+                if state == "succeeded":
+                    self.store.settle_outbound_delivery(ref, state, message_id="om_1")
+                before = self.store.outbound_delivery(ref)
+                for at in (0, self.now - 86400, self.now - 0.001):
+                    self.assertEqual("", self.consume(ME, ref, "answer", "old", now=self.now + 1, at=at))
+                self.assertEqual(self.store.outbound_delivery(ref), before)
+                self.assertFalse(self.store.sent_message("old", ME))
+                # Feishu may stamp the request and its answer with the same time.
+                self.assertEqual(ref, self.consume(ME, ref, "answer", "new:" + ref, now=self.now + 1, at=self.now))
+
+    def test_one_message_confirms_one_delivery(self):
+        self.create(ref="channel:r1")
+        self.assertEqual("channel:r1", self.consume(ME, "c1", "answer", "m1", now=self.now))
+        self.create(ref="channel:r2")
+        self.assertEqual("", self.consume(ME, "c1", "answer", "m1", now=self.now))
+        self.assertEqual("channel:r2", self.consume(ME, "c1", "answer", "m2", now=self.now))
+
     def test_identical_text_second_message_uses_the_next_delivery(self):
         self.create(ref="channel:r1")
         self.create(ref="channel:r2")
-        self.assertEqual("channel:r1", self.store.consume_external_echo(
-            ME, "c1", echo_fingerprints("answer"), "m1", now=self.now))
-        self.assertEqual("channel:r2", self.store.consume_external_echo(
-            ME, "c1", echo_fingerprints("answer"), "m2", now=self.now))
-        self.assertEqual("", self.store.consume_external_echo(
-            ME, "c1", echo_fingerprints("answer"), "m3", now=self.now))
+        self.assertEqual("channel:r1", self.consume(ME, "c1", "answer", "m1", now=self.now))
+        self.assertEqual("channel:r2", self.consume(ME, "c1", "answer", "m2", now=self.now))
+        self.assertEqual("", self.consume(ME, "c1", "answer", "m3", now=self.now))
         self.assertTrue(self.store.sent_message("m1", ME))
         self.assertTrue(self.store.sent_message("m2", ME))
 
@@ -244,18 +262,15 @@ class DeliveryStoreTest(unittest.TestCase):
         self.create(text="planned text")
         self.store.settle_outbound_delivery(
             "channel:r1", "succeeded", fingerprint=echo_fingerprints("actual").pop())
-        self.assertEqual("", self.store.consume_external_echo(
-            ME, "c1", echo_fingerprints("planned text"), "m1", now=self.now))
-        self.assertEqual("channel:r1", self.store.consume_external_echo(
-            ME, "c1", echo_fingerprints("actual"), "m2", now=self.now))
+        self.assertEqual("", self.consume(ME, "c1", "planned text", "m1", now=self.now))
+        self.assertEqual("channel:r1", self.consume(ME, "c1", "actual", "m2", now=self.now))
 
     def test_delivery_survives_restart(self):
         self.create()
         self.store.close()
         reopened = Store(self.path)
         try:
-            self.assertEqual("channel:r1", reopened.consume_external_echo(
-                ME, "c1", echo_fingerprints("answer"), "m1", now=self.now + 1))
+            self.assertEqual("channel:r1", self.consume(ME, "c1", "answer", "m1", now=self.now + 1, store=reopened))
             self.assertTrue(reopened.sent_message("m1", ME))
         finally:
             reopened.close()
@@ -268,8 +283,7 @@ class DeliveryStoreTest(unittest.TestCase):
                     ref = "channel:%s:%d" % (state, age)
                     self.create(ref=ref, chat=ref, now=real_now - age, ttl=1)
                     if state == "matched":
-                        self.assertEqual(ref, self.store.consume_external_echo(
-                            ME, ref, echo_fingerprints("answer"), "m:" + ref, now=real_now - age))
+                        self.assertEqual(ref, self.consume(ME, ref, "answer", "m:" + ref, now=real_now - age))
                     elif state != "offered":
                         self.store.settle_outbound_delivery(ref, state)
                     self.store.prune(0)
@@ -299,21 +313,29 @@ class DeliveryRandomTest(unittest.TestCase):
         accounts, chats = ("u_me", "u_other"), ("c1", "c2")
         texts = ("hello", "report", "same text", "/agent x")
         rows = []  # Oldest first, which is the order echoes are matched in.
-        hits = 0
-        for step in range(1500):
+        hits, read, too_old, again = 0, [], 0, 0
+        for step in range(4000):
             action = rng.randrange(6)
             account, chat, text = rng.choice(accounts), rng.choice(chats), rng.choice(texts)
             if action == 0:
                 ref = "channel:r%d" % step
                 store.create_outbound_delivery(delivery(ref, account=account, chat=chat, text=text, now=now, ttl=ttl))
                 rows.append({"ref": ref, "key": (account, chat, text), "state": "offered",
-                             "deadline": now + ttl, "matched": False})
+                             "at": now, "deadline": now + ttl, "matched": False})
             elif action == 1:
-                want = next((r for r in rows if r["key"] == (account, chat, text) and not r["matched"] and (
-                    r["state"] == "succeeded" or r["state"] == "offered" and r["deadline"] > now)), None)
-                got = store.consume_external_echo(account, chat, echo_fingerprints(text), "m%d" % step, now=now)
+                if read and rng.random() < 0.5:
+                    message, at, (account, chat, text), used = rng.choice(read)
+                else:
+                    message, at, used = "m%d" % step, now - rng.choice((0, 0, 60)), False
+                same = [r for r in rows if r["key"] == (account, chat, text) and not r["matched"] and (
+                    r["state"] == "succeeded" or r["state"] == "offered" and r["deadline"] > now)]
+                want = next((r for r in same if r["at"] <= at and not used), None)
+                too_old += bool(same and not used and not want)
+                again += bool(used and any(r["at"] <= at for r in same))
+                got = store.consume_external_echo(account, chat, echo_fingerprints(text), message, at=at, now=now)
                 self.assertEqual(got, want["ref"] if want else "")
-                self.assertEqual(store.sent_message("m%d" % step, account), bool(want))
+                self.assertEqual(store.sent_message(message, account), bool(want) or used)
+                read = [r for r in read if r[0] != message] + [(message, at, (account, chat, text), bool(want) or used)]
                 if want:
                     want.update(state="succeeded", matched=True)
                     hits += 1
@@ -331,7 +353,8 @@ class DeliveryRandomTest(unittest.TestCase):
                         row["key"] = row["key"][:2] + (text,)
         for row in rows:
             self.assertEqual(store.outbound_delivery(row["ref"])["state"], row["state"])
-        self.assertGreater(hits, 50)
+        for reached in (hits, too_old, again):
+            self.assertGreater(reached, 10)
         store.close()
 
 
@@ -345,7 +368,7 @@ class ExternalEchoEntryTest(unittest.TestCase):
         self.c = Connector(self.backend, self.store, self.hub)
         self.c._account_id = ME
         self.c._signed_in = True
-        self.now = time.time()
+        self.now = time.time() - 60  # When the request was sent; the echoes come after it.
 
     def tearDown(self):
         self.c.close()
@@ -401,6 +424,7 @@ class ExternalEchoEntryTest(unittest.TestCase):
         reopened_store = Store(os.path.join(self.directory.name, "x.db"))
         c2 = Connector(tc.Backend(), reopened_store, tc.Hub())
         try:
+            self.assertFalse(c2._is_outgoing(echo_message("old", "c1", "answer body", at=self.now - 86400)))
             self.assertTrue(c2._is_outgoing(echo_message("e1", "c1", "answer body")))
         finally:
             c2.close()

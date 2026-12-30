@@ -652,7 +652,10 @@ class Store:
         self._do("INSERT OR IGNORE INTO sends (key, result, account) VALUES (?, ?, ?)", key, ident, account)
 
     def create_outbound_delivery(self, row):
-        """Persist an external-delivery offer before it is handed out. A ref is offered once."""
+        """Persist an external-delivery offer before it is handed out. A ref is offered once.
+
+        created_at is when Feishu says the request was sent: no older message can be the echo of its answer.
+        """
         self._do("INSERT INTO outbound_deliveries (ref, account, chat, fingerprint, extension, created_at, deadline)"
                  " VALUES (?, ?, ?, ?, ?, ?, ?)", row["ref"], row["account"], row["chat"], row["fingerprint"],
                  row["extension"], row["created_at"], row["deadline"])
@@ -669,16 +672,20 @@ class Store:
         """Take over the unfinished claim of an earlier process once its external delivery has ended."""
         self._do("UPDATE sends SET owner = ? WHERE key = ? AND account = ? AND result IS NULL", owner, key, account)
 
-    def consume_external_echo(self, account, chat, fingerprints, message_id, *, now):
+    def consume_external_echo(self, account, chat, fingerprints, message_id, *, at, now):
         """Match the oldest delivery without an echo by account, chat and normalized text, and return its ref or "".
 
-        An offer matches until its deadline and thereby succeeds; a confirmed delivery matches however late its
-        echo is read. The received id is recorded in the sends ledger, which outlives the delivery row.
+        History is read too, so the message must be sent (at, Feishu's time) no earlier than the request and must
+        not have confirmed another delivery. An offer matches until its deadline and thereby succeeds; a confirmed
+        delivery matches however late its echo is read. The received id is recorded in the sends ledger, which
+        outlives the delivery row.
         """
+        echo_key = "external-echo:" + message_id
         rows = self._all(
             "SELECT ref, fingerprint FROM outbound_deliveries WHERE account = ? AND chat = ? AND matched_at = 0"
+            " AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM sends WHERE key = ?)"
             " AND (state = 'succeeded' OR state = 'offered' AND deadline > ?) ORDER BY created_at, rowid",
-            account, chat, now)
+            account, chat, at, echo_key, now)
         ref = next((row["ref"] for row in rows if row["fingerprint"] in fingerprints), "")
         if ref:
             with self._lock, self._db:
@@ -686,7 +693,7 @@ class Store:
                     "UPDATE outbound_deliveries SET state = 'succeeded', matched_at = ?,"
                     " message_id = COALESCE(NULLIF(message_id, ''), ?) WHERE ref = ?", (now, message_id, ref))
                 self._db.execute("INSERT OR IGNORE INTO sends (key, result, account) VALUES (?, ?, ?)",
-                                 ("external-echo:" + message_id, message_id, account))
+                                 (echo_key, message_id, account))
         return ref
 
     def set_name(self, key, name):

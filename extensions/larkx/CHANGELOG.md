@@ -1,5 +1,9 @@
 # larkx changelog
 
+## 0.30.1 - 2026-12-30
+
+- Never take an older message with the same words for the echo of an externally delivered reply. Reading history while an extension was still sending could confirm the delivery with a message from before the request, so the reply was neither sent by larkx nor accepted as reported. A message now counts only when Feishu dates it no earlier than the request, and it confirms at most one delivery.
+
 ## 0.30.0 - 2026-12-30
 
 - Open the `outbound_sender` extension point: an installed, enabled extension that registers at it can claim `/agent` answers through the extension HTTP API and deliver them externally without the AI-answer suffix. With zero or more than one registrant, no live claim, an `outbound_hook` route, or a body that would trigger `/agent`, a route, a command hook or a self-mention, larkx sends the reply itself with the existing suffix.
