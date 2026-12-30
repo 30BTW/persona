@@ -17,11 +17,11 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -1042,12 +1042,12 @@ func (n *Node) resumeOtherWith(ctx context.Context, id string, st sessionState, 
 	}
 	// An ordinary session Persona started through a script it could not verify goes back through the same script, to the home it was made in.
 	doubt, _ := n.codexWrapperDoubt(st.Launcher, argv, false)
-	if doubt != nodekit.CodexWrapperUnverified || !n.state.ownsLaunch(id) || st.Visitor || st.DispatchReadonly || codexModeIsReadOnly(st.AppMode) || launchhook.Configured(os.Environ()) {
+	if doubt != codexwrapper.CodexWrapperUnverified || !n.state.ownsLaunch(id) || st.Visitor || st.DispatchReadonly || codexModeIsReadOnly(st.AppMode) || launchhook.Configured(os.Environ()) {
 		if argv, err = n.codexResumeSafeArgv(argv); err != nil {
 			return err
 		}
 		if doubt, script := n.codexWrapperDoubt(st.Launcher, argv, false); doubt != "" {
-			return nodekit.CodexWrapperError(codexResumeRefused, nodekit.CodexWrapperResume, script, "")
+			return codexwrapper.CodexWrapperError(codexResumeRefused, codexwrapper.CodexWrapperResume, script, "")
 		}
 	}
 	if st.Visitor {

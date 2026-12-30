@@ -327,7 +327,12 @@ func (n *Node) checkPane(ctx context.Context, pane, kind, clearDraft string) err
 
 // checkPaneFor checks that a pane is ready for input and reconciles a vanished pane before refusing.
 func (n *Node) checkPaneFor(ctx context.Context, pane, kind string, opts sendOpts) error {
-	err := n.checkPaneReady(ctx, pane, kind, opts)
+	return checkPaneOwner(n, ctx, pane, n.cli(kind), opts)
+}
+
+// checkPaneOwner runs one CLI owner's readiness check and reconciles a terminal that ended.
+func checkPaneOwner(n *Node, ctx context.Context, pane string, owner cliSource, opts sendOpts) error {
+	err := owner.paneReady(ctx, pane, opts)
 	if !errors.Is(err, errTerminalFinished) {
 		return err
 	}
@@ -341,168 +346,114 @@ func (n *Node) checkPaneFor(ctx context.Context, pane, kind string, opts sendOpt
 // noticeTries is how many notices in a row a send closes at most (one may follow another).
 const noticeTries = 3
 
+// checkPaneReady asks the CLI that owns the pane whether typed input is safe.
 func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendOpts) error {
-	clearDraft := opts.ClearDraft
-	// Codex and compatible variants: their own screen (codexask.go) — a draft in the box, an approval or a question overlay refuses;
-	// the transcript pager and 0.163's question pane are only shown, and step aside.
-	if kind == "codex" || kind == traexAgent {
-		if host.ParsePane(pane).Kind == host.Botmux {
-			return nil // botmux takes the message as a turn of its own (queued behind a running one): no box to check
-		}
-		return n.codexReady(ctx, pane, false)
-	}
-	// Before any key this check may press: the screen can show the picture from before the question came up (#45688).
-	if id := cmp.Or(opts.lockedSession, n.paneCaller(pane)); n.typesInto(pane) && n.waitsForInput(id) {
-		text, err := n.readPane(ctx, pane, "visible", 60)
-		if errors.Is(err, errTerminalFinished) {
-			return err
-		}
-		if !opts.DismissNotice || err != nil || !n.waitsOnNotice(id, text) {
-			return dialogRefusalOf(text, false)
-		}
-	}
-	// Claude in a host that reads screens without colors (host.PlainScreen: a draft and the grey placeholder look the
-	// same there), any other agent: the numbered approvals and pickers; then Claude's box, probed (plainBoxRefusal).
-	if kind != "claude" || n.plainScreen(pane) {
-		text, err := n.readPane(ctx, pane, "visible", 60)
-		if errors.Is(err, errTerminalFinished) {
-			return err
-		}
-		if err != nil && opts.readBox {
-			return n.unreadScreen(pane, err)
-		}
-		if err == nil && opts.DismissNotice {
-			if text, err = n.closeNotices(ctx, pane, text, false); err != nil {
-				return err
-			}
-			if kind == "claude" && modelpool.EffortPickerShown(text) {
-				if text, err = n.closeStrayEffortPicker(ctx, pane, false); err != nil {
-					return err
-				}
-			}
-		}
-		if err == nil && screen.Choosing(text) {
-			return dialogRefusal(text)
-		}
-		if err == nil && kind == "claude" && !opts.boxByCaller {
-			return n.plainBoxRefusal(ctx, pane, text, clearDraft)
-		}
+	return n.cli(kind).paneReady(ctx, pane, opts)
+}
+
+// preTypeDialogWait is the dialog check every CLI shares before a send may type:
+// a session whose hook still waits on a dialog the node knows refuses, nothing pressed.
+func (n *Node) preTypeDialogWait(ctx context.Context, pane string, opts sendOpts) error {
+	id := cmp.Or(opts.lockedSession, n.paneCaller(pane))
+	if !n.typesInto(pane) || !n.waitsForInput(id) {
 		return nil
 	}
-	var unread error // why the last read failed (nil: it did not): it says nothing of the box
-	cut := false     // … because herdr cut its every answer (herdr.ErrTruncated): it is there, the screen is not
-	colored := false // the last read had colors: only they tell Claude's grey suggestion from a draft
-	partial := false // the last read is the screen's bottom rows only (bottomRead): a dialog's head may be above them
-	read := func() (string, error) {
-		s, err := n.readPaneANSI(ctx, pane, "visible", 60) // a big one in two smaller reads (spliceRead, #6039)
-		colored = err == nil
-		if err != nil && !errors.Is(err, errTerminalFinished) {
-			s, err = n.readPane(ctx, pane, "visible", 60) // no colors: any text in the box counts as a draft
-		}
-		if errors.Is(err, errTerminalFinished) {
-			return "", err
-		}
-		partial = false
-		if errors.Is(err, herdr.ErrTruncated) {
-			// Cut without colors too: the bottom rows, when they show the box or a dialog (bottomRead).
-			if b, c, readErr := n.bottomRead(ctx, pane); b != "" {
-				s, err, colored, partial = b, nil, c, true
-			} else if errors.Is(readErr, errTerminalFinished) {
-				return "", readErr
-			}
-		}
-		unread, cut = err, errors.Is(err, herdr.ErrTruncated)
-		return s, nil
-	}
-	shown, err := read()
-	if err != nil {
+	text, err := n.readPane(ctx, pane, "visible", 60)
+	if errors.Is(err, errTerminalFinished) {
 		return err
 	}
-	if unread != nil && (opts.readBox || cut) {
-		return n.unreadScreen(pane, unread)
-	}
-	// Only a whole screen tells a notice from a dialog whose head is above the bottom rows: Enter there would answer it.
-	if opts.DismissNotice && !partial {
-		if shown, err = n.closeNotices(ctx, pane, shown, true); err != nil {
-			return err
-		}
-		// A /effort picker left open is a settings picker, not a question: Esc closes it with nothing changed.
-		if modelpool.EffortPickerShown(screen.Plain(shown)) {
-			if _, err = n.closeStrayEffortPicker(ctx, pane, true); err != nil {
-				return err
-			}
-			if shown, err = read(); err != nil {
-				return err
-			}
-		}
-	}
-	code, in := screen.CheckClaude(shown)
-	// What we typed a moment ago may still show while Claude takes it: wait for the box to empty rather than call our
-	// own message a draft.
-	for wait := time.Now().Add(2 * time.Second); code == screen.InputDraft && n.ourInput(pane, in.Text) && time.Now().Before(wait); {
-		time.Sleep(100 * time.Millisecond)
-		if shown, err = read(); err != nil {
-			return err
-		}
-		code, in = screen.CheckClaude(shown)
-	}
-	// The words of a message Claude took back, still in its box: emptied first, or they would be glued to this one
-	// (withdrawn.go). A draft edited at the computer is not those words, and is refused below as before.
-	if code == screen.InputDraft && colored && !partial && n.clearWithdrawnDraft(ctx, opts.lockedSession, pane, shown) {
-		time.Sleep(150 * time.Millisecond)
-		if shown, err = read(); err != nil {
-			return err
-		}
-		code, in = screen.CheckClaude(shown)
-		if unread != nil || partial || !colored || code == "" && !in.Box {
-			return n.unreadScreen(pane, errors.New("cannot verify empty input after withdrawal"))
-		}
-		if code == "" {
-			n.logf("session %s: emptied Claude's input box of the words it took back, before a send", opts.lockedSession)
-		}
-	}
-	// Read or drawn without colors (NO_COLOR), the box is asked: for a message only, never for a check of the node's own (#46483).
-	if code == screen.InputDraft && (!colored || in.Colorless) && n.holdsSuggestion(ctx, pane, opts) {
-		return nil
-	}
-	if code == screen.InputDraft && clearDraft != "" && in.Clearable == clearDraft {
-		if err := n.sendKeys(ctx, pane, screen.ClearKeys...); err != nil {
-			return refusal(code, draftMessage(in.Text), map[string]any{"draft": in.Text})
-		}
-		n.boxDrafts.Forget(pane) // the suggestion that comes back may read the same as the draft
-		time.Sleep(150 * time.Millisecond)
-		if shown, err = read(); err != nil {
-			return err
-		}
-		code, in = screen.CheckClaude(shown)
-		// The keys empty a draft and do nothing to a suggestion: the same text still there may be one in a style unknown here.
-		same := in.Clearable == clearDraft
-		if code == screen.InputDraft && (same || !colored || in.Colorless) && n.holdsSuggestion(ctx, pane, opts) {
-			return nil
-		}
-		if same {
-			in.Clearable = "" // a clear that has just failed is not offered again
-		}
-	}
-	if unread != nil && (opts.readBox || cut) {
-		return n.unreadScreen(pane, unread)
-	}
-	switch code {
-	case screen.DialogOpen:
-		if partial {
-			return dialogRefusalOf(screen.Plain(shown), false)
-		}
-		return dialogRefusal(screen.Plain(shown))
-	case screen.InputDraft:
-		// What the box was drawn with, never its text: a style the reader takes for typed words shows here.
-		n.logf("send to %s refused: text in the box, read %s: %s", pane, map[bool]string{true: "with colors", false: "without colors"}[colored], screen.BoxStyle(shown))
-		data := map[string]any{"draft": in.Text}
-		if in.Clearable != "" {
-			data["clearable"] = in.Clearable
-		}
-		return refusal(code, draftMessage(in.Text), data)
+	if !opts.DismissNotice || err != nil || !n.waitsOnNotice(id, text) {
+		return dialogRefusalOf(text, false)
 	}
 	return nil
+}
+
+// genericPaneReady checks the numbered approvals and pickers of CLIs with no box
+// of their own, and closes a notice the send asked it to.
+func genericPaneReady(n *Node, ctx context.Context, pane string, opts sendOpts) error {
+	text, err := n.readPane(ctx, pane, "visible", 60)
+	if errors.Is(err, errTerminalFinished) {
+		return err
+	}
+	if err != nil && opts.readBox {
+		return n.unreadScreen(pane, err)
+	}
+	if err == nil && opts.DismissNotice {
+		if text, err = n.closeNotices(ctx, pane, text, false); err != nil {
+			return err
+		}
+	}
+	if err == nil && screen.Choosing(text) {
+		return dialogRefusal(text)
+	}
+	return nil
+}
+
+// paneReady is the generic CLI readiness check; the CLI types override it.
+func (c plainCLI) paneReady(ctx context.Context, pane string, opts sendOpts) error {
+	if err := c.n.preTypeDialogWait(ctx, pane, opts); err != nil {
+		return err
+	}
+	return genericPaneReady(c.n, ctx, pane, opts)
+}
+
+// paneReady for Codex and TRAE CLI: their own screen (codexask.go); the botmux
+// route queues the message as a turn of its own.
+func codexPaneReady(n *Node, ctx context.Context, pane string) error {
+	if host.ParsePane(pane).Kind == host.Botmux {
+		return nil
+	}
+	return n.codexReady(ctx, pane, false)
+}
+
+func (c codexCLI) paneReady(ctx context.Context, pane string, _ sendOpts) error {
+	return codexPaneReady(c.n, ctx, pane)
+}
+
+func (c traexCLI) paneReady(ctx context.Context, pane string, _ sendOpts) error {
+	return codexPaneReady(c.n, ctx, pane)
+}
+
+func (c claudeCLI) paneReady(ctx context.Context, pane string, opts sendOpts) error {
+	n := c.n
+	if err := n.preTypeDialogWait(ctx, pane, opts); err != nil {
+		return err
+	}
+	return claude.CheckPane(ctx, pane, claude.PaneCheckOptions{
+		ClearDraft: opts.ClearDraft, ReadBox: opts.readBox, DismissNotice: opts.DismissNotice,
+		BoxByCaller: opts.boxByCaller, LockedSession: opts.lockedSession,
+	}, n.claudePaneCheckPorts(), n.plainScreen(pane))
+}
+
+// claudePaneCheckPorts binds the Claude pane check to the node's terminal,
+// draft and dialog effects. Refusal codes and text stay built by the node.
+func (n *Node) claudePaneCheckPorts() claude.PaneCheckPorts {
+	return claude.PaneCheckPorts{
+		ReadANSI:          n.readPaneANSI,
+		ReadPlain:         n.readPane,
+		BottomRead:        n.bottomRead,
+		SendKeys:          n.sendKeys,
+		UnreadScreen:      n.unreadScreen,
+		CloseNotices:      n.closeNotices,
+		CloseEffortPicker: n.closeStrayEffortPicker,
+		OurInput:          n.ourInput,
+		ClearWithdrawn:    n.clearWithdrawnDraft,
+		HoldsSuggestion: func(ctx context.Context, pane, lockedSession string) bool {
+			return n.holdsSuggestion(ctx, pane, sendOpts{lockedSession: lockedSession})
+		},
+		Logf:          n.logf,
+		ForgetDraft:   func(pane string) { n.boxDrafts.Forget(pane) },
+		DialogRefusal: func(plain string, whole bool) error { return dialogRefusalOf(plain, whole) },
+		DraftRefusal: func(code, draft, clearable string) error {
+			data := map[string]any{"draft": draft}
+			if clearable != "" {
+				data["clearable"] = clearable
+			}
+			return refusal(code, draftMessage(draft), data)
+		},
+		PlainBoxRefusal:   n.plainBoxRefusal,
+		EffortPickerShown: modelpool.EffortPickerShown,
+	}
 }
 
 // plainBoxRefusal checks Claude's input box on a plain screen (host.PlainScreen: Orca) before a message or one of
@@ -861,4 +812,24 @@ func (n *Node) ourInput(pane, box string) bool {
 	text, ok := n.execution().Input().Recent(pane)
 	b := strings.Join(strings.Fields(box), "")
 	return ok && b != "" && (strings.HasPrefix(strings.Join(strings.Fields(text), ""), b) || pastePlaceholder.MatchString(box))
+}
+
+// steerGate is open for CLIs with no progress gate of their own.
+func (plainCLI) steerGate(string) bool { return true }
+
+// steerBeforeEscape has no extra pre-check for CLIs whose shared pane check
+// already ran when the message was admitted.
+func (plainCLI) steerBeforeEscape(context.Context, string, string, sendOpts) error { return nil }
+
+// claudeSteerGate waits until Claude has written text or used a tool before Escape may steer its turn.
+func (c claudeCLI) steerGate(id string) bool { return canSteerClaude(c.n, id) }
+
+// agy/cursor work-agent panes run the shared box check again before Escape,
+// as their host prompt check would otherwise only run after the interrupt.
+func (c agyCLI) steerBeforeEscape(ctx context.Context, id, pane string, opts sendOpts) error {
+	return checkPaneOwner(c.n, ctx, pane, c, opts)
+}
+
+func (c cursorCLI) steerBeforeEscape(ctx context.Context, id, pane string, opts sendOpts) error {
+	return checkPaneOwner(c.n, ctx, pane, c, opts)
 }

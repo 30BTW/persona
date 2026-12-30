@@ -1,6 +1,6 @@
 //go:build !windows
 
-package nodekit_test
+package sessionops_test
 
 import (
 	"bufio"

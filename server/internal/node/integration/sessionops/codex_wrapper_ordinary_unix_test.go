@@ -1,6 +1,6 @@
 //go:build !windows
 
-package nodekit_test
+package sessionops_test
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 // and starts under the launch hook. The refusal names the script.
 func TestOrdinaryCodexStartsThroughUnverifiedWrappers(t *testing.T) {
 	pnpm := func(name string) string {
-		body, err := os.ReadFile(filepath.Join("testdata", "codex_wrappers", name))
+		body, err := os.ReadFile(filepath.Join(codexWrapperFixtureDir, name))
 		if err != nil {
 			t.Fatal(err)
 		}

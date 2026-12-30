@@ -21,11 +21,11 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -332,7 +332,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codexWords map
 	}
 	for _, l := range ls {
 		if _, listed := helperRows[l.Name]; !listed {
-			if (canonicalReadonlyUnsupported && nodekit.CodexArgvInvokesBareCodex(words[l.Name])) || nodekit.CodexArgvUsesUnsafeLookup(words[l.Name]) {
+			if (canonicalReadonlyUnsupported && codexwrapper.CodexArgvInvokesBareCodex(words[l.Name])) || codexwrapper.CodexArgvUsesUnsafeLookup(words[l.Name]) {
 				l.ReadonlyUnsupported = true
 			}
 			list = append(list, l)
@@ -400,11 +400,11 @@ func discoveredAgyBin(out string) string {
 
 func discoveredCodexPaths(out string) (bin, script, shellPath string) {
 	body, _ := launcherOutput(out)
-	bin, script = nodekit.DiscoveredCodexPaths(body, bashAliasMark, bashAliases, func(p string) bool {
+	bin, script = codexwrapper.DiscoveredCodexPaths(body, bashAliasMark, bashAliases, func(p string) bool {
 		_, ok := codexScriptWrapper(p)
 		return ok
 	})
-	return bin, script, nodekit.DiscoveredShellPath(body)
+	return bin, script, codexwrapper.DiscoveredShellPath(body)
 }
 
 // codexAliasNames keeps the provenance mergeLaunchers' argv map alone cannot carry:
@@ -480,7 +480,7 @@ func (n *Node) inferLauncher(id string) string {
 // Code's default profile (which every launcher without a directory of its own shares), or no launcher or several
 // name the directory.
 func (n *Node) profileLauncher(id string) string {
-	profile := claudeTranscriptProfile(n.claudeTranscript(id, true))
+	profile := claude.TranscriptProfile(n.claudeTranscript(id, true))
 	if profile == "" || sameScopePath(profile, filepath.Join(n.home, ".claude")) {
 		return ""
 	}

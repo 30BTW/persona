@@ -15,8 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexresume"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -200,7 +200,7 @@ func (n *Node) codexCanonicalBin() string {
 
 func (n *Node) codexLookupPATH() string {
 	loaded, shellPath := mprobe.DefaultDiscovery.CodexLookupInfo()
-	return nodekit.CodexWrapperLookupPath(loaded, shellPath, os.Getenv("PATH"))
+	return codexwrapper.CodexWrapperLookupPath(loaded, shellPath, os.Getenv("PATH"))
 }
 
 func (n *Node) codexCanonicalResumeTarget() (unsafe bool, nativeBin string) {
@@ -208,13 +208,13 @@ func (n *Node) codexCanonicalResumeTarget() (unsafe bool, nativeBin string) {
 	if p == "" || codexdiscovery.IsCLIExecutable(p) {
 		return false, ""
 	}
-	return nodekit.AuditCanonicalCodexResumeTarget(p, n.codexLookupPATH(), n.home, bundledCodexCLI(), codexdiscovery.IsCLIExecutable, codexWrapperProbeFn)
+	return codexwrapper.AuditCanonicalCodexResumeTarget(p, n.codexLookupPATH(), n.home, bundledCodexCLI(), codexdiscovery.IsCLIExecutable, codexWrapperProbeFn)
 }
 
 // codexResumeSafeArgv rewrites bare "codex" in argv to a verified native Codex binary when
 // canonical PATH codex is an unsafe wrapper, preserving leading assignments and trailing args.
 func (n *Node) codexResumeSafeArgv(argv []string) ([]string, error) {
-	return nodekit.CodexResumeSafeArgv(argv, n.codexCanonicalResumeTarget, scriptShown(n.codexCanonicalBin(), n.home))
+	return codexwrapper.CodexResumeSafeArgv(argv, n.codexCanonicalResumeTarget, scriptShown(n.codexCanonicalBin(), n.home))
 }
 
 // codexResumeLauncher is the launcher a thread started outside Persona is resumed with: the caller's when it runs
@@ -236,10 +236,10 @@ func (n *Node) codexResumeLauncher(ctx context.Context, launcher string) string 
 		return "codex"
 	}
 	if found {
-		if nodekit.CodexArgvUsesUnsafeLookup(argv) {
+		if codexwrapper.CodexArgvUsesUnsafeLookup(argv) {
 			return fallback()
 		}
-		path := nodekit.CodexArgvCommandPath(argv)
+		path := codexwrapper.CodexArgvCommandPath(argv)
 		if path == "" && len(argv) == 1 {
 			if sp := mprobe.DefaultDiscovery.ScriptPath(launcher); sp != "" && (argv[0] == sp || launcher == "codex") {
 				path = sp
@@ -248,7 +248,7 @@ func (n *Node) codexResumeLauncher(ctx context.Context, launcher string) string 
 		if path != "" && path != n.bin && !codexdiscovery.IsCLIExecutable(path) {
 			p, err := scriptProbeIn(path, n.home, nil)
 			if err != nil || p.Agent != "codex" || p.EnvUnknown || p.Env["CODEX_HOME"] != "" || codexOnRemote(p.Args) || codexScriptHasRemote(path, n.home) ||
-				!nodekit.CodexWrapperChainSafeForDefaultHome(path, p.Program, n.codexLookupPATH(), n.home, codexdiscovery.IsCLIExecutable, codexWrapperProbeFn) {
+				!codexwrapper.CodexWrapperChainSafeForDefaultHome(path, p.Program, n.codexLookupPATH(), n.home, codexdiscovery.IsCLIExecutable, codexWrapperProbeFn) {
 				return fallback()
 			}
 		}
@@ -257,7 +257,7 @@ func (n *Node) codexResumeLauncher(ctx context.Context, launcher string) string 
 	if picked == "codex" {
 		return fallback()
 	}
-	if found && nodekit.CodexArgvInvokesBareCodex(argv) {
+	if found && codexwrapper.CodexArgvInvokesBareCodex(argv) {
 		if unsafe, nativeBin := n.codexCanonicalResumeTarget(); unsafe && nativeBin == "" {
 			return ""
 		}
@@ -315,7 +315,7 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 		}
 		st.Launcher = n.codexResumeLauncher(ctx, launcher)
 		if st.Launcher == "" {
-			return nodekit.CodexWrapperError(codexResumeRefused, nodekit.CodexWrapperResume, scriptShown(n.codexCanonicalBin(), n.home), "")
+			return codexwrapper.CodexWrapperError(codexResumeRefused, codexwrapper.CodexWrapperResume, scriptShown(n.codexCanonicalBin(), n.home), "")
 		}
 		st.Cwd = metaOf(src.home, path).cwd
 	}

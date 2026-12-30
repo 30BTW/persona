@@ -185,6 +185,7 @@ func agyRuntimeOf(hello runtimeHello, facts runtimeTraits) runtimeAgent {
 	facts.coldCall, facts.readonlySandbox, facts.isolatesVisitors, facts.autoMayBypass = agyRuntimeColdCallTimeout, true, true, true
 	facts.orchestrator, facts.idleCompacts, facts.confirmsModes, facts.plansHere = true, true, true, true
 	facts.mcpAhead, facts.stopMarks, facts.sendNowUnmarks, facts.writeProfile = true, true, true, true
+	facts.companionSteer = true
 	if strings.TrimSpace(hello.CompanionSource) != "" {
 		facts.companionHost = proto.HostAgy
 	}

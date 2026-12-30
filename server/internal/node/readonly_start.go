@@ -9,8 +9,8 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -76,7 +76,7 @@ func (n *Node) codexArgvScriptReadonlyUnsupported(launcher string, argv []string
 	if _, managed := n.managed.Launcher(launcher); managed {
 		return false
 	}
-	return nodekit.CodexArgvScriptReadonlyUnsupported(launcher, nodekit.CodexShimArgv(argv, mprobe.DefaultDiscovery.ScriptPath("codex")), n.bin, codexdiscovery.IsCLIExecutable, codexPathReadonlyUnsupported,
+	return codexwrapper.CodexArgvScriptReadonlyUnsupported(launcher, codexwrapper.CodexShimArgv(argv, mprobe.DefaultDiscovery.ScriptPath("codex")), n.bin, codexdiscovery.IsCLIExecutable, codexPathReadonlyUnsupported,
 		func(p string) (bool, bool, bool, bool) { return codexScriptStaticAudit(p, n.home) },
 		n.codexScriptProgram, mprobe.DefaultDiscovery.ScriptPath(launcher), n.cachedCodexReadonlyUnsupported("codex"), n.codexCanonicalBin())
 }
@@ -101,7 +101,7 @@ func (n *Node) codexReadonlyArgs(launcher string, argv []string, mode string) ([
 	}
 	// Codex 0.167 no longer accepts the thread API's legacy "untrusted" CLI policy.
 	// "never" disallows approval-based escalation out of the read-only sandbox.
-	return append(slices.Clone(nodekit.CodexShimArgv(argv, mprobe.DefaultDiscovery.ScriptPath("codex"))), codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...), nil
+	return append(slices.Clone(codexwrapper.CodexShimArgv(argv, mprobe.DefaultDiscovery.ScriptPath("codex"))), codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...), nil
 }
 
 // codexReadonlyRefusal lists alternatives whose discovered arguments can accept the same read-only constraint.
@@ -129,7 +129,7 @@ func (n *Node) codexReadonlyRefusal(launcher, reason, script string) error {
 	if plain {
 		names = append([]string{"codex"}, names...)
 	}
-	return nodekit.CodexWrapperError("readonly_unsupported", reason, script, strings.Join(names, ","))
+	return codexwrapper.CodexWrapperError("readonly_unsupported", reason, script, strings.Join(names, ","))
 }
 
 // withManagedCodexReadonly reports managed conflicts from the node's catalog without pulling credentials.
@@ -164,4 +164,4 @@ func (n *Node) cachedCodexReadonlyUnsupported(name string) bool {
 	return false
 }
 
-func codexReadonlyConflict(argv []string) bool { return nodekit.CodexReadonlyConflict(argv) }
+func codexReadonlyConflict(argv []string) bool { return codexwrapper.CodexReadonlyConflict(argv) }

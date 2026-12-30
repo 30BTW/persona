@@ -14,11 +14,11 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -64,7 +64,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		env := append(withoutEnv(os.Environ(), envNames(managed)), managed...)
 		respArgs := provider.Args
 		if runtime.GOOS == "windows" {
-			if !nodekit.IsWindowsNativeCodexBin(bin) {
+			if !codexwrapper.IsWindowsNativeCodexBin(bin) {
 				return nil, false, errors.New("model.run: cannot isolate Codex launcher")
 			}
 		} else {
@@ -132,7 +132,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		if bin == "" {
 			bin = agentExecutableOnDisk("codex")
 		}
-		if !nodekit.IsWindowsNativeCodexBin(bin) {
+		if !codexwrapper.IsWindowsNativeCodexBin(bin) {
 			return nil, false, errors.New("model.run: cannot isolate Codex launcher")
 		}
 		launchArgs = launch.Args
@@ -184,12 +184,12 @@ func (n *Node) resolveAuditedCodexRun(launch mprobe.Probe, bin, dir string) (str
 	}
 	if bin == "" {
 		if len(seen) > 0 {
-			bin = nodekit.ResolveNextCodexOnPath(env["PATH"], dir, seen)
+			bin = codexwrapper.ResolveNextCodexOnPath(env["PATH"], dir, seen)
 		} else {
 			bin = cmdrules.ResolveBareExec("codex", env["PATH"], dir)
 		}
 	}
-	finalBin, finalArgs, finalEnv, missing, refused := nodekit.PeelCodexWrapperChain(bin, env["PATH"], dir, n.home, env, launch.Args, seen, codexdiscovery.IsCLIExecutable, codexWrapperProbeFn)
+	finalBin, finalArgs, finalEnv, missing, refused := codexwrapper.PeelCodexWrapperChain(bin, env["PATH"], dir, n.home, env, launch.Args, seen, codexdiscovery.IsCLIExecutable, codexWrapperProbeFn)
 	if missing {
 		return "", nil, nil, errors.New("model.run: Codex executable not found")
 	}
@@ -203,7 +203,7 @@ func (n *Node) codexRunProbe(ctx context.Context, launcher string) (mprobe.Probe
 	if launcher != "codex" || runtime.GOOS == "windows" {
 		return n.launcherProbe(ctx, launcher)
 	}
-	script := nodekit.CodexRunProbeFilePrelude(mprobe.LauncherProbeEnv, mprobe.LauncherProbeShellEnv, mprobe.LauncherProbeMarker) + `function __persona_run { codex "$@"; }
+	script := codexwrapper.CodexRunProbeFilePrelude(mprobe.LauncherProbeEnv, mprobe.LauncherProbeShellEnv, mprobe.LauncherProbeMarker) + `function __persona_run { codex "$@"; }
 if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then
   functions[__persona_run]=$functions[codex]
 fi

@@ -336,3 +336,48 @@ func TestEffortPickerIsClosedWithOneEsc(t *testing.T) {
 		t.Fatalf("pressed %v, typed %v", got, h.typedMethods("agent.prompt"))
 	}
 }
+
+// A non-Claude plain CLI pane still refuses /rename while a script question is waiting, even when the screen shows no
+// numbered chooser: plainCLI.paneReady must share the pre-type dialog wait check with Claude.
+func TestPlainRenameRefusedWhileAQuestionWaits(t *testing.T) {
+	const cursorID = "cursor-w1-p1"
+	n := startNodeWith(t, nil, map[string]any{cursorID: map[string]any{"pane": pane}})
+	h := n.listenTerminal()
+	cwd := filepath.Join(os.Getenv("HOME"), "proj")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.setScreen("ready\n", "ready\n")
+	h.mu.Lock()
+	h.agentKind, h.agentStatus, h.agentID, h.agentCwd = "cursor", proto.StatusIdle, cursorID, cwd
+	h.mu.Unlock()
+	n.configure()
+	n.untilRow("the Cursor session in its pane", cursorID, func(row proto.Session) bool {
+		return row.PaneID == pane && row.Agent == "cursor"
+	})
+	asked, over := make(chan struct{}), make(chan struct{})
+	n.mu.Lock()
+	n.asked = func(method string) {
+		if method == "interaction.create" {
+			close(asked)
+			<-over
+		}
+	}
+	n.mu.Unlock()
+	ctx, cancel := context.WithCancel(n.ctx)
+	t.Cleanup(func() { cancel(); close(over) })
+	input, _ := json.Marshal(nodeclient.AskRequest{Question: "Approve deploy?", Cwd: cwd})
+	go func() {
+		_, _ = nodeclient.DialAt(ctx, filepath.Join(filepath.Dir(n.socket), "hook.sock"),
+			nodeclient.Request{Kind: "ask", Input: input, Pane: pane, Attempt: nodeclient.NewAttempt()})
+	}()
+	select {
+	case <-asked:
+	case <-time.After(patience):
+		t.Fatal("the script ask did not reach the manager")
+	}
+	got := n.ask("session.rename", cursorID, map[string]any{"title": "New name"})
+	if got.code != "dialog_open" || !strings.Contains(got.data, `"delivered":"none"`) || len(h.got()) != 0 {
+		t.Fatalf("answered %+v, the terminal got %v", got, h.got())
+	}
+}

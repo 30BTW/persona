@@ -5,7 +5,6 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 var suggestReads = []time.Duration{0, 2 * time.Second, 5 * time.Second, 10 * time.Second}
@@ -79,30 +78,4 @@ func (n *Node) maybeSampleCodexAssistant(p *nodeassistant.Process, c *nodeassist
 		return
 	}
 	n.listPolicy.Suggestions().StartCodexSample(p.ID(), c, threadID, turnID, c.MarkSampleUnsupported, p.CodexSampleIdle, n)
-}
-
-func (c *codexRemote) maybeSampleThread(t remoteThread, turnID string, turnOK bool) {
-	if !turnOK || t.id == "" || t.publicID == "" || turnID == "" || t.parent != "" || t.archived || t.provisional || !t.joined || t.plan != nil {
-		return
-	}
-	c.mu.Lock()
-	wire, unsupported, hasAsk := c.wire, c.sampleUnsupported, false
-	for _, a := range c.asks {
-		if a.thread == t.id {
-			hasAsk = true
-			break
-		}
-	}
-	c.mu.Unlock()
-	if wire == nil || unsupported || hasAsk {
-		return
-	}
-	c.n.listPolicy.Suggestions().StartCodexSample(t.publicID, wire, t.id, turnID,
-		func() { c.mu.Lock(); c.sampleUnsupported = true; c.mu.Unlock() },
-		func() bool {
-			c.mu.Lock()
-			cur, ok := c.threads[t.id]
-			c.mu.Unlock()
-			return ok && cur.turn == "" && cur.ended == turnID && cur.status != proto.StatusWorking && cur.status != proto.StatusBlocked && cur.failure == "" && !cur.interrupted && cur.plan == nil
-		}, c.n)
 }

@@ -261,7 +261,7 @@ func TestSteerClaudeAgent(t *testing.T) {
 	}
 	t.Run("outside", func(t *testing.T) {
 		env := newOwnerTmuxTestNode(t, "busy", empty, empty, false, false)
-		if !env.n.canSteerClaude(sidA) {
+		if !canSteerClaude(env.n, sidA) {
 			t.Fatal("expected an open turn with a reply before the screen check")
 		}
 		env.pane.unconfirmed = "new unanswered prompt" // arrives while checking the screen

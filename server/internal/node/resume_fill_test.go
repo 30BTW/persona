@@ -62,7 +62,7 @@ func TestResumeLauncherFromTheTranscriptsProfile(t *testing.T) {
 		inProfile = "bbbbbbbb-0000-0000-0000-000000000002"
 		inDefault = "aaaaaaaa-0000-0000-0000-000000000001"
 	)
-	if p := n.claudeTranscript(inProfile, true); claudeTranscriptProfile(p) != profile {
+	if p := n.claudeTranscript(inProfile, true); claude.TranscriptProfile(p) != profile {
 		t.Fatalf("the profile's transcript is at %q", p)
 	}
 	work := proto.Launcher{Name: "claude-work", BaseURL: "https://gw.example.com", Model: "m", ConfigDir: profile}

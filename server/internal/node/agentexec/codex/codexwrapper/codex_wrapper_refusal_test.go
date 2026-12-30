@@ -1,6 +1,6 @@
 //go:build !windows
 
-package nodekit
+package codexwrapper
 
 import (
 	"os"

@@ -6,8 +6,8 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 // nativeModelRunCodexCommand uses argv, a working directory and file stdin, with no PowerShell or Bash prerequisite.
@@ -18,7 +18,7 @@ func (n *Node) nativeModelRunCodexCommand(ctx context.Context, launcher string, 
 	if !ok {
 		return nil, false, nil
 	}
-	if codexReadonlyConflict(nodekit.CodexArgvSkipAssignments(words)) {
+	if codexReadonlyConflict(codexwrapper.CodexArgvSkipAssignments(words)) {
 		return nil, true, errors.New("model.run: cannot isolate Codex launcher")
 	}
 	spec, handled, err := modelpool.BuildNativeCodexSpec(words, args, os.Environ(), agentExecutableOnDisk)

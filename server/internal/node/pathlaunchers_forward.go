@@ -3,7 +3,7 @@ package node
 import (
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexwrapper"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
@@ -19,7 +19,7 @@ func forwardedClaudeWrapper(path, head, home string) (wrapper, bool) {
 // forwardedWrapper reads a thin exec wrapper and one helper with fixed arguments for Claude
 // or Codex. The helper and its setup commands are never run.
 func forwardedWrapper(path, head, home string) (wrapper, bool) {
-	agent, program, helperPath, settings, env, args, envUnknown, _, ok := nodekit.ParseForwardedWrapper(
+	agent, program, helperPath, settings, env, args, envUnknown, _, ok := codexwrapper.ParseForwardedWrapper(
 		path, head, home, scriptHead, settingsArg, scriptMaxSize, scriptHeadSize,
 	)
 	if !ok {

@@ -93,6 +93,7 @@ type runtimeTraits struct {
 	autoMayBypass    bool          // a start in auto mode may run in bypass instead, and says so
 	localStore       bool          // it starts in this computer's directories and lists the conversations its CLI keeps here
 	companionHost    string        // the start host it serves beside its own runtime id
+	companionSteer   bool          // the companion owns the active prompt: a follow-up steers natively without an interrupt
 	orchestrator     bool          // it takes an Orchestrator model
 	idleCompacts     bool          // the node has it compact an idle session before the next message
 	confirmsModes    bool          // it answers a mode change with the mode the session is in, which the node keeps
