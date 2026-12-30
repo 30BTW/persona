@@ -1,31 +1,49 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 type refusedWaitHub struct {
 	*waitUntilIntegrationHub
-	waking  chan struct{}
-	release chan struct{}
-	notices []string
-	fail    bool
+	inFlight chan string
+	confirm  chan struct{}
+	waking   chan struct{}
+	release  chan struct{}
+	notices  []string
+	landed   []proto.Item
+	fail     bool
 }
 
 func (h *refusedWaitHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
 	switch p.Method {
 	case assistantwire.DeviceSessionItems:
-		return json.RawMessage(`{"items":[]}`), nil
+		raw, _ := json.Marshal(p.Params)
+		var page struct {
+			Session string `json:"session_id"`
+		}
+		if json.Unmarshal(raw, &page) != nil || page.Session != "lead0001" {
+			return json.RawMessage(`{"items":[]}`), nil
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return json.Marshal(map[string]any{"items": h.landed})
 	case assistantwire.DeviceSessionSend, assistantwire.DeviceSessionSendOnce, assistantwire.DeviceAssistantSend:
 		raw, _ := json.Marshal(p.Params)
 		var m struct {
@@ -38,12 +56,22 @@ func (h *refusedWaitHub) DeviceCall(ctx context.Context, p assistant.DeviceCall)
 			<-h.release
 			return nil, &rpc.Error{Code: "not_running", Message: "the agent already exited", Data: json.RawMessage(`{"reason":"agent_exited"}`)}
 		}
+		if h.inFlight != nil && !h.fail {
+			select {
+			case h.inFlight <- m.Text:
+				<-h.confirm
+			default:
+			}
+		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.notices = append(h.notices, m.Text)
 		if h.fail {
 			h.fail = false
 			return nil, errors.New("temporary delivery failure")
+		}
+		if h.inFlight != nil && len(h.landed) == 0 {
+			h.landed = append(h.landed, proto.Item{ID: "reminder", Role: "user", Kind: proto.KindText, Text: m.Text, TS: time.Now().UTC()})
 		}
 		return json.RawMessage(`{"ok":true,"queued":true,"queued_durable":true}`), nil
 	}
@@ -77,6 +105,11 @@ func auditRefusedWake(t *testing.T, outcome, order string) {
 	old := &reviews[len(reviews)-1]
 	old.Until = time.Now().Add(-time.Minute)
 	old.AgentWait.Outcome = outcome
+	resend := strings.HasPrefix(order, "flight-resend")
+	if resend {
+		old.Until = time.Now().Add(-2 * time.Hour)
+		old.DueAt = old.Until
+	}
 	late := strings.HasPrefix(order, "late-")
 	if late {
 		old.Until, old.AgentWait.Outcome = time.Now().Add(10*time.Second), ""
@@ -86,6 +119,13 @@ func auditRefusedWake(t *testing.T, outcome, order string) {
 		t.Fatal(err)
 	}
 	h := &refusedWaitHub{waitUntilIntegrationHub: hub, waking: make(chan struct{}), release: make(chan struct{}), fail: order == "retry" || order == "queued"}
+	flight := strings.TrimPrefix(order, "flight-")
+	var queued bool
+	if flight != order {
+		h.inFlight, h.confirm = make(chan string, 1), make(chan struct{})
+		queued = flight != "direct" && flight != "direct-restart" && flight != "retry" && flight != "parked"
+		h.fail = queued
+	}
 	start := func() func() {
 		s = newService(assistant.Options{Hub: h, Devices: &refusedWaitDevices{newWaitUntilDevices(hub), h}, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
 		ctx, cancel := context.WithCancel(t.Context())
@@ -125,6 +165,34 @@ func auditRefusedWake(t *testing.T, outcome, order string) {
 			t.Error("expected queued ordinary reminder")
 		}
 	}
+	withReason := flight == "legacy" || flight == "resend-reason"
+	if h.inFlight != nil {
+		advanceWaitClock(3 * time.Second)
+		if queued && len(h.notices) != 1 {
+			t.Error("missing failed first attempt")
+		}
+		if withReason {
+			close(h.release)
+			synctest.Wait()
+		}
+		if queued {
+			advanceWaitClock(35 * time.Second)
+		}
+		p := firstWaitReview(t, st, id)
+		t.Logf("during send told=%t delivered=%t", !p.DueAt.IsZero(), !p.DueDeliveredAt.IsZero())
+		var text string
+		select {
+		case text = <-h.inFlight:
+		default:
+		}
+		if withReason {
+			if !strings.Contains(text, "parked_due") || !strings.Contains(text, "already exited") || !p.DueDeliveredAt.IsZero() || p.DueAt.IsZero() {
+				t.Error("expected a retry carrying the refusal in flight")
+			}
+		} else if !strings.Contains(text, "parked_due") || strings.Contains(text, "already exited") || !p.DueDeliveredAt.IsZero() || queued != !p.DueAt.IsZero() {
+			t.Error("expected generic reminder in flight")
+		}
+	}
 	var dueAt time.Time
 	if late {
 		p := firstWaitReview(t, st, id)
@@ -137,7 +205,9 @@ func auditRefusedWake(t *testing.T, outcome, order string) {
 	if order == "late-retry" {
 		h.fail = true
 	}
-	close(h.release)
+	if !withReason {
+		close(h.release)
+	}
 	synctest.Wait()
 	row, _ = readStoredSupervision(t, st, id)
 	if err := json.Unmarshal(row.Reviews, &reviews); err != nil {
@@ -145,6 +215,64 @@ func auditRefusedWake(t *testing.T, outcome, order string) {
 	}
 	if reviews[0].AgentWait == nil || !reviews[0].AgentWait.Fallback || !strings.Contains(reviews[0].AgentWait.LastError, "already exited") {
 		t.Fatal("no fallback")
+	}
+	if h.inFlight != nil {
+		want := 1
+		var snapshot *waitUntilIntegrationStore
+		switch flight {
+		case "parked":
+			repark()
+			want = 0
+		case "retry":
+			h.fail = true
+		case "direct-restart", "restart", "accepted", "cancelled", "rework",
+			"legacy", "fingerprint", "resend-reason", "resend-generic", "resend-complete":
+			// Save the durable state while the relay is in flight. The replacement
+			// manager cannot see any subsequent writes from the original process.
+			snapshot = newWaitUntilIntegrationStore()
+			for key, raw := range st.RawPrefix("") {
+				snapshot.SetRaw(key, raw)
+			}
+			snapshot.todos, snapshot.agents = maps.Clone(st.todos), slices.Clone(st.agents)
+			switch {
+			case resend:
+				if reviews[0].DueResends != 1 {
+					t.Error("expected the first hourly resend")
+				}
+				reviews[0].DueDeliveredAt = reviews[0].Until
+				reviews[0].AgentWait.RefusalPending = flight != "resend-complete"
+				row.Reviews, _ = json.Marshal(reviews)
+				if flight == "resend-complete" {
+					want = 0
+				}
+			case flight == "legacy" || flight == "fingerprint":
+				checkWaitSignal(t, snapshot, reviews[0].Reason, flight == "legacy")
+			case !strings.HasSuffix(flight, "restart"):
+				row.State = flight
+				reviews = append(reviews, assistant.TaskReview{Verdict: flight, At: time.Now()})
+				row.Reviews, _ = json.Marshal(reviews)
+				want = 0
+			}
+			snapshot.sups[id] = row
+		}
+		close(h.confirm)
+		synctest.Wait()
+		if snapshot != nil {
+			stop()
+			st = snapshot
+			stop = start()
+			synctest.Wait()
+		}
+		advanceWaitClock(45 * time.Second)
+		checkWaitNotices(t, h, want)
+		if want == 1 {
+			stop()
+			stop = start()
+			synctest.Wait()
+			advanceWaitClock(35 * time.Second)
+			checkWaitNotices(t, h, 1)
+		}
+		return
 	}
 	if outcome == "hit" && order != "during" && row.State != "pending_review" {
 		t.Fatalf("current hit did not request review: %s", row.State)
@@ -384,4 +512,73 @@ func TestWaitSupplementSuperseded(t *testing.T) {
 func TestWaitSupplementSchedule(t *testing.T) {
 	roundTimings(t)
 	synctest.Test(t, func(t *testing.T) { auditRefusedWake(t, "timeout", "late-schedule") })
+}
+
+func TestWaitRefusalInFlight(t *testing.T) {
+	roundTimings(t)
+	for _, stage := range []string{"direct", "queued", "retry", "direct-restart", "restart", "parked", "accepted", "cancelled", "rework"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { auditRefusedWake(t, "timeout", "flight-"+stage) })
+		})
+	}
+}
+
+func checkWaitSignal(t *testing.T, st *waitUntilIntegrationStore, reason string, legacy bool) {
+	t.Helper()
+	raw, _ := st.Raw("assistant.relay")
+	var relay struct {
+		Queue map[string][]struct{ Signals string }
+	}
+	if json.Unmarshal(raw, &relay) != nil || len(relay.Queue["lead0001"]) != 1 {
+		t.Error("missing queued reminder")
+		return
+	}
+	encoded := relay.Queue["lead0001"][0].Signals
+	var signals []map[string]any
+	if json.Unmarshal([]byte(encoded), &signals) != nil || len(signals) != 1 || signals[0]["Kind"] != "parked_due" {
+		t.Error("missing parked signal")
+		return
+	}
+	g := signals[0]
+	if legacy {
+		// Older managers stored the park reason even when the body already showed the refusal.
+		delete(g, "rendered_detail")
+		g["Detail"] = reason
+		before, _ := json.Marshal(encoded)
+		after, _ := json.Marshal(supervisequeue.EncodeSignals(signals))
+		if !bytes.Contains(raw, before) || bytes.Contains(after, []byte("rendered_detail")) {
+			t.Error("failed to reconstruct the legacy signal")
+		}
+		st.SetRaw("assistant.relay", bytes.Replace(raw, before, after, 1))
+		return
+	}
+	if g["rendered_detail"] != "" {
+		t.Error("generic reminder must record an explicit empty detail")
+	}
+	fingerprint := func(detail string) string {
+		_, hash := supervisequeue.AgentFingerprint(prompts.SuperviseEntry{}, g["Todo"].(string), "", "", "parked_due", "", "", "", detail, g["Key"].(string), "", true, false)
+		return hash
+	}
+	if detail, _ := g["Detail"].(string); fingerprint(detail) != fingerprint(reason) || fingerprint(detail) == fingerprint(reason+" changed") {
+		t.Errorf("saved detail %q changed the no-answer fingerprint for %q", detail, reason)
+	}
+}
+
+func TestWaitReceiptFingerprint(t *testing.T) {
+	roundTimings(t)
+	synctest.Test(t, func(t *testing.T) { auditRefusedWake(t, "timeout", "flight-fingerprint") })
+}
+
+func TestWaitLegacyReceipt(t *testing.T) {
+	roundTimings(t)
+	synctest.Test(t, func(t *testing.T) { auditRefusedWake(t, "timeout", "flight-legacy") })
+}
+
+func TestWaitResendReceipt(t *testing.T) {
+	roundTimings(t)
+	for _, stage := range []string{"reason", "generic", "complete"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { auditRefusedWake(t, "timeout", "flight-resend-"+stage) })
+		})
+	}
 }

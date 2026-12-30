@@ -189,18 +189,12 @@ func parkedAnswerForPolicy(id string, p Parked, loc *time.Location, modelLed boo
 // (kept on the review once one did: parkedDueTold): the signal that hands it back. Its key names the park, so the
 // watch raising it again every tick tells it once.
 func parkedDueSignal(t Todo, now time.Time) (superviseSignal, bool) {
-	v := t.Supervision
-	if v == nil || t.DoneAt != nil {
-		return superviseSignal{}, false
-	}
-	r := v.parking()
-	if r == nil || r.Handoff != nil || r.WaitingOn == parkCoveredBy || !currentUndispatchedPark(t, r) || now.Before(r.Until) {
+	r := todoParking(t)
+	if t.DoneAt != nil || r == nil || r.Handoff != nil || r.WaitingOn == parkCoveredBy || !currentUndispatchedPark(t, r) || now.Before(r.Until) {
 		// A covered-by park ends when the covering task reaches a terminal state (todo_covered_by.go), not on a clock.
 		return superviseSignal{}, false
 	}
-	// Told already: a reminder the supervisor did not act on (no task_review since, the park is still this one) comes
-	// again after parkedDueResendAfter, at most maxParkedDueResends times. A supervision turn that ended on a model API
-	// error (a 429) writes no review, so such a turn does not count as handled.
+	// Only ordinary reminder receipts advance the bounded resend schedule for an unanswered park.
 	if !r.DueAt.IsZero() && (r.DueResends >= maxParkedDueResends || now.Before(laterTime(r.DueAt, r.Until).Add(parkedDueResendAfter))) {
 		return superviseSignal{}, false
 	}

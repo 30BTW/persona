@@ -2,6 +2,7 @@ package parkwatch
 
 import (
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -41,4 +42,25 @@ func WaitForDecision(on string) bool {
 // limit (a PR event, a recorded PR event, a merge review or a person reply).
 func ReminderOnly(kind, preEvent string) bool {
 	return kind == "pr_event" || preEvent != "" || kind == "merge_review" || kind == "person_reply"
+}
+
+// ConfirmReminder preserves the first receipt time. Only that receipt can create
+// a follow-up, but any resend carrying the refusal can satisfy one. Older queues
+// lack rendering evidence and must not change the pending flag.
+func ConfirmReminder(deliveredAt *time.Time, now time.Time, pending *bool, rendered *string, refusal string) bool {
+	first := deliveredAt.IsZero()
+	if first {
+		*deliveredAt = now
+	}
+	if pending != nil && rendered != nil {
+		if strings.Contains(*rendered, refusal) {
+			changed := *pending
+			*pending = false
+			return first || changed
+		}
+		if first {
+			*pending = true
+		}
+	}
+	return first
 }

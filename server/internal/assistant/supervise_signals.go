@@ -188,9 +188,10 @@ type superviseSignal struct {
 	Remedying          bool
 	InterruptAttempted bool `json:"interrupt_attempted,omitempty"`
 	// Failed-start event or stop reservation, independent of queue position.
-	Generation  time.Time `json:"generation,omitzero"`
-	failedClaim string
-	Detail, Ask string
+	Generation     time.Time `json:"generation,omitzero"`
+	failedClaim    string
+	Detail, Ask    string
+	RenderedDetail *string `json:"rendered_detail,omitempty"`
 	// AgentSendIncomplete records whether any target settled without a reply.
 	AgentSendIncomplete        bool                        `json:"agent_send_incomplete,omitempty"`
 	AgentSendTargets           []agentwait.ReplyWakeTarget `json:"agent_send_targets,omitempty"`
