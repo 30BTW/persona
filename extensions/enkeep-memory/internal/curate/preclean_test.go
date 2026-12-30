@@ -396,7 +396,7 @@ func TestV05S3AuthorityStratificationAndMetaDevIsolation(t *testing.T) {
 			t.Errorf("SessionDispatchedTask facet %s: rej = %q, want %q", facet, r.rej, obsFacetNotAllowed)
 		}
 	}
-	// Direct non-relayed user correction in SessionDispatchedTask is still allowed into Interaction.
+	// Correction-like wording in dispatch evidence cannot establish a personal preference.
 	rDispInt := c.checkObservation(wDisp, uDisp, nil, triage.TierOwn, schema.Observation{
 		Facet: string(entry.Interaction), Type: "correction", Text: "不要跳过检查门窗直接出门",
 		Situation: "准备出门", Choice: "先检查门窗再出门", Rejected: "跳过检查直接出门",
@@ -404,8 +404,8 @@ func TestV05S3AuthorityStratificationAndMetaDevIsolation(t *testing.T) {
 		Evidence: []schema.Evidence{{N: 2, Quote: "别再跳过检查直接出门"}},
 		Impact:   schema.ObsImpact{Moment: "dispatch", Action: "出门前必须检查门窗", Object: "出门检查"},
 	})
-	if rDispInt.rej != "" {
-		t.Errorf("SessionDispatchedTask direct correction into Interaction should pass, got %q", rDispInt.rej)
+	if rDispInt.rej != obsFacetNotAllowed {
+		t.Errorf("dispatch evidence admitted to interaction: %q", rDispInt.rej)
 	}
 
 	// 3. SessionMetaDev (editing prompts/SKILL.md with >=3 tool calls) blocks software-spec bleed.

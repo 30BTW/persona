@@ -13,6 +13,7 @@ import (
 // the same chat-day is digested again only when the prompt actually changed (and raw answers stay comparable).
 const (
 	TriagePrompt = "triage/2"
+	// DailyPrompt daily/25 requires visible arguments for retry advice.
 	// DailyPrompt daily/24 adds the three workflow kinds, coarse task types,
 	// ordered steps, anti-patterns and completion criteria, and states the
 	// dual-track citation and coding-agent direct-demonstration rules.
@@ -27,7 +28,7 @@ const (
 	// the main behavior (empty scope -> global default); the transitional
 	// entry.ScopeDefaulted marker records that default for daily/21+ answers. daily/20
 	// answers stay readable and replayable with their own version (DailyAtLeast).
-	DailyPrompt  = "daily/24"
+	DailyPrompt  = "daily/25"
 	WeeklyPrompt = "weekly/2"
 	// MemoryPrompt memory/4 refreshes illustrative examples in the prompt with neutral ones; the rules are unchanged.
 	// MemoryPrompt memory/3 rewords the example pair in the profile section with neutral ones.

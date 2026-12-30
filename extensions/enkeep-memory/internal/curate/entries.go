@@ -122,7 +122,7 @@ func overlapTwin(s *store.State, e *entry.Entry) *entry.Entry {
 		sameQuote := len(quotes) > 0 && slices.ContainsFunc(oEv, func(x entry.Evidence) bool {
 			return quotes[quoteEventKey(x.Day, x.Ref, s.QuoteOf(x))]
 		})
-		if !sameLine && !sameQuote {
+		if (!sameLine && !sameQuote) || entry.ToolErrorKey(o) != "" {
 			continue
 		}
 		if norm.Jaccard(o.Text, e.Text) >= overlapSame || (sameQuote && norm.Q(o.Choice) != "" && norm.Q(o.Choice) == norm.Q(e.Choice)) {
@@ -297,7 +297,7 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 	if tombstoned(s, e.Facet, e.Text, e.Person) {
 		return ""
 	}
-	if blockedUntrustedAgentAuthority(s, e) {
+	if s.SecondaryObservation(e) || blockedUntrustedAgentAuthority(s, e) {
 		return ""
 	}
 	// Pre-ingest credential guard: never persist a raw credential inside an inline quote.
@@ -330,6 +330,10 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 		e.Clock = entry.ClockOf(e)
 	}
 	id := EntryID(e.Facet, e.Grain, e.Text, e.Person)
+	diagnosticKey := entry.ToolErrorKey(e)
+	if diagnosticKey != "" {
+		id = "t-" + diagnosticKey
+	}
 	// Check un-drained LiveDelta tombstones BEFORE creating or incrementing an entry so
 	// concurrent mark_wrong events arriving while Daily/Weekly runs never get resurrected.
 	if checkLiveDelta && c.isTombstonedByLiveDelta(e, id) {
@@ -372,7 +376,11 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 		c.recordObservedForClaimsReread(id, e.Evidence)
 		return id
 	}
-	if old := overlapTwin(s, e); old != nil {
+	var twin *entry.Entry
+	if diagnosticKey == "" {
+		twin = overlapTwin(s, e)
+	}
+	if old := twin; old != nil {
 		if checkLiveDelta && c.isTombstonedByLiveDelta(old, old.ID) {
 			return ""
 		}
@@ -385,6 +393,9 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 		return old.ID
 	}
 	e.ID = id
+	if e.Status == entry.Stable && s.NeedsCorroboration(e, len(HistoryFreeOccurrences(e))) {
+		e.Status = entry.Candidate
+	}
 	if e.Status == "" {
 		e.Status = entry.Candidate
 		// Only T0 user-sovereign origins (SelfReport / FromOnboarding) start Stable; S6 assistant_note starts Candidate.

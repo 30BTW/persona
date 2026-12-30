@@ -118,6 +118,9 @@ func (c *Curator) ingestRules(w *verify.Window, u *Unit, tier string, rs []schem
 	}
 	for _, r := range rs {
 		rej, own, flags := c.ruleCheck(w, r, tier, hasAI)
+		if rej == "" && c.secondaryOwnerEvidence(w, u, own) {
+			rej = obsFacetNotAllowed
+		}
 		if rej != "" {
 			c.reject(done, "rule", rej, r.Text, u.Day)
 			run.Counts["rule_rejected"]++

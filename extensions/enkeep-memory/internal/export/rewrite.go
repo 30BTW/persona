@@ -312,6 +312,9 @@ func (c *compiler) applyExportBatch(out map[string]string, idx int, part []want,
 // does not hold them back, the other checks do.
 func (c *compiler) checkFor(e *entry.Entry, text string) []string {
 	why := Check(text, c.o.Lang)
+	if e.Facet == entry.Tools && !slices.Contains(e.Flags, entry.FlagVerifiedUnchangedRetry) && entry.RetryInstruction(text) {
+		why = append(why, "unverified_retry")
+	}
 	own := e.Origin == entry.FromOnboarding || e.Origin == entry.SelfReport || (e.User != nil && e.User.Text != "")
 	if own && strings.TrimSpace(text) == strings.TrimSpace(e.Shown()) {
 		kept := why[:0]

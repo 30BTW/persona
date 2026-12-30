@@ -173,6 +173,9 @@ func Settle(s *store.State, e *entry.Entry, t Tally, today string) (d Decision, 
 		}
 	}
 
+	if s.SecondaryObservation(e) || s.NeedsCorroboration(e, len(t.For)) {
+		return Decision{entry.Candidate, "awaiting independent primary evidence"}, false
+	}
 	if e.Origin == entry.Seed {
 		// A seed: user-confirmed trust-level seeds take effect immediately while legacy
 		// seeds (empty TrustLevel) wait for seedMinDays corroboration.
@@ -328,6 +331,9 @@ func settleScopedAfterTime(s *store.State, e *entry.Entry, t Tally, today string
 	}
 
 	confirmed := e.Pinned || userConfirmed(e)
+	if s.SecondaryObservation(e) || s.NeedsCorroboration(e, len(t.For)) {
+		return Decision{entry.Candidate, "awaiting independent primary evidence"}, false
+	}
 	if e.Origin == entry.Seed {
 		if strings.EqualFold(strings.TrimSpace(e.TrustLevel), entry.SeedTrustUserConfirmed) {
 			return Decision{entry.Stable, "user-confirmed seed"}, false

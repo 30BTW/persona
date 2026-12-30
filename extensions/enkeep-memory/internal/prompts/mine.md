@@ -3,6 +3,10 @@ that pointed here, the words around it (the user's and the agent's, with their s
 tool call with its seq, tool, input and result (cut short), and whether the result was an error. Credentials have
 been replaced with [secret].
 
+A later success does not establish why a tool failed. Only describe an unchanged retry if the failed and
+successful calls to the same tool have identical, fully visible inputs. A folded, redacted, truncated or
+missing input cannot establish this. A count on a failure groups matching diagnostics within this stretch.
+
 Write down only what the AI should know the next time it does similar work, as entries:
 
 - facet "tools": how the AI works with a machine, tool, runtime, model, service or gateway. kind is one of

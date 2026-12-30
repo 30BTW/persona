@@ -838,7 +838,7 @@ func (c *Curator) applySettleDecision(g *settleSlotGroup, d settle.Decision, day
 				continue
 			}
 			recTarget := target
-			if c.St.S.EntryAllHistoryEvidence(e) {
+			if c.St.S.EntryAllHistoryEvidence(e) || c.St.S.SecondaryObservation(e) || c.St.S.NeedsCorroboration(e, 0) {
 				recTarget = entry.Candidate
 			}
 			if e.Status == recTarget {

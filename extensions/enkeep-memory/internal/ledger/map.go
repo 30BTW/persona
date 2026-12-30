@@ -1000,6 +1000,9 @@ func mapCandidatesWithPolicy(st *store.State, s *State, maxCands int, pol Policy
 		if !isLedgerEligibleEntry(e) {
 			continue
 		}
+		if !entry.IsAssistantNote(e.Origin) && st.SecondaryObservation(e) {
+			continue
+		}
 		out = append(out, e)
 	}
 	violWeight := func(e *entry.Entry) int {

@@ -197,6 +197,7 @@ runtime, model, gateway, service, … object: its name. choice: the way to do it
 got around. exception: what it must not be used for. Secrets: never write a password, token, key, connection string or
 any credential into any field, not even partly; write only which script, alias, environment variable name or
 secret store holds it.
+Folded, missing or truncated arguments cannot support advice to retry a rejected call unchanged.
 An entry here is always something the AI does differently with the object: an approach, a pitfall with its way
 round, or a boundary. A way to get round a service's content moderation, account checks, rate limits, anti-abuse or
 security controls is never an approach or a fix, whoever used it: at most write the boundary (what not to trigger,

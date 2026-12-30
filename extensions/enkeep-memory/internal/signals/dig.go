@@ -395,12 +395,17 @@ func decide(ctx context.Context, o *Options, s *session, hs []hit, multiple ...b
 }
 
 type call struct {
-	Seq       int    `json:"seq"` // the call's
-	Tool      string `json:"tool"`
-	Input     string `json:"input"`
-	ResultSeq int    `json:"result_seq,omitempty"` // the result's: quote a result with this seq
-	Result    string `json:"result"`
-	Error     bool   `json:"error"`
+	Seq                int    `json:"seq"` // the call's
+	Tool               string `json:"tool"`
+	Input              string `json:"input"`
+	InputHidden        bool   `json:"input_incomplete,omitempty"`
+	Count              int    `json:"count,omitempty"`
+	errorKey           string
+	verifiedRetry      bool
+	unknownRetryInputs bool
+	ResultSeq          int    `json:"result_seq,omitempty"` // the result's: quote a result with this seq
+	Result             string `json:"result"`
+	Error              bool   `json:"error"`
 }
 
 // calls pairs a segment's tool calls with their results by Call ID when present, in order, cut short and with
@@ -412,7 +417,9 @@ func calls(items []hubapi.Item) []call {
 	for _, it := range items {
 		switch it.Kind {
 		case kToolUse:
-			out = append(out, call{Seq: it.Seq, Tool: it.Tool, Input: verify.Redact(cut(it.Text, 600))})
+			input := verify.Redact(cut(it.Text, 600))
+			out = append(out, call{Seq: it.Seq, Tool: it.Tool, Input: input,
+				InputHidden: it.Cut || input != strings.TrimSpace(it.Text) || incompleteInput(input)})
 			open = len(out) - 1
 			if it.Call != "" {
 				byCall[it.Call] = open
@@ -424,25 +431,28 @@ func calls(items []hubapi.Item) []call {
 			}
 			i := open
 			if it.Call != "" {
-				if matched, ok := byCall[it.Call]; ok {
+				matched, ok := byCall[it.Call]
+				if ok {
 					i = matched
+				} else {
+					i = -1
 				}
 			}
-			if i >= 0 && out[i].Result == "" {
+			if i >= 0 && out[i].ResultSeq == 0 {
 				out[i].Result, out[i].Error, out[i].ResultSeq = verify.Redact(cut(it.Text, n)), it.Err, it.Seq
 				if open == i {
 					open = -1
 				}
 			} else {
-				out = append(out, call{Seq: it.Seq, ResultSeq: it.Seq, Tool: it.Tool, Result: verify.Redact(cut(it.Text, n)), Error: it.Err})
+				out = append(out, call{Seq: it.Seq, ResultSeq: it.Seq, Tool: it.Tool, Result: verify.Redact(cut(it.Text, n)), InputHidden: true, Error: it.Err})
+				i = len(out) - 1
 			}
-		}
-	}
-	size := 0
-	for i, c := range out {
-		size += len(c.Input) + len(c.Result) + 40
-		if size > segmentBudget {
-			return out[:i]
+			if out[i].Tool == "" {
+				out[i].Tool = it.Tool
+			}
+			if it.Err && out[i].Tool != "" {
+				out[i].errorKey = toolErrorKey(out[i].Tool, it.Text)
+			}
 		}
 	}
 	return out
@@ -462,6 +472,10 @@ type mined struct {
 	Seq       int          `json:"seq"`
 	Quote     string       `json:"quote"`
 	Impact    entry.Impact `json:"impact"`
+
+	// Derived from the calls shown to the model.
+	toolErrorKey   string
+	unchangedRetry bool
 }
 
 // minedAnswer is what a dig's stretch was and what the model said it teaches.
@@ -531,7 +545,8 @@ func ask(ctx context.Context, o *Options, s *session, h hit, rec *entry.Dig, mul
 		Title    string     `json:"session_title"`
 		Words    []pageLine `json:"words"`
 		Calls    []call     `json:"calls"`
-	}{Language: o.Lang, UserWord: norm.UserWord(o.Lang), Signal: h.Signal, Hit: h.What, Title: s.Title, Words: ctxLines, Calls: cs}
+	}{Language: o.Lang, UserWord: norm.UserWord(o.Lang), Signal: h.Signal, Hit: h.What, Title: s.Title, Words: ctxLines, Calls: groupErrors(cs)}
+	bySeq := shownCallEvidence(cs, in.Calls)
 	user, _ := json.Marshal(in)
 	resp, err := o.Model.Complete(ctx, model.Request{Step: "signals_mine", Tier: o.Tier, System: prompts.Mine, User: string(user),
 		MaxTokens: 3000, Schema: prompts.MineSchema, CacheSystem: model.BatchCache("signals_mine", cache)})
@@ -552,7 +567,30 @@ func ask(ctx context.Context, o *Options, s *session, h hit, rec *entry.Dig, mul
 		got.err = fmt.Errorf("mine answer: %w", err)
 		return got
 	}
-	got.entries = out.Entries
+	// Bind model output only to calls present in the bounded prompt.
+	for _, m := range out.Entries {
+		if m.Facet == string(entry.Tools) {
+			if cited, ok := bySeq[m.Seq]; ok {
+				visible := cited.Result
+				if cited.Seq == m.Seq && cited.Seq != cited.ResultSeq {
+					visible = cited.Input
+				}
+				if !strings.Contains(squash(visible), squash(m.Quote)) {
+					continue
+				}
+				// An opaque failure/success pair cannot establish a remedy in any language.
+				// Keep a remedy only if the cited tool output itself gives that instruction.
+				if cited.unknownRetryInputs && m.Fix != "" && !strings.Contains(squash(cited.Result), squash(m.Fix)) {
+					continue
+				}
+				m.toolErrorKey = cited.errorKey
+				m.unchangedRetry = cited.verifiedRetry
+			} else if it := got.shown[m.Seq]; it.Kind == kToolUse || it.Kind == kToolResult {
+				continue
+			}
+		}
+		got.entries = append(got.entries, m)
+	}
 	shrinkShown(got.entries)
 	return got
 }
@@ -702,8 +740,16 @@ func toEntryWithDemote(o *Options, st *store.State, s *session, rec *entry.Dig, 
 			e.Type = firstNonEmpty(m.Type, m.Kind)
 		}
 		e.Scopes = []entry.Scope{{Kind: entry.ScopeObject, Name: e.Object}}
-		if !demoted && entry.On(st.Switches, entry.K8AutoEffective) {
-			// Shown by the tool results themselves: one sighting is enough, and K8 makes it effective at once.
+		if entry.UnchangedRetryAdvice(e) {
+			if !m.unchangedRetry {
+				return nil, "retry inputs not verified", ""
+			}
+			e.Flags = append(e.Flags, entry.FlagVerifiedUnchangedRetry)
+		}
+		if m.toolErrorKey != "" {
+			e.Flags = append(e.Flags, entry.ToolErrorFlagPrefix+m.toolErrorKey)
+		}
+		if !demoted && ev.Authority.IsDirectUser() && entry.On(st.Switches, entry.K8AutoEffective) {
 			e.Status = entry.Stable
 		}
 	}

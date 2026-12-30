@@ -656,8 +656,8 @@ func TestDigsPointBackAndReadOnlyWhatIsTriggered(t *testing.T) {
 		if e.Facet != entry.Tools || e.Evidence[0].Source != entry.SrcTools || e.Evidence[0].Seq < d.FromSeq || e.Evidence[0].Seq > d.ThruSeq {
 			t.Fatalf("entry %+v", e)
 		}
-		if e.Status != entry.Stable {
-			t.Fatalf("a pitfall shown by the tool results is effective at once with K8: %s", e.Status)
+		if e.Status == entry.Stable {
+			t.Fatalf("a single tool result reached stable under K8: %s", e.Status)
 		}
 	}
 	// No model: hits are recorded as skipped, nothing is read unfolded.

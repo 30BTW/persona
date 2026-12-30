@@ -335,6 +335,11 @@ func recordObservationWithPolicy(s *State, st *store.State, hydrateEntry *entry.
 	if s == nil {
 		return res
 	}
+	// Daily, weekly and replay callers share this boundary. A summary or dispatch
+	// can be context, but cannot register a new occurrence of a personal rule.
+	if ev.Authority == entry.AuthAutomatedDispatch || ev.Source == entry.SrcMemory || strings.HasPrefix(ev.EvidenceRef, "memory/") {
+		return res
+	}
 	s.init()
 	pol = pol.Normalized()
 	ev.Text = strings.TrimSpace(ev.Text)

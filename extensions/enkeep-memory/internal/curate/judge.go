@@ -103,6 +103,9 @@ func (c *Curator) ingestJudgements(w *verify.Window, u *Unit, tier string, js []
 			continue
 		}
 		ev, rej, flags := c.judgementCheck(w, j)
+		if rej == "" && c.secondaryOwnerEvidence(w, u, ev) {
+			rej = obsFacetNotAllowed
+		}
 		if rej != "" {
 			c.reject(done, "judgement", rej, j.Claim, u.Day)
 			run.Counts["judgement_rejected"]++

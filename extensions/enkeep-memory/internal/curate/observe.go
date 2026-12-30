@@ -445,6 +445,13 @@ func personName(k *known, person string) string {
 	return k.people[strings.TrimPrefix(person, "person:")]
 }
 
+// Legacy daily answers store rules and judgements outside Observe. Resolve their owner
+// lines with the same per-message authority checks before those answers can be replayed.
+func (c *Curator) secondaryOwnerEvidence(w *verify.Window, u *Unit, ev []store.Evidence) bool {
+	rows := c.entryEvidenceWith(u, nil, w, false, c.attributeEvidence(u, nil, w, ev), nil)
+	return c.state().SecondaryObservation(&entry.Entry{Facet: entry.Interaction, Evidence: rows})
+}
+
 // obsEvidence is one checked citation with its attribution.
 type obsEvidence struct {
 	store.Evidence
@@ -598,7 +605,7 @@ func (c *Curator) entryEvidenceWith(u *Unit, k *known, w *verify.Window, isCorre
 				u.WhoAuthority[e.N] == entry.AuthAIInferred ||
 				u.WhoAuthority[e.N] == entry.AuthAutomatedDispatch)
 		switch {
-		case nonOwnerSpeaker:
+		case nonOwnerSpeaker || u.WhoAuthority[e.N] == entry.AuthAutomatedDispatch:
 			x.Authority = entry.AuthAutomatedDispatch
 		case unverifiedSpeaker:
 		case origin == entry.SelfReport:
@@ -995,8 +1002,7 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 	switch {
 	case origin == entry.SelfReport && f != entry.Interaction && f != entry.Tools && f != entry.Persona:
 		return bad(obsFacetNotAllowed) // what the user says about how they choose is not how they choose (4.1, 4.3)
-	case entry.IsAssistantNote(origin) && (f == entry.Persona || f == entry.Judgement):
-		// S6 assistant notes are T2 clues for tools/workflow/interaction only, never persona or judgement.
+	case entry.IsAssistantNote(origin) || src == entry.SrcMemory:
 		return bad(obsFacetNotAllowed)
 	case isAgentOrTools && (sessionCls == entry.SessionDispatchedTask || sessionCls == entry.SessionMetaDev) &&
 		(f == entry.Persona || f == entry.Workflow || f == entry.People || f == entry.Judgement):
@@ -1047,6 +1053,12 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 		}
 	}
 	ev := c.attributeEvidence(u, k, w, cited)
+	if f == entry.Interaction || f == entry.Workflow || f == entry.Persona || f == entry.Judgement {
+		ev = slices.DeleteFunc(ev, func(x obsEvidence) bool { return u.WhoAuthority[x.N] == entry.AuthAutomatedDispatch })
+		if len(ev) == 0 {
+			return bad(obsFacetNotAllowed)
+		}
+	}
 	e := &entry.Entry{Facet: f, Grain: entry.Action, Type: strings.TrimSpace(o.Type), Text: strings.TrimSpace(o.Text),
 		Situation: strings.TrimSpace(o.Situation), Choice: strings.TrimSpace(o.Choice), Rejected: strings.TrimSpace(o.Rejected),
 		Why: strings.TrimSpace(o.Why), Exception: strings.TrimSpace(o.Exception), Object: strings.TrimSpace(o.Object),
@@ -1062,10 +1074,6 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 	case entry.Interaction, entry.Judgement, entry.Workflow, entry.Persona:
 		if f == entry.Interaction && !aiUnit(u) {
 			return bad(obsNotToAI) // an instruction to a person is not how the user works with the AI
-		}
-		if entry.IsAssistantNote(origin) {
-			kept = ev // S6 assistant memory note: kept as T2 assistant_note clue (never UserOwned)
-			break
 		}
 		if kept, rej = selfCheck(u, ev); rej != "" {
 			return bad(rej)
@@ -1138,6 +1146,9 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 		}
 		if len(kept) == 0 {
 			return bad(obsUnattributed)
+		}
+		if e.Fix != "" && !slices.ContainsFunc(kept, func(x obsEvidence) bool { return w.All[x.N].Speaker != srcs.SpeakerWork }) {
+			return bad(obsFacetNotAllowed)
 		}
 		if !slices.ContainsFunc(kept, func(x obsEvidence) bool { return !voice.Agreement(x.Quote) }) {
 			return bad(obsAgreementOnly)
@@ -1218,6 +1229,9 @@ func (c *Curator) checkObservation(w *verify.Window, u *Unit, k *known, tier str
 		}
 	}
 	e.Evidence = c.entryEvidenceWith(u, k, w, false, kept, reportedOf)
+	if c.state().SecondaryObservation(e) {
+		return bad(obsFacetNotAllowed)
+	}
 	if rb := strings.TrimSpace(o.ReportedBy); rb != "" {
 		for i := range e.Evidence {
 			if e.Evidence[i].Reported && e.Evidence[i].ReportedBy == "" {
@@ -1718,6 +1732,9 @@ func (c *Curator) ingestObservations(w *verify.Window, u *Unit, k *known, tier s
 			co.Steps, co.AntiPatterns = slices.Clone(r.e.Steps), slices.Clone(r.e.AntiPatterns)
 			if rej := wordingCheck(obsFields(&co), lang, owner); rej != "" {
 				r = observation{rej: rej}
+			} else if r.e.Facet == entry.Tools && entry.UnchangedRetryAdvice(r.e) {
+				// Daily conversation lines do not expose a verified pair of complete tool calls.
+				r = observation{rej: obsFacetNotAllowed}
 			} else {
 				if rewritten[fmt.Sprintf("o%d", i)] {
 					r.e.Flags = append(r.e.Flags, flagRewritten)

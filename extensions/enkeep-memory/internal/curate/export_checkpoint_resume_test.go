@@ -91,7 +91,7 @@ func newResumeExportStore(t *testing.T, count int) *store.Store {
 	st.S.Switches = map[string]entry.SwitchSetting{entry.K5ToolsSkill: {Value: "on"}}
 	for i := 0; i < count; i++ {
 		id := fmt.Sprintf("entry-resume-%04d", i)
-		st.S.Entries[id] = &entry.Entry{ID: id, Facet: entry.Tools, Grain: entry.Action, Status: entry.Stable,
+		st.S.Entries[id] = &entry.Entry{ID: id, Facet: entry.Tools, Grain: entry.Action, Status: entry.Stable, Count: 2,
 			Text: fmt.Sprintf("Synthetic preference %04d for repeatable project work.", i), Last: "2026-12-19"}
 	}
 	if err := st.Save(); err != nil {

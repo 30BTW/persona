@@ -45,7 +45,7 @@ func profileCard(t *testing.T) *Curator {
 	c := cardCurator(t)
 	f1 := profAct(c, entry.PartFact, "role-1", entry.Evidence{Ref: "chats/g1", Day: "2026-11-02", Who: pA})
 	profLine(c, entry.PartFact, "role", "fact-line", f1)
-	m1 := profAct(c, entry.PartFact, "bg-1", entry.Evidence{Ref: "memory/note-x", Day: "2026-11-02", Who: pA})
+	m1 := profAct(c, entry.PartFact, "bg-1", entry.Evidence{Ref: "unresolved/example", Day: "2026-11-02", Who: pA})
 	profLine(c, entry.PartFact, "background", "fact-no-source", m1)
 	i1 := profAct(c, entry.PartInferred, "style-1", entry.Evidence{Ref: "chats/g2", Day: "2026-11-03", Who: pB, Reported: true})
 	profLine(c, entry.PartInferred, "style", "inferred-line", i1)

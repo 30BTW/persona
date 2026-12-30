@@ -190,7 +190,7 @@ func TestSelfOnly(t *testing.T) {
 }
 
 // The user's "about me" gives interaction, tools and persona, never judgement or workflow; its entries are
-// self-reported and start stable. The assistant's memory files are hand-written.
+// self-reported and start stable. Assistant memory files cannot supply primary observations.
 func TestAboutMeAndMemoryFiles(t *testing.T) {
 	c, _ := newCurator(t, nil, "shadow")
 	u, d := d8unit(refAboutMe, "about", "09:00 我: 我在占位公司甲当占位岗位乙，播种前先泡种子，多肉要沿盆边浇")
@@ -215,15 +215,11 @@ func TestAboutMeAndMemoryFiles(t *testing.T) {
 	pS6 := obs("persona", "用户喜欢种多肉", 1, "多肉不能浇到叶心")
 	pS6.Type = "preference"
 	d8ingest(t, c2, u2, d2, schema.DailyOutput{Observations: []schema.Observation{m, pS6}}, nil)
-	if obsRejected(c2, pS6.Text) != obsFacetNotAllowed {
-		t.Errorf("S6 assistant note should not write persona: %+v", c2.St.S.Rejections)
+	if entryWith(c2, pS6.Text) != nil || entryWith(c2, m.Text) != nil || len(c2.St.S.Entries) != 0 {
+		t.Fatal("replayed assistant summary created primary observations")
 	}
-	e := entryWith(c2, m.Text)
-	if e == nil || e.Origin != entry.OriginAssistantNote || e.Status != entry.Candidate || e.Evidence[0].Source != entry.SrcMemory {
-		t.Errorf("memory file (S6 assistant_note): %+v %+v", e, c2.St.S.Rejections)
-	}
-	if entry.IsTrueUserOwned(e) {
-		t.Errorf("S6 assistant_note must NOT satisfy IsTrueUserOwned: %+v", e)
+	if entry.IsTrueUserOwned(&entry.Entry{Origin: entry.OriginAssistantNote}) {
+		t.Fatal("assistant summary classified as user-owned")
 	}
 }
 

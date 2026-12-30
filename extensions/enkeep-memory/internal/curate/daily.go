@@ -2468,6 +2468,10 @@ func (c *Curator) ingest(b *graph.Builder, u *Unit, d triage.Decision, owner []s
 }
 
 func (c *Curator) ingestWithTrack(b *graph.Builder, u *Unit, d triage.Decision, owner []string, k *known, text string, done *store.Done, run *store.Run, fix rewriter, recTrack *recordingDigestTrack) {
+	// Also covers frozen units and cached replies from before the source filter.
+	if unitCode(u) == entry.SrcMemory {
+		return
+	}
 	var (
 		rejStart      int
 		passedBefore  int

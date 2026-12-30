@@ -8,7 +8,7 @@ const (
 	CorrectPrompt = "correct/2"   // is this user message a correction of the AI, and of what
 	IssuesPrompt  = "issues/1"    // group the ledger's open issues that ask for the same change
 	DigPrompt     = "dig/1"       // does a screened signal deserve a dig, and which folded stretch
-	MinePrompt    = "mine/1"      // what a dug stretch teaches: ② approaches, pitfalls, boundaries; ① and ④ from the user's words
+	MinePrompt    = "mine/2"      // what a dug stretch teaches: ② approaches, pitfalls, boundaries; ① and ④ from the user's words
 	ExportPrompt  = "export/4"    // one entry rewritten for an exit (design 6.4)
 	EmptyPrompt   = "emptiness/3" // the empty-talk question asked of an exit line alone (5.0, 9.4); ⑥ lines: a specific fact?
 )

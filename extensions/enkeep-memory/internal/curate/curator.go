@@ -1158,6 +1158,9 @@ func (c *Curator) unit(ctx context.Context, kind string, e wire.KBEntry, day str
 }
 
 func (c *Curator) unitWithResolutions(ctx context.Context, kind string, e wire.KBEntry, day string, resolutions *[]recordingDirtyResolution) (u Unit, ok bool, err error) {
+	if kind == srcs.KindMemory {
+		return Unit{}, false, nil
+	}
 	if kind == "recordings" {
 		return c.recordingUnitWithResolutions(ctx, e, day, true, resolutions)
 	}
