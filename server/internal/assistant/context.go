@@ -460,6 +460,14 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	wg.Go(func() { snap.Tasks = s.snapshotTasks(ctx, web) })
 	wg.Go(func() { snap.Plans, snap.PlansTotal = s.snapshotPlans(ctx, loc, now) })
 	wg.Go(func() { snap.MatterHealth = s.snapshotMatterHealth(ctx, now, web) })
+	wg.Go(func() { // it looks at every chat and project: slow on a busy or just woken computer
+		snap.KB = livesnapshot.Digest(ctx, s.live.cache.Read(), snapshotStale, func(ctx context.Context) string {
+			if e, err := s.knowledge.Get(ctx); err == nil {
+				return e.PromptContext(ctx, 6, 8)
+			}
+			return ""
+		})
+	})
 	snap.Needs, snap.Unread, snap.Awaiting, snap.Waiting, snap.Done, snap.Muted, snap.Working = s.snapshotAgents(ctx, devices, web)
 	snap.OpenTodos, snap.OpenTodosTotal = s.snapshotOpenTodos(ctx, web)
 	snap.OpenTodosLoaded = snap.OpenTodos != nil
@@ -470,9 +478,6 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	snap.FollowingEnabled = s.inboxConfig(ctx).Agent.Enabled && s.inboxReady(ctx) == nil
 	if snap.FollowingEnabled {
 		snap.Following, snap.FollowingTotal = s.snapshotFollowing(ctx, loc)
-	}
-	if e, err := s.knowledge.Get(ctx); err == nil {
-		snap.KB = e.PromptContext(ctx, 6, 8)
 	}
 	wg.Wait()
 	took := time.Since(start)
@@ -697,17 +702,10 @@ const snapshotQuotaWait = time.Second
 
 // snapshotUsage reads merged usage accounts up to snapshotQuotaWait, falling back to cached usage.
 func (s *Service) snapshotUsage(ctx context.Context) []proto.UsageAccount {
-	got := make(chan []proto.UsageAccount, 1)
-	go func() { got <- s.models().UsageAccounts(context.WithoutCancel(ctx)) }()
-	timer := time.NewTimer(snapshotQuotaWait)
-	defer timer.Stop()
-	select {
-	case accounts := <-got:
-		return accounts
-	case <-timer.C:
-	case <-ctx.Done():
+	usage, ok := livesnapshot.Within(ctx, snapshotQuotaWait, s.models().UsageAccounts)
+	if !ok {
+		usage, _ = s.live.cache.Read().Usage()
 	}
-	usage, _ := s.live.cache.Read().Usage()
 	return usage
 }
 
