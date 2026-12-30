@@ -14,7 +14,7 @@
   "area.strength.detail": "Sets, workouts and progress reports.",
   "area.activity.title": "Activity and trends",
   "area.activity.detail": "Movement and trends from connected phones.",
-  "area.activity.unavailable": "Phone sync shows recent totals from a connected phone with Health access. Trend charts are unavailable here.",
+  "area.activity.slow_detail": "Open Activity and trends to try again.",
   "area.archive.title": "Samples and imports",
   "area.archive.detail": "Raw samples, import batches and change history.",
   "area.devices.title": "Phone sync",

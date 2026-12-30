@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 
+	"github.com/nwverse/persona-extensions/extensions/health/internal/activity"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/recordio"
 )
 
@@ -63,6 +64,40 @@ type offlineCacheSummary struct {
 // The Manager scopes records to the Health installation. The reserved keys
 // and sort range keep offline cache operations away from other state records.
 type offlineCacheStore struct{ hub *ext.Hub }
+
+func (s *offlineCacheStore) activitySummary(ctx context.Context, selectedID string, now time.Time) (activity.CachedSummary, error) {
+	if s == nil || !validOfflineCacheDeviceID(selectedID) {
+		return activity.CachedSummary{}, nil
+	}
+	// The relay routes paired phones by their authenticated credential ID,
+	// which is also the key the Manager stamped on the cache upload.
+	key := offlineCacheSummaryPrefix + selectedID
+	rows, err := recordio.GetMany(ctx, s.hub, offlineCacheCollection, []string{offlineCacheSettingsKey, key})
+	if err != nil {
+		return activity.CachedSummary{}, err
+	}
+	setting, err := decodeOfflineCacheSettings(rows[offlineCacheSettingsKey])
+	if err != nil || !setting.Enabled {
+		return activity.CachedSummary{}, err
+	}
+	row, found := rows[key]
+	if !found {
+		return activity.CachedSummary{}, nil
+	}
+	var summary offlineCacheSummary
+	if err := json.Unmarshal(row.Data, &summary); err != nil {
+		return activity.CachedSummary{}, err
+	}
+	if summary.CredentialID != selectedID || summary.AsOf.IsZero() ||
+		summary.WindowDays < 1 || summary.WindowDays > offlineCacheMaxDays ||
+		summary.AsOf.After(now.Add(5*time.Minute)) || !summary.AsOf.Add(offlineCacheTTL).After(now) ||
+		!summary.ExpiresAt.After(now) {
+		return activity.CachedSummary{}, nil
+	}
+	return activity.CachedSummary{
+		AsOf: summary.AsOf, TimeZone: summary.TimeZone, WindowDays: summary.WindowDays, Rows: summary.RowsJSON,
+	}, nil
+}
 
 func decodeOfflineCacheSettings(row recordio.Record) (offlineCacheSettings, error) {
 	var settings offlineCacheSettings

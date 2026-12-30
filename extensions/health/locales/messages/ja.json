@@ -14,7 +14,7 @@
   "area.strength.detail": "セット、ワークアウト、進捗レポート。",
   "area.activity.title": "アクティビティと推移",
   "area.activity.detail": "接続済みスマートフォンの活動と推移。",
-  "area.activity.unavailable": "ヘルスデータへのアクセスを許可したスマホを接続すると、「スマートフォン同期」で最近の合計を確認できます。ここでは推移グラフを表示できません。",
+  "area.activity.slow_detail": "「アクティビティと推移」を開いてもう一度お試しください。",
   "area.archive.title": "サンプルと読み込み",
   "area.archive.detail": "生のサンプル、読み込みバッチ、変更履歴。",
   "area.devices.title": "スマートフォン同期",

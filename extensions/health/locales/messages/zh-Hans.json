@@ -14,7 +14,7 @@
   "area.strength.detail": "组次、锻炼和进展报告。",
   "area.activity.title": "活动与趋势",
   "area.activity.detail": "来自已连接手机的活动与趋势。",
-  "area.activity.unavailable": "连接已授权访问健康数据的手机后，可在「手机同步」查看近期汇总。此处暂不提供趋势图。",
+  "area.activity.slow_detail": "可打开「活动与趋势」重试。",
   "area.archive.title": "样本与导入",
   "area.archive.detail": "原始样本、导入批次和变更历史。",
   "area.devices.title": "手机同步",

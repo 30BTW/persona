@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 
+	"github.com/nwverse/persona-extensions/extensions/health/internal/activity"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/archive"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/devices"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/healthapi"
@@ -73,6 +74,8 @@ func (svc *service) initialize(ctx context.Context, init *ext.Init, hub *ext.Hub
 	svc.runtimeMu.Unlock()
 	svc.business.Enable(drainSupported)
 	svc.drainMu.Unlock()
+
+	svc.registry.Replace(activity.New(svc.currentDevices(), offlineCache.activitySummary, svc.clock, svc.currentLocation()).Feature())
 
 	if eligible && svc.background {
 		go svc.qualifyAndStart(ctx, assembly, hub)

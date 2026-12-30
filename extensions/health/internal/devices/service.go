@@ -453,14 +453,18 @@ func (d *Devices) Summaries(ctx context.Context, q Query) (Page[Summary], error)
 	if err != nil {
 		return Page[Summary]{}, err
 	}
-	page, err := d.transport.ReadSummaries(ctx, prepared)
+	return d.readSummaries(ctx, prepared)
+}
+
+func (d *Devices) readSummaries(ctx context.Context, q Query) (Page[Summary], error) {
+	page, err := d.transport.ReadSummaries(ctx, q)
 	if err != nil {
-		return Page[Summary]{}, relayReadError(prepared.DeviceID, err)
+		return Page[Summary]{}, relayReadError(q.DeviceID, err)
 	}
-	if err := checkPageSize(page, prepared.Limit); err != nil {
+	if err := checkPageSize(page, q.Limit); err != nil {
 		return Page[Summary]{}, err
 	}
-	return finishPage(page, prepared, d.now()), nil
+	return finishPage(page, q, d.now()), nil
 }
 
 // Records reads one bounded page of typed records.

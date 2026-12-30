@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
 
+	"github.com/nwverse/persona-extensions/extensions/health/internal/activity"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/devices"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/healthapi"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/healthtest"
@@ -65,6 +66,15 @@ func TestHomeBudgetKeepsLocalRecordsVisible(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc.registry.Replace(d.Feature())
+		activityRelay := slowHomeRelay{cancelled: make(chan struct{})}
+		activityPhone, err := devices.New(devices.Options{
+			Store: env.devStore, Transport: devices.NewRelayTransport(activityRelay),
+			DeviceID: "phone-selected", Clock: svc.clock,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.registry.Replace(activity.New(activityPhone, nil, svc.clock, time.UTC).Feature())
 
 		start := time.Now()
 		view, err := svc.render(t.Context(), uiRequest("en", "", ""))
@@ -73,8 +83,8 @@ func TestHomeBudgetKeepsLocalRecordsVisible(t *testing.T) {
 		}
 		elapsed := time.Since(start)
 		t.Logf("home render with blocked relay and cancel: %v", elapsed)
-		if elapsed > 3*time.Second {
-			t.Errorf("home waited %v for a phone", elapsed)
+		if elapsed != homeDeviceBudget {
+			t.Errorf("both phone cards should share one deadline: got %v, want %v", elapsed, homeDeviceBudget)
 		}
 		if row := rowByKey(t, view, "intake"); !strings.Contains(row.Value, "275") {
 			t.Errorf("local water total missing: %+v", row)
@@ -85,7 +95,11 @@ func TestHomeBudgetKeepsLocalRecordsVisible(t *testing.T) {
 		if row := rowByKey(t, view, "devices"); row.Value != "No response yet" || row.Action == nil {
 			t.Errorf("slow phone should keep the device page reachable: %+v", row)
 		}
+		if row := rowByKey(t, view, "activity"); row.Value != "No response yet" || row.Action == nil {
+			t.Errorf("slow phone should keep the activity page reachable: %+v", row)
+		}
 		<-relay.cancelled
+		<-activityRelay.cancelled
 		synctest.Wait()
 	})
 }
@@ -113,6 +127,157 @@ func TestOpenDevicesKeepsFullRelayTimeout(t *testing.T) {
 	})
 }
 
+func TestActivityHomeOpensProductionPage(t *testing.T) {
+	const phone = "dev_activity"
+	clock := healthtest.NewClock(fixedNow)
+	transport := devices.NewMemoryTransport(devices.Device{
+		ID: phone, Online: true, Permission: devices.PermissionGranted,
+		ProtocolVersions: []int{devices.ProtocolVersion},
+	})
+	today := fixedNow.Truncate(24 * time.Hour)
+	transport.AddSummaries(
+		devices.Summary{Type: devices.TypeSteps, Value: 1234, Start: today, End: fixedNow},
+		devices.Summary{Type: devices.TypeSteps, Value: 400, Start: today.AddDate(0, 0, -20), End: today.AddDate(0, 0, -19)},
+	)
+	d, err := devices.New(devices.Options{
+		Store: devices.NewMemoryStore(), Transport: transport, DeviceID: phone, Clock: clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newService(Options{Devices: d, Clock: clock})
+	exttest.StartWith(t, manifest, exttest.Serve(t, svc.program()), func(p *wire.InitializeParams) {
+		p.Hub.OwnerRef = "owner-test"
+		p.Hub.InstallationRef = "installation-test"
+		p.Hub.Timezone = "UTC"
+		p.Granted.Storage = &wire.StoragePermission{Records: []string{"devices_tells", "devices_clients", "devices_workouts"}}
+	})
+	req := uiRequest("en", "", "")
+	req.UIVersion = 17
+	view, err := svc.render(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := rowByKey(t, view, "activity")
+	if !strings.Contains(row.Value, "1234") || row.Action == nil || row.Action.Push == nil {
+		t.Fatalf("activity summary and navigation = %+v", row)
+	}
+
+	req.State = row.Action.Push.State
+	page, err := svc.render(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := rowByKey(t, page, "trend-steps").Series[0].Points
+	if len(points) != 7 || points[6].Value != 1234 || !points[0].Missing || !page.NoCache {
+		t.Fatalf("seven-day view = %+v", page)
+	}
+	req.State, req.Action = page.State, "activity.range"
+	req.Values = map[string]string{"days": "30"}
+	result, err := svc.action(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	points = rowByKey(t, result.View, "trend-steps").Series[0].Points
+	if len(points) != 30 || points[9].Value != 400 || points[9].Missing {
+		t.Fatalf("thirty-day points = %+v", points)
+	}
+	if err := wire.CheckView(result.View); err != nil {
+		t.Fatal(err)
+	}
+	req.State, req.Action = result.View.State, "back"
+	result, err = svc.action(t.Context(), req)
+	if err != nil || result.View == nil || result.View.State != "" {
+		t.Fatalf("back to Health = %+v, %v", result, err)
+	}
+}
+
+func TestActivityHomeUsesOnlyFreshOptedInSnapshotForSelectedPhone(t *testing.T) {
+	const phone = "dev_selected"
+	svc, _, clock := newOfflineCacheTest(t)
+	transport := devices.NewMemoryTransport(devices.Device{ID: phone})
+	d, err := devices.New(devices.Options{
+		Store: devices.NewMemoryStore(), Transport: transport, DeviceID: phone, Clock: clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.registry.Replace(activity.New(d, svc.currentOfflineCache().activitySummary, clock, time.UTC).Feature())
+	handler := svc.compatHTTP()
+	enableOfflineCacheTest(t, handler)
+	asOf := fixedNow.Add(-10 * time.Minute)
+	for id, body := range map[string]string{
+		phone:       offlineCacheTestSummary(asOf, 2468),
+		"dev_other": offlineCacheTestSummary(fixedNow, 9999),
+	} {
+		if resp := uploadOfflineCacheTestSummary(t, handler, id, body); resp.Code != 200 {
+			t.Fatalf("upload = %d %s", resp.Code, resp.Body)
+		}
+	}
+	req := uiRequest("en", "", "")
+	req.UIVersion = 17
+	view, err := svc.render(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := rowByKey(t, view, "activity")
+	if row.Value != "2468 steps" || !strings.Contains(row.Subtitle, "2026-12-23 08:20 UTC") || row.Action == nil {
+		t.Fatalf("activity offline summary = %+v", row)
+	}
+	pageReq := *req
+	pageReq.State = row.Action.Push.State
+	page, err := svc.render(t.Context(), &pageReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := rowByKey(t, page, "phone-status").Text; !strings.Contains(status, "2026-12-23 08:20 UTC") {
+		t.Errorf("activity offline page status = %q", status)
+	}
+	if points := rowByKey(t, page, "trend-steps").Series[0].Points; points[6].Value != 2468 || points[6].Missing {
+		t.Errorf("activity offline page points = %+v", points)
+	}
+
+	transport.SetDevices([]devices.Device{{ID: phone, Online: true, Permission: devices.PermissionDenied}})
+	view, err = svc.render(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row = rowByKey(t, view, "activity")
+	if row.Value != "" || !strings.Contains(row.Subtitle, "denied") {
+		t.Errorf("a denial must not use the saved readings: %+v", row)
+	}
+
+	transport.SetDevices([]devices.Device{{ID: phone}})
+	clock.Set(asOf.Add(48 * time.Hour))
+	view, err = svc.render(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row = rowByKey(t, view, "activity")
+	if row.Value != "" || row.Subtitle != "Your selected phone is offline." {
+		t.Errorf("the expired snapshot and the other phone's fresh snapshot must be excluded: %+v", row)
+	}
+
+	clock.Set(fixedNow)
+	snapshot, err := svc.currentOfflineCache().activitySummary(t.Context(), phone, fixedNow)
+	if err != nil || snapshot.AsOf.IsZero() {
+		t.Fatalf("expected snapshot before opt-out, got %+v, %v", snapshot, err)
+	}
+	settings := offlineCacheForwardedPath + "/settings"
+	response := compatTestRequest(t, handler, "PUT", settings, `{"enabled":false,"revision":1}`, nil)
+	if response.Code != 200 {
+		t.Fatalf("disable = %d %s", response.Code, response.Body)
+	}
+	view, err = svc.render(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row = rowByKey(t, view, "activity")
+	if row.Value != "" || row.Subtitle != "Your selected phone is offline." {
+		t.Errorf("opt-out should remove saved readings from the activity card: %+v", row)
+	}
+}
+
 func TestHomeRendersAllLanguagesAsUnavailableWithoutPretendingZero(t *testing.T) {
 	svc := newTestService(t, nil, nil)
 	titles := map[string]string{"en": "Health", "ja": "ヘルス", "zh-Hans": "健康"}
@@ -131,11 +296,7 @@ func TestHomeRendersAllLanguagesAsUnavailableWithoutPretendingZero(t *testing.T)
 			}
 			for _, area := range healthapi.Areas() {
 				row := rowByKey(t, view, string(area))
-				if area == healthapi.AreaActivity {
-					if row.Value != "" || row.Subtitle != text(lang, "area.activity.unavailable") {
-						t.Errorf("activity should show the available scope: %+v", row)
-					}
-				} else if row.Value != text(lang, "status.not_connected") {
+				if row.Value != text(lang, "status.not_connected") {
 					t.Errorf("%s value = %q, want not-connected label", area, row.Value)
 				}
 				if row.Action != nil {
