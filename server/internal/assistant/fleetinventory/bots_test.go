@@ -66,10 +66,6 @@ func TestNameCardBot(t *testing.T) {
 		row.SetBot(&bot)
 		rows[id] = row
 	}
-	row := func(machine, session string) (proto.Session, bool) {
-		got, ok := rows[session]
-		return got, ok && machine == "mac"
-	}
 	for name, tc := range map[string]struct {
 		session   string
 		said, get *proto.BotRef
@@ -81,42 +77,62 @@ func TestNameCardBot(t *testing.T) {
 		"a session that is no bot": {"plain", nil, nil},
 		"one that is not listed":   {"gone", &proto.BotRef{ID: "bot-1", Name: "Helper"}, &proto.BotRef{ID: "bot-1", Name: "Helper"}},
 	} {
-		if got := fleetinventory.NameCardBot(proto.Interaction{MachineID: "mac", SessionID: tc.session, Bot: tc.said}, row).Bot; !got.Equal(tc.get) {
-			t.Errorf("%s: %+v, want %+v", name, got, tc.get)
+		if got, _ := fleetinventory.NameCardBot(proto.Interaction{MachineID: "mac", SessionID: tc.session, Bot: tc.said}, rows[tc.session], allow("")); !got.Bot.Equal(tc.get) {
+			t.Errorf("%s: %+v, want %+v", name, got.Bot, tc.get)
 		}
 	}
 }
 
-// The card is called what its chat is called now: the Home Chat it was raised in goes by the bot's name, and by its own once
-// the bot has another. A to-do's title lent to a chat that names nothing stays, and a row without a title gives none.
-func TestNameCardBotGivesTheChatsNameOfNow(t *testing.T) {
-	chat := func(title string) func(string, string) (proto.Session, bool) {
-		row := proto.Session{Title: title}
-		row.SetBot(&proto.BotRef{ID: "bot-1", Name: "Helper", Untitled: title == "Home"})
-		return func(machine, session string) (proto.Session, bool) { return row, machine == "mac" && session == "old" }
+// allow is a title policy that gives a card without a title this one, "" none, and leaves any other as it is.
+func allow(title string) func(proto.Interaction) proto.Interaction {
+	return func(ix proto.Interaction) proto.Interaction {
+		if ix.SessionTitle != "" {
+			return ix
+		}
+		return ix.WithOwnTitle(title)
 	}
-	raised := proto.Interaction{MachineID: "mac", SessionID: "old", Bot: &proto.BotRef{ID: "bot-1", Name: "Helper", Home: true}}.WithOwnTitle("Helper")
+}
+
+// A card of a bot's chat is called what the title policy gives for the chat now (#50569), never what the row says by itself,
+// nor what the card was raised with: that may be the chat's title too. Where the policy gives none a generic title stays.
+func TestNameCardBotTakesTheTitleFromThePolicy(t *testing.T) {
+	row := proto.Session{Title: "The row's own"}
+	row.SetBot(&proto.BotRef{ID: "bot-1", Name: "Helper"})
+	raised := proto.Interaction{SessionID: "chat", Bot: &proto.BotRef{ID: "bot-1", Name: "Helper", Home: true}}
+	lends := func(ix proto.Interaction) proto.Interaction {
+		if ix.SessionTitle != "" {
+			return ix
+		}
+		return ix.WithTodoTitle("Ship 2.5", "todo_2")
+	}
 	for name, tc := range map[string]struct {
-		card proto.Interaction
-		row  string
-		want string
+		card   proto.Interaction
+		policy func(proto.Interaction) proto.Interaction
+		want   string
 	}{
-		"replaced":                 {raised, "Home", "Home"},
-		"renamed":                  {raised, "Release notes", "Release notes"},
-		"no title":                 {raised, "", "Helper"},
-		"lent a to-do's":           {raised.WithTodoTitle("Ship 2.4", "todo_1"), "Claude Code", "Ship 2.4"},
-		"another computer's chat":  {func() proto.Interaction { ix := raised; ix.MachineID = "box"; return ix }(), "Home", "Helper"},
-		"another chat of the same": {func() proto.Interaction { ix := raised; ix.SessionID = "new"; return ix }(), "Home", "Helper"},
+		"given":                     {raised.WithOwnTitle("Helper"), allow("Release notes"), "Release notes"},
+		"given, a to-do's before":   {raised.WithTodoTitle("Ship 2.4", "todo_1"), allow("Release notes"), "Release notes"},
+		"none given, a title":       {raised.WithOwnTitle("Release notes"), allow(""), ""},
+		"none given, a to-do's":     {raised.WithTodoTitle("Ship 2.4", "todo_1"), allow(""), ""},
+		"none given, a generic one": {raised.WithOwnTitle("Persona"), allow(""), "Persona"},
+		"none given, no title":      {raised, allow(""), ""},
+		"a to-do's lent":            {raised.WithOwnTitle("Helper"), lends, "Ship 2.5"},
 	} {
-		got := fleetinventory.NameCardBot(tc.card, chat(tc.row))
-		if got.SessionTitle != tc.want || got.Titles.SessionTodo != tc.card.Titles.SessionTodo {
-			t.Errorf("%s: %q (%+v), want %q", name, got.SessionTitle, got.Titles, tc.want)
-		}
-		if listed := tc.card.MachineID == "mac" && tc.card.SessionID == "old"; got.Bot.Home == listed || got.Bot.Untitled != (listed && tc.row == "Home") {
-			t.Errorf("%s: %+v", name, got.Bot)
+		for listed, row := range map[string]proto.Session{"listed": row, "not listed": {}} {
+			got, called := fleetinventory.NameCardBot(tc.card, row, tc.policy)
+			if got.SessionTitle != tc.want || (got.Titles.SessionTodo == "todo_2") != (tc.want == "Ship 2.5") || got.Titles.SessionTodo == "todo_1" {
+				t.Errorf("%s, %s: %q (%+v), want %q", name, listed, got.SessionTitle, got.Titles, tc.want)
+			}
+			if known := listed == "listed"; got.Bot.Home == known || (called != (fleetinventory.ChatName{})) != known {
+				t.Errorf("%s, %s: %+v, called %+v", name, listed, got.Bot, called)
+			}
+			if _, again := fleetinventory.NameCardBot(tc.card, row, tc.policy); again != called {
+				t.Errorf("%s, %s: called %+v, then %+v", name, listed, called, again)
+			}
 		}
 	}
-	if raised.SessionTitle != "Helper" || !raised.Bot.Home {
-		t.Errorf("the held card changed: %+v", raised)
+	plain := proto.Interaction{SessionID: "chat", SessionTitle: "Fix login"}
+	if got, called := fleetinventory.NameCardBot(plain, proto.Session{Title: "The row's own"}, allow("Release notes")); called != (fleetinventory.ChatName{}) || got.SessionTitle != "Fix login" {
+		t.Errorf("no bot's chat: %q, called %+v", got.SessionTitle, called)
 	}
 }

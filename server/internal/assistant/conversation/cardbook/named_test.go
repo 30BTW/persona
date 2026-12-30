@@ -10,6 +10,16 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// place tells a card on a computer's one chat by row, nil when that is not listed, under a policy that shows every title.
+func place(machine string, row *proto.Session) func(proto.Interaction) (proto.Interaction, fleetinventory.ChatName) {
+	return func(ix proto.Interaction) (proto.Interaction, fleetinventory.ChatName) {
+		if row == nil || ix.MachineID != machine {
+			return ix, fleetinventory.ChatName{}
+		}
+		return fleetinventory.NameCardBot(ix, *row, func(ix proto.Interaction) proto.Interaction { return ix.WithOwnTitle(row.Title) })
+	}
+}
+
 // Only a waiting card whose chat or bot goes by another name than the apps were told last is told again: not for what else
 // the row says, nor one of an ordinary session, of a chat that is not listed, of another computer, or that has its answer.
 func TestRenamedCards(t *testing.T) {
@@ -46,15 +56,13 @@ func TestRenamedCards(t *testing.T) {
 		cardbooktest.Pend(&book, cardbooktest.Card{Ix: ix, Claimed: tc.claimed})
 		cardbooktest.Pend(&book, cardbooktest.Card{Ix: proto.Interaction{ID: "elsewhere", MachineID: "box", SessionID: "chat"}})
 		if tc.told != nil {
-			book.NoteNamed(ix, fleetinventory.ChatNameOf(*tc.told))
+			_, name := place("mac", tc.told)(ix)
+			book.NoteNamed(ix, name)
 		}
-		lookup := func(machine, session string) (proto.Session, bool) {
-			if book.Has("ask"); machine != "mac" || session != "chat" || tc.now == nil { // Has: the book is not locked now
-				return proto.Session{}, false
-			}
-			return *tc.now, true
-		}
-		got := book.Renamed("mac", lookup)
+		got := book.Renamed("mac", func(ix proto.Interaction) (proto.Interaction, fleetinventory.ChatName) {
+			book.Has("ask") // the book is not locked now
+			return place("mac", tc.now)(ix)
+		})
 		if want := []string{"ask"}; tc.want != slices.Equal(got, want) || !tc.want && len(got) != 0 {
 			t.Errorf("%s: %v, want it told again %t", title, got, tc.want)
 		}

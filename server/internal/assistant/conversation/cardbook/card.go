@@ -62,7 +62,7 @@ type Card struct {
 	announced                    bool                    // a screen card that rang, carried through a detach (#4979)
 	told                         bool                    // it is the user's: it was rung, or is a screen card whose predecessor was
 	pushed                       bool                    // a phone push was sent; follow-up reminders fire only then
-	named                        fleetinventory.ChatName // what the row of its session called a bot's chat when the apps were told last
+	named                        fleetinventory.ChatName // what the apps were told last that the bot's chat it is in is called
 	handedToOwner                bool                    // blocks assistant answers in flight during an explicit standalone handoff
 	route                        *cardroute.Route
 	seenTTL                      time.Duration

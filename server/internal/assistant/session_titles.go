@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
@@ -17,17 +18,8 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// isGenericInteractionTitle reports whether title is empty or a generic placeholder
-// (e.g. "Persona", "Claude Code", "assistant") rather than a real conversation, direction, or task title.
-func isGenericInteractionTitle(title string) bool {
-	t := strings.TrimSpace(title)
-	if t == "" || t == "." {
-		return true
-	}
-	return strings.EqualFold(t, "persona") ||
-		strings.EqualFold(t, "claude code") ||
-		strings.EqualFold(t, "assistant")
-}
+// isGenericInteractionTitle: title names no conversation, direction or task.
+func isGenericInteractionTitle(title string) bool { return fleetinventory.GenericTitle(title) }
 
 func interactionTrackPolicyBlocked(pol sceneuse.TrackPolicy) bool {
 	return pol.Redacts() || pol.DeniesMainRead() || pol.ConfirmsOutbound()

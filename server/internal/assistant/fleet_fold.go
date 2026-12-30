@@ -128,7 +128,6 @@ func (s *Service) notifyFoldDependents(republish []string, cardMachines map[stri
 		return
 	}
 	for _, other := range republish {
-		other := other
 		go s.publishSessions(other)
 	}
 	if s.hasPendingCardOn(cardMachines) {
@@ -279,12 +278,10 @@ func (s *Service) foldSubset(machine string, list []proto.Session) {
 	f.Apply(list)
 }
 
-// foldedUnderWithMachine is the session machine's session sid folded under in its last complete list, with that one's
-// machine ("" when same machine or none), why when it is no child (proto.FoldedAsWorker, proto.FoldedAsSide) and the side
-// session it belongs to when it folds through one; "" for none.
+// foldedUnderWithMachine is the session machine's session sid folded under in its last complete list, with that one's machine ("" when same machine or
+// none), why when it is no child (proto.FoldedAsWorker, proto.FoldedAsSide) and the side session it belongs to when it folds through one; "" for none.
 func (s *Service) foldedUnderWithMachine(machine, sid string) (underMachine, under, as, side string) {
 	s.fleet.foldMu.Lock()
 	defer s.fleet.foldMu.Unlock()
-	f := s.fleet.folds[machine]
-	return f.Placement(sid)
+	return s.fleet.folds[machine].Placement(sid)
 }

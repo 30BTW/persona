@@ -302,7 +302,7 @@ func (s *Service) tellCard(ix proto.Interaction) {
 	if !screencard.CurrentOccurrence(ix, s.pendingIx) {
 		return // do not publish a late announcement for a withdrawn screen
 	}
-	ix, name := fleetinventory.PlaceCard(ix, s.lookupNodeSession, s.foldedUnderWithMachine) // as it is now: of two that tell a card, the one that looked first may come last
+	ix, name := s.followRow(ix) // as it is now: of two that tell a card, the one that looked first may come last
 	s.fleet.cards.NoteNamed(ix, name)
 	if err := s.hub.Tell(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: ix, Titles: ix.Titles}); err != nil {
 		return // the hub did not get it: nothing of it to take back (its handshake gets the pending cards again)
@@ -1326,7 +1326,7 @@ func (s *Service) visiblePendingInteractions() []proto.Interaction {
 // must not hold up pendingIx or resolve, and tellCard tells a card that ended meanwhile ended again, so none is resurrected.
 func (s *Service) refreshPendingCards(renamed ...string) {
 	for _, ix := range fleetstate.UnclaimedDisplayCards(s.fleet.cards.Views(), true) {
-		if len(renamed) == 0 || slices.Contains(renamed, ix.MachineID) && slices.Contains(s.fleet.cards.Renamed(ix.MachineID, s.lookupNodeSession), ix.ID) {
+		if len(renamed) == 0 || slices.Contains(renamed, ix.MachineID) && slices.Contains(s.fleet.cards.Renamed(ix.MachineID, s.followRow), ix.ID) {
 			s.tellCard(s.withTask(ix))
 		}
 	}

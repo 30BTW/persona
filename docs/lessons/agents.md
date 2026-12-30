@@ -3267,5 +3267,9 @@ message by what it says and when, not by its place or number, and let one in dou
   chat from when it was asked, and was only told again when its fold changed, which came before the last of the names
   (#50482). Whatever a message takes from another record needs its own answer to "what tells it again", and a test that
   changes the record after the message went out, in a quiet system: right after a start everything is told anyway.
+- A second writer of a field takes over every rule the first one kept. The title of a card had a policy; copying it from the
+  row a step later went around that (#50569). Ask the policy for the new value in place of setting it after the policy, and
+  test the cases it withholds at the boundary where the message leaves, on each way out: first told, told again, read again.
+- A counter that says "somebody learned more since I looked" must move for everybody who learns, not for all but one.
 - A field added to a type inside `Session` needs its line in `proto/session_wire.go` too. Without it every row silently
   takes the slow encoder. `go test ./internal/proto` says so, the tests of the package that sets the field do not.

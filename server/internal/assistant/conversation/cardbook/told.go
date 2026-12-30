@@ -24,7 +24,7 @@ func (b *Book) NoteTold(ix proto.Interaction) {
 	}
 }
 
-// NoteNamed records that the apps are told ix under name, what its session's row calls a bot's chat.
+// NoteNamed records that the apps are told ix under name, what it calls the bot's chat it is in.
 func (b *Book) NoteNamed(ix proto.Interaction, name fleetinventory.ChatName) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -33,23 +33,24 @@ func (b *Book) NoteNamed(ix proto.Interaction, name fleetinventory.ChatName) {
 	}
 }
 
-// Renamed are the ids of machine's cards on a bot's chat that its row (row: a session of a machine) calls something else
-// than the apps were told last: they are to be told again. row is called without the book's lock.
-func (b *Book) Renamed(machine string, row func(machine, session string) (proto.Session, bool)) (ids []string) {
+// Renamed are the ids of machine's cards that would be told now under another name than the apps were told last, by place,
+// how a card is told (fleetinventory.PlaceCard): they are to be told again. place is called without the book's lock, with a
+// card it must not change.
+func (b *Book) Renamed(machine string, place func(proto.Interaction) (proto.Interaction, fleetinventory.ChatName)) (ids []string) {
 	type told struct {
-		session string
-		name    fleetinventory.ChatName
+		ix   proto.Interaction
+		name fleetinventory.ChatName
 	}
 	waiting := map[string]told{}
 	b.mu.Lock()
 	for id, c := range b.cards {
 		if !c.claimed && c.ix.MachineID == machine {
-			waiting[id] = told{c.ix.SessionID, c.named}
+			waiting[id] = told{c.ix, c.named}
 		}
 	}
 	b.mu.Unlock()
 	for id, card := range waiting {
-		if now, ok := row(machine, card.session); ok && now.IsBot() && fleetinventory.ChatNameOf(now) != card.name {
+		if _, now := place(card.ix); now != (fleetinventory.ChatName{}) && now != card.name {
 			ids = append(ids, id)
 		}
 	}

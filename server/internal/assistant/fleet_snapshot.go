@@ -234,8 +234,13 @@ func (s *Service) withTask(ix proto.Interaction) proto.Interaction {
 	if ok && l.Task {
 		ix.TaskTitle, ix.Titles.TaskTodo = l.Title, wireids.TodoID(l.TodoID)
 	}
-	ix, _ = fleetinventory.PlaceCard(s.resolveInteractionSessionTitleCached(ix), s.lookupNodeSession, s.foldedUnderWithMachine)
+	ix, _ = s.followRow(ix)
 	return s.withPreparedStaleness(ix)
+}
+
+// followRow is ix as its session's row has it now, titled as the title policy lets it, and what it calls a bot's chat.
+func (s *Service) followRow(ix proto.Interaction) (proto.Interaction, fleetinventory.ChatName) {
+	return fleetinventory.PlaceCard(ix, s.lookupNodeSession, s.resolveInteractionSessionTitleCached, s.foldedUnderWithMachine)
 }
 
 // isInboxAgent: the conversation is an inbox agent's (no "finished" push for it: the draft in the inbox is the result).

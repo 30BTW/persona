@@ -339,7 +339,7 @@ type orcaBotsState struct {
 	seen      map[string]bool      // a bot's own chats that recheckBots found opened, until a read of all bots has them (keepOwn)
 	telling   sync.Mutex           // one publishBotHomes at a time; taken before mu
 	meta      *botChatMeta
-	edits     int    // how often meta was changed other than by a read of all bots (setMeta)
+	edits     int    // how often what meta says was changed: who read it before then may know less (setMeta, amend)
 	logged    bool   // a failed read was logged (one line until a read works again)
 	noComment string // the Orca runtime (its id) that takes no owner's comment from this socket (takesNoComment)
 }
@@ -364,7 +364,9 @@ func (st *orcaBotsState) setMeta(meta *botChatMeta, edits int) (changed, stale b
 	if st.edits != edits {
 		return false, true
 	}
-	changed = !st.meta.same(meta)
+	if changed = !st.meta.same(meta); changed {
+		st.edits++
+	}
 	st.meta, st.seen = meta, nil
 	return changed, false
 }
@@ -381,9 +383,20 @@ func (st *orcaBotsState) botMetaSince() (*botChatMeta, int) {
 // the bot started by itself. The list of all bots is read after the refresh, so what it says comes with the next. It makes
 // up for a read that fails here.
 func (b *Bridge) recheckBots(ctx context.Context, chats []orcaChat) {
+	ctx, cancel := context.WithTimeout(ctx, botsRecheckWait)
+	defer cancel()
+	for range botsRecheckTries {
+		if b.recheckedBots(ctx, chats) {
+			return
+		}
+	}
+}
+
+// recheckedBots is one try of recheckBots; false when something else was learned of the bots while it read.
+func (b *Bridge) recheckedBots(ctx context.Context, chats []orcaChat) bool {
 	known, edits := b.bots.botMetaSince()
 	if known == nil {
-		return
+		return true
 	}
 	moved, open := map[proto.OrcaRef]bool{}, map[string]bool{}
 	var opened []string
@@ -404,8 +417,6 @@ func (b *Bridge) recheckBots(ctx context.Context, chats []orcaChat) {
 	}
 	b.told.mu.Unlock()
 	delete(moved, "") // of a bot the list did not have yet, or a run
-	ctx, cancel := context.WithTimeout(ctx, botsRecheckWait)
-	defer cancel()
 	meta := newBotChatMeta()
 	for id := range moved {
 		bot, folder := known.bot(id)
@@ -416,22 +427,28 @@ func (b *Bridge) recheckBots(ctx context.Context, chats []orcaChat) {
 		}
 	}
 	if len(moved) == 0 {
-		return
+		return true
 	}
 	meta.copyOf(known, func(owner proto.OrcaRef) bool { return !moved[owner] })
-	b.bots.amend(meta, edits, opened)
+	return b.bots.amend(meta, edits, opened)
 }
 
 // botsRecheckWait is how long a refresh waits for Orca's list of a bot's chats, which it answers in a few milliseconds.
 const botsRecheckWait = time.Second
 
-// amend is setMeta for some of the bots: a read of all of them that is under way is from before it, and comes to nothing.
-// The chats opened that are the bot's own are kept apart from its runs at once, before that read says so (keepOwn).
-func (st *orcaBotsState) amend(meta *botChatMeta, edits int, opened []string) {
+// botsRecheckTries is how often a refresh reads the bots' chats when something else was learned of the bots meanwhile: by a
+// read of all of them that ended, of which there is one at a time, or by a chat named or started from here.
+const botsRecheckTries = 3
+
+// amend is setMeta for some of the bots, the others as they were when botMetaSince answered edits; false, and nothing is
+// changed, when anything else was learned of any since (#50569). A read of all bots that is under way is from before it, and
+// comes to nothing. The chats opened that are the bot's own are kept apart from its runs at once, before a read of all bots
+// says so (keepOwn).
+func (st *orcaBotsState) amend(meta *botChatMeta, edits int, opened []string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.edits != edits {
-		return
+		return false
 	}
 	st.meta = meta
 	st.edits++
@@ -442,6 +459,7 @@ func (st *orcaBotsState) amend(meta *botChatMeta, edits int, opened []string) {
 		}
 	}
 	st.seen = seen
+	return true
 }
 
 // bot is what m knows of the bot id: its name, and its home folder ("" while it does not know that).
