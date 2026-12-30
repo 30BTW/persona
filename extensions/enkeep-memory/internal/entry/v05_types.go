@@ -678,6 +678,14 @@ const (
 	ExitReasonAutoHardSafetyBlocked = "auto_hard_safety_blocked"
 	ExitReasonAutoHardNoUserQuote   = "auto_hard_no_user_quote"
 	ExitReasonNoGroupUserRejected   = "no_group_user_rejected"
+
+	ExitReasonNucleus4KNonNucleusRecallOnly     = "nucleus4k_non_nucleus_recall_only"
+	ExitReasonNucleus4KPersonalDetailRecallOnly = "nucleus4k_personal_detail_recall_only"
+	ExitReasonNucleus4KToolsRecallOnly          = "nucleus4k_tools_recall_only"
+	ExitReasonNucleus4KScopedRecallOnly         = "nucleus4k_scoped_recall_only"
+	ExitReasonNucleus4KDomainRecallOnly         = "nucleus4k_domain_recall_only"
+	ExitReasonSupersededConflict                = "superseded_conflict"
+	ExitReasonRetiredSourceRef                  = "retired_source_ref"
 )
 
 // ExitTraceItem records the deterministic exit-routing decision for an important entry, ledger rule,

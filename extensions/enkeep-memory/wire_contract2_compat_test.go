@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/curate"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/ledger"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/memsrc"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
@@ -138,7 +139,29 @@ func TestAppMemoryRPCForwardCompatUnknownFieldsAndRetiredSourceWiring(t *testing
 		t.Fatal(err)
 	}
 
+	lh, err := ledger.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lh.Update(func(ls *ledger.State) (bool, error) {
+		for id, text := range map[string]string{
+			"lr-retired-standing": "Follow docs/legacy-greenhouse.md for valve sealing.",
+			"lr-valid-readme":     "Check README.md before releasing updates.",
+		} {
+			ls.Rules[id] = &ledger.LedgerRule{
+				ID: id, Kind: ledger.KindRule, Scope: "global", Status: ledger.StatusHard,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", HardReason: ledger.HardUserConfirmed,
+				Text: text, CompactText: text, EvidenceCount: 1, FirstSeen: "2026-12-10", LastEvidenceAt: "2026-12-10",
+			}
+		}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	a := newApp()
+	a.dataDir = dir
+	a.led = lh
 	a.c = &curate.Curator{St: st, Cfg: curate.Defaults(), Live: &curate.Live{}}
 	a.c.Publish()
 
@@ -211,10 +234,10 @@ func TestAppMemoryRPCForwardCompatUnknownFieldsAndRetiredSourceWiring(t *testing
 			standingByID[e.ID] = true
 		}
 	}
-	if standingByID["e-retired-standing"] {
+	if standingByID["lr-retired-standing"] {
 		t.Fatalf("explicitly retired source entry must be excluded from nucleus4k standing via production wiring")
 	}
-	if !standingByID["e-valid-readme"] {
+	if !standingByID["lr-valid-readme"] {
 		t.Fatalf("unregistered README.md entry must remain in nucleus4k standing; standing=%v", standingByID)
 	}
 }
@@ -340,9 +363,6 @@ func TestExitGateVerifyNoLossFromBaseline(t *testing.T) {
 	if !rep.Pass || rep.CoverageRate != 1.0 || len(rep.LostIDs) != 0 || len(rep.LowRankMigratedIDs) != 0 {
 		t.Fatalf("expected 100%% zero-loss pass, got %+v", rep)
 	}
-	if rep.Nucleus4KStandingBytes > memsrc.Nucleus4KContentBudgetBytes {
-		t.Fatalf("standing bytes %d exceeded 3800 B content cap", rep.Nucleus4KStandingBytes)
-	}
 }
 
 func TestVerifyZeroLossGateNegativeCasesMustFail(t *testing.T) {
@@ -380,8 +400,7 @@ func TestVerifyZeroLossGateNegativeCasesMustFail(t *testing.T) {
 		t.Fatalf("migrated entry with rank < 760 must FAIL, got %+v", repLowRank)
 	}
 
-	// Case 4: Standing containing where.mode=="limited", domain=="life", facet=="tools",
-	// or body bytes > 3800 must FAIL.
+	// Case 4: Standing containing where.mode=="limited", domain=="life", or facet=="tools" must FAIL.
 	repLimited := memsrc.VerifyZeroLossPool([]string{"e-lim"}, []memsrc.Entry{
 		{
 			ID:       "e-lim",
@@ -411,10 +430,10 @@ func TestVerifyZeroLossGateNegativeCasesMustFail(t *testing.T) {
 	}
 
 	repOver3800 := memsrc.VerifyZeroLossPool([]string{"e-big"}, []memsrc.Entry{
-		{ID: "e-big", Text: strings.Repeat("a", memsrc.Nucleus4KContentBudgetBytes+10), Status: "active", Standing: true, Domain: memsrc.WireDomainGeneral},
+		{ID: "e-big", Text: strings.Repeat("a", memsrc.Nucleus4KTotalBudgetBytes+10), Status: "active", Standing: true, Domain: memsrc.WireDomainGeneral},
 	}, nil)
-	if repOver3800.Pass {
-		t.Fatalf("standing body exceeding 3800 B content budget (even if <=4096 B) must FAIL, got %+v", repOver3800)
+	if !repOver3800.Pass {
+		t.Fatalf("standing bytes above the old 3800 B selection cap must not fail coverage by themselves, got %+v", repOver3800)
 	}
 }
 

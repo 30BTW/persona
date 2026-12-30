@@ -149,7 +149,6 @@ type RecallIndex struct {
 	mu               sync.RWMutex
 	items            []RecallItem
 	errorIndex       map[string][]int
-	catalog          RecallCatalogData
 	stats            RecallIndexStats
 	builtAt          time.Time
 	day              string
@@ -375,7 +374,6 @@ func BuildRecallIndexCtx(ctx context.Context, sources []RecallSource, opts Recal
 		}
 	}
 
-	idx.catalog = buildCatalogData(workflows, tools, sources)
 	return idx
 }
 
@@ -410,16 +408,6 @@ func (i *RecallIndex) Stats() RecallIndexStats {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	return i.stats
-}
-
-// Catalog returns the value-free catalog summary data.
-func (i *RecallIndex) Catalog() RecallCatalogData {
-	if i == nil {
-		return RecallCatalogData{}
-	}
-	i.mu.RLock()
-	defer i.mu.RUnlock()
-	return i.catalog
 }
 
 // IncludesSidecars reports whether the index was built with sidecar sources
@@ -907,124 +895,6 @@ func inferOtherTaskType(s RecallSource, kind, dom string) string {
 		}
 	}
 	return ""
-}
-
-// ---- catalog summary (value-free) ----
-
-// RecallCatalogData is the structured, value-free catalog projection. It only
-// carries bucket names and counts / slugs, never slot values or private text.
-type RecallCatalogData struct {
-	WorkflowBuckets []CatalogBucket
-	ToolBuckets     []CatalogBucket
-	TopProjects     []string
-	ProjectCount    int
-	KeyPeopleCount  int
-	VerifiedStance  int
-	PortraitDims    int
-}
-
-// CatalogBucket is one named handle with a count.
-type CatalogBucket struct {
-	Name  string
-	Count int
-}
-
-func buildCatalogData(workflows, tools []RecallItem, sources []RecallSource) RecallCatalogData {
-	wb := map[string]int{}
-	for _, it := range workflows {
-		tt := it.TaskType
-		if tt == "" && it.Triggers != nil && len(it.Triggers.TaskTypes) > 0 {
-			tt = it.Triggers.TaskTypes[0]
-		}
-		if tt != "" {
-			wb[catalogTaskLabel(tt)]++
-		}
-	}
-	wd := make([]CatalogBucket, 0, len(wb))
-	for k, v := range wb {
-		wd = append(wd, CatalogBucket{Name: k, Count: v})
-	}
-	sort.SliceStable(wd, func(i, j int) bool {
-		if wd[i].Count != wd[j].Count {
-			return wd[i].Count > wd[j].Count
-		}
-		return wd[i].Name < wd[j].Name
-	})
-
-	tb := map[string]int{}
-	for _, it := range tools {
-		if it.Triggers != nil {
-			for _, sc := range it.Triggers.ToolScopes {
-				fam := scopeFamily(sc)
-				if fam != "" {
-					tb[fam]++
-				}
-			}
-		}
-	}
-	td := make([]CatalogBucket, 0, len(tb))
-	for k, v := range tb {
-		td = append(td, CatalogBucket{Name: k, Count: v})
-	}
-	sort.SliceStable(td, func(i, j int) bool {
-		if td[i].Count != td[j].Count {
-			return td[i].Count > td[j].Count
-		}
-		return td[i].Name < td[j].Name
-	})
-
-	proj := map[string]bool{}
-	people, stance, dims := 0, 0, 0
-	for _, s := range sources {
-		// The catalog is value-free but must never advertise tombstones,
-		// rejected or health-domain material.
-		if s.Tombstoned || s.Rejected {
-			continue
-		}
-		cls := ClassifyRecallSourcePrivacy(s)
-		if _, blocked := recallPrivacyRejected(cls); blocked {
-			continue
-		}
-		for _, e := range s.Entities {
-			le := strings.ToLower(strings.TrimSpace(e))
-			if !strings.HasPrefix(le, "project:") {
-				continue
-			}
-			slug := sanitizeCatalogToken(strings.TrimPrefix(le, "project:"))
-			// Only work/general project slugs are advertised; owner-private
-			// life/unrecognized projects stay out of the work-facing catalog.
-			if slug == "" || cls == RecallPrivacyOwnerPrivate {
-				continue
-			}
-			proj[slug] = true
-		}
-		if s.Facet == "people" || s.Kind == RecallKindPersonProfile {
-			people++
-		}
-		if s.Facet == "judgement" && (s.UserCorrected || s.Confirmed) {
-			stance++
-		}
-		if s.Facet == "persona" {
-			dims++
-		}
-	}
-	projects := make([]string, 0, len(proj))
-	for p := range proj {
-		projects = append(projects, p)
-	}
-	sort.Strings(projects)
-	if len(projects) > 6 {
-		projects = projects[:6]
-	}
-	return RecallCatalogData{
-		WorkflowBuckets: wd,
-		ToolBuckets:     td,
-		TopProjects:     projects,
-		ProjectCount:    len(proj),
-		KeyPeopleCount:  people,
-		VerifiedStance:  stance,
-		PortraitDims:    dims,
-	}
 }
 
 var catalogTaskLabels = map[string]string{

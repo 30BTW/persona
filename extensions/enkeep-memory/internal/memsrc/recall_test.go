@@ -5,9 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
-	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 )
 
 func TestNormalizeRecallKind(t *testing.T) {
@@ -401,89 +399,6 @@ func TestOtherKindsHaveHardCapsAndGates(t *testing.T) {
 		if it.Domain == "health" {
 			t.Fatal("health other-kind item leaked")
 		}
-	}
-}
-
-func TestCatalogRenderBoundsAndNoLeak(t *testing.T) {
-	data := RecallCatalogData{
-		WorkflowBuckets: []CatalogBucket{{Name: "incident-debug", Count: 4}, {Name: "solution-design", Count: 5}},
-		ToolBuckets:     []CatalogBucket{{Name: "cli", Count: 3}, {Name: "host", Count: 4}},
-		TopProjects:     []string{"alpha", "beta"}, ProjectCount: 12,
-		KeyPeopleCount: 3, VerifiedStance: 2, PortraitDims: 10,
-	}
-	full := RenderRecallCatalog(data, Nucleus4KSeg4CatalogBytes)
-	if len(full) > Nucleus4KSeg4CatalogBytes {
-		t.Fatalf("catalog %d > 450", len(full))
-	}
-	if problems := catalogLeakScan(full); len(problems) != 0 {
-		t.Fatalf("catalog leak: %v\n%s", problems, full)
-	}
-	if got := RenderRecallCatalog(data, 0); got != "" {
-		t.Fatal("zero budget must omit catalog")
-	}
-	for _, budget := range []int{450, 300, 180, 120, 60} {
-		out := RenderRecallCatalog(data, budget)
-		if len(out) > budget {
-			t.Fatalf("budget %d: output %d exceeds", budget, len(out))
-		}
-	}
-
-	// With a near-full nucleus the catalog plus overhead must not exceed 3800.
-	items := []item{{x: &Entry{ID: "seg0", Text: strings.Repeat("x", 3700)}, standing: true, rank: 990, text: strings.Repeat("x", 3700)}}
-	out := appendRecallCatalogSegment(items, &data)
-	used := 0
-	for _, it := range out {
-		txt := it.text
-		if txt == "" && it.x != nil {
-			txt = it.x.Text
-		}
-		used += len(txt) + residentOverhead
-	}
-	if used > Nucleus4KContentBudgetBytes {
-		t.Fatalf("content lock violated: %d > 3800", used)
-	}
-	if len(out) != len(items) {
-		t.Fatal("catalog must be omitted when overhead-aware remaining < min")
-	}
-
-	// Overhead boundary: existing item uses 3676 text + 3 overhead = 3679, leaving
-	// room=121. The catalog text budget must subtract its own 3 B overhead
-	// (118 < 120) so it is omitted; forgetting the overhead would append and
-	// overflow the 3800 B content lock by up to 3 B.
-	boundary := []item{{x: &Entry{ID: "seg", Text: strings.Repeat("y", 3676)}, standing: true, rank: 990, text: strings.Repeat("y", 3676)}}
-	outB := appendRecallCatalogSegment(boundary, &data)
-	if len(outB) != len(boundary) {
-		t.Fatalf("catalog must be omitted at room=121 once overhead is reserved, got %d items", len(outB))
-	}
-}
-
-func TestSeg4CatalogDeliveredAsStandingEntry(t *testing.T) {
-	st := &store.State{Entries: map[string]*entry.Entry{}}
-	entries, err := StandingEntriesWith(st, nil, nil, Params{
-		StandingProfile: StandingProfileNucleus4K,
-		ResidentBytes:   Nucleus4KContentBudgetBytes,
-		RecallCatalog:   &RecallCatalogData{WorkflowBuckets: []CatalogBucket{{Name: "incident-debug", Count: 3}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cat *Entry
-	for i := range entries {
-		if entries[i].ID == RecallCatalogID {
-			cat = &entries[i]
-		}
-	}
-	if cat == nil {
-		t.Fatalf("Seg4 catalog missing: %+v", entries)
-	}
-	if !cat.Standing || cat.Rank != Nucleus4KSeg4RankLow {
-		t.Fatalf("catalog rank/standing wrong: %+v", cat)
-	}
-	if len(cat.Text)+residentOverhead > Nucleus4KContentBudgetBytes {
-		t.Fatal("catalog alone must fit content lock")
-	}
-	if problems := catalogLeakScan(cat.Text); len(problems) != 0 {
-		t.Fatalf("catalog leak: %v", problems)
 	}
 }
 

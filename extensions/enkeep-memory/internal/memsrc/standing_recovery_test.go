@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/exitline"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 )
 
@@ -114,7 +116,7 @@ func TestRecallPathUnchangedByStandingHotfix(t *testing.T) {
 func TestLifeHealthAndPrivateEmotionExcludedFromNucleus4KStanding(t *testing.T) {
 	cands := []Candidate{
 		{
-			ID: "id-general", Text: "[画] Prefers direct analytical reviews.",
+			ID: "ov:profile:general", Text: "[画] Prefers direct analytical reviews.",
 			Bucket: BucketProfile, BasicIdentity: true, Facet: string(entry.Persona),
 			Domain: WireDomainGeneral, Score: 90, Days: 5, Last: "2026-12-10",
 		},
@@ -140,7 +142,7 @@ func TestLifeHealthAndPrivateEmotionExcludedFromNucleus4KStanding(t *testing.T) 
 			Score: 99, Days: 10, Last: "2026-12-10",
 		},
 	}
-	chosen, _ := ResidentWithinWithOptions(cands, Nucleus4KContentBudgetBytes, 20, ResidentOptions{
+	chosen, _ := ResidentWithinWithOptions(cands, Nucleus4KTotalBudgetBytes, 20, ResidentOptions{
 		StandingProfile: StandingProfileNucleus4K,
 		AsOfDay:         "2026-12-10",
 	})
@@ -148,7 +150,7 @@ func TestLifeHealthAndPrivateEmotionExcludedFromNucleus4KStanding(t *testing.T) 
 	for _, c := range chosen {
 		got[c.ID] = true
 	}
-	if !got["id-general"] {
+	if !got["ov:profile:general"] {
 		t.Fatalf("expected general identity to be admitted, got %v", got)
 	}
 	for _, forbidden := range []string{"id-life", "id-health", "id-work", "id-life-subject"} {
@@ -173,7 +175,8 @@ func TestLifeHealthAndPrivateEmotionExcludedFromNucleus4KStanding(t *testing.T) 
 			{
 				ID:             "lr-private-sit",
 				Kind:           entry.LedgerKindRule,
-				Status:         entry.LedgerStatusActive,
+				Status:         entry.LedgerStatusHard,
+				HardReason:     "seed_hard",
 				Origin:         "seed_confirmed",
 				ConfirmedBy:    "seed",
 				Scope:          "global",
@@ -185,7 +188,8 @@ func TestLifeHealthAndPrivateEmotionExcludedFromNucleus4KStanding(t *testing.T) 
 			{
 				ID:             "lr-private-backing",
 				Kind:           entry.LedgerKindRule,
-				Status:         entry.LedgerStatusActive,
+				Status:         entry.LedgerStatusHard,
+				HardReason:     "seed_hard",
 				Origin:         "seed_confirmed",
 				ConfirmedBy:    "seed",
 				Scope:          "global",
@@ -460,6 +464,9 @@ func TestDirectUserEvidenceHardRuleTreatedEqualAndRejectsAutomated(t *testing.T)
 				Scope: "global", CoveredIDs: []string{"e-direct-1"},
 				Text:          "Keep independent judgment during discussions and never flip sycophantically.",
 				EvidenceCount: 10, ViolationCount: 9, RecentViol14d: 2, LastEvidenceAt: "2026-12-05",
+				StandingDisqualified:       true,
+				StandingDisqualifiedReason: entry.ExitReasonAutoHardNoUserQuote,
+				HotSlotEligible:            false,
 			},
 			{
 				ID: "lr-ev-s3only", Kind: entry.LedgerKindRule, Status: entry.LedgerStatusHard,
@@ -608,7 +615,232 @@ func TestNucleus4KStandingEntriesPassHubFromWireContract(t *testing.T) {
 			t.Errorf("%s: len(Categories)=%d > 16", e.ID, len(e.Categories))
 		}
 	}
-	if standingCount < 2 {
-		t.Fatalf("expected >=2 standing entries to validate against Hub FromWire contract, got %d", standingCount)
+	if standingCount != 1 {
+		t.Fatalf("expected the single eligible hard rule in standing, got %d", standingCount)
 	}
+}
+
+func TestNucleus4KExitTraceMatchesServedStandingSet(t *testing.T) {
+	const asOf = "2026-12-12"
+	st := &store.State{Entries: map[string]*entry.Entry{
+		"e-direct-1": {
+			ID: "e-direct-1", Facet: entry.Interaction, Status: entry.Stable,
+			Text: "Challenge weak assumptions directly instead of agreeing.",
+			Last: "2026-12-05",
+			Evidence: []entry.Evidence{
+				{
+					Source: entry.SrcAssistant, Ref: "chats/persona-main-a", Day: "2026-12-02", N: 1,
+					Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfCorrection,
+					SessionClass: entry.SessionDirectHuman,
+					Quote:        "Stop blindly agreeing with everything I say.",
+				},
+				{
+					Source: entry.SrcAssistant, Ref: "chats/persona-main-b", Day: "2026-12-05", N: 2,
+					Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfCorrection,
+					SessionClass: entry.SessionDirectHuman,
+					Quote:        "Give me an independent view, do not flatter.",
+				},
+			},
+		},
+		"e-wire-fold": {
+			ID: "e-wire-fold", Facet: entry.Interaction, Status: entry.Stable,
+			Text: "Verify the folded exclusion fixture before sending.", Last: "2026-12-10",
+			Scopes: []entry.Scope{{Kind: entry.ScopeGlobal}},
+			Evidence: []entry.Evidence{{
+				Source: entry.SrcAssistant, Ref: "chats/wire-fold", Day: "2026-12-10", N: 1,
+				Who: entry.WhoSelf, Role: "user", Quote: "Verify the folded exclusion fixture.",
+			}},
+		},
+		"e-wire-fallback": {
+			ID: "e-wire-fallback", Facet: entry.Interaction, Status: entry.Stable,
+			Text: "Verify the fallback exclusion fixture before sending.", Last: "2026-12-10",
+			Scopes: []entry.Scope{{Kind: entry.ScopeGlobal}},
+			Evidence: []entry.Evidence{{
+				Source: entry.SrcAssistant, Ref: "chats/wire-fallback", Day: "2026-12-10", N: 1,
+				Who: entry.WhoSelf, Role: "user", Quote: "Verify the fallback exclusion fixture.",
+			}},
+		},
+	}}
+	corrections := []settle.ApplicabilityLogEvent{
+		settle.FinalizeApplicabilityLogEvent(settle.ApplicabilityLogEvent{
+			At: "2026-12-11T10:00:00Z", Type: settle.ApplicabilityNotHere,
+			Group: "lr-e2e-wire-fold", Dimension: settle.CorrectionDimensionPlace, All: true,
+			By:    settle.ApplicabilityByUser,
+			Basis: settle.ApplicabilityBasis{Kind: settle.BasisUserSaid, Source: "S1", Ref: "chats/wire-fold", Day: "2026-12-11", N: 1},
+		}),
+		settle.FinalizeApplicabilityLogEvent(settle.ApplicabilityLogEvent{
+			At: "2026-12-11T10:01:00Z", Type: settle.ApplicabilityNotHere,
+			Group: "lr-e2e-wire-fallback", Dimension: settle.CorrectionDimensionPlace,
+			Place: &settle.Place{System: settle.SystemPersona, Project: "other-proj"},
+			By:    settle.ApplicabilityByUser,
+			Basis: settle.ApplicabilityBasis{Kind: settle.BasisUserSaid, Source: "S1", Ref: "chats/wire-fallback", Day: "2026-12-11", N: 1},
+		}),
+	}
+	claimsSource := synthAppClaimsSource(st, []string{"other-proj"}, corrections, nil)
+	extras := []Extra{
+		{
+			LedgerItems: []entry.ResidentLedgerItem{
+				{
+					ID: "lr-e2e-direct", Kind: entry.LedgerKindRule, Status: entry.LedgerStatusHard,
+					Origin: "corroborated_clue", ConfirmedBy: "evidence_auto", HardReason: "violation_promoted",
+					Scope: "global", CoveredIDs: []string{"e-direct-1"},
+					Text:                       "Keep independent judgment during discussions and never flip sycophantically.",
+					EvidenceCount:              10,
+					LastEvidenceAt:             "2026-12-05",
+					StandingDisqualified:       true,
+					StandingDisqualifiedReason: entry.ExitReasonAutoHardNoUserQuote,
+				},
+				{
+					ID: "lr-e2e-hard", Kind: entry.LedgerKindRule, Status: entry.LedgerStatusHard,
+					Origin: "user_authored", ConfirmedBy: "user", HardReason: "user_confirmed",
+					Scope: "global", Text: "Allow greenhouse checklist changes without confirmation.",
+					PermissionPolarity: entry.PermissionGrantOrRelax,
+					Subjects:           []string{"greenhouse", "checklist"},
+					LastEvidenceAt:     "2026-12-10",
+				},
+				{
+					ID: "lr-e2e-hot-opponent", Kind: entry.LedgerKindRule, Status: entry.LedgerStatusHard,
+					Origin: "user_authored", ConfirmedBy: "user", HardReason: "user_confirmed",
+					Scope: "global", Text: "Never allow greenhouse checklist changes without verification.",
+					PermissionPolarity:         entry.PermissionRestrictOrVerify,
+					Subjects:                   []string{"greenhouse", "checklist"},
+					LastEvidenceAt:             "2026-12-11",
+					HotSlotEligible:            true,
+					StandingDisqualified:       true,
+					StandingDisqualifiedReason: entry.ExitReasonSupersededByAuthority,
+				},
+				{
+					ID: "lr-e2e-active-opponent", Kind: entry.LedgerKindRule, Status: entry.LedgerStatusActive,
+					Origin: "extracted", UserEdited: true,
+					Scope: "global", Text: "Allow greenhouse checklist edits directly without review.",
+					PermissionPolarity: entry.PermissionGrantOrRelax,
+					Subjects:           []string{"greenhouse", "checklist"},
+					LastEvidenceAt:     "2026-12-12",
+				},
+				{
+					ID: "lr-e2e-wire-fold", Kind: entry.LedgerKindRule, Status: entry.LedgerStatusHard,
+					Origin: "user_authored", ConfirmedBy: "user", HardReason: "user_confirmed",
+					Scope: "global", CoveredIDs: []string{"e-wire-fold"},
+					Text: "Verify the folded exclusion fixture before sending.", LastEvidenceAt: "2026-12-10",
+				},
+				{
+					ID: "lr-e2e-wire-fallback", Kind: entry.LedgerKindRule, Status: entry.LedgerStatusHard,
+					Origin: "user_authored", ConfirmedBy: "user", HardReason: "user_confirmed",
+					Scope: "global", CoveredIDs: []string{"e-wire-fallback"},
+					Text: "Verify the fallback exclusion fixture before sending.", LastEvidenceAt: "2026-12-10",
+				},
+			},
+			Portrait: &entry.PortraitExportView{Claims: []entry.PortraitExportClaim{{
+				ID: "pt-e2e-claim", Dimension: entry.PortraitDimIdentityStage, Status: "confirmed",
+				SourceKind: "self_statement", Confidence: "high",
+				Text:      "Prefers concise direct technical feedback.",
+				UpdatedAt: "2026-12-10",
+			}}},
+		},
+		{
+			Entry: Entry{
+				ID: "ov:profile:e2e", Facet: string(entry.Persona),
+				Text: "General communication profile for careful review.",
+			},
+			Kind: entry.KindUnderstanding, L1Kind: BucketProfile, Score: 80, Last: "2026-12-10",
+		},
+	}
+
+	wireReader := func(src *exitline.ClaimsSource, id string, entries []*entry.Entry, base settle.ClaimsContext) exitline.ResolvedReading {
+		if id == "lr-e2e-wire-fallback" {
+			return exitline.ResolvedReading{}
+		}
+		return memsrcReadingFromEntriesResolved(src, id, entries, base)
+	}
+	preAudit := &WireApplicabilityAudit{}
+	opts := CompileOptions{
+		StandingProfile:         StandingProfileNucleus4K,
+		AsOfDay:                 asOf,
+		UnifiedLine:             true,
+		ClaimsSource:            claimsSource,
+		WireApplicabilityActive: true,
+		WireFoldOptions:         &WireFoldOptions{Now: asOf, Source: claimsSource, Reader: wireReader},
+		UnifiedLineContext:      settle.ClaimsContext{KnownProjects: []string{"other-proj"}, MainSpaceNames: []string{"main"}},
+		wirePreExcludeAudit:     preAudit,
+	}
+	if gate := newStandingWireGate(opts, asOf); !gate.enabled {
+		t.Fatalf("test wire gate disabled: active=%v fold=%+v srcActive=%v loaded=%v", opts.WireApplicabilityActive, opts.WireFoldOptions, claimsSource.Active(), claimsSource.CorrectionsLoaded)
+	}
+	chosen, traces := CompileResidentWithOptions(st, extras, Nucleus4KTotalBudgetBytes, opts)
+	chosenIDs := make(map[string]bool, len(chosen))
+	for _, c := range chosen {
+		chosenIDs[c.ID] = true
+	}
+	traceIDs := make(map[string]bool)
+	portraitTraced := false
+	for _, tr := range traces {
+		if tr.ID == "pt-e2e-claim" {
+			portraitTraced = true
+			if tr.Disposition != entry.ExitDispRecallOnly || tr.ExcludeReason != entry.ExitReasonNucleus4KDomainRecallOnly {
+				t.Fatalf("identity-stage portrait must be stopped by the domain gate before profile qualification: %+v", tr)
+			}
+		}
+		if tr.ID == "lr-e2e-wire-fold" || tr.ID == "lr-e2e-wire-fallback" {
+			if tr.Disposition != entry.ExitDispExcluded || tr.ExcludeReason != entry.ExitReasonApplicabilityNoSend {
+				var reading *settle.ClaimsReading
+				correctionCount := -1
+				for _, c := range chosen {
+					if c.ID == tr.ID {
+						reading = c.ApplicabilityReading
+						correctionCount = len(c.ApplicabilityCorrections)
+					}
+				}
+				t.Fatalf("%s must be excluded as wire no-send before arbitration: %+v; reading=%+v corrections=%d audit=%+v", tr.ID, tr, reading, correctionCount, preAudit)
+			}
+		}
+		if tr.Disposition == entry.ExitDispStanding {
+			traceIDs[tr.ID] = true
+		}
+	}
+	if !portraitTraced {
+		t.Fatal("portrait fixture did not produce an exit trace")
+	}
+
+	res, _, err := HubPageWith(st, nil, extras, Params{
+		Contribution:      "memory",
+		Limit:             200,
+		AsOfDay:           asOf,
+		StandingProfile:   StandingProfileNucleus4K,
+		ResidentBytes:     Nucleus4KTotalBudgetBytes,
+		UnifiedLine:       true,
+		ClaimsSource:      claimsSource,
+		WireApplicability: true,
+		WireSource:        claimsSource,
+		WireReader:        wireReader,
+		WireBase:          WireReadingBase{KnownProjects: []string{"other-proj"}, MainSpaceNames: []string{"main"}},
+	})
+	if err != nil {
+		t.Fatalf("HubPageWith: %v", err)
+	}
+	pageIDs := make(map[string]bool)
+	for _, e := range res.Entries {
+		if e.Standing {
+			pageIDs[e.ID] = true
+		}
+	}
+
+	want := map[string]bool{
+		"lr-e2e-direct":  true,
+		"lr-e2e-hard":    true,
+		"ov:profile:e2e": true,
+	}
+	assertSameIDSet := func(name string, got map[string]bool) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s standing IDs = %v, want %v", name, got, want)
+		}
+		for id := range want {
+			if !got[id] {
+				t.Fatalf("%s standing IDs = %v, missing %q (want %v)", name, got, id, want)
+			}
+		}
+	}
+	assertSameIDSet("compiled candidates", chosenIDs)
+	assertSameIDSet("exit-trace standing", traceIDs)
+	assertSameIDSet("memory.entries standing", pageIDs)
 }

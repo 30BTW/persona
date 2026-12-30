@@ -1297,9 +1297,6 @@ func TestPrivacyMatrix_HotIndexAndLiveLookupParity(t *testing.T) {
 					if hasID(idx.Items(), ic.targetID) {
 						t.Fatalf("%s: blocked item %s must not enter hot index", modeName, ic.targetID)
 					}
-					if cat := idx.Catalog(); cat.ProjectCount != 0 {
-						t.Fatalf("%s: blocked item %s leaked into catalog projects: %+v", modeName, ic.targetID, cat)
-					}
 					missReq := memsrc.RecallRequest{
 						Trigger:             memsrc.RecallTriggerMissRetry,
 						Domain:              memsrc.WireDomainLife,
@@ -1738,25 +1735,7 @@ func TestReviewR2_Regressions_RemovedMemberEvidenceAndLifeOffCatalog(t *testing.
 	opts.NowDay = "2026-12-25"
 	opts.IncludesSidecars = true
 
-	// Baseline with life switch on: life entries & counts are present, health is still blocked.
-	restoreOn := memsrc.SetRecallAllowLifeDomainForTest(true)
-	idxOn := BuildRecallIndexFromInputs(in, opts)
-	restoreOn()
-	catOn := idxOn.Catalog()
-	if catOn.KeyPeopleCount != 1 || catOn.VerifiedStance != 4 || catOn.PortraitDims != 2 {
-		t.Fatalf("life_on baseline unexpected catalog counts: %+v", catOn)
-	}
-	var hasPersonalBucket bool
-	for _, b := range catOn.WorkflowBuckets {
-		if b.Name == "personal-affair" {
-			hasPersonalBucket = true
-		}
-	}
-	if !hasPersonalBucket {
-		t.Fatalf("life_on baseline missing personal-affair bucket: %+v", catOn.WorkflowBuckets)
-	}
-
-	// Switch off: life items do not enter hot index, and life labels/counts vanish from catalog.
+	// Switch off: life items do not enter the hot index.
 	defer memsrc.SetRecallAllowLifeDomainForTest(false)()
 	idx := BuildRecallIndexFromInputs(in, opts)
 	for _, it := range idx.Items() {
@@ -1764,29 +1743,7 @@ func TestReviewR2_Regressions_RemovedMemberEvidenceAndLifeOffCatalog(t *testing.
 			t.Fatalf("life_off leaked life/health item into hot index: %+v", it)
 		}
 	}
-	cat := idx.Catalog()
-	if cat.KeyPeopleCount != 0 {
-		t.Fatalf("life_off catalog KeyPeopleCount=%d, want 0", cat.KeyPeopleCount)
-	}
-	if cat.VerifiedStance != 2 {
-		t.Fatalf("life_off catalog VerifiedStance=%d, want 2", cat.VerifiedStance)
-	}
-	if cat.PortraitDims != 1 {
-		t.Fatalf("life_off catalog PortraitDims=%d, want 1", cat.PortraitDims)
-	}
-	if cat.ProjectCount != 1 {
-		t.Fatalf("life_off catalog ProjectCount=%d, want 1 (projects=%v)", cat.ProjectCount, cat.TopProjects)
-	}
-	for _, b := range cat.WorkflowBuckets {
-		if b.Name == "personal-affair" {
-			t.Fatalf("life_off catalog leaked workflow bucket %+v", b)
-		}
-	}
-	for _, p := range cat.TopProjects {
-		if p == "home-remodel" {
-			t.Fatalf("life_off catalog leaked life project %q", p)
-		}
-	}
+
 }
 
 func TestLiveRecall_UnifiedMatchFieldsAndAliases(t *testing.T) {
@@ -2168,9 +2125,6 @@ func TestEntryReflection_HealthPhraseNeverLeaks(t *testing.T) {
 		if mustBlock {
 			if len(respHot.Items) != 0 {
 				t.Fatalf("%s: blocked entry leaked into hot index recall: %+v", label, respHot.Items)
-			}
-			if rawCat, _ := json.Marshal(idx.Catalog()); strings.Contains(strings.ToLower(string(rawCat)), lowPhrase) {
-				t.Fatalf("%s: blocked health phrase leaked into hot catalog: %s", label, string(rawCat))
 			}
 		} else if strings.Contains(strings.ToLower(string(rawHot)), lowPhrase) {
 			t.Fatalf("%s: non-returned field leaked phrase into hot response: %s", label, string(rawHot))

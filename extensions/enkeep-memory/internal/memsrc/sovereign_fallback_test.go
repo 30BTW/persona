@@ -81,54 +81,6 @@ func TestSovereignPriorityOverNonSovereignPrincipleFloor(t *testing.T) {
 	}
 }
 
-func TestNucleus4KSovereignOverflowBackfillsBeforeSeg3Principles(t *testing.T) {
-	// User-sovereign entries totaling ~1200 B (> Seg 2's 900 B nominal slice) plus
-	// 600 B of non-sovereign Seg 3 principles: ALL sovereign entries must be admitted
-	// into remaining contentBudget ahead of non-sovereign Seg 3 principles.
-	var cands []Candidate
-	for i := 0; i < 12; i++ {
-		cands = append(cands, Candidate{
-			ID:            fmt.Sprintf("sov-core-%02d", i),
-			Text:          fmt.Sprintf("User-confirmed archival directive %02d: verify greenhouse moisture logs carefully before evening lockup.", i),
-			Bucket:        BucketContract,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-			Score:         90 - i,
-			Days:          8,
-			Last:          "2026-12-10",
-		})
-	}
-	for i := 0; i < 6; i++ {
-		cands = append(cands, Candidate{
-			ID:     fmt.Sprintf("prin-gen-%02d", i),
-			Text:   fmt.Sprintf("[原] General non-sovereign principle %02d: prefer concise structured notes for seasonal reviews.", i),
-			Bucket: BucketPrinciple,
-			Domain: WireDomainGeneral,
-			Score:  95 - i,
-			Days:   12,
-			Last:   "2026-12-10",
-		})
-	}
-
-	// Tight total budget (~1500 B) where sovereign entries (~1260 B) + principles (~600 B)
-	// cannot both fit: every sovereign entry must win over non-sovereign principles.
-	chosen, _ := ResidentWithinWithOptions(cands, 1500, 100, ResidentOptions{
-		StandingProfile: StandingProfileNucleus4K,
-		AsOfDay:         "2026-12-10",
-	})
-	chosenIDs := make(map[string]bool, len(chosen))
-	for _, c := range chosen {
-		chosenIDs[c.ID] = true
-	}
-	for i := 0; i < 12; i++ {
-		id := fmt.Sprintf("sov-core-%02d", i)
-		if !chosenIDs[id] {
-			t.Fatalf("sovereign entry %s was dropped while non-sovereign principles competed; chosen=%d", id, len(chosen))
-		}
-	}
-}
-
 func TestHotSlotOverflowFlowsToMainPoolInsteadOfDroppingSovereignSeeds(t *testing.T) {
 	// Create 12 user-sovereign BucketHot candidates (exceeding hotCapCount=8 at 12 KB).
 	// Overflows flow into Step 2 main pool and survive into standing while budget permits.
@@ -153,37 +105,6 @@ func TestHotSlotOverflowFlowsToMainPoolInsteadOfDroppingSovereignSeeds(t *testin
 	})
 	if len(chosenApp) != 12 {
 		t.Fatalf("applicability dropped hot-slot sovereign overflows: got %d, want 12", len(chosenApp))
-	}
-
-	// Test under nucleus4k: overflow from Seg 1 (1800 B) flows into Seg 2 and unused contentBudget.
-	var nucCands []Candidate
-	for i := 0; i < 16; i++ {
-		nucCands = append(nucCands, Candidate{
-			ID:            fmt.Sprintf("nuc-hot-sov-%02d", i),
-			Text:          fmt.Sprintf("Sovereign greenhouse directive %02d: %s", i, strings.Repeat("check humidity sensors ", 5)),
-			Bucket:        BucketHot,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-			Score:         90 - i,
-			Days:          4,
-			Last:          "2026-12-10",
-		})
-	}
-	chosenNuc, _ := ResidentWithinWithOptions(nucCands, Nucleus4KContentBudgetBytes, 100, ResidentOptions{
-		StandingProfile: StandingProfileNucleus4K,
-		AsOfDay:         "2026-12-10",
-	})
-	var totalBytes int
-	for _, c := range chosenNuc {
-		totalBytes += len(c.Text) + residentOverhead
-	}
-	if totalBytes <= Nucleus4KSeg1HardHotBytes {
-		t.Fatalf("expected nucleus4k Seg 1 sovereign overflow to spill into Seg 2 (>%d B), got %d B (%d items)",
-			Nucleus4KSeg1HardHotBytes, totalBytes, len(chosenNuc))
-	}
-	if totalBytes > Nucleus4KContentBudgetBytes {
-		t.Fatalf("nucleus4k bytes %d exceeded content budget %d", totalBytes, Nucleus4KContentBudgetBytes)
 	}
 }
 
@@ -233,40 +154,6 @@ func TestCanonicalConsolidationAttachesFallbackShortAndUsesItUnderTightBudget(t 
 	}
 	if consolidated[0].FallbackShort.ID != "e-seed-short" {
 		t.Fatalf("FallbackShort.ID = %q, want e-seed-short", consolidated[0].FallbackShort.ID)
-	}
-
-	// Place this sovereign candidate under a tight total budget (1500 B) where a ~1100 B
-	// filler leaves ~400 B: the ~900 B long carrier cannot fit, so its ~35 B short
-	// fallback occupies the standing seat while the long carrier remains in recall.
-	longSov := consolidated[0]
-	longSov.Hard = false
-	longSov.HardReason = ""
-	longSov.LedgerStatus = entry.LedgerStatusActive
-
-	filler := Candidate{
-		ID:            "sov-filler-1",
-		Text:          strings.Repeat("Confirm orchard harvest labels before boxing produce. ", 20),
-		Bucket:        BucketContract,
-		UserOwned:     true,
-		SeedConfirmed: true,
-		Domain:        WireDomainGeneral,
-		Score:         99,
-		Last:          "2026-12-10",
-	}
-
-	chosen, _ := ResidentWithinWithOptions([]Candidate{filler, longSov}, 1500, 50, ResidentOptions{
-		StandingProfile: StandingProfileNucleus4K,
-		AsOfDay:         "2026-12-10",
-	})
-	chosenIDs := make(map[string]bool, len(chosen))
-	for _, c := range chosen {
-		chosenIDs[c.ID] = true
-	}
-	if !chosenIDs["e-seed-short"] {
-		t.Fatalf("expected short lineage fallback e-seed-short to enter nucleus4k standing when long carrier overflowed; got %+v", chosen)
-	}
-	if chosenIDs["lr-greenhouse-long"] {
-		t.Fatalf("long carrier should remain in dynamic recall while short fallback holds standing seat")
 	}
 }
 

@@ -1128,65 +1128,6 @@ func TestServedPublishOldSetAnswersAfterColdSegmentsDeleted(t *testing.T) {
 	}
 }
 
-func TestRecallCatalogBuildsOnlyForItsOwnInputChanges(t *testing.T) {
-	a, c, _ := newServedPublishApp(t, 5)
-	seed := servedPublishState(5, "recall-capable")
-	seed.Entries["synth-garden-00"].TaskType = "garden_sow"
-	seed.Entries["synth-garden-00"].WorkflowKind = "action_flow"
-	seed.Entries["synth-garden-00"].Steps = []string{"inspect the label", "record the season"}
-	publishServedState(a, c, seed)
-	a.DrainPublish()
-	a.waitRecallIndexBuild()
-	var builds atomic.Int32
-	a.onRecallIndexBuildStart = func() { builds.Add(1) }
-	waitForRecall := func(require bool) {
-		t.Helper()
-		done := a.triggerRecallIndexBuild(nil)
-		if done == nil {
-			if require {
-				t.Fatal("recall build was not scheduled after an input change")
-			}
-			return
-		}
-		select {
-		case <-done:
-		case <-time.After(15 * time.Second):
-			t.Fatal("recall build did not finish")
-		}
-		a.waitRecallIndexBuild()
-	}
-	waitForRecall(false)
-	waitForRecall(false)
-	if done := a.triggerRecallIndexBuild(nil); done != nil {
-		_, _, gen1, _ := a.currentRecallBuildVersion()
-		_, _, gen2, _ := a.currentRecallBuildVersion()
-		a.memCacheMu.RLock()
-		storedGen, storedSnap, storedDelta := a.recallIndexBuildGen, a.recallIndexSnapSeq, a.recallIndexDeltaGen
-		a.memCacheMu.RUnlock()
-		snap, delta, _, _ := a.currentRecallBuildVersion()
-		t.Fatalf("unchanged recall inputs scheduled another build: snap=%d/%d delta=%d/%d input=%d,%d stored=%d",
-			snap, storedSnap, delta, storedDelta, gen1, gen2, storedGen)
-	}
-	builds.Store(0)
-	for i := 0; i < 3; i++ {
-		publishServedState(a, c, servedPublishState(6+i, fmt.Sprintf("recall-input-%d", i)))
-		waitForRecall(true)
-	}
-	if got := builds.Load(); got != 3 {
-		t.Fatalf("recall builds after three input changes = %d, want 3", got)
-	}
-	a.servedChanged(false, "wire_places")
-	a.scheduleRecallIndexBuild()
-	for i := 0; i < 5; i++ {
-		a.scheduleRecallIndexBuild()
-	}
-	a.waitRecallIndexBuild()
-	time.Sleep(50 * time.Millisecond)
-	if got := builds.Load(); got != 3 {
-		t.Fatalf("unrelated refresh or repeated scheduling rebuilt the catalog: %d", got)
-	}
-}
-
 func TestRecallBuilderExitsWhileWarmIsBlockedAndNextBuildRuns(t *testing.T) {
 	a, c, _ := newServedPublishApp(t, 5)
 	warmEntered := make(chan struct{})
@@ -1220,7 +1161,7 @@ func TestRecallBuilderExitsWhileWarmIsBlockedAndNextBuildRuns(t *testing.T) {
 	}
 
 	publishServedState(a, c, servedPublishState(6, "recall-next-build"))
-	done := a.triggerRecallIndexBuild(c.Live.Snapshot().State, true)
+	done := a.triggerRecallIndexBuild(c.Live.Snapshot().State)
 	if done == nil {
 		t.Fatal("second recall build was not scheduled")
 	}
@@ -1327,134 +1268,6 @@ func TestServedPublishEightColdReadsCoalesceIntoOneBuild(t *testing.T) {
 	}
 }
 
-func TestServedPublishRecallCatalogChangesStayBackgroundAndNotifyAfterSwap(t *testing.T) {
-	a, c, _ := newServedPublishApp(t, 5)
-	c.Cfg.StandingProfile = memsrc.StandingProfileNucleus4K
-	readServedPage(t, a, memsrc.Params{})
-	old := requirePublishedServed(t, a)
-	var mu sync.Mutex
-	var notified []string
-	a.memoryNotify.setSender(func(p memoryChangedParams) error {
-		s := a.publishedServed("")
-		if s == nil {
-			mu.Lock()
-			notified = append(notified, "nil-served")
-			mu.Unlock()
-			return nil
-		}
-		cat := s.params.RecallCatalog
-		if cat == nil {
-			mu.Lock()
-			notified = append(notified, "nil-catalog")
-			mu.Unlock()
-			return nil
-		}
-		fp := memsrc.RecallCatalogFingerprint(cat)
-		mu.Lock()
-		notified = append(notified, fp)
-		mu.Unlock()
-		return nil
-	})
-	a.memoryNotify.debounce = 5 * time.Millisecond
-
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-	a.onWarmBuildError = func() error {
-		once.Do(func() { close(entered) })
-		<-release
-		return nil
-	}
-	defer func() { a.onWarmBuildError = nil }()
-
-	fingerprints := make(map[string]bool)
-	var indices []*memsrc.RecallIndex
-	var versionFPs []string
-	for _, task := range []string{"sow", "prune", "water"} {
-		src := memsrc.RecallSource{
-			ID: "synth-catalog-" + task, Facet: "workflow", Domain: "work", TaskType: "garden_" + task,
-			Entities:     []string{"project:garden_" + task},
-			WorkflowKind: "action_flow", Steps: []string{"inspect the shelf", "record the label"},
-			Durable: true, Count: 1, LastDay: "2026-12-24", ActiveDays: []string{"2026-12-24"},
-		}
-		idx := memsrc.BuildRecallIndex([]memsrc.RecallSource{src}, memsrc.DefaultRecallIndexOptions())
-		cat := idx.Catalog()
-		fp := memsrc.RecallCatalogFingerprint(&cat)
-		if fingerprints[fp] {
-			t.Fatalf("duplicate synthetic catalog fingerprint for %s", task)
-		}
-		fingerprints[fp] = true
-		indices = append(indices, idx)
-		versionFPs = append(versionFPs, fp)
-	}
-	storeVersion := func(i int, seq uint64) {
-		a.storeRecallIndex(indices[i], &recallLiveInvertedIndex{}, seq, 0, seq)
-	}
-	storeVersion(0, 1)
-	storeVersion(1, 2)
-	a.servedChanged(false, "test")
-	if a.publishedServed("") != old {
-		t.Fatal("catalog change dropped the published set before the background swap")
-	}
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("catalog refresh did not start a background build")
-	}
-	before := a.publishedServed("")
-	for i := 0; i < 3; i++ {
-		if res := readServedPage(t, a, memsrc.Params{}); len(res.Entries) == 0 {
-			t.Fatal("read was empty during catalog rebuild")
-		}
-	}
-	if a.publishedServed("") != before {
-		t.Fatal("served pointer changed before the new catalog was warmed")
-	}
-	thirdFP := versionFPs[2]
-	publishServedState(a, c, servedPublishState(7, "latest-state"))
-	storeVersion(2, 3)
-	a.servedChanged(false, "test")
-	close(release)
-	a.waitWarmPool()
-	latest := a.publishedServed("")
-	if latest == nil || latest.params.RecallCatalog == nil {
-		t.Fatal("latest catalog was not installed")
-	}
-	if fp := memsrc.RecallCatalogFingerprint(latest.params.RecallCatalog); fp != thirdFP {
-		t.Fatalf("installed catalog fingerprint %q, want the third version %q", fp, thirdFP)
-	}
-	if len(latest.st.Entries) != 9 {
-		t.Fatalf("latest published state was not installed: entries=%d, want 9", len(latest.st.Entries))
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if !a.memoryNotify.waitIdle(ctx) {
-		t.Fatal("Hub notification did not finish")
-	}
-	mu.Lock()
-	events := append([]string(nil), notified...)
-	mu.Unlock()
-	if len(events) == 0 {
-		t.Fatal("catalog swap did not notify Hub")
-	}
-	for _, event := range events {
-		if !fingerprints[event] {
-			t.Fatalf("Hub notified before a catalog was installed: %q", event)
-		}
-	}
-	if events[len(events)-1] != thirdFP {
-		t.Fatalf("last Hub notification = %q, want third catalog %q", events[len(events)-1], thirdFP)
-	}
-
-	var warmDone atomic.Int32
-	a.onWarmMemoryPoolDone = func() { warmDone.Add(1) }
-	storeVersion(2, 4)
-	a.waitWarmPool()
-	if warmDone.Load() != 0 {
-		t.Fatal("unchanged catalog triggered another background rebuild")
-	}
-}
-
 func TestServedPublishNewInvalidationEntryDefaultsToImmediate(t *testing.T) {
 	a, _, _ := newServedPublishApp(t, 4)
 	readServedPage(t, a, memsrc.Params{})
@@ -1464,5 +1277,64 @@ func TestServedPublishNewInvalidationEntryDefaultsToImmediate(t *testing.T) {
 	}
 	if !strings.Contains(a.memCache.lastReason, "future") {
 		t.Fatalf("invalidation reason was not retained: %q", a.memCache.lastReason)
+	}
+}
+
+func TestRecallBuildsOnlyForItsOwnInputChanges(t *testing.T) {
+	a, c, _ := newServedPublishApp(t, 5)
+	seed := servedPublishState(5, "recall-capable")
+	seed.Entries["synth-garden-00"].TaskType = "garden_sow"
+	seed.Entries["synth-garden-00"].WorkflowKind = "action_flow"
+	seed.Entries["synth-garden-00"].Steps = []string{"inspect the label", "record the season"}
+	publishServedState(a, c, seed)
+	a.DrainPublish()
+	a.waitRecallIndexBuild()
+	var builds atomic.Int32
+	a.onRecallIndexBuildStart = func() { builds.Add(1) }
+	waitForRecall := func(require bool) {
+		t.Helper()
+		done := a.triggerRecallIndexBuild(nil)
+		if done == nil {
+			if require {
+				t.Fatal("recall build was not scheduled after an input change")
+			}
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Fatal("recall build did not finish")
+		}
+		a.waitRecallIndexBuild()
+	}
+	waitForRecall(false)
+	waitForRecall(false)
+	if done := a.triggerRecallIndexBuild(nil); done != nil {
+		_, _, gen1, _ := a.currentRecallBuildVersion()
+		_, _, gen2, _ := a.currentRecallBuildVersion()
+		a.memCacheMu.RLock()
+		storedGen, storedSnap, storedDelta := a.recallIndexBuildGen, a.recallIndexSnapSeq, a.recallIndexDeltaGen
+		a.memCacheMu.RUnlock()
+		snap, delta, _, _ := a.currentRecallBuildVersion()
+		t.Fatalf("unchanged recall inputs scheduled another build: snap=%d/%d delta=%d/%d input=%d,%d stored=%d",
+			snap, storedSnap, delta, storedDelta, gen1, gen2, storedGen)
+	}
+	builds.Store(0)
+	for i := 0; i < 3; i++ {
+		publishServedState(a, c, servedPublishState(6+i, fmt.Sprintf("recall-input-%d", i)))
+		waitForRecall(true)
+	}
+	if got := builds.Load(); got != 3 {
+		t.Fatalf("recall builds after three input changes = %d, want 3", got)
+	}
+	a.servedChanged(false, "wire_places")
+	a.scheduleRecallIndexBuild()
+	for i := 0; i < 5; i++ {
+		a.scheduleRecallIndexBuild()
+	}
+	a.waitRecallIndexBuild()
+	time.Sleep(50 * time.Millisecond)
+	if got := builds.Load(); got != 3 {
+		t.Fatalf("unrelated refresh or repeated scheduling rebuilt the recall index: %d", got)
 	}
 }

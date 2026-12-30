@@ -1517,9 +1517,6 @@ func (a *app) exitTraces(st *store.State) ([]memsrc.Candidate, []entry.ExitTrace
 	asOfDay := a.serviceAsOfDay()
 	profile := a.standingProfile()
 	isApp := isUnifiedStandingProfile(profile)
-	if profile == memsrc.StandingProfileNucleus4K && room <= memsrc.ResidentBytes {
-		room = memsrc.Nucleus4KContentBudgetBytes
-	}
 	room = memsrc.ClampResidentBytesForProfile(room, profile)
 	memGen := a.memCacheGeneration()
 	snaps := a.captureCarrierSnapshots()
@@ -1591,34 +1588,7 @@ func (a *app) exitTraces(st *store.State) ([]memsrc.Candidate, []entry.ExitTrace
 		a.memCacheMu.Unlock()
 		return exitTraceResult{cands: cands, traces: traces}
 	})
-	outCands := res.cands
-	// Keep the offline exit-trace standing ID set at parity with the served
-	// memory.entries page: both carry the value-free Seg 4 catalog when it fits.
-	// Only use an index already built by Publish / a preceding serve read so
-	// pure offline audit compilations without a hot projection stay unchanged.
-	if profile == memsrc.StandingProfileNucleus4K {
-		if idx := a.recallIndex.Load(); idx != nil {
-			cat := idx.Catalog()
-			outCands = memsrc.AppendRecallCatalogCandidate(res.cands, &cat)
-		}
-	}
-	return outCands, res.traces
-}
-
-// recallCatalogDataForState returns the bounded hot-index catalog summary if
-// the background index build has published one. It never builds the index
-// synchronously or triggers a build on read paths; startup and publish drive
-// index construction.
-func (a *app) recallCatalogDataForState(_ *store.State) *memsrc.RecallCatalogData {
-	if a == nil {
-		return nil
-	}
-	idx := a.recallIndex.Load()
-	if idx == nil || idx.hot == nil {
-		return nil
-	}
-	cat := idx.Catalog()
-	return &cat
+	return res.cands, res.traces
 }
 
 // memoryPage is one page from the snapshot, with the pool's counts; not_ready before the first snapshot. It is the hub's
@@ -1676,9 +1646,6 @@ func (a *app) buildServedInputs(snap *curate.Snapshot, asOfDay string) *servedIn
 	}
 	profileName := a.standingProfile()
 	room := a.cfg().ResidentBytes
-	if profileName == memsrc.StandingProfileNucleus4K && room <= memsrc.ResidentBytes {
-		room = memsrc.Nucleus4KContentBudgetBytes
-	}
 	unified := isUnifiedStandingProfile(profileName)
 	snaps := a.captureCarrierSnapshots()
 	claimsIn := a.claimsInputForStateWithSnapshots(eff, memGen, snaps, unified)
@@ -1714,9 +1681,6 @@ func (a *app) buildServedInputs(snap *curate.Snapshot, asOfDay string) *servedIn
 		SelfCardSurface: selfCard,
 		ActiveSources:   snap.RetiredSources, WireApplicability: active,
 		WireHubReincluded: reincluded, ExitQuarantine: a.currentExitQuarantine(),
-	}
-	if profileName == memsrc.StandingProfileNucleus4K {
-		wp.RecallCatalog = a.recallCatalogDataForState(eff)
 	}
 	if active {
 		wp.WirePlaceIndex = a.wirePlaceIndexSnapshot()
@@ -1811,9 +1775,6 @@ func (a *app) servedParams(s *servedInputs, req memsrc.Params, claimsIn sharedCl
 	}
 	if req.ExitQuarantine != nil {
 		p.ExitQuarantine = req.ExitQuarantine
-	}
-	if req.RecallCatalog != nil && p.RecallCatalog == nil {
-		p.RecallCatalog = req.RecallCatalog
 	}
 	if len(req.WireBase.KnownProjects) > 0 || len(req.WireBase.MainSpaceNames) > 0 || len(req.WireBase.TodoClosed) > 0 {
 		p.WireBase = req.WireBase

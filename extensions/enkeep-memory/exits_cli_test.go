@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -280,9 +281,8 @@ func TestExitGatePromoteModeFlagAndValidation(t *testing.T) {
 	if repDefault.Nucleus4KStandingCount != repShadow.Nucleus4KStandingCount || repDefault.Nucleus4KStandingBytes != repShadow.Nucleus4KStandingBytes {
 		t.Fatalf("default mode must stay byte-identical to shadow: default=%+v shadow=%+v", repDefault, repShadow)
 	}
-	if repActive.Nucleus4KStandingCount <= repShadow.Nucleus4KStandingCount {
-		t.Fatalf("expected -promote-mode active to admit active hot-slot rule beyond shadow: active=%d shadow=%d",
-			repActive.Nucleus4KStandingCount, repShadow.Nucleus4KStandingCount)
+	if repActive.Nucleus4KStandingCount != repShadow.Nucleus4KStandingCount || repActive.Nucleus4KStandingBytes != repShadow.Nucleus4KStandingBytes {
+		t.Fatalf("promote mode must not change nucleus4k permanent eligibility: active=%+v shadow=%+v", repActive, repShadow)
 	}
 
 	// 3. Empty flag respects ENKEEP_STANDING_AUTO_PROMOTE env override.
@@ -332,6 +332,7 @@ func TestReviewBundleNucleus4KDoesNotFallbackToLegacy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), rawState, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeNucleusHardLedger(t, dir, "lr-gen-hard", "Confirm greenhouse thermometer reading before sealing vents.")
 
 	out := filepath.Join(t.TempDir(), "bundle-n4k")
 	if err := reviewBundleCmd([]string{
@@ -348,8 +349,28 @@ func TestReviewBundleNucleus4KDoesNotFallbackToLegacy(t *testing.T) {
 	if err := json.Unmarshal(rawSum, &sum); err != nil {
 		t.Fatal(err)
 	}
-	if sum.ResidentBytesLimit != memsrc.Nucleus4KContentBudgetBytes {
-		t.Fatalf("nucleus4k ResidentBytesLimit = %d, want clamped %d", sum.ResidentBytesLimit, memsrc.Nucleus4KContentBudgetBytes)
+	if sum.ResidentBytesLimit != 0 || sum.Nucleus4K == nil || sum.Nucleus4K.Count != sum.ResidentLines {
+		t.Fatalf("nucleus4k summary = limit %d, nucleus=%+v, lines=%d; want warning summary and no old byte cap",
+			sum.ResidentBytesLimit, sum.Nucleus4K, sum.ResidentLines)
+	}
+	if sum.Nucleus4K.Bytes == sum.ResidentBytesActual {
+		t.Fatalf("review-bundle summary reused rendered-line bytes %d instead of wire bytes %d", sum.ResidentBytesActual, sum.Nucleus4K.Bytes)
+	}
+	for _, name := range []string{"resident-v04.md", "v05-acceptance.md"} {
+		raw, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if strings.Contains(text, "3800 B") || strings.Contains(text, "超限") {
+			t.Fatalf("%s still prints the old 3800 B cap or over-limit wording:\n%s", name, text)
+		}
+		want := fmt.Sprintf("全部 %d 条 / %d B（告警线 %d B；超线=%t）；其他对话 %d 条 / %d B",
+			sum.Nucleus4K.Count, sum.Nucleus4K.Bytes, sum.Nucleus4K.MainWarnBytes, sum.Nucleus4K.OverMain,
+			sum.Nucleus4K.OtherCount, sum.Nucleus4K.OtherBytes)
+		if !strings.Contains(text, want) {
+			t.Fatalf("%s missing shared Nucleus summary %q:\n%s", name, want, text)
+		}
 	}
 
 	f, err := os.Open(filepath.Join(out, exitTraceIDsFile))
@@ -374,9 +395,9 @@ func TestReviewBundleNucleus4KDoesNotFallbackToLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	genTrace, ok := byID["e-gen-hard"]
+	genTrace, ok := byID["lr-gen-hard"]
 	if !ok || genTrace.Disposition != entry.ExitDispStanding || genTrace.Slot != memsrc.Nucleus4KSlot {
-		t.Fatalf("review-bundle -list nucleus4k fell back away from nucleus4k slot: e-gen-hard trace = %+v (ok=%v)", genTrace, ok)
+		t.Fatalf("review-bundle -list nucleus4k fell back away from nucleus4k slot: lr-gen-hard trace = %+v (ok=%v)", genTrace, ok)
 	}
 	workTrace, ok := byID["e-work-only"]
 	if !ok || workTrace.Disposition != entry.ExitDispRecallOnly || workTrace.ExcludeReason != "nucleus4k_domain_recall_only" {
@@ -434,6 +455,7 @@ func TestExitsListNucleus4KUsesUnifiedMode(t *testing.T) {
 	if err := os.WriteFile(stateFile, rawState, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeNucleusHardLedger(t, dir, "lr-gen-hard", "Confirm greenhouse thermometer reading before sealing vents.")
 	ovH, err := overview.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -474,8 +496,8 @@ func TestExitsListNucleus4KUsesUnifiedMode(t *testing.T) {
 	if !strings.Contains(standText, "Confirm greenhouse thermometer reading before sealing vents.") {
 		t.Fatalf("standing-per-turn.md missing general hard rule; got:\n%s", standText)
 	}
-	if !strings.Contains(standText, "Favor direct greenhouse readings over rough estimates during audits.") {
-		t.Fatalf("standing-per-turn.md missing unified overview principle; got:\n%s", standText)
+	if strings.Contains(standText, "Favor direct greenhouse readings over rough estimates during audits.") {
+		t.Fatalf("overview principle must not fill nucleus4k standing under the hard-only rule; got:\n%s", standText)
 	}
 	if strings.Contains(standText, "Label warehouse shipping pallets before loading.") {
 		t.Fatalf("standing-per-turn.md must exclude domain=work rule under nucleus4k; got:\n%s", standText)
@@ -622,13 +644,20 @@ func TestNucleus4KExitTracesMatchesServeStandingIDs(t *testing.T) {
 	}
 	sort.Strings(traceIDs)
 
-	if len(pageIDs) < 2 {
-		t.Fatalf("expected non-empty nucleus4k serve standing set, got %v", pageIDs)
+	if len(pageIDs) == 0 {
+		t.Fatal("expected the eligible confirmed hard rule in the nucleus4k serve standing set")
 	}
 	if slices.Contains(pageIDs, "e-work-rule") {
 		t.Fatalf("domain=work entry must not be in nucleus4k standing: %v", pageIDs)
 	}
 	if !slices.Equal(traceIDs, pageIDs) {
 		t.Fatalf("nucleus4k exitTraces standing IDs %v != serve memoryPage standing IDs %v", traceIDs, pageIDs)
+	}
+	if status := a.overviewStatus(); !strings.Contains(status, "Nucleus standing: count=") {
+		t.Fatalf("overview status missing Nucleus standing summary:\n%s", status)
+	}
+	health, ok := a.healthV05Section(a.c.Live.Snapshot().State)
+	if !ok || !strings.Contains(fmt.Sprint(health), "Nucleus 常驻") {
+		t.Fatalf("health section missing Nucleus standing summary: ok=%v %+v", ok, health)
 	}
 }

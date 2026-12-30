@@ -36,13 +36,6 @@ func (b *recallIndexBundle) IncludesSidecars() bool {
 	return b != nil && b.hot != nil && b.hot.IncludesSidecars()
 }
 
-func (b *recallIndexBundle) Catalog() memsrc.RecallCatalogData {
-	if b == nil || b.hot == nil {
-		return memsrc.RecallCatalogData{}
-	}
-	return b.hot.Catalog()
-}
-
 func (b *recallIndexBundle) ItemsView() []memsrc.RecallItem {
 	if b == nil || b.hot == nil {
 		return nil
@@ -415,14 +408,7 @@ func (a *app) storeRecallIndex(idx *memsrc.RecallIndex, liveIdx *recallLiveInver
 	} else {
 		shouldStore = buildGen >= a.recallIndexBuildGen
 	}
-	var prevFP, nextFP string
 	if shouldStore {
-		if cur != nil && cur.hot != nil {
-			prevCat := cur.hot.Catalog()
-			prevFP = memsrc.RecallCatalogFingerprint(&prevCat)
-		}
-		nextCat := idx.Catalog()
-		nextFP = memsrc.RecallCatalogFingerprint(&nextCat)
 		a.recallIndex.Store(&recallIndexBundle{hot: idx, live: liveIdx})
 		a.recallIndexSnapSeq = snapSeq
 		a.recallIndexDeltaGen = deltaGen
@@ -432,11 +418,6 @@ func (a *app) storeRecallIndex(idx *memsrc.RecallIndex, liveIdx *recallLiveInver
 	if shouldStore {
 		if idx.IncludesSidecars() {
 			a.pruneRestoredToolErrorIDs(snapSeq)
-		}
-		// A changed catalog is itself a served-input revision. Its completion
-		// does not separately kick the publisher; changed already woke it.
-		if prevFP != nextFP {
-			a.servedChanged(false, "recall_index_ready")
 		}
 	}
 	return shouldStore
@@ -679,7 +660,7 @@ func (a *app) scheduleRecallIndexBuild() {
 // recall index builder and returns a done channel closed when that worker exits
 // (nil if closed, if no snapshot/fallback state is available, or if the current
 // snapshot version is already stored with sidecars).
-func (a *app) triggerRecallIndexBuild(fallbackState *store.State, _ ...bool) <-chan struct{} {
+func (a *app) triggerRecallIndexBuild(fallbackState *store.State) <-chan struct{} {
 	if a == nil {
 		return nil
 	}

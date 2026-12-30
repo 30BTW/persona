@@ -2253,6 +2253,98 @@ func evalWirePoolItemCore(st *store.State, id string, direct *entry.Entry, backi
 	return false, false, WireFoldResult{}
 }
 
+type standingWireGate struct {
+	opts    WireFoldOptions
+	enabled bool
+}
+
+func newStandingWireGate(opts ResidentOptions, asOfDay string) standingWireGate {
+	var gate standingWireGate
+	if !opts.WireApplicabilityActive || opts.WireFoldOptions == nil {
+		return gate
+	}
+	gate.opts = *opts.WireFoldOptions
+	if gate.opts.Now == "" {
+		gate.opts.Now = asOfDay
+	}
+	src := gate.opts.Source
+	if src == nil {
+		src = opts.ClaimsSource
+	}
+	sameSrc := gate.opts.Source == nil || (opts.ClaimsSource != nil && gate.opts.Source == opts.ClaimsSource)
+	if sameSrc && src != nil && src.Active() && src.CorrectionsLoaded {
+		gate.opts.Source = src
+		gate.enabled = true
+	}
+	return gate
+}
+
+// evaluate applies the same wire exclusion rules before standing arbitration.
+// The returned raw fold is cached by applicability; other selectors may ignore it.
+func (g standingWireGate) evaluate(c Candidate, hasFold bool, folded settle.WireApplicability, opts ResidentOptions, alreadyBlocked bool) (bool, *settle.WireApplicability) {
+	if !g.enabled || !readingMayBeWireNoSend(c.ApplicabilityReading, c.ApplicabilityCorrections) {
+		return false, nil
+	}
+	wireID := strings.TrimSpace(c.ID)
+	if wireID == "" {
+		wireID = strings.TrimSpace(c.ApplicabilityReading.ID)
+	}
+	var itemAudit WireApplicabilityAudit
+	var auditPtr *WireApplicabilityAudit
+	if opts.wirePreExcludeAudit != nil {
+		auditPtr = &itemAudit
+	}
+	var wRes WireFoldResult
+	evaluatedWire := false
+	if opts.wireBackingFn != nil {
+		liveBacking := opts.wireBackingFn(c)
+		if len(liveBacking) > 0 {
+			wRes = FoldEntriesForWire(wireID, liveBacking, g.opts, auditPtr)
+			evaluatedWire = true
+		}
+	} else if hasFold && !g.opts.HubReincluded {
+		exclDropUserGrade := false
+		if !folded.NoSend && len(folded.Violations) == 0 && slices.Contains(folded.Inexact, settle.FoldInexactExclusionDrop) {
+			exclDropUserGrade = droppedPlaceExclusionIsUserGrade(*c.ApplicabilityReading, c.ApplicabilityCorrections, g.opts, folded)
+		}
+		if auditPtr != nil {
+			auditPtr.Evaluated++
+		}
+		wRes = finalizeFoldedWireWithContext(wireID, *c.ApplicabilityReading, c.ApplicabilityCorrections, folded, nil, exclDropUserGrade, g.opts, auditPtr)
+		evaluatedWire = true
+	} else {
+		wRes = foldReadingForWire(wireID, *c.ApplicabilityReading, c.ApplicabilityCorrections, nil, g.opts, auditPtr, false)
+		evaluatedWire = true
+	}
+	if evaluatedWire && !wRes.NoSend && wRes.Where == nil && wRes.Who == nil && wRes.When == nil &&
+		g.opts.Source != nil && g.opts.Source.Active() {
+		rr := exitline.ResolvedReading{
+			Reading:             *c.ApplicabilityReading,
+			Corrections:         c.ApplicabilityCorrections,
+			PerEntryCorrections: true,
+		}
+		if evalWirePoolUnavailableFallbackToAudit(wireID, rr, g.opts, g.opts.Source, auditPtr) {
+			wRes.NoSend = true
+		}
+	}
+	if evaluatedWire && wRes.NoSend {
+		if !alreadyBlocked {
+			if opts.YieldStats != nil {
+				opts.YieldStats.WireNoSend++
+			}
+			if auditPtr != nil {
+				opts.wirePreExcludeAudit.Merge(auditPtr)
+			}
+		}
+		return true, nil
+	}
+	if evaluatedWire && c.ID != "" && !g.opts.HubReincluded {
+		raw := wRes.Raw
+		return false, &raw
+	}
+	return false, nil
+}
+
 type standingWireTask struct {
 	id         string
 	direct     *entry.Entry

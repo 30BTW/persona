@@ -161,8 +161,8 @@ func exitAuditAllocMode(list string) (string, error) {
 // exitAuditRoom is the per-turn room to evaluate against. The legacy list is
 // compiled at the budget the hub is configured with, which the state does not
 // record: it must be given, never guessed. The applicability list accepts up to
-// 32768 bytes (defaulting to 32768 when omitted); nucleus4k defaults to 3800
-// (within the 4096-byte ceiling); core15 defaults to 8192.
+// 32768 bytes (defaulting to 32768 when omitted); nucleus4k defaults to 4096;
+// core15 defaults to 8192.
 func exitAuditRoom(mode string, n int) (int, error) {
 	switch {
 	case n < 0:
@@ -174,7 +174,7 @@ func exitAuditRoom(mode string, n int) (int, error) {
 		return memsrc.ClampResidentBytesForProfile(n, memsrc.StandingProfileApplicability), nil
 	case mode == memsrc.StandingProfileNucleus4K:
 		if n == 0 {
-			return memsrc.Nucleus4KContentBudgetBytes, nil
+			return memsrc.Nucleus4KTotalBudgetBytes, nil
 		}
 		return memsrc.ClampResidentBytesForProfile(n, memsrc.StandingProfileNucleus4K), nil
 	case n > 0:

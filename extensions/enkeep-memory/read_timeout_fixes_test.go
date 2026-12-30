@@ -291,106 +291,6 @@ func (a *app) waitWirePlacesIdle(t *testing.T) {
 	t.Fatal("timed out waiting for wire places worker to become idle")
 }
 
-// TestWarmPoolWithExitQuarantineAndPostRecallCatalogZeroSecondaryBuild verifies:
-//  1. warmMemoryPoolForSnapshot runs after RecallCatalog is updated and sets
-//     ExitQuarantine to match real memoryPage requests.
-//  2. The first real memoryPage call after startup/publish hits the warmed
-//     fast-path pool cache with 0 secondary builds.
-func TestWarmPoolWithExitQuarantineAndPostRecallCatalogZeroSecondaryBuild(t *testing.T) {
-	memsrc.ClearPagePoolCache()
-	t.Cleanup(memsrc.ClearPagePoolCache)
-
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	day := "2026-12-25"
-	entries := map[string]*entry.Entry{
-		"wf-q-keep": {
-			ID: "wf-q-keep", Facet: entry.Workflow, Grain: entry.Class, Status: entry.Stable, Origin: entry.Behavior,
-			TaskType: "incident_debug", TaskHint: "valve calibration check",
-			Steps: []string{"inspect gauge", "log reading"}, ActiveDays: []string{"2026-12-10", day},
-			Sessions: 2, Count: 3, First: "2026-12-10", Last: day, Updated: day + "T09:00:00Z",
-			Evidence: []entry.Evidence{{Role: "user", Who: entry.WhoSelf, Day: day}},
-		},
-		"wf-q-drop": {
-			ID: "wf-q-drop", Facet: entry.Workflow, Grain: entry.Class, Status: entry.Stable, Origin: entry.Behavior,
-			TaskType: "incident_debug", TaskHint: "quarantined workflow",
-			Steps: []string{"skip check"}, ActiveDays: []string{"2026-12-10", day},
-			Sessions: 2, Count: 3, First: "2026-12-10", Last: day, Updated: day + "T09:00:00Z",
-			Evidence: []entry.Evidence{{Role: "user", Who: entry.WhoSelf, Day: day}},
-		},
-	}
-	// Seed > 64 entries so pagePoolCache enables O(1) fast-path hit accounting.
-	for i := 0; i < 70; i++ {
-		id := fmt.Sprintf("e-warm-pad-%03d", i)
-		entries[id] = &entry.Entry{
-			ID: id, Facet: entry.Work, Grain: entry.Class, Status: entry.Stable, Origin: entry.Behavior,
-			Text: fmt.Sprintf("Warm pool entry %03d", i), Count: 2, First: "2026-12-10", Last: day,
-		}
-	}
-	st.Replace(&store.State{Entries: entries})
-	if err := st.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	// Write a non-empty exit-quarantine.json so ExitQuarantine fingerprint is non-empty.
-	qBody := `{"version":1,"ids":["wf-q-drop"]}`
-	if err := os.WriteFile(filepath.Join(dir, "exit-quarantine.json"), []byte(qBody), 0o600); err != nil {
-		t.Fatalf("write exit-quarantine.json: %v", err)
-	}
-
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatalf("reopen store: %v", err)
-	}
-	defer st2.Close()
-
-	a := newApp()
-	t.Cleanup(a.Close)
-	a.dataDir = dir
-	a.pubDebounce = -1
-	cfg := curate.Defaults()
-	cfg.StandingProfile = memsrc.StandingProfileNucleus4K
-	a.c = &curate.Curator{
-		St: st2, Cfg: cfg, Loc: time.UTC, Live: &curate.Live{}, Lang: "en",
-		Now: func() time.Time { return time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC) },
-	}
-	a.c.OnPublish = a.onPublish
-	a.exitQuarantineLoader().CheckInterval = 0
-
-	st2.Lock()
-	a.c.Publish()
-	st2.Unlock()
-	a.DrainPublish()
-	a.waitRecallIndexBuild()
-	a.waitWarmPool()
-
-	if a.recallIndex.Load() == nil {
-		t.Fatal("expected recallIndex to be populated before warm pool finished")
-	}
-
-	fast0, hash0, base0 := memsrc.PagePoolCacheStats()
-	res, _, err := a.memoryPage(memsrc.Params{Contribution: memorySourceID, Limit: 50})
-	if err != nil {
-		t.Fatalf("first real memoryPage: %v", err)
-	}
-	fast1, hash1, base1 := memsrc.PagePoolCacheStats()
-	if fast1 != fast0+1 || hash1 != hash0 || base1 != base0 {
-		t.Fatalf("first real read after warm triggered secondary build: fast %d->%d hash %d->%d base %d->%d",
-			fast0, fast1, hash0, hash1, base0, base1)
-	}
-	for _, it := range res.Entries {
-		if it.ID == "wf-q-drop" {
-			t.Fatal("quarantined entry leaked into first real read")
-		}
-	}
-}
-
 // TestAllFiveWithdrawalEntriesImmediateZeroLeakAndNoInFlightBackfill verifies
 // all five withdrawal entry groups via their real entry points:
 //  1. mark_wrong
@@ -675,4 +575,99 @@ func TestAllFiveWithdrawalEntriesImmediateZeroLeakAndNoInFlightBackfill(t *testi
 			t.Fatalf("in-flight build backfilled pagePoolCache across invalidateMemoryCaches: base builds %d -> %d, want +1", baseBefore, baseAfter)
 		}
 	})
+}
+
+func TestWarmPoolWithExitQuarantineZeroSecondaryBuildAfterWarmup(t *testing.T) {
+	memsrc.ClearPagePoolCache()
+	t.Cleanup(memsrc.ClearPagePoolCache)
+
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	day := "2026-12-25"
+	entries := map[string]*entry.Entry{
+		"wf-q-keep": {
+			ID: "wf-q-keep", Facet: entry.Workflow, Grain: entry.Class, Status: entry.Stable, Origin: entry.Behavior,
+			TaskType: "incident_debug", TaskHint: "valve calibration check",
+			Steps: []string{"inspect gauge", "log reading"}, ActiveDays: []string{"2026-12-10", day},
+			Sessions: 2, Count: 3, First: "2026-12-10", Last: day, Updated: day + "T09:00:00Z",
+			Evidence: []entry.Evidence{{Role: "user", Who: entry.WhoSelf, Day: day}},
+		},
+		"wf-q-drop": {
+			ID: "wf-q-drop", Facet: entry.Workflow, Grain: entry.Class, Status: entry.Stable, Origin: entry.Behavior,
+			TaskType: "incident_debug", TaskHint: "quarantined workflow",
+			Steps: []string{"skip check"}, ActiveDays: []string{"2026-12-10", day},
+			Sessions: 2, Count: 3, First: "2026-12-10", Last: day, Updated: day + "T09:00:00Z",
+			Evidence: []entry.Evidence{{Role: "user", Who: entry.WhoSelf, Day: day}},
+		},
+	}
+	// Seed > 64 entries so pagePoolCache enables O(1) fast-path hit accounting.
+	for i := 0; i < 70; i++ {
+		id := fmt.Sprintf("e-warm-pad-%03d", i)
+		entries[id] = &entry.Entry{
+			ID: id, Facet: entry.Work, Grain: entry.Class, Status: entry.Stable, Origin: entry.Behavior,
+			Text: fmt.Sprintf("Warm pool entry %03d", i), Count: 2, First: "2026-12-10", Last: day,
+		}
+	}
+	st.Replace(&store.State{Entries: entries})
+	if err := st.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Write a non-empty exit-quarantine.json so ExitQuarantine fingerprint is non-empty.
+	qBody := `{"version":1,"ids":["wf-q-drop"]}`
+	if err := os.WriteFile(filepath.Join(dir, "exit-quarantine.json"), []byte(qBody), 0o600); err != nil {
+		t.Fatalf("write exit-quarantine.json: %v", err)
+	}
+
+	st2, err := store.Open(dir)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer st2.Close()
+
+	a := newApp()
+	t.Cleanup(a.Close)
+	a.dataDir = dir
+	a.pubDebounce = -1
+	cfg := curate.Defaults()
+	cfg.StandingProfile = memsrc.StandingProfileNucleus4K
+	a.c = &curate.Curator{
+		St: st2, Cfg: cfg, Loc: time.UTC, Live: &curate.Live{}, Lang: "en",
+		Now: func() time.Time { return time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC) },
+	}
+	a.c.OnPublish = a.onPublish
+	a.exitQuarantineLoader().CheckInterval = 0
+
+	st2.Lock()
+	a.c.Publish()
+	st2.Unlock()
+	a.DrainPublish()
+	a.waitRecallIndexBuild()
+	a.waitWarmPool()
+
+	if a.recallIndex.Load() == nil {
+		t.Fatal("expected recallIndex to be populated before warm pool finished")
+	}
+
+	fast0, hash0, base0 := memsrc.PagePoolCacheStats()
+	res, _, err := a.memoryPage(memsrc.Params{Contribution: memorySourceID, Limit: 50})
+	if err != nil {
+		t.Fatalf("first real memoryPage: %v", err)
+	}
+	fast1, hash1, base1 := memsrc.PagePoolCacheStats()
+	if fast1 != fast0+1 || hash1 != hash0 || base1 != base0 {
+		t.Fatalf("first real read after warm triggered secondary build: fast %d->%d hash %d->%d base %d->%d",
+			fast0, fast1, hash0, hash1, base0, base1)
+	}
+	for _, it := range res.Entries {
+		if it.ID == "wf-q-drop" {
+			t.Fatal("quarantined entry leaked into first real read")
+		}
+	}
 }

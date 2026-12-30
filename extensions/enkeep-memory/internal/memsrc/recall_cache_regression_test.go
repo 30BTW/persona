@@ -1,31 +1,9 @@
 package memsrc
 
 import (
-	"context"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
-	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 )
-
-// Catalog bucket ordering is deterministic: equal counts tie-break by name.
-func TestCatalogBucketSortTieBreak(t *testing.T) {
-	d := RecallCatalogData{
-		WorkflowBuckets: []CatalogBucket{{Name: "zeta", Count: 2}, {Name: "alpha", Count: 2}, {Name: "mid", Count: 5}},
-	}
-	text := RenderRecallCatalog(d, Nucleus4KSeg4CatalogBytes)
-	if text == "" {
-		t.Fatal("empty catalog")
-	}
-	// "mid" (count 5) must precede the count-2 pair; alpha must precede zeta.
-	mid := indexStr(text, "mid(5)")
-	alpha := indexStr(text, "alpha(2)")
-	zeta := indexStr(text, "zeta(2)")
-	if !(mid < alpha && alpha < zeta) {
-		t.Fatalf("order not count-desc/name-asc: mid=%d alpha=%d zeta=%d\n%s", mid, alpha, zeta, text)
-	}
-}
 
 func indexStr(s, sub string) int {
 	for i := 0; i+len(sub) <= len(s); i++ {
@@ -144,41 +122,5 @@ func TestToolProjectRejectsSessionClasses(t *testing.T) {
 		} else if reason != "noise_session_class" {
 			t.Fatalf("class %s: reason=%q want noise_session_class", class, reason)
 		}
-	}
-}
-
-// Catalog fingerprint changes must force a new pool view; identical calls must
-// hit the cached view pointer on the second read.
-func TestPoolViewCacheKeyIncludesCatalog(t *testing.T) {
-	st := &store.State{Entries: map[string]*entry.Entry{
-		"e1": {ID: "e1", Facet: entry.Workflow, Status: entry.Stable, TaskType: "incident_debug",
-			Steps: []string{"a", "b"}, ActiveDays: []string{"2026-12-10", "2026-12-12"}, Sessions: 2},
-	}}
-	cat1 := &RecallCatalogData{WorkflowBuckets: []CatalogBucket{{Name: "incident-debug", Count: 2}}}
-	cat2 := &RecallCatalogData{WorkflowBuckets: []CatalogBucket{{Name: "incident-debug", Count: 9}}}
-
-	args := func(cat *RecallCatalogData) (*poolBase, *poolRoomView, error) {
-		base, view, _, err := pagePoolViewCtx(context.Background(), st, nil, nil,
-			Nucleus4KContentBudgetBytes, false, "2026-12-24", 0, false,
-			StandingProfileNucleus4K, true, false, nil, nil, false, "", nil, true, nil, cat)
-		return base, view, err
-	}
-	_, v1, err := args(cat1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, v1again, err := args(cat1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v1 != v1again {
-		t.Fatal("identical catalog should return the cached room view")
-	}
-	_, v2, err := args(cat2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v2 == v1 {
-		t.Fatal("changed catalog fingerprint must rebuild a distinct view")
 	}
 }

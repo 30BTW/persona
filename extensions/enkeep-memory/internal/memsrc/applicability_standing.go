@@ -1258,23 +1258,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 	var otherPool []Candidate
 	cachedFolds := map[string]settle.WireApplicability{}
 
-	checkWireNoSend := false
-	var wireOpts WireFoldOptions
-	if opts.WireApplicabilityActive && opts.WireFoldOptions != nil {
-		wireOpts = *opts.WireFoldOptions
-		if wireOpts.Now == "" {
-			wireOpts.Now = asOfDay
-		}
-		src := wireOpts.Source
-		if src == nil {
-			src = opts.ClaimsSource
-		}
-		sameSrc := wireOpts.Source == nil || (opts.ClaimsSource != nil && wireOpts.Source == opts.ClaimsSource)
-		if wireOpts.Reader == nil && sameSrc && src != nil && src.Active() && src.CorrectionsLoaded {
-			wireOpts.Source = src
-			checkWireNoSend = true
-		}
-	}
+	wireGate := newStandingWireGate(opts, asOfDay)
 
 	for _, c := range cands {
 		if strings.TrimSpace(c.Text) == "" {
@@ -1326,59 +1310,15 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 			cachedFolds[itemLaneKey(c.ID, c.Bucket)] = folded
 		}
 
-		// Pre-exclude entries that wire applicability will omit (NoSend) so they
-		// never consume standing budget before export drops them. Reuse the same
-		// live-backing resolution and folding entrypoints as evalWirePoolItemCore.
-		if checkWireNoSend && readingMayBeWireNoSend(c.ApplicabilityReading, c.ApplicabilityCorrections) {
-			wireID := strings.TrimSpace(c.ID)
-			if wireID == "" {
-				wireID = strings.TrimSpace(c.ApplicabilityReading.ID)
+		// Apply the same wire eligibility gate used by nucleus4k before ranking.
+		alreadyBlocked := c.ID != "" && blockedWireNoSend[c.ID]
+		if noSend, raw := wireGate.evaluate(c, hasFold, folded, opts, alreadyBlocked); noSend {
+			if c.ID != "" {
+				blockedWireNoSend[c.ID] = true
 			}
-			var itemAudit WireApplicabilityAudit
-			var auditPtr *WireApplicabilityAudit
-			if opts.wirePreExcludeAudit != nil {
-				auditPtr = &itemAudit
-			}
-			var wRes WireFoldResult
-			evaluatedWire := false
-			if opts.wireBackingFn != nil {
-				liveBacking := opts.wireBackingFn(c)
-				if len(liveBacking) > 0 {
-					wRes = FoldEntriesForWire(wireID, liveBacking, wireOpts, auditPtr)
-					evaluatedWire = true
-				}
-			} else if hasFold && !wireOpts.HubReincluded {
-				exclDropUserGrade := false
-				if !folded.NoSend && len(folded.Violations) == 0 && slices.Contains(folded.Inexact, settle.FoldInexactExclusionDrop) {
-					exclDropUserGrade = droppedPlaceExclusionIsUserGrade(*c.ApplicabilityReading, c.ApplicabilityCorrections, wireOpts, folded)
-				}
-				if auditPtr != nil {
-					auditPtr.Evaluated++
-				}
-				wRes = finalizeFoldedWireWithContext(wireID, *c.ApplicabilityReading, c.ApplicabilityCorrections, folded, nil, exclDropUserGrade, wireOpts, auditPtr)
-				evaluatedWire = true
-			} else {
-				wRes = foldReadingForWire(wireID, *c.ApplicabilityReading, c.ApplicabilityCorrections, nil, wireOpts, auditPtr, false)
-				evaluatedWire = true
-			}
-			if evaluatedWire && wRes.NoSend {
-				alreadyBlocked := c.ID != "" && blockedWireNoSend[c.ID]
-				if c.ID != "" {
-					blockedWireNoSend[c.ID] = true
-				}
-				if !alreadyBlocked {
-					if opts.YieldStats != nil {
-						opts.YieldStats.WireNoSend++
-					}
-					if auditPtr != nil {
-						opts.wirePreExcludeAudit.Merge(auditPtr)
-					}
-				}
-				continue
-			}
-			if evaluatedWire && c.ID != "" && !wireOpts.HubReincluded {
-				cachedFolds[itemLaneKey(c.ID, c.Bucket)] = wRes.Raw
-			}
+			continue
+		} else if raw != nil {
+			cachedFolds[itemLaneKey(c.ID, c.Bucket)] = *raw
 		}
 
 		// Personal detail retention gate: keep confirmed non-sensitive personal

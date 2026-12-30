@@ -381,6 +381,20 @@ func (t tr) exitReasonLabel(r string) string {
 	switch r {
 	case entry.ExitReasonBudgetFull:
 		return t.s("常驻预算已满", "resident budget full")
+	case entry.ExitReasonNucleus4KNonNucleusRecallOnly:
+		return t.s("不符合常驻资格，仅按需召回", "not eligible for standing; recall on demand")
+	case entry.ExitReasonNucleus4KPersonalDetailRecallOnly:
+		return t.s("个人详情不进常驻，仅按需召回", "personal details stay in on-demand recall")
+	case entry.ExitReasonNucleus4KToolsRecallOnly:
+		return t.s("工具与环境流程不进常驻，仅按需召回", "tools and environment procedures stay in on-demand recall")
+	case entry.ExitReasonNucleus4KScopedRecallOnly:
+		return t.s("有适用范围限制，仅按需召回", "scope-limited; available through on-demand recall")
+	case entry.ExitReasonNucleus4KDomainRecallOnly:
+		return t.s("非通用领域内容不进常驻，仅按需召回", "non-general-domain content stays in on-demand recall")
+	case entry.ExitReasonSupersededConflict:
+		return t.s("已被更新或更高优先级的规矩取代", "superseded by a newer or higher-authority rule")
+	case entry.ExitReasonRetiredSourceRef:
+		return t.s("引用了已退役来源", "references a retired source")
 	case entry.ExitReasonLineOverBudget:
 		return t.s("单行超长整行略去", "line over byte budget")
 	case entry.ExitReasonEmptyBody:

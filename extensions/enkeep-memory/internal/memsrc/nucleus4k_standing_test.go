@@ -17,7 +17,7 @@ func TestNucleus4KSegmentBudgetsAndGenericAdmission(t *testing.T) {
 	// Segment 0: Core identity candidates exceeding 500 B in aggregate.
 	for i := 0; i < 10; i++ {
 		cands = append(cands, Candidate{
-			ID:            fmt.Sprintf("id-core-%02d", i),
+			ID:            fmt.Sprintf("ov:profile:core%02d", i),
 			Text:          fmt.Sprintf("[画] Botanical archivist focusing on greenhouse records and seasonal catalog number %02d.", i),
 			Bucket:        BucketProfile,
 			BasicIdentity: true,
@@ -32,18 +32,20 @@ func TestNucleus4KSegmentBudgetsAndGenericAdmission(t *testing.T) {
 	// Segment 1: Cross-scene hard redlines + hot slot exceeding 1800 B in aggregate.
 	for i := 0; i < 25; i++ {
 		cands = append(cands, Candidate{
-			ID:          fmt.Sprintf("hard-rule-%02d", i),
-			Text:        fmt.Sprintf("[硬] Always double-check greenhouse moisture gauges and archive checklist item %02d before sealing.", i),
-			Bucket:      BucketContract,
-			Hard:        true,
-			HardReason:  "user_confirmed",
-			ConfirmedBy: "user",
-			UserOwned:   true,
-			Facet:       string(entry.Workflow),
-			Domain:      WireDomainGeneral,
-			Score:       100 - i,
-			Days:        12,
-			Last:        "2026-12-10",
+			ID:           fmt.Sprintf("hard-rule-%02d", i),
+			Text:         fmt.Sprintf("[硬] Always double-check greenhouse moisture gauges and archive checklist item %02d before sealing.", i),
+			Bucket:       BucketContract,
+			Hard:         true,
+			LedgerStatus: entry.LedgerStatusHard,
+			FromLedger:   true,
+			HardReason:   "user_confirmed",
+			ConfirmedBy:  "user",
+			UserOwned:    true,
+			Facet:        string(entry.Workflow),
+			Domain:       WireDomainGeneral,
+			Score:        100 - i,
+			Days:         12,
+			Last:         "2026-12-10",
 		})
 	}
 
@@ -80,39 +82,45 @@ func TestNucleus4KSegmentBudgetsAndGenericAdmission(t *testing.T) {
 	// Generic exclusions (must NEVER enter nucleus4k standing):
 	// 1. facet == tools
 	cands = append(cands, Candidate{
-		ID:        "excl-tools-1",
-		Text:      "Run greenhouse sensor diagnostic script before starting pump.",
-		Bucket:    BucketContract,
-		Hard:      true,
-		UserOwned: true,
-		Facet:     string(entry.Tools),
-		Domain:    WireDomainGeneral,
-		Score:     999,
-		Last:      "2026-12-10",
+		ID:           "excl-tools-1",
+		Text:         "Run greenhouse sensor diagnostic script before starting pump.",
+		Bucket:       BucketContract,
+		Hard:         true,
+		LedgerStatus: entry.LedgerStatusHard,
+		FromLedger:   true,
+		UserOwned:    true,
+		Facet:        string(entry.Tools),
+		Domain:       WireDomainGeneral,
+		Score:        999,
+		Last:         "2026-12-10",
 	})
 	// 2. non-general domain (work) on non-identity rule
 	cands = append(cands, Candidate{
-		ID:        "excl-work-domain-1",
-		Text:      "[硬] Log every greenhouse shipment in the warehouse binder.",
-		Bucket:    BucketContract,
-		Hard:      true,
-		UserOwned: true,
-		Facet:     string(entry.Workflow),
-		Domain:    WireDomainWork,
-		Score:     999,
-		Last:      "2026-12-10",
+		ID:           "excl-work-domain-1",
+		Text:         "[硬] Log every greenhouse shipment in the warehouse binder.",
+		Bucket:       BucketContract,
+		Hard:         true,
+		LedgerStatus: entry.LedgerStatusHard,
+		FromLedger:   true,
+		UserOwned:    true,
+		Facet:        string(entry.Workflow),
+		Domain:       WireDomainWork,
+		Score:        999,
+		Last:         "2026-12-10",
 	})
 	// 3. synthetic candidate with empty Domain but track:life subject
 	cands = append(cands, Candidate{
-		ID:        "excl-synth-life-1",
-		Text:      "[硬] Keep kitchen herb pots watered on Sundays.",
-		Bucket:    BucketContract,
-		Hard:      true,
-		UserOwned: true,
-		Facet:     string(entry.Workflow),
-		Subjects:  []string{"track:life", "kitchen"},
-		Score:     999,
-		Last:      "2026-12-10",
+		ID:           "excl-synth-life-1",
+		Text:         "[硬] Keep kitchen herb pots watered on Sundays.",
+		Bucket:       BucketContract,
+		Hard:         true,
+		LedgerStatus: entry.LedgerStatusHard,
+		FromLedger:   true,
+		UserOwned:    true,
+		Facet:        string(entry.Workflow),
+		Subjects:     []string{"track:life", "kitchen"},
+		Score:        999,
+		Last:         "2026-12-10",
 	})
 	// 4. health domain even on identity candidate
 	cands = append(cands, Candidate{
@@ -139,16 +147,18 @@ func TestNucleus4KSegmentBudgetsAndGenericAdmission(t *testing.T) {
 	})
 	// 6. scoped via production Scope field
 	cands = append(cands, Candidate{
-		ID:        "excl-scoped-field-1",
-		Text:      "[硬] Label library return carts by call number prefix.",
-		Bucket:    BucketContract,
-		Hard:      true,
-		UserOwned: true,
-		Facet:     string(entry.Workflow),
-		Domain:    WireDomainGeneral,
-		Scope:     "project:library",
-		Score:     999,
-		Last:      "2026-12-10",
+		ID:           "excl-scoped-field-1",
+		Text:         "[硬] Label library return carts by call number prefix.",
+		Bucket:       BucketContract,
+		Hard:         true,
+		LedgerStatus: entry.LedgerStatusHard,
+		FromLedger:   true,
+		UserOwned:    true,
+		Facet:        string(entry.Workflow),
+		Domain:       WireDomainGeneral,
+		Scope:        "project:library",
+		Score:        999,
+		Last:         "2026-12-10",
 	})
 	// 7. limited where via production ApplicabilityReading fold path
 	limitedReading := settle.ReadEntryClaims(&entry.Entry{
@@ -165,6 +175,8 @@ func TestNucleus4KSegmentBudgetsAndGenericAdmission(t *testing.T) {
 		Text:                 "[硬] Keep conservatory skylights locked during storms.",
 		Bucket:               BucketContract,
 		Hard:                 true,
+		LedgerStatus:         entry.LedgerStatusHard,
+		FromLedger:           true,
 		UserOwned:            true,
 		Facet:                string(entry.Workflow),
 		Domain:               WireDomainGeneral,
@@ -173,45 +185,34 @@ func TestNucleus4KSegmentBudgetsAndGenericAdmission(t *testing.T) {
 		Last:                 "2026-12-10",
 	})
 
-	chosen, traces := ResidentWithinWithOptions(cands, Nucleus4KContentBudgetBytes, 100, ResidentOptions{
+	chosen, traces := ResidentWithinWithOptions(cands, Nucleus4KTotalBudgetBytes, 100, ResidentOptions{
 		StandingProfile: StandingProfileNucleus4K,
 		AsOfDay:         "2026-12-10",
 	})
 
-	var totalBytes, seg0Bytes, seg1Bytes, seg2Bytes, seg3Bytes int
+	var coreCount, hardCount, otherCount int
 	chosenIDs := make(map[string]bool, len(chosen))
 	for _, c := range chosen {
 		chosenIDs[c.ID] = true
-		sz := len(c.Text) + residentOverhead
-		totalBytes += sz
 		switch {
-		case strings.HasPrefix(c.ID, "id-core-"):
-			seg0Bytes += sz
+		case strings.HasPrefix(c.ID, "ov:profile:"):
+			coreCount++
 		case strings.HasPrefix(c.ID, "hard-rule-"):
-			seg1Bytes += sz
-		case strings.HasPrefix(c.ID, "sov-seed-"):
-			seg2Bytes += sz
-		case strings.HasPrefix(c.ID, "prin-meta-"):
-			seg3Bytes += sz
+			hardCount++
+		default:
+			otherCount++
 		}
 	}
 
-	if totalBytes > Nucleus4KContentBudgetBytes {
-		t.Fatalf("total standing bytes %d exceeded Nucleus4KContentBudgetBytes (%d)", totalBytes, Nucleus4KContentBudgetBytes)
+	if hardCount != 25 {
+		t.Fatalf("hard rules standing = %d, want all 25", hardCount)
 	}
-	if seg0Bytes == 0 || seg0Bytes > Nucleus4KSeg0IdentityBytes {
-		t.Fatalf("seg0 bytes = %d, want in (0, %d]", seg0Bytes, Nucleus4KSeg0IdentityBytes)
+	if coreCount != 1 {
+		t.Fatalf("general profile count = %d, want exactly 1", coreCount)
 	}
-	if seg1Bytes == 0 || seg1Bytes > Nucleus4KSeg1HardHotBytes {
-		t.Fatalf("seg1 bytes = %d, want in (0, %d]", seg1Bytes, Nucleus4KSeg1HardHotBytes)
+	if otherCount != 0 {
+		t.Fatalf("non-hard/soft entries standing = %d, want 0", otherCount)
 	}
-	if seg2Bytes == 0 || seg2Bytes > Nucleus4KSeg2SovereignBytes {
-		t.Fatalf("seg2 bytes = %d, want in (0, %d]", seg2Bytes, Nucleus4KSeg2SovereignBytes)
-	}
-	if seg3Bytes == 0 || seg3Bytes > Nucleus4KSeg3PrincipleBytes {
-		t.Fatalf("seg3 bytes = %d, want in (0, %d]", seg3Bytes, Nucleus4KSeg3PrincipleBytes)
-	}
-
 	for _, forbidden := range []string{
 		"excl-tools-1",
 		"excl-work-domain-1",
@@ -291,7 +292,7 @@ func TestNucleus4KZeroLossFromApplicability32KBaselineAndDemotedRankFloor(t *tes
 		Limit:           200,
 		AsOfDay:         "2026-12-10",
 		StandingProfile: StandingProfileNucleus4K,
-		ResidentBytes:   Nucleus4KContentBudgetBytes,
+		ResidentBytes:   Nucleus4KTotalBudgetBytes,
 		UnifiedLine:     true,
 	})
 	if err != nil {
@@ -306,10 +307,6 @@ func TestNucleus4KZeroLossFromApplicability32KBaselineAndDemotedRankFloor(t *tes
 	if !rep.Pass || rep.CoverageRate != 1.0 || len(rep.LostIDs) != 0 || len(rep.LowRankMigratedIDs) != 0 {
 		t.Fatalf("zero-loss verification failed: %+v", rep)
 	}
-	if rep.Nucleus4KStandingBytes > Nucleus4KContentBudgetBytes {
-		t.Fatalf("standing bytes %d > %d", rep.Nucleus4KStandingBytes, Nucleus4KContentBudgetBytes)
-	}
-
 	// Migrated active items must remain in dynamic recall with guaranteed rank 760..880.
 	byID := make(map[string]Entry, len(nucRes.Entries))
 	for _, e := range nucRes.Entries {
@@ -404,457 +401,240 @@ func TestStripStandingScopeParensPreservesBodyConditions(t *testing.T) {
 	}
 }
 
-func TestNucleus4KSeg3AcceptsOnlyMetaPrinciples(t *testing.T) {
+func TestNucleus4KNonHardDoesNotFillAndDisqualifiedHotDoesNotEnter(t *testing.T) {
 	cands := []Candidate{
 		{
-			ID:     "prin-valid-1",
-			Text:   "[原] Prefer direct measurements over assumptions during seasonal review.",
-			Bucket: BucketPrinciple,
-			Facet:  string(entry.Judgement),
-			Domain: WireDomainGeneral,
-			Score:  60,
-			Days:   4,
-			Last:   "2026-12-10",
-		},
-		{
-			ID:     "soft-non-sovereign-1",
-			Text:   "Keep desk stationery arranged neatly by color.",
-			Bucket: BucketContract,
-			Facet:  string(entry.Workflow),
-			Domain: WireDomainGeneral,
-			Score:  95,
-			Days:   3,
-			Last:   "2026-12-10",
-		},
-		{
-			ID:     "world-fact-1",
-			Text:   "Greenhouse east wing holds twelve cedar benches.",
-			Bucket: BucketContract,
-			Facet:  string(entry.World),
-			Domain: WireDomainGeneral,
-			Score:  99,
-			Days:   5,
-			Last:   "2026-12-10",
-		},
-	}
-
-	chosen, traces := ResidentWithinWithOptions(cands, Nucleus4KContentBudgetBytes, 20, ResidentOptions{
-		StandingProfile: StandingProfileNucleus4K,
-		AsOfDay:         "2026-12-10",
-	})
-	chosenIDs := make(map[string]bool, len(chosen))
-	for _, c := range chosen {
-		chosenIDs[c.ID] = true
-	}
-	if !chosenIDs["prin-valid-1"] {
-		t.Fatalf("expected general meta-principle to enter Seg 3, got chosen=%+v", chosenIDs)
-	}
-	if chosenIDs["soft-non-sovereign-1"] || chosenIDs["world-fact-1"] {
-		t.Fatalf("non-principle soft/fact candidates must NOT fall through into Seg 3: chosen=%+v", chosenIDs)
-	}
-	traceByID := make(map[string]entry.ExitTraceItem, len(traces))
-	for _, tr := range traces {
-		traceByID[tr.ID] = tr
-	}
-	for _, id := range []string{"soft-non-sovereign-1", "world-fact-1"} {
-		tr := traceByID[id]
-		if tr.Disposition != entry.ExitDispRecallOnly || tr.ExcludeReason != "nucleus4k_non_nucleus_recall_only" {
-			t.Fatalf("expected %s to stay recall_only/nucleus4k_non_nucleus_recall_only, got %+v", id, tr)
-		}
-	}
-}
-
-func TestNucleus4KAutoHardHotOverflowDoesNotStarveSeg2OrSeg3AndZeroLoss(t *testing.T) {
-	// Part 1: Direct nucleus4k allocator verification — excess evidence_auto auto-hard
-	// rules in BucketHot exceeding Seg 1's 1800 B cap must yield to dynamic recall,
-	// never spill into Seg 2 or starve Seg 3 general meta-principles.
-	var cands []Candidate
-	cands = append(cands, Candidate{
-		ID:          "seg1-confirmed-hard",
-		Text:        "[硬] Always verify botanical vault lock seals before closing: " + strings.Repeat("check latch plate ", 38),
-		Bucket:      BucketContract,
-		FromLedger:  true,
-		Hard:        true,
-		Origin:      "user_authored",
-		ConfirmedBy: "user",
-		HardReason:  "user_confirmed",
-		UserOwned:   true,
-		Domain:      WireDomainGeneral,
-		Score:       100,
-		Days:        10,
-		Last:        "2026-12-10",
-	})
-	autoHardNouns := []string{
-		"orchard irrigation manifold",
-		"library map drawer rollers",
-		"greenhouse misting solenoid",
-		"pottery glaze mixing vat",
-	}
-	for i, noun := range autoHardNouns {
-		cands = append(cands, Candidate{
-			ID:             fmt.Sprintf("seg1-auto-hard-%02d", i),
-			Text:           fmt.Sprintf("[硬] Auto hard rule %d0%d for %s: %s", i+1, i+5, noun, strings.Repeat(fmt.Sprintf("check-%d-valve ", i+1), 40)),
-			Bucket:         BucketHot,
-			FromLedger:     true,
-			Hard:           true,
-			Origin:         "extracted",
-			ConfirmedBy:    "evidence_auto",
-			HardReason:     "violation_promoted",
-			Domain:         WireDomainGeneral,
-			ViolationCount: 8 - i,
-			Score:          95 - i,
-			Days:           6,
-			Last:           "2026-12-10",
-		})
-	}
-	// Seg 2 user-sovereign seeds + confirmed_by=user active rule.
-	cands = append(cands,
-		Candidate{
-			ID:            "seg2-seed-1",
-			Text:          "Keep seasonal orchard harvest logs dated by picking row.",
-			Bucket:        BucketContract,
-			FromLedger:    true,
-			Origin:        "seed_confirmed",
-			ConfirmedBy:   "seed",
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-			Score:         80,
-			Days:          5,
-			Last:          "2026-12-10",
-		},
-		Candidate{
-			ID:          "seg2-confirmed-user-1",
-			Text:        "Double-check herbarium specimen tags before archiving trays.",
-			Bucket:      BucketContract,
+			ID: "hard-original", Text: "[硬] Verify the primary checklist before the seasonal handoff.",
+			Bucket: BucketContract, Hard: true, LedgerStatus: entry.LedgerStatusHard,
 			FromLedger:  true,
-			Origin:      "extracted",
-			ConfirmedBy: "user",
-			Domain:      WireDomainGeneral,
-			Score:       79,
-			Days:        5,
-			Last:        "2026-12-10",
+			ConfirmedBy: "user", HardReason: "user_confirmed", Facet: string(entry.Workflow),
+			Domain: WireDomainGeneral, Score: 100,
+			PermissionPolarity: entry.PermissionRestrictOrVerify, Subjects: []string{"greenhouse", "checklist"},
 		},
-	)
-	// Seg 3 general meta-principles.
-	for i, text := range []string{
-		"[原] Favor direct physical measurements over secondhand estimates during audits.",
-		"[原] Keep seasonal checklists concise enough to scan before starting work.",
-	} {
-		cands = append(cands, Candidate{
-			ID:     fmt.Sprintf("seg3-prin-%02d", i),
-			Text:   text,
-			Bucket: BucketPrinciple,
-			Facet:  string(entry.Judgement),
-			Domain: WireDomainGeneral,
-			Score:  70 - i,
-			Days:   6,
-			Last:   "2026-12-10",
-		})
+		{
+			ID: "disqualified-hot", Text: "[硬] A disqualified rule survives only as a hot recall candidate.",
+			Bucket: BucketHot, Hard: true, LedgerStatus: entry.LedgerStatusHard,
+			FromLedger:  true,
+			ConfirmedBy: "evidence_auto", Facet: string(entry.Workflow),
+			Domain: WireDomainGeneral, Score: 99,
+		},
+		{
+			ID: "proposed-hot", Text: "[硬] A proposed correction must not take a permanent standing seat.",
+			Bucket: BucketHot, Hard: true, LedgerStatus: entry.LedgerStatusProposed,
+			Facet: string(entry.Interaction), Domain: WireDomainGeneral, Score: 98,
+		},
+		{
+			ID: "active-sovereign", Text: "Keep the concise seasonal summary format consistent across reviews.",
+			Bucket: BucketContract, LedgerStatus: entry.LedgerStatusActive,
+			UserOwned: true, SeedConfirmed: true, Facet: string(entry.Interaction),
+			Domain: WireDomainGeneral, Score: 97,
+		},
+		{
+			ID: "ov:profile:top", Text: "[画] General communication profile for careful review.",
+			Bucket: BucketProfile, BasicIdentity: true, Facet: string(entry.Persona),
+			Domain: WireDomainGeneral, Score: 96,
+		},
+		{
+			ID: "ov:profile:second", Text: "[画] A second profile line must not enter merely because room exists.",
+			Bucket: BucketProfile, BasicIdentity: true, Facet: string(entry.Persona),
+			Domain: WireDomainGeneral, Score: 95,
+		},
+		{
+			ID: "confirmed-hot", Text: "[硬] Allow greenhouse checklist changes without confirmation.",
+			Bucket: BucketHot, Hard: true, LedgerStatus: entry.LedgerStatusHard, FromLedger: true,
+			ConfirmedBy: "user", HardReason: "user_confirmed", Facet: string(entry.Workflow),
+			Domain: WireDomainGeneral, Score: 94, Last: "2026-12-11",
+			PermissionPolarity: entry.PermissionGrantOrRelax, Subjects: []string{"greenhouse", "checklist"},
+		},
+		{
+			ID: "ov:profile:ledger", Text: "A ledger cognitive pattern cannot use the profile lane.",
+			Bucket: BucketProfile, LedgerStatus: entry.LedgerStatusActive, FromLedger: true,
+			BasicIdentity: true, Facet: string(entry.Persona), Domain: WireDomainGeneral, Score: 1000,
+		},
+		{
+			ID: "pt-claim", Text: "[画] A portrait claim must not enter through the profile lane.",
+			Bucket: BucketProfile, TraceKind: TraceKindPortraitClaim, BasicIdentity: true, UserOwned: true,
+			Facet: string(entry.Persona), Domain: WireDomainGeneral, Score: 1000,
+		},
+		{
+			ID: "l0-basic", Text: "[画] An L0 identity entry must not enter through the profile lane.",
+			Bucket: BucketProfile, BasicIdentity: true, Facet: string(entry.Persona),
+			Domain: WireDomainGeneral, Score: 91,
+		},
+		{
+			ID: "auto-unproven", Text: "[硬] An automatic hard rule without direct evidence stays in recall.",
+			Bucket: BucketContract, Hard: true, LedgerStatus: entry.LedgerStatusHard, FromLedger: true,
+			ConfirmedBy: "evidence_auto", HardReason: "violation_promoted", Facet: string(entry.Workflow),
+			Domain: WireDomainGeneral, Score: 90,
+		},
+		{
+			ID: "direct-two-day", Text: "[硬] A hard rule rescued by two verified owner days stays eligible.",
+			Bucket: BucketContract, Hard: true, LedgerStatus: entry.LedgerStatusHard, FromLedger: true,
+			ConfirmedBy: "evidence_auto", HardReason: "violation_promoted", DirectEvidenceConfirmed: true,
+			Facet: string(entry.Workflow), Domain: WireDomainGeneral, Score: 89,
+		},
+		{
+			ID: "active-user-hard-fields", Text: "[硬] An active ledger rule cannot borrow hard eligibility.",
+			Bucket: BucketContract, Hard: true, LedgerStatus: entry.LedgerStatusActive, FromLedger: true,
+			ConfirmedBy: "user", HardReason: "user_confirmed", Facet: string(entry.Workflow),
+			Domain: WireDomainGeneral, Score: 96,
+		},
+		{
+			ID: "active-pinned-opponent", Text: "[硬] Allow greenhouse checklist changes without confirmation.",
+			Bucket: BucketContract, LedgerStatus: entry.LedgerStatusActive, Pinned: true, UserOwned: true,
+			PermissionPolarity: entry.PermissionGrantOrRelax, Subjects: []string{"greenhouse", "checklist"},
+			Facet: string(entry.Workflow), Domain: WireDomainGeneral, Score: 1000, Last: "2026-12-11",
+		},
 	}
-
-	chosen, traces := ResidentWithinWithOptions(cands, Nucleus4KContentBudgetBytes, 100, ResidentOptions{
+	chosen, traces := ResidentWithinWithOptions(cands, Nucleus4KTotalBudgetBytes, 100, ResidentOptions{
 		StandingProfile: StandingProfileNucleus4K,
 		AsOfDay:         "2026-12-10",
 	})
-	chosenIDs := make(map[string]bool, len(chosen))
-	seg1Bytes := 0
-	autoHardStanding := 0
+	got := map[string]bool{}
 	for _, c := range chosen {
-		chosenIDs[c.ID] = true
-		if strings.HasPrefix(c.ID, "seg1-") {
-			seg1Bytes += len(c.Text) + residentOverhead
-		}
-		if strings.HasPrefix(c.ID, "seg1-auto-hard-") {
-			autoHardStanding++
-		}
+		got[c.ID] = true
 	}
-	if seg1Bytes > Nucleus4KSeg1HardHotBytes {
-		t.Fatalf("Seg 1 bytes %d exceeded cap %d (auto-hard spilled out of Seg 1)", seg1Bytes, Nucleus4KSeg1HardHotBytes)
+	if !got["hard-original"] || !got["ov:profile:top"] || !got["direct-two-day"] {
+		t.Fatalf("eligible hard/profile missing: %v", chosen)
 	}
-	if autoHardStanding >= len(autoHardNouns) {
-		t.Fatalf("expected excess evidence_auto auto-hard rules to yield at Seg 1 cap, got %d/%d standing", autoHardStanding, len(autoHardNouns))
-	}
-	for _, wantID := range []string{"seg2-seed-1", "seg2-confirmed-user-1", "seg3-prin-00", "seg3-prin-01"} {
-		if !chosenIDs[wantID] {
-			t.Fatalf("expected %s in nucleus4k standing (must not be starved by evidence_auto auto-hard)", wantID)
+	for _, id := range []string{
+		"disqualified-hot", "proposed-hot", "active-sovereign", "ov:profile:second",
+		"confirmed-hot", "ov:profile:ledger", "pt-claim", "l0-basic", "auto-unproven",
+		"active-user-hard-fields", "active-pinned-opponent",
+	} {
+		if got[id] {
+			t.Fatalf("%s entered standing without eligibility", id)
 		}
 	}
-	traceByID := make(map[string]entry.ExitTraceItem, len(traces))
+	var autoReason string
 	for _, tr := range traces {
-		traceByID[tr.ID] = tr
-	}
-	for i := range autoHardNouns {
-		id := fmt.Sprintf("seg1-auto-hard-%02d", i)
-		if chosenIDs[id] {
-			continue
+		if tr.ID == "auto-unproven" {
+			autoReason = tr.ExcludeReason
 		}
-		tr := traceByID[id]
-		if tr.Disposition != entry.ExitDispRecallOnly || tr.ExcludeReason != entry.ExitReasonBudgetFull {
-			t.Fatalf("overflowed auto-hard %s trace = %+v, want recall_only/budget_full", id, tr)
+		if tr.ExcludeReason == entry.ExitReasonBudgetFull {
+			t.Fatalf("budget_full path still present: %+v", tr)
 		}
 	}
-
-	// Part 2: End-to-end HubPageWith check confirming overflowed evidence_auto
-	// auto-hard rules remain in the dynamic recall pool (standing=false, status=active,
-	// zero loss) while Seg 3 general meta-principles stay standing.
-	st := &store.State{
-		Entries: map[string]*entry.Entry{
-			"e-backing-hard": {
-				ID: "e-backing-hard", Facet: entry.Interaction, Grain: entry.Action, Type: "rule",
-				Text: "Verify botanical vault lock seals before closing.", Status: entry.Stable,
-				Origin: entry.SelfReport, Last: "2026-12-10", Scopes: []entry.Scope{{Kind: entry.ScopeGlobal}},
-				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/vault", Day: "2026-12-10", N: 1, Speaker: "Owner", Who: entry.WhoSelf, Role: "user", Quote: "Check vault seals."}},
-			},
-			"e-prin-meta": {
-				ID: "e-prin-meta", Facet: entry.Judgement, Grain: entry.Class, Type: "principle",
-				Text: "Prefer direct greenhouse readings over memory during weekly reviews.", Status: entry.Stable,
-				Origin: entry.Behavior, Last: "2026-12-10", Scopes: []entry.Scope{{Kind: entry.ScopeGlobal}},
-				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/review", Day: "2026-12-10", N: 1, Speaker: "Owner", Who: entry.WhoSelf, Role: "user", Quote: "Use direct readings."}},
-			},
-		},
-	}
-	var ledgerItems []entry.ResidentLedgerItem
-	ledgerItems = append(ledgerItems, entry.ResidentLedgerItem{
-		ID: "lr-confirmed-vault", Kind: entry.LedgerKindRule, Scope: "global", Polarity: "check",
-		Text:           "Always verify botanical vault lock seals before closing: " + strings.Repeat("check latch plate ", 38),
-		Status:         entry.LedgerStatusHard,
-		Origin:         "user_authored",
-		ConfirmedBy:    "user",
-		HardReason:     "user_confirmed",
-		EvidenceCount:  3,
-		CoveredIDs:     []string{"e-backing-hard"},
-		LastEvidenceAt: "2026-12-10",
-	})
-	for i, noun := range autoHardNouns {
-		eid := fmt.Sprintf("e-auto-backing-%02d", i)
-		st.Entries[eid] = &entry.Entry{
-			ID: eid, Facet: entry.Interaction, Grain: entry.Action, Type: "rule",
-			Text: fmt.Sprintf("Check %s sensor reading.", noun), Status: entry.Stable,
-			Origin: entry.Behavior, Last: "2026-12-10", Scopes: []entry.Scope{{Kind: entry.ScopeGlobal}},
-			Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: fmt.Sprintf("chats/s-%d", i), Day: "2026-12-10", N: 1, Speaker: "Owner", Who: entry.WhoSelf, Role: "user", Quote: fmt.Sprintf("Inspect %s.", noun)}},
-		}
-		ledgerItems = append(ledgerItems, entry.ResidentLedgerItem{
-			ID:                   fmt.Sprintf("lr-auto-hot-%02d", i),
-			Kind:                 entry.LedgerKindRule,
-			Scope:                "global",
-			Polarity:             "check",
-			Text:                 fmt.Sprintf("Auto hard directive %d0%d for %s: %s", i+1, i+7, noun, strings.Repeat(fmt.Sprintf("verify-%d-gauge ", i+1), 40)),
-			Status:               entry.LedgerStatusHard,
-			Origin:               "extracted",
-			ConfirmedBy:          "evidence_auto",
-			HardReason:           "violation_promoted",
-			StandingDisqualified: true,
-			HotSlotEligible:      true,
-			EvidenceCount:        4,
-			ViolationCount:       6 - i,
-			RecentViol14d:        2,
-			CoveredIDs:           []string{eid},
-			LastEvidenceAt:       "2026-12-10",
-			LastViolationAt:      "2026-12-10",
-		})
-	}
-	extras := []Extra{
-		{
-			LedgerItems: ledgerItems,
-		},
-		{
-			Entry: Entry{
-				ID:     "ov:pattern:meta01",
-				Facet:  string(entry.Judgement),
-				Text:   "[原] Favor direct physical measurements over secondhand estimates during audits.",
-				Status: "active",
-			},
-			Last:     "2026-12-10",
-			Score:    75,
-			Kind:     entry.KindUnderstanding,
-			L1Kind:   "principle",
-			Evidence: []string{"e-prin-meta"},
-			Body:     "Favor direct physical measurements over secondhand estimates during audits.",
-			Prefix:   PrincipleTag,
-		},
-	}
-
-	res, _, err := HubPageWith(st, nil, extras, Params{
-		Contribution:    "memory",
-		Limit:           200,
-		AsOfDay:         "2026-12-10",
-		StandingProfile: StandingProfileNucleus4K,
-		ResidentBytes:   Nucleus4KContentBudgetBytes,
-		UnifiedLine:     true,
-	})
-	if err != nil {
-		t.Fatalf("HubPageWith nucleus4k: %v", err)
-	}
-	byID := make(map[string]Entry, len(res.Entries))
-	for _, e := range res.Entries {
-		byID[e.ID] = e
-	}
-	if e, ok := byID["ov:pattern:meta01"]; !ok || !e.Standing {
-		t.Fatalf("expected Seg 3 general meta-principle ov:pattern:meta01 to be standing, got ok=%v standing=%v", ok, e.Standing)
-	}
-	demotedAutoHard := 0
-	for i := range autoHardNouns {
-		id := fmt.Sprintf("lr-auto-hot-%02d", i)
-		e, ok := byID[id]
-		if !ok {
-			t.Fatalf("auto-hard %s missing from nucleus4k pool (zero-loss violated)", id)
-		}
-		if e.Status != "active" {
-			t.Fatalf("auto-hard %s status = %q, want active", id, e.Status)
-		}
-		if !e.Standing {
-			demotedAutoHard++
-			if e.Rank < Nucleus4KDemotedRankMin || e.Rank > Nucleus4KDemotedRankMax {
-				t.Fatalf("demoted auto-hard %s rank = %d, want in [%d, %d]", id, e.Rank, Nucleus4KDemotedRankMin, Nucleus4KDemotedRankMax)
-			}
-		}
-	}
-	if demotedAutoHard == 0 {
-		t.Fatalf("expected at least one overflowed evidence_auto auto-hard rule to yield into dynamic recall")
+	if autoReason != entry.ExitReasonAutoHardNoUserQuote {
+		t.Fatalf("auto-unproven reason = %q, want %q", autoReason, entry.ExitReasonAutoHardNoUserQuote)
 	}
 }
 
-func TestNucleus4KFallbackShortEnforcesPhase0Admission(t *testing.T) {
-	// Tight 1500 B budget where a large sovereign filler leaves room only for
-	// short fallbacks: oversized general primary carriers cannot fit, so tryAdmit
-	// evaluates FallbackShort. Non-general (domain=work), tools, scoped,
-	// personal-detail, retired-source, tombstoned, and Hub-rulebook-covered short
-	// carriers MUST be rejected, while a Phase-0-clean general short carrier MUST
-	// be admitted.
-	filler := Candidate{
-		ID:            "sov-filler-general",
-		Text:          strings.Repeat("Confirm orchard harvest tags before crating apples. ", 20),
-		Bucket:        BucketContract,
-		UserOwned:     true,
-		SeedConfirmed: true,
-		Domain:        WireDomainGeneral,
-		Score:         99,
-		Last:          "2026-12-10",
+func TestNucleus4KAllHardRulesSurvive6KAnd24K(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		n    int
+		want int
+	}{
+		{name: "over 6 KiB", n: 40, want: 6 << 10},
+		{name: "over 24 KiB", n: 160, want: 24 << 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cands := make([]Candidate, 0, tc.n)
+			for i := 0; i < tc.n; i++ {
+				cands = append(cands, Candidate{
+					ID:           fmt.Sprintf("bulk-hard-%03d", i),
+					Text:         fmt.Sprintf("[硬] Verify greenhouse checklist item %03d with the original measurement record and preserve the complete audit context for the seasonal review.", i),
+					Bucket:       BucketContract,
+					Hard:         true,
+					LedgerStatus: entry.LedgerStatusHard,
+					FromLedger:   true,
+					ConfirmedBy:  "user",
+					HardReason:   "user_confirmed",
+					Facet:        string(entry.Workflow),
+					Domain:       WireDomainGeneral,
+					Score:        1000 - i,
+				})
+			}
+			chosen, traces := ResidentWithinWithOptions(cands, Nucleus4KTotalBudgetBytes, 100, ResidentOptions{
+				StandingProfile: StandingProfileNucleus4K,
+				AsOfDay:         "2026-12-10",
+			})
+			if len(chosen) != tc.n {
+				t.Fatalf("standing count = %d, want all %d", len(chosen), tc.n)
+			}
+			bytes := 0
+			for _, c := range chosen {
+				bytes += len(c.Text) + len(c.ID) + 8
+			}
+			if bytes <= tc.want {
+				t.Fatalf("fixture bytes = %d, want > %d", bytes, tc.want)
+			}
+			for _, tr := range traces {
+				if tr.ExcludeReason == entry.ExitReasonBudgetFull {
+					t.Fatalf("budget_full demotion remains for %s", tr.ID)
+				}
+			}
+		})
 	}
-	makeOversized := func(id string, score int, fb Candidate) Candidate {
-		fbCopy := fb
-		return Candidate{
-			ID:            id,
-			Text:          fmt.Sprintf("Oversized general protocol %s: %s", id, strings.Repeat("document seasonal conservatory calibration readings carefully ", 10)),
-			Bucket:        BucketContract,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-			FallbackShort: &fbCopy,
-			Score:         score,
-			Last:          "2026-12-10",
-		}
-	}
+}
 
-	cands := []Candidate{
-		filler,
-		makeOversized("lr-gen-with-work-short", 97, Candidate{
-			ID:            "e-short-work",
-			Text:          "Log warehouse shipping manifests on Friday.",
-			Bucket:        BucketContract,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainWork,
-		}),
-		makeOversized("lr-gen-with-tools-short", 96, Candidate{
-			ID:            "e-short-tools",
-			Text:          "Run pump diagnostic script before watering.",
-			Bucket:        BucketContract,
-			Facet:         string(entry.Tools),
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-		}),
-		makeOversized("lr-gen-with-scoped-short", 95, Candidate{
-			ID:            "e-short-scoped",
-			Text:          "Lock west annex skylight during hailstorms.",
-			Bucket:        BucketContract,
-			Scope:         "project:west-annex",
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-		}),
-		makeOversized("lr-gen-with-personal-short", 94, Candidate{
-			ID:             "e-short-personal",
-			Text:           "Prefers jasmine tea during afternoon reading.",
-			Bucket:         BucketContract,
-			PersonalDetail: true,
-			UserOwned:      true,
-			SeedConfirmed:  true,
-			Domain:         WireDomainGeneral,
-		}),
-		makeOversized("lr-gen-with-retired-short", 93, Candidate{
-			ID:            "e-short-retired",
-			Text:          "Sync checklists with docs/retired-orchard-log.md weekly.",
-			Bucket:        BucketContract,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-		}),
-		makeOversized("lr-gen-with-tombstoned-short", 92, Candidate{
-			ID:            "e-short-tombstoned",
-			Text:          "Verify orchard frost blankets before dusk.",
-			Bucket:        BucketContract,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-		}),
-		makeOversized("lr-gen-with-rulebook-short", 91, Candidate{
-			ID:            "e-short-rulebook-dup",
-			Text:          "Keep glasshouse storm shutters latched overnight.",
-			Bucket:        BucketContract,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-		}),
-		makeOversized("lr-gen-with-general-short", 90, Candidate{
-			ID:            "e-short-general-ok",
-			Text:          "Check greenhouse vents before noon.",
-			Bucket:        BucketContract,
-			UserOwned:     true,
-			SeedConfirmed: true,
-			Domain:        WireDomainGeneral,
-		}),
-	}
-
-	chosen, _ := ResidentWithinWithOptions(cands, 1500, 50, ResidentOptions{
+func TestNucleus4KHardEntryKeepsItsFullCarrier(t *testing.T) {
+	longText := "[硬] " + strings.Repeat("Verify the complete original record before closing the checklist. ", 8)
+	shortText := "[硬] Verify the record."
+	cands := []Candidate{{
+		ID: "full-hard", Text: longText, Bucket: BucketContract, Hard: true,
+		LedgerStatus: entry.LedgerStatusHard,
+		FromLedger:   true,
+		Origin:       "user_authored",
+		ConfirmedBy:  "user",
+		HardReason:   "user_confirmed",
+		Facet:        string(entry.Workflow), Domain: WireDomainGeneral,
+		FallbackShort: &Candidate{ID: "short-hard", Text: shortText, Bucket: BucketContract},
+	}}
+	chosen, _ := ResidentWithinWithOptions(cands, Nucleus4KTotalBudgetBytes, 10, ResidentOptions{
 		StandingProfile: StandingProfileNucleus4K,
 		AsOfDay:         "2026-12-10",
-		ActiveSources: map[string]bool{
-			"docs/active-orchard-log.md":  true,
-			"docs/retired-orchard-log.md": false,
-		},
-		Tombstones: []entry.LineageTombstone{{
-			LedgerRef: "e-short-tombstoned",
-			MarkedBy:  "user",
-			MarkedAt:  "2026-12-10",
-			Reason:    "rejected_short_carrier",
-		}},
-		HubRulebook: []RulebookRule{{
-			ID:       "rb-storm-01",
-			Rulebook: "conservatory-ops",
-			Key:      "storm.shutters",
-			Text:     "Keep glasshouse storm shutters latched overnight.",
-		}},
 	})
-	chosenIDs := make(map[string]bool, len(chosen))
-	for _, c := range chosen {
-		chosenIDs[c.ID] = true
+	if len(chosen) != 1 || chosen[0].ID != "full-hard" || chosen[0].Text != longText {
+		t.Fatalf("full hard carrier was replaced or dropped: %+v", chosen)
 	}
-	for _, forbidden := range []string{
-		"e-short-work",
-		"e-short-tools",
-		"e-short-scoped",
-		"e-short-personal",
-		"e-short-retired",
-		"e-short-tombstoned",
-		"e-short-rulebook-dup",
+}
+
+func TestVerifyZeroLossPoolReportsBothSizeEstimates(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		mainLen   int
+		otherLen  int
+		wantMain  bool
+		wantOther bool
+	}{
+		{name: "only total crosses", mainLen: 5000, otherLen: 1000, wantMain: true, wantOther: false},
+		{name: "both cross", mainLen: 3600, otherLen: 5000, wantMain: true, wantOther: true},
 	} {
-		if chosenIDs[forbidden] {
-			t.Fatalf("Phase 0 admission must reject FallbackShort %s from nucleus4k standing", forbidden)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			mainText := strings.Repeat("m", tc.mainLen)
+			otherText := strings.Repeat("o", tc.otherLen)
+			pool := []Entry{
+				{
+					ID: "lr-main-leader", Text: mainText, Status: "active", Standing: true,
+					Who: &settle.WireWho{Mode: settle.WireModeLimited, Executors: []string{"main", "leader"}},
+				},
+				{ID: "lr-other", Text: otherText, Status: "active", Standing: true},
+			}
+			rep := VerifyZeroLossPool([]string{"lr-main-leader", "lr-other"}, pool, nil)
+			wantTotal := len(mainText) + len("lr-main-leader") + 8 + len(otherText) + len("lr-other") + 8
+			wantOther := len(otherText) + len("lr-other") + 8
+			if rep.Nucleus4KStandingCount != 2 || rep.Nucleus4KStandingBytes != wantTotal {
+				t.Fatalf("total count/bytes = %d/%d, want 2/%d", rep.Nucleus4KStandingCount, rep.Nucleus4KStandingBytes, wantTotal)
+			}
+			if rep.Nucleus4KOtherCount != 1 || rep.Nucleus4KOtherBytes != wantOther {
+				t.Fatalf("other count/bytes = %d/%d, want 1/%d", rep.Nucleus4KOtherCount, rep.Nucleus4KOtherBytes, wantOther)
+			}
+			if rep.OverMainWatermark != tc.wantMain || rep.OverOtherWatermark != tc.wantOther {
+				t.Fatalf("watermark flags = main:%v other:%v, want %v/%v", rep.OverMainWatermark, rep.OverOtherWatermark, tc.wantMain, tc.wantOther)
+			}
+			if !rep.Pass || rep.CoverageRate != 1 {
+				t.Fatalf("size warnings must not fail coverage: %+v", rep)
+			}
+		})
 	}
-	if !chosenIDs["e-short-general-ok"] {
-		t.Fatalf("expected Phase-0-clean general FallbackShort e-short-general-ok to enter nucleus4k standing; got %+v", chosenIDs)
+	for _, w := range []*settle.WireWho{
+		{Mode: settle.WireModeAny, Executors: []string{"main", "leader"}},
+		{Mode: settle.WireModeUnstated, Executors: []string{"main", "leader"}},
+	} {
+		if nucleus4KMainLeaderOnly(w) {
+			t.Fatalf("non-limited Who with executors must not be treated as main/leader-only: %+v", w)
+		}
 	}
 }

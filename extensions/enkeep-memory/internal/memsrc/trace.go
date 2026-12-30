@@ -1855,7 +1855,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		} else {
 			tr.Disposition = entry.ExitDispRecallOnly
 			tr.CoveredBy = ""
-			tr.ExcludeReason = entry.ExitReasonBudgetFull
+			tr.ExcludeReason = nucleus4KRecallReason(effOpts.StandingProfile)
 		}
 		addTrace(tr)
 	}
@@ -1986,7 +1986,7 @@ func classifyExcludedL0Trace(st *store.State, e *entry.Entry, chosenIdx *standin
 	}
 	return entry.ExitTraceItem{
 		ID: e.ID, Kind: kind, Text: preview,
-		Disposition: entry.ExitDispRecallOnly, ExcludeReason: entry.ExitReasonBudgetFull,
+		Disposition: entry.ExitDispRecallOnly, ExcludeReason: nucleus4KRecallReason(opts.StandingProfile),
 	}
 }
 
