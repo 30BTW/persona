@@ -161,6 +161,84 @@ nonisolated struct OutboundSenderSelectionState: Equatable, Sendable {
     }
 }
 
+/// One body-completeness judgment for an outward message card. Shared by every approval entry point on the card.
+/// The server's `summary` is never treated as the message body. Cards without a canonical preview or editable draft
+/// (commands, secrets, proposals, batches, non-text sends the gate could not parse) yield `nil` and keep their
+/// existing behavior.
+nonisolated struct OutboundMessageReview: Equatable, Sendable {
+    /// Non-empty canonical body to show in the card's original subject position.
+    var body: String?
+    var subject: String?
+    var attachments: [String]
+    var truncated: Bool
+    var hasEditableDraft: Bool
+    /// A complete preview with no text body (subject and/or attachments only): show the non-text content and allow.
+    var textless: Bool
+    /// Localized reason Allow must be blocked; nil when the card can be approved.
+    var blockReason: String?
+
+    var isBlocked: Bool { blockReason != nil }
+}
+
+nonisolated extension Interaction {
+    /// The single body-completeness rule for the complete approval card. `nil` means this card is not a message preview
+    /// or editable-draft card and is governed by its own existing rules.
+    var outboundMessageReview: OutboundMessageReview? {
+        let preview = messagePreview
+        let editable = editableText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasEditable = (editable?.isEmpty == false)
+        guard preview != nil || hasEditable else { return nil }
+
+        let rawBody = preview?.body ?? ""
+        let trimmedBody = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body: String? = trimmedBody.isEmpty ? nil : rawBody
+        let trimmedSubject = preview?.subject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let subject = trimmedSubject.isEmpty ? nil : trimmedSubject
+        let attachments = (preview?.attachments ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let truncated = preview?.truncated == true
+            || !(preview?.truncationReason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+
+        // An upstream-truncated preview without a complete editable draft cannot be approved, attachments included.
+        if truncated && !hasEditable {
+            return OutboundMessageReview(
+                body: body, subject: subject, attachments: attachments, truncated: true,
+                hasEditableDraft: false, textless: false,
+                blockReason: String(localized: "The message body is incomplete and can't be allowed. Prepare the full content again.")
+            )
+        }
+
+        // A complete preview with no body, subject, attachments or editable draft means the body is missing.
+        if !truncated && body == nil && subject == nil && attachments.isEmpty && !hasEditable {
+            return OutboundMessageReview(
+                body: nil, subject: nil, attachments: [], truncated: false,
+                hasEditableDraft: false, textless: false,
+                blockReason: String(localized: "No message body was received, so this can't be allowed.")
+            )
+        }
+
+        // A complete preview without text but with a subject and/or attachments carries that content.
+        let textless = !truncated && body == nil && !hasEditable && (subject != nil || !attachments.isEmpty)
+        return OutboundMessageReview(
+            // With an editable draft the edit section already shows the exact text that will be sent.
+            body: hasEditable ? nil : body,
+            subject: subject,
+            attachments: attachments,
+            truncated: truncated,
+            hasEditableDraft: hasEditable,
+            textless: textless,
+            blockReason: nil
+        )
+    }
+
+    /// Allow-shaped resolutions pass only when the outbound body is complete. Deny and clarification always pass.
+    func outboundApprovalAllowed(_ resolution: Resolution) -> Bool {
+        guard resolution.allow == true else { return true }
+        return outboundMessageReview?.blockReason == nil
+    }
+}
+
 /// Pure approval-card draft state for interactive `IxPermission` cards (`sender_options`, `editable_text`,
 /// `lint_report`, `draft_sha256`, deny reason, and optional `edit_reason`).
 nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
@@ -195,6 +273,8 @@ nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
     var senderSelection: OutboundSenderSelectionState
     var lintReport: VoiceLintReport?
     var draftSHA256: String?
+    /// The card's canonical body-completeness judgment, mirrored from the interaction and updated on sync.
+    var bodyReview: OutboundMessageReview?
     var ackHardBlocks: Bool
     var editReason: VoiceLintEditReason?
 
@@ -214,6 +294,7 @@ nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
         )
         self.lintReport = interaction.lintReport
         self.draftSHA256 = interaction.draftSHA256
+        self.bodyReview = interaction.outboundMessageReview
         self.ackHardBlocks = false
         self.editReason = nil
     }
@@ -248,9 +329,10 @@ nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
     }
 
     /// Mirrors Web `PermissionCard.tsx`: Allow is blocked when hard blocks are unacknowledged on an unedited draft,
-    /// sender selection is incomplete, edited text is blank, or the user has typed a deny reason.
+    /// sender selection is incomplete, edited text is blank, the outbound body is incomplete/missing, or the user
+    /// has typed a deny reason.
     var canAllow: Bool {
-        hardBlockSatisfied && senderSelection.canSend && !editedTextEmpty && !hasDenyReason
+        hardBlockSatisfied && senderSelection.canSend && !editedTextEmpty && !hasDenyReason && bodyReview?.isBlocked != true
     }
 
     /// `Always` is never offered when `sender_options` is non-empty, when voice-lint hard blocks are present,
@@ -290,6 +372,7 @@ nonisolated struct PermissionApprovalDraft: Equatable, Sendable {
         let lintChanged = lintReport != updated.lintReport || draftSHA256 != updated.draftSHA256
         lintReport = updated.lintReport
         draftSHA256 = updated.draftSHA256
+        bodyReview = updated.outboundMessageReview
         if lintChanged {
             ackHardBlocks = false
         }

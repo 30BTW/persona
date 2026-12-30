@@ -159,6 +159,29 @@ nonisolated enum AnswerApp: Hashable, Sendable {
     }
 }
 
+/// The additive `message_preview` of a single outward send/reply (server `proto.ApprovalMessagePreview`). Only the
+/// fields the approval card reads are decoded; the rest of the wire object is ignored.
+nonisolated struct ApprovalMessagePreview: Codable, Hashable, Sendable {
+    var channel: String?
+    var targetName: String?
+    var subject: String?
+    /// Message body preserving newlines; empty when the send has no text (for example attachment-only mail).
+    var body: String?
+    var attachments: [String]?
+    /// True only when the body exceeded the server's extraction/transport cap.
+    var truncated: Bool?
+    var truncationReason: String?
+    /// Original rune count when known; absent when extraction was incomplete, so the UI must not invent a number.
+    var originalRunes: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case channel, subject, body, attachments, truncated
+        case targetName = "target_name"
+        case truncationReason = "truncation_reason"
+        case originalRunes = "original_runes"
+    }
+}
+
 nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var machineID: String
@@ -223,6 +246,11 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var lintReport: VoiceLintReport? = nil
     /// Canonical LF-normalized SHA-256 digest of the server-frozen outbound draft.
     var draftSHA256: String? = nil
+    /// Canonical preview of a single outward message (body, attachments and truncation). Server-owned; nil on older
+    /// hubs and on calls the gate cannot parse unambiguously. The card's `summary` never substitutes for this body.
+    var messagePreview: ApprovalMessagePreview? = nil
+    /// Trusted server flag for an outward write; runtimes and nodes cannot declare it. Absent on older hubs.
+    var outwardWrite: Bool? = nil
     /// The card's class and its secondary actions as the hub declares them (#24198, `CardActions`); absent from a hub
     /// before it, and from one in a shape this build cannot read: the app's own rules then.
     var card: PendingCard? = nil
@@ -442,6 +470,7 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
              ownerProposal = "owner_proposal", noExpiry = "no_expiry", ownerApprovalPhrases = "owner_approval_phrases",
              noHandBack = "no_hand_back", requiresReview = "requires_review", senderOptions = "sender_options", defaultSender = "default_sender",
              editableText = "editable_text", lintReport = "lint_report", draftSHA256 = "draft_sha256",
+             messagePreview = "message_preview", outwardWrite = "outward_write",
              card, contextView = "context_view",
              reviewReport = "review_report", reviewCount = "review_count", reviewBlockingCount = "blocking_count",
              reviewerSessionID = "reviewer_session_id", reviewerLauncher = "reviewer_launcher",
@@ -532,6 +561,8 @@ nonisolated extension Interaction {
         // Lenient voice-lint decode: an unrecognized or malformed payload never drops the card.
         lintReport = c.decodeLossyIfPresent(VoiceLintReport.self, forKey: .lintReport)
         draftSHA256 = c.decodeLossyIfPresent(String.self, forKey: .draftSHA256)
+        messagePreview = c.decodeLossyIfPresent(ApprovalMessagePreview.self, forKey: .messagePreview)
+        outwardWrite = c.decodeLossyIfPresent(Bool.self, forKey: .outwardWrite)
         // One in a shape this build does not know never takes the card with it.
         card = c.decodeLossyIfPresent(PendingCard.self, forKey: .card)
         reviewReport = try c.decodeIfPresent(String.self, forKey: .reviewReport)
@@ -618,6 +649,8 @@ nonisolated extension Interaction {
         try c.encodeIfPresent(editableText, forKey: .editableText)
         try c.encodeIfPresent(lintReport, forKey: .lintReport)
         try c.encodeIfPresent(draftSHA256, forKey: .draftSHA256)
+        try c.encodeIfPresent(messagePreview, forKey: .messagePreview)
+        try c.encodeIfPresent(outwardWrite, forKey: .outwardWrite)
         try c.encodeIfPresent(card, forKey: .card)
         try c.encodeIfPresent(reviewReport, forKey: .reviewReport)
         try c.encodeIfPresent(reviewCount, forKey: .reviewCount)

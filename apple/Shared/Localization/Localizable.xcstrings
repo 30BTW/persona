@@ -139878,6 +139878,52 @@
       },
       "extractionState": "manual"
     },
+    "No message body was received, so this can't be allowed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No message body was received, so this can't be allowed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージ本文が受信されていないため、許可できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未收到正文，无法批准。"
+          }
+        }
+      }
+    },
+    "The message body is incomplete and can't be allowed. Prepare the full content again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message body is incomplete and can't be allowed. Prepare the full content again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージ本文が不完全なため、許可できません。完全な内容を再度用意してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息正文不完整，无法批准。请重新准备完整内容。"
+          }
+        }
+      }
+    },
     "Message text": {
       "extractionState": "manual",
       "localizations": {

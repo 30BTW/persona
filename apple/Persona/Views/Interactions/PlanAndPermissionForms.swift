@@ -196,6 +196,8 @@ struct PermissionSubjectBody: View {
     var body: some View {
         if let settings = interaction.settingsApprovalDiff {
             CardSettingsDiff(diff: settings, title: tool)
+        } else if let review = interaction.outboundMessageReview {
+            OutboundMessageSubject(interaction: interaction, review: review)
         } else if let diff = PermissionDiff(interaction) {
             PermissionDiffView(diff: diff, key: interaction.id)
         } else if interaction.format == "markdown" {
@@ -235,6 +237,8 @@ extension PermissionForm {
     }
 
     func send(_ resolution: Resolution) {
+        // The card's one body-completeness judgment: a truncated/missing outbound body never builds an allow answer.
+        guard interaction.outboundApprovalAllowed(resolution) else { return }
         InteractionAnswerState.resolve($answerState, interaction: interaction, resolution: resolution,
                                        in: model, cardLocked: cardLocked)
     }
@@ -276,6 +280,7 @@ extension AgentPermissionForm {
     }
 
     func send(_ resolution: Resolution) {
+        guard interaction.outboundApprovalAllowed(resolution) else { return }
         InteractionAnswerState.resolve($answerState, interaction: interaction, resolution: resolution,
                                        in: model, cardLocked: cardLocked)
     }
@@ -328,7 +333,13 @@ struct BUIPermissionForm: View {
 
     @ViewBuilder private var standardBody: some View {
         let ctx = answerContext
-        let choices = cardLocked ? self.choices.map { ApprovalQuestion.Choice($0.label, detail: $0.detail, tag: $0.tag, isEnabled: false) } : self.choices
+        let choices = self.choices.enumerated().map { index, choice in
+            // One judgment: an Allow-shaped choice is disabled exactly when the outbound body is incomplete/missing.
+            let probe = Self.resolution(ApprovalAnswers(picks: [0: [index]], custom: [:]),
+                                       choices: self.choices, interaction: interaction)
+            let enabled = !cardLocked && interaction.outboundApprovalAllowed(probe)
+            return ApprovalQuestion.Choice(choice.label, detail: choice.detail, tag: choice.tag, isEnabled: enabled)
+        }
         let tool = interaction.toolDisplayName ?? String(localized: "this tool")
         let ask = interaction.agentName == nil ? String(localized: "Allow \(tool)?") : String(localized: "Approve \(tool)?")
         VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -338,10 +349,12 @@ struct BUIPermissionForm: View {
                          skipLabel: nil, sendLabel: ctx.isSending ? String(localized: "Sending…") : String(localized: "Send"),
                          sentMessage: ctx.isSending ? String(localized: "Sending…") : String(localized: "Sent"),
                          options: .panel(sending: ctx.isSending, maxHeight: cardCap(for: ctx), locksAnswers: cardLocked)) { answers in
+                let resolution = Self.resolution(answers, choices: choices, interaction: interaction)
+                guard interaction.outboundApprovalAllowed(resolution) else { return }
                 InteractionAnswerState.resolve(
                     $answerState,
                     interaction: interaction,
-                    resolution: Self.resolution(answers, choices: choices, interaction: interaction),
+                    resolution: resolution,
                     in: model,
                     cardLocked: cardLocked,
                     haptic: true
@@ -372,7 +385,9 @@ struct BUIPermissionForm: View {
     }
 
     @ViewBuilder private var command: some View {
-        if let settings = interaction.settingsApprovalDiff {
+        if let review = interaction.outboundMessageReview {
+            OutboundMessageSubject(interaction: interaction, review: review)
+        } else if let settings = interaction.settingsApprovalDiff {
             CardSettingsDiff(diff: settings, title: interaction.toolDisplayName ?? String(localized: "Tool"))
         } else if let diff = PermissionDiff(interaction) {
             PermissionDiffView(diff: diff, key: interaction.id)

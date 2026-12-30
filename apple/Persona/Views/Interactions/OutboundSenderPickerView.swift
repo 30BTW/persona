@@ -206,6 +206,83 @@ struct OutboundSenderPickerView: View {
     }
 }
 
+/// The actual content of an outward message in the card's existing subject position: the full preview body, or the
+/// subject and every attachment name when the message has no text. Truncation and missing-body reasons are shown in
+/// place and block approval through `Interaction.outboundMessageReview`; the action summary stays as muted context.
+struct OutboundMessageSubject: View {
+    let interaction: Interaction
+    let review: OutboundMessageReview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            if let summary = actionSummary {
+                Text(summary)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let body = review.body, !body.isEmpty {
+                Text(body)
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("outbound-message-body")
+            }
+            if let subject = review.subject {
+                Label {
+                    Text(subject)
+                        .font(Theme.Font.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Text(String(localized: "Subject"))
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("outbound-message-subject")
+            }
+            if !review.attachments.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(String(localized: "Attachments"))
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(review.attachments.enumerated()), id: \.offset) { _, name in
+                        Text(name)
+                            .font(Theme.Font.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .accessibilityIdentifier("outbound-message-attachments")
+            }
+            if review.textless {
+                Text("(No message body)")
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("outbound-message-no-body")
+            }
+            if let reason = review.blockReason {
+                Label(reason, systemImage: Theme.Icon.error)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("outbound-message-blocked")
+            }
+        }
+        .padding(Theme.Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+    }
+
+    /// The hub's one-line action description, kept as context unless it merely repeats the body or subject.
+    private var actionSummary: String? {
+        guard let summary = interaction.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty,
+              summary != review.body, summary != review.subject else { return nil }
+        return summary
+    }
+}
+
 /// Interactive permission form for `IxPermission` cards carrying `sender_options`, `editable_text`, or voice-lint diagnostics.
 /// Used across both Plain and BeautifulUI styles so voice-lint warnings, sender picking, Non-Auto-Promotion, inline editing,
 /// edit reasons, deny-with-reason, and Always hiding work identically on every surface.
@@ -260,7 +337,10 @@ struct OutboundPermissionForm: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let diff = PermissionDiff(interaction) {
+            if let review = interaction.outboundMessageReview,
+               review.body != nil || review.textless || review.blockReason != nil {
+                OutboundMessageSubject(interaction: interaction, review: review)
+            } else if let diff = PermissionDiff(interaction) {
                 PermissionDiffView(diff: diff, key: interaction.id)
             } else if interaction.format == "markdown" {
                 CardMarkdown(text: interaction.permissionSubject ?? "", title: tool)
