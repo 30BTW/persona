@@ -43,30 +43,32 @@ type ExternalWatchCounts struct {
 // /api/v1/assistant/watches for everyday app UIs without exposing raw external_ref,
 // pre_filter, binding IDs, or opaque provider identifiers.
 type ExternalWatchView struct {
-	ID              ExternalWatchID     `json:"id"`
-	Title           string              `json:"title"`
-	Source          ExternalProvider    `json:"source"`
-	SourceLabel     string              `json:"source_label"`
-	SourceDetail    string              `json:"source_detail,omitempty"`
-	Senders         []string            `json:"senders,omitempty"`
-	Keywords        []string            `json:"keywords,omitempty"`
-	Mentions        []string            `json:"mentions,omitempty"`
-	Kinds           []string            `json:"kinds,omitempty"`
-	MatchSummary    string              `json:"match_summary"`
-	OnMatch         ExternalWatchAction `json:"on_match"`
-	OnMatchLabel    string              `json:"on_match_label"`
-	Instruction     string              `json:"instruction,omitempty"`
-	AckText         string              `json:"ack_text,omitempty"`
-	OneShot         bool                `json:"one_shot"`
-	LifecycleLabel  string              `json:"lifecycle_label"`
-	Status          ExternalWatchStatus `json:"status"`
-	StatusLabel     string              `json:"status_label"`
-	TriggerCount    int                 `json:"trigger_count"`
-	LastTriggeredAt time.Time           `json:"last_triggered_at,omitzero"`
-	CreatedAt       time.Time           `json:"created_at"`
-	UpdatedAt       time.Time           `json:"updated_at"`
-	Space           string              `json:"space,omitempty"`
-	SpaceLabel      string              `json:"space_label,omitempty"`
+	ID               ExternalWatchID     `json:"id"`
+	Title            string              `json:"title"`
+	Source           ExternalProvider    `json:"source"`
+	SourceLabel      string              `json:"source_label"`
+	SourceDetail     string              `json:"source_detail,omitempty"`
+	Senders          []string            `json:"senders,omitempty"`
+	Keywords         []string            `json:"keywords,omitempty"`
+	Mentions         []string            `json:"mentions,omitempty"`
+	Kinds            []string            `json:"kinds,omitempty"`
+	MatchSummary     string              `json:"match_summary"`
+	OnMatch          ExternalWatchAction `json:"on_match"`
+	OnMatchLabel     string              `json:"on_match_label"`
+	Instruction      string              `json:"instruction,omitempty"`
+	AckText          string              `json:"ack_text,omitempty"`
+	CooldownSeconds  int                 `json:"cooldown_seconds,omitempty"`
+	HasTargetSession bool                `json:"has_target_session,omitempty"`
+	OneShot          bool                `json:"one_shot"`
+	LifecycleLabel   string              `json:"lifecycle_label"`
+	Status           ExternalWatchStatus `json:"status"`
+	StatusLabel      string              `json:"status_label"`
+	TriggerCount     int                 `json:"trigger_count"`
+	LastTriggeredAt  time.Time           `json:"last_triggered_at,omitzero"`
+	CreatedAt        time.Time           `json:"created_at"`
+	UpdatedAt        time.Time           `json:"updated_at"`
+	Space            string              `json:"space,omitempty"`
+	SpaceLabel       string              `json:"space_label,omitempty"`
 }
 
 // ExternalWatchListResponse answers GET /api/v1/assistant/watches.

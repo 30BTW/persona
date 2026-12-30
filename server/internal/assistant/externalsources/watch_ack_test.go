@@ -79,8 +79,17 @@ func (s *watchFakeStore) ListExternalWatches(context.Context, string, w.External
 	return nil, nil
 }
 
-func (s *watchFakeStore) ListAllExternalWatches(context.Context, w.ExternalWatchStatus) ([]w.ExternalWatch, error) {
-	return nil, nil
+func (s *watchFakeStore) ListAllExternalWatches(_ context.Context, status w.ExternalWatchStatus) ([]w.ExternalWatch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]w.ExternalWatch, 0, len(s.watches))
+	for _, watch := range s.watches {
+		if status != "" && watch.Status != status {
+			continue
+		}
+		out = append(out, watch)
+	}
+	return out, nil
 }
 
 func (s *watchFakeStore) SetExternalWatchStatus(_ context.Context, id w.ExternalWatchID, status w.ExternalWatchStatus, _ time.Time) (w.ExternalWatch, error) {

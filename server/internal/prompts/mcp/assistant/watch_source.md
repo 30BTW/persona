@@ -1,4 +1,4 @@
-Create, list, pause, resume, or delete deterministic watch rules over mail, Lark, GitHub, and subscriptions so incoming events match without model polling. Prefer this over `schedule_followup` (`every`) for watching external messages. On create, choose `on_match` explicitly (no default): `notify` pushes source, sender, title, and link directly with zero model calls when the owner only needs to know it arrived; `wake` wakes this or a new conversation to read, summarize, or follow up. Rules stay active until paused or deleted (`one_shot: false` default); set `one_shot: true` only when the owner asked for just the next match. Set `user_requested: true` only when explicitly requested by the owner in this turn (verified on the server; inferred or unattended creates/resumes show a phone confirmation card, or run cardless with an audit entry under `autonomous`; pause and delete stay cardless). Optional `run_if` runs an owner-approved local shell command on the node before notifying or waking (exit 0 proceeds; non-zero skips silently with zero model tokens; create or resume carrying `run_if` always requires an owner confirmation card). Optional `exclude_bots`, `match_body_only`, and `delay_seconds` narrow matching or defer evaluation without waking a model. On a Lark source, optional `ack_text` is one fixed sentence the hub sends unchanged, as the owner, into the Lark chat or topic of each match with no model call; a create or resume that carries it always shows the owner a confirmation card (`user_requested` cannot skip it), and it replies at most once per chat or topic per hour and at most 10 times per hour per rule.{{template "shared/mcp_language" .}}
+Create, list, pause, resume, or delete deterministic watch rules over mail, Lark, GitHub, and subscriptions so incoming events match without model polling. Prefer this over `schedule_followup` (`every`) for watching external messages. On create, choose `on_match` explicitly (no default): `notify` pushes source, sender, title, and link directly with zero model calls when the owner only needs to know it arrived; `wake` wakes this or a new conversation to read, summarize, or follow up. Rules stay active until paused or deleted (`one_shot: false` default); set `one_shot: true` only when the owner asked for just the next match. Set `user_requested: true` only when explicitly requested by the owner in this turn (verified on the server; inferred or unattended creates/resumes show a phone confirmation card, or run cardless with an audit entry under `autonomous`; pause and delete stay cardless). Optional `run_if` runs an owner-approved local shell command on the node before notifying or waking (exit 0 proceeds; non-zero skips silently with zero model tokens; create or resume carrying `run_if` always requires an owner confirmation card). Optional `exclude_bots`, `match_body_only`, `delay_seconds`, and `cooldown_seconds` narrow matching, defer evaluation, or rate-limit consecutive triggers without waking a model (events arriving during cooldown are suppressed silently). For `on_match: "wake"`, optional `target_session_id` (and optional `target_machine_id`, defaulting to this computer) routes matches to an existing assistant conversation or coding Agent session instead of this conversation, mutually exclusive with `new_conversation: true`; creating or resuming a rule with an explicit target session always requires an owner confirmation card (`user_requested` cannot skip it) and is restricted to owner conversations. On a Lark source, optional `ack_text` is one fixed sentence the hub sends unchanged, as the owner, into the Lark chat or topic of each match with no model call; a create or resume that carries it always shows the owner a confirmation card (`user_requested` cannot skip it), and it replies at most once per chat or topic per hour and at most 10 times per hour per rule.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -114,6 +114,12 @@ Create, list, pause, resume, or delete deterministic watch rules over mail, Lark
       "maximum": 3600,
       "description": "Optional delay in seconds (0-3600, default 0) to wait after event arrival before running run_if and firing on_match."
     },
+    "cooldown_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400,
+      "description": "Optional minimum interval in seconds (0-86400, default 0) between consecutive triggers of the same standing rule. Events during cooldown are suppressed silently without running run_if or waking a model."
+    },
     "run_if": {
       "type": "object",
       "description": "Optional owner-approved pre-trigger shell command executed on the node before notifying or waking (exit 0 proceeds; non-zero skips silently with zero model tokens). Create or resume carrying run_if always requires owner confirmation.",
@@ -157,6 +163,14 @@ Create, list, pause, resume, or delete deterministic watch rules over mail, Lark
     "instruction": {
       "type": "string",
       "description": "Optional note for wake explaining what to check or do when matched."
+    },
+    "target_machine_id": {
+      "type": "string",
+      "description": "Optional computer ID owning target_session_id (defaults to this computer when target_session_id is set)."
+    },
+    "target_session_id": {
+      "type": "string",
+      "description": "Optional existing assistant conversation or coding Agent session ID to receive wake matches (on_match: wake only, mutually exclusive with new_conversation). Owner conversations only; create or resume always requires owner confirmation."
     },
     "new_conversation": {
       "type": "boolean",

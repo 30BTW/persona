@@ -661,6 +661,9 @@ func Approval(ix proto.Interaction) string {
 		if reason, _ := WatchRunIfOwnerOnly(ix); reason != "" {
 			return reason
 		}
+		if reason, _ := WatchTargetSessionOwnerOnly(ix); reason != "" {
+			return reason
+		}
 	}
 	if ix.Kind == proto.IxPermission && (ix.ToolName == "Skill" || localFileEditPermission(ix) || readOnlyShellPermission(ix)) {
 		// Skill only loads instructions and read-only shell inspections cannot write, spend, delete or act outward.
@@ -746,6 +749,42 @@ func WatchRunIfOwnerOnly(ix proto.Interaction) (string, bool) {
 		return unreadable, true
 	}
 	return "sets up a local shell command that runs whenever the watch matches", false
+}
+
+// WatchTargetSessionOwnerOnly reports whether a watch_source confirmation card routes matches to an explicit
+// target session (or carries an unparseable/smuggled payload) that must stay with the owner rather than a
+// supervisor or autonomous mode.
+func WatchTargetSessionOwnerOnly(ix proto.Interaction) (string, bool) {
+	raw := strings.TrimSpace(string(ix.ToolInput))
+	if raw == "" {
+		return "", false
+	}
+	const unreadable = "has watch rule details the server cannot read"
+	var card struct {
+		Watch           json.RawMessage `json:"watch"`
+		TargetMachineID json.RawMessage `json:"target_machine_id"`
+		TargetSessionID json.RawMessage `json:"target_session_id"`
+	}
+	if raw[0] != '{' || connector.HasRepeatedField(json.RawMessage(raw)) || json.Unmarshal([]byte(raw), &card) != nil {
+		return unreadable, true
+	}
+	for _, smuggled := range []json.RawMessage{card.TargetMachineID, card.TargetSessionID} {
+		if s := strings.TrimSpace(string(smuggled)); s != "" && s != "null" {
+			return unreadable, true
+		}
+	}
+	watch := strings.TrimSpace(string(card.Watch))
+	var fields struct {
+		TargetMachineID string `json:"target_machine_id"`
+		TargetSessionID string `json:"target_session_id"`
+	}
+	if watch == "" || watch[0] != '{' || connector.HasRepeatedField(json.RawMessage(watch)) || json.Unmarshal([]byte(watch), &fields) != nil {
+		return unreadable, true
+	}
+	if strings.TrimSpace(fields.TargetSessionID) != "" || strings.TrimSpace(fields.TargetMachineID) != "" {
+		return "routes matched external events to an explicit target session", false
+	}
+	return "", false
 }
 
 // PermissionClass classifies a node- or Codex-originated permission card that Approval

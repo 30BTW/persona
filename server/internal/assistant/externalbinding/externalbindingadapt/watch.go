@@ -56,6 +56,29 @@ func WatchInput(in assistantwire.ExternalWatchInput) (assistantwire.ExternalWatc
 	if err != nil {
 		return zero, err
 	}
+	cooldown, err := watchCooldown(in.CooldownSeconds)
+	if err != nil {
+		return zero, err
+	}
+	targetMachine, err := watchTargetID(string(in.TargetMachineID), "target_machine_id")
+	if err != nil {
+		return zero, err
+	}
+	targetSession, err := watchTargetID(string(in.TargetSessionID), "target_session_id")
+	if err != nil {
+		return zero, err
+	}
+	if targetMachine != "" && targetSession == "" {
+		return zero, errors.New("target_machine_id requires target_session_id")
+	}
+	if targetSession != "" {
+		if action.Wire() != string(assistantwire.ExternalWatchActionWake) {
+			return zero, errors.New("target_session_id is only allowed when on_match is wake")
+		}
+		if in.NewConversation {
+			return zero, errors.New("target_session_id cannot be combined with new_conversation")
+		}
+	}
 	normalizedRef := refWire(ref)
 	if ackText != "" && normalizedRef.Provider != "lark" {
 		return zero, errors.New("ack_text is only available for Lark sources")
@@ -69,11 +92,14 @@ func WatchInput(in assistantwire.ExternalWatchInput) (assistantwire.ExternalWatc
 		Instruction:     instruction.Wire(),
 		MachineID:       in.MachineID,
 		SessionID:       in.SessionID,
+		TargetMachineID: assistantwire.ExternalWatchMachineID(targetMachine),
+		TargetSessionID: assistantwire.ExternalWatchSessionID(targetSession),
 		NewConversation: in.NewConversation,
 		Space:           in.Space,
 		AckText:         ackText,
 		RunIf:           runIf,
 		DelaySeconds:    delay,
+		CooldownSeconds: cooldown,
 	}, nil
 }
 
@@ -120,6 +146,22 @@ func watchDelay(seconds int) (int, error) {
 		return 0, errors.New("delay_seconds must be between 0 and 3600")
 	}
 	return delay.Wire(), nil
+}
+
+func watchCooldown(seconds int) (int, error) {
+	cooldown, invalid := outcome.Unpack(externalbinding.ParseWatchCooldown(seconds))
+	if invalid != nil {
+		return 0, errors.New("cooldown_seconds must be between 0 and 86400")
+	}
+	return cooldown.Wire(), nil
+}
+
+func watchTargetID(raw, field string) (string, error) {
+	id, invalid := outcome.Unpack(externalbinding.ParseWatchTargetID(raw))
+	if invalid != nil {
+		return "", fmt.Errorf("%s must be valid UTF-8, at most 256 bytes, and contain no whitespace or control characters", field)
+	}
+	return id.Wire(), nil
 }
 
 func watchAckText(raw string) (string, error) {

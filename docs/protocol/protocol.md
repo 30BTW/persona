@@ -4188,7 +4188,9 @@ Each watch item (`assistantwire.ExternalWatchView`) carries plain-language label
 `oc_…`, `omt_…`, `acc_…`, `sub_…`, UUIDs, and long numeric/hex tokens are omitted), `senders`, `keywords`, `mentions`
 (display strings shown as given: `@handle`, or the localized label for the `dm` term),
 `match_summary`, `on_match` (`notify` or `wake`), `on_match_label`, optional `instruction`, optional `ack_text` (the
-fixed sentence a Lark rule sends back, as the owner, into the chat or topic it matched), `one_shot`,
+fixed sentence a Lark rule sends back, as the owner, into the chat or topic it matched), optional `cooldown_seconds`
+(minimum seconds between consecutive triggers of the rule), optional `has_target_session` (true when a wake rule routes
+to an explicit target session without exposing opaque session IDs), `one_shot`,
 `lifecycle_label`, `status` (`active`, `paused`, or `completed`), `status_label`, `trigger_count`,
 optional `last_triggered_at`, `created_at`, `updated_at`, and optional `space` / `space_label`.
 

@@ -122,11 +122,14 @@ type ExternalWatchInput struct {
 	Instruction     string                 `json:"instruction,omitempty"`
 	MachineID       ExternalWatchMachineID `json:"machine_id,omitempty"`
 	SessionID       ExternalWatchSessionID `json:"session_id,omitempty"`
+	TargetMachineID ExternalWatchMachineID `json:"target_machine_id,omitempty"`
+	TargetSessionID ExternalWatchSessionID `json:"target_session_id,omitempty"`
 	NewConversation bool                   `json:"new_conversation,omitempty"`
 	Space           string                 `json:"space,omitempty"`
 	AckText         string                 `json:"ack_text,omitempty"`
 	RunIf           *ExternalWatchRunIf    `json:"run_if,omitempty"`
 	DelaySeconds    int                    `json:"delay_seconds,omitempty"`
+	CooldownSeconds int                    `json:"cooldown_seconds,omitempty"`
 	// CreatorVisitor/CreatorDMVisitor are server-derived provenance of who created the rule (#34993):
 	// whether it was a non-owner conversation and, for a private-DM visitor's tree, the root the wake
 	// must open under. They are set only by the root dispatch and never read from client/model JSON

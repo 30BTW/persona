@@ -298,3 +298,64 @@ func TestExternalWatchCreatorMarkRoundTrips(t *testing.T) {
 		t.Fatalf("persisted visitor mark = (%v, %q)", got.CreatorVisitor, got.CreatorDMVisitor)
 	}
 }
+
+func TestExternalWatchTargetAndCooldownRoundTripAndRollback(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	id := w.ExternalWatchID("watch_cooldown_" + suffix)
+	t.Cleanup(func() { _ = d.DeleteExternalWatch(ctx, id) })
+
+	created, err := d.CreateExternalWatch(ctx, id, w.ExternalWatchInput{
+		Title:           "Alice cooldown",
+		ExternalRef:     ref{Provider: "lark", Container: node{Kind: "chat", ID: "oc_alice"}},
+		OnMatch:         w.ExternalWatchActionWake,
+		MachineID:       "srv",
+		SessionID:       "main",
+		TargetMachineID: "box-1",
+		TargetSessionID: "claude.sess-1",
+		CooldownSeconds: 180,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.TargetMachineID != "box-1" || created.TargetSessionID != "claude.sess-1" || created.CooldownSeconds != 180 {
+		t.Fatalf("unexpected created watch: %+v", created)
+	}
+
+	// First claim succeeds.
+	c1, ok, err := d.ClaimExternalWatchHit(ctx, id, "ev-1", now)
+	if err != nil || !ok || c1.TriggerCount != 1 || !c1.LastTriggeredAt.Equal(now) {
+		t.Fatalf("ev-1 claim: %+v ok=%v err=%v", c1, ok, err)
+	}
+	// Second distinct event inside cooldown is suppressed without recording a hit.
+	if _, ok, err := d.ClaimExternalWatchHit(ctx, id, "ev-2", now.Add(60*time.Second)); err != nil || ok {
+		t.Fatalf("ev-2 should be suppressed by cooldown: ok=%v err=%v", ok, err)
+	}
+	if has, err := d.HasExternalWatchHit(ctx, id, "ev-2"); err != nil || has {
+		t.Fatalf("suppressed event must not create a hit receipt: has=%v err=%v", has, err)
+	}
+	// After 180s cooldown elapses, ev-2 claims.
+	t2 := now.Add(180 * time.Second)
+	c2, ok, err := d.ClaimExternalWatchHit(ctx, id, "ev-2", t2)
+	if err != nil || !ok || c2.TriggerCount != 2 || !c2.LastTriggeredAt.Equal(t2) {
+		t.Fatalf("ev-2 after cooldown: %+v ok=%v err=%v", c2, ok, err)
+	}
+	// Releasing ev-2 restores last_triggered_at back to ev-1's timestamp.
+	if err := d.ReleaseExternalWatchHit(ctx, id, "ev-2", t2.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	restored, found, err := d.ExternalWatch(ctx, id)
+	if err != nil || !found || restored.TriggerCount != 1 || !restored.LastTriggeredAt.Equal(now) {
+		t.Fatalf("after releasing ev-2: %+v found=%v err=%v", restored, found, err)
+	}
+	// Releasing ev-1 clears last_triggered_at back to zero.
+	if err := d.ReleaseExternalWatchHit(ctx, id, "ev-1", t2.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	cleared, found, err := d.ExternalWatch(ctx, id)
+	if err != nil || !found || cleared.TriggerCount != 0 || !cleared.LastTriggeredAt.IsZero() {
+		t.Fatalf("after releasing ev-1: %+v found=%v err=%v", cleared, found, err)
+	}
+}

@@ -14,18 +14,18 @@ var ErrWatchNotFound = errors.New("external watch rule not found")
 
 const watchSelectColumns = `
 	id, title, external_ref, pre_filter, on_match, one_shot, status,
-	instruction, machine_id, session_id, new_conversation, space,
-	trigger_count, last_triggered_at, created_at, updated_at, ack_text,
-	creator_visitor, creator_dm_visitor, run_if, delay_seconds`
+	instruction, machine_id, session_id, target_machine_id, target_session_id,
+	new_conversation, space, trigger_count, last_triggered_at, created_at, updated_at,
+	ack_text, creator_visitor, creator_dm_visitor, run_if, delay_seconds, cooldown_seconds`
 
 func scanWatch(row pgx.Row) (assistantwire.ExternalWatch, error) {
 	var out assistantwire.ExternalWatch
 	var lastAt *time.Time
 	err := row.Scan(
 		&out.ID, &out.Title, &out.ExternalRef, &out.PreFilter, &out.OnMatch, &out.OneShot, &out.Status,
-		&out.Instruction, &out.MachineID, &out.SessionID, &out.NewConversation, &out.Space,
-		&out.TriggerCount, &lastAt, &out.CreatedAt, &out.UpdatedAt, &out.AckText,
-		&out.CreatorVisitor, &out.CreatorDMVisitor, &out.RunIf, &out.DelaySeconds,
+		&out.Instruction, &out.MachineID, &out.SessionID, &out.TargetMachineID, &out.TargetSessionID,
+		&out.NewConversation, &out.Space, &out.TriggerCount, &lastAt, &out.CreatedAt, &out.UpdatedAt,
+		&out.AckText, &out.CreatorVisitor, &out.CreatorDMVisitor, &out.RunIf, &out.DelaySeconds, &out.CooldownSeconds,
 	)
 	if lastAt != nil {
 		out.LastTriggeredAt = lastAt.UTC()
@@ -50,13 +50,15 @@ func (s *Store) CreateExternalWatch(ctx context.Context, id assistantwire.Extern
 		out, err = scanWatch(tx.QueryRow(ctx, `
 			INSERT INTO assistant_external_watches (
 				id, title, external_ref, pre_filter, on_match, one_shot, status,
-				instruction, machine_id, session_id, new_conversation, space, created_at, updated_at, ack_text,
-				creator_visitor, creator_dm_visitor, run_if, delay_seconds
-			) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $12, $13, $14, $15, $16, $17)
+				instruction, machine_id, session_id, target_machine_id, target_session_id,
+				new_conversation, space, created_at, updated_at, ack_text,
+				creator_visitor, creator_dm_visitor, run_if, delay_seconds, cooldown_seconds
+			) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13, $14, $14, $15, $16, $17, $18, $19, $20)
 			RETURNING `+watchSelectColumns,
 			id, in.Title, in.ExternalRef, in.PreFilter, in.OnMatch, in.OneShot,
-			in.Instruction, in.MachineID, in.SessionID, in.NewConversation, in.Space, now, in.AckText,
-			in.CreatorVisitor, in.CreatorDMVisitor, in.RunIf, in.DelaySeconds))
+			in.Instruction, in.MachineID, in.SessionID, in.TargetMachineID, in.TargetSessionID,
+			in.NewConversation, in.Space, now, in.AckText,
+			in.CreatorVisitor, in.CreatorDMVisitor, in.RunIf, in.DelaySeconds, in.CooldownSeconds))
 		if err != nil {
 			return err
 		}
@@ -206,6 +208,11 @@ func (s *Store) ClaimExternalWatchHit(ctx context.Context, id assistantwire.Exte
 		if err != nil {
 			return err
 		}
+		if cur.CooldownSeconds > 0 && !cur.LastTriggeredAt.IsZero() &&
+			now.Before(cur.LastTriggeredAt.Add(time.Duration(cur.CooldownSeconds)*time.Second)) {
+			out = cur
+			return nil
+		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO assistant_external_watch_hits (watch_id, event_key, triggered_at)
 			VALUES ($1, $2, $3)
@@ -268,10 +275,16 @@ func (s *Store) ReleaseExternalWatchHit(ctx context.Context, id assistantwire.Ex
 		if reopen {
 			nextStatus = assistantwire.ExternalWatchActive
 		}
+		var prevLast *time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT MAX(triggered_at) FROM assistant_external_watch_hits
+			WHERE watch_id = $1`, id).Scan(&prevLast); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE assistant_external_watches
-			SET trigger_count = GREATEST(trigger_count - 1, 0), updated_at = $2, status = $3
-			WHERE id = $1`, id, now, nextStatus); err != nil {
+			SET trigger_count = GREATEST(trigger_count - 1, 0), last_triggered_at = $4, updated_at = $2, status = $3
+			WHERE id = $1`, id, now, nextStatus, prevLast); err != nil {
 			return err
 		}
 		if reopen {

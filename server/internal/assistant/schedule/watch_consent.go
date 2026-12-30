@@ -98,6 +98,9 @@ func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec 
 	if spec.DelaySeconds > 0 {
 		parts = append(parts, i18n.T(l, prefix+"delay_seconds", i18n.Args{"seconds": spec.DelaySeconds}))
 	}
+	if spec.CooldownSeconds > 0 {
+		parts = append(parts, i18n.T(l, prefix+"cooldown_seconds", i18n.Args{"seconds": spec.CooldownSeconds}))
+	}
 	if spec.RunIf != nil && strings.TrimSpace(spec.RunIf.Command) != "" {
 		cmd := textfmt.Clip(textfmt.OneLine(spec.RunIf.Command), 160)
 		if spec.RunIf.OnError == w.ExternalWatchRunIfErrorRun {
@@ -108,6 +111,9 @@ func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec 
 	}
 	if spec.OnMatch == w.ExternalWatchActionWake {
 		parts = append(parts, i18n.T(l, prefix+"on_match_wake"))
+		if spec.TargetSessionID != "" {
+			parts = append(parts, i18n.T(l, prefix+"target_session", i18n.Args{"machine": string(spec.TargetMachineID), "session": string(spec.TargetSessionID)}))
+		}
 	} else {
 		parts = append(parts, i18n.T(l, prefix+"on_match_notify"))
 	}
