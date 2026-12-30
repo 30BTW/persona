@@ -33,7 +33,7 @@ func TestAdmissionProcsIdleProcessesDoNotFillSlots(t *testing.T) {
 	for i := 0; i < 19; i++ {
 		statuses = append(statuses, []string{proto.StatusIdle, proto.StatusDone, proto.StatusBlocked, proto.StatusOffline}[i%4])
 	}
-	s.fleetKeepPrevious("busy", admissionFleetRows(statuses...))
+	keepRows(s, "busy", admissionFleetRows(statuses...))
 
 	release, err := s.admitAgentStart(context.Background(), "busy", "work")
 	if err != nil {
@@ -53,7 +53,7 @@ func TestAdmissionProcsWorkingSessionsHitCap(t *testing.T) {
 	for i := range statuses {
 		statuses[i] = proto.StatusWorking
 	}
-	s.fleetKeepPrevious("busy", admissionFleetRows(statuses...))
+	keepRows(s, "busy", admissionFleetRows(statuses...))
 
 	_, err := s.admitAgentStart(context.Background(), "busy", "work")
 	if err == nil || !strings.Contains(err.Error(), admissionText(s, "admission_procs", i18n.Args{
@@ -74,7 +74,7 @@ func TestAdmissionProcsWithoutOSTelemetryUsesFleetSnapshot(t *testing.T) {
 		for i := range statuses {
 			statuses[i] = proto.StatusWorking
 		}
-		s.fleetKeepPrevious("busy", admissionFleetRows(statuses...))
+		keepRows(s, "busy", admissionFleetRows(statuses...))
 
 		_, err := s.admitAgentStart(context.Background(), "busy", "work")
 		if err == nil || !strings.Contains(err.Error(), admissionText(s, "admission_procs", i18n.Args{
@@ -89,7 +89,7 @@ func TestAdmissionProcsWithoutOSTelemetryUsesFleetSnapshot(t *testing.T) {
 		d.machines["busy"] = admissionMachine(8)
 		d.samples["busy"] = admissionSample(1.0, 16*1024*1024*1024, 2*1024*1024*1024, 1)
 		d.samples["busy"].ClaudeProcs = nil
-		s.fleetKeepPrevious("busy", admissionFleetRows(proto.StatusIdle, proto.StatusOffline))
+		keepRows(s, "busy", admissionFleetRows(proto.StatusIdle, proto.StatusOffline))
 
 		release, err := s.admitAgentStart(context.Background(), "busy", "work")
 		if err != nil {
@@ -106,7 +106,7 @@ func TestAdmissionProcsAllIdleSnapshotIsZero(t *testing.T) {
 	healthyIdle(d)
 	d.machines["busy"] = admissionMachine(8)
 	d.samples["busy"] = admissionSample(1.0, 16*1024*1024*1024, 2*1024*1024*1024, 20)
-	s.fleetKeepPrevious("busy", admissionFleetRows(proto.StatusIdle, proto.StatusIdle, proto.StatusOffline))
+	keepRows(s, "busy", admissionFleetRows(proto.StatusIdle, proto.StatusIdle, proto.StatusOffline))
 
 	release, err := s.admitAgentStart(context.Background(), "busy", "work")
 	if err != nil {

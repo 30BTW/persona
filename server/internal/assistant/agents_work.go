@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -478,8 +479,8 @@ func workRetiredForTurn(w proto.WorkState, turnAt time.Time) bool {
 }
 
 func retiredRetry(c proto.Session, e db.SessionWork) (db.SessionWork, bool) {
-	failure, _ := latestTurnError(c)
-	return agentdelivery.RetiredRetry(c, e, failure, transientRateLimited(c))
+	failure, _ := models.LatestTurnError(c)
+	return agentdelivery.RetiredRetry(c, e, failure, models.TransientRateLimited(c))
 }
 
 // loadWork reads session_work back (once; false while it cannot be read). A card the hub still has up (only the

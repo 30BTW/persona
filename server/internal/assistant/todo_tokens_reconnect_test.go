@@ -53,7 +53,7 @@ func todoTokenReconnect(t *testing.T, s *Service, d *fleetDevs, list []proto.Ses
 	}
 	s.NodeConnected(t.Context(), todoTokenMachine)
 	seen := make(chan struct{})
-	s.inOrder(func() { close(seen) })
+	s.logicalHistory().InOrder(func() { close(seen) })
 	<-seen
 }
 

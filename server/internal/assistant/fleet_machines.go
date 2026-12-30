@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
@@ -32,7 +34,7 @@ func (m fleetMachine) AssistantCwd() string {
 
 // fleetIsAssistant reports whether sess is one of this manager's assistant conversations on the machine.
 func fleetIsAssistant(m fleetMachine, sess proto.Session) bool {
-	return isAssistantSession(&sess, m.AssistantCwd(), m.Manager)
+	return sessionauth.IsAssistantSession(&sess, m.AssistantCwd(), m.Manager)
 }
 
 func (s *Service) listFleetMachines(useLastGood bool) []fleetMachine {
@@ -55,10 +57,6 @@ func (s *Service) listFleetMachines(useLastGood bool) []fleetMachine {
 // fleetMachine is the machine id names (an id another one absorbed: that one); false when there is none. The devices
 // are asked for that one machine: every list a node sends asks several times, and building every machine's summary
 // to pick one read each machine's trust and connection for nothing.
-func (s *Service) fleetMachine(id string) (fleetMachine, bool) {
-	return s.fleetMachineByID(id, false)
-}
-
 func (s *Service) fleetMachineByID(id string, useLastGood bool) (fleetMachine, bool) {
 	if s.devs == nil || id == "" {
 		return fleetMachine{}, false
@@ -78,7 +76,7 @@ func (s *Service) fleetMachineByID(id string, useLastGood bool) (fleetMachine, b
 
 // machineName is the machine's name, its id when there is none.
 func (s *Service) machineName(id string) string {
-	if m, ok := s.fleetMachine(id); ok && m.Name != "" {
+	if m, ok := s.fleetMachineByID(id, false); ok && m.Name != "" {
 		return m.Name
 	}
 	return id
@@ -90,7 +88,7 @@ func (s *Service) readiness() *readiness.Component {
 	}
 	s.readinessComponent.CompareAndSwap(nil, assembly.NewReadiness(s, s, assembly.ReadinessPorts{
 		HistoryTimeout:  func() time.Duration { return historyTimeout },
-		LatestTurnError: func(sess proto.Session) (string, string) { return latestTurnError(sess) },
+		LatestTurnError: func(sess proto.Session) (string, string) { return models.LatestTurnError(sess) },
 		MainChat: func(ctx context.Context) (string, string, bool) {
 			v := s.settings(ctx)
 			return v.MachineID, v.Main, len(v.Former) > 0
@@ -101,8 +99,8 @@ func (s *Service) readiness() *readiness.Component {
 		NodeAnnounced:           s.nodeAnnounced,
 		PendingAssistantMachine: s.pendingAssistantMachine,
 		SendModel:               s.sendModel,
-		SessionTurnErrorCode:    func(sess proto.Session) string { return sessionTurnErrorCode(sess) },
-		TurnErrorCode:           func(text string) string { return turnErrorCode(text) },
+		SessionTurnErrorCode:    func(sess proto.Session) string { return models.SessionTurnErrorCode(sess) },
+		TurnErrorCode:           func(text string) string { return models.TurnErrorCode(text) },
 	}))
 	return s.readinessComponent.Load()
 }
@@ -120,7 +118,7 @@ func (s *Service) readinessMain(ctx context.Context, machine, main string) (prot
 	}
 	var list []proto.Session
 	if s.fleetOn() {
-		if m, ok := s.fleetMachine(machine); ok {
+		if m, ok := s.fleetMachineByID(machine, false); ok {
 			if sess, found := s.nodeSession(m.ID, main); found && fleetIsAssistant(m, sess) {
 				// Readiness needs one headless conversation, not a decorated
 				// and serialized copy of every coding session on the machine.
@@ -133,11 +131,12 @@ func (s *Service) readinessMain(ctx context.Context, machine, main string) (prot
 	}
 	for _, sess := range list {
 		if sess.SessionID == main {
-			if text, kind := turnError(sess); text != "" && sess.TurnError == "" {
+			if text, kind := fleetstate.TurnError(sess); text != "" && sess.TurnError == "" {
 				sess.TurnError, sess.TurnErrorKind = text, kind
 			}
-			sess.TurnErrorCode = sessionTurnErrorCode(sess)
-			putUpstreamTurn(&sess, s.upstreamMarks(machine))
+			sess.TurnErrorCode = models.SessionTurnErrorCode(sess)
+			marks := s.fleet.list.UpstreamMarks(machine)
+			marks.Apply(&sess)
 			return sess, true
 		}
 	}
@@ -185,7 +184,7 @@ func (s *Service) readNodeSession(machine, id string) (proto.Session, bool, erro
 // availability metrics ask so of a conversation they have not seen an input for (availability/availability.go);
 // listedAssistant takes the hub's own mark on a decorated row as well.
 func (s *Service) assistantCwdConversation(machine, session string) bool {
-	m, ok := s.fleetMachine(machine)
+	m, ok := s.fleetMachineByID(machine, false)
 	if !ok {
 		return false
 	}
@@ -197,7 +196,7 @@ func (s *Service) assistantCwdConversation(machine, session string) bool {
 // never marks its rows, the manager tells them by their directory (isAssistant) or persisted start origin.
 func (s *Service) listedAssistant(machine, session string) bool {
 	row, listed := s.nodeSession(machine, session)
-	m, ok := s.fleetMachine(machine)
+	m, ok := s.fleetMachineByID(machine, false)
 	return listed && (row.Assistant || ok && fleetIsAssistant(m, row) || s.isStartedAssistant(context.Background(), machine, m, &row))
 }
 
@@ -241,7 +240,7 @@ func (s *Service) assistantSessions(ctx context.Context, m fleetMachine) []proto
 	bgMatch := s.backgroundMatcher(ctx, m.ID)
 	startedMatch := s.startedAssistantMatcher(ctx, m)
 	list, _ := s.devs.SessionsWhere(m.ID, func(sess *proto.Session) bool {
-		return (sess.LogicalPlaceholder && sess.Assistant) || isAssistantSession(sess, dir, m.Manager) || bgMatch.matches(sess) || startedMatch.Matches(sess)
+		return (sess.LogicalPlaceholder && sess.Assistant) || sessionauth.IsAssistantSession(sess, dir, m.Manager) || bgMatch.matches(sess) || startedMatch.Matches(sess)
 	})
 	known := make([]bool, len(list))
 	s.logicalHistory().ResolvePlaceholderSpaces(ctx, m.ID, list, nil, known)
@@ -269,7 +268,7 @@ func (s *Service) placeCard(ix *proto.Interaction) {
 	if !ok || row.PaneID != "" || row.Cwd == "" {
 		return
 	}
-	if m, ok := s.fleetMachine(ix.MachineID); ok && fleetIsAssistant(m, row) {
+	if m, ok := s.fleetMachineByID(ix.MachineID, false); ok && fleetIsAssistant(m, row) {
 		ix.Cwd = identity.CardCwd(row.Cwd, ix.Cwd)
 	}
 }
@@ -305,10 +304,4 @@ func (s *Service) isStartedAssistant(ctx context.Context, machine string, m flee
 	}
 	_, guest, err := s.guestOf(ctx, machine, sess.SessionID)
 	return err == nil && sessionauth.IsStartedAssistantSession(sess, s.id, m.Home, m.DataDir, true, guest)
-}
-
-func isMeetingRoomCwd(cwd string) bool { return sessionauth.IsMeetingRoomCwd(cwd) }
-
-func isAssistantSession(sess *proto.Session, dir, manager string) bool {
-	return sessionauth.IsAssistantSession(sess, dir, manager)
 }

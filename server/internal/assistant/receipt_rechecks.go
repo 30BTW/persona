@@ -75,7 +75,7 @@ func (s *Service) runReconnectEndRecheck(ctx context.Context, w schedule.Delayed
 	}
 	// A durable task retry has no live supervision observation. Never inherit a later round.
 	ctx = context.WithValue(ctx, endObservationKey{}, endObservation{at: now, machine: machine})
-	s.turnEndSeen(ctx, machine, rep, now, s.inOrder)
+	s.turnEndSeen(ctx, machine, rep, now, s.logicalHistory().InOrder)
 	return false
 }
 
@@ -88,7 +88,7 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine, todo string,
 	if !connAt.IsZero() && !curConn.Equal(connAt) || len(rows) == 0 {
 		return proto.Session{}, false, false
 	}
-	ends, interrupted, prev := map[string]string{}, map[string]bool{}, s.fleetPrevious(machine)
+	ends, interrupted, prev := map[string]string{}, map[string]bool{}, s.fleet.list.Previous(machine)
 	for _, row := range rows {
 		items, read := s.lastTurnItems(ctx, machine, row.SessionID)
 		if !read {
@@ -102,7 +102,14 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine, todo string,
 		}
 		_, closed := turnEndForSession(row, items)
 		ends[row.SessionID], interrupted[row.SessionID] = roundbind.RoundEnd(items), closed && taskapp.TurnEndInterrupted(items)
-		if p, present := prev[row.SessionID]; !closed || taskTurnAwaitingAnswer(items) || !present && scheduleOnReadFail || present && p.Status == proto.StatusWorking {
+		p, present := prev.Lookup(row.SessionID)
+		working := false
+		if present {
+			if status, _, _, _ := p.LastObservation(); status == proto.StatusWorking {
+				working = true
+			}
+		}
+		if !closed || taskTurnAwaitingAnswer(items) || !present && scheduleOnReadFail || present && working {
 			return proto.Session{}, false, false
 		}
 	}

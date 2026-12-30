@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codexq/codexqtest"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
-	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	"github.com/nwverse/persona/server/internal/assistant/donealert/donealerttest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -686,7 +686,7 @@ func (e *supervisedEnv) finishNow() {
 	gen := 0
 	waitFor(e.t, "the turn's end tracked", func() bool {
 		var ok bool
-		gen, ok = donealert.TurnGen(&e.s.fleet.done, "mac/"+supAgent)
+		gen, ok = donealerttest.HandoverGen(e.t, &e.s.fleet.done, "mac/"+supAgent)
 		return ok
 	})
 	e.s.notifyFinishedNow("mac", supAgent, gen, e.s.notifyTimings(), supervisionEnd{})

@@ -92,7 +92,7 @@ func TestInboxRecordOfferedConversationCanWriteBack(t *testing.T) {
 	d := newFleetDevs()
 	d.add("server", "Studio")
 	h.Service.devs = d
-	machine, _ := h.Service.fleetMachine("server")
+	machine, _ := h.Service.fleetMachineByID("server", false)
 	d.setSessions(machine.ID, []proto.Session{{SessionID: "side-chat", Cwd: machine.AssistantCwd(), Title: "Project notes", Status: proto.StatusIdle}})
 	offers, _ := h.Service.inboxHandoffOffers(t.Context(), it, "en", nil)
 	if len(offers.Conversations) != 1 {

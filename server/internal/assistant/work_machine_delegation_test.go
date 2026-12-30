@@ -137,7 +137,7 @@ func TestInboxResumesOnLegacyWorkMachine(t *testing.T) {
 	h.f.setSessions("work", twin)
 	delegationMachineTrust(t, h.Service, "work", "work")
 	h.Service.devs.(*fleetDevs).setSessions("work", []proto.Session{twin})
-	if m, ok := h.Service.fleetMachine("work"); !ok || m.ID != "work" {
+	if m, ok := h.Service.fleetMachineByID("work", false); !ok || m.ID != "work" {
 		t.Fatalf("legacy work machine missing from fleet: m=%+v ok=%v", m, ok)
 	}
 	now := time.Now()

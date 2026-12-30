@@ -25,11 +25,11 @@ func TestToolSearchRefusalIsItsOwnTurnError(t *testing.T) {
 		"API Error: 400 model x: tool_reference blocks are not supported": proto.TurnErrorToolSearchUnsupported,
 		"API Error: 400 invalid request":                                  "",
 	} {
-		if got := turnErrorCode(text); got != want {
-			t.Errorf("turnErrorCode(%q) = %q, want %q", text, got, want)
+		if got := models.TurnErrorCode(text); got != want {
+			t.Errorf("models.TurnErrorCode(%q) = %q, want %q", text, got, want)
 		}
 	}
-	if userTurnError(proto.TurnErrorToolSearchUnsupported) {
+	if models.UserTurnError(proto.TurnErrorToolSearchUnsupported) {
 		t.Error("a tool-search refusal is not the user's to fix")
 	}
 	if got := models.ClassifyLauncherError(toolSearchRefusal); got == models.ErrKindModelRoute || got == models.ErrKindAuth {

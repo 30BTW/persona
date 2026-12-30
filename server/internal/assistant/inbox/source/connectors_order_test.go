@@ -38,12 +38,12 @@ func TestConnectorLateOwnerReplyKeepsMention(t *testing.T) {
 	earlier := now.Add(-time.Minute)
 	reply := orderMove("comment:1", earlier)
 	reply.Kind, reply.Done, reply.Sender = "mention", connector.DoneReplied, "owner"
-	item := b.Things("github", "GitHub", []connector.InboxThing{mention}, nil, now)[0]
-	b.Things("github", "GitHub", []connector.InboxThing{reply}, nil, now)
+	item := b.Things("github", "GitHub", []connector.InboxThing{mention}, nil, now, false)[0]
+	b.Things("github", "GitHub", []connector.InboxThing{reply}, nil, now, false)
 	if !item.Open() {
 		t.Errorf("earlier reply filed newer mention: done_by=%s", item.DoneBy)
 	}
-	b.Things("github", "GitHub", []connector.InboxThing{mention}, nil, now)
+	b.Things("github", "GitHub", []connector.InboxThing{mention}, nil, now, false)
 	if !item.Open() || item.Last != mention.Last || item.Count != 1 || item.Section() != record.TierAction {
 		t.Fatalf("after replay: done_by=%s last=%s count=%d section=%s", item.DoneBy, item.Last, item.Count, item.Section())
 	}
@@ -54,10 +54,10 @@ func TestConnectorOlderTierKeepsRequest(t *testing.T) {
 	now := time.Now().UTC()
 	request := orderMove("new", now)
 	request.Why = "review requested"
-	item := b.Things("github", "GitHub", []connector.InboxThing{request}, nil, now)[0]
+	item := b.Things("github", "GitHub", []connector.InboxThing{request}, nil, now, false)[0]
 	old := orderMove("old", now.Add(-time.Minute))
 	old.Kind, old.Tier, old.Why = "mention", connector.TierFYI, "old bot mention"
-	b.Things("github", "GitHub", []connector.InboxThing{old}, nil, now)
+	b.Things("github", "GitHub", []connector.InboxThing{old}, nil, now, false)
 	if item.Last != request.Last || item.Tier != record.TierAction || item.Reason != request.Why {
 		t.Fatalf("late event changed current row: last=%s tier=%s reason=%s", item.Last, item.Tier, item.Reason)
 	}
@@ -90,9 +90,9 @@ func TestConnectorRequestOrder(t *testing.T) {
 					if order == "request last" {
 						first, second = second, first
 					}
-					b.Things("example", "Example", []connector.InboxThing{first}, nil, now)
+					b.Things("example", "Example", []connector.InboxThing{first}, nil, now, false)
 					for _, move := range []connector.InboxThing{second, other, request} {
-						b.Things("example", "Example", []connector.InboxThing{move}, nil, now)
+						b.Things("example", "Example", []connector.InboxThing{move}, nil, now, false)
 						items := ledgertest.Look(b.book).Items()
 						if len(items) != 1 {
 							t.Fatalf("after %s got %d items", move.Last, len(items))
@@ -115,7 +115,7 @@ func TestConnectorReplyOrderAfterReload(t *testing.T) {
 	request := orderMove("request", now)
 	id := ItemID("github", request.Thread, request.Last)
 	collect := func(moves ...connector.InboxThing) {
-		b.Things("github", "GitHub", moves, nil, now)
+		b.Things("github", "GitHub", moves, nil, now, false)
 	}
 	reload := func() *record.InboxItem {
 		t.Helper()
@@ -153,7 +153,7 @@ func TestConnectorLaterReplyFirstInBatch(t *testing.T) {
 	reply := orderMove("reply", now)
 	reply.Done = connector.DoneReplied
 	request := orderMove("request", now.Add(-time.Minute))
-	b.Things("example", "Example", []connector.InboxThing{reply, request}, nil, now)
+	b.Things("example", "Example", []connector.InboxThing{reply, request}, nil, now, false)
 	it := ledgertest.Look(b.book).Items()[ItemID("example", request.Thread, request.Last)]
 	if it == nil || it.Open() || it.DoneBy != connector.DoneReplied {
 		t.Fatal("later reply did not settle the earlier request")
@@ -167,20 +167,20 @@ func TestConnectorUnclassifiedMoveKeepsActionUntilTriage(t *testing.T) {
 			b := orderDesk()
 			first := orderMove("om_101", now)
 			first.Kind, first.Why = "mention", "needs review"
-			it := b.Things("example", "", []connector.InboxThing{first}, nil, now)[0]
+			it := b.Things("example", "", []connector.InboxThing{first}, nil, now, false)[0]
 			next := first
 			next.Last, next.At, next.Tier, next.Why = "om_102", at, "", ""
 			next.Preview, next.Context = "Another request", "Please check the revision"
 			next.Extra = &connectorwire.ThingExtra{RuleTier: record.TierAction}
 			for _, want := range []int{1, 0} {
-				changed := b.Things("example", "", []connector.InboxThing{next}, nil, now)
+				changed := b.Things("example", "", []connector.InboxThing{next}, nil, now, false)
 				if len(changed) != want || it.Last != next.Last || it.Preview != next.Preview || it.Context != next.Context ||
 					it.Count != 2 || it.Tiered() || !it.Open() || it.Tier != record.TierAction || it.Reason != first.Why {
 					t.Fatalf("changed=%d last=%s count=%d tier=%s tiered=%t open=%t", len(changed), it.Last, it.Count, it.Tier, it.Tiered(), it.Open())
 				}
 			}
 			next.Tier, next.Why = connector.TierFYI, "reviewed"
-			b.Things("example", "", []connector.InboxThing{next}, nil, now)
+			b.Things("example", "", []connector.InboxThing{next}, nil, now, false)
 			if !it.Tiered() || it.Tier != record.TierFYI || it.Count != 2 {
 				t.Fatal("the classification for the new position did not take effect")
 			}
@@ -204,14 +204,14 @@ func TestConnectorSameTimeOwnerReply(t *testing.T) {
 			b := orderDesk()
 			request := orderMove(tc.request, now)
 			request.Kind = "dm"
-			it := b.Things("example", "", []connector.InboxThing{request}, nil, now)[0]
+			it := b.Things("example", "", []connector.InboxThing{request}, nil, now, false)[0]
 			reply := request
 			reply.Last, reply.Tier, reply.Done = tc.reply, "", connector.DoneReplied
 			if tc.target != "" {
 				reply.OwnerResponse = &connectorwire.OwnerResponse{Kind: connectorwire.OwnerResponseReply, On: tc.target, At: now}
 			}
 			for i := range 2 {
-				changed := b.Things("example", "", []connector.InboxThing{reply}, nil, now)
+				changed := b.Things("example", "", []connector.InboxThing{reply}, nil, now, false)
 				if it.Open() == tc.settles || tc.settles && it.DoneBy != connector.DoneReplied ||
 					it.Count != 1 || len(ledgertest.Look(b.book).Items()) != 1 || i == 1 && len(changed) != 0 {
 					t.Fatalf("delivery %d: open=%t done=%s count=%d changes=%d", i, it.Open(), it.DoneBy, it.Count, len(changed))
@@ -236,12 +236,12 @@ func TestConnectorSameTimeReplyEvidenceRespectsSettlement(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := orderDesk()
 			request := orderMove("101", now)
-			it := b.Things("example", "", []connector.InboxThing{request}, nil, now)[0]
+			it := b.Things("example", "", []connector.InboxThing{request}, nil, now, false)[0]
 			reply := orderMove("outgoing", now)
 			reply.Done = connector.DoneReplied
 			reply.OwnerResponse = &connectorwire.OwnerResponse{Kind: connectorwire.OwnerResponseReply, Position: tc.position, On: tc.target, At: tc.at}
 			for i := range 2 {
-				changed := b.Things("example", "", []connector.InboxThing{reply}, nil, now)
+				changed := b.Things("example", "", []connector.InboxThing{reply}, nil, now, false)
 				if !it.Open() || (it.OwnerResponse != nil) != tc.wantEvidence || i == 1 && len(changed) != 0 {
 					t.Fatalf("delivery %d: open=%t evidence=%v changes=%d", i, it.Open(), it.OwnerResponse, len(changed))
 				}
@@ -263,7 +263,7 @@ func TestConnectorOrderedBatch(t *testing.T) {
 		for _, batch := range [][]connector.InboxThing{{reply, current, old}, {current, old, reply}, {reply, old, current}} {
 			t.Run(batch[0].Last+"-"+batch[1].Last+"-"+batch[2].Last+"/"+at.String(), func(t *testing.T) {
 				b := orderDesk()
-				b.Things("telegram", "", batch, nil, now)
+				b.Things("telegram", "", batch, nil, now, false)
 				items := ledgertest.Look(b.book).Items()
 				if len(items) != 1 {
 					t.Fatalf("got %d rows", len(items))
@@ -285,7 +285,7 @@ func TestConnectorOrderedReplay(t *testing.T) {
 	for _, at := range []time.Time{now, {}} {
 		t.Run(at.String(), func(t *testing.T) {
 			b := orderDesk()
-			row := b.Things("telegram", "", []connector.InboxThing{current}, nil, now)[0]
+			row := b.Things("telegram", "", []connector.InboxThing{current}, nil, now, false)[0]
 			var restored record.InboxItem
 			if err := json.Unmarshal(record.StateOf(row), &restored); err != nil {
 				t.Fatal(err)
@@ -299,7 +299,7 @@ func TestConnectorOrderedReplay(t *testing.T) {
 			classified := old
 			classified.Tier = connector.TierFYI
 			for _, move := range []connector.InboxThing{old, current, old, current, classified} {
-				b.Things("telegram", "", []connector.InboxThing{move}, nil, now)
+				b.Things("telegram", "", []connector.InboxThing{move}, nil, now, false)
 				if restored.Last != current.Last || restored.Read || restored.Count != 1 || restored.Preview != current.Preview ||
 					restored.Context != current.Context || !restored.UpdatedAt.Equal(now) || restored.Tier != record.TierAction ||
 					!restored.Open() || len(ledgertest.Look(b.book).Items()) != 1 {
@@ -323,14 +323,14 @@ func TestConnectorUnclassifiedCursorOrder(t *testing.T) {
 			move := orderMove(tc.first, now)
 			move.Kind = "dm"
 			move.LastIsPosition = tc.source == "telegram"
-			it := b.Things(tc.source, "", []connector.InboxThing{move}, nil, now)[0]
+			it := b.Things(tc.source, "", []connector.InboxThing{move}, nil, now, false)[0]
 			move.Last, move.Tier = tc.next, ""
-			b.Things(tc.source, "", []connector.InboxThing{move}, nil, now)
+			b.Things(tc.source, "", []connector.InboxThing{move}, nil, now, false)
 			if it.Last != tc.next || it.Count != 2 || it.Tiered() {
 				t.Fatalf("last=%s count=%d tiered=%t", it.Last, it.Count, it.Tiered())
 			}
 			move.Tier = connector.TierFYI
-			b.Things(tc.source, "", []connector.InboxThing{move}, nil, now)
+			b.Things(tc.source, "", []connector.InboxThing{move}, nil, now, false)
 			if !it.Tiered() || it.Tier != record.TierFYI || it.Count != 2 {
 				t.Fatal("new message was not classified exactly once")
 			}
@@ -341,11 +341,11 @@ func TestConnectorUnclassifiedCursorOrder(t *testing.T) {
 func TestConnectorConflictingReplyPositions(t *testing.T) {
 	b := orderDesk()
 	now := time.Now().UTC().Truncate(time.Second)
-	it := b.Things("example", "", []connector.InboxThing{orderMove("103", now)}, nil, now)[0]
+	it := b.Things("example", "", []connector.InboxThing{orderMove("103", now)}, nil, now, false)[0]
 	reply := orderMove("104", now)
 	reply.Done = connector.DoneReplied
 	reply.OwnerResponse = &connectorwire.OwnerResponse{Kind: connectorwire.OwnerResponseReply, Position: "102", At: now}
-	b.Things("example", "", []connector.InboxThing{reply}, nil, now)
+	b.Things("example", "", []connector.InboxThing{reply}, nil, now, false)
 	if !it.Open() || it.OwnerResponse == nil {
 		t.Fatal("expected deferred evidence from the later Last")
 	}
@@ -364,13 +364,13 @@ func TestConnectorPositionOptIn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := orderDesk()
 			current := orderMove("103", now)
-			it := b.Things(tc.source, "", []connector.InboxThing{current}, nil, now)[0]
+			it := b.Things(tc.source, "", []connector.InboxThing{current}, nil, now, false)[0]
 			next := current
 			next.Tier = ""
 			if err := json.Unmarshal([]byte(tc.payload), &next); err != nil {
 				t.Fatal(err)
 			}
-			b.Things(tc.source, "", []connector.InboxThing{next}, nil, now)
+			b.Things(tc.source, "", []connector.InboxThing{next}, nil, now, false)
 			if it.Last != tc.want || !it.Open() {
 				t.Fatalf("last=%s open=%t", it.Last, it.Open())
 			}

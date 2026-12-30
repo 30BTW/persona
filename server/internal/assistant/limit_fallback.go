@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"maps"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/turnerr"
 )
 
 // A stopped Assistant conversation can continue on a backup and return once
@@ -39,9 +41,9 @@ const (
 // limitFallbackModelRoute reports a model this launcher cannot run, not an upstream outage that may recover on retry.
 func limitFallbackModelRoute(sess proto.Session) bool {
 	if strings.TrimSpace(sess.TurnError) == "" {
-		sess.TurnError, sess.TurnErrorKind = latestTurnError(sess)
+		sess.TurnError, sess.TurnErrorKind = models.LatestTurnError(sess)
 	}
-	return sessionTurnErrorCode(sess) == proto.TurnErrorModelRoute && !turnErrorTransient(sess)
+	return models.SessionTurnErrorCode(sess) == proto.TurnErrorModelRoute && !models.TurnErrorTransient(sess)
 }
 
 // Start a fallback only for a stopped turn with a long quota wait or a model the launcher cannot run.
@@ -64,7 +66,7 @@ func (s *Service) limitFallbackTurnSettled(ctx context.Context, machine, sid str
 		s.supervise.mu.Unlock()
 	}
 	agy := proto.IsAgyAccountLauncher(sess.Launcher)
-	reset, known := usageLimitReset(lim)
+	reset, known := limitwait.UsageLimitReset(lim)
 	now := time.Now()
 	fb := convswitch.ConversationSwitchFallback{}
 	switch {
@@ -103,7 +105,7 @@ func (s *Service) tryGatewayFallback(ctx context.Context, machine string, c prot
 
 func (s *Service) limitFallbackStillStopped(ctx context.Context, machine, sid string, c proto.Session, fb convswitch.ConversationSwitchFallback) bool {
 	if fb.FailedTurnAt.IsZero() {
-		reset, known := usageLimitReset(limitOfTurn(c))
+		reset, known := limitwait.UsageLimitReset(limitOfTurn(c))
 		return known && reset.Equal(fb.ResetsAt) && s.limitFallbackInScope(ctx, machine, sid, c)
 	}
 	if !s.limitFallbackEligible(ctx, machine, sid, c) {
@@ -113,7 +115,7 @@ func (s *Service) limitFallbackStillStopped(ctx context.Context, machine, sid st
 	route := limitFallbackModelRoute(c)
 	agyQuota := proto.IsAgyAccountLauncher(c.Launcher) && limitOfTurn(c).TurnErrorKind == proto.TurnErrorUsageLimit
 	if !c.UpdatedAt.Equal(failedAt) || c.Status != proto.StatusDone && c.Status != proto.StatusIdle || c.ReadOnlyReason != "" ||
-		!turnErrorTransient(c) && !route && !agyQuota {
+		!models.TurnErrorTransient(c) && !route && !agyQuota {
 		return false
 	}
 	if e, ok := s.workEntry([2]string{machine, sid}); ok && (workRetiredForTurn(e.Work, failedAt) || e.Work.Deferred && sameTurn(c, e.TurnAt)) {
@@ -122,9 +124,9 @@ func (s *Service) limitFallbackStillStopped(ctx context.Context, machine, sid st
 	if agyQuota {
 		return true
 	}
-	text, failing := gatewayOrUpstreamTurnFailure(c)
+	text, failing := turnerr.GatewayOrUpstreamTurnFailure(c)
 	if route {
-		text, _ = latestTurnError(c)
+		text, _ = models.LatestTurnError(c)
 		failing = text != ""
 	}
 	return failing && !modelretry.AccountExhausted(text)

@@ -106,7 +106,7 @@ func testReviewActivityRetry(t *testing.T, worker bool) {
 							Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
 					}
 					f.setSessions(agent.MachineID, rows...)
-					s.setSessions(agent.MachineID, rows)
+					listRows(s, agent.MachineID, rows)
 					end, _ := turnEndOf(items)
 					work := time.Now()
 					s.takeTurn(ctx, todo, row, items, end, true, work, turnDone)

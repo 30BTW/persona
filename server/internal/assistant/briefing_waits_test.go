@@ -65,10 +65,8 @@ func TestBriefDirectionsListStoppedWork(t *testing.T) {
 	}
 	card := func(id, sid, kind, title, question string, private bool, age time.Duration) {
 		t.Helper()
-		e.s.fleet.mu.Lock()
 		pendCard(e.s, cardbooktest.Card{Ix: proto.Interaction{ID: id, MachineID: "server", SessionID: sid, Kind: kind,
 			TaskTitle: title, Questions: []proto.Question{{Question: question}}, CreatedAt: now.Add(-age), Private: private}})
-		e.s.fleet.mu.Unlock()
 	}
 
 	undispatched := task("Never dispatched")

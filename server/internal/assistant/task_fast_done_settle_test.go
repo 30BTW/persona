@@ -128,7 +128,7 @@ func TestFastDoneReportSettlesBeforeDoneDelay(t *testing.T) {
 				Status: proto.StatusWorking, State: proto.StateWorking, Rev: 1, UpdatedAt: time.Now(),
 			}
 			fx.f.setSessions("box", working)
-			fx.s.setSessions("box", []proto.Session{working})
+			listRows(fx.s, "box", []proto.Session{working})
 			synctest.Wait()
 
 			// Exceed LongTurnMS so notifyFinished will emit a user push once DoneDelayMS elapses.
@@ -143,7 +143,7 @@ func TestFastDoneReportSettlesBeforeDoneDelay(t *testing.T) {
 
 			doneRow := fx.finishRow(2, "Fixed and PR merged")
 			fx.f.setSessions("box", doneRow)
-			fx.s.setSessions("box", []proto.Session{doneRow})
+			listRows(fx.s, "box", []proto.Session{doneRow})
 			synctest.Wait()
 
 			elapse(fastDoneSettleDelay - time.Millisecond)

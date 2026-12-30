@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"time"
 
@@ -48,7 +49,9 @@ func (h *autoCompactHost) Settings(ctx context.Context) autocompact.View {
 func (h *autoCompactHost) ReadSession(ctx context.Context, machine, sid string) (proto.Session, bool) {
 	return h.s.readMainSession(ctx, machine, sid)
 }
-func (h *autoCompactHost) BackgroundRunning(sess proto.Session) bool { return backgroundRunning(sess) }
+func (h *autoCompactHost) BackgroundRunning(sess proto.Session) bool {
+	return todoruntime.BackgroundRunning(sess)
+}
 func (h *autoCompactHost) HasNonPreemptibleQueuedRelay(id string) bool {
 	return h.s.hasNonPreemptibleQueuedRelay(id)
 }

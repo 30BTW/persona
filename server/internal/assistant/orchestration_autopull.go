@@ -728,8 +728,8 @@ func (s *Service) autopullGroupActive(g admissionline.GroupCap, sessionsByMachin
 	}
 
 	return autopull.GroupActive(tasks, m, sessionsByMachine, sessionReadOK, s.canonical, func(machine, id string) (string, bool) {
-		row := s.fleetPrevious(machine)[id]
-		return row.Launcher, row.Status == proto.StatusWorking
+		launcher, working := s.fleet.list.Previous(machine).WorkingLauncher(id)
+		return launcher, working
 	})
 }
 

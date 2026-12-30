@@ -157,7 +157,7 @@ func (h sessionReviewHost) CodeReviewCoord() *codereview.Coordinator { return h.
 func (h sessionReviewHost) CodeReviewHost() codereview.RunnerHost { return h.s.codeReviewHost() }
 
 func (h sessionReviewHost) FleetMachine(id string) (string, bool) {
-	m, ok := h.s.fleetMachine(id)
+	m, ok := h.s.fleetMachineByID(id, false)
 	return m.ID, ok
 }
 

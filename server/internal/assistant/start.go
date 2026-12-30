@@ -1894,7 +1894,7 @@ func (s *Service) externalSessionScope(ctx context.Context, machine, sid string)
 			return false
 		}
 		if sess.Cwd != "" {
-			m, known := s.fleetMachine(machine)
+			m, known := s.fleetMachineByID(machine, false)
 			if !known || !fleetIsAssistant(m, sess) {
 				return false
 			}

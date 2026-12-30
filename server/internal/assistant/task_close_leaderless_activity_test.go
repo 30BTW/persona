@@ -89,9 +89,6 @@ func TestLeaderlessCancellationLateOwnerActivityCommitsNothing(t *testing.T) {
 			s.taskActivity.mu.Lock()
 			s.taskActivity.times[runtimeListID(agent.MachineID, agent.SessionID)] = old
 			s.taskActivity.mu.Unlock()
-			s.fleet.mu.Lock()
-			s.fleet.seen[[2]string{agent.MachineID, agent.SessionID}] = old
-			s.fleet.mu.Unlock()
 			if cur, cancelled := s.rehomeWorker(ctx, after); !cancelled || cur.DoneAt == nil || !cur.Cancelled() {
 				t.Fatalf("the cancellation could not retry after inactivity: %+v %v", cur, cancelled)
 			}

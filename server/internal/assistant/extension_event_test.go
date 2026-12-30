@@ -895,7 +895,7 @@ func TestExtensionEventDeliversWhenOwnerTurnEndsInsidePresenceWindow(t *testing.
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
 	working := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
 	f.setSessions("server", working)
-	s.setSessions("server", []proto.Session{working})
+	listRows(s, "server", []proto.Session{working})
 	waitFor(t, "owner turn marked working", func() bool {
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
@@ -910,14 +910,14 @@ func TestExtensionEventDeliversWhenOwnerTurnEndsInsidePresenceWindow(t *testing.
 	if f.sent() != 0 {
 		t.Fatalf("delivered while owner turn still working: %d sends", f.sent())
 	}
-	s.setSessions("server", []proto.Session{working})
+	listRows(s, "server", []proto.Session{working})
 	if f.sent() != 0 || len(queueOf(s, "conv1")) != 2 {
 		t.Fatalf("unexpected delivery during working turn: sent=%d queue=%d", f.sent(), len(queueOf(s, "conv1")))
 	}
 	// Owner turn finishes while ownerPresentFor (1h) is still active: neither queued message waits it out.
 	done := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusDone}
 	f.setSessions("server", done)
-	s.setSessions("server", []proto.Session{done})
+	listRows(s, "server", []proto.Session{done})
 	waitFor(t, "the first queued message delivered after owner turn ends", func() bool {
 		return f.sent() == 1 && len(queueOf(s, "conv1")) == 1 && !drainingNow(s, "conv1")
 	})
@@ -928,8 +928,8 @@ func TestExtensionEventDeliversWhenOwnerTurnEndsInsidePresenceWindow(t *testing.
 		t.Fatal("reused the owner turn's idle boundary")
 	}
 	// The first message's own turn releases the second.
-	s.setSessions("server", []proto.Session{working})
-	s.setSessions("server", []proto.Session{done})
+	listRows(s, "server", []proto.Session{working})
+	listRows(s, "server", []proto.Session{done})
 	waitFor(t, "the second queued message delivered after the next turn", func() bool {
 		return f.sent() == 2 && len(queueOf(s, "conv1")) == 0 && !drainingNow(s, "conv1")
 	})

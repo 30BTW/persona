@@ -16,33 +16,6 @@ import (
 // tools.go and service.go call it by, switchStopped, which root files outside the switch read too, and the Host the
 // component reaches the rest of the assistant through.
 
-// switchQueue is service.go's switchQ field: the queued switches, which the component reads and writes.
-type switchQueue = agentswitch.Queue
-
-// agentSwitch is the Service's agents switch. It holds no state but the Service's switchQ field, so each use makes it
-// on that field, on a Service a test builds as a literal too.
-func (s *Service) agentSwitch() *agentswitch.Component {
-	return agentswitch.New(agentSwitchHost{s}, &s.switchQ)
-}
-
-// toolAgentSwitch is the agent_switch tool (tools.go).
-func (s *Service) toolAgentSwitch(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
-	return s.agentSwitch().AgentSwitch(ctx, machine, self, args)
-}
-
-// toolAgentsSwitch is the agents_switch tool (tools.go).
-func (s *Service) toolAgentsSwitch(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
-	return s.agentSwitch().AgentsSwitch(ctx, machine, self, args)
-}
-
-// queuedSwitchOf is the launcher session id on machine is queued to switch to, "" when none (tools.go).
-func (s *Service) queuedSwitchOf(machine, id string) string {
-	return s.agentSwitch().QueuedLauncher(machine, id)
-}
-
-// switchQueueListed follows machine's new session list: a queued agent whose turn ended is switched now (service.go).
-func (s *Service) switchQueueListed(machine string) { s.agentSwitch().Listed(machine) }
-
 // switchStopped: nothing runs agent c now (it stopped, or its terminal went). investigation_findings.go,
 // start_auto_retry.go, supervise_duplicates.go, task_workspace_queue.go and tasks_start.go read it too.
 func switchStopped(c proto.Session) bool {

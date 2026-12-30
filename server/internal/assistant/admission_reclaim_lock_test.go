@@ -108,7 +108,7 @@ func TestAdmissionMemoryPressureActiveReclaim(t *testing.T) {
 	t.Cleanup(func() { s.fleet.cards.TakeID("ix-pending-1") })
 	f.sessions["busy"] = sessions
 	d.setSessions("busy", sessions)
-	s.setSessions("busy", sessions)
+	listRows(s, "busy", sessions)
 
 	var mu sync.Mutex
 	var stopped []string

@@ -56,11 +56,11 @@ func TestRecommendMachineLowestRatioBeatsLowerLoad(t *testing.T) {
 
 	d.machines["low-load-crowded"] = admissionMachine(8)
 	d.samples["low-load-crowded"] = admissionSample(0.5, 32*gib, 16*gib, 4) // 16 GiB free (6.4 slots), ratio = 4/6.4 = 0.625
-	s.fleetKeepPrevious("low-load-crowded", workingFleetRows(4))
+	keepRows(s, "low-load-crowded", workingFleetRows(4))
 
 	d.machines["higher-load-open"] = admissionMachine(8)
 	d.samples["higher-load-open"] = admissionSample(8.0, 32*gib, 16*gib, 1) // 16 GiB free (6.4 slots), ratio = 1/6.4 = 0.15625
-	s.fleetKeepPrevious("higher-load-open", workingFleetRows(1))
+	keepRows(s, "higher-load-open", workingFleetRows(1))
 
 	pl := newPlacement("auto", "enforce")
 	ctx := context.WithValue(context.Background(), placementKey{}, pl)
@@ -88,11 +88,11 @@ func TestRecommendMachineRatioTiePrefersMoreAvailableMemory(t *testing.T) {
 		// Both have ratio = 0.25: 1/(10/2.5) == 2/(20/2.5).
 		d.machines["small-free"] = admissionMachine(8)
 		d.samples["small-free"] = admissionSample(0.2, 16*gib, 6*gib, 1) // 10 GiB free
-		s.fleetKeepPrevious("small-free", workingFleetRows(1))
+		keepRows(s, "small-free", workingFleetRows(1))
 
 		d.machines["large-free"] = admissionMachine(8)
 		d.samples["large-free"] = admissionSample(4.0, 32*gib, 12*gib, 2) // 20 GiB free
-		s.fleetKeepPrevious("large-free", workingFleetRows(2))
+		keepRows(s, "large-free", workingFleetRows(2))
 
 		got, ok := s.recommendMachine(context.Background(), "", nil)
 		if !ok || got.ID != "large-free" {
@@ -108,11 +108,11 @@ func TestRecommendMachineRatioTiePrefersMoreAvailableMemory(t *testing.T) {
 		d.machines["smaller-10g"] = admissionMachine(8)
 		smallerFree := 10*gib + 84*1024*1024
 		d.samples["smaller-10g"] = admissionSample(0.5, 16*gib, 16*gib-smallerFree, 2)
-		s.fleetKeepPrevious("smaller-10g", workingFleetRows(2))
+		keepRows(s, "smaller-10g", workingFleetRows(2))
 
 		d.machines["larger-20g"] = admissionMachine(8)
 		d.samples["larger-20g"] = admissionSample(2.0, 32*gib, 12*gib, 4) // 20 GiB free
-		s.fleetKeepPrevious("larger-20g", workingFleetRows(4))
+		keepRows(s, "larger-20g", workingFleetRows(4))
 
 		got, ok := s.recommendMachine(context.Background(), "", nil)
 		if !ok || got.ID != "larger-20g" {
@@ -128,17 +128,17 @@ func TestRecommendMachineRejectsBelow4GiBAndHighLoad(t *testing.T) {
 	// 3.5 GiB free (< 4 GiB floor) even with 0 working.
 	d.machines["low-mem"] = admissionMachine(8)
 	d.samples["low-mem"] = admissionSample(0.1, 16*gib, 16*gib-int64(3.5*float64(gib)), 0)
-	s.fleetKeepPrevious("low-mem", nil)
+	keepRows(s, "low-mem", nil)
 
 	// Over 4x load-per-core redline (40 > 8*4).
 	d.machines["high-load"] = admissionMachine(8)
 	d.samples["high-load"] = admissionSample(40.0, 32*gib, 8*gib, 0)
-	s.fleetKeepPrevious("high-load", nil)
+	keepRows(s, "high-load", nil)
 
 	// Healthy candidate with 10 GiB free and 2 working (ratio 0.50).
 	d.machines["healthy"] = admissionMachine(8)
 	d.samples["healthy"] = admissionSample(2.0, 16*gib, 6*gib, 2)
-	s.fleetKeepPrevious("healthy", workingFleetRows(2))
+	keepRows(s, "healthy", workingFleetRows(2))
 
 	got, ok := s.recommendMachine(context.Background(), "", nil)
 	if !ok || got.ID != "healthy" {
@@ -159,7 +159,7 @@ func TestRecommendMachineCountsClaimsAndBalancesBatchWithinTwoX(t *testing.T) {
 	for id, free := range freeByMachine {
 		d.machines[id] = admissionMachine(8)
 		d.samples[id] = admissionSample(1.0, 32*gib, 32*gib-free, 0)
-		s.fleetKeepPrevious(id, nil)
+		keepRows(s, id, nil)
 	}
 
 	ctx := context.Background()
@@ -213,9 +213,9 @@ func TestPlacementFallbackUsesLowestSlotRatio(t *testing.T) {
 	// Give linux-idle lower CPU load (0.5) but 6 working agents on 15 GiB free (ratio = 6/6.0 = 1.0),
 	// and linux-heavy higher CPU load (6.0) but 1 working agent on 20 GiB free (ratio = 1/8.0 = 0.125).
 	e.d.samples["linux-idle"] = admissionSample(0.5, 32*gib, 17*gib, 6)
-	e.s.fleetKeepPrevious("linux-idle", workingFleetRows(6))
+	keepRows(e.s, "linux-idle", workingFleetRows(6))
 	e.d.samples["linux-heavy"] = admissionSample(6.0, 32*gib, 12*gib, 1)
-	e.s.fleetKeepPrevious("linux-heavy", workingFleetRows(1))
+	keepRows(e.s, "linux-heavy", workingFleetRows(1))
 
 	ctx := context.Background()
 	_, err := e.s.toolTaskPlan(ctx, "conv_pub", json.RawMessage(`{
@@ -249,7 +249,7 @@ func TestRecommendMachineRespectsHubAndMachineMinMemory(t *testing.T) {
 		f.hello.Assistant.MachineID = "hub-1"
 		d.machines["hub-1"] = admissionMachine(4)
 		d.samples["hub-1"] = admissionSample(0.2, 8*gib, 5*gib, 0) // 3.0 GiB free
-		s.fleetKeepPrevious("hub-1", nil)
+		keepRows(s, "hub-1", nil)
 
 		got, ok := s.recommendMachine(context.Background(), "", nil)
 		if !ok || got.ID != "hub-1" {
@@ -264,7 +264,7 @@ func TestRecommendMachineRespectsHubAndMachineMinMemory(t *testing.T) {
 		s.admission.cached.HubMinMemoryBytes = &hubMin
 		d.machines["hub-1"] = admissionMachine(4)
 		d.samples["hub-1"] = admissionSample(0.2, 8*gib, 5*gib, 0) // 3.0 GiB free
-		s.fleetKeepPrevious("hub-1", nil)
+		keepRows(s, "hub-1", nil)
 
 		got, ok := s.recommendMachine(context.Background(), "", nil)
 		if !ok || got.ID != "hub-1" {
@@ -277,7 +277,7 @@ func TestRecommendMachineRespectsHubAndMachineMinMemory(t *testing.T) {
 		f.hello.Assistant.MachineID = "hub-1"
 		d.machines["hub-1"] = admissionMachine(4)
 		d.samples["hub-1"] = admissionSample(0.2, 8*gib, 6*gib, 0) // 2.0 GiB free
-		s.fleetKeepPrevious("hub-1", nil)
+		keepRows(s, "hub-1", nil)
 
 		pl := newPlacement("auto", "enforce")
 		ctx := context.WithValue(context.Background(), placementKey{}, pl)
@@ -302,7 +302,7 @@ func TestRecommendMachineRespectsHubAndMachineMinMemory(t *testing.T) {
 		}
 		d.machines["worker-1"] = admissionMachine(8)
 		d.samples["worker-1"] = admissionSample(0.2, 16*gib, 13*gib, 0) // 3.0 GiB free
-		s.fleetKeepPrevious("worker-1", nil)
+		keepRows(s, "worker-1", nil)
 
 		got, ok := s.recommendMachine(context.Background(), "", nil)
 		if !ok || got.ID != "worker-1" {
@@ -314,7 +314,7 @@ func TestRecommendMachineRespectsHubAndMachineMinMemory(t *testing.T) {
 		s, _, d := ratioTestFleet(t, "worker-1")
 		d.machines["worker-1"] = admissionMachine(8)
 		d.samples["worker-1"] = admissionSample(0.2, 16*gib, 16*gib-int64(3.5*float64(gib)), 0) // 3.5 GiB free
-		s.fleetKeepPrevious("worker-1", nil)
+		keepRows(s, "worker-1", nil)
 
 		if got, ok := s.recommendMachine(context.Background(), "", nil); ok {
 			t.Fatalf("expected unconfigured non-hub machine with 3.5 GiB free to be rejected, got %q", got.ID)

@@ -905,7 +905,7 @@ func (s *Service) boundaryConstraintRefusal(ctx context.Context, machine, sessio
 		isConn = s.ext.ConnectorTool(name)
 		known, readOnly = s.ext.ToolAccess(name)
 	}
-	m, _ := s.fleetMachine(machine)
+	m, _ := s.fleetMachineByID(machine, false)
 	bc, cwd := s.sessionBoundaryContext(ctx, machine, session)
 	if reason, refused := gates.RefuseHubTool(bc, m.Home, cwd, name, args, isConn, known, readOnly); refused {
 		return proto.TextResult(reason, true), true

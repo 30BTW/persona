@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"net/http"
 	"time"
 
@@ -362,7 +363,7 @@ func (h scheduleHost) ValidateTaskSelections(ctx context.Context, machine string
 func (h scheduleHost) WorkEntry(k [2]string) (db.SessionWork, bool) { return h.s.workEntry(k) }
 
 func (scheduleHost) AgentState(sess proto.Session, seenAt time.Time) string {
-	return agentState(sess, seenAt)
+	return fleetstate.AgentState(sess, seenAt)
 }
 func (scheduleHost) NewGuestSessionID() string { return newGuestSessionID() }
 func (scheduleHost) NextFanoutSlot(actual map[string]time.Time, waits []schedule.DelayedWait, sender, excludeID string, beforeAt, now time.Time) time.Time {
@@ -371,7 +372,7 @@ func (scheduleHost) NextFanoutSlot(actual map[string]time.Time, waits []schedule
 func (scheduleHost) SameTurn(c proto.Session, turnAt time.Time) bool { return sameTurn(c, turnAt) }
 func (scheduleHost) SendUnknown(err error) bool                      { return sendUnknown(err) }
 func (scheduleHost) StateWithBackground(host string, sess proto.Session) (string, bool) {
-	return stateWithBackground(host, sess)
+	return fleetstate.StateWithBackground(host, sess)
 }
 func (scheduleHost) WithTaskViewMemo(ctx context.Context) context.Context {
 	return withTaskViewMemo(ctx)

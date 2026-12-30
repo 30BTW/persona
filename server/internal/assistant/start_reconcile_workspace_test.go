@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -242,8 +244,8 @@ func TestCleanAgyProcessExitDoesNotCreateModelErrorNeedsYouCard(t *testing.T) {
 		if !skip || w != nil {
 			t.Fatalf("triageRules(%q) = (%+v, skip=%v), want (nil, skip=true) so no Needs-You model_error card is created", exitText, w, skip)
 		}
-		if failed, blocked := doneAlertState(sess); failed || blocked {
-			t.Fatalf("doneAlertState(%q) = (failed=%v, blocked=%v), want (false, false)", exitText, failed, blocked)
+		if failed, blocked := donealert.State(sess, replyAsk(sess), turnrecovery.CleanWorkerProcessExit(sess)); failed || blocked {
+			t.Fatalf("donealert.State(%q) = (failed=%v, blocked=%v), want (false, false)", exitText, failed, blocked)
 		}
 	}
 

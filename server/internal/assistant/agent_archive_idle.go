@@ -973,7 +973,7 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 		b.unlock()
 		return idleArchiveStage{}, err
 	}
-	snapshot := archiveSnapshot(row)
+	snapshot := archiveread.Snapshot(row)
 	snapshot.SessionID = archiveread.SessionIDOf(row)
 	key := runtimeListID(row.MachineID, snapshot.SessionID)
 	prev, hadPrev := b.records[key]
@@ -1373,7 +1373,7 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 
 	mid := r.PathValue("mid")
 	sid := strings.TrimSpace(r.PathValue("sid"))
-	m, ok := svc.fleetMachine(mid)
+	m, ok := svc.fleetMachineByID(mid, false)
 	if !ok {
 		apierr.Write(w, http.StatusNotFound, i18n.Err("devices-api.unknown_machine"))
 		return
@@ -1512,7 +1512,7 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 			if reEv.row.UpdatedAt.After(row.UpdatedAt) {
 				row.UpdatedAt = reEv.row.UpdatedAt
 			}
-			markArchivedSessionRead(svc, ctx, row)
+			svc.fleet.list.MarkArchiveRead(ctx, activityHost{svc}, row)
 			svc.nativeArchiveWanted(st.snapshot, true)
 			svc.publishList(row.MachineID)
 			apierr.WriteJSON(w, assistantwire.IdleArchiveResponse{
@@ -1777,7 +1777,7 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 	if reEv.row.UpdatedAt.After(row.UpdatedAt) {
 		row.UpdatedAt = reEv.row.UpdatedAt
 	}
-	markArchivedSessionRead(svc, ctx, row)
+	svc.fleet.list.MarkArchiveRead(ctx, activityHost{svc}, row)
 	svc.nativeArchiveWanted(st.snapshot, true)
 	svc.publishList(row.MachineID)
 	apierr.WriteJSON(w, assistantwire.IdleArchiveResponse{
@@ -1806,7 +1806,7 @@ func (svc *Service) handleAgentIdleArchiveAudit(w http.ResponseWriter, r *http.R
 	}
 	filterMachine := strings.TrimSpace(r.URL.Query().Get("machine_id"))
 	if filterMachine != "" {
-		if m, ok := svc.fleetMachine(filterMachine); ok {
+		if m, ok := svc.fleetMachineByID(filterMachine, false); ok {
 			filterMachine = m.ID
 		}
 	}

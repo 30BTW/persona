@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"slices"
 	"strings"
 	"time"
@@ -568,7 +569,7 @@ func (s *Service) leaderCandidateSession(ctx context.Context, cfg Settings, id s
 		if !ok || !c.Assistant || c.Archived || c.IsDeleted() {
 			return proto.Session{}, false
 		}
-		if c.Origin == OriginMeeting || isMeetingRoomCwd(c.Cwd) || s.isGuest(ctx, machine, id) || isRouterSessionRestricted(ctx, s, id) {
+		if c.Origin == OriginMeeting || sessionauth.IsMeetingRoomCwd(c.Cwd) || s.isGuest(ctx, machine, id) || isRouterSessionRestricted(ctx, s, id) {
 			return proto.Session{}, false
 		}
 		c.MachineID = cmp.Or(c.MachineID, machine)

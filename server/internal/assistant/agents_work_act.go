@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"strings"
 	"time"
 
@@ -32,16 +33,16 @@ import (
 const maxRateLimitRetries = 2
 
 func stoppedTransientLine(l i18n.Lang, c proto.Session, errText string, repeatedNoProgress bool) string {
-	up := sessionTurnErrorCode(c) == proto.TurnErrorUpstreamUnavailable || c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable ||
+	up := models.SessionTurnErrorCode(c) == proto.TurnErrorUpstreamUnavailable || c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable ||
 		modelretry.GatewayOrUpstreamFailure(c.TurnError)
-	return turnrecovery.StoppedTransientLine(l, c.Assistant, transientRateLimited(c), capacityUnavailableTurn(c), up, errText, repeatedNoProgress)
+	return turnrecovery.StoppedTransientLine(l, c.Assistant, models.TransientRateLimited(c), capacityUnavailableTurn(c), up, errText, repeatedNoProgress)
 }
 
 // evalTransientStop evaluates turnrecovery.StopTransientDecision on a copy of e.Work without mutating e or logging.
 func (s *Service) evalTransientStop(ctx context.Context, machine string, c proto.Session, e db.SessionWork, cfg assistantwire.TriageConfig) (nextRateRetries int, nextRateLauncher string, w proto.WorkState, stopped, resetRetries, tryBackup bool, reason string) {
 	w = e.Work
 	fullErr := cmp.Or(c.TurnError, w.Wait)
-	invalidArg := upstreamInvalidArgument(c)
+	invalidArg := models.UpstreamInvalidArgument(c)
 	invalidArgGoOn := false
 	if invalidArg {
 		auto := s.autonomousOrchestration(ctx) && s.triageSwitches(ctx).transientOn()
@@ -49,9 +50,9 @@ func (s *Service) evalTransientStop(ctx context.Context, machine string, c proto
 	}
 	nextRateRetries, nextRateLauncher, stopped, resetRetries, tryBackup, reason = turnrecovery.StopTransientDecision(
 		func() i18n.Lang { return s.lang(ctx) }, c, &w, e.Retries, transientMaxRetries(cfg), maxRateLimitRetries, e.RateLimitRetries, e.RateLimitLauncher,
-		transientRateLimited(c), modelretry.LocalNetworkFailure(fullErr), models.AccountPoolRetryAllowed(c, e.Retries, cfg.AccountExhaustionMaxRetries),
+		models.TransientRateLimited(c), modelretry.LocalNetworkFailure(fullErr), models.AccountPoolRetryAllowed(c, e.Retries, cfg.AccountExhaustionMaxRetries),
 		modelretry.AccountExhausted(fullErr), modelretry.AccountExhausted(c.TurnError), capacityUnavailableTurn(c),
-		modelretry.GatewayOrUpstreamFailure(c.TurnError), invalidArg, invalidArgGoOn, sessionTurnErrorCode(c), cfg.AccountExhaustionMaxRetries,
+		modelretry.GatewayOrUpstreamFailure(c.TurnError), invalidArg, invalidArgGoOn, models.SessionTurnErrorCode(c), cfg.AccountExhaustionMaxRetries,
 		func() (string, bool) {
 			if h, unusable := s.models().LauncherUnusable(ctx, machine, c.Launcher); unusable {
 				return fmt.Sprintf("launcher %s unusable (%s)", c.Launcher, cmp.Or(h.Kind, h.State)), true
@@ -81,7 +82,7 @@ func (s *Service) stopTransientRetry(ctx context.Context, machine string, c prot
 // continuation clears it, so neither is mistaken for a stop that needs recovery.
 func stoppedOnTransientRateLimit(c proto.Session, w proto.WorkState) bool {
 	return !c.Assistant && w.Phase == proto.WorkBlocked && w.On == proto.WaitTransient && w.ResetsAt.IsZero() &&
-		w.WakeAt.IsZero() && w.Max > 0 && w.RetiredAt.IsZero() && !w.Deferred && transientRateLimited(c)
+		w.WakeAt.IsZero() && w.Max > 0 && w.RetiredAt.IsZero() && !w.Deferred && models.TransientRateLimited(c)
 }
 
 // Revisit task settlement after committing the stop. The original turn-end
@@ -158,7 +159,7 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 			retrySess = turnrecovery.InboxRetryTargetSession(c, targetLauncher, targetModel)
 		}
 		if stopped, backup := s.stopTransientRetry(ctx, machine, retrySess, e, cfg); stopped {
-			if upstreamInvalidArgument(c) && !c.Assistant {
+			if models.UpstreamInvalidArgument(c) && !c.Assistant {
 				*w = turnrecovery.InvalidArgumentStoppedWork(l, cmp.Or(w.Wait, c.TurnError), answerLabel(l, answerHandled), answerLabel(l, answerSkip), w.TurnAt, w.At)
 				break
 			}
@@ -168,7 +169,7 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 		var after time.Duration
 		if inbox && (retrySess.Launcher != c.Launcher || !strings.EqualFold(retrySess.Model, c.Model)) {
 			after = turnrecovery.SwitchedInboxRetryDelay(e.Retries, cfg.RetryBaseSeconds,
-				modelretry.RateLimited(c.TurnError) || transientRateLimited(c), capacityQueued, models.AgyCapacityCooldownInitial)
+				modelretry.RateLimited(c.TurnError) || models.TransientRateLimited(c), capacityQueued, models.AgyCapacityCooldownInitial)
 		} else {
 			after = s.models().TransientWakeDelay(ctx, machine, retrySess, e.Retries, cfg, capacityQueued, now)
 		}
@@ -274,8 +275,8 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 }
 
 func actOnLimit(c proto.Session, e *db.SessionWork, autoContinue bool, l i18n.Lang, now time.Time) (card bool) {
-	wakeAt, card := turnrecovery.ActOnLimit(c, &e.Work, e.Retries, autoContinue, maxLimitContinues,
-		limitContinueAt(e.Work.ResetsAt, now), l, answerLabel(l, answerRetry), answerLabel(l, answerSkip))
+	wakeAt, card := turnrecovery.ActOnLimit(c, &e.Work, e.Retries, autoContinue, limitwait.MaxLimitContinues,
+		limitwait.LimitContinueAt(e.Work.ResetsAt, now), l, answerLabel(l, answerRetry), answerLabel(l, answerSkip))
 	if wakeAt != nil {
 		e.WakeAt = wakeAt
 	}
@@ -333,12 +334,12 @@ func (s *Service) brokenModelSession(machine, sid string) (proto.Session, string
 	if !ok {
 		return proto.Session{}, "", false
 	}
-	errText, _ := latestTurnError(sess)
+	errText, _ := models.LatestTurnError(sess)
 	if errText == "" {
 		return sess, "", false
 	}
 	sess.TurnError = errText
-	code := sessionTurnErrorCode(sess)
+	code := models.SessionTurnErrorCode(sess)
 	return sess, code, code == proto.TurnErrorModelRoute || code == proto.TurnErrorModelFallbackUnavailable
 }
 
@@ -821,6 +822,6 @@ func (s *Service) protectedQuotaWait(ctx context.Context, machine string, c prot
 	if !c.Assistant || c.TurnErrorKind != proto.TurnErrorUsageLimit || !s.protectedModelConversation(ctx, machine, c.SessionID) {
 		return false
 	}
-	_, reset := usageLimitReset(c)
+	_, reset := limitwait.UsageLimitReset(c)
 	return reset || c.TurnErrorResumes
 }

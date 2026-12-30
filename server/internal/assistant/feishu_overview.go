@@ -125,7 +125,7 @@ func (s *Service) overviewTodos(ctx context.Context, l i18n.Lang, web string, ad
 }
 
 func (s *Service) sessionAssistantLocal(machine, session string) bool {
-	m, ok := s.fleetMachine(machine)
+	m, ok := s.fleetMachineByID(machine, false)
 	sess, found := s.nodeSession(machine, session)
 	return ok && found && fleetIsAssistant(m, sess)
 }

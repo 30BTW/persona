@@ -75,7 +75,7 @@ func TestToolLoopPhoneAnswerRetriesAfterWriteFailureAndRestart(t *testing.T) {
 			c := proto.Session{SessionID: "s1", Status: proto.StatusWorking, ToolLoop: &proto.ToolLoop{Tool: "Read", Count: 30, Since: time.Now().Add(-time.Minute).UTC()}}
 			ft.d.setSessions("mac", []proto.Session{c})
 			ft.f.setSessions("mac", c)
-			ft.s.setSessions("mac", []proto.Session{c})
+			listRows(ft.s, "mac", []proto.Session{c})
 			waitFleetOrder(t, ft.s)
 			// The real fleet snapshot comes from the node's session summary;
 			// the manager tick, not this test, schedules the ceiling review.
@@ -106,7 +106,7 @@ func TestToolLoopPhoneAnswerRetriesAfterWriteFailureAndRestart(t *testing.T) {
 				s := New(Options{Hub: ft.f, Store: func() Store { return store }, Logf: testLogf(t), Devices: ft.d})
 				s.work.switches = &TriageSwitches{Enabled: true, ToolLoop: true}
 				ft.s = s
-				s.setSessions("mac", []proto.Session{c})
+				listRows(s, "mac", []proto.Session{c})
 				waitFleetOrder(t, s)
 				s.publish(context.Background())
 			} else {

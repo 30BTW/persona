@@ -3,6 +3,8 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
@@ -132,7 +134,7 @@ func (s *Service) workGuard(v *workView, e db.SessionWork, ownCard bool) (proto.
 	if !ownCard && s.parkedSession(e.MachineID, e.SessionID) {
 		return c, "held: its task is parked" // a turn of its agent would end the parking (parked.go)
 	}
-	if why := turnrecovery.WorkGuardSessionReason(c, ok, e.Work, e.InteractionID, ownCard, sameTurn(c, e.TurnAt), turnread.OwnerQueuedInput(c), sessionTurnErrorCode(c), func() bool {
+	if why := turnrecovery.WorkGuardSessionReason(c, ok, e.Work, e.InteractionID, ownCard, sameTurn(c, e.TurnAt), turnread.OwnerQueuedInput(c), models.SessionTurnErrorCode(c), func() bool {
 		_, open := s.openTodoOfAgent(e.MachineID, e.SessionID)
 		protected := !e.Work.ResetsAt.IsZero() && s.protectedQuotaWait(v.ctx, e.MachineID, c)
 		return turnread.MechanicalWakeSurvivesIdle(e.Work, protected, open)
@@ -245,7 +247,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 				retrySess = c
 			}
 		}
-		if !turnErrorTransient(c) && !s.invalidArgumentRecovers(ctx, c) {
+		if !models.TurnErrorTransient(c) && !s.invalidArgumentRecovers(ctx, c) {
 			s.clearWorkWakeAndCI(ctx, e)
 			return
 		}
@@ -272,7 +274,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 			retrySess = turnrecovery.InboxRetryTargetSession(c, targetLauncher, targetModel)
 		}
 		if stopped, backup := s.stopTransientRetry(ctx, k[0], retrySess, &e, s.triageCfg(ctx)); stopped {
-			if upstreamInvalidArgument(c) {
+			if models.UpstreamInvalidArgument(c) {
 				s.finishInvalidArgumentStop(ctx, v, k[0], c, &e)
 				return
 			}
@@ -281,7 +283,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 				s.tryGatewayFallback(ctx, k[0], c)
 			}
 			s.settleRateLimitStop(ctx, c, e)
-			if !c.Assistant && !transientRateLimited(c) {
+			if !c.Assistant && !models.TransientRateLimited(c) {
 				s.scheduleTaskTurnSettle(context.WithoutCancel(ctx), k[0], c.SessionID)
 			}
 			return
@@ -342,7 +344,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 			c = latest
 		}
 	}
-	pace := s.models().AcquireWorkerWake(ctx, k[0], retrySess, e.Work.On == proto.WaitTransient && transientRateLimited(c), s.triageCfg(ctx), now)
+	pace := s.models().AcquireWorkerWake(ctx, k[0], retrySess, e.Work.On == proto.WaitTransient && models.TransientRateLimited(c), s.triageCfg(ctx), now)
 	if pace.Action == assistantwire.ChannelPaceDefer {
 		at := pace.RetryAt.UTC()
 		e.WakeAt, e.Work.WakeAt = &at, at
@@ -374,10 +376,10 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		}
 		e.Retries++
 		text, kind = continueText, "continued"
-		if runtimeStepDesync(c) {
+		if models.RuntimeStepDesync(c) {
 			text = prompts.RenderRuntimeStepDesyncContinue(answerLanguage(s.hello(ctx).Locale),
 				turnrecovery.DesyncTools(c.TurnError), turnrecovery.DesyncCollision(c.TurnError))
-		} else if upstreamInvalidArgument(c) {
+		} else if models.UpstreamInvalidArgument(c) {
 			if e.Retries == 2 {
 				if retryModel = s.invalidArgumentModel(ctx, k[0], c); retryModel == "" {
 					s.finishInvalidArgumentStop(ctx, v, k[0], c, &e)
@@ -437,7 +439,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		}
 		s.logf("work %s/%s: auto-continue: sending %q after a transient model error (attempt %d)", k[0], short(k[1]), text, e.Retries)
 	}
-	attempt, delivered, err := agentdelivery.DeliverWake(ctx, e, kind, now, kind == "continued" && transientRateLimited(c), retrySess.Launcher,
+	attempt, delivered, err := agentdelivery.DeliverWake(ctx, e, kind, now, kind == "continued" && models.TransientRateLimited(c), retrySess.Launcher,
 		func() (db.SessionWork, bool) { return s.workEntry(k) },
 		func(apply func(db.SessionWork, bool) (db.SessionWork, bool)) { s.putActiveWake(ctx, k, apply) },
 		func(ctx context.Context, id string) error {
@@ -463,7 +465,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 func continues(w proto.WorkState) bool { return w.On == proto.WaitTransient || !w.ResetsAt.IsZero() }
 
 func (s *Service) limitStillDue(ctx context.Context, e *db.SessionWork, c proto.Session, now time.Time) bool {
-	return agentdelivery.LimitStillDue(e, c, now, s.lang(ctx), s.location(ctx), usageLimitReset, limitContinueAt, s.logf)
+	return agentdelivery.LimitStillDue(e, c, now, s.lang(ctx), s.location(ctx), limitwait.UsageLimitReset, limitwait.LimitContinueAt, s.logf)
 }
 
 func (s *Service) cardsUp(ctx context.Context) map[string]proto.Interaction {
@@ -558,7 +560,7 @@ func (s *Service) backfillWork(ctx context.Context, v *workView, now time.Time) 
 			if n >= 3 {
 				return
 			}
-			transient := turnErrorTransient(c)
+			transient := models.TurnErrorTransient(c)
 			_, _, turn1Eligible := agentdelivery.WorkTurn1SessionEligible(c, s.isReviewer(d.ID, c.SessionID), s.meetingHooks().TurnNow(d.ID, c.SessionID))
 			mechanical := transient || turn1Eligible || s.protectedQuotaWait(ctx, d.ID, c) || s.invalidArgumentRecovers(ctx, c)
 			if c.IsHidden() || (c.Assistant && !mechanical) || (c.State != proto.StateUnread && c.State != proto.StateIdle) ||

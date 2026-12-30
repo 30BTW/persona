@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convattention"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -105,8 +106,8 @@ func TestOwnerResultHistoryOlderThan32TurnsDurable(t *testing.T) {
 		}
 		assertOwnerResultClosed(t, s, todo.ID, assistantwire.TodoPhaseDone)
 		// 4 tail pages + 1 targeted forward window read = 5 ConversationItems reads (not linear full-history scan).
-		if got := st.itemCalls.Load(); got <= conversationAttentionScan || got > 6 {
-			t.Fatalf("expected bounded targeted durable reads (%d<got<=6), got %d", conversationAttentionScan, got)
+		if got := st.itemCalls.Load(); got <= convattention.ScanPages || got > 6 {
+			t.Fatalf("expected bounded targeted durable reads (%d<got<=6), got %d", convattention.ScanPages, got)
 		}
 	})
 
@@ -348,8 +349,8 @@ func TestOwnerResultHistoryOlderThan32TurnsNonDurableFallbackAndEarlyStop(t *tes
 			t.Fatalf("non-durable fallback must find reply 40 turns earlier: %v", err)
 		}
 		assertOwnerResultClosed(t, s, todo.ID, assistantwire.TodoPhaseDone)
-		if calls.Load() <= conversationAttentionScan {
-			t.Fatalf("expected fallback to page past %d tail pages, got %d calls", conversationAttentionScan, calls.Load())
+		if calls.Load() <= convattention.ScanPages {
+			t.Fatalf("expected fallback to page past %d tail pages, got %d calls", convattention.ScanPages, calls.Load())
 		}
 	})
 
@@ -414,8 +415,8 @@ func TestOwnerResultHistoryOlderThan32TurnsRefusalInvariants(t *testing.T) {
 		}))
 		assertOwnerResultRefused(t, s, todo.ID, err)
 		// Only the 4 tail pages should be read via ConversationItems; durableComplete skips Phase 2B.
-		if got := st.itemCalls.Load(); got != conversationAttentionScan {
-			t.Fatalf("expected exactly %d tail ConversationItems reads on complete durable miss, got %d", conversationAttentionScan, got)
+		if got := st.itemCalls.Load(); got != convattention.ScanPages {
+			t.Fatalf("expected exactly %d tail ConversationItems reads on complete durable miss, got %d", convattention.ScanPages, got)
 		}
 	})
 

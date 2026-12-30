@@ -8,6 +8,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,8 +40,12 @@ func TestTheCardIsHeldWhileTheSessionListIsRead(t *testing.T) {
 				return put(b, ix)
 			},
 			func(b *Book, _ *Card, l *sessionList) {
+				l.mode = proto.ModeBypass
 				yes := true
-				b.Answer(context.Background(), "ix", proto.Resolution{Approve: &yes}, NewAnswerer("device", anyone), l, &nativeStore{})
+				got := b.Answer(context.Background(), "ix", proto.Resolution{Approve: &yes, AnsweredBy: proto.AnsweredByAssistant, Mode: proto.ModeDefault}, NewAnswerer("device", anyone), l, &nativeStore{})
+				if got.Answer().Mode != proto.ModeBypass {
+					t.Fatalf("approved plan mode = %q, want %q", got.Answer().Mode, proto.ModeBypass)
+				}
 			},
 		},
 		// A turn that ends between the two would leave the approval paused for good.
@@ -65,8 +70,7 @@ func TestTheCardIsHeldWhileTheSessionListIsRead(t *testing.T) {
 		"keeping a list": {
 			func(b *Book) *Card { return put(b, permission("ix")) },
 			func(b *Book, _ *Card, l *sessionList) {
-				state := func(string) string { return "" }
-				b.RecheckIdle("mac", state, state, func() { l.Read(func(SessionStates) {}) })
+				b.RecheckIdle(fleetinventory.Observe("mac", nil, time.Time{}, nil, fleetinventory.Previous{}, false), l)
 			},
 		},
 	} {

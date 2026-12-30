@@ -411,7 +411,7 @@ func resolvePortFor(s *Service) resolvePort { return resolvePort{Base: s, s: s} 
 
 func (p resolvePort) Cards() *cardbook.Book { return &p.s.fleet.cards }
 
-func (p resolvePort) SessionList() cardbook.Sessions { return cardSessions{p.s} }
+func (p resolvePort) SessionList() cardbook.Sessions { return &p.s.fleet.list }
 
 func (p resolvePort) Windows() cardbook.Windows { return p.s.approvalWindows() }
 
@@ -748,11 +748,7 @@ func (s *Service) preparedCardHasLiveOrigin(ctx context.Context, machine, sessio
 		return false
 	}
 	if err := s.conversationAvailable(ctx, machine, session); err == nil {
-		var listed bool
-		s.fleet.mu.Lock()
-		_, listed = s.fleet.prev[machine][session]
-		s.fleet.mu.Unlock()
-		if !listed {
+		if !s.fleet.list.Previous(machine).Listed(session) {
 			if _, ok := s.session(ctx, machine, session); !ok {
 				return false
 			}

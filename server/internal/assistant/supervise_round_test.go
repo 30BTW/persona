@@ -231,12 +231,12 @@ func TestBackgroundRoundDelivery(t *testing.T) {
 				checkLeases(t, s, bg, 1, 1)
 				if mode == "interrupted" {
 					row := proto.Session{MachineID: "server", SessionID: ref.SessionID, Status: proto.StatusWorking, Assistant: true}
-					s.setSessions("server", []proto.Session{row})
+					listRows(s, "server", []proto.Session{row})
 					f.mu.Lock()
 					f.sentItems[ref.SessionID] = append(f.sentItems[ref.SessionID], proto.Item{Kind: proto.KindNotice, ID: "stop", TS: time.Now(), Text: transcript.InterruptedNotice})
 					f.mu.Unlock()
 					row.Status = proto.StatusInterrupted
-					s.setSessions("server", []proto.Session{row})
+					listRows(s, "server", []proto.Session{row})
 					checkLeases(t, restartRound(t, s, f), bg, 0, 1)
 					checkBackgroundRound(t, s, todo.ID, 2, false, 0)
 				} else {
@@ -1190,7 +1190,7 @@ func TestBackgroundRoundObservation(t *testing.T) {
 				}
 				if entry == "reconnect" {
 					row := proto.Session{SessionID: bg, Status: proto.StatusWorking, Assistant: true}
-					s.setSessions("server", []proto.Session{row})
+					listRows(s, "server", []proto.Session{row})
 					synctest.Wait()
 					d.mu.Lock()
 					d.machines["server"].connected = time.Now().Add(time.Second)
@@ -1201,7 +1201,7 @@ func TestBackgroundRoundObservation(t *testing.T) {
 						return nil
 					})
 					row.Status = proto.StatusDone
-					s.setSessions("server", []proto.Session{row})
+					listRows(s, "server", []proto.Session{row})
 				} else {
 					st.onReady = barrier
 					if entry == "bus" {

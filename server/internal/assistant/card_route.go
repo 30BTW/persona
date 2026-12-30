@@ -371,7 +371,7 @@ func suppressCancelledTaskCard(ctx context.Context, s *Service, ix proto.Interac
 		}
 	}
 	s.todos.mu.RUnlock()
-	lastMsg := s.engagementLastMessages([][2]string{
+	lastMsg := s.fleet.list.LatestUserMessage([][2]string{
 		{machine, ix.SessionID}, {ix.MachineID, ix.SessionID}, {machine, dispatch}, {ix.MachineID, dispatch},
 	})
 	protected := s.isMain(ctx, ix.SessionID) || s.supervisorConversation(ctx, ix.SessionID) || s.supervisorConversation(ctx, dispatch)

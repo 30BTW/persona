@@ -35,7 +35,7 @@ func TestDeferredUnsupervisedTurnRetriesWithoutInventory(t *testing.T) {
 				t.Fatal("the owner's activity did not defer reporting the saved judgment")
 			}
 			f.setSessions("box")
-			s.setSessions("box", nil)
+			listRows(s, "box", nil)
 			switch change {
 			case "new turn":
 				f.setItems(turnPage("later-turn", "Another exchange finished.", true)...)
@@ -109,7 +109,7 @@ func TestDeferredUnsupervisedTurnRetriesFromDurableLedgerWithoutInventory(t *tes
 	f2.judge = `{"verdict":"done","reason":"Finished and verified"}`
 	f2.setItems(items...)
 	f2.setSessions("box")
-	again.setSessions("box", nil)
+	listRows(again, "box", nil)
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}

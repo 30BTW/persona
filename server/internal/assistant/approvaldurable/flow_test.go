@@ -63,10 +63,7 @@ func (p *flowPort) count(what string) int {
 
 type noSessions struct{}
 
-func (noSessions) Read(fn func(cardbook.SessionStates))               { fn(noSessions{}) }
-func (noSessions) Published(string, string) (string, time.Time, bool) { return "", time.Time{}, false }
-func (noSessions) OnTurn(string, string) bool                         { return false }
-func (noSessions) PlanState(string, string) (bool, string)            { return false, "" }
+func (noSessions) OnTurn(string, string) bool { return false }
 
 func (p *flowPort) Cards() *cardbook.Book          { return &p.cards }
 func (p *flowPort) SessionList() cardbook.Sessions { return noSessions{} }

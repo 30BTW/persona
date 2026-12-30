@@ -118,11 +118,8 @@ type replyDue struct {
 
 // replyTick reminds of the questions that waited after since the user looked.
 func (s *Service) replyTick(now time.Time, after time.Duration) {
-	s.loadSeen(context.Background()) // read once, tried again while it fails
-	s.fleet.mu.Lock()
-	seenLoaded := s.fleet.seenLoaded
-	s.fleet.mu.Unlock()
-	if !seenLoaded {
+	s.fleet.list.LoadSeen(context.Background(), activityHost{s}) // read once, tried again while it fails
+	if !s.fleet.list.SeenReady() {
 		return // when each was looked at is not read back yet: every wait would look as old as its question
 	}
 	triage := s.workOn(context.Background())
@@ -205,7 +202,7 @@ func (s *Service) replyWaits(machine string, sess proto.Session, now time.Time) 
 // replySince is when sess's question started waiting on the user: when they looked at it in an app, or (seen on the
 // computer, herdr idle) when it was asked.
 func (s *Service) replySince(machine string, sess proto.Session) time.Time {
-	if seen := s.seenAt(machine, sess.SessionID); seen.After(sess.UpdatedAt) {
+	if seen := s.fleet.list.SeenAt(machine, sess.SessionID); seen.After(sess.UpdatedAt) {
 		return seen
 	}
 	return sess.UpdatedAt

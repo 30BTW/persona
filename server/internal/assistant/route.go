@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"slices"
 	"strings"
 	"sync"
@@ -424,7 +425,7 @@ func resolveEditableConversation(ctx context.Context, s *Service, value Settings
 			return s.session(ctx, machine, id)
 		}
 		session, ok := s.devs.Session(machine, id)
-		host, known := s.fleetMachine(machine)
+		host, known := s.fleetMachineByID(machine, false)
 		return convpins.ClassifyAssistant(session, ok && known, func() bool { return fleetIsAssistant(host, session) })
 	}
 	inspect := func(machine string, row proto.Session) (string, string, string, bool, bool, bool) {
@@ -432,7 +433,7 @@ func resolveEditableConversation(ctx context.Context, s *Service, value Settings
 		o, originErr := s.origins().On(ctx, machine, id)
 		origin, ref := convpins.EffectiveOrigin(row, o.Kind(), o.Ref(), o.Noted())
 		space, known := s.logicalHistory().ConversationRowSpace(ctx, row)
-		return origin, ref, space, guest, isMeetingRoomCwd(row.Cwd), known && originErr == nil && guestErr == nil
+		return origin, ref, space, guest, sessionauth.IsMeetingRoomCwd(row.Cwd), known && originErr == nil && guestErr == nil
 	}
 	return convpins.ResolveConversation(id, cfg.MachineID, direction.MachineID, s.managerIdentity(), loaded, direction.Outside != nil, outsideErr, ineligibleErr, s.assistantMachines(ctx, cfg), readLogical, s.sameMachine, lookup, s.canonical, inspect)
 }

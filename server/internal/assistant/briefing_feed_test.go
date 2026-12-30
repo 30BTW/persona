@@ -62,10 +62,8 @@ func TestBriefItemIsWrittenWithoutLark(t *testing.T) {
 func TestBriefRowsNameTheChatTheyCameFrom(t *testing.T) {
 	e := newBriefRunEnvWith(t, true, func(e *briefRunEnv) {
 		e.later("1", "todo_a", "新接口用 snake_case 还是 camelCase？", time.Hour)
-		e.s.fleet.mu.Lock()
 		pendCard(e.s, cardbooktest.Card{Ix: proto.Interaction{ID: "ix_bare", Kind: proto.IxQuestion,
 			Questions: []proto.Question{{Question: "不在哪个会话里的问题"}}, CreatedAt: time.Now().Add(-time.Minute)}})
-		e.s.fleet.mu.Unlock()
 	})
 	items := e.briefItems()
 	var b briefBody

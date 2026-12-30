@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/agentswitch"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"maps"
 	"net/http"
 	"slices"
@@ -598,7 +600,7 @@ type Service struct {
 	spaceCloses        spaceCloseBook                          // close a space's previews and undos (space_close.go)
 	orphans            orphans.Book                            // tasks_orphan.go: the open to-dos nobody works on
 	agentNative        agentNativeBook                         // the tools' own archives (agent_archive_native.go)
-	switchQ            switchQueue                             // agents_switch's switches waiting for their agents' turns to end (internal/assistant/agentswitch)
+	switchQ            agentswitch.Queue                       // agents_switch's switches waiting for their agents' turns to end (internal/assistant/agentswitch)
 	fleet              fleetBook                               // what comes from the nodes (fleet.go)
 	convAttention      atomic.Pointer[convattention.Component] // the main conversation's silent-round unread cache
 	nextSug            atomic.Pointer[suggestnext.Component]   // the hub-made next-message suggestions
@@ -902,7 +904,7 @@ func New(o Options) *Service {
 	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
 	defer reg.Seal()       // New returns it sealed: registering later is a defect
 	assembly.Register(reg, s.store, s, s.agentNaming(), s.readiness(),
-		func(id string) (string, bool) { m, ok := s.fleetMachine(id); return m.ID, ok },
+		func(id string) (string, bool) { m, ok := s.fleetMachineByID(id, false); return m.ID, ok },
 		s.extensionReaderRequest,
 		s.entityHidesSession,
 		todoWriter,
@@ -1580,7 +1582,7 @@ func fetchSession(ctx context.Context, s *Service, machine, id string) (proto.Se
 		return proto.Session{}, false, err
 	}
 	if res.OK {
-		decorateFetched(&res.Session) // keeps a transient error's recovery time (#34892)
+		limitwait.DecorateFetched(&res.Session) // keeps a transient error's recovery time (#34892)
 	}
 	return res.Session, res.OK, nil
 }
@@ -1932,7 +1934,7 @@ func (s *Service) UserSpokeMessage(ctx context.Context, r SessionRef, text, clie
 	s.rememberSessionActivity(ctx, r.MachineID, r.SessionID)
 	wasFolded := countEngagement && s.agentPrefs().IsFolded(r.MachineID, r.SessionID)
 	if countEngagement {
-		s.recordSessionUserMessage(ctx, r.MachineID, r.SessionID)
+		s.fleet.list.UserMessage(ctx, activityHost{s}, r.MachineID, r.SessionID, time.Now().UTC())
 	}
 	s.clearSpawnedDone(r.MachineID, r.SessionID)
 	s.availability().AvailOwnerSpoke(r, time.Now()) // before anything else: what the conversation is doing as the message comes (availability/availability.go)
@@ -2130,11 +2132,11 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.taskSpacesSessionsChanged(ctx, d)
 	s.todoRunsChanged(d.MachineID, !s.fleetOn()) // the local fleet already invalidates on publication; recheck below after processing
 	s.taskStageSessions(ctx, d)
-	s.nativeArchivesListed(d.MachineID) // agent_archive_native.go
-	s.switchQueueListed(d.MachineID)    // a queued launcher switch whose turn ended (internal/assistant/agentswitch)
-	s.convswitch().Wake()               // queued Assistant conversation batch items (internal/assistant/convswitch)
-	s.models().FollowStarts(ctx, d)     // the app's starts, for launcher health (launcher_health_starts.go)
-	s.directionTreeSessions(d)          // an Agent of the direction tree may have moved (direction_tree.go)
+	s.nativeArchivesListed(d.MachineID)                                 // agent_archive_native.go
+	agentswitch.New(agentSwitchHost{s}, &s.switchQ).Listed(d.MachineID) // a queued launcher switch whose turn ended (internal/assistant/agentswitch)
+	s.convswitch().Wake()                                               // queued Assistant conversation batch items (internal/assistant/convswitch)
+	s.models().FollowStarts(ctx, d)                                     // the app's starts, for launcher health (launcher_health_starts.go)
+	s.directionTreeSessions(d)                                          // an Agent of the direction tree may have moved (direction_tree.go)
 	s.agentNaming().SessionsChanged(d)
 	s.autoFresh().ObserveCompactions(d.MachineID, d.Sessions)
 	if ids := s.noteNodeSessionsOwned(d.MachineID, d.Sessions); len(ids) > 0 {

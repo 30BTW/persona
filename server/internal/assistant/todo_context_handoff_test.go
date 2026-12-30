@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
 	"github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol/plancheck"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -1104,7 +1103,7 @@ func TestTodoContextHandoffReviewRegressions(t *testing.T) {
 		ft.sessions("mac", pendingRow)
 
 		// switchPlan refuses immediately instead of queueing.
-		refused, why := ft.s.agentSwitch().SwitchPlanForTest(context.Background(), Device{ID: "mac", Name: "Mac", Reachable: true}, pendingRow, "work")
+		refused, why := switchComponent(ft).SwitchPlanForTest(context.Background(), Device{ID: "mac", Name: "Mac", Reachable: true}, pendingRow, "work")
 		if !refused || !strings.Contains(why, "unresolved approval") {
 			t.Fatalf("agents_switch plan = refused %v (%s), want refused for unresolved approval", refused, why)
 		}
@@ -1112,7 +1111,7 @@ func TestTodoContextHandoffReviewRegressions(t *testing.T) {
 		// A queued switch whose session later gains an unresolved approval is dropped by runSwitchQueue.
 		k := ft.s.switchQ.PutQueuedForTest("mac", "s1wait0002", "sub", "work", time.Now().UTC())
 
-		ft.s.agentSwitch().RunQueueForTest(context.Background(), "mac")
+		switchComponent(ft).RunQueueForTest(context.Background(), "mac")
 		_, items, _, _ := ft.s.switchQ.QueueStateForTest()
 		_, stillQueued := items[k]
 		if stillQueued {

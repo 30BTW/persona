@@ -41,7 +41,7 @@ func (s *Service) interactionSessionIsAssistant(machine string, sess proto.Sessi
 	if sess.Assistant {
 		return true
 	}
-	if m, ok := s.fleetMachine(machine); ok && fleetIsAssistant(m, sess) {
+	if m, ok := s.fleetMachineByID(machine, false); ok && fleetIsAssistant(m, sess) {
 		return true
 	}
 	return false
@@ -94,7 +94,7 @@ func (s *Service) cachedHiddenByDirectory(machine string, sess proto.Session, ha
 	if len(patterns) == 0 {
 		return false
 	}
-	m, _ := s.fleetMachine(machine)
+	m, _ := s.fleetMachineByID(machine, false)
 	if home == "" {
 		home = m.Home
 	}
@@ -187,7 +187,7 @@ func (s *Service) interactionSpacePolicyBlocked(ctx context.Context, hintMachine
 		if !s.fleetOn() {
 			return s.session(ctx, mid, sid)
 		}
-		m, ok := s.fleetMachine(mid)
+		m, ok := s.fleetMachineByID(mid, false)
 		if !ok {
 			return proto.Session{}, false
 		}
@@ -534,7 +534,7 @@ func (s *Service) feishuAgentPlaceParts(ctx context.Context, ix proto.Interactio
 	agent = transcript.Title(ix.SessionTitle)
 	sess, listed := s.nodeSession(ix.MachineID, ix.SessionID)
 	if listed {
-		if m, found := s.fleetMachine(ix.MachineID); found {
+		if m, found := s.fleetMachineByID(ix.MachineID, false); found {
 			sess.Assistant = fleetIsAssistant(m, sess)
 		}
 		if sess.HerdrTabName() != "" {
@@ -560,7 +560,7 @@ func (s *Service) feishuAgentPlaceParts(ctx context.Context, ix proto.Interactio
 	}
 	agent = clip(oneLine(agent), 70)
 	if ix.Kind == proto.IxScreen {
-		if m, ok := s.fleetMachine(ix.MachineID); ok && m.Name != "" {
+		if m, ok := s.fleetMachineByID(ix.MachineID, false); ok && m.Name != "" {
 			return agent, clip(oneLine(m.Name), 40), secondary
 		}
 	}

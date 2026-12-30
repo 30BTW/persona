@@ -671,7 +671,7 @@ func TestRequestedAgentNameUpdatesTheSessionList(t *testing.T) {
 	d.add("mac", "Mac")
 	st := newFleetMem()
 	ft := &fleetTest{t: t, s: New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d}), d: d, f: f, st: st}
-	m, ok := ft.s.fleetMachine("mac")
+	m, ok := ft.s.fleetMachineByID("mac", false)
 	if !ok {
 		t.Fatal("no machine")
 	}
@@ -988,7 +988,7 @@ func TestAgentAutonameToolRefusesBeforeConfirmation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ft := autonameToolFixture(t, "修复 PDF 导出图片")
 			if tc.name == "assistant conversation" {
-				m, _ := ft.s.fleetMachine("personal")
+				m, _ := ft.s.fleetMachineByID("personal", false)
 				ft.d.setSessions("mac", append(ft.d.machines["mac"].sessions,
 					proto.Session{SessionID: "own-conversation", Agent: "claude", Title: "Persona", Cwd: m.AssistantCwd(), Status: proto.StatusIdle}))
 				tc.args = `{"machine":"mac","session_id":"own-conversation"}`

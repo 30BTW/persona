@@ -93,7 +93,7 @@ func unfinished(w *proto.WorkState, lang i18n.Lang) *proto.WorkState {
 }
 
 // workShown: a stored work state the lists are told of. One with a phase, and one without that has a closeout: the
-// turn stays Unread (fleet_work.go workState goes by the phase) and its row says why nobody calls it finished. An
+// turn stays Unread (fleet_work.go fleetstate.WorkState goes by the phase) and its row says why nobody calls it finished. An
 // empty phase is what every client already draws as a plain line, where a new phase value would be unknown to them.
 func workShown(w *proto.WorkState) bool {
 	return w.Phase != "" || w.Closeout != nil

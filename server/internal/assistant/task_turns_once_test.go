@@ -22,7 +22,7 @@ func sweepTakesUpBeforeListedTurn(t *testing.T, s *Service, f *fakeHub, todo str
 	nodeListed(s, f, turnRow(proto.StatusIdle, 1, ""))
 	sweeps(t, s, todo, 1)
 	block := make(chan struct{})
-	s.inOrder(func() { <-block })
+	s.logicalHistory().InOrder(func() { <-block })
 	nodeListed(s, f, turnRow(proto.StatusWorking, startRev, ""))
 	f.setItems(turnPage("turn-1", "修好了", true)...)
 	nodeListed(s, f, turnRow(proto.StatusDone, 3, "修好了"))

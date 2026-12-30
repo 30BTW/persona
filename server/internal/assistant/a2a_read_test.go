@@ -169,7 +169,7 @@ func TestA2ASessionsMarksAssistantAndCompletedTaskErrorGuidesFollowUp(t *testing
 
 func TestA2ADiscoverAndReadableAssistantWithoutDB(t *testing.T) {
 	ft := newFleetTest(t)
-	machine, _ := ft.s.fleetMachine("mac")
+	machine, _ := ft.s.fleetMachineByID("mac", false)
 	ft.d.setSessions("mac", []proto.Session{
 		{MachineID: "mac", SessionID: "caller-1", Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle},
 		{MachineID: "mac", SessionID: "worker-1", Title: "Worker", Agent: "codex", Status: proto.StatusIdle, State: proto.StateIdle},

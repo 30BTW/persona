@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -34,8 +35,8 @@ func desyncTurn(id, text string) proto.Session {
 func TestUpstreamInvalidArgumentStopsInDefaultTier(t *testing.T) {
 	bare := apiErrorTurn("s1", "INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: run_command)")
 	bare.TurnErrorKind, bare.TurnErrorCode = proto.TurnErrorTransient, proto.TurnErrorUpstreamInvalidArgument
-	if c := bare; !upstreamInvalidArgument(c) || sessionTurnErrorCode(c) != proto.TurnErrorUpstreamInvalidArgument || turnErrorTransient(c) ||
-		transientRateLimited(c) || limitFallbackModelRoute(c) || sessionResumableAfterOutage(c) || upstreamInvalidArgument(apiErrorTurn("s1", c.TurnError)) {
+	if c := bare; !models.UpstreamInvalidArgument(c) || models.SessionTurnErrorCode(c) != proto.TurnErrorUpstreamInvalidArgument || models.TurnErrorTransient(c) ||
+		models.TransientRateLimited(c) || limitFallbackModelRoute(c) || sessionResumableAfterOutage(c) || models.UpstreamInvalidArgument(apiErrorTurn("s1", c.TurnError)) {
 		t.Fatal("the bare 400 is not read as its own code that nothing continues, or its words alone are")
 	}
 	for _, tier := range []string{"", permissions.OrchestrationGuided, " model_led "} {

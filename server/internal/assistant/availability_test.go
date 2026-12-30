@@ -32,7 +32,7 @@ func TestAvailabilityReplyWaitAndRounds(t *testing.T) {
 	ft := newFleetTest(t)
 	ft.f.sessions["mac"], ft.f.known["conv"] = nil, true // the fake hub answers the sends to it
 	s := ft.s
-	m, _ := s.fleetMachine("mac")
+	m, _ := s.fleetMachineByID("mac", false)
 	conv := proto.Session{SessionID: "conv", Agent: "claude", Cwd: m.AssistantCwd(), Status: proto.StatusIdle, LastText: "earlier"}
 	ref := SessionRef{MachineID: "mac", SessionID: "conv"}
 	list := func(status, text string, queued ...string) {
@@ -94,7 +94,7 @@ func TestAvailabilityReplyWaitAndRounds(t *testing.T) {
 func TestAvailabilityReplyWaitFallbacks(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
-	m, _ := s.fleetMachine("mac")
+	m, _ := s.fleetMachineByID("mac", false)
 	conv := proto.Session{SessionID: "conv", Agent: "claude", Cwd: m.AssistantCwd(), Status: proto.StatusIdle, LastText: "OK"}
 	ref := SessionRef{MachineID: "mac", SessionID: "conv"}
 	ft.sessions("mac", conv)
@@ -143,7 +143,7 @@ func TestAvailabilityReplyWaitFallbacks(t *testing.T) {
 func availConv(t *testing.T) (ft *fleetTest, ref SessionRef, list func(status, text string, queued ...string)) {
 	ft = newFleetTest(t)
 	ft.f.sessions["mac"], ft.f.known["conv"] = nil, true // the fake hub answers the sends to it
-	m, _ := ft.s.fleetMachine("mac")
+	m, _ := ft.s.fleetMachineByID("mac", false)
 	conv := proto.Session{SessionID: "conv", Agent: "claude", Cwd: m.AssistantCwd(), Status: proto.StatusIdle, LastText: "earlier"}
 	list = func(status, text string, queued ...string) {
 		c := conv

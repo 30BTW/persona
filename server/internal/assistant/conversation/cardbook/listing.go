@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -179,13 +180,14 @@ func (b *Book) Reopen(c *Card) bool {
 
 // RecheckIdle has the queued answers of machine's sessions that just stopped tried again, and then keeps the list
 // that shows it (keep), under one hold: an answer queued in between would miss the stop, and wait for the next one.
-func (b *Book) RecheckIdle(machine string, before, now func(session string) string, keep func()) {
+func (b *Book) RecheckIdle(o fleetinventory.Observation, sessions ListWriter) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, c := range b.cards {
 		if c.codex && c.answerDelivery.IsQueued() {
-			codexq.RecheckOnIdle(c.answerRecheck, &c.ix, machine, before(c.ix.SessionID), now(c.ix.SessionID))
+			old, raw := o.Statuses(c.ix.SessionID)
+			codexq.RecheckOnIdle(c.answerRecheck, &c.ix, o.Machine(), old, raw)
 		}
 	}
-	keep()
+	sessions.KeepObserved(o)
 }

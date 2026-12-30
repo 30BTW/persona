@@ -27,11 +27,9 @@ func doneTaskStartup(t *testing.T, done time.Time, row proto.Session, cards ...p
 		}
 		cards[i] = ix
 	}
-	s.fleet.mu.Lock()
 	for _, ix := range cards {
 		pendCard(s, cardbooktest.Card{Ix: ix})
 	}
-	s.fleet.mu.Unlock()
 	return s, f
 }
 
@@ -181,8 +179,6 @@ func TestDoneTaskStartupRefusalRetriesOnlyStop(t *testing.T) {
 func TestDoneTaskStartupStopKeepsNewPermissionCard(t *testing.T) {
 	s, f := doneTaskStartup(t, time.Now().Add(-taskCloseIdle-time.Minute), startupBlockedAgent(), proto.Interaction{Kind: proto.IxScreen})
 	f.answerNode(deviceSessionStop, func(_ string, _ json.RawMessage) (any, error) {
-		s.fleet.mu.Lock()
-		defer s.fleet.mu.Unlock()
 		pendCard(s, cardbooktest.Card{Ix: proto.Interaction{ID: "permission", MachineID: "box", SessionID: "s1", Kind: proto.IxPermission}})
 		return map[string]bool{"stopped": true}, nil
 	})

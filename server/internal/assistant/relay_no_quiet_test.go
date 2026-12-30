@@ -42,7 +42,7 @@ func TestConversationRelayDeliversAfterTurnWithRecentOwnerInput(t *testing.T) {
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
 	f.setSessions("server", session(proto.StatusWorking),
 		proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
-	s.setSessions("server", []proto.Session{session(proto.StatusWorking)})
+	listRows(s, "server", []proto.Session{session(proto.StatusWorking)})
 	for _, text := range []string{"first relay", "second relay"} {
 		out, err := s.toolConversationSend(ctx, "conv2", json.RawMessage(`{"id":"conv1","text":"`+text+`"}`))
 		if err != nil || !strings.Contains(out, "queued") {
@@ -55,12 +55,12 @@ func TestConversationRelayDeliversAfterTurnWithRecentOwnerInput(t *testing.T) {
 		t.Fatal("relays did not wait for the current turn")
 	}
 	f.setSessions("server", session(proto.StatusIdle))
-	s.setSessions("server", []proto.Session{session(proto.StatusIdle)})
+	listRows(s, "server", []proto.Session{session(proto.StatusIdle)})
 	waitFor(t, "first relay without owner silence", func() bool {
 		return f.sentTo("conv1") == 1 && s.queuedFor("conv1") == 1
 	})
-	s.setSessions("server", []proto.Session{session(proto.StatusWorking)})
-	s.setSessions("server", []proto.Session{session(proto.StatusIdle)})
+	listRows(s, "server", []proto.Session{session(proto.StatusWorking)})
+	listRows(s, "server", []proto.Session{session(proto.StatusIdle)})
 	waitFor(t, "second relay retained for the next turn", func() bool {
 		return f.sentTo("conv1") == 2 && s.queuedFor("conv1") == 0
 	})

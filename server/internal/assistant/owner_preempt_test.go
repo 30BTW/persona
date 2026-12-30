@@ -19,7 +19,7 @@ import (
 func seeStatus(s *Service, f *fakeHub, id, status string) {
 	row := proto.Session{SessionID: id, Assistant: true, Status: status}
 	f.setSessions("server", row)
-	s.fleetKeepPrevious("server", []proto.Session{row})
+	keepRows(s, "server", []proto.Session{row})
 	s.roundsSeen([]proto.Session{row})
 }
 

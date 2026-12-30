@@ -258,7 +258,7 @@ func TestTasksGACombinedLegacyAPI(t *testing.T) {
 			t.Fatalf("after auto-seen accept: audience=%q seen=%v done=%v undone=%t",
 				gotAuto.Audience, gotAuto.SeenAt, gotAuto.DoneAt, gotAuto.AutoSeenUndone)
 		}
-		if s.seenAt("box", "auto_w1").IsZero() {
+		if s.fleet.list.SeenAt("box", "auto_w1").IsZero() {
 			t.Fatal("expected finished worker auto_w1 to be auto-seen")
 		}
 

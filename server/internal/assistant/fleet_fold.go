@@ -47,10 +47,6 @@ func (s *Service) foldSeedMachine(machine string, opts ...inventoryOption) []fle
 	return fleetinventory.Entries(rows, s.reviewerHiddenFor(machine))
 }
 
-func (s *Service) updateCrossEdgesLocked(machine string, nextParents map[string]bool) (added, detached []string) {
-	return fleetinventory.UpdateCrossEdges(&s.fleet.crossParents, &s.fleet.crossChildren, machine, nextParents)
-}
-
 // dropRemovedFoldMachinesLocked removes machines confirmed absent from foldMeta/folds and returns
 // the remaining machines whose cross-machine parent or child edge was broken by the removal.
 // Caller holds s.fleet.foldMu.
@@ -163,7 +159,7 @@ func (s *Service) foldInventoryWithRetained(machine string, list []proto.Session
 	s.agentPrefs().ApplyHiddenSessions(machine, list)
 	hidden := s.reviewerHiddenFor(machine)
 	crossRefs := fleetinventory.CrossParentMachines(machine, list)
-	todoOrigins := s.todoOriginsByID()
+	todoOrigins := s.todos.indexCache.Snapshot(s.todos.gen.Load(), s.withTodoIndexSnapshot).Origins()
 
 	s.fleet.foldMu.Lock()
 	participates := len(crossRefs) > 0 || len(s.fleet.crossParents[machine]) > 0 || len(s.fleet.crossChildren[machine]) > 0
@@ -220,7 +216,7 @@ func (s *Service) foldInventoryWithRetained(machine string, list []proto.Session
 		}
 	}
 	prevEntries, hadEntries := s.fleet.foldMeta[machine]
-	addedParents, detachedParents := s.updateCrossEdgesLocked(machine, crossRefs)
+	addedParents, detachedParents := fleetinventory.UpdateCrossEdges(&s.fleet.crossParents, &s.fleet.crossChildren, machine, crossRefs)
 	s.fleet.foldMeta[machine] = entries
 
 	// Short-circuit only when fold inputs, graph edges (added or detached), and fleet membership are unchanged.

@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -30,7 +33,7 @@ func TestUsageLimitTriage(t *testing.T) {
 	}{{true, "自己接着做"}, {false, "重置"}} {
 		w, by, skip := triageRules(limitTurn("s1", reset, tc.resumes), time.UTC, "")
 		if skip || by != "rule" || w == nil || w.Phase != proto.WorkBlocked || w.On != proto.WaitExternal || w.ResetsAt.IsZero() ||
-			!w.ResetsAt.Equal(reset) || w.Wait != "" || len(w.Questions) != 0 || !managerWaits(w) ||
+			!w.ResetsAt.Equal(reset) || w.Wait != "" || len(w.Questions) != 0 || !fleetstate.ManagerWaits(w) ||
 			!strings.Contains(w.Line, turnrecovery.LimitClock(reset, time.Now(), time.UTC)) || !strings.Contains(w.Line, tc.want) {
 			t.Errorf("resumes %v: %+v %s", tc.resumes, w, by)
 		}
@@ -50,17 +53,17 @@ func TestUsageLimitTriage(t *testing.T) {
 	// No reset known, but its CLI said it goes on by itself: no card (its Retry would type into it), no push.
 	unknown.TurnErrorResumes = true
 	if w, _, _ := triageRules(unknown, time.UTC, ""); w == nil || w.On != proto.WaitExternal || len(w.Questions) != 0 || !w.ResetsAt.IsZero() ||
-		w.Wait != "" || !managerWaits(w) || !limitTakenUp(unknown, time.Now()) {
+		w.Wait != "" || !fleetstate.ManagerWaits(w) || !limitwait.LimitTakenUp(unknown, time.Now()) {
 		t.Fatalf("no reset known, goes on by itself: %+v", w)
 	}
 
 	c := limitTurn("s1", reset, false)
 	c.TurnError = "API Error: 429 rate limit exceeded"
-	if turnErrorTransient(c) {
+	if models.TurnErrorTransient(c) {
 		t.Fatal("a usage limit is never transient")
 	}
 	gateway := apiErrorTurn("s2", "API Error: Request rejected (429) · upstream quota reached")
-	decorateLimit(&gateway)
+	limitwait.DecorateLimit(&gateway)
 	if w, _, _ := triageRules(gateway, time.UTC, ""); gateway.TurnErrorKind != "" || w == nil || w.On != proto.WaitTransient || !w.ResetsAt.IsZero() {
 		t.Fatalf("a gateway's 429: %q %+v", gateway.TurnErrorKind, w)
 	}
@@ -75,11 +78,11 @@ func TestUsageLimitIsContinuedAfterTheReset(t *testing.T) {
 	f.setSessions("box", limitTurn("s1", reset, false))
 	triage(t, s, "s1")
 	e := entryOf(t, s, "s1")
-	if e.WakeAt == nil || e.Work.On != proto.WaitExternal || e.Work.ResetsAt.IsZero() || e.Work.Max != maxLimitContinues ||
+	if e.WakeAt == nil || e.Work.On != proto.WaitExternal || e.Work.ResetsAt.IsZero() || e.Work.Max != limitwait.MaxLimitContinues ||
 		e.Work.Attempts != 0 || e.InteractionID != "" || len(e.Work.Questions) != 0 {
 		t.Fatalf("entry %+v", e)
 	}
-	if d := e.WakeAt.Sub(reset); d < limitContinueAfter || d >= limitContinueAfter+limitContinueSpread {
+	if d := e.WakeAt.Sub(reset); d < limitwait.LimitContinueAfter || d >= limitwait.LimitContinueAfter+limitwait.LimitContinueSpread {
 		t.Fatalf("continued %v after the reset", d)
 	}
 	ctx := context.Background()
@@ -118,7 +121,7 @@ func TestUsageLimitLeftAlone(t *testing.T) {
 	f.setSessions("box", limitTurn("s1", reset, true))
 	triage(t, s, "s1")
 	if e := entryOf(t, s, "s1"); e.WakeAt != nil || e.InteractionID != "" || e.Work.ResetsAt.IsZero() || !strings.Contains(e.Work.Line, "自己接着做") ||
-		!managerWaits(workOf("", limitTurn("s1", reset, true), &e.Work, nil)) {
+		!fleetstate.ManagerWaits(workOf("", limitTurn("s1", reset, true), &e.Work, nil)) {
 		t.Fatalf("goes on by itself: %+v", e)
 	}
 	s.workTick(ctx, reset.Add(time.Hour))
@@ -132,7 +135,7 @@ func TestUsageLimitLeftAlone(t *testing.T) {
 	triage(t, s, "s1")
 	// Nothing continues it: the lists keep it for the user (a named wait), not as one that ends by itself.
 	if e := entryOf(t, s, "s1"); e.WakeAt != nil || e.InteractionID != "" || !strings.Contains(e.Work.Line, "重置") ||
-		managerWaits(workOf("", limitTurn("s1", reset, false), &e.Work, nil)) {
+		fleetstate.ManagerWaits(workOf("", limitTurn("s1", reset, false), &e.Work, nil)) {
 		t.Fatalf("auto_continue off: %+v", e)
 	}
 
@@ -142,13 +145,13 @@ func TestUsageLimitLeftAlone(t *testing.T) {
 	if err := s.putTriageSwitches(ctx, TriageSwitches{Enabled: true, AutoContinue: true, Decide: true}); err != nil {
 		t.Fatal(err)
 	}
-	if e := entryOf(t, s, "s1"); e.WakeAt == nil || !managerWaits(workOf("", limitTurn("s1", reset, false), &e.Work, nil)) {
+	if e := entryOf(t, s, "s1"); e.WakeAt == nil || !fleetstate.ManagerWaits(workOf("", limitTurn("s1", reset, false), &e.Work, nil)) {
 		t.Fatal("wake off dropped a usage limit's continue")
 	}
 	if err := s.putTriageSwitches(ctx, TriageSwitches{Enabled: true, Wake: true, Decide: true}); err != nil {
 		t.Fatal(err)
 	}
-	if e := entryOf(t, s, "s1"); e.WakeAt != nil || managerWaits(workOf("", limitTurn("s1", reset, false), &e.Work, nil)) {
+	if e := entryOf(t, s, "s1"); e.WakeAt != nil || fleetstate.ManagerWaits(workOf("", limitTurn("s1", reset, false), &e.Work, nil)) {
 		t.Fatal("auto_continue off kept the continue, or the lists still say it ends by itself")
 	}
 	s.workTick(ctx, reset.Add(time.Hour))
@@ -157,7 +160,7 @@ func TestUsageLimitLeftAlone(t *testing.T) {
 	}
 }
 
-// Each continue the limit refuses at once (a reset read too early) counts; after maxLimitContinues the user is asked,
+// Each continue the limit refuses at once (a reset read too early) counts; after limitwait.MaxLimitContinues the user is asked,
 // with the answers the cards already act on. A turn that did work before the limit stopped it again starts the count
 // again.
 func TestUsageLimitCapIsACard(t *testing.T) {
@@ -190,7 +193,7 @@ func TestUsageLimitCapIsACard(t *testing.T) {
 		t.Fatalf("continued %d times: %v", len(got), got)
 	}
 	e := turn(6, false)
-	if e.Work.On != proto.WaitUser || e.InteractionID == "" || e.Retries != maxLimitContinues || e.Work.ResetsAt.IsZero() {
+	if e.Work.On != proto.WaitUser || e.InteractionID == "" || e.Retries != limitwait.MaxLimitContinues || e.Work.ResetsAt.IsZero() {
 		t.Fatalf("after the cap: %+v", e)
 	}
 	cards := s.workCards()
@@ -276,7 +279,7 @@ func TestUsageLimitPush(t *testing.T) {
 		}
 		run("s1", proto.Session{LastText: limitText, TurnError: limitText, TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset,
 			TurnErrorResumes: true})
-		if sess := listed(t, ft.s, "mac", "s1"); !usageLimitWaiting(sess, time.Now()) || sess.TurnErrorCode != proto.TurnErrorRateLimited {
+		if sess := listed(t, ft.s, "mac", "s1"); !limitwait.UsageLimitWaiting(sess, time.Now()) || sess.TurnErrorCode != proto.TurnErrorRateLimited {
 			t.Fatalf("listed: %+v", sess)
 		}
 		if got := ft.pushesOf(assistantwire.NotifyDone, 1, 400*time.Millisecond); len(got) != 0 {
@@ -379,11 +382,11 @@ func TestUsageLimitReceipt(t *testing.T) {
 			}
 		})
 	}
-	run("known reset", time.Hour, time.Hour+limitResumeGrace, 0)
-	run("unknown reset", 0, 5*time.Hour+limitResumeGrace, 0)
+	run("known reset", time.Hour, time.Hour+limitwait.LimitResumeGrace, 0)
+	run("unknown reset", 0, 5*time.Hour+limitwait.LimitResumeGrace, 0)
 	run("no resume", time.Hour, 0, 0)
-	run("repeat unknown reset before deadline", 0, 5*time.Hour+limitResumeGrace, 2*time.Hour)
-	run("repeat unknown reset after deadline", 0, 5*time.Hour+limitResumeGrace, 5*time.Hour+limitResumeGrace+time.Minute)
+	run("repeat unknown reset before deadline", 0, 5*time.Hour+limitwait.LimitResumeGrace, 2*time.Hour)
+	run("repeat unknown reset after deadline", 0, 5*time.Hour+limitwait.LimitResumeGrace, 5*time.Hour+limitwait.LimitResumeGrace+time.Minute)
 }
 
 // Repeated requests keep one recheck per agent. Only an earlier deadline replaces it.

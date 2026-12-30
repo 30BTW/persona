@@ -581,7 +581,7 @@ func TestNudgeDeadlineWaitsForResume(t *testing.T) {
 	ix := r.askExpiring(r.s, "ix_paused", 15*time.Minute)
 	ix.CanClarify = true
 	pendCard(r.s, cardbooktest.Card{Ix: ix, Prepared: cardbook.NewPrepared(t.Context(), approvalops.Operation{}, false)})
-	cardbooktest.Pause(t, &r.s.fleet.cards, ix.ID, cardSessions{r.s}, r.s.approvalWindows())
+	cardbooktest.Pause(t, &r.s.fleet.cards, ix.ID, &r.s.fleet.list, r.s.approvalWindows())
 	r.tick(r.s, 8*time.Minute)
 	wantNudges(t, r, 0, "the original deadline passed during a question pause")
 

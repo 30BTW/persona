@@ -103,7 +103,7 @@ func TestHistorySweepSkipsSoftDeletedPhysicalSessionsSilently(t *testing.T) {
 		t.Fatalf("PutSetting: %v", err)
 	}
 
-	m, ok := s.fleetMachine("server")
+	m, ok := s.fleetMachineByID("server", false)
 	if !ok || !fleetIsAssistant(m, deletedSess) {
 		t.Fatalf("precondition failed: deleted-chat must qualify as assistant session (ok=%v)", ok)
 	}

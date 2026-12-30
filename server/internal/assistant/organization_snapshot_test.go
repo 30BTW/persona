@@ -89,7 +89,7 @@ func orgSnapshotFromTreeCase(t *testing.T, fixture testkit.OrgTreeFixture, index
 	}
 	for machine, list := range lists {
 		e.f.setSessions(machine, list...)
-		e.s.fleetKeepPrevious(machine, list)
+		keepRows(e.s, machine, list)
 	}
 	for _, interaction := range input.Interactions {
 		e.f.hubCards = append(e.f.hubCards, proto.Interaction{ID: interaction.ID, MachineID: interaction.Machine,

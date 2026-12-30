@@ -18,7 +18,7 @@ func TestMemoryReviewLateActivityLeavesClosureAndLedgerUnchanged(t *testing.T) {
 			t.Run(verdict+"/"+activity, func(t *testing.T) {
 				ctx := context.Background()
 				s, _, todo := newSupervisedService(t)
-				s.loadSeen(ctx)
+				s.fleet.list.LoadSeen(ctx, activityHost{s})
 				if err := s.loadTaskActivity(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -31,7 +31,7 @@ func TestMemoryReviewLateActivityLeavesClosureAndLedgerUnchanged(t *testing.T) {
 				// Stop the first guard's todo read, then its activity read, then the next todo read.
 				s.todos.mu.Lock()
 				unlockTodo := sync.OnceFunc(s.todos.mu.Unlock)
-				unlockFleet := func() {}
+				unlockActivity := func() {}
 				done := make(chan struct{})
 				var closed bool
 				var reviewErr error
@@ -40,7 +40,7 @@ func TestMemoryReviewLateActivityLeavesClosureAndLedgerUnchanged(t *testing.T) {
 					close(done)
 				}()
 				defer func() {
-					unlockFleet()
+					unlockActivity()
 					unlockTodo()
 					select {
 					case <-done:
@@ -62,13 +62,13 @@ func TestMemoryReviewLateActivityLeavesClosureAndLedgerUnchanged(t *testing.T) {
 					})
 				}
 				waitAt("todoNow")
-				s.fleet.mu.Lock()
-				unlockFleet = sync.OnceFunc(s.fleet.mu.Unlock)
+				s.taskActivity.mu.Lock()
+				unlockActivity = sync.OnceFunc(s.taskActivity.mu.Unlock)
 				unlockTodo()
-				waitAt("sessionActivitySnapshotReason")
+				waitAt("taskUserActivityAt")
 				s.todos.mu.Lock()
 				unlockTodo = sync.OnceFunc(s.todos.mu.Unlock)
-				unlockFleet()
+				unlockActivity()
 				waitAt("todoNow")
 				agent := todo.Agents[0]
 				if activity == "view" {

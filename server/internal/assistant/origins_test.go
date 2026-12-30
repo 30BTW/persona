@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
@@ -450,7 +451,7 @@ func TestOriginsSkipAndPruneAgentIntroducedSessionsInAssistantDir(t *testing.T) 
 	s, f := originBackfillFixture(t, &memStore{}, "sub")
 	row := proto.Session{SessionID: "sub", Assistant: true, Cwd: "/home/me/.persona/assistant"}
 	row.SetAgentIntroduced(true)
-	if isAssistantSession(&row, row.Cwd, s.id) || s.assistantsConversation(t.Context(), "server", row) {
+	if sessionauth.IsAssistantSession(&row, row.Cwd, s.id) || s.assistantsConversation(t.Context(), "server", row) {
 		t.Fatal("an agent-introduced session was classified as an assistant conversation")
 	}
 	s.publish(t.Context())

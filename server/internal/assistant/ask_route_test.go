@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -898,9 +899,7 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 
 			// Six-class owner cards and supervising conversations' own cards still go directly to the user.
 			now := time.Now().UTC()
-			e.s.fleet.mu.Lock()
-			e.s.fleet.clients.Elicitation = true
-			e.s.fleet.mu.Unlock()
+			e.s.fleet.list.ObserveClients(assistantwire.Clients{Elicitation: true})
 			confirmOut := proto.Interaction{
 				ID: "ix_confirm_outbound", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission,
 				ToolName: "agent_send", OwnerProposal: true, Summary: "Hand off sensitive details", CreatedAt: now, ExpiresAt: now.Add(time.Hour),

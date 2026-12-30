@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -496,7 +497,7 @@ func TestRateLimitRetryLeavesQuotaAndAccountBudgetsAlone(t *testing.T) {
 		triage(t, s, "s1")
 		e := entryOf(t, s, "s1")
 		if e.Work.On != proto.WaitExternal || e.Work.ResetsAt.IsZero() || !e.Work.ResetsAt.Equal(reset) ||
-			e.WakeAt == nil || !e.WakeAt.After(reset) || e.Work.Max != maxLimitContinues || e.RateLimitRetries != 0 {
+			e.WakeAt == nil || !e.WakeAt.After(reset) || e.Work.Max != limitwait.MaxLimitContinues || e.RateLimitRetries != 0 {
 			t.Fatalf("known reset took the rate-limit retry path: %+v", e)
 		}
 	})

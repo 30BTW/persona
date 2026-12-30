@@ -241,21 +241,28 @@ func NewHolds(rung, busy time.Duration, reminders int) Holds {
 // AdvanceOverdue moves every card held long enough one conversation up. The rungs' states are read under the same
 // hold as the cards: a rung that starts its turn meanwhile must not lose a card it was just given time for. dead says
 // which conversations take no message, why tells the owner so, internal which cards need another reviewer.
-func (b *Book) AdvanceOverdue(now time.Time, h Holds, sessions Sessions, dead func(string) bool, why string, internal func(proto.Interaction) bool) Overdue {
+func (b *Book) AdvanceOverdue(now time.Time, h Holds, sessions Rungs, dead func(string) bool, why string, internal func(proto.Interaction) bool) Overdue {
 	out := Overdue{ToUser: map[string][]string{}, Unreachable: map[string][]string{}}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	sessions.Read(func(states SessionStates) {
-		for _, c := range b.cards {
-			if c.route != nil && !c.claimed {
-				c.advanceLocked(&out, now, h, states, dead, why, internal)
+	keys := make(map[[2]string]struct{})
+	for _, c := range b.cards {
+		if c.route != nil && !c.claimed {
+			if at, machine := c.route.At(), c.route.MachineAt(); at != "" && machine != "" {
+				keys[[2]string{machine, at}] = struct{}{}
 			}
 		}
-	})
+	}
+	states := sessions.RungStates(keys)
+	for _, c := range b.cards {
+		if c.route != nil && !c.claimed {
+			c.advanceLocked(&out, now, h, states, dead, why, internal)
+		}
+	}
 	return out
 }
 
-func (c *Card) advanceLocked(out *Overdue, now time.Time, h Holds, states SessionStates, dead func(string) bool, why string, internal func(proto.Interaction) bool) {
+func (c *Card) advanceLocked(out *Overdue, now time.Time, h Holds, states map[[2]string]string, dead func(string) bool, why string, internal func(proto.Interaction) bool) {
 	r, id := c.route, c.ix.ID
 	// A rung whose conversation takes no message is passed at once; with none left to go to, the owner decides (#38697).
 	if dead(r.At()) && !cardpolicy.RungLeft(r.Step(), r.Len(), r.OnChain(), r.Parked(), func(i int) bool { return dead(r.RungAt(i)) }) {
@@ -284,11 +291,14 @@ func (c *Card) advanceLocked(out *Overdue, now time.Time, h Holds, states Sessio
 		return
 	}
 	at, machine := r.At(), r.MachineAt()
+	published, hasPublished := states[[2]string{machine, at}]
+	needsYou := hasPublished && published == stateNeedsYou
+	busy := hasPublished && published == stateWorking
 	ownerOnly := c.ix.Kind == proto.IxPermission || c.ix.Kind == proto.IxPlan
-	early := ownerOnly && !r.Parked() && r.Step()+1 < r.Len() && isPublished(states, machine, at, stateNeedsYou)
+	early := ownerOnly && !r.Parked() && r.Step()+1 < r.Len() && needsYou
 	if !early {
 		shown := r.OnChain() && r.Delivered() || !r.OnChain() && r.ShownInTurn()
-		switch cardpolicy.AskCardHold(now, r.Held(), r.Since(), c.ix.ExpiresAt, r.OnChain(), shown, isPublished(states, machine, at, stateWorking),
+		switch cardpolicy.AskCardHold(now, r.Held(), r.Since(), c.ix.ExpiresAt, r.OnChain(), shown, busy,
 			r.DeliveryFailedAt().Equal(r.Held()), dead(at), h.rung, h.busy) {
 		case cardpolicy.HoldMove:
 		case cardpolicy.HoldPause:

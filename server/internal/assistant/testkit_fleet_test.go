@@ -15,7 +15,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/agentswitch"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -380,18 +383,6 @@ func (d *fleetDevs) SetAttention(a link.Attention) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.attention = append(d.attention, a)
-}
-
-// confirmCards: the Persona Link desktop's app confirms it handed these cards' notifications to Notification Center.
-func confirmCards(d *fleetDevs, cards ...string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.confirmed == nil {
-		d.confirmed = map[string]bool{}
-	}
-	for _, c := range cards {
-		d.confirmed[c] = true
-	}
 }
 
 // LinkRang is the devices' (internal/devices LinkRang): true once the desktop's app confirmed card, false at once
@@ -1569,4 +1560,17 @@ func newSupervisedEnvWith(t *testing.T, background bool, agentDirs *memAgentDirs
 		}
 	})
 	return e
+}
+
+func switchComponent(ft *fleetTest) *agentswitch.Component {
+	return agentswitch.New(agentSwitchHost{ft.s}, &ft.s.switchQ)
+}
+
+func listRows(s *Service, machine string, rows []proto.Session) {
+	s.setSessionsFromNode(machine, rows, logicalhistory.FullProjection())
+}
+
+// keepRows runs the card idle recheck and swaps the session list snapshot under the card lock.
+func keepRows(s *Service, machine string, rows []proto.Session) {
+	s.fleet.cards.RecheckIdle(fleetinventory.Observe(machine, rows, time.Time{}, nil, fleetinventory.Previous{}, false), &s.fleet.list)
 }

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
-	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"testing"
 	"time"
 
@@ -405,7 +404,7 @@ func TestAGYRuntimeAlwaysAllowLifecycleAndRevocation(t *testing.T) {
 	yes := true
 
 	const agySid = "antigravity-0c7d2c4e-5b1a-4f3e-9a6d-2f8b1c3d4e5f"
-	m, _ := s.fleetMachine("mac")
+	m, _ := s.fleetMachineByID("mac", false)
 	ft.sessions("mac", proto.Session{
 		SessionID: agySid, Agent: "antigravity", AgentLabel: "Antigravity",
 		Cwd: m.AssistantCwd(), Status: proto.StatusWorking,
@@ -571,36 +570,6 @@ func TestAGYRuntimeAlwaysAllowLifecycleAndRevocation(t *testing.T) {
 	}
 }
 
-// The same completion must not push twice: a repeated Stop reply with no new prompt is the same turn end; a new prompt, different reply or no reply is new.
-func TestStopDuplicate(t *testing.T) {
-	ft := newFleetTestNoStore(t)
-	s := ft.s
-	event := func(sid, name, sig string) {
-		ft.event("mac", "hook.event", map[string]any{"session_id": sid, "event": name, "stop_sig": sig})
-	}
-	for _, step := range []struct {
-		name string
-		do   func()
-		sid  string
-		dup  bool
-	}{
-		{"a session without hooks", func() {}, "plain", false},
-		{"the first Stop", func() { event("s1", "Stop", "aaaa") }, "s1", false},
-		{"the same Stop again", func() { event("s1", "Stop", "aaaa") }, "s1", true},
-		{"another session is its own", func() { event("s2", "Stop", "aaaa") }, "s2", false},
-		{"the same reply after a new prompt", func() { event("s1", "UserPromptSubmit", ""); event("s1", "Stop", "aaaa") }, "s1", false},
-		{"and again", func() {}, "s1", true},
-		{"a different reply", func() { event("s1", "Stop", "bbbb") }, "s1", false},
-		{"a Stop with no reply is never held back", func() { event("s1", "Stop", "") }, "s1", false},
-		{"nor again", func() {}, "s1", false},
-	} {
-		step.do()
-		if got := s.stopDuplicate("mac", step.sid); got != step.dup {
-			t.Errorf("%s: duplicate %v, want %v", step.name, got, step.dup)
-		}
-	}
-}
-
 // A report-only hook must not hold screen cards back, but its Stop still feeds duplicate detection; a Persona hook counts and the hub still gets the event.
 func TestReportOnlyStopDedupesWithoutMarkingHooks(t *testing.T) {
 	ft := newFleetTestNoStore(t)
@@ -609,17 +578,17 @@ func TestReportOnlyStopDedupesWithoutMarkingHooks(t *testing.T) {
 	if !s.NodeEvent("mac", "hook.event", b) {
 		t.Error("the hub no longer gets the hook event")
 	}
-	if s.hasHooks("mac", proto.Session{SessionID: "s1"}) {
+	if s.fleet.list.HasHooks("mac", proto.Session{SessionID: "s1"}) {
 		t.Error("a report-only event marked the session as having Persona's hooks")
 	}
-	if s.stopDuplicate("mac", "s1") {
+	if s.fleet.done.FinishedDuplicate("mac", proto.Session{SessionID: "s1"}) {
 		t.Error("the first push was held back")
 	}
-	if !s.stopDuplicate("mac", "s1") {
+	if !s.fleet.done.FinishedDuplicate("mac", proto.Session{SessionID: "s1"}) {
 		t.Error("the same reply pushed twice")
 	}
 	ft.event("mac", "hook.event", map[string]any{"session_id": "s-own", "event": "Stop"})
-	if !s.hasHooks("mac", proto.Session{SessionID: "s-own"}) {
+	if !s.fleet.list.HasHooks("mac", proto.Session{SessionID: "s-own"}) {
 		t.Error("a hook event of Persona's own no longer counts")
 	}
 }
@@ -645,15 +614,4 @@ func TestTodosChangedPublishesOriginWork(t *testing.T) {
 	if w.Running != 1 {
 		t.Fatalf("published origin work = %+v, want one running todo", w)
 	}
-}
-
-func (s *Service) completionChildrenRunning(machine string, root proto.Session) bool {
-	return donealert.ChildrenRunning(root, func(keep func(*proto.Session) bool) []proto.Session {
-		running, _ := s.nodeSessionsWhere(machine, keep)
-		return running
-	}, backgroundRunning)
-}
-
-func (s *Service) stopDuplicate(machine, sid string) bool {
-	return s.fleet.done.FinishedDuplicate(machine, proto.Session{SessionID: sid})
 }

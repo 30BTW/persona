@@ -28,7 +28,7 @@ func (s *Service) roundStarting(machine string, p map[string]any, kind string) *
 // roundStartSent records the accepted send's effect on the preempt mark (service.go's send path).
 func (s *Service) roundStartSent(r *roundStart, res json.RawMessage) { r.Sent(&s.preempt, res) }
 
-// roundsSeen takes a node's session list (setSessions).
+// roundsSeen takes a node's session list (setSessionsFromNode).
 func (s *Service) roundsSeen(list []proto.Session) { s.preempt.RoundsSeen(list) }
 
 func (s *Service) isBackgroundRound(id string) bool { return s.preempt.IsBackgroundRound(id) }
@@ -48,5 +48,6 @@ func (s *Service) seenWorking(machine, id string) bool {
 	if s.devs != nil {
 		machine = s.devs.Canonical(machine)
 	}
-	return s.fleetPrevious(machine)[id].Status == proto.StatusWorking
+	_, working := s.fleet.list.Previous(machine).WorkingLauncher(id)
+	return working
 }

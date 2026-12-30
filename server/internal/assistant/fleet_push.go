@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionorigin"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -52,12 +53,6 @@ func (t fleetTimings) backgroundHold() time.Duration {
 }
 func (t fleetTimings) hookTimeout() time.Duration { return msOr(t.HookTimeoutMS, 30*time.Minute) }
 
-func (s *Service) noteStop(machine, sid string, p map[string]any) {
-	event, _ := p["event"].(string)
-	sig, _ := p["stop_sig"].(string)
-	s.fleet.done.NoteHook(machine, sid, event, sig)
-}
-
 // notifyFinished decides, after the delay, whether this end of a turn is worth a push and to which devices. The delay
 // is a timer: a goroutine asleep through it would hold a stack per pending turn end (#2472).
 func (s *Service) notifyFinished(machine, id string, gen int, end supervisionEnd) {
@@ -78,7 +73,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		// A Just me turn: never on a screen but the meeting page (meeting_justme.go). Over all the same unless its
 		// background work goes on (the turn that work's report wakes keeps the mark): its start and its hold are not
 		// the next turn's (#4133).
-		if sess, ok := s.decoratedSession(machine, id); !ok || sess.Status != proto.StatusWorking && !backgroundRunning(sess) {
+		if sess, ok := s.decoratedSession(machine, id); !ok || sess.Status != proto.StatusWorking && !todoruntime.BackgroundRunning(sess) {
 			if start, dropped := s.fleet.done.Drop(machine+"/"+id, gen); dropped {
 				s.fleet.done.ConsumeReportTurn(id, start)
 			}
@@ -89,11 +84,11 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if ok && donealert.ChildrenRunning(sess, func(keep func(*proto.Session) bool) []proto.Session {
 		running, _ := s.nodeSessionsWhere(machine, keep)
 		return running
-	}, backgroundRunning) {
+	}, todoruntime.BackgroundRunning) {
 		// Only the completion decision uses this copy; session state and reports stay intact.
 		sess.Background = append([]proto.BackgroundTask{{ID: "completion-children", Kind: proto.BackgroundTaskKindAgent}}, sess.Background...)
 	}
-	if ok && limitTakenUp(sess, time.Now()) {
+	if ok && limitwait.LimitTakenUp(sess, time.Now()) {
 		// A usage limit stopped it until the reset, and its CLI or the manager goes on with it then (limitwait): the
 		// work did not finish, and nothing is the user's to do. The turn stays followed, so the end after the reset is
 		// the one pushed, timed from this start. One nothing takes up is pushed below, as a usage limit (doneAlert).
@@ -102,13 +97,13 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if ok && !sess.Assistant && sess.Status != proto.StatusWorking && !sess.QuietEnd() { // a turn with nothing to say came to nothing
 		s.kbAgentDone(machine, sess)
 	}
-	start, seen := s.fleet.done.StartOf(machine+"/"+id), sess.QuietEnd() || donealert.TurnSeen(sess, s.seenAt(machine, id))
+	start, seen := s.fleet.done.StartOf(machine+"/"+id), sess.QuietEnd() || donealert.TurnSeen(sess, s.fleet.list.SeenAt(machine, id))
 	if ok && !donealert.CompletionChild(sess) {
 		receiptSuppressed := s.muted(machine, id) || seen || s.quietSession(machine, id) || s.meetingHooks().JustMeNow(machine, id) ||
 			s.isInboxAgent(id) || s.channelAnsweredPush(id) || s.isAside(context.Background(), id) || chatBridgeFinish(sess) ||
 			(sess.IsAgentIntroduced() && s.hideAgentIntroducedUnread(context.Background()))
 		s.maybeExternalReceipt(context.Background(), machine, id, start,
-			sess.Status == proto.StatusWorking || backgroundRunning(sess), receiptSuppressed)
+			sess.Status == proto.StatusWorking || todoruntime.BackgroundRunning(sess), receiptSuppressed)
 	}
 	if ok && sess.Work != nil && sess.Work.Phase == proto.WorkBlocked && (!sess.Work.WakeAt.IsZero() || sess.Work.InteractionID != "") {
 		return // the Agents business goes on with it ("Continue", a wake), or its card already rang
@@ -119,7 +114,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	// A side chat's answer is read in the panel it was asked in, beside its conversation: never pushed (assistant/aside).
 	if !ok || s.isInboxAgent(id) || s.channelAnsweredPush(id) || s.quietSession(machine, id) || s.isAside(context.Background(), id) {
 		// Background work still running: the turn its reports start is this one's end (as settle holds it).
-		if !ok || sess.Status != proto.StatusWorking && !backgroundRunning(sess) {
+		if !ok || sess.Status != proto.StatusWorking && !todoruntime.BackgroundRunning(sess) {
 			s.clearAutopullQuietTurn(machine, id)
 			s.clearAutopullReplenishTurn(machine, id)
 			if start, dropped := s.fleet.done.Drop(machine+"/"+id, gen); dropped {
@@ -128,7 +123,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		}
 		return
 	}
-	verdict, took := s.fleet.done.SettleTurn(machine+"/"+id, id, gen, sess, donealert.TurnSeen(sess, s.seenAt(machine, id)), s.muted(machine, id), time.Now(), t.backgroundHold())
+	verdict, took := s.fleet.done.SettleTurn(machine+"/"+id, id, gen, sess, donealert.TurnSeen(sess, s.fleet.list.SeenAt(machine, id)), s.muted(machine, id), time.Now(), t.backgroundHold())
 	if verdict == donealert.FinishHold {
 		s.autopull.HoldQuietTurn(s.autopullCanonMachine(machine), id)
 		return // background work still running: its mark waits for how it ends
@@ -179,7 +174,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	// Opt-in quiet mode for Agent-introduced sessions (#19545): silence normal finished pushes while keeping Needs you
 	// cards, unanswered questions and failures visible.
 	if sess.IsAgentIntroduced() && s.hideAgentIntroducedUnread(context.Background()) {
-		if failed, blocked := doneAlertState(sess); !failed && !blocked && !sess.AwaitsReply {
+		if failed, blocked := donealert.State(sess, replyAsk(sess), turnrecovery.CleanWorkerProcessExit(sess)); !failed && !blocked && !sess.AwaitsReply {
 			return
 		}
 	}
@@ -223,7 +218,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	place := s.pushPlace(machine, sess)
 	// Decided once on the words the push would carry (exitPolicy), for the push and its Feishu card alike.
 	bg, l, space := context.Background(), s.lang(context.Background()), spaceOf(sess)
-	head, text := doneAlertIn(l, sess, false)
+	head, text := donealert.In(l, sess, false, replyAsk(sess), interruptedSummary, turnrecovery.CleanWorkerProcessExit(sess))
 	// Marked before a redaction rewrites the words: a question, a cut-off (⚠️) or a blocked (⏳) turn is the owner's.
 	needsOwner := sess.AwaitsReply || sess.State == proto.StateNeedsYou || strings.HasPrefix(head, "⚠️") || strings.HasPrefix(head, "⏳")
 	if report && strings.HasPrefix(head, "⚠️") && s.briefOf(id) != nil && !s.trackPolicy(bg, space).Redacts() {
@@ -232,7 +227,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	redact := s.exitPolicy(bg, head+"\n"+text, id, space).Redacts()
 	if redact {
 		if floor, _ := s.trackFloor(bg, space); slices.Contains(floor, categoryHealth) {
-			head, text = doneAlertIn(l, sess, true) // as the health space always said
+			head, text = donealert.In(l, sess, true, replyAsk(sess), interruptedSummary, turnrecovery.CleanWorkerProcessExit(sess)) // as the health space always said
 		} else {
 			head, text = s.redactedNotice(bg, l, space)
 		}
@@ -347,22 +342,6 @@ func (s *Service) pushPlace(machine string, sess proto.Session) string {
 	return place
 }
 
-// doneAlert is the title and body of the push for sess's finished turn, in l, a conversation of any space redacted
-// (fail closed: no registry here).
-func doneAlert(l i18n.Lang, sess proto.Session) (head, text string) {
-	return doneAlertIn(l, sess, spaceOf(sess) != "")
-}
-
-// doneAlertState classifies a finished turn as failed or blocked in lockstep with doneAlertIn.
-func doneAlertState(sess proto.Session) (failed, blocked bool) {
-	return donealert.State(sess, replyAsk(sess), turnrecovery.CleanWorkerProcessExit(sess))
-}
-
-// doneAlertIn is doneAlert with whether sess's space redacts (redact) decided by the caller.
-func doneAlertIn(l i18n.Lang, sess proto.Session, redact bool) (head, text string) {
-	return donealert.In(l, sess, redact, replyAsk(sess), interruptedSummary, turnrecovery.CleanWorkerProcessExit(sess))
-}
-
 // kbAgentDone tells the knowledge base an agent finished a turn (its projects' timelines get what it came to).
 func (s *Service) kbAgentDone(machine string, sess proto.Session) {
 	if strings.TrimSpace(sess.LastText) == "" {
@@ -376,10 +355,6 @@ func (s *Service) kbAgentDone(machine string, sess proto.Session) {
 const linkRangWait = 2 * time.Second
 
 // notifyInteraction waits for Persona Link confirmation before marking a covered card's push LinkCovered.
-func (s *Service) notifyInteraction(ix proto.Interaction, machine string, covered bool) {
-	s.notifyInteractionAt(ix, machine, covered, "", "", "")
-}
-
 // notifyInteractionAt is notifyInteraction with a push level, related key, and optional escalation why_owner ("": derived).
 func (s *Service) notifyInteractionAt(ix proto.Interaction, machine string, covered bool, level, key, whyOwner string) {
 	s.notifyInteractionWithEscalation(ix, machine, covered, level != "" || key != "" || whyOwner != "", level, key, whyOwner)
@@ -407,9 +382,6 @@ func (s *Service) notifyInteractionWithEscalation(ix proto.Interaction, machine 
 		s.sendCard(src, n, nil)
 	})
 }
-
-func (s *Service) deliver(n Notification)                    { s.deliverCard("", n) }
-func (s *Service) deliverCard(source string, n Notification) { s.deliverCardThen(source, n, nil) }
 
 // deliverCardThen delivers a push asynchronously and invokes after with the hub's result.
 func (s *Service) deliverCardThen(source string, n Notification, after func(ctx context.Context, res NotifyResult, err error)) {

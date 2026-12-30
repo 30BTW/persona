@@ -392,7 +392,7 @@ func (h *orgHost) MachineFreshness(machine string, device assistantwire.Device, 
 	if shown, found := h.s.devs.Shown(machine); fleet && found {
 		shownUntil = shown.Until
 	}
-	previousConnection = h.s.fleetPreviousConn(machine)
+	previousConnection = h.s.fleet.list.Previous(machine).Connection()
 	connectedAt = h.s.devs.ConnectedAt(machine)
 	_, sample, _ = h.s.devs.MachineResources(machine)
 	silent, _ = h.s.silentNode(device, sample, now)

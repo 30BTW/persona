@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -252,8 +253,6 @@ func BenchmarkTodosView(b *testing.B) {
 // sessions no to-do links: a read hands each run its own card and copies none of the others.
 func holdCardsForBench(s *Service, n int) {
 	at := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
 	for i := range n {
 		for _, sid := range []string{fmt.Sprintf("s%06d", i*10), fmt.Sprintf("other%05d", i)} {
 			ix := proto.Interaction{ID: "ix_" + sid, MachineID: "box", SessionID: sid, Kind: proto.IxQuestion,
@@ -291,7 +290,7 @@ func fleetTodosForBench(b *testing.B, n, records int) *Service {
 	archive := map[string]agentArchive{}
 	for i := range records {
 		at := time.Unix(1600000000+int64(i), 0)
-		sess := archiveSnapshot(proto.Session{MachineID: "box", SessionID: fmt.Sprintf("a%05d", i), Title: "An archived task",
+		sess := archiveread.Snapshot(proto.Session{MachineID: "box", SessionID: fmt.Sprintf("a%05d", i), Title: "An archived task",
 			Cwd: "/code/example", Agent: "claude", UpdatedAt: at, LastText: strings.Repeat("x", 180)})
 		archive[runtimeListID("box", sess.SessionID)] = agentArchive{Session: sess, Archived: true, ChangedAt: at}
 	}

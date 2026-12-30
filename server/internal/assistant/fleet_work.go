@@ -32,13 +32,13 @@ func (s *Service) decorateWork(mid string, sess *proto.Session, asking map[strin
 	}
 	sess.Work = workOf(s.lang(context.Background()), *sess, e, asking)
 	unread := sess.State == proto.StateUnread
-	sess.State = workState(sess.State, sess.Work)
+	sess.State = fleetstate.WorkState(sess.State, sess.Work)
 	if unread && justFinished(*sess, finishedSince) {
 		sess.Work.JustFinished = true // workOf's copy: the report keeps none
 	}
 }
 
-// justFinished: the triage found sess's turn done while nobody had seen it (workState took it out of Unread), and the
+// justFinished: the triage found sess's turn done while nobody had seen it (fleetstate.WorkState took it out of Unread), and the
 // turn ended after since. The apps list it as Just finished till the window passes (docs/protocol/agent-states.md
 // "Just finished", #9751). One a /loop wakes again is Waiting instead.
 func justFinished(sess proto.Session, since time.Time) bool {
@@ -47,7 +47,7 @@ func justFinished(sess proto.Session, since time.Time) bool {
 }
 
 // endedAt is when the turn sess's work is about ended: the triage's own record of it, else the session's update time
-// (when the turn finished, agentState).
+// (when the turn finished, fleetstate.AgentState).
 
 // finishedDue is when the first of list's Just finished rows runs out of its window, zero when none is.
 
@@ -137,9 +137,9 @@ func workOf(l i18n.Lang, sess proto.Session, reported *proto.WorkState, asking m
 	return &w
 }
 
-// selfWakes: w is a wait the agent ends by itself, with nothing the manager sends: managerWaits without a wake.
+// selfWakes: w is a wait the agent ends by itself, with nothing the manager sends: fleetstate.ManagerWaits without a wake.
 func selfWakes(w *proto.WorkState) bool {
-	return managerWaits(w) && w.WakeAt.IsZero()
+	return fleetstate.ManagerWaits(w) && w.WakeAt.IsZero()
 }
 
 // transientReported is a pending continuation or a transient failure with a retry budget to report.

@@ -40,13 +40,13 @@ func drainFleetBackground(t *testing.T, s *Service, cancel context.CancelFunc) {
 	tree.mu.Unlock()
 
 	s.viewBook.Stop()
-	s.todosCountStop()
+	s.fleet.live.counts.todos.tracker.Stop(&s.fleet.live.counts.todos.runs)
 
-	// A screen-upgrade start checks runCtx under fleet.mu; taking it here closes that Add/Wait teardown window.
+	// A screen-upgrade start checks runCtx under upgradeMu; taking it here closes that Add/Wait teardown window.
 	// Delayed turn callbacks use their own delayer lock: stop pending timers and let a running callback finish.
 	s.fleet.delayer.stopForTest()
-	s.fleet.mu.Lock()
-	s.fleet.mu.Unlock()
+	s.fleet.upgradeMu.Lock()
+	s.fleet.upgradeMu.Unlock()
 	for _, v := range s.fleet.cards.Views() {
 		s.fleet.cards.TakeID(v.ID()) // with its grace timer; a queued callback finds the card gone and records nothing
 	}

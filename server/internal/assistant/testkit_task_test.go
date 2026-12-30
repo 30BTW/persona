@@ -1395,7 +1395,7 @@ func turnStamp() time.Time {
 // whose runtime sends no hook.
 func nodeListed(s *Service, f *fakeHub, row proto.Session) {
 	f.setSessions("box", row)
-	s.setSessions("box", []proto.Session{row})
+	listRows(s, "box", []proto.Session{row})
 }
 
 // turnCounts are what completion handling did for a task: the receipts in its conversation, the done judge's calls

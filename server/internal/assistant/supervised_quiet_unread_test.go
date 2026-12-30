@@ -109,7 +109,7 @@ func TestSupervisedTasksQuietUnreadDefaultAndOptIn(t *testing.T) {
 	}
 
 	// Create a leader-dispatched supervised task linked to supAgent, plus a manual unsupervised task linked to manualAgent.
-	todo := e.task("lead1", "lead1")
+	e.task("lead1", "lead1")
 	const manualAgent = "manual01"
 	manualTodo, err := e.s.createTodo(ctx, "手动待办", "主人手建的任务", "", "")
 	if err != nil {
@@ -186,7 +186,7 @@ func TestSupervisedTasksQuietUnreadDefaultAndOptIn(t *testing.T) {
 	}
 
 	// 4. Owner direct reply surfaces the supervised task back into StateUnread.
-	e.s.recordSessionUserMessageAt(ctx, "mac", supAgent, time.Now().UTC().Add(time.Second))
+	e.s.fleet.list.UserMessage(ctx, activityHost{e.s}, "mac", supAgent, time.Now().UTC().Add(time.Second))
 	outEngaged := e.s.decorateInventory("mac", []proto.Session{doneRow(supAgent)}, true)
 	supEngaged := rowByID(outEngaged, supAgent)
 	if supEngaged.State != proto.StateUnread {
@@ -196,19 +196,21 @@ func TestSupervisedTasksQuietUnreadDefaultAndOptIn(t *testing.T) {
 		t.Fatalf("owner-replied supervised task should clear Todo.Supervised: %+v", supEngaged.Todo)
 	}
 
-	// 5. Completed supervised task (when not owner-engaged) also stays quiet in CompletedTodo.
-	e.s.fleet.mu.Lock()
-	delete(e.s.fleet.engagement, [2]string{"mac", supAgent})
-	e.s.fleet.mu.Unlock()
+	// 5. A completed supervised task in a fresh fixture with no owner engagement stays quiet in CompletedTodo.
+	e2 := newSupervisedEnv(t, true)
+	rec2 := httptest.NewRecorder()
+	e2.s.ServeHTTP(rec2, httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(`{"supervised_tasks_quiet_unread":true}`)))
+	todo2 := e2.task("lead1", "lead1")
 	doneAt := time.Now().UTC()
-	e.s.todos.mu.Lock()
-	if cur := e.s.todos.todos[todo.ID]; cur != nil {
+	e2.s.todos.mu.Lock()
+	if cur := e2.s.todos.todos[todo2.ID]; cur != nil {
 		cur.DoneAt = &doneAt
-		delete(e.s.todos.activeBySession, [2]string{"mac", supAgent})
+		delete(e2.s.todos.activeBySession, [2]string{"mac", supAgent})
 	}
-	e.s.todos.mu.Unlock()
-	e.s.publish(ctx)
-	outDone := e.s.decorateInventory("mac", []proto.Session{doneRow(supAgent)}, true)
+	e2.s.todos.mu.Unlock()
+	e2.s.publish(ctx)
+	doneRow2 := proto.Session{SessionID: supAgent, MachineID: "mac", Cwd: "/code/app", Status: proto.StatusDone, UpdatedAt: doneAt}
+	outDone := e2.s.decorateInventory("mac", []proto.Session{doneRow2}, true)
 	supDone := rowByID(outDone, supAgent)
 	if supDone.State != proto.StateIdle {
 		t.Fatalf("completed supervised task state = %q, want %q", supDone.State, proto.StateIdle)

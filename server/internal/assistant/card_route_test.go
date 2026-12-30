@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -79,11 +80,11 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 		t.Fatalf("chain rungs %v, want %v", may, want)
 	}
 	now := time.Now()
-	s.fleet.stateMarks.Set("server", "research", proto.StateWorking, now)
+	s.fleet.list.FillStateMarks("server", []proto.Session{{SessionID: "research", State: proto.StateWorking}}, now, fleetstate.FillPublish(), s.logf)
 	if s.askTick(now.Add(askHoldFor + time.Minute)); chainCardAt(s, p) != "research" {
 		t.Fatal("a busy rung's undelivered card climbed before its turn ended (G3)")
 	}
-	s.fleet.stateMarks.Set("server", "research", proto.StateIdle, now)
+	s.fleet.list.FillStateMarks("server", []proto.Session{{SessionID: "research", State: proto.StateIdle}}, now, fleetstate.FillPublish(), s.logf)
 	now = now.Add(2 * (askHoldFor + time.Minute))
 	s.askTick(now)
 	requireSupervisionEqual(t, chainCardAt(s, p), "lead", "an idle undelivered card stayed at %q past its hold")
@@ -209,7 +210,7 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	s.relayLocked(context.Background())
 	s.relays.st.Queue = map[string][]relayMsg{"research": queue}
 	s.relays.mu.Unlock()
-	s.fleet.stateMarks.Set("server", "research", proto.StateWorking, time.Now())
+	s.fleet.list.FillStateMarks("server", []proto.Session{{SessionID: "research", State: proto.StateWorking}}, time.Now(), fleetstate.FillPublish(), s.logf)
 	if s.askTick(time.Now()); chainCardAt(s, cards[0]) != "research" {
 		t.Fatal("a card not shown yet climbed")
 	}
@@ -355,8 +356,8 @@ func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 	at := chainCardAt(s, p)
 	held, machine := cardbooktest.RungHeld(t, &s.fleet.cards, ix.ID)
 	routed, _ := s.fleet.cards.View(ix.ID)
-	s.fleet.stateMarks.Set(machine, "writing", proto.StateWorking, time.Now()) // on a turn
-	if at != "writing" || routed.RouteTodo() != "todo_w" || machine == "" {    // a card on its custody chain has no to-do of its own
+	s.fleet.list.FillStateMarks(machine, []proto.Session{{SessionID: "writing", State: proto.StateWorking}}, time.Now(), fleetstate.FillPublish(), s.logf) // on a turn
+	if at != "writing" || routed.RouteTodo() != "todo_w" || machine == "" {                                                                                // a card on its custody chain has no to-do of its own
 		t.Fatalf("routed to %q on %q for %q, want writing for todo_w", at, machine, routed.RouteTodo())
 	}
 	if s.askTick(time.Now().Add(askHoldFor + time.Minute)); chainCardAt(s, p) != "writing" {

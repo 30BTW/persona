@@ -69,7 +69,7 @@ func addWorkingSession(s *Service, node *fleetNode, session string) {
 	row := proto.Session{SessionID: session, MachineID: "m1", Launcher: "claude", Agent: "claude",
 		Status: proto.StatusWorking, State: proto.StateWorking}
 	node.sessions = append(node.sessions, row)
-	s.fleetKeepPrevious("m1", node.sessions)
+	keepRows(s, "m1", node.sessions)
 }
 
 func poolActive(t *testing.T, s *Service, pool string) int {

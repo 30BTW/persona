@@ -37,7 +37,7 @@ func (s *Service) inventoryAssistant(machine string, c proto.Session) bool {
 	if c.Assistant {
 		return true
 	}
-	m, ok := s.fleetMachine(machine)
+	m, ok := s.fleetMachineByID(machine, false)
 	return ok && fleetIsAssistant(m, c)
 }
 

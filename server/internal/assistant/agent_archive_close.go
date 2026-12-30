@@ -212,7 +212,7 @@ func (svc *Service) noteAgentArchiveClosed(ctx context.Context, s proto.Session,
 	writes := b.writes.Load()
 	b.unlock()
 	svc.endDepartedCodexQuestions(s.MachineID)
-	markArchivedSessionRead(svc, ctx, s)
+	svc.fleet.list.MarkArchiveRead(ctx, activityHost{svc}, s)
 	return writes, nil
 }
 
@@ -253,7 +253,7 @@ func (svc *Service) archiveAndCloseHTTP(w http.ResponseWriter, r *http.Request, 
 	if res.Detail != "" {
 		closeBody["detail"] = res.Detail
 	}
-	if m, ok := svc.fleetMachine(mid); ok {
+	if m, ok := svc.fleetMachineByID(mid, false); ok {
 		mid = m.ID
 	}
 	apierr.WriteJSON(w, map[string]any{"ok": true, "archived": true, "close": closeBody,

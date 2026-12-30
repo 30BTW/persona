@@ -375,20 +375,18 @@ func DirectionTreeSyncDone(ctx context.Context, key *sync.Mutex) {
 	directionTreeGateFor(key).MarkSyncDone()
 }
 
-// ResetBGThrottle releases per-service throttle state and stops pending coalesced publish timers.
-func ResetBGThrottle(treeKey, fleetKey *sync.Mutex) {
+// ResetBGThrottle releases per-tree throttle state and stops pending direction-tree timers. Session publish gates
+// belong to SessionList and are stopped through SessionList.StopPublishing.
+func ResetBGThrottle(treeKey *sync.Mutex) {
 	if treeKey != nil {
 		directionTreeGates.Delete(treeKey)
 		treeSessionFilters.Delete(treeKey)
 	}
-	StopSessionPublish(fleetKey)
 }
 
-// StopDirectionTreeTimers stops pending direction-tree timers, waits for running syncs,
-// and releases both direction-tree and session-publish throttle state for shutdown.
+// StopDirectionTreeTimers stops pending direction-tree timers, waits for running syncs, and releases tree state.
 func StopDirectionTreeTimers(
-	treeKey, fleetKey *sync.Mutex,
-	mu *sync.Mutex,
+	treeKey, mu *sync.Mutex,
 	timer **time.Timer,
 	armed *bool,
 	runs *sync.WaitGroup,
@@ -407,7 +405,7 @@ func StopDirectionTreeTimers(
 	*wakeTimer, *wake = nil, time.Time{}
 	mu.Unlock()
 	runs.Wait()
-	ResetBGThrottle(treeKey, fleetKey)
+	ResetBGThrottle(treeKey)
 }
 
 // BeginDirectionTreeSync enters the single-flight busy section for a direction-tree sync
@@ -589,11 +587,6 @@ type sessionMachinePublish struct {
 	pendingFn     func()
 }
 
-// NewSessionPublishGate creates a publish coalescer with optional test hooks.
-func NewSessionPublishGate(now func() time.Time, enabled func() bool, after func(time.Duration, func()) *time.Timer) *SessionPublishGate {
-	return &SessionPublishGate{now: now, enabled: enabled, after: after}
-}
-
 func (g *SessionPublishGate) clock() time.Time {
 	if g != nil && g.now != nil {
 		return g.now()
@@ -628,26 +621,6 @@ func (g *SessionPublishGate) NoteArrival(machine string) {
 	g.mu.Lock()
 	if !g.stopped {
 		g.machineLocked(machine).arrivals++
-	}
-	g.mu.Unlock()
-}
-
-// Invalidate clears cached publish state for machine so the next publish runs immediately.
-func (g *SessionPublishGate) Invalidate(machine string) {
-	if g == nil || machine == "" {
-		return
-	}
-	g.mu.Lock()
-	if st := g.machines[machine]; st != nil {
-		if st.timer != nil {
-			if st.timer.Stop() {
-				g.runs.Done()
-			}
-			st.timer = nil
-		}
-		st.pendingFn = nil
-		st.hasDigest = false
-		st.lastPublishAt = time.Time{}
 	}
 	g.mu.Unlock()
 }
@@ -750,63 +723,6 @@ func (g *SessionPublishGate) TrySchedule(machine string, digest uint64, hasStruc
 	return false
 }
 
-// Schedule runs publish immediately for explicit calls, structural/state changes, or
-// once the coalesce window has elapsed; rapid pure-streaming node updates within the
-// coalesce window share one trailing publish timer.
-func (g *SessionPublishGate) Schedule(machine string, digest uint64, hasStructuralSnapshot bool, pressured bool, runCtx context.Context, publish func()) {
-	if publish == nil {
-		return
-	}
-	if g.TrySchedule(machine, digest, hasStructuralSnapshot, pressured, runCtx, publish) {
-		publish()
-	}
-}
-
-var sessionPublishGates sync.Map // *sync.Mutex -> *SessionPublishGate
-
-func sessionPublishGateFor(key *sync.Mutex) *SessionPublishGate {
-	if v, ok := sessionPublishGates.Load(key); ok {
-		return v.(*SessionPublishGate)
-	}
-	gate := &SessionPublishGate{}
-	actual, _ := sessionPublishGates.LoadOrStore(key, gate)
-	return actual.(*SessionPublishGate)
-}
-
-// NoteSessionListArrival marks a raw node list update for key/machine.
-func NoteSessionListArrival(key *sync.Mutex, machine string) {
-	if key != nil && BGThrottleEnabled() {
-		sessionPublishGateFor(key).NoteArrival(machine)
-	}
-}
-
-// InvalidateSessionPublish forces immediate publication for key/machine on the next call.
-func InvalidateSessionPublish(key *sync.Mutex, machine string) {
-	if key != nil {
-		sessionPublishGateFor(key).Invalidate(machine)
-	}
-}
-
-// StopSessionPublish cancels pending coalesced publish timers and clears state for key.
-func StopSessionPublish(key *sync.Mutex) {
-	if key == nil {
-		return
-	}
-	if v, ok := sessionPublishGates.LoadAndDelete(key); ok {
-		v.(*SessionPublishGate).Stop()
-	}
-}
-
-// ScheduleSessionPublish runs publish immediately or coalesces streaming bursts for key/machine.
-func ScheduleSessionPublish(key *sync.Mutex, machine string, digest uint64, hasStructuralSnapshot bool, store any, runCtx context.Context, publish func()) {
-	if key == nil || !BGThrottleEnabled() {
-		publish()
-		return
-	}
-	g := sessionPublishGateFor(key)
-	g.Schedule(machine, digest, hasStructuralSnapshot, g.pressure.sample(store), runCtx, publish)
-}
-
 // DigestBuilder accumulates an order-independent structural signature for a session map
 // combined with ambient publish counters, with zero heap allocations.
 type DigestBuilder struct {
@@ -859,49 +775,6 @@ func DigestSessionMap[P any](
 		fold(&d, id, p)
 	}
 	return d.Finish(connNano, archiveMark, todosGen, interactions, held)
-}
-
-// TryLockedSessionPublish snapshots prev under mu, computes its structural digest,
-// releases mu, and reports whether the caller should publish now or let onTrailing run later.
-func TryLockedSessionPublish[P any](
-	mu *sync.Mutex,
-	machine string,
-	prev func() (map[string]P, int64, int),
-	archiveMark, todosGen uint64,
-	store any,
-	runCtx context.Context,
-	fold func(*DigestBuilder, string, P),
-	onTrailing func(),
-) bool {
-	if mu == nil || !BGThrottleEnabled() {
-		return true
-	}
-	mu.Lock()
-	rows, connNano, held := prev()
-	digest := DigestSessionMap(rows, connNano, archiveMark, todosGen, 0, held, fold)
-	mu.Unlock()
-	g := sessionPublishGateFor(mu)
-	return g.TrySchedule(machine, digest, true, g.pressure.sample(store), runCtx, onTrailing)
-}
-
-// ScheduleLockedSessionPublish snapshots prev under mu, computes its structural digest,
-// releases mu, and schedules publish through the per-service coalescing gate.
-func ScheduleLockedSessionPublish[P any](
-	mu *sync.Mutex,
-	machine string,
-	prev func() (map[string]P, int64, int),
-	archiveMark, todosGen uint64,
-	store any,
-	runCtx context.Context,
-	fold func(*DigestBuilder, string, P),
-	publish func(),
-) {
-	if publish == nil {
-		return
-	}
-	if TryLockedSessionPublish(mu, machine, prev, archiveMark, todosGen, store, runCtx, fold, publish) {
-		publish()
-	}
 }
 
 // PackBoolFlags packs up to 64 booleans into a compact bitmask for DigestBuilder.

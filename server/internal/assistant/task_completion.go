@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"slices"
 	"time"
 
@@ -248,7 +250,7 @@ func (s *Service) resumedReview(ctx context.Context, t Todo) (stillStopped func(
 	},
 		func(i int) (string, string) { return active[i].MachineID, active[i].SessionID },
 		s.sessionsMutedWithCompleteness, s.readNodeSession, s.machineFresh, s.machineProofEpoch, s.queuedFor, func(c proto.Session) bool {
-			return limitTakenUp(c, time.Now()) || transientRateLimited(c) || s.endHeld(ctx, c.MachineID, c.SessionID)
+			return limitwait.LimitTakenUp(c, time.Now()) || models.TransientRateLimited(c) || s.endHeld(ctx, c.MachineID, c.SessionID)
 		})
 	if check == nil {
 		if roundRefused {
@@ -303,7 +305,7 @@ func (s *Service) resumedAcceptError(ctx context.Context, t Todo) error {
 		a := active[i]
 		return a.MachineID, a.SessionID, a.Title, !s.machineFresh(a.MachineID) || lists[a.MachineID].err != nil
 	}, func(c proto.Session) (bool, bool, bool) {
-		return s.taskAgentSettledIn(t, cur, c), limitTakenUp(c, now), transientRateLimited(c)
+		return s.taskAgentSettledIn(t, cur, c), limitwait.LimitTakenUp(c, now), models.TransientRateLimited(c)
 	})
 }
 

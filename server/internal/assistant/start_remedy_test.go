@@ -391,7 +391,7 @@ func TestSideSupervisorRetriesItsFailedStart(t *testing.T) {
 	// The manager's own device layer answers for these sessions and reads "assistant conversation" from the working
 	// directory, as it does for real ones: without it side1 is a listed session that is not an assistant conversation,
 	// and its digests wait for a handover (sideDigestWaits).
-	server, ok := s.fleetMachine("server")
+	server, ok := s.fleetMachineByID("server", false)
 	if !ok {
 		t.Fatal("the hub machine is not in the device layer")
 	}

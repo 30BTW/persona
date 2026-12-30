@@ -4,6 +4,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -350,22 +351,24 @@ func mergeReviewerSets(todoReviewers, reviewKeys map[[2]string]bool) (map[[2]str
 	return all, byMac
 }
 
-// AddHeldRows keeps held messages reachable when their Agent is absent from a complete node list.
-// Caller holds the mutex protecting heldRows.
-func AddHeldRows(heldRows *map[string]map[string]proto.Session, machine string, list []proto.Session,
-	held map[string][]proto.UndeliveredMessage, snapshot func(proto.Session) proto.Session) []proto.Session {
+// AddHeldRows keeps held messages reachable when their Agent is absent from a complete node list. Real listed rows
+// always win; the cache keeps independent snapshots and a missing row is recreated from the cache or as offline.
+func (l *SessionList) AddHeldRows(machine string, list []proto.Session,
+	held map[string][]proto.UndeliveredMessage) []proto.Session {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if len(held) == 0 {
-		delete(*heldRows, machine)
+		delete(l.heldRows, machine)
 		return list
 	}
-	previous := (*heldRows)[machine]
+	previous := l.heldRows[machine]
 	next := make(map[string]proto.Session, len(held))
 	listed := make(map[string]bool, len(list))
 	for i := range list {
 		sid := list[i].SessionID
 		listed[sid] = true
 		if len(held[sid]) > 0 {
-			next[sid] = snapshot(list[i])
+			next[sid] = archiveread.Snapshot(list[i])
 		}
 	}
 	missing := make([]string, 0, len(held))
@@ -378,18 +381,18 @@ func AddHeldRows(heldRows *map[string]map[string]proto.Session, machine string, 
 	for _, sid := range missing {
 		if row, ok := previous[sid]; ok {
 			next[sid] = row
-			list = append(list, snapshot(row))
+			list = append(list, archiveread.Snapshot(row))
 		} else {
 			list = append(list, proto.Session{MachineID: machine, SessionID: sid, Status: proto.StatusOffline})
 		}
 	}
 	if len(next) == 0 {
-		delete(*heldRows, machine)
+		delete(l.heldRows, machine)
 	} else {
-		if *heldRows == nil {
-			*heldRows = map[string]map[string]proto.Session{}
+		if l.heldRows == nil {
+			l.heldRows = map[string]map[string]proto.Session{}
 		}
-		(*heldRows)[machine] = next
+		l.heldRows[machine] = next
 	}
 	return list
 }

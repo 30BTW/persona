@@ -39,7 +39,7 @@ func (s *Service) callerSpaceSession(ctx context.Context, machine, session strin
 	if p, ok := ctx.Value(callerSpaceSnapshotKey{}).(callerSpaceSnapshot); ok && p.session == session && s.sameMachine(machine, p.machine) {
 		return p.row, p.known
 	}
-	if m, ok := s.fleetMachine(machine); ok {
+	if m, ok := s.fleetMachineByID(machine, false); ok {
 		row, found, err := s.fleetSessionRow(ctx, m, session)
 		if err != nil || !found || !s.sessionHiddenByHubDeletion(m.ID, row) {
 			row.LogicalPlaceholder = false // as in the answer session.get encodes

@@ -227,7 +227,7 @@ func (h originHost) FirstMessage(ctx context.Context, machine, id string) (text 
 // isAssistantRow: c runs in one of this manager's assistant directories (the hub's Assistant flag on a
 // decorated list; the node's own lists only have the directory), or a meeting room (#6048).
 func (s *Service) isAssistantRow(c proto.Session) bool {
-	return !c.IsAgentIntroduced() && (c.Assistant || c.PaneID == "" && c.Cwd != "" && (identity.IsAssistantDirOf(c.Cwd, s.id) || isMeetingRoomCwd(c.Cwd) || c.Origin == OriginMeeting))
+	return !c.IsAgentIntroduced() && (c.Assistant || c.PaneID == "" && c.Cwd != "" && (identity.IsAssistantDirOf(c.Cwd, s.id) || sessionauth.IsMeetingRoomCwd(c.Cwd) || c.Origin == OriginMeeting))
 }
 
 // BackfillResult is what one backfill did.
@@ -259,7 +259,7 @@ func (s *Service) originRoutes() {
 			return
 		}
 		if in.Redo && s.fleetOn() {
-			if fm, ok := s.fleetMachine(machine); ok {
+			if fm, ok := s.fleetMachineByID(machine, false); ok {
 				list = conversationhistory.MergeMissingSessions(list, s.assistantSessions(ctx, fm))
 			}
 		}

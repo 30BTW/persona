@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"strings"
 	"time"
 
@@ -58,7 +59,7 @@ func (s *Service) taskCloseWorkSnapshot(t Todo, now time.Time) *taskCloseWork {
 			b.mu.Lock()
 			quote := b.ownerExcerpt[runtimeListID(a.MachineID, a.SessionID)]
 			b.mu.Unlock()
-			return &taskCloseWork{session: runtimeListID(a.MachineID, a.SessionID), title: fleetview.AgentTitle(sessionTitle(&c), 80), items: strings.Join(items, ", "), quote: quote,
+			return &taskCloseWork{session: runtimeListID(a.MachineID, a.SessionID), title: fleetview.AgentTitle(fleetlive.SessionTitle(&c), 80), items: strings.Join(items, ", "), quote: quote,
 				machine: a.MachineID, sessionID: a.SessionID, kinds: strings.Join(kinds, ","), wakeAt: wakeAt}
 		}
 	}

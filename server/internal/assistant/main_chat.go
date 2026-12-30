@@ -200,7 +200,7 @@ func (s *Service) confirmedMainMachine(ctx context.Context, v Settings) string {
 	}
 	if v.MainMachineID != "" {
 		if s.fleetOn() {
-			if m, ok := s.fleetMachine(v.MainMachineID); ok {
+			if m, ok := s.fleetMachineByID(v.MainMachineID, false); ok {
 				return m.ID
 			}
 		}

@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/db"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -422,13 +424,15 @@ func TestQuietTurnAfterARestart(t *testing.T) {
 // in English or Japanese).
 func TestQuietTurnPush(t *testing.T) {
 	stopped := i18n.T(i18n.Default, "assistant-tasks.stopped_turn")
-	head, text := doneAlert(i18n.Default, proto.Session{Title: "修登录", TurnError: stopped, TurnErrorKind: proto.TurnErrorStopped})
+	sess := proto.Session{Title: "修登录", TurnError: stopped, TurnErrorKind: proto.TurnErrorStopped}
+	head, text := donealert.In(i18n.Default, sess, spaceOf(sess) != "", replyAsk(sess), interruptedSummary, turnrecovery.CleanWorkerProcessExit(sess))
 	if head != "修登录" || text != stopped {
 		t.Fatalf("stopped: %q %q", head, text)
 	}
 	for _, l := range []i18n.Lang{i18n.Default, i18n.En, i18n.Ja} {
 		silent := silentTurnErrorIn(l)
-		head, text = doneAlert(l, proto.Session{Title: "修登录", TurnError: silent, TurnErrorKind: proto.TurnErrorNoOutput})
+		sess = proto.Session{Title: "修登录", TurnError: silent, TurnErrorKind: proto.TurnErrorNoOutput}
+		head, text = donealert.In(l, sess, spaceOf(sess) != "", replyAsk(sess), interruptedSummary, turnrecovery.CleanWorkerProcessExit(sess))
 		if !strings.HasPrefix(head, "⚠️") || text != silent {
 			t.Fatalf("no output in %s: %q %q", l, head, text)
 		}

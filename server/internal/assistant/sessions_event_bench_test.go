@@ -58,7 +58,8 @@ func TestSessionsChangedEventSource(t *testing.T) {
 		d.Sessions[0].MachineID != "elsewhere" || d.Sessions[1].MachineID != "elsewhere" {
 		t.Fatalf("decoded: %+v", d)
 	}
-	if got := ft.s.fleetPrevious("elsewhere"); len(got) != 2 || !hasKeys(got, "x1", "x2") {
+	got := ft.s.fleet.list.Previous("elsewhere")
+	if got.Len() != 2 || !got.Listed("x1") || !got.Listed("x2") {
 		t.Fatalf("decoded, kept: %+v", got)
 	}
 	ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Title: "kept"}})
@@ -67,18 +68,10 @@ func TestSessionsChangedEventSource(t *testing.T) {
 		d.Sessions[0].MachineID != "mac" {
 		t.Fatalf("the devices' list: %+v", d)
 	}
-	if got := ft.s.fleetPrevious("mac"); len(got) != 1 || !hasKeys(got, "s1") {
+	got = ft.s.fleet.list.Previous("mac")
+	if got.Len() != 1 || !got.Listed("s1") {
 		t.Fatalf("the devices' list, kept: %+v", got)
 	}
-}
-
-func hasKeys[V any](m map[string]V, keys ...string) bool {
-	for _, k := range keys {
-		if _, ok := m[k]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 // Of the decorated list told last, the manager keeps only the rows the reply reminders read: none when nobody waits

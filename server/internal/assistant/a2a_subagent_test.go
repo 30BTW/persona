@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -590,7 +591,7 @@ func archivedSubagentCacheFixture(tb testing.TB, liveCount, listedArchCount, tai
 		}
 		rows = append(rows, sess)
 		records[runtimeListID("mac", sess.SessionID)] = agentArchive{
-			Session: archiveSnapshot(sess), Archived: true, ChangedAt: at.Add(time.Hour),
+			Session: archiveread.Snapshot(sess), Archived: true, ChangedAt: at.Add(time.Hour),
 		}
 	}
 	for i := range tailArchCount {
@@ -599,7 +600,7 @@ func archivedSubagentCacheFixture(tb testing.TB, liveCount, listedArchCount, tai
 			Agent: "codex", Cwd: "/code/app", Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: at.Add(-48 * time.Hour),
 		}
 		records[runtimeListID("mac", sess.SessionID)] = agentArchive{
-			Session: archiveSnapshot(sess), Archived: true, ChangedAt: at.Add(-24 * time.Hour),
+			Session: archiveread.Snapshot(sess), Archived: true, ChangedAt: at.Add(-24 * time.Hour),
 		}
 	}
 	restoredSess := proto.Session{
@@ -607,7 +608,7 @@ func archivedSubagentCacheFixture(tb testing.TB, liveCount, listedArchCount, tai
 		Agent: "codex", Cwd: "/code/app", Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: at.Add(-24 * time.Hour),
 	}
 	records[runtimeListID("mac", restoredSess.SessionID)] = agentArchive{
-		Session: archiveSnapshot(restoredSess), Archived: false, ChangedAt: at.Add(-12 * time.Hour),
+		Session: archiveread.Snapshot(restoredSess), Archived: false, ChangedAt: at.Add(-12 * time.Hour),
 	}
 	if err := st.PutSetting(ctx, agentArchivesKey, records); err != nil {
 		tb.Fatal(err)
@@ -649,7 +650,7 @@ func TestSubagentCheckedRetainsArchivedAcrossPublishAndRefresh(t *testing.T) {
 	crossArch.SetSubagentProvenance("box", "task-cross-arch", proto.SubagentOriginA2A)
 	rows = append(rows, crossArch)
 	records[runtimeListID("mac", crossArch.SessionID)] = agentArchive{
-		Session: archiveSnapshot(crossArch), Archived: true, ChangedAt: crossArch.UpdatedAt.Add(time.Hour),
+		Session: archiveread.Snapshot(crossArch), Archived: true, ChangedAt: crossArch.UpdatedAt.Add(time.Hour),
 	}
 	if err := st.PutSetting(ctx, agentArchivesKey, records); err != nil {
 		t.Fatal(err)

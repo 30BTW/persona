@@ -206,9 +206,6 @@ func TestCancelDefersStoppingAndArchivingAgents(t *testing.T) {
 	s.taskActivity.mu.Lock()
 	s.taskActivity.times[runtimeListID("mac", row.SessionID)] = old
 	s.taskActivity.mu.Unlock()
-	s.fleet.mu.Lock()
-	s.fleet.seen[[2]string{"mac", row.SessionID}] = old
-	s.fleet.mu.Unlock()
 	row.Status, row.State, row.PendingInteractions = proto.StatusIdle, proto.StateIdle, 0
 	ft.d.setSessions("mac", []proto.Session{row})
 	s.closeDoneTaskAgents(ctx, taskCloseRefused{}, doneSeen{{"mac", row.SessionID}: {done: old, running: old}})

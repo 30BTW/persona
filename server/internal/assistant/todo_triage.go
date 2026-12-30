@@ -63,7 +63,7 @@ const (
 	triageShelveAfter = 48 * time.Hour
 	// triageJustDoneFor: a concern's fresh report is Just finished for this long unless seen; earlier, Done.
 	triageJustDoneFor = 24 * time.Hour
-	// triageLimitGrace: how long past its reset a usage-limit wait still counts (limitResumeGrace, the web's GRACE_MS).
+	// triageLimitGrace: how long past its reset a usage-limit wait still counts (limitwait.LimitResumeGrace, the web's GRACE_MS).
 	triageLimitGrace = 10 * time.Minute
 )
 

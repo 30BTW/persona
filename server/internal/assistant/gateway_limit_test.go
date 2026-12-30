@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -13,7 +14,7 @@ func TestGatewayLimitsUseExistingContinuation(t *testing.T) {
 	// Use a dated reset so this test remains independent of the wall clock's hour.
 	reset := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute)
 	quota := apiErrorTurn("s1", "API Error: Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at "+reset.Format("2006-01-02 15:04")+" UTC (in 2h)")
-	decorateLimit(&quota) // older nodes can supply the error without its kind/reset
+	limitwait.DecorateLimit(&quota) // older nodes can supply the error without its kind/reset
 	if quota.TurnErrorKind != proto.TurnErrorUsageLimit || quota.TurnErrorResetsAt == nil || !quota.TurnErrorResetsAt.Equal(reset) {
 		t.Fatalf("quota kind=%q reset=%v", quota.TurnErrorKind, quota.TurnErrorResetsAt)
 	}
@@ -34,7 +35,7 @@ func TestGatewayLimitsUseExistingContinuation(t *testing.T) {
 	}
 
 	capacity := apiErrorTurn("s2", "API Error: Request rejected (429) · upstream account capacity is temporarily unavailable")
-	decorateLimit(&capacity)
+	limitwait.DecorateLimit(&capacity)
 	w, _, _ := triageRules(capacity, time.UTC, "")
 	if capacity.TurnErrorKind != proto.TurnErrorTransient || capacity.TurnErrorResetsAt != nil || w == nil || w.On != proto.WaitTransient {
 		t.Fatalf("capacity kind=%q work=%+v", capacity.TurnErrorKind, w)

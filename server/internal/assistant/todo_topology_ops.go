@@ -285,7 +285,7 @@ func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeR
 		return empty, topologyBadRequestError{err: errors.New("source_id and target_id must differ")}
 	}
 
-	s.loadSeen(ctx)
+	s.fleet.list.LoadSeen(ctx, activityHost{s})
 	_ = s.loadTaskActivity(ctx)
 	var cancelChecked, staleChecked []TodoAgent
 	var cancelGone, staleGone bool

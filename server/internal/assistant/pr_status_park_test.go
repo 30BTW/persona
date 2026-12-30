@@ -36,7 +36,7 @@ func TestMaintenanceCompactionKeepsExternalPRPark(t *testing.T) {
 	row.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: started}
 	nodeListed(s, f, row)
 	drain := make(chan struct{})
-	s.inOrder(func() { close(drain) })
+	s.logicalHistory().InOrder(func() { close(drain) })
 	<-drain
 	if !workMark(s, task.ID).Equal(work) || todoNow(s, task.ID).Supervision.parking() == nil {
 		t.Fatal("compaction started task work or cleared the park")

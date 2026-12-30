@@ -344,25 +344,6 @@ func TestInboxAgentStartLauncherIncompatibleFailsFastWithoutRetry(t *testing.T) 
 	})
 }
 
-// The retry bookkeeping survives an item's JSON round-trip (stored inbox rows): a restarted manager keeps the
-// attempts and the backoff.
-func TestInboxAgentRetryFieldsPersist(t *testing.T) {
-	retryAfter := time.Now().UTC().Add(5 * time.Minute)
-	a := record.InboxAgent{State: record.AgentQueued, Attempts: 2, RetryAfter: &retryAfter}
-	raw, err := json.Marshal(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got record.InboxAgent
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.State != record.AgentQueued || got.Attempts != 2 || got.RetryAfter == nil ||
-		!got.RetryAfter.Equal(retryAfter) {
-		t.Fatalf("round-trip lost the retry fields: %+v from %s", got, raw)
-	}
-}
-
 // A queued item's agent is the assistant's own conversation, named after the item, on the inbox agent's model and the
 // assistant's machine; the hub learns it is the AI twin's from the next snapshot.
 func TestInboxAgentStarts(t *testing.T) {

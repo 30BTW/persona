@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"slices"
 	"strings"
 	"sync"
@@ -127,7 +128,7 @@ func (s *Service) NodeConnected(ctx context.Context, machine string) {
 		go s.schedule().ReconcileMachineRuns(ctx, machine)
 		if at := s.models().DeviceConnectedAt(machine); !at.IsZero() && s.todosLoaded() {
 			// Use the initial session event if it arrived; reconnect also wakes the sender when it did not.
-			s.inOrder(func() { s.syncTodoTokens(machine, at, nil) })
+			s.logicalHistory().InOrder(func() { s.syncTodoTokens(machine, at, nil) })
 		}
 	}
 	s.nodeConnectedAt(ctx, machine, time.Now())
@@ -564,7 +565,7 @@ func (s *Service) releaseCoveredNodeAgents(ctx context.Context, t Todo, items []
 func activeTodoAgents(t Todo) []TodoAgent { return activeUnsupersededAgents(t, nil) }
 
 func sessionResumableAfterOutage(c proto.Session) bool {
-	return taskapp.SessionResumableAfterOutage(c, archiveread.SessionClosed(c), upstreamInvalidArgument(c))
+	return taskapp.SessionResumableAfterOutage(c, archiveread.SessionClosed(c), models.UpstreamInvalidArgument(c))
 }
 
 func recoveryEventHeader(ev nodeRecoveryEvent, outageMin int) string {

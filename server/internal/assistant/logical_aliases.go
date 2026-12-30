@@ -67,7 +67,7 @@ func (s *Service) listsAssistantSession(machine, sid string) bool {
 	if machine == "" || sid == "" || s.devs == nil {
 		return false
 	}
-	m, ok := s.fleetMachine(machine)
+	m, ok := s.fleetMachineByID(machine, false)
 	if !ok {
 		return false
 	}
@@ -93,7 +93,7 @@ func (s *Service) shadowedAssistantKeys(cfg Settings, machine string, rows []pro
 func (s *Service) historySession(ctx context.Context, machine, sid string) (proto.Session, bool) {
 	if s.devs != nil {
 		if c, ok := s.logicalHistory().PhysicalDevices().Session(machine, sid); ok {
-			if m, exists := s.fleetMachine(machine); exists {
+			if m, exists := s.fleetMachineByID(machine, false); exists {
 				c.Assistant = fleetIsAssistant(m, c)
 			}
 			return c, true
@@ -120,7 +120,7 @@ func (s *Service) historyEligible(ctx context.Context, machine, sid string) bool
 		return c.Assistant && c.PaneID == ""
 	}
 	if c, ok := s.durableHistory().Quiet(machine, sid); ok { // its machine lists it no more: judged as a listed one
-		m, known := s.fleetMachine(machine)
+		m, known := s.fleetMachineByID(machine, false)
 		return c.PaneID == "" && (known && fleetIsAssistant(m, c) || !known && c.Assistant)
 	}
 	return sid == cfg.Main && machine == cfg.mainRouteMachine()

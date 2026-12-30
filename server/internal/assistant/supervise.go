@@ -775,7 +775,7 @@ func (s *Service) updateSupervisionGuardedWithClose(ctx context.Context, id stri
 	return s.updateSupervisionWithCloseBody(ctx, id, guard, change, closing, guards...)
 }
 func (s *Service) updateSupervisionWithCloseBody(ctx context.Context, id string, guard func(Todo) bool, change func(*Supervision) bool, closing *taskReviewClose, guards ...db.TodoSupervisionGuard) (Supervision, bool, error) {
-	s.loadSeen(ctx)
+	s.fleet.list.LoadSeen(ctx, activityHost{s})
 	_ = s.loadTaskActivity(ctx)
 	var progressEv taskapp.TerminalEvent
 	defer func() {

@@ -515,7 +515,7 @@ func TestU8ServiceCountsWriteFence(t *testing.T) {
 	gen := s.viewBook.Gen()
 	writes := s.revision.Writes()
 	s.todosCountedWith(gen, writes, assistantwire.TodoCounts{NeedsYou: 2}, todoProjection{}, nil, now)
-	kept, ok := u8Kept(s.fleet.live.counts.todos.kept())
+	kept, ok := u8Kept(s.fleet.live.counts.todos.tracker.Kept())
 	if !ok || kept.NeedsYou != 2 {
 		t.Fatalf("kept after first count = %+v (%v), want NeedsYou=2", kept, ok)
 	}
@@ -524,19 +524,19 @@ func TestU8ServiceCountsWriteFence(t *testing.T) {
 	s.revision.Changed()
 	newerWrites := s.revision.Writes()
 	s.todosCountedWith(gen+1, writes, assistantwire.TodoCounts{NeedsYou: 9}, todoProjection{}, nil, now)
-	kept, ok = u8Kept(s.fleet.live.counts.todos.kept())
+	kept, ok = u8Kept(s.fleet.live.counts.todos.tracker.Kept())
 	if !ok || kept.NeedsYou != 2 {
 		t.Fatalf("stale write revision overwrote newer counts: kept=%+v (%v), want NeedsYou=2", kept, ok)
 	}
 	// The current revision and a newer generation is accepted.
 	s.todosCountedWith(gen+1, newerWrites, assistantwire.TodoCounts{NeedsYou: 3}, todoProjection{}, nil, now)
-	kept, ok = u8Kept(s.fleet.live.counts.todos.kept())
+	kept, ok = u8Kept(s.fleet.live.counts.todos.tracker.Kept())
 	if !ok || kept.NeedsYou != 3 {
 		t.Fatalf("fresh write revision was rejected: kept=%+v (%v), want NeedsYou=3", kept, ok)
 	}
 	// The same fence refuses a stale generation even at the current revision.
 	s.todosCountedWith(gen, newerWrites, assistantwire.TodoCounts{NeedsYou: 8}, todoProjection{}, nil, now)
-	kept, ok = u8Kept(s.fleet.live.counts.todos.kept())
+	kept, ok = u8Kept(s.fleet.live.counts.todos.tracker.Kept())
 	if !ok || kept.NeedsYou != 3 {
 		t.Fatalf("stale generation overwrote newer counts: kept=%+v (%v), want NeedsYou=3", kept, ok)
 	}

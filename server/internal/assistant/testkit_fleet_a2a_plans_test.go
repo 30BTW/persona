@@ -1129,7 +1129,7 @@ func agentRow(id, launcher, status string) proto.Session {
 func waitFleetOrder(t *testing.T, s *Service) {
 	t.Helper()
 	done := make(chan struct{})
-	s.inOrder(func() { close(done) })
+	s.logicalHistory().InOrder(func() { close(done) })
 	recvWithin(t, done, 5*time.Second, "fleet event queue did not drain")
 }
 

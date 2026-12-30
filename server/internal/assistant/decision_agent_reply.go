@@ -390,7 +390,7 @@ func (s *Service) agentDecisionPrompt(machine, session string, p map[string]any)
 				go func() {
 					select {
 					case <-time.After(hookPromptRetry):
-						s.inOrder(settle)
+						s.logicalHistory().InOrder(settle)
 					case <-s.runCtx().Done():
 					}
 				}()
@@ -402,7 +402,7 @@ func (s *Service) agentDecisionPrompt(machine, session string, p map[string]any)
 		}
 		s.holdForLine(r, at)
 	}
-	s.inOrder(settle)
+	s.logicalHistory().InOrder(settle)
 }
 
 var promptHoldFor = ownerwords.PromptHoldFor // how long a prompt waits for its line (var for tests)
@@ -417,7 +417,7 @@ func (s *Service) holdForLine(r SessionRef, at time.Time) {
 		return
 	}
 	s.supervisorSettles.prompts.Hold(r.MachineID, r.SessionID, todo, at, time.Now(), promptHoldFor, func(text string) {
-		s.inOrder(func() { s.agentDecisionSpoke(context.Background(), r, at, text) })
+		s.logicalHistory().InOrder(func() { s.agentDecisionSpoke(context.Background(), r, at, text) })
 	})
 }
 

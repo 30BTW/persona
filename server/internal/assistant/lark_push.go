@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"strings"
 	"time"
 
@@ -153,7 +154,7 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 	layer.Mirror(ctx, to, lang, mt)
 }
 func (s *Service) taskDigestTier(ctx context.Context, sess proto.Session, answer string) feishutier.Decision {
-	failed, blocked := doneAlertState(sess)
+	failed, blocked := donealert.State(sess, replyAsk(sess), turnrecovery.CleanWorkerProcessExit(sess))
 	return feishutier.Classify(feishutier.WithEnabled(feishutier.Enabled(ctx, s.store())), feishutier.WithFailed(failed || schedule.CutOff(answer)), feishutier.WithBlocked(blocked), feishutier.WithAwaitingReply(sess.AwaitsReply), feishutier.WithAsk(sess.AwaitsReply))
 }
 
@@ -195,7 +196,7 @@ func (s *Service) feishuAgentDone(machine string, sess proto.Session, head, text
 		if tab := sess.DisplayTabName(preferTab); tab != "" {
 			head = strings.Replace(head, donealert.Title(sess), clip(oneLine(tab), 70), 1)
 		}
-		failed, blocked := doneAlertState(sess)
+		failed, blocked := donealert.State(sess, replyAsk(sess), turnrecovery.CleanWorkerProcessExit(sess))
 		var storyText, taskLink string
 		if task, found := s.taskOf(ctx, s.canonical(machine), session); found {
 			story := taskWorkspaceOf(s).TaskStoryNotice(ctx, journeyTodo{t: s.withBrief(task)})

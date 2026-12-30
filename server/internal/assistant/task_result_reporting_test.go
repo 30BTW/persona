@@ -83,10 +83,10 @@ func TestTaskResultPassiveEventsDoNotExtendOwnerInputProtection(t *testing.T) {
 	clock.advance(taskUserIdle - time.Minute)
 	setTaskViewer(t, s, "box", "s1", true)
 	s.markSeen(ctx, "box", "s1")
-	seen := s.seenAt("box", "s1")
+	seen := s.fleet.list.SeenAt("box", "s1")
 	clock.advance(time.Second)
 	setTaskViewer(t, s, "box", "s1", false)
-	if seen.IsZero() || s.seenAt("box", "s1") != seen {
+	if seen.IsZero() || s.fleet.list.SeenAt("box", "s1") != seen {
 		t.Fatal("leaving changed the read receipt")
 	}
 	if err := s.taskCloseActivityError(ctx, todo, spokenAt.Add(taskUserIdle-time.Second)); err == nil {

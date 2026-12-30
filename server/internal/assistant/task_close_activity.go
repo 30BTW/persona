@@ -261,15 +261,11 @@ func (s *Service) sessionActivitySnapshotReason(machine, session string, now tim
 // page alone is not a reason; a recent owner message still is (taskCloseExempt.viewers).
 func (s *Service) sessionActivitySnapshotReasonExcept(machine, session string, now time.Time, untouched, ignoreViewers bool) string {
 	activity, activityLoaded := s.taskUserActivityAt(machine, session)
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	for _, ref := range s.fleet.clients.Viewing {
-		if !ignoreViewers && ref.MachineID == machine && ref.SessionID == session {
-			if untouched && activityLoaded && activity.IsZero() {
-				return "" // this is only a passive viewer; actual activity still wins
-			}
-			return fmt.Sprintf("the user is viewing Agent %s", short(session))
+	if !ignoreViewers && s.fleet.list.Viewing(machine, session) {
+		if untouched && activityLoaded && activity.IsZero() {
+			return "" // this is only a passive viewer; actual activity still wins
 		}
+		return fmt.Sprintf("the user is viewing Agent %s", short(session))
 	}
 	if !activityLoaded {
 		return activityUnknown

@@ -360,7 +360,7 @@ func TestTaskCompletionWaitsForTheAnswerAfterATool(t *testing.T) {
 			idle := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle,
 				LastText: "The first check passed", UpdatedAt: time.Now()}
 			f.setSessions("box", idle)
-			s.fleetKeepPrevious("box", []proto.Session{idle})
+			keepRows(s, "box", []proto.Session{idle})
 			f.setItems(proto.Item{Kind: proto.KindText, Role: "assistant", Text: "The first check passed"},
 				proto.Item{Kind: proto.KindToolUse, Role: "assistant", ToolName: "Bash", ToolUseID: "command"},
 				proto.Item{Kind: proto.KindToolResult, Role: "user", ToolUseID: "command", Text: "still verifying"})
@@ -374,7 +374,7 @@ func TestTaskCompletionWaitsForTheAnswerAfterATool(t *testing.T) {
 			final := idle
 			final.Status, final.LastText, final.UpdatedAt = finalStatus, "Delivery verified", time.Now()
 			f.setSessions("box", final)
-			s.setSessions("box", []proto.Session{final})
+			listRows(s, "box", []proto.Session{final})
 			waitFor(t, "completion after the final session update", func() bool {
 				c := todoNow(s, todo.ID).Check
 				return c != nil && c.Verdict == verdictDone
@@ -397,7 +397,7 @@ func TestTaskCompletionReconcilesAnAnswerArrivingDuringTheRead(t *testing.T) {
 	s.taskWorking(ctx, "box", "s1", startRow{})
 	idle := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle, Rev: 1}
 	f.setSessions("box", idle)
-	s.fleetKeepPrevious("box", []proto.Session{idle})
+	keepRows(s, "box", []proto.Session{idle})
 	f.setItems(proto.Item{Kind: proto.KindText, Role: "assistant", Text: "Checking"},
 		proto.Item{Kind: proto.KindToolResult, Role: "user", ToolUseID: "command", Text: "Tool output"})
 	f.hookReads(receiptHooks{after: func(read int) {
@@ -410,7 +410,7 @@ func TestTaskCompletionReconcilesAnAnswerArrivingDuringTheRead(t *testing.T) {
 		final := idle
 		final.Status, final.Rev = proto.StatusDone, 2
 		f.setSessions("box", final)
-		s.setSessions("box", []proto.Session{final})
+		listRows(s, "box", []proto.Session{final})
 	}})
 	s.taskTurnEnded(ctx, "box", "s1")
 	waitFor(t, "completion without another session update", func() bool {
@@ -475,7 +475,7 @@ func TestCancelledTaskSettledAgentDoesNotIssueDoneReceipt(t *testing.T) {
 	idle := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusDone,
 		LastText: "Done with work", UpdatedAt: time.Now()}
 	f.setSessions("box", idle)
-	s.fleetKeepPrevious("box", []proto.Session{idle})
+	keepRows(s, "box", []proto.Session{idle})
 	f.setItems(proto.Item{Kind: proto.KindText, Role: "assistant", Text: "Done with work"},
 		proto.Item{Kind: "turn_duration", Role: "system"})
 
@@ -522,7 +522,7 @@ func TestReassignedAbortedAgentSettledDoesNotCompleteTask(t *testing.T) {
 	idle1 := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusDone,
 		LastText: "Old agent finished", UpdatedAt: time.Now()}
 	f.setSessions("box", idle1)
-	s.fleetKeepPrevious("box", []proto.Session{idle1})
+	keepRows(s, "box", []proto.Session{idle1})
 	f.setItems(proto.Item{Kind: proto.KindText, Role: "assistant", Text: "Old agent finished"},
 		proto.Item{Kind: "turn_duration", Role: "system"})
 
@@ -541,7 +541,7 @@ func TestReassignedAbortedAgentSettledDoesNotCompleteTask(t *testing.T) {
 	idle2 := proto.Session{MachineID: "box", SessionID: "s2", Status: proto.StatusDone,
 		LastText: "New agent really finished", UpdatedAt: time.Now()}
 	f.setSessions("box", idle2)
-	s.fleetKeepPrevious("box", []proto.Session{idle2})
+	keepRows(s, "box", []proto.Session{idle2})
 	f.setItems(proto.Item{Kind: proto.KindText, Role: "assistant", Text: "New agent really finished"},
 		proto.Item{Kind: "turn_duration", Role: "system"})
 

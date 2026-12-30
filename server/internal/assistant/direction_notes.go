@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"maps"
 	"net/http"
 	"slices"
@@ -209,7 +210,7 @@ func (s *Service) directionRolesChanged(ctx context.Context, before, after []str
 }
 
 func leadIdle(c proto.Session, known bool) bool {
-	return convpins.LeadIdle(c, known, backgroundRunning(c))
+	return convpins.LeadIdle(c, known, todoruntime.BackgroundRunning(c))
 }
 
 // directionContext is the block a new Agent gets for the directions its work belongs to: the direction of lead (the

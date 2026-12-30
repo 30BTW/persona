@@ -308,7 +308,7 @@ func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapsh
 		s.viewBook.Differ(s)
 	}
 	if p.taskListErr == nil && writes == s.revision.Writes() && gen == s.viewBook.Gen() {
-		s.todosCounted(gen, writes, p, list)
+		s.todosCountedWith(gen, writes, p.counts(), p, list, s.viewBook.Now())
 	}
 	return todoListSnapshot{rows: list, projection: p, settings: cfg}, nil
 }

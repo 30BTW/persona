@@ -28,14 +28,14 @@ func TestAssistantViewSelectsBeforeDecorating(t *testing.T) {
 		"archived": {Title: "Archived conversation", Archived: true},
 	}
 	key := [2]string{"box", "coding"}
-	s.fleet.hooked = map[[2]string]bool{key: true}
+	s.fleet.list.NoteHook(key[0], key[1])
 	// Publish first so both kinds of reads use the same authoritative times.
 	s.publishListAtArchiveMark("box")
 	full, err := s.sessions(context.Background(), "box")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mark, _ := s.fleet.stateMarks.Get(key[0], key[1])
+	mark, _ := s.fleet.list.Published(key[0], key[1])
 	for _, tc := range []struct {
 		space    string
 		archived bool
@@ -54,7 +54,7 @@ func TestAssistantViewSelectsBeforeDecorating(t *testing.T) {
 		if string(gotJSON) != string(wantJSON) || len(got) != tc.count {
 			t.Fatalf("space=%q archived=%v: got %s, want %s", tc.space, tc.archived, gotJSON, wantJSON)
 		}
-		if got, _ := s.fleet.stateMarks.Get(key[0], key[1]); !reflect.DeepEqual(got, mark) || !s.fleet.hooked[key] {
+		if got, _ := s.fleet.list.Published(key[0], key[1]); !reflect.DeepEqual(got, mark) || !s.fleet.list.HasHooks(key[0], proto.Session{SessionID: key[1]}) {
 			t.Fatal("a Persona-only read removed a coding session's state or hook flag")
 		}
 	}
@@ -146,7 +146,7 @@ func TestSeedStartupBookSessionViews(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	m, _ := ft.s.fleetMachine("mac")
+	m, _ := ft.s.fleetMachineByID("mac", false)
 	ft.d.setSessions("mac", []proto.Session{{SessionID: "chat", Cwd: m.AssistantCwd(), Title: "Node title"}})
 	rows := ft.s.viewConversations(withRequestDevices(ctx, Device{ID: "mac"}), Settings{MachineID: "mac"}, false, "")
 	if got := ft.s.fleet.rep.sessions["chat"]; got.Title != "Saved title" || got.Origin != conversationhistory.OriginTask || got.OriginRef != "task-1" {

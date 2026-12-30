@@ -25,7 +25,7 @@ import (
 
 // quietSlack is how much later than the verdict's a row's time may be and still be the same turn, where the node gives
 // no Rev: its lists can carry a later UpdatedAt for a transcript that did not change (lookOf, task_turns.go), as
-// agentState allows for.
+// fleetstate.AgentState allows for.
 const quietSlack = 2 * time.Second
 
 // stopCounts is how long after Persona's Stop the interrupted turn's end may be heard and still be taken as the Stop's.

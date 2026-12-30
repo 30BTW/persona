@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -21,21 +22,21 @@ func TestImageLimitTurnErrorCodeAndContinueSuppression(t *testing.T) {
 		"API Error: 400 At least one of the image dimensions exceed max allowed size for many-image requests: 2000 pixels",
 	}
 	for _, text := range samples {
-		if got := turnErrorCode(text); got != proto.TurnErrorImagesTooLarge {
-			t.Errorf("turnErrorCode(%q) = %q, want %q", text, got, proto.TurnErrorImagesTooLarge)
+		if got := models.TurnErrorCode(text); got != proto.TurnErrorImagesTooLarge {
+			t.Errorf("models.TurnErrorCode(%q) = %q, want %q", text, got, proto.TurnErrorImagesTooLarge)
 		}
 		// Even a generic transient kind from a runtime must not auto-continue an image-limit failure.
 		sess := apiErrorTurn("s1", text)
 		sess.TurnErrorKind = proto.TurnErrorTransient
-		if turnErrorTransient(sess) {
-			t.Errorf("turnErrorTransient(%q) = true, want false", text)
+		if models.TurnErrorTransient(sess) {
+			t.Errorf("models.TurnErrorTransient(%q) = true, want false", text)
 		}
 		w, by, skip := triageRules(apiErrorTurn("s1", text), time.UTC, i18n.En)
 		if skip || w == nil || w.Phase != proto.WorkBlocked || w.On != proto.WaitUser || by != "rule" {
 			t.Errorf("triageRules(%q) = %+v %q %v, want blocked/user by rule", text, w, by, skip)
 		}
 	}
-	if !userTurnError(proto.TurnErrorImagesTooLarge) {
+	if !models.UserTurnError(proto.TurnErrorImagesTooLarge) {
 		t.Error("images_too_large must be a user turn error")
 	}
 

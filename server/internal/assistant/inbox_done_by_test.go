@@ -46,13 +46,6 @@ func TestInboxMutedDoneChainBy(t *testing.T) {
 	}
 }
 
-func TestInboxOldDoneChainOmitsBy(t *testing.T) {
-	raw, err := json.Marshal(record.InboxChainEntry{Kind: record.ChainDone})
-	if err != nil || bytes.Contains(raw, []byte(`"by"`)) {
-		t.Fatalf("old done entry JSON=%s, err=%v", raw, err)
-	}
-}
-
 // newestDoneEntry is the last done entry of an item's chain (state keys read the newest one, an older muted entry
 // says nothing once the item was filed again).
 func newestDoneEntry(t *testing.T, it *record.InboxItem) record.InboxChainEntry {

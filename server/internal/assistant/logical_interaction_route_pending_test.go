@@ -53,7 +53,7 @@ func logicalAssistantFixture(t *testing.T) (*fleetTest, *logicalRouteMemStore) {
 		Cwd:       "/home/u/.persona/assistant",
 		Status:    proto.StatusWorking,
 	}})
-	ft.s.setSessions("mac", func() []proto.Session {
+	listRows(ft.s, "mac", func() []proto.Session {
 		list, _ := ft.s.devs.Sessions("mac")
 		return list
 	}())

@@ -34,7 +34,7 @@ func TestPersonalTodoHandoffOffers(t *testing.T) {
 	d := newFleetDevs()
 	d.add("server", "Studio")
 	e.s.devs = d
-	m, _ := e.s.fleetMachine("server")
+	m, _ := e.s.fleetMachineByID("server", false)
 	now := time.Now().UTC()
 	rows := []proto.Session{
 		{SessionID: "live-agent", Title: "Compare options", Status: proto.StatusWorking, UpdatedAt: now},

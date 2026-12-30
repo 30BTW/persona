@@ -152,7 +152,7 @@ func TestTodosV2DispatchDefaultsAutoSeenEndToEnd(t *testing.T) {
 	if out, err := s.toolTaskReview(ctx, "lead0001", reviewPayload); err != nil {
 		t.Fatalf("toolTaskReview: err=%v out=%s", err, out)
 	}
-	if afterAccept, _ := s.todoNow(td.ID); afterAccept.DoneAt == nil || afterAccept.SeenAt == nil || afterAccept.AutoSeenUndone || s.seenAt("box", "auto_e2e_w1").IsZero() {
+	if afterAccept, _ := s.todoNow(td.ID); afterAccept.DoneAt == nil || afterAccept.SeenAt == nil || afterAccept.AutoSeenUndone || s.fleet.list.SeenAt("box", "auto_e2e_w1").IsZero() {
 		t.Fatalf("expected auto-seen after leader review accept: %+v", afterAccept)
 	}
 	if wUndo := doTodoHTTP(s, http.MethodDelete, "/api/v1/todos/"+td.ID+"/seen", ""); wUndo.Code != http.StatusOK {

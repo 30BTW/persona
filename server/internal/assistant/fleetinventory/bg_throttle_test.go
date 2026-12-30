@@ -155,26 +155,34 @@ func TestSessionPublishGateCoalescingAndImmediateEdges(t *testing.T) {
 	enabled := true
 	var pendingFire func()
 	var pendingDelay time.Duration
-	g := NewSessionPublishGate(
-		func() time.Time { return now },
-		func() bool { return enabled },
-		func(d time.Duration, fn func()) *time.Timer {
+	g := &SessionPublishGate{
+		now:     func() time.Time { return now },
+		enabled: func() bool { return enabled },
+		after: func(d time.Duration, fn func()) *time.Timer {
 			pendingDelay = d
 			pendingFire = fn
 			return time.NewTimer(time.Hour)
 		},
-	)
+	}
 	defer g.Stop()
 
 	var published atomic.Int32
 	pub := func() { published.Add(1) }
+	try := func(want bool, digest uint64) {
+		if got := g.TrySchedule("box", digest, true, false, context.Background(), pub); got != want {
+			t.Fatalf("TrySchedule = %v, want %v", got, want)
+		}
+		if want {
+			pub()
+		}
+	}
 
 	// First node list publishes immediately.
 	d1 := DigestSessionMap(map[string]string{"s1": "working"}, 100, 1, 1, 0, 0, func(b *DigestBuilder, id, st string) {
 		b.AddSession(id, st, "codex", "", "chunk-1", 0)
 	})
 	g.NoteArrival("box")
-	g.Schedule("box", d1, true, false, context.Background(), pub)
+	try(true, d1)
 	if published.Load() != 1 {
 		t.Fatalf("first publish = %d, want 1", published.Load())
 	}
@@ -189,7 +197,9 @@ func TestSessionPublishGateCoalescingAndImmediateEdges(t *testing.T) {
 			t.Fatalf("working lastText change altered structural digest")
 		}
 		g.NoteArrival("box")
-		g.Schedule("box", dTick, true, false, context.Background(), pub)
+		if g.TrySchedule("box", dTick, true, false, context.Background(), pub) {
+			t.Fatal("streaming tick must coalesce")
+		}
 	}
 	if published.Load() != 1 {
 		t.Fatalf("streaming ticks should coalesce, got %d publishes", published.Load())
@@ -203,7 +213,7 @@ func TestSessionPublishGateCoalescingAndImmediateEdges(t *testing.T) {
 		b.AddSession(id, st, "codex", "", "hi", 0)
 	})
 	g.NoteArrival("box")
-	g.Schedule("box", dNewSession, true, false, context.Background(), pub)
+	try(true, dNewSession)
 	if published.Load() != 2 {
 		t.Fatalf("new session/task should publish immediately, got %d", published.Load())
 	}
@@ -213,21 +223,21 @@ func TestSessionPublishGateCoalescingAndImmediateEdges(t *testing.T) {
 		b.AddSession(id, st, "codex", "", "final answer", 0)
 	})
 	g.NoteArrival("box")
-	g.Schedule("box", dDone, true, false, context.Background(), pub)
+	try(true, dDone)
 	if published.Load() != 3 {
 		t.Fatalf("status edge should publish immediately, got %d", published.Load())
 	}
 
 	// Explicit non-node call (e.g., conversation delete) publishes IMMEDIATELY even with identical digest.
-	g.Schedule("box", dDone, true, false, context.Background(), pub)
+	try(true, dDone)
 	if published.Load() != 4 {
 		t.Fatalf("explicit sessionsChanged should publish immediately, got %d", published.Load())
 	}
 
-	// Trailing timer fires once when streaming window completes.
+	// A new streaming arrival after the window arms one trailing timer; it does not publish now.
 	now = now.Add(100 * time.Millisecond)
 	g.NoteArrival("box")
-	g.Schedule("box", dDone, true, false, context.Background(), pub)
+	try(false, dDone)
 	if published.Load() != 4 {
 		t.Fatalf("expected deferred publish, got %d", published.Load())
 	}
@@ -278,7 +288,7 @@ func TestCachedDeletedByOriginWriteThrough(t *testing.T) {
 func TestTreeSessionsChangedSuppressesStreamingTicks(t *testing.T) {
 	t.Setenv(EnvDirectionTreeBGThrottle, "")
 	key := &sync.Mutex{}
-	defer ResetBGThrottle(key, nil)
+	defer ResetBGThrottle(key)
 
 	t0 := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
 	base := []proto.Session{{
@@ -361,7 +371,7 @@ func TestTreeSessionsChangedSuppressesStreamingTicks(t *testing.T) {
 func TestDirectionTreeHighPriorityBypassesStreamingStormBackoff(t *testing.T) {
 	t.Setenv(EnvDirectionTreeBGThrottle, "")
 	key := &sync.Mutex{}
-	defer ResetBGThrottle(key, nil)
+	defer ResetBGThrottle(key)
 
 	// Drive the session-only burst backoff all the way up to 15s.
 	g := directionTreeGateFor(key)
@@ -459,7 +469,7 @@ func TestPressureCacheAvoidsPerEventPoolStatsCalls(t *testing.T) {
 func TestPromoteDirectionTreeLockedDoesNotDoubleFireAfterFunc(t *testing.T) {
 	t.Setenv(EnvDirectionTreeBGThrottle, "")
 	key := &sync.Mutex{}
-	defer ResetBGThrottle(key, nil)
+	defer ResetBGThrottle(key)
 
 	// Record a long armedDelay so PromoteDirectionTreeLocked takes the shorten branch.
 	g := directionTreeGateFor(key)

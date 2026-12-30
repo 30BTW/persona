@@ -29,8 +29,8 @@ func TestReadinessMainLocalParityAndStateContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := [2]string{"mac", "coding"}
-	mark, _ := ft.s.fleet.stateMarks.Get(key[0], key[1])
-	ft.s.fleet.hooked = map[[2]string]bool{key: true}
+	mark, _ := ft.s.fleet.list.Published(key[0], key[1])
+	ft.s.fleet.list.NoteHook(key[0], key[1])
 	for _, id := range []string{"main", "pane", "coding", "missing", ""} {
 		got, ok := ft.s.readinessMain(ctx, "mac", id)
 		var want proto.Session
@@ -45,7 +45,7 @@ func TestReadinessMainLocalParityAndStateContinuity(t *testing.T) {
 		if ok != wantOK || string(a) != string(b) {
 			t.Fatalf("%q: got %s/%v, want %s/%v", id, a, ok, b, wantOK)
 		}
-		if got, _ := ft.s.fleet.stateMarks.Get(key[0], key[1]); got != mark || !ft.s.fleet.hooked[key] {
+		if got, _ := ft.s.fleet.list.Published(key[0], key[1]); got != mark || !ft.s.fleet.list.HasHooks(key[0], proto.Session{SessionID: key[1]}) {
 			t.Fatal("readiness removed another session's state or hook")
 		}
 	}

@@ -95,7 +95,7 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 			Sessions []proto.Session `json:"sessions"`
 		}
 		if json.Unmarshal(params, &p) == nil {
-			s.setSessions(machine, p.Sessions)
+			s.setSessionsFromNode(machine, p.Sessions, logicalhistory.FullProjection())
 		}
 		return false // the hub gets the list as the apps do (fleet.sessions)
 	case nodeproto.EventSessionTurn: // which message a turn runs: its third-party mark is that turn's (autonomy/taint)
@@ -128,15 +128,12 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 				// A report-only hook (node/globalhooks.go) is not Persona's hooks running in the session: it asks for
 				// no card, so it must not hold the screen's back (hasHooks). Its Stop still counts for stopDuplicate.
 				if p["report_only"] != true {
-					s.fleet.mu.Lock()
-					if s.fleet.hooked == nil {
-						s.fleet.hooked = map[[2]string]bool{}
-					}
-					s.fleet.hooked[[2]string{machine, sid}] = true
-					s.fleet.mu.Unlock()
+					s.fleet.list.NoteHook(machine, sid)
 				}
 				s.resetIdleObservation(machine, sid)
-				s.noteStop(machine, sid, p)
+				event, _ := p["event"].(string)
+				stopSig, _ := p["stop_sig"].(string)
+				s.fleet.done.NoteHook(machine, sid, event, stopSig)
 				s.meetingHooks().Prompt(machine, sid, p) // the user's own prompt to an Agent ends its meeting turn (meeting_turns.go)
 			}
 		}
@@ -813,15 +810,11 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 	case assistantwire.EventClients:
 		var c assistantwire.Clients
 		if json.Unmarshal(params, &c) == nil {
-			s.fleet.mu.Lock()
-			before := s.fleet.clients.Viewing
-			wasOnline := s.fleet.clients.AppOnline
-			s.fleet.clients = c
-			s.fleet.mu.Unlock()
+			before, wasOnline := s.fleet.list.ObserveClients(c)
 			for _, ref := range c.Viewing {
 				s.cancelSessionRetirement(ref.MachineID, ref.SessionID)
 				if !slices.Contains(before, ref) {
-					s.recordSessionOpened(ctx, ref.MachineID, ref.SessionID)
+					s.fleet.list.Opened(ctx, activityHost{s}, ref.MachineID, ref.SessionID, time.Now().UTC())
 				}
 			}
 			if c.AppOnline && !wasOnline {
@@ -868,7 +861,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 	case assistantwire.EventSeen:
 		var p assistantwire.FleetSeen
 		if json.Unmarshal(params, &p) == nil && p.MachineID != "" && p.SessionID != "" {
-			if m, ok := s.fleetMachine(string(p.MachineID)); ok {
+			if m, ok := s.fleetMachineByID(string(p.MachineID), false); ok {
 				s.markSeen(ctx, m.ID, string(p.SessionID), p.ObservedAtTime())
 			}
 		}

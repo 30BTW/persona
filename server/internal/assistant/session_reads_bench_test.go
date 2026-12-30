@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -75,7 +76,7 @@ func archiveRecords(tb testing.TB, s *Service, n int, at time.Time) {
 	for i := range n {
 		row := proto.Session{MachineID: "mac", SessionID: fmt.Sprintf("gone-%05d", i), Agent: "claude", Cwd: "/code/example",
 			Title: "Fix the login page crash", LastText: strings.Repeat("Example result. ", 12), UpdatedAt: at}
-		next[runtimeListID("mac", row.SessionID)] = agentArchive{Session: archiveSnapshot(row), Archived: true, ChangedAt: at}
+		next[runtimeListID("mac", row.SessionID)] = agentArchive{Session: archiveread.Snapshot(row), Archived: true, ChangedAt: at}
 	}
 	if err := s.saveAgentArchivesLocked(ctx, next); err != nil {
 		tb.Fatal(err)
@@ -178,7 +179,7 @@ func readsGoldenFleet(t *testing.T) *Service {
 	}
 	rec := func(sess proto.Session, archived bool) agentArchive {
 		sess.MachineID = "mac"
-		return agentArchive{Session: archiveSnapshot(sess), Archived: archived, ChangedAt: at.Add(-time.Hour)}
+		return agentArchive{Session: archiveread.Snapshot(sess), Archived: archived, ChangedAt: at.Add(-time.Hour)}
 	}
 	next := map[string]agentArchive{
 		runtimeListID("mac", "archived-listed"): rec(list[3], true),
@@ -188,7 +189,7 @@ func readsGoldenFleet(t *testing.T) *Service {
 			Cwd: "/code/app", Title: "Restored", ParentSessionID: "plain", UpdatedAt: at.Add(-72 * time.Hour)}, false),
 	}
 	other := proto.Session{MachineID: "other", SessionID: "elsewhere", Agent: "claude", Title: "Another machine's", UpdatedAt: at}
-	next[runtimeListID("other", "elsewhere")] = agentArchive{Session: archiveSnapshot(other), Archived: true, ChangedAt: at}
+	next[runtimeListID("other", "elsewhere")] = agentArchive{Session: archiveread.Snapshot(other), Archived: true, ChangedAt: at}
 	if err := s.saveAgentArchivesLocked(ctx, next); err != nil {
 		t.Fatal(err)
 	}

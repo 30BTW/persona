@@ -366,9 +366,7 @@ func TestAgentQuestionNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 	trust := dialog("scr_trust_folder", "standalone-trust", "Quick safety check: Is this a project you trust?", "Yes, I trust this folder", "No, exit")
 	trustDone := e.raise(trust)
 	waitFor(t, "folder trust screen pushed to owner", func() bool { return e.pushesOf(trust.ID) == 1 })
-	e.s.fleet.mu.Lock()
-	e.s.fleet.clients.Elicitation = true
-	e.s.fleet.mu.Unlock()
+	e.s.fleet.list.ObserveClients(assistantwire.Clients{Elicitation: true})
 	elicit := proto.Interaction{
 		ID: "ix_elicit", MachineID: "mac", SessionID: "standalone-elicit",
 		Kind: proto.IxElicitation, Summary: "Sign in form",

@@ -230,7 +230,8 @@ func (s *Service) directionTreeScheduleLocked() {
 // directionTreeStop stops the tree's pending timers and waits for a comparison already running.
 func (s *Service) directionTreeStop() {
 	b := &s.dtree
-	fleetinventory.StopDirectionTreeTimers(&b.mu, &s.fleet.mu, &b.mu, &b.timer, &b.armed, &b.runs, &b.wakeTimer, &b.wake)
+	fleetinventory.StopDirectionTreeTimers(&b.mu, &b.mu, &b.timer, &b.armed, &b.runs, &b.wakeTimer, &b.wake)
+	s.fleet.list.StopPublishing()
 }
 
 func (s *Service) directionTreeSessions(d DeviceSessions) {
@@ -613,7 +614,7 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 	addPrivacyID := func(id string) bool { privacyIDs = append(privacyIDs, id); return false }
 	visitTreeRows(out.Directions, nil, addPrivacyID)
 	visitTreeRows(out.Conversations, nil, addPrivacyID)
-	if snap := s.todoIndexSnapshot(); snap.HasClosedAgentIndex() {
+	if snap := s.todos.indexCache.Snapshot(s.todos.gen.Load(), s.withTodoIndexSnapshot); snap.HasClosedAgentIndex() {
 		var closedIDs map[string]bool
 		noteSess := func(sid string) bool {
 			for _, cid := range snap.ClosedTodosForSession(sid) {

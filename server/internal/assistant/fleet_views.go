@@ -23,7 +23,7 @@ func (s *Service) attachViews(views *fleetcountadapt.Views, machine string, list
 	}, cards)
 	cfg, cfgOK := s.cachedSettingsRead()
 	settleDue := s.agentPrefs().ProjectQuietUnread(machine, list, now, func(id string) (time.Time, bool) {
-		return s.engagementPoint(machine, id)
+		return s.fleet.list.LastUserMessage(machine, id)
 	}, func(id string) (bool, bool) {
 		s.fleet.rep.mu.RLock()
 		defer s.fleet.rep.mu.RUnlock()

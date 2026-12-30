@@ -148,7 +148,7 @@ func TestAgentArchiveTool(t *testing.T) {
 		!strings.Contains(err.Error(), "no agent") {
 		t.Fatalf("unknown session: %v", err)
 	}
-	machine, _ := ft.s.fleetMachine("mac")
+	machine, _ := ft.s.fleetMachineByID("mac", false)
 	conv := proto.Session{SessionID: "persona-conv", Agent: "claude", Cwd: machine.AssistantCwd(), Status: proto.StatusIdle,
 		UpdatedAt: time.Now().Add(-time.Hour)}
 	ft.d.setSessions("mac", []proto.Session{row, conv})

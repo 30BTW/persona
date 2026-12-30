@@ -455,7 +455,7 @@ func TestBusyMainChatDeliversNonDecisionSupervisionInTurnGap(t *testing.T) {
 	s.relays.mu.Lock()
 	s.relays.st.Queue["conv1"][0].QueuedAt = time.Now().Add(-time.Second).UTC()
 	s.relays.mu.Unlock()
-	s.setSessions("server", []proto.Session{session(proto.StatusWorking)})
+	listRows(s, "server", []proto.Session{session(proto.StatusWorking)})
 	waitFor(t, "owner turn seen working", func() bool {
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
@@ -465,7 +465,7 @@ func TestBusyMainChatDeliversNonDecisionSupervisionInTurnGap(t *testing.T) {
 	failSupervisionIf(t, busySends != 0, "supervision interrupted active owner turn: sent=%d", busySends)
 
 	// Owner's turn ends (turn gap), while ownerPresentFor (1 hour) is still active: merged summary delivers now.
-	s.setSessions("server", []proto.Session{session(proto.StatusIdle)})
+	listRows(s, "server", []proto.Session{session(proto.StatusIdle)})
 	waitFor(t, "merged supervision delivered in turn gap", func() bool {
 		return f.sentTo("conv1") == 1 && s.queuedFor("conv1") == 0
 	})

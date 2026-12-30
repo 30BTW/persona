@@ -115,7 +115,7 @@ func decoratedRow(t *testing.T, s *Service, row proto.Session) proto.Session {
 // returns, and a start handled after the test's next step would take back a done report made in that turn (#16579).
 func listedDecorated(t *testing.T, s *Service, f *fakeHub, row proto.Session) proto.Session {
 	t.Helper()
-	s.setSessions("box", []proto.Session{row})
+	listRows(s, "box", []proto.Session{row})
 	waitFleetOrder(t, s)
 	d := decoratedRow(t, s, row)
 	f.setSessions("box", d)

@@ -95,7 +95,7 @@ func TestTaskReceiptAndRetryAfterTheWindow(t *testing.T) {
 				s.tasks.mu.Lock()
 				s.tasks.awaitingAnswer = map[SessionRef]bool{ref: true}
 				s.tasks.mu.Unlock()
-				s.setSessions("box", []proto.Session{done})
+				listRows(s, "box", []proto.Session{done})
 			}
 			synctest.Wait()
 		}

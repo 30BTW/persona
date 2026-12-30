@@ -38,7 +38,7 @@ func BenchmarkSnapshotTasks(b *testing.B) {
 func BenchmarkSnapshotTasksOrigin(b *testing.B) {
 	s := tasksOn300(b.Logf, 30)
 	d := s.devs.(*fleetDevs)
-	m, _ := s.fleetMachine("mac")
+	m, _ := s.fleetMachineByID("mac", false)
 	d.setSessions("mac", append(d.machines["mac"].sessions,
 		proto.Session{SessionID: "c1", Agent: "claude", Cwd: m.AssistantCwd(), Title: "First chat"}))
 	b.ReportAllocs()
@@ -80,7 +80,7 @@ func TestSnapshotTasksLooksUpEachOriginOnce(t *testing.T) {
 	now := time.Now()
 	putTodo(s, Todo{ID: "other", Title: "a task", Origin: "c2", CreatedAt: now, UpdatedAt: now})
 	d := s.devs.(*fleetDevs)
-	m, _ := s.fleetMachine("mac")
+	m, _ := s.fleetMachineByID("mac", false)
 	d.setSessions("mac", append(d.machines["mac"].sessions,
 		proto.Session{SessionID: "c1", Agent: "claude", Cwd: m.AssistantCwd(), Title: "First chat"},
 		proto.Session{SessionID: "c2", Agent: "claude", Cwd: m.AssistantCwd(), Title: "Second chat"}))

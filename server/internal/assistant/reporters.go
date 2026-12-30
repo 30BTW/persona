@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"net/http"
 	"sort"
 	"strings"
@@ -190,7 +191,7 @@ func (s *Service) stopReporting(ctx context.Context, sid, by string) (stopResult
 	}
 	if by == "app" {
 		res.Conversation = true
-	} else if c, ok := s.session(ctx, machine, sid); ok && (c.Status == proto.StatusWorking || c.Starting || c.Assistant && backgroundRunning(c)) {
+	} else if c, ok := s.session(ctx, machine, sid); ok && (c.Status == proto.StatusWorking || c.Starting || c.Assistant && todoruntime.BackgroundRunning(c)) {
 		// An assistant conversation whose turn ended may still run background work, which wakes it again when it
 		// finishes: its interrupt stops its process, and the background commands (its children) with it (#8960). An
 		// idle TUI agent's interrupt is Escape in its terminal, which stops none of them (#3793).

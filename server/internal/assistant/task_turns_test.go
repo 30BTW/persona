@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -111,7 +112,7 @@ func TestCompletionSeenByBothTriggers(t *testing.T) {
 				f.setSessions("box", done) // the node lists it stopped; that list has not reached the manager yet
 				s.superviseWatch(ctx, time.Now())
 				wantTurns(t, "the sweep", oneEach, s, todo.ID, f)
-				s.setSessions("box", []proto.Session{done}) // and now it has: working → done
+				listRows(s, "box", []proto.Session{done}) // and now it has: working → done
 			} else {
 				nodeListed(s, f, done)
 				wantTurns(t, "the list's edge", oneEach, s, todo.ID, f)
@@ -735,7 +736,7 @@ func usageLimitWaited(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	}
 	// The reset passed long ago and nothing went on: the same row is now a turn that ended, cut off by the limit.
 	boxReadsBefore := countDeviceCalls(f, "box", DeviceSessionItems)
-	f.setSessions("box", limited(time.Now().Add(-limitResumeGrace-time.Minute)))
+	f.setSessions("box", limited(time.Now().Add(-limitwait.LimitResumeGrace-time.Minute)))
 	sweeps(t, s, todo.ID, 4)
 	waitFor(t, "the interrupted receipt", func() bool { return len(recoveryReceipts(t, s, todo.ID)) == 1 })
 	sweeps(t, s, todo.ID, 3)

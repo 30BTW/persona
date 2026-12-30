@@ -511,7 +511,7 @@ func (s *Service) models() *models.Component {
 		},
 		TaskViews:             func(ctx context.Context) []TaskView { return s.schedule().TaskViews(ctx) },
 		LimitOfTurn:           limitOfTurn,
-		LatestTurnError:       latestTurnError,
+		LatestTurnError:       models.LatestTurnError,
 		LogicalRefusal:        logicalRefusal,
 		IsVisitorConversation: s.isConfirmedVisitor,
 		SwitchAllConversation: func(ctx context.Context, machine, sid string) (string, assistantwire.ModelConversationRole, string) {
@@ -542,7 +542,7 @@ func (s *Service) agentNaming() *agentnaming.Component {
 		Ask:         s.ask,
 		FindAgent:   s.findAgent,
 		FleetMachine: func(id string) (string, func(proto.Session) bool, bool) {
-			m, ok := s.fleetMachine(id)
+			m, ok := s.fleetMachineByID(id, false)
 			if !ok {
 				return "", nil, false
 			}
@@ -708,9 +708,9 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 		HistorySignal:               s.historySignal,
 		PublishSoon:                 s.publishSoon,
 		AppendFeedItem:              s.appendFeedItem,
-		SetSessions:                 s.setSessions,
+		SetSessions:                 func(m string, rows []proto.Session) { s.setSessionsFromNode(m, rows, logicalhistory.FullProjection()) },
 		SetSessionsFromNode:         s.setSessionsFromNode,
-		InOrder:                     s.inOrder,
+		InOrder:                     func(fn func()) { s.logicalHistory().InOrder(fn) },
 		ForgetSearchRefusals: func() {
 			if search := s.search.Load(); search != nil {
 				search.ForgetRefusals()

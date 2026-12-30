@@ -314,8 +314,8 @@ func (s *Service) userWroteSince(ctx context.Context, machine, session string, a
 	if machine == "" || session == "" || at.IsZero() {
 		return false
 	}
-	s.loadEngagement(ctx)
-	last, _ := s.engagementPoint(machine, session)
+	s.fleet.list.LoadEngagement(ctx, activityHost{s})
+	last, _ := s.fleet.list.LastUserMessage(machine, session)
 	return last.After(at)
 }
 

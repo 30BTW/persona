@@ -111,7 +111,7 @@ func (h archiveHost) CheckDeleted(ctx context.Context, w archive.Write, machine,
 }
 
 func (h archiveHost) MarkSeen(ctx context.Context, machine, id string) {
-	recordSessionSeenAt(h.s, ctx, machine, id, time.Time{})
+	h.s.fleet.list.MarkRead(ctx, activityHost{h.s}, machine, id, time.Time{})
 }
 
 func (h archiveHost) ClearCache(ctx context.Context, machine, id string) {
@@ -826,7 +826,7 @@ func (s *Service) ordinaryAnswerTarget(ctx context.Context, machine, to string) 
 		return false
 	}
 	row, listed := s.nodeSession(machine, to)
-	m, found := s.fleetMachine(machine)
+	m, found := s.fleetMachineByID(machine, false)
 	if s.devs == nil {
 		list, _, complete, err := s.sessionsMutedWithCompleteness(ctx, machine)
 		row, listed, _ = matchListedSession(list, to)

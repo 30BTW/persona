@@ -28,9 +28,9 @@ func TestToolLoopWorkingAfterOfflineAndDone(t *testing.T) {
 				t.Fatal(err)
 			}
 			ft.s.work.switches = &TriageSwitches{Enabled: true, ToolLoop: true}
-			ft.s.fleetKeepPrevious("mac", []proto.Session{{SessionID: "s1", Status: tc.previous}})
+			keepRows(ft.s, "mac", []proto.Session{{SessionID: "s1", Status: tc.previous}})
 			ft.d.setSessions("mac", []proto.Session{c})
-			ft.s.setSessions("mac", []proto.Session{c})
+			listRows(ft.s, "mac", []proto.Session{c})
 			waitFleetOrder(t, ft.s)
 			cards := ft.s.workCards()
 			if (len(cards) == 1 && cards[0].ID == card.ID) != tc.keep {
@@ -59,7 +59,7 @@ func TestToolLoopFirstWorkingSessionListPreservesRecovery(t *testing.T) {
 			}
 			ft.s.work.switches = &TriageSwitches{Enabled: true, ToolLoop: true}
 			ft.d.setSessions("mac", []proto.Session{c})
-			ft.s.setSessions("mac", []proto.Session{c})
+			listRows(ft.s, "mac", []proto.Session{c})
 			waitFleetOrder(t, ft.s)
 			ft.s.work.mu.Lock()
 			st := ft.s.work.loops[[2]string{"mac", "s1"}]

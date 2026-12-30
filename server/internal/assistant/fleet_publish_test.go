@@ -9,9 +9,10 @@ import (
 	"errors"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
-	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	"github.com/nwverse/persona/server/internal/assistant/donealert/donealerttest"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory/logicalhistorytest"
@@ -147,20 +148,20 @@ func TestFleetMachineIsTheListedOne(t *testing.T) {
 	d.add("box", "").home = "/home/box"
 	s := New(Options{Hub: newFakeHub(), Logf: testLogf(t), Devices: d})
 	for _, id := range []string{"mac", "box", "box-link", "gone-link", "nobody", ""} {
-		got, ok := s.fleetMachine(id)
+		got, ok := s.fleetMachineByID(id, false)
 		want, wok := fleetMachineByList(s, id)
 		if got != want || ok != wok {
 			t.Errorf("fleetMachine(%q) = %+v, %v; through the list %+v, %v", id, got, ok, want, wok)
 		}
 	}
-	if got, ok := s.fleetMachine("box-link"); !ok || got.ID != "box" || got.Home != "/home/box" || got.Manager != s.id {
+	if got, ok := s.fleetMachineByID("box-link", false); !ok || got.ID != "box" || got.Home != "/home/box" || got.Manager != s.id {
 		t.Fatalf("the absorbed id's machine = %+v, %v", got, ok)
 	}
 	if got := s.machineName("box-link"); got != "box-link" { // no name: the id asked by, as before
 		t.Fatalf("machineName = %q", got)
 	}
 	none := New(Options{Hub: newFakeHub(), Logf: testLogf(t)})
-	if got, ok := none.fleetMachine("mac"); ok || got != (fleetMachine{}) {
+	if got, ok := none.fleetMachineByID("mac", false); ok || got != (fleetMachine{}) {
 		t.Fatalf("with no devices: %+v, %v", got, ok)
 	}
 }
@@ -253,7 +254,7 @@ func TestFleetLogicalIndexUnknownRead(t *testing.T) {
 				if mode.apart {
 					old := proto.Session{MachineID: "mac", SessionID: "archived", Agent: "claude"}
 					if err := store.PutSetting(context.Background(), agentArchivesKey, map[string]agentArchive{
-						runtimeListID("mac", "archived"): {Session: archiveSnapshot(old), Archived: true},
+						runtimeListID("mac", "archived"): {Session: archiveread.Snapshot(old), Archived: true},
 					}); err != nil {
 						t.Fatal(err)
 					}
@@ -266,10 +267,8 @@ func TestFleetLogicalIndexUnknownRead(t *testing.T) {
 				store.fail.Store(true)
 				checkMarks := func(step string) {
 					t.Helper()
-					s.fleet.mu.Lock()
-					defer s.fleet.mu.Unlock()
 					for _, row := range before {
-						mark, ok := s.fleet.stateMarks.Get("mac", row.SessionID)
+						mark, ok := s.fleet.list.Published("mac", row.SessionID)
 						if !ok || mark.State() != row.State || !mark.At().Equal(row.StateSince) {
 							t.Fatalf("%s changed %s's mark to %+v", step, row.SessionID, mark)
 						}
@@ -310,13 +309,11 @@ func TestFleetLogicalIndexUnknownRead(t *testing.T) {
 				if len(after) != 2 || len(ft.toldOf(assistantwire.EventFleetSessions)) != sent+1 {
 					t.Fatal("the first good changed list was not published")
 				}
-				s.fleet.mu.Lock()
-				defer s.fleet.mu.Unlock()
-				if _, ok := s.fleet.stateMarks.Get("mac", "offline"); ok {
+				if _, ok := s.fleet.list.Published("mac", "offline"); ok {
 					t.Fatal("successful removal kept the removed session's mark")
 				}
 				for _, row := range before {
-					mark, ok := s.fleet.stateMarks.Get("mac", row.SessionID)
+					mark, ok := s.fleet.list.Published("mac", row.SessionID)
 					switch row.SessionID {
 					case "idle":
 						if !ok || mark.State() != proto.StateWorking || !mark.At().After(row.StateSince) {
@@ -371,9 +368,7 @@ func TestFleetLogicalIndexRemovedMachine(t *testing.T) {
 			ft.d.order = slices.DeleteFunc(ft.d.order, func(id string) bool { return id == "gone" })
 			ft.d.mu.Unlock()
 			s.decoratedInto("gone", live)
-			s.fleet.mu.Lock()
-			_, marked := s.fleet.stateMarks.Get("gone", "idle")
-			s.fleet.mu.Unlock()
+			_, marked := s.fleet.list.Published("gone", "idle")
 			if !marked {
 				t.Fatal("live round cleared a mark from a removed machine")
 			}
@@ -383,9 +378,7 @@ func TestFleetLogicalIndexRemovedMachine(t *testing.T) {
 			if got := ft.lastList("gone"); len(got) != 0 || len(ft.toldOf(assistantwire.EventFleetSessions)) != sent+1 {
 				t.Fatalf("a removed machine's list was not cleared at the hub: %v", got)
 			}
-			s.fleet.mu.Lock()
-			defer s.fleet.mu.Unlock()
-			if _, ok := s.fleet.stateMarks.Get("gone", "idle"); ok {
+			if _, ok := s.fleet.list.Published("gone", "idle"); ok {
 				t.Fatal("publish kept a mark from a removed machine")
 			}
 		})
@@ -462,7 +455,7 @@ func TestFleetLogicalIndexProjectedOnlyRoot(t *testing.T) {
 			"mac": fleetinventory.Entries(physical, nil),
 		}
 		s.fleet.folds = fleetinventory.FoldFleetEntries(s.fleet.foldMeta)
-		s.updateCrossEdgesLocked(root, map[string]bool{"mac": true})
+		fleetinventory.UpdateCrossEdges(&s.fleet.crossParents, &s.fleet.crossChildren, root, map[string]bool{"mac": true})
 		s.fleet.foldMu.Unlock()
 		checkFold := func(stage string, want bool) {
 			t.Helper()
@@ -692,10 +685,11 @@ func TestNodeEventProjectionKeepsTurnBoundary(t *testing.T) {
 		ft, _ := newLogicalIndexFleet(t, false)
 		handed, row := []string(nil), proto.Session{SessionID: "x", Status: proto.StatusIdle, Rev: 1}
 		ft.s.sessionsSeen = func(d DeviceSessions) { handed = append(handed, d.Sessions[0].Status) }
-		ft.s.fleetKeepPrevious("mac", []proto.Session{row})
-		logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Turn(t, row, burst)
-		got := ft.s.fleetPrevious("mac")["x"]
-		if gen, ok := donealert.TurnGen(&ft.s.fleet.done, "mac/x"); !ok || gen != 2 || got.Status != proto.StatusDone || got.Rev != 3 || burst && !slices.Equal(handed, []string{proto.StatusDone}) {
+		keepRows(ft.s, "mac", []proto.Session{row})
+		logicalhistorytest.NewEvents(ft.s.logicalHistory().InOrder, ft.sessions).Turn(t, row, burst)
+		got, gotOK := ft.s.fleet.list.Previous("mac").Lookup("x")
+		gotStatus, gotRev, _, _ := got.LastObservation()
+		if gen, ok := donealerttest.HandoverGen(t, &ft.s.fleet.done, "mac/x"); !ok || gen != 2 || !gotOK || gotStatus != proto.StatusDone || gotRev != 3 || burst && !slices.Equal(handed, []string{proto.StatusDone}) {
 			t.Fatalf("burst=%v row=%+v tracked=%v generation=%d handed=%v, want both edges and SessionsChanged on the newest list only", burst, got, ok, gen, handed)
 		}
 	}
@@ -705,13 +699,13 @@ func TestNodeEventProjectionKeepsApprovalTurnState(t *testing.T) {
 	ix := permission("node-event-approval")
 	ix.CanClarify, ix.ExpiresAt = true, time.Now().Add(time.Hour)
 	pendCard(ft.s, cardbooktest.Card{Ix: ix, Prepared: cardbook.NewPrepared(t.Context(), approvalops.Operation{}, false)})
-	cardbooktest.Pause(t, &ft.s.fleet.cards, ix.ID, cardSessions{ft.s}, ft.s.approvalWindows())
+	cardbooktest.Pause(t, &ft.s.fleet.cards, ix.ID, &ft.s.fleet.list, ft.s.approvalWindows())
 	if _, waits := ft.s.fleet.cards.NudgeBefore(ix); waits {
 		t.Fatal("the approval goes on while its question is unanswered")
 	}
 	row := proto.Session{SessionID: ix.SessionID, Assistant: true, Status: proto.StatusDone, Rev: 1}
-	ft.s.fleetKeepPrevious("mac", []proto.Session{row})
-	logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Turn(t, row, true)
+	keepRows(ft.s, "mac", []proto.Session{row})
+	logicalhistorytest.NewEvents(ft.s.logicalHistory().InOrder, ft.sessions).Turn(t, row, true)
 	deadline, ok := ft.s.fleet.cards.NudgeBefore(ix)
 	if card, _ := ft.s.fleet.cards.PinNamed(ix.ID); card != nil {
 		defer resolveFlow.End(resolvePortFor(ft.s), card, cardbook.NewEnding("cancelled", "", "test cleanup"))
@@ -722,12 +716,15 @@ func TestNodeEventProjectionKeepsApprovalTurnState(t *testing.T) {
 }
 func TestNodeEventOldConnectionListDoesNotStampNewConnection(t *testing.T) {
 	ft, _ := newLogicalIndexFleet(t, false)
-	logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Reconnect(t, func(unlisted bool) {
+	logicalhistorytest.NewEvents(ft.s.logicalHistory().InOrder, ft.sessions).Reconnect(t, func(unlisted bool) {
 		ft.d.mu.Lock()
 		defer ft.d.mu.Unlock()
 		ft.d.machines["mac"].unlisted, ft.d.machines["mac"].connected = unlisted, time.Unix(1000, 0)
-	}, func() time.Time { return ft.s.fleetPreviousConn("mac") })
-	status := ft.s.fleetPrevious("mac")["x"].Status
+	}, func() time.Time { return ft.s.fleet.list.Previous("mac").Connection() })
+	status, _, _, _ := func() (string, int64, string, time.Time) {
+		p, _ := ft.s.fleet.list.Previous("mac").Lookup("x")
+		return p.LastObservation()
+	}()
 	if _, ended := ft.s.fleet.done.EndedAt("mac/x"); ended || status != proto.StatusUnknown {
 		t.Fatalf("first stop=%s ended=%v", status, ended)
 	}
@@ -736,7 +733,7 @@ func TestNodeEventOldDoneDoesNotSettleLaterSendWait(t *testing.T) {
 	ft, _ := newLogicalIndexFleet(t, false)
 	ft.s.stopSuperviseTimers()
 	ft.d.machines["mac"].connected = time.Now().Add(-time.Hour)
-	logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Reply(t, agentSendWakeSession("x", "Worker"), func(row proto.Session) {
+	logicalhistorytest.NewEvents(ft.s.logicalHistory().InOrder, ft.sessions).Reply(t, agentSendWakeSession("x", "Worker"), func(row proto.Session) {
 		ft.s.trackAgentSendReplyWait(t.Context(), "sender", "mac", row, time.Now(), agentwait.NewReplyWakePolicy(agentwait.ReplyWakeImmediate), "new-input")
 	}, func() int { return len(pendingAgentSendWakes(ft.s)) })
 	if _, valid := ft.s.agentSendReplyStillValid(pendingAgentSendWakes(ft.s)[0], false); !valid {

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -14,7 +16,7 @@ import (
 // #24951: gateway context-overflow text is classified into the stable context_too_long code with TurnErrorKind
 // user, suppresses Continue and automatic provider recovery, and never puts main-chat readiness into setup mode.
 // The precedence chain is ToolSearchRefused -> ImageLimitErrorText -> ContextTooLongErrorText -> AccountExhausted
-// -> ClassifyLauncherError (fleet.go turnErrorCode).
+// -> ClassifyLauncherError (models.TurnErrorCode).
 func TestContextTooLongTurnErrorCodeAndContinueSuppression(t *testing.T) {
 	samples := []string{
 		"Prompt is too long",
@@ -29,14 +31,14 @@ func TestContextTooLongTurnErrorCodeAndContinueSuppression(t *testing.T) {
 		"input is too long",
 	}
 	for _, text := range samples {
-		if got := turnErrorCode(text); got != proto.TurnErrorContextTooLong {
-			t.Errorf("turnErrorCode(%q) = %q, want %q", text, got, proto.TurnErrorContextTooLong)
+		if got := models.TurnErrorCode(text); got != proto.TurnErrorContextTooLong {
+			t.Errorf("models.TurnErrorCode(%q) = %q, want %q", text, got, proto.TurnErrorContextTooLong)
 		}
 		// Even a generic transient kind from a runtime must not auto-continue a context-overflow failure.
 		sess := apiErrorTurn("s1", text)
 		sess.TurnErrorKind = proto.TurnErrorTransient
-		if turnErrorTransient(sess) {
-			t.Errorf("turnErrorTransient(%q) = true, want false", text)
+		if models.TurnErrorTransient(sess) {
+			t.Errorf("models.TurnErrorTransient(%q) = true, want false", text)
 		}
 		// Triage blocks the turn and waits for the user by rule, exactly as for images_too_large.
 		w, by, skip := triageRules(apiErrorTurn("s1", text), time.UTC, i18n.En)
@@ -44,7 +46,7 @@ func TestContextTooLongTurnErrorCodeAndContinueSuppression(t *testing.T) {
 			t.Errorf("triageRules(%q) = %+v %q %v, want blocked/user by rule", text, w, by, skip)
 		}
 	}
-	if !userTurnError(proto.TurnErrorContextTooLong) {
+	if !models.UserTurnError(proto.TurnErrorContextTooLong) {
 		t.Error("context_too_long must be a user turn error")
 	}
 
@@ -59,8 +61,8 @@ func TestContextTooLongTurnErrorCodeAndContinueSuppression(t *testing.T) {
 	// The scheduled-run provider recovery path must not defer an automatic retry for this user error.
 	for _, text := range samples {
 		sess := apiErrorTurn("s1", text)
-		if providerRecoveryEligible(sess, text) {
-			t.Errorf("providerRecoveryEligible(%q) = true, want false", text)
+		if limitwait.ProviderRecoveryEligible(sess, text) {
+			t.Errorf("limitwait.ProviderRecoveryEligible(%q) = true, want false", text)
 		}
 	}
 }

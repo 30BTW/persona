@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -235,12 +236,12 @@ func (s *Service) deliverObservedEvent(ctx context.Context, machine, to string, 
 		directFailed, directErr = !errors.Is(err, safetyrefusal.ErrWaits), err // waiting is no failure
 		s.logf("%s: event %q: %v; queued", opts.logFrom, msg.Key, err)
 	}
-	bg := backgroundRunning(c)
+	bg := todoruntime.BackgroundRunning(c)
 	if directFailed {
 		if fresh, ok := s.session(ctx, machine, to); ok {
 			c = fresh
 			idle = fresh.Status != proto.StatusWorking && !fresh.Starting
-			bg = backgroundRunning(fresh)
+			bg = todoruntime.BackgroundRunning(fresh)
 		} else {
 			idle = false
 			bg = false

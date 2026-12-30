@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -36,7 +37,7 @@ func TestProtectedQuotaWaitContinuesOnConfiguredModel(t *testing.T) {
 				failure := "API Error: Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at " + reset.Format("15:04") + " UTC (in 60m)"
 				c := apiErrorTurn("s1", failure)
 				c.Assistant, c.Launcher, c.Model, c.UpdatedAt = true, "claude", "claude-haiku-5-5", time.Now()
-				decorateLimit(&c)
+				limitwait.DecorateLimit(&c)
 				f.setSessions("server", c)
 				ctx := context.Background()
 				s.triageTurn(ctx, s.newWorkView(ctx), "server", c)

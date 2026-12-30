@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -357,7 +358,7 @@ func inboxTodoHasActiveAgent(ctx context.Context, s *Service, t Todo) bool {
 				return true
 			}
 			_, c, err := s.findAgent(ctx, a.MachineID, a.SessionID)
-			return errors.Is(err, errAgentStateUnknown) || (err == nil && backgroundRunning(c))
+			return errors.Is(err, errAgentStateUnknown) || (err == nil && todoruntime.BackgroundRunning(c))
 		})
 }
 

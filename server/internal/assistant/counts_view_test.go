@@ -106,7 +106,7 @@ func TestCountsViewFollowsTheSharedFixtures(t *testing.T) {
 func countsRound(s *Service, r *fleetlive.FleetRound) {
 	var quiet []fleetlive.Input
 	agents, ixs, told := s.fleetLive().FleetInputsForRound(nil, &quiet)
-	_, v := r.LinkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.kept())
+	_, v := r.LinkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.tracker.Kept())
 	s.tellCounts(v)
 }
 
@@ -288,9 +288,9 @@ func TestCountsViewCountsTheToDosAsTheListDoes(t *testing.T) {
 				t.Fatalf("the list's counts say needs_you %d, the case %d", listed.NeedsYou, want)
 			}
 			s := newFleetTestNoStore(t).s
-			s.todosCounted(s.viewBook.Gen(), s.revision.Writes(), p, nil)
+			s.todosCountedWith(s.viewBook.Gen(), s.revision.Writes(), p.counts(), p, nil, s.viewBook.Now())
 			var r fleetlive.FleetRound
-			_, v := r.LinkAndCounts("en", nil, nil, nil, nil, s.fleet.live.counts.todos.kept())
+			_, v := r.LinkAndCounts("en", nil, nil, nil, nil, s.fleet.live.counts.todos.tracker.Kept())
 			got := v.Counts.TodosNeedsYou
 			if got == nil || v.Totals == nil || v.Totals.TodosNeedsYou == nil || got.N != want ||
 				*v.Totals.TodosNeedsYou != want || got.More != want || got.Keys != nil || got.Held != nil {

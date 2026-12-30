@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
@@ -12,7 +13,7 @@ import (
 )
 
 func (s *Service) invalidArgumentRecovers(ctx context.Context, c proto.Session) bool {
-	return upstreamInvalidArgument(c) && s.autonomousOrchestration(ctx) && s.triageSwitches(ctx).transientOn()
+	return models.UpstreamInvalidArgument(c) && s.autonomousOrchestration(ctx) && s.triageSwitches(ctx).transientOn()
 }
 
 // invalidArgumentModel returns the healthy same-launcher alternative for the second continue (never saved as the pick),

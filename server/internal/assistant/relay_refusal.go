@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"slices"
@@ -256,7 +257,7 @@ func (s *Service) refused(ctx context.Context, machine, id string) bool {
 	return ok && s.refusedRow(machine, c)
 }
 func (s *Service) refusedRow(machine string, c proto.Session) bool {
-	c.TurnErrorCode = sessionTurnErrorCode(c)
+	c.TurnErrorCode = models.SessionTurnErrorCode(c)
 	return safetyrefusal.Refused(c) && (c.Assistant || s.listedAssistant(machine, c.SessionID))
 }
 
@@ -387,7 +388,7 @@ func (s *Service) quietNoticeRefused(ctx context.Context, msg relayMsg) {
 					return
 				}
 			}
-			s.notifyInteraction(s.withTask(ix), s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix))
+			s.notifyInteractionAt(s.withTask(ix), s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix), "", "", "")
 		}
 	case "failed":
 		machine, reason := "", ""

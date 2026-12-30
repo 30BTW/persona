@@ -344,7 +344,10 @@ func TestMemoryDreamReviewRouteRecoversLostApplyAndUndoReplies(t *testing.T) {
 	st := &memStore{}
 	h := &dreamTestHub{Hub: f}
 	s := newServiceOnOpts(t, f, st, Options{Hub: &hubOver{Hub: f, deviceCall: h.deviceCall}})
-	setSettings(t, s, func(v *Settings) { off := false; v.Main, v.MainMachineID, v.MachineID, v.MemoryDreaming = "main", "server", "server", &off })
+	setSettings(t, s, func(v *Settings) {
+		off := false
+		v.Main, v.MainMachineID, v.MachineID, v.MemoryDreaming = "main", "server", "server", &off
+	})
 	read := func() map[string]any {
 		t.Helper()
 		code, body := serveJSON(t, s, http.MethodGet, "/api/v1/assistant/memory/dreams", "", "")

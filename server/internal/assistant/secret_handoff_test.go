@@ -474,9 +474,9 @@ func TestHandoffExpiredExplainsWaitAndPushOutcome(t *testing.T) {
 			done := r.start(handoffArgs)
 			ix := r.card()
 			waitFor(t, "the hub's answer to the card's push", func() bool {
-				r.s.fleet.mu.Lock()
-				defer r.s.fleet.mu.Unlock()
-				_, ok := r.s.fleet.handoffPush[ix.ID]
+				r.s.fleet.handoff.mu.Lock()
+				defer r.s.fleet.handoff.mu.Unlock()
+				_, ok := r.s.fleet.handoff.push[ix.ID]
 				return ok
 			})
 			// Unseen hand-off cards do not expire until viewed in the app (owner_card_expiry.go).
@@ -492,9 +492,9 @@ func TestHandoffExpiredExplainsWaitAndPushOutcome(t *testing.T) {
 					t.Errorf("answer %q missing %q", answer, want)
 				}
 			}
-			r.s.fleet.mu.Lock()
-			_, kept := r.s.fleet.handoffPush[ix.ID]
-			r.s.fleet.mu.Unlock()
+			r.s.fleet.handoff.mu.Lock()
+			_, kept := r.s.fleet.handoff.push[ix.ID]
+			r.s.fleet.handoff.mu.Unlock()
 			if kept {
 				t.Error("the push outcome outlived its hand-off")
 			}

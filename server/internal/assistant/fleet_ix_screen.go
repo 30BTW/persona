@@ -72,7 +72,7 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// Give native hooks and the Codex approval reader time to claim the dialog.
-	if wait := screencard.ProbeDelay(sess.Agent, s.hasHooks(machine, sess), screenCardCodexWait, screenCardHookWait); wait > 0 {
+	if wait := screencard.ProbeDelay(sess.Agent, s.fleet.list.HasHooks(machine, sess), screenCardCodexWait, screenCardHookWait); wait > 0 {
 		time.Sleep(wait)
 	}
 	cur, ok := s.nodeSession(machine, sess.SessionID)
@@ -159,8 +159,8 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		s.announce(ix)
 	}
 	if d == nil {
-		s.fleet.mu.Lock()
-		defer s.fleet.mu.Unlock()
+		s.fleet.upgradeMu.Lock()
+		defer s.fleet.upgradeMu.Unlock()
 		if s.runCtx().Err() == nil {
 			s.fleet.upgrades.Add(1)
 			go func() {

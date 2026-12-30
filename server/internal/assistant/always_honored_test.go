@@ -54,7 +54,7 @@ func TestAlwaysHonoredIsTheManagersWord(t *testing.T) {
 
 	// An assistant conversation's card with no keys (a gated command confirmed whole, #9075): nothing keeps Always there,
 	// so false, and an Always answered anyway allows once. By the node's directory, else by the conversation listed.
-	m, _ := s.fleetMachine("mac")
+	m, _ := s.fleetMachineByID("mac", false)
 	ft.sessions("mac", proto.Session{SessionID: "listed", Agent: "claude", Cwd: m.AssistantCwd(), Status: proto.StatusWorking})
 	for _, c := range []struct{ id, session, cwd string }{{"ix_whole", "conv", m.AssistantCwd()}, {"ix_listed", "listed", ""}} {
 		whole := alwaysIx(c.id, c.session)

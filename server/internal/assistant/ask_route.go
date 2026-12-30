@@ -541,7 +541,7 @@ func (s *Service) askTick(now time.Time) {
 	defer s.supervise.askTickMu.Unlock()
 	dead, why := s.relays.setup.Unreachable(), i18n.T(s.lang(context.Background()), "assistant-supervisors.unreachable")
 	holds := cardbook.NewHolds(askHoldFor, askBusyMax, askRemindMax)
-	due := s.fleet.cards.AdvanceOverdue(now, holds, cardSessions{s}, dead.Has, why, s.internalCard)
+	due := s.fleet.cards.AdvanceOverdue(now, holds, &s.fleet.list, dead.Has, why, s.internalCard)
 	if len(due.Check) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -901,25 +901,16 @@ func (s *Service) planApprovalMode(ix proto.Interaction) string {
 	if ix.Kind != proto.IxPlan {
 		return proto.ModeDefault
 	}
-	var ro bool
-	var prevMode string
-	cardSessions{s}.Read(func(states cardbook.SessionStates) { ro, prevMode = states.PlanState(ix.MachineID, ix.SessionID) })
+	canonical := s.canonical(ix.MachineID)
+	ro, prevMode := s.fleet.list.PlanState(ix.MachineID, canonical, ix.SessionID)
 	var livePerm string
-	for _, m := range []string{ix.MachineID, s.canonical(ix.MachineID)} {
+	for _, m := range []string{ix.MachineID, canonical} {
 		if sess, ok := s.nodeSession(m, ix.SessionID); ok && m != "" {
 			ro = ro || sess.ReadOnlyReason != ""
 			livePerm = cmp.Or(livePerm, sess.PermissionMode)
 		}
 	}
 	return cardanswer.ResolvePlanMode(ix.PlanThen, prevMode, livePerm, ro)
-}
-func (s *Service) sessionPlanStateLocked(machine, sid string) (bool, string) {
-	for _, m := range []string{machine, s.canonical(machine)} {
-		if cur := s.fleet.prev[m][sid]; m != "" && sid != "" && (cur.ReadOnly || cur.LastNonPlanMode != "") {
-			return cur.ReadOnly, cur.LastNonPlanMode
-		}
-	}
-	return false, ""
 }
 
 // answeredApproval records a supervisor decision; its result reports whether the attribution reached the runtime.

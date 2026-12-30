@@ -193,7 +193,7 @@ func TestCacheKeepaliveAcceptsNodeListedAssistantRows(t *testing.T) {
 	d := newFleetDevs()
 	d.add("server", "Computer")
 	s.devs = d
-	m, ok := s.fleetMachine("server")
+	m, ok := s.fleetMachineByID("server", false)
 	if !ok {
 		t.Fatal("no fleet machine")
 	}

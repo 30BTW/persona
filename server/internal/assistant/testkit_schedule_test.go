@@ -138,8 +138,6 @@ func briefRunEnvWith(t *testing.T, facts bool, more func(e *briefRunEnv), off ..
 }
 
 func (e *briefRunEnv) waiting(id, question string, age time.Duration) {
-	e.s.fleet.mu.Lock()
-	defer e.s.fleet.mu.Unlock()
 	pendCard(e.s, cardbooktest.Card{Ix: proto.Interaction{ID: id, MachineID: "server", SessionID: "ag_" + id, Kind: proto.IxQuestion,
 		Questions: []proto.Question{{Question: question}}, CreatedAt: time.Now().Add(-age)}})
 }
@@ -199,8 +197,6 @@ func (s *Service) briefCard(f *briefFacts, label, answer string) (*botcard.Card,
 }
 
 func initBriefFallbackState(s *Service) {
-	s.fleet.mu.Lock()
-	s.fleet.mu.Unlock()
 	s.todos.mu.Lock()
 	s.todos.loaded, s.todos.todos, s.todos.activeBySession = true, map[string]*Todo{}, map[[2]string]string{}
 	s.todos.mu.Unlock()

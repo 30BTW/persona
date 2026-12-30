@@ -45,7 +45,7 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 		pinSpaces[k] = true
 	}
 
-	engagements := s.engagementSnapshot(ctx)
+	engagements := s.fleet.list.HighlightActivity(ctx, activityHost{s})
 	cfg := s.settings(ctx)
 	currentDir := func(id string) bool {
 		return id != "" && id != cfg.Main && slices.Contains(cfg.Leaders, id)

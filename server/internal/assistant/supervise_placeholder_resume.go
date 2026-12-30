@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,7 +104,7 @@ func placeholderTurn(t Todo, last proto.Session, items []proto.Item, text string
 	if !placeholderEligibleTodo(t) {
 		return false
 	}
-	if strings.TrimSpace(last.TurnError) != "" || last.TurnErrorKind != "" || transientRateLimited(last) {
+	if strings.TrimSpace(last.TurnError) != "" || last.TurnErrorKind != "" || models.TransientRateLimited(last) {
 		return false
 	}
 	if schedule.CutOff(text) {

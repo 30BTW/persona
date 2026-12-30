@@ -167,9 +167,7 @@ func TestTaskCloseDeclineSurvivesRestartUntilAgentTurn(t *testing.T) {
 		t.Fatalf("todo_complete missed activity: %v", err)
 	}
 	// Empty client presence without marking a just-ended viewing session.
-	s.fleet.mu.Lock()
-	s.fleet.clients.Viewing = nil
-	s.fleet.mu.Unlock()
+	s.fleet.list.ObserveClients(assistantwire.Clients{})
 	shown := make(chan proto.Interaction, 1)
 	go answerArchiveCard(t, s, false, shown)
 	if result, err := s.toolTodoDone(ctx, "server", "conv1", "todo_complete", args); err != nil || !strings.Contains(result, "declined") {

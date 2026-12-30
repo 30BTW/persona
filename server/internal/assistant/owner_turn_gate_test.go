@@ -43,14 +43,14 @@ func TestOwnerTurnGateHoldsTheWholeQueue(t *testing.T) {
 		t.Fatalf("the gate let queued messages out: %d left, want 3", q)
 	}
 	// The round runs: still nothing of the queue.
-	s.setSessions("server", []proto.Session{session(proto.StatusWorking)})
+	listRows(s, "server", []proto.Session{session(proto.StatusWorking)})
 	s.drainRelays("server", []proto.Session{session(proto.StatusWorking)})
 	if sent := f.sentTo("conv1"); sent != 0 {
 		t.Fatalf("a working conversation took %d queued sends, want 0", sent)
 	}
 	// The round ends: the gate releases and one message drains (the late answer, first by rank). A new round is on
 	// again for that message while the rest keep waiting.
-	s.setSessions("server", []proto.Session{session(proto.StatusIdle)})
+	listRows(s, "server", []proto.Session{session(proto.StatusIdle)})
 	// The drain pops the queue only once the send returns: wait for both, never for the moment between them (#7643).
 	waitFor(t, "the first queued message after the owner's round", func() bool {
 		return f.sentTo("conv1") == 1 && s.queuedFor("conv1") == 2
@@ -98,7 +98,7 @@ func TestOwnerTurnGateHardCapAndRefresh(t *testing.T) {
 	session := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true}
 	s.queueRelay("conv1", relayMsg{From: "c2", FromTitle: "Research", Tool: "conversation_send", Text: "held", At: time.Now().UTC()})
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
-	s.setSessions("server", []proto.Session{session, {SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}})
+	listRows(s, "server", []proto.Session{session, {SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}})
 	// The owner speaks again mid-round: the cap starts over. Put the first turn at an exact timestamp rather than
 	// sleeping to make it old enough; the second turn must still hold against its own refreshed timestamp.
 	s.relays.mu.Lock()

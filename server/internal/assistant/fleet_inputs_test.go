@@ -207,7 +207,7 @@ func liveRoundOnce(s *Service, kept map[string][]proto.Session, r *fleetlive.Fle
 	var quiet []fleetlive.Input
 	agents, ixs, told := s.fleetLive().FleetInputsForRound(kept, &quiet)
 	st := r.BuildRound("en", agents, ixs)
-	attention, _ := r.LinkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.kept())
+	attention, _ := r.LinkAndCounts("en", agents, ixs, told, quiet, s.fleet.live.counts.todos.tracker.Kept())
 	return st, attention
 }
 

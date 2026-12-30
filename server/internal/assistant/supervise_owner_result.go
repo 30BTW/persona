@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/convattention"
 	"slices"
 	"strings"
 	"time"
@@ -286,7 +287,7 @@ func (s *Service) ownerResultAgentEnd(ctx context.Context, todo string, agent pr
 // ownerResultHistory uses the conversation's persisted history, including retired logical segments. Never
 // use unread or last-text summaries here, which can outlive a reply or include folded work.
 //
-// It first scans the recent tail (up to conversationAttentionScan pages) to classify any open
+// It first scans the recent tail (up to convattention.ScanPages pages) to classify any open
 // supervision round and catch recent replies without extra work. When the task's result wake is older
 // than that 32-turn tail, it locates the wake in durable history (across active and retired frozen
 // segments) and verifies only that round's forward window through the same DeviceSessionItems
@@ -303,7 +304,7 @@ func (s *Service) ownerResultHistoryInto(ctx context.Context, machine, conversat
 	hasMore := false
 	tailClean := true
 	cutoff := false
-	for range conversationAttentionScan {
+	for range convattention.ScanPages {
 		params := map[string]any{"session_id": conversation, "turns": 8, "lazy_images": true}
 		if before > 0 {
 			params["before_seq"] = before

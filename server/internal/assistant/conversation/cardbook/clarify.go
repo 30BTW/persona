@@ -152,8 +152,7 @@ func (b *Book) Asked(a Asking, run string, err error, sessions Sessions, w Windo
 		p.clarified = true
 		p.questionSeq++
 		p.acceptedSeq = p.questionSeq
-		var onTurn bool
-		sessions.Read(func(states SessionStates) { onTurn = states.OnTurn(c.ix.MachineID, c.ix.SessionID) })
+		onTurn := sessions.OnTurn(c.ix.MachineID, c.ix.SessionID)
 		switch {
 		case at.TurnEnded:
 			p.turnActive, p.answeredSeq = false, max(p.answeredSeq, p.acceptedSeq)

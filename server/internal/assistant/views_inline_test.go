@@ -830,7 +830,7 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 		s := New(Options{Hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall, broadcast: h.broadcast}, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
 		ft := &fleetTest{t: t, s: s, d: d, f: f}
 
-		machine, ok := s.fleetMachine("mac")
+		machine, ok := s.fleetMachineByID("mac", false)
 		if !ok {
 			t.Fatal("missing fleet machine mac")
 		}
@@ -1019,7 +1019,7 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 		s := New(Options{Hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall, broadcast: h.broadcast}, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
 		ft := &fleetTest{t: t, s: s, d: d, f: f}
 
-		machine, ok := s.fleetMachine("mac")
+		machine, ok := s.fleetMachineByID("mac", false)
 		if !ok {
 			t.Fatal("missing fleet machine mac")
 		}

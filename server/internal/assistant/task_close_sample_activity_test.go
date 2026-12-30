@@ -21,7 +21,7 @@ func TestPassingJudgeCheckCannotCloseAnActiveTask(t *testing.T) {
 	row := turnRow(proto.StatusDone, 3, "The result is checked.")
 	row.MachineID, row.SessionID = agent.MachineID, agent.SessionID
 	f.setSessions(agent.MachineID, row)
-	s.setSessions(agent.MachineID, []proto.Session{row})
+	listRows(s, agent.MachineID, []proto.Session{row})
 	end, _ := turnEndOf(items)
 	work := time.Now().UTC()
 	s.takeTurn(ctx, todo, row, items, end, true, work, turnDone)

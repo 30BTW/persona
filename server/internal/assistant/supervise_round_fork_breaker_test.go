@@ -66,8 +66,8 @@ func TestBackgroundForkedRoundInheritsAuthAndSupervisionTools(t *testing.T) {
 		{SessionID: "spoofed-root-server", MachineID: "server", RootSessionID: "bg1", Cwd: "/code/example", Status: proto.StatusWorking},
 	})
 	d.setSessions("work", []proto.Session{{SessionID: forkFromRelay, MachineID: "work", ParentSessionID: "bg1", Cwd: "/code/example", Status: proto.StatusWorking}})
-	s.setSessions("other", append([]proto.Session(nil), d.machines["other"].sessions...))
-	s.setSessions("server", append([]proto.Session(nil), d.machines["server"].sessions...))
+	listRows(s, "other", append([]proto.Session(nil), d.machines["other"].sessions...))
+	listRows(s, "server", append([]proto.Session(nil), d.machines["server"].sessions...))
 
 	for _, sid := range []string{"bg1", forkFromRelay} {
 		t.Run("authorized/"+sid, func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestBackgroundForkedRoundsExcludedFromAgentsList(t *testing.T) {
 	}
 	d.setSessions("server", list)
 	f.setSessions("server", list...)
-	s.setSessions("server", list)
+	listRows(s, "server", list)
 
 	byID := map[string]proto.Session{}
 	for _, row := range s.publishList("server") {

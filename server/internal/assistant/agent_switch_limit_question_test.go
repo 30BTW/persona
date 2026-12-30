@@ -110,7 +110,7 @@ func TestAgentsSwitchPastTheUsageLimitQuestion(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !goes {
-			if !strings.Contains(res, "unresolved approval") || len(nodeCalls(ft.f)) != 0 || ft.s.queuedSwitchOf("mac", "s1limitq02") != "" {
+			if !strings.Contains(res, "unresolved approval") || len(nodeCalls(ft.f)) != 0 || switchComponent(ft).QueuedLauncher("mac", "s1limitq02") != "" {
 				t.Fatalf("not refused: %q, calls %+v", res, nodeCalls(ft.f))
 			}
 			return
@@ -131,9 +131,9 @@ func TestQueuedAgentsSwitchPastTheUsageLimitQuestion(t *testing.T) {
 		k := switchKey("mac", "s1limitq03")
 		items := map[string]agentswitch.QueuedSwitchForTest{k: {Machine: "mac", Session: "s1limitq03", From: "sub", Launcher: "work", At: time.Now().UTC()}}
 		ft.s.switchQ.SeedQueueForTest(true, items, nil, nil) // nothing was carried out or tried: no store, no list ran the queue
-		ft.s.agentSwitch().RunQueueForTest(context.Background(), "mac")
+		switchComponent(ft).RunQueueForTest(context.Background(), "mac")
 		if !goes {
-			if still := ft.s.queuedSwitchOf("mac", "s1limitq03") != ""; still || len(nodeCalls(ft.f)) != 0 {
+			if still := switchComponent(ft).QueuedLauncher("mac", "s1limitq03") != ""; still || len(nodeCalls(ft.f)) != 0 {
 				t.Fatalf("not dropped: queued %v, calls %+v", still, nodeCalls(ft.f))
 			}
 			return
@@ -146,7 +146,9 @@ func TestQueuedAgentsSwitchPastTheUsageLimitQuestion(t *testing.T) {
 				t.Errorf("continuation: %v", p)
 			}
 		}
-		waitFor(t, "the queued switch to finish", func() bool { return ft.s.queuedSwitchOf("mac", "s1limitq03") == "" })
+		waitFor(t, "the queued switch to finish", func() bool {
+			return switchComponent(ft).QueuedLauncher("mac", "s1limitq03") == ""
+		})
 	})
 }
 

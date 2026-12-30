@@ -23,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The built-in resource lines for Agent placement. Plan and tool starts enforce
@@ -251,25 +250,15 @@ func (s *Service) dynamicSlots(machineID string, facts loadadmit.ResourceFacts, 
 
 // workingSessions counts a machine's sessions the fleet last saw working a turn. ok is false only when the fleet has no
 // snapshot for the machine at all (the fleet bus is off, or it never reported a list): a reporting machine with an
-// empty or all-idle list is ok with the true count, including zero. It reads the same snapshot setSessions keeps for
+// empty or all-idle list is ok with the true count, including zero. It reads the same snapshot setSessionsFromNode keeps for
 // the session lists, so it costs one short lock and no node RPC.
 func (s *Service) workingSessions(machineID string) (count int, ok bool) {
 	if s.devs == nil {
 		return 0, false
 	}
 	machineID = s.devs.Canonical(machineID)
-	s.fleet.mu.Lock()
-	prev, has := s.fleet.prev[machineID]
-	s.fleet.mu.Unlock()
-	if !has {
-		return 0, false
-	}
-	for _, p := range prev {
-		if p.Status == proto.StatusWorking {
-			count++
-		}
-	}
-	return count, true
+	count, has := s.fleet.list.Previous(machineID).WorkingCount()
+	return count, has
 }
 
 // machineViolation checks the machine-level lines for machineID against the claims held right now, WITHOUT taking a
@@ -809,7 +798,7 @@ func (s *Service) groupCountLocked(g admissionline.GroupCap) int {
 				if g.Pool() != "" && !m.AllowsOwner(cmp.Or(owner, s.sessionOwnerPool(canon, a.session))) {
 					continue // another pool started this work: it holds that pool's slot, not this one
 				}
-				if row := s.fleetPrevious(canon)[a.session]; row.Status == proto.StatusWorking && m.AllowsLauncher(row.Launcher) {
+				if launcher, working := s.fleet.list.Previous(canon).WorkingLauncher(a.session); working && m.AllowsLauncher(launcher) {
 					n++
 					break // one slot per task
 				}

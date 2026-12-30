@@ -848,7 +848,7 @@ func TestPRStatusSupersededCancelledCheckHoldsParkAndRoutesRealFailures(t *testi
 			w.Status, w.State = proto.StatusWorking, proto.StateWorking
 			nodeListed(s, f, w)
 			drain := make(chan struct{})
-			s.inOrder(func() { close(drain) })
+			s.logicalHistory().InOrder(func() { close(drain) })
 			<-drain
 			if st := todoNow(s, id).Supervision.State; st == reviewParked {
 				t.Fatalf("real ci_failure turn did not end park: state=%s", st)

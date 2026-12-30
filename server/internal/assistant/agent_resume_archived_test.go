@@ -40,7 +40,7 @@ func TestArchivedAgentResumeUsesNodeStopCause(t *testing.T) {
 			c := stoppedBoxAgent("stop0001")
 			c.Capabilities.StopCause = tc.snapshot
 			// The hub inventory contains only the retained archive snapshot, not a current node row.
-			rec := agentArchive{Session: archiveSnapshot(c), Archived: true, ChangedAt: time.Now()}
+			rec := agentArchive{Session: archiveread.Snapshot(c), Archived: true, ChangedAt: time.Now()}
 			f.setSessions("box", archiveread.Row(rec))
 			todo := onBoxTask(t, s, c.SessionID, "conv1", false, "finish the fix")
 			resumingNode(f)
@@ -107,7 +107,7 @@ func TestArchivedStoppedAgentResumeWithExplicitTask(t *testing.T) {
 	c := stoppedBoxAgent("stop0001")
 	c.Agent, c.SourceKind = "codex", "codex_history"
 	c.Capabilities.StopCause = proto.StopUnknown // The snapshot was taken before the system stop.
-	f.setSessions("box", archiveread.Row(agentArchive{Session: archiveSnapshot(c), Archived: true}))
+	f.setSessions("box", archiveread.Row(agentArchive{Session: archiveread.Snapshot(c), Archived: true}))
 	resumingNode(f)
 	f.answerNode("session.info", func(string, json.RawMessage) (any, error) {
 		return map[string]any{"stop_cause": proto.StopTaskCompleted}, nil

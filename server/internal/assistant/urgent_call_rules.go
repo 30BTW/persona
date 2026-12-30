@@ -73,9 +73,7 @@ func (s *Service) urgentcall() *urgentcall.Component {
 }
 
 func (s *Service) urgentCallPresence(ctx context.Context, now time.Time, itemKey string) assistantwire.UrgentCallPresence {
-	s.fleet.mu.Lock()
-	desktop := s.fleet.clients.DesktopActive
-	s.fleet.mu.Unlock()
+	desktop := s.fleet.list.DesktopActive()
 	activeRec, _ := s.meetingHooks().TurnAgentRunning(ctx, s.settings(ctx).MachineID)
 	handled, inboxReady := s.inboxItemHandled(ctx, itemKey)
 	return urgentcall.PresenceOf(desktop, snapshotCalendar(s.connectorSnapshots(ctx), now), activeRec, handled, inboxReady, now)

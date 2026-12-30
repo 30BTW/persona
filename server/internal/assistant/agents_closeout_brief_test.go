@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -158,7 +159,7 @@ func TestCloseoutNotDoneIsShown(t *testing.T) {
 	}
 	// In the lists: the work with its line, and still Unread.
 	sess := stopped("s1", "x")
-	if got := workOf(i18n.En, sess, &w, nil); got == nil || got.Line != w.Line || workState(proto.StateUnread, got) != proto.StateUnread {
+	if got := workOf(i18n.En, sess, &w, nil); got == nil || got.Line != w.Line || fleetstate.WorkState(proto.StateUnread, got) != proto.StateUnread {
 		t.Fatalf("listed as %+v", got)
 	}
 

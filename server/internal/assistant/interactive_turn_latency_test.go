@@ -303,7 +303,7 @@ func TestInteractiveInboxFleetRechecksConversation(t *testing.T) {
 			d := newFleetDevs()
 			n := d.add("server", "Studio")
 			h.Service.devs = d
-			m, _ := h.Service.fleetMachine("server")
+			m, _ := h.Service.fleetMachineByID("server", false)
 			row := proto.Session{MachineID: m.ID, SessionID: "project", Cwd: m.AssistantCwd(), Agent: "codex", Status: proto.StatusOffline}
 			if test.Change != nil {
 				test.Change(&row)

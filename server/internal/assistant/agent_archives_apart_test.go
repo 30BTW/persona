@@ -60,7 +60,7 @@ func apartService(t *testing.T) (*fleetTest, []proto.Session) {
 	}
 	records := map[string]agentArchive{}
 	put := func(s proto.Session, archived bool) {
-		records[runtimeListID("mac", s.SessionID)] = agentArchive{Session: archiveSnapshot(s), Archived: archived, ChangedAt: at.Add(time.Hour)}
+		records[runtimeListID("mac", s.SessionID)] = agentArchive{Session: archiveread.Snapshot(s), Archived: archived, ChangedAt: at.Add(time.Hour)}
 	}
 	put(rows[1], true)
 	put(rows[2], false)

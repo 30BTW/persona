@@ -141,7 +141,7 @@ func (s *Service) autoSeeAcceptedTodo(ctx context.Context, completed todoComplet
 				if live, ok := s.todoNow(id); !ok || !sameTodoCompletion(live, completed) || live.AutoSeenUndone {
 					return
 				}
-				s.markSessionRead(ctx, a.MachineID, a.SessionID)
+				s.markSeen(ctx, a.MachineID, a.SessionID)
 			}
 			break
 		}

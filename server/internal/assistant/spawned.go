@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"time"
 
@@ -119,7 +120,7 @@ func (s *Service) assistantTurnSettled(ctx context.Context, machine, sid string)
 // rate limits as sess's own conversation_send would be: past them the parent is not told, and the log says so.
 func (s *Service) spawnedTurnSettled(ctx context.Context, sess proto.Session, failed bool) {
 	sid := sess.SessionID
-	if !failed && (s.queuedFor(sid) > 0 || backgroundRunning(sess)) {
+	if !failed && (s.queuedFor(sid) > 0 || todoruntime.BackgroundRunning(sess)) {
 		return
 	}
 	b := &s.relays

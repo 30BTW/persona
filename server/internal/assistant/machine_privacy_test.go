@@ -368,7 +368,7 @@ func TestCustomCwdHubStartedAssistantAuthorization(t *testing.T) {
 	d.setSessions("twin", []proto.Session{{SessionID: "remote-nohome", Cwd: customCwd}})
 	checkAuth := func(svc *Service, machine, sid string, want bool) {
 		t.Helper()
-		fm, _ := svc.fleetMachine(machine)
+		fm, _ := svc.fleetMachineByID(machine, false)
 		row, found, err := svc.fleetSessionRow(ctx, fm, sid)
 		if err != nil || svc.assistantCaller(ctx, machine, sid) != want || svc.assistantDiscovery(ctx, machine, sid) != want ||
 			slices.Contains(privacyTools(t, svc, machine, sid, true), "kb_search") != want ||
@@ -389,7 +389,7 @@ func TestCustomCwdHubStartedAssistantAuthorization(t *testing.T) {
 		checkAuth(s, tc.m, tc.sid, tc.want)
 	}
 	for machine, wantID := range map[string]string{"server": "local-custom", "other": "remote-custom"} {
-		fm, _ := s.fleetMachine(machine)
+		fm, _ := s.fleetMachineByID(machine, false)
 		if got := s.assistantSessions(ctx, fm); len(got) != 1 || got[0].SessionID != wantID {
 			t.Fatalf("assistantSessions(%s)=%+v, want [%s]", machine, got, wantID)
 		}

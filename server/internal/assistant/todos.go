@@ -2894,7 +2894,7 @@ func (s *Service) autoDoneTodoWithGuard(ctx context.Context, id, reason string, 
 	if t, ok := s.todoNow(id); ok && t.isConcern() {
 		return false, nil
 	}
-	s.loadSeen(ctx)
+	s.fleet.list.LoadSeen(ctx, activityHost{s})
 	_ = s.loadTaskActivity(ctx)
 	var staleChecked []TodoAgent
 	var staleGone bool

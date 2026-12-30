@@ -14,7 +14,7 @@ import (
 func TestPersonaCardsLiveRoundIsolatesQuietAgents(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	s := ft.s
-	mac, _ := s.fleetMachine("mac")
+	mac, _ := s.fleetMachineByID("mac", false)
 	at := time.Now().Add(-time.Hour).UTC()
 	rows := []proto.Session{
 		{SessionID: "persona", Cwd: mac.AssistantCwd(), Status: proto.StatusIdle, UpdatedAt: at},

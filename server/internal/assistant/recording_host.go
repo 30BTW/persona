@@ -32,7 +32,7 @@ func (s *Service) attendeeMachine(ctx context.Context, machine string) (ours, on
 
 func (s *Service) attendeeRow(ctx context.Context, machine, id string) (proto.Session, bool, error) {
 	if s.fleetOn() {
-		if _, ok := s.fleetMachine(machine); !ok {
+		if _, ok := s.fleetMachineByID(machine, false); !ok {
 			return proto.Session{}, false, nil
 		}
 		sess, ok := s.decoratedSession(machine, id)

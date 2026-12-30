@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -23,8 +24,8 @@ func TestArchiveRowsCarryBoundedTitles(t *testing.T) {
 			t.Errorf("%s: a title of %d runes, want the prompt's first %d", where, n, proto.TitleMax)
 		}
 	}
-	cut("archiveSnapshot", archiveSnapshot(proto.Session{MachineID: "mac", SessionID: "s", Title: long}).Title)
-	if got := archiveSnapshot(proto.Session{MachineID: "mac", SessionID: "s", Title: "Fix the login page"}).Title; got != "Fix the login page" {
+	cut("archiveread.Snapshot", archiveread.Snapshot(proto.Session{MachineID: "mac", SessionID: "s", Title: long}).Title)
+	if got := archiveread.Snapshot(proto.Session{MachineID: "mac", SessionID: "s", Title: "Fix the login page"}).Title; got != "Fix the login page" {
 		t.Errorf("a title that fits changed: %q", got)
 	}
 

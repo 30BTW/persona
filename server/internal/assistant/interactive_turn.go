@@ -189,7 +189,7 @@ func (s *Service) interactiveTurnError(ctx context.Context, in interactiveTurnIn
 	machineID := startops.TurnTargetMachine(in.Handoff != nil && in.Handoff.Main, in.Start != nil && in.Start.Start.Main,
 		handoffMachine, workspaceMachine, startMachine, cfg.mainRouteMachine(), cfg.MachineID)
 	// Fleet summaries can fall back to the computer's ID when it has no name.
-	if m, ok := s.fleetMachine(machineID); ok && m.Name != m.ID && m.Name != machineID {
+	if m, ok := s.fleetMachineByID(machineID, false); ok && m.Name != m.ID && m.Name != machineID {
 		name = m.Name
 	}
 	explicitStatus := 0

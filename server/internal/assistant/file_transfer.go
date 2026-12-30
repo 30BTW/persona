@@ -73,7 +73,7 @@ type attachmentsHost struct {
 var _ attachments.Host = attachmentsHost{}
 
 func (h attachmentsHost) Machine(id string) (home, dataDir string, ok bool) {
-	m, ok := h.s.fleetMachine(id)
+	m, ok := h.s.fleetMachineByID(id, false)
 	return m.Home, m.DataDir, ok
 }
 func (h attachmentsHost) SameMachine(a string, b string) bool { return h.s.sameMachine(a, b) }

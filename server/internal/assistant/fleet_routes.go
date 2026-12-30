@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"net/http"
 	"slices"
@@ -183,7 +185,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 	})
 	mux.HandleFunc("GET /api/v1/interactions/history", s.serveInteractionHistory) // interaction_history.go
 	mux.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/seen", func(w http.ResponseWriter, r *http.Request) {
-		m, ok := s.fleetMachine(r.PathValue("mid"))
+		m, ok := s.fleetMachineByID(r.PathValue("mid"), false)
 		if !ok {
 			apierr.Write(w, http.StatusNotFound, errors.New("unknown machine"))
 			return
@@ -260,7 +262,7 @@ func (s *Service) localSessionsComplete(ctx context.Context, machine string) (li
 	if !s.fleetOn() || machine == DeviceAll {
 		return nil, nil, false, false, nil
 	}
-	m, found := s.fleetMachine(machine)
+	m, found := s.fleetMachineByID(machine, false)
 	if !found {
 		return nil, map[string]bool{}, false, true, ErrNoDevice
 	}
@@ -296,7 +298,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 			out, err := json.Marshal(map[string]any{"interactions": s.visiblePendingInteractions()})
 			return out, true, err
 		}
-		m, ok := s.fleetMachine(p.Device)
+		m, ok := s.fleetMachineByID(p.Device, false)
 		if !ok {
 			return nil, true, ErrNoDevice
 		}
@@ -308,7 +310,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 	case p.Device == DeviceAll:
 		return nil, false, nil
 	case p.Method == DeviceSessionFollow || p.Method == DeviceSessionUnfollow:
-		m, ok := s.fleetMachine(p.Device)
+		m, ok := s.fleetMachineByID(p.Device, false)
 		if !ok {
 			return nil, true, ErrNoDevice
 		}
@@ -328,7 +330,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 		out, err := fleetinventory.MarshalSessionsListReply(list, muted, complete)
 		return out, true, err
 	case p.Method == DeviceSessionGet:
-		m, ok := s.fleetMachine(p.Device)
+		m, ok := s.fleetMachineByID(p.Device, false)
 		if !ok {
 			return nil, true, ErrNoDevice
 		}
@@ -352,7 +354,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 				sess, ok = proto.Session{}, false
 			}
 			if ok {
-				clearStoppedAgentFromAssistant(&sess)
+				fleetstate.ClearStoppedAgentFromAssistant(&sess)
 				s.logicalHistory().ApplyRewindSwitch(ctx, &sess)
 			}
 		}
@@ -590,7 +592,7 @@ func (s *Service) channelClarifyAt(ctx context.Context, ch, id, text, clientMsgI
 func (s *Service) reactionGate() toolscope.ReactionEligibility {
 	return toolscope.ReactionEligibility{
 		Visitor: s.visitor, Aside: s.asideAuthority, InboxModel: s.isInboxModelCall,
-		Guest: s.guestOf, IsRoom: s.isRoom, Session: s.session, MeetingRoomCwd: isMeetingRoomCwd,
+		Guest: s.guestOf, IsRoom: s.isRoom, Session: s.session, MeetingRoomCwd: sessionauth.IsMeetingRoomCwd,
 		VisibilityRole: s.toolVisibilityRole, FoldingScene: s.toolFoldingScene,
 	}
 }

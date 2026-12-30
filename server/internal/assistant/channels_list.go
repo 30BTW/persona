@@ -221,7 +221,7 @@ func (s *Service) isAssistantConversation(ctx context.Context, machine, session 
 		row, ok := s.session(ctx, machine, session)
 		return ok && s.agentPrefs().VisibleAssistant(ctx, machine, session, row, s.deletionRows)
 	}
-	m, ok := s.fleetMachine(machine)
+	m, ok := s.fleetMachineByID(machine, false)
 	if !ok || session == "" {
 		return false
 	}

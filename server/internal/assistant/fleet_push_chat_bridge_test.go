@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionorigin"
 )
@@ -89,7 +90,7 @@ func TestChatBridgeNormalFinishIsNotPushed(t *testing.T) {
 			if !ok {
 				t.Fatal("the session is not listed")
 			}
-			if got := agentState(sess, e.s.seenAt("mac", supAgent)); got != proto.StateUnread {
+			if got := fleetstate.AgentState(sess, e.s.fleet.list.SeenAt("mac", supAgent)); got != proto.StateUnread {
 				t.Fatalf("Agents state = %q, want %q (finished, unseen)", got, proto.StateUnread)
 			}
 		})

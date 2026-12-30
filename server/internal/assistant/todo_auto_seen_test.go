@@ -136,7 +136,7 @@ func TestTodosV2AutoSeenOnReviewAccept(t *testing.T) {
 				t.Fatalf("expected seen_at to remain nil, got %v", got.SeenAt)
 			}
 
-			workerSeen := !s.seenAt("box", "s1").IsZero()
+			workerSeen := !s.fleet.list.SeenAt("box", "s1").IsZero()
 			if workerSeen != tc.wantWorkerSeen {
 				t.Fatalf("worker seen = %t, want %t", workerSeen, tc.wantWorkerSeen)
 			}
@@ -162,7 +162,7 @@ func TestTodosV2AutoSeenUndoProtection(t *testing.T) {
 	if got.SeenAt == nil || got.AutoSeenUndone {
 		t.Fatalf("after first accept: seen_at=%v auto_seen_undone=%t", got.SeenAt, got.AutoSeenUndone)
 	}
-	if s.seenAt("box", "s1").IsZero() {
+	if s.fleet.list.SeenAt("box", "s1").IsZero() {
 		t.Fatal("expected finished worker s1 to be marked seen")
 	}
 

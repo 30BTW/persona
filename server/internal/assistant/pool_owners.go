@@ -167,7 +167,7 @@ func (s *Service) refreshPoolOwners(ctx context.Context) {
 	// The fleet lock is taken outside poolOwners.mu, so the two never nest.
 	var gone [][2]string
 	for _, key := range stale {
-		if _, listed := s.fleetPrevious(key[0])[key[1]]; !listed {
+		if !s.fleet.list.Previous(key[0]).Listed(key[1]) {
 			gone = append(gone, key)
 		}
 	}

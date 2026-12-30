@@ -420,7 +420,7 @@ func TestStyleInstructionsNeverInjected(t *testing.T) {
 	fd.add("server", "server")
 	nodes := &styleNodes{fleetDevs: fd}
 	s.devs = nodes
-	m, _ := s.fleetMachine("server")
+	m, _ := s.fleetMachineByID("server", false)
 	var list []proto.Session
 	for id := range rows {
 		if o, cwd := origins[id], m.AssistantCwd(); id != "gone" {

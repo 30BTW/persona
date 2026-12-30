@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -48,7 +49,7 @@ func (s *Service) ordinarySideEligible(ctx context.Context, id string) bool {
 		return false // a side chat never supervises anything (aside_policy.go)
 	}
 	c, ok := s.session(ctx, machine, id)
-	if !ok || !c.Assistant || c.IsDeleted() || c.Archived || c.Origin == OriginMeeting || isMeetingRoomCwd(c.Cwd) ||
+	if !ok || !c.Assistant || c.IsDeleted() || c.Archived || c.Origin == OriginMeeting || sessionauth.IsMeetingRoomCwd(c.Cwd) ||
 		runtimeSessionLacksSupervisionPolicy(c) || isRouterSessionRestricted(ctx, s, id) {
 		return false
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,7 +32,7 @@ func BenchmarkPublishListWithArchive(b *testing.B) {
 				archive := map[string]agentArchive{}
 				for i := range records {
 					at := time.Unix(1600000000+int64(i), 0)
-					sess := archiveSnapshot(proto.Session{MachineID: "box", SessionID: fmt.Sprintf("a%05d", i), Title: "An archived task",
+					sess := archiveread.Snapshot(proto.Session{MachineID: "box", SessionID: fmt.Sprintf("a%05d", i), Title: "An archived task",
 						Cwd: "/code/example", Agent: "claude", UpdatedAt: at, LastText: strings.Repeat("x", 180)})
 					archive[runtimeListID("box", sess.SessionID)] = agentArchive{Session: sess, Archived: true, ChangedAt: at}
 				}
@@ -97,7 +98,7 @@ func BenchmarkApplyArchives_500Sessions(b *testing.B) {
 		list[i] = sess
 		if i < 50 {
 			archive[runtimeListID("box", sid)] = agentArchive{
-				Session:   archiveSnapshot(sess),
+				Session:   archiveread.Snapshot(sess),
 				Archived:  i < 25,
 				ChangedAt: at,
 			}
@@ -105,7 +106,7 @@ func BenchmarkApplyArchives_500Sessions(b *testing.B) {
 	}
 	for i := range 200 {
 		sid := fmt.Sprintf("archived-tail-%04d", i)
-		sess := archiveSnapshot(proto.Session{
+		sess := archiveread.Snapshot(proto.Session{
 			MachineID: "box",
 			SessionID: sid,
 			Cwd:       "/code/example",

@@ -1540,7 +1540,7 @@ func styleFleet(s *Service, machine string, list ...proto.Session) *fleetDevs {
 	fd := newFleetDevs()
 	fd.add(machine, machine)
 	s.devs = &styleNodes{fleetDevs: fd}
-	m, _ := s.fleetMachine(machine)
+	m, _ := s.fleetMachineByID(machine, false)
 	for i := range list {
 		list[i].Cwd, list[i].Assistant = m.AssistantCwd(), true
 	}

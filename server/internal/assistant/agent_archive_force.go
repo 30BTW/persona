@@ -88,7 +88,7 @@ func (s *Service) confirmationArchiveFenceAt(ctx context.Context, row proto.Sess
 	if err := s.loadAgentArchivesLocked(ctx); err != nil {
 		return time.Time{}, err
 	}
-	snapshot := archiveSnapshot(row)
+	snapshot := archiveread.Snapshot(row)
 	snapshot.SessionID = archiveread.SessionIDOf(row) // where noteAgentArchiveAt keeps it
 	key := runtimeListID(row.MachineID, snapshot.SessionID)
 	prev, hasPrev := b.records[key]

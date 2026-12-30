@@ -38,7 +38,7 @@ func scheduledReplyFleet(t *testing.T, st Store) (*Service, *fakeHub, *fleetDevs
 func TestProseReplyQuietFreshRunDoesNotBecomeBusy(t *testing.T) {
 	s, f, d := scheduledReplyFleet(t, nil)
 	x := newQuietFixture(t, s, f, func(task *schedule.Task) { task.FreshEachRun = true })
-	machine, _ := s.fleetMachine("server")
+	machine, _ := s.fleetMachineByID("server", false)
 	x.done.Cwd = machine.AssistantCwd()
 	working := x.done
 	working.Status = proto.StatusWorking
@@ -90,7 +90,7 @@ func TestInferredCardLegacyUpgradeUnblocksFreshRun(t *testing.T) {
 func inferredCardLegacyUpgrade(t *testing.T, by string) {
 	st := &scheduledReplyStore{fleetMem: newFleetMem(), workStore: &workMemStore{}}
 	s, f, d := scheduledReplyFleet(t, st)
-	machine, _ := s.fleetMachine("server")
+	machine, _ := s.fleetMachineByID("server", false)
 	now := time.Now().UTC()
 	const sid = "previous-scheduled-run"
 	done := proto.Session{SessionID: sid, Cwd: machine.AssistantCwd(), Status: proto.StatusDone, UpdatedAt: now}
@@ -136,7 +136,7 @@ func inferredCardLegacyUpgrade(t *testing.T, by string) {
 
 func TestProseReplyFreshRunStillWaitsForRealApproval(t *testing.T) {
 	s, f, d := scheduledReplyFleet(t, nil)
-	machine, _ := s.fleetMachine("server")
+	machine, _ := s.fleetMachineByID("server", false)
 	done := proto.Session{SessionID: "approval-run", Cwd: machine.AssistantCwd(), Status: proto.StatusDone, UpdatedAt: time.Now()}
 	f.setSessions("server", done)
 	d.setSessions("server", []proto.Session{done})

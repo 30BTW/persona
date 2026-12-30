@@ -120,8 +120,6 @@ var componentHooks = []struct {
 	{"internal/assistant/agentprefs/hooks.go", 8},
 	// the root's card decision tests: a card's scope, tags and expiry, and how long a decision is kept (#7891)
 	{"internal/assistant/entrysources/hooks.go", 2},
-	// the root's finished-push tests: a followed turn's generation and start (#33595)
-	{"internal/assistant/donealert/hooks.go", 2},
 	// the root's list, count, board, later and direction tree tests: the views' clock; the database fixtures' cleanup:
 	// the wait for its timers (#43445)
 	{"internal/assistant/task/revision/hooks.go", 2},

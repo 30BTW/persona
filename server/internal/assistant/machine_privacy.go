@@ -61,7 +61,7 @@ func (s *Service) assistantCaller(ctx context.Context, machine, session string) 
 		return true
 	} // its tool whitelist and no-context rule are enforced separately
 	if known && sess.Cwd != "" {
-		m, ok := s.fleetMachine(machine)
+		m, ok := s.fleetMachineByID(machine, false)
 		if ok && fleetIsAssistant(m, sess) {
 			return true
 		}

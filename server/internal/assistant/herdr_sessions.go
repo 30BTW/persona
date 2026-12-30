@@ -55,7 +55,7 @@ func (s *Service) changeBlockedHerdrSessions(ctx context.Context, action string,
 	if err != nil {
 		return nil, err
 	}
-	m, ok := s.fleetMachine(strings.TrimSpace(machine))
+	m, ok := s.fleetMachineByID(strings.TrimSpace(machine), false)
 	if !ok {
 		return nil, fmt.Errorf("no machine %q", machine)
 	}

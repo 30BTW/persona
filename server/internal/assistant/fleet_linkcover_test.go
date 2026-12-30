@@ -14,6 +14,18 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// confirmCards: the Persona Link desktop's app confirms it handed these cards' notifications to Notification Center.
+func confirmCards(d *fleetDevs, cards ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.confirmed == nil {
+		d.confirmed = map[string]bool{}
+	}
+	for _, c := range cards {
+		d.confirmed[c] = true
+	}
+}
+
 // A card's push spares the phone (LinkCovered) only once the manager's Persona Link desktop confirmed it handed the
 // card's notification to Notification Center, and the manager waits for that only for a card its summary is to ring
 // for (the card that stands for its agent, notifying, among the listed items). These tests have the manager look at the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"net/http"
 	"slices"
 	"strings"
@@ -701,8 +702,8 @@ func (s *Service) inboxAgentTurnSettled(ctx context.Context, machine, sid string
 // inboxAgentStopState is the same settled check as spawnedTurnSettled, plus the node's own queued input and any wait
 // for the user (blocked, needs_you or a pending interaction). A failure is a stop even with queued or background work.
 func (s *Service) inboxAgentStopState(sess proto.Session) (settled, failed bool, detail string) {
-	turnError, _ := latestTurnError(sess)
-	return inboxreconcile.AgentStopState(sess, turnError, s.queuedFor(sess.SessionID), backgroundRunning(sess))
+	turnError, _ := models.LatestTurnError(sess)
+	return inboxreconcile.AgentStopState(sess, turnError, s.queuedFor(sess.SessionID), todoruntime.BackgroundRunning(sess))
 }
 
 // recordInboxAgentStops records sess's current stop once on every open item that links it. Each item has its own

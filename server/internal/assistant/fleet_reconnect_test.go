@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/runnerexit"
@@ -69,7 +70,17 @@ func TestReconnectStopIsNoTurnEndUntilTheTranscriptCloses(t *testing.T) {
 func TestRunnerExitInventory(t *testing.T) {
 	runFleetBubble(t, "sibling turns", func(t *testing.T, ft *fleetTest) {
 		ft.d.add("fixture", "Fixture")
-		runnerexit.CheckFleet(t, ft.s.setSessions, ft.s.fleetPrevious, func(p turnPrev) string { return p.Status })
+		runnerexit.CheckFleet(t,
+			func(m string, rows []proto.Session) {
+				listRows(ft.s, m, rows)
+			},
+			func(m string) runnerexit.PreviousSnapshot[fleetinventory.PriorTurn] {
+				return ft.s.fleet.list.Previous(m)
+			},
+			func(p fleetinventory.PriorTurn) string {
+				status, _, _, _ := p.LastObservation()
+				return status
+			})
 	})
 }
 

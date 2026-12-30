@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -391,7 +392,7 @@ func TestWorkProjectionRejectsStoredUnsupportedModelWait(t *testing.T) {
 			}
 			c := row
 			c.Work = workOf(i18n.Default, c, &w, nil)
-			if got := awaitsReply(c); got != tc.wantReply || (c.Work != nil) != tc.wantReply {
+			if got := fleetstate.AwaitsReply(c); got != tc.wantReply || (c.Work != nil) != tc.wantReply {
 				t.Fatalf("awaits reply = %v, work = %+v, want reply %v", got, c.Work, tc.wantReply)
 			}
 			if w.Phase != proto.WorkBlocked {

@@ -52,7 +52,7 @@ func (h spaceCloseHost) Call(ctx context.Context, device, method string, params,
 func (h spaceCloseHost) Logf(format string, args ...any) { h.s.logf(format, args...) }
 
 func (h spaceCloseHost) MachineID(id string) (string, bool) {
-	m, ok := h.s.fleetMachine(id)
+	m, ok := h.s.fleetMachineByID(id, false)
 	return m.ID, ok
 }
 

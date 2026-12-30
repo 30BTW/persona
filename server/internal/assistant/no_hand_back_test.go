@@ -28,7 +28,7 @@ func TestPermissionNoHandBackIsTheManagersWord(t *testing.T) {
 
 	ft := newFleetTest(t)
 	s := ft.s
-	m, ok := s.fleetMachine("mac")
+	m, ok := s.fleetMachineByID("mac", false)
 	if !ok {
 		t.Fatal("expected test machine mac")
 	}

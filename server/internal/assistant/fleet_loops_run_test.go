@@ -39,9 +39,7 @@ func TestFleetLoopsEndWithTheRun(t *testing.T) {
 		}
 		return len(started) == 2
 	})
-	ft.s.fleet.mu.Lock()
-	loaded := ft.s.fleet.seenLoaded
-	ft.s.fleet.mu.Unlock()
+	loaded := ft.s.fleet.list.SeenReady()
 	if !loaded {
 		t.Fatal("FleetUp did not read the seen times")
 	}

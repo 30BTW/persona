@@ -120,7 +120,7 @@ func (h taskFilesHost) MainConversation(ctx context.Context) string { return h.s
 func (h taskFilesHost) SameMachine(a, b string) bool { return h.s.sameMachine(a, b) }
 
 func (h taskFilesHost) MachineHome(id string) string {
-	if m, ok := h.s.fleetMachine(id); ok {
+	if m, ok := h.s.fleetMachineByID(id, false); ok {
 		return m.Home
 	}
 	return ""

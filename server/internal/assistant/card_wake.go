@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/missingreply"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -219,7 +220,7 @@ func (s *Service) cardWakeFollowupCopy(ctx context.Context, lang i18n.Lang, mach
 }
 func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess proto.Session) {
 	failed := sess.TurnError != "" && sess.TurnErrorKind != proto.TurnErrorNoOutput
-	if missingreply.Stopped(sess) || sess.Status == proto.StatusWorking || sess.Starting || backgroundRunning(sess) ||
+	if missingreply.Stopped(sess) || sess.Status == proto.StatusWorking || sess.Starting || todoruntime.BackgroundRunning(sess) ||
 		len(sess.Queued) > 0 || failed && (sess.TurnErrorResumes || sess.Status == proto.StatusBlocked) {
 		return
 	}

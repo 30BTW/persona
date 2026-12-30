@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -27,9 +26,6 @@ import (
 // keys and held reasons. This file adds the view's place in this run: its epoch, rev, as_of and
 // build, and when it is told. The view's to-dos count is the to-do list's own (countsTodos): the counts
 // GET /api/v1/todos answers, kept from the last whole-list read.
-
-// sessionTitle is an agent's title for people before it is clipped (task_close_work.go).
-var sessionTitle = fleetlive.SessionTitle
 
 // liveState is what the live loop's rounds keep in the root: the counts view's and the trays' tellers, and the
 // lazily made fleet-live component.
@@ -68,7 +64,7 @@ func (s *Service) fleetLive() *fleetlive.Component {
 		PruneRemovedFoldMachines:  s.pruneRemovedFoldMachines,
 		TellCounts:                s.tellCounts,
 		TellTrays:                 s.tellTrays,
-		TodoCounts:                l.counts.todos.kept,
+		TodoCounts:                l.counts.todos.tracker.Kept,
 		TurnStarts:                func() func(key string) time.Time { return s.fleet.done.StartOf },
 		VisiblePendingCards: func(cutoffs map[[2]string]time.Time) ([]proto.Interaction, map[string]bool) {
 			return s.visiblePendingCards(inventoryOption{round: &roundCutoffs{m: cutoffs}})
@@ -91,7 +87,7 @@ type countsTeller struct {
 // not change tells nothing.
 func (s *Service) tellCounts(v assistantwire.CountsView) {
 	t := &s.fleet.live.counts
-	if t.todos.kept().IsNone() {
+	if t.todos.tracker.Kept().IsNone() {
 		s.todosCountSoon() // this run has not counted its to-dos yet, or could not: no change may push them for a while
 	}
 	view, needTell, err := t.view.Prepare(v, s.build)
@@ -148,17 +144,6 @@ type countsTodos struct {
 // todosCountSettle is how long the manager waits after a {"type":"todos"} for an app's read of the list, which counts
 // it, before it reads the list itself.
 const todosCountSettle = time.Second
-
-// kept is the to-do list's counts the view carries: the last kept, or none before the to-dos were first counted.
-func (t *countsTodos) kept() opt.Option[assistantwire.TodoCounts] { return t.tracker.Kept() }
-
-// todosCounted keeps the counts of p, the whole list's projection of to-dos read while gen {"type":"todos"} had gone
-// out (taken before they were read, revision.View.Gen), for the counts view, and has the live loop make the view again (one
-// whose counts did not change tells nothing). Counts of to-dos read before the kept ones' last push are older and
-// change nothing.
-func (s *Service) todosCounted(gen, writes uint64, p todoProjection, list []listedTodo) {
-	s.todosCountedWith(gen, writes, p.counts(), p, list, s.viewBook.Now())
-}
 
 func (s *Service) todosCountedWith(gen, writes uint64, counts assistantwire.TodoCounts, p todoProjection, list []listedTodo, now time.Time) {
 	t := &s.fleet.live.counts.todos
@@ -300,10 +285,4 @@ func (s *Service) countTodosLight(ctx context.Context) error {
 		s.todosCountedWith(gen, writes, counts, p, list, now)
 	}
 	return nil
-}
-
-// todosCountStop stops a recount's timer once Run's context ended (the tests' drain); a recount already running
-// finishes, and one that fires later finds the context ended.
-func (s *Service) todosCountStop() {
-	s.fleet.live.counts.todos.tracker.Stop(&s.fleet.live.counts.todos.runs)
 }

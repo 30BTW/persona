@@ -348,7 +348,7 @@ func (seen doneSeen) see(key [2]string, done time.Time, c proto.Session, now tim
 // list (#3197). Otherwise each machine is listed once a pass, into lists.
 func (s *Service) doneTaskAgentRow(ctx context.Context, lists map[string]map[string]proto.Session, a doneTaskAgent) (proto.Session, bool) {
 	if s.fleetOn() && a.machine != DeviceAll {
-		if m, ok := s.fleetMachine(a.machine); ok {
+		if m, ok := s.fleetMachineByID(a.machine, false); ok {
 			return s.listedSession(m.ID, a.session)
 		}
 		return proto.Session{}, false // sessions.list: no such machine, no sessions

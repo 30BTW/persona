@@ -107,13 +107,13 @@ func TestTaskActivitySurvivesRestartAndViewExit(t *testing.T) {
 	ctx := context.Background()
 	ft.s.UserSpoke(ctx, SessionRef{MachineID: "mac", SessionID: "s1"})
 	ft.s.markSeen(ctx, "mac", "s3")
-	ft.s.markSessionRead(ctx, "mac", "s4")
+	ft.s.markSeen(ctx, "mac", "s4")
 	restarted := New(Options{Hub: ft.f, Store: func() Store { return ft.st }, Devices: ft.d, Logf: t.Logf})
 	if why := restarted.sessionActivityReason(ctx, "mac", "s1", time.Now()); why == "" {
 		t.Fatal("a restart lost the recent user message")
 	}
-	restarted.loadSeen(ctx)
-	if restarted.seenAt("mac", "s3").IsZero() {
+	restarted.fleet.list.LoadSeen(ctx, activityHost{restarted})
+	if restarted.fleet.list.SeenAt("mac", "s3").IsZero() {
 		t.Fatal("a restart lost the owner's read receipt")
 	}
 	if why := restarted.sessionActivityReason(ctx, "mac", "s3", time.Now()); why != "" {
@@ -136,12 +136,12 @@ func TestTaskActivitySurvivesRestartAndViewExit(t *testing.T) {
 func TestOwnerActivityDoesNotChangeReadReceipts(t *testing.T) {
 	ft := newFleetTest(t)
 	ctx := context.Background()
-	ft.s.loadSeen(ctx)
-	before := ft.s.seenAt("mac", "s1")
+	ft.s.fleet.list.LoadSeen(ctx, activityHost{ft.s})
+	before := ft.s.fleet.list.SeenAt("mac", "s1")
 	ft.s.UserSpoke(ctx, SessionRef{MachineID: "mac", SessionID: "s1"})
 	setTaskViewer(t, ft.s, "mac", "s1", true)
 	setTaskViewer(t, ft.s, "mac", "s1", false)
-	if after := ft.s.seenAt("mac", "s1"); !after.Equal(before) {
+	if after := ft.s.fleet.list.SeenAt("mac", "s1"); !after.Equal(before) {
 		t.Fatalf("owner input/view exit marked an unread answer seen: %v -> %v", before, after)
 	}
 	if why := ft.s.sessionActivityReason(ctx, "mac", "s1", time.Now()); why == "" {

@@ -330,7 +330,7 @@ func TestModelPickIsTheConversationsMachines(t *testing.T) {
 // so does another assistant conversation's (#9248), and an Agent's session never gets one.
 func TestFleetConversationCarriesItsPick(t *testing.T) {
 	ft := newFleetTest(t)
-	machine, _ := ft.s.fleetMachine("mac")
+	machine, _ := ft.s.fleetMachineByID("mac", false)
 	setSettings(t, ft.s, func(v *Settings) { v.Main, v.MainMachineID = "conv", machine.ID })
 	conv := proto.Session{SessionID: "conv", Agent: "claude", Cwd: machine.AssistantCwd(), Status: proto.StatusIdle}
 	agent := proto.Session{SessionID: "agent", Agent: "claude", Cwd: "/home/u/src", PaneID: "p1", Status: proto.StatusIdle}

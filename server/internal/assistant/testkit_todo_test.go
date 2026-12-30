@@ -157,7 +157,7 @@ func admissionMarkWorking(s *Service, machine string, sessionIDs ...string) {
 	for _, id := range sessionIDs {
 		rows = append(rows, proto.Session{SessionID: id, Status: proto.StatusWorking, State: proto.StateWorking})
 	}
-	s.fleetKeepPrevious(machine, rows)
+	keepRows(s, machine, rows)
 }
 
 // admissionDirTask builds one open, supervised task of direction with a linked agent.
@@ -205,7 +205,7 @@ func admissionFleet(s *Service, machine string, rows ...fleetRow) {
 		}
 		list = append(list, proto.Session{SessionID: r.id, Status: status, Launcher: r.launcher})
 	}
-	s.fleetKeepPrevious(machine, list)
+	keepRows(s, machine, list)
 }
 
 // runningTask puts an open task of direction with one linked agent into the todo book.

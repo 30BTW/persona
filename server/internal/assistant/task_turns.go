@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"slices"
 	"sync"
 	"time"
@@ -1412,7 +1413,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		b.mu.Unlock()
 		return
 	}
-	agents, probe, gone, allFresh, waiting := roundbind.WatchProbeAgents(len(t.Agents), agentAt, rawAgents, agents, gone, p, &b.proofs, actNow, s.machineFresh, s.machineProofEpochLocked, func(c proto.Session) bool { return limitTakenUp(c, now) })
+	agents, probe, gone, allFresh, waiting := roundbind.WatchProbeAgents(len(t.Agents), agentAt, rawAgents, agents, gone, p, &b.proofs, actNow, s.machineFresh, s.machineProofEpochLocked, func(c proto.Session) bool { return limitwait.LimitTakenUp(c, now) })
 	last, _ := roundbind.SelectRankedSession(agents, p.Rank)
 	if missing {
 		last = pending
@@ -1421,7 +1422,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 	for i, c := range agents {
 		retry, retrying := b.retry[turnRecoveryKey{Todo: t.ID, Machine: c.MachineID, Session: c.SessionID}]
 		// A closed row can still need its settlement read retried.
-		if p.Proven(c) && (!retrying || retry.look != lookOf(c)) || !s.taskAgentSettledIn(t, probe, probe[i]) || limitTakenUp(c, now) {
+		if p.Proven(c) && (!retrying || retry.look != lookOf(c)) || !s.taskAgentSettledIn(t, probe, probe[i]) || limitwait.LimitTakenUp(c, now) {
 			continue
 		}
 		for _, e := range b.doc.InboxEvents {
@@ -1791,7 +1792,7 @@ func deferUnconfirmedListStart(ctx context.Context, s *Service, t Todo, mid, sid
 		})
 }
 func sessionBlocksResumed(ctx context.Context, s *Service, c proto.Session, now time.Time) bool {
-	return taskapp.SessionBlocksResumedRecovery(c, logicalrow.HasPendingInput(&c) || s.queuedFor(c.SessionID) > 0, limitTakenUp(c, now), transientRateLimited(c), s.endHeld(ctx, c.MachineID, c.SessionID))
+	return taskapp.SessionBlocksResumedRecovery(c, logicalrow.HasPendingInput(&c) || s.queuedFor(c.SessionID) > 0, limitwait.LimitTakenUp(c, now), models.TransientRateLimited(c), s.endHeld(ctx, c.MachineID, c.SessionID))
 }
 func readUnconfirmedTurn(ctx context.Context, s *Service, id string, c proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
 	_, items, err := fetchLastTurns(ctx, s, c.MachineID, c.SessionID, 1)
@@ -1898,9 +1899,11 @@ func resumedNoNewWork(ctx context.Context, s *Service, t Todo) (func() bool, boo
 		},
 		s.sessionsMutedWithCompleteness, s.readNodeSession, s.machineFresh, s.machineProofEpoch, s.queuedFor,
 		func(c proto.Session) bool {
-			return limitTakenUp(c, time.Now()) || transientRateLimited(c) || s.endHeld(ctx, c.MachineID, c.SessionID)
+			return limitwait.LimitTakenUp(c, time.Now()) || models.TransientRateLimited(c) || s.endHeld(ctx, c.MachineID, c.SessionID)
 		},
-		func(c proto.Session) bool { return limitTakenUp(c, time.Now()) || transientRateLimited(c) },
+		func(c proto.Session) bool {
+			return limitwait.LimitTakenUp(c, time.Now()) || models.TransientRateLimited(c)
+		},
 		func(all []proto.Session, c proto.Session) bool { return s.taskAgentSettledIn(t, all, c) },
 		func(c proto.Session) ([]proto.Item, bool, string, time.Time, bool, bool, bool, bool) {
 			items, ok, key, endAt, closed, awaiting, interrupted := readResumedTurn(ctx, s, c)

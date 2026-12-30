@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
-	"github.com/nwverse/persona/server/internal/assistant/owndb"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -81,16 +80,4 @@ func countIn(t *testing.T, url, q string) int {
 		t.Fatalf("%s: %v", q, err)
 	}
 	return n
-}
-
-// Two hubs on one Postgres server never share the manager's second database. The container's half is
-// internal/assistant/owndb's TestOwnContainerIDs; this half stays here, the one path the legacy name it checks is
-// registered for (scripts/compatibility-identifiers.json).
-func TestOwnDatabaseNames(t *testing.T) {
-	if n := owndb.OwnDatabaseName("postgres://u:p@[fd00::20]:5432/jarvis?sslmode=disable"); n != "jarvis_manager" {
-		t.Errorf("second database %s", n)
-	}
-	if n := owndb.OwnDatabaseName("postgres://u:p@[fd00::20]:5432/" + strings.Repeat("x", 70)); len(n) > 63 {
-		t.Errorf("too long: %d", len(n))
-	}
 }

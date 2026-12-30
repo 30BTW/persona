@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -30,7 +31,7 @@ func TestUnavailableHistoryDoesNotCreateTaskFollowUp(t *testing.T) {
 		row := proto.Session{MachineID: "mac", SessionID: "second", SourceKind: "codex_history",
 			Status: status, State: status, UpdatedAt: ended, Capabilities: &proto.SessionCapabilities{}}
 		row.Work = workOf(i18n.En, row, &reported, nil)
-		row.State = workState(row.State, row.Work)
+		row.State = fleetstate.WorkState(row.State, row.Work)
 		facts.Sessions = []proto.Session{first, row}
 		views, waits := projection.ViewsAndWaits([]projection.Facts{facts}, now.Add(time.Duration(index)*time.Second))
 		if views[0].Section != assistantwire.TodoListSectionTodo || views[0].Reason != assistantwire.TodoReasonRest || waits[0] != nil {

@@ -258,7 +258,7 @@ func TestClarifyEndedRoomReturnsVisibleError(t *testing.T) {
 func drainInOrder(t *testing.T, s *Service) {
 	t.Helper()
 	done := make(chan struct{})
-	s.inOrder(func() { close(done) })
+	s.logicalHistory().InOrder(func() { close(done) })
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

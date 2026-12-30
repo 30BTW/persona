@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"strings"
 	"time"
 
@@ -207,7 +209,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	s.work.init()
 	prev := s.work.entries[k]
 	proceed, generation, last, had, recRow := agentdelivery.BeginTriageTurnLocked(
-		k, c, quotaWait, turnErrorTransient(c), invalidArgumentGoesOn, prev != nil && workRetiredForTurn(prev.Work, c.UpdatedAt),
+		k, c, quotaWait, models.TurnErrorTransient(c), invalidArgumentGoesOn, prev != nil && workRetiredForTurn(prev.Work, c.UpdatedAt),
 		s.work.entries, s.work.triaging, s.work.generation, retiredRetry, func() {
 			tried := triedTurn{turn: c.UpdatedAt, at: time.Now()}
 			if was, ok := s.work.tried[k]; ok && sameTurn(c, was.turn) {
@@ -261,7 +263,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		}
 		revisitSettle = true
 	}
-	if s.supervisedWorkerLauncherFailure(ctx, c) && !turnErrorTransient(c) {
+	if s.supervisedWorkerLauncherFailure(ctx, c) && !models.TurnErrorTransient(c) {
 		return // supervision owns launcher recovery; no model-error question is opened for the user
 	}
 	var same bool // the model says it still waits on the step the user approved
@@ -415,7 +417,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		s.putWork(ctx, e)
 		triaged = true
 	}
-	if personWait && backgroundRunning(c) {
+	if personWait && todoruntime.BackgroundRunning(c) {
 		// Its turn end was put off for the background work (taskAgentSettled): settle it now that its state says why
 		// it stopped, so its task gets its receipt, judgment and supervision signal.
 		s.tasks.turns.judging.Go(context.WithoutCancel(ctx), "", func(ctx context.Context) { s.taskTurnSettled(ctx, machine, c.SessionID) })
@@ -448,7 +450,7 @@ func clearUnsupportedUserWait(w *proto.WorkState, lang i18n.Lang) {
 
 func carryCounts(e *db.SessionWork, last db.SessionWork, c proto.Session) {
 	e.Retries, e.Wakes, e.RateLimitRetries, e.RateLimitLauncher = turnrecovery.CarryCounts(
-		e.Work, last.Work, c.TurnErrorAfterWork, upstreamInvalidArgument(c), runtimeStepDesync(c), transientRateLimited(c),
+		e.Work, last.Work, c.TurnErrorAfterWork, models.UpstreamInvalidArgument(c), models.RuntimeStepDesync(c), models.TransientRateLimited(c),
 		c.Launcher, last.RateLimitLauncher, last.Retries, last.Wakes, last.RateLimitRetries)
 }
 
@@ -472,14 +474,14 @@ func orEmpty(sep, s string) string {
 
 // triageRules settles what needs no model. skip: the agent waits for the user on its own card or dialog.
 func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.WorkState, by string, skip bool) {
-	reset, hasReset := usageLimitReset(c)
-	return turnrecovery.TriageRules(c, loc, l, time.Now(), sessionTurnErrorCode(c), turnErrorTransient(c),
-		transientRateLimited(c), capacityUnavailableTurn(c), runtimeStepDesync(c), upstreamInvalidArgument(c),
+	reset, hasReset := limitwait.UsageLimitReset(c)
+	return turnrecovery.TriageRules(c, loc, l, time.Now(), models.SessionTurnErrorCode(c), models.TurnErrorTransient(c),
+		models.TransientRateLimited(c), capacityUnavailableTurn(c), models.RuntimeStepDesync(c), models.UpstreamInvalidArgument(c),
 		reset, hasReset, answerLabel(l, answerSkip), answerLabel(l, answerHandled), answerLabel(l, answerRetry))
 }
 
 func limitWork(c proto.Session, now time.Time, loc *time.Location, l i18n.Lang) *proto.WorkState {
-	reset, hasReset := usageLimitReset(c)
+	reset, hasReset := limitwait.UsageLimitReset(c)
 	return turnrecovery.LimitWork(c, reset, hasReset, now, loc, l, answerLabel(l, answerRetry), answerLabel(l, answerSkip))
 }
 

@@ -19,7 +19,7 @@ func TestCompactionEscalationAndOutputTruncationInDigestAndHandoff(t *testing.T)
 		{SessionID: "worker-272k", MachineID: "mac", Status: proto.StatusIdle, UpdatedAt: now},
 	}
 	s := newTestService(t, f)
-	s.setSessions("mac", f.sessions["mac"])
+	listRows(s, "mac", f.sessions["mac"])
 
 	todo := Todo{
 		ID:        "todo_compact_1",

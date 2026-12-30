@@ -710,7 +710,7 @@ func (s *Service) backgroundReviewerAvailable(ctx context.Context, cfg Settings,
 // backgroundSignedOut: background supervisor c, started before this manager, ended its last turn "Not logged in". It was
 func (s *Service) backgroundSignedOut(cfg Settings, c proto.Session) bool {
 	at := cfg.BackgroundSupervisorAt
-	return signedOut(c) && c.SessionID == cfg.BackgroundSupervisor && at != nil && at.Before(s.born)
+	return models.SignedOut(c) && c.SessionID == cfg.BackgroundSupervisor && at != nil && at.Before(s.born)
 }
 
 // backgroundFresh: conversation id is the background supervisor, started within backgroundGrace.

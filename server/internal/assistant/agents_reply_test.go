@@ -29,27 +29,25 @@ func TestReplyReminder(t *testing.T) {
 		done.Asks, done.LastText = "", "改好了，测试都过了。很长很长……" // asks nothing
 		ft.sessions("mac", asks("s1"), asks("s2"), done)
 		ctx := context.Background()
-		seenAgo := func(id string, ago time.Duration) {
-			ft.s.markSeen(ctx, "mac", id)
-			ft.s.fleet.mu.Lock()
-			ft.s.fleet.seen[[2]string{"mac", id}] = time.Now().Add(-ago)
-			ft.s.fleet.mu.Unlock()
+		seen := func(id string) time.Time { return ft.s.fleet.list.SeenAt("mac", id) }
+		mark := func(id string) { ft.s.markSeen(ctx, "mac", id) }
+		tick := func(id string, ago time.Duration) {
+			ft.s.replyTick(seen(id).Add(ago), replyAfter)
 		}
 		// s1 was looked at long ago: the first look after a start takes it as reminded (no burst after a restart).
-		seenAgo("s1", 40*time.Minute)
-		seenAgo("s3", 40*time.Minute)
-		ft.s.replyTick(time.Now(), replyAfter)
+		mark("s1")
+		mark("s3")
+		tick("s1", 40*time.Minute)
 		if got := ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond); len(got) != 0 {
 			t.Fatalf("first look pushed %d", len(got))
 		}
 		// s2 is looked at now: nothing before its 30 minutes, one reminder after them.
-		seenAgo("s2", time.Minute)
-		ft.s.replyTick(time.Now(), replyAfter)
+		mark("s2")
+		tick("s2", time.Minute)
 		if got := ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond); len(got) != 0 {
 			t.Fatalf("reminded before the time: %d", len(got))
 		}
-		seenAgo("s2", 31*time.Minute)
-		ft.s.replyTick(time.Now(), replyAfter)
+		tick("s2", 31*time.Minute)
 		got := ft.pushesOf(assistantwire.NotifyReply, 1, time.Second)
 		if len(got) != 1 || got[0].SessionID != "s2" || got[0].Body != "要推到 beta 吗？" || got[0].DeviceID != "mac" {
 			t.Fatalf("reminders = %+v, want one for s2 with its question", got)
@@ -63,8 +61,7 @@ func TestReplyReminder(t *testing.T) {
 		touched := asks("s2")
 		touched.UpdatedAt = ended.Add(30 * time.Second)
 		ft.sessions("mac", asks("s1"), touched, done)
-		seenAgo("s2", 31*time.Minute)
-		ft.s.replyTick(time.Now(), replyAfter)
+		tick("s2", 31*time.Minute)
 		if got := ft.pushesOf(assistantwire.NotifyReply, 2, 100*time.Millisecond); len(got) != 1 {
 			t.Fatalf("reminded again: %d", len(got))
 		}
@@ -72,7 +69,8 @@ func TestReplyReminder(t *testing.T) {
 		s1 := asks("s1")
 		s1.UpdatedAt = ended.Add(time.Minute)
 		ft.sessions("mac", s1, asks("s2"), done)
-		seenAgo("s1", 31*time.Minute)
+		mark("s1")
+		tick("s1", 31*time.Minute)
 		ft.s.fleet.mutesMu.Lock()
 		ft.s.fleet.mutes = &Pins{Sessions: []string{"mac/s1"}}
 		ft.s.fleet.mutesMu.Unlock()
@@ -121,17 +119,15 @@ func TestReplyReminderAfterTheSwitchAndANewTurn(t *testing.T) {
 		Asks: "要推到 beta 吗？", AsksRead: true}
 	ft.sessions("mac", q)
 	ctx := context.Background()
-	seenAgo := func(ago time.Duration) {
-		ft.s.markSeen(ctx, "mac", "s1")
-		ft.s.fleet.mu.Lock()
-		ft.s.fleet.seen[[2]string{"mac", "s1"}] = time.Now().Add(-ago)
-		ft.s.fleet.mu.Unlock()
+	mark := func() { ft.s.markSeen(ctx, "mac", "s1") }
+	tick := func(ago time.Duration) {
+		ft.s.replyTick(ft.s.fleet.list.SeenAt("mac", "s1").Add(ago), replyAfter)
 	}
-	seenAgo(time.Minute)
-	ft.s.replyTick(time.Now(), replyAfter) // primes
+	mark()
+	tick(time.Minute) // primes
 	ft.s.replyOff()
-	seenAgo(40 * time.Minute)
-	ft.s.replyTick(time.Now(), replyAfter) // on again: primes again
+	mark()
+	tick(40 * time.Minute) // on again: primes again
 	if got := ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond); len(got) != 0 {
 		t.Fatalf("turned on again, pushed %d at once", len(got))
 	}
@@ -143,8 +139,7 @@ func TestReplyReminderAfterTheSwitchAndANewTurn(t *testing.T) {
 	again := q
 	again.UpdatedAt = time.Now().Add(-time.Hour).UTC()
 	ft.sessions("mac", again)
-	seenAgo(31 * time.Minute)
-	ft.s.replyTick(time.Now(), replyAfter)
+	tick(31 * time.Minute)
 	if got := ft.pushesOf(assistantwire.NotifyReply, 1, time.Second); len(got) != 1 {
 		t.Fatalf("the new turn's question was not reminded of: %d", len(got))
 	}

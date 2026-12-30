@@ -28,7 +28,7 @@ func TestSessionReadersAnswerAsBefore(t *testing.T) {
 		{SessionID: "a6", ParentSessionID: "b6", Status: proto.StatusWorking},
 		{SessionID: "b6", ParentSessionID: "a6", Status: proto.StatusWorking},
 	})
-	children := func(root proto.Session) bool { return ft.s.completionChildrenRunning("mac", root) }
+	children := func(root proto.Session) bool { return childrenRunning(ft, root) }
 	for _, c := range []struct {
 		name      string
 		got, want bool

@@ -186,7 +186,7 @@ func TestSupervisorRuns(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
 	ctx := context.Background()
-	m, _ := s.fleetMachine("mac")
+	m, _ := s.fleetMachineByID("mac", false)
 	ft.f.hello.Assistant.MachineID = "mac"
 	reviewer := proto.Session{SessionID: "bg", Agent: "claude", Cwd: m.AssistantCwd(), Status: proto.StatusIdle, Model: "listed-model", Effort: "high"}
 	reviewer.SetOutputTokens(1234)

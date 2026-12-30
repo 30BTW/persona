@@ -24,8 +24,6 @@ type fleetQueue struct {
 	lists coalesce.Latest[string, DeviceSessions]
 }
 
-func (s *Service) inOrder(fn func()) { s.logicalHistory().InOrder(fn) }
-
 // follow has the manager follow machine's session (or stop): device.call session.follow / session.unfollow. The mark
 // is what the manager wants whatever the devices answer (the items a reconnect's watch brings are for the channels
 // then too); one the devices did not take is unsettled, and the next follow of the session asks them again.
@@ -135,7 +133,7 @@ func (s *Service) followedItems(machine string, params json.RawMessage) {
 	s.observeInboxTiming(machine, p.SessionID, p.Items)
 	items := proto.WithoutMemoryInjections(p.Items)
 	if !s.followed(machine, p.SessionID) {
-		m, ok := s.fleetMachine(machine)
+		m, ok := s.fleetMachineByID(machine, false)
 		if !ok {
 			return
 		}
@@ -155,7 +153,7 @@ func (s *Service) followedItems(machine string, params json.RawMessage) {
 			return
 		}
 	}
-	s.inOrder(func() {
+	s.logicalHistory().InOrder(func() {
 		s.SessionItems(context.Background(), SessionItems{MachineID: machine, SessionID: p.SessionID, Items: items})
 	})
 }
@@ -169,7 +167,7 @@ func (s *Service) followedDelta(machine string, params json.RawMessage) {
 	if json.Unmarshal(params, &p) != nil || !s.followed(machine, p.SessionID) {
 		return
 	}
-	s.inOrder(func() {
+	s.logicalHistory().InOrder(func() {
 		s.SessionDelta(context.Background(), SessionDelta{MachineID: machine, SessionID: p.SessionID, Text: p.Text})
 	})
 }

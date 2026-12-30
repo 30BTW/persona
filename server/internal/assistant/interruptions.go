@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"maps"
 	"net/http"
 	"strings"
@@ -58,7 +59,7 @@ const (
 
 // interruptCause is the cause of a cut-off turn by its error text (silent: the turn had no output at all).
 func interruptCause(errText string, silent bool) string {
-	return taskapp.InterruptCause(turnErrorCode(errText), silent)
+	return taskapp.InterruptCause(models.TurnErrorCode(errText), silent)
 }
 
 // receiptBatch is what a batch's head says of the whole batch.
@@ -529,7 +530,7 @@ func (s *Service) feedInteractionStore(machine string) (feed.InteractionStore, s
 	if st == nil {
 		return nil, machine
 	}
-	if m, ok := s.fleetMachine(machine); ok {
+	if m, ok := s.fleetMachineByID(machine, false); ok {
 		machine = m.ID
 	}
 	return st, machine

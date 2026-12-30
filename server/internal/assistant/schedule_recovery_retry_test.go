@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -155,8 +156,8 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 					t.Fatalf("persisted delayed waits = %+v, err=%v; want 1", doc.Waits, err)
 				}
 				w := doc.Waits[0]
-				minAt := wantRecovery.Add(limitContinueAfter)
-				maxAt := wantRecovery.Add(limitContinueAfter + limitContinueSpread)
+				minAt := wantRecovery.Add(limitwait.LimitContinueAfter)
+				maxAt := wantRecovery.Add(limitwait.LimitContinueAfter + limitwait.LimitContinueSpread)
 				if w.At.Before(minAt) || w.At.After(maxAt) {
 					t.Fatalf("delayed wait deadline = %v, want in [%v, %v]", w.At, minAt, maxAt)
 				}
@@ -178,7 +179,7 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 				}
 
 				// Advance past recovery + safety margin + spread: exactly one retry dispatches.
-				<-time.After(limitContinueAfter + limitContinueSpread + time.Second)
+				<-time.After(limitwait.LimitContinueAfter + limitwait.LimitContinueSpread + time.Second)
 				synctest.Wait()
 				select {
 				case <-done:

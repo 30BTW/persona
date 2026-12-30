@@ -1874,7 +1874,7 @@ func (s *Service) commitReviewedTodo(ctx context.Context, id string, close *task
 		}
 	}
 	if !ownerPass {
-		s.loadSeen(ctx)
+		s.fleet.list.LoadSeen(ctx, activityHost{s})
 		_ = s.loadTaskActivity(ctx)
 	}
 	allowStaleCancel := ledger == nil && !close.accepted

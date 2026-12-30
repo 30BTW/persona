@@ -43,7 +43,7 @@ func (v *workView) one(machine string) (fleetMachine, bool) {
 	if _, read := v.lists[machine]; read || !v.s.fleetOn() || machine == DeviceAll {
 		return fleetMachine{}, false
 	}
-	return v.s.fleetMachine(machine)
+	return v.s.fleetMachineByID(machine, false)
 }
 
 func (v *workView) device(id string) (Device, bool) {

@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"time"
 
@@ -192,7 +193,7 @@ func (s *Service) allStoppedGroup(ctx context.Context, t Todo, tasks []Todo, lis
 				continue // no full-machine row copies for every supervised task
 			}
 			c := *row
-			if c.BackgroundWorking || backgroundRunning(c) {
+			if c.BackgroundWorking || todoruntime.BackgroundRunning(c) {
 				if at := s.lastProgressAt(c.MachineID, c.SessionID); at.After(c.UpdatedAt) {
 					c.UpdatedAt = at
 				}

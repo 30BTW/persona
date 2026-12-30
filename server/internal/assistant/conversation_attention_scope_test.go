@@ -51,7 +51,7 @@ func TestMainConversationAttentionPrecomputedOnSessionList(t *testing.T) {
 	at := time.Date(2026, 11, 22, 8, 30, 0, 0, time.UTC)
 	f.setItems(attentionTestRenumber(attentionTestItems(at, at.Add(time.Minute))[3:])...)
 	row := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusDone, State: proto.StateUnread, Rev: 11}
-	s.setSessions("server", []proto.Session{row})
+	listRows(s, "server", []proto.Session{row})
 	// The scan runs off the node's read loop (#16214): wait for its verdict.
 	waitFor(t, "the scan to cache the silent classification", func() bool {
 		_, ok := s.conversationAttention().CachedVerdict("server", "conv1", 11)
@@ -68,7 +68,7 @@ func TestMainConversationAttentionPrecomputedOnSessionList(t *testing.T) {
 	if reads := itemReads(f); reads != 1 {
 		t.Fatalf("setSessions read the transcript %d times, want once", reads)
 	}
-	s.setSessions("server", []proto.Session{row})
+	listRows(s, "server", []proto.Session{row})
 	if reads := itemReads(f); reads != 1 {
 		t.Fatalf("the same revision was scanned again: %d reads", reads)
 	}
@@ -89,11 +89,9 @@ func TestMainConversationWaitingCountAndExactItems(t *testing.T) {
 		{ID: "superseded", MachineID: "server", SessionID: "conv1", Kind: proto.IxQuestion, ToolName: "ask_user", Delegating: true},
 		{ID: "agent-permission-elsewhere", MachineID: "box", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"},
 	}
-	s.fleet.mu.Lock()
 	for _, ix := range cards {
 		pendCard(s, cardbooktest.Card{Ix: ix})
 	}
-	s.fleet.mu.Unlock()
 
 	main := s.decorateInventory("server", []proto.Session{{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}}, false)
 	if len(main) != 1 || main[0].PendingInteractions != 4 || main[0].State != proto.StateNeedsYou {

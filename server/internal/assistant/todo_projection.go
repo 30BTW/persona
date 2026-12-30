@@ -853,7 +853,7 @@ func (s *Service) todoRunSessions(ctx context.Context, machine string, want map[
 		}
 		return kept, nil
 	}
-	m, ok := s.fleetMachine(machine)
+	m, ok := s.fleetMachineByID(machine, false)
 	if !ok {
 		return nil, ErrNoDevice // as sessions.list says
 	}

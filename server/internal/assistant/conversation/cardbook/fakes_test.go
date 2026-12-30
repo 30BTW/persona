@@ -9,35 +9,70 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 var errStore = errors.New("store down")
 
-// sessionList is a session list with a lock of its own, as the root's is.
+// sessionList is the narrow session-list port a card decides with. It keeps the fake lock and the inside hook in
+// each named operation, so a test can race a card change against the one list read.
 type sessionList struct {
 	mu     sync.Mutex
 	state  map[string]string
 	turn   map[string]bool
 	mode   string
-	inside func() // runs while a card is being decided with the list held
+	inside func()
 }
 
-func (l *sessionList) Read(fn func(SessionStates)) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *sessionList) insideLocked() {
 	if l.inside != nil {
 		l.inside()
 	}
-	fn(l)
 }
-func (l *sessionList) Published(_, session string) (string, time.Time, bool) {
-	s, ok := l.state[session]
-	return s, time.Time{}, ok
+
+func (l *sessionList) Published(_, session string) (fleetstate.Mark, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.insideLocked()
+	state, ok := l.state[session]
+	if !ok {
+		return fleetstate.Mark{}, false
+	}
+	var marks fleetstate.Book
+	return marks.Set("mac", session, state, time.Time{}), true
 }
-func (l *sessionList) OnTurn(_, session string) bool           { return l.turn[session] }
-func (l *sessionList) PlanState(string, string) (bool, string) { return false, l.mode }
+func (l *sessionList) OnTurn(_, session string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.insideLocked()
+	return l.turn[session]
+}
+func (l *sessionList) PlanState(string, string) (bool, string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.insideLocked()
+	return false, l.mode
+}
+func (l *sessionList) RungStates(keys map[[2]string]struct{}) map[[2]string]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.insideLocked()
+	out := make(map[[2]string]string, len(keys))
+	for key := range keys {
+		if state, ok := l.state[key[1]]; ok {
+			out[key] = state
+		}
+	}
+	return out
+}
+func (l *sessionList) KeepObserved(_ fleetinventory.Observation) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.insideLocked()
+}
 
 // nativeStore records what was saved, and what the book still held when it was.
 type nativeStore struct {

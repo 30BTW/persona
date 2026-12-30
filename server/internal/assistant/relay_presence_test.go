@@ -428,13 +428,13 @@ func TestDecisionGoesInWhileTheOwnerKeepsTalking(t *testing.T) {
 		t.Fatalf("the gate let %d message(s) in while the owner's round ran", sent)
 	}
 	// The round runs, then ends: the next drain takes the decision first.
-	s.setSessions("server", []proto.Session{session(proto.StatusWorking)})
+	listRows(s, "server", []proto.Session{session(proto.StatusWorking)})
 	waitFor(t, "the round shown working", func() bool {
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
 		return s.relays.ownerTurns["conv1"].working
 	})
-	s.setSessions("server", []proto.Session{session(proto.StatusIdle)})
+	listRows(s, "server", []proto.Session{session(proto.StatusIdle)})
 	waitFor(t, "the decision after the round", func() bool {
 		return len(f.notices()) == 1 && s.queuedFor("conv1") == 1
 	})
@@ -776,7 +776,7 @@ func TestConversationSendUrgentPriorityAndInterject(t *testing.T) {
 			{SessionID: "conv2", MachineID: "server", Assistant: true, Status: status, Title: "Worker"},
 		}
 		f.setSessions("server", sessions...)
-		s.setSessions("server", sessions)
+		listRows(s, "server", sessions)
 	}
 	ownerRound(proto.StatusWorking)
 	waitFor(t, "the owner's round seen working", func() bool {

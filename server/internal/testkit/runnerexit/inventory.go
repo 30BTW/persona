@@ -73,26 +73,42 @@ func CheckMachine(t *testing.T, apply func(json.RawMessage) ([]proto.Session, bo
 	})
 }
 
+// PreviousSnapshot is the immutable prior-turn view the fleet retained. It exposes only the row count and one
+// lookup, so a test cannot rebuild a filtered map and hide a row the projection kept.
+type PreviousSnapshot[P any] interface {
+	Len() int
+	Lookup(id string) (P, bool)
+}
+
 // CheckFleet checks the full previous-turn records retained by the assistant.
-func CheckFleet[P any](t *testing.T, apply func(string, []proto.Session), previous func(string) map[string]P, status func(P) string) {
+func CheckFleet[P any](t *testing.T, apply func(string, []proto.Session), previous func(string) PreviousSnapshot[P], status func(P) string) {
 	t.Helper()
-	var before map[string]P
+	var before PreviousSnapshot[P]
 	inventory(t, func(_ json.RawMessage, rows []proto.Session) {
 		apply("fixture", rows)
 		next := previous("fixture")
-		if len(next) != len(rows) {
-			t.Fatalf("previous-turn map has %d rows", len(next))
+		if next.Len() != len(rows) {
+			t.Fatalf("previous-turn snapshot has %d rows, want %d", next.Len(), len(rows))
 		}
 		for _, row := range rows {
-			got, ok := next[row.SessionID]
+			got, ok := next.Lookup(row.SessionID)
 			if !ok || status(got) != row.Status {
 				t.Fatalf("missing or stale previous state for %s", row.SessionID)
 			}
-			if before != nil && row.Status == proto.StatusWorking && !reflect.DeepEqual(before[row.SessionID], got) {
-				t.Fatalf("lost running turn for %s", row.SessionID)
+			if before != nil && row.Status == proto.StatusWorking {
+				prev, ok := before.Lookup(row.SessionID)
+				if !ok || !reflect.DeepEqual(prev, got) {
+					t.Fatalf("lost running turn for %s", row.SessionID)
+				}
 			}
-			if row.Status == proto.StatusDone && status(before[row.SessionID]) != proto.StatusWorking {
-				t.Fatal("lost sibling turn-end edge")
+			if row.Status == proto.StatusDone {
+				var prev P
+				if before != nil {
+					prev, _ = before.Lookup(row.SessionID)
+				}
+				if status(prev) != proto.StatusWorking {
+					t.Fatal("lost sibling turn-end edge")
+				}
 			}
 		}
 		before = next

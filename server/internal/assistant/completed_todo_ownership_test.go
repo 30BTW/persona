@@ -278,16 +278,10 @@ func TestAgentsListStaleTurnAsksAndReminder(t *testing.T) {
 				}
 				ft.sessions("mac", sess)
 				ft.s.markSeen(context.Background(), "mac", "s")
-				setSeen := func(ago time.Duration) {
-					ft.s.fleet.mu.Lock()
-					ft.s.fleet.seen[[2]string{"mac", "s"}] = now.Add(-ago)
-					ft.s.fleet.mu.Unlock()
-				}
-				setSeen(time.Minute)
-				ft.s.replyTick(now, replyAfter)
+				seenAt := ft.s.fleet.list.SeenAt("mac", "s")
+				ft.s.replyTick(seenAt.Add(time.Minute), replyAfter)
 				_ = ft.pushesOf(assistantwire.NotifyReply, 1, 50*time.Millisecond)
-				setSeen(40 * time.Minute)
-				ft.s.replyTick(now, replyAfter)
+				ft.s.replyTick(seenAt.Add(40*time.Minute), replyAfter)
 				if got := ft.pushesOf(assistantwire.NotifyReply, 1, time.Second); len(got) != want {
 					t.Fatalf("%s push=%d want %d", name, len(got), want)
 				}

@@ -121,14 +121,14 @@ func sessionOutageCaused(c proto.Session) bool {
 	if proto.SilentTurnKind(c.TurnErrorKind) || c.TurnErrorKind == proto.TurnErrorUnrecoverable {
 		return false
 	}
-	if sessionTurnErrorCode(c) == proto.TurnErrorUpstreamUnavailable || c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable ||
-		sessionTurnErrorCode(c) == proto.TurnErrorCapacityUnavailable || c.TurnErrorCode == proto.TurnErrorCapacityUnavailable {
+	if models.SessionTurnErrorCode(c) == proto.TurnErrorUpstreamUnavailable || c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable ||
+		models.SessionTurnErrorCode(c) == proto.TurnErrorCapacityUnavailable || c.TurnErrorCode == proto.TurnErrorCapacityUnavailable {
 		return true
 	}
 	if c.TurnErrorKind == proto.TurnErrorUsageLimit {
 		return true
 	}
-	text, _ := latestTurnError(c)
+	text, _ := models.LatestTurnError(c)
 	return models.OutageCausedText(text)
 }
 

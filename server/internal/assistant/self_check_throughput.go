@@ -194,7 +194,7 @@ func (s *Service) collectSelfCheckUsageThroughput(
 		if entry == nil {
 			machineName := ""
 			if machineKey != "" && machineKey != "unknown" {
-				if m, ok := s.fleetMachine(machineKey); ok {
+				if m, ok := s.fleetMachineByID(machineKey, false); ok {
 					machineName = strings.TrimSpace(m.Name)
 				}
 			}

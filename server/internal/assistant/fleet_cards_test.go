@@ -1695,9 +1695,9 @@ func bubbleCardFleet(t *testing.T) (*fleetTest, *cardNode) {
 	ft, n := newCardFleet(t, false)
 	t.Cleanup(func() {
 		time.Sleep(screenAnsweredQuiet + screenRecheckFor) // sleep-ok: on the bubble's clock: a retry and the looks again run out
-		// An upgrade is counted under fleet.mu, as in drainFleetBackground.
-		ft.s.fleet.mu.Lock()
-		ft.s.fleet.mu.Unlock()
+		// An upgrade is counted under upgradeMu, as in drainFleetBackground.
+		ft.s.fleet.upgradeMu.Lock()
+		ft.s.fleet.upgradeMu.Unlock()
 		ft.s.fleet.upgrades.Wait()
 		synctest.Wait()
 	})

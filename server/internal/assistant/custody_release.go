@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"net/http"
 	"time"
 
@@ -75,7 +76,7 @@ func (s *Service) custodyReleaseStop(ctx context.Context, req custodyReleaseRequ
 		}
 	}
 	working, blocked := c.Status == proto.StatusWorking, c.Status == proto.StatusBlocked || c.PendingInteractions > 0
-	over := (c.Status == proto.StatusIdle || c.Status == proto.StatusDone) && backgroundRunning(c)
+	over := (c.Status == proto.StatusIdle || c.Status == proto.StatusDone) && todoruntime.BackgroundRunning(c)
 	if !working && !blocked && c.Status != proto.StatusUnknown {
 		return custodyReleaseResult{Over: over}, nil
 	}

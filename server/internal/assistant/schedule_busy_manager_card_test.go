@@ -32,7 +32,7 @@ func newManagerCardRun(t *testing.T) *managerCardRun {
 	t.Helper()
 	s, f, d := scheduledReplyFleet(t, nil)
 	x := newQuietFixture(t, s, f, nil)
-	machine, _ := s.fleetMachine("server")
+	machine, _ := s.fleetMachineByID("server", false)
 	sid := x.task.RunSessionID
 	f.known[sid] = true // its transcript is there for resume_only
 	x.done.Cwd = machine.AssistantCwd()

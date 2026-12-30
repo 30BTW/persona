@@ -382,7 +382,7 @@ func TestAgentSendPerTurnEffort(t *testing.T) {
 func TestAgentModesTargetAndSafetyRefusals(t *testing.T) {
 	t.Run("assistant, stopped, external, safety-refused, and capability refusals", func(t *testing.T) {
 		ft := agentModesRig(t)
-		macDev, _ := ft.s.fleetMachine("mac")
+		macDev, _ := ft.s.fleetMachineByID("mac", false)
 		asst := runningAgentSession("a1abcdef01")
 		asst.Cwd = macDev.AssistantCwd()
 		asst.Assistant = true

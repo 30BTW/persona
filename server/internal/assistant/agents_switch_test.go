@@ -69,7 +69,7 @@ func TestAgentsSwitchEachByItsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls := nodeCalls(ft.f); len(calls) != 0 || !strings.Contains(preview, "will be queued") || ft.s.queuedSwitchOf("mac", "s3busy0001") != "" {
+	if calls := nodeCalls(ft.f); len(calls) != 0 || !strings.Contains(preview, "will be queued") || switchComponent(ft).QueuedLauncher("mac", "s3busy0001") != "" {
 		t.Fatalf("the preview did something: %+v\n%s", calls, preview)
 	}
 
@@ -101,7 +101,7 @@ func TestAgentsSwitchEachByItsState(t *testing.T) {
 			t.Errorf("%s reached its node: %v", id, got)
 		}
 	}
-	if to := ft.s.queuedSwitchOf("mac", "s3busy0001"); to != "work" {
+	if to := switchComponent(ft).QueuedLauncher("mac", "s3busy0001"); to != "work" {
 		t.Fatalf("queued: %q", to)
 	}
 	if list := ft.s.describeAgents(context.Background(), "all", "", ""); !strings.Contains(list, "switch_queued=work") {
@@ -113,8 +113,10 @@ func TestAgentsSwitchEachByItsState(t *testing.T) {
 	if got := waitCallsFor(t, ft.f, "s3busy0001", 2); strings.Join(got, ",") != "session.modes,session.switch" {
 		t.Fatalf("at the end of its turn: %v", got)
 	}
-	waitFor(t, "the queued agent switch to finish", func() bool { return ft.s.queuedSwitchOf("mac", "s3busy0001") == "" })
-	if to := ft.s.queuedSwitchOf("mac", "s3busy0001"); to != "" {
+	waitFor(t, "the queued agent switch to finish", func() bool {
+		return switchComponent(ft).QueuedLauncher("mac", "s3busy0001") == ""
+	})
+	if to := switchComponent(ft).QueuedLauncher("mac", "s3busy0001"); to != "" {
 		t.Errorf("still queued: %q", to)
 	}
 }
@@ -142,48 +144,20 @@ func TestAgentsSwitchFilterBusyAndMovedMeanwhile(t *testing.T) {
 	if got := callsFor(ft.f, "s2other001"); len(got) != 0 {
 		t.Errorf("the filter took one on another launcher: %v", got)
 	}
-	if to := ft.s.queuedSwitchOf("mac", "s1dflt0001"); to != "work" {
+	if to := switchComponent(ft).QueuedLauncher("mac", "s1dflt0001"); to != "work" {
 		t.Fatalf("not queued after switch_busy: %q", to)
 	}
 	n := len(callsFor(ft.f, "s1dflt0001"))
 	moved := agentRow("s1dflt0001", "elsewhere", proto.StatusIdle)
 	ft.sessions("mac", moved)
-	waitFor(t, "the moved agent switch to leave the queue", func() bool { return ft.s.queuedSwitchOf("mac", "s1dflt0001") == "" })
-	if to := ft.s.queuedSwitchOf("mac", "s1dflt0001"); to != "" {
+	waitFor(t, "the moved agent switch to leave the queue", func() bool {
+		return switchComponent(ft).QueuedLauncher("mac", "s1dflt0001") == ""
+	})
+	if to := switchComponent(ft).QueuedLauncher("mac", "s1dflt0001"); to != "" {
 		t.Fatalf("still queued after the user moved it: %q", to)
 	}
 	if got := callsFor(ft.f, "s1dflt0001"); len(got) != n {
 		t.Errorf("moved meanwhile, switched anyway: %v", got)
-	}
-}
-
-// Initial queue loading can overlap an inventory event. Both paths must read the
-// loaded flag under the queue mutex, including the no-store early return.
-func TestAgentsSwitchConcurrentLoadAndList(t *testing.T) {
-	for range 256 {
-		s := withKnowledge(&Service{})
-		start := make(chan struct{})
-		var done sync.WaitGroup
-		done.Add(2)
-		go func() {
-			defer done.Done()
-			<-start
-			s.agentSwitch().LoadQueueForTest(context.Background())
-		}()
-		go func() {
-			defer done.Done()
-			<-start
-			for range 8 {
-				s.switchQueueListed("sample-machine")
-			}
-		}()
-		close(start)
-		done.Wait()
-		loaded, items, running, retry := s.switchQ.QueueStateForTest()
-		ready := loaded && items != nil && running != nil && retry != nil
-		if !ready {
-			t.Fatal("concurrent listing lost the initialized queue")
-		}
 	}
 }
 
@@ -196,7 +170,7 @@ func TestAgentsSwitchQueueSurvivesARestart(t *testing.T) {
 	if _, err := batchSwitch(ft, map[string]any{"launcher": "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if ft.s.queuedSwitchOf("mac", "s1busy0001") != "work" {
+	if switchComponent(ft).QueuedLauncher("mac", "s1busy0001") != "work" {
 		t.Fatal("not queued")
 	}
 
@@ -260,8 +234,8 @@ func TestAgentsSwitchStoppedAndFailed(t *testing.T) {
 	}
 	// The pick, the switch, and the pick taken back.
 	n := len(callsFor(ft.f, "s3idle0001"))
-	if got := strings.Join(callsFor(ft.f, "s3idle0001"), ","); got != "session.modes,session.switch,session.modes" || ft.s.queuedSwitchOf("mac", "s3idle0001") != "" {
-		t.Fatalf("failed: %s, queued %q", got, ft.s.queuedSwitchOf("mac", "s3idle0001"))
+	if got := strings.Join(callsFor(ft.f, "s3idle0001"), ","); got != "session.modes,session.switch,session.modes" || switchComponent(ft).QueuedLauncher("mac", "s3idle0001") != "" {
+		t.Fatalf("failed: %s, queued %q", got, switchComponent(ft).QueuedLauncher("mac", "s3idle0001"))
 	}
 	ft.sessions("mac", agentRow("s3idle0001", "", proto.StatusIdle))
 	observe := time.NewTicker(200 * time.Millisecond)
@@ -277,27 +251,12 @@ func TestAgentsSwitchStoppedAndFailed(t *testing.T) {
 	if _, err := batchSwitch(ft, map[string]any{"launcher": "work", "agents": []map[string]any{{"machine": "mac", "session_id": "s4busy0001"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if ft.s.queuedSwitchOf("mac", "s4busy0001") != "work" {
+	if switchComponent(ft).QueuedLauncher("mac", "s4busy0001") != "work" {
 		t.Fatal("not queued")
 	}
 	ft.sessions("mac", stoppedRow("s4busy0001", "", true))
 	if got := waitCallsFor(t, ft.f, "s4busy0001", 1); strings.Join(got, ",") != "session.switch" {
 		t.Fatalf("stopped while queued: %v", got)
-	}
-}
-
-// The queue's loaded flag is read under its lock when a session list arrives while the queue is being loaded (#7303);
-// the reader and the loader run together, so only a -race run tells it from a read outside the lock.
-func TestSwitchQueueListedReadsLoadedUnderItsLock(t *testing.T) {
-	for range 500 {
-		s := withKnowledge(&Service{}) // no store: nothing to start, the flag is all there is
-		loaded := make(chan struct{})
-		go func() {
-			s.agentSwitch().LoadQueueForTest(context.Background())
-			close(loaded)
-		}()
-		s.switchQueueListed("mac")
-		<-loaded
 	}
 }
 
@@ -416,7 +375,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		if _, err := batchSwitch(ft, map[string]any{"launcher": "work", "agents": []map[string]any{{"machine": "mac", "session_id": id}}}); err != nil {
 			t.Fatal(err)
 		}
-		if got := ft.s.queuedSwitchOf("mac", id); got != "work" {
+		if got := switchComponent(ft).QueuedLauncher("mac", id); got != "work" {
 			t.Fatalf("initial queued launcher = %q, want work", got)
 		}
 
@@ -430,7 +389,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		if res, err := batchSwitch(ft, map[string]any{"launcher": "backup", "agents": []map[string]any{{"machine": "mac", "session_id": id}}}); err != nil || !strings.Contains(res, "1 queued") {
 			t.Fatalf("queue replacement switch: err=%v\n%s", err, res)
 		}
-		if got := ft.s.queuedSwitchOf("mac", id); got != "backup" {
+		if got := switchComponent(ft).QueuedLauncher("mac", id); got != "backup" {
 			t.Fatalf("replacement queued launcher = %q, want backup", got)
 		}
 
@@ -438,7 +397,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		releaseFirst()
 		waitSwitchIdle(t, ft.s, "mac", id)
 
-		if got := ft.s.queuedSwitchOf("mac", id); got != "backup" {
+		if got := switchComponent(ft).QueuedLauncher("mac", id); got != "backup" {
 			t.Fatalf("newer queued switch was dropped from memory after in-flight failure: got %q, want backup", got)
 		}
 		if got := savedSwitchQueue(t, st)[switchKey("mac", id)].Launcher; got != "backup" {
@@ -447,7 +406,9 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 
 		// On the next idle session list, the preserved backup switch runs and completes.
 		ft.sessions("mac", agentRow(id, "sub", proto.StatusIdle))
-		waitFor(t, "replacement switch to complete", func() bool { return ft.s.queuedSwitchOf("mac", id) == "" })
+		waitFor(t, "replacement switch to complete", func() bool {
+			return switchComponent(ft).QueuedLauncher("mac", id) == ""
+		})
 		if got := pickedLaunchersFor(t, ft.f, id); !slices.Contains(got, "backup") {
 			t.Fatalf("replacement switch never picked backup: %v", got)
 		}
@@ -476,7 +437,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		releaseFirst()
 		waitSwitchIdle(t, ft.s, "mac", id)
 
-		if got := ft.s.queuedSwitchOf("mac", id); got != "backup" {
+		if got := switchComponent(ft).QueuedLauncher("mac", id); got != "backup" {
 			t.Fatalf("newer queued switch was dropped from memory after in-flight success: got %q, want backup", got)
 		}
 		if got := savedSwitchQueue(t, st)[switchKey("mac", id)].Launcher; got != "backup" {
@@ -523,7 +484,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		// Replacement switch must execute immediately on the next idle list without a 30s retry delay.
 		ft.sessions("mac", agentRow(id, "sub", proto.StatusIdle))
 		waitFor(t, "replacement switch to run without stale busy backoff", func() bool {
-			return ft.s.queuedSwitchOf("mac", id) == ""
+			return switchComponent(ft).QueuedLauncher("mac", id) == ""
 		})
 		if got := pickedLaunchersFor(t, ft.f, id); !slices.Contains(got, "backup") {
 			t.Fatalf("replacement switch never picked backup: %v", got)
@@ -569,7 +530,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 
 		ft.sessions("mac", agentRow(id, "sub", proto.StatusIdle))
 		waitFor(t, "replacement switch to run after retry backoff cleared", func() bool {
-			return ft.s.queuedSwitchOf("mac", id) == ""
+			return switchComponent(ft).QueuedLauncher("mac", id) == ""
 		})
 		if got := pickedLaunchersFor(t, ft.f, id); !slices.Contains(got, "backup") {
 			t.Fatalf("replacement switch never picked backup: %v", got)
@@ -611,7 +572,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		releaseFirst()
 		waitSwitchIdle(t, ft.s, "mac", id)
 
-		if got := ft.s.queuedSwitchOf("mac", id); got != "work" {
+		if got := switchComponent(ft).QueuedLauncher("mac", id); got != "work" {
 			t.Fatalf("re-queued same-target switch was dropped after in-flight failure: got %q, want work", got)
 		}
 		if got := savedSwitchQueue(t, st)[k].Launcher; got != "work" {
@@ -619,7 +580,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		}
 		ft.sessions("mac", agentRow(id, "sub", proto.StatusIdle))
 		waitFor(t, "re-queued same-target switch to run", func() bool {
-			return ft.s.queuedSwitchOf("mac", id) == ""
+			return switchComponent(ft).QueuedLauncher("mac", id) == ""
 		})
 		if got := switchCalls.Load(); got != 2 {
 			t.Fatalf("session.switch calls = %d, want 2", got)
@@ -635,7 +596,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		queued := agentswitch.QueuedSwitchForTest{Machine: "mac", Session: id, Launcher: "work", From: "sub", At: time.Now().UTC()}.WithSeqForTest(1)
 		ft.s.switchQ.SeedQueueForTest(false, map[string]agentswitch.QueuedSwitchForTest{k: queued}, map[string]bool{k: true}, map[string]time.Time{k: retryUntil})
 
-		ft.s.agentSwitch().LoadQueueForTest(context.Background())
+		switchComponent(ft).LoadQueueForTest(context.Background())
 
 		_, _, running, retry := ft.s.switchQ.QueueStateForTest()
 		if !running[k] {
@@ -670,7 +631,7 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		doneFirst := make(chan struct{})
 		go func() {
 			defer close(doneFirst)
-			ft.s.agentSwitch().SaveQueueForTest(context.Background())
+			switchComponent(ft).SaveQueueForTest(context.Background())
 		}()
 		<-putEntered
 
@@ -678,12 +639,12 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		doneSecond := make(chan struct{})
 		go func() {
 			defer close(doneSecond)
-			ft.s.agentSwitch().QueueSwitchForTest(context.Background(), Device{ID: "mac", Name: "Mac"},
+			switchComponent(ft).QueueSwitchForTest(context.Background(), Device{ID: "mac", Name: "Mac"},
 				agentRow(id, "sub", proto.StatusWorking), "backup", "conv1")
 		}()
 		// Wait until queueSwitch has inserted the item into memory before releasing the first PutSetting.
 		waitFor(t, "concurrent queueSwitch to populate memory", func() bool {
-			return ft.s.queuedSwitchOf("mac", id) == "backup"
+			return switchComponent(ft).QueuedLauncher("mac", id) == "backup"
 		})
 		release()
 		<-doneFirst

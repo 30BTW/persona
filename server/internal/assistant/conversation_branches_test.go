@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1324,9 +1325,9 @@ func TestOfflineAssistantConversationsStateProjectionRewindAndEdit(t *testing.T)
 				EditInPlace: true,
 			},
 		}
-		sess.State = agentState(sess, base)
+		sess.State = fleetstate.AgentState(sess, base)
 		if sess.State != proto.StateOffline {
-			t.Fatalf("%s: expected agentState(StatusOffline) = %q, got %q", c.id, proto.StateOffline, sess.State)
+			t.Fatalf("%s: expected fleetstate.AgentState(StatusOffline) = %q, got %q", c.id, proto.StateOffline, sess.State)
 		}
 		list = append(list, sess)
 		node.sessions["server/"+c.id] = sess

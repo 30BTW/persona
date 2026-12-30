@@ -55,20 +55,12 @@ var resumeGrace = 3 * time.Minute
 
 // hasHooks: Persona's hooks run in the session — it sent a hook event since the manager started, or Persona started
 // it (with its hooks) — so they ask for most dialogs themselves and a screen card waits for them a little.
-func (s *Service) hasHooks(machine string, sess proto.Session) bool {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	return s.fleet.hooked[[2]string{machine, sess.SessionID}] || sess.StartedByPersona
-}
-
 // elicitationReachable: an MCP form or link ix can reach the user, as the hub says (fleet.clients): an app that takes
 // one is connected, or a phone that registered for them would be pushed one (#2433), and this card would be pushed (no
 // muted agent, no quiet task's). Otherwise nothing could show it and it goes back to the terminal at once.
 func (s *Service) elicitationReachable(ix proto.Interaction) bool {
-	s.fleet.mu.Lock()
-	c := s.fleet.clients
-	s.fleet.mu.Unlock()
-	return c.Elicitation || c.ElicitationPush && !s.quietSession(ix.MachineID, ix.SessionID) && !s.muted(ix.MachineID, ix.SessionID)
+	direct, push := s.fleet.list.ElicitationChannels()
+	return direct || push && !s.quietSession(ix.MachineID, ix.SessionID) && !s.muted(ix.MachineID, ix.SessionID)
 }
 
 // ---- telling ----
@@ -92,13 +84,10 @@ func (s *Service) announce(ix proto.Interaction) {
 }
 
 func (s *Service) cardBurstTracker() *cardburst.Tracker {
-	s.fleet.mu.Lock()
-	if s.fleet.cardBurst == nil {
+	s.fleet.cardBurstOnce.Do(func() {
 		s.fleet.cardBurst = cardburst.New()
-	}
-	t := s.fleet.cardBurst
-	s.fleet.mu.Unlock()
-	return t
+	})
+	return s.fleet.cardBurst
 }
 func (s *Service) cardBurstScope(ctx context.Context, ix proto.Interaction) string {
 	if ix.SessionID == "" {
@@ -214,7 +203,7 @@ func (s *Service) tellUser(ix proto.Interaction, push bool) {
 			level, key, why := esc.Push()
 			s.notifyInteractionWithEscalation(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix), true, level, key, why)
 		} else {
-			s.notifyInteraction(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix))
+			s.notifyInteractionAt(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix), "", "", "")
 		}
 		s.armPendingReminder(ix)
 		go s.threadAgentAsks(ix) // and the topic of the todo this agent works on, if it has one
@@ -283,7 +272,7 @@ func (s *Service) firePendingReminder(card *cardbook.Card) {
 			return
 		}
 	}
-	s.notifyInteraction(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix))
+	s.notifyInteractionAt(ix, s.machineName(ix.MachineID), s.fleetLive().LinkCovers(ix), "", "", "")
 }
 
 // show puts a card on every app without a push: one they were told about already (a way back), or one that is not the
@@ -1023,7 +1012,7 @@ func (s *Service) resolveApprovedAt(ctx context.Context, id string, r proto.Reso
 	if hasCard && ownerActionProposal(ix) {
 		err := s.resolveOwnerProposalAt(ctx, ix, r, ownerActionCardProof(ix, "app"), expectation)
 		if err == nil && engagedRef.MachineID != "" && engagedRef.SessionID != "" {
-			s.recordSessionUserMessage(ctx, engagedRef.MachineID, engagedRef.SessionID)
+			s.fleet.list.UserMessage(ctx, activityHost{s}, engagedRef.MachineID, engagedRef.SessionID, time.Now().UTC())
 		}
 		return err
 	}
@@ -1034,7 +1023,7 @@ func (s *Service) resolveApprovedAt(ctx context.Context, id string, r proto.Reso
 	}
 	err := s.resolveAnswerAt(ctx, id, r, true, nil, approver, expectation)
 	if err == nil && engagedRef.MachineID != "" && engagedRef.SessionID != "" {
-		s.recordSessionUserMessage(ctx, engagedRef.MachineID, engagedRef.SessionID)
+		s.fleet.list.UserMessage(ctx, activityHost{s}, engagedRef.MachineID, engagedRef.SessionID, time.Now().UTC())
 	}
 	return err
 }
@@ -1457,7 +1446,7 @@ func (s *Service) askHub(ctx context.Context, ix proto.Interaction) (proto.Resol
 	if ix.CreatedAt.IsZero() {
 		ix.CreatedAt = time.Now().UTC()
 	}
-	if m, ok := s.fleetMachine(ix.MachineID); ok {
+	if m, ok := s.fleetMachineByID(ix.MachineID, false); ok {
 		ix.MachineID = m.ID
 	}
 	// A group turn always needs its own device answer. Do not consume
@@ -1518,7 +1507,7 @@ func nodeCard(ix proto.Interaction, remembers, confirms, assistant bool) proto.I
 // ixInAssistant: ix is a card of one of this manager's assistant conversations (isAssistant), by the working directory
 // the node gave it, else the conversation's as the machine lists it.
 func (s *Service) ixInAssistant(ctx context.Context, ix proto.Interaction) bool {
-	m, ok := s.fleetMachine(ix.MachineID)
+	m, ok := s.fleetMachineByID(ix.MachineID, false)
 	if !ok || ix.SessionID == "" {
 		return false
 	}

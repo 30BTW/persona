@@ -93,7 +93,7 @@ func (s *Service) goFinishTaskTerminal(ctx context.Context, t Todo) {
 		defer s.tasks.terminalRuns.Done()
 		// The node's final check reads when the owner last looked at the Agent; Pass itself did not load it. Unknown
 		// activity keeps the terminal open.
-		s.loadSeen(ctx)
+		s.fleet.list.LoadSeen(ctx, activityHost{s})
 		if err := s.loadTaskActivity(ctx); err != nil {
 			s.logf("task %s: owner Pass: load activity for terminal cleanup: %v", t.ID, err)
 		}
