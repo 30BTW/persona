@@ -680,7 +680,7 @@ func TestConcurrentAdoptionThroughPhysicalAliasesCreatesOnlyOneRoot(t *testing.T
 			if i == 1 {
 				machine, segment = "current-device", "current-segment"
 			}
-			results <- database.AdoptConversationAliases(t.Context(), machine, "same-chat", segment, "claude", "history", []string{"former-device", "current-device"})
+			results <- database.AdoptConversationAliases(t.Context(), machine, "same-chat", segment, "claude", "claude", "history", []string{"former-device", "current-device"})
 		}(i, database)
 	}
 	close(start)
@@ -718,7 +718,7 @@ func TestConcurrentAdoptionOfSameSpaceConversationIsIdempotent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs <- d.AdoptConversationAliases(ctx, "server", "space-chat", "segment-first", "claude", "generation", nil)
+			errs <- d.AdoptConversationAliases(ctx, "server", "space-chat", "segment-first", "claude", "claude", "generation", nil)
 		}()
 	}
 	close(start)
@@ -729,7 +729,7 @@ func TestConcurrentAdoptionOfSameSpaceConversationIsIdempotent(t *testing.T) {
 			t.Fatalf("concurrent adopt: %v", err)
 		}
 	}
-	if err := d.AdoptConversationAliases(ctx, "server", "space-chat", "segment-second", "claude", "generation", nil); err != nil {
+	if err := d.AdoptConversationAliases(ctx, "server", "space-chat", "segment-second", "claude", "other-launcher", "generation", nil); err != nil {
 		t.Fatalf("repeat adopt: %v", err)
 	}
 	var roots, segments int
@@ -744,12 +744,71 @@ func TestConcurrentAdoptionOfSameSpaceConversationIsIdempotent(t *testing.T) {
 	}
 }
 
+// First adoption stores the observed source launcher only; model, effort and
+// permission stay unset and no pick version is created. Re-adoption must not
+// overwrite the segment or a later explicit pick.
+func TestAdoptionStoresOnlySourceLauncher(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	if err := d.AdoptConversationAliases(ctx, "server", "chat", "seg-first", "claude", "claude-gateway", "generation", nil); err != nil {
+		t.Fatal(err)
+	}
+	var id, launcher, model, effort, permission string
+	if err := d.pool.QueryRow(ctx, `SELECT id,launcher,model,effort,permission_mode
+		FROM conversation_segments WHERE logical_machine='server' AND logical_session='chat'`).
+		Scan(&id, &launcher, &model, &effort, &permission); err != nil {
+		t.Fatal(err)
+	}
+	if id != "seg-first" || launcher != "claude-gateway" || model != "" || effort != "" || permission != "" {
+		t.Fatalf("first segment = %q %q %q %q %q", id, launcher, model, effort, permission)
+	}
+	var versions int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM conversation_pick_versions
+		WHERE machine_id='server' AND session_id='chat'`).Scan(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if versions != 0 {
+		t.Fatalf("adoption created %d pick versions", versions)
+	}
+
+	// An explicit pick written after adoption is preserved by a later adoption
+	// attempt (ON CONFLICT DO NOTHING).
+	if err := d.SetConversationPick(ctx, "server", "chat", 1, ConversationPick{
+		Launcher: "claude-gateway", Model: "explicit-model", Effort: "high",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AdoptConversationAliases(ctx, "server", "chat", "seg-second", "codex", "other-launcher", "generation-two", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT id,launcher,model,effort FROM conversation_segments
+		WHERE logical_machine='server' AND logical_session='chat'`).
+		Scan(&id, &launcher, &model, &effort); err != nil {
+		t.Fatal(err)
+	}
+	if id != "seg-first" || launcher != "claude-gateway" || model != "explicit-model" || effort != "high" {
+		t.Fatalf("re-adoption overwrote segment: %q %q %q %q", id, launcher, model, effort)
+	}
+
+	// Unknown source: the simplified entry allows an empty launcher.
+	if err := d.AdoptConversation(ctx, "server", "other", "seg", "claude", "history"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT launcher FROM conversation_segments
+		WHERE logical_machine='server' AND logical_session='other'`).Scan(&launcher); err != nil {
+		t.Fatal(err)
+	}
+	if launcher != "" {
+		t.Fatalf("unknown adoption launcher = %q, want empty", launcher)
+	}
+}
+
 func TestAliasDeletionPreventsAdoptionUnderAnotherDeviceName(t *testing.T) {
 	d, _ := historyDB(t)
 	if err := d.PutConversationDeletion(t.Context(), "former-device", "deleted-chat", json.RawMessage(`{"session_id":"deleted-chat"}`)); err != nil {
 		t.Fatal(err)
 	}
-	err := d.AdoptConversationAliases(t.Context(), "current-device", "deleted-chat", "first", "claude", "history", []string{"former-device"})
+	err := d.AdoptConversationAliases(t.Context(), "current-device", "deleted-chat", "first", "claude", "claude", "history", []string{"former-device"})
 	if !errors.Is(err, ErrConversationDeleted) {
 		t.Fatalf("adopted deleted alias: %v", err)
 	}

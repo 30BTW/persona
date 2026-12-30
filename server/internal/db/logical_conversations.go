@@ -486,13 +486,13 @@ func readLogicalConversationsSession(ctx context.Context, q conversationQuerier,
 }
 
 func (d *DB) AdoptConversation(ctx context.Context, machine, session, segment, engine, history string) error {
-	return d.AdoptConversationAliases(ctx, machine, session, segment, engine, history, nil)
+	return d.AdoptConversationAliases(ctx, machine, session, segment, engine, "", history, nil)
 }
 
 // Authenticated physical aliases must be adopted as one identity. Sorted advisory
 // locks serialize concurrent first adoption even before either logical row exists.
 // Aliases are manager-supplied device configuration, never client input.
-func (d *DB) AdoptConversationAliases(ctx context.Context, machine, session, segment, engine, history string, aliases []string) error {
+func (d *DB) AdoptConversationAliases(ctx context.Context, machine, session, segment, engine, launcher, history string, aliases []string) error {
 	if machine == "" || session == "" || segment == "" || engine == "" || history == "" {
 		return errors.New("incomplete conversation identity")
 	}
@@ -540,8 +540,8 @@ func (d *DB) AdoptConversationAliases(ctx context.Context, machine, session, seg
 		if deleted {
 			return ErrConversationDeleted
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO conversation_segments(id,logical_machine,logical_session,ordinal,machine_id,session_id,engine,source_history,seq_offset,state)
-   VALUES($1,$2,$3,1,$2,$3,$4,$5,0,'active') ON CONFLICT(logical_machine,logical_session,ordinal) DO NOTHING`, segment, machine, session, engine, history)
+		_, err = tx.Exec(ctx, `INSERT INTO conversation_segments(id,logical_machine,logical_session,ordinal,machine_id,session_id,engine,launcher,source_history,seq_offset,state)
+   VALUES($1,$2,$3,1,$2,$3,$4,$5,$6,0,'active') ON CONFLICT(logical_machine,logical_session,ordinal) DO NOTHING`, segment, machine, session, engine, launcher, history)
 		return err
 	})
 }

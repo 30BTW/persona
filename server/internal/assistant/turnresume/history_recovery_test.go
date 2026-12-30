@@ -31,7 +31,7 @@ func TestSweepHistoryWindowOwner(t *testing.T) {
 					h.fh.execution.Source = "runtime"
 					h.fh.execution.RuntimeConnected = true
 				}
-				h.fs.rows[rapidOwnerID].ConfigFingerprint = turnConfigFingerprint(h.conv)
+				h.fs.rows[rapidOwnerID].ConfigFingerprint = turnConfigFingerprint(h.conv, h.fs.rows[rapidOwnerID].ExecutionConfig)
 				var b strings.Builder
 				for i := 1; i <= min(n, 19); i++ {
 					q := fmt.Sprintf("old %d", i)

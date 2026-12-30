@@ -118,7 +118,7 @@ func (s *handoffMainTestStore) LogicalConversations(context.Context) ([]db.Logic
 	return out, nil
 }
 
-func (s *handoffMainTestStore) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
+func (s *handoffMainTestStore) AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error {
 	return nil
 }
 func (s *handoffMainTestStore) AcquireConversationLease(context.Context, db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {

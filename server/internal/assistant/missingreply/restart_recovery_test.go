@@ -70,7 +70,7 @@ func newRecovery(t *testing.T, age time.Duration, started time.Time, items ...pr
 	if err := d.AdoptConversation(ctx, testMachine, testChat, "segment-1", "claude", "source-one"); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.RecordOwnerTurnInput(ctx, testMachine, testChat, testInput, 1, nil, nil); err != nil {
+	if err := d.RecordOwnerTurnInput(ctx, testMachine, testChat, testInput, 1, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.exec(`UPDATE conversation_turn_executions SET created_at=$1,updated_at=$1`, time.Now().Add(-age))

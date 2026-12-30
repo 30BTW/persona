@@ -405,7 +405,7 @@ func (f *LogicalFault) LogicalConversation(_ context.Context, machine, sid strin
 func (*LogicalFault) LogicalConversations(context.Context) ([]db.LogicalConversation, error) {
 	return nil, nil
 }
-func (*LogicalFault) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
+func (*LogicalFault) AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error {
 	return nil
 }
 func (f *LogicalFault) AcquireConversationLease(_ context.Context, req db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {

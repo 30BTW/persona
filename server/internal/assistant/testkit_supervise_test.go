@@ -991,7 +991,7 @@ func memConversationLease(req db.ConversationLeaseRequest) *db.ConversationLease
 	return &db.ConversationLease{ID: "mem-lease", Token: "mem-token", Machine: req.Machine, Session: req.Session, Epoch: req.Epoch, Kind: req.Kind, InputMsgID: req.InputMsgID, ExpiresAt: time.Now().Add(req.TTL)}
 }
 
-func (st *logicalHistoryMemStore) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
+func (st *logicalHistoryMemStore) AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error {
 	return nil
 }
 

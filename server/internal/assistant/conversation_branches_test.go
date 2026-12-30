@@ -807,7 +807,7 @@ func TestConversationBranchesLogicalRetiredSegmentAndBusyGuardsPostgres(t *testi
 	ctx := context.Background()
 
 	// Set up a 2-segment logical conversation: seg1 (retired, server/main-chat) -> seg2 (active, server/seg-two).
-	if err := database.AdoptConversationAliases(ctx, "server", "main-chat", "seg1", "claude", "h-seg1", nil); err != nil {
+	if err := database.AdoptConversationAliases(ctx, "server", "main-chat", "seg1", "claude", "claude", "h-seg1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.BeginConversationSwitch(ctx, "server", "main-chat", db.ConversationSwitch{

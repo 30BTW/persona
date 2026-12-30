@@ -39,7 +39,7 @@ type topicsPorts struct {
 	PhysicalSameMachine        func(a string, b string) bool
 	RecoverySpace              func(ctx context.Context, p assistantwire.ContextParams) (string, bool)
 	RequestMachine             func(ctx context.Context, id string) string
-	SourceExecutionIdentity    func(ctx context.Context, machine string, row proto.Session, listed bool) string
+	SourceExecutionIdentity    func(ctx context.Context, machine string, row proto.Session, listed bool) (engine, launcher string)
 	SpaceConversationOnMachine func(ctx context.Context, machine string, id string, in *string) (proto.Session, error)
 	TodoJourney                func(ctx context.Context, todoID string) (topicprogress.JourneyInput, error)
 	TodoOpen                   func(ctx context.Context, todoID string) bool
@@ -162,7 +162,7 @@ func (h topicsHost) RequestMachine(ctx context.Context, id string) string {
 	return h.topicsPorts.RequestMachine(ctx, id)
 }
 
-func (h topicsHost) SourceExecutionIdentity(ctx context.Context, machine string, row proto.Session, listed bool) string {
+func (h topicsHost) SourceExecutionIdentity(ctx context.Context, machine string, row proto.Session, listed bool) (string, string) {
 	return h.topicsPorts.SourceExecutionIdentity(ctx, machine, row, listed)
 }
 

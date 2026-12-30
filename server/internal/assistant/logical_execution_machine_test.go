@@ -50,7 +50,7 @@ func (m *logicalExecutionMemStore) LogicalConversations(context.Context) ([]db.L
 	return out, nil
 }
 
-func (m *logicalExecutionMemStore) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
+func (m *logicalExecutionMemStore) AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error {
 	return nil
 }
 func (m *logicalExecutionMemStore) AcquireConversationLease(context.Context, db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {

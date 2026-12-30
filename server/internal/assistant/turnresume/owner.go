@@ -21,7 +21,11 @@ import (
 // here is what makes the durable ledger reachable. Failures are coverage gaps,
 // never reasons to block the owner's message.
 func (c *Component) RecordOwner(ctx context.Context, machine, physicalSession, input, finalText string, params map[string]any) {
-	c.recordTurn(ctx, machine, physicalSession, input, finalText, params, Ledger.RecordOwnerTurnInput)
+	if input == "" || transcript.IsAutoResumeContinuationID(input) ||
+		isNonResumableCommand(finalText) || isSkippedTurnParams(params) {
+		return
+	}
+	c.recordTurn(ctx, machine, physicalSession, input, finalText, turnConfigFromParams(params), Ledger.RecordOwnerTurnInput)
 }
 
 // RecordSystem vouches for one manager-initiated turn (supervision, scheduled
@@ -31,7 +35,11 @@ func (c *Component) RecordSystem(ctx context.Context, machine, physicalSession, 
 	if input != "" && !transcript.IsSystemTurnID(input) {
 		input = transcript.SystemTurnClientIDPrefix + input
 	}
-	c.recordTurn(ctx, machine, physicalSession, input, finalText, params, Ledger.RecordSystemTurnInput)
+	if input == "" || transcript.IsAutoResumeContinuationID(input) ||
+		isNonResumableCommand(finalText) || isSkippedTurnParams(params) {
+		return
+	}
+	c.recordTurn(ctx, machine, physicalSession, input, finalText, turnConfigFromParams(params), Ledger.RecordSystemTurnInput)
 }
 
 // RecordManagerCall records any manager-initiated assistant send (supervision,
@@ -90,7 +98,7 @@ func (c *Component) RecordManagerCall(ctx context.Context, machine, method strin
 		if systemTurn && !transcript.IsSystemTurnID(turnID) {
 			turnID = transcript.SystemTurnClientIDPrefix + turnID
 		}
-		go c.recordFirstTurn(context.WithoutCancel(context.Background()), machine, started.SessionID, turnID, text, cloneTurnConfigParams(p), systemTurn)
+		go c.recordFirstTurn(context.WithoutCancel(context.Background()), machine, started.SessionID, turnID, text, turnConfigFromParams(p), systemTurn)
 		return
 	}
 	// If this send was already recorded as an owner turn (for example, a channel
@@ -112,13 +120,13 @@ func (c *Component) RecordManagerCall(ctx context.Context, machine, method strin
 	c.RecordSystem(recordCtx, machine, sessionID, turnID, text, p)
 }
 
-func (c *Component) recordTurn(ctx context.Context, machine, physicalSession, input, finalText string, params map[string]any, record func(Ledger, context.Context, string, string, string, int64, []byte, []byte) error) {
+func (c *Component) recordTurn(ctx context.Context, machine, physicalSession, input, finalText string, config db.TurnExecutionConfig, record func(Ledger, context.Context, string, string, string, int64, []byte, []byte, *db.TurnExecutionConfig) error) {
 	ledger := c.ledger()
 	st := c.logicalStore()
 	if ledger == nil || st == nil || input == "" || transcript.IsAutoResumeContinuationID(input) {
 		return
 	}
-	if isNonResumableCommand(finalText) || isSkippedTurnParams(params) {
+	if isNonResumableCommand(finalText) {
 		return
 	}
 	conv, err := c.host.PhysicalLogicalConversation(ctx, machine, physicalSession)
@@ -132,7 +140,7 @@ func (c *Component) recordTurn(ctx context.Context, machine, physicalSession, in
 			// The main chat's durable route can precede the node's fleet update for an empty start.
 			main, machineRoute := c.host.MainRoute(ctx)
 			if physicalSession == main && c.host.SameMachine(machine, machineRoute) {
-				launcher := cmp.Or(turnParam(params, "launcher"), c.host.DefaultLauncher(ctx), "claude")
+				launcher := cmp.Or(config.Launcher, c.host.DefaultLauncher(ctx), "claude")
 				agent := c.host.LauncherAgent(ctx, machine, launcher)
 				if proto.AssistantEngineKind(agent) != "" {
 					row, known = proto.Session{Assistant: true, Agent: agent, Launcher: launcher}, true
@@ -153,12 +161,14 @@ func (c *Component) recordTurn(ctx context.Context, machine, physicalSession, in
 	if conv == nil || conv.Deleted {
 		return
 	}
-	c.captureConfig(ctx, conv, params)
-	if fresh, readErr := st.LogicalConversation(ctx, conv.MachineID, conv.SessionID); readErr == nil && fresh != nil {
-		conv = fresh
+	active, ok := conv.Active()
+	if !ok {
+		return
 	}
+	config = completeTurnConfig(config, active)
 	digest := sha256.Sum256([]byte(strings.TrimSpace(finalText)))
-	if err := record(ledger, ctx, conv.MachineID, conv.SessionID, input, conv.Epoch, digest[:], turnConfigFingerprint(conv)); err != nil {
+	fingerprint := turnConfigFingerprint(conv, &config)
+	if err := record(ledger, ctx, conv.MachineID, conv.SessionID, input, conv.Epoch, digest[:], fingerprint, &config); err != nil {
 		c.host.Logf("turn recovery %s: record turn input: %v", shortID(physicalSession), err)
 	}
 }
@@ -239,47 +249,7 @@ func isNonResumableCommand(text string) bool {
 	}
 }
 
-func cloneTurnConfigParams(params map[string]any) map[string]any {
-	if params == nil {
-		return nil
-	}
-	out := make(map[string]any, 4)
-	for _, key := range []string{"launcher", "model", "effort", "permission_mode"} {
-		if v := turnParam(params, key); v != "" {
-			out[key] = v
-		}
-	}
-	return out
-}
-
 func turnParam(params map[string]any, key string) string {
 	v, _ := params[key].(string)
 	return v
-}
-
-func (c *Component) captureConfig(ctx context.Context, conv *db.LogicalConversation, params map[string]any) {
-	configs := c.configStore()
-	a, active := conv.Active()
-	if configs == nil || !active {
-		return
-	}
-	route := conv.Route(a.ID)
-	pick := db.ConversationPick{
-		Launcher: cmp.Or(turnParam(params, "launcher"), a.Launcher),
-		Model:    cmp.Or(turnParam(params, "model"), a.Model),
-		Effort:   cmp.Or(turnParam(params, "effort"), a.Effort),
-		Runtime:  route.Runtime,
-		Channel:  route.Channel,
-	}
-	if pick.Launcher != a.Launcher || pick.Model != a.Model || pick.Effort != a.Effort {
-		if err := configs.SetConversationPick(ctx, conv.MachineID, conv.SessionID, conv.Epoch, pick); err != nil {
-			c.host.Logf("turn recovery %s: save execution pick: %v", shortID(conv.SessionID), err)
-			return
-		}
-	}
-	if mode := turnParam(params, "permission_mode"); mode != "" && mode != a.PermissionMode {
-		if err := configs.SetConversationSegmentModes(ctx, conv.MachineID, conv.SessionID, conv.Epoch, a.ID, nil, nil, &mode); err != nil {
-			c.host.Logf("turn recovery %s: save permission mode: %v", shortID(conv.SessionID), err)
-		}
-	}
 }

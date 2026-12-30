@@ -123,7 +123,7 @@ func TestJoinedMessageOfABrokenTurnIsContinuedOnceAcrossRestarts(t *testing.T) {
 			settled := func() bool { return ledger() == db.TurnNeedsManual && due() && hub.sendCount() == 0 }
 
 			record := func() {
-				if err := database.RecordOwnerTurnInput(ctx, "box", "s1", "joined", 1, nil, nil); err != nil {
+				if err := database.RecordOwnerTurnInput(ctx, "box", "s1", "joined", 1, nil, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}

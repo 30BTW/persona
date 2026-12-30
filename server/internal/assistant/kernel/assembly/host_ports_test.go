@@ -1927,7 +1927,7 @@ func TestAllNonFrozenConstructorsFailFast(t *testing.T) {
 			PhysicalSameMachine:        func(a, b string) bool { return a == b },
 			RecoverySpace:              func(context.Context, assistantwire.ContextParams) (string, bool) { return "", false },
 			RequestMachine:             func(context.Context, string) string { return "m1" },
-			SourceExecutionIdentity:    func(context.Context, string, proto.Session, bool) string { return "" },
+			SourceExecutionIdentity:    func(context.Context, string, proto.Session, bool) (string, string) { return "", "" },
 			SpaceConversationOnMachine: func(context.Context, string, string, *string) (proto.Session, error) { return proto.Session{}, nil },
 			TodoJourney: func(context.Context, string) (topicprogress.JourneyInput, error) {
 				return topicprogress.JourneyInput{}, nil

@@ -848,7 +848,7 @@ func (m *memLogicalStore) LogicalConversations(_ context.Context) ([]db.LogicalC
 	}
 	return out, nil
 }
-func (m *memLogicalStore) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
+func (m *memLogicalStore) AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error {
 	return nil
 }
 func (m *memLogicalStore) CheckConversationEpoch(ctx context.Context, machine, session string, _ int64) (*db.LogicalConversation, error) {

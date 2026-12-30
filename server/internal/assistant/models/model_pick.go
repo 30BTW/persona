@@ -800,12 +800,16 @@ func (c *Component) ApplyLogicalSegmentDefault(
 	if mode, _ := p["permission_mode"].(string); mode == "" && curPermMode != "" {
 		p["permission_mode"] = curPermMode
 	}
+	keepEffort, _ := p["effort"].(string)
 	delete(p, "model")
 	if err := PreservePermissionMode(p, func() error { return c.ApplyModel(ctx, purpose, p) }); err != nil {
 		return launcher, true, err
 	}
 	if askedLauncher != "" {
-		c.KeepSendPick(ctx, machine, sid, askedLauncher, true, false, p)
+		c.KeepSendPick(ctx, machine, sid, askedLauncher, true, false, map[string]any{
+			"launcher": p["launcher"],
+			"effort":   keepEffort,
+		})
 	}
 	return launcher, true, nil
 }

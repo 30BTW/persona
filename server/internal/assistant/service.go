@@ -718,15 +718,15 @@ func newTopicsPorts(s *Service) assembly.TopicsPorts {
 		PhysicalSameMachine: s.physicalSameMachine,
 		RecoverySpace:       s.conversationTopicsRecoverySpace,
 		RequestMachine:      s.conversationTopicRequestMachine,
-		SourceExecutionIdentity: func(ctx context.Context, machine string, row proto.Session, listed bool) string {
+		SourceExecutionIdentity: func(ctx context.Context, machine string, row proto.Session, listed bool) (string, string) {
 			if agent := sessionEngineAgent(row); listed && models.AssistantKind(agent) != "" {
 				if id := proto.AssistantExecutionIdentity(agent, row.SourceKind, row.SourceInstanceID, row.Launcher); id != "" {
-					return id
+					return id, row.Launcher
 				}
 			}
 			launcher := s.settings(ctx).Launcher
 			agent := s.models().LauncherAgent(ctx, machine, launcher)
-			return proto.AssistantExecutionIdentity(cmp.Or(models.AssistantKind(agent), "claude"), "", "", launcher)
+			return proto.AssistantExecutionIdentity(cmp.Or(models.AssistantKind(agent), "claude"), "", "", launcher), ""
 		},
 		SpaceConversationOnMachine: s.spaceConversationOnMachine,
 		TodoJourney:                s.conversationTopicTodoJourney,

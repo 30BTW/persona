@@ -2,12 +2,31 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// TurnExecutionConfig is the whitelisted execution configuration resolved for
+// one turn. It is the durable per-turn fact used to resume that turn; it never
+// writes back to the conversation's long-lived pick. Model and Effort are
+// pointers so a present-but-empty value is distinguishable from an absent one.
+type TurnExecutionConfig struct {
+	Launcher               string                    `json:"launcher,omitempty"`
+	Model                  *string                   `json:"model,omitempty"`
+	Effort                 *string                   `json:"effort,omitempty"`
+	PermissionMode         string                    `json:"permission_mode,omitempty"`
+	PermissionModeExplicit bool                      `json:"permission_mode_explicit,omitempty"`
+	ModelFingerprint       string                    `json:"model_fingerprint,omitempty"`
+	ProcFingerprint        string                    `json:"proc_fingerprint,omitempty"`
+	Exec                   *proto.ExecTurn           `json:"exec,omitempty"`
+	Orchestrator           *proto.OrchestratorConfig `json:"orchestrator,omitempty"`
+}
 
 // Turn execution states. Only recoverable rows with a verified transcript
 // boundary and a live claim may be dispatched as an automatic continuation.
@@ -35,6 +54,7 @@ type TurnExecution struct {
 	InputSeq, CheckpointSeq        int64
 	CheckpointRef                  string
 	ConfigFingerprint              []byte
+	ExecutionConfig                *TurnExecutionConfig
 	State, Reason                  string
 	Attempt, AutoResumeCount       int
 	ClaimToken                     string
@@ -110,7 +130,7 @@ func scanTurnExecution(row pgx.Row) (*TurnExecution, error) {
 	var t TurnExecution
 	err := row.Scan(&t.HistoryWaitAt, &t.Machine, &t.Session, &t.ClientMsgID, &t.Epoch, &t.SegmentID,
 		&t.SegmentMachine, &t.SegmentSession, &t.OwnerGeneration, &t.OwnerTextHash, &t.StopGeneration,
-		&t.InputSeq, &t.CheckpointSeq, &t.CheckpointRef, &t.ConfigFingerprint,
+		&t.InputSeq, &t.CheckpointSeq, &t.CheckpointRef, &t.ConfigFingerprint, &t.ExecutionConfig,
 		&t.State, &t.Reason, &t.Attempt, &t.AutoResumeCount, &t.ClaimToken,
 		&t.ClaimExpiresAt, &t.CreatedAt, &t.UpdatedAt, &t.DispatchedAt, &t.FinishedAt, &t.FirstOwnerInput)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -121,31 +141,31 @@ func scanTurnExecution(row pgx.Row) (*TurnExecution, error) {
 
 const turnExecutionColumns = `history_wait_at,logical_machine,logical_session,client_msg_id,epoch,segment_id,
  segment_machine,segment_session,owner_generation,owner_text_hash,stop_generation,input_seq,checkpoint_seq,
- checkpoint_ref,config_fingerprint,state,reason,attempt,auto_resume_count,claim_token,
+ checkpoint_ref,config_fingerprint,execution_config,state,reason,attempt,auto_resume_count,claim_token,
  claim_expires_at,created_at,updated_at,dispatched_at,finished_at,first_owner_input`
 
 // RecordOwnerTurnInput durably vouches for one authenticated owner input.
 // Retrying the same message ID does not advance the generation or reset a
 // terminal/recovery state. A different ID supersedes earlier unfinished turns.
-func (d *DB) RecordOwnerTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte) error {
-	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, false, false)
+func (d *DB) RecordOwnerTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte, config *TurnExecutionConfig) error {
+	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, config, false, false)
 }
 
 // RecordFirstOwnerTurnInput records an opening message already sent to a new
 // session. Its transcript timestamp can precede the entire adoption retry loop.
-func (d *DB) RecordFirstOwnerTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte) error {
-	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, false, true)
+func (d *DB) RecordFirstOwnerTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte, config *TurnExecutionConfig) error {
+	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, config, false, true)
 }
 
 // RecordSystemTurnInput durably vouches for one manager-initiated turn
 // (supervision, scheduled run, inbox auto-processing, or inter-conversation
 // relay). It supersedes earlier unfinished system turns, but never cancels an
 // unfinished foreground owner turn waiting to settle or recover.
-func (d *DB) RecordSystemTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte) error {
-	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, true, false)
+func (d *DB) RecordSystemTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte, config *TurnExecutionConfig) error {
+	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, config, true, false)
 }
 
-func (d *DB) recordTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte, system, firstOwner bool) error {
+func (d *DB) recordTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte, config *TurnExecutionConfig, system, firstOwner bool) error {
 	if machine == "" || session == "" || clientMsgID == "" || epoch <= 0 {
 		return nil // first starts and unlogged callers are outside this ledger
 	}
@@ -215,6 +235,16 @@ func (d *DB) recordTurnInput(ctx context.Context, machine, session, clientMsgID 
 		 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3),0)`, machine, session, clientMsgID).Scan(&inputSeq); err != nil {
 			return err
 		}
+		if config != nil && len(configHash) != 32 {
+			return fmt.Errorf("turn execution config fingerprint must be 32 bytes")
+		}
+		var configJSON []byte
+		if config != nil {
+			configJSON, err = json.Marshal(config)
+			if err != nil {
+				return err
+			}
+		}
 		if len(textHash) != 32 {
 			textHash = []byte{}
 		}
@@ -223,10 +253,10 @@ func (d *DB) recordTurnInput(ctx context.Context, machine, session, clientMsgID 
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO conversation_turn_executions(
 		  logical_machine,logical_session,client_msg_id,epoch,segment_id,segment_machine,segment_session,
-		  owner_generation,owner_text_hash,stop_generation,input_seq,config_fingerprint,first_owner_input)
-		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		  owner_generation,owner_text_hash,stop_generation,input_seq,config_fingerprint,execution_config,first_owner_input)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		 ON CONFLICT(logical_machine,logical_session,client_msg_id) DO UPDATE SET updated_at=now()`,
-			machine, session, clientMsgID, epoch, segmentID, segmentMachine, segmentSession, generation, textHash, stopGeneration, inputSeq, configHash, firstOwner)
+			machine, session, clientMsgID, epoch, segmentID, segmentMachine, segmentSession, generation, textHash, stopGeneration, inputSeq, configHash, configJSON, firstOwner)
 		return err
 	})
 }

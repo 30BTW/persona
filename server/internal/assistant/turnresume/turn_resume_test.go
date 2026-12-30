@@ -57,7 +57,7 @@ func TestConfigFingerprintEmptyConversation(t *testing.T) {
 	// A conversation with no active segment has no route to fingerprint; the
 	// helper must return nil deterministically rather than panic.
 	c := &db.LogicalConversation{}
-	if fp := turnConfigFingerprint(c); fp != nil {
+	if fp := turnConfigFingerprint(c, nil); fp != nil {
 		t.Fatalf("expected nil fingerprint without an active segment, got %d bytes", len(fp))
 	}
 }
@@ -460,14 +460,14 @@ func (s *fakeTurnStore) TurnExecutionExists(_ context.Context, _, _, id string) 
 	_, ok := s.rows[id]
 	return ok, nil
 }
-func (s *fakeTurnStore) RecordFirstOwnerTurnInput(ctx context.Context, machine, session, id string, epoch int64, hash, fp []byte) error {
-	if err := s.RecordOwnerTurnInput(ctx, machine, session, id, epoch, hash, fp); err != nil {
+func (s *fakeTurnStore) RecordFirstOwnerTurnInput(ctx context.Context, machine, session, id string, epoch int64, hash, fp []byte, config *db.TurnExecutionConfig) error {
+	if err := s.RecordOwnerTurnInput(ctx, machine, session, id, epoch, hash, fp, config); err != nil {
 		return err
 	}
 	s.rows[id].FirstOwnerInput = true
 	return nil
 }
-func (s *fakeTurnStore) RecordOwnerTurnInput(_ context.Context, machine, session, id string, epoch int64, hash, fp []byte) error {
+func (s *fakeTurnStore) RecordOwnerTurnInput(_ context.Context, machine, session, id string, epoch int64, hash, fp []byte, config *db.TurnExecutionConfig) error {
 	s.ownerCalls++
 	s.ownerGen++
 	s.latest = id
@@ -476,11 +476,11 @@ func (s *fakeTurnStore) RecordOwnerTurnInput(_ context.Context, machine, session
 		Machine: machine, Session: session, ClientMsgID: id, Epoch: epoch,
 		SegmentID: seg.ID, SegmentMachine: seg.MachineID, SegmentSession: seg.SessionID,
 		OwnerGeneration: s.ownerGen, StopGeneration: s.stopGen, OwnerTextHash: hash,
-		ConfigFingerprint: fp, State: db.TurnPending, CreatedAt: time.Now(),
+		ConfigFingerprint: fp, ExecutionConfig: config, State: db.TurnPending, CreatedAt: time.Now(),
 	}
 	return nil
 }
-func (s *fakeTurnStore) RecordSystemTurnInput(_ context.Context, machine, session, id string, epoch int64, hash, fp []byte) error {
+func (s *fakeTurnStore) RecordSystemTurnInput(_ context.Context, machine, session, id string, epoch int64, hash, fp []byte, config *db.TurnExecutionConfig) error {
 	s.systemCalls++
 	for k, r := range s.rows {
 		if !transcript.IsSystemTurnID(k) && (r.State == db.TurnPending || r.State == db.TurnRunning || r.State == db.TurnRecoverable || r.State == db.TurnResuming) {
@@ -494,7 +494,7 @@ func (s *fakeTurnStore) RecordSystemTurnInput(_ context.Context, machine, sessio
 		Machine: machine, Session: session, ClientMsgID: id, Epoch: epoch,
 		SegmentID: seg.ID, SegmentMachine: seg.MachineID, SegmentSession: seg.SessionID,
 		OwnerGeneration: s.ownerGen, StopGeneration: s.stopGen, OwnerTextHash: hash,
-		ConfigFingerprint: fp, State: db.TurnPending, CreatedAt: time.Now(),
+		ConfigFingerprint: fp, ExecutionConfig: config, State: db.TurnPending, CreatedAt: time.Now(),
 	}
 	return nil
 }

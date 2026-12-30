@@ -540,18 +540,14 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		"text":          resumeText,
 		"client_msg_id": continuationID,
 	}
-	if active.Launcher != "" {
-		params["launcher"] = active.Launcher
+	// New rows carry the turn's resolved execution snapshot. Legacy rows have
+	// none and keep the segment-based completion behavior at read time.
+	config := t.ExecutionConfig
+	if config == nil {
+		legacy := completeTurnConfig(db.TurnExecutionConfig{}, active)
+		config = &legacy
 	}
-	if active.PermissionMode != "" {
-		params["permission_mode"] = active.PermissionMode
-	}
-	if active.Model != "" {
-		params["model"] = active.Model
-		if active.Effort != "" {
-			params["effort"] = active.Effort
-		}
-	}
+	putTurnConfig(params, *config)
 	// Re-check the durable fence immediately before the one send: a newer owner
 	// message or Stop after the claim cancels the continuation.
 	if ok, err := ledger.TurnResumeDispatchCurrent(ctx, fence, token); err != nil || !ok {
@@ -772,7 +768,7 @@ func (c *Component) resumeBlocker(ctx context.Context, t db.TurnExecution, conv 
 	switch {
 	case t.State != db.TurnResuming && (t.ResumeSpent() || b.ContinuationSeen()):
 		return db.TurnClaimBudget
-	case len(t.ConfigFingerprint) == 32 && string(t.ConfigFingerprint) != string(turnConfigFingerprint(conv)):
+	case len(t.ConfigFingerprint) == 32 && string(t.ConfigFingerprint) != string(turnConfigFingerprint(conv, t.ExecutionConfig)):
 		return "execution configuration changed since the interrupted turn"
 	case b.LastItemID() == "" || b.LastSeq() <= 0:
 		return "missing checkpoint identity"
@@ -911,13 +907,16 @@ func DispatchFrom(ctx context.Context) *Dispatch {
 	return d
 }
 
-func turnConfigFingerprint(c *db.LogicalConversation) []byte {
+func turnConfigFingerprint(c *db.LogicalConversation, config *db.TurnExecutionConfig) []byte {
 	a, ok := c.Active()
 	if !ok {
 		return nil
 	}
 	route := c.Route(a.ID)
 	raw := a.Engine + "\x00" + a.Launcher + "\x00" + a.Model + "\x00" + a.Effort + "\x00" + a.PermissionMode + "\x00" + route.Runtime + "\x00" + route.Channel
+	if config != nil {
+		raw = "turn-execution-v1\x00" + raw
+	}
 	digest := sha256.Sum256([]byte(raw))
 	return digest[:]
 }

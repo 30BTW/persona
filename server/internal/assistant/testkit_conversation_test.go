@@ -679,7 +679,7 @@ func (m *memConvSwitchTerminalStore) rejectedNotices(conversation string) []stri
 	return out
 }
 
-func (m *memConvSwitchTerminalStore) AdoptConversationAliases(_ context.Context, machine, session, segID, engine, _ string, _ []string) error {
+func (m *memConvSwitchTerminalStore) AdoptConversationAliases(_ context.Context, machine, session, segID, engine, launcher, _ string, _ []string) error {
 	m.memLogicalStore.mu.Lock()
 	defer m.memLogicalStore.mu.Unlock()
 	if m.convs[[2]string{machine, session}] != nil {
@@ -688,7 +688,7 @@ func (m *memConvSwitchTerminalStore) AdoptConversationAliases(_ context.Context,
 	m.convs[[2]string{machine, session}] = &db.LogicalConversation{
 		MachineID: machine, SessionID: session, Epoch: 1,
 		Segments: []logwire.Segment{
-			reloadSegment(segID, 1, session, engine, "sub", "active"),
+			reloadSegment(segID, 1, session, engine, launcher, "active"),
 		},
 	}
 	return nil

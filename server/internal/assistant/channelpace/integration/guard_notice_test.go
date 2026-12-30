@@ -400,13 +400,13 @@ func (l *noticeLedger) LogicalConversation(context.Context, string, string) (*db
 func (l *noticeLedger) LogicalConversations(context.Context) ([]db.LogicalConversation, error) {
 	return []db.LogicalConversation{*l.conv}, nil
 }
-func (l *noticeLedger) RecordFirstOwnerTurnInput(context.Context, string, string, string, int64, []byte, []byte) error {
+func (l *noticeLedger) RecordFirstOwnerTurnInput(context.Context, string, string, string, int64, []byte, []byte, *db.TurnExecutionConfig) error {
 	return nil
 }
-func (l *noticeLedger) RecordOwnerTurnInput(context.Context, string, string, string, int64, []byte, []byte) error {
+func (l *noticeLedger) RecordOwnerTurnInput(context.Context, string, string, string, int64, []byte, []byte, *db.TurnExecutionConfig) error {
 	return nil
 }
-func (l *noticeLedger) RecordSystemTurnInput(context.Context, string, string, string, int64, []byte, []byte) error {
+func (l *noticeLedger) RecordSystemTurnInput(context.Context, string, string, string, int64, []byte, []byte, *db.TurnExecutionConfig) error {
 	return nil
 }
 func (l *noticeLedger) RecordTurnStop(context.Context, string, string) error { return nil }

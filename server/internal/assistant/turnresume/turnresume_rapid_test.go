@@ -114,15 +114,16 @@ func TestRapidSystemTurnIDAndCloneParams(t *testing.T) {
 		if !strings.HasPrefix(id, transcript.SystemTurnClientIDPrefix) {
 			t.Fatalf("system id %q must carry sys-turn prefix", id)
 		}
-		clone := cloneTurnConfigParams(map[string]any{
+		config := turnConfigFromParams(map[string]any{
 			"launcher": "agy", "model": "m", "effort": "high", "permission_mode": "plan",
-			"session_id": "must-not-copy", "cache_keepalive": true,
+			"session_id": "must-not-copy", "cache_keepalive": true, "text": "must-not-copy",
 		})
-		if len(clone) != 4 {
-			t.Fatalf("clone must keep exactly the four config keys: %+v", clone)
+		if config.Launcher != "agy" || config.Model == nil || *config.Model != "m" ||
+			config.Effort == nil || *config.Effort != "high" || config.PermissionMode != "plan" {
+			t.Fatalf("config extraction dropped whitelisted fields: %+v", config)
 		}
-		if _, leaked := clone["session_id"]; leaked {
-			t.Fatalf("clone leaked non-config key: %+v", clone)
+		if config.ModelFingerprint != "" || config.Exec != nil || config.Orchestrator != nil {
+			t.Fatalf("unexpected snapshot content: %+v", config)
 		}
 	})
 }

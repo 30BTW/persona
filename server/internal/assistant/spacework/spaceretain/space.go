@@ -162,7 +162,7 @@ func Sessions(rows []db.SpaceConversation, canonical func(string) string) []prot
 type adoptionStore interface {
 	ConversationHistory(context.Context, string, string) (*db.ConversationHistory, error)
 	LogicalConversation(context.Context, string, string) (*db.LogicalConversation, error)
-	AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error
+	AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error
 }
 
 // Adopt makes known-history Space rows logical. It never invents a history generation: a conversation whose first
@@ -173,7 +173,7 @@ func Adopt(
 	store any,
 	rows []db.ConversationSpace,
 	segmentID func() string,
-	engine func(machine, session string) string,
+	source func(machine, session string) (engine, launcher string),
 	aliases func(string) []string,
 	logf func(string, ...any),
 	changed func(),
@@ -206,17 +206,17 @@ func Adopt(
 		if history == nil || history.History == "" {
 			continue
 		}
-		eng := "claude"
-		if engine != nil {
-			if got := engine(row.MachineID, row.SessionID); got != "" {
-				eng = got
+		eng, sourceLauncher := "claude", ""
+		if source != nil {
+			if gotEngine, gotLauncher := source(row.MachineID, row.SessionID); gotEngine != "" {
+				eng, sourceLauncher = gotEngine, gotLauncher
 			}
 		}
 		var physical []string
 		if aliases != nil {
 			physical = aliases(row.MachineID)
 		}
-		if err := st.AdoptConversationAliases(ctx, row.MachineID, row.SessionID, segmentID(), eng, history.History, physical); err != nil {
+		if err := st.AdoptConversationAliases(ctx, row.MachineID, row.SessionID, segmentID(), eng, sourceLauncher, history.History, physical); err != nil {
 			if !errors.Is(err, db.ErrConversationDeleted) && !errors.Is(err, db.ErrConversationEpoch) && logf != nil {
 				logf("space keep: adopt %s: %v", row.SessionID, err)
 			}

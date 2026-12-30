@@ -52,7 +52,7 @@ func resumed(owner bool) func(*testing.T, *db.DB) {
 		if !owner {
 			input, record = transcript.SystemTurnClientIDPrefix+"relay-1", d.RecordSystemTurnInput
 		}
-		err := errors.Join(d.AdoptConversation(ctx, "m1", "conv-side", "segment-1", "claude", "m1"), record(ctx, "m1", "conv-side", input, 1, make([]byte, 32), nil))
+		err := errors.Join(d.AdoptConversation(ctx, "m1", "conv-side", "segment-1", "claude", "m1"), record(ctx, "m1", "conv-side", input, 1, make([]byte, 32), nil, nil))
 		rows, readErr := d.RecoverableTurns(ctx, "m1", "conv-side", 1)
 		if err = errors.Join(err, readErr); err != nil || len(rows) != 1 {
 			t.Fatalf("interrupted turn: %d rows, %v", len(rows), err)

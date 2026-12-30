@@ -704,9 +704,9 @@ func (l logicalSwitches) beginWithBinding(ctx context.Context, machine, id strin
 func (s *Service) adoptLogicalSwitchSource(ctx context.Context, st logicalhistory.LogicalConversationStore, machine, id string, row proto.Session, known, offlineSource bool) (*db.LogicalConversation, error) {
 	var err error
 	var historyGen string
-	var sourceEngine string
+	var sourceEngine, sourceLauncher string
 	if known && models.AssistantKind(sessionEngineAgent(row)) != "" {
-		sourceEngine = proto.AssistantExecutionIdentity(sessionEngineAgent(row), row.SourceKind, row.SourceInstanceID, row.Launcher)
+		sourceEngine, sourceLauncher = proto.AssistantExecutionIdentity(sessionEngineAgent(row), row.SourceKind, row.SourceInstanceID, row.Launcher), row.Launcher
 	}
 	if !offlineSource {
 		if models.AssistantKind(sessionEngineAgent(row)) == "" {
@@ -740,7 +740,7 @@ func (s *Service) adoptLogicalSwitchSource(ctx context.Context, st logicalhistor
 	if known && !row.LogicalPlaceholder && s.isAssistantRow(row) {
 		s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: machine, SessionID: id, Space: runSpace(row)}})
 	}
-	if err := st.AdoptConversationAliases(ctx, machine, id, randomHex(16), sourceEngine, historyGen, s.physicalAliases(machine)); err != nil {
+	if err := st.AdoptConversationAliases(ctx, machine, id, randomHex(16), sourceEngine, sourceLauncher, historyGen, s.physicalAliases(machine)); err != nil {
 		return nil, err
 	}
 	return st.LogicalConversation(ctx, machine, id)

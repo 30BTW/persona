@@ -93,7 +93,7 @@ func (s *memHistoryLogicalStore) LogicalConversations(_ context.Context) ([]db.L
 	return out, nil
 }
 
-func (s *memHistoryLogicalStore) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
+func (s *memHistoryLogicalStore) AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error {
 	return nil
 }
 func (s *memHistoryLogicalStore) AcquireConversationLease(context.Context, db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {
@@ -466,13 +466,19 @@ func (d *stubDevices) Request(ctx context.Context, method string, params json.Ra
 	return out, true, err
 }
 
+type sendOnceHandler func(context.Context, *rpc.Peer, assistant.DeviceCall) (json.RawMessage, error)
+
 type historyTestHarness struct {
-	peer  *rpc.Peer
-	svc   *assistant.Service
-	store *memHistoryLogicalStore
-	devs  *stubDevices
-	logMu sync.Mutex
-	logs  []string
+	peer      *rpc.Peer
+	svc       *assistant.Service
+	store     *memHistoryLogicalStore
+	devs      *stubDevices
+	once      sendOnceHandler
+	physical  func(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error)
+	cancel    context.CancelFunc
+	serveDone chan struct{}
+	logMu     sync.Mutex
+	logs      []string
 
 	listed atomic.Pointer[[]assistantwire.Device] // the hub's devices.list; nil: the one connected computer
 }
@@ -487,9 +493,19 @@ func newHistoryTestHarness(t *testing.T, onCall func(machine, method string, par
 
 func newHistoryTestHarnessOn(t *testing.T, store assistant.Store, onCall func(machine, method string, params json.RawMessage) (json.RawMessage, error)) *historyTestHarness {
 	t.Helper()
+	return newHistoryTestHarnessOnWithOnce(t, store, onCall, nil)
+}
+
+func newHistoryTestHarnessWithSendOnce(t *testing.T, store assistant.Store, onCall func(machine, method string, params json.RawMessage) (json.RawMessage, error), once sendOnceHandler) *historyTestHarness {
+	t.Helper()
+	return newHistoryTestHarnessOnWithOnce(t, store, onCall, once)
+}
+
+func newHistoryTestHarnessOnWithOnce(t *testing.T, store assistant.Store, onCall func(machine, method string, params json.RawMessage) (json.RawMessage, error), once sendOnceHandler) *historyTestHarness {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	devs := newStubDevices(onCall)
-	h := &historyTestHarness{devs: devs}
+	h := &historyTestHarness{devs: devs, once: once, cancel: cancel}
 	logf := func(format string, args ...any) {
 		h.logMu.Lock()
 		h.logs = append(h.logs, fmt.Sprintf(format, args...))
@@ -512,7 +528,7 @@ func newHistoryTestHarnessOn(t *testing.T, store assistant.Store, onCall func(ma
 				defer ws.CloseNow()
 				conn := bus.NewConn(ctx, ws)
 				peer := rpc.New("hub", conn)
-				peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+				peer.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 					switch method {
 					case assistantwire.MethodHello:
 						return assistant.Hello{
@@ -521,7 +537,20 @@ func newHistoryTestHarnessOn(t *testing.T, store assistant.Store, onCall func(ma
 						}, nil
 					case assistantwire.MethodDevice:
 						var call assistant.DeviceCall
-						if json.Unmarshal(params, &call) != nil || call.Method != assistant.DeviceDevicesList {
+						if json.Unmarshal(params, &call) != nil {
+							return map[string]any{"ok": true}, nil
+						}
+						if call.Method == assistantwire.DeviceSessionSendOnce && h.once != nil {
+							return h.once(ctx, peer, call)
+						}
+						if h.physical != nil {
+							if raw, perr := h.physical(ctx, call); perr != nil {
+								return nil, perr
+							} else {
+								return raw, nil
+							}
+						}
+						if call.Method != assistant.DeviceDevicesList {
 							return map[string]any{"ok": true}, nil
 						}
 						list := []assistantwire.Device{{ID: "server", Name: "Server", Online: true, Reachable: true}}
@@ -549,6 +578,7 @@ func newHistoryTestHarnessOn(t *testing.T, store assistant.Store, onCall func(ma
 	})
 	h.svc = svc
 	done := make(chan struct{})
+	h.serveDone = done
 	go func() {
 		defer close(done)
 		_ = b.Serve(ctx, svc)
@@ -569,6 +599,15 @@ func newHistoryTestHarnessOn(t *testing.T, store assistant.Store, onCall func(ma
 		t.Fatal("hub peer never accepted bus connection")
 	}
 	return h
+}
+
+// stop shuts the bus and service down and waits for its serve loop to exit.
+// It is safe to call once per generation; t.Cleanup calls it again at test end.
+func (h *historyTestHarness) stop() {
+	h.cancel()
+	if h.serveDone != nil {
+		<-h.serveDone
+	}
 }
 
 func (h *historyTestHarness) callNode(t *testing.T, machine, method string, params any, out any) {

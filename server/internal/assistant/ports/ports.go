@@ -141,7 +141,7 @@ type Devices interface {
 type LogicalConversationStore interface {
 	LogicalConversation(context.Context, string, string) (*db.LogicalConversation, error)
 	LogicalConversations(context.Context) ([]db.LogicalConversation, error)
-	AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error
+	AdoptConversationAliases(context.Context, string, string, string, string, string, string, []string) error
 	// Execution authority (#18578): short transactions only, never a callback held open across I/O.
 	AcquireConversationLease(context.Context, db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error)
 	RenewConversationLease(context.Context, *db.ConversationLease, time.Duration) (time.Time, error)

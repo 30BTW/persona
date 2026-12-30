@@ -42,6 +42,7 @@ type sentRelay struct {
 	SessionID string `json:"session_id"`
 	Launcher  string `json:"launcher"`
 	Model     string `json:"model"`
+	Effort    string `json:"effort"`
 	Text      string `json:"text"`
 }
 

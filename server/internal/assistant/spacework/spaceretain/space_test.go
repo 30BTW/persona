@@ -88,11 +88,12 @@ func TestSessionsProjectRegisteredOfflineRows(t *testing.T) {
 }
 
 type fakeAdoptionStore struct {
-	mu       sync.Mutex
-	logical  map[string]*db.LogicalConversation
-	history  map[string]*db.ConversationHistory
-	adopted  []string
-	segments int
+	mu        sync.Mutex
+	logical   map[string]*db.LogicalConversation
+	history   map[string]*db.ConversationHistory
+	adopted   []string
+	launchers []string
+	segments  int
 }
 
 func (f *fakeAdoptionStore) key(machine, session string) string { return machine + "/" + session }
@@ -109,11 +110,12 @@ func (f *fakeAdoptionStore) ConversationHistory(_ context.Context, machine, sess
 	return f.history[f.key(machine, session)], nil
 }
 
-func (f *fakeAdoptionStore) AdoptConversationAliases(_ context.Context, machine, session, segment, _, history string, _ []string) error {
+func (f *fakeAdoptionStore) AdoptConversationAliases(_ context.Context, machine, session, segment, _, launcher, history string, _ []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := f.key(machine, session)
 	f.adopted = append(f.adopted, key+":"+segment+":"+history)
+	f.launchers = append(f.launchers, launcher)
 	f.segments++
 	if f.logical == nil {
 		f.logical = map[string]*db.LogicalConversation{}
@@ -145,6 +147,20 @@ func TestAdoptUsesKnownHistoryOnlyOnce(t *testing.T) {
 	}
 	if changes != 1 {
 		t.Fatalf("changed callback = %d, want 1", changes)
+	}
+}
+
+func TestAdoptPassesObservedLauncher(t *testing.T) {
+	ctx := context.Background()
+	st := &fakeAdoptionStore{history: map[string]*db.ConversationHistory{
+		"m/known": {History: "generation-1"},
+	}}
+	rows := []db.ConversationSpace{{MachineID: "m", SessionID: "known", Space: "qa"}}
+	Adopt(ctx, st, rows, func() string { return "seg-1" },
+		func(_, _ string) (string, string) { return "claude", "claude-gateway" },
+		nil, nil, nil)
+	if len(st.launchers) != 1 || st.launchers[0] != "claude-gateway" {
+		t.Fatalf("launchers = %v, want [claude-gateway]", st.launchers)
 	}
 }
 

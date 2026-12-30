@@ -58,7 +58,7 @@ func (s *Component) adoptConversationTopicsLogical(ctx context.Context, st conve
 		return errConversationTopicsNotFound
 	}
 	row, known := s.host.HistorySession(ctx, machine, id)
-	sourceEngine := s.host.SourceExecutionIdentity(ctx, machine, row, known)
+	sourceEngine, sourceLauncher := s.host.SourceExecutionIdentity(ctx, machine, row, known)
 	var historyGen string
 	if hs, ok := s.host.Store().(durablehistory.PageStore); ok {
 		if h, err := hs.ConversationHistory(ctx, machine, id); err == nil && h != nil && h.History != "" {
@@ -76,7 +76,7 @@ func (s *Component) adoptConversationTopicsLogical(ctx context.Context, st conve
 		return errors.Join(ErrUnavailable, durablehistory.ErrGenerationUnavailable)
 	}
 	s.host.NoteSpace(ctx, machine, id, row, known)
-	if err := st.AdoptConversationAliases(ctx, machine, id, randomHex(16), sourceEngine, historyGen, s.host.PhysicalAliases(machine)); err != nil {
+	if err := st.AdoptConversationAliases(ctx, machine, id, randomHex(16), sourceEngine, sourceLauncher, historyGen, s.host.PhysicalAliases(machine)); err != nil {
 		if errors.Is(err, db.ErrConversationDeleted) {
 			return errConversationTopicsNotFound
 		}

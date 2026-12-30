@@ -123,14 +123,14 @@ func makeTestSegment(id string, ordinal int, machine, sid, engine, launcher, mod
 	return s
 }
 
-func (s *handoffTestStore) AdoptConversationAliases(_ context.Context, machine, sid, segID, engine, history string, _ []string) error {
+func (s *handoffTestStore) AdoptConversationAliases(_ context.Context, machine, sid, segID, engine, launcher, history string, _ []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.convs[[2]string{machine, sid}]; !exists {
 		s.convs[[2]string{machine, sid}] = &db.LogicalConversation{
 			MachineID: machine, SessionID: sid, Epoch: 1,
 			Segments: []logwire.Segment{
-				makeTestSegment(segID, 1, machine, sid, engine, "", "", "", history, "active"),
+				makeTestSegment(segID, 1, machine, sid, engine, launcher, "", "", history, "active"),
 			},
 		}
 	}

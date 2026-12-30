@@ -16,7 +16,7 @@ func turnResumeTestRow(t *testing.T, d *DB, input string) (TurnExecution, TurnRe
 		t.Fatal(err)
 	}
 	hash := sha256.Sum256([]byte("owner text"))
-	if err := d.RecordOwnerTurnInput(ctx, "root-machine", "root-chat", input, 1, hash[:], nil); err != nil {
+	if err := d.RecordOwnerTurnInput(ctx, "root-machine", "root-chat", input, 1, hash[:], nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := d.RecoverableTurns(ctx, "root-machine", "root-chat", 10)
@@ -93,7 +93,7 @@ func TestFinishTurnWithNoticeRejectsObsoleteTurns(t *testing.T) {
 			var err error
 			switch mode {
 			case "new input":
-				err = d.RecordOwnerTurnInput(ctx, turn.Machine, turn.Session, "owner-2", turn.Epoch, nil, nil)
+				err = d.RecordOwnerTurnInput(ctx, turn.Machine, turn.Session, "owner-2", turn.Epoch, nil, nil, nil)
 			case "stop":
 				err = d.RecordTurnStop(ctx, turn.Machine, turn.Session)
 			case "epoch":
@@ -129,7 +129,7 @@ func TestTurnResumeNewInputAndStopRevokeClaim(t *testing.T) {
 				}
 			} else {
 				nextHash := sha256.Sum256([]byte("newer"))
-				if err := d.RecordOwnerTurnInput(ctx, turn.Machine, turn.Session, "owner-2", 1, nextHash[:], nil); err != nil {
+				if err := d.RecordOwnerTurnInput(ctx, turn.Machine, turn.Session, "owner-2", 1, nextHash[:], nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -191,7 +191,7 @@ func TestTurnResumeSystemTurnClaimAndOwnerPreempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := sha256.Sum256([]byte("supervise digest"))
-	if err := d.RecordSystemTurnInput(ctx, "root-machine", "root-chat", "sys-turn:sup-1", 1, hash[:], nil); err != nil {
+	if err := d.RecordSystemTurnInput(ctx, "root-machine", "root-chat", "sys-turn:sup-1", 1, hash[:], nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := d.RecoverableTurns(ctx, "root-machine", "root-chat", 10)
@@ -214,7 +214,7 @@ func TestTurnResumeSystemTurnClaimAndOwnerPreempt(t *testing.T) {
 	}
 	// A newer owner message revokes the active system turn claim.
 	ownerHash := sha256.Sum256([]byte("new user question"))
-	if err := d.RecordOwnerTurnInput(ctx, "root-machine", "root-chat", "owner-new", 1, ownerHash[:], nil); err != nil {
+	if err := d.RecordOwnerTurnInput(ctx, "root-machine", "root-chat", "owner-new", 1, ownerHash[:], nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := d.TurnResumeDispatchCurrent(ctx, fence, "tok-sys-1"); err != nil || ok {
@@ -227,7 +227,7 @@ func TestTurnResumeSystemTurnDoesNotCancelActiveOwnerTurn(t *testing.T) {
 	ctx := t.Context()
 	owner, fence := turnResumeTestRow(t, d, "owner-1")
 	sysHash := sha256.Sum256([]byte("cron tick"))
-	if err := d.RecordSystemTurnInput(ctx, owner.Machine, owner.Session, "sys-turn:cron-1", 1, sysHash[:], nil); err != nil {
+	if err := d.RecordSystemTurnInput(ctx, owner.Machine, owner.Session, "sys-turn:cron-1", 1, sysHash[:], nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The unfinished owner turn must remain the sole latest input and claimable.
@@ -242,7 +242,7 @@ func TestTurnResumeSystemTurnDoesNotCancelActiveOwnerTurn(t *testing.T) {
 	if ok, err := d.FinishTurnExecution(ctx, owner.Machine, owner.Session, owner.ClientMsgID, "tok-owner", TurnDone, "answered"); err != nil || !ok {
 		t.Fatalf("finish owner turn: ok=%v err=%v", ok, err)
 	}
-	if err := d.RecordSystemTurnInput(ctx, owner.Machine, owner.Session, "sys-turn:cron-2", 1, sysHash[:], nil); err != nil {
+	if err := d.RecordSystemTurnInput(ctx, owner.Machine, owner.Session, "sys-turn:cron-2", 1, sysHash[:], nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := d.TurnExecutionExists(ctx, owner.Machine, owner.Session, "sys-turn:cron-2"); err != nil || !ok {
@@ -283,7 +283,7 @@ func TestInterruptedTurnsPagesUnfinishedRowsBeforeStart(t *testing.T) {
 		if err := d.AdoptConversation(ctx, "m", chat, "segment-"+chat, "claude", "source-"+chat); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.RecordOwnerTurnInput(ctx, "m", chat, "owner-"+chat, 1, nil, nil); err != nil {
+		if err := d.RecordOwnerTurnInput(ctx, "m", chat, "owner-"+chat, 1, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -516,10 +516,10 @@ func TestTurnFirstOwnerInputSurvivesRegistrationRetry(t *testing.T) {
 		if tc.first {
 			record = d.RecordFirstOwnerTurnInput
 		}
-		if err := record(ctx, "box", "chat", tc.id, 1, nil, nil); err != nil {
+		if err := record(ctx, "box", "chat", tc.id, 1, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.RecordOwnerTurnInput(ctx, "box", "chat", tc.id, 1, nil, nil); err != nil {
+		if err := d.RecordOwnerTurnInput(ctx, "box", "chat", tc.id, 1, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := d.RecoverableTurns(ctx, "box", "chat", 10)

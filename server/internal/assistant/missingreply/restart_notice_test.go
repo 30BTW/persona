@@ -53,7 +53,7 @@ func TestMissingReplyLedgerAndNoticeReload(t *testing.T) {
 		if err := d.AdoptConversation(ctx, machine, "chat-old", "segment-old", "claude", "source-one"); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.RecordOwnerTurnInput(ctx, machine, "chat-old", input, 1, nil, nil); err != nil {
+		if err := d.RecordOwnerTurnInput(ctx, machine, "chat-old", input, 1, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		h.page = []proto.Item{{ID: item, Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: input, Text: "owner input"}}
@@ -70,7 +70,7 @@ func TestMissingReplyLedgerAndNoticeReload(t *testing.T) {
 			if err := d.AdoptConversation(ctx, machine, chat, "segment-"+mode, "claude", "source-one"); err != nil {
 				t.Fatal(err)
 			}
-			if err := d.RecordOwnerTurnInput(ctx, machine, chat, input, 1, nil, nil); err != nil {
+			if err := d.RecordOwnerTurnInput(ctx, machine, chat, input, 1, nil, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			rows, err := d.RecoverableTurns(ctx, machine, chat, 10)
