@@ -8,6 +8,7 @@ package node
 // (force): uncommitted changes, or a branch with commits the main checkout's branch lacks, are refusals first.
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"strings"
@@ -85,7 +86,7 @@ func (n *Node) worktreeRemove(ctx context.Context, kind, path string, deleteBran
 	}
 	if runtime { // the checks and the runtime's archive, inside the hub's 150 s
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, runtimeRemoveDeadline)
+		ctx, cancel = context.WithTimeout(ctx, cmp.Or(n.runtimes.removeWait, runtimeRemoveDeadline))
 		defer cancel()
 	}
 	st, err := n.worktreeStatusOn(ctx, kind, p, rt, runtime)

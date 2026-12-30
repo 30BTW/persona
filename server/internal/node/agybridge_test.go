@@ -844,7 +844,7 @@ func TestAgyBridgeRestartWaitsForAWorkingSession(t *testing.T) {
 func TestAgyWorkingReadsTheCompanionsList(t *testing.T) {
 	reg := newRuntimeRegistry()
 	h := reg.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 	id := agyAgent + "-" + agyTestID
 	pushTasks := func(status string, tasks ...string) bool {
 		t.Helper()
@@ -1695,6 +1695,7 @@ func TestAgyBridgeDrainLimitRestartsLegacyCompanion(t *testing.T) {
 	waitFor(t, "the companion registered", func() bool { builtin, _ = n.runtimeHost.agyPeers(instance); return builtin != nil })
 	builtin.mu.Lock()
 	builtin.hello.Agent = agyAgent
+	saidHello(builtin)
 	builtin.sessions = []proto.Session{{SessionID: "s1", Status: proto.StatusWorking}}
 	builtin.mu.Unlock()
 

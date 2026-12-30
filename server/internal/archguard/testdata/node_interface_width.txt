@@ -16,7 +16,6 @@ assistant.W122GuestProcessDeps                    47
 agentexec/claude/desktop.DesktopNewPort           42
 agentexec/modelswitch.PlanHost                    40
 agentexec/termhost/herdr.BuildDeps                37
-agentexec/codex/codexdesktop.Host                 34
 agentexec/modelpool.StoppedSettingsPort           32
 agentexec/termhost.Deps                           29
 assistant.ProfileDeps                             29
@@ -78,9 +77,6 @@ computerport.CuaHostBridge                        8
 machineops.UsageHost                              8
 machineops.provider                               8
 agentexec/agy.DesktopBridgeProcess                7
-agentexec/codex/codexdesktop.ListPass             7
-agentexec/codex/codexdesktop.Remote               7
-agentexec/codex/codexdesktop.WithdrawalTracker    7
 agentexec/termhost.RewindDeps                     7
 assistant.CodexSendNowDeps                        7
 assistant.w122ReturnDeps                          7
@@ -88,8 +84,6 @@ engineport.BotmuxHost                             7
 turnresume.Deps                                   7
 turnresume.GateDeps                               7
 workspace/gitops.Deps                             7
-agentexec/codex/codexdesktop.QuestionTail         6
-agentexec/codex/codexdesktop.RegistryView         6
 agentexec/modelpool.AssistantValidationPort       6
 agentexec/modelpool.Worker                        6
 agentexec/modelpool.terminalQueue                 6
@@ -100,8 +94,6 @@ checkpointrewind.Port                             5
 screenport.Media                                  6
 agentexec/agy.IdleCompaction                      5
 agentexec/agy.desktopToolConn                     5
-agentexec/codex/codexdesktop.Candidate            5
-agentexec/codex/codexdesktop.EchoLog              5
 agentexec/cursor.readonlyReportHost               5
 agentexec/modelpool.PlanWatchPort                 5
 agentexec/usageledger.Query                       5
@@ -122,7 +114,6 @@ agentexec/agy.IdleQuotaGate                       4
 agentexec/agy.ScreenErrorStore                    4
 agentexec/claude.LivePort                         4
 agentexec/claude/desktop.DesktopExecDeps          4
-agentexec/codex/codexdesktop.QueueTextCache       4
 agentexec/cursor.AssistantRestoreHost             4
 agentexec/termhost/herdr.HerdrWatchDeps           4
 agentexec/termhost/herdr.RecoveryDeps             4
@@ -147,7 +138,6 @@ sessionexec/assistant.ModeEditor                  4
 agentexec/agy.DesktopBridgePeer                   3
 agentexec/agy.QueueHost                           3
 agentexec/agy/transcript.CheckpointStore          3
-agentexec/codex/codexdesktop.DesktopState         3
 agentexec/remotedriver.Conn                       3
 agentexec/termhost.SettleShellDeps                3
 agentexec/termhost/herdr.ResumeReporter           3
@@ -213,8 +203,6 @@ agentexec/agy.QueueWatch                          1
 agentexec/agy.paneNotifier                        1
 agentexec/claude.ReadyExitChecker                 1
 agentexec/codex.threadDescriptor                  1
-agentexec/codex/codexdesktop.CardStore            1
-agentexec/codex/codexdesktop.TranscriptFileHandle 1
 agentexec/codex/codexresume.Caller                1
 agentexec/termhost/herdr/classic.classicHerdrHost 1
 agentexec/termhost/herdr/classic.restingShell     1

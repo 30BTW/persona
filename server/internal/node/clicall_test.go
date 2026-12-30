@@ -975,6 +975,7 @@ func TestMCPAssistantOfForcesAttestedInboxWorkerSessionID(t *testing.T) {
 
 	h := n.runtimes.add(nil)
 	h.ready, h.builtinAgy, h.hello.Runtime, h.hello.Caps.Assistant, h.hello.Caps.InboxPolicy, h.pid = true, true, agyRuntimeID, true, true, 100
+	saidHello(h)
 	n.runtimes.claim(h, ordinaryID)
 	parents := map[int]int{300: 200, 200: 100, 100: 1}
 	parent := func(pid int) (int, error) {

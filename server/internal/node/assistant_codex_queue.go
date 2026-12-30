@@ -8,10 +8,14 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// assistantQueueID is the public id of c's conversation, which its queue is kept under. It is read under the process's
+// lock: Codex may name the conversation while a notification about its queue is handled.
+func assistantQueueID(c *nodeassistant.CodexConn) string { return string(c.Process().Identity().ID) }
+
 // The private app-server shares the projection cache with the session list.
 func (n *Node) rememberAssistantCodexQueue(ctx context.Context, c *nodeassistant.CodexConn, thread string) {
 	if c != nil && thread != "" {
-		nodeassistant.RememberCodexQueue(ctx, &n.codexQueues, c.QueueRecovery(), nodeassistant.QueueCall(c.Call), thread)
+		nodeassistant.RememberCodexQueue(ctx, &n.codexQueues, c.QueueRecovery(), nodeassistant.QueueCall(c.Call), c.Process().Identity().ID, thread)
 	}
 }
 
@@ -19,7 +23,7 @@ func (n *Node) refreshAssistantCodexQueue(c *nodeassistant.CodexConn, thread str
 	if c == nil || thread == "" {
 		return
 	}
-	nodeassistant.RefreshCodexQueue(&n.codexQueues, &codexRemote{wire: c}, thread, func(r *codexRemote) (*nodeassistant.QueueRecovery, nodeassistant.CodexQueueCallFunc) {
+	nodeassistant.RefreshCodexQueue(&n.codexQueues, &codexRemote{wire: c}, c.Process().Identity().ID, thread, func(r *codexRemote) (*nodeassistant.QueueRecovery, nodeassistant.CodexQueueCallFunc) {
 		return r.wire.QueueRecovery(), nodeassistant.QueueCall(r.wire.Call)
 	}, func() { n.notifySessionsSoon() })
 }
@@ -55,13 +59,13 @@ func (d w123SendNowDeps) TurnStarted(id string) {
 	d.p.QueuedTurnStarted()
 }
 
-func (d w123SendNowDeps) CachedWant(thread string) ([]string, string, bool, *nodeassistant.QueueRecovery) {
-	texts, revision, fresh := d.n.codexQueues.CachedRevision(thread, time.Now(), codexQueueCacheTTL)
+func (d w123SendNowDeps) CachedWant(string) ([]string, string, bool, *nodeassistant.QueueRecovery) {
+	texts, revision, fresh := d.n.codexQueues.CachedRevision(assistantQueueID(d.c), time.Now(), codexQueueCacheTTL)
 	return texts, revision, fresh, d.c.QueueRecovery()
 }
 
-func (d w123SendNowDeps) RememberTexts(thread string, texts []string, revision string) {
-	d.n.codexQueues.RememberRevision(thread, texts, revision, time.Now())
+func (d w123SendNowDeps) RememberTexts(_ string, texts []string, revision string) {
+	d.n.codexQueues.RememberRevision(assistantQueueID(d.c), texts, revision, time.Now())
 }
 
 func (d w123SendNowDeps) RememberQueue(ctx context.Context, thread string) {

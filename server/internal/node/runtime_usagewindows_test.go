@@ -16,6 +16,7 @@ func TestRuntimeUsageWindows(t *testing.T) {
 	h := n.runtimes.add(nil)
 	h.ready = true
 	h.hello.Runtime = "agy"
+	saidHello(h)
 	host := &RuntimeHost{reg: n.runtimes}
 	host.hub.Bind(n)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -51,6 +52,7 @@ func TestRuntimeUsageWindows(t *testing.T) {
 	reconnected := n.runtimes.add(nil)
 	reconnected.ready = true
 	reconnected.hello.Runtime = "agy"
+	saidHello(reconnected)
 	body, _ := json.Marshal(account(40))
 	host.event(reconnected, "usage.windows", body)
 	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
@@ -61,6 +63,7 @@ func TestRuntimeUsageWindows(t *testing.T) {
 	daemon.ready = true
 	daemon.daemon = "remote"
 	daemon.hello.Runtime = "agy"
+	saidHello(daemon)
 	body, _ = json.Marshal(account(90))
 	host.event(daemon, "usage.windows", body)
 	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {

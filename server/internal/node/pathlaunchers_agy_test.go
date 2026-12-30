@@ -167,9 +167,9 @@ alias agy-b='export AGY_ACCOUNT=b; command "$HOME/.local/bin/agy" --sandbox --mo
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil)
 	companion.ready = true
-	companion.hello = runtimeHello{Runtime: agyAgent, Agent: agyAgent, Launchers: []runtimeLauncher{
+	companion.acceptHello(runtimeHello{Runtime: agyAgent, Agent: agyAgent, Launchers: []runtimeLauncher{
 		{Name: agyAgent, Agent: agyAgent, Models: []proto.AgentModel{{ID: "companion-model"}}},
-	}}
+	}})
 	companion.hello.Caps.Start = true
 	if n.runtimeOf(agyAgent) != companion {
 		t.Fatal("the companion did not provide the plain agy launcher")

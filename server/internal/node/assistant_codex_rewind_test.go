@@ -378,7 +378,7 @@ func TestRuntimeAssistantRewindRoutingAndUnsupportedRuntimeCaps(t *testing.T) {
 	agyHello.Runtime, agyHello.Agent, agyHello.Name = "agy", agyAgent, "Antigravity"
 	agyHello.Caps.Assistant, agyHello.Caps.Send, agyHello.Caps.Interrupt, agyHello.Caps.Rewind = true, true, true, true
 	hAgy.mu.Lock()
-	hAgy.hello = agyHello
+	hAgy.acceptHello(agyHello)
 	hAgy.mu.Unlock()
 	n.runtimes.setSessions(hAgy, normalizeRuntimeSessions(hAgy, []proto.Session{
 		{SessionID: agySID, Cwd: asstDir, Agent: agyAgent, Status: proto.StatusIdle},
@@ -424,7 +424,7 @@ func TestRuntimeAssistantRewindRoutingAndUnsupportedRuntimeCaps(t *testing.T) {
 	otherHello.Runtime, otherHello.Agent, otherHello.Name = "customrt", "custom", "Custom"
 	otherHello.Caps.Assistant, otherHello.Caps.Send, otherHello.Caps.Rewind = true, true, false
 	hOther.mu.Lock()
-	hOther.hello = otherHello
+	hOther.acceptHello(otherHello)
 	hOther.mu.Unlock()
 	n.runtimes.setSessions(hOther, normalizeRuntimeSessions(hOther, []proto.Session{
 		{SessionID: otherSID, Cwd: asstDir, Agent: "custom", Status: proto.StatusIdle},
@@ -479,7 +479,7 @@ func TestRuntimeAssistantOfflineRowCanRewindWhenConnected(t *testing.T) {
 	agyHello.Runtime, agyHello.Agent, agyHello.Name = "agy", agyAgent, "Antigravity"
 	agyHello.Caps.Assistant, agyHello.Caps.Send, agyHello.Caps.Interrupt, agyHello.Caps.Rewind = true, true, true, true
 	hAgy.mu.Lock()
-	hAgy.hello = agyHello
+	hAgy.acceptHello(agyHello)
 	hAgy.mu.Unlock()
 	n.state.put(agySID, sessionState{Cwd: asstDir, Launcher: "agy", RuntimeAssistant: true})
 

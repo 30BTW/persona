@@ -99,7 +99,7 @@ func TestAgyOutsideTerminalTakesTheMessage(t *testing.T) {
 	acpRow := "agy-" + agyTestID
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil) // a call that reached it would fail: it has no peer
-	companion.ready, companion.hello.Runtime = true, agyAgent
+	readyAs(companion, agyAgent, "")
 	n.runtimes.setSessions(companion, []proto.Session{{SessionID: acpRow, Agent: agyAgent, Status: proto.StatusIdle}})
 	calls := fakeAgyTerminal(t, "tok-1", http.StatusOK)
 
@@ -240,7 +240,7 @@ func TestAgyOutsideTerminalWaitsForTheCompanionsTurn(t *testing.T) {
 	acpRow := "agy-" + agyTestID
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil)
-	companion.ready, companion.hello.Runtime, companion.hello.Agent = true, agyAgent, agyAgent
+	readyAs(companion, agyAgent, agyAgent)
 	n.runtimes.setSessions(companion, []proto.Session{{SessionID: acpRow, Agent: agyAgent, Status: proto.StatusIdle}})
 	calls := fakeAgyTerminal(t, "tok-1", http.StatusOK)
 
@@ -309,6 +309,7 @@ func TestAgyOutsideTerminalModesRefusal(t *testing.T) {
 			row := "agy-" + agyTestID
 			h := newAgyCompanion(n)
 			h.hello.Runtime = agyAgent
+			saidHello(h)
 			n.runtimes.setSessions(h, []proto.Session{{SessionID: row, Agent: agyAgent, Status: proto.StatusIdle}})
 			calls := fakeAgyTerminal(t, c.token, http.StatusOK)
 			_, err := request(t, n, "session.modes", map[string]any{"session_id": row, "model": "gemini-4-neon-medium"})
@@ -329,7 +330,7 @@ func TestMarkAgyExitedClearsModelControlsOnTerminalRows(t *testing.T) {
 	rows := []proto.Session{{SessionID: "agy-" + agyTestID, Agent: agyAgent, Status: proto.StatusIdle, Capabilities: caps, Efforts: []string{"low"}}, {SessionID: "agy-" + agyOtherTestID, Agent: agyAgent, Status: proto.StatusIdle, Capabilities: caps, Efforts: []string{"low"}}}
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 	n.runtimes.setSessionList(h, rows, agyRowExtras{}, nil)
 	list := append([]proto.Session(nil), rows...)
 	n.markAgyExitedIn(list, nil)

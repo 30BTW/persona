@@ -38,7 +38,7 @@ import (
 //     turn. Until then the App does not list it: a chat with no message is not in its sidebar.
 //
 // The chat is in the App's sidebar in the project its folder is in, or among the chats in no project, and the App runs
-// it with its own settings. Persona lists it as one of the App's chats by its originator (codexOrigin.persona).
+// it with its own settings. Persona lists it as one of the App's chats by its originator (codexdesktop.Origin.persona).
 
 // codexAppLauncher is the launcher a computer whose Codex App runs offers (launchers.list), codexAppSource its Source;
 // codexAppClient is the client name the chats are started with, which Codex writes as their originator.
@@ -129,14 +129,14 @@ func (n *Node) withCodexAppLauncher(list []proto.Launcher) (out []proto.Launcher
 // Use the same installation to seed and queue a Windows chat. An older CLI
 // under LocalAppData may still be present after the packaged app updates.
 func codexAppStartCLI(home string) (cli string, windowsQueue bool, err error) {
-	if runtime.GOOS == "windows" && !codexDesktopBusAvailable(home) {
-		cli = codexDesktopQueueCLI(home)
+	if runtime.GOOS == "windows" && !codexdesktop.CodexDesktopBusAvailable(home) {
+		cli = codexdesktop.CodexDesktopQueueCLI(home)
 		if cli == "" {
 			return "", false, errors.New("no Codex Desktop queue for this profile")
 		}
 		return cli, true, nil
 	}
-	if runtime.GOOS != "windows" && !codexDesktopAvailable(home) {
+	if runtime.GOOS != "windows" && !codexdesktop.CodexDesktopAvailable(home) {
 		return "", false, errors.New("Codex Desktop is unavailable")
 	}
 	cli, err = codexAppCLI()
@@ -162,8 +162,8 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 	if err != nil {
 		return nil, err
 	}
-	if !codexDesktopAvailable(home) {
-		return nil, codexDesktopUnavailable(ctx)
+	if !codexdesktop.CodexDesktopAvailable(home) {
+		return nil, codexdesktop.CodexDesktopUnavailable(ctx)
 	}
 	gate := codexstart.NewChatStartGate(p.Prompt, p.Model, p.Effort, p.PermissionMode)
 	if gate.PlanMode() {
@@ -176,8 +176,8 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 		return nil, refusal("codex_needs_prompt", "在 Codex App 里新开对话需要第一条消息，这次没有发送。", nil)
 	}
 	model, effort := gate.Model(), gate.Effort()
-	if gate.HasModelSetting() && runtime.GOOS != "windows" && !codexDesktopBusAvailable(home) {
-		return nil, codexDesktopUnavailable(ctx)
+	if gate.HasModelSetting() && runtime.GOOS != "windows" && !codexdesktop.CodexDesktopBusAvailable(home) {
+		return nil, codexdesktop.CodexDesktopUnavailable(ctx)
 	}
 	if gate.InvalidModel() {
 		return nil, fmt.Errorf("invalid model %q", model)
@@ -298,14 +298,14 @@ func (n *Node) finishCreatedCodexAppSettings(ctx context.Context, id string, src
 		return nil
 	}
 	// Keep the original queue-only contract even if the follower appears after restart.
-	if state.DesktopSeedRetry != nil || (runtime.GOOS == "windows" && !codexDesktopBusAvailable(src.home)) {
+	if state.DesktopSeedRetry != nil || (runtime.GOOS == "windows" && !codexdesktop.CodexDesktopBusAvailable(src.home)) {
 		if err := verifyCodexSeedSettings(ctx, src.home, src.thread, model, effort); err != nil {
 			if state.DesktopSeedRetry == nil || !*state.DesktopSeedRetry || !rolloutUUID(src.thread) || state.Launcher != codexAppLauncher {
 				return err
 			}
-			cli := codexDesktopQueueCLI(src.home)
+			cli := codexdesktop.CodexDesktopQueueCLI(src.home)
 			if cli == "" {
-				return codexDesktopUnavailable(ctx)
+				return codexdesktop.CodexDesktopUnavailable(ctx)
 			}
 			if err := withCodexAppServer(ctx, cli, src.home, state.Cwd, func(call codexAppCall) error {
 				return codexdesktop.RecoverSeed(ctx, call, src.thread, codexAppClient, model, effort)
@@ -474,10 +474,6 @@ func startCodexStdioWithEnv(ctx context.Context, cli, home, dir string, extraEnv
 	}
 	return s, nil
 }
-
-// codexAppNodeBin is the interpreter directory for the official npm launcher when the service has no node on PATH.
-// npm links bin/codex to the script, which uses /usr/bin/env node rather than an absolute interpreter path.
-func codexAppNodeBin(cli string) string { return codexstart.AppNodeBin(cli) }
 
 func (s *codexStdio) close() {
 	s.cancel()

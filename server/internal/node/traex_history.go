@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/traex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
@@ -62,7 +63,7 @@ func (n *Node) traexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		if seen[id] || !traex.Conversation(traex.Thread{ID: t.ID, Source: t.Source}) {
 			continue
 		}
-		s := traex.OfflineSession(id, t.Title, t.Cwd, t.Model, t.Effort, codexRouteTerminal, t.updated())
+		s := traex.OfflineSession(id, t.Title, t.Cwd, t.Model, t.Effort, codexdaemon.RouteTerminal, t.updated())
 		if p := n.traexPathIn(id, pass.rolloutFacts()); p != "" {
 			if st, err := pass.files().stat(p); err == nil {
 				m := n.meta(p, st)
@@ -114,7 +115,7 @@ func (n *Node) traexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 		if !n.sessionScopeAllows(t.Cwd) || n.restBlocked(id, t.Cwd, keep) {
 			continue
 		}
-		s := traex.HistorySession(id, t.Title, t.Cwd, t.Model, t.Effort, codexRouteTerminal, updated, rev, lastText, archived[id])
+		s := traex.HistorySession(id, t.Title, t.Cwd, t.Model, t.Effort, codexdaemon.RouteTerminal, updated, rev, lastText, archived[id])
 		n.decorateIn(&s, nil)
 		var r historywire.Row
 		r.Session = s
@@ -178,7 +179,7 @@ type traexPaneRow struct{ *listedPane }
 func (r traexPaneRow) identify() bool {
 	title := r.n.traexTitle(r.id) // the thread's name; the terminal title adds " | <directory>"
 	if r.pane.Kind != host.Botmux {
-		r.s.Title, r.s.CodexRoute, r.s.CodexRouteNote = title, codexRouteTerminal, "TRAE CLI 没有共享的 app-server"
+		r.s.Title, r.s.CodexRoute, r.s.CodexRouteNote = title, codexdaemon.RouteTerminal, "TRAE CLI 没有共享的 app-server"
 	} else if title != "" {
 		r.s.Title = title
 	}

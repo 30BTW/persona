@@ -7,11 +7,6 @@
 # are gone.
 agentexec/claude.ModeReflowPort.RanExecution any-result
 agentexec/claude.ModeReflowPort.StateGet any-result
-agentexec/codex/codexdesktop.Host.OwnPersonaOf any-result
-agentexec/codex/codexdesktop.QuestionTail.Lock lock-method
-agentexec/codex/codexdesktop.QuestionTail.Unlock lock-method
-agentexec/codex/codexdesktop.RegistryView.Lock lock-method
-agentexec/codex/codexdesktop.RegistryView.Unlock lock-method
 agentexec/codex/codexspare.Port.Lock lock-method
 agentexec/modelpool.GatewayPort.KeptProbe any-result
 agentexec/modelpool.UpdatePorts.AssistantEnv any-result

@@ -785,7 +785,7 @@ trust_level = "trusted"
 `
 
 // cxToday moves the fixtures' timestamps (2026-11-01 13:40 on) to an hour ago, keeping their order: async questions
-// older than codexAskMaxAge are dropped, and with the fixed day every test that lists one failed from 2026-11-02
+// older than codexask.AskMaxAge are dropped, and with the fixed day every test that lists one failed from 2026-11-02
 // 01:40 UTC on.
 func cxToday(lines string) string {
 	shift := time.Since(time.Date(2026, 11, 1, 13, 40, 0, 0, time.UTC)) - time.Hour

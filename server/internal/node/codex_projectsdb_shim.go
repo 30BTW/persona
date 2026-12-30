@@ -15,7 +15,7 @@ import (
 // Projects move independently of thread assignments from the desktop state file into Codex's database. Both
 // catalogs are needed during that migration, including projects with no chats. A mapped native row replaces its
 // legacy row; native positions lead, followed by the still-unmigrated projects in their saved sidebar order.
-func codexDesktopProjects(home string) (map[string]codexAppProject, []string, error) {
+func codexDesktopProjects(home string) (map[string]appdb.CodexAppProject, []string, error) {
 	snapshot, err := codexDesktopProjectSnapshot(home)
 	return snapshot.Projects(), snapshot.Order(), err
 }

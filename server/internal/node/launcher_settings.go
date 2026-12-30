@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/claudemodels"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/localext/program"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -525,7 +526,7 @@ func (n *Node) excludePluginWorktreeInstructions(s map[string]any, cwd, configDi
 	var paths []string
 	for _, config := range configs {
 		resolved := realPath(config)
-		if pathWithin(resolved, worktree) {
+		if codexdesktop.PathWithin(resolved, worktree) {
 			continue
 		}
 		for _, dir := range []string{config, resolved} {

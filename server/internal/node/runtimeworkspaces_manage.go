@@ -30,7 +30,7 @@ var workspaceRenameTimeout = 15 * time.Second
 // integrations/paseo/lib/bridge.js ARCHIVE_WAIT, for a worktree removal of up to 2 minutes), inside the 150 s the hub
 // gives worktree/remove, as runtimeWorktreeDeadline is for a confirmed worktree.delete. A node that gave up first said
 // "no answer" while Paseo went on to remove the folder, and the branch stayed (#8135).
-var runtimeRemoveDeadline = 145 * time.Second
+const runtimeRemoveDeadline = 145 * time.Second
 
 // dropWorkspace takes a workspace the runtime archived off its list at once: its next push says the same.
 func (h *runtimeConn) dropWorkspace(id string) {

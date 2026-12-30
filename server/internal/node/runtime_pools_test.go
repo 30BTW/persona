@@ -19,7 +19,7 @@ func TestRuntimePoolsReportedWithLaunchers(t *testing.T) {
 	rh := testRuntimeHost(t, "test", "")
 	rh.logger = log.New(io.Discard, "", 0)
 	h := rh.reg.add(nil)
-	h.hello = runtimeHello{Runtime: "agy", Name: "Antigravity", Launcher: "agy"}
+	h.acceptHello(runtimeHello{Runtime: "agy", Name: "Antigravity", Launcher: "agy"})
 	h.hello.Launchers = []runtimeLauncher{{Name: "agy"}, {Name: "agy-pro"}}
 	h.ready = true
 
@@ -56,7 +56,7 @@ func TestRuntimePoolsReportedWithLaunchers(t *testing.T) {
 	h.mu.Unlock()
 
 	newer := rh.reg.add(nil)
-	newer.hello = runtimeHello{Runtime: "agy", Name: "Antigravity", Launcher: "agy"}
+	newer.acceptHello(runtimeHello{Runtime: "agy", Name: "Antigravity", Launcher: "agy"})
 	newer.ready = true
 	newer.setPools([]runtimereg.PoolReport{{Name: "shared", Limit: 8, Busy: 2}})
 	if got := rh.reg.runtimePools(); len(got) != 1 || got[0].Limit != 8 {
@@ -64,7 +64,7 @@ func TestRuntimePoolsReportedWithLaunchers(t *testing.T) {
 	}
 
 	daemon := rh.reg.add(nil)
-	daemon.hello = runtimeHello{Runtime: "remote", Launcher: "remote"}
+	daemon.acceptHello(runtimeHello{Runtime: "remote", Launcher: "remote"})
 	daemon.ready, daemon.daemon = true, "remote"
 	rh.event(daemon, "runtime.pools", json.RawMessage(`{"pools":[{"name":"p","limit":1,"busy":1}]}`))
 	daemon.setPools([]runtimereg.PoolReport{{Name: "p", Limit: 1, Busy: 1}})
@@ -75,7 +75,7 @@ func TestRuntimePoolsReportedWithLaunchers(t *testing.T) {
 	}
 
 	early := rh.reg.add(nil)
-	early.hello = runtimeHello{Runtime: "other"}
+	early.acceptHello(runtimeHello{Runtime: "other"})
 	early.setPools([]runtimereg.PoolReport{{Name: "p", Limit: 1}})
 	rh.event(early, "runtime.pools", json.RawMessage(`{"pools":[{"name":"p","limit":1,"busy":1}]}`))
 	for _, p := range rh.reg.runtimePools() {

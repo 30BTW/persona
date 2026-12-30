@@ -180,18 +180,11 @@ func (t *Table[T]) Keys() []AdapterKey {
 // Registry lets an adapter provide exactly the capabilities it implements.
 // The same key in two tables can be served by different implementations.
 type Registry struct {
-	Starters       Table[Starter]
-	Senders        Table[Sender]
-	Interrupters   Table[Interrupter]
-	Closers        Table[Closer]
-	Discoverers    Table[Discoverer]
 	HistoryReaders Table[HistoryReader]
 	ModelCatalogs  Table[ModelCatalog]
 	UsageReaders   Table[UsageReader]
 	HookInstallers Table[HookInstaller]
 	ModelInvokers  Table[ModelInvoker]
-	Checkpointers  Table[Checkpointer]
-	Restorers      Table[Restorer]
 	// Detectors indexes the read-only TerminalDetector per adapter key. Like
 	// the other tables it is registered during assembly and read concurrently
 	// afterwards; the arbitrator additionally accepts dynamic plugin detectors

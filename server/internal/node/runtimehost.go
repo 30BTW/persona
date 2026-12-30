@@ -85,6 +85,7 @@ type RuntimeHost struct {
 	orcaChats      atomic.Pointer[map[string]string]
 	autoCompanions bool
 	bgWG           sync.WaitGroup
+	closeWait      time.Duration // zero: runtimePipeCloseTimeout (tests shorten it)
 }
 
 func (rh *RuntimeHost) waitDone() {
@@ -813,18 +814,9 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	h.stopLiveness()
 	rh.scheduleSessionGateRelease(h, procID, released)
 	if id := h.id(); id != "" {
-		relaunched := id == agyRuntimeID || h.isAgyDesktopRuntime() || h.isOpencodeRuntime() || h.isKiroRuntime()
-		if id == agyRuntimeID {
-			rh.wakeAgyBridge()
-		}
-		if h.isAgyDesktopRuntime() {
-			rh.wakeAgyDesktopBridge()
-		}
-		if h.isOpencodeRuntime() {
-			rh.wakeOpencodeBridge()
-		}
-		if h.isKiroRuntime() {
-			rh.wakeKiroBridge()
+		relaunched := false
+		for _, c := range rh.companions() {
+			relaunched = c.left(rh, h) || relaunched
 		}
 		if relaunched && rh.autoCompanions { // its bridge brings it back: it is restarting, not away (runtime_away)
 			rh.reg.rejoins.Left(time.Now(), id, h.label())
@@ -843,215 +835,107 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	}
 }
 
+// companionBridge is a bridge that runs a built-in companion, asked about every runtime on the socket: it knows its own.
+type companionBridge interface {
+	// admit judges h's hello before it is registered. For an external runtime that takes over from the built-in one it
+	// first lets that one end what it is at.
+	admit(ctx context.Context, rh *RuntimeHost, h *runtimeConn, hello runtimeHello) (companionAdmission, error)
+	// joined: h is registered, and the connections it replaced are closed.
+	joined(rh *RuntimeHost, h *runtimeConn, hello runtimeHello)
+	// left: h ended. True when its bridge brings it back.
+	left(rh *RuntimeHost, h *runtimeConn) bool
+}
+
+// companions are the bridges with a built-in companion, in the order a hello meets them.
+func (rh *RuntimeHost) companions() []companionBridge {
+	return []companionBridge{rh.agy(), rh.agyDesktop(), rh.opencode(), rh.kiro()}
+}
+
+// companionAdmission is what a companion says about one hello. The zero value has nothing against it.
+type companionAdmission struct {
+	updateOnly bool                                  // h may only fetch its update
+	replaces   func(*runtimeConn, runtimeHello) bool // the connections of the same runtime id h ends
+	yielded    *runtimeConn                          // the built-in companion h takes over from
+	registered func() (dropped []string)             // runs once h is registered: the sessions that went with yielded
+	release    func()                                // ends the take over
+}
+
+// takeOver has h take over from a built-in companion, one at a time: that one gets no new call until the admission is
+// released, and up to grace to end what it is at.
+func (a *companionAdmission) takeOver(ctx context.Context, name string, lock *sync.Mutex, builtin func() (*runtimeConn, bool), grace time.Duration, idle func(*runtimeConn, context.Context)) error {
+	if !lock.TryLock() {
+		return &rpc.Error{Code: "runtime_conflict", Message: "another " + name + " runtime is taking over"}
+	}
+	a.release = lock.Unlock
+	old, external := builtin()
+	if old == nil || external {
+		return nil
+	}
+	old.peer.SuspendCalls()
+	a.release = func() {
+		old.peer.ResumeCalls()
+		lock.Unlock()
+	}
+	drain, cancel := context.WithTimeout(ctx, grace)
+	idle(old, drain)
+	cancel()
+	a.yielded = old
+	return ctx.Err()
+}
+
+func replacesInstance(instance string) func(*runtimeConn, runtimeHello) bool {
+	return func(old *runtimeConn, _ runtimeHello) bool {
+		old.mu.Lock()
+		defer old.mu.Unlock()
+		return old.hello.Instance == instance
+	}
+}
+
+// startedAs: the process behind h is spawned or runs under it, as far as the system tells.
+func (h *runtimeConn) startedAs(spawned int) bool {
+	h.mu.Lock()
+	peer := h.pid
+	h.mu.Unlock()
+	return spawned <= 0 || peer <= 0 || peer == spawned || strictDescendant(peer, spawned, parentPID)
+}
+
 func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hello runtimeHello) (bool, error) {
 	var preempt func(*runtimeConn, runtimeHello) bool
-	isBuiltinAgy := false
-	if hello.Runtime == agyRuntimeID && !h.isDaemon() {
-		instance := rh.builtinAgyInstance()
-		isBuiltinAgy = instance != "" && hello.Instance == instance
-		if isBuiltinAgy {
-			h.mu.Lock()
-			peer := h.pid
-			h.mu.Unlock()
-			if spawned := rh.builtinAgyPID(); spawned > 0 && peer > 0 && peer != spawned && !strictDescendant(peer, spawned, parentPID) {
-				isBuiltinAgy = false
-			}
+	var admissions []companionAdmission
+	for _, c := range rh.companions() {
+		a, err := c.admit(ctx, rh, h, hello)
+		if a.release != nil {
+			defer a.release()
 		}
-		if isBuiltinAgy {
-			preempt = func(old *runtimeConn, _ runtimeHello) bool {
-				old.mu.Lock()
-				previous := old.hello
-				old.mu.Unlock()
-				return previous.Instance != instance && !old.isDaemon() && rh.outdatedExternalAgy(previous)
-			}
-		} else if rh.autoCompanions || instance != "" {
-			if builtinHash := builtinAgyPackageHash(); runtimeextras.IsOutdatedExternalAgy(hello.CompanionHash, builtinHash) {
-				if hello.Package != nil && runtimeextras.CanSelfUpdateExternalAgy(hello.Package.Name, hello.Package.Hash, builtinHash, agyPackage) {
-					h.mu.Lock()
-					alreadyReady := h.ready
-					if !alreadyReady {
-						h.updateOnly = true
-						h.updatePackage = hello.Package.Name
-						h.updateRuntime = hello.Runtime
-					}
-					h.mu.Unlock()
-					if !alreadyReady {
-						runtimeextras.LogRuntime(rh.logger.Printf, "update_only_accept", hello.Runtime, h.serial, hello.CompanionHash, nil)
-						return true, nil
-					}
-				}
-				runtimeextras.LogRuntime(rh.logger.Printf, "preempt_outdated", hello.Runtime, h.serial, hello.CompanionHash, nil)
-				return false, &rpc.Error{Code: "runtime_conflict", Message: "outdated external agy companion; builtin takes precedence"}
-			}
+		if err != nil || a.updateOnly {
+			return a.updateOnly, err
 		}
-
-		if instance != "" && hello.Instance != instance {
-			if !rh.agy().takeover.TryLock() {
-				return false, &rpc.Error{Code: "runtime_conflict", Message: "another agy runtime is taking over"}
-			}
-			defer rh.agy().takeover.Unlock()
-			if builtin, external := rh.agyPeers(instance); builtin != nil && !external {
-				builtin.peer.SuspendCalls()
-				defer builtin.peer.ResumeCalls()
-				grace := rh.agy().yieldGrace
-				if grace == 0 {
-					grace = agyYieldGrace
-				}
-				drain, cancel := context.WithTimeout(ctx, grace)
-				builtin.waitAgyIdle(drain)
-				cancel()
-				if err := ctx.Err(); err != nil {
-					return false, err
-				}
-			}
-			preempt = func(old *runtimeConn, _ runtimeHello) bool {
-				old.mu.Lock()
-				defer old.mu.Unlock()
-				return old.hello.Instance == instance
-			}
+		if a.replaces != nil {
+			preempt = a.replaces
 		}
-	}
-	var yieldedAgyDesktop *runtimeConn
-	isBuiltinAgyDesktop := false
-	if !h.isDaemon() && isAgyDesktopRuntimeHello(hello) {
-		instance := rh.builtinAgyDesktopInstance()
-		isBuiltinAgyDesktop = hello.Runtime == agyDesktopRuntimeID && instance != "" && hello.Instance == instance
-		if isBuiltinAgyDesktop {
-			h.mu.Lock()
-			peer := h.pid
-			h.mu.Unlock()
-			if spawned := rh.builtinAgyDesktopPID(); spawned > 0 && peer > 0 && peer != spawned && !strictDescendant(peer, spawned, parentPID) {
-				isBuiltinAgyDesktop = false
-			}
-		}
-		if instance != "" && !isBuiltinAgyDesktop {
-			if !rh.agyDesktop().takeover.TryLock() {
-				return false, &rpc.Error{Code: "runtime_conflict", Message: "another antigravity-desktop runtime is taking over"}
-			}
-			defer rh.agyDesktop().takeover.Unlock()
-			if builtin, external := rh.agyDesktopPeers(instance); builtin != nil && !external {
-				builtin.peer.SuspendCalls()
-				defer builtin.peer.ResumeCalls()
-				grace := rh.agyDesktop().yieldGrace
-				if grace == 0 {
-					grace = agyDesktopYieldGrace
-				}
-				drain, cancel := context.WithTimeout(ctx, grace)
-				_ = builtin.peer.WaitPending(drain)
-				cancel()
-				if err := ctx.Err(); err != nil {
-					return false, err
-				}
-				yieldedAgyDesktop = builtin
-			}
-			if hello.Runtime == agyDesktopRuntimeID {
-				preempt = func(old *runtimeConn, _ runtimeHello) bool {
-					old.mu.Lock()
-					defer old.mu.Unlock()
-					return old.hello.Instance == instance
-				}
-			}
-		}
-	}
-	var yieldedOpencode *runtimeConn
-	if !h.isDaemon() && isOpencodeRuntimeHello(hello) {
-		instance := rh.builtinOpencodeInstance()
-		isBuiltinOpencode := hello.Runtime == opencodeRuntimeID && instance != "" && hello.Instance == instance
-		if instance != "" && !isBuiltinOpencode {
-			if !rh.opencode().takeover.TryLock() {
-				return false, &rpc.Error{Code: "runtime_conflict", Message: "another opencode runtime is taking over"}
-			}
-			defer rh.opencode().takeover.Unlock()
-			if builtin, external := rh.opencodePeers(instance); builtin != nil && !external {
-				builtin.peer.SuspendCalls()
-				defer builtin.peer.ResumeCalls()
-				grace := rh.opencode().yieldGrace
-				if grace == 0 {
-					grace = opencodeYieldGrace
-				}
-				drain, cancel := context.WithTimeout(ctx, grace)
-				builtin.waitAgyIdle(drain)
-				cancel()
-				if err := ctx.Err(); err != nil {
-					return false, err
-				}
-				yieldedOpencode = builtin
-			}
-			if hello.Runtime == opencodeRuntimeID {
-				preempt = func(old *runtimeConn, _ runtimeHello) bool {
-					old.mu.Lock()
-					defer old.mu.Unlock()
-					return old.hello.Instance == instance
-				}
-			}
-		}
-	}
-	var yieldedKiro *runtimeConn
-	if !h.isDaemon() && isKiroRuntimeHello(hello) {
-		instance := rh.builtinKiroInstance()
-		if instance != "" && hello.Instance != instance {
-			// An external Kiro companion takes over from the built-in one: drain its calls, then replace it.
-			if !rh.kiro().takeover.TryLock() {
-				return false, &rpc.Error{Code: "runtime_conflict", Message: "another Kiro runtime is taking over"}
-			}
-			defer rh.kiro().takeover.Unlock()
-			if builtin, external := rh.kiroPeers(instance); builtin != nil && !external {
-				builtin.peer.SuspendCalls()
-				defer builtin.peer.ResumeCalls()
-				grace := rh.kiro().yieldGrace
-				if grace == 0 {
-					grace = kiroYieldGrace
-				}
-				drain, cancel := context.WithTimeout(ctx, grace)
-				builtin.waitAgyIdle(drain)
-				cancel()
-				if err := ctx.Err(); err != nil {
-					return false, err
-				}
-				yieldedKiro = builtin
-			}
-			preempt = func(old *runtimeConn, _ runtimeHello) bool {
-				old.mu.Lock()
-				defer old.mu.Unlock()
-				return old.hello.Instance == instance
-			}
-		}
+		admissions = append(admissions, a)
 	}
 	stale, replacedSessions, err := rh.reg.registerHello(h, hello, rh.reservedID, preempt)
 	if err != nil {
 		return false, err
 	}
-	switch {
-	case isBuiltinAgy:
-		rh.noteAgyHello(hello.Instance)
-	case isBuiltinAgyDesktop:
-		rh.noteAgyDesktopHello(hello.Instance)
-	case hello.Runtime == opencodeRuntimeID && !h.isDaemon():
-		rh.noteOpencodeHello(hello.Instance)
-	case isKiroRuntimeHello(hello) && !h.isDaemon():
-		rh.noteKiroHello(hello.Instance)
-	}
-	if yieldedAgyDesktop != nil {
-		for _, sid := range rh.reg.purgeReplacedDesktop(yieldedAgyDesktop) {
+	for _, a := range admissions {
+		if a.registered == nil {
+			continue
+		}
+		for _, sid := range a.registered() {
 			if !slices.Contains(replacedSessions, sid) {
 				replacedSessions = append(replacedSessions, sid)
 			}
 		}
-		if !slices.Contains(stale, yieldedAgyDesktop) {
-			stale = append(stale, yieldedAgyDesktop)
-		}
 	}
 	rh.onRuntimeHello(hello.Runtime, hello.Instance, replacedSessions)
-	if yieldedOpencode != nil && !slices.Contains(stale, yieldedOpencode) {
-		stale = append(stale, yieldedOpencode)
+	for _, a := range admissions {
+		if a.yielded != nil && !slices.Contains(stale, a.yielded) {
+			stale = append(stale, a.yielded)
+		}
 	}
-	if yieldedKiro != nil && !slices.Contains(stale, yieldedKiro) {
-		stale = append(stale, yieldedKiro)
-	}
-	localAgy := !isBuiltinAgy && rh.localAgyAccount(h, hello)
 	h.mu.Lock()
-	h.builtinAgy = isBuiltinAgy
-	h.localAgy = localAgy
 	h.updateOnly = false
 	h.updatePackage = ""
 	h.updateRuntime = ""
@@ -1085,23 +969,8 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 			drop()
 		}
 	}
-	if hello.Runtime == agyRuntimeID {
-		rh.wakeAgyBridge()
-	}
-	if r, ok := rh.current().(interface{ rememberAgyRoot(string) }); ok && !h.isDaemon() && !hello.Caps.RemoteAgent && hello.DataDir != "" && (hello.Agent == agyAgent || (hello.Agent == "" && hello.Runtime == agyAgent)) {
-		r.rememberAgyRoot(hello.DataDir)
-	}
-	if !h.isDaemon() && isAgyDesktopRuntimeHello(hello) {
-		rh.wakeAgyDesktopBridge()
-		if n := rh.current(); n != nil {
-			go n.ensureAgyDesktopMCPForRuntime()
-		}
-	}
-	if !h.isDaemon() && isOpencodeRuntimeHello(hello) {
-		rh.wakeOpencodeBridge()
-	}
-	if !h.isDaemon() && isKiroRuntimeHello(hello) {
-		rh.wakeKiroBridge()
+	for _, c := range rh.companions() {
+		c.joined(rh, h, hello)
 	}
 	return false, nil
 }
@@ -1146,10 +1015,8 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		if !h.isDaemon() {
 			features = append(features, append([]string{"usage_windows", "leader_tools", "supervision_policy", "a2a_mcp", "remote_agent", "memory_tools", "codex_claims", "input", "runtime_pools", "keep_sessions", "agy_conversation", nodekit.VisitorRunFeature}, rh.remoteBridge.DriverSPIFeatures()...)...)
 			if cur, ok := rh.current().(*Node); !updateOnly && ok && cur != nil && h.supportsEnforcedReadonlyMode(false) {
-				if h.agent() != agyAgent {
-					features, enforceReadonlySent = append(features, "enforce_readonly"), true
-				} else if sb, sbErr := cur.agyReadonlySandbox(nil); sbErr == nil && len(sb) > 0 {
-					features, agyReadonlySandbox, enforceReadonlySent = append(features, "enforce_readonly"), sb, true
+				if sandbox, offered := h.runs().readonlyOffer(cur); offered {
+					features, agyReadonlySandbox, enforceReadonlySent = append(features, "enforce_readonly"), sandbox, true
 				}
 			}
 			if hello.Caps.Assistant {

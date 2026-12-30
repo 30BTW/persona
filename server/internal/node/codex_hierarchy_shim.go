@@ -154,26 +154,26 @@ func codexProjectRoot(cwd string, cache map[string]string) string {
 // (listRound).
 func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy string, projects map[string]string, pass *codexRound) {
 	origin := codexThreadOriginIn(src, pass) // a rollout's first line, else the App's database row (#8191)
-	s.ParentThreadID = firstNonEmpty(s.ParentThreadID, origin.parent)
-	s.IsSubagent = s.IsSubagent || origin.sub || s.ParentThreadID != ""
-	if origin.started != nil && s.Hierarchy == nil {
-		s.Hierarchy = origin.started // shares immutable cached StartedAt + AgentIntroduced (#5120, #19545)
+	s.ParentThreadID = firstNonEmpty(s.ParentThreadID, origin.Parent())
+	s.IsSubagent = s.IsSubagent || origin.Sub() || s.ParentThreadID != ""
+	if origin.Started() != nil && s.Hierarchy == nil {
+		s.Hierarchy = origin.Started() // shares immutable cached StartedAt + AgentIntroduced (#5120, #19545)
 	}
-	if (s.IsSubagent || origin.agentCreated || origin.exec) && !s.AgentIntroduced() {
+	if (s.IsSubagent || origin.AgentCreated() || origin.Exec()) && !s.AgentIntroduced() {
 		s.SetAgentIntroduced(true)
 	}
 	if s.ParentThreadID != "" {
 		s.ParentSessionID = codexSourceID(src.home, s.ParentThreadID, legacy)
 	}
-	if s.IsSubagent && origin.root != "" && origin.root != src.thread {
-		s.RootSessionID = codexSourceID(src.home, origin.root, legacy)
+	if s.IsSubagent && origin.Root() != "" && origin.Root() != src.thread {
+		s.RootSessionID = codexSourceID(src.home, origin.Root(), legacy)
 	}
 	if s.IsSubagent {
 		s.Capabilities.Send, s.Capabilities.Attach, s.Capabilities.Interrupt = false, false, false
 		s.Capabilities.Rewind = proto.CanModes(false)
 		s.Capabilities.EditInPlace = false
 	}
-	if !origin.desktopThread(src, pass) {
+	if !desktopOriginThread(origin, src, pass) {
 		// An App chat whose rollout is gone is grouped as one with a rollout (codex_appdb.go).
 		if _, app := codexAppThreadOfIn(src, pass.rolloutFacts()); !app {
 			return
@@ -184,7 +184,7 @@ func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy 
 	s.SpaceKind = "codex_app"
 	chat := src.thread
 	if s.IsSubagent {
-		chat = firstNonEmpty(origin.root, s.ParentThreadID, chat)
+		chat = firstNonEmpty(origin.Root(), s.ParentThreadID, chat)
 	}
 	cwd := s.Cwd
 	if pid, _ := app.project(chat, cwd); pid != "" {
@@ -239,7 +239,7 @@ func resolveCodexHierarchy(sessions []proto.Session) {
 // known only from its rollout: not one of the user's agents. A thread a shared app-server holds is drivable and stays,
 // as does a run the Codex App lists in its sidebar.
 func (n *Node) programRun(id string, src codexSource, pass *codexRound) bool {
-	if src.path == "" || !readCodexOriginIn(src.path, pass).exec {
+	if src.path == "" || !readCodexOriginIn(src.path, pass).Exec() {
 		return false
 	}
 	if _, _, err := n.codexOwner(id); err != errCodexNoOwner {

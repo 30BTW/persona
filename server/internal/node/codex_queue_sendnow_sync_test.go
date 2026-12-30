@@ -26,36 +26,78 @@ func waitNodeCond(t *testing.T, label string, cond func() bool) {
 	}
 }
 
-func TestCodexSendNowUnderAppServerRouteWithoutPaneAgent(t *testing.T) {
+// fakeCodexQueue is the native queue of a thread that works on "review-turn", as its app-server "one" serves it.
+type fakeCodexQueue struct {
+	*remoteFixture
+	id      string // the session
+	listing func() // before each answer to thread/queue/list
+	steer   func() // before each answer to turn/steer
+
+	mu      sync.Mutex
+	entries []map[string]any
+	steered []string
+}
+
+func workingCodexQueue(t *testing.T, entries ...map[string]any) (*Node, *fakeCodexQueue) {
+	t.Helper()
 	n := remoteTestNode(t)
 	home := t.TempDir()
 	f, _ := connectRemoteFixture(t, n, home, "one", remoteRaw)
-	id := n.registerCodex(home, remoteRaw, "")
-	if err := n.send(t.Context(), id, "seed", nil, sendOpts{}); err != nil {
+	q := &fakeCodexQueue{remoteFixture: f, id: n.registerCodex(home, remoteRaw, ""), listing: func() {}, steer: func() {}, entries: entries}
+	if err := n.send(t.Context(), q.id, "seed", nil, sendOpts{}); err != nil {
 		t.Fatal(err)
 	}
-	c := n.codices.remotes["one"]
-	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "review-turn" })
-
-	deleted := false
+	changeThread(n.codices.remotes["one"], func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "review-turn" })
 	f.mu.Lock()
-	f.response = func(method string, _ map[string]any) (any, bool) {
-		switch method {
-		case "thread/queue/list":
-			data := []any{}
-			if !deleted {
-				data = append(data, queuedEntryFixture("q1", "app-server only marker"))
-			}
-			return map[string]any{"data": data}, true
-		case "thread/queue/delete":
-			deleted = true
-			return map[string]any{"deleted": true}, true
-		case "turn/steer":
-			return map[string]any{"turnId": "review-turn"}, true
-		}
-		return nil, false
-	}
+	f.response = q.answer
 	f.mu.Unlock()
+	return n, q
+}
+
+func (q *fakeCodexQueue) answer(method string, p map[string]any) (any, bool) {
+	switch method {
+	case "thread/queue/list":
+		q.listing()
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return map[string]any{"data": append([]map[string]any{}, q.entries...)}, true
+	case "turn/steer":
+		q.steer()
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if inputs, ok := p["input"].([]any); ok && len(inputs) > 0 {
+			if m, ok := inputs[0].(map[string]any); ok {
+				if text, ok := m["text"].(string); ok {
+					q.steered = append(q.steered, text)
+				}
+			}
+		}
+		return map[string]any{"turnId": "review-turn"}, true
+	case "thread/queue/delete":
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.entries = slices.DeleteFunc(q.entries, func(e map[string]any) bool { return e["id"] == p["queuedSubmissionId"] })
+		return map[string]any{"deleted": true}, true
+	}
+	return nil, false
+}
+
+// staleRow leaves queued in the last session list, as a list from before the queue changed.
+func (q *fakeCodexQueue) staleRow(n *Node, queued ...string) {
+	n.codices.mu.Lock()
+	defer n.codices.mu.Unlock()
+	if n.codices.lastRows == nil {
+		n.codices.lastRows = map[string]proto.Session{}
+	}
+	n.codices.lastRows[q.id] = proto.Session{SessionID: q.id, Queued: queued}
+}
+
+func TestCodexSendNowUnderAppServerRouteWithoutPaneAgent(t *testing.T) {
+	entry := queuedEntryFixture("q1", "app-server only marker")
+	entry["clientUserMessageId"] = "sent-now"
+	n, f := workingCodexQueue(t, entry)
+	id := f.id
+	n.echoes.expect(echoRecord{SessionID: id, ClientMsgID: "sent-now", SentAt: time.Now()})
 
 	// Pure app-server session (no entry in the live rows) must still dispatch send_now directly to sendCodexQueuedNow.
 	ctx := withSessionRoute(t.Context(), proto.SessionRouteRef{
@@ -66,6 +108,10 @@ func TestCodexSendNowUnderAppServerRouteWithoutPaneAgent(t *testing.T) {
 	}
 	if f.count("turn/steer") != 1 || f.count("thread/queue/delete") != 1 {
 		t.Fatalf("want 1 steer and 1 delete, got steer=%d delete=%d", f.count("turn/steer"), f.count("thread/queue/delete"))
+	}
+
+	if rec, _ := n.echoes.record(id, "sent-now"); rec.Consumed.IsZero() {
+		t.Fatalf("Send now left no durable mark that the message ran: %+v", rec)
 	}
 
 	// A stale leased app_server route must surface route_unavailable rather than send_now_unsupported.
@@ -79,50 +125,19 @@ func TestCodexSendNowUnderAppServerRouteWithoutPaneAgent(t *testing.T) {
 }
 
 func TestCodexSendNowSerializesConcurrentCallsWithInputTurn(t *testing.T) {
-	n := remoteTestNode(t)
-	home := t.TempDir()
-	f, _ := connectRemoteFixture(t, n, home, "one", remoteRaw)
-	id := n.registerCodex(home, remoteRaw, "")
-	if err := n.send(t.Context(), id, "seed", nil, sendOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	c := n.codices.remotes["one"]
-	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "review-turn" })
+	n, f := workingCodexQueue(t, queuedEntryFixture("q1", "only once"))
+	id := f.id
 
-	var qMu sync.Mutex
-	deleted := false
 	steerEntered := make(chan struct{})
 	releaseSteer := make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(releaseSteer) }) }
 	t.Cleanup(release)
 	var enterOnce sync.Once
-
-	f.mu.Lock()
-	f.response = func(method string, _ map[string]any) (any, bool) {
-		switch method {
-		case "thread/queue/list":
-			qMu.Lock()
-			del := deleted
-			qMu.Unlock()
-			data := []any{}
-			if !del {
-				data = append(data, queuedEntryFixture("q1", "only once"))
-			}
-			return map[string]any{"data": data}, true
-		case "turn/steer":
-			enterOnce.Do(func() { close(steerEntered) })
-			<-releaseSteer
-			return map[string]any{"turnId": "review-turn"}, true
-		case "thread/queue/delete":
-			qMu.Lock()
-			deleted = true
-			qMu.Unlock()
-			return map[string]any{"deleted": true}, true
-		}
-		return nil, false
+	f.steer = func() {
+		enterOnce.Do(func() { close(steerEntered) })
+		<-releaseSteer
 	}
-	f.mu.Unlock()
 
 	err1 := make(chan error, 1)
 	go func() { err1 <- n.sendCodexQueuedNow(t.Context(), id) }()
@@ -157,72 +172,11 @@ func TestCodexSendNowSerializesConcurrentCallsWithInputTurn(t *testing.T) {
 }
 
 func TestCodexSendNowConsecutiveSendsIgnoreStaleLastCodexRow(t *testing.T) {
-	n := remoteTestNode(t)
-	home := t.TempDir()
-	f, _ := connectRemoteFixture(t, n, home, "one", remoteRaw)
-	id := n.registerCodex(home, remoteRaw, "")
-	if err := n.send(t.Context(), id, "seed", nil, sendOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	c := n.codices.remotes["one"]
-	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "review-turn" })
+	n, f := workingCodexQueue(t, queuedEntryFixture("q1", "first follow-up"), queuedEntryFixture("q2", "second follow-up"))
+	id := f.id
 
 	// Stale sessions.list snapshot still holds both items across consecutive Send-now calls.
-	n.codices.mu.Lock()
-	if n.codices.lastRows == nil {
-		n.codices.lastRows = map[string]proto.Session{}
-	}
-	n.codices.lastRows[id] = proto.Session{
-		SessionID: id,
-		Queued:    []string{"first follow-up", "second follow-up"},
-	}
-	n.codices.mu.Unlock()
-
-	var qMu sync.Mutex
-	queue := []map[string]any{
-		queuedEntryFixture("q1", "first follow-up"),
-		queuedEntryFixture("q2", "second follow-up"),
-	}
-	var steered []string
-
-	f.mu.Lock()
-	f.response = func(method string, p map[string]any) (any, bool) {
-		switch method {
-		case "thread/queue/list":
-			qMu.Lock()
-			data := make([]any, len(queue))
-			for i, item := range queue {
-				data[i] = item
-			}
-			qMu.Unlock()
-			return map[string]any{"data": data}, true
-		case "turn/steer":
-			if inputs, ok := p["input"].([]any); ok && len(inputs) > 0 {
-				if m, ok := inputs[0].(map[string]any); ok {
-					if tx, ok := m["text"].(string); ok {
-						qMu.Lock()
-						steered = append(steered, tx)
-						qMu.Unlock()
-					}
-				}
-			}
-			return map[string]any{"turnId": "review-turn"}, true
-		case "thread/queue/delete":
-			delID, _ := p["queuedSubmissionId"].(string)
-			qMu.Lock()
-			kept := queue[:0]
-			for _, item := range queue {
-				if item["id"] != delID {
-					kept = append(kept, item)
-				}
-			}
-			queue = kept
-			qMu.Unlock()
-			return map[string]any{"deleted": true}, true
-		}
-		return nil, false
-	}
-	f.mu.Unlock()
+	f.staleRow(n, "first follow-up", "second follow-up")
 
 	if err := n.sendCodexQueuedNow(t.Context(), id); err != nil {
 		t.Fatalf("first sendCodexQueuedNow failed: %v", err)
@@ -231,88 +185,35 @@ func TestCodexSendNowConsecutiveSendsIgnoreStaleLastCodexRow(t *testing.T) {
 		t.Fatalf("second consecutive sendCodexQueuedNow must use fresh queue cache, not stale lastCodexRow: %v", err)
 	}
 
-	qMu.Lock()
-	gotSteered := slices.Clone(steered)
-	qMu.Unlock()
+	f.mu.Lock()
+	gotSteered := slices.Clone(f.steered)
+	f.mu.Unlock()
 	if !slices.Equal(gotSteered, []string{"first follow-up", "second follow-up"}) {
 		t.Fatalf("steered = %v, want [first follow-up, second follow-up]", gotSteered)
 	}
-	if got := n.codexQueuedTexts(remoteRaw); len(got) != 0 {
+	if got := n.codexQueuedTexts(id); len(got) != 0 {
 		t.Fatalf("expected empty queue projection after both sends, got %v", got)
 	}
 }
 
 func TestCodexQueueEditUpdatesProjectionCacheSynchronouslyAndUnblocksSendNow(t *testing.T) {
-	n := remoteTestNode(t)
-	home := t.TempDir()
-	f, _ := connectRemoteFixture(t, n, home, "one", remoteRaw)
-	id := n.registerCodex(home, remoteRaw, "")
-	if err := n.send(t.Context(), id, "seed", nil, sendOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	c := n.codices.remotes["one"]
-	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "review-turn" })
+	n, f := workingCodexQueue(t, queuedEntryFixture("q1", "drop me"), queuedEntryFixture("q2", "send me next"))
+	id := f.id
 
-	n.rememberCodexQueueTexts(remoteRaw, []string{"drop me", "send me next"})
-	n.codices.mu.Lock()
-	if n.codices.lastRows == nil {
-		n.codices.lastRows = map[string]proto.Session{}
-	}
-	n.codices.lastRows[id] = proto.Session{
-		SessionID: id,
-		Queued:    []string{"drop me", "send me next"},
-	}
-	n.codices.mu.Unlock()
+	n.rememberCodexQueueTexts(id, []string{"drop me", "send me next"})
+	f.staleRow(n, "drop me", "send me next")
 
-	var qMu sync.Mutex
-	queue := []map[string]any{
-		queuedEntryFixture("q1", "drop me"),
-		queuedEntryFixture("q2", "send me next"),
-	}
-	deletedOnce := false
 	refreshBlocked := make(chan struct{})
 	releaseRefresh := make(chan struct{})
 	var blockOnce sync.Once
-
-	f.mu.Lock()
-	f.response = func(method string, p map[string]any) (any, bool) {
-		switch method {
-		case "thread/queue/list":
-			qMu.Lock()
-			wasDeleted := deletedOnce
-			qMu.Unlock()
-			if wasDeleted {
-				blockOnce.Do(func() {
-					close(refreshBlocked)
-					<-releaseRefresh
-				})
-			}
-			qMu.Lock()
-			data := make([]any, len(queue))
-			for i, item := range queue {
-				data[i] = item
-			}
-			qMu.Unlock()
-			return map[string]any{"data": data}, true
-		case "thread/queue/delete":
-			delID, _ := p["queuedSubmissionId"].(string)
-			qMu.Lock()
-			deletedOnce = true
-			kept := queue[:0]
-			for _, item := range queue {
-				if item["id"] != delID {
-					kept = append(kept, item)
-				}
-			}
-			queue = kept
-			qMu.Unlock()
-			return map[string]any{"deleted": true}, true
-		case "turn/steer":
-			return map[string]any{"turnId": "review-turn"}, true
+	f.listing = func() {
+		if f.count("thread/queue/delete") > 0 {
+			blockOnce.Do(func() {
+				close(refreshBlocked)
+				<-releaseRefresh
+			})
 		}
-		return nil, false
 	}
-	f.mu.Unlock()
 
 	ctx := withSessionRoute(t.Context(), proto.SessionRouteRef{Kind: proto.SessionRouteAppServer, ID: "one"})
 	if _, err := n.editCodexQueue(ctx, id, []int{1}, []string{"drop me", "send me next"}); err != nil {
@@ -320,40 +221,39 @@ func TestCodexQueueEditUpdatesProjectionCacheSynchronouslyAndUnblocksSendNow(t *
 	}
 
 	// Even before the background refresh completes, the projected queue cache must drop the deleted item.
-	if got := n.codexQueuedTexts(remoteRaw); !slices.Equal(got, []string{"send me next"}) {
+	if got := n.codexQueuedTexts(id); !slices.Equal(got, []string{"send me next"}) {
 		close(releaseRefresh)
 		t.Fatalf("projected queue cache not updated synchronously after editCodexQueue: got %v, want [send me next]", got)
 	}
 	<-refreshBlocked
 	close(releaseRefresh)
 	waitNodeCond(t, "async codex queue refresh done", func() bool {
-		return n.codexQueues.ActiveRefreshDone(remoteRaw) == nil
+		return n.codexQueues.ActiveRefreshDone(id) == nil
 	})
 
 	// Immediate Send-now must send the remaining head ("send me next") even though lastCodexRow is stale.
 	if err := n.sendCodexQueuedNow(ctx, id); err != nil {
 		t.Fatalf("sendCodexQueuedNow after editCodexQueue failed: %v", err)
 	}
-	if got := n.codexQueuedTexts(remoteRaw); len(got) != 0 {
+	if got := n.codexQueuedTexts(id); len(got) != 0 {
 		t.Fatalf("expected empty queue after sending remaining item, got %v", got)
 	}
 
 	// Deleting the sole queued item must synchronously clear the cache to a fresh empty state.
-	qMu.Lock()
-	queue = []map[string]any{queuedEntryFixture("q3", "only item")}
-	deletedOnce = false
-	qMu.Unlock()
-	n.rememberCodexQueueTexts(remoteRaw, []string{"only item"})
+	f.mu.Lock()
+	f.entries = []map[string]any{queuedEntryFixture("q3", "only item")}
+	f.mu.Unlock()
+	n.rememberCodexQueueTexts(id, []string{"only item"})
 	if _, err := n.editCodexQueue(ctx, id, []int{}, []string{"only item"}); err != nil {
 		t.Fatalf("editCodexQueue delete sole item: %v", err)
 	}
-	if got := n.codexQueuedTexts(remoteRaw); len(got) != 0 {
+	if got := n.codexQueuedTexts(id); len(got) != 0 {
 		t.Fatalf("expected empty queue cache after deleting sole item, got %v", got)
 	}
-	if cached, fresh := n.codexCachedQueue(remoteRaw); !fresh || len(cached) != 0 {
+	if cached, fresh := n.codexCachedQueue(id); !fresh || len(cached) != 0 {
 		t.Fatalf("expected fresh empty cached queue, got cached=%v fresh=%v", cached, fresh)
 	}
 	waitNodeCond(t, "final async codex queue refresh done", func() bool {
-		return n.codexQueues.ActiveRefreshDone(remoteRaw) == nil
+		return n.codexQueues.ActiveRefreshDone(id) == nil
 	})
 }

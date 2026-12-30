@@ -46,6 +46,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
@@ -110,7 +111,7 @@ type Node struct {
 	runtimeUsage             runtimeUsageReports
 	runtimeItemsFlights      runtimeItemsFlightGroup
 	runtimeUserInputsFlights runtimeUserInputsFlightGroup
-	runtimeBackfillGate      runtimeReadGate // yields bulk runtime backfills to foreground reads/watches (runtimeunlisted.go)
+	runtimeBackfillGate      runtimereg.ReadGate // yields bulk runtime backfills to foreground reads/watches (runtimeunlisted.go)
 	// usageDirs resolves the directories the usage names, while this connection's manager keeps them (usage_dirs.go).
 	usageDirs usageDirsOn
 
@@ -2854,7 +2855,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				return nil, echoUnconfirmed()
 			}
 		}
-		ctx = context.WithValue(ctx, sendTraceKey{}, opts.ClientMsgID)
+		ctx = sessionexec.WithSendTrace(ctx, opts.ClientMsgID)
 		ctx = telemetry.WithNodeSend(ctx, telemetry.BeginNodeSend(n.logf, proto.SendTraceID(opts.ClientMsgID), rpc.CallerTrace(ctx))) // message.node, whichever way it goes
 		ctx = withSupervisionDelivery(ctx, p.MessageSource)
 		// claudepeer.go: who wrote it, for the relay head of an outside Claude's inbox and the card of a message it holds
@@ -4106,7 +4107,7 @@ func (n *Node) privateChat(id string) focusbox.Client {
 			if !codexDesktopChat(codexSource{home: src.home, thread: src.thread, path: rolloutPath(src.home, src.thread)}) {
 				return ""
 			}
-			return codexDesktopQueueCLI(src.home)
+			return codexdesktop.CodexDesktopQueueCLI(src.home)
 		},
 			func(ctx context.Context) bool { return n.codexDesktopQueuePaused(ctx, src) },
 			func(ctx context.Context, cli string) (focusbox.Call, func(), error) {

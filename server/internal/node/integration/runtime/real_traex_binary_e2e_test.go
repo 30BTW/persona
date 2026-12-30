@@ -1010,9 +1010,6 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		if attA.reg.Driver() != driverBefore {
 			t.Fatal("Driver instance replaced by descriptor hot update")
 		}
-		if _, ok := h.reg.Senders.Lookup(key); !ok {
-			t.Fatal("sender table missing after hot update")
-		}
 
 		// driver.descriptor query over the real relay returns the descriptor.
 		var descRes struct {
@@ -1077,11 +1074,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		}
 
 		// The Bridge Discover cache is fed by runtime.sessions events.
-		discoverer, ok := h.reg.Discoverers.Lookup(key)
-		if !ok {
-			t.Fatal("discoverer missing")
-		}
-		disc, err := discoverer.Discover(context.Background())
+		disc, err := attA.reg.Driver().Discover(context.Background())
 		if err != nil {
 			t.Fatalf("Discover: %v", err)
 		}
@@ -1188,15 +1181,12 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		rtxWaitItemsText(t, h, seed1, "incremental done", 10*time.Second)
 	})
 
-	// ---- Phase 3: real session.start through the Registry Starter, streaming
+	// ---- Phase 3: real session.start through the connection's driver, streaming
 	// deltas and Watch/items push. --------------------------------------------
 	newSID := "rtx-new-0001"
 	t.Run("phase3_start_stream_watch", func(t *testing.T) {
-		starter, ok := h.reg.Starters.Lookup(key)
-		if !ok {
-			t.Fatal("starter missing")
-		}
-		binding, err := starter.Start(context.Background(), rtxPlan(key, "traex"),
+		driver := attA.reg.Driver()
+		binding, err := driver.Start(context.Background(), rtxPlan(key, "traex"),
 			rtxStartParams(newSID, "/work/new", "hello real bridge phase three"))
 		if err != nil {
 			t.Fatalf("Starter.Start: %v", err)
@@ -1212,11 +1202,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		// Watch registration succeeds; a later turn pushes session.items.
 		var watchAck map[string]any
 		attA.call(t, "session.watch", map[string]any{"session_id": newSID}, &watchAck)
-		sender, ok := h.reg.Senders.Lookup(key)
-		if !ok {
-			t.Fatal("sender missing")
-		}
-		status, err := sender.Send(context.Background(), binding, agentexec.SendRequest{Delivery: agentexec.Delivery{
+		status, err := driver.Send(context.Background(), binding, agentexec.SendRequest{Delivery: agentexec.Delivery{
 			ClientMsgID: wireids.ClientMsgID("msg-watch-2"), Text: "watch followup marker",
 		}})
 		if err != nil || status.Outcome != agentexec.SendDelivered {
@@ -1243,8 +1229,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				h.approvalQueue <- tc.outcome
-				starter, _ := h.reg.Starters.Lookup(key)
-				_, err := starter.Start(context.Background(), rtxPlan(key, "traex"),
+				_, err := attA.reg.Driver().Start(context.Background(), rtxPlan(key, "traex"),
 					rtxStartParams(tc.sid, "/work/ap", "approval-please "+tc.name))
 				if err != nil {
 					t.Fatalf("approval start: %v", err)
@@ -1275,14 +1260,12 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 	// ---- Phase 5: resume/continue, model switch, interrupt/stop and
 	// multi-session concurrency isolation. ------------------------------------
 	t.Run("phase5_resume_model_interrupt_concurrency", func(t *testing.T) {
-		starter, _ := h.reg.Starters.Lookup(key)
-		sender, _ := h.reg.Senders.Lookup(key)
-		interrupter, _ := h.reg.Interrupters.Lookup(key)
+		driver := attA.reg.Driver()
 
 		// Resume/continue: start a base session, then start again with a
 		// Previous binding so the bridge sends resume=<sid>.
 		resumeSID := "rtx-resume-0001"
-		binding, err := starter.Start(context.Background(), rtxPlan(key, "traex"),
+		binding, err := driver.Start(context.Background(), rtxPlan(key, "traex"),
 			rtxStartParams(resumeSID, "/work/resume", "resume base turn"))
 		if err != nil {
 			t.Fatalf("resume base start: %v", err)
@@ -1292,7 +1275,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		plan := rtxPlan(key, "traex")
 		plan.Previous = binding
 		resumeParams := rtxStartParams(resumeSID, "/work/resume", "continue after resume")
-		if _, err := starter.Start(context.Background(), plan, resumeParams); err != nil {
+		if _, err := driver.Start(context.Background(), plan, resumeParams); err != nil {
 			t.Fatalf("resume start: %v", err)
 		}
 		rtxWaitAuditMethod(t, procA, "thread/resume", 15*time.Second)
@@ -1308,16 +1291,16 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		}
 		rtxWaitAuditMethod(t, procA, "thread/settings/update", 15*time.Second)
 
-		// Interrupt a long turn through the registry Interrupter (the real
+		// Interrupt a long turn through the connection's driver (the real
 		// Bridge call): it says settled only once the turn has completed.
 		longSID := "rtx-long-0002"
-		longBinding, err := starter.Start(context.Background(), rtxPlan(key, "traex"),
+		longBinding, err := driver.Start(context.Background(), rtxPlan(key, "traex"),
 			rtxStartParams(longSID, "/work/int", "long-run task please"))
 		if err != nil {
 			t.Fatalf("long start: %v", err)
 		}
 		rtxWaitDelta(t, h, longSID, "working", 15*time.Second)
-		if outcome, err := interrupter.Interrupt(context.Background(), longBinding, agentexec.InterruptRequest{}); err != nil || outcome != agentexec.InterruptSettled {
+		if outcome, err := driver.Interrupt(context.Background(), longBinding, agentexec.InterruptRequest{}); err != nil || outcome != agentexec.InterruptSettled {
 			t.Fatalf("Interrupter.Interrupt = %v, %v, want settled", outcome, err)
 		}
 		rtxWaitAuditMethod(t, procA, "turn/interrupt", 15*time.Second)
@@ -1333,7 +1316,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 
 		// Stop/close a dedicated session.
 		stopSID := "rtx-stop-0003"
-		stopBinding, err := starter.Start(context.Background(), rtxPlan(key, "traex"),
+		stopBinding, err := driver.Start(context.Background(), rtxPlan(key, "traex"),
 			rtxStartParams(stopSID, "/work/stop", "stop me cleanly"))
 		if err != nil {
 			t.Fatalf("stop base start: %v", err)
@@ -1361,7 +1344,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		} {
 			c := c
 			go func() {
-				b, err := starter.Start(context.Background(), rtxPlan(key, "traex"),
+				b, err := driver.Start(context.Background(), rtxPlan(key, "traex"),
 					rtxStartParams(c.sid, "/work/conc", c.prompt))
 				results <- concResult{sid: c.sid, err: err, bind: b}
 			}()
@@ -1375,7 +1358,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		rtxWaitDelta(t, h, "rtx-conc-a", "concurrency alpha marker", 20*time.Second)
 		rtxWaitDelta(t, h, "rtx-conc-b", "concurrency beta marker", 20*time.Second)
 		// A follow-up send on one session stays isolated.
-		if _, err := sender.Send(context.Background(), agentexec.Binding{SessionID: "rtx-conc-a"},
+		if _, err := driver.Send(context.Background(), agentexec.Binding{SessionID: "rtx-conc-a"},
 			agentexec.SendRequest{Delivery: agentexec.Delivery{ClientMsgID: "msg-conc-a2", Text: "alpha second"}}); err != nil {
 			t.Fatalf("concurrent send: %v", err)
 		}
@@ -1425,13 +1408,13 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		}
 		waitDescriptorKeys(t, h.reg, 1)
 
-		// P2 is the live owner and serves a new session through the registry.
-		starter, ok := h.reg.Starters.Lookup(key)
-		if !ok {
-			t.Fatal("starter missing after handoff")
+		// P2 is the live owner and serves a new session through its connection.
+		driver := att2.reg.Driver()
+		if owner, ok := h.reg.UsageReaders.Lookup(key); !ok || owner != agentexec.UsageReader(driver) {
+			t.Fatalf("registered after handoff: %v (%v), want P2's driver", owner, ok)
 		}
 		handoffSID := "rtx-handoff-0006"
-		binding, err := starter.Start(context.Background(), rtxPlan(key, "traex"),
+		binding, err := driver.Start(context.Background(), rtxPlan(key, "traex"),
 			rtxStartParams(handoffSID, "/work/handoff", "new owner keeps serving"))
 		if err != nil {
 			t.Fatalf("handoff start via P2: %v", err)

@@ -3,20 +3,18 @@
 package node
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	cdx "github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
+	"pgregory.net/rapid"
 )
 
 func TestCodexNativeQueueProjection(t *testing.T) {
@@ -59,7 +57,7 @@ func TestCodexNativeQueueProjection(t *testing.T) {
 	sql("ALTER TABLE queued_items RENAME TO unavailable_items")
 	check([]string{"same follow-up"}) // Failed inventory must preserve the last confirmed queue.
 	sql("ALTER TABLE unavailable_items RENAME TO queued_items")
-	queued, err := codexNativeQueueIn(home, nil)
+	queued, _, _, err := codexNativeQueueItemsIn(home, nil)
 	if err != nil || !reflect.DeepEqual(queued[remoteRaw], []string{"same follow-up"}) {
 		t.Fatalf("reload = %v, %v", queued, err)
 	}
@@ -143,9 +141,9 @@ func TestCodexNativeQueueSurvivesUnavailableHomeAndRefresh(t *testing.T) {
 
 func TestCodexQueueExternalDeleteMarksWithdrawnAndFreesEcho(t *testing.T) {
 	sqlite := sqlite3WithJSON(t)
-	origLooks := cdx.CodexQueueWithdrawLooks
-	cdx.CodexQueueWithdrawLooks = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
-	t.Cleanup(func() { cdx.CodexQueueWithdrawLooks = origLooks })
+	origLooks := codexWithdrawLooks
+	codexWithdrawLooks = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+	t.Cleanup(func() { codexWithdrawLooks = origLooks })
 	n := remoteTestNode(t)
 	home := realPath(t.TempDir())
 	rollout := realPath(writeAppRollout(t, home, remoteRaw, t.TempDir(), time.Now()))
@@ -215,7 +213,7 @@ func TestCodexQueueExternalDeleteMarksWithdrawnAndFreesEcho(t *testing.T) {
 
 	// Matched transcript lines are never marked withdrawn, and restored withdrawn echoes survive restart.
 	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: "cid-matched", Text: "already ran", SentAt: time.Now(), Accepted: true, Line: "line-1"})
-	if n.markCodexQueuedWithdrawn(sid, "cid-matched") {
+	if n.markCodexQueuedWithdrawn(sid, "cid-matched", nil) {
 		t.Fatal("matched line must never be marked withdrawn")
 	}
 	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: "cid-restored", Text: "restored", SentAt: time.Now(), Withdrawn: time.Now()})
@@ -225,7 +223,7 @@ func TestCodexQueueExternalDeleteMarksWithdrawnAndFreesEcho(t *testing.T) {
 	// A late Codex rollout flush repairs a premature withdrawal through readEcho / echoed and drops it from withdrawn_queued_ids.
 	lateAt := time.Now()
 	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: "cid-late", Text: "slow flush", SentAt: lateAt, Accepted: true, In: echoInTranscript})
-	if !n.markCodexQueuedWithdrawn(sid, "cid-late") {
+	if !n.markCodexQueuedWithdrawn(sid, "cid-late", nil) {
 		t.Fatal("expected cid-late to be marked withdrawn")
 	}
 	f, err = os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0o600)
@@ -245,78 +243,105 @@ func TestCodexQueueExternalDeleteMarksWithdrawnAndFreesEcho(t *testing.T) {
 	}
 }
 
-func TestCodexNativeQueueCachesByFileStamp(t *testing.T) {
-	sqlite := sqlite3WithJSON(t)
-	home := t.TempDir()
-	db := filepath.Join(home, "queue_1.sqlite")
-	sql := func(query string) {
-		t.Helper()
-		if out, err := exec.Command(sqlite, db, query).CombinedOutput(); err != nil {
-			t.Fatalf("sqlite: %v: %s", err, out)
+// afterRestart is a node that knows only what the hub kept of rec.
+func afterRestart(t interface{ Fatal(...any) }, rec echoRecord) *Node {
+	kept, err := json.Marshal([]echoRecord{rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back []echoRecord
+	if err := json.Unmarshal(kept, &back); err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{}
+	n.restoreEchoes(back)
+	return n
+}
+
+func TestMarkCodexQueuedConsumedClearsDurableEchoWithdrawal(t *testing.T) {
+	n := remoteTestNode(t)
+	hub := withEchoHub(t, n)
+	n.echoes.expect(echoRecord{SessionID: "s1", ClientMsgID: "cid-steered", SentAt: time.Now()})
+
+	// The departure check wins the race and has a withdrawal kept first.
+	if !n.markCodexQueuedWithdrawn("s1", "cid-steered", nil) {
+		t.Fatal("expected initial withdrawal to record")
+	}
+	if got := n.echoes.withdrawnQueuedMap("s1", time.Now(), 20*time.Minute); len(got) != 1 {
+		t.Fatalf("expected echo withdrawal before Send-now, got %v", got)
+	}
+
+	// Send now supersedes it, in the record and at the hub.
+	n.markCodexQueuedConsumed("s1", "cid-steered")
+	rec, ok := n.echoes.record("s1", "cid-steered")
+	if !ok || !rec.Withdrawn.IsZero() || rec.Consumed.IsZero() {
+		t.Fatalf("echo record after Send now = %+v (ok=%v), want zero withdrawn + non-zero consumed", rec, ok)
+	}
+	if got := n.echoes.withdrawnQueuedMap("s1", time.Now(), 20*time.Minute); len(got) != 0 {
+		t.Fatalf("withdrawnQueuedMap leaked consumed item: %v", got)
+	}
+	waitNodeCond(t, "both echo notifications", func() bool { return len(hub.got()) == 2 })
+	last := hub.got()[1]
+	if !last.Withdrawn.IsZero() || last.Consumed.IsZero() {
+		t.Fatalf("last echo notification = %+v, want consumed superseding withdrawal", last)
+	}
+
+	restarted := afterRestart(t, last)
+	if got := restarted.withdrawnQueuedIDs("s1"); len(got) != 0 {
+		t.Fatalf("restarted node re-projected consumed message as withdrawn: %v", got)
+	}
+	if n.echoes.hasExpected("s1", "cid-steered") || restarted.echoes.hasExpected("s1", "cid-steered") {
+		t.Fatal("consumed echo must not be re-tracked as a pending queued withdrawal candidate")
+	}
+	if inT, alreadyW, readable := restarted.codexQueuedInTranscript("s1", "cid-steered"); !inT || alreadyW || !readable {
+		t.Fatalf("codexQueuedInTranscript(consumed) = (%v,%v,%v), want (true,false,true)", inT, alreadyW, readable)
+	}
+}
+
+// A claim that fails (the message was queued again meanwhile) touches no record and tells nobody.
+func TestMarkCodexQueuedWithdrawnFencedByCommitCallback(t *testing.T) {
+	n := remoteTestNode(t)
+	hub := withEchoHub(t, n)
+	n.echoes.expect(echoRecord{SessionID: "s1", ClientMsgID: "cid-requeued", SentAt: time.Now()})
+	if n.markCodexQueuedWithdrawn("s1", "cid-requeued", func(time.Time) bool { return false }) {
+		t.Fatal("rejected commit callback reported withdrawal")
+	}
+	if rec, ok := n.echoes.record("s1", "cid-requeued"); !ok || !rec.Withdrawn.IsZero() {
+		t.Fatalf("rejected commit polluted echo record: %+v", rec)
+	}
+	n.notifyEcho(echoRecord{SessionID: "s1", ClientMsgID: "after"}) // in order: whatever came before it has arrived too
+	waitNodeCond(t, "the later notification", func() bool { return len(hub.got()) > 0 })
+	if got := hub.got(); len(got) != 1 || got[0].ClientMsgID != "after" {
+		t.Fatalf("rejected commit emitted echo notifications: %+v", got)
+	}
+}
+
+func TestRapidCodexQueuedConsumedVsWithdrawnEchoInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		n := &Node{}
+		n.echoes.expect(echoRecord{SessionID: "s1", ClientMsgID: "cid", SentAt: time.Now()})
+		consumedEver := false
+		for range rapid.IntRange(1, 15).Draw(rt, "steps") {
+			switch rapid.IntRange(0, 3).Draw(rt, "op") {
+			case 0:
+				n.markCodexQueuedWithdrawn("s1", "cid", nil)
+			case 1:
+				n.markCodexQueuedConsumed("s1", "cid")
+				consumedEver = true
+			case 2:
+				n.markCodexQueuedWithdrawn("s1", "cid", func(time.Time) bool { return false })
+			case 3:
+				n.markCodexQueuedWithdrawn("s1", "cid", func(now time.Time) bool {
+					return n.codexWithdrawals.MarkWithdrawn("s1", "cid", now)
+				})
+			}
+			if !consumedEver {
+				continue
+			}
+			rec, _ := n.echoes.record("s1", "cid")
+			if got := afterRestart(rt, rec).withdrawnQueuedIDs("s1"); len(got) != 0 {
+				rt.Fatalf("after consumption, restarted node projected withdrawn IDs %v", got)
+			}
 		}
-	}
-	sql(`PRAGMA journal_mode=WAL;
-CREATE TABLE queued_items(id TEXT PRIMARY KEY, thread_id TEXT, payload_json TEXT, queue_order INTEGER, created_at_ms INTEGER);
-INSERT INTO queued_items VALUES ('one','` + remoteRaw + `','{"UserInput":{"content":[{"type":"text","text":"first"}]}}',1,1);`)
-
-	var calls atomic.Int32
-	origQuery := codexNativeQueueQuery
-	codexNativeQueueQuery = func(ctx context.Context, path, q string, into any) error {
-		calls.Add(1)
-		return origQuery(ctx, path, q, into)
-	}
-	t.Cleanup(func() {
-		codexNativeQueueQuery = origQuery
-		codexNativeQueueCache.Delete(home)
 	})
-
-	// First read queries SQLite once.
-	got, err := codexNativeQueueIn(home, nil)
-	if err != nil || !reflect.DeepEqual(got[remoteRaw], []string{"first"}) {
-		t.Fatalf("first read = %v, %v", got, err)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("calls after first read = %d, want 1", calls.Load())
-	}
-
-	// Unchanged DB/WAL hits the cache without spawning sqlite3.
-	got, err = codexNativeQueueIn(home, nil)
-	if err != nil || !reflect.DeepEqual(got[remoteRaw], []string{"first"}) {
-		t.Fatalf("cached read = %v, %v", got, err)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("calls after cached read = %d, want 1", calls.Load())
-	}
-
-	// Mutating the returned map does not corrupt the cache.
-	got[remoteRaw][0] = "mutated"
-	got2, err := codexNativeQueueIn(home, nil)
-	if err != nil || !reflect.DeepEqual(got2[remoteRaw], []string{"first"}) {
-		t.Fatalf("cache polluted = %v, %v", got2, err)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("calls after clone check = %d, want 1", calls.Load())
-	}
-
-	// Updating the DB invalidates the stamp and refreshes the queue.
-	sql(`INSERT INTO queued_items VALUES ('two','` + remoteRaw + `','{"UserInput":{"content":[{"type":"text","text":"second"}]}}',2,2);`)
-	got, err = codexNativeQueueIn(home, nil)
-	if err != nil || !reflect.DeepEqual(got[remoteRaw], []string{"first", "second"}) {
-		t.Fatalf("refreshed read = %v, %v", got, err)
-	}
-	if calls.Load() != 2 {
-		t.Fatalf("calls after DB update = %d, want 2", calls.Load())
-	}
-
-	// Removing queue_*.sqlite clears cached entries without spawning sqlite3.
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Remove(db + suffix)
-	}
-	got, err = codexNativeQueueIn(home, nil)
-	if err != nil || len(got) != 0 {
-		t.Fatalf("removed db read = %v, %v", got, err)
-	}
-	if calls.Load() != 2 {
-		t.Fatalf("calls after DB removal = %d, want 2", calls.Load())
-	}
 }

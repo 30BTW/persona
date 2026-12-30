@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -131,7 +132,7 @@ func TestCodexTakeoverHandlesTrustAfterATransientComposer(t *testing.T) {
 	if len(f.trace("pane.send_keys")) != 1 {
 		t.Fatalf("late trust dialog was not handled once: %v", f.trace("pane.send_keys"))
 	}
-	if route, _ := n.codexRoute(startThread); route != codexRouteAppServer {
+	if route, _ := n.codexRoute(startThread); route != codexdaemon.RouteAppServer {
 		t.Fatalf("takeover returned without the shared route: %s", route)
 	}
 }

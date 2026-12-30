@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A runtime that left keeps listing transcript-backed conversations as
@@ -42,24 +41,6 @@ func (b *runtimeRegistry) leftRows(h *runtimeConn, id string) {
 // that it is back, says what it has. Callers hold b.mu.
 func (b *runtimeRegistry) backAgain(id string) {
 	delete(b.away, id)
-}
-
-// appendAway appends the rows of the runtimes that left within the retention window that no
-// connection lists, each id once. Callers hold b.mu.
-func (b *runtimeRegistry) appendAway(dst []proto.Session) []proto.Session {
-	return runtimereg.AppendAway(dst, b.away, func(sid string) bool { return b.owner[sid] != nil }, time.Now(), runtimereg.UnlistedKeep)
-}
-
-// awayEarlier is the earlier sessions of session id when it is a row of a
-// runtime that left (appendAway), nil for any other. Callers hold b.mu.
-func (b *runtimeRegistry) awayEarlier(id string) []string {
-	return runtimereg.AwayEarlier(b.away, id, time.Now(), runtimereg.UnlistedKeep)
-}
-
-// awayTranscript is the transcript of session id when it is a row of a runtime
-// that left (appendAway), "" for any other. Callers hold b.mu.
-func (b *runtimeRegistry) awayTranscript(id string) string {
-	return runtimereg.AwayTranscript(b.away, id, time.Now(), runtimereg.UnlistedKeep)
 }
 
 func (b *runtimeRegistry) holdsNativeThread(id, thread string) bool {

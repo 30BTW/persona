@@ -37,7 +37,7 @@ func (n *Node) agyRuntimeConversation(h *runtimeConn, sessionID string) (conv, p
 	if mapped != "" && validID(mapped) {
 		return mapped, "", true
 	}
-	if h.agent() != agyAgent && !h.agyCompanion() {
+	if h.agent() != agyAgent {
 		return "", "", false
 	}
 	return agyswarm.ExtractConversationID(sessionID, h.id())

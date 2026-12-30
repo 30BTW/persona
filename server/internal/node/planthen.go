@@ -104,9 +104,7 @@ func (n *Node) readonlySendGate(ctx context.Context, h *runtimeConn, id string, 
 		}
 	}
 	if !late && enforce && req != nil {
-		if h.agent() != agyAgent {
-			req.EnforceReadonly = true
-		} else if err = n.applyAgySession(ctx, h, id, cmp.Or(roState.Launcher, fallbackLauncher), req, true, setChannel); err != nil {
+		if err = h.runs().limitTurn(ctx, n, h, id, cmp.Or(roState.Launcher, fallbackLauncher), req, true, setChannel); err != nil {
 			return false, err
 		}
 	}

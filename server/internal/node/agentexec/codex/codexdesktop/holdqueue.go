@@ -1,18 +1,20 @@
-// Package codexdesktop owns the node-free Codex Desktop / native-queue driver
-// body: the per-thread hold state machine, typed app-server payloads, queue
-// planning and projection, IPC framing, and the Desktop App state/effort
-// projections. The node package wires this engine to its live Node through the
-// Host port.
+// Package codexdesktop drives the chats of the Codex App: its message bus, its own queue, the messages that wait for a
+// running turn, and what the App's files say of its chats and projects. The node tells it a chat's turn through Chats.
 //
 //persona:layer library
 package codexdesktop
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Hold timing defaults. Tests lower the poll/grace values through the exported
@@ -111,20 +113,6 @@ func (t *Thread) SeedHeld(msgs []Message, waiting bool) {
 	t.send.Unlock()
 }
 
-// HasOnceID reports whether the held batch already contains onceID (coalescing
-// a retried send of the same relay delivery).
-func (t *Thread) HasOnceID(onceID assistantwire.RelayOnceID) bool {
-	if onceID == "" {
-		return false
-	}
-	for _, m := range t.held {
-		if m.onceID == onceID {
-			return true
-		}
-	}
-	return false
-}
-
 // HoldQueue is the process-wide set of per-thread hold states.
 type HoldQueue struct {
 	mu sync.Mutex
@@ -177,16 +165,6 @@ type turnImageInput struct {
 
 func (turnImageInput) turnInput() {}
 
-// NewTextTurnInput builds the plain text element the App server expects for a turn.
-func NewTextTurnInput(text string) TurnInput {
-	return turnTextInput{Type: "text", Text: text, TextElements: []any{}}
-}
-
-// NewImageTurnInput builds a local-image element referencing a saved path.
-func NewImageTurnInput(path string) TurnInput {
-	return turnImageInput{Type: "localImage", Path: path}
-}
-
 // TurnInputs builds the ordered typed input for a batch of held messages: all
 // texts joined into one text element, then every attached image in order.
 func TurnInputs(msgs []Message) []TurnInput {
@@ -221,4 +199,139 @@ func joinTexts(texts []string) string {
 		out += t
 	}
 	return out
+}
+
+// A message for a Codex App chat that is running a turn waits on the node and is delivered once, when the turn ends.
+//
+// The App's bus has only one way in for a follower: thread-follower-start-turn. The owning window passes it on as a
+// turn/start, which Codex steers into the running turn (start_or_steer_turn), and the App then runs the same message
+// again as a new turn when the running one ends: the agent got it twice (a reply mid-turn, then the whole question
+// again). So nothing is started in a running turn here. The message waits until the turn ends and then goes in as a turn
+// of its own, all that waited for the thread together, in the order sent. The send answers `queued`, as a runtime's
+// steer behind a running turn does (#8097).
+//
+// A turn the node started counts as running from the request until the App writes it down (StartGrace),
+// so a second message right after the first waits too, rather than being steered into the turn the first started.
+// What waits lives in this process: a node that stops before the turn ends drops it (logged). The timing
+// knobs are HoldPoll, HoldMax and StartGrace, which tests shorten.
+
+const codexDesktopDeliveryUnknownKey = "apierr-apierr.computer_delivery_unknown_here"
+
+// DesktopQueue holds what waits for every chat of this computer. It outlives the connection to the hub, and the Node made
+// for each: a message held before a reconnect still goes in first, and once.
+var DesktopQueue = NewHoldQueue()
+
+// SendOrHoldCodexDesktop starts a turn with m in src's thread, enqueues it through the native thread queue when the
+// legacy follower bus is absent, or holds m until the turn running on the legacy bus ends.
+func (n *Driver) SendOrHoldCodexDesktop(ctx context.Context, src Source, m Message) error {
+	t := DesktopQueue.ThreadFor(src)
+	t.send.Lock()
+	defer t.send.Unlock()
+	t.src = src
+	if m.clientID == "" {
+		if id := sessionexec.SendTrace(ctx); id != "" {
+			m.clientID = id
+		} else {
+			m.clientID = newUUID()
+		}
+	}
+	if len(t.held) == 0 {
+		// The probe sends no request, so any failure here is safe to route to the native queue.
+		// This includes homes whose control socket path is too long for the platform.
+		probeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		conn, dialErr := dialCodexDesktopBus(probeCtx, src.home)
+		cancel()
+		if dialErr == nil {
+			conn.Close()
+		} else {
+			n.logf("codex app %s: follower bus unavailable: %v", src.thread, dialErr)
+			if cli := CodexDesktopQueueCLI(src.home); cli != "" {
+				enqueueCtx := sessionexec.WithSendTrace(ctx, m.clientID)
+				return n.EnqueueCodexDesktop(enqueueCtx, cli, src, TurnInputs([]Message{m}))
+			}
+			return CodexDesktopUnavailable(ctx)
+		}
+	}
+	working, mark := n.chats.TurnState(ctx, src)
+	if len(t.held) > 0 || working || t.recentlyStarted(mark) {
+		// A busy turn can outlive the node receipt cache. Only suppress a retry while its copy is held.
+		m.lang = i18n.From(ctx)
+		t.held, _ = CoalesceAppend(t.held, m)
+		if !t.waiting {
+			t.waiting = true
+			go n.DeliverHeldCodexDesktop(t)
+		}
+		sessionexec.MarkQueued(ctx, false)
+		return nil
+	}
+	return t.start(sessionexec.WithSendTrace(ctx, m.clientID), n, []Message{m}, mark)
+}
+
+// recentlyStarted: the node started a turn here a moment ago and the App has written nothing since.
+func (t *Thread) recentlyStarted(mark string) bool {
+	return RecentlyStartedAt(t.startedAt, t.startMark, mark, time.Now(), StartGrace)
+}
+
+// start runs one turn with msgs; t.Send is held.
+func (t *Thread) start(ctx context.Context, n *Driver, msgs []Message, mark string) error {
+	err := n.StartCodexDesktopTurn(ctx, t.src, TurnInputs(msgs))
+	var re *rpc.Error
+	if err == nil || !errors.As(err, &re) || deliveredOf(re) != deliveredNone { // it may have started
+		t.startedAt, t.startMark = time.Now(), mark
+	}
+	return err
+}
+
+// DeliverHeldCodexDesktop waits for the turn to end and records failures on the original sends.
+func (n *Driver) DeliverHeldCodexDesktop(t *Thread) error {
+	deadline := time.Now().Add(HoldMax)
+	tick := time.NewTicker(HoldPoll)
+	defer tick.Stop()
+	for range tick.C {
+		t.send.Lock()
+		working, mark := n.chats.TurnState(context.Background(), t.src)
+		if working || t.recentlyStarted(mark) {
+			if time.Now().Before(deadline) {
+				t.send.Unlock()
+				continue
+			}
+			err := refusal("codex_read_only", fmt.Sprintf("Codex queued messages were not delivered: the conversation stayed busy past %v", HoldMax), nil)
+			n.undelivered(t, t.held, err)
+			t.held, t.waiting = nil, false
+			t.send.Unlock()
+			return err
+		}
+		msgs := t.held
+		t.held, t.waiting = nil, false
+		if len(msgs) > 0 {
+			deliverCtx := sessionexec.WithSendTrace(i18n.With(context.Background(), msgs[0].lang), msgs[0].clientID)
+			if err := t.start(deliverCtx, n, msgs, mark); err != nil {
+				err = uncertain(err)
+				n.undelivered(t, msgs, err)
+				t.send.Unlock()
+				return err
+			}
+		}
+		t.send.Unlock()
+		return nil
+	}
+	return nil
+}
+
+// undelivered tells the node which held messages did not go in, each in the words its sender reads; t.send is held.
+func (n *Driver) undelivered(t *Thread, msgs []Message, err error) {
+	for _, m := range msgs {
+		n.chats.Undelivered(t.src, m.clientID, err, codexDesktopDeliveryError(i18n.With(context.Background(), m.lang), err))
+	}
+	n.chats.Changed()
+}
+
+func codexDesktopDeliveryError(ctx context.Context, err error) error {
+	if maybeDelivered(err) {
+		return uncertain(errors.New(i18n.T(i18n.From(ctx), codexDesktopDeliveryUnknownKey)))
+	}
+	if errors.Is(err, errCodexDesktopQueuePaused) {
+		return codexDesktopQueuePausedError(ctx)
+	}
+	return CodexDesktopUnavailable(ctx)
 }

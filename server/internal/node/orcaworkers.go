@@ -4,6 +4,7 @@ import (
 	"maps"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,7 +19,7 @@ type orcaWorkerHeads struct {
 
 // note records session id's first prompt, its transcript at path, when it is a worker's.
 func (h *orcaWorkerHeads) note(id, first, path string) {
-	h.heads.Note(id, first, path, forkedFrom)
+	h.heads.Note(id, first, path, func(path string) (string, bool) { return runtimereg.ForkedFrom(path, validID) })
 }
 
 // orcaWorkerSigns is what tells linkOrcaWorkers which rows are Orca's workers, and whose.

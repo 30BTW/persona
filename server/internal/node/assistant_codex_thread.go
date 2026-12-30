@@ -16,6 +16,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -361,14 +362,13 @@ func (n *Node) deliverCodex(ctx context.Context, c *nodeassistant.CodexConn, liv
 	if turn != "" {
 		// Older Assistant sends omit the choice and merge into the live turn.
 		if explicitQueue(ctx) || waiting || c.Process().CompactionInProgress() || n.steerBlocked(sessionID) {
-			clientID, _ := ctx.Value(sendTraceKey{}).(string)
-			if err := c.QueueInput(ctx, thread, clientID, input); err != nil {
+			if err := c.QueueInput(ctx, thread, sessionexec.SendTrace(ctx), input); err != nil {
 				return err
 			}
 			// Optimistic projection until the thread/queue/changed refresh lands: the list must
 			// show the queued message immediately (#40262). Keep the full wire text (context
 			// included) so Send-now planning matches; projection strips the context block.
-			n.appendCodexQueueText(thread, nodeassistant.CodexInputTextRaw(inputRaw))
+			n.appendCodexQueueText(sessionID, nodeassistant.CodexInputTextRaw(inputRaw))
 			n.refreshAssistantCodexQueue(c, thread)
 			return nil
 		}

@@ -265,7 +265,7 @@ func TestUpdateDescriptorTwiceThenDetachRevokesLatest(t *testing.T) {
 
 	b.DetachPeer(peer)
 	requireAbsent(t, &r.Descriptors, key, "descriptor after updates and detach")
-	requireAbsent(t, &r.Senders, key, "sender after detach")
+	requireAbsent(t, &r.UsageReaders, key, "usage reader after detach")
 }
 
 // A direct Registration.Detach then replace is refused so a late update cannot

@@ -112,16 +112,10 @@ func IsAgyAutoModeUnavailableErr(err error) bool {
 		(strings.Contains(msg, "not available") || strings.Contains(msg, "unavailable") || strings.Contains(msg, "unsupported") || strings.Contains(msg, "sandbox"))
 }
 
-// IsRuntimeAutoModeUnavailableErr reports whether a runtime rejected
+// IsCursorAutoModeUnavailableErr reports whether a Cursor runtime rejected
 // permission_mode=auto because auto mode is unsupported or unavailable.
-func IsRuntimeAutoModeUnavailableErr(agent, cursorAgent string, err error) bool {
-	if IsAgyAutoModeUnavailableErr(err) {
-		return true
-	}
-	if err == nil || agent != cursorAgent {
-		return false
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "unsupported permission mode: auto")
+func IsCursorAutoModeUnavailableErr(err error) bool {
+	return IsAgyAutoModeUnavailableErr(err) || err != nil && strings.Contains(strings.ToLower(err.Error()), "unsupported permission mode: auto")
 }
 
 // PkgHash formats a package hash prefix for logging ("none" when empty).

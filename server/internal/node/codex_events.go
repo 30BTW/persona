@@ -3,13 +3,7 @@ package node
 import (
 	"context"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 )
-
-func codexChecklistTurn(turn, active, ended string) bool {
-	return codexdaemon.ChecklistTurn(turn, active, ended)
-}
 
 func (n *Node) notifyCodex() {
 	if n.codices == nil {
@@ -41,7 +35,3 @@ func (n *Node) publishCodex(ctx context.Context) {
 		n.notifySessions()
 	}
 }
-
-// remoteEventItem keeps the node call-site name; the typed item and its
-// envelope UnmarshalJSON live in codexdaemon.
-type remoteEventItem = codexdaemon.RemoteEventItem

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -116,7 +117,7 @@ func placeInFolders(list []proto.Session, workspaces []folderWorkspace, def stri
 			continue
 		}
 		rows = append(rows, row{i, dir})
-		k := folderKey(dir)
+		k := codexdesktop.FolderKey(dir)
 		if _, ok := joined[k]; ok || s.SpaceKind != codexAppKind || !strings.HasPrefix(s.SpaceID, projectSpace) || s.SpaceName == "" {
 			continue
 		}
@@ -133,7 +134,7 @@ func placeInFolders(list []proto.Session, workspaces []folderWorkspace, def stri
 	}
 	for _, r := range rows {
 		s := &list[r.i]
-		k := folderKey(r.dir)
+		k := codexdesktop.FolderKey(r.dir)
 		if w, ok := joined[k]; ok {
 			s.SpaceID, s.SpaceName, s.SpaceIndex, s.ParentSpaceID = w.ID, w.Label, int32(w.Number), w.ParentID
 			continue
@@ -158,7 +159,7 @@ func numberedBefore(ai int32, an string, bi int32, bn string) bool {
 	return an < bn
 }
 
-// folderWorkspaces is the workspace each folder's other sessions join, by the folder's key (folderKey of its physical
+// folderWorkspaces is the workspace each folder's other sessions join, by the folder's key (codexdesktop.FolderKey of its physical
 // path), of the workspaces rooted in it. A host's own workspace goes before a directory group (dirSpace: herdr-core's
 // terminals outside the app's spaces, botmux's topics). Of several, the one named after its folder, as New Agent reuses
 // it for the folder (workspaceFor): the default engine's first, then by host and the host's numbering. A folder with
@@ -173,7 +174,7 @@ func folderWorkspaces(workspaces []folderWorkspace, def string, physical func(st
 			continue
 		}
 		if dir := physical(w.space.Cwd); dir != "" {
-			k := folderKey(dir)
+			k := codexdesktop.FolderKey(dir)
 			byFolder[k] = append(byFolder[k], w)
 		}
 	}

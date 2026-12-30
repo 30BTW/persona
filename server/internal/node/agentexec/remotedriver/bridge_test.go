@@ -36,7 +36,7 @@ func TestBridgeAttachRegistersEnabledTables(t *testing.T) {
 	r := &agentexec.Registry{}
 	b := NewBridge(r)
 
-	reg, err := b.Attach(newFakeConn(), testBridgeHello("e2e-bridge", Capabilities{}.WithSend(true).WithDiscover(true)))
+	reg, err := b.Attach(newFakeConn(), testBridgeHello("e2e-bridge", Capabilities{}.WithUsage(true).WithSend(true)))
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -47,9 +47,7 @@ func TestBridgeAttachRegistersEnabledTables(t *testing.T) {
 		t.Fatalf("descriptor keys = %v, want [%v]", got, key)
 	}
 	requirePresent(t, &r.Descriptors, key, "descriptor")
-	requirePresent(t, &r.Senders, key, "sender")
-	requirePresent(t, &r.Discoverers, key, "discoverer")
-	requireAbsent(t, &r.Starters, key, "starter")
+	requirePresent(t, &r.UsageReaders, key, "usage reader")
 	requireAbsent(t, &r.ModelInvokers, key, "model invoker")
 }
 
@@ -62,12 +60,12 @@ func TestBridgeBuiltinKeyKeepsBuiltin(t *testing.T) {
 	if err := r.Descriptors.Register(key, builtinDesc); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Senders.Register(key, nil); err != nil { // built-in sender slot
+	if err := r.UsageReaders.Register(key, nil); err != nil { // built-in usage reader slot
 		t.Fatal(err)
 	}
 
 	b := NewBridge(r)
-	reg, err := b.Attach(newFakeConn(), testBridgeHello("claude", Capabilities{}.WithSend(true).WithDiscover(true)))
+	reg, err := b.Attach(newFakeConn(), testBridgeHello("claude", Capabilities{}.WithUsage(true).WithSend(true)))
 	if err != nil {
 		t.Fatalf("Attach must degrade on builtin collision, got %v", err)
 	}
@@ -77,13 +75,13 @@ func TestBridgeBuiltinKeyKeepsBuiltin(t *testing.T) {
 	if got.Identity.Family != agentexec.Family("claude") {
 		t.Fatalf("builtin descriptor overwritten: %+v", got.Identity)
 	}
-	requirePresent(t, &r.Senders, key, "builtin sender")
+	requirePresent(t, &r.UsageReaders, key, "builtin usage reader")
 	skipped := reg.SkippedTables()
 	if len(skipped) != 2 {
-		t.Fatalf("skipped tables = %v, want descriptors and senders", skipped)
+		t.Fatalf("skipped tables = %v, want descriptors and usage_readers", skipped)
 	}
 	for _, name := range skipped {
-		if name != "descriptors" && name != "senders" {
+		if name != "descriptors" && name != "usage_readers" {
 			t.Fatalf("unexpected skipped table %q", name)
 		}
 	}
@@ -101,21 +99,23 @@ func TestBridgeReconnectStaleDetachKeepsNew(t *testing.T) {
 	b := NewBridge(r)
 	key := testKey("reconnect")
 
-	old, err := b.Attach(newFakeConn(), testBridgeHello("reconnect", Capabilities{}.WithSend(true)))
+	old, err := b.Attach(newFakeConn(), testBridgeHello("reconnect", Capabilities{}.WithUsage(true)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := b.Attach(newFakeConn(), testBridgeHello("reconnect", Capabilities{}.WithSend(true)))
+	fresh, err := b.Attach(newFakeConn(), testBridgeHello("reconnect", Capabilities{}.WithUsage(true)))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	old.Detach() // a late leave from the replaced connection
-	requirePresent(t, &r.Senders, key, "sender after stale detach")
+	if got := requirePresent(t, &r.UsageReaders, key, "usage reader after stale detach"); got != agentexec.UsageReader(fresh.Driver()) {
+		t.Fatalf("the usage reader is %v, want the newer connection's", got)
+	}
 	requirePresent(t, &r.Descriptors, key, "descriptor after stale detach")
 
 	fresh.Detach()
-	requireAbsent(t, &r.Senders, key, "sender after own detach")
+	requireAbsent(t, &r.UsageReaders, key, "usage reader after own detach")
 	requireAbsent(t, &r.Descriptors, key, "descriptor after own detach")
 }
 
@@ -123,11 +123,11 @@ func TestBridgeReconnectStaleDetachKeepsNew(t *testing.T) {
 func TestBridgeDetachIdempotent(t *testing.T) {
 	r := &agentexec.Registry{}
 	b := NewBridge(r)
-	reg, err := b.Attach(newFakeConn(), testBridgeHello("idem", Capabilities{}.WithSend(true)))
+	reg, err := b.Attach(newFakeConn(), testBridgeHello("idem", Capabilities{}.WithUsage(true)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	reg.Detach()
 	reg.Detach()
-	requireAbsent(t, &r.Senders, testKey("idem"), "sender")
+	requireAbsent(t, &r.UsageReaders, testKey("idem"), "usage reader")
 }

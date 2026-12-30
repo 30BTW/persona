@@ -39,7 +39,7 @@ func (c codexSend) send(ctx context.Context, pane string) error {
 	// projected queue renders the row + Send now; typing it into the TUI would block the
 	// echo until turn end (#21867 real-UI acceptance). An idle session keeps the terminal
 	// path below, and a route whose pane lease is gone stays route_unavailable (#18551).
-	useQueue, err := n.codexTerminalQueueDispatch(ctx, id, c.kind)
+	useQueue, err := n.codexTerminalQueueDispatch(ctx, id)
 	if err != nil {
 		return err
 	}

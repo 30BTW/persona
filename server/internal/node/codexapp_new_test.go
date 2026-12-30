@@ -294,17 +294,16 @@ func TestCodexAppConfirmationKeepsANewerPendingSelection(t *testing.T) {
 	id := newUUID()
 	n.state.put(id, sessionState{Launcher: codexAppLauncher, Cwd: t.TempDir(),
 		DesktopPendingModel: "gpt-y", DesktopPendingEffort: "low"})
-	st := &cdxState{s: n.state}
 
 	// Late confirmation of the previous pair (gpt-x/high).
-	st.ConfirmSettings(id, "gpt-x", "high")
+	n.state.confirmDesktopPending(id, "gpt-x", "high")
 	got, _ := n.state.get(id)
 	if got.DesktopPendingModel != "gpt-y" || got.DesktopPendingEffort != "low" || got.DesktopSeedRetry != nil {
 		t.Fatalf("stale confirmation erased the newer selection: %+v", got)
 	}
 
 	// The confirmation matching the current pair clears it.
-	st.ConfirmSettings(id, "gpt-y", "low")
+	n.state.confirmDesktopPending(id, "gpt-y", "low")
 	got, _ = n.state.get(id)
 	if got.DesktopPendingModel != "" || got.DesktopPendingEffort != "" {
 		t.Fatalf("matching confirmation left the pending pair: %+v", got)
@@ -434,7 +433,7 @@ func TestPersonasAppChatsAreTheAppsChats(t *testing.T) {
 	if codexDesktopChat(codexSource{home: home, thread: "aaaaaaaa-0000-4000-8000-000000000002", path: assistant}) {
 		t.Error("the assistant's thread taken for the App's")
 	}
-	if o := readCodexOriginIn(sub, nil); !o.desktop || o.parent == "" || codexDesktopChat(codexSource{home: home, thread: "sub", path: sub}) {
+	if o := readCodexOriginIn(sub, nil); !o.Desktop() || o.Parent() == "" || codexDesktopChat(codexSource{home: home, thread: "sub", path: sub}) {
 		t.Errorf("subagent origin %+v", o)
 	}
 }

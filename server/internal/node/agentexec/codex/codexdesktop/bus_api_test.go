@@ -45,7 +45,7 @@ func readBusTestFrame(conn net.Conn) (busTestFrame, error) {
 	return f, err
 }
 
-func TestBusNewBusHandshakeAndOwnerDiscovery(t *testing.T) {
+func TestBusHandshakeAndOwnerDiscovery(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()
 	defer server.Close()
@@ -103,14 +103,14 @@ func TestBusNewBusHandshakeAndOwnerDiscovery(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	bus, err := NewBus(ctx, client)
+	bus, err := joinCodexDesktopBus(ctx, client)
 	if err != nil {
-		t.Fatalf("NewBus: %v", err)
+		t.Fatalf("join the bus: %v", err)
 	}
-	defer bus.Close()
-	f, err := bus.OwnerDiscovery("t1")
+	defer bus.close()
+	f, err := bus.request("thread-owner-discovery", codexOwnerDiscoveryParams{HostID: "local", ConversationID: "t1"}, "")
 	if err != nil {
-		t.Fatalf("OwnerDiscovery: %v", err)
+		t.Fatalf("owner discovery: %v", err)
 	}
 	if f.Type != "response" || f.RequestID == "" {
 		t.Fatalf("unexpected frame %+v", f)
@@ -143,12 +143,12 @@ func TestBusOwnerDiscoveryRPCError(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	bus, err := NewBus(ctx, client)
+	bus, err := joinCodexDesktopBus(ctx, client)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bus.Close()
-	if _, err := bus.OwnerDiscovery("t1"); err == nil {
+	defer bus.close()
+	if _, err := bus.request("thread-owner-discovery", codexOwnerDiscoveryParams{HostID: "local", ConversationID: "t1"}, ""); err == nil {
 		t.Fatal("want RPC error")
 	}
 }

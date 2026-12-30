@@ -29,12 +29,15 @@ func unavailableCodexBus(t *testing.T, stale bool) string {
 	return home
 }
 
+// codexDesktopSocket is where the App listens in home.
+func codexDesktopSocket(home string) string { return filepath.Join(home, "ipc", "ipc.sock") }
+
 func TestCodexDesktopAvailableRequiresAListener(t *testing.T) {
 	noFakeCodexBus(t)
 	home, l := listenFakeCodexBus(t)
 	t.Cleanup(func() { l.Close() })
 	l.(*net.UnixListener).SetUnlinkOnClose(false)
-	if !codexDesktopAvailable(home) {
+	if !codexdesktop.CodexDesktopAvailable(home) {
 		t.Fatal("a listening legacy bus is unavailable")
 	}
 	if err := l.Close(); err != nil {
@@ -44,7 +47,7 @@ func TestCodexDesktopAvailableRequiresAListener(t *testing.T) {
 	if st, err := os.Stat(path); err != nil || st.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("missing stale socket fixture: %v, %v", st, err)
 	}
-	if codexDesktopAvailable(home) {
+	if codexdesktop.CodexDesktopAvailable(home) {
 		t.Fatal("a stale socket advertises App control")
 	}
 	if err := os.Remove(path); err != nil {
@@ -53,7 +56,7 @@ func TestCodexDesktopAvailableRequiresAListener(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if codexDesktopAvailable(home) {
+	if codexdesktop.CodexDesktopAvailable(home) {
 		t.Fatal("a regular file advertises App control")
 	}
 }
@@ -64,10 +67,10 @@ func TestCodexDesktopPATHQueueKeepsOfflineRecovery(t *testing.T) {
 	cli := fakeCodexQueueFallbackCLI(t, otherHome, "", "", codexThreadQueueHelp, 0, "queued")
 	withBundledCodexQueues(t)
 	t.Setenv("PATH", filepath.Dir(cli)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if got := codexDesktopQueueCLI(otherHome); got != cli {
+	if got := codexdesktop.CodexDesktopQueueCLI(otherHome); got != cli {
 		t.Fatalf("live profile queue CLI = %q, want %q", got, cli)
 	}
-	if codexDesktopAvailable(n.codexHome()) {
+	if codexdesktop.CodexDesktopAvailable(n.codexHome()) {
 		t.Fatal("a PATH CLI advertised Send for a different, offline profile")
 	}
 	if _, err := os.Stat(filepath.Join(n.codexHome(), "help-probes")); !os.IsNotExist(err) {
@@ -126,15 +129,15 @@ func TestCodexDesktopUnavailableKeepsChatsViewOnly(t *testing.T) {
 				}
 
 				// Requests from an old session list must refuse before opening a chat or accepting a queued send.
-				oldOpen := openCodexThread
-				openCodexThread = func(string) error { t.Fatal("opened a view-only chat"); return nil }
-				t.Cleanup(func() { openCodexThread = oldOpen })
+				oldOpen := codexdesktop.OpenCodexThread
+				codexdesktop.OpenCodexThread = func(string) error { t.Fatal("opened a view-only chat"); return nil }
+				t.Cleanup(func() { codexdesktop.OpenCodexThread = oldOpen })
 				ctx, queued := withSendQueued(context.Background())
 				for name, run := range map[string]func() error{
 					"send":       func() error { return n.sendCodex(ctx, id, "hello", nil) },
 					"send image": func() error { return n.sendCodex(ctx, id, "look", []proto.Image{{Data: "invalid base64"}}) },
 					"interrupt":  func() error { return n.interruptCodex(ctx, id) },
-					"start turn": func() error { return n.startCodexDesktopTurn(ctx, src, nil) },
+					"start turn": func() error { return n.cdxDriver().StartCodexDesktopTurn(ctx, toCdxSource(src), nil) },
 					"settings":   func() error { return modesCall(t, n, id, map[string]any{"effort": "high"}) },
 					"new chat": func() error {
 						_, err := n.newCodexAppChat(ctx, runtimeStartParams{Prompt: "hello"}, "")
@@ -184,7 +187,7 @@ func TestCodexDesktopUnavailableKeepsChatsViewOnly(t *testing.T) {
 
 func TestCodexDesktopUnavailableRefusalLanguages(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		err := codexDesktopUnavailable(i18n.With(context.Background(), lang))
+		err := codexdesktop.CodexDesktopUnavailable(i18n.With(context.Background(), lang))
 		if code, data := refusalOf(t, err); code != "codex_read_only" || data["delivered"] != deliveredNone || err.Error() != i18n.T(lang, codexDesktopUnavailableKey) || err.Error() == codexDesktopUnavailableKey {
 			t.Errorf("%s: %v, data %v", lang, err, data)
 		}

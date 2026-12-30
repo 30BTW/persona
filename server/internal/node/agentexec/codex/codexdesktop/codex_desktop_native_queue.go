@@ -15,13 +15,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
-	"github.com/nwverse/persona/server/internal/wireids"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 )
-
-// queueSourceSQLite is the provenance marker for a queue item read from the
-// Codex SQLite queue. It mirrors node/codexqueue.SourceSQLite without importing
-// the node subtree.
-const queueSourceSQLite = 1
 
 func missingCodexDesktopBus(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
@@ -209,32 +204,21 @@ func codexQueueDefaultHome(home, user string) bool {
 	return target != "" && strings.EqualFold(target, canonicalCodexHome(filepath.Join(user, ".codex"), user))
 }
 
-func codexQueueCanOpen(cli, home string) bool {
-	return codexQueueCanOpenIn(cli, home, nil)
-}
-
-func codexQueueCanOpenIn(cli, home string, pass *CodexListPass) bool {
+// QueueCanOpen is whether cli's App can be asked to open a chat of home, which only the default profile can: a codex://
+// link names no home. canonical is how homes are compared.
+func QueueCanOpen(cli, home string, canonical func(home, user string) string) bool {
 	userHome, err := os.UserHomeDir()
 	if runtime.GOOS == "windows" {
 		return err == nil && cli != "" && codexQueueDefaultHome(home, userHome)
 	}
 	return runtime.GOOS == "darwin" && AppBundle(cli) != "" && err == nil &&
-		canonicalCodexHomeIn(home, userHome, pass) == canonicalCodexHomeIn(filepath.Join(userHome, ".codex"), userHome, pass)
-}
-
-func (p *CodexListPass) DesktopQueueAvailable(src Source) bool {
-	cli := p.DesktopQueueCLI(src.home)
-	if runtime.GOOS == "windows" {
-		// The pass already checked the profile and GUI once for this home.
-		return cli != "" && rolloutUUID(src.thread)
-	}
-	return cli != "" && (codexQueueCanOpenIn(cli, src.home, p) || CodexQueueDesktopWriter(context.Background(), "", src))
+		canonical(home, userHome) == canonical(filepath.Join(userHome, ".codex"), userHome)
 }
 
 // Target the same bundle as the sender CLI even when a second app handles codex:// links.
 var OpenCodexQueueThread = func(ctx context.Context, cli string, src Source) error {
 	if runtime.GOOS == "windows" {
-		if !rolloutUUID(src.thread) || !codexQueueCanOpen(cli, src.home) || !strings.EqualFold(cli, CodexDesktopQueueCLI(src.home)) {
+		if !rolloutUUID(src.thread) || !QueueCanOpen(cli, src.home, canonicalCodexHome) || !strings.EqualFold(cli, CodexDesktopQueueCLI(src.home)) {
 			return errors.New("invalid Windows desktop queue target")
 		}
 		return OpenCodexThread(src.thread)
@@ -244,12 +228,19 @@ var OpenCodexQueueThread = func(ctx context.Context, cli string, src Source) err
 	if codexQueueLegacyOwner(ctx, "", src) {
 		return nil
 	}
-	if !codexQueueCanOpen(cli, src.home) {
+	if !QueueCanOpen(cli, src.home, canonicalCodexHome) {
 		return errors.New("no desktop owner for this Codex thread")
 	}
 	return exec.CommandContext(ctx, "/usr/bin/open", "-a", AppBundle(cli), "codex://threads/"+src.thread).Run()
 }
 
+type codexQueueAddParams struct {
+	ThreadID            string      `json:"threadId"`
+	ClientUserMessageID string      `json:"clientUserMessageId"`
+	Input               []TurnInput `json:"input"`
+}
+
+// EnqueueCodexDesktop leaves input in the App's own queue for src, through the App's bundled CLI.
 func (n *Driver) EnqueueCodexDesktop(ctx context.Context, cli string, src Source, input []TurnInput) (deliveryErr error) {
 	defer func() {
 		if deliveryErr != nil {
@@ -265,13 +256,13 @@ func (n *Driver) EnqueueCodexDesktop(ctx context.Context, cli string, src Source
 	if !rolloutUUID(src.thread) {
 		return refusal("codex_read_only", "Invalid Codex desktop thread ID", nil)
 	}
-	if n.codexDesktopQueuePaused(ctx, src) {
+	if n.chats.QueuePaused(ctx, src) {
 		return errCodexDesktopQueuePaused
 	}
-	id := n.sendTrace(ctx)
+	id := sessionexec.SendTrace(ctx)
 	if id == "" {
 		id = newUUID()
-		ctx = n.withSendTrace(ctx, id)
+		ctx = sessionexec.WithSendTrace(ctx, id)
 	}
 	cli = codexQueueThreadCLI(ctx, cli, src)
 	s, err := StartCodexStdio(ctx, cli, src.home, os.TempDir())
@@ -296,8 +287,8 @@ func (n *Driver) EnqueueCodexDesktop(ctx context.Context, cli string, src Source
 		return refusal("codex_read_only", fmt.Sprintf("Could not open the conversation in the Codex app: %v", err), nil)
 	}
 	if pending {
-		MarkSendQueued(ctx)
-		n.NoteCodexQueued(n.CodexSessionIDFor(src.home, src.thread), src.home, src.thread, id, queueSourceSQLite)
+		sessionexec.MarkQueued(ctx, false)
+		n.chats.Queued(src, id)
 		return nil
 	}
 	params := codexQueueAddParams{ThreadID: src.thread, ClientUserMessageID: id, Input: input}
@@ -310,7 +301,7 @@ func (n *Driver) EnqueueCodexDesktop(ctx context.Context, cli string, src Source
 	if err := s.call(ctx, "thread/queue/add", params, &ack); err != nil {
 		var rejected *codexError
 		if errors.As(err, &rejected) {
-			if rejected.Code == -32601 { // Method missing is a confirmed non-delivery, safe to fall back.
+			if rejected.code == -32601 { // Method missing is a confirmed non-delivery, safe to fall back.
 				s.close()
 				return n.fallbackCodexDesktopQueue(ctx, cli, src, input, err, true)
 			}
@@ -321,9 +312,9 @@ func (n *Driver) EnqueueCodexDesktop(ctx context.Context, cli string, src Source
 	if ack.QueuedSubmission.ID == "" || ack.QueuedSubmission.ClientUserMessageID != id {
 		return uncertain(errors.New("Codex returned no matching message receipt"))
 	}
-	MarkSendQueued(ctx)
-	n.NoteCodexQueued(n.CodexSessionIDFor(src.home, src.thread), src.home, src.thread, id, queueSourceSQLite)
-	n.notifyCodex()
+	sessionexec.MarkQueued(ctx, false)
+	n.chats.Queued(src, id)
+	n.chats.Changed()
 	return nil
 }
 
@@ -349,7 +340,7 @@ func (n *Driver) enqueueCodexDesktopCLI(ctx context.Context, cli string, src Sou
 	if err != nil {
 		return refusal("codex_read_only", err.Error(), nil)
 	}
-	id := n.sendTrace(ctx)
+	id := sessionexec.SendTrace(ctx)
 	var texts, images []string
 	for _, item := range input {
 		switch v := item.(type) {
@@ -375,9 +366,9 @@ func (n *Driver) enqueueCodexDesktopCLI(ctx context.Context, cli string, src Sou
 		}
 		return uncertain(err)
 	}
-	MarkSendQueued(ctx)
-	n.NoteCodexQueued(n.CodexSessionIDFor(src.home, src.thread), src.home, src.thread, id, queueSourceSQLite)
-	n.notifyCodex()
+	sessionexec.MarkQueued(ctx, false)
+	n.chats.Queued(src, id)
+	n.chats.Changed()
 	return nil
 }
 
@@ -394,215 +385,4 @@ func codexQueueLegacyOwner(ctx context.Context, cli string, src Source) bool {
 	defer c.close()
 	_, err = c.owner(src.thread)
 	return err == nil
-}
-
-// queueSourceWire mirrors the node codexqueue source discriminator for items
-// observed over the app-server wire.
-const queueSourceWire = 2
-
-// withdrawnKeep is how long a withdrawn candidate is retained for merge.
-const withdrawnKeep = 20 * time.Minute
-
-var codexNativeQueueCache = &NativeQueueCache{}
-
-// CodexNativeQueueQuery is indirected so tests can verify cache hits without spawning sqlite3.
-// It resolves QuerySQLite at call time rather than copying the nil package default at init.
-var CodexNativeQueueQuery = func(ctx context.Context, db, q string, into any) error {
-	if QuerySQLite == nil {
-		return errSeamNotWired
-	}
-	return QuerySQLite(ctx, db, q, into)
-}
-
-// CodexQueueWithdrawLooks controls transcript re-checks after a tracked queued item disappears
-// from Codex's native queue before declaring it withdrawn (#32509). Tests may shorten this.
-var CodexQueueWithdrawLooks = []time.Duration{400 * time.Millisecond, 1200 * time.Millisecond}
-
-// codexNativeQueueItems reads per-thread queued display texts from queue_*.sqlite,
-// cached by DB+WAL stamp, returning texts, client message ids and whether a DB existed.
-func codexNativeQueueItems(home string) (texts map[string][]string, clientIDs map[string][]string, hasDB bool, err error) {
-	return CodexNativeQueueItemsIn(home, nil)
-}
-
-func CodexNativeQueueItemsIn(home string, pass *CodexListPass) (texts map[string][]string, clientIDs map[string][]string, hasDB bool, err error) {
-	var db string
-	if pass != nil {
-		if names, err := pass.DirNames(home); err == nil {
-			db = PickLatestQueueDB(home, names)
-		}
-	} else {
-		db = LatestQueueDB(home)
-	}
-	return codexNativeQueueCache.ReadDB(home, db, codexAppDBRefresh, func(db string) string {
-		return db + ";" + FileStamp(db) + FileStamp(db+"-wal") + CodexSQLiteStamp()
-	}, CodexNativeQueueQuery)
-}
-
-func (n *Driver) CodexSessionIDFor(home, threadID string) string {
-	if n == nil || threadID == "" {
-		return ""
-	}
-	if r := n.codices; r != nil {
-		r.Lock()
-		defer r.Unlock()
-		for id, src := range r.Threads() {
-			if src.thread == threadID && (home == "" || src.home == home) {
-				return id
-			}
-		}
-		if home != "" {
-			return codexSourceID(home, threadID, r.LegacyHome())
-		}
-	}
-	return threadID
-}
-
-func (n *Driver) NoteCodexQueued(sessionID, home, threadID, clientID string, source int) {
-	if n == nil {
-		return
-	}
-	n.codexWithdrawals.NoteQueued(sessionID, home, threadID, clientID, source, time.Now())
-}
-
-func (n *Driver) MarkCodexQueuedConsumed(sessionID, clientID string) {
-	if n == nil || sessionID == "" || clientID == "" {
-		return
-	}
-	now := time.Now()
-	n.codexWithdrawals.MarkConsumed(sessionID, clientID, now)
-	rec, changed, matchedLine := n.echoes.markQueuedConsumed(sessionID, clientID, now)
-	if changed && !matchedLine {
-		n.notifyEcho(sessionID, clientID, rec)
-		n.notifySessionsSoon()
-	}
-}
-
-func (n *Driver) MarkCodexQueuedWithdrawn(sessionID, clientID string) bool {
-	return n.markCodexQueuedWithdrawn(sessionID, clientID, nil)
-}
-
-func (n *Driver) markCodexQueuedWithdrawn(sessionID, clientID string, commit func(time.Time) bool) bool {
-	if n == nil || sessionID == "" || clientID == "" {
-		return false
-	}
-	now := time.Now()
-	if commit != nil {
-		if n.echoMatchedLine(sessionID, clientID) {
-			n.codexWithdrawals.DropTracking(sessionID, clientID)
-			return false
-		}
-		if !commit(now) {
-			return false
-		}
-		rec, marked, matchedLine := n.echoes.markQueuedWithdrawn(sessionID, clientID, now)
-		if matchedLine {
-			n.codexWithdrawals.DropTracking(sessionID, clientID)
-			return false
-		}
-		if marked {
-			n.notifyEcho(sessionID, clientID, rec)
-		}
-		n.notifySessionsSoon()
-		return true
-	}
-	rec, marked, matchedLine := n.echoes.markQueuedWithdrawn(sessionID, clientID, now)
-	if matchedLine {
-		n.codexWithdrawals.DropTracking(sessionID, clientID)
-		return false
-	}
-	if marked {
-		n.notifyEcho(sessionID, clientID, rec)
-	}
-	changed := n.codexWithdrawals.MarkWithdrawn(sessionID, clientID, now) || marked
-	if changed {
-		n.notifySessionsSoon()
-	}
-	return changed
-}
-
-func (n *Driver) ObserveCodexQueueSnapshot(sessionID, home, threadID string, clientIDs []string, source int, authoritative bool) {
-	if n == nil || sessionID == "" {
-		return
-	}
-	cands := n.codexWithdrawals.ObserveSnapshot(sessionID, home, threadID, clientIDs, source, authoritative, time.Now(), echoWithin, n.echoes.hasExpected)
-	for _, cand := range cands {
-		go n.codexWithdrawals.VerifyDeparture(
-			cand,
-			CodexQueueWithdrawLooks,
-			n.codexQueuedItemInTranscript,
-			n.codexQueuedItemStillQueued,
-			n.echoMatchedLine,
-			func(sid, cid string, commit func(time.Time) bool) { n.markCodexQueuedWithdrawn(sid, cid, commit) },
-		)
-	}
-}
-
-func (n *Driver) echoMatchedLine(sessionID, clientID string) bool {
-	rec, ok := n.echoes.record(sessionID, clientID)
-	return ok && rec.line != ""
-}
-
-func (n *Driver) codexQueuedItemInTranscript(sessionID, clientID string) (inTranscript, alreadyWithdrawn, readable bool) {
-	fromEcho := func() (inT, withdrawn, decided bool) {
-		if rec, ok := n.echoes.record(sessionID, clientID); ok {
-			if rec.line != "" || !rec.consumed.IsZero() {
-				return true, false, true
-			}
-			if !rec.withdrawn.IsZero() {
-				return false, true, true
-			}
-		}
-		return false, false, false
-	}
-	if inT, w, ok := fromEcho(); ok {
-		return inT, w, true
-	}
-	f, err := n.file(sessionID)
-	if err != nil || f == nil || n.refresh(sessionID, f) != nil {
-		return false, false, false
-	}
-	n.echoed(sessionID, f, nil)
-	if inT, w, ok := fromEcho(); ok {
-		return inT, w, true
-	}
-	loaded, _ := f.LoadedItems()
-	for _, it := range loaded {
-		if it.ClientMsgID != "" && strings.EqualFold(it.ClientMsgID, clientID) {
-			return true, false, true
-		}
-	}
-	return false, false, true
-}
-
-func (n *Driver) codexQueuedItemStillQueued(cand Candidate) (inQueue, readable bool) {
-	if cand.Source() == queueSourceWire {
-		if c, t, err := n.codexOwner(cand.SessionID()); err == nil && c != nil && c.HasWire() && t.id != "" {
-			_, clientIDs, err := listCodexQueueSnapshot(c, t.id)
-			if err != nil {
-				return false, false
-			}
-			return ContainsClientID(clientIDs, cand.ClientMsgID()), true
-		}
-	}
-	if cand.Home() != "" && cand.ThreadID() != "" {
-		_, clientIDs, hasDB, err := codexNativeQueueItems(cand.Home())
-		if err != nil || !hasDB {
-			return false, false
-		}
-		return ContainsClientID(clientIDs[cand.ThreadID()], cand.ClientMsgID()), true
-	}
-	return false, false
-}
-
-func (n *Driver) WithdrawnQueuedIDs(sessionID string) []wireids.ClientMsgID {
-	if n == nil || sessionID == "" {
-		return nil
-	}
-	now := time.Now()
-	return n.codexWithdrawals.MergeWithdrawn(
-		sessionID,
-		n.echoes.withdrawnQueuedMap(sessionID, now, withdrawnKeep),
-		n.echoMatchedLine,
-		now,
-	)
 }

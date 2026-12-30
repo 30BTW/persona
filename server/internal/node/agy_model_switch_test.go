@@ -507,7 +507,7 @@ func TestAgyPaneUnsuffixedModelEffortSwitchAndRetention(t *testing.T) {
 		n.runtimes = newRuntimeRegistry()
 		h := n.runtimes.add(nil)
 		h.mu.Lock()
-		h.hello = runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}
+		h.acceptHello(runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent})
 		h.ready = true
 		h.mu.Unlock()
 		setTranscriptModel := func(model string) {

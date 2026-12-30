@@ -307,7 +307,7 @@ func (n *Node) codexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 			if err != nil || st.ModTime().UnixMilli() < q.Since.UnixMilli() {
 				continue
 			}
-			if meta := metaOf(home, p); meta.sub || identity.IsAssistantDir(meta.cwd) || readCodexOriginIn(p, nil).exec {
+			if meta := metaOf(home, p); meta.sub || identity.IsAssistantDir(meta.cwd) || readCodexOriginIn(p, nil).Exec() {
 				continue
 			}
 			id := n.codexPublicID(home, thread)

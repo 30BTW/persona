@@ -1,10 +1,16 @@
 package node
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -69,7 +75,7 @@ func (b *runtimeRegistry) agyConversations() map[string]agyClaim {
 	var used map[string]time.Time
 	for _, h := range b.conns {
 		h.mu.Lock()
-		if h.daemon == "" && h.hello.Runtime != agyRuntimeID && len(h.agyConversations) > 0 {
+		if h.daemon == "" && !h.runsLocked().traits().localStore && len(h.agyConversations) > 0 {
 			for i := range h.sessions {
 				s := &h.sessions[i]
 				conv := h.agyConversations[s.SessionID]
@@ -134,7 +140,7 @@ func (n *Node) agyClaimedByRuntime(s *proto.Session, claims map[string]agyClaim,
 		return false
 	}
 	owner := n.runtimes.ownerOf(s.SessionID)
-	if owner == nil || owner.isDaemon() || owner.remoteAgent() || owner.id() != agyRuntimeID {
+	if owner == nil || owner.isDaemon() || owner.remoteAgent() || !owner.traits().localStore {
 		return false
 	}
 	if claim.live {
@@ -158,4 +164,169 @@ func reparentClaimedAgy(sessions []proto.Session, claims map[string]agyClaim, ag
 		}
 	}
 	agysubagent.ReparentSessions(sessions, mapped, agyRuntimeIDs)
+}
+
+// agyRuntimeColdCallTimeout bounds node → Antigravity companion calls (session.send, /compact, session.modes) that may cold-start an agy acp worker through agy_cold_start_gate, initialize, origin attestation and loadSession.
+const agyRuntimeColdCallTimeout = 2 * time.Minute
+
+// agyRuntime is Antigravity CLI behind a connection: its companion, built-in or external (a second account with a
+// runtime id and launcher of its own), or another runtime that runs agy itself.
+type agyRuntime struct{ plainRuntime }
+
+// agyHelloFacts are what Antigravity's own runtime ids say of a connection, whichever agent it names.
+func agyHelloFacts(hello runtimeHello, here bool) runtimeTraits {
+	return runtimeTraits{localStore: hello.Runtime == agyRuntimeID, stopMarks: here && isAgyDesktopRuntimeHello(hello)}
+}
+
+// agyRuntimeOf is the agent of a hello that names Antigravity. A start naming host agy may also go to a companion of
+// another runtime id, which its hello tells by companion_source; other runtimes running agy declare none.
+func agyRuntimeOf(hello runtimeHello, facts runtimeTraits) runtimeAgent {
+	facts.coldCall, facts.readonlySandbox, facts.isolatesVisitors, facts.autoMayBypass = agyRuntimeColdCallTimeout, true, true, true
+	facts.orchestrator, facts.idleCompacts, facts.confirmsModes, facts.plansHere = true, true, true, true
+	facts.mcpAhead, facts.stopMarks, facts.sendNowUnmarks, facts.writeProfile = true, true, true, true
+	if strings.TrimSpace(hello.CompanionSource) != "" {
+		facts.companionHost = proto.HostAgy
+	}
+	return agyRuntime{plainRuntime{facts}}
+}
+
+// launcher: the companion's own launcher runs a saved profile and a managed Antigravity launcher, not a shell wrapper.
+func (agyRuntime) launcher(n *Node, name string) (string, bool) {
+	if _, wrapper := discoveredAgyWrapperEnv(name); !wrapper && (strings.HasPrefix(name, agyProfilePrefix) || n.isManagedAgyLauncher(name)) {
+		return agyAgent, true
+	}
+	return name, false
+}
+
+func (agyRuntime) modelEffort(n *Node, launcher, model, effort string) (string, string) {
+	if model == "" || effort == "" {
+		return model, effort
+	}
+	return n.agyRuntimeModelEffort(launcher, model, effort)
+}
+
+func (agyRuntime) readonlyOffer(n *Node) ([]string, bool) {
+	sandbox, err := n.agyReadonlySandbox(nil)
+	if err != nil || len(sandbox) == 0 {
+		return nil, false
+	}
+	return sandbox, true
+}
+
+// compose: the companion keeps a session's model and mode in memory only, so each message says them again.
+func (agyRuntime) compose(n *Node, h *runtimeConn, session, model string, req *agentexec.SendRequest) {
+	req.Model = model
+	if req.Mode == "" && !n.runtimeAssistant(session) {
+		req.Mode = runtimeextras.AgySendMode(n.runtimePermissionMode(h, session), n.agyRuntimeMode(session))
+	}
+}
+
+func (agyRuntime) describe(n *Node, row *proto.Session, info map[string]any) {
+	if !n.runtimeAssistant(row.SessionID) {
+		info["permission_mode"] = runtimeextras.AgyShownMode(row.PermissionMode, n.agyRuntimeMode(row.SessionID))
+	}
+	n.resolveAgyContextWindowIn(row, nil)
+	info["last_activity"] = row.UpdatedAt // a row without one just got its conversation's
+	if row.ContextTokens > 0 || row.OutputTokensValue() > 0 {
+		info["context_tokens"], info["output_tokens"] = int(row.ContextTokens), int(row.OutputTokensValue())
+		delete(info, "usage_unknown")
+	}
+	if bd := row.ContextBreakdown(); bd != nil {
+		info["context_breakdown"] = bd
+	}
+}
+
+func (agyRuntime) refusedAuto(err error) bool { return runtimeextras.IsAgyAutoModeUnavailableErr(err) }
+
+// keepsText: the machine's switch for the engine is off, or nobody has the session open (#26900).
+func (agyRuntime) keepsText(n *Node, h *runtimeConn, session string) bool {
+	return n.live.agyOff.Load() || !n.runtimes.watchedOn(h, session)
+}
+
+func (agyRuntime) callError(err error, launcher string) error {
+	return runtimeextras.NormalizeAgyPreExecError(true, err, cmp.Or(launcher, agyAgent))
+}
+
+func (agyRuntime) startOptions(ctx context.Context, n *Node, h *runtimeConn, p runtimeStartParams, session string, readonly bool, params map[string]any) (account startAccount, err error) {
+	if err := runtimeextras.ValidateRuntimeOrchestratorModel(p.Model, p.Orchestrator, refusal); err != nil {
+		return account, err
+	}
+	if orch := p.Orchestrator.Normalized(); orch != nil {
+		params["orchestrator"] = orch
+	}
+	ctx, account.session = sourceproxy.WithSessionSource(ctx, p.ModelSource, session, newUUID)
+	if err := n.limitTurnParams(ctx, h, account.session, p.Launcher, params, readonly, true); err != nil {
+		return account, err
+	}
+	sandbox, _ := params["readonly_sandbox"].([]string)
+	account.sandboxed = len(sandbox) > 0
+	if ch, ok := params["channel"].(*agyChannelSpec); ok && ch != nil {
+		account.scope = ch.Scope
+	}
+	return account, nil
+}
+
+func (agyRuntime) limitTurn(ctx context.Context, n *Node, h *runtimeConn, sid, launcher string, req *agentexec.SendRequest, forceRO, setChannel bool) (err error) {
+	enforceRO := forceRO || (sid != "" && n.isDispatchReadonly(sid))
+	if enforceRO && !n.runtimeSupportsEnforcedReadonlyForLauncher(h, launcher) {
+		return readonlyStartUnsupported()
+	}
+	ctx = n.withSessionAgySource(ctx, sid)
+	var ch *agyChannelSpec
+	if launcher != "" && (setChannel || enforceRO) {
+		if ch, err = n.agyChannelForRuntime(ctx, h, launcher); err != nil {
+			return err
+		}
+		if ch != nil && setChannel {
+			req.Channel = ch
+		}
+	}
+	if enforceRO {
+		if req.ReadonlySandbox, err = n.agyReadonlySandbox(ch); err != nil {
+			return readonlyStartUnsupported()
+		}
+		req.EnforceReadonly = true
+	}
+	req.Channel, err = runtimeextras.AgyNativeMigrateChannel(ctx, true, !setChannel || (sid != "" && n.isVisitorSession(sid)), req.Channel)
+	return err
+}
+
+// recordStart persists an explicit Antigravity mode because the companion keeps it in memory only.
+func (agyRuntime) recordStart(n *Node, h *runtimeConn, s *proto.Session, p runtimeStartParams, start acceptedStart) {
+	if s == nil || s.SessionID == "" || n.state == nil {
+		return
+	}
+	managedAgy := p.Launcher != "" && p.Launcher != agyAgent
+	src := sourceproxy.SafeIfSet(p.ModelSource)
+	if src.Role != "" {
+		src = sourceSession(src, s.SessionID)
+	}
+	if p.Resume == "" && p.PermissionMode == "" && !managedAgy && !start.dispatch && src.Role == "" && !start.hasTaskInstructions {
+		return
+	}
+	start.launcher, start.cwd, start.dispatch = cmp.Or(p.Launcher, s.Launcher, agyAgent), cmp.Or(s.Cwd, p.Cwd), start.dispatch || p.EnforceReadonly
+	if p.Resume != "" {
+		n.state.acceptAgyResume(s.SessionID, start, src)
+		return
+	}
+	mode, degraded, asked := runtimeextras.AgyStartModeDecision(start.runtime != "", p.PermissionMode, s.PermissionMode)
+	if asked {
+		s.AutoDegraded = s.AutoDegraded || degraded
+		n.setAutoDegraded(s.SessionID, degraded)
+	}
+	start.model, start.effort, start.remote = modelswitch.RuntimeStartModel(h.agent(), p.Model, s.Model, start.insteadModel, start.keepDefaultModel), cmp.Or(s.Effort, p.Effort), h.remoteAgent()
+	n.state.acceptAgyStart(s.SessionID, start, mode, asked, degraded, src, managedAgy)
+}
+
+// listed: a session whose turn was cut sends its queue once the companion lists it again.
+func (agyRuntime) listed(n *Node, h *runtimeConn, l []proto.Session) {
+	if h.isDaemon() {
+		return
+	}
+	owned := slices.DeleteFunc(slices.Clone(l), func(s proto.Session) bool { return n.runtimes.ownerOf(s.SessionID) != h })
+	n.agyResume.Observe(h.serial, owned, n.stopCause, func(id string) error {
+		p, _ := json.Marshal(map[string]any{"session_id": id, "source": "agy_resume_observe", "reason": "resume_queued"})
+		_, e, _ := n.runtimeHandle(context.Background(), h, "session.queue.send_now", p)
+		return e
+	})
 }

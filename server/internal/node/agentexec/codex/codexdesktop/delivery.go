@@ -20,11 +20,6 @@ func Refusal(code, message string) error {
 	return &rpc.Error{Code: code, Message: message, Data: data}
 }
 
-// CodedError is a plain coded RPC error without a delivery marker.
-func CodedError(code, message string) *rpc.Error {
-	return &rpc.Error{Code: code, Message: message}
-}
-
 // AsRPCError returns the *rpc.Error in err, if any.
 func AsRPCError(err error) *rpc.Error {
 	var re *rpc.Error

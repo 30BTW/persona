@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -59,7 +60,7 @@ func TestSuggestionAfterATurn(t *testing.T) {
 		t.Fatalf("working: %q", s)
 	}
 	n.suggests.Set("s2", "Run the tests", nil)
-	for route, want := range map[string]string{codexRouteTerminal: "", codexRouteAppServer: "Run the tests"} {
+	for route, want := range map[string]string{codexdaemon.RouteTerminal: "", codexdaemon.RouteAppServer: "Run the tests"} {
 		r := &listedPane{listedPanes: &listedPanes{n: n}, id: "s2", a: host.Agent{Agent: "codex", PaneID: "w1:p2"}, s: proto.Session{Status: proto.StatusDone, CodexRoute: route}}
 		if n.cli("codex").live(r).settled(); r.s.Suggestion != want {
 			t.Fatalf("codex on %s: %q", route, r.s.Suggestion)

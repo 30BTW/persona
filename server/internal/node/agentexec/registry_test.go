@@ -36,8 +36,8 @@ func TestRegistryComposesCapabilitiesWithoutReplacingThem(t *testing.T) {
 	if err := r.ModelInvokers.Register(key, invoker{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.Starters.Lookup(key); ok {
-		t.Fatal("model capabilities must not imply session support")
+	if _, ok := r.UsageReaders.Lookup(key); ok {
+		t.Fatal("model capabilities must not imply usage support")
 	}
 	c, ok := r.ModelCatalogs.Lookup(key)
 	if !ok {

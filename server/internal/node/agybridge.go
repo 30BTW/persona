@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
 
@@ -809,6 +811,85 @@ func (rh *RuntimeHost) outdatedExternalAgy(hello runtimeHello) bool {
 		return false
 	}
 	rh.logger.Printf("agy runtime: preempting outdated external companion (hash %s) with builtin %s", hello.CompanionHash, builtinHash)
+	return true
+}
+
+// admit verifies the companion this node started, refuses an outdated external one (or only lets it fetch its update),
+// and has any other external one take over. What it verified stays with the connection until its next hello.
+func (b *agyBridge) admit(ctx context.Context, rh *RuntimeHost, h *runtimeConn, hello runtimeHello) (a companionAdmission, err error) {
+	builtin := false
+	a.registered = func() []string {
+		if builtin {
+			rh.noteAgyHello(hello.Instance)
+		}
+		local := !builtin && rh.localAgyAccount(h, hello)
+		h.mu.Lock()
+		h.builtinAgy, h.localAgy = builtin, local
+		h.mu.Unlock()
+		return nil
+	}
+	if h.isDaemon() || hello.Runtime != agyRuntimeID {
+		return a, nil
+	}
+	instance := rh.builtinAgyInstance()
+	builtin = instance != "" && hello.Instance == instance && h.startedAs(rh.builtinAgyPID())
+	if builtin {
+		a.replaces = func(old *runtimeConn, _ runtimeHello) bool {
+			old.mu.Lock()
+			previous := old.hello
+			old.mu.Unlock()
+			return previous.Instance != instance && !old.isDaemon() && rh.outdatedExternalAgy(previous)
+		}
+		return a, nil
+	}
+	if rh.autoCompanions || instance != "" {
+		if builtinHash := builtinAgyPackageHash(); runtimeextras.IsOutdatedExternalAgy(hello.CompanionHash, builtinHash) {
+			if hello.Package != nil && runtimeextras.CanSelfUpdateExternalAgy(hello.Package.Name, hello.Package.Hash, builtinHash, agyPackage) && h.grantUpdateOnly(hello) {
+				runtimeextras.LogRuntime(rh.logger.Printf, "update_only_accept", hello.Runtime, h.serial, hello.CompanionHash, nil)
+				a.updateOnly = true
+				return a, nil
+			}
+			runtimeextras.LogRuntime(rh.logger.Printf, "preempt_outdated", hello.Runtime, h.serial, hello.CompanionHash, nil)
+			return a, &rpc.Error{Code: "runtime_conflict", Message: "outdated external agy companion; builtin takes precedence"}
+		}
+	}
+	if instance != "" && hello.Instance != instance {
+		a.replaces = replacesInstance(instance)
+		err = a.takeOver(ctx, "agy", &b.takeover, func() (*runtimeConn, bool) { return rh.agyPeers(instance) }, cmp.Or(b.yieldGrace, agyYieldGrace), (*runtimeConn).waitAgyIdle)
+		a.yielded = nil // it has the same runtime id: registering h ends it
+	}
+	return a, err
+}
+
+// builtinCompanionLocked is the one word on whether h is the companion this node started, on which a guest's isolation,
+// an Inbox conversation and model.run rest: admit verified it, for this runtime id and on the socket. Callers hold h.mu.
+func (h *runtimeConn) builtinCompanionLocked() bool {
+	return h != nil && h.builtinAgy && h.daemon == "" && h.hello.Runtime == agyRuntimeID
+}
+
+// grantUpdateOnly lets a connection that is not registered yet fetch the update of hello's package.
+func (h *runtimeConn) grantUpdateOnly(hello runtimeHello) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ready {
+		return false
+	}
+	h.updateOnly, h.updatePackage, h.updateRuntime = true, hello.Package.Name, hello.Runtime
+	return true
+}
+
+func (b *agyBridge) joined(rh *RuntimeHost, h *runtimeConn, hello runtimeHello) {
+	b.left(rh, h)
+	if r, ok := rh.current().(interface{ rememberAgyRoot(string) }); ok && !h.isDaemon() && !hello.Caps.RemoteAgent && hello.DataDir != "" && h.agent() == agyAgent {
+		r.rememberAgyRoot(hello.DataDir)
+	}
+}
+
+func (b *agyBridge) left(rh *RuntimeHost, h *runtimeConn) bool {
+	if h.id() != agyRuntimeID {
+		return false
+	}
+	rh.wakeAgyBridge()
 	return true
 }
 

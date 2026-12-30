@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -60,7 +61,7 @@ func TestCodexPaneKeepsItsRowUnderATitleTheIndexDoesNotName(t *testing.T) {
 				t.Fatalf("%d rows for the pane's thread, want 1: %+v", len(rows), rows)
 			}
 			s := rows[0]
-			if s.PaneID != "w4:p1" || s.TabID != "w4:t1" || s.SourceKind != "" || s.CodexRoute != codexRouteAppServer {
+			if s.PaneID != "w4:p1" || s.TabID != "w4:t1" || s.SourceKind != "" || s.CodexRoute != codexdaemon.RouteAppServer {
 				t.Errorf("the pane's thread is listed with pane %q, tab %q, source %q, route %q; want its pane's row on the app-server route",
 					s.PaneID, s.TabID, s.SourceKind, s.CodexRoute)
 			}
@@ -233,7 +234,7 @@ func TestCodexPaneOfARenamedJoinedThreadKeepsItsRow(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("%d rows for the pane's thread, want 1: %+v", len(rows), rows)
 	}
-	if s := rows[0]; s.PaneID != "w4:p1" || s.SourceKind != "" || s.CodexRoute != codexRouteAppServer ||
+	if s := rows[0]; s.PaneID != "w4:p1" || s.SourceKind != "" || s.CodexRoute != codexdaemon.RouteAppServer ||
 		s.Capabilities == nil || !s.Capabilities.Terminal {
 		t.Errorf("the pane's thread: pane %q, source %q, route %q, capabilities %+v; want its pane's row with a terminal",
 			s.PaneID, s.SourceKind, s.CodexRoute, s.Capabilities)

@@ -56,6 +56,7 @@ func TestAgyRuntimeBackgroundWaitingFromQuietShell(t *testing.T) {
 	}
 	h := n.runtimes.add(nil)
 	h.ready, h.hello.Runtime, h.pid = true, agyRuntimeID, 100
+	saidHello(h)
 	s := proto.Session{SessionID: agyAgent + "-" + agyTestID, Status: proto.StatusDone,
 		Background: []proto.BackgroundTask{
 			{ID: agyTestID + "/task-1", Kind: "shell", StartedAt: at},
@@ -142,7 +143,7 @@ func TestAgyBackgroundSessionListMerge(t *testing.T) {
 	const sid = "agy-" + agyTestID
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 	runtimeHost := &RuntimeHost{reg: n.runtimes}
 	setRuntimeRow := func(status, backgroundField string) {
 		t.Helper()
@@ -200,7 +201,7 @@ func TestAgyPaneKeepsCompanionBackgroundAfterRewind(t *testing.T) {
 	seedAgents(t, n, herdr, agyTestAgent(agyTestPane, home, agyTestID))
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 
 	companion := proto.Session{SessionID: agyAgent + "-" + agyTestID, Status: proto.StatusIdle, Cwd: home}
 	companion.Background = []proto.BackgroundTask{{ID: kept, Kind: "monitor", StartedAt: now}}

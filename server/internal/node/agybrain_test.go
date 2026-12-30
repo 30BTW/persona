@@ -29,7 +29,7 @@ func agyTerminalNode(t *testing.T) (*Node, string) {
 	row := "agy-" + agyTestID
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil)
-	companion.ready, companion.hello.Runtime = true, agyAgent
+	readyAs(companion, agyAgent, "")
 	n.runtimes.setSessions(companion, []proto.Session{{SessionID: row, Agent: agyAgent, Status: proto.StatusIdle}})
 	return n, row
 }

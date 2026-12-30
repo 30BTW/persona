@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -225,6 +227,32 @@ func TestCodexDaemonHealingRefusesActiveTurns(t *testing.T) {
 				t.Fatalf("restart calls = %d, want %d", calls, want)
 			}
 		})
+	}
+}
+
+// A session registered while the connections are looked at counts: its hook names neither a home nor a transcript, so
+// only the registry says that the turn it reports runs here.
+func TestCodexDaemonIdleSeesASessionRegisteredMeanwhile(t *testing.T) {
+	n, home := danglingCodexNode(t)
+	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
+	c := &codexRemote{spec: proto.CodexServer{Home: home}}
+	n.codices.remotes["one"] = c
+	c.mu.Lock() // the look at the connections waits here
+	active := make(chan bool, 1)
+	go func() { active <- n.codexHomeHasActiveTurn(home) }()
+	buf := make([]byte, 1<<20)
+	waitFor(t, "the look at the connection", func() bool {
+		return slices.ContainsFunc(strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n"), func(g string) bool {
+			return strings.Contains(g, "(*codexRemote).activity") && strings.Contains(g, "sync.(*Mutex).Lock")
+		})
+	})
+	id := n.registerCodex(home, remoteRaw, "")
+	n.mu.Lock()
+	n.codexHooks = map[string]codexHookState{id: {Report: codexhooks.Report{At: time.Now(), Event: codexhooks.EventSubagentStart}, status: proto.StatusWorking}}
+	n.mu.Unlock()
+	c.mu.Unlock()
+	if !<-active {
+		t.Fatal("the home counts as idle while a turn runs in it")
 	}
 }
 

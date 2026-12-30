@@ -318,7 +318,7 @@ func TestClearSegmentTurnAgyAndLocalIdleVsActive(t *testing.T) {
 
 		n.runtimes = newRuntimeRegistry()
 		h := n.runtimes.add(nil)
-		h.ready, h.hello.Runtime = true, runtimeID
+		readyAs(h, runtimeID, "")
 		row.SessionID = agySession
 		if runtimeID == agyRuntimeID {
 			row.Agent = agyAgent

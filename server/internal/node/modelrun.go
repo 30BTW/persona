@@ -145,7 +145,7 @@ func (n *Node) isBuiltinAgyRuntime(h *runtimeConn) bool {
 		return false
 	}
 	h.mu.Lock()
-	builtin := h.ready && h.daemon == "" && h.builtinAgy && h.hello.Runtime == agyRuntimeID
+	builtin := h.ready && h.builtinCompanionLocked()
 	inst := h.hello.Instance
 	h.mu.Unlock()
 	if !builtin {

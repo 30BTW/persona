@@ -163,7 +163,8 @@ func TestSessionsListMarksIncompleteWhileReadyRuntimeHasNotListed(t *testing.T) 
 		c1, c2 := net.Pipe()
 		t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
 		rc := n.runtimes.add(rpc.New("node", c2))
-		rc.ready, rc.hello = true, h
+		rc.ready = true
+		rc.acceptHello(h)
 		return rc
 	}
 	conn := addRuntime(runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent, Name: "Antigravity"})

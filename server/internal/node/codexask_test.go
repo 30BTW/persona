@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -553,14 +554,14 @@ func TestCodexCardsOfJoinedThreads(t *testing.T) {
 	if len(f.trace("pane.read")) != 0 {
 		t.Errorf("a joined thread's screen was read: %v", f.trace("pane.read"))
 	}
-	if route, _ := n.codexRoute(cxID); route != codexRouteAppServer {
+	if route, _ := n.codexRoute(cxID); route != codexdaemon.RouteAppServer {
 		t.Errorf("route %q", route)
 	}
 	remote.threads[cxID] = remoteThread{id: cxID, publicID: cxID}
 	if cards := n.codexCardsNow(context.Background(), ""); len(cards) != 2 {
 		t.Errorf("seen on an app-server but not joined: %+v", cards)
 	}
-	if route, note := n.codexRoute(cxID); route != codexRouteTerminal || note == "" {
+	if route, note := n.codexRoute(cxID); route != codexdaemon.RouteTerminal || note == "" {
 		t.Errorf("route %q %q", route, note)
 	}
 }
@@ -601,10 +602,9 @@ func TestCodexSyncListsSameIDReplacementWithoutAnEmptySync(t *testing.T) {
 // A card handed back to the computer stays off the phone while Codex asks it, and the same approval asked again
 // later is a new card (#3766: the hand-back used to keep it off the phone until the node restarted).
 func TestCodexDismissedApprovalComesBack(t *testing.T) {
-	old := codexHold
-	codexHold = 150 * time.Millisecond
-	t.Cleanup(func() { codexHold = old })
+	const hold = 150 * time.Millisecond
 	n, f, _ := codexNode(t, proto.StatusBlocked)
+	n.cx.holdFor = hold
 	approval := screenFixture(t, "codex-0.163.0-exec-approval-120.txt")
 	f.setScreen(cxPane, approval)
 	id := onlyCard(t, n).ix.ID
@@ -617,7 +617,7 @@ func TestCodexDismissedApprovalComesBack(t *testing.T) {
 	}
 
 	// Still asked on the computer for well past codexHold: each sync sees it again, so it stays the computer's.
-	for end := time.Now().Add(4 * codexHold); time.Now().Before(end); time.Sleep(codexHold / 5) {
+	for end := time.Now().Add(4 * hold); time.Now().Before(end); time.Sleep(hold / 5) {
 		n.syncCodexCards(context.Background())
 		if n.cx.sent != "" {
 			t.Fatalf("still asked on the computer but listed: %q", n.cx.sent)

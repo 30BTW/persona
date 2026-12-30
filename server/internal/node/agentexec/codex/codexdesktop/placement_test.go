@@ -69,24 +69,6 @@ func TestFolderIndexMatchesTrailingSlashAndUncleanedPaths(t *testing.T) {
 	}
 }
 
-func TestVerifyEditEntriesBoundsChecksTarget(t *testing.T) {
-	t.Parallel()
-
-	// Empty queue + target 0 must return changed=true rather than panicking.
-	if changed, unsupported := VerifyEditEntries(nil, nil, 0); !changed || unsupported {
-		t.Fatalf("VerifyEditEntries(nil, nil, 0) = (%v, %v), want (true, false)", changed, unsupported)
-	}
-	entries := []QueueItem{{id: "id-1", input: []queueInput{{Type: "text", Text: "hello"}}}}
-	for _, bad := range []int{-1, 1, 99} {
-		if changed, unsupported := VerifyEditEntries(entries, []string{"hello"}, bad); !changed || unsupported {
-			t.Fatalf("VerifyEditEntries(target=%d) = (%v, %v), want (true, false)", bad, changed, unsupported)
-		}
-	}
-	if got := RemainingEditTexts([]string{"a", "b"}, []int{-1, 1, 5}); len(got) != 1 || got[0] != "b" {
-		t.Fatalf("RemainingEditTexts out-of-range keep = %v, want [b]", got)
-	}
-}
-
 func TestRapidMatchProjectIsDeterministicAcrossCalls(t *testing.T) {
 	t.Parallel()
 

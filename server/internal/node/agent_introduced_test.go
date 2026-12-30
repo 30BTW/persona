@@ -39,7 +39,7 @@ func TestAgentIntroducedDetectorsAndCodexStartedAt(t *testing.T) {
 	if !s.AgentIntroduced() || s.IsSubagent || s.StartedAt().IsZero() {
 		t.Fatalf("codex: intro=%v sub=%v started=%v", s.AgentIntroduced(), s.IsSubagent, s.StartedAt())
 	}
-	if !(codexAppThread{Source: "vscode", ThreadSource: "agent_created_thread"}).origin().agentCreated || !(codexAppThread{Source: "cli", Originator: "codex_exec"}).origin().exec || (codexAppThread{Source: "vscode", ThreadSource: "user"}).origin().agentCreated {
+	if !(codexAppThread{Source: "vscode", ThreadSource: "agent_created_thread"}).origin().AgentCreated() || !(codexAppThread{Source: "cli", Originator: "codex_exec"}).origin().Exec() || (codexAppThread{Source: "vscode", ThreadSource: "user"}).origin().AgentCreated() {
 		t.Fatal("codexAppThread.origin mismatch")
 	}
 	for _, tc := range []struct {

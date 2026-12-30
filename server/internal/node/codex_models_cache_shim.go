@@ -7,6 +7,7 @@ import (
 	"os/exec"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
@@ -78,7 +79,7 @@ func (n *Node) codexAppLauncherModels(ctx context.Context, refresh bool) (proto.
 		}
 		res.LocalDefault = codexmodel.LocalDefault(home, res.Models)
 	}
-	if !codexDesktopBusAvailable(home) {
+	if !codexdesktop.CodexDesktopBusAvailable(home) {
 		res.Locked = codexAppModelLocked
 	}
 	return res, nil

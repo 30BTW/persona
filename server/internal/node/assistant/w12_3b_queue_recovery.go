@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
@@ -178,15 +179,18 @@ func QueueCall(call func(context.Context, string, any, any) error) CodexQueueCal
 	}
 }
 
-func RememberCodexQueue[R any](ctx context.Context, cache *codexqueue.WireCache[R], r *QueueRecovery, call CodexQueueCallFunc, thread string) {
+// RememberCodexQueue keeps what the app-server's queue of thread holds now under the conversation's own id: two Codex homes
+// may hold a thread of one id.
+func RememberCodexQueue[R any](ctx context.Context, cache *codexqueue.WireCache[R], r *QueueRecovery, call CodexQueueCallFunc, session agentexec.SessionID, thread string) {
 	texts, _, revision, err := r.snapshot(ctx, call, thread)
 	if err == nil {
-		cache.RememberRevision(thread, texts, revision, time.Now())
+		cache.RememberRevision(string(session), texts, revision, time.Now())
 	}
 }
 
-func RefreshCodexQueue[R any](cache *codexqueue.WireCache[R], remote R, thread string, read func(R) (*QueueRecovery, CodexQueueCallFunc), notify func()) {
-	cache.RefreshRevision(thread, remote, func(remote R, thread string) ([]string, []string, string, error) {
+// RefreshCodexQueue reads the queue again for the same cache entry, in the background.
+func RefreshCodexQueue[R any](cache *codexqueue.WireCache[R], remote R, session agentexec.SessionID, thread string, read func(R) (*QueueRecovery, CodexQueueCallFunc), notify func()) {
+	cache.RefreshRevision(string(session), remote, func(remote R, _ string) ([]string, []string, string, error) {
 		r, call := read(remote)
 		defer r.Begin()()
 		return r.snapshot(context.Background(), call, thread)

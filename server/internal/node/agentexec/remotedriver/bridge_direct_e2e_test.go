@@ -376,10 +376,7 @@ func TestDirectDriverBridgeLifecycleE2E(t *testing.T) {
 	if !ok || desc.Presentation.DisplayName != "E2E Direct Driver" {
 		t.Fatalf("descriptor not visible with display name: ok=%v desc=%+v", ok, desc.Presentation)
 	}
-	sender, ok := reg.Senders.Lookup(key)
-	if !ok {
-		t.Fatal("sender table missing bridged driver")
-	}
+	sender := att1.reg.Driver()
 
 	ctx := context.Background()
 	status, err := sender.Send(ctx, e2eBinding(), e2eMessage("hello over relay"))
@@ -411,10 +408,7 @@ func TestDirectDriverBridgeLifecycleE2E(t *testing.T) {
 	if keys[0] != att2.key {
 		t.Fatalf("reconnect key = %v, want %v", keys[0], att2.key)
 	}
-	sender2, ok := reg.Senders.Lookup(att2.key)
-	if !ok {
-		t.Fatal("sender missing after reconnect")
-	}
+	sender2 := att2.reg.Driver()
 	if status, err := sender2.Send(ctx, e2eBinding(), e2eMessage("again")); err != nil || status.Outcome != agentexec.SendDelivered {
 		t.Fatalf("reconnect Send = %+v, %v", status, err)
 	}
@@ -445,10 +439,7 @@ func TestDirectDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 	att1 := node.waitAttach(t)
 	key := att1.key
 	waitDescriptorKeys(t, reg, 1)
-	sender1, ok := reg.Senders.Lookup(key)
-	if !ok {
-		t.Fatal("sender missing on first connect")
-	}
+	sender1 := att1.reg.Driver()
 
 	// Close the old runtime; the node peer ends but its cleanup blocks at the
 	// gate before DetachPeer, modelling a delayed late leave.
@@ -466,9 +457,6 @@ func TestDirectDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 		t.Fatalf("reconnect key changed: %v vs %v", att2.key, key)
 	}
 	waitDescriptorKeys(t, reg, 1)
-	if _, ok := reg.Senders.Lookup(key); !ok {
-		t.Fatal("new sender missing before stale leave")
-	}
 	ctx := context.Background()
 	if _, err := sender1.Send(ctx, e2eBinding(), e2eMessage("old driver still wired")); !errors.Is(err, rpc.ErrClosed) {
 		t.Fatalf("old driver call after close err = %v, want the closed connection's", err)
@@ -480,10 +468,7 @@ func TestDirectDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 
 	// The new generation survives the stale revoke.
 	waitDescriptorKeys(t, reg, 1)
-	sender2, ok := reg.Senders.Lookup(key)
-	if !ok {
-		t.Fatal("new sender removed by stale late leave")
-	}
+	sender2 := att2.reg.Driver()
 	if status, err := sender2.Send(ctx, e2eBinding(), e2eMessage("new driver serves")); err != nil || status.Outcome != agentexec.SendDelivered {
 		t.Fatalf("new driver Send after stale leave = %+v, %v", status, err)
 	}
@@ -543,10 +528,7 @@ func TestDirectDriverSPIFeatureHandshakeE2E(t *testing.T) {
 
 	att := node.waitAttach(t)
 	waitDescriptorKeys(t, reg, 1)
-	sender, ok := reg.Senders.Lookup(att.key)
-	if !ok {
-		t.Fatal("sender missing after driver_spi handshake")
-	}
+	sender := att.reg.Driver()
 	ctx := context.Background()
 	if status, err := sender.Send(ctx, e2eBinding(), e2eMessage("spi handshake")); err != nil || status.Outcome != agentexec.SendDelivered {
 		t.Fatalf("Send after driver_spi handshake = %+v, %v", status, err)
@@ -630,11 +612,7 @@ func TestDirectDriverDescriptorChangedE2E(t *testing.T) {
 	if att.reg.Driver() != driverBefore {
 		t.Fatal("Driver instance replaced by descriptor hot update")
 	}
-	sender, ok := reg.Senders.Lookup(key)
-	if !ok {
-		t.Fatal("sender missing after descriptor hot update")
-	}
-	status, err := sender.Send(context.Background(), e2eBinding(), e2eMessage("post-hot-reload"))
+	status, err := driverBefore.Send(context.Background(), e2eBinding(), e2eMessage("post-hot-reload"))
 	if err != nil || status.Outcome != agentexec.SendDelivered {
 		t.Fatalf("Send after hot reload = %+v, %v", status, err)
 	}

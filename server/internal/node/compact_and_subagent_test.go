@@ -460,6 +460,7 @@ func TestAgyDesktopA2ACallerVerification(t *testing.T) {
 	hDesk := setRuntimeConnPID(t, n, "desktop-agy", 4000)
 	hDesk.mu.Lock()
 	hDesk.daemon = "remote-daemon"
+	saidHello(hDesk)
 	hDesk.mu.Unlock()
 	if got := n.a2aAgentCallerOf(5201, parent, sockRequest{Kind: "cli.call", Name: "a2a_sessions"}, ""); got != "" {
 		t.Fatalf("remote daemon desktop-agy vouched for local process as %q", got)

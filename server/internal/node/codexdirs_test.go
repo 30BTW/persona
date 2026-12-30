@@ -82,14 +82,6 @@ func TestCodexDirsBlockedSkipsDiscoveryHooksSQLiteAndListing(t *testing.T) {
 	workThread := "22222222-2222-4222-8222-222222222222"
 	ephemeralRollout, workRollout := codexapptest.SeedDirectoryScan(t, defaultCodex, ephemeral, workCodex, ephemeralThread, workThread)
 
-	origQuery := codexNativeQueueQuery
-	var sqliteQueried []string
-	codexNativeQueueQuery = func(_ context.Context, db, _ string, _ any) error {
-		sqliteQueried = append(sqliteQueried, db)
-		return nil
-	}
-	t.Cleanup(func() { codexNativeQueueQuery = origQuery })
-
 	n, err := New("test")
 	if err != nil {
 		t.Fatal(err)
@@ -164,10 +156,8 @@ func TestCodexDirsBlockedSkipsDiscoveryHooksSQLiteAndListing(t *testing.T) {
 	if len(rows) != 1 || rows[0].SessionID != workID {
 		t.Fatalf("codexSessions = %+v, want only %q", rows, workID)
 	}
-	for _, db := range sqliteQueried {
-		if filepath.Dir(db) == canonEphemeral {
-			t.Fatalf("codexNativeQueue queried sqlite inside blocked home: %s", db)
-		}
+	if codexNativeQueueCache.Has(ephemeral) || codexNativeQueueCache.Has(canonEphemeral) {
+		t.Fatal("read the queue inside a blocked home")
 	}
 
 	// 5. listCodexDirs reports default (never blocked), unblocked work home, and blocked running ephemeral home (Sessions: 0).

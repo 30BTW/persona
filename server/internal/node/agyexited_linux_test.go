@@ -67,7 +67,7 @@ func TestAgyExitedConversationsListOffline(t *testing.T) {
 	}
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 	(&RuntimeHost{reg: n.runtimes}).event(h, "runtime.sessions", json.RawMessage(`{"sessions":[`+strings.Join(rows, ",")+`]}`))
 
 	listed := listed(t, n)
@@ -111,7 +111,7 @@ func TestAgyExternalBackgroundAfterCLIExit(t *testing.T) {
 
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 	background, err := json.Marshal(meta.background.Running())
 	if err != nil {
 		t.Fatal(err)

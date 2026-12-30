@@ -63,6 +63,7 @@ func TestAgyDesktopEnrichCwdAndTitle(t *testing.T) {
 	rt := n.runtimes.add(nil)
 	rt.ready = true
 	rt.hello.Runtime, rt.hello.Agent, rt.hello.Name = agyDesktopRuntimeID, agyDesktopRuntimeID, panebind.StandInTitle
+	saidHello(rt)
 
 	now := time.Now().UTC()
 	// Place subID BEFORE rootID to verify parent cwd inheritance works regardless of list order.
@@ -151,8 +152,8 @@ func TestAgyDesktopScopedNodeDoesNotFallbackToHome(t *testing.T) {
 	n.runtimes = newRuntimeRegistry()
 	rt := n.runtimes.add(nil)
 	rt.ready = true
-	rt.hello.Runtime = agyDesktopRuntimeID
-	rt.hello.Agent = agyDesktopRuntimeID
+	rt.hello.Runtime, rt.hello.Agent = agyDesktopRuntimeID, agyDesktopRuntimeID
+	saidHello(rt)
 	rt.hello.Name = panebind.StandInTitle
 
 	n.runtimes.setSessions(rt, normalizeRuntimeSessions(rt, []proto.Session{{
@@ -202,8 +203,8 @@ func TestAgyDesktopEnrichReadsAntigravityIDERoot(t *testing.T) {
 	n.runtimes = newRuntimeRegistry()
 	rt := n.runtimes.add(nil)
 	rt.ready = true
-	rt.hello.Runtime = agyDesktopRuntimeID
-	rt.hello.Agent = agyDesktopRuntimeID
+	rt.hello.Runtime, rt.hello.Agent = agyDesktopRuntimeID, agyDesktopRuntimeID
+	saidHello(rt)
 	rt.hello.Name = panebind.StandInTitle
 
 	n.runtimes.setSessions(rt, normalizeRuntimeSessions(rt, []proto.Session{

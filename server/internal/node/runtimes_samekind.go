@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentdesc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,14 +47,14 @@ func (n *Node) runtimeOfIn(ctx context.Context, name string) *runtimeConn {
 	if assistantLauncherPurpose(ctx) {
 		return n.assistantRuntime(name)
 	}
-	if name == agyAgent && n.startKind(ctx) == agyAgent {
+	if name == n.startKind(ctx) && companionAgent(name) {
 		runtimes := n.runtimes
 		if runtimes == nil {
 			return nil
 		}
 		runtimes.mu.Lock()
 		defer runtimes.mu.Unlock()
-		return runtimes.byRuntime(agyAgent)
+		return runtimes.byRuntime(name)
 	}
 	if h := n.exclusiveRuntime(ctx); h != nil {
 		if _, own := h.launcherNamed(name); own {
@@ -61,6 +62,13 @@ func (n *Node) runtimeOfIn(ctx context.Context, name string) *runtimeConn {
 		}
 	}
 	return n.runtimeOf(name)
+}
+
+// companionAgent: the node runs agent beside its terminal CLI, in a companion whose runtime id and start host are the
+// agent's name. Only a built-in agent has one: what a runtime says of itself does not count.
+func companionAgent(agent string) bool {
+	d, ok := agentdesc.DescriptorForFamily(agent)
+	return ok && string(d.Identity.Family) == agent && d.Dispatch.Companion
 }
 
 // agyRuntimeConnected: a start naming host agy has a companion to go to (runtimeOfIn's), a connected agy runtime.
@@ -103,7 +111,7 @@ func (n *Node) startRuntimeIn(ctx context.Context, name string) (*runtimeConn, s
 		}
 	}
 	h, model := n.startRuntime(name)
-	if n.startKind(ctx) == proto.HostAgy && h != nil && h.id() != agyRuntimeID && !h.agyCompanion() {
+	if kind := n.startKind(ctx); companionAgent(kind) && h != nil && h.id() != kind && h.traits().companionHost != kind {
 		return nil, ""
 	}
 	return h, model
@@ -118,9 +126,8 @@ func (n *Node) usesAgyPane(ctx context.Context, name, agentType string) bool {
 	if strings.HasPrefix(name, agyProfilePrefix) {
 		return false
 	}
-	kind := n.startKind(ctx)
-	if assistantLauncherPurpose(ctx) || (kind != proto.EngineHerdr && kind != proto.EngineHerdrCore) ||
-		n.agentKindOf(name, agentType) != agyAgent {
+	kind, agent := n.startKind(ctx), n.agentKindOf(name, agentType)
+	if assistantLauncherPurpose(ctx) || (kind != proto.EngineHerdr && kind != proto.EngineHerdrCore) || !companionAgent(agent) {
 		return false
 	}
 	if host, _ := ctx.Value(startHostKey{}).(string); host != "" {
@@ -133,11 +140,11 @@ func (n *Node) usesAgyPane(ctx context.Context, name, agentType string) bool {
 	if slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == name }) {
 		return true
 	}
-	if h := n.runtimeOf(name); h != nil && h.id() != agyAgent {
+	if h := n.runtimeOf(name); h != nil && h.id() != agent {
 		return false
 	}
 	return slices.ContainsFunc(list, func(l proto.Launcher) bool {
-		return l.Name == agyAgent && l.Agent == agyAgent
+		return l.Name == agent && l.Agent == agent
 	})
 }
 

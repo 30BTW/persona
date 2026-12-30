@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 )
 
 // Codex started from the phone (docs/integrations/codex.md "Starting from the phone"), the way session.start does it, against real Codex in the
@@ -156,9 +157,9 @@ func liveStartRound(t *testing.T, n *Node, c *herdr.Client, work, launcher, vari
 		return fmt.Errorf("%d sessions for the new pane", count)
 	}
 	// Its route: the app-server for a Codex on it, else the terminal and why.
-	wantRoute := codexRouteTerminal
+	wantRoute := codexdaemon.RouteTerminal
 	if variant == "daemon" {
-		wantRoute = codexRouteAppServer
+		wantRoute = codexdaemon.RouteAppServer
 	}
 	if err := lc.until(30*time.Second, "route "+wantRoute, func() bool { route, _ := n.codexRoute(s.SessionID); return route == wantRoute }); err != nil {
 		route, note := n.codexRoute(s.SessionID)

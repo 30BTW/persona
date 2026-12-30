@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexclaims"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -49,14 +49,137 @@ func RuntimeSocketPath() string {
 // runtimeCallTimeout bounds one node → runtime call; a history page of a long session is the slow one.
 var runtimeCallTimeout = 30 * time.Second
 
-// agyRuntimeColdCallTimeout bounds node → Antigravity companion calls (session.send, /compact, session.modes) that may cold-start an agy acp worker through agy_cold_start_gate, initialize, origin attestation and loadSession.
-var agyRuntimeColdCallTimeout = 2 * time.Minute
-
+// runtimeSendCallTimeout bounds a call to h that may have to start the session's agent first.
 func runtimeSendCallTimeout(h *runtimeConn) time.Duration {
-	if h != nil && h.agent() == agyAgent {
-		return agyRuntimeColdCallTimeout
+	return cmp.Or(h.traits().coldCall, runtimeCallTimeout)
+}
+
+// runtimeAgent is what the agent behind a connection does otherwise than the runtime protocol says. The connection's
+// hello settles it (runtimeConn.runs), so a call on the connection asks this and never which agent it is.
+type runtimeAgent interface {
+	traits() runtimeTraits
+	// launcher is the launcher of the connection's own that runs one it does not offer; false when none does.
+	launcher(n *Node, name string) (string, bool)
+	// modelEffort is the model and effort the agent takes for the ones picked.
+	modelEffort(n *Node, launcher, model, effort string) (string, string)
+	// readonlyOffer is the sandbox the hello reply hands over for read-only sessions; false when there can be none.
+	readonlyOffer(n *Node) ([]string, bool)
+	// startOptions adds to session.start's params what the agent takes beside the protocol's own, for session (or the one
+	// the start names or continues).
+	startOptions(ctx context.Context, n *Node, h *runtimeConn, p runtimeStartParams, session string, readonly bool, params map[string]any) (startAccount, error)
+	// recordStart keeps what the agent itself forgets of a session it started.
+	recordStart(n *Node, h *runtimeConn, s *proto.Session, p runtimeStartParams, start acceptedStart)
+	// limitTurn adds to req the account a session runs on and what keeps it from writing.
+	limitTurn(ctx context.Context, n *Node, h *runtimeConn, session, launcher string, req *agentexec.SendRequest, forceRO, setChannel bool) error
+	// compose adds to a message what the agent has to be told of the session with each one. model: the one picked for it.
+	compose(n *Node, h *runtimeConn, session, model string, req *agentexec.SendRequest)
+	// describe adds to a session's info what its row, or the node, knows beside the runtime protocol.
+	describe(n *Node, row *proto.Session, info map[string]any)
+	// refusedAuto: err says that the agent has no auto mode here.
+	refusedAuto(err error) bool
+	// keepsText: a session's live text does not go to the hub now.
+	keepsText(n *Node, h *runtimeConn, session string) bool
+	// callError is err as the manager reads it: older agents do not say that nothing was delivered.
+	callError(err error, launcher string) error
+	// listed looks at the rows of a list the connection pushed.
+	listed(n *Node, h *runtimeConn, rows []proto.Session)
+}
+
+// runtimeTraits are the facts about an agent that a call decides by. The zero value is a runtime that has none of them.
+type runtimeTraits struct {
+	coldCall         time.Duration // bounds a call that may start the agent first; 0: runtimeCallTimeout
+	readonlySandbox  bool          // a sandbox of the node's keeps its read-only sessions from writing
+	isolatesVisitors bool          // it runs a visitor's session in isolation or not at all
+	autoMayBypass    bool          // a start in auto mode may run in bypass instead, and says so
+	localStore       bool          // it starts in this computer's directories and lists the conversations its CLI keeps here
+	companionHost    string        // the start host it serves beside its own runtime id
+	orchestrator     bool          // it takes an Orchestrator model
+	idleCompacts     bool          // the node has it compact an idle session before the next message
+	confirmsModes    bool          // it answers a mode change with the mode the session is in, which the node keeps
+	plansHere        bool          // the node applies the mode an approved plan asked for
+	mcpAhead         bool          // its sessions' MCP tools are looked up before a turn
+	stopMarks        bool          // the node marks its stopped sessions until their next message
+	sendNowUnmarks   bool          // sending a queued message now ends that mark too
+	writeProfile     bool          // it holds the main conversation to a write profile of the node's
+}
+
+// startAccount is the account a start runs on: scope and session name its lease until the runtime says its session's id.
+type startAccount struct {
+	scope, session string
+	sandboxed      bool // the session cannot write
+}
+
+// runs is the agent h runs, chosen when the node accepted its hello; before that a plain runtime.
+func (h *runtimeConn) runs() runtimeAgent {
+	if h == nil {
+		return plainRuntime{}
 	}
-	return runtimeCallTimeout
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.runsLocked()
+}
+
+// runsLocked is runs for a caller that holds h.mu.
+func (h *runtimeConn) runsLocked() runtimeAgent {
+	if h.agentRun == nil {
+		return plainRuntime{}
+	}
+	return h.agentRun
+}
+
+// acceptHello keeps what h says about itself and chooses its agent by it. Whether h is a daemon's is known by then: it is
+// set when the connection is made. Callers hold h.mu.
+func (h *runtimeConn) acceptHello(hello runtimeHello) {
+	h.hello, h.agentRun = hello, runtimeAgentFor(hello, h.daemon == "")
+}
+
+// runtimeAgentFor chooses the agent of a connection by the agent its hello names, else by its runtime id. here is
+// whether it connected to this node's socket; where it runs and what it lists are facts of the agent chosen.
+func runtimeAgentFor(hello runtimeHello, here bool) runtimeAgent {
+	facts := agyHelloFacts(hello, here)
+	switch cmp.Or(hello.Agent, hello.Runtime) {
+	case agyAgent:
+		return agyRuntimeOf(hello, facts)
+	case cursorAgent:
+		facts.confirmsModes = true
+		return cursorRuntime{plainRuntime{facts}}
+	}
+	return plainRuntime{facts}
+}
+
+func (h *runtimeConn) traits() runtimeTraits { return h.runs().traits() }
+
+// plainRuntime is a runtime the protocol says everything about.
+type plainRuntime struct{ facts runtimeTraits }
+
+func (r plainRuntime) traits() runtimeTraits                      { return r.facts }
+func (plainRuntime) launcher(_ *Node, name string) (string, bool) { return name, false }
+func (plainRuntime) modelEffort(_ *Node, _, model, effort string) (string, string) {
+	return model, effort
+}
+func (plainRuntime) readonlyOffer(*Node) ([]string, bool)                                { return nil, true }
+func (plainRuntime) callError(err error, _ string) error                                 { return err }
+func (plainRuntime) listed(*Node, *runtimeConn, []proto.Session)                         {}
+func (plainRuntime) compose(*Node, *runtimeConn, string, string, *agentexec.SendRequest) {}
+func (plainRuntime) describe(*Node, *proto.Session, map[string]any)                      {}
+func (plainRuntime) refusedAuto(error) bool                                              { return false }
+func (plainRuntime) keepsText(*Node, *runtimeConn, string) bool                          { return false }
+func (plainRuntime) recordStart(*Node, *runtimeConn, *proto.Session, runtimeStartParams, acceptedStart) {
+}
+
+func (plainRuntime) startOptions(_ context.Context, _ *Node, h *runtimeConn, p runtimeStartParams, _ string, _ bool, _ map[string]any) (startAccount, error) {
+	if !p.Orchestrator.Empty() {
+		return startAccount{}, errRuntimeUnsupported(h.label(), "Orchestrator")
+	}
+	return startAccount{}, nil
+}
+
+func (plainRuntime) limitTurn(ctx context.Context, _ *Node, _ *runtimeConn, _, _ string, req *agentexec.SendRequest, forceRO, _ bool) error {
+	if forceRO {
+		req.EnforceReadonly = true
+	}
+	_, err := runtimeextras.AgyNativeMigrateChannel(ctx, false, false, nil)
+	return err
 }
 
 // runtimeIDRe: runtime ids and the session ids a runtime may use. Wider than validID (DSH names them session-<uuid>), never a path.
@@ -180,7 +303,7 @@ type runtimeHello struct {
 	} `json:"caps"`
 	// CodexClaims are the Codex app-server instances the runtime serves itself, which the node leaves to it
 	// (codex_instance_claims.go): a runtime on the socket's, never a daemon's.
-	CodexClaims []runtimeCodexClaim         `json:"codex_claims,omitempty"`
+	CodexClaims []codexclaims.Claim         `json:"codex_claims,omitempty"`
 	Driver      *proto.DriverDescriptorWire `json:"driver,omitempty"` // optional W7 driver descriptor block
 }
 
@@ -287,6 +410,7 @@ type runtimeConn struct {
 	profileGen                                        uint64
 	agySandboxSent, helloReplied, enforceReadonlySent bool
 	capGen                                            uint64
+	agentRun                                          runtimeAgent // what hello chose (runtimeAgentFor), stored with it
 	// Per-connection ordered runtime.hub delivery state (guarded by h.mu). hubHolders counts in-flight hellos gating
 	// notifications between registerRuntime and the hello-reply write (rpc.AfterReply), so hub events never precede the reply.
 	hubHolders       int
@@ -431,20 +555,6 @@ func (h *runtimeConn) agent() string {
 	return h.hello.Runtime
 }
 
-// agyCompanion: h is an Antigravity CLI companion (integrations/antigravity companion.mjs), built-in or external (a
-// second agy account with a runtime id and launcher of its own): it runs agy and its hello says which companion it is
-// (companion_source). A start naming host agy may go to it (startRuntimeIn); Antigravity Desktop and other runtimes
-// running agy declare no companion source.
-func (h *runtimeConn) agyCompanion() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	agent := h.hello.Agent
-	if agent == "" {
-		agent = h.hello.Runtime
-	}
-	return h.ready && agent == agyAgent && strings.TrimSpace(h.hello.CompanionSource) != ""
-}
-
 // helloLauncher is the launcher its hello offers for the new-session form ("" when it names none).
 func (h *runtimeConn) helloLauncher() string {
 	h.mu.Lock()
@@ -561,8 +671,7 @@ func (h *runtimeConn) routerIsolation() bool {
 // inboxPolicyLocked reports whether h is a verified built-in Antigravity companion that satisfies Persona's full Inbox
 // isolation policy trust boundary. Callers hold h.mu.
 func (h *runtimeConn) inboxPolicyLocked() bool {
-	return h != nil && h.builtinAgy && h.daemon == "" && h.hello.Runtime == agyRuntimeID &&
-		h.hello.Caps.Assistant && h.hello.Caps.InboxPolicy && h.hello.Caps.AssistantEnvironment && !h.hello.Caps.RemoteAgent
+	return h.builtinCompanionLocked() && h.hello.Caps.Assistant && h.hello.Caps.InboxPolicy && h.hello.Caps.AssistantEnvironment && !h.hello.Caps.RemoteAgent
 }
 
 // inboxPolicy reports whether the runtime is a verified built-in Antigravity companion that satisfies Persona's full
@@ -609,8 +718,7 @@ func (n *Node) runtimeSupportsInbox(h *runtimeConn) bool {
 // guestIsolationLocked reports whether h is a verified built-in companion that satisfies Persona's Guest isolation
 // policy trust boundary (caps.guest_isolation). Callers hold h.mu.
 func (h *runtimeConn) guestIsolationLocked() bool {
-	return h != nil && h.builtinAgy && h.daemon == "" && h.hello.Runtime == agyRuntimeID &&
-		h.hello.Caps.Assistant && h.hello.Caps.GuestIsolation && h.hello.Caps.AssistantEnvironment && !h.hello.Caps.RemoteAgent
+	return h.builtinCompanionLocked() && h.hello.Caps.Assistant && h.hello.Caps.GuestIsolation && h.hello.Caps.AssistantEnvironment && !h.hello.Caps.RemoteAgent
 }
 
 // guestIsolation reports whether the runtime satisfies Persona's Guest isolation trust boundary (caps.guest_isolation).
@@ -681,15 +789,12 @@ func (h *runtimeConn) supportsEnforcedReadonlyModeLocked(launcherAgent string, c
 	_, engine := engineRuntimes[h.hello.Runtime]
 	return runtimeextras.SupportsNegotiatedEnforcedReadonly(h.hello.Runtime, h.hello.Agent, launcherAgent, h.daemon, h.hello.Caps.RemoteAgent, h.hello.Caps.EnforceReadonly, engine, writeboundary.AgyReadonlySandboxSupported(), checkNegotiated && h.helloReplied, h.enforceReadonlySent, h.agySandboxSent)
 }
-func (h *runtimeConn) supportsEnforcedReadonlyLockedForLauncher(launcher, canonical string) bool {
+func (h *runtimeConn) supportsEnforcedReadonlyLockedForLauncher(launcher string) bool {
 	if h == nil {
 		return false
 	}
 	if launcher = cmp.Or(launcher, h.hello.Launcher); launcher == "" {
 		return false
-	}
-	if canonical == agyAgent {
-		launcher = agyAgent
 	}
 	list := h.launcherListLocked()
 	return runtimeextras.LauncherSupports(launcher, len(list), func(i int) (string, string) { return list[i].Name, list[i].Agent }, h.supportsEnforcedReadonlyLocked)
@@ -706,22 +811,17 @@ func (n *Node) runtimeSupportsEnforcedReadonlyForLauncher(h *runtimeConn, launch
 	if n == nil || h == nil {
 		return false
 	}
-	canonical := n.resolveReadonlyLauncher(h, launcher)
+	if launcher != "" {
+		launcher, _ = h.runs().launcher(n, launcher)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.supportsEnforcedReadonlyLockedForLauncher(launcher, canonical)
+	return h.supportsEnforcedReadonlyLockedForLauncher(launcher)
 }
-func (n *Node) resolveReadonlyLauncher(h *runtimeConn, launcher string) string {
-	if n == nil || h == nil || launcher == "" || h.agent() != agyAgent {
-		return launcher
-	}
-	if _, wrapper := discoveredAgyWrapperEnv(launcher); wrapper {
-		return launcher
-	}
-	if strings.HasPrefix(launcher, agyProfilePrefix) || n.isManagedAgyLauncher(launcher) {
-		return agyAgent
-	}
-	return launcher
+
+// enforcesReadonly: a session dispatched read-only is held to it on this connection.
+func (h *runtimeConn) enforcesReadonly() bool {
+	return h.traits().readonlySandbox || h.externalEnforcedReadonlyRuntime()
 }
 func (h *runtimeConn) launcherIdentity(launcher string) (agent string, known bool) {
 	h.mu.Lock()
@@ -747,41 +847,11 @@ func (h *runtimeConn) supportsChannelScope() bool {
 	return h.hello.Caps.ChannelScope
 }
 
-// applyAgySessionParams is applyAgySession for a request that is not a message.
-func (n *Node) applyAgySessionParams(ctx context.Context, h *runtimeConn, sid, launcher string, params map[string]any, forceRO, setChannel bool) error {
+// limitTurnParams is the agent's limitTurn for a request that is not a message.
+func (n *Node) limitTurnParams(ctx context.Context, h *runtimeConn, sid, launcher string, params map[string]any, forceRO, setChannel bool) error {
 	req := runtimeextras.TurnLimits(params)
-	err := n.applyAgySession(ctx, h, sid, launcher, &req, forceRO, setChannel)
+	err := h.runs().limitTurn(ctx, n, h, sid, launcher, &req, forceRO, setChannel)
 	runtimeextras.PutTurnLimits(params, req)
-	return err
-}
-
-// applyAgySession adds to req the account an Antigravity session runs on and what keeps it from writing.
-func (n *Node) applyAgySession(ctx context.Context, h *runtimeConn, sid, launcher string, req *agentexec.SendRequest, forceRO, setChannel bool) (err error) {
-	if h == nil || h.agent() != agyAgent {
-		_, err = runtimeextras.AgyNativeMigrateChannel(ctx, false, false, nil)
-		return err
-	}
-	enforceRO := forceRO || (sid != "" && n.isDispatchReadonly(sid))
-	if enforceRO && !n.runtimeSupportsEnforcedReadonlyForLauncher(h, launcher) {
-		return readonlyStartUnsupported()
-	}
-	ctx = n.withSessionAgySource(ctx, sid)
-	var ch *agyChannelSpec
-	if launcher != "" && (setChannel || enforceRO) {
-		if ch, err = n.agyChannelForRuntime(ctx, h, launcher); err != nil {
-			return err
-		}
-		if ch != nil && setChannel {
-			req.Channel = ch
-		}
-	}
-	if enforceRO {
-		if req.ReadonlySandbox, err = n.agyReadonlySandbox(ch); err != nil {
-			return readonlyStartUnsupported()
-		}
-		req.EnforceReadonly = true
-	}
-	req.Channel, err = runtimeextras.AgyNativeMigrateChannel(ctx, true, !setChannel || (sid != "" && n.isVisitorSession(sid)), req.Channel)
 	return err
 }
 

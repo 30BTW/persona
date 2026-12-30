@@ -16,12 +16,6 @@ import (
 // and adapter logic live in server/internal/node/agentexec/t3code; this file owns the
 // RuntimeHost lifecycle state and the Node engine probe.
 
-const t3codeRuntimeID = t3code.RuntimeID
-
-// t3codeBin resolves the local t3 binary for the engine probe; TestMain and engine
-// probe tests override it to isolate host PATH lookups.
-var t3codeBin = t3code.Bin
-
 // t3codeBridgeState is the RuntimeHost-owned lifecycle wrapper for the T3 Code bridge.
 type t3codeBridgeState struct {
 	lifecycleMu sync.Mutex
@@ -97,7 +91,7 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3code.ServerStat
 	// If an external runtime connection already owns "t3code", yield until it leaves.
 	if rh.reg != nil {
 		rh.reg.mu.Lock()
-		existing := rh.reg.byRuntime(t3codeRuntimeID)
+		existing := rh.reg.byRuntime(t3code.RuntimeID)
 		rh.reg.mu.Unlock()
 		if existing != nil {
 			return nil
@@ -140,7 +134,7 @@ func (n *Node) t3codeEngine(ctx context.Context) proto.Engine {
 	e := proto.Engine{ID: proto.EngineT3Code, Name: proto.EngineNames[proto.EngineT3Code]}
 	if n.runtimes != nil {
 		n.runtimes.mu.Lock()
-		h := n.runtimes.byRuntime(t3codeRuntimeID)
+		h := n.runtimes.byRuntime(t3code.RuntimeID)
 		n.runtimes.mu.Unlock()
 		if h != nil {
 			h.mu.Lock()
@@ -151,7 +145,7 @@ func (n *Node) t3codeEngine(ctx context.Context) proto.Engine {
 		}
 	}
 	st, running := t3code.ServerOf(t3code.Home())
-	bin := t3codeBin()
+	bin := t3code.Bin()
 	e.Available = running || bin != ""
 	if running {
 		e.Version = st.ServerVersion
@@ -165,11 +159,4 @@ func (n *Node) t3codeEngine(ctx context.Context) proto.Engine {
 		}
 	}
 	return e
-}
-
-// t3codeHome / t3codeServerOf are node-root wrappers used by the transcript and usage adapters.
-func t3codeHome() string { return t3code.Home() }
-
-func t3codeServerOf(home string) (t3code.ServerState, bool) {
-	return t3code.ServerOf(home)
 }

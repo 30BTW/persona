@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/compactliveness"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -482,7 +483,7 @@ func (n *Node) codexComposerReady(ctx context.Context, id string) error {
 			return n.agentExited(c, a.PaneID, "after it was resumed, before it showed its input box")
 		},
 		func() { n.logf("session %s: skipped Codex's update offer before /compact", short(id)) },
-		func(draft string) error { return refusal(screen.InputDraft, codexDraftMessage(draft), nil) },
+		func(draft string) error { return refusal(screen.InputDraft, codexask.DraftMessage(draft), nil) },
 	)
 }
 

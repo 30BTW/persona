@@ -1,6 +1,6 @@
-//go:build codexipclive && windows && (!node_shard || node_codex)
+//go:build codexipclive && windows
 
-package node
+package codexdesktop
 
 import (
 	"context"
@@ -9,11 +9,11 @@ import (
 )
 
 // A read-only look at the real Codex App bus on this Windows computer: `go test -tags codexipclive -run
-// TestCodexIPCLive ./internal/node/` with the Codex App running. It connects to \\.\pipe\codex-ipc, says initialize
+// TestCodexIPCLive ./internal/node/agentexec/codex/codexdesktop/` with the Codex App running. It connects to \\.\pipe\codex-ipc, says initialize
 // and asks which window owns a thread id made up here (no conversation has it): the App's answer is "no owner". Nothing
 // is sent to any conversation and no link is opened.
 func TestCodexIPCLive(t *testing.T) {
-	if !codexPipeUp(codexDesktopPipe) {
+	if !CodexPipeUp(CodexPipeName()) {
 		t.Skip("the Codex App's bus is not up in this session")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

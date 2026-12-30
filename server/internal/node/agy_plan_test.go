@@ -17,7 +17,7 @@ func TestRuntimePlanSanitizationAndForwarding(t *testing.T) {
 	at := time.Date(2026, 12, 1, 22, 30, 0, 0, loc)
 	longTitle := strings.Repeat("🚀", 125) + "\nsecond line"
 
-	h := &runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent, Name: "Antigravity"}}
+	h := saidHello(&runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent, Name: "Antigravity"}})
 	rows := normalizeRuntimeSessions(h, []proto.Session{
 		{
 			SessionID: "agy-valid",
@@ -230,7 +230,7 @@ func TestAgyPaneListMergesAndClearsRuntimeRowPlan(t *testing.T) {
 
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime, h.hello.Agent = true, agyRuntimeID, agyAgent
+	readyAs(h, agyRuntimeID, agyAgent)
 
 	at := time.Date(2026, 12, 1, 14, 40, 0, 0, time.UTC)
 	companionPlan := &proto.PlanInfo{

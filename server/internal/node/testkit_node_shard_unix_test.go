@@ -108,7 +108,7 @@ func listenFakeCodexBus(t *testing.T) (home string, l net.Listener) {
 	t.Cleanup(func() { os.RemoveAll(root) })
 	home = filepath.Join(root, ".codex")
 	os.MkdirAll(filepath.Join(home, "ipc"), 0o700)
-	l, err = net.Listen("unix", codexDesktopSocket(home))
+	l, err = net.Listen("unix", filepath.Join(home, "ipc", "ipc.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,5 @@ func listenFakeCodexBus(t *testing.T) (home string, l net.Listener) {
 // noFakeCodexBus: no bus is served where the test looks (each test home has its own socket path).
 func noFakeCodexBus(t *testing.T) {
 	t.Helper()
-	old := codexDesktopQueueCLI
-	codexDesktopQueueCLI = func(string) string { return "" }
-	t.Cleanup(func() { codexDesktopQueueCLI = old })
+	useCodexQueueCLI(t, func(string) string { return "" })
 }

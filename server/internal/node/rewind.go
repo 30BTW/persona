@@ -244,7 +244,7 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 			if _, err := n.readonlyActionGate(cctx, h, id, roGen, roCapGen, true, false, params, launcher, true); err != nil {
 				return nil, err
 			}
-		} else if err := n.applyAgySessionParams(cctx, h, id, launcher, params, false, true); err != nil {
+		} else if err := n.limitTurnParams(cctx, h, id, launcher, params, false, true); err != nil {
 			return nil, err
 		}
 		n.invalidateRuntimeReadFlights(id)

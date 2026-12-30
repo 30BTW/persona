@@ -209,8 +209,8 @@ func CheckPrivateNative(t *testing.T, newID func() string, validID func(string) 
 	}
 }
 
-// The Codex App's bus on Windows is the named pipe \\.\pipe\codex-ipc (codex_desktop_windows.go). Tests serve a fake
-// one under a name of their own (codexDesktopPipe): none may reach the user's App.
+// The Codex App's bus on Windows is the named pipe \\.\pipe\codex-ipc (codexdesktop). Tests serve a fake
+// one under a name of their own (codexdesktop.CodexPipeName): none may reach the user's App.
 
 var fakePipeSeq atomic.Int64
 

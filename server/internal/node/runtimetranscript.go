@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -79,7 +81,7 @@ func (b *runtimeRegistry) earlierOf(id string) []string {
 	defer b.mu.Unlock()
 	h := b.owner[id]
 	if h == nil {
-		return b.awayEarlier(id)
+		return runtimereg.AwayEarlier(b.away, id, time.Now(), runtimereg.UnlistedKeep)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -128,7 +130,7 @@ func (b *runtimeRegistry) transcriptOf(id string) string {
 	defer b.mu.Unlock()
 	h := b.owner[id]
 	if h == nil {
-		return b.awayTranscript(id)
+		return runtimereg.AwayTranscript(b.away, id, time.Now(), runtimereg.UnlistedKeep)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -166,7 +168,7 @@ func (n *Node) t3codeRowMatching(match func(h *runtimeConn, id string) bool) (st
 			continue
 		}
 		h.mu.Lock()
-		if h.pid == 0 && h.daemon == "" && h.hello.Runtime == t3codeRuntimeID && match(h, id) {
+		if h.pid == 0 && h.daemon == "" && h.hello.Runtime == t3code.RuntimeID && match(h, id) {
 			row, count = id, count+1
 		}
 		h.mu.Unlock()
@@ -189,7 +191,7 @@ func (n *Node) t3codeThreadOf(c claudeProc, parent func(int) (int, error)) strin
 	if row == "" {
 		return ""
 	}
-	st, ok := t3codeServerOf(t3codeHome())
+	st, ok := t3code.ServerOf(t3code.Home())
 	if !ok || !st.LaunchedClaude(c.pid, parent, processArgv, processExecutable) {
 		return ""
 	}

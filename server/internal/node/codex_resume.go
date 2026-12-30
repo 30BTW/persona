@@ -73,15 +73,15 @@ func (n *Node) codexResumableIn(ctx context.Context, id string, pass *listRound)
 		src.path = codexresume.RelocatedPath(err, src.path, rolloutPathIn(src.home, src.thread, pass.rolloutFacts()))
 	}
 	o := readCodexOriginIn(src.path, pass.codexFacts())
-	if codexresume.OriginBlocks(o.exec, o.sub, o.guardian, o.parent) {
+	if codexresume.OriginBlocks(o.Exec(), o.Sub(), o.Guardian(), o.Parent()) {
 		return false
 	}
 	// A shared app-server stamp corroborated by the sidebar remains App-owned. Only an explicit desktop origin becomes
 	// eligible for terminal recovery after the App and every writer have stopped.
-	if codexresume.SharedAppOwned(o.sharedAppStamp(), pass.codexFacts().appState(src.home).listed(src.thread)) {
+	if codexresume.SharedAppOwned(o.SharedStamp(), pass.codexFacts().appState(src.home).listed(src.thread)) {
 		return false
 	}
-	desktop := o.desktop
+	desktop := o.Desktop()
 	if desktop {
 		// Refuse resuming a Codex App thread whenever the App bus or native queue is live or the App itself is running
 		// and could load it.

@@ -29,7 +29,7 @@ func TestAgyConversationAliases(t *testing.T) {
 	)
 	n.runtimes = newRuntimeRegistry()
 	runtime := n.runtimes.add(nil)
-	runtime.ready, runtime.hello.Runtime = true, agyAgent
+	readyAs(runtime, agyAgent, "")
 	n.runtimes.setSessions(runtime, []proto.Session{
 		{SessionID: convRow, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle, Title: "Release notes"},
 		{SessionID: otherRow, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle, Title: "Login page"},

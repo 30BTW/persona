@@ -9,14 +9,15 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestCodexRewindPreservesNativePaneOperations(t *testing.T) {
-	for _, route := range []string{codexRouteTerminal, codexRouteAppServer} {
+	for _, route := range []string{codexdaemon.RouteTerminal, codexdaemon.RouteAppServer} {
 		t.Run(route, func(t *testing.T) {
 			var n *Node
-			if route == codexRouteAppServer {
+			if route == codexdaemon.RouteAppServer {
 				n, _, _, _ = daemonPane(t)
 				n.joinCodexPanes(context.Background())
 				waitFor(t, "joined", func() bool { return n.codexJoined(remoteRaw) })

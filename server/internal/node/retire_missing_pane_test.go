@@ -182,7 +182,7 @@ func TestRetirementMissingPanePreservesOtherToolOwnership(t *testing.T) {
 	defer runtimeConn.Close()
 	rt := n.runtimes.add(rpc.New("runtime", nodeConn))
 	rt.ready = true
-	rt.hello = runtimeHello{Runtime: opencodeRuntimeID, Agent: opencodeAgent}
+	rt.acceptHello(runtimeHello{Runtime: opencodeRuntimeID, Agent: opencodeAgent})
 	const id = "opencode-ses-live"
 	n.runtimes.setSessions(rt, []proto.Session{{SessionID: id, Agent: opencodeAgent, Status: proto.StatusWorking}})
 	for _, tc := range []struct{ method, code string }{{"session.stop", noTerminal}, {nodeproto.StopIfIdle, notRetirable}} {

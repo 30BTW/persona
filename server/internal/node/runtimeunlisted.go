@@ -163,10 +163,6 @@ func (r runtimeNavigation) ItemsWindow(ctx context.Context, p proto.ItemsWindowR
 	return r.nav().ItemsWindow(ctx, p)
 }
 
-// runtimeReadGate aliases runtimereg.ReadGate so node.go keeps its field type
-// while the scheduling gate and backfill predicates live in agentexec/runtimereg.
-type runtimeReadGate = runtimereg.ReadGate
-
 func (n *Node) enterRuntimeForeground(h *runtimeConn) func() {
 	var releaseGlobal, releaseLocal func()
 	if n != nil {
@@ -210,9 +206,4 @@ func (n *Node) aliasesOf(id, t string, earlier []string, listed func(string) boo
 		line = n.runtimes.forkLineCache().Line(p, n.ownTranscriptPath, validID)
 	}
 	return runtimereg.AliasesOf(id, t, earlier, listed, line)
-}
-
-// forkedFrom is the session the transcript at path was forked from.
-func forkedFrom(path string) (parent string, whole bool) {
-	return runtimereg.ForkedFrom(path, validID)
 }

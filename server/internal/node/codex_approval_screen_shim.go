@@ -25,8 +25,6 @@ type codexApprovalEvidence struct {
 	settled uint64 // settlement sequence, zero until the app-server confirms resolution
 }
 
-func liveCodexApprovalPane(a host.Agent) bool { return codexask.LiveApprovalPane(a) }
-
 // codexApprovalCardView also looks above the capture when its bottom rows look
 // like a dialog but have no recognizable title. Keep the original capture and
 // revision, and use the larger read only when both reads show the same rows.
@@ -55,11 +53,11 @@ func (n *Node) codexApprovalCardView(ctx context.Context, pane, text string) scr
 // Folder trust, hooks review and other terminal-only prompts still use the TUI.
 func (n *Node) codexOwnsApprovalScreen(id string, a host.Agent, view screen.CodexScreen, checkpoint uint64) bool {
 	native := view.Approval.Native()
-	if !liveCodexApprovalPane(a) || !native && view.View != screen.CodexComposer {
+	if !codexask.LiveApprovalPane(a) || !native && view.View != screen.CodexComposer {
 		return false
 	}
 	current := n.panes.View().Agent(id)
-	if !liveCodexApprovalPane(current) || current.PaneID != a.PaneID || current.ForegroundPID != a.ForegroundPID {
+	if !codexask.LiveApprovalPane(current) || current.PaneID != a.PaneID || current.ForegroundPID != a.ForegroundPID {
 		return false
 	}
 	remote, t, err := n.codexOwner(id)
@@ -129,7 +127,7 @@ func (c *codexRemote) noteChildApproval(request codexApprovalRequest, command st
 	var pane codexApprovalPane
 	for _, t := range ancestors {
 		a := v.Agent(t.publicID)
-		if liveCodexApprovalPane(a) {
+		if codexask.LiveApprovalPane(a) {
 			if !t.joined && (childAgent.PaneID == "" || childAgent.PaneID == a.PaneID) {
 				pane = codexApprovalPane{session: t.publicID, pane: a.PaneID, pid: a.ForegroundPID, remote: c}
 			}

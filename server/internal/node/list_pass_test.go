@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -208,7 +209,7 @@ func TestSessionListMixesEverySource(t *testing.T) {
 	if app := rows["desktop-agy-"+agyOtherTestID]; app.Cwd != home || rows[codex].Status != proto.StatusDone {
 		t.Errorf("an Antigravity app row under another name is in %q; a Codex whose rollout ended its turn is %q", app.Cwd, rows[codex].Status)
 	}
-	if rows[trae].CodexRoute != codexRouteTerminal || rows[codex].CodexRoute == "" || rows[claude].CodexRoute != "" {
+	if rows[trae].CodexRoute != codexdaemon.RouteTerminal || rows[codex].CodexRoute == "" || rows[claude].CodexRoute != "" {
 		t.Errorf("routes: trae %q, codex %q, claude %q", rows[trae].CodexRoute, rows[codex].CodexRoute, rows[claude].CodexRoute)
 	}
 	cur, ag := rows[cursor].Capabilities, rows["agy-w1-agy"].Capabilities

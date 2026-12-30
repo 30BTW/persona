@@ -11,6 +11,7 @@ import (
 	"time"
 
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -53,7 +54,7 @@ func TestClaudeDesktopExplicitEnvironmentRefusesBeforeCreationOrResume(t *testin
 		"claude-environment:other-profile:aaaaaaaa-0000-4000-8000-000000000001",
 		"codex-project:profile:project-id",
 		"unknown-project",
-		"claude-project:" + folderKey(t.TempDir()),
+		"claude-project:" + codexdesktop.FolderKey(t.TempDir()),
 	} {
 		for _, resume := range []string{"", id} {
 			dir := filepath.Join(t.TempDir(), "must-not-be-created")
@@ -82,7 +83,7 @@ func TestClaudeDesktopLegacyDirectoryProjectMatchesActualSessionDirectory(t *tes
 	shellLaunchers(t)
 	root := t.TempDir()
 	dir := filepath.Join(root, "child")
-	projectID := "claude-project:" + folderKey(root)
+	projectID := "claude-project:" + codexdesktop.FolderKey(root)
 	s, err := startDesktop(t, n, map[string]any{"cwd": dir, "launcher": claudeDesktopLauncher, "desktop_project_id": projectID})
 	if err != nil || s.Cwd != dir || len(app.seeded()) != 1 {
 		t.Fatalf("matching legacy directory project: %+v, %v", s, err)
@@ -142,7 +143,7 @@ func TestDesktopFirstMessageFailurePreservesCreatedSession(t *testing.T) {
 
 func TestCodexAppFirstMessageFailurePreservesCreatedSession(t *testing.T) {
 	n, _, seed, _ := codexAppNode(t)
-	openCodexThread = func(string) error { return errors.New("desktop window unavailable") }
+	codexdesktop.OpenCodexThread = func(string) error { return errors.New("desktop window unavailable") }
 	_, err := startCodexApp(t, n, map[string]any{"cwd": t.TempDir(), "launcher": codexAppLauncher, "prompt": "hello"})
 	seeds := seed.seeded()
 	if len(seeds) != 1 {

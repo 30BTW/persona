@@ -16,6 +16,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
@@ -51,7 +52,7 @@ func TestTraexPathInSharesListPassAndSkipsMissingHomeSubdirs(t *testing.T) {
 		t.Fatalf("missing traexHome stat count = %d, want 1", calls[traexHome])
 	}
 	for p, count := range calls {
-		if p != traexHome && pathWithin(p, traexHome) {
+		if p != traexHome && codexdesktop.PathWithin(p, traexHome) {
 			t.Fatalf("missing traexHome still stat'ed child %q (%d times), want 0", p, count)
 		}
 	}
@@ -163,7 +164,7 @@ func TestCodexSharedRemoteInAndDesktopRunningUsePass(t *testing.T) {
 
 func TestCodexQueueCanOpenInUsesPass(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("codexQueueCanOpen is darwin-only")
+		t.Skip("asking an App by its bundle is darwin-only")
 	}
 	userHome, err := os.UserHomeDir()
 	if err != nil {
@@ -179,17 +180,20 @@ func TestCodexQueueCanOpenInUsesPass(t *testing.T) {
 		evalCalls[path]++
 		return filepath.EvalSymlinks(path)
 	}
+	canonicalIn := func(pass *listFS) func(string, string) string {
+		return func(home, user string) string { return canonicalCodexHomeIn(home, user, pass) }
+	}
 	for range 5 {
-		if got, want := codexQueueCanOpenIn(cli, defaultHome, pass.files()), codexQueueCanOpenIn(cli, defaultHome, nil); got != want {
-			t.Fatalf("codexQueueCanOpenIn(default) = %t, want %t", got, want)
+		if got, want := codexdesktop.QueueCanOpen(cli, defaultHome, canonicalIn(pass.files())), codexdesktop.QueueCanOpen(cli, defaultHome, canonicalIn(nil)); got != want {
+			t.Fatalf("QueueCanOpen(default) = %t, want %t", got, want)
 		}
-		if got, want := codexQueueCanOpenIn(cli, otherHome, pass.files()), codexQueueCanOpenIn(cli, otherHome, nil); got != want {
-			t.Fatalf("codexQueueCanOpenIn(other) = %t, want %t", got, want)
+		if got, want := codexdesktop.QueueCanOpen(cli, otherHome, canonicalIn(pass.files())), codexdesktop.QueueCanOpen(cli, otherHome, canonicalIn(nil)); got != want {
+			t.Fatalf("QueueCanOpen(other) = %t, want %t", got, want)
 		}
 	}
 	for path, count := range evalCalls {
 		if count > 1 {
-			t.Fatalf("codexQueueCanOpenIn called evalPath(%q) %d times in one pass, want <= 1", path, count)
+			t.Fatalf("QueueCanOpen called evalPath(%q) %d times in one pass, want <= 1", path, count)
 		}
 	}
 }

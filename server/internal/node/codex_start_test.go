@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -153,7 +154,7 @@ func TestCodexStartAnswersWithTheThread(t *testing.T) {
 	}
 	// One session for the pane, the thread's, and it says why it is on the terminal route.
 	f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", "", proto.StatusIdle, "w1:p2", "w1:t2", "w1", cwd, "")}, nil))
-	if rows := rowsIn(t, n, "w1:p2"); len(rows) != 1 || rows[0].SessionID != startThread || rows[0].CodexRoute != codexRouteTerminal ||
+	if rows := rowsIn(t, n, "w1:p2"); len(rows) != 1 || rows[0].SessionID != startThread || rows[0].CodexRoute != codexdaemon.RouteTerminal ||
 		!strings.Contains(rows[0].CodexRouteNote, "「cx」") || !strings.Contains(rows[0].CodexRouteNote, "-c") {
 		t.Errorf("sessions for the pane: %+v", rows)
 	}

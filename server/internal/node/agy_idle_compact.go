@@ -245,7 +245,7 @@ func (h agyIdleHost) RuntimeSnapshots() ([]agy.IdleRuntimeSnapshot, bool) {
 	if h.n.runtimes == nil {
 		return nil, false
 	}
-	snaps := h.n.runtimes.agySnapshots()
+	snaps := h.n.runtimes.rowsOfAgent(agyAgent)
 	out := make([]agy.IdleRuntimeSnapshot, len(snaps))
 	for i, snap := range snaps {
 		out[i] = agy.NewIdleRuntimeSnapshot(idleCompactHostOf(snap.host), snap.row)

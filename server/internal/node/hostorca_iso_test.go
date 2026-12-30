@@ -453,7 +453,7 @@ func (o *orcaIso) node(t *testing.T, companion ...proto.Session) *Node {
 	n.files, n.metas, n.bgScans = map[string]*transcript.File{}, map[string]quickMeta{}, map[string]*bgScan{}
 	n.runtimes = newRuntimeRegistry()
 	c := n.runtimes.add(nil)
-	c.ready, c.hello.Runtime = true, agyAgent
+	readyAs(c, agyAgent, "")
 	n.runtimes.setSessions(c, companion)
 	return n
 }

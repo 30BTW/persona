@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sqlitecli"
@@ -134,7 +135,7 @@ func codexAppNode(t *testing.T) (*Node, *fakeCodexBus, *fakeCodexAppSeed, *[]str
 	cli := writeExecutable(t, filepath.Join(t.TempDir(), "codex"), "#!/bin/sh\n")
 	seed := &fakeCodexAppSeed{}
 	opened := &[]string{}
-	oldCLI, oldSeed, oldOpen := codexAppCLI, seedCodexAppChat, openCodexThread
+	oldCLI, oldSeed, oldOpen := codexAppCLI, seedCodexAppChat, codexdesktop.OpenCodexThread
 	codexAppCLI = func() (string, error) { return cli, nil }
 	seedCodexAppChat = func(_ context.Context, cli, home, dir, title string) (string, error) {
 		seed.mu.Lock()
@@ -149,14 +150,14 @@ func codexAppNode(t *testing.T) (*Node, *fakeCodexBus, *fakeCodexAppSeed, *[]str
 		return thread, nil
 	}
 	var mu sync.Mutex
-	openCodexThread = func(thread string) error {
+	codexdesktop.OpenCodexThread = func(thread string) error {
 		mu.Lock()
 		*opened = append(*opened, thread)
 		mu.Unlock()
 		bus.opened.Store(true)
 		return nil
 	}
-	t.Cleanup(func() { codexAppCLI, seedCodexAppChat, openCodexThread = oldCLI, oldSeed, oldOpen })
+	t.Cleanup(func() { codexAppCLI, seedCodexAppChat, codexdesktop.OpenCodexThread = oldCLI, oldSeed, oldOpen })
 	return n, bus, seed, opened
 }
 

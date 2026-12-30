@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -23,7 +24,7 @@ import (
 func joinPane(t *testing.T, n *Node) {
 	t.Helper()
 	n.joinCodexPanes(context.Background())
-	waitFor(t, "joined", func() bool { route, _ := n.codexRoute(remoteRaw); return route == codexRouteAppServer })
+	waitFor(t, "joined", func() bool { route, _ := n.codexRoute(remoteRaw); return route == codexdaemon.RouteAppServer })
 }
 
 func threadOf(c *codexRemote, id string) remoteThread {

@@ -280,7 +280,8 @@ func TestAgyConversationNamedTwice(t *testing.T) {
 	daemon.setAgyConversations(map[string]string{"remote.s1": conv})
 
 	agyConn := reg.add(nil)
-	agyConn.hello, agyConn.ready = runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}, true
+	agyConn.ready = true
+	agyConn.acceptHello(runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent})
 	reg.setSessions(agyConn, []proto.Session{{SessionID: "agy-self", Status: proto.StatusWorking, UpdatedAt: at.Add(3 * time.Hour)}})
 	agyConn.setAgyConversations(map[string]string{"agy-self": conv})
 

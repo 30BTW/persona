@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -74,7 +75,7 @@ func (n *Node) outsideAskCard(c claudeProc) (proto.Interaction, bool) {
 			metaTitle, metaCwd = m.title, m.cwd
 		}
 	}
-	cardID := outsideAskPrefix + shortHash(id+"\x00"+call.ToolUseID)
+	cardID := outsideAskPrefix + codexask.ShortHash(id+"\x00"+call.ToolUseID)
 	return claude.BuildOutsideAskCard(ix, call, cardID, id, c.Cwd, c.Name, c.NameSource, metaTitle, metaCwd, time.Now()), true
 }
 

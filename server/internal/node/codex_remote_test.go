@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -196,7 +198,7 @@ func TestCodexRemoteQueuesBeforeSteering(t *testing.T) {
 	})
 	for i, status := range []string{proto.StatusWorking, proto.StatusBlocked} {
 		changeThread(c, func(t *remoteThread) { t.status = status })
-		ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, "message-id"))
+		ctx, queued := withSendQueued(sessionexec.WithSendTrace(t.Context(), "message-id"))
 		if err := n.send(ctx, id, "follow up", nil, sendOpts{}); err != nil || !*queued {
 			t.Fatalf("%s send = %v, queued = %v", status, err, *queued)
 		}
@@ -534,7 +536,7 @@ func TestCodexRemoteChildApprovalRequiresSupervisorDecision(t *testing.T) {
 				t.Fatal("manager did not receive the approval")
 			}
 			var finished bool
-			key := codexRequestKey(json.RawMessage("71"))
+			key := codex.RequestKey(json.RawMessage("71"))
 			waitFor(t, "observer finishes processing the manager response", func() bool {
 				remote.mu.Lock()
 				defer remote.mu.Unlock()
@@ -560,8 +562,8 @@ func TestCodexRemoteChildApprovalRequiresSupervisorDecision(t *testing.T) {
 }
 
 func TestCodexRemoteRequestIDsAndRestartGeneration(t *testing.T) {
-	a := remoteInteractionID("machine", "one", "generation1", remoteRaw, json.RawMessage(`7`))
-	for _, b := range []string{remoteInteractionID("machine", "two", "generation1", remoteRaw, json.RawMessage(`7`)), remoteInteractionID("machine", "one", "generation2", remoteRaw, json.RawMessage(`7`)), remoteInteractionID("machine", "one", "generation1", remoteRaw, json.RawMessage(`"7"`))} {
+	a := codexdaemon.InteractionID("machine", "one", "generation1", remoteRaw, json.RawMessage(`7`))
+	for _, b := range []string{codexdaemon.InteractionID("machine", "two", "generation1", remoteRaw, json.RawMessage(`7`)), codexdaemon.InteractionID("machine", "one", "generation2", remoteRaw, json.RawMessage(`7`)), codexdaemon.InteractionID("machine", "one", "generation1", remoteRaw, json.RawMessage(`"7"`))} {
 		if a == b {
 			t.Fatal("request identities collide")
 		}
@@ -633,15 +635,15 @@ func TestCodexRemotePrivateUnixWebSocket(t *testing.T) {
 	if f.count("initialize") != 1 || f.count("thread/resume") != 0 {
 		t.Fatal("Unix transport did not initialize exactly once")
 	}
-	// Windows has no mode bits: privateSocket reads the access list there (codex_remote_windows.go), which chmod leaves.
+	// Windows has no mode bits: codexdaemon.PrivateSocket reads the access list there, which chmod leaves.
 	if runtime.GOOS != "windows" {
 		_ = os.Chmod(socket, 0666)
-		if _, _, err := validateCodexEndpoint("unix://" + socket); err == nil {
+		if _, _, err := codexdaemon.ValidateEndpoint("unix://" + socket); err == nil {
 			t.Fatal("accepted insecure socket")
 		}
 	}
 	for _, endpoint := range []string{"ws://example.com:80", "ws://127.0.0.1:80/?token=secret", "ws://user:pass@127.0.0.1:80"} {
-		if _, _, err := validateCodexEndpoint(endpoint); err == nil {
+		if _, _, err := codexdaemon.ValidateEndpoint(endpoint); err == nil {
 			t.Fatalf("accepted unsafe endpoint %q", endpoint)
 		}
 	}

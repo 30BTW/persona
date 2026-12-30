@@ -15,6 +15,9 @@ import (
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 )
 
+// codexDesktopDeliveryUnknownKey is what the sender of a message that may have gone in is told.
+const codexDesktopDeliveryUnknownKey = "apierr-apierr.computer_delivery_unknown_here"
+
 // A Codex App chat's rollout, with lines appended as the App writes them.
 func appRollout(t *testing.T, lines ...string) (path string, write func(...string)) {
 	t.Helper()
@@ -107,7 +110,7 @@ func TestCodexDesktopWindowsRejectsUnmatchedProfile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".codex-global-state.json"), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if newListRound().codexFacts().desktopAvailable(home) || codexDesktopAvailable(home) {
+	if newListRound().codexFacts().desktopAvailable(home) || codexdesktop.CodexDesktopAvailable(home) {
 		t.Fatal("listing or sending advertised desktop delivery for an unmatched profile")
 	}
 }

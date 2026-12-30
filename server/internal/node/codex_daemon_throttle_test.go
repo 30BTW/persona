@@ -170,14 +170,6 @@ func TestCodexJoinThrottlesConcurrencyAndSharesLoadedList(t *testing.T) {
 // exponential-backoff arithmetic and deterministic jitter are covered black
 // box by codexdaemon.TestBackoffCapsAndJitters.
 func TestCodexDaemonJoinBackoffStateResetsOnSuccess(t *testing.T) {
-	oldRetry, oldMax, oldJitter := codexJoinRetry, codexJoinRetryMax, codexJoinJitter
-	codexJoinRetry = 10 * time.Second
-	codexJoinRetryMax = 40 * time.Second
-	codexJoinJitter = func(base time.Duration) time.Duration { return base / 5 } // +20% deterministic
-	t.Cleanup(func() {
-		codexJoinRetry, codexJoinRetryMax, codexJoinJitter = oldRetry, oldMax, oldJitter
-	})
-
 	var cx codexCards
 	if !cx.startJoin("t1") {
 		t.Fatal("initial startJoin returned false")

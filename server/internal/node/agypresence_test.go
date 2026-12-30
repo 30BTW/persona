@@ -91,7 +91,7 @@ func TestAgyCompanionRowCallsGoToItsPane(t *testing.T) {
 	n, f, home := herdrNode(t)
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil) // a call that reached it would fail: it has no peer
-	companion.ready, companion.hello.Runtime = true, agyAgent
+	readyAs(companion, agyAgent, "")
 	acpRow := "agy-" + agyTestID
 	n.runtimes.setSessions(companion, []proto.Session{{SessionID: acpRow, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle}})
 	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, agyTestID))
@@ -409,7 +409,7 @@ func TestHerdrAgyPanePresenceMergesCompanionRow(t *testing.T) {
 	acpRow := "agy-" + agyTestID
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil)
-	companion.ready, companion.hello.Runtime = true, agyAgent
+	readyAs(companion, agyAgent, "")
 	n.runtimes.setSessions(companion, []proto.Session{
 		{SessionID: acpRow, Agent: agyAgent, Cwd: home, Status: proto.StatusDone, Title: "Real agy task", LastText: "All fixed."},
 	})
@@ -488,7 +488,7 @@ func TestOrcaAgyPanePresenceMergesCompanionRow(t *testing.T) {
 	acpRow := "agy-" + agyTestID
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil)
-	companion.ready, companion.hello.Runtime = true, agyAgent
+	readyAs(companion, agyAgent, "")
 	n.runtimes.setSessions(companion, []proto.Session{
 		{SessionID: acpRow, Agent: agyAgent, Cwd: home, Status: proto.StatusDone, Title: "Real agy task", LastText: "All fixed."},
 	})
@@ -560,7 +560,7 @@ func TestAgyTerminalHeldAllowsEchoStatus(t *testing.T) {
 
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil)
-	companion.ready, companion.hello.Runtime, companion.hello.Agent = true, agyAgent, agyAgent
+	readyAs(companion, agyAgent, agyAgent)
 	n.runtimes.setSessions(companion, []proto.Session{{SessionID: acpRow, Agent: agyAgent, Status: proto.StatusIdle}})
 
 	n.echoes.expect(echoRecord{

@@ -108,7 +108,7 @@ func (n *Node) rewindRuntimeAssistant(ctx context.Context, id string, o rewindOp
 		if _, err := n.readonlyActionGate(cctx, h, id, roGen, roCapGen, true, false, params, st.Launcher, true); err != nil {
 			return nil, err
 		}
-	} else if err := n.applyAgySessionParams(cctx, h, id, st.Launcher, params, false, true); err != nil {
+	} else if err := n.limitTurnParams(cctx, h, id, st.Launcher, params, false, true); err != nil {
 		return nil, err
 	}
 	if h.agent() == agyAgent && st.IsMain && st.RuntimeAssistant && st.Origin != originInbox && st.Guest == nil {

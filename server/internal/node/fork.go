@@ -392,7 +392,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 	}
 	forkSandbox := false
 	if sourceEnforce && h.agent() == agyAgent {
-		if err := n.applyAgySessionParams(ctx, h, source.SessionID, st.Launcher, params, true, true); err != nil {
+		if err := n.limitTurnParams(ctx, h, source.SessionID, st.Launcher, params, true, true); err != nil {
 			return "", err
 		}
 		sandbox, ok := params["readonly_sandbox"].([]string)
@@ -400,7 +400,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 			return "", readonlyStartUnsupported()
 		}
 		forkSandbox = true
-	} else if err := n.applyAgySessionParams(ctx, h, source.SessionID, st.Launcher, params, false, true); err != nil {
+	} else if err := n.limitTurnParams(ctx, h, source.SessionID, st.Launcher, params, false, true); err != nil {
 		return "", err
 	} else if sourceEnforce && !isEngine {
 		params["enforce_readonly"] = true
@@ -483,7 +483,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 			branch := cmp.Or(out.Session, &proto.Session{SessionID: out.ID})
 			forkEvidence := acceptedStart{runtime: runtimeextras.ReadonlyRuntimeBinding(forkStrict, h.id()), sandbox: forkSandbox, dispatch: forkStrict || st.DispatchReadonly, keepDefaultModel: modelswitch.KeepRuntimeDefaultModel(h.agent(), owned, inheritedModel)}
 			startParams := runtimeStartParams{Cwd: firstNonEmpty(st.Cwd, source.Cwd), Launcher: firstNonEmpty(st.Launcher, source.Launcher), Model: inheritedModel, Effort: firstNonEmpty(inheritedEffort, source.Effort), PermissionMode: st.AppMode, EnforceReadonly: forkStrict}
-			n.recordAgyRuntimeStart(h, branch, startParams, forkEvidence)
+			h.runs().recordStart(n, h, branch, startParams, forkEvidence)
 			n.recordRuntimeStart(h, branch, startParams, "", forkEvidence)
 			n.applySessionBoundaryConstraints(out.ID, n.sessionBoundaryConstraints(source.SessionID))
 			if st.RemoteAgent && n.state != nil {

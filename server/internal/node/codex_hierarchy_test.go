@@ -97,10 +97,10 @@ func TestCodexListLeavesOutGuardianReviews(t *testing.T) {
 				}
 				n.registerCodex(home, id, path)
 			}
-			if o := readCodexOriginIn(filepath.Join(home, review+".jsonl"), nil); !o.guardian || !o.sub {
+			if o := readCodexOriginIn(filepath.Join(home, review+".jsonl"), nil); !o.Guardian() || !o.Sub() {
 				t.Fatalf("guardian origin = %+v", o)
 			}
-			if o := readCodexOriginIn(filepath.Join(home, spawned+".jsonl"), nil); o.guardian || o.parent != chat {
+			if o := readCodexOriginIn(filepath.Join(home, spawned+".jsonl"), nil); o.Guardian() || o.Parent() != chat {
 				t.Fatalf("thread_spawn origin = %+v", o)
 			}
 			list := n.codexSessions(map[string]bool{})

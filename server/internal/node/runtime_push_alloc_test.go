@@ -30,7 +30,7 @@ func runtimePush(tb testing.TB, rows int) (*RuntimeHost, *runtimeConn, json.RawM
 	rh := testRuntimeHost(tb, "test", "")
 	rh.logger = log.New(io.Discard, "", 0)
 	h := rh.reg.add(nil)
-	h.hello = runtimeHello{Runtime: "load", Name: "Load"}
+	h.acceptHello(runtimeHello{Runtime: "load", Name: "Load"})
 	h.hello.Caps.Send = true
 	h.ready = true
 	text := strings.Repeat("the quick brown fox jumps over the lazy dog. ", 5)[:200]

@@ -17,7 +17,7 @@ import (
 // runtime claims the instance in runtime.hello (codex_claims: its Codex home, its endpoint, or both; the feature
 // codex_claims): while the claim holds, the node keeps no connection to a matching instance, one it finds later too,
 // and calls nothing on it. It is deduplication, not a lock: the daemon still orders the writes of all its clients, and
-// every client can still write. The claim stands for codexClaimKeep after the runtime's last connection left, so a
+// every client can still write. The claim stands for codexclaims.Keep after the runtime's last connection left, so a
 // runtime that restarts does not have the node attach to the instance, list its threads under the node's own rows and
 // drop those again once the runtime is back. The runtime's own rows still leave the list while it is gone: as for any
 // runtime, only rows whose conversation is a Claude transcript here stay (runtimeaway.go). A hello without claims ends
@@ -25,31 +25,10 @@ import (
 // machine's.
 // docs/integrations/runtimes.md ("Claiming a Codex app-server instance (optional)").
 
-// The claim wire type, limits, cleaning and endpoint canonicalization live in
-// agentexec/codex/codexclaims; the live claim state and RuntimeHost integration
-// stay here as thin aliases/wrappers (#33387).
-
-// codexClaimKeep is how long a runtime's claims stand once its last connection left.
-const codexClaimKeep = codexclaims.Keep
-
-// maxCodexClaims bounds what one hello claims; maxCodexClaimText bounds each home and endpoint.
-const (
-	maxCodexClaims    = codexclaims.MaxClaims
-	maxCodexClaimText = codexclaims.MaxText
-)
-
-// runtimeCodexClaim is one entry of runtime.hello's codex_claims.
-type runtimeCodexClaim = codexclaims.Claim
-
-// cleanCodexClaims is the entries of a hello's codex_claims that name something, trimmed, each once.
-func cleanCodexClaims(in []runtimeCodexClaim) []runtimeCodexClaim {
-	return codexclaims.Clean(in)
-}
-
 // codexClaimsOf is what a runtime claims, when its last live connection left (zero while a live connection holds it),
 // and the newest connection serial that updated it.
 type codexClaimsOf struct {
-	claims []runtimeCodexClaim
+	claims []codexclaims.Claim
 	gone   time.Time
 	serial int
 }
@@ -57,16 +36,16 @@ type codexClaimsOf struct {
 // heldCodexClaim is a claim that holds now, and the runtime that made it.
 type heldCodexClaim struct {
 	runtime string
-	runtimeCodexClaim
+	codexclaims.Claim
 }
 
 // claimCodex records what h's runtime claims with the hello it just said (none: it claims nothing from now on), and has
 // the Node serving the hub leave the instances it claims before the hello is answered. A daemon claims nothing.
-func (rh *RuntimeHost) claimCodex(h *runtimeConn, claims []runtimeCodexClaim) {
+func (rh *RuntimeHost) claimCodex(h *runtimeConn, claims []codexclaims.Claim) {
 	if h.isDaemon() {
 		claims = nil
 	}
-	claims = cleanCodexClaims(claims)
+	claims = codexclaims.Clean(claims)
 	if !rh.reg.setCodexClaims(h, claims) || len(claims) == 0 {
 		return
 	}
@@ -105,7 +84,7 @@ func (b *runtimeRegistry) hasLiveCodexConnLocked(id string) bool {
 // setCodexClaims replaces what h's runtime claims; none: it claims nothing from now on, with no grace.
 // A connection already superseded by a newer hello is ignored so a stale hello cannot overwrite newer claims or clear a
 // departed claimant's keep timestamp. Returns false when h was ignored.
-func (b *runtimeRegistry) setCodexClaims(h *runtimeConn, claims []runtimeCodexClaim) bool {
+func (b *runtimeRegistry) setCodexClaims(h *runtimeConn, claims []codexclaims.Claim) bool {
 	id := h.id()
 	if b == nil || id == "" {
 		return false
@@ -145,7 +124,7 @@ func (b *runtimeRegistry) setCodexClaims(h *runtimeConn, claims []runtimeCodexCl
 	return true
 }
 
-// leftCodexClaims notes that runtime id has no live connection any more: its claims stand for codexClaimKeep. Callers
+// leftCodexClaims notes that runtime id has no live connection any more: its claims stand for codexclaims.Keep. Callers
 // hold b.mu.
 func (b *runtimeRegistry) leftCodexClaims(id string) {
 	c, ok := b.codexClaims[id]
@@ -161,7 +140,7 @@ func (b *runtimeRegistry) leftCodexClaims(id string) {
 	}
 }
 
-// heldCodexClaims is every claim that holds now: those of the connected runtimes, and for codexClaimKeep those of the
+// heldCodexClaims is every claim that holds now: those of the connected runtimes, and for codexclaims.Keep those of the
 // runtimes that left; ordered by runtime, so the same one is named for an instance two of them claim.
 func (b *runtimeRegistry) heldCodexClaims() []heldCodexClaim {
 	if b == nil {
@@ -171,12 +150,12 @@ func (b *runtimeRegistry) heldCodexClaims() []heldCodexClaim {
 	defer b.mu.Unlock()
 	var out []heldCodexClaim
 	for id, c := range b.codexClaims {
-		if !c.gone.IsZero() && time.Since(c.gone) > codexClaimKeep {
+		if !c.gone.IsZero() && time.Since(c.gone) > codexclaims.Keep {
 			delete(b.codexClaims, id)
 			continue
 		}
 		for _, claim := range c.claims {
-			out = append(out, heldCodexClaim{runtime: id, runtimeCodexClaim: claim})
+			out = append(out, heldCodexClaim{runtime: id, Claim: claim})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b heldCodexClaim) int { return strings.Compare(a.runtime, b.runtime) })
@@ -184,7 +163,7 @@ func (b *runtimeRegistry) heldCodexClaims() []heldCodexClaim {
 }
 
 // resolveCodexClaims is held resolved as the node resolves its instances: a home absolute with its links followed
-// (canonicalCodexHome), an endpoint as canonicalCodexEndpoint has it. A claim with a part that resolves to nothing
+// (canonicalCodexHome), an endpoint as codexclaims.CanonicalEndpoint has it. A claim with a part that resolves to nothing
 // names no instance and is left out.
 func (n *Node) resolveCodexClaims(held []heldCodexClaim) []heldCodexClaim {
 	var out []heldCodexClaim
@@ -195,7 +174,7 @@ func (n *Node) resolveCodexClaims(held []heldCodexClaim) []heldCodexClaim {
 			}
 		}
 		if c.Endpoint != "" {
-			if c.Endpoint = canonicalCodexEndpoint(c.Endpoint, n.home); c.Endpoint == "" {
+			if c.Endpoint = codexclaims.CanonicalEndpoint(c.Endpoint, n.home, realPath); c.Endpoint == "" {
 				continue
 			}
 		}
@@ -204,20 +183,13 @@ func (n *Node) resolveCodexClaims(held []heldCodexClaim) []heldCodexClaim {
 	return out
 }
 
-// canonicalCodexEndpoint is an app-server endpoint as a claim and an instance are compared: a Unix socket's path
-// absolute with its links followed as far as it exists (an alias, codexSocketPath, comes out as its target either
-// way), a WebSocket's literal IP and port; "" for anything else.
-func canonicalCodexEndpoint(endpoint, base string) string {
-	return codexclaims.CanonicalEndpoint(endpoint, base, realPath)
-}
-
 // codexClaimant is the runtime that claims instance s, "" when none does: the first claim naming its home, its
 // endpoint, or both.
 func (n *Node) codexClaimant(s proto.CodexServer, claims []heldCodexClaim) string {
 	if len(claims) == 0 {
 		return ""
 	}
-	endpoint := canonicalCodexEndpoint(s.Endpoint, n.home)
+	endpoint := codexclaims.CanonicalEndpoint(s.Endpoint, n.home, realPath)
 	for _, c := range claims {
 		if (c.Home == "" || c.Home == s.Home) && (c.Endpoint == "" || c.Endpoint == endpoint) {
 			return c.runtime

@@ -36,7 +36,8 @@ func TestMarkAgyExitedOnlyTheCompanionsRows(t *testing.T) {
 	}
 	agy := newAgyCompanion(n)
 	daemon := n.runtimes.add(nil)
-	daemon.ready, daemon.hello.Runtime, daemon.daemon = true, agyRuntimeID, "remote"
+	daemon.daemon = "remote"
+	readyAs(daemon, agyRuntimeID, "")
 	n.runtimes.setSessionList(agy, []proto.Session{done(companion)}, agyRowExtras{}, nil)
 	n.runtimes.setSessionList(daemon, []proto.Session{done(other)}, agyRowExtras{native: map[string]bool{other: true}}, nil)
 
@@ -118,7 +119,7 @@ const agyExitTestTranscript = `{"step_index":0,"type":"USER_INPUT","source":"USE
 func newAgyCompanion(n *Node) *runtimeConn {
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 	return h
 }
 

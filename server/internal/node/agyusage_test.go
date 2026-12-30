@@ -482,7 +482,7 @@ func TestAgyPanePrefersCompanionProjectedUsageOverUnfilteredDisk(t *testing.T) {
 
 	n.runtimes = newRuntimeRegistry()
 	runtime := n.runtimes.add(nil)
-	runtime.ready, runtime.hello.Runtime, runtime.hello.Agent = true, agyAgent, agyAgent
+	readyAs(runtime, agyAgent, agyAgent)
 	companion := proto.Session{
 		SessionID: agyAgent + "-" + agyTestID, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle,
 		Model: "claude-opus-5-5-high", ContextTokens: 12_000,
@@ -619,7 +619,7 @@ func TestAgyPaneUpdatedAtFromRuntimeAndTranscript(t *testing.T) {
 	// and sorts ahead of older companion-only agy sessions.
 	n.runtimes = newRuntimeRegistry()
 	runtime := n.runtimes.add(nil)
-	runtime.ready, runtime.hello.Runtime, runtime.hello.Agent = true, agyAgent, agyAgent
+	readyAs(runtime, agyAgent, agyAgent)
 	olderAt := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 	newerAt := time.Date(2026, 11, 24, 18, 30, 0, 0, time.UTC)
 	n.runtimes.setSessions(runtime, []proto.Session{
@@ -725,7 +725,7 @@ func TestAgyPaneRevFollowsTheTranscript(t *testing.T) {
 	// A companion row supplies its own step-count rev; the pane keeps the transcript's size instead.
 	n.runtimes = newRuntimeRegistry()
 	runtime := n.runtimes.add(nil)
-	runtime.ready, runtime.hello.Runtime, runtime.hello.Agent = true, agyAgent, agyAgent
+	readyAs(runtime, agyAgent, agyAgent)
 	companion := proto.Session{SessionID: agyAgent + "-" + agyTestID, Agent: agyAgent, Cwd: home, Status: proto.StatusWorking,
 		UpdatedAt: time.Now().UTC(), Rev: 7}
 	n.runtimes.setSessions(runtime, []proto.Session{companion})

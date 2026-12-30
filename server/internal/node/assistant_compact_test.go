@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -451,7 +452,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	// tool, and none of the assistant's own.
 	builtins := strings.Split(argsLineFlag(t, line, "--tools"), ",")
 	allowed := strings.Split(argsLineFlag(t, line, "--allowedTools"), ",")
-	for _, mcp := range compat.MCPAllowedToolNames(canonicalGuestTools(tools)) {
+	for _, mcp := range compat.MCPAllowedToolNames(runtimereg.CanonicalTools(tools)) {
 		if !slices.Contains(allowed, mcp) {
 			t.Fatalf("the room's process for its compaction is not allowed %s: %s", mcp, line)
 		}

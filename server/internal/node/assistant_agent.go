@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -117,8 +118,8 @@ func (n *Node) conversationAgent(id string) string {
 	}
 	path := n.transcriptPath(id)
 	rollout := strings.HasPrefix(filepath.Base(path), "rollout-")
-	if path != "" && (pathWithin(path, n.traexHome()) ||
-		rollout && strings.HasPrefix(strings.ToLower(readCodexOriginIn(path, nil).originator), "traex")) {
+	if path != "" && (codexdesktop.PathWithin(path, n.traexHome()) ||
+		rollout && strings.HasPrefix(strings.ToLower(readCodexOriginIn(path, nil).Originator()), "traex")) {
 		return traexAgent
 	}
 	if n.state != nil {

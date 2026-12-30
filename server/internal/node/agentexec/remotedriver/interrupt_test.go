@@ -84,7 +84,7 @@ func TestAttachNodeRegistersTheHellosDriver(t *testing.T) {
 	if registration.Driver() != hello.Driver() {
 		t.Error("the registration has a driver of its own")
 	}
-	if registered, ok := registry.Interrupters.Lookup(registration.Key()); !ok || registered != agentexec.Interrupter(hello.Driver()) {
+	if registered, ok := registry.UsageReaders.Lookup(registration.Key()); !ok || registered != agentexec.UsageReader(hello.Driver()) {
 		t.Errorf("registered %v, want the hello's driver", registered)
 	}
 }

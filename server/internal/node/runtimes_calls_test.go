@@ -123,7 +123,7 @@ func TestRuntimeSessionItemsSingleflightCoalescesAndIsolatesCancel(t *testing.T)
 		flightCanceled := make(chan struct{}, 1)
 
 		n := &Node{}
-		h := &runtimeConn{hello: runtimeHello{Runtime: "fake-rt"}}
+		h := saidHello(&runtimeConn{hello: runtimeHello{Runtime: "fake-rt"}})
 		key, ok := normalizeSessionItemsKey(h, "rt-2", json.RawMessage(`{"session_id":"rt-2","before_seq":0}`))
 		if !ok {
 			t.Fatal("expected valid key")

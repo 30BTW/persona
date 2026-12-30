@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -167,7 +168,7 @@ trust_level = "trusted"
 				t.Fatalf("shared start preparation failed: %v", err)
 			}
 			t.Cleanup(thread.discard)
-			if route, note := n.codexRoute(thread.public); route != codexRouteAppServer {
+			if route, note := n.codexRoute(thread.public); route != codexdaemon.RouteAppServer {
 				t.Fatalf("route %q: %s", route, note)
 			}
 			startTUI(t, thread.raw, "for shortcuts")

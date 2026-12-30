@@ -7,41 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sqlitecli"
 )
-
-// The hold queue's authoritative state lives in the engine package
-// (codexdesktop.DesktopQueue). This file keeps the node-local message/thread
-// types the white-box tests construct and routes every send/deliver decision
-// through the Node's engine Driver.
-
-const codexDesktopDeliveryUnknownKey = "apierr-apierr.computer_delivery_unknown_here"
-
-type codexDesktopMessage struct {
-	onceID   assistantwire.RelayOnceID
-	text     string
-	paths    []string // the pictures, saved on this computer
-	clientID string   // stable clientUserMessageId carried across held/native-queue fallback
-	lang     i18n.Lang
-}
-
-// codexDesktopThread is the engine thread handle; the node white-box tests
-// reach its held messages through Held/SeedHeld.
-type codexDesktopThread = codexdesktop.Thread
-
-// codexDesktopThreads is the node facade over the process-wide engine queue.
-type codexDesktopThreads struct{}
-
-var codexDesktopQueue codexDesktopThreads
-
-func (codexDesktopThreads) thread(src codexSource) *codexDesktopThread {
-	return codexdesktop.DesktopQueue.ThreadFor(toCdxSource(src))
-}
 
 func withSendQueued(ctx context.Context) (context.Context, *bool) {
 	return sessionexec.WithQueuedFlag(ctx)
@@ -49,43 +19,7 @@ func withSendQueued(ctx context.Context) (context.Context, *bool) {
 
 func markSendQueued(ctx context.Context) { sessionexec.MarkQueued(ctx, false) }
 
-// sendOrHoldCodexDesktop starts a turn with m in src's thread, enqueues it through the native thread queue when the
-// legacy follower bus is absent, or holds m until the turn running on the legacy bus ends.
-func (n *Node) sendOrHoldCodexDesktop(ctx context.Context, src codexSource, m codexDesktopMessage) error {
-	return n.cdxDriver().SendOrHoldCodexDesktop(ctx, toCdxSource(src),
-		codexdesktop.NewMessage(m.onceID, m.text, m.paths, m.clientID, m.lang))
-}
-
-// codexDesktopInput builds the wire turn inputs the white-box enqueue tests
-// assert on. The engine path builds its own typed inputs from codexdesktop.Message.
-func codexDesktopInput(msgs []codexDesktopMessage) []map[string]any {
-	var texts []string
-	var paths []string
-	for _, m := range msgs {
-		if m.text != "" {
-			texts = append(texts, m.text)
-		}
-		paths = append(paths, m.paths...)
-	}
-	input := []map[string]any{}
-	if len(texts) > 0 {
-		input = append(input, map[string]any{"type": "text", "text": strings.Join(texts, "\n\n"), "text_elements": []any{}})
-	}
-	for _, p := range paths {
-		input = append(input, map[string]any{"type": "localImage", "path": p})
-	}
-	return input
-}
-
-// deliverHeldCodexDesktop waits for the turn to end and records failures on the original sends.
-func (n *Node) deliverHeldCodexDesktop(t *codexDesktopThread) error {
-	return n.cdxDriver().DeliverHeldCodexDesktop(t)
-}
-
-var (
-	codexHistoryLastTurnsCache = codexdesktop.NewLastTurnCache()
-	codexHistoryLastTurnsQuery = querySQLite
-)
+var codexHistoryLastTurnsCache = codexdesktop.NewLastTurnCache()
 
 func codexHistoryLastTurnsIn(home string, pass *listFS) map[string]string {
 	var names []string
@@ -95,7 +29,7 @@ func codexHistoryLastTurnsIn(home string, pass *listFS) map[string]string {
 			names, hasNames = dir, true
 		}
 	}
-	return codexHistoryLastTurnsCache.ReadHome(home, names, hasNames, codexNumberedDBGlob, codexSQLiteStamp(), codexAppDBRefresh, codexHistoryLastTurnsQuery)
+	return codexHistoryLastTurnsCache.ReadHome(home, names, hasNames, codexNumberedDBGlob, codexSQLiteStamp(), codexAppDBRefresh, querySQLite)
 }
 
 func codexHistoryTurnKey(src codexSource, pass *rolloutRound) string {
@@ -118,7 +52,7 @@ func (n *Node) codexDesktopQueuePausedIn(src codexSource, pass *codexRound) bool
 		}
 	}
 	if s := withoutGoneRollout(src, pass.rolloutFacts().files()); s.path != "" {
-		_, interrupted := n.codexDesktopTurnInfo(s.path)
+		_, interrupted, _ := n.codexDesktopTurnInfo(s.path)
 		return interrupted
 	}
 	return pass.historyLastTurns(src.home)[codexHistoryTurnKey(src, pass.rolloutFacts())] == "interrupted"
@@ -135,7 +69,7 @@ func (n *Node) codexDesktopQueuePaused(ctx context.Context, src codexSource) boo
 		}
 	}
 	if s := withoutGoneRollout(src, nil); s.path != "" {
-		_, interrupted := n.codexDesktopTurnInfo(s.path)
+		_, interrupted, _ := n.codexDesktopTurnInfo(s.path)
 		return interrupted
 	}
 	key := codexHistoryTurnKey(src, nil)
@@ -149,13 +83,9 @@ func (n *Node) codexDesktopQueuePaused(ctx context.Context, src codexSource) boo
 // writes to its turns (the rollout's size, or the history database's last turn). Not working when neither can be read.
 func (n *Node) codexDesktopTurnState(ctx context.Context, src codexSource) (bool, string) {
 	if s := withoutGoneRollout(src, nil); s.path != "" {
-		status := n.codexDesktopTurn(s.path)
+		status, _, size := n.codexDesktopTurnInfo(s.path)
 		if status == proto.StatusUnknown {
 			return false, ""
-		}
-		size := int64(-1)
-		if v, ok := codexTurnMarks.Load(s.path); ok {
-			size = v.(codexTurnMark).size
 		}
 		return status == proto.StatusWorking, fmt.Sprintf("rollout:%d", size)
 	}

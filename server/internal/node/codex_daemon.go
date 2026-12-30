@@ -25,16 +25,9 @@ import (
 
 // Background join throttling and retry backoff (#13578): cap concurrent joins per app-server so an app-server restart
 // with hundreds of resumable panes never stampedes the daemon, and space retries with capped exponential backoff + jitter.
-var (
+const (
 	codexJoinRetry    = 30 * time.Second
 	codexJoinRetryMax = 5 * time.Minute
-	codexJoinJitter   = codexdaemon.DefaultJitter
-)
-
-// Routes of a live Codex pane (proto.Session.CodexRoute).
-const (
-	codexRouteAppServer = codexdaemon.RouteAppServer
-	codexRouteTerminal  = codexdaemon.RouteTerminal
 )
 
 type codexJoinState struct {
@@ -124,7 +117,7 @@ func (c *codexCards) endJoin(id string, err error) {
 	}
 	now := time.Now()
 	fails := c.joins[id].fails + 1
-	wait := codexdaemon.Backoff(fails, codexJoinRetry, codexJoinRetryMax, codexJoinJitter)
+	wait := codexdaemon.Backoff(fails, codexJoinRetry, codexJoinRetryMax, codexdaemon.DefaultJitter)
 	c.joins[id] = codexJoinState{
 		fails:    fails,
 		failedAt: now,

@@ -255,7 +255,7 @@ func TestAgyPaneSessionList(t *testing.T) {
 	)
 	n.runtimes = newRuntimeRegistry()
 	runtime := n.runtimes.add(nil)
-	runtime.ready, runtime.hello.Runtime = true, agyAgent
+	readyAs(runtime, agyAgent, "")
 	n.runtimes.setSessions(runtime, []proto.Session{
 		{SessionID: acpRow, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle, Title: "ACP conversation", Model: model},
 		{SessionID: otherRow, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle, Model: "other-model"},

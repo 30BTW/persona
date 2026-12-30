@@ -5,6 +5,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -97,7 +98,7 @@ func (b *runtimeRegistry) codexThreads() map[string]codexClaim {
 // from the running T3 server's Codex app-server (directly or through t3 __process-launcher). inT3 is true whenever
 // line belongs to T3 Code's Codex app-server, so callers never fall back to a raw Codex session id on ambiguity or mismatch.
 func (n *Node) t3codeCodexThreadOf(thread string, line []int, parent func(int) (int, error)) (session string, inT3 bool) {
-	st, ok := t3codeServerOf(t3codeHome())
+	st, ok := t3code.ServerOf(t3code.Home())
 	if !ok || !st.LaunchedCodex(line, parent, processArgv, processExecutable, codexdiscovery.IsAppServerProcess) {
 		return "", false
 	}

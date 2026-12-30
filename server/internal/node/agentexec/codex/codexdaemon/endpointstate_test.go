@@ -176,11 +176,10 @@ func TestCodexRejectSuccessResets(t *testing.T) {
 }
 
 // dialEndpoint is the core counterpart of the node test helper: validate the
-// endpoint through the same core validator the node shell delegates to, then
-// dial it. ws endpoints never consult the private-socket checker.
+// endpoint, then dial it.
 func dialEndpoint(t *testing.T, endpoint string) (*websocket.Conn, int, time.Time, error) {
 	t.Helper()
-	target, client, err := codexdaemon.ValidateEndpoint(endpoint, func(string) error { return nil })
+	target, client, err := codexdaemon.ValidateEndpoint(endpoint)
 	if err != nil {
 		t.Fatalf("endpoint %s: %v", endpoint, err)
 	}

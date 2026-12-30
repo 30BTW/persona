@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec"
-	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -40,8 +38,7 @@ func TestInterruptGoesToTheProcessThatRunsTheSession(t *testing.T) {
 	})
 }
 
-// A plugin says hello again on the same connection. What it can do is what it said last, for the manager's request and
-// for the driver a resident node registered.
+// A plugin says hello again on the same connection. What it can do is what it said last.
 func TestInterruptFollowsTheLastHello(t *testing.T) {
 	eachInterrupt(t, func(t *testing.T, n *testNode, method string) {
 		p := stoppable("acme", nil)
@@ -54,13 +51,6 @@ func TestInterruptFollowsTheLastHello(t *testing.T) {
 		p.caps["interrupt"] = true
 		acme.hello(p)
 		got(t, n.ask(method, chat, nil), cancelling, map[*pluginConn]int{acme: 1})
-		if n.drivers != nil {
-			registered, _ := n.drivers.Interrupters.Lookup(agentexec.AdapterKey{Family: "acme", Protocol: agentexec.ProtocolCLI})
-			driver, ok := registered.(*remotedriver.Driver)
-			if !ok || !driver.Capabilities().Has(remotedriver.CapInterrupt) {
-				t.Errorf("the registered driver is %v, want one that can interrupt", registered)
-			}
-		}
 
 		p.caps["interrupt"] = false
 		acme.hello(p)

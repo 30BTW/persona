@@ -115,7 +115,7 @@ func TestAgyPaneListMergesRuntimeRowTurnError(t *testing.T) {
 	}
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
-	h.ready, h.hello.Runtime = true, agyRuntimeID
+	readyAs(h, agyRuntimeID, "")
 
 	resetsAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	setCompanion := func(errText, kind, code string, reset *time.Time, afterWork, resumes bool) {

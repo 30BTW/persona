@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -659,10 +660,7 @@ func (d updateDeps) ApplyAgySessionParams(ctx context.Context, h any, id, launch
 	if gateErr != nil {
 		return nil, gateErr
 	}
-	if enforceRO && rc.agent() != agyAgent {
-		data["enforce_readonly"] = true
-	}
-	if err := d.n.applyAgySessionParams(ctx, rc, id, launcher, data, enforceRO, true); err != nil {
+	if err := d.n.limitTurnParams(ctx, rc, id, launcher, data, enforceRO, true); err != nil {
 		return nil, err
 	}
 	b, err := json.Marshal(data)
@@ -671,13 +669,17 @@ func (d updateDeps) ApplyAgySessionParams(ctx context.Context, h any, id, launch
 func (d updateDeps) BeginOrigin(h any, token, origin, launcher, cwd, id string) any {
 	return d.n.runtimes.beginOriginStart(h.(*runtimeConn), token, origin, launcher, cwd, id)
 }
-func (d updateDeps) AbortOrigin(rec any) { d.n.runtimes.abortOriginStart(rec.(*pendingOriginStart)) }
+func (d updateDeps) AbortOrigin(rec any) {
+	d.n.runtimes.abortOriginStart(rec.(*runtimereg.PendingToken[*runtimeConn]))
+}
 func (d updateDeps) BeginGuest(h any, token, kind string, tools []string, launcher, cwd, roomID, id string) any {
 	return d.n.runtimes.beginGuestStart(h.(*runtimeConn), token, kind, tools, launcher, cwd, roomID, id)
 }
-func (d updateDeps) AbortGuest(rec any) { d.n.runtimes.abortGuestStart(rec.(*pendingGuestStart)) }
+func (d updateDeps) AbortGuest(rec any) {
+	d.n.runtimes.abortGuestStart(rec.(*runtimereg.PendingToken[*runtimeConn]))
+}
 func (d updateDeps) AbortGuestIfUnattested(rec any) (string, bool) {
-	return d.n.runtimes.abortGuestStartIfUnattested(rec.(*pendingGuestStart))
+	return d.n.runtimes.abortGuestStartIfUnattested(rec.(*runtimereg.PendingToken[*runtimeConn]))
 }
 func (d updateDeps) CloseUnattested(ctx context.Context, h any, id string) {
 	d.n.closeUnattestedRuntimeSession(ctx, h.(*runtimeConn), id)

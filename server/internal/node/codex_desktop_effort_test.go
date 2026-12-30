@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -230,14 +231,16 @@ func TestCodexAppChatSwitchesModelAndEffort(t *testing.T) {
 // A chat no window has loaded is opened in the App first, as for a message; one the App does not load is refused.
 func TestCodexAppChatEffortOpensAChatTheAppHasNotLoaded(t *testing.T) {
 	n, id, bus, _ := appEffortChatOwned(t, "another-thread", appChat)
-	defer func(f func(string) error, w time.Duration) { openCodexThread, codexDesktopLoadWait = f, w }(openCodexThread, codexDesktopLoadWait)
-	codexDesktopLoadWait = 2 * time.Second
-	openCodexThread = func(string) error { return nil } // the App does not load it
+	defer func(f func(string) error, w time.Duration) {
+		codexdesktop.OpenCodexThread, codexdesktop.CodexDesktopLoadWait = f, w
+	}(codexdesktop.OpenCodexThread, codexdesktop.CodexDesktopLoadWait)
+	codexdesktop.CodexDesktopLoadWait = 2 * time.Second
+	codexdesktop.OpenCodexThread = func(string) error { return nil } // the App does not load it
 	if code, _ := refusalOf(t, modesCall(t, n, id, map[string]any{"effort": "ultra"})); code != "codex_desktop_not_loaded" {
 		t.Fatalf("refusal %s", code)
 	}
 	var opened string
-	openCodexThread = func(thread string) error { opened = thread; bus.opened.Store(true); return nil }
+	codexdesktop.OpenCodexThread = func(thread string) error { opened = thread; bus.opened.Store(true); return nil }
 	if err := modesCall(t, n, id, map[string]any{"effort": "ultra"}); err != nil || opened != appChat {
 		t.Fatalf("%v, opened %q", err, opened)
 	}

@@ -37,7 +37,7 @@ func TestAgyCloseListsItsConversationStopped(t *testing.T) {
 			)
 			n.runtimes = newRuntimeRegistry()
 			runtime := n.runtimes.add(nil)
-			runtime.ready, runtime.hello.Runtime = true, agyAgent
+			readyAs(runtime, agyAgent, "")
 			caps := &proto.SessionCapabilities{Read: true, Send: true}
 			n.runtimes.setSessions(runtime, []proto.Session{
 				{SessionID: convRow, Agent: agyAgent, Cwd: home, Status: proto.StatusDone, Title: "Release notes", Capabilities: caps},

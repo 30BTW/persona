@@ -495,7 +495,7 @@ func TestFolderSpacesLeaveTheHomeSpaceOut(t *testing.T) {
 	conversation := "agy-" + agyOtherTestID
 	n.runtimes = newRuntimeRegistry()
 	rt := n.runtimes.add(nil)
-	rt.ready, rt.hello.Runtime = true, agyAgent
+	readyAs(rt, agyAgent, "")
 	n.runtimes.setSessions(rt, normalizeRuntimeSessions(rt, []proto.Session{
 		{SessionID: conversation, Agent: agyAgent, Cwd: realHome, Status: proto.StatusIdle, Title: "on the runtime",
 			SpaceID: realHome, SpaceName: filepath.Base(realHome)},

@@ -169,6 +169,7 @@ func TestLarkCLIReadonlySocket(t *testing.T) {
 	h := n.runtimes.add(nil)
 	h.ready, h.pid, h.procID = true, os.Getppid(), osproc.Identify(os.Getppid())
 	h.hello.Runtime, h.hello.Agent, h.hello.Caps.Assistant, h.hello.Caps.GuestIsolation = agyRuntimeID, agyAgent, true, true
+	saidHello(h)
 	h.attestedPIDs = map[string]attestedWorker{id: {pid: os.Getpid(), procID: osproc.Identify(os.Getpid())}}
 	h.assistantPIDs = map[string]int{id: os.Getpid()}
 	run("--version", false)

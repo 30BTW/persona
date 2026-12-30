@@ -1462,7 +1462,7 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 	// Lightweight node with n.state == nil and n.modes == nil must never panic on plan approval or mode.set.
 	light := &Node{runtimes: newRuntimeRegistry(), home: n.home}
 	lightConn := light.runtimes.add(nil)
-	lightConn.ready, lightConn.hello.Runtime, lightConn.hello.Agent = true, agyRuntimeID, agyAgent
+	readyAs(lightConn, agyRuntimeID, agyAgent)
 	light.runtimes.setSessions(lightConn, []proto.Session{{SessionID: extID, Agent: agyAgent}})
 	lightConn.notePendingPlanMode(extID, "acceptEdits", nil)
 	if !light.applyAgyPlanApprovedMode(lightConn, extID, pendingPlanMode{requested: "acceptEdits"}, "acceptEdits") {

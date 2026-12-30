@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -48,14 +49,14 @@ func TestPersonaBoundCodexPaneStaysWritableUnderUnindexedTitle(t *testing.T) {
 		n.joinCodexPanes(context.Background())
 		waitFor(t, "bound codex pane joins app-server", func() bool {
 			rows := rowsOf(n, remoteRaw)
-			return len(rows) == 1 && rows[0].SourceKind == "" && rows[0].CodexRoute == codexRouteAppServer && rows[0].Capabilities != nil && rows[0].Capabilities.Send
+			return len(rows) == 1 && rows[0].SourceKind == "" && rows[0].CodexRoute == codexdaemon.RouteAppServer && rows[0].Capabilities != nil && rows[0].Capabilities.Send
 		})
 		got := rowsOf(n, remoteRaw)
 		if len(got) != 1 {
 			t.Fatalf("rows %+v", got)
 		}
 		s := got[0]
-		if s.SourceKind != "" || s.CodexRoute != codexRouteAppServer || s.PaneID != "w1:p1" || s.Host != "herdr" || s.ReadOnlyReason != "" {
+		if s.SourceKind != "" || s.CodexRoute != codexdaemon.RouteAppServer || s.PaneID != "w1:p1" || s.Host != "herdr" || s.ReadOnlyReason != "" {
 			t.Fatalf("unexpected row: %+v", s)
 		}
 		if s.Capabilities == nil || !s.Capabilities.Send || !s.Capabilities.Interrupt {
@@ -173,7 +174,7 @@ func TestQuitMidTurnCodexSendsConfirmCtrlC(t *testing.T) {
 		n.joinCodexPanes(context.Background())
 		waitFor(t, "mid-turn codex pane joined", func() bool {
 			rows := rowsOf(n, remoteRaw)
-			return len(rows) == 1 && rows[0].SourceKind == "" && rows[0].CodexRoute == codexRouteAppServer
+			return len(rows) == 1 && rows[0].SourceKind == "" && rows[0].CodexRoute == codexdaemon.RouteAppServer
 		})
 		f.reset()
 

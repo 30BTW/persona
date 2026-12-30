@@ -30,7 +30,7 @@ func (c *codexRemote) request(m agentexec.CodexMessage, second bool) {
 	unanswered := func(why string) {
 		c.n.logf("codex %s: %s %s left unanswered: %s", r.ThreadID, m.Method, m.ID, why)
 	}
-	key := codexRequestKey(json.RawMessage(m.ID))
+	key := codex.RequestKey(json.RawMessage(m.ID))
 	if key == "" || !readable {
 		unanswered("it cannot be read")
 		return
@@ -50,7 +50,7 @@ func (c *codexRemote) request(m agentexec.CodexMessage, second bool) {
 	machineID := c.n.machineID
 	c.n.mu.Unlock()
 	now := time.Now().UTC()
-	ix := proto.Interaction{ID: remoteInteractionID(machineID, c.spec.ID, c.generation, r.ThreadID, json.RawMessage(m.ID)), SessionID: t.publicID, Cwd: firstNonEmpty(r.Cwd, t.cwd), SessionTitle: t.title, CreatedAt: now, ExpiresAt: now.Add(codexask.RemoteAskWait).UTC(), ToolUseID: r.ItemID,
+	ix := proto.Interaction{ID: codexdaemon.InteractionID(machineID, c.spec.ID, c.generation, r.ThreadID, json.RawMessage(m.ID)), SessionID: t.publicID, Cwd: firstNonEmpty(r.Cwd, t.cwd), SessionTitle: t.title, CreatedAt: now, ExpiresAt: now.Add(codexask.RemoteAskWait).UTC(), ToolUseID: r.ItemID,
 		Agent: "codex", Reason: strings.TrimSpace(r.Reason)}
 	if c.n.sessionBlocked(ix.SessionID, ix.Cwd) {
 		unanswered("its folder is blocked")
@@ -169,10 +169,10 @@ func (c *codexRemote) approvalParentSession(t remoteThread) string {
 			return ""
 		}
 		origin := readCodexOriginIn(src.path, nil)
-		if origin.guardian {
+		if origin.Guardian() {
 			return ""
 		}
-		parent = origin.parent
+		parent = origin.Parent()
 	}
 	if !rolloutUUID(parent) || parent == t.id {
 		return ""
@@ -218,7 +218,7 @@ func (c *codexRemote) confirmPlan(ctx context.Context, t remoteThread, plan *rem
 	ctx, done := context.WithTimeout(ctx, 20*time.Second)
 	defer done()
 	err := c.continuePlan(ctx, t, plan, res, afterMode)
-	if err == nil || errors.Is(err, errCodexPlanSuperseded) || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, codexdaemon.ErrPlanSuperseded) || errors.Is(err, context.Canceled) {
 		return
 	}
 	c.n.logf("codex %s: continue plan: %v", t.publicID, err)
@@ -262,8 +262,6 @@ func (c *codexRemote) continuePlan(ctx context.Context, t remoteThread, plan *re
 	return nil
 }
 
-var errCodexPlanSuperseded = codexdaemon.ErrPlanSuperseded
-
 // The caller holds c.mu.
 func (c *codexRemote) planCurrent(t remoteThread, plan *remotePlan) bool {
 	return c.ready && t.joined && !t.provisional && t.plan == plan && t.ended == plan.turn &&
@@ -273,13 +271,13 @@ func (c *codexRemote) planCurrent(t remoteThread, plan *remotePlan) bool {
 func (c *codexRemote) verifyPlan(ctx context.Context, t remoteThread, plan *remotePlan) (remoteThreadData, error) {
 	owner, _, err := c.n.codexOwner(t.publicID)
 	if err != nil || owner != c {
-		return remoteThreadData{}, errCodexPlanSuperseded
+		return remoteThreadData{}, codexdaemon.ErrPlanSuperseded
 	}
 	c.mu.Lock()
 	current := c.planCurrent(c.threads[t.id], plan)
 	c.mu.Unlock()
 	if !current || ctx.Err() != nil {
-		return remoteThreadData{}, errCodexPlanSuperseded
+		return remoteThreadData{}, codexdaemon.ErrPlanSuperseded
 	}
 	var reply struct{ Thread remoteThreadData }
 	params := map[string]any{"threadId": t.id, "includeTurns": true}
@@ -294,7 +292,7 @@ func (c *codexRemote) verifyPlan(ctx context.Context, t remoteThread, plan *remo
 	}
 	d := reply.Thread
 	if d.ID != t.id || d.Status.Type != "idle" {
-		return remoteThreadData{}, errCodexPlanSuperseded
+		return remoteThreadData{}, codexdaemon.ErrPlanSuperseded
 	}
 	var latestID, latestStatus string
 	if len(d.Turns) != 0 {
@@ -309,7 +307,7 @@ func (c *codexRemote) verifyPlan(ctx context.Context, t remoteThread, plan *remo
 	current = c.planCurrent(c.threads[t.id], plan)
 	c.mu.Unlock()
 	if !current || ctx.Err() != nil || latestID != plan.turn || latestStatus != "completed" {
-		return remoteThreadData{}, errCodexPlanSuperseded
+		return remoteThreadData{}, codexdaemon.ErrPlanSuperseded
 	}
 	return d, nil
 }

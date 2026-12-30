@@ -43,40 +43,12 @@ func assertAllDynamicCapabilitiesPointTo(t fataler, r *agentexec.Registry, key a
 		}
 	}
 	{
-		v, ok := r.Starters.LookupDynamic(key)
-		check("Starters", v, ok)
-	}
-	{
-		v, ok := r.Senders.LookupDynamic(key)
-		check("Senders", v, ok)
-	}
-	{
-		v, ok := r.Interrupters.LookupDynamic(key)
-		check("Interrupters", v, ok)
-	}
-	{
-		v, ok := r.Closers.LookupDynamic(key)
-		check("Closers", v, ok)
-	}
-	{
-		v, ok := r.Discoverers.LookupDynamic(key)
-		check("Discoverers", v, ok)
-	}
-	{
 		v, ok := r.ModelInvokers.LookupDynamic(key)
 		check("ModelInvokers", v, ok)
 	}
 	{
 		v, ok := r.UsageReaders.LookupDynamic(key)
 		check("UsageReaders", v, ok)
-	}
-	{
-		v, ok := r.Checkpointers.LookupDynamic(key)
-		check("Checkpointers", v, ok)
-	}
-	{
-		v, ok := r.Restorers.LookupDynamic(key)
-		check("Restorers", v, ok)
 	}
 }
 
@@ -87,36 +59,15 @@ func assertAllDynamicCapabilitiesAbsent(t fataler, r *agentexec.Registry, key ag
 			t.Fatalf("Descriptors still present for %v", key)
 		}
 	}
-	if _, ok := r.Starters.LookupDynamic(key); ok {
-		t.Fatalf("Starters still present for %v", key)
-	}
-	if _, ok := r.Senders.LookupDynamic(key); ok {
-		t.Fatalf("Senders still present for %v", key)
-	}
-	if _, ok := r.Interrupters.LookupDynamic(key); ok {
-		t.Fatalf("Interrupters still present for %v", key)
-	}
-	if _, ok := r.Closers.LookupDynamic(key); ok {
-		t.Fatalf("Closers still present for %v", key)
-	}
-	if _, ok := r.Discoverers.LookupDynamic(key); ok {
-		t.Fatalf("Discoverers still present for %v", key)
-	}
 	if _, ok := r.ModelInvokers.LookupDynamic(key); ok {
 		t.Fatalf("ModelInvokers still present for %v", key)
 	}
 	if _, ok := r.UsageReaders.LookupDynamic(key); ok {
 		t.Fatalf("UsageReaders still present for %v", key)
 	}
-	if _, ok := r.Checkpointers.LookupDynamic(key); ok {
-		t.Fatalf("Checkpointers still present for %v", key)
-	}
-	if _, ok := r.Restorers.LookupDynamic(key); ok {
-		t.Fatalf("Restorers still present for %v", key)
-	}
 }
 
-// When Descriptors is owned by a built-in adapter, the remaining 9 dynamic
+// When Descriptors is owned by a built-in adapter, the other dynamic
 // capability tables must still enforce monotonic serial ordering so a late
 // lower-serial reconnect cannot overwrite or subsequently revoke the higher-
 // serial owner's slots.
@@ -161,7 +112,7 @@ func TestAttachBuiltinDescriptorStillEnforcesSerialFence(t *testing.T) {
 }
 
 // Concurrent same-key AttachNode calls (older serial=1 vs newer serial=2) must
-// register all 10 tables atomically: serial=1 must never overwrite serial=2's
+// register all tables atomically: serial=1 must never overwrite serial=2's
 // capability tables after serial=2 claims Descriptors, and detaching peerA must
 // never revoke any capability slot belonging to peerB.
 func TestAttachConcurrentSameKeyAtomicAcrossAllTables(t *testing.T) {
@@ -209,7 +160,7 @@ func TestAttachConcurrentSameKeyAtomicAcrossAllTables(t *testing.T) {
 		_ = regA
 		key := regB.Key()
 
-		// All 10 tables must consistently point to B before and after A detaches.
+		// All tables must consistently point to B before and after A detaches.
 		assertAllDynamicCapabilitiesPointTo(t, r, key, regB.Driver(), false, "B")
 		b.DetachPeer(peerA)
 		assertAllDynamicCapabilitiesPointTo(t, r, key, regB.Driver(), false, "B")

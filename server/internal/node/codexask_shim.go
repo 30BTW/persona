@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,16 +27,9 @@ import (
 // and native evidence together (docs/integrations/codex.md "Questions and approvals"). A terminal answer
 // requires a matching screen first and a receipt from the rollout or the approval leaving the screen.
 
-const (
-	// codexAskMaxAge: an async question older than this is not brought back (a restarted node rereads the rollout).
-	codexAskMaxAge = codexask.AskMaxAge
-	// codexTailMax is how much of a rollout's end the first read takes.
-	codexTailMax = codexask.TailMax
-)
-
 // codexHold: a card answered from the phone is not listed again for this long while Codex takes the answer (its
 // rollout may lag the keys by a moment).
-var codexHold = 45 * time.Second
+const codexHold = 45 * time.Second
 
 // codexConfirm is how long an answer may take to show in the rollout or on screen before it is reported as not taken.
 var codexConfirm = 12 * time.Second
@@ -82,6 +76,7 @@ type codexCards struct {
 	sent                     string                            // sorted card ids last listed to the hub
 	sentOccurrences          string                            // sorted card ids plus occurrence times used for change detection
 	holds                    codexask.HoldBook                 // card id → answered from the phone until Codex takes it
+	holdFor                  time.Duration                     // how long a hold lasts; 0: codexHold
 	dismissed                map[string]codexask.DismissedCard // card id → handed back to the computer from the phone
 	approvals                map[string]bool                   // session id → last screen scan saw a Codex approval dialog
 	created                  codexask.ApprovalBook             // approval card id → first-seen occurrence while open
@@ -99,7 +94,7 @@ type codexCards struct {
 // scans. approvalGone / setApproval(false) clear it, so a later dialog with the
 // same node ID is a new occurrence rather than a continuation of this card.
 func (c *codexCards) approvalOccurrenceCard(session string, a codexAgent, title string, d *screen.CodexApprovalDialog) proto.Interaction {
-	ix := approvalCard(session, a, title, d)
+	ix := codexask.ApprovalCard(session, a.kind, a.cwd, title, d)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ix.CreatedAt = c.created.Ensure(session, ix.ID, ix.CreatedAt)
@@ -127,25 +122,54 @@ func (n *Node) watchCodexCards(ctx context.Context) {
 	}
 }
 
-func (n *Node) syncCodexCards(ctx context.Context) {
-	n.cx.publication.Lock()
-	defer n.cx.publication.Unlock()
-	var cards []proto.Interaction
-	skippable := map[string]bool{}
+// openCards is every question and approval open on this computer, each read by the one whose it is, and which of the
+// questions Codex can skip by id: Codex's own, those of Claude sessions outside Persona's terminals
+// (claudeoutside_ask.go), the commands waiting for input in agy panes (agyinput.go), the approval boxes of Cursor panes
+// (cursorask.go), and the runtimes'.
+func (n *Node) openCards(ctx context.Context) (cards []proto.Interaction, skippable map[string]bool) {
+	skippable = map[string]bool{}
 	for _, c := range n.codexCardsNow(ctx, "") {
 		cards = append(cards, c.ix)
 		if c.ix.IsNativeCodexQuestion() && c.ask.HasStableOccurrence(c.desktop != nil && c.desktop.path == "") {
 			skippable[c.ix.ID] = true
 		}
 	}
-	// The questions of Claude sessions outside Persona's terminals ride along: the hub keeps them as it keeps these
-	// (claudeoutside_ask.go). So do the commands waiting for input in agy panes (agyinput.go).
 	cards = append(cards, n.outsideAskCards()...)
 	cards = append(cards, n.commandInputCards(ctx)...)
-	cards = append(cards, n.cursorApprovalCards(ctx)...) // Cursor panes' approval boxes (cursorask.go)
+	cards = append(cards, n.cursorApprovalCards(ctx)...)
 	cards = append(cards, n.runtimes.inputCards()...)
 	// Matching blocked folders may resolve a symlink on the filesystem.
-	cards = slices.DeleteFunc(cards, func(ix proto.Interaction) bool { return n.sessionBlocked(ix.SessionID, ix.Cwd) })
+	return slices.DeleteFunc(cards, func(ix proto.Interaction) bool { return n.sessionBlocked(ix.SessionID, ix.Cwd) }), skippable
+}
+
+// A cardList is what one look at the open cards tells the hub.
+type cardList struct {
+	proto.CodexInteractions
+	key     string // what was listed, and when each was asked: two looks with one key say the same
+	changed bool   // the hub has to be told
+	// outside is the card of each Claude session outside Persona's terminals. A session that has one is approvable:
+	// that is said before the card comes (added), and taken back only after it is gone (removed).
+	outside                       map[string]string
+	added, removed, outsideChange bool
+}
+
+// list drops the cards handed back to the computer or answered a moment ago, and compares what is left with what the hub
+// was last told. Only the publisher calls it (syncCodexCards), which holds publication.
+func (c *codexCards) list(cards []proto.Interaction, skippable map[string]bool, snapshot proto.CodexInteractions, now time.Time) cardList {
+	l := cardList{CodexInteractions: snapshot}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent, l.key, l.outside = codexask.PrepareSnapshot(&l.CodexInteractions, cards, skippable, now, c.dismissed, &c.holds, outsideAskPrefix)
+	l.changed = l.key != c.sentOccurrences || codexask.RefreshDue(l.CodexInteractions, now.Sub(c.lastNativePublish))
+	c.outsideAsks, l.added, l.removed, l.outsideChange = codexask.OutsideTransition(c.outsideAsks, l.outside)
+	return l
+}
+
+// syncCodexCards is the one publisher of the open cards: whatever asks, the hub hears it here, in one list.
+func (n *Node) syncCodexCards(ctx context.Context) {
+	n.cx.publication.Lock()
+	defer n.cx.publication.Unlock()
+	cards, skippable := n.openCards(ctx)
 	snapshot := proto.CodexInteractions{NativeEvidence: true, Facts: n.nativeQuestionFacts(ctx)}
 	if r := n.codices; r != nil {
 		r.mu.Lock()
@@ -153,41 +177,34 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 		r.mu.Unlock()
 	}
 	now := time.Now()
-	n.cx.mu.Lock()
-	sent, key, outsideAsks := codexask.PrepareSnapshot(&snapshot, cards, skippable, now, n.cx.dismissed, &n.cx.holds, outsideAskPrefix)
-	changed := key != n.cx.sentOccurrences || codexask.RefreshDue(snapshot, now.Sub(n.cx.lastNativePublish))
-	n.cx.sent = sent
-	during, outsideAskAdded, outsideAskRemoved, outsideAskChanged := codexask.OutsideTransition(n.cx.outsideAsks, outsideAsks)
-	n.cx.outsideAsks = during
-	n.cx.mu.Unlock()
-	if outsideAskAdded {
+	l := n.cx.list(cards, skippable, snapshot, now)
+	if l.added {
 		// Flush sessions.changed (Approve = true) onto the wire before codex.interactions so clients never see a new
 		// clq_ card before Approve = true has actually been written, even if pollAgents already updated lastList.
 		n.outsideListGen.Add(1)
 		n.flushOutsideSessions(ctx)
 	}
-	if changed && n.peer != nil && ctx.Err() == nil {
-		if err := n.peer.Notify("codex.interactions", snapshot); err == nil {
+	if l.changed && n.peer != nil && ctx.Err() == nil {
+		if err := n.peer.Notify("codex.interactions", l.CodexInteractions); err == nil {
 			if r := n.codices; r != nil {
-				r.archiveWatch.Published(snapshot.Interactions)
+				r.archiveWatch.Published(l.Interactions)
 			}
 			n.cx.mu.Lock()
-			n.cx.sentOccurrences = key
+			n.cx.sentOccurrences = l.key
 			n.cx.lastNativePublish = now
 			n.cx.mu.Unlock()
 		}
 	}
-	if outsideAskRemoved {
+	if l.removed {
 		// Clear removed sessions only after codex.interactions withdrew their cards, then flush Approve = false.
 		n.cx.mu.Lock()
-		n.cx.outsideAsks = outsideAsks
+		n.cx.outsideAsks = l.outside
 		n.cx.mu.Unlock()
-		n.outsideListGen.Add(1)
-		n.flushOutsideSessions(ctx)
-	} else if outsideAskChanged && !outsideAskAdded {
-		n.outsideListGen.Add(1)
-		n.flushOutsideSessions(ctx)
+	} else if !l.outsideChange || l.added {
+		return
 	}
+	n.outsideListGen.Add(1)
+	n.flushOutsideSessions(ctx)
 }
 
 // codexCardsNow reads the open cards of every live Codex and compatible variants session, or of only one.
@@ -248,7 +265,7 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 		waiting := false
 		open, read := n.cx.readAsks(id, path, true)
 		for _, ask := range open {
-			if ask.Async && !ask.At.IsZero() && time.Since(ask.At) > codexAskMaxAge {
+			if ask.Async && !ask.At.IsZero() && time.Since(ask.At) > codexask.AskMaxAge {
 				continue
 			}
 			if a.joined && !ask.Async {
@@ -302,7 +319,7 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 		unknown := n.desktopQuestionUnavailable(id)
 		open, read := n.cx.readAsks(id, path, !unknown)
 		for _, ask := range open {
-			if !ask.Async || !ask.At.IsZero() && time.Since(ask.At) > codexAskMaxAge {
+			if !ask.Async || !ask.At.IsZero() && time.Since(ask.At) > codexask.AskMaxAge {
 				continue
 			}
 			ix := ask.QuestionCard(id, a.kind, a.cwd, row.Title, time.Now().Add(24*time.Hour))
@@ -372,7 +389,7 @@ func (c *codexCards) forget(live map[string]codexAgent) {
 	c.holds.Sweep(time.Now())
 	// A card handed back stays the computer's while Codex asks it; once it has been off the list for codexHold (a
 	// screen read can fail now and then), the same approval asked again is a new one and goes to the phone (#3766).
-	codexask.SweepDismissed(c.dismissed, time.Now(), codexHold)
+	codexask.SweepDismissed(c.dismissed, time.Now(), cmp.Or(c.holdFor, codexHold))
 }
 
 // approvalGone forgets the approval cards handed back or answered in a session whose screen was just read with no
@@ -389,7 +406,7 @@ func (c *codexCards) approvalGone(session string) {
 func (c *codexCards) hold(session, id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.holds.Hold(session, id, time.Now(), codexHold)
+	c.holds.Hold(session, id, time.Now(), cmp.Or(c.holdFor, codexHold))
 }
 
 func (c *codexCards) dismiss(session, id string) {
@@ -525,22 +542,11 @@ func (c *codexCards) hasOutsideAsk(session string) bool {
 // owns stat stability and byte framing; the reset callback clears the parser
 // before the new lines are fed.
 func (t *codexTail) read() bool {
-	_, ok := t.cursor.Read(t.path, codexTailMax, codexTailFS,
+	_, ok := t.cursor.Read(t.path, codexask.TailMax, codexTailFS,
 		func() { t.asks = transcript.CodexAsks{} },
 		func(line []byte) { t.asks.Feed(line) })
 	return ok
 }
-
-// approvalCard is the permission card of an approval on screen: the command (or the edits, the permissions) asked
-// about, Codex's reason, and what its "always" option would allow. The typed builder lives in codexask (#33387).
-func approvalCard(session string, a codexAgent, title string, d *screen.CodexApprovalDialog) proto.Interaction {
-	return codexask.ApprovalCard(session, a.kind, a.cwd, title, d)
-}
-
-// alwaysLabel says in the app's words what the approval's "don't ask again" option allows, "" when it has none.
-func alwaysLabel(d *screen.CodexApprovalDialog) string { return codexask.AlwaysLabel(d) }
-
-func shortHash(s string) string { return codexask.ShortHash(s) }
 
 // codexScreen reads a Codex pane from the end of its output, colored when the host can: a pane scrolled back at the
 // computer reads as what Codex shows, and the transcript pager (an alternate screen) reads as itself.
@@ -632,7 +638,7 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 			}
 		}
 		if waitUntilIdle && allowNative && !r.Dismiss && !r.Cancel && r.Action != "interrupt_and_deliver" {
-			return codexAnswerWaiting("This Claude question has no confirmed hook response channel; sending through its inbox would interrupt the turn.", "claude_hook_unavailable")
+			return codexask.AnswerWaiting("This Claude question has no confirmed hook response channel; sending through its inbox would interrupt the turn.", "claude_hook_unavailable")
 		}
 		return n.outsideAnswer(ctx, session, id, r) // a Claude session's question outside Persona's terminals
 	case codexask.RouteRuntimeInput:
@@ -650,7 +656,7 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 	if waitUntilIdle {
 		unlock, ok := n.execution().Writes().TryTake(session)
 		if !ok {
-			return codexAnswerWaiting("Another delivery is using this Agent.", "delivery_busy")
+			return codexask.AnswerWaiting("Another delivery is using this Agent.", "delivery_busy")
 		}
 		defer unlock()
 	} else {
@@ -672,7 +678,7 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 	if card == nil {
 		if waitUntilIdle && !createdAt.IsZero() {
 			if strings.HasPrefix(id, "cxq_") && n.nativeQuestionReadUnknown(ctx, session) {
-				return codexAnswerWaiting("The question source is temporarily unavailable.", "transcript_unavailable")
+				return codexask.AnswerWaiting("The question source is temporarily unavailable.", "transcript_unavailable")
 			}
 			return refusal(proto.CodexAnswerGone, "The Agent has ended or the question is no longer open.", nil)
 		}
@@ -683,7 +689,7 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 		return nil
 	}
 	if card.ix.QuestionSourceUnavailable {
-		return codexAnswerWaiting("The question source is temporarily unavailable.", "transcript_unavailable")
+		return codexask.AnswerWaiting("The question source is temporarily unavailable.", "transcript_unavailable")
 	}
 	if c := card.main; c != nil {
 		tail := n.cx.tail(session, n.ownTranscriptPath(session))
@@ -704,7 +710,7 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 		}, func(ctx context.Context, msg string) error {
 			waiting := c.HasWaitingAsks()
 			if waiting || c.Process().CompactionInProgress() || n.steerBlocked(session) && c.Turn() != "" {
-				return codexAnswerWaiting("The conversation is busy.", "native_unavailable")
+				return codexask.AnswerWaiting("The conversation is busy.", "native_unavailable")
 			}
 			return n.deliverCodex(ctx, c, "", msg, nil)
 		})
@@ -731,8 +737,7 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 		if held {
 			return refusal("codex_busy", "Codex is already processing this answer.", nil)
 		}
-		cdxCard := toCdxCard(card)
-		err = n.cdxDriver().CodexReplyDesktop(ctx, session, &cdxCard, r, waitUntilIdle, allowNative)
+		err = n.answerCodexDesktop(ctx, session, card, r, waitUntilIdle, allowNative)
 	case codexask.RouteQueued:
 		err = n.deliverCodexQuestion(ctx, session, card, r, allowNative)
 	case codexask.RouteRemote:
@@ -765,7 +770,7 @@ func (n *Node) codexReady(ctx context.Context, pane string, strict bool) error {
 			err = n.sendKeys(ctx, pane, "shift+right")
 		case screen.CodexComposer:
 			if s.Draft != "" {
-				return refusal(screen.InputDraft, codexDraftMessage(s.Draft), map[string]any{"draft": s.Draft})
+				return refusal(screen.InputDraft, codexask.DraftMessage(s.Draft), map[string]any{"draft": s.Draft})
 			}
 			return nil
 		case screen.CodexApproval:
@@ -787,8 +792,6 @@ func (n *Node) codexReady(ctx context.Context, pane string, strict bool) error {
 	}
 	return refusal(screen.DialogOpen, "电脑上的 Codex 没回到输入框，这次什么都没输入。", nil)
 }
-
-func codexDraftMessage(draft string) string { return codexask.DraftMessage(draft) }
 
 // codexType types text into an empty Codex input box as one paste (a newline or an "@" in it stays text) and submits
 // it once the box shows it. The paste/wait state machine lives in codexstart.TypeAndSubmit.
@@ -906,29 +909,29 @@ func (n *Node) codexOverlay(ctx context.Context, session string, card *codexCard
 			s, err = n.codexScreen(ctx, card.pane)
 		}
 		if err != nil {
-			return answeredSoFar(i, err)
+			return codexask.AnsweredSoFar(i, err)
 		}
 		o := s.Question
-		if o == nil || o.Index != i+1 || o.Total != len(qs) || !sameText(o.Question, q.Question) {
+		if o == nil || o.Index != i+1 || o.Total != len(qs) || !codexask.SameText(o.Question, q.Question) {
 			if i == 0 {
 				return refusal(screen.PromptChanged, "电脑上的 Codex 已经不在这道题上了（可能在电脑上答过了，或者换到了别的题），这次什么都没按。", nil)
 			}
-			return answeredSoFar(i, fmt.Errorf("答完第 %d 题后电脑上的界面不是第 %d 题了", i, i+1))
+			return codexask.AnsweredSoFar(i, fmt.Errorf("答完第 %d 题后电脑上的界面不是第 %d 题了", i, i+1))
 		}
 		if o.Notes {
 			if i == 0 {
 				return refusal(screen.DialogOpen, "电脑上有人正在这道题的备注框里写东西，这次什么都没按。", nil)
 			}
-			return answeredSoFar(i, fmt.Errorf("第 %d 题的备注框开着", i+1))
+			return codexask.AnsweredSoFar(i, fmt.Errorf("第 %d 题的备注框开着", i+1))
 		}
 		answer := strings.TrimSpace(r.Answers[q.Question])
-		if opt := matchOption(o.Options, answer); opt != nil {
+		if opt := codexask.MatchOption(o.Options, answer); opt != nil {
 			err = n.sendKeys(ctx, card.pane, opt.Key)
 		} else {
 			err = n.codexNotes(ctx, card.pane, o, answer)
 		}
 		if err != nil {
-			return answeredSoFar(i, err)
+			return codexask.AnsweredSoFar(i, err)
 		}
 		time.Sleep(codexStep)
 	}
@@ -943,10 +946,10 @@ func (n *Node) codexNotes(ctx context.Context, pane string, o *screen.CodexQuest
 		return fmt.Errorf("这道题没有「None of the above」可以写自己的回答")
 	}
 	var keys []string
-	for k := atoiKey(sel.Key); k < atoiKey(other.Key); k++ {
+	for k := codexask.AtoiKey(sel.Key); k < codexask.AtoiKey(other.Key); k++ {
 		keys = append(keys, "down")
 	}
-	for k := atoiKey(sel.Key); k > atoiKey(other.Key); k-- {
+	for k := codexask.AtoiKey(sel.Key); k > codexask.AtoiKey(other.Key); k-- {
 		keys = append(keys, "up")
 	}
 	if err := n.sendKeys(ctx, pane, append(keys, "tab")...); err != nil {
@@ -972,19 +975,6 @@ func (n *Node) codexNotes(ctx context.Context, pane string, o *screen.CodexQuest
 	}
 	return n.sendKeys(ctx, pane, "enter")
 }
-
-func atoiKey(k string) int { return codexask.AtoiKey(k) }
-
-// answeredSoFar marks a failure after some questions were answered: Codex has those, the rest wait on the computer.
-func answeredSoFar(done int, err error) error { return codexask.AnsweredSoFar(done, err) }
-
-// matchOption finds the option the answer names (Codex marks the recommended one with " (Recommended)").
-func matchOption(opts []screen.CodexOption, answer string) *screen.CodexOption {
-	return codexask.MatchOption(opts, answer)
-}
-
-// sameText compares texts as the terminal may have wrapped them.
-func sameText(a, b string) bool { return codexask.SameText(a, b) }
 
 // codexApprove answers an approval: allow (once, or "don't ask again" when the card offered it), or refuse — with the
 // user's reason it stops the turn ("tell Codex what to do differently") and the reason goes in as the next message.

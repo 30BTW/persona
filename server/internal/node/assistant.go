@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate/inboxpolicy"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
@@ -391,8 +392,6 @@ func (n *Node) checkAssistantResumable(ctx context.Context, id, launcher string)
 	return fmt.Errorf("conversation %s is gone", id)
 }
 
-type sendTraceKey struct{}
-
 // assistantInputOrigin resolves an existing conversation's origin for both content checks and sends.
 func assistantInputOrigin(st sessionState, requested modelExecution, resume bool) (origin string, known bool) {
 	return nodeassistant.InputOrigin(requested.Origin, requested.OriginKnown, st.OriginKnown, resume, st.Origin)
@@ -407,7 +406,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if text != "" || len(images) != 0 {
 		n.inputCacheWarm(id)
 	}
-	clientID, _ := ctx.Value(sendTraceKey{}).(string)
+	clientID := sessionexec.SendTrace(ctx)
 	timing := telemetry.NodeSendIn(ctx, n.logf, proto.SendTraceID(clientID), rpc.CallerTrace(ctx)).Via("assistant")
 	defer func() { timing.End(sendErr) }() // the node's span of the send, unless input_written ended it
 	timing.Mark("assistant_received", true)
@@ -2687,7 +2686,7 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 			// The persistent Codex queue waits while a turn runs and also while an interrupted
 			// thread is paused, so project it whenever the cache has it (never only while busy).
 			if threadID != "" {
-				texts, revision, _ := n.codexQueues.CachedRevision(threadID, time.Now(), codexQueueCacheTTL)
+				texts, revision, _ := n.codexQueues.CachedRevision(p.ID(), time.Now(), codexQueueCacheTTL)
 				queueRevision = revision
 				s.Queued = codexqueue.DisplayTexts(texts)
 			}

@@ -83,8 +83,8 @@ func TestRuntimeLiveForwardSanitizeAndCleanup(t *testing.T) {
 
 	h := n.runtimes.add(nil)
 	h.ready = true
-	h.hello.Runtime = "agy"
-	h.hello.Agent = "agy"
+	h.hello.Runtime, h.hello.Agent = "agy", "agy"
+	saidHello(h)
 
 	sendSessions := func(rows ...proto.Session) {
 		b, _ := json.Marshal(map[string]any{"sessions": rows})

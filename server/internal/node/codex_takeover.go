@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codextakeover"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
@@ -116,7 +117,7 @@ func (n *Node) codexDesktopConflict(src codexSource, fresh bool, pass *codexRoun
 		if pass.desktopBusAvailable(src.home) {
 			return true
 		}
-	} else if codexDesktopBusAvailable(src.home) {
+	} else if codexdesktop.CodexDesktopBusAvailable(src.home) {
 		return true
 	}
 	if n == nil || n.codices == nil {
@@ -161,13 +162,13 @@ func (n *Node) takeoverSource(id string) (codexSource, bool) {
 		return codexSource{}, false
 	}
 	o := codexThreadOriginIn(src, nil)
-	if (!o.cli && !o.desktop && !o.interactive()) || o.exec || o.sub || o.parent != "" || o.guardian {
+	if (!o.CLI() && !o.Desktop() && !o.Interactive()) || o.Exec() || o.Sub() || o.Parent() != "" || o.Guardian() {
 		return codexSource{}, false
 	}
-	if o.cli && (src.path == "" || !n.codices.matchesSourceID(id, src)) {
+	if o.CLI() && (src.path == "" || !n.codices.matchesSourceID(id, src)) {
 		return codexSource{}, false
 	}
-	if o.desktop && src.path == "" {
+	if o.Desktop() && src.path == "" {
 		if _, hasAppRow := codexAppThreadOfIn(src, nil); !hasAppRow {
 			return codexSource{}, false
 		}
@@ -251,13 +252,13 @@ func (n *Node) canContinueCodex(ctx context.Context) bool {
 // The listing is advisory. Preparation and commit both inspect the actual writer and lock again.
 func (n *Node) codexTakeoverRowIn(id string, src codexSource, m quickMeta, running bool, pass *codexRound) *proto.CodexTakeover {
 	o := codexThreadOriginIn(src, pass)
-	if (!o.cli && !o.desktop && !o.interactive()) || o.exec || o.sub || o.parent != "" || o.guardian {
+	if (!o.CLI() && !o.Desktop() && !o.Interactive()) || o.Exec() || o.Sub() || o.Parent() != "" || o.Guardian() {
 		return nil
 	}
-	if o.cli && (src.path == "" || !n.codices.matchesSourceID(id, src)) {
+	if o.CLI() && (src.path == "" || !n.codices.matchesSourceID(id, src)) {
 		return nil
 	}
-	desktop := o.desktopThread(src, pass)
+	desktop := desktopOriginThread(o, src, pass)
 	if desktop {
 		if running {
 			return nil
@@ -367,7 +368,7 @@ func (n *Node) waitCodexTakeover(ctx context.Context, id, pane string) error {
 					return err
 				}
 			}
-			if route, _ := n.codexRoute(id); route == codexRouteAppServer {
+			if route, _ := n.codexRoute(id); route == codexdaemon.RouteAppServer {
 				return nil
 			}
 		} else if !errors.Is(err, errCodexNoOwner) {
@@ -401,7 +402,7 @@ func (n *Node) takeoverWriters(src codexSource) ([]codexWriter, error) {
 		disco = append(disco, codexDiscoveryFromProcess(p))
 	}
 	writers, blocked := codextakeover.CorrelateWriters(disco, files, src.home, src.thread,
-		pathWithin, rolloutThreadID, procStartMark)
+		codexdesktop.PathWithin, rolloutThreadID, procStartMark)
 	if blocked != "" {
 		return nil, takeoverRefusal(blocked)
 	}
@@ -448,7 +449,7 @@ func (n *Node) sharedTakeoverCodex(ctx context.Context, src codexSource) ([]stri
 			return nil, takeoverRefusal("shared_unavailable")
 		}
 	}
-	if _, _, err := validateCodexEndpoint("unix://" + socket); err != nil {
+	if _, _, err := codexdaemon.ValidateEndpoint("unix://" + socket); err != nil {
 		return nil, takeoverRefusal("shared_unavailable")
 	}
 	n.discoverCodex()
@@ -678,7 +679,7 @@ func (n *Node) leafContinuation(path string) (string, error) {
 func (n *Node) leafDesktopConflict(src codextakeover.SourceInfo) bool {
 	s := nodeSource(src)
 	o := readCodexOriginIn(s.path, nil)
-	return o.desktopThread(s, nil) && n.codexDesktopConflict(s, true, nil)
+	return desktopOriginThread(o, s, nil) && n.codexDesktopConflict(s, true, nil)
 }
 
 func (n *Node) leafSharedArgv(ctx context.Context, src codextakeover.SourceInfo) ([]string, error) {

@@ -427,9 +427,7 @@ func TestRuntimeAgentWorktreeRemoveFails(t *testing.T) {
 	})
 	remove("refused", "Paseo could not archive it")
 
-	old := runtimeRemoveDeadline
-	t.Cleanup(func() { runtimeRemoveDeadline = old })
-	runtimeRemoveDeadline = time.Second
+	r.n.runtimes.removeWait = time.Second
 	// no answer until the test ends (or after 4 s, so that a node that never gives up fails the test rather than hangs)
 	held := make(chan struct{})
 	t.Cleanup(func() { close(held) })
@@ -445,7 +443,7 @@ func TestRuntimeAgentWorktreeRemoveFails(t *testing.T) {
 	if took := time.Since(start); took > 3*time.Second {
 		t.Fatalf("no answer took %s", took)
 	}
-	runtimeRemoveDeadline = old
+	r.n.runtimes.removeWait = 0
 
 	archive(func() (any, error) { return map[string]any{"archived_at": "2026-11-12T00:00:00.000Z"}, nil }) // the folder left
 	remove("folder kept", "archived the workspace but kept its folder")

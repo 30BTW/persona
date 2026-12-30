@@ -8,11 +8,8 @@ import (
 	"testing"
 )
 
-// The routed queue-edit table moved to
-// agentexec/codex/codexdesktop/queue_edit_whitebox_test.go under the same
-// TestCodexQueueEditUnderAppServerRoute name (#33387, W10-1a3). This node-only
-// case keeps the session route gate: an external Codex without an explicit
-// app-server route is refused before the Driver is reached.
+// Which entry an edit takes off is codexqueue's (act_test.go). An external Codex without an explicit app-server route is
+// refused before its queue is read.
 func TestCodexQueueEditExternalWithoutRouteRefused(t *testing.T) {
 	n := remoteTestNode(t)
 	home := t.TempDir()

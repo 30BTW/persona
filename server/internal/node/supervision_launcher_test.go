@@ -76,8 +76,8 @@ func TestRuntimeSupervisionRefusalPreservesDeliveryEvidence(t *testing.T) {
 func TestRuntimeLauncherInboxPolicyGating(t *testing.T) {
 	base := func() *runtimeConn {
 		h := &runtimeConn{builtinAgy: true}
-		h.hello.Runtime = agyRuntimeID
-		h.hello.Agent = agyAgent
+		h.hello.Runtime, h.hello.Agent = agyRuntimeID, agyAgent
+		saidHello(h)
 		h.hello.Launcher = agyAgent
 		h.hello.Caps.Assistant = true
 		h.hello.Caps.InboxPolicy = true

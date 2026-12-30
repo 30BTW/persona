@@ -94,7 +94,7 @@ func TestAgyDesktopAndRemotePendingRuntimeStopFailsClosed(t *testing.T) {
 			conn := n.runtimes.add(rpc.New("node", nodeSide))
 			conn.ready = true
 			conn.sessionsListed = false
-			conn.hello = tc.hello
+			conn.acceptHello(tc.hello)
 
 			_, err := request(t, n, "session.stop", map[string]any{"session_id": tc.sid})
 			if code, _ := refusalOf(t, err); code != "runtime_away" {
@@ -112,7 +112,7 @@ func TestAgyDesktopAndRemoteListedAndAssistantPrefixLookup(t *testing.T) {
 		c := reg.add(rpc.New("node", nodeSide))
 		c.ready = true
 		c.sessionsListed = listed
-		c.hello = hello
+		c.acceptHello(hello)
 		return c
 	}
 

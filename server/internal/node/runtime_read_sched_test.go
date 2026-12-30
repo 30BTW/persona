@@ -95,9 +95,9 @@ func TestNodeRuntimeBackfillSerializedYieldsToForegroundAndPropagatesCancel(t *t
 	go func() { _ = nodePeer.Serve(ctx, nodeConn) }()
 
 	h := &runtimeConn{peer: nodePeer}
-	h.hello.Runtime = "agy"
 	h.hello.Name = "Antigravity"
-	h.hello.Agent = "agy"
+	h.hello.Runtime, h.hello.Agent = "agy", "agy"
+	saidHello(h)
 
 	callItems := func(callCtx context.Context, raw string) error {
 		var p runtimeCallParams
@@ -241,9 +241,9 @@ func TestNodeRuntimeItemAndImageEnterForegroundGate(t *testing.T) {
 	go func() { _ = nodePeer.Serve(ctx, nodeConn) }()
 
 	h := &runtimeConn{peer: nodePeer}
-	h.hello.Runtime = "agy"
 	h.hello.Name = "Antigravity"
-	h.hello.Agent = "agy"
+	h.hello.Runtime, h.hello.Agent = "agy", "agy"
+	saidHello(h)
 
 	// Hold a foreground session.item in flight.
 	itemDone := make(chan error, 1)

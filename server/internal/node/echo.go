@@ -305,6 +305,12 @@ func (l *echoLog) markQueuedStatus(id, clientMsgID string, consumed bool, at tim
 	return echoRecord{}, false, false
 }
 
+// matchedLine is whether the transcript has the line of this send.
+func (l *echoLog) matchedLine(id, clientMsgID string) bool {
+	r, ok := l.record(id, clientMsgID)
+	return ok && r.Line != ""
+}
+
 // hasExpected reports whether clientMsgID is an unmatched, non-withdrawn, non-consumed send Persona still expects.
 func (l *echoLog) hasExpected(id, clientMsgID string) bool {
 	if id == "" || clientMsgID == "" {

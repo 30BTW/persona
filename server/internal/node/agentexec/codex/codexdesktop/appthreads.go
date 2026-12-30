@@ -28,32 +28,8 @@ type AppThreadRow struct {
 	// turn items must be projected even without an app-server stream.
 	running bool
 
-	origin OriginClass
+	origin Origin
 }
-
-// OriginClass is the parsed source classification for a database row.
-type OriginClass struct {
-	exec         bool
-	sub          bool
-	guardian     bool
-	parent       string
-	agentCreated bool
-}
-
-// Exec reports a one-shot exec/SDK background run.
-func (o OriginClass) Exec() bool { return o.exec }
-
-// Sub reports a subagent row.
-func (o OriginClass) Sub() bool { return o.sub }
-
-// Guardian reports a Codex internal guardian approval review.
-func (o OriginClass) Guardian() bool { return o.guardian }
-
-// Parent returns the spawn-parent thread id for a subagent source.
-func (o OriginClass) Parent() string { return o.parent }
-
-// AgentCreated reports an agent_created_thread row.
-func (o OriginClass) AgentCreated() bool { return o.agentCreated }
 
 // ID returns the thread id.
 func (t AppThreadRow) ID() string { return t.id }
@@ -92,7 +68,7 @@ func (t AppThreadRow) Effort() string { return t.effort }
 func (t AppThreadRow) Running() bool { return t.running }
 
 // Origin returns the parsed source classification.
-func (t AppThreadRow) Origin() OriginClass { return t.origin }
+func (t AppThreadRow) Origin() Origin { return t.origin }
 
 // Program resolves the sqlite3 executable for appdb reads.
 type Program = appdb.Program
@@ -137,7 +113,7 @@ func ReadDiscoverableAppThreads(ctx context.Context, db string, explicitIDs []st
 
 // DiscoverMigratedThread is the Go acceptance rule for a row returned by the
 // broad migrated SQL query.
-func DiscoverMigratedThread(originator, source string, o OriginClass) bool {
+func DiscoverMigratedThread(originator, source string, o Origin) bool {
 	return originator == "codex-tui" || strings.TrimSpace(source) == "cli" ||
 		strings.TrimSpace(source) == "vscode" || o.sub
 }
@@ -157,6 +133,7 @@ func InMigratedQuery(originator, source string) bool {
 // record from appdb.
 func NewAppThreadRow(r appdb.ThreadRow) AppThreadRow {
 	o := ParseAppRowOrigin(r.ThreadSource, r.Source, r.Originator)
+	o.desktop, o.originator, o.source = true, r.Originator, r.Source // every row read here is the App's
 	return AppThreadRow{
 		id:             r.ID,
 		rolloutPath:    r.RolloutPath,
@@ -177,10 +154,10 @@ func NewAppThreadRow(r appdb.ThreadRow) AppThreadRow {
 // ParseAppRowOrigin classifies a threads-table row's source exactly as the node
 // codexAppThread.computeOrigin did: desktop-origin rows, exec/SDK background
 // runs, plain/subagent sources and JSON source objects (guardian reviews).
-func ParseAppRowOrigin(threadSource, source, originator string) OriginClass {
+func ParseAppRowOrigin(threadSource, source, originator string) Origin {
 	ts := strings.TrimSpace(threadSource)
 	src := strings.TrimSpace(source)
-	o := OriginClass{
+	o := Origin{
 		exec:         source == "exec" || originator == "codex_exec" || strings.HasPrefix(originator, "codex_sdk"),
 		sub:          ts == "subagent",
 		agentCreated: ts == "agent_created_thread",

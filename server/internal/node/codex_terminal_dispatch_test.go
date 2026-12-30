@@ -5,9 +5,9 @@ package node
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -21,14 +21,14 @@ func TestCodexTerminalQueueDispatchRequiresLivePaneAndBusyOwner(t *testing.T) {
 	id := n.registerCodex(home, remoteRaw, "")
 
 	// No terminal route in ctx: the existing non-terminal behavior owns the decision.
-	use, err := n.codexTerminalQueueDispatch(context.Background(), id, "codex")
+	use, err := n.codexTerminalQueueDispatch(context.Background(), id)
 	if err != nil || use {
 		t.Fatalf("without a terminal route use=%v err=%v", use, err)
 	}
 
 	// A terminal route whose pane does not match any live agent is fenced.
 	deadRoute := proto.SessionRouteRef{Kind: proto.SessionRouteTerminal, ID: "herdr:w1:p404"}
-	_, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), deadRoute), id, "codex")
+	_, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), deadRoute), id)
 	if code := rpcCode(err); code != codeRouteUnavailable {
 		t.Fatalf("stale terminal lease must be %s, got %v", codeRouteUnavailable, err)
 	}
@@ -40,7 +40,7 @@ func TestCodexTerminalQueueDispatchRequiresLivePaneAndBusyOwner(t *testing.T) {
 	seedLiveAgents(n, map[string]host.Agent{id: {Agent: "codex", PaneID: pane, AgentStatus: proto.StatusWorking}})
 
 	// Owner exists but the fixture thread is idle right after connect: not busy yet.
-	use, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), route), id, "codex")
+	use, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), route), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,15 +51,9 @@ func TestCodexTerminalQueueDispatchRequiresLivePaneAndBusyOwner(t *testing.T) {
 	c := n.codices.remotes["one"]
 	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "dispatch-turn" })
 
-	use, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), route), id, "codex")
+	use, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), route), id)
 	if err != nil || !use {
 		t.Fatalf("busy owner with a live leased pane must use the queue path: use=%v err=%v", use, err)
-	}
-
-	// Non-codex kinds never enter this dispatch.
-	use, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), route), id, "claude")
-	if err != nil || use {
-		t.Fatalf("claude must not use the codex queue dispatch: use=%v err=%v", use, err)
 	}
 }
 
@@ -87,7 +81,7 @@ func TestCodexTerminalQueueHelperAddsPersistentQueueAndProjects(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, "cmid-1"))
+	ctx, queued := withSendQueued(sessionexec.WithSendTrace(t.Context(), "cmid-1"))
 	pane := "herdr:w1:p7"
 	seedLiveAgents(n, map[string]host.Agent{id: {Agent: "codex", PaneID: pane, AgentStatus: proto.StatusWorking}})
 	ctx = withSessionRoute(ctx, proto.SessionRouteRef{Kind: proto.SessionRouteTerminal, ID: terminalRouteID(pane)})
@@ -101,35 +95,10 @@ func TestCodexTerminalQueueHelperAddsPersistentQueueAndProjects(t *testing.T) {
 		t.Fatalf("expected one queue/add with the marker, got %v", adds)
 	}
 	// The immediate append in the queue/add success path projects the row at once.
-	if got := n.codexQueuedTexts(remoteRaw); len(got) == 0 || got[len(got)-1] != "terminal marker" {
+	if got := n.codexQueuedTexts(id); len(got) == 0 || got[len(got)-1] != "terminal marker" {
 		t.Fatalf("queue/add must warm the projection cache, got %v", got)
 	}
 	if err := n.send(ctx, id, "course correction", nil, sendOpts{Steer: true}); err != nil || f.count("turn/steer") != 1 || f.count("thread/queue/add") != 1 {
 		t.Fatalf("terminal steer: %v, requests = %v", err, f.sent("turn/steer"))
-	}
-}
-
-// The queue projection cache round-trips immediate and refreshed texts, expires, and clears.
-func TestCodexQueueProjectionCache(t *testing.T) {
-	n := remoteTestNode(t)
-	if got := n.codexQueuedTexts("thread-x"); got != nil {
-		t.Fatalf("cold cache must be nil, got %v", got)
-	}
-	n.appendCodexQueueText("thread-x", "marker one")
-	n.appendCodexQueueText("thread-x", "marker two")
-	if got := n.codexQueuedTexts("thread-x"); len(got) != 2 || got[0] != "marker one" {
-		t.Fatalf("immediate projection wrong: %v", got)
-	}
-	n.rememberCodexQueueTexts("thread-x", []string{"authoritative only"})
-	if got := n.codexQueuedTexts("thread-x"); len(got) != 1 || got[0] != "authoritative only" {
-		t.Fatalf("refresh must replace texts: %v", got)
-	}
-	n.rememberCodexQueueTexts("thread-x", nil)
-	if got := n.codexQueuedTexts("thread-x"); len(got) != 0 {
-		t.Fatalf("empty refresh must clear rows, got %v", got)
-	}
-	n.codexQueues.Remember("thread-old", []string{"stale"}, time.Now().Add(-codexQueueCacheTTL-time.Second))
-	if got := n.codexQueuedTexts("thread-old"); got != nil {
-		t.Fatalf("expired projection must be hidden, got %v", got)
 	}
 }

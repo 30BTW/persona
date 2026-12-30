@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -873,7 +874,7 @@ func TestCodexBlockedHomeDoesNotStallDesktopWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		desktopCatalogJSON(t, filepath.Join(n.codexHome(), appdb.GlobalStateJSONName), map[string]any{
-			"local-projects": map[string]codexAppProject{"p1": appdb.NewCodexAppProject("Healthy Project", []string{projectRoot})},
+			"local-projects": map[string]appdb.CodexAppProject{"p1": appdb.NewCodexAppProject("Healthy Project", []string{projectRoot})},
 		})
 		slowRoot := t.TempDir()
 		slowHome := canonicalCodexHome(filepath.Join(slowRoot, ".codex"), n.home)
@@ -1002,7 +1003,7 @@ func TestCodexListKeepsJoinedPaneWithAbsentHome(t *testing.T) {
 	pass := newListRound()
 	rows := n.sessionListIn(t.Context(), false, pass)
 	row := requireCodexSession(t, rows, remoteRaw)
-	if row.Status != proto.StatusIdle || row.CodexRoute != codexRouteAppServer || row.PaneID != "w1:p1" || !row.Capabilities.Terminal {
+	if row.Status != proto.StatusIdle || row.CodexRoute != codexdaemon.RouteAppServer || row.PaneID != "w1:p1" || !row.Capabilities.Terminal {
 		t.Fatalf("joined pane lost its live status or controls: %+v", row)
 	}
 	if pass.rolloutFacts().homeUnavailable(home) {

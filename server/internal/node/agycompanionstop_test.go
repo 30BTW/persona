@@ -104,7 +104,7 @@ func TestAgyCompanionStopRuntimeOwnedStaysHard(t *testing.T) {
 	n, _, home := herdrNode(t)
 	n.runtimes = newRuntimeRegistry()
 	rt := n.runtimes.add(nil)
-	rt.ready, rt.hello.Runtime = true, agyAgent
+	readyAs(rt, agyAgent, "")
 	n.runtimes.setSessions(rt, []proto.Session{
 		{SessionID: agyCompanionStopID, Agent: agyAgent, Cwd: home, Status: proto.StatusWorking},
 	})
@@ -128,7 +128,7 @@ func TestAgyCompanionStopStoppedRuntimeRowAllowsNotFound(t *testing.T) {
 			n, _, home := herdrNode(t)
 			n.runtimes = newRuntimeRegistry()
 			rt := n.runtimes.add(nil)
-			rt.ready, rt.hello.Runtime = true, agyAgent
+			readyAs(rt, agyAgent, "")
 			n.runtimes.setSessions(rt, []proto.Session{
 				{SessionID: agyCompanionStopID, Agent: agyAgent, Cwd: home, Status: status},
 			})

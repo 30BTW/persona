@@ -3,6 +3,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -20,12 +21,14 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 )
 
-const runtimePipePrefix = `\\.\pipe\persona-runtime-`
+const (
+	runtimePipePrefix       = `\\.\pipe\persona-runtime-`
+	runtimePipeCloseTimeout = 5 * time.Second
+)
 
 var (
 	runtimePipeHandoverRetryWindow   = 3 * time.Second
 	runtimePipeHandoverRetryInterval = 50 * time.Millisecond
-	runtimePipeCloseTimeout          = 5 * time.Second
 
 	runtimePipeHandovers = struct {
 		mu sync.Mutex
@@ -48,18 +51,19 @@ func (rh *RuntimeHost) WaitClosed() {
 	if rh == nil {
 		return
 	}
+	wait := cmp.Or(rh.closeWait, runtimePipeCloseTimeout)
 	done := make(chan struct{})
 	go func() {
 		rh.waitDone()
 		close(done)
 	}()
-	timer := time.NewTimer(runtimePipeCloseTimeout)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-done:
 	case <-timer.C:
 		if rh.logger != nil {
-			rh.logger.Printf("runtime pipe: timed out after %s waiting for background handlers to exit; continuing shutdown", runtimePipeCloseTimeout)
+			rh.logger.Printf("runtime pipe: timed out after %s waiting for background handlers to exit; continuing shutdown", wait)
 		}
 	}
 }

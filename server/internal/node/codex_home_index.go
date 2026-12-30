@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -680,7 +681,7 @@ func (r *codexPaneRow) dialog(string) string {
 
 // settled shows what the thread's app-server suggests to send next.
 func (r *codexPaneRow) settled() {
-	if s := &r.s; nodeassistant.CodexAppServerSuggestionEligible(s.Suggestion, s.CodexRoute, codexRouteAppServer, s.Status) {
+	if s := &r.s; nodeassistant.CodexAppServerSuggestionEligible(s.Suggestion, s.CodexRoute, codexdaemon.RouteAppServer, s.Status) {
 		if s.Suggestion = r.n.suggests.Text(r.id); s.Suggestion == "" && r.n.suggests.Pending(r.id) {
 			s.SetNativeSuggestionPending(true)
 		}
@@ -712,7 +713,7 @@ func (r *codexPaneRow) archived() bool {
 func (r *codexPaneRow) decorated() {
 	// A node restart loses in-memory picks. Only a native model change in this
 	// terminal's rollout can supersede its launch choice, never a reply's model.
-	if s, at := &r.s, r.meta.codexModelSwitchAt; s.CodexRoute == codexRouteTerminal && s.RequestedModel != nil &&
+	if s, at := &r.s, r.meta.codexModelSwitchAt; s.CodexRoute == codexdaemon.RouteTerminal && s.RequestedModel != nil &&
 		!at.IsZero() && s.Model == r.meta.model && s.Model != *s.RequestedModel {
 		if st, ok := r.n.state.personaStart(r.id); ok && !at.Before(st.StartedAt) {
 			model := r.meta.model

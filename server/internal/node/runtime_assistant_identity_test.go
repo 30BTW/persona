@@ -239,8 +239,8 @@ func TestCustomCwdRuntimeAssistantMCPIdentity(t *testing.T) {
 
 	h := n.runtimes.add(nil)
 	h.ready = true
-	h.hello.Runtime = agyRuntimeID
-	h.hello.Agent = agyAgent
+	h.hello.Runtime, h.hello.Agent = agyRuntimeID, agyAgent
+	saidHello(h)
 	h.hello.Caps.Assistant = true
 	h.pid = 100
 	n.runtimes.setSessions(h, []proto.Session{

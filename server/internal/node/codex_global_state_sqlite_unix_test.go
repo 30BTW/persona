@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,7 +25,7 @@ func TestCodexDesktopQueueOnlyUnarchivedStateDBThreadWithoutThreadSource(t *test
 		t.Fatal(err)
 	}
 	writeGlobalStateSQLite(t, home, map[string]any{
-		"local-projects": map[string]codexAppProject{},
+		"local-projects": map[string]appdb.CodexAppProject{},
 	})
 	projectSQL(t, home, codexAppSchema+
 		codexAppRow(threadID, rollout, cwd, "Queue-only desktop chat", now, 0, "Codex Desktop"))
@@ -35,14 +36,12 @@ func TestCodexDesktopQueueOnlyUnarchivedStateDBThreadWithoutThreadSource(t *test
 	cli := fakeNativeQueueCLI(t, home, "", "", false)
 	withCodexQueueWriter(t, home, "")
 	wantHome := realPath(home)
-	prevCLI := codexDesktopQueueCLI
-	codexDesktopQueueCLI = func(h string) string {
+	useCodexQueueCLI(t, func(h string) string {
 		if realPath(h) == wantHome {
 			return cli
 		}
 		return ""
-	}
-	t.Cleanup(func() { codexDesktopQueueCLI = prevCLI })
+	})
 
 	n := remoteTestNode(t)
 	n.home = filepath.Dir(home)

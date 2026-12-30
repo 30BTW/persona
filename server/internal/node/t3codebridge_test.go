@@ -147,7 +147,7 @@ func (f *fakeT3Code) setAllProjectsDefault(t *testing.T, sel map[string]any) {
 	f.allDefault = sel
 	f.mu.Unlock()
 	raw, _ := json.Marshal(map[string]any{"defaultModelSelection": sel, "projectSettingsFolded": true})
-	if err := os.WriteFile(filepath.Join(t3codeHome(), "userdata", "settings.json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(t3code.Home(), "userdata", "settings.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -514,7 +514,6 @@ func useFakeT3Code(t *testing.T, f *fakeT3Code) {
 	if err := os.WriteFile(filepath.Join(home, "userdata", "server-runtime.json"), st, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	swap(t, &t3codeBin, func() string { return "/fake/bin/t3" })
 	swap(t, &t3code.Bin, func() string { return "/fake/bin/t3" })
 	swap(t, &t3code.Run, f.cli)
 	swap(t, &t3code.Alive, func(int) bool { return true })
@@ -544,18 +543,18 @@ func startT3CodeNode(t *testing.T, f *fakeT3Code) *Node {
 func TestT3CodeEngineDetected(t *testing.T) {
 	n, _ := runtimeNode(t)
 	t.Setenv("T3CODE_HOME", t.TempDir())
-	swap(t, &t3codeBin, func() string { return "" })
+	swap(t, &t3code.Bin, func() string { return "" })
 	if e := n.t3codeEngine(context.Background()); e.ID != proto.EngineT3Code || e.Name != "T3 Code" || e.Available {
 		t.Fatalf("without T3 Code: %+v", e)
 	}
-	t3codeBin = func() string { return "/fake/bin/t3" }
+	t3code.Bin = func() string { return "/fake/bin/t3" }
 	if e := n.t3codeEngine(context.Background()); !e.Available || e.Version != "" {
 		t.Fatalf("t3 installed, server not running: %+v", e)
 	}
 
 	f := newFakeT3Code(t)
 	useFakeT3Code(t, f)
-	t3codeBin = func() string { return "" }
+	t3code.Bin = func() string { return "" }
 	if e := n.t3codeEngine(context.Background()); !e.Available || e.Version != "0.1.11" || !strings.Contains(e.Note, "t3") {
 		t.Fatalf("server running without the t3 command line: %+v", e)
 	}

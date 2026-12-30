@@ -1,14 +1,21 @@
 package node
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -114,7 +121,23 @@ func (n *Node) codexAppEfforts(home, model string) []string {
 }
 
 func (n *Node) codexDesktopEffortRowIn(s *proto.Session, src codexSource, m quickMeta, pass *codexRound) {
-	n.cdxDriver().CodexDesktopEffortRowIn(s, toCdxSource(src), cdxQuickMeta(m), wrapCdxPass(pass))
+	if s.Capabilities != nil {
+		s.Capabilities.Model = proto.Bool(true)
+	}
+	app, p := pass.rolloutFacts().appThreads(src.home)[src.thread], n.codexAppPickOf(s.SessionID)
+	s.Model = cmp.Or(s.Model, app.Model)
+	if p != nil && p.model != "" && p.modelAt.After(m.modelAt) {
+		s.Model = p.model
+	}
+	s.Efforts, s.Effort = n.codexAppEfforts(src.home, cmp.Or(s.Model, m.model)), ""
+	if len(s.Efforts) == 0 {
+		s.Efforts = nil
+		return
+	}
+	s.Effort = cmp.Or(m.effort, app.Effort)
+	if p != nil && p.hasEffort && p.effortAt.After(m.effortAt) {
+		s.Effort = p.effort
+	}
 }
 
 func (n *Node) codexAppPickOf(id string) *codexAppPick {
@@ -130,12 +153,107 @@ func (n *Node) codexAppPickOf(id string) *codexAppPick {
 // codexDesktopModes is session.modes for a chat of the Codex App: its model and effort. Permission modes remain the
 // App's to change.
 func (n *Node) codexDesktopModes(ctx context.Context, id string, src codexSource, model, mode, effort string) error {
-	return n.cdxDriver().CodexDesktopModes(ctx, id, toCdxSource(src), model, mode, effort)
+	if mode != "" {
+		return fmt.Errorf("Codex 的会话在手机上只能改思考强度和模型，权限模式要在电脑上改")
+	}
+	model, effort = strings.TrimSpace(model), strings.TrimSpace(effort)
+	if model == "" && effort == "" {
+		return nil
+	}
+	if _, _, err := n.codexOwner(id); err == nil {
+		return refusal("codex_read_only", "这个会话没有终端或启动器控制能力，请在原 app-server 中操作", nil)
+	} else if !errors.Is(err, errCodexNoOwner) {
+		return refusal("codex_read_only", err.Error(), nil)
+	}
+	var pending sessionState
+	if n.state != nil {
+		if err := n.state.loaded(ctx); err != nil {
+			return err
+		}
+		pending, _ = n.state.get(id)
+	}
+	wanted := cmp.Or(effort, pending.DesktopPendingEffort)
+	if model != "" && effort == "" && pending.DesktopPendingEffort != "" {
+		if meta, known := n.codexAppModelMeta(src.home, model); known && !slices.Contains(meta.Levels, pending.DesktopPendingEffort) {
+			// Changing the model supersedes an initial effort that the new model cannot use, just as a normal model
+			// change reconciles the current effort. The UI may choose its new effort in a subsequent request.
+			wanted = codex.ReconcileEffort(effortsOf(meta))
+		}
+	}
+	// A partial change also resolves the rest of the original setup before acknowledging it. Otherwise the first
+	// message could replay older settings or reconcile its effort against a model the change never read back.
+	if err := n.setCodexDesktopSettings(ctx, id, src, cmp.Or(model, pending.DesktopPendingModel), wanted); err != nil {
+		return err
+	}
+	if pending.DesktopPendingModel != "" || pending.DesktopPendingEffort != "" {
+		n.state.confirmDesktopPending(id, pending.DesktopPendingModel, pending.DesktopPendingEffort)
+	}
+	return nil
 }
 
-// setCodexDesktopSettings sets the model and/or effort of the next turn of a chat of the Codex App, in the App window
-// that owns it (the App is asked to open it first, as for a message). It is set once the window reads it back; the
-// running turn, if any, goes on with its own.
+// setCodexDesktopSettings sets the model and/or effort of the next turn of a chat of the Codex App
+// (codexdesktop.Driver.SetSettings), and keeps what the window then has as the phone's choice.
 func (n *Node) setCodexDesktopSettings(ctx context.Context, id string, src codexSource, model, effort string) error {
-	return n.cdxDriver().SetCodexDesktopSettings(ctx, id, toCdxSource(src), model, effort)
+	model, effort = strings.TrimSpace(model), strings.TrimSpace(effort)
+	if model == "" && effort == "" {
+		return nil
+	}
+	if !codexdesktop.CodexDesktopBusAvailable(src.home) {
+		return codexdesktop.CodexDesktopUnavailable(ctx)
+	}
+	if model != "" && !proto.ValidModelID(model) {
+		return fmt.Errorf("invalid model %q", model)
+	}
+	m, app, prev := n.metaOf(id), codexAppThreads(src.home)[src.thread], n.codexAppPickOf(id)
+	curModel, curEffort, cleared := cmp.Or(m.model, app.Model), cmp.Or(m.effort, app.Effort), false
+	if prev != nil && prev.model != "" && prev.modelAt.After(m.modelAt) {
+		curModel = prev.model
+	}
+	if prev != nil && prev.hasEffort && prev.effortAt.After(m.effortAt) {
+		curEffort, cleared = prev.effort, prev.effort == ""
+	}
+	takesNone := false
+	if effort != "" {
+		levels := n.codexAppEfforts(src.home, cmp.Or(model, curModel))
+		if len(levels) == 0 {
+			return fmt.Errorf("这个会话的模型不支持设置思考强度")
+		}
+		if !slices.Contains(levels, effort) {
+			return fmt.Errorf("这个会话的模型不支持思考强度 %s（可选：%s）", effort, strings.Join(levels, " / "))
+		}
+	} else if meta, known := n.codexAppModelMeta(src.home, model); known {
+		if takesNone = len(meta.Levels) == 0; !takesNone && (cleared || curEffort != "" && !slices.Contains(meta.Levels, curEffort)) {
+			effort = codex.ReconcileEffort(effortsOf(meta))
+		}
+	}
+	read, err := n.cdxDriver().SetSettings(ctx, toCdxSource(src), model, effort)
+	if err != nil {
+		return err
+	}
+	effort = cmp.Or(effort, read)
+	now := time.Now()
+	n.mu.Lock()
+	if n.modes == nil {
+		n.modes = map[string]sessionModes{}
+	}
+	kept, pick := n.modes[id], codexAppPick{}
+	if kept.App != nil {
+		pick = *kept.App
+	}
+	if model != "" {
+		pick.model, pick.modelAt = model, now
+	}
+	switch {
+	case takesNone:
+		pick.effort, pick.hasEffort, pick.effortAt = "", true, now
+	case effort != "":
+		pick.effort, pick.hasEffort, pick.effortAt = effort, true, now
+	case cleared && pick.hasEffort && pick.effort == "":
+		pick.hasEffort, pick.effortAt = false, time.Time{}
+	}
+	kept.App = &pick
+	n.modes[id] = kept
+	n.mu.Unlock()
+	n.notifyCodex()
+	return nil
 }

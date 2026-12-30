@@ -373,8 +373,8 @@ func TestSunkRuntimeHelpers(t *testing.T) {
 	if !runtimeextras.IsAgyAutoModeUnavailableErr(errors.New("auto mode is not available in this sandbox")) {
 		t.Fatal("IsAgyAutoModeUnavailableErr should match sandbox auto mode refusal")
 	}
-	if !runtimeextras.IsRuntimeAutoModeUnavailableErr("cursor", "cursor", errors.New("unsupported permission mode: auto")) {
-		t.Fatal("IsRuntimeAutoModeUnavailableErr should match cursor auto mode refusal")
+	if !runtimeextras.IsCursorAutoModeUnavailableErr(errors.New("unsupported permission mode: auto")) {
+		t.Fatal("IsCursorAutoModeUnavailableErr should match cursor auto mode refusal")
 	}
 	deadlineCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

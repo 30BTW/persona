@@ -16,6 +16,19 @@ const (
 	DeliveredUnknown = "unknown"
 )
 
+type sendTraceKey struct{}
+
+// WithSendTrace carries the client message id of a send to whatever delivers it, which hands the id on as its own.
+func WithSendTrace(ctx context.Context, clientID string) context.Context {
+	return context.WithValue(ctx, sendTraceKey{}, clientID)
+}
+
+// SendTrace is the client message id of the send under way, "" when it has none.
+func SendTrace(ctx context.Context) string {
+	id, _ := ctx.Value(sendTraceKey{}).(string)
+	return id
+}
+
 // Replace records a late failure of an accepted, queued input. Readers of
 // the original receipt keep an immutable result.
 func (l *Deliveries) Replace(id string, err error) {

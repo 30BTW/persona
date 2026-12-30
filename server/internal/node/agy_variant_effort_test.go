@@ -224,7 +224,7 @@ func TestAgyPaneModelEffortParity(t *testing.T) {
 		n.runtimes = newRuntimeRegistry()
 		h := n.runtimes.add(nil)
 		h.mu.Lock()
-		h.hello = runtimeHello{
+		h.acceptHello(runtimeHello{
 			Runtime: agyRuntimeID,
 			Agent:   agyAgent,
 			Launchers: []runtimeLauncher{{
@@ -234,7 +234,7 @@ func TestAgyPaneModelEffortParity(t *testing.T) {
 					{ID: "solo-max", Name: "Solo Max", Efforts: []string{"low", "high"}, DefaultEffort: "high"},
 				},
 			}},
-		}
+		})
 		h.hello.Caps.Start = true
 		h.ready = true
 		h.mu.Unlock()

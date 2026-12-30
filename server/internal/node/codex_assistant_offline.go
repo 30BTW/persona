@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
@@ -180,9 +181,9 @@ func (n *Node) verifiedCodexAssistantDir(id string, src codexSource, manager *st
 	if cwd == "" {
 		return ""
 	}
-	origin := readCodexOriginHeader(src.path, pass, false)
-	if origin.originator != codexAssistantClient || origin.cli || origin.source == "cli" || origin.source == "tui" ||
-		origin.exec || origin.guardian || origin.sub || origin.agentCreated || origin.desktopThread(src, pass) {
+	origin := codexdesktop.ReadOriginNow(src.path)
+	if origin.Originator() != codexAssistantClient || origin.CLI() || origin.Source() == "cli" || origin.Source() == "tui" ||
+		origin.Exec() || origin.Guardian() || origin.Sub() || origin.AgentCreated() || desktopOriginThread(origin, src, pass) {
 		return ""
 	}
 	if n.codexAssistantOwnedElsewhere(id, src) {

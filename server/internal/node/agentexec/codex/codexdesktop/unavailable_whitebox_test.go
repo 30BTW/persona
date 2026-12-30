@@ -13,8 +13,7 @@ import (
 
 // TestSendCodexDesktopUnavailableNeverHoldsSilently is the exact-name move of
 // the node-root codex_desktop_queue_test.go case. The zero-Node assembly is
-// replaced by the node-free Driver with no Host collaborators and no bus/CLI
-// seam; the refusal code, delivered=none data, localized message and empty hold
+// replaced by the Driver of idle chats and no bus or CLI; the refusal code, delivered=none data, localized message and empty hold
 // queue assertions are retained verbatim in intent.
 //
 // The bus is isolated on every platform by isolateCodexBus: on Windows it
@@ -37,7 +36,7 @@ func TestSendCodexDesktopUnavailableNeverHoldsSilently(t *testing.T) {
 	lang := i18n.Lang("ja")
 	ctx, queued := sessionexec.WithQueuedFlag(i18n.With(context.Background(), lang))
 
-	d := NewDriver(NewDeps(nil, nil, home, nil, nil, nil, nil, nil, nil))
+	d := NewDriver(idleChats{}, t.Logf)
 	err := d.SendOrHoldCodexDesktop(ctx, src, NewMessage("", "hello", nil, "", lang))
 	if *queued {
 		t.Fatalf("unavailable delivery silently held: queued=%t err=%v", *queued, err)
@@ -59,3 +58,12 @@ func TestSendCodexDesktopUnavailableNeverHoldsSilently(t *testing.T) {
 		t.Fatal("an unavailable delivery retained a message as accepted")
 	}
 }
+
+// idleChats is a node whose chats run no turn and which notes nothing.
+type idleChats struct{}
+
+func (idleChats) TurnState(context.Context, Source) (bool, string) { return false, "" }
+func (idleChats) QueuePaused(context.Context, Source) bool         { return false }
+func (idleChats) Queued(Source, string)                            {}
+func (idleChats) Undelivered(Source, string, error, error)         {}
+func (idleChats) Changed()                                         {}

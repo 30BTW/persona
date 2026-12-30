@@ -5,6 +5,7 @@ package codexdesktop
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -135,80 +136,6 @@ func CheckSettings(found bool, model, effort, savedModel, savedEffort string) er
 	return nil
 }
 
-type queueInputItem struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-	Path string `json:"path"`
-}
-
-// QueueEntry is one entry of a Codex app-server thread's persistent queue (`thread/queue/list`).
-type QueueEntry struct {
-	id                  string
-	clientUserMessageID string
-	clientID            string
-	input               []queueInputItem
-}
-
-// UnmarshalJSON decodes a single `thread/queue/list` entry.
-func (e *QueueEntry) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		ID                  string           `json:"id"`
-		ClientUserMessageID string           `json:"clientUserMessageId"`
-		ClientID            string           `json:"client_id"`
-		Input               []queueInputItem `json:"input"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	e.id, e.input = raw.ID, raw.Input
-	e.clientUserMessageID, e.clientID = raw.ClientUserMessageID, raw.ClientID
-	return nil
-}
-
-// ID returns the queued submission ID.
-func (e QueueEntry) ID() string { return e.id }
-
-// HasID reports whether the entry carries a submission ID.
-func (e QueueEntry) HasID() bool { return e.id != "" }
-
-// ClientMsgID returns the trimmed Persona client message id carried by the entry.
-func (e QueueEntry) ClientMsgID() string {
-	return FirstTrimmedNonEmpty(e.clientUserMessageID, e.clientID)
-}
-
-// Text returns the concatenated text inputs of the entry.
-func (e QueueEntry) Text() string {
-	out := ""
-	for _, in := range e.input {
-		if in.Type == "text" && in.Text != "" {
-			if out != "" {
-				out += "\n"
-			}
-			out += in.Text
-		}
-	}
-	return out
-}
-
-// TextOnly reports whether the entry contains only text inputs.
-func (e QueueEntry) TextOnly() bool {
-	if len(e.input) == 0 {
-		return false
-	}
-	for _, in := range e.input {
-		if in.Type != "text" {
-			return false
-		}
-	}
-	return true
-}
-
-// QueueEntryTexts extracts non-empty text projections from queue entries.
-func QueueEntryTexts(entries []QueueEntry) []string {
-	texts, _ := ExtractSnapshot(entries)
-	return texts
-}
-
 // SteerTextInput is one typed text element in a Codex app-server `turn/steer` input slice.
 type SteerTextInput struct {
 	text string
@@ -255,12 +182,14 @@ type queueListParams struct {
 	ThreadID string `json:"threadId"`
 }
 
+const queueMaxPages = 32
+
 // ErrQueuePaginationIncomplete reports that thread/queue/list stopped before
 // reaching the end of the queue (repeated cursor, page cap, or list failure),
 // so an existing submission matching the target client ID cannot be ruled out.
 var ErrQueuePaginationIncomplete = errors.New("Codex queue pagination incomplete")
 
-// SubmissionPending searches up to codexQueueMaxPages pages for an earlier
+// SubmissionPending searches up to queueMaxPages pages for an earlier
 // submission matching id (accepting both clientUserMessageId and client_id).
 // An empty id still probes the first page to verify queue RPC support without
 // matching entries that carry no client ID.
@@ -268,14 +197,17 @@ func SubmissionPending(ctx context.Context, call codex.ModelCall, thread, id str
 	target := strings.TrimSpace(id)
 	params := queueListParams{ThreadID: thread}
 	seen := map[string]bool{}
-	for pageNum := range codexQueueMaxPages {
+	for pageNum := range queueMaxPages {
 		var page struct {
-			Data []QueueEntry `json:"data"`
-			Next string       `json:"nextCursor"`
+			Data []struct {
+				ClientUserMessageID string `json:"clientUserMessageId"`
+				ClientID            string `json:"client_id"`
+			} `json:"data"`
+			Next string `json:"nextCursor"`
 		}
 		if err := call(ctx, "thread/queue/list", params, &page); err != nil {
 			var rejected *codexError
-			methodMissing := errors.As(err, &rejected) && rejected.Code == -32601
+			methodMissing := errors.As(err, &rejected) && rejected.code == -32601
 			if pageNum == 0 && strings.Contains(strings.ToLower(err.Error()), "method not found") {
 				methodMissing = true
 			}
@@ -288,7 +220,7 @@ func SubmissionPending(ctx context.Context, call codex.ModelCall, thread, id str
 			return false, nil
 		}
 		for _, entry := range page.Data {
-			if cid := entry.ClientMsgID(); cid != "" && strings.EqualFold(cid, target) {
+			if strings.EqualFold(cmp.Or(strings.TrimSpace(entry.ClientUserMessageID), strings.TrimSpace(entry.ClientID)), target) {
 				return true, nil
 			}
 		}

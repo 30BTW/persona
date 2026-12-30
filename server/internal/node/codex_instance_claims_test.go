@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexclaims"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -158,10 +159,10 @@ func TestCodexClaimOutlivesAShortDisconnect(t *testing.T) {
 	if attach() != nil {
 		t.Fatal("the claim ended before the keep passed")
 	}
-	// The keep passes: the runtime left longer ago than codexClaimKeep.
+	// The keep passes: the runtime left longer ago than codexclaims.Keep.
 	n.runtimes.mu.Lock()
 	claims := n.runtimes.codexClaims["codexd"]
-	claims.gone = time.Now().Add(-codexClaimKeep - time.Second)
+	claims.gone = time.Now().Add(-codexclaims.Keep - time.Second)
 	n.runtimes.codexClaims["codexd"] = claims
 	n.runtimes.mu.Unlock()
 	lists := f.count("thread/loaded/list")
@@ -230,7 +231,7 @@ func TestCodexClaimIsNotADaemons(t *testing.T) {
 	if h == nil {
 		t.Fatal("no daemon connection")
 	}
-	rh.claimCodex(h, []runtimeCodexClaim{{Home: "/"}})
+	rh.claimCodex(h, []codexclaims.Claim{{Home: "/"}})
 	if held := rh.reg.heldCodexClaims(); len(held) != 0 {
 		t.Fatalf("a daemon claimed %v", held)
 	}
@@ -252,7 +253,7 @@ func TestCodexClaimIsLoggedAndEndsWithAHelloWithoutClaims(t *testing.T) {
 	h.mu.Lock()
 	h.hello.Runtime = "codexd"
 	h.mu.Unlock()
-	n.runtimes.setCodexClaims(h, cleanCodexClaims([]runtimeCodexClaim{{Home: home}}))
+	n.runtimes.setCodexClaims(h, codexclaims.Clean([]codexclaims.Claim{{Home: home}}))
 	logged := func() int { return strings.Count(logs.String(), "codexd") } // lines naming the runtime, in whatever words
 	n.attachCodexServers(ctx, []proto.CodexServer{spec})
 	n.attachCodexServers(ctx, []proto.CodexServer{spec})
@@ -299,8 +300,8 @@ func TestCodexClaimOfAConnectionAlreadyGoneOnlyKeeps(t *testing.T) {
 		h.mu.Unlock()
 	}
 	b.remove(gone) // before its claims are recorded
-	b.setCodexClaims(live, []runtimeCodexClaim{{Home: "/a"}})
-	b.setCodexClaims(gone, []runtimeCodexClaim{{Home: "/b"}})
+	b.setCodexClaims(live, []codexclaims.Claim{{Home: "/a"}})
+	b.setCodexClaims(gone, []codexclaims.Claim{{Home: "/b"}})
 	b.mu.Lock()
 	l, g := b.codexClaims["live"], b.codexClaims["gone"]
 	b.mu.Unlock()
@@ -310,9 +311,9 @@ func TestCodexClaimOfAConnectionAlreadyGoneOnlyKeeps(t *testing.T) {
 	if held := b.heldCodexClaims(); len(held) != 2 {
 		t.Fatalf("within the keep, held %v", held)
 	}
-	// The keep passes: the connection went longer ago than codexClaimKeep.
+	// The keep passes: the connection went longer ago than codexclaims.Keep.
 	b.mu.Lock()
-	g.gone = time.Now().Add(-codexClaimKeep - time.Second)
+	g.gone = time.Now().Add(-codexclaims.Keep - time.Second)
 	b.codexClaims["gone"] = g
 	b.mu.Unlock()
 	if held := b.heldCodexClaims(); len(held) != 1 || held[0].runtime != "live" {
@@ -322,7 +323,7 @@ func TestCodexClaimOfAConnectionAlreadyGoneOnlyKeeps(t *testing.T) {
 
 // A same-instance reconnect that replaces an earlier connection, a stale connection whose hello arrives late, a peer
 // already closed before remove runs, or a conflicting hello must never leave claims permanent once no live connection
-// remains: once codexClaimKeep passes, the node attaches again.
+// remains: once codexclaims.Keep passes, the node attaches again.
 func TestCodexClaimReconnectAndStaleHelloExpires(t *testing.T) {
 	n := claimsTestNode(t)
 	home := t.TempDir()
@@ -386,14 +387,14 @@ func TestCodexClaimReconnectAndStaleHelloExpires(t *testing.T) {
 	if stale, err := b.hello(h1, runtimeHello{Runtime: "rt", Instance: "i1"}, nil, nil); err != nil || len(stale) != 0 {
 		t.Fatalf("first hello: stale=%d err=%v", len(stale), err)
 	}
-	if !b.setCodexClaims(h1, []runtimeCodexClaim{{Home: "/a"}}) {
+	if !b.setCodexClaims(h1, []codexclaims.Claim{{Home: "/a"}}) {
 		t.Fatal("first connection's claims were ignored")
 	}
 	stale, err := b.hello(h2, runtimeHello{Runtime: "rt", Instance: "i1"}, nil, nil)
 	if err != nil || len(stale) != 1 || stale[0] != h1 {
 		t.Fatalf("reconnect hello: stale=%v err=%v", stale, err)
 	}
-	if !b.setCodexClaims(h2, []runtimeCodexClaim{{Home: "/a"}}) {
+	if !b.setCodexClaims(h2, []codexclaims.Claim{{Home: "/a"}}) {
 		t.Fatal("reconnected connection's claims were ignored")
 	}
 	// h2 leaves while stale h1 has not been removed from b.conns yet.
@@ -411,7 +412,7 @@ func TestCodexClaimReconnectAndStaleHelloExpires(t *testing.T) {
 	entry.gone = earlier
 	b.codexClaims["rt"] = entry
 	b.mu.Unlock()
-	if b.setCodexClaims(h1, []runtimeCodexClaim{{Home: "/stale"}}) {
+	if b.setCodexClaims(h1, []codexclaims.Claim{{Home: "/stale"}}) {
 		t.Fatal("superseded connection's late setCodexClaims was accepted")
 	}
 	b.remove(h1)
@@ -430,7 +431,7 @@ func TestCodexClaimReconnectAndStaleHelloExpires(t *testing.T) {
 	if stale, err := b.hello(h3, runtimeHello{Runtime: "rt", Instance: "i1"}, nil, nil); err != nil || len(stale) != 0 {
 		t.Fatalf("third hello: stale=%d err=%v", len(stale), err)
 	}
-	b.setCodexClaims(h3, []runtimeCodexClaim{{Home: "/a"}})
+	b.setCodexClaims(h3, []codexclaims.Claim{{Home: "/a"}})
 	b.mu.Lock()
 	afterDead := b.codexClaims["rt"]
 	b.mu.Unlock()
@@ -438,10 +439,10 @@ func TestCodexClaimReconnectAndStaleHelloExpires(t *testing.T) {
 		t.Fatalf("closed peer reset gone to %v, want %v", afterDead.gone, earlier)
 	}
 
-	// Back to the live node: once codexClaimKeep passes with no surviving connection, attachment resumes.
+	// Back to the live node: once codexclaims.Keep passes with no surviving connection, attachment resumes.
 	n.runtimes.mu.Lock()
 	claims := n.runtimes.codexClaims["codexd"]
-	claims.gone = time.Now().Add(-codexClaimKeep - time.Second)
+	claims.gone = time.Now().Add(-codexclaims.Keep - time.Second)
 	n.runtimes.codexClaims["codexd"] = claims
 	n.runtimes.mu.Unlock()
 	lists := f.count("thread/loaded/list")
@@ -467,17 +468,17 @@ func TestCodexClaimantNamesHomeEndpointOrBoth(t *testing.T) {
 	home := canonicalCodexHome(t.TempDir(), n.home)
 	s := proto.CodexServer{ID: "a", Home: home, Endpoint: "ws://127.0.0.1:4500/"}
 	for _, c := range []struct {
-		claim runtimeCodexClaim
+		claim codexclaims.Claim
 		want  string
 	}{
-		{runtimeCodexClaim{Home: home}, "rt"},
-		{runtimeCodexClaim{Endpoint: "ws://127.0.0.1:4500"}, "rt"},
-		{runtimeCodexClaim{Home: home, Endpoint: "ws://127.0.0.1:4500"}, "rt"},
-		{runtimeCodexClaim{Home: home, Endpoint: "ws://127.0.0.1:4501"}, ""},
-		{runtimeCodexClaim{Home: home + "-other"}, ""},
-		{runtimeCodexClaim{Endpoint: "ws://localhost:4500"}, ""},
+		{codexclaims.Claim{Home: home}, "rt"},
+		{codexclaims.Claim{Endpoint: "ws://127.0.0.1:4500"}, "rt"},
+		{codexclaims.Claim{Home: home, Endpoint: "ws://127.0.0.1:4500"}, "rt"},
+		{codexclaims.Claim{Home: home, Endpoint: "ws://127.0.0.1:4501"}, ""},
+		{codexclaims.Claim{Home: home + "-other"}, ""},
+		{codexclaims.Claim{Endpoint: "ws://localhost:4500"}, ""},
 	} {
-		held := n.resolveCodexClaims([]heldCodexClaim{{runtime: "rt", runtimeCodexClaim: c.claim}})
+		held := n.resolveCodexClaims([]heldCodexClaim{{runtime: "rt", Claim: c.claim}})
 		if got := n.codexClaimant(s, held); got != c.want {
 			t.Errorf("%+v claims %q, want %q", c.claim, got, c.want)
 		}

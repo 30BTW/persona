@@ -313,7 +313,7 @@ func (n *Node) publishRuntimeList(h *runtimeConn, params json.RawMessage, list [
 	}
 	n.state.noteVisitorProcesses(n.runtimes.runsIn)
 	n.observeAgySessions(h, list)
-	n.agyResumeObserve(h, list)
+	h.runs().listed(n, h, list)
 	n.quotaWindows().NoteProfileTurns(h, list)
 	for _, id := range moved {
 		n.transcriptMoved(h, id)
@@ -561,18 +561,4 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 		return nil, &rpc.Error{Code: "invalid_guest_token", Message: "guest attestation token was aborted"}
 	}
 	return map[string]any{"ok": true}, nil
-}
-
-// pkgHash is the start of a package hash for the log; "none" for a runtime that has no package hash.
-
-func (n *Node) agyResumeObserve(h *runtimeConn, l []proto.Session) {
-	if h.agent() != agyAgent || h.isDaemon() {
-		return
-	}
-	owned := slices.DeleteFunc(slices.Clone(l), func(s proto.Session) bool { return n.runtimes.ownerOf(s.SessionID) != h })
-	n.agyResume.Observe(h.serial, owned, n.stopCause, func(id string) error {
-		p, _ := json.Marshal(map[string]any{"session_id": id, "source": "agy_resume_observe", "reason": "resume_queued"})
-		_, e, _ := n.runtimeHandle(context.Background(), h, "session.queue.send_now", p)
-		return e
-	})
 }

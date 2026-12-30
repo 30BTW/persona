@@ -26,6 +26,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/noderunner"
@@ -230,7 +231,7 @@ func nodeTestMain(m *testing.M) int {
 	// Nor the user's T3 Code: its home points nowhere and its command line is not found (a test that wants one sets
 	// its own).
 	os.Setenv("T3CODE_HOME", "/tmp/persona-test-no-t3code")
-	t3codeBin = func() string { return "" }
+	t3code.Bin = func() string { return "" }
 	// Nor the user's login shell on macOS, where the account's bash or zsh decides the node's shell (loginShellProgram,
 	// #16217): the fixtures write ~/.zshrc, so a developer whose login shell is bash would run them in a bash that
 	// never reads it. zsh, as on most Macs; a test that wants another sets SHELL, or macLoginShell for an unset one.
@@ -436,7 +437,7 @@ func TestOrcaSendsToForegroundAgy(t *testing.T) {
 	acpRow := "agy-" + agyTestID
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nil) // a call that reached it would fail: it has no peer
-	companion.ready, companion.hello.Runtime = true, agyAgent
+	readyAs(companion, agyAgent, "")
 	n.runtimes.setSessions(companion, []proto.Session{{SessionID: acpRow, Agent: agyAgent, Cwd: orcaCwd, Status: proto.StatusIdle}})
 	file := agyTestFile(t, n.agyDataRoot(), agyTestID, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"<USER_REQUEST>\nFix the auth bug\n</USER_REQUEST>"}`+"\n")
 	o.SetTerminals(orcaTerm("term_1", "tab1", "leaf1", ""))

@@ -477,7 +477,7 @@ func BuildRetireExtra(hasExpectedRev bool, expectedRev int64, expectedUpdatedAt 
 }
 
 // BuildRuntimeSessionInfo builds the session.info response map for a runtime session.
-func BuildRuntimeSessionInfo(sessionID, agent string, stopCause proto.StopCause, row *proto.Session, mode string, isAgy bool, workers any, hasWorkers bool, summary *proto.SwarmSummary) map[string]any {
+func BuildRuntimeSessionInfo(sessionID, agent string, stopCause proto.StopCause, row *proto.Session, workers any, hasWorkers bool, summary *proto.SwarmSummary) map[string]any {
 	info := map[string]any{
 		"session_id": sessionID, "agent": agent, "context_tokens": 0, "output_tokens": 0,
 		"compactions": 0, "turns": 0, "usage_unknown": true, "stop_cause": stopCause,
@@ -493,17 +493,7 @@ func BuildRuntimeSessionInfo(sessionID, agent string, stopCause proto.StopCause,
 		if row.State != "" {
 			info["state"] = row.State
 		}
-		info["permission_mode"], info["effort"] = mode, row.Effort
-		if isAgy {
-			if row.ContextTokens > 0 || row.OutputTokensValue() > 0 {
-				info["context_tokens"] = int(row.ContextTokens)
-				info["output_tokens"] = int(row.OutputTokensValue())
-				delete(info, "usage_unknown")
-			}
-			if bd := row.ContextBreakdown(); bd != nil {
-				info["context_breakdown"] = bd
-			}
-		}
+		info["permission_mode"], info["effort"] = row.PermissionMode, row.Effort
 	}
 	if hasWorkers {
 		info["swarm_workers"] = workers
@@ -515,14 +505,14 @@ func BuildRuntimeSessionInfo(sessionID, agent string, stopCause proto.StopCause,
 }
 
 // ValidateRuntimeModesCaps checks static capability, orchestrator, and mode-syntax rules for session.modes.
-func ValidateRuntimeModesCaps(capsModes, capsModel bool, label, agent, agyAgent, subagentSep, sessionID, model, permMode, effort string, orch *proto.OrchestratorConfig, validModes func(string, string) error, unsupportedOp func() error, unsupported func(string, string) error, modesUnsupported func() error, refusalFn func(string, string, map[string]any) error) error {
+func ValidateRuntimeModesCaps(capsModes, capsModel bool, label string, orchestrator bool, subagentSep, sessionID, model, permMode, effort string, orch *proto.OrchestratorConfig, validModes func(string, string) error, unsupportedOp func() error, unsupported func(string, string) error, modesUnsupported func() error, refusalFn func(string, string, map[string]any) error) error {
 	if !capsModes {
 		return modesUnsupported()
 	}
 	if model != "" && !capsModel || strings.Contains(sessionID, subagentSep) {
 		return unsupportedOp()
 	}
-	if !orch.Empty() && agent != agyAgent {
+	if !orch.Empty() && !orchestrator {
 		return unsupported(label, "Orchestrator")
 	}
 	if err := ValidateRuntimeOrchestratorModel(model, orch, refusalFn); err != nil {
@@ -563,24 +553,19 @@ func ValidateRuntimeModesOrigin(model, permMode string, orch *proto.Orchestrator
 
 // RuntimeSendBase is a message to a runtime's session before the launcher, Cursor and steering add to it. An empty
 // client_msg_id is sent as one, except for a segment's message, whose id is the node's own.
-func RuntimeSendBase(text, model, permMode string, images []proto.Image, clientMsgID string, syntheticSegment, isAgy, capsModel bool, enforcedMode string, isAssistant bool, rowPermMode, savedAgyMode string, modesUnsupported func() error) (agentexec.SendRequest, error) {
+func RuntimeSendBase(text, permMode string, images []proto.Image, clientMsgID string, syntheticSegment bool, enforcedMode string, modesUnsupported func() error) (agentexec.SendRequest, error) {
 	req := agentexec.SendRequest{Delivery: agentexec.Delivery{Text: text, Images: images}, EmptyID: !syntheticSegment}
 	if !syntheticSegment {
 		req.ClientMsgID = wireids.ClientMsgID(clientMsgID)
-	}
-	if isAgy && capsModel {
-		req.Model = model
 	}
 	switch {
 	case enforcedMode != "":
 		if !modelpool.ReadonlyModeAllowed(permMode, enforcedMode, false) {
 			return agentexec.SendRequest{}, modesUnsupported()
 		}
-		req.EnforceReadonly, req.Mode = !isAgy, enforcedMode
+		req.EnforceReadonly, req.Mode = true, enforcedMode
 	case permMode != "":
 		req.Mode = permMode
-	case isAgy && !isAssistant:
-		req.Mode = AgySendMode(rowPermMode, savedAgyMode)
 	}
 	return req, nil
 }

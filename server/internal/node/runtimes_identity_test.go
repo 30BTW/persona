@@ -217,10 +217,8 @@ func TestRuntimeHandoverAsksTheOthersAboutAnOlderSession(t *testing.T) {
 }
 
 func TestRuntimeHandoverNobodyTakesItNothingSent(t *testing.T) {
-	old := runtimeHandoverWait
-	runtimeHandoverWait = 700 * time.Millisecond
-	t.Cleanup(func() { runtimeHandoverWait = old })
 	n, _ := runtimeNode(t)
+	n.runtimes.handoverWait = 700 * time.Millisecond
 	files := companion(t, n, "session-h3")
 	files.answer = func(method string, params json.RawMessage) (any, error) {
 		if method == "session.send" {

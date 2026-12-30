@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -244,15 +245,13 @@ func TestWindowsSeedRetryWithoutFollower(t *testing.T) {
 			n.codices = newCodexRegistry()
 			home, dir := n.codexHome(), t.TempDir()
 			n.configureCodex(proto.CodexConfig{LegacyHome: home})
-			oldCLI := codexDesktopQueueCLI
-			t.Cleanup(func() { codexDesktopQueueCLI = oldCLI })
-			codexDesktopQueueCLI = func(h string) string {
+			useCodexQueueCLI(t, func(h string) string {
 				if h != home {
 					return ""
 				}
 				return cli
-			}
-			openCodexThread = func(thread string) error {
+			})
+			codexdesktop.OpenCodexThread = func(thread string) error {
 				if thread != codexapptest.DesktopSeedThread {
 					t.Fatalf("opened %q", thread)
 				}

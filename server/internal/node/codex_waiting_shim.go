@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/codexrewrite"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
@@ -228,7 +229,7 @@ func (n *Node) codexHeldThreads() codexHeld {
 			pane = host.PaneRef{Kind: host.Orca, ID: p.orcaPane}.String()
 		}
 		for _, path := range open[p.pid] {
-			if !pathWithin(path, home) {
+			if !codexdesktop.PathWithin(path, home) {
 				continue
 			}
 			thread := rolloutThreadID(home, path)
@@ -675,7 +676,7 @@ func (n *Node) codexBoxFor(ctx context.Context, pane string) error {
 				switch s.View {
 				case screen.CodexComposer:
 					if s.Draft != "" {
-						return refusal(screen.InputDraft, codexDraftMessage(s.Draft), map[string]any{"draft": s.Draft})
+						return refusal(screen.InputDraft, codexask.DraftMessage(s.Draft), map[string]any{"draft": s.Draft})
 					}
 					if !codexLoadingRE.MatchString(text) && !codexBusyStarting(text) {
 						return nil

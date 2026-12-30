@@ -35,8 +35,8 @@ import (
 // testAgyConn is a ready Antigravity connection that runs the assistant, with what else caps names: "builtin" is Persona's
 // own runtime, "env", "guest" and "inbox" its assistant environment, guest isolation and inbox policy.
 func testAgyConn(serial int, instance, caps string) *runtimeConn {
-	h := &runtimeConn{serial: serial, ready: true, builtinAgy: strings.Contains(caps, "builtin"),
-		hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent, Instance: instance}}
+	h := saidHello(&runtimeConn{serial: serial, ready: true, builtinAgy: strings.Contains(caps, "builtin"),
+		hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent, Instance: instance}})
 	c := &h.hello.Caps
 	c.Assistant, c.AssistantEnvironment = true, strings.Contains(caps, "env")
 	c.GuestIsolation, c.InboxPolicy = strings.Contains(caps, "guest"), strings.Contains(caps, "inbox")
@@ -1133,11 +1133,11 @@ func TestGuestRuntimeGuardsRound7Regressions(t *testing.T) {
 	}
 	rh := &RuntimeHost{}
 	rh.hub.Bind(n)
-	if _, err := rh.a2aMCPToken(&runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID}}, json.RawMessage(`{"session_id":"`+loadingGuestID+`"}`)); err == nil {
+	if _, err := rh.a2aMCPToken(saidHello(&runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID}}), json.RawMessage(`{"session_id":"`+loadingGuestID+`"}`)); err == nil {
 		t.Fatalf("a2aMCPToken during state.isLoading() = nil, want error")
 	}
 	// P2-3: a2aMCPToken with nil rh.node fails closed.
-	if _, err := (&RuntimeHost{}).a2aMCPToken(&runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID}}, json.RawMessage(`{"session_id":"`+loadingGuestID+`"}`)); err == nil {
+	if _, err := (&RuntimeHost{}).a2aMCPToken(saidHello(&runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID}}), json.RawMessage(`{"session_id":"`+loadingGuestID+`"}`)); err == nil {
 		t.Fatalf("a2aMCPToken with nil node = nil, want error")
 	}
 	// saveStoppedClaudeMode blocks while state is loading and re-checks guestSessionInfo AFTER state.loaded(ctx).
@@ -1287,6 +1287,7 @@ func TestGuestRuntimeGuardsRound8Regressions(t *testing.T) {
 	// P1-2: runtimeWorkerBoundToSession + runtimeWorkerSessionInLine keep revoked guest workers PID-bound.
 	h := &runtimeConn{serial: 1, ready: true, pid: 4200, assistantPIDs: map[string]int{extID: 4242}}
 	h.hello.Runtime = agyRuntimeID
+	saidHello(h)
 	h.hello.Caps.Assistant = true
 	attachTestConns(n, h)
 	fakeParent := func(pid int) (int, error) {
@@ -1360,7 +1361,7 @@ func TestGuestRuntimeGuardsRound9Regressions(t *testing.T) {
 	// P1-1: clearAttestedWorker retains still-alive worker PID in closedWorkers so runtimeWorkerInLine /
 	// runtimeWorkerSessionInLine still bind it to its revoked guest session even after assistantWorkers() drops it.
 	const revokedID = "agy-r9-revoked-worker"
-	h := &runtimeConn{
+	h := saidHello(&runtimeConn{
 		serial: 1,
 		ready:  true,
 		pid:    os.Getppid(),
@@ -1369,7 +1370,7 @@ func TestGuestRuntimeGuardsRound9Regressions(t *testing.T) {
 			revokedID: {pid: os.Getpid()},
 		},
 		assistantPIDs: map[string]int{revokedID: os.Getpid()},
-	}
+	})
 	h.hello.Caps.Assistant = true
 	h.hello.Caps.GuestIsolation = true
 	attachTestConns(n, h)
@@ -1436,7 +1437,7 @@ func TestGuestRuntimeGuardsRound9Regressions(t *testing.T) {
 	}
 	rh := &RuntimeHost{reg: missedNode.runtimes}
 	rh.hub.Bind(missedNode)
-	if _, err := rh.a2aMCPToken(&runtimeConn{hello: runtimeHello{Runtime: "rt-1", Agent: agyAgent}}, json.RawMessage(`{"session_id":"agy-r9-missed"}`)); err == nil {
+	if _, err := rh.a2aMCPToken(saidHello(&runtimeConn{hello: runtimeHello{Runtime: "rt-1", Agent: agyAgent}}), json.RawMessage(`{"session_id":"agy-r9-missed"}`)); err == nil {
 		t.Fatal("a2aMCPToken() succeeded while recordsLoaded() is false (stateMissed)")
 	}
 	if _, err := missedNode.handle(context.Background(), "session.queue.send_now", json.RawMessage(`{"session_id":"agy-r9-missed"}`)); err == nil || !strings.Contains(err.Error(), "session state unavailable") {
@@ -1641,7 +1642,7 @@ func TestGuestRuntimeGuardsRound11Regressions(t *testing.T) {
 		h := n.runtimes.add(nil)
 		h.mu.Lock()
 		h.ready, h.pid = true, os.Getppid()
-		h.hello = runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}
+		h.acceptHello(runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent})
 		h.hello.Caps.Assistant = true
 		h.attestedPIDs = map[string]attestedWorker{sid: {pid: os.Getpid()}}
 		h.assistantPIDs = map[string]int{sid: os.Getpid()}
@@ -2196,7 +2197,7 @@ func TestGuestRuntimeGuardsRound13Regressions(t *testing.T) {
 
 		// Same for clearAttestedWorkerPID(h1, sid, pid) when worker migrated onto h2.
 		n2, _ := runtimeNode(t)
-		h2a := &runtimeConn{serial: 1, ready: true, pid: os.Getppid(), procID: osproc.Identify(os.Getppid()), hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}}
+		h2a := saidHello(&runtimeConn{serial: 1, ready: true, pid: os.Getppid(), procID: osproc.Identify(os.Getppid()), hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}})
 		h2b := testAgyConn(2, "", "")
 		h2b.pid, h2b.procID = os.Getppid(), osproc.Identify(os.Getppid())
 		h2b.attestedPIDs = map[string]attestedWorker{sid: {pid: os.Getpid(), procID: osproc.Identify(os.Getpid())}}
@@ -2281,13 +2282,13 @@ func TestGuestRuntimeGuardsRound14Regressions(t *testing.T) {
 		h1 := testAgyConn(1, "inst-r14", "builtin env guest")
 		h1.pid, h1.procID = os.Getppid(), osproc.Identify(os.Getppid())
 
-		h2NonGuest := &runtimeConn{
+		h2NonGuest := saidHello(&runtimeConn{
 			serial: 2,
 			ready:  true,
 			pid:    os.Getppid(),
 			procID: osproc.Identify(os.Getppid()),
 			hello:  runtimeHello{Runtime: "third-party-rt", Agent: "custom"},
-		}
+		})
 		h2NonGuest.hello.Caps.Assistant = true
 		h2NonGuest.hello.Caps.AssistantEnvironment = true
 
@@ -2422,13 +2423,13 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 		hExt := testAgyConn(2, "", "env guest")
 		hExt.pid, hExt.procID = os.Getppid(), osproc.Identify(os.Getppid())
 
-		hOther := &runtimeConn{
+		hOther := saidHello(&runtimeConn{
 			serial: 3,
 			ready:  true,
 			pid:    os.Getppid(),
 			procID: osproc.Identify(os.Getppid()),
 			hello:  runtimeHello{Runtime: "codex-ext", Agent: "codex"},
-		}
+		})
 		hOther.hello.Caps.Assistant = true
 
 		// Post-restart before any runtime lists guestID (belongs known == false):
@@ -2510,11 +2511,11 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 
 		hExt := testAgyConn(2, "", "env guest")
 
-		hOther := &runtimeConn{
+		hOther := saidHello(&runtimeConn{
 			serial: 3,
 			ready:  true,
 			hello:  runtimeHello{Runtime: "other-rt", Agent: "other"},
-		}
+		})
 
 		n.runtimes.mu.Lock()
 		n.runtimes.conns[1] = hBuiltin
@@ -2596,7 +2597,7 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		roomID := "agy-r15-stale-row"
-		h := &runtimeConn{serial: 1, ready: true, builtinAgy: true, hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}}
+		h := saidHello(&runtimeConn{serial: 1, ready: true, builtinAgy: true, hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}})
 		attachTestConns(n, h)
 		n.runtimes.setSessions(h, []proto.Session{{SessionID: roomID, Cwd: ""}})
 		n.state.RevokeGuest(roomID, guestMeeting, roomDir)
@@ -2746,10 +2747,10 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 		hBuiltin := testAgyConn(1, "inst-r16-p12", "builtin env guest")
 		hBuiltin.pid = rtPID
 		hBuiltin.attestedPIDs = map[string]attestedWorker{guestID: {pid: workerPID}}
-		hOther := &runtimeConn{
+		hOther := saidHello(&runtimeConn{
 			serial: 2, ready: true,
 			hello: runtimeHello{Runtime: "other-rt", Agent: "other"},
-		}
+		})
 		rh.agy().mu.Lock()
 		rh.agy().instance = "inst-r16-p12"
 		rh.agy().mu.Unlock()
@@ -2899,7 +2900,7 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 		hBuiltin := testAgyConn(1, "inst-r17-p11", "builtin env guest")
 		hBuiltin.pid = rtPID
 		hBuiltin.attestedPIDs = map[string]attestedWorker{ownerID: {pid: outerPID}, guestID: {pid: innerPID}}
-		hOther := &runtimeConn{serial: 2, ready: true, hello: runtimeHello{Runtime: "other-rt", Agent: "other"}}
+		hOther := saidHello(&runtimeConn{serial: 2, ready: true, hello: runtimeHello{Runtime: "other-rt", Agent: "other"}})
 		rh.agy().mu.Lock()
 		rh.agy().instance = "inst-r17-p11"
 		rh.agy().mu.Unlock()

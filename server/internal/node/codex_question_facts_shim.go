@@ -78,7 +78,7 @@ func (n *Node) nativeQuestionFacts(ctx context.Context) []proto.CodexQuestionFac
 		}
 		t.mu.Lock()
 		for _, f := range t.asks.Facts() {
-			if f.CreatedAt.IsZero() || time.Since(f.CreatedAt) > codexAskMaxAge {
+			if f.CreatedAt.IsZero() || time.Since(f.CreatedAt) > codexask.AskMaxAge {
 				continue
 			}
 			f.SessionID = proto.CodexSessionID(id)

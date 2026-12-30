@@ -21,7 +21,7 @@ func TestSessionStopExternalRuntimeSessions(t *testing.T) {
 		conn := n.runtimes.add(nodePeer)
 		conn.ready = true
 		conn.sessionsListed = listed
-		conn.hello = runtimeHello{Runtime: rtID, Agent: agent, Name: name}
+		conn.acceptHello(runtimeHello{Runtime: rtID, Agent: agent, Name: name})
 		if makeSessions != nil {
 			if sessions := makeSessions(home); len(sessions) > 0 {
 				n.runtimes.setSessions(conn, sessions)
@@ -138,7 +138,7 @@ func TestSessionStopExternalRuntimeSessions(t *testing.T) {
 				t.Cleanup(func() { _ = compSide.Close(); _ = nodeSide.Close() })
 				conn := n.runtimes.add(rpc.New("node", nodeSide))
 				conn.ready = true
-				conn.hello = runtimeHello{Runtime: tc.rtID, Agent: tc.agent, Name: tc.name}
+				conn.acceptHello(runtimeHello{Runtime: tc.rtID, Agent: tc.agent, Name: tc.name})
 				n.runtimes.setSessions(conn, nil)
 
 				res, err := request(t, n, "session.stop", map[string]any{"session_id": tc.sid})

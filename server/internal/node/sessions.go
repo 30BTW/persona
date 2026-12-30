@@ -994,7 +994,7 @@ func (n *Node) codexPaneControls(s *proto.Session, rollout quickMeta) {
 		s.Capabilities.QueueSendNow = proto.Bool(true)
 		// Project the app-server persistent queue (warmed by queue/add and thread/queue/changed)
 		// so Web renders queued rows and Send now on the default terminal route too (#21867).
-		if q := n.codexQueuedTexts(ownerThread.id); len(q) > 0 {
+		if q := n.codexQueuedTexts(id); len(q) > 0 {
 			s.Queued = q
 		}
 	}

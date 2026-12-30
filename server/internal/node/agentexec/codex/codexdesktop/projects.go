@@ -1,7 +1,6 @@
 package codexdesktop
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -158,12 +157,6 @@ func SelectProject(projects []Project, cwd, projectID string, realPath func(stri
 	return "", errors.New("the selected Codex project is no longer available from the desktop project API")
 }
 
-// ProjectIDPrefix is the stable catalog source-id prefix for one home. It
-// mirrors the node's "codex-project:" identity contract.
-func ProjectIDPrefix(home string, homeTag func(string) string) string {
-	return "codex-project:" + homeTag(home) + ":"
-}
-
 // ProjectSnapshot is the catalog view ParseProjectID needs from the appdb
 // snapshot. Only the project id set and the native→legacy alias map matter;
 // the node adapter supplies these from its appdb.Snapshot.
@@ -219,22 +212,4 @@ func ParseProjectID(home, sourceID string, canonicalHome func(string) string, pr
 		return "", errors.New("the selected legacy Codex project is not available through the desktop project API yet; open or update it in Codex first")
 	}
 	return nativeID, nil
-}
-
-// DecodeProjectList is a small typed helper used by adapters that already have
-// raw page JSON; it keeps test fakes free of untyped maps in cores.
-func DecodeProjectList(raw json.RawMessage) ([]Project, error) {
-	var wire []projectWire
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		return nil, err
-	}
-	projects := make([]Project, 0, len(wire))
-	for _, w := range wire {
-		roots := make([]ProjectRoot, 0, len(w.Roots))
-		for _, r := range w.Roots {
-			roots = append(roots, NewProjectRoot(r.Path))
-		}
-		projects = append(projects, NewProject(w.ID, w.Name, roots, w.Position))
-	}
-	return projects, nil
 }

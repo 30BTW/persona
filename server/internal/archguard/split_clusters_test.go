@@ -72,9 +72,8 @@ var movedClusters = []struct {
 	// callers. Those five file names are the old stems and stay, so only the 82 moved exports are locked.
 	{"node", "node/assistantrecovery", nil, nil},
 	// The Codex queue extraction (#32591): the queue cache/edit/send-now and native queue rules. The root keeps the
-	// same-stem adapters codex_queue_cache.go, codex_queue_edit.go, codex_queue_sendnow.go, codex_native_queue.go and
-	// codex_desktop_native_queue.go (plus codex_registry.go and codex_remote.go as callers); the package's exports are
-	// the moved cluster and are absent from the root.
+	// same-stem adapters codex_queue_cache.go and codex_native_queue.go (plus codex_registry.go and codex_remote.go as
+	// callers); the package's exports are the moved cluster and are absent from the root.
 	{"node", "node/codexqueue", nil, nil},
 	// The local-extension coarse domain (W8-1b #33387) absorbs the former node/mcpcatalog micro-package whole
 	// (CacheKey/Query/Snapshots and the prepare/evict/clear path) and the former node/memoryselect micro-package

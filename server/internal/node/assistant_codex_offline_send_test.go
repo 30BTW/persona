@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -38,7 +39,7 @@ func TestCodexAssistantStartTiming(t *testing.T) {
 		t.Setenv("CODEX_HOME", n.legacyCodexHome())
 		cwd := prepareCategoriesDir(t, n, ".persona/assistant", []string{})
 		return n.logger, trace, func(ctx context.Context) error {
-			_, err := n.assistantSend(context.WithValue(ctx, sendTraceKey{}, "timing-test"), "", cwd, "codex", "First test input.", nil, "", "")
+			_, err := n.assistantSend(sessionexec.WithSendTrace(ctx, "timing-test"), "", cwd, "codex", "First test input.", nil, "", "")
 			return err
 		}
 	})

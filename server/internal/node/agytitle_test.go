@@ -71,7 +71,7 @@ func TestAgyPaneTitle(t *testing.T) {
 	root := n.agyDataRoot()
 	n.runtimes = newRuntimeRegistry()
 	runtime := n.runtimes.add(nil)
-	runtime.ready, runtime.hello.Runtime = true, agyAgent
+	readyAs(runtime, agyAgent, "")
 	companion := func(title string) {
 		n.runtimes.setSessions(runtime, []proto.Session{
 			{SessionID: "agy-" + agyTestID, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle, Title: title},
@@ -326,6 +326,7 @@ func TestAgyPaneRenameViaCompanion(t *testing.T) {
 	daemonConn := n.runtimes.add(nil)
 	daemonConn.mu.Lock()
 	daemonConn.ready, daemonConn.daemon, daemonConn.hello.Runtime, daemonConn.hello.Caps.Rename = true, "remote-daemon", agyRuntimeID, true
+	saidHello(daemonConn)
 	daemonConn.mu.Unlock()
 	if got := n.runtimes.agyPaneRenameConn(agyOtherTestID, n.agyDataRoot(), n.agyDataRoot()); got == nil || got == daemonConn {
 		t.Fatalf("daemon conn shadowed local agy companion: got %v", got)

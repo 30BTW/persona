@@ -86,7 +86,7 @@ func TestRuntimeUsageReport(t *testing.T) {
 	out.Reset()
 	reconnected := n.runtimes.add(nil)
 	reconnected.ready = true
-	reconnected.hello = h.hello
+	reconnected.acceptHello(h.hello)
 	n.runtimes.setSessions(reconnected, []proto.Session{{SessionID: "s1", Agent: "grok"}})
 	body, _ := json.Marshal(report("s1", "r1"))
 	host.event(reconnected, "usage.report", body)

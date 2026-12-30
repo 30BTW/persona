@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -342,7 +343,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 		t.Fatal("the node does not know the room it started")
 	}
 	line := startedArgs(t, "["+id+"]")
-	wantAllowed := append(compat.MCPAllowedToolNames(canonicalGuestTools(tools)), "WebSearch", "WebFetch")
+	wantAllowed := append(compat.MCPAllowedToolNames(runtimereg.CanonicalTools(tools)), "WebSearch", "WebFetch")
 	for _, want := range []string{"[--tools] [WebSearch,WebFetch]", "[--strict-mcp-config]", "[--setting-sources] [project]", "[--session-id] [" + room + "]",
 		"[--allowedTools] [" + strings.Join(wantAllowed, ",") + "]"} {
 		if !strings.Contains(line, want) {
@@ -364,7 +365,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	}
 	t.Cleanup(func() { n.stopAssistant(idNoWeb) })
 	lineNoWeb := startedArgs(t, "["+idNoWeb+"]")
-	wantSearchAllowed := append(compat.MCPAllowedToolNames(canonicalGuestTools(tools)), "WebSearch")
+	wantSearchAllowed := append(compat.MCPAllowedToolNames(runtimereg.CanonicalTools(tools)), "WebSearch")
 	if !strings.Contains(lineNoWeb, "[--tools] [WebSearch]") || !strings.Contains(lineNoWeb, "[--allowedTools] ["+strings.Join(wantSearchAllowed, ",")+"]") || strings.Contains(lineNoWeb, "WebFetch") {
 		t.Fatalf("meeting room with web_read=false expected WebSearch only (no WebFetch): %s", lineNoWeb)
 	}
@@ -890,7 +891,7 @@ func TestMeetingRoomTwelveToolsLocalGates(t *testing.T) {
 	}
 	t.Cleanup(func() { n.stopAssistant(roomID) })
 	args := startedArgs(t, "["+roomID+"]")
-	wantAllowed := append(compat.MCPAllowedToolNames(canonicalGuestTools(twelveTools)), "WebSearch")
+	wantAllowed := append(compat.MCPAllowedToolNames(runtimereg.CanonicalTools(twelveTools)), "WebSearch")
 	if !strings.Contains(args, "[--tools] [WebSearch]") || strings.Contains(args, "WebFetch") ||
 		!strings.Contains(args, "[--allowedTools] ["+strings.Join(wantAllowed, ",")+"]") {
 		t.Fatalf("12-tool room args unexpected: %s", args)

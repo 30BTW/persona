@@ -110,8 +110,8 @@ func codexDaemonNeedsStart(ctx context.Context, socket string) bool {
 	return codexstart.DaemonNeedsStart(ctx, socket, codexstart.SocketProbePorts{
 		ResolveSocket: codexdaemon.SocketPath,
 		Lstat:         os.Lstat,
-		Private:       privateSocket,
-		Refused:       codexSocketRefused,
+		Private:       codexdaemon.PrivateSocket,
+		Refused:       codexdaemon.SocketRefused,
 	})
 }
 
@@ -162,7 +162,7 @@ func (n *Node) startEffortRemote(ctx context.Context, home, endpoint, exe string
 			return nil
 		}
 	}
-	if _, _, err := validateCodexEndpoint(endpoint); err != nil {
+	if _, _, err := codexdaemon.ValidateEndpoint(endpoint); err != nil {
 		return nil
 	}
 	n.discoverCodex()

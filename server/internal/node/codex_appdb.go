@@ -51,7 +51,7 @@ type codexAppThread struct {
 	includeRunning  bool
 	rebuildOnChange bool
 	// Pre-parsed origin computed once when read from SQLite so 1s list passes avoid repeating json.Unmarshal.
-	parsedOrigin codexOrigin
+	parsedOrigin codexdesktop.Origin
 	originParsed bool
 }
 
@@ -64,24 +64,16 @@ func (t codexAppThread) updated() time.Time {
 
 // origin is where the thread came from as its database row says, for a row whose rollout is gone (codexThreadOriginIn):
 // its source is the rollout's session_meta source, a plain string ("vscode", "exec") or a subagent's object
-// (codexSourceObject), and every row read is the App's (readCodexAppThreads). It names no root and no start time.
-func (t codexAppThread) origin() codexOrigin {
+// (codexdesktop.ParseCodexSourceObject), and every row read is the App's (readCodexAppThreads). It names no root and no start time.
+func (t codexAppThread) origin() codexdesktop.Origin {
 	if t.originParsed {
 		return t.parsedOrigin
 	}
 	return t.computeOrigin()
 }
 
-func (t codexAppThread) computeOrigin() codexOrigin {
-	o := codexdesktop.AppThreadOriginParts(t.ThreadSource, t.Source, t.Originator)
-	return codexOrigin{
-		desktop:      o.Desktop(),
-		agentCreated: o.AgentCreated(),
-		exec:         o.Exec(),
-		sub:          o.Sub(),
-		parent:       o.Parent(),
-		guardian:     o.Guardian(),
-	}
+func (t codexAppThread) computeOrigin() codexdesktop.Origin {
+	return codexdesktop.AppThreadOriginParts(t.ThreadSource, t.Source, t.Originator)
 }
 
 type codexAppDB struct {
@@ -247,7 +239,6 @@ func readCodexAppThreads(ctx context.Context, db string, ids []string) (map[stri
 	}
 	byID := make(map[string]codexAppThread, len(rows))
 	for id, r := range rows {
-		o := r.Origin()
 		byID[id] = codexAppThread{
 			ID:             r.ID(),
 			RolloutPath:    r.RolloutPath(),
@@ -261,17 +252,8 @@ func readCodexAppThreads(ctx context.Context, db string, ids []string) (map[stri
 			Model:          r.Model(),
 			Effort:         r.Effort(),
 			includeRunning: r.Running(),
-			parsedOrigin: codexOrigin{
-				desktop:      true,
-				exec:         o.Exec(),
-				sub:          o.Sub(),
-				guardian:     o.Guardian(),
-				parent:       o.Parent(),
-				agentCreated: o.AgentCreated(),
-				originator:   r.Originator(),
-				source:       r.Source(),
-			},
-			originParsed: true,
+			parsedOrigin:   r.Origin(),
+			originParsed:   true,
 		}
 	}
 	return byID, nil
@@ -406,7 +388,7 @@ func (n *Node) registerCodexAppThreads(home string, pass *listFS) {
 		if t.RolloutPath != "" {
 			if resolved, err := resolveCodexRolloutPath(t.RolloutPath, pass); err == nil {
 				path = resolved
-				if !pathWithin(path, canonical) {
+				if !codexdesktop.PathWithin(path, canonical) {
 					// The App names the rollout as it reached its home, which may be through a link (macOS's /var, a
 					// linked ~/.codex). The rollout scan registers the same file under the resolved home, so register
 					// it resolved too, or the two spellings of one file contend for the chat's path.

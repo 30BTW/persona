@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
@@ -65,7 +66,7 @@ func (h localWorkspaceHost) GuardAgentDirectory(ctx context.Context, path string
 func (h localWorkspaceHost) HomeSpelling(path string) string { return homeSpelling(path, h.n.home) }
 func (h localWorkspaceHost) ResolvePath(path string) string  { return h.n.resolvePath(path, "") }
 func (h localWorkspaceHost) FolderKey(path string) string {
-	return folderKey(sessionScopePathIn(path, nil))
+	return codexdesktop.FolderKey(sessionScopePathIn(path, nil))
 }
 func (h localWorkspaceHost) GuardRepoPath(root, path string) error {
 	return gitopsDeps{n: h.n}.GuardRepoPath(root, path)

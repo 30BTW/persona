@@ -35,7 +35,7 @@ func TestTerminalQuotaScopeWiredToProfileSources(t *testing.T) {
 }
 
 func TestAgyProfileRuntimeScopeSurvivesUpdatesHistoryAndReconnect(t *testing.T) {
-	host := &runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}}
+	host := saidHello(&runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}})
 	node := &Node{state: newState()}
 	row := proto.Session{SessionID: "agy-limited", Launcher: "agy", TurnErrorKind: proto.TurnErrorUsageLimit}
 	offline := normalizeRuntimeSessions(host, []proto.Session{row})[0]

@@ -22,6 +22,7 @@ func TestRuntimeAssistantSourcePermission(t *testing.T) {
 	n.state.put(other, sessionState{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
 	h := n.runtimes.add(nil)
 	h.ready, h.builtinAgy, h.hello.Runtime, h.hello.Caps.Assistant, h.pid = true, true, agyRuntimeID, true, 100
+	saidHello(h)
 	h.mu.Lock()
 	h.attestedPIDs = map[string]attestedWorker{id: {pid: 200}}
 	h.assistantPIDs = map[string]int{id: 200}

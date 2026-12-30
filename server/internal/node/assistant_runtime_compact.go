@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
 	"github.com/nwverse/persona/server/internal/node/localext"
@@ -228,7 +229,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 			return nil, gateErr
 		}
 	}
-	var compactPendingOrigin *pendingOriginStart
+	var compactPendingOrigin *runtimereg.PendingToken[*runtimeConn]
 	if isInbox {
 		compactToken := randHex(16)
 		compactPendingOrigin = n.runtimes.beginOriginStart(host, compactToken, originInbox, st.Launcher, cwd, id)
@@ -239,7 +240,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		}()
 		req.Origin, req.OriginToken, req.InboxPolicy = new(originInbox), compactToken, n.inboxRuntimePolicy(cwd).ForRuntime()
 	}
-	var compactPendingGuest *pendingGuestStart
+	var compactPendingGuest *runtimereg.PendingToken[*runtimeConn]
 	if useGuestPolicy {
 		compactRoomID := ""
 		if isGuest {

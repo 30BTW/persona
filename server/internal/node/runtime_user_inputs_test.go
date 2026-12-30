@@ -602,7 +602,7 @@ func TestRuntimeUserInputsSingleflightCoalescesIsolatesCancelAndInvalidates(t *t
 		n := &Node{runtimes: newRuntimeRegistry()}
 		h := n.runtimes.add(nil)
 		h.ready = true
-		h.hello = runtimeHello{Runtime: "agy"}
+		h.acceptHello(runtimeHello{Runtime: "agy"})
 		n.runtimes.claim(h, "agy-sf-2")
 		if !n.runtimes.owns(h, "agy-sf-2") {
 			t.Fatal("test setup: runtime registry must own agy-sf-2")

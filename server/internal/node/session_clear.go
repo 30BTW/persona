@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -85,7 +86,7 @@ func (n *Node) clearSession(ctx context.Context, id, title string) (devicewire.S
 			return result, refusal(screen.DialogOpen, "the Codex composer is not available", nil)
 		}
 		if s.Draft != "" {
-			return result, refusal(screen.InputDraft, codexDraftMessage(s.Draft), nil)
+			return result, refusal(screen.InputDraft, codexask.DraftMessage(s.Draft), nil)
 		}
 	} else if err := n.checkPaneFor(ctx, a.PaneID, engine, sendOpts{readBox: true}); err != nil {
 		return result, err

@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -249,7 +251,7 @@ func codexRemoteLostAnswer(t *testing.T, allow bool) (c *codexRemote, hub *fakeH
 }
 
 func codexRemoteKept(c *codexRemote, m agentexec.CodexMessage) bool {
-	_, ok := c.n.codices.kept.Answer(codexask.RemoteRequest{Request: codexask.Request{ThreadID: remoteRaw}}, codexRequestKey(json.RawMessage(m.ID)), json.RawMessage(m.Params))
+	_, ok := c.n.codices.kept.Answer(codexask.RemoteRequest{Request: codexask.Request{ThreadID: remoteRaw}}, codex.RequestKey(json.RawMessage(m.ID)), json.RawMessage(m.Params))
 	return ok
 }
 
@@ -490,7 +492,7 @@ func (l *lateLook) Err() error {
 // A confirmed plan and another session's message are not sent to a thread that works. The plan is looked at again
 // together with the start of its turn: a turn begun on the computer right after the check before that still stops it.
 func TestCodexRemoteGivesWayToATurn(t *testing.T) {
-	for name, want := range map[string]error{"plan": errCodexPlanSuperseded, "plan, at the last moment": errCodexPlanSuperseded, "another session": a2aBusy()} {
+	for name, want := range map[string]error{"plan": codexdaemon.ErrPlanSuperseded, "plan, at the last moment": codexdaemon.ErrPlanSuperseded, "another session": a2aBusy()} {
 		t.Run(name, func(t *testing.T) {
 			n, hub, f, c, id := codexRemoteAskFixture(t)
 			hub.answers(func(proto.Interaction) proto.Resolution { <-t.Context().Done(); return proto.Resolution{} })
@@ -503,7 +505,7 @@ func TestCodexRemoteGivesWayToATurn(t *testing.T) {
 				ctx.armed.Store(method == "thread/read" && p["includeTurns"] == true)
 				return codexRemotePlanRead("idle", "planning"), method == "thread/read"
 			})
-			if want != errCodexPlanSuperseded {
+			if want != codexdaemon.ErrPlanSuperseded {
 				ctx.Context = context.WithValue(t.Context(), a2aIdleKey{}, false)
 			}
 			if name != "plan, at the last moment" {

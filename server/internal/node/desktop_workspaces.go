@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhierarchy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -30,10 +31,10 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 	deadline := time.Now().Add(n.codexHomeListBudget())
 	for _, home := range homes {
 		home = canonicalCodexHome(home, n.home)
-		if home == "" || seenHomes[folderKey(home)] {
+		if home == "" || seenHomes[codexdesktop.FolderKey(home)] {
 			continue
 		}
-		seenHomes[folderKey(home)] = true
+		seenHomes[codexdesktop.FolderKey(home)] = true
 		if n.codices != nil && !n.codexHomeReadable(home, deadline) {
 			continue
 		}
@@ -82,13 +83,13 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 				if real != "" {
 					cwd = real
 				}
-				if seenRoots[folderKey(cwd)] {
+				if seenRoots[codexdesktop.FolderKey(cwd)] {
 					continue
 				}
-				seenRoots[folderKey(cwd)] = true
+				seenRoots[codexdesktop.FolderKey(cwd)] = true
 				// Saved project identity distinguishes projects sharing a directory. Root-specific row IDs keep
 				// every directory of one project independently selectable.
-				out = append(out, proto.Workspace{ID: projectID + ":" + folderKey(cwd), Source: "codex_app", SourceID: projectID,
+				out = append(out, proto.Workspace{ID: projectID + ":" + codexdesktop.FolderKey(cwd), Source: "codex_app", SourceID: projectID,
 					Title: firstNonEmpty(strings.TrimSpace(p.Name()), filepath.Base(cwd)), Cwd: cwd,
 					ProjectID: projectID, ProjectName: p.Name(), ProjectPath: cwd, Index: i + 1, Online: true, Available: real != ""})
 			}
@@ -117,7 +118,7 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 				if real != "" {
 					cwd = real
 				}
-				key := folderKey(cwd)
+				key := codexdesktop.FolderKey(cwd)
 				if seenRoots[key] {
 					continue
 				}
@@ -148,7 +149,7 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 			if root == "" || identity.InICloud(root) || n.cwdBlocked(root) {
 				continue
 			}
-			roots[folderKey(root)] = root
+			roots[codexdesktop.FolderKey(root)] = root
 		}
 		keys := make([]string, 0, len(roots))
 		for key := range roots {
