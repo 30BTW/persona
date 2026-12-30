@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Code that moved out of the Apple host into a Swift package does not flow back (#7891, #7895, #49263, #49264).
+"""Code that moved out of the Apple host into a Swift package does not flow back (#7891, #7895, #49263, #49264, #50042).
 
 Each group of files that moves adds its names here: the file may not reappear in its original directory,
 and no Swift file in the app or extensions may define the moved types again.
@@ -33,9 +33,9 @@ MOVED = {
     ),
     ("PersonaSettings", "PersonaSettings"): (
         "Persona/Views/Settings",
-        ["ExtensionFieldValues.swift"],
+        ["ExtensionFieldValues.swift", "ExtensionChartGeometry.swift"],
         [],
-        ["ExtensionFieldValues"],
+        ["ExtensionFieldValues", "ExtensionChartGeometry"],
     ),
     ("PersonaWire", "PersonaWire"): (
         "Shared",
@@ -80,13 +80,34 @@ class MovedCodeStaysMoved(unittest.TestCase):
         for path in (tests, host / 'ExtensionFields.swift', host / 'ExtensionViewControlling.swift'):
             self.assertIn('import PersonaSettings', path.read_text().splitlines(), path)
 
-        # No app, UI or sibling package dependency. The host supplies the clock and the page's zone.
-        self.assertNotRegex(blank((package / 'Package.swift').read_text()), r'\.package\s*\(')
-        sources = [blank(path.read_text()) for path in (package / 'Sources').rglob('*.swift')]
-        imports = {module for code in sources for module in re.findall(r'\bimport\s+(\w+)', code)}
-        self.assertEqual(imports, {'Foundation'})
-        for code in sources:
-            self.assertNotRegex(code, r'\.(?:current|autoupdatingCurrent|now)\b|\bDate\(\)')
+    def test_settings_sources_stay_headless(self):
+        # The host supplies the clock and the page's zone. Only chart geometry needs the wire product.
+        for path in (APPLE / 'Packages/PersonaSettings/Sources').rglob('*.swift'):
+            code = blank(path.read_text())
+            imports = set(re.findall(r'\bimport\s+(\w+)', code))
+            expected = 'PersonaExtensionWire' if path.name == 'ExtensionChartGeometry.swift' else 'Foundation'
+            self.assertEqual(imports, {expected}, path)
+            self.assertNotRegex(code, r'@_exported\b', path)
+            self.assertNotRegex(code, r'\.(?:current|autoupdatingCurrent|now)\b|\bDate\(\)', path)
+
+    def test_only_chart_geometry_moves_with_its_tests(self):
+        host = APPLE / 'Persona/Views/Settings'
+        package = APPLE / 'Packages/PersonaSettings'
+        tests = package / 'Tests/PersonaSettingsTests/ExtensionChartGeometryTests.swift'
+        self.assertFalse((APPLE / 'PersonaTests' / tests.name).exists())
+        geometry_tests = blank(tests.read_text())
+        self.assertIn('struct ExtensionChartGeometryTests', geometry_tests)
+        self.assertEqual(set(re.findall(r'\bimport\s+(\w+)', geometry_tests)),
+                         {'Foundation', 'PersonaExtensionWire', 'PersonaSettings', 'Testing'})
+        self.assertNotRegex(geometry_tests, r'@_exported\b')
+        for path in (tests, host / 'ExtensionChartV17.swift', host / 'ExtensionComponents.swift'):
+            self.assertIn('import PersonaSettings', blank(path.read_text()).splitlines(), path)
+        self.assertTrue((APPLE / 'Persona/DesignSystem/DataChart.swift').is_file())
+        selection = APPLE / 'PersonaTests/DataChartSelectionTests.swift'
+        selection_tests = blank(selection.read_text())
+        self.assertIn('@testable import Persona', selection_tests.splitlines())
+        self.assertIn('struct DataChartSelectionTests', selection_tests)
+        self.assertFalse((tests.parent / selection.name).exists())
 
     def test_types_are_not_defined_again(self):
         owners = {t: target for (_, target), (_, _, _, types) in MOVED.items() for t in types}

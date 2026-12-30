@@ -1626,10 +1626,11 @@ it isn't in `PersonaTests`; the Apple CI script runs its SwiftPM tests separatel
 - Package code must build with Foundation only: no SwiftUI / UIKit imports, App `Theme` or `AppModel`. Design-system source checks (`TokenRatchetTests`, etc.) don't scan it.
 - The package declares macOS 15, so its test bundle also loads on a macOS 15 host without a target override. To check that deployment target from a newer Apple-silicon Mac, use a separate build folder: `swift test --scratch-path /tmp/personakit-macos15 -Xswiftc -target -Xswiftc arm64-apple-macosx15.0` (use `x86_64-apple-macosx15.0` on Intel). `scripts/test/test_apple_ci.py` guards the macOS floors of all tracked local Swift packages.
 
-**PersonaSettings** (`apple/Packages/PersonaSettings`, #49264): the iOS and visionOS hosts pass the page's time zone and day
-into the Foundation-only field conversions. Run `swift test --package-path apple/Packages/PersonaSettings -Xswiftc
--warnings-as-errors` on macOS or Linux for date, time, range and choice tests. The lean build includes this package;
-Watch, widgets and share extensions do not use it. `ExtensionFormV18Tests` checks the host's model bindings on iOS.
+**PersonaSettings** (`apple/Packages/PersonaSettings`, #49264, #50042): the iOS and visionOS hosts pass the page's time zone
+and day into the Foundation-only field conversions. Chart geometry uses the `PersonaExtensionWire` product from `PersonaWire`.
+Run `swift test --package-path apple/Packages/PersonaSettings -Xswiftc -warnings-as-errors` on macOS or Linux for field values,
+chart scales, stacks, gaps and category coordinates. The lean build includes this package; Watch, widgets and share extensions
+do not use it. `ExtensionFormV18Tests` and `DataChartSelectionTests` exercise bindings and selection in the iOS host.
 
 **PersonaWire** (`apple/Packages/PersonaWire`, #7895): the Foundation-only wire layer every app target links, the watch,
 widgets and extensions included. Its tests run with `xcrun swift test --package-path apple/Packages/PersonaWire -Xswiftc

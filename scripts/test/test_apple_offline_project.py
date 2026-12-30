@@ -56,6 +56,15 @@ def stage_apple(destination, source=ROOT / 'apple', limit=STAGING_LIMIT):
     shutil.copytree(source, destination, ignore=STAGING_IGNORE)
 
 
+def compiled_sources(project, target):
+    data = subprocess.check_output(['plutil', '-convert', 'json', '-o', '-', str(project / 'project.pbxproj')],
+                                   text=True, timeout=30)
+    objects = json.loads(data)['objects']
+    native = next(obj for obj in objects.values() if obj['isa'] == 'PBXNativeTarget' and obj['name'] == target)
+    phase = next(objects[ref] for ref in native['buildPhases'] if objects[ref]['isa'] == 'PBXSourcesBuildPhase')
+    return [objects[objects[ref]['fileRef']]['path'] for ref in phase['files']]
+
+
 class AppleOfflineProjectTests(unittest.TestCase):
     def setUp(self):
         self.base = yaml.safe_load((ROOT / 'apple/project.yml').read_text())
@@ -110,12 +119,15 @@ class AppleOfflineProjectTests(unittest.TestCase):
                       if any(d.get('package') == 'PersonaAppCore' for d in target.get('dependencies', []))}
             self.assertEqual(linked, expected)
 
-    def test_only_hosts_compiling_the_field_editors_link_settings(self):
+    def test_only_hosts_rendering_fields_and_charts_link_settings(self):
         for project, hosts in ((self.base, {'Persona', 'PersonaVision'}), (self.result, {'Persona'})):
             self.assertEqual(project['packages']['PersonaSettings'], {'path': 'Packages/PersonaSettings'})
             linked = {name for name, target in project['targets'].items()
                       if any(d.get('package') == 'PersonaSettings' for d in target.get('dependencies', []))}
             self.assertEqual(linked, hosts)
+            for host in hosts:
+                self.assertIn({'package': 'PersonaWire', 'product': 'PersonaExtensionWire'},
+                              project['targets'][host]['dependencies'], host)
 
     def test_test_host_and_loader_are_canonical(self):
         tests = self.result['targets']['PersonaTests']
@@ -370,6 +382,13 @@ class AppleOfflineProjectTests(unittest.TestCase):
                 self.assertNotIn(excluded, copy)
             self.assertIn('TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Persona.app/Persona";', pbx)
             self.assertIn('BUNDLE_LOADER = "$(TEST_HOST)";', pbx)
+            host = {Path(source).name for source in compiled_sources(project, 'Persona')}
+            for name in ('ExtensionChartV17', 'ExtensionComponents', 'DataChart'):
+                self.assertIn(f'{name}.swift', host)
+            self.assertNotIn('ExtensionChartGeometry.swift', host)
+            tests = {Path(source).name for source in compiled_sources(project, 'PersonaTests')}
+            self.assertIn('DataChartSelectionTests.swift', tests)
+            self.assertNotIn('ExtensionChartGeometryTests.swift', tests)
             scheme = (project / 'xcshareddata/xcschemes/PersonaOfflineUnitTests.xcscheme').read_text()
             self.assertIn('BuildableName = "Persona.app"', scheme)
             self.assertIn('BuildableName = "PersonaTests.xctest"', scheme)
@@ -381,15 +400,7 @@ class AppleOfflineProjectTests(unittest.TestCase):
             generated_terminal = subprocess.run(generate_offline, env=environment, capture_output=True,
                                                 text=True, timeout=60)
             self.assertEqual(generated_terminal.returncode, 0, generated_terminal.stdout + generated_terminal.stderr)
-            project_json = subprocess.check_output(['plutil', '-convert', 'json', '-o', '-',
-                                                    str(project / 'project.pbxproj')], text=True, timeout=30)
-            objects = json.loads(project_json)['objects']
-            test_target = next(obj for obj in objects.values() if obj['isa'] == 'PBXNativeTarget'
-                               and obj['name'] == 'PersonaTests')
-            source_phase = next(objects[ref] for ref in test_target['buildPhases']
-                                if objects[ref]['isa'] == 'PBXSourcesBuildPhase')
-            compiled = [objects[objects[ref]['fileRef']]['path'] for ref in source_phase['files']]
-            self.assertEqual(compiled, ['TerminalGridTests.swift'])
+            self.assertEqual(compiled_sources(project, 'PersonaTests'), ['TerminalGridTests.swift'])
             whole_project = root / 'source/apple/Persona.xcodeproj'
             generated_whole = subprocess.run(['xcodegen', 'generate', '--spec',
                                               str(root / 'source/apple/project.yml'), '--project-root',

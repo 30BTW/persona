@@ -1,27 +1,26 @@
-import PersonaWire
 import PersonaExtensionWire
 
 /// Geometry in category and value coordinates. Each category is one slot, even when its reading is missing.
-nonisolated struct ExtensionChartGeometry {
-    struct Sample {
-        let index: Int
-        let base: Double
-        let end: Double
+public nonisolated struct ExtensionChartGeometry: Sendable {
+    public nonisolated struct Sample: Sendable {
+        public let index: Int
+        public let base: Double
+        public let end: Double
     }
 
-    struct Layer: Identifiable {
-        let id: Int // The series' position in the wire palette and legend.
-        let kind: ExtensionChartSeriesKind
-        let axis: ExtensionChartAxis
-        let barSlot: Int
-        let runs: [[Sample]]
+    public nonisolated struct Layer: Identifiable, Sendable {
+        public let id: Int // The series' position in the wire palette and legend.
+        public let kind: ExtensionChartSeriesKind
+        public let axis: ExtensionChartAxis
+        public let barSlot: Int
+        public let runs: [[Sample]]
     }
 
-    struct Scale {
-        let low: Double
-        let high: Double
+    public nonisolated struct Scale: Sendable {
+        public let low: Double
+        public let high: Double
 
-        init(extent: ClosedRange<Double>) {
+        package init(extent: ClosedRange<Double>) {
             if extent.lowerBound == extent.upperBound {
                 let value = extent.lowerBound
                 low = min(0, value)
@@ -33,7 +32,7 @@ nonisolated struct ExtensionChartGeometry {
         }
 
         /// A fraction from the bottom of the plot, also clipping bands that extend beyond the data.
-        func fraction(_ value: Double) -> Double {
+        public func fraction(_ value: Double) -> Double {
             let clipped = min(high, max(low, value))
             let span = high - low
             if span.isFinite { return (clipped - low) / span }
@@ -41,12 +40,12 @@ nonisolated struct ExtensionChartGeometry {
         }
     }
 
-    let labels: [String]
-    let layers: [Layer]
-    let barSlotCount: Int
-    let scales: [ExtensionChartAxis: Scale]
+    public let labels: [String]
+    public let layers: [Layer]
+    public let barSlotCount: Int
+    public let scales: [ExtensionChartAxis: Scale]
 
-    init?(_ chart: ExtensionChartComponent) {
+    public init?(_ chart: ExtensionChartComponent) {
         let defaultKind = ExtensionChartSeriesKind(rawValue: chart.kind)
         guard ExtensionChartSeriesKind.all.contains(defaultKind),
               let first = chart.series.first, !first.points.isEmpty,
@@ -113,14 +112,14 @@ nonisolated struct ExtensionChartGeometry {
         scales = extents.mapValues(Scale.init)
     }
 
-    private struct Stack: Hashable {
+    private nonisolated struct Stack: Hashable {
         let kind: ExtensionChartSeriesKind
         let axis: ExtensionChartAxis
         let negative: Bool
     }
 
-    static func side(_ axis: ExtensionChartAxis?) -> ExtensionChartAxis { axis == .right ? .right : .left }
-    static func hasReading(_ point: ExtensionChartPoint) -> Bool { point.missing != true && point.value.isFinite }
+    public static func side(_ axis: ExtensionChartAxis?) -> ExtensionChartAxis { axis == .right ? .right : .left }
+    public static func hasReading(_ point: ExtensionChartPoint) -> Bool { point.missing != true && point.value.isFinite }
 
     private static func include(_ value: Double, on axis: ExtensionChartAxis, in extents: inout [ExtensionChartAxis: ClosedRange<Double>]) {
         guard value.isFinite else { return }
@@ -128,9 +127,9 @@ nonisolated struct ExtensionChartGeometry {
         extents[axis] = min(value, extent?.lowerBound ?? value)...max(value, extent?.upperBound ?? value)
     }
 
-    func x(_ index: Int) -> Double { (Double(index) + 0.5) / Double(labels.count) }
+    public func x(_ index: Int) -> Double { (Double(index) + 0.5) / Double(labels.count) }
 
-    func category(at fraction: Double) -> Int {
+    public func category(at fraction: Double) -> Int {
         min(labels.count - 1, Int(min(1, max(0, fraction)) * Double(labels.count)))
     }
 }

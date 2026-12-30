@@ -1,3 +1,4 @@
+import PersonaSettings
 import PersonaWire
 import PersonaExtensionWire
 import SwiftUI

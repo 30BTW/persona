@@ -94,6 +94,7 @@ DEPENDENCIES = {
         {"package": "PersonaWire", "product": "PersonaExtensionWire"},
         {"package": "PersonaClientInfo"},
         {"package": "PersonaAppCore"},
+        # The host renders charts; the geometry suite runs in SwiftPM, not in PersonaTests.
         {"package": "PersonaSettings"},
         {"target": "PersonaWidgets"},
         {"target": "PersonaNotify"},

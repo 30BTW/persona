@@ -1,8 +1,7 @@
 import Foundation
-import PersonaWire
 import PersonaExtensionWire
+import PersonaSettings
 import Testing
-@testable import Persona
 
 struct ExtensionChartGeometryTests {
     private func series(_ values: [Double?], _ kind: ExtensionChartSeriesKind? = nil,
@@ -63,6 +62,15 @@ struct ExtensionChartGeometryTests {
         #expect(left.low == 0 && left.high == 2000)
         #expect(right.low == 6 && right.high == 9)
         #expect(right.fraction(-100) == 0 && right.fraction(20) == 1)
+    }
+
+    @Test func axisAndReadingHelpersPreserveWireDefaults() {
+        #expect(ExtensionChartGeometry.side(nil) == .left)
+        #expect(ExtensionChartGeometry.side(.unknown("future")) == .left)
+        #expect(ExtensionChartGeometry.side(.right) == .right)
+        #expect(ExtensionChartGeometry.hasReading(.init(value: 0)))
+        #expect(!ExtensionChartGeometry.hasReading(.init(value: 0, missing: true)))
+        #expect(!ExtensionChartGeometry.hasReading(.init(value: .infinity)))
     }
 
     @Test func nonFiniteValuesBreakRunsAndColumns() throws {

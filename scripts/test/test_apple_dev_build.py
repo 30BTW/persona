@@ -115,6 +115,9 @@ class LeanDevBuildTests(unittest.TestCase):
                     linked = {name for name, target in project['targets'].items()
                               if {'package': package} in target.get('dependencies', [])}
                     self.assertEqual(linked, expected, package)
+                # The chart views use the wire types directly, even though Settings also depends on them.
+                for name in consumers['PersonaSettings']:
+                    self.assertEqual(dependencies(project, name).count('PersonaWire/PersonaExtensionWire'), 1, name)
                 if 'PERSONA_CORE_ONLY' in switches:
                     for name in ('Persona', 'PersonaVision'):
                         paths = [s['path'] for s in project['targets'][name]['sources']]
@@ -416,6 +419,9 @@ class LeanBuildNoteTests(unittest.TestCase):
 
     def test_a_settings_package_change_needs_no_watch_or_share_build(self):
         self.write('apple/Packages/PersonaSettings/Sources/PersonaSettings/ExtensionFieldValues.swift', 'new\n')
+        self.assertEqual(self.note(), '')
+        self.write('apple/Packages/PersonaSettings/Sources/PersonaSettings/ExtensionChartGeometry.swift', 'new\n')
+        self.commit('settings geometry')
         self.assertEqual(self.note(), '')
 
     def test_a_client_info_package_change_names_the_whole_build(self):

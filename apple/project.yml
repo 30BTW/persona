@@ -70,7 +70,7 @@ packages:
   # Refresh scheduling for the iOS and Vision hosts and the hosted tests, not the watch or extensions (#49263).
   PersonaAppCore:
     path: Packages/PersonaAppCore
-  # Only the iOS and Vision hosts compile the extension field editors (#49264).
+  # Only the iOS and Vision hosts render extension fields and charts (#49264, #50042).
   PersonaSettings:
     path: Packages/PersonaSettings
   # The shared Rust core: the iOS app and its tests only. No Shared/ source imports it, so watch, widgets, Vision and
