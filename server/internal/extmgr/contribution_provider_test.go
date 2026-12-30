@@ -304,7 +304,7 @@ func TestProviderBuiltinHandoffPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	builtin, err := h.BuiltinInstallation(ctx, reviewAlias)
-	if err != nil || builtin.FreshOfficial() || !builtin.provider.Record.TrustedBuiltin() {
+	if err != nil || builtin.FreshOfficial() || !builtin.provider.Record.TrustedBuiltin() || !builtin.AppointmentRevision(t.Context()).ReviewOwner {
 		t.Fatalf("built-in: %v", err)
 	}
 	first := builtin.provider.Record
@@ -328,7 +328,7 @@ func TestProviderBuiltinHandoffPostgres(t *testing.T) {
 	}
 	reg := loadProviders(t, h)
 	slot, err := h.BuiltinInstallation(ctx, reviewAlias)
-	if err != nil || slot.FreshOfficial() || !slot.AppointmentRevision().TrustedBuiltin {
+	if err != nil || slot.FreshOfficial() || !slot.AppointmentRevision(t.Context()).TrustedBuiltin || !slot.AppointmentRevision(t.Context()).ReviewOwner {
 		t.Fatalf("successor without shell: %v", err)
 	}
 	if data, err := store.ExtensionStorage(ctx, scope(slot.provider.Record), json.RawMessage(`{}`), read); err != nil || !sameValue([]byte(data.(string)), history) {
@@ -365,7 +365,7 @@ func TestProviderBuiltinHandoffPostgres(t *testing.T) {
 	reduced := bytes.Replace(manifest, []byte(`"appointments.read",`), nil, 1)
 	fresh := signedProvider(t, h, key, reviewAlias, "1.2.0", reduced)
 	slot, err = h.BuiltinInstallation(ctx, reviewAlias)
-	if err != nil || !slot.FreshOfficial() || slot.AppointmentRevision().TrustedBuiltin || fresh.Record.InstalledAt.Equal(first.InstalledAt) || slices.Contains(fresh.Record.Granted.Hub, extension.ScopeAppointmentsRead) {
+	if err != nil || !slot.FreshOfficial() || slot.AppointmentRevision(t.Context()).TrustedBuiltin || fresh.Record.InstalledAt.Equal(first.InstalledAt) || slices.Contains(fresh.Record.Granted.Hub, extension.ScopeAppointmentsRead) {
 		t.Fatalf("reinstall inherited an old grant or generation: %v", err)
 	}
 	if secrets, err := store.ExtensionSecrets(ctx, reviewAlias); err != nil || len(secrets) != 0 {

@@ -29,8 +29,13 @@ type reviewReminders struct {
 func (h reviewReminders) Insert(ctx context.Context, row db.TodoRow) error {
 	return h.store.CreateTodo(ctx, row)
 }
-func (h reviewReminders) Change(context.Context, db.TodoAppointment, *db.TodoEdit) error {
-	return fmt.Errorf("unexpected edit")
+func (h reviewReminders) Change(ctx context.Context, row db.TodoAppointment, edit *db.TodoEdit) error {
+	ctx = db.WithAppointmentGuard(ctx, row)
+	if edit == nil {
+		return h.store.DeleteTodo(ctx, row.TodoID)
+	}
+	_, err := h.store.EditTodo(ctx, row.TodoID, *edit, time.Now().UTC())
+	return err
 }
 
 func TestWeeklyPackageWithoutBuiltin(t *testing.T) {
@@ -92,8 +97,11 @@ func TestWeeklyPackageWithoutBuiltin(t *testing.T) {
 	integration.Admin(t, host, "PUT", "/api/v1/extensions/"+id+"/-/sandbox", `{"enabled":false}`, 200)
 	slot, err := host.BuiltinInstallation(ctx, id)
 	integration.Check(t, err)
-	if !slot.FreshOfficial() || slot.AppointmentRevision().TrustedBuiltin {
+	if !slot.FreshOfficial() || slot.AppointmentRevision(ctx).TrustedBuiltin {
 		t.Fatal("fresh package inherited a predecessor")
+	}
+	if revision := slot.AppointmentRevision(ctx); !revision.ReviewOwner || revision.TrustedBuiltin {
+		t.Fatalf("official review package did not receive the review owner proof: %+v", revision)
 	}
 	integration.Check(t, slot.SetEnabled(ctx, true, "test"))
 	slot, err = host.BuiltinInstallation(ctx, id)
@@ -125,6 +133,74 @@ func TestWeeklyPackageWithoutBuiltin(t *testing.T) {
 	if !strings.Contains(booked, `"state":"booked"`) || !strings.Contains(booked, `"todo_id"`) {
 		t.Fatalf("booking: %.500s", booked)
 	}
+
+	// Hiding only the reviews page must not revoke the owner identity. Old
+	// clients can still pick a slot, reschedule and request an immediate call.
+	integration.Admin(t, host, "PUT", "/api/v1/extensions/"+id+"/-/contributions/ui/reviews",
+		`{"enabled":false}`, 200)
+	// The running package keeps its pre-toggle revision until restart; the
+	// old-client issuance flow restarts the extension, as the review specifies.
+	integration.Admin(t, host, "POST", "/api/v1/extensions/"+id+"/-/restart", "", 200)
+	hiddenSlot, err := host.BuiltinInstallation(ctx, id)
+	integration.Check(t, err)
+	if !hiddenSlot.AppointmentRevision(ctx).ReviewOwner {
+		t.Fatal("page-only hide revoked the review owner proof")
+	}
+	// Old-client reschedule over the real meeting endpoint must keep the same
+	// to-do and move it to the other offered time.
+	rescheduleAt := review.Meeting.Slots[0]
+	if len(review.Meeting.Slots) > 1 {
+		rescheduleAt = review.Meeting.Slots[1]
+	}
+	rescheduled := send("POST", detail+"/meeting", fmt.Sprintf(`{"choice":"slot","at":%q}`, rescheduleAt), 200)
+	var before, after assistantwire.WeeklyReview
+	integration.Check(t, json.Unmarshal([]byte(booked), &before))
+	integration.Check(t, json.Unmarshal([]byte(rescheduled), &after))
+	if before.Meeting == nil || after.Meeting == nil {
+		t.Fatalf("meeting missing before=%v after=%v", before.Meeting, after.Meeting)
+	}
+	if before.Meeting.TodoID == "" || after.Meeting.TodoID != before.Meeting.TodoID {
+		t.Fatalf("reschedule replaced the to-do: before=%q after=%q",
+			before.Meeting.TodoID, after.Meeting.TodoID)
+	}
+	if after.Meeting.At == "" || after.Meeting.At == before.Meeting.At {
+		t.Fatalf("reschedule did not move the meeting: %q -> %q (%s)",
+			before.Meeting.At, after.Meeting.At, rescheduled)
+	}
+	if !strings.Contains(rescheduled, rescheduleAt) {
+		t.Fatalf("reschedule response did not echo the new time %s: %.300s", rescheduleAt, rescheduled)
+	}
+
+	// No phone double runs in this integration test; immediate-call issuance
+	// is asserted directly, while redemption is covered by the appointments
+	// package's PageHidden restart test.
+	owner := hiddenSlot.AppointmentRevision(ctx).Owner
+	var ref, binding string
+	var due *time.Time
+	if err := store.QueryRow(ctx,
+		`SELECT external_ref, binding, due_at FROM todo_appointments
+		 WHERE installation=$1 AND installed_at=$2 ORDER BY due_at LIMIT 1`,
+		owner.Extension, owner.InstalledAt).Scan(&ref, &binding, &due); err != nil {
+		t.Fatal(err)
+	}
+	if due == nil {
+		t.Fatal("booked appointment has no due time")
+	}
+	row := db.TodoAppointment{
+		Owner: owner, Ref: wire.AppointmentRef(ref), Binding: wire.AppointmentBinding(binding), DueAt: due,
+	}
+	ring := &wire.AppointmentRingParams{
+		Mode: wire.AppointmentRingModeManual,
+		Occurrence: wire.AppointmentOccurrence{
+			ExternalRef: row.Ref, Binding: row.Binding, ExpectedDueAt: *due,
+		},
+	}
+	if _, _, err := appointments.AuthorizeOwner(hiddenSlot.AppointmentRevision(ctx), row, nil, ring); err != nil {
+		t.Fatalf("immediate call issuance after page hide: %v", err)
+	}
+	// The contribution toggle and restart moved the settings epoch; reuse the
+	// fresh slot for the disable step below.
+	slot = hiddenSlot
 	archive := func() {
 		t.Helper()
 		legacy()
@@ -140,8 +216,18 @@ func TestWeeklyPackageWithoutBuiltin(t *testing.T) {
 		send("POST", detail+"/meeting", `{"choice":"skip"}`, 404)
 	}
 	integration.Check(t, slot.SetEnabled(ctx, false, "test"))
+	disabled, err := host.BuiltinInstallation(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabled.AppointmentRevision(ctx).ReviewOwner {
+		t.Fatal("disabled package kept the review owner proof")
+	}
 	archive()
 	integration.Admin(t, host, "DELETE", "/api/v1/extensions/"+id+"/-/", "", 200)
+	if _, err := host.BuiltinInstallation(ctx, id); err == nil {
+		t.Fatal("uninstalled package still resolves an installation")
+	}
 	archive()
 	stop()
 	host, _ = integration.StartPackage(t, store, dir, ca, id, request)

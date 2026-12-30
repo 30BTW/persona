@@ -18,7 +18,7 @@ func TestAppointmentPreviousWriter(t *testing.T) {
 	database := callDatabase(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	owner := assistantwire.AppointmentInstallation{Extension: "sample", StorageID: "slot", InstalledAt: now.Add(-time.Hour)}
-	ctx := scopedCaller(t, database, owner, extension.ScopeAppointmentsCall)
+	ctx := scopedCaller(t, database, owner, extension.ScopeAppointmentsCall, false)
 	takeover := func(holder string) *db.ManagerWriterLease {
 		t.Helper()
 		lease, err := database.TakeoverManagerWriterLease(ctx, holder, time.Minute)
@@ -137,7 +137,7 @@ func TestAppointmentReconcileWaitsForOwnerEdit(t *testing.T) {
 	database := callDatabase(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	owner := assistantwire.AppointmentInstallation{Extension: "sample", StorageID: "slot", InstalledAt: now.Add(-time.Hour)}
-	ctx, cancel := context.WithTimeout(scopedCaller(t, database, owner, extension.ScopeAppointmentsManage), 10*time.Second)
+	ctx, cancel := context.WithTimeout(scopedCaller(t, database, owner, extension.ScopeAppointmentsManage, false), 10*time.Second)
 	defer cancel()
 	target := approvedOccurrence(t, database, ctx, "visit", now.Add(time.Hour))
 	var id string
@@ -172,7 +172,7 @@ func TestAppointmentUnverifiedProjection(t *testing.T) {
 	database := callDatabase(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	owner := assistantwire.AppointmentInstallation{Extension: "sample", StorageID: "slot", InstalledAt: now.Add(-time.Hour)}
-	ctx := scopedCaller(t, database, owner, extension.ScopeAppointmentsCall)
+	ctx := scopedCaller(t, database, owner, extension.ScopeAppointmentsCall, false)
 	target := approvedOccurrence(t, database, ctx, "visit", now.Add(-time.Minute))
 	host := &callHost{phone: &testPhone{database: database}}
 	for _, expected := range []string{"", "another-reminder"} {

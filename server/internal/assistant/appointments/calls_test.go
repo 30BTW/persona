@@ -261,7 +261,7 @@ func TestAppointmentCallWindowsAndOwnerEdits(t *testing.T) {
 	database := callDatabase(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
-	ctx := scopedCaller(t, database, owner, "appointments.call")
+	ctx := scopedCaller(t, database, owner, "appointments.call", true)
 	request := wire.AppointmentRingParams{Mode: wire.AppointmentRingModeAutomatic, Brief: "Brief",
 		Occurrence: approvedOccurrence(t, database, ctx, "2026-W52", now.Add(-time.Minute))}
 	var callID string

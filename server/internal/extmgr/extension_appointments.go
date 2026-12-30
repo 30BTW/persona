@@ -6,27 +6,26 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/reviewowner"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-func appointmentRevision(record extension.Record) db.AppointmentRevision {
-	owner := assistantwire.AppointmentInstallation{
-		Extension: wireids.ExtensionID(record.ID), StorageID: wireids.ExtensionID(record.StorageKey()),
-		InstalledAt: record.InstalledAt.UTC().Truncate(time.Microsecond),
-	}
-	return db.AppointmentRevision{
-		Owner: owner, Version: record.Version, Source: record.Source, BuiltinPredecessor: record.BuiltinPredecessor,
-		UpdatedAt: record.UpdatedAt.UTC().Truncate(time.Microsecond), TrustedBuiltin: record.TrustedBuiltin(),
-	}
+// appointmentRevision is the single proof used both when the owner API issues
+// an approval (reviews compat) and when an invocation redeems it. The root
+// package only pins the current snapshot and the host's source verdict; the
+// appointment identity and review-entry rule live in reviewowner.
+func (ps *extensions) appointmentRevision(ctx context.Context, p *extension.Extension) db.AppointmentRevision {
+	live := ps.reg.SnapshotExact(p.Record.ID)
+	current := live != nil && sameExtensionRevision(live, p) && live.Record.Enabled && live.Problem == ""
+	sourceVerified := current && ps.reg.ContributionProvider(ctx, live)
+	return reviewowner.Revision(p.Record, p.Full, sourceVerified, current)
 }
 
 func OwnerAppointmentRequest(req *http.Request) bool {
@@ -38,10 +37,8 @@ func OwnerAppointmentRequest(req *http.Request) bool {
 	return caller.Role == roleFull && caller.Extension == "" && !caller.Paired
 }
 
-func (slot Installation) AppointmentRevision() db.AppointmentRevision {
-	revision := appointmentRevision(slot.provider.Record)
-	revision.FreshOfficial = slot.FreshOfficial()
-	return revision
+func (slot Installation) AppointmentRevision(ctx context.Context) db.AppointmentRevision {
+	return slot.host.extensions.appointmentRevision(ctx, slot.provider)
 }
 
 func (slot Installation) Appointment(ctx context.Context, ref wire.AppointmentRef) (db.TodoAppointment, error) {
@@ -52,7 +49,7 @@ func (slot Installation) Appointment(ctx context.Context, ref wire.AppointmentRe
 	if !ok || !record.Enabled || !slices.Contains(record.Granted.Hub, extension.ScopeAppointmentsRead) {
 		return db.TodoAppointment{}, db.ErrAppointmentDenied
 	}
-	row, err := store.Appointment(ctx, slot.AppointmentRevision().Owner, ref)
+	row, err := store.Appointment(ctx, reviewowner.Owner(record), ref)
 	if slot.host.extensions.reg.SettingsMoved(record.ID, slot.epoch) {
 		return db.TodoAppointment{}, db.ErrAppointmentDenied
 	}
@@ -93,8 +90,7 @@ func (ps *extensions) appointmentCall(ctx context.Context, run *extension.Extens
 	if ps.h == nil {
 		return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: errAssistantOffline.Error()}
 	}
-	revision := appointmentRevision(record)
-	revision.FreshOfficial = !revision.TrustedBuiltin && ps.reg.ContributionProvider(ctx, run)
+	revision := ps.appointmentRevision(ctx, run)
 	ctx = db.WithAppointmentScope(ctx, revision, scope, generation, record.Granted.Storage != nil)
 	var out json.RawMessage
 	err := ps.h.kbAsk(assistantwire.WithAppointmentCaller(ctx, revision.Owner, current), method, params, &out)

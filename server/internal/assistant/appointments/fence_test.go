@@ -31,7 +31,7 @@ func (host *callHost) Change(ctx context.Context, row db.TodoAppointment, edit *
 	return err
 }
 
-func scopedCaller(test *testing.T, database *db.DB, owner assistantwire.AppointmentInstallation, grant string) context.Context {
+func scopedCaller(test *testing.T, database *db.DB, owner assistantwire.AppointmentInstallation, grant string, reviewOwner bool) context.Context {
 	test.Helper()
 	ctx := test.Context()
 	record := extension.Record{ID: string(owner.Extension), StorageID: string(owner.StorageID), Version: "1.0.0", Enabled: true,
@@ -49,7 +49,7 @@ func scopedCaller(test *testing.T, database *db.DB, owner assistantwire.Appointm
 	if err != nil {
 		test.Fatal(err)
 	}
-	revision := db.AppointmentRevision{Owner: owner, UpdatedAt: record.UpdatedAt, Version: record.Version, Source: record.Source, TrustedBuiltin: owner.Extension == "weekly-review"}
+	revision := db.AppointmentRevision{Owner: owner, UpdatedAt: record.UpdatedAt, Version: record.Version, Source: record.Source, ReviewOwner: reviewOwner}
 	ctx = db.WithAppointmentScope(ctx, revision, grant, run, true)
 	return assistantwire.WithAppointmentCaller(ctx, owner, func() bool { return true })
 }
@@ -106,7 +106,7 @@ func checkAppointmentUninstall(test *testing.T, detached bool) {
 			if method == "appointments.ring" {
 				grant = extension.ScopeAppointmentsCall
 			}
-			ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, grant), 15*time.Second)
+			ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, grant, false), 15*time.Second)
 			defer cancel()
 			var registry sync.Mutex
 			ctx = assistantwire.WithAppointmentCaller(ctx, owner, func() bool {
@@ -180,7 +180,7 @@ func TestAppointmentCreateFence(test *testing.T) {
 	database := callDatabase(test)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	owner := assistantwire.AppointmentInstallation{Extension: "sample", StorageID: "slot", InstalledAt: now.Add(-time.Hour)}
-	ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, extension.ScopeAppointmentsManage), 10*time.Second)
+	ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, extension.ScopeAppointmentsManage, false), 10*time.Second)
 	defer cancel()
 	meeting := PersonalTodo("Planning", "", now.Add(time.Hour))
 	meeting.Appointment = &db.TodoAppointment{Owner: owner, Ref: "visit", Binding: "binding", Approval: "approved"}
@@ -220,7 +220,7 @@ func TestBookingExpiresWhileWaiting(test *testing.T) {
 			database := callDatabase(test)
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			owner := assistantwire.AppointmentInstallation{Extension: "sample", StorageID: "slot", InstalledAt: now.Add(-time.Hour)}
-			ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, extension.ScopeAppointmentsManage), 10*time.Second)
+			ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, extension.ScopeAppointmentsManage, false), 10*time.Second)
 			defer cancel()
 			old := approvedOccurrence(test, database, ctx, "visit", now.Add(time.Hour))
 			row, err := database.Appointment(ctx, owner, old.ExternalRef)
@@ -284,7 +284,7 @@ func checkRetirement(test *testing.T, method string) {
 			database := callDatabase(test)
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			owner := assistantwire.AppointmentInstallation{Extension: "sample", StorageID: "slot", InstalledAt: now.Add(-time.Hour)}
-			ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, grant), 10*time.Second)
+			ctx, cancel := context.WithTimeout(scopedCaller(test, database, owner, grant, false), 10*time.Second)
 			defer cancel()
 			host := &callHost{phone: &testPhone{database: database}}
 			target := approvedOccurrence(test, database, ctx, "visit", now.Add(-time.Minute))
@@ -333,7 +333,7 @@ func TestOwnerIntentScopeAndReplay(test *testing.T) {
 	}
 	settings.SeedModuleSwitch(test.Context(), database, db.ModuleSwitch{}, true, false, func(context.Context, string) (bool, error) { return false, nil }, test.Logf)
 	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
-	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage)
+	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage, true)
 	revision := db.AppointmentRevisionOf(ctx)
 	host := &callHost{phone: &testPhone{database: database}}
 	request := wire.AppointmentBookParams{ExternalRef: "opaque", Title: "Planning", DueAt: now.Add(time.Hour)}
@@ -395,7 +395,7 @@ func TestCardReplayCannotRestoreDeletedWeek(test *testing.T) {
 	database := callDatabase(test)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
-	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage)
+	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage, true)
 	host := &callHost{phone: &testPhone{database: database}}
 	book := func(ref wire.AppointmentRef) (wire.AppointmentBookParams, db.TodoAppointment) {
 		test.Helper()
@@ -436,7 +436,7 @@ func TestManualIntentRejectsAlterationAndReceiptReplay(test *testing.T) {
 	database := callDatabase(test)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
-	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsCall)
+	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsCall, true)
 	host := &callHost{phone: &testPhone{database: database, onRing: func(context.Context, assistantwire.CallRing) assistantwire.CallRingResult {
 		return assistantwire.CallRingResult{Devices: 1}
 	}}}

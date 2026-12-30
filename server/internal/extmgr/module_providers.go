@@ -45,7 +45,7 @@ func (h *Manager) verifyContribution(ctx context.Context, p *extension.Extension
 		return extension.VerifiedProvenance{}
 	}
 	for _, alias := range modapi.ExtensionAliases() {
-		if string(alias.ID) != p.Record.ID || !officialPackage(p.Record, h.signedMarketSpec(ctx)) || !providesModule(alias, m) {
+		if string(alias.ID) != p.Record.ID || !officialPackage(p.Record, h.signedMarketSpec(ctx)) || !moduleslot.ProvidesModule(alias, m) {
 			continue
 		}
 		return extension.OfficialSigned()
@@ -123,20 +123,7 @@ func approvedModuleProvider(m modapi.ExtensionModule, rec extension.Record, spec
 		return false
 	}
 	var full extension.Manifest
-	return json.Unmarshal(rec.Manifest, &full) == nil && full.ID == rec.ID && providesModule(m, &full)
-}
-
-func providesModule(m modapi.ExtensionModule, full *extension.Manifest) bool {
-	if m.RequiresHTTP && (full.Runtime == nil || !full.Runtime.HTTP) {
-		return false
-	}
-	for _, required := range m.Contributions {
-		point, id, _ := strings.Cut(required, "/")
-		if !slices.Contains(full.Items(point), id) {
-			return false
-		}
-	}
-	return true
+	return json.Unmarshal(rec.Manifest, &full) == nil && full.ID == rec.ID && moduleslot.ProvidesModule(m, &full)
 }
 
 // A fresh alias or a connector handling credentials also needs a trusted

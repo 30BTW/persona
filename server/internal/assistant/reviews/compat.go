@@ -234,7 +234,7 @@ func (bridge WeeklyCompat) dispatchReview(out http.ResponseWriter, req *http.Req
 		if err != nil {
 			return err
 		}
-		id, revoke, err := appointments.AuthorizeOwner(slot.AppointmentRevision(), row, preview.Book, preview.Ring)
+		id, revoke, err := appointments.AuthorizeOwner(slot.AppointmentRevision(req.Context()), row, preview.Book, preview.Ring)
 		if err != nil {
 			return err
 		}
