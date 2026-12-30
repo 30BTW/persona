@@ -84,6 +84,7 @@ type PrActionableReview struct {
 
 // PrFailingCheck summarizes the failing checks of the current head.
 type PrFailingCheck struct {
+	Branch     string
 	ID         int64
 	Name       string
 	Conclusion string

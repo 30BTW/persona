@@ -234,6 +234,7 @@ func (s *Service) collectSource(ctx context.Context, src assistantwire.InboxSour
 	if !src.Counts {
 		things = inboxview.WithoutCounts(things)
 	}
+	b.AliasActivityMoves(ctx, assistantwire.InboxSource{ID: src.ID, Things: things, Trusted: src.Trusted}, s.matchesCIActivity)
 	changed = append(changed, b.sources.Things(src.ID, src.Name, things, own, time.Now(), src.Trusted)...)
 	if src.Settles {
 		changed = append(changed, s.settleConnector(ctx, src.ID)...)

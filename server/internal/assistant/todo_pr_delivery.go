@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
@@ -45,6 +46,11 @@ func (s *Service) routePREvent(ctx context.Context, t Todo, ev prRoutedEvent, he
 	e, found, err := box.Lookup(ctx, key)
 	if err != nil {
 		return prRouteAnswer{}, err
+	}
+	if found && ev.Kind == prEventKindCIFailure && e.Transport().Kind() == todoruntime.Worker() {
+		// Only replay reconciles an in-flight transport. A duplicate observation
+		// must never make a second send while its receipt is uncertain.
+		return prRouteAnswer{}, nil
 	}
 	if !found {
 		d := prEventDelivery{Event: ev}
@@ -116,6 +122,12 @@ func (s *Service) dispatchPREvent(ctx context.Context, box todoruntime.Outbox, e
 			}
 		}
 	}
+	if valid && d.Event.Inbox && d.Event.Kind == prEventKindCIFailure {
+		valid, err = s.verifyInboxCI(ctx, box, d.Event, prFacts(t, d.Event.PRURL).FailureEpisodeAt)
+		if err != nil {
+			return prRouteAnswer{}, err
+		}
+	}
 	if !valid {
 		return prRouteAnswer{}, box.Discard(ctx, e)
 	}
@@ -185,7 +197,7 @@ func (s *Service) todoHasDeliveryAgent(t Todo, machine, session string) bool {
 func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, bool, error) {
 	ev := d.Event
 	t, ok := s.todoNow(ev.TodoID)
-	if !ok || !taskOpen(t) || ev.ParkAt.IsZero() && !s.prEventsRouteToAgentOn(ctx) {
+	if !ok || !taskOpen(t) || ev.ParkAt.IsZero() && !ev.Inbox && !s.prEventsRouteToAgentOn(ctx) {
 		return t, false, nil
 	}
 	if !ev.ParkAt.IsZero() {
@@ -201,7 +213,7 @@ func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, b
 	if delivers, err := s.stageDelivery(ctx, t.ID, ev.PRURL); !delivers {
 		return t, false, err
 	}
-	if !d.ParkAt.IsZero() {
+	if !d.ParkAt.IsZero() && ev.Kind != prEventKindCIFailure {
 		p := todoParking(t)
 		if p != nil && p.At.Equal(d.ParkAt) && externalParkPRURL(p) == triageNormalizePRURL(ev.PRURL) {
 			f := p.ExternalPR
@@ -234,7 +246,7 @@ func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, b
 	case prEventKindConflict:
 		return t, p.Conflicts, nil
 	case prEventKindCIFailure:
-		return t, p.Checks == "failure", nil
+		return t, p.Checks == "failure" && !p.FailureEpisodeAt.After(ev.CheckedAt), nil
 	case prEventKindReview:
 		return t, p.Review == "changes_requested", nil
 	}
@@ -370,4 +382,29 @@ func (s *Service) replayPREvent(ctx context.Context, box todoruntime.Outbox, obs
 		return box.Discard(ctx, e)
 	}
 	return s.queuePRFallback(ctx, t, d.Event, answer)
+}
+
+func (s *Service) readInboxCI(ctx context.Context, match []string) (stages.TodoPRStatus, error) {
+	forge, ok := s.forge().(prStatusForge)
+	if !ok {
+		return stages.TodoPRStatus{}, errors.New("CI verification unavailable")
+	}
+	number, _ := strconv.Atoi(match[2])
+	return forge.PRStatus(ctx, match[1], number)
+}
+
+func (s *Service) verifyInboxCI(ctx context.Context, box todoruntime.Outbox, ev prRoutedEvent, episode time.Time) (bool, error) {
+	match := ciPRURL.FindStringSubmatch(ev.PRURL)
+	if match == nil {
+		return true, nil
+	}
+	latest, err := s.readInboxCI(ctx, match)
+	if err != nil || latest.HeadOID != ev.HeadSHA {
+		return false, err
+	}
+	if latest.Checks == "success" && ev.ActivityKey != "" {
+		return false, box.ResolveActivity(ctx, ev.ActivityKey, ev.CheckedAt)
+	}
+	latest.FailureEpisodeAt = episode
+	return latest.State == "open" && latest.Checks == "failure" && prFailureEvent(latest, ev.TodoID, false, nil).EventID == ev.EventID, nil
 }

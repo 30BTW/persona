@@ -1,4 +1,6 @@
 {
+  "ci_label": "CI failed",
+  "ci_body": "{url}\nCommit: {head}\nFailed check: {check}",
   "label": "Merge conflicts",
   "sender": "Review status monitor",
   "reason": "An owned open review linked to an open task has merge conflicts.",

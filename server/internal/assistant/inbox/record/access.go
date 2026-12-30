@@ -2,6 +2,7 @@ package record
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
@@ -335,4 +336,17 @@ func (it *InboxItem) Viewed() inboxview.Item {
 		agent = it.Agent.TodoID
 	}
 	return inboxview.NewItem(it.ExternalPath, forward, agent).WithEntityContext(it.EntityContext())
+}
+
+func (it *InboxItem) ActivityThread() string {
+	c := it.Connector
+	return inboxcontext.ActivityThread(it.Kind, c.Thread, c.URL, c.Tags)
+}
+
+func (it *InboxItem) ForwardEnvelope(todoID, canonicalURL, matchKind, body string) string {
+	author := strings.TrimSpace(it.Sender)
+	if author == "" && it.Mail != nil {
+		author = strings.TrimSpace(it.Mail.From.Email)
+	}
+	return inboxcontext.ForwardEnvelope(it.Source, it.ID, author, it.Title, body, todoID, canonicalURL, matchKind)
 }

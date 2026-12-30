@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -33,7 +34,7 @@ func (d *Desk) Gather(r assistantwire.InboxRound, changed []*record.InboxItem, n
 			for _, src := range r.Sources {
 				for _, thing := range src.Things {
 					b.Each(func(it *record.InboxItem) {
-						if it.Open() && it.Source == src.ID && sameTrust(it, src.Trusted) && it.Connector != nil && it.Connector.Thread == thing.Thread && it.HoldsLast(thing.Last) {
+						if it.Open() && it.Source == src.ID && sameTrust(it, src.Trusted) && it.Connector != nil && it.ActivityThread() == inboxcontext.ActivityThread(thing.Kind, thing.Thread, thing.URL, thing.Tags) && it.HoldsLast(thing.Last) {
 							round.Select(it.ID)
 						}
 					})

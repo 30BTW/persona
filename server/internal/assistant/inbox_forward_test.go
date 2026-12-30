@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -310,10 +311,9 @@ func TestInboxTodoForwardIdempotencyPersistedAcrossReload(t *testing.T) {
 	}
 
 	// Simulate restart: reset in-memory ledger and clear item's in-memory TodoForward, keeping persisted settings store.
-	s.inbox.forwardMu.Lock()
-	s.inbox.forwardLoaded = false
-	s.inbox.forwardLedger = nil
-	s.inbox.forwardMu.Unlock()
+	s.inbox.forwarding.Lock()
+	s.inbox.forwards = inboxlink.Receipts[inboxTodoForwardRecord]{}
+	s.inbox.forwarding.Unlock()
 	s.inbox.Hold()
 	it.TodoForward = nil
 	s.inbox.Release()
@@ -595,14 +595,10 @@ func TestInboxTodoForwardLedgerWriteFailureRetries(t *testing.T) {
 
 	// Pass 1: PutSetting fails; authoritative in-memory ledger must NOT commit and item must stay retryable.
 	s.forwardInboxToTodos(ctx)
-	key := inboxTodoForwardKey(it.ID, todo.ID)
-	s.inbox.forwardMu.Lock()
-	_, inLedger := s.inbox.forwardLedger[key]
-	inFlight := s.inbox.forwardInFlight[key]
-	s.inbox.forwardMu.Unlock()
-	if inLedger || inFlight {
-		t.Fatalf("failed ledger write must leave inLedger=false inFlight=false, got inLedger=%v inFlight=%v", inLedger, inFlight)
+	if claimed, _, err := s.claimTodoForward(ctx, it.ID, todo.ID, it.Last); err != nil || !claimed {
+		t.Fatalf("failed ledger write must leave the forward neither recorded nor in flight, got claimed=%v err=%v", claimed, err)
 	}
+	_ = s.finishTodoForward(ctx, inboxTodoForwardRecord{InboxItemID: it.ID, TodoID: todo.ID}, false)
 	if it.TodoForward != nil {
 		t.Fatalf("failed ledger write must not mark TodoForward committed, got %+v", it.TodoForward)
 	}
@@ -870,15 +866,9 @@ func TestInboxTodoForwardLedgerSerializedAndFailedLoadDoesNotClobber(t *testing.
 	f := newFakeHub().withMachine()
 	s := newServiceOn(t, f, st)
 
-	// Failed initial load must NOT publish an empty map or mark forwardLoaded=true.
+	// Failed initial load must NOT publish an empty map or count as loaded: the next load reads the store.
 	if err := s.loadTodoForwardLedger(ctx); err == nil {
 		t.Fatal("expected loadTodoForwardLedger to fail when store Setting fails")
-	}
-	s.inbox.forwardMu.Lock()
-	loaded := s.inbox.forwardLoaded
-	s.inbox.forwardMu.Unlock()
-	if loaded {
-		t.Fatal("failed initial load must leave forwardLoaded=false")
 	}
 
 	// Once load succeeds, the pre-seeded record must be intact.

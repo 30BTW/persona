@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
@@ -52,4 +53,43 @@ func (b *Book) TaskArchiveID(id, version, task string) string {
 		return ""
 	}
 	return it.ArchiveIDForTask(task)
+}
+
+// SettleActivity closes older observations of an object after a new head,
+// recovery or handoff. A late observation cannot close a newer activity.
+// Those at the commit current stay: another task may have filed them.
+func (b *Book) SettleActivity(ctx context.Context, kind, url, prefix, current string, at time.Time) error {
+	return b.settleMatching(ctx, at, func(it *record.InboxItem) bool {
+		return it.Kind == kind && it.Connector != nil && it.Connector.URL == url && strings.HasPrefix(it.Last, prefix) && !it.UpdatedAt.After(at) &&
+			(current == "" || string(it.Connector.HeadOID) != current)
+	})
+}
+
+// SettleMirror only files the exact notification that prompted the read.
+// A newer move or an activity that adopted this row must keep its own state.
+func (b *Book) SettleMirror(ctx context.Context, id, last string, at time.Time) error {
+	return b.settleMatching(ctx, at, func(it *record.InboxItem) bool { return it.ID == id && it.Last == last })
+}
+
+func (b *Book) settleMatching(ctx context.Context, at time.Time, matches func(*record.InboxItem) bool) error {
+	if err := b.Ready(ctx); err != nil {
+		return err
+	}
+	defer b.OneRound()()
+	b.mu.Lock()
+	var writes []*Write
+	for _, it := range b.items {
+		if !it.Open() || !matches(it) {
+			continue
+		}
+		w := BeginWrite(it)
+		b.File(it, at, record.DoneByManager)
+		b.Settle(w)
+		writes = append(writes, w)
+	}
+	b.mu.Unlock()
+	if len(b.SaveWrites(ctx, writes, "settle activity")) > 0 {
+		return ErrNotPersisted
+	}
+	return nil
 }

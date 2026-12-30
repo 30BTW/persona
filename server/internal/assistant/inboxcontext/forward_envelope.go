@@ -61,3 +61,13 @@ func ReviewConflict(lang i18n.Lang, url, repo, title, head, base string, at time
 func ReviewConflictPublishable(own bool, state string, conflicts bool, headOID, baseOID string) bool {
 	return own && state == "open" && conflicts && headOID != "" && baseOID != ""
 }
+
+func ForwardFallbackNotice(title, id, canonicalURL, reason, envelope string) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Inbox auto-forward fallback for task %q (%s)\n", textfmt.Clip(textfmt.OneLine(title), 120), id)
+	fmt.Fprintf(&sb, "Canonical URL: %s\n", canonicalURL)
+	fmt.Fprintf(&sb, "Fallback reason: %s\n", reason)
+	sb.WriteString("Could not deliver this event directly to the bound Agent; please review and decide the next step.\n\n")
+	sb.WriteString(envelope)
+	return sb.String()
+}

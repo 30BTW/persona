@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -240,24 +239,7 @@ func TestReviewConflictInboxScope(t *testing.T) {
 }
 
 func TestGitHubConflictObservationIncludesOwnerAndBase(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/repos/example/repo/pulls/304":
-			fmt.Fprint(w, `{"state":"open","mergeable":false,"mergeable_state":"dirty","user":{"login":"owner"},"head":{"sha":"head"},"base":{"sha":"base"}}`)
-		case "/user":
-			fmt.Fprint(w, `{"login":"owner"}`)
-		case "/repos/example/repo/pulls/304/reviews":
-			fmt.Fprint(w, `[]`)
-		case "/repos/example/repo/commits/head/status":
-			fmt.Fprint(w, `{"total_count":0}`)
-		case "/repos/example/repo/commits/head/check-runs":
-			fmt.Fprint(w, `{"check_runs":[]}`)
-		default:
-			t.Errorf("unexpected request %s", r.URL)
-			http.Error(w, "unexpected", 404)
-		}
-	}))
+	srv := platformtest.ConflictServer(t)
 	defer srv.Close()
 	st, err := (githubForge{base: srv.URL, client: srv.Client()}).PRStatus(context.Background(), "example/repo", 304)
 	mustDo(t, err)

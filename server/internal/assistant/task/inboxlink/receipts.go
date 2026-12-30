@@ -1,0 +1,172 @@
+package inboxlink
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+)
+
+const (
+	// ReceiptsKey is the setting the receipts are stored under.
+	ReceiptsKey = "inbox.todo_forward.ledger"
+	receiptsCap = 2000
+)
+
+// Receipt is the record of one item forwarded to one task.
+type Receipt interface {
+	// Receipt gives its key, the item's version, how the sending ended and when. Settled: it was delivered. Unsure: the
+	// computer's answer left it open, so a later pass asks again with the same message id.
+	Receipt() (key, last string, settled, unsure bool, at time.Time)
+}
+
+// ReceiptStore keeps the receipts; nil keeps them in memory alone.
+type ReceiptStore interface {
+	Setting(ctx context.Context, key string, out any) (bool, error)
+	PutSetting(ctx context.Context, key string, v any) error
+}
+
+// Receipts deduplicates the forwards. A forward is claimed before it is sent, and its receipt is stored before it counts.
+// The zero value is ready; the first claim reads what is stored.
+type Receipts[T Receipt] struct {
+	storeMu  sync.Mutex // serializes loading and saving; taken before mu
+	mu       sync.Mutex
+	loaded   bool
+	kept     map[string]T
+	pending  map[string]T // unsure ones
+	inFlight map[string]bool
+}
+
+func (r *Receipts[T]) ready() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.loaded
+}
+
+// Load reads the stored receipts once. A failed read leaves them unread: an empty set must never replace what is stored.
+func (r *Receipts[T]) Load(ctx context.Context, st ReceiptStore) error {
+	if r.ready() {
+		return nil
+	}
+	r.storeMu.Lock()
+	defer r.storeMu.Unlock()
+	if r.ready() {
+		return nil
+	}
+	var stored map[string]T
+	if st != nil {
+		if _, err := st.Setting(ctx, ReceiptsKey, &stored); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.kept = map[string]T{}
+	maps.Copy(r.kept, stored)
+	for key, rec := range r.kept {
+		if _, _, _, unsure, _ := rec.Receipt(); unsure {
+			r.pend(key, rec)
+		}
+	}
+	r.loaded = true
+	return nil
+}
+
+// Claim takes the forward of key at the item's version last, unless it was delivered or is being sent. pending is the
+// receipt of an earlier try whose outcome is not known.
+func (r *Receipts[T]) Claim(ctx context.Context, st ReceiptStore, key, last string) (claimed bool, pending *T, err error) {
+	if err := r.Load(ctx, st); err != nil {
+		return false, nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.inFlight[key] {
+		return false, nil, nil
+	}
+	same := func(of string) bool { return last == "" || of == "" || of == last }
+	if rec, ok := r.kept[key]; ok {
+		if _, of, settled, _, _ := rec.Receipt(); settled && same(of) {
+			return false, nil, nil
+		}
+	}
+	if rec, ok := r.pending[key]; ok {
+		if _, of, _, _, _ := rec.Receipt(); same(of) {
+			pending = &rec
+		}
+	}
+	if r.inFlight == nil {
+		r.inFlight = map[string]bool{}
+	}
+	r.inFlight[key] = true
+	return true, pending, nil
+}
+
+// Release gives a claim back without a receipt.
+func (r *Receipts[T]) Release(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.inFlight, key)
+}
+
+// Pend remembers an unsure receipt even if storing it fails, so a later try in this process keeps its message id.
+func (r *Receipts[T]) Pend(rec T) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key, _, _, _, _ := rec.Receipt()
+	r.pend(key, rec)
+}
+
+func (r *Receipts[T]) pend(key string, rec T) {
+	if r.pending == nil {
+		r.pending = map[string]T{}
+	}
+	r.pending[key] = rec
+}
+
+// Commit stores rec, and then counts it and releases its claim. When storing fails the receipts stay as they were and the
+// claim is released, so a later pass tries again.
+func (r *Receipts[T]) Commit(ctx context.Context, st ReceiptStore, rec T) error {
+	key, _, settled, unsure, _ := rec.Receipt()
+	r.storeMu.Lock()
+	defer r.storeMu.Unlock()
+	defer r.Release(key)
+
+	r.mu.Lock()
+	if !r.loaded {
+		r.mu.Unlock()
+		return errors.New("todo forward ledger not loaded")
+	}
+	next := maps.Clone(r.kept)
+	r.mu.Unlock()
+	next[key] = rec
+	prune(next, receiptsCap)
+	if st != nil {
+		if err := st.PutSetting(ctx, ReceiptsKey, next); err != nil {
+			return err
+		}
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.kept = next
+	if settled {
+		delete(r.pending, key)
+	} else if unsure {
+		r.pend(key, rec)
+	}
+	return nil
+}
+
+// prune keeps the most recent receipts.
+func prune[T Receipt](m map[string]T, keep int) {
+	if len(m) <= keep {
+		return
+	}
+	at := func(key string) time.Time { _, _, _, _, at := m[key].Receipt(); return at }
+	keys := slices.SortedFunc(maps.Keys(m), func(a, b string) int { return at(b).Compare(at(a)) })
+	for _, key := range keys[keep:] {
+		delete(m, key)
+	}
+}

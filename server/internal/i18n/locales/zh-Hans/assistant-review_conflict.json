@@ -1,4 +1,6 @@
 {
+  "ci_label": "CI 失败",
+  "ci_body": "{url}\n提交：{head}\n失败检查：{check}",
   "label": "合并冲突",
   "sender": "合并状态检查",
   "reason": "关联到开放任务的自家合并请求出现冲突。",

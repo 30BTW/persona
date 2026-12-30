@@ -26,6 +26,7 @@ type prStatusClaim struct {
 	LegacyHold          bool
 	NeedsRound          string
 	ExternalOnly        bool
+	InboxCI             bool
 }
 
 const prStatusClaimPrefix = "assistant.todo_pr_claim/"

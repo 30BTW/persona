@@ -106,7 +106,7 @@ func (g githubForge) PRStatus(ctx context.Context, repo string, number int) (sta
 }
 
 func (g githubForge) readPRStatus(ctx context.Context, repo string, number int, feedback *prFeedback) (stages.TodoPRStatus, error) {
-	got, fb, err := prfacts.ReadGitHubPRStatus(ctx, g.get, repo, number, feedback != nil)
+	got, fb, branch, err := prfacts.ReadTaskPR(ctx, g.get, repo, number, feedback != nil)
 	if err != nil {
 		return stages.TodoPRStatus{}, err
 	}
@@ -119,7 +119,7 @@ func (g githubForge) readPRStatus(ctx context.Context, repo string, number int, 
 		TerminalAt: got.TerminalAt(), MergeProof: got.MergeProof(), CurrentHeadReviewed: got.CurrentHeadReviewed(),
 		SubmittedReview:  stages.PrSubmittedReview{ID: sr.ID(), SubmittedAt: sr.SubmittedAt(), State: sr.State()},
 		ActionableReview: stages.PrActionableReview{ID: ar.ID(), Author: ar.Author(), State: ar.State(), Body: ar.Body(), URL: ar.URL(), SubmittedAt: ar.SubmittedAt()},
-		FailingCheck:     stages.PrFailingCheck{ID: fc.ID(), Name: fc.Name(), Conclusion: fc.Conclusion(), URL: fc.URL(), Summary: fc.Summary(), Count: fc.Count(), Digest: fc.Digest()},
+		FailingCheck:     stages.PrFailingCheck{Branch: branch, ID: fc.ID(), Name: fc.Name(), Conclusion: fc.Conclusion(), URL: fc.URL(), Summary: fc.Summary(), Count: fc.Count(), Digest: fc.Digest()},
 	}
 	if feedback != nil && fb.PullPath() != "" {
 		res := prFeedback{
@@ -527,6 +527,8 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status stages.TodoP
 	}
 	t = current
 	claim := s.newPRStatusClaim(t, status, held)
+	// Save the forwarding plan with the observation, before Inbox can archive it.
+	claim.InboxCI = status.Own && status.Checks == "failure" && s.inboxTodoForwardOn(ctx)
 	settle := &in
 	if roleErr != nil {
 		settle = nil
@@ -619,7 +621,7 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 	}
 	if !claim.ExternalOnly {
 		f := prFacts(t, status.URL)
-		if f == nil || !f.SameRuntimeFacts(status) || !s.stages().Follows(t.ID, status.URL) || excluded[normalizePRKey(status.URL)] {
+		if f == nil || !f.SameRuntimeFacts(status) || !f.FailureEpisodeAt.Equal(status.FailureEpisodeAt) || !s.stages().Follows(t.ID, status.URL) || excluded[normalizePRKey(status.URL)] {
 			if terminal {
 				return reconcileTerminalBlockers()
 			}
@@ -637,6 +639,17 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 	}
 	inboxConflict := !parkedRoute && s.inboxTodoForwardOn(ctx) && inboxcontext.ReviewConflictPublishable(status.Own, status.State, status.Conflicts, status.HeadOID, status.BaseOID)
 	eventStatus := status
+	if prev := claim.Previous; !claim.ExternalOnly && prev != nil && prev.Own && prev.Checks == "failure" && (status.State != "open" || status.HeadOID != prev.HeadOID || status.Checks != "failure") {
+		if err := s.leaveInboxFailure(ctx, status); err != nil {
+			return err
+		}
+	}
+	if !claim.ExternalOnly && status.Own && status.State == "open" && status.HeadOID != "" && status.Checks == "failure" && inboxFilesCI(status.URL) {
+		if err := s.forwardInboxFailure(ctx, t, held, status, claim.Previous, claim.InboxCI || s.inboxTodoForwardOn(ctx)); err != nil {
+			return err
+		}
+		eventStatus.Checks = "" // The Inbox claim owns the handoff, including direct mode.
+	}
 	if inboxConflict {
 		eventStatus.Conflicts = false // Inbox owns this wake; retain the actual observed facts.
 	}

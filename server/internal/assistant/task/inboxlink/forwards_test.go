@@ -61,3 +61,19 @@ func TestForwardsSkipsWhatTheOwnerWrote(t *testing.T) {
 		t.Fatalf("Forwards = %v, want only ext:mr881-ci", got)
 	}
 }
+
+// A CI failure filed from a pull request's status is delivered by the claim on that status. Forwarding it as well would
+// tell the Agent twice; a connector's own notification still goes.
+func TestForwardsLeaveClaimedCIFailures(t *testing.T) {
+	book := ledger.New(nil, nil, nil, nil, nil, nil, nil)
+	for _, it := range []*record.InboxItem{
+		{ID: "claimed", Kind: "ci_failed", Last: "pr-ci:1"},
+		{ID: "notified", Kind: "ci_failed", Last: "2026-01-02T03:04:05Z"},
+	} {
+		book.Publish(it.ID, it)
+	}
+	got := NewLinker(book).Forwards("", func(Subject) bool { return true })
+	if len(got) != 1 || got[0].Item().ID != "notified" {
+		t.Fatalf("%d items go to the task, want the connector's notification alone", len(got))
+	}
+}
