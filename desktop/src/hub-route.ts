@@ -873,6 +873,9 @@ export class HubRouteController {
     }
     if (!ok || ac.signal.aborted) return undefined;
     this.current = target.hub;
+    this.previousChallenge = undefined;
+    this.activeFailurePending = false;
+    if (reason === "latency") this.lastFailoverAt = -Infinity;
     this.updateNetwork();
     if (!ac.signal.aborted) this.preferences.prefer(this.network, target);
     this.syncTimer();
