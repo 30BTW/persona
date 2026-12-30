@@ -632,13 +632,13 @@ fi
   result ios-html-security "$SIM" AssistantHTMLSecurityTests
   fi
 
-  # Exercise the real test host on a fresh regular-width iPad simulator.
-  REGULAR_SIM_STARTED=1
-  ci_run 'Create stock regular-width iPad test simulator' 100 bash -c \
-    '"$1" --create-only --profile stock --runtime "$4" --device-type "$6" "$2" > "$3" 2> >(tee "$5" >&2)' \
-    -- "$SOURCE/scripts/app/sim-boot.sh" "$REGULAR_SIM_NAME" "$OUTPUT/regular-simulator.log" "$IOS_RUNTIME" "$OUTPUT/regular-simulator-boot.log" "$IOS_TABLET"
-  REGULAR_SIM=$(simulator_udid "$OUTPUT/regular-simulator.log")
   if [ "$LANE" != ios18 ]; then
+    # Exercise the real test host on a fresh regular-width iPad simulator.
+    REGULAR_SIM_STARTED=1
+    ci_run 'Create stock regular-width iPad test simulator' 100 bash -c \
+      '"$1" --create-only --profile stock --runtime "$4" --device-type "$6" "$2" > "$3" 2> >(tee "$5" >&2)' \
+      -- "$SOURCE/scripts/app/sim-boot.sh" "$REGULAR_SIM_NAME" "$OUTPUT/regular-simulator.log" "$IOS_RUNTIME" "$OUTPUT/regular-simulator-boot.log" "$IOS_TABLET"
+    REGULAR_SIM=$(simulator_udid "$OUTPUT/regular-simulator.log")
     # Exercise the real test host on the fresh iPad before completing the lane.
     # Keep its strict probe, launch scope and evidence separate from the iPhone.
     python3 "$CI_ROOT/scripts/ci/apple_launch_diagnostics.py" \

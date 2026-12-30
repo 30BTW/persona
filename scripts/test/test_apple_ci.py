@@ -452,11 +452,11 @@ ci_run() {
   fi
 ''')
         self.assertLess(strict, script.index("test_batch ios-html-card 'iOS HTML card tests"))
-        self.assertLess(strict, script.index('  REGULAR_SIM_STARTED=1'))
+        self.assertLess(strict, script.index('    REGULAR_SIM_STARTED=1'))
 
     def test_regular_ipad_observer_has_an_independent_scope_and_strict_probe(self):
         script = SCRIPT.read_text()
-        regular = script[script.index('  REGULAR_SIM=$(simulator_udid'):script.index("  ci_run 'Verify token baseline")]
+        regular = script[script.index('    REGULAR_SIM=$(simulator_udid'):script.index("  ci_run 'Verify token baseline")]
         self.assertIn('--record "$OUTPUT/regular-readiness-context.json" --udid "$REGULAR_SIM" --bundle-id "$CI_BUNDLE_ID"', regular)
         self.assertIn('"$OUTPUT/diagnostics/live-regular-readiness" "$REGULAR_SIM"', regular)
         self.assertNotIn('app_host_readiness', script[script.index("test_batch() {"):script.index('if [ "$LANE" = all ]')])
@@ -668,12 +668,17 @@ ci_run() {
         self.assertLess(script.index('Grant Reminders access'), script.index('iOS offline unit and design/token tests'))
         self.assertNotIn('skip-testing:PersonaTests/PlaceReminderTests', script)
 
-    def test_floor_prepares_both_phone_and_tablet_simulators(self):
+    def test_ios18_lane_does_not_create_an_unused_regular_ipad_simulator(self):
         script = SCRIPT.read_text()
         self.assertNotIn("AboutVersionCompactVisualTests", script)
         self.assertNotIn("AboutVersionRegularVisualTests", script)
-        self.assertIn('IOS_TABLET="iPad (10th generation)"', script)
-        self.assertIn('REGULAR_SIM=$(simulator_udid', script)
+        guard = script.index('  if [ "$LANE" != ios18 ]; then')
+        regular_start = script.index('    REGULAR_SIM_STARTED=1')
+        regular_create = script.index("    ci_run 'Create stock regular-width iPad test simulator'")
+        regular_udid = script.index('    REGULAR_SIM=$(simulator_udid')
+        self.assertLess(guard, regular_start)
+        self.assertLess(regular_start, regular_create)
+        self.assertLess(regular_create, regular_udid)
 
     def test_native_mac_profile_preparation_is_gone_and_ios_tests_use_ad_hoc_signing(self):
         script = SCRIPT.read_text()
@@ -916,7 +921,7 @@ class AppleFailureDiagnosticsTests(unittest.TestCase):
             result.mkdir()
             (result / 'summary.json').write_text('test results')
             (result / 'external-key').symlink_to(output / 'private.key')
-            for name in ("live-readiness", "live-regular-readiness", "live-regular-visual"):
+            for name in ("live-readiness", "live-regular-readiness"):
                 observer = output / "diagnostics" / name
                 observer.mkdir(parents=True)
                 (observer / "observer.status.txt").write_text(name)
@@ -938,41 +943,13 @@ class AppleFailureDiagnosticsTests(unittest.TestCase):
                 'simulator.log', 'simulator-boot.log', 'simulator-readiness.log', 'runtimes-iOS-before.json',
                 'regular-simulator.log', 'regular-simulator-boot.log', 'regular-readiness.log', 'native-ssh-trace.log',
                 'ios-unit.xcresult', 'simctl-list.json', 'simctl-list.stderr.txt', 'simctl-list.status.txt',
-                'live-readiness', 'live-regular-readiness', 'live-regular-visual',
+                'live-readiness', 'live-regular-readiness',
                 'disk-space.txt', 'disk-space.stderr.txt', 'disk-space.status.txt',
                 'simulator-launch.status.txt',
             })
             self.assertEqual((destination / 'ios-unit.xcresult/summary.json').read_text(), 'test results')
             self.assertEqual((destination / 'native-ssh-trace.log').read_text(), 'diagnostic fixture')
             self.assertFalse((destination / 'ios-unit.xcresult/external-key').exists())
-
-    def test_visual_console_log_is_required_when_its_result_was_attempted(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / 'output'
-            destination = Path(directory) / 'artifacts'
-            output.mkdir()
-            (output / 'regular-visual-context.json').write_text('{"scope":"visual"}')
-            runner = lambda command, **kwargs: subprocess.CompletedProcess(command, 0, '', '')
-            with self.assertRaisesRegex(RuntimeError, 'required visual console log is missing'):
-                apple_diagnostics.collect(output, destination, runner)
-            self.assertIn('not published', (destination / 'ios-about-regular.log.status.txt').read_text())
-            (output / 'ios-about-regular.log').write_text('actual xcodebuild stdout and stderr')
-            apple_diagnostics.collect(output, destination, runner)
-            self.assertEqual((destination / 'ios-about-regular.log').read_text(),
-                             'actual xcodebuild stdout and stderr')
-            self.assertIn('included', (destination / 'ios-about-regular.log.status.txt').read_text())
-
-    def test_visual_console_log_copy_failure_is_not_reported_as_included(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / 'output'
-            destination = Path(directory) / 'artifacts'
-            output.mkdir()
-            (output / 'regular-visual-context.json').write_text('{"scope":"visual"}')
-            (output / 'ios-about-regular.log').write_text('actual xcodebuild stdout and stderr')
-            runner = lambda command, **kwargs: subprocess.CompletedProcess(command, 0, '', '')
-            with patch('apple_diagnostics.shutil.copyfile', side_effect=OSError('write failed')):
-                with self.assertRaisesRegex(RuntimeError, 'could not be included'):
-                    apple_diagnostics.collect(output, destination, runner)
 
     def test_regular_diagnostic_scope_excludes_other_suite_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1263,9 +1240,8 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
         "iOS offline unit and design/token tests",
         "iOS HTML card tests (separate batch)",
         "iOS bounded HTML security tests (separate batch)",
-        "Create stock regular-width About test simulator",
+        "Create stock regular-width iPad test simulator",
         "Verify hosted regular iPad test readiness",
-        "iOS regular-width About visual test on real iPad",
         "Verify token baseline was not rewritten",
         "Shut down owned simulator",
         "Delete owned simulator",

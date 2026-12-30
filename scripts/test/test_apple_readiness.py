@@ -344,7 +344,7 @@ class AppleReadinessTests(unittest.TestCase):
             block = source[start:end]
             owned_udid = NEW
         elif regular_only:
-            start = source.index("  # Exercise the real test host on a fresh regular-width iPad simulator.")
+            start = source.index('  if [ "$LANE" != ios18 ]; then')
             block = source[start:source.index('  ci_run \'Verify token baseline', start)]
             owned_udid = REGULAR_UDID
         else:
@@ -353,7 +353,7 @@ class AppleReadinessTests(unittest.TestCase):
             ordinary_result = source.index('  result ios-unit "$SIM" TypeScaleTests IconVocabularyTests', start)
             result_end = source.index('\n  fi', ordinary_result) + 3
             block += source[ordinary_result:result_end] + '\n  fi\n'
-            block += source[source.index("  # Exercise the real test host on a fresh regular-width iPad simulator."):
+            block += source[source.index('  if [ "$LANE" != ios18 ]; then'):
                             source.index('  ci_run \'Verify token baseline', start)]
             owned_udid = NEW
         shell = '''set -euo pipefail

@@ -89,12 +89,19 @@ cleanup_device "$REGULAR_SIM" "$REGULAR_SIM_NAME" "$REGULAR_SIM_STARTED"
         self.assertFalse((artifacts / "simulator-launch.status.txt").exists())
         self.assertFalse((artifacts / "regular-readiness-context.json").is_symlink())
         self.assertIn("Verify hosted regular iPad test readiness|900", (self.root / "budgets").read_text())
-        self.assertNotIn("iOS regular-width About visual test", (self.root / "budgets").read_text())
         for pid in self.watcher_pids.read_text().splitlines():
             with self.assertRaises(ProcessLookupError):
                 os.kill(int(pid), 0)
 
-    def test_dedicated_ipad_diagnostic_retains_failed_strict_results_without_visuals(self):
+    def test_ios18_lane_skips_regular_ipad_simulator_creation(self):
+        result, calls = self.run_preparation(regular_only=True, LANE="ios18")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, [])
+        self.assertFalse((self.root / "calls").exists())
+        self.assertFalse((self.root / "budgets").exists())
+        self.assertFalse((self.root / "regular-probe-started").exists())
+
+    def test_dedicated_ipad_diagnostic_retains_failed_strict_results(self):
         for options in ({"REGULAR_PROBE_STATUS": "65"}, {"RESULT_STATUS": "Failed"},
                         {"RESULT_STATUS": "Skipped"}, {"RESULT_STATUS": "empty"},
                         {"RESULT_SUITE": "UnrelatedTests"}):
