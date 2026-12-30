@@ -66,6 +66,8 @@ REQUIRED_JOBS = (
     "desktop / Update from a local feed (Windows)",
     "scripts / Scripts and guards shard 0",
     "scripts / Scripts and guards shard 1",
+    "scripts / Scripts and guards shard 2",
+    "scripts / Scripts and guards shard 3",
 )
 ALLOWED_CONCLUSIONS = frozenset(("success", "skipped", "neutral"))
 

@@ -742,7 +742,7 @@ class ShardTests(unittest.TestCase):
         suites = list(ROOT.joinpath("scripts").rglob("test_*.py"))
         suites = [suite for suite in suites if "node_modules" not in suite.parts]
         suites.append(ROOT / "scripts/test/test_new_suite.py")
-        for count in (1, 2, 3):
+        for count in (1, 2, 3, 4):
             selected = [suite for index in range(count) for suite in python.select_suites(suites, index, count)]
             self.assertCountEqual(selected, suites)
             self.assertEqual(len(selected), len(set(selected)))

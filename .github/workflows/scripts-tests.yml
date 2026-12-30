@@ -10,18 +10,19 @@ concurrency:
 jobs:
   scripts:
     name: Scripts and guards shard ${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 18
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2, 3]
     env:
       CI_PYTHON_SHARD_INDEX: ${{ matrix.shard }}
-      CI_PYTHON_SHARD_COUNT: '2'
+      CI_PYTHON_SHARD_COUNT: '4'
+      CI_PYTHON_JOBS: '8'
       # The lockfile-pinned TypeScript activates the heavier governance/ratchet suites; give them more than the
-      # 180s default per-suite cap on a loaded four-vCPU runner (the launcher still bounds the whole shard).
+      # 180s default per-suite cap (the launcher still bounds the whole shard).
       CI_PYTHON_SUITE_SECONDS: '450'
     steps:
       # Full history so a branch dispatch can merge-base origin/main (#11489); file contents only at the tip
@@ -72,6 +73,14 @@ jobs:
             "$swift_bin/plutil" -help >/dev/null
             echo "$swift_bin" >> "$GITHUB_PATH"
           fi
+      - name: Ensure bubblewrap sandbox tool is installed
+        shell: bash
+        run: |
+          if ! command -v bwrap >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
       - name: Install workflow validator
         shell: bash
         run: |

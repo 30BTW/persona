@@ -161,8 +161,7 @@ jobs:
   guards:
     name: Extension repository guards
     needs: [select]
-    # Run the CPU-intensive race scans away from concurrent extension checkouts.
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -234,6 +233,8 @@ jobs:
           echo "CI_BASE_SHA=$base" >> "$GITHUB_ENV"
       - name: Validate tools and pluginkit Go modules
         run: |
+          # Avoid leaking a self-hosted runner's shared Git template alternates into temp repos created by tests.
+          unset GIT_TEMPLATE_DIR
           go -C tools vet ./...
           go -C tools test -race -count=1 ./...
           go -C pluginkit vet ./...
