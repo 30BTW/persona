@@ -185,6 +185,26 @@ test("a failed store().update during setup connect restores previousHub instead 
   assert.match(rollback, /\bconnectionFailed\s*=\s*attempt\.previousConnectionFailed\b/, "persistence failure rollback must restore previousConnectionFailed");
 });
 
+interface SavedRouteSnapshot {
+  readonly primary: string;
+  readonly hubId?: string;
+  readonly alt?: readonly string[];
+  readonly via?: readonly string[];
+}
+
+interface MainScenarioHealthEntry {
+  readonly status?: number;
+  readonly body: unknown;
+}
+
+interface MainScenarioOptions {
+  readonly connectInput?: string;
+  readonly followUpInput?: string;
+  readonly healthMap?: Readonly<Record<string, MainScenarioHealthEntry>>;
+  readonly switchHealthAfterStartup?: Readonly<Record<string, MainScenarioHealthEntry | null>>;
+  readonly failInitialLoad?: boolean;
+}
+
 interface MainScenarioResult {
   readonly quitCalls: number;
   readonly quitDuringSwitch: number;
@@ -199,6 +219,9 @@ interface MainScenarioResult {
   readonly hubALoadCount: number;
   readonly hubBLoadCount: number;
   readonly savedHub: string | undefined;
+  readonly savedHubRoute: SavedRouteSnapshot | undefined;
+  readonly connectHealthRequests: readonly string[];
+  readonly healthRequests: readonly string[];
   readonly connectResult?: Record<string, unknown>;
   readonly secondConnectResult?: Record<string, unknown>;
   readonly switchResult?: Record<string, unknown>;
@@ -213,7 +236,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 
-const { userData, localesDir, mainUrl, scenario, seed } = workerData;
+const { userData, localesDir, mainUrl, scenario, seed, options } = workerData;
 
 function deferred() {
   let resolve;
@@ -598,13 +621,46 @@ const electronStub = {
   webContents: { getAllWebContents: () => [] },
 };
 
+const activeHealthMap = options?.healthMap ? { ...options.healthMap } : undefined;
+const healthRequests = [];
+let connectHealthRequests = [];
+
+const httpsStub = {
+  request(urlObj) {
+    const req = new EventEmitter();
+    const href = typeof urlObj === "string" ? urlObj : urlObj.href;
+    healthRequests.push(href);
+    let destroyed = false;
+    req.destroy = () => { destroyed = true; };
+    req.end = () => {
+      const entry = activeHealthMap?.[href];
+      queueMicrotask(() => {
+        if (destroyed) return;
+        if (!entry) {
+          req.emit("error", Object.assign(new Error("ERR_CONNECTION_REFUSED"), { code: "ERR_CONNECTION_REFUSED" }));
+          return;
+        }
+        const res = new EventEmitter();
+        res.statusCode = entry.status ?? 200;
+        res.destroy = () => {};
+        req.emit("response", res);
+        res.emit("data", Buffer.from(JSON.stringify(entry.body), "utf8"));
+        res.emit("end");
+      });
+    };
+    return req;
+  },
+};
+
 globalThis.__ELECTRON_STUB__ = electronStub;
+globalThis.__HTTPS_STUB__ = httpsStub;
 globalThis.__LOCALES_DIR__ = localesDir;
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "electron") return { url: "stub:electron", shortCircuit: true };
     if (specifier === "electron-updater") return { url: "stub:electron-updater", shortCircuit: true };
+    if (activeHealthMap && specifier === "node:https") return { url: "stub:https", shortCircuit: true };
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
@@ -615,6 +671,9 @@ registerHooks({
     }
     if (url === "stub:electron-updater") {
       return { format: "module", source: "import { EventEmitter } from 'node:events'; export default { autoUpdater: new EventEmitter() };", shortCircuit: true };
+    }
+    if (url === "stub:https") {
+      return { format: "module", source: "export const request = globalThis.__HTTPS_STUB__.request; export default globalThis.__HTTPS_STUB__;", shortCircuit: true };
     }
     if (url.endsWith("/dist-test/src/strings.js")) {
       const body = [
@@ -1367,12 +1426,50 @@ if (scenario === "switch-fail-restores-healthy-hub" || scenario === "switch-fail
     seededSteps++;
   }
   await drainPendingRestore("seeded post-close drain");
+} else if (scenario === "autosignin-saved-route") {
+  if (options?.failInitialLoad) {
+    state.loadBehavior.set(HUB_A, async count => {
+      if (count === 1) throw new Error("ERR_CONNECTION_REFUSED");
+    });
+  }
+  await import(mainUrl);
+  let setup;
+  if (options?.failInitialLoad) {
+    setup = await waitFor(() => liveSetups()[0], "offline recovery setup open");
+    await waitForQuiescence("offline recovery startup");
+  } else {
+    const initialView = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+    await waitForQuiescence("initial hub A startup");
+    openSettingsFromHub(initialView);
+    setup = await waitFor(() => liveSetups()[0], "settings open");
+  }
+  if (activeHealthMap && options?.switchHealthAfterStartup) {
+    for (const [href, value] of Object.entries(options.switchHealthAfterStartup)) {
+      if (value === null) delete activeHealthMap[href];
+      else activeHealthMap[href] = value;
+    }
+  }
+  healthRequests.length = 0;
+  connectResult = await invokeHubSet(setup, options.connectInput);
+  connectHealthRequests = [...healthRequests];
+  await waitFor(() => liveSetups().length === 0, "settings closed after connect");
+  await waitForQuiescence("post-connect quiescence");
+  if (options?.followUpInput) {
+    const liveView = await waitFor(() => liveViews().find(v => v.getVisible()), "visible view before follow-up");
+    openSettingsFromHub(liveView);
+    const setup2 = await waitFor(() => liveSetups()[0], "follow-up settings open");
+    secondConnectResult = await invokeHubSet(setup2, options.followUpInput);
+    await waitFor(() => liveSetups().length === 0, "follow-up settings closed");
+    await waitForQuiescence("post-follow-up quiescence");
+  }
 }
 
 let savedHub;
+let savedHubRoute;
 try {
   const raw = JSON.parse(await readFile(join(userData, "desktop-state.json"), "utf8"));
   savedHub = raw.hub;
+  savedHubRoute = raw.hubRoute;
 } catch {}
 
 parentPort.postMessage({
@@ -1389,6 +1486,9 @@ parentPort.postMessage({
   hubALoadCount: state.loadCounts.get(HUB_A) ?? 0,
   hubBLoadCount: state.loadCounts.get(HUB_B) ?? 0,
   savedHub,
+  savedHubRoute,
+  connectHealthRequests,
+  healthRequests,
   connectResult,
   secondConnectResult,
   switchResult,
@@ -1396,7 +1496,12 @@ parentPort.postMessage({
 });
 `;
 
-async function runMainScenario(scenario: string, initialPreferences?: Record<string, unknown>, seed?: number): Promise<MainScenarioResult> {
+async function runMainScenario(
+  scenario: string,
+  initialPreferences?: Record<string, unknown>,
+  seed?: number,
+  options?: MainScenarioOptions,
+): Promise<MainScenarioResult> {
   const dir = await mkdtemp(join(tmpdir(), "persona-main-recovery-"));
   try {
     if (initialPreferences) {
@@ -1405,7 +1510,7 @@ async function runMainScenario(scenario: string, initialPreferences?: Record<str
     const mainUrl = new URL("../src/main.js", import.meta.url).href;
     const worker = new Worker(MAIN_HARNESS_SCRIPT, {
       eval: true,
-      workerData: { userData: dir, localesDir: locales, mainUrl, scenario, seed },
+      workerData: { userData: dir, localesDir: locales, mainUrl, scenario, seed, options },
     });
     return await new Promise<MainScenarioResult>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -2473,4 +2578,189 @@ test("bounded seeded real-main interleavings preserve all rollback FSM invariant
   assert.ok(sawCleanQuit > 0, "real-main seeded suite must exercise clean windowless quits");
   assert.ok(sawActiveSwitchCommit + sawActiveSwitchFallback > 0, "real-main seeded suite must exercise persist-fail + active-switch races");
   assert.ok(sawSequentialRetry > 0, "real-main seeded suite must exercise sequential same-hub retries during active switch");
+});
+
+test("same-primary token auto-sign-in preserves saved multi-address hubRoute and hubId without running pickSavedRoute", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubAAlt = "https://hub-a-alt.example.test/";
+  const relayA = "https://relay-a.example.test/";
+  const savedRoute: SavedRouteSnapshot = {
+    primary: hubA,
+    hubId: "hub-alpha-id",
+    alt: [hubAAlt],
+    via: [relayA],
+  };
+  const healthMap: Record<string, MainScenarioHealthEntry> = {
+    [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-alpha-id" } },
+    [`${hubAAlt}api/v1/health`]: { body: { ok: true, hub_id: "hub-alpha-id" } },
+    [`${relayA}api/v1/health`]: { body: { ok: true, center: { hub_id: "hub-alpha-id" } } },
+  };
+
+  // 1. Settings auto-sign-in via https://P/#token=... keeps saved hubRoute on disk and in memory without calling pickSavedRoute,
+  //    while a subsequent plain-URL retry still invokes pickSavedRoute and fails over to the saved alt route.
+  const settingsResult = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `${hubA}#token=fresh-signin`,
+      followUpInput: hubA,
+      healthMap,
+      switchHealthAfterStartup: { [`${hubA}api/v1/health`]: null },
+    },
+  );
+  assert.equal(settingsResult.connectResult?.ok, true, "same-primary token auto-sign-in must succeed");
+  assert.deepEqual(settingsResult.connectHealthRequests, [], "auto-sign-in must not invoke pickSavedRoute probes");
+  assert.equal(settingsResult.secondConnectResult?.ok, true, "follow-up plain retry must succeed using the preserved saved route");
+  assert.ok(settingsResult.healthRequests.length > 0, "follow-up non-auto-sign-in retry must still run pickSavedRoute");
+  assert.equal(settingsResult.savedHub, hubA);
+  assert.deepEqual(settingsResult.savedHubRoute, savedRoute, "same-primary token auto-sign-in must preserve saved hubRoute, alt, via, and hubId");
+  assert.equal(settingsResult.liveViews.length, 1);
+  assert.equal(settingsResult.liveViews[0]?.url, hubAAlt, "follow-up plain retry must route to alt using the preserved in-memory hubRoute");
+
+  // 2. Offline recovery auto-sign-in via https://P/#token=... also preserves saved hubRoute and loads the token URL directly.
+  const recoveryResult = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `${hubA}#token=recover-signin`,
+      healthMap,
+      switchHealthAfterStartup: { [`${hubA}api/v1/health`]: null },
+      failInitialLoad: true,
+    },
+  );
+  assert.equal(recoveryResult.connectResult?.ok, true, "offline recovery token auto-sign-in must succeed");
+  assert.deepEqual(recoveryResult.connectHealthRequests, [], "offline recovery auto-sign-in must not invoke pickSavedRoute");
+  assert.equal(recoveryResult.savedHub, hubA);
+  assert.deepEqual(recoveryResult.savedHubRoute, savedRoute, "offline recovery token auto-sign-in must preserve saved hubRoute and hubId");
+  assert.equal(recoveryResult.liveViews.length, 1);
+  assert.equal(recoveryResult.liveViews[0]?.url, `${hubA}#token=recover-signin`, "offline recovery auto-sign-in must load the primary token URL directly");
+});
+
+test("same-primary single-candidate persona://pair auto-sign-in preserves saved hubRoute when hubId matches or is omitted", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubAAlt = "https://hub-a-alt.example.test/";
+  const relayA = "https://relay-a.example.test/";
+  const savedRoute: SavedRouteSnapshot = {
+    primary: hubA,
+    hubId: "hub-alpha-id",
+    alt: [hubAAlt],
+    via: [relayA],
+  };
+  const healthMap: Record<string, MainScenarioHealthEntry> = {
+    [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-alpha-id" } },
+    [`${hubAAlt}api/v1/health`]: { body: { ok: true, hub_id: "hub-alpha-id" } },
+    [`${relayA}api/v1/health`]: { body: { ok: true, center: { hub_id: "hub-alpha-id" } } },
+  };
+
+  const withMatchingHubId = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `persona://pair?url=${encodeURIComponent(hubA)}&token=pair-same-id&hub=hub-alpha-id`,
+      healthMap,
+      switchHealthAfterStartup: { [`${hubA}api/v1/health`]: null },
+    },
+  );
+  assert.equal(withMatchingHubId.connectResult?.ok, true);
+  assert.deepEqual(withMatchingHubId.connectHealthRequests, [], "matching-hubId pair auto-sign-in must not invoke pickSavedRoute");
+  assert.equal(withMatchingHubId.savedHub, hubA);
+  assert.deepEqual(withMatchingHubId.savedHubRoute, savedRoute, "matching hubId pair link must preserve saved hubRoute");
+  assert.equal(withMatchingHubId.liveViews[0]?.url, `${hubA}#token=pair-same-id`);
+
+  const withoutHubId = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `persona://pair?url=${encodeURIComponent(hubA)}&token=pair-no-id`,
+      healthMap,
+      switchHealthAfterStartup: { [`${hubA}api/v1/health`]: null },
+    },
+  );
+  assert.equal(withoutHubId.connectResult?.ok, true);
+  assert.deepEqual(withoutHubId.connectHealthRequests, [], "omitted-hubId pair auto-sign-in must not invoke pickSavedRoute");
+  assert.equal(withoutHubId.savedHub, hubA);
+  assert.deepEqual(withoutHubId.savedHubRoute, savedRoute, "pair link without hubId must preserve saved hubRoute");
+  assert.equal(withoutHubId.liveViews[0]?.url, `${hubA}#token=pair-no-id`);
+});
+
+test("auto-sign-in with conflicting hubId, unpinned saved route plus explicit hubId, or different primary never reuses the old hubRoute", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubB = "https://hub-b.example.test/";
+  const hubAAlt = "https://hub-a-alt.example.test/";
+  const relayA = "https://relay-a.example.test/";
+  const savedRoute: SavedRouteSnapshot = {
+    primary: hubA,
+    hubId: "hub-alpha-id",
+    alt: [hubAAlt],
+    via: [relayA],
+  };
+  const unpinnedSavedRoute: SavedRouteSnapshot = {
+    primary: hubA,
+    alt: [hubAAlt],
+  };
+  const healthMap: Record<string, MainScenarioHealthEntry> = {
+    [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-alpha-id" } },
+    [`${hubAAlt}api/v1/health`]: { body: { ok: true, hub_id: "hub-alpha-id" } },
+    [`${relayA}api/v1/health`]: { body: { ok: true, center: { hub_id: "hub-alpha-id" } } },
+  };
+
+  // 1. Same primary + conflicting hubId must clear the stale saved route.
+  const conflictingHubId = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `persona://pair?url=${encodeURIComponent(hubA)}&token=pair-other-id&hub=hub-beta-id`,
+      healthMap,
+    },
+  );
+  assert.equal(conflictingHubId.connectResult?.ok, true);
+  assert.equal(conflictingHubId.savedHub, hubA);
+  assert.equal(conflictingHubId.savedHubRoute, undefined, "conflicting hubId must never reuse the old saved hubRoute");
+
+  // 2. Same primary + saved route without hubId + explicit hubId in pair link must not reuse the unpinned route.
+  const unpinnedMismatch = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: unpinnedSavedRoute },
+    undefined,
+    {
+      connectInput: `persona://pair?url=${encodeURIComponent(hubA)}&token=pair-explicit-id&hub=hub-beta-id`,
+      healthMap,
+    },
+  );
+  assert.equal(unpinnedMismatch.connectResult?.ok, true);
+  assert.equal(unpinnedMismatch.savedHub, hubA);
+  assert.equal(unpinnedMismatch.savedHubRoute, undefined, "explicit hubId must not reuse an unpinned saved hubRoute");
+
+  // 3. Different primary with #token=... must never carry over hub A's saved route.
+  const differentPrimaryToken = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `${hubB}#token=other-hub-signin`,
+      healthMap,
+    },
+  );
+  assert.equal(differentPrimaryToken.connectResult?.ok, true);
+  assert.equal(differentPrimaryToken.savedHub, hubB);
+  assert.equal(differentPrimaryToken.savedHubRoute, undefined, "different primary token link must never reuse hub A's saved hubRoute");
+
+  // 4. Different primary with persona://pair carrying the same hubId must still never reuse hub A's saved route.
+  const differentPrimarySameHubId = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `persona://pair?url=${encodeURIComponent(hubB)}&token=other-primary-same-id&hub=hub-alpha-id`,
+      healthMap,
+    },
+  );
+  assert.equal(differentPrimarySameHubId.connectResult?.ok, true);
+  assert.equal(differentPrimarySameHubId.savedHub, hubB);
+  assert.equal(differentPrimarySameHubId.savedHubRoute, undefined, "different primary must never reuse the old hubRoute even when hubId matches");
 });

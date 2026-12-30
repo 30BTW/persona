@@ -1602,15 +1602,21 @@ async function showSetup(): Promise<void> {
           ...(!probed.winner.center ? { answeredMember: probed.winner.hub } : {}),
         });
         if (nextRoute) routePreferences.set(nextRoute, preferences);
-      } else if (!parsed.autoSignIn && hubRoute && parsed.hub.url.href === hubRoute.primary) {
+      } else if (
+        hubRoute &&
+        parsed.hub.url.href === hubRoute.primary &&
+        (!parsed.hubId || parsed.hubId === hubRoute.hubId)
+      ) {
         nextRoute = hubRoute;
-        const probeAbort = new AbortController();
-        const cancelProbe = () => probeAbort.abort();
-        setup.once("closed", cancelProbe);
-        try {
-          next = await pickSavedRoute(nextRoute, probeAbort.signal) ?? next;
-        } finally {
-          if (!setup.isDestroyed()) setup.removeListener("closed", cancelProbe);
+        if (!parsed.autoSignIn) {
+          const probeAbort = new AbortController();
+          const cancelProbe = () => probeAbort.abort();
+          setup.once("closed", cancelProbe);
+          try {
+            next = await pickSavedRoute(nextRoute, probeAbort.signal) ?? next;
+          } finally {
+            if (!setup.isDestroyed()) setup.removeListener("closed", cancelProbe);
+          }
         }
       }
 
