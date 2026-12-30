@@ -21,7 +21,7 @@ core's: core does not know any offload product, only the extension point.
 
 | Part | Where |
 | --- | --- |
-| Node scan, cache, protection rules, trash | `server/internal/node/workspace/` (diskmap walk, cache, rules, overview, apps; W8-1a folded the former node/diskmap package in), `server/internal/node/machine_storage_usage.go` (the five methods; the trash itself is the existing `toTrash` in `server/internal/node/fileedit.go`) |
+| Node scan, cache, protection rules, trash | `server/internal/node/workspace/` (diskmap walk, cache, rules, overview, apps; W8-1a folded the former node/diskmap package in), `server/internal/node/machine_storage_usage.go` (the five methods; the trash itself is the existing `toTrash` in `server/internal/node/machineops/local/fileedit.go`) |
 | Wire types and method names | `server/internal/proto/machine_storage_usage.go` |
 | HTTP routes (role, capability, limits, pass-through) | `server/internal/devices/usagemap.go`, relayed by the hub from the route list in `server/internal/devicewire/wire.go` |
 | Extension point `disk_offload` | `server/internal/extension/disk_offload.go` and `server/internal/extension/points.go`, `server/internal/extmgr/extension_offload.go`, `schema/extension/offload.schema.json` |

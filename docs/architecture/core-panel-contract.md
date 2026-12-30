@@ -168,7 +168,7 @@ messages; cancellation is a supervisor review verdict, not `PATCH done` or DELET
 Scope commits and their propagation are ordered so an older writer cannot overwrite newer criteria. A criteria change
 can reopen accepted or cancelled work. `scope_revision` fences continuations: when it changes, the panel or supervisor
 must re-read and re-plan rather than reuse the old brief. See `server/internal/assistant/task_brief_scope.go`,
-`server/internal/assistant/task_brief_plan.go`, and `server/internal/assistant/task_brief.go`.
+`server/internal/assistant/task_brief_plan.go`, and `server/internal/assistant/task/briefs/brief.go`.
 
 The default web consumes plans and controls through `web/src/lib/feed.ts`, `web/src/lib/supervision.ts`, and
 `web/src/lib/brief.ts`. Its current supervision and pull-request TypeScript types are narrower than Core's additive

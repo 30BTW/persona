@@ -157,7 +157,7 @@ owning manager's caller/task checks. A tool result is evidence, never a grant.
 
 | Authorization boundary | Source |
 | --- | --- |
-| Standing grants / revocation | [`standing_authorizations.go`](../../server/internal/assistant/standing_authorizations.go), [`standing_authorization_route.go`](../../server/internal/assistant/standing_authorization_route.go) |
+| Standing grants / revocation | [`standing_authorizations.go`](../../server/internal/assistant/settings/standing/standing_authorizations.go), [`standing_authorization_route.go`](../../server/internal/assistant/standing_authorization_route.go) |
 | Outbound message scope | [`outbound_settings_approval.go`](../../server/internal/assistant/outbound_settings_approval.go) |
 | Owner / supervisor / Agent decisions | [`decision.go`](../../server/internal/assistant/decision.go), [`decision_supervisor_reply.go`](../../server/internal/assistant/decision_supervisor_reply.go), [`decision_agent_reply.go`](../../server/internal/assistant/decision_agent_reply.go) |
 | External input and write gates | [connector protocol](../protocol/connector-protocol.md), [feature map](../feature-map.md) |

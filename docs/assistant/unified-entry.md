@@ -787,7 +787,7 @@ The planning direction lead or live side conversation **supervises its own dispa
 
 A task's notes are the prompt its Agent got. When an Agent fails and another takes over, the notes are the hand-over
 prompt, written by the supervisor, and what the owner asked for is nowhere on the task. A **brief** fixes that: one
-record per piece of work, made when the work is handed out and never rewritten (`server/internal/assistant/task_brief.go`).
+record per piece of work, made when the work is handed out and never rewritten (`server/internal/assistant/task/briefs/brief.go`).
 
 **What it holds.**
 
@@ -1006,7 +1006,7 @@ rewrite the first event. A superseded leg, manual/legacy work without a new `tas
 produce no sample. The latest `actual_minutes` and `completion_reported_at` are also on the brief; the per-round events
 remain in its log for the follow-up calibration PR.
 
-Two more places concern the criteria (`server/internal/assistant/task_brief_result.go`):
+Two more places concern the criteria (`server/internal/assistant/task_brief_scope.go`):
 
 - **The done receipt** (feed kind `receipt`, `state: "done"`) carries `criteria`: each criterion of the brief as it
   stood when the Agent stopped, `{criterion, state, evidence?, change?, changed_at?}` with the states above. They are

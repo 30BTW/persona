@@ -516,7 +516,7 @@ Switching the module off detaches its views, streams and watchers while other se
 restores the selected drivers. Older nodes keep their single-engine IDs and need no new feature or wire message.
 
 The public `NodeRuntime` in `sdk/go/wire/wire_gen.go` describes a packaged program. The node manages its lease,
-RPC and events in `server/internal/node/plugins_run.go` and allows only the hub callbacks listed by
+RPC and events in `server/internal/node/localext/program/run.go` and allows only the hub callbacks listed by
 `PluginNodeHubMethod` in `server/internal/proto/plugin_node.go`. A session lifecycle API alone cannot preserve
 interactive access to existing panes. The node needs layout snapshots, screen contents, raw text and key input,
 foreground process IDs and pane environment names. Launching also passes a command to a terminal shell. These

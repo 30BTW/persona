@@ -1,7 +1,7 @@
 # FeishuMeetingU1 - bounded TLA+ model of the Feishu Bots meeting state machine
 
 This directory is the bounded TLA+ module for the meeting end hardening in
-`extensions/feishu-bots` (`internal/meeting/manager.go`, `internal/feishu/conn.go`)
+`extensions/feishu-bots` (`extensions/feishu-bots/internal/meeting/manager.go`, `extensions/feishu-bots/internal/feishu/conn.go`)
 under issue #40625. It models the stateful boundaries that previously caused a
 live meeting to be ended and left on screen/document share switching, transient
 signals or stale generations:
