@@ -80,11 +80,13 @@ class AssistantEntriesDirectionAttributionTest {
 
         val todos = listOf(needsUser, userCheck, explicitOnly)
         val dir1 = assistantEntries("dir-1", "main", todos, listOf(workingSession), emptyList(), emptyList(), emptyList(), now)
-        assertEquals(listOf("task:t-needs", "task:t-verify"), dir1.needsYou.map { it.key })
+        assertEquals(listOf("task:t-needs"), dir1.needsYou.map { it.key })
+        assertEquals(listOf("task:t-verify"), dir1.verify.map { it.key })
         assertTrue(dir1.running.isEmpty())
 
         val dir2 = assistantEntries("dir-2", "main", todos, listOf(workingSession), emptyList(), emptyList(), emptyList(), now)
         assertTrue(dir2.needsYou.isEmpty())
+        assertTrue(dir2.verify.isEmpty())
         assertEquals(listOf("task:t-explicit"), dir2.running.map { it.key })
     }
 }

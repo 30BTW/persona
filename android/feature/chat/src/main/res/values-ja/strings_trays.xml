@@ -2,6 +2,7 @@
 <resources>
     <string name="chat_tray_entry_needs_you">要対応</string>
     <string name="chat_tray_entry_running">進行中</string>
+    <string name="chat_tray_entry_verify">確認待ち</string>
     <string name="chat_tray_entry_finished">完了</string>
     <plurals name="chat_tray_items">
         <item quantity="other">%1$d 件</item>
@@ -102,6 +103,7 @@
     <string name="chat_tray_plan_status_failed">失敗</string>
     <string name="chat_tray_entry_parked">保留</string>
     <string name="chat_tray_parked_empty">保留中のタスクはありません</string>
+    <string name="chat_tray_verify_empty">あなたの確認待ちのタスクはありません</string>
     <string name="chat_tray_not_started">未着手 · %1$d</string>
     <plurals name="chat_tray_parked_subtasks">
         <item quantity="other">サブタスク %1$d 件</item>
@@ -159,6 +161,7 @@
     <string name="chat_tray_hint_needs_empty">現在、対応待ちの項目はありません</string>
     <string name="chat_tray_hint_running">現在進行中のタスクとエージェント — タップして進捗を表示</string>
     <string name="chat_tray_hint_running_empty">現在、進行中の作業はありません</string>
+    <string name="chat_tray_hint_verify">あなたの確認待ちの完了済み作業 — タップして表示</string>
     <string name="chat_tray_hint_parked">次のステップ待ちで一時停止中のタスク — タップして表示</string>
     <string name="chat_tray_hint_finished">最近完了した作業 — タップして表示</string>
     <string name="chat_tray_hint_held">プッシュ通知の優先度フィルターがオンの間に保留された P1 / P2 通知 — タップして表示</string>

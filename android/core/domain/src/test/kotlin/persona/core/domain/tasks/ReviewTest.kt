@@ -66,7 +66,7 @@ class ReviewTest {
     }
 
     @Test
-    fun supervisedPersonalVerificationEntersItsSupervisorsNeedsYouTray() {
+    fun supervisedPersonalVerificationEntersItsSupervisorsVerifyTray() {
         val at = "2026-11-10T08:00:00Z"
         val waiting = todo("""{"id":"t-check","title":"Verify the change","origin":"main-chat","created_at":"$at","updated_at":"$at",
             "supervision":{"supervisor":"direction-chat","state":"user_check","reviews":[{"at":"$at","verdict":"accepted","user_check":true}]},
@@ -81,7 +81,8 @@ class ReviewTest {
             feed = emptyList(),
             now = Instant.parse(at).toEpochMilli(),
         )
-        assertEquals(listOf("task:t-check"), entries.needsYou.map { it.key })
+        assertTrue(entries.needsYou.isEmpty())
+        assertEquals(listOf("task:t-check"), entries.verify.map { it.key })
         assertEquals("Open the page and check.", waiting.ask?.summary)
     }
 

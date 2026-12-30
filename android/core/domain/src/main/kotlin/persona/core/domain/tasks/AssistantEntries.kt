@@ -9,6 +9,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoDecisionLater
+import persona.core.contracts.generated.CoreTaskPhase
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoReason
 import persona.core.contracts.parseTime
@@ -104,6 +105,8 @@ data class AssistantEntries(
     val parkedCount: Int = parked.size,
     /** Each running or shelved task's top-level In progress root id (`part_of` grouping or hub tray `root`, #25810). */
     val runningRoots: Map<String, String> = emptyMap(),
+    /** Calm To verify (`user_check`) rows separated from urgent Needs you, matching Web and iOS (#50389). */
+    val verify: List<NeedsYouEntry.Task> = emptyList(),
 )
 
 /** The one-hour interval used by earlier Android clients to escalate supervisor reviews. */
@@ -114,11 +117,26 @@ const val REVIEW_OVERDUE_MS = 60 * 60 * 1000L
 fun Todo.supervisorReviewing(now: Long): Boolean =
     hold?.unblock == HoldUnblock.Supervisor || (!isClosedForHistory() && supervision?.state == "pending_review")
 
-/** Whether the open task asks the owner to make a decision or verify the result. */
+/** Whether an open `user_check` task carries an explicit owner decision or question rather than a calm verification. */
+fun Todo.userCheckEscalates(): Boolean {
+    val ask = openAsk ?: return false
+    return ask.outcome == "decide" || ask.outcome == "cannot" ||
+        !ask.question.isNullOrBlank() || !ask.options.isNullOrEmpty()
+}
+
+/** Whether an open task awaits optional owner verification (`user_check`) with no urgent owner decision. */
+fun Todo.isCalmUserCheck(lookup: ((SessionKey) -> Session?)? = null): Boolean {
+    if (isClosedForHistory(lookup) || isCancelled || userCheckEscalates()) return false
+    if (reviewState == "user_check") return true
+    return reviewState.isEmpty() && phase == CoreTaskPhase.PendingReview
+}
+
+/** Whether the open task asks the owner to make an urgent decision (plain `user_check` routes to [AssistantEntries.verify]). */
 @Suppress("UNUSED_PARAMETER")
 fun Todo.awaitsDecision(now: Long): Boolean {
     if (isClosedForHistory() || isCancelled) return false
-    return openAsk != null || supervision?.state == "needs_user" || supervision?.state == "user_check"
+    if (reviewState == "user_check") return userCheckEscalates()
+    return openAsk != null || supervision?.state == "needs_user"
 }
 
 /** A decision held for the next briefing (`ask.for_briefing`): listed in To-dos and the briefing, never a conversation Needs you row. Once the hub sends a view, `owner_decides` means the hold ended (for example at the Can wait SLA). */
@@ -305,6 +323,7 @@ fun assistantEntries(
 
     val asking = mutableListOf<NeedsYouEntry>()
     val deciding = mutableListOf<Pair<NeedsYouEntry.Task, Int>>()
+    val verify = mutableListOf<Pair<NeedsYouEntry.Task, Int>>()
     val open = mutableListOf<Pair<RunningEntry.Task, Int>>()
     val parked = mutableListOf<RunningEntry.Task>()
     // open tasks with nothing of them at work, for the fold below: a parked task's subtree stays with it
@@ -342,6 +361,9 @@ fun assistantEntries(
         if (todo.isParkedNeedsYouTask()) return false
         if (todo.decisionDismissed() || todo.activeDecisionLater() != null || todo.heldForBriefing() || todo.recheckDecision()) return false
         if (todo.todoHasOpenDecision() || liveAgentQuestion(todo)) return true
+        // A calm `user_check` routes to Verify even when an older hub projects `NeedsYou`, so it must not
+        // swallow an urgent child's Needs-you decision via `visibleWaitingParentId`.
+        if (todo.isCalmUserCheck(lookup)) return false
         return todo.hubNeedsYouSection() == true
     }
 
@@ -446,6 +468,7 @@ fun assistantEntries(
                 !supervisedInterrupted && !ownerActionDeferred && !todo.isSupersededFailedStart()
         }
         val decision = todo.awaitsDecision(now) && !briefingHeld && !recheckHidden
+        val calmVerify = !briefingHeld && !recheckHidden && todo.isCalmUserCheck(lookup)
         val quiet = todo.quiet
         val rowUncounted = canWaitListed || (quiet && !deliveryApproval) || dockOwned
         val candidateNeeds = asks.isNotEmpty() || waits || decision || deliveryApproval || pipelineTray || canWaitListed
@@ -453,7 +476,7 @@ fun assistantEntries(
         // Main keeps out-of-scope rows as uncounted group entries ("Fold background rounds", #4314); direction
         // trays exclude other scopes strictly (U8-SCOPE-DISJOINT).
         val outOfScopeMain = isMain && !inScope
-        if (candidateNeeds && !inScope && !isMain) {
+        if ((candidateNeeds || calmVerify) && !inScope && !isMain) {
             folded += active.map { it.key }
             continue
         }
@@ -465,6 +488,13 @@ fun assistantEntries(
                 val dismissed = status != TriageStatus.NeedsYou && decision && ownerActionDeferred
                 val hidden = dismissed && !deliveryApproval && !pipelineTray && !canWaitListed
                 if (!hidden) deciding += NeedsYouEntry.Task(todo, status, asks, listedNotCounted = listedUncounted) to todo.entryRank(status, lookup)
+            }
+            calmVerify -> {
+                // Completed tasks awaiting optional owner verification (`user_check`) sit in their own calm To verify
+                // tray rather than inflating urgent Needs you or falling back into In progress (#50389).
+                if (!ownerActionDeferred) {
+                    verify += NeedsYouEntry.Task(todo, status, asks) to todo.entryRank(status, lookup)
+                }
             }
             todo.supervisorReviewing(now) -> {
                 val activity = todo.backgroundWork(lookup)
@@ -565,6 +595,7 @@ fun assistantEntries(
         runningCount = runningCount,
         parkedCount = groupParkedTasks(parked, todos, now).size,
         runningRoots = trayTaskRoots(runningList + shelvedList, todos),
+        verify = verify.sortedWith(compareBy<Pair<NeedsYouEntry.Task, Int>> { it.second }.thenByDescending { time(it.first.todo.createdAt) }).map { it.first },
     )
 }
 

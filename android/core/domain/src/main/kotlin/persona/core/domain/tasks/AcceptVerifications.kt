@@ -86,7 +86,7 @@ fun acceptVerificationItem(
 }
 
 /**
- * Builds the batch verification request from the displayed tray [rows] in tray order.
+ * Builds the batch verification request from the displayed Needs-you tray [rows] in tray order.
  * Returns `null` outside the main conversation or when fewer than [ACCEPT_ALL_VERIFICATIONS_MIN] plain verifications
  * are eligible. Deduplicates by `todo_id` and caps at [ACCEPT_ALL_VERIFICATIONS_MAX].
  */
@@ -95,15 +95,30 @@ fun acceptAllVerificationsBatch(
     main: String?,
     rows: List<TrayNeedsYouRow>,
     awaitingRecheckIds: Set<String> = emptySet(),
+): AcceptVerificationsBatch? = acceptAllVerificationsBatchForTasks(
+    conversation = conversation,
+    main = main,
+    entries = rows.mapNotNull { (it as? TrayNeedsYouRow.Task)?.entry },
+    awaitingRecheckIds = awaitingRecheckIds,
+)
+
+/**
+ * Builds the batch verification request from the To-verify tray [entries] in display order.
+ * Returns `null` outside the main conversation or when fewer than [ACCEPT_ALL_VERIFICATIONS_MIN] plain verifications
+ * are eligible. Deduplicates by `todo_id` and caps at [ACCEPT_ALL_VERIFICATIONS_MAX].
+ */
+fun acceptAllVerificationsBatchForTasks(
+    conversation: String,
+    main: String?,
+    entries: List<NeedsYouEntry.Task>,
+    awaitingRecheckIds: Set<String> = emptySet(),
 ): AcceptVerificationsBatch? {
     val cleanConversation = conversation.trim()
     val cleanMain = main?.trim().orEmpty()
     if (cleanConversation.isEmpty() || cleanMain.isEmpty() || cleanConversation != cleanMain) return null
     val out = ArrayList<AcceptVerificationItem>()
     val seen = HashSet<String>()
-    for (row in rows) {
-        val taskRow = row as? TrayNeedsYouRow.Task ?: continue
-        val entry = taskRow.entry
+    for (entry in entries) {
         if (entry.status == TriageStatus.Failed || entry.status == TriageStatus.Interrupted) continue
         val item = acceptVerificationItem(
             todo = entry.todo,

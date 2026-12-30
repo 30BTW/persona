@@ -122,6 +122,8 @@ class ConversationTrayProjectionTest {
         val own = AssistantEntries(
             needsYou = listOf(
                 NeedsYouEntry.Task(asking.todo, TriageStatus.NeedsYou, emptyList()),
+            ),
+            verify = listOf(
                 NeedsYouEntry.Task(verify.todo, TriageStatus.Unread, emptyList()),
             ),
             running = emptyList(),
@@ -147,7 +149,8 @@ class ConversationTrayProjectionTest {
         assertEquals(listOf("task:parked"), got.entries.running.map { it.key })
         assertEquals(emptyList<RunningEntry>(), got.entries.parked)
         assertEquals(0, got.entries.parkedCount)
-        assertEquals(listOf("task:asking", "task:verify"), got.entries.needsYou.map { it.key })
+        assertEquals(listOf("task:asking"), got.entries.needsYou.map { it.key })
+        assertEquals(listOf("task:verify"), got.entries.verify.map { it.key })
     }
 
     @Test fun withTrayRunningKeepsRecentlyAnsweredLocalRunningRowAtFootUntilNextTray() {

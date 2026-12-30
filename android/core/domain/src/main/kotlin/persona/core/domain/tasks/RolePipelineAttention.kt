@@ -199,12 +199,14 @@ fun Todo.todoDirectDecision(): Boolean {
 fun Todo.isParkedNeedsYouTask(): Boolean =
     supervision?.state == "parked" || view?.section == TodoListSection.Waiting
 
-/** An open decision the owner can act on now (ask, supervisor review, or an active role pipeline). */
+/** An open urgent decision the owner can act on now (ask, supervisor review, or an active role pipeline).
+ *  Calm `user_check` verifications belong in [AssistantEntries.verify] rather than carrying child Needs-you waits. */
 fun Todo.todoHasOpenDecision(): Boolean {
     if (isDone || isCancelled || isParkedNeedsYouTask()) return false
     if (decisionDismissed() || activeDecisionLater() != null || heldForBriefing() || recheckDecision()) return false
     val review = reviewState
-    return openAsk != null || review == "user_check" || review == "needs_user" ||
+    if (review == "user_check") return userCheckEscalates() || (!isSupersededFailedStart() && rolePipelineNeedsOwner())
+    return openAsk != null || review == "needs_user" ||
         (!isSupersededFailedStart() && rolePipelineNeedsOwner())
 }
 

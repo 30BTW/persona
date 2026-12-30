@@ -2,6 +2,7 @@
 <resources>
     <string name="chat_tray_entry_needs_you">需要你</string>
     <string name="chat_tray_entry_running">进行中</string>
+    <string name="chat_tray_entry_verify">待验收</string>
     <string name="chat_tray_entry_finished">已完成</string>
     <plurals name="chat_tray_items">
         <item quantity="other">%1$d 件</item>
@@ -102,6 +103,7 @@
     <string name="chat_tray_plan_status_failed">已失败</string>
     <string name="chat_tray_entry_parked">暂缓</string>
     <string name="chat_tray_parked_empty">暂无搁置的任务</string>
+    <string name="chat_tray_verify_empty">暂无待你验收的任务</string>
     <string name="chat_tray_not_started">未开始 · %1$d</string>
     <plurals name="chat_tray_parked_subtasks">
         <item quantity="other">含 %1$d 项子任务</item>
@@ -159,6 +161,7 @@
     <string name="chat_tray_hint_needs_empty">当前没有等待你处理的事项</string>
     <string name="chat_tray_hint_running">正在进行中的任务和 Agent，点击查看进度</string>
     <string name="chat_tray_hint_running_empty">当前没有进行中的任务</string>
+    <string name="chat_tray_hint_verify">已完成、等待你验收的工作，点击查看</string>
     <string name="chat_tray_hint_parked">正在等待后续进展的任务，点击查看</string>
     <string name="chat_tray_hint_finished">最近完成的工作，点击查看</string>
     <string name="chat_tray_hint_held">开启推送分级后被拦截的 P1 / P2 推送，点击查看</string>

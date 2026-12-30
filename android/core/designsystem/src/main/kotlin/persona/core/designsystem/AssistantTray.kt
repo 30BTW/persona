@@ -46,17 +46,18 @@ object AssistantTrayTokens {
 /** Drawn leading/trailing edge-fade strengths (0 = none, 1 = full) for [AssistantTrayBar], exposed to UI tests. */
 internal val AssistantTrayFade = SemanticsPropertyKey<AgentFilterFades>("AssistantTrayFade")
 
-/** An entry's mark: [Pending] waits on the user, [Progress] is work under way, [Parked] is an external wait or hold
- *  outside active work, [Finished] the tasks that finished in the last 24 hours (#10922), in the done green of a
- *  finished row's check; [Agents] is the old Agents entry's. */
-enum class AssistantTrayTone { Pending, Progress, Parked, Agents, Finished }
+/** An entry's mark: [Pending] waits on the user, [Progress] is work under way, [Verify] is completed work waiting for
+ *  optional owner verification (`user_check`), [Parked] is an external wait or hold outside active work, [Finished]
+ *  the tasks that finished in the last 24 hours (#10922), in the done green of a finished row's check; [Agents] is the
+ *  old Agents entry's. */
+enum class AssistantTrayTone { Pending, Progress, Verify, Parked, Agents, Finished }
 
 @Composable
 fun assistantTrayColor(tone: AssistantTrayTone): Color = when (tone) {
     AssistantTrayTone.Pending -> PersonaTheme.palette.needsYou.dot
     AssistantTrayTone.Progress -> PersonaTheme.palette.working.dot
     AssistantTrayTone.Parked -> PersonaTheme.palette.idle.dot
-    AssistantTrayTone.Agents, AssistantTrayTone.Finished -> PersonaTheme.palette.positive
+    AssistantTrayTone.Verify, AssistantTrayTone.Agents, AssistantTrayTone.Finished -> PersonaTheme.palette.positive
 }
 
 /**

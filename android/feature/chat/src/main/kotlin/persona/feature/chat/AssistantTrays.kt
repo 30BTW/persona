@@ -65,7 +65,7 @@ import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.answer.*
 import persona.core.domain.tasks.BackgroundWork
 import persona.core.domain.tasks.AcceptVerificationsBatch
-import persona.core.domain.tasks.acceptAllVerificationsBatch
+import persona.core.domain.tasks.acceptAllVerificationsBatchForTasks
 import persona.core.domain.tasks.FinishedEntry
 import persona.core.domain.tasks.HoldUnblock
 import persona.core.domain.tasks.hold
@@ -103,11 +103,12 @@ import kotlinx.coroutines.delay
 import persona.core.domain.sort.canApprove
 import persona.core.domain.sort.botCardName
 
-/** The entries above the Assistant's composer (#3387): Needs you, everything waiting on the user, and In progress,
- *  everything running that does not; each thing in one of them only (`persona.core.domain.tasks.assistantEntries`).
+/** The entries above the Assistant's composer (#3387): Needs you, everything urgently waiting on the user; In progress,
+ *  everything running that does not; To verify (#50389), completed tasks waiting for optional owner verification
+ *  (`user_check`); each thing in one of them only (`persona.core.domain.tasks.assistantEntries`).
  *  Finished (#10922) lists what the conversation handed out that finished in the last 24 hours, seen or not, while it has
  *  rows or its tray is open; Held pushes is the main conversation's, with low-distraction mode on. */
-internal enum class AssistantTray { NeedsYou, Running, Parked, Finished, HeldPushes }
+internal enum class AssistantTray { NeedsYou, Running, Verify, Parked, Finished, HeldPushes }
 
 @Stable
 internal class AssistantTrayState {
@@ -459,8 +460,8 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     }
     val acceptVerificationsUi = remember(host.conversation) { AcceptVerificationsUiState() }
     val acceptingVerifications = TasksStore.acceptVerificationsKey(host.conversation) in taskBusy
-    val verificationBatch = remember(host.conversation, main, needs.rows, awaitingRecheck) {
-        acceptAllVerificationsBatch(host.conversation, main, needs.rows, awaitingRecheck.keys)
+    val verificationBatch = remember(host.conversation, main, entries.verify, awaitingRecheck) {
+        acceptAllVerificationsBatchForTasks(host.conversation, main, entries.verify, awaitingRecheck.keys)
     }
     val displayAcceptBatch = acceptVerificationsUi.activeBatch?.takeIf { acceptingVerifications } ?: verificationBatch
     val standalone = remember(host.conversation, main, host.sessions, todos, hierarchy) {
@@ -518,6 +519,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                         val count = when (tray) {
                             AssistantTray.NeedsYou -> needsCount
                             AssistantTray.Running -> runningProjection.count
+                            AssistantTray.Verify -> entries.verify.size
                             AssistantTray.Parked -> entries.parkedCount
                             AssistantTray.Finished -> entries.finished.size
                             AssistantTray.HeldPushes -> heldGroups.total
@@ -539,7 +541,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                                 tray = tray,
                                 host = host,
                                 approvals = approvals,
-                                acceptBatch = displayAcceptBatch,
+                                acceptBatch = displayAcceptBatch.takeIf { tray == AssistantTray.Verify },
                                 acceptingVerifications = acceptingVerifications,
                                 onAcceptAll = { batch -> acceptVerificationsUi.pendingConfirm = batch },
                                 dockCount = boardCount,
@@ -569,12 +571,18 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                             taskBusy = taskBusy,
                             enabled = enabled,
                             busy = busy,
-                            acceptVerificationsUi = acceptVerificationsUi,
                             expandedDecisions = expandedDecisions,
                             onApprove = onApprove,
                             onReview = onReview,
                             onSend = onSend,
                             onPlan = onPlan,
+                        )
+                        AssistantTray.Verify -> verifyTrayItems(
+                            verify = entries.verify,
+                            host = host,
+                            progressByTodo = progressByTodo,
+                            enabled = enabled,
+                            acceptVerificationsUi = acceptVerificationsUi,
                         )
                         // How a task ended, instead of a card in the chat (#8237): what finished in the last 24 hours,
                         // newest first, seen or not; one nobody opened yet is new (#10922). The board lists the older ones.
@@ -598,35 +606,15 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                                 }
                             }
                         }
-                        AssistantTray.HeldPushes -> {
-                            if (heldFailed) item {
-                                JRow(stringResource(R.string.chat_tray_held_load_failed), modifier = Modifier.testTag("assistant-held-error"))
-                            }
-                            if (heldGroups.total == 0 && !heldLoading) item {
-                                JEmptyState(stringResource(R.string.chat_tray_held_empty), "", icon = PhIcons.BellSimple)
-                            }
-                            if (heldGroups.p1.isNotEmpty()) {
-                                item { JSectionHeader(stringResource(R.string.chat_tray_held_p1, heldGroups.p1.size)) }
-                                items(heldGroups.p1, key = { it.id }) { item ->
-                                    HeldPushRow(item, host, todos)
-                                }
-                            }
-                            if (heldGroups.p2.isNotEmpty()) {
-                                item(key = "held:p2-header") {
-                                    JCollapsibleSectionHeader(
-                                        title = stringResource(R.string.chat_tray_held_p2, heldGroups.p2.size),
-                                        open = p2Open,
-                                        onToggle = { p2Open = !p2Open },
-                                        modifier = Modifier.testTag("assistant-held-p2-header"),
-                                        toggleTestTag = "assistant-held-p2-toggle",
-                                        iconTestTag = "assistant-held-p2-icon",
-                                    )
-                                }
-                                if (p2Open) items(heldGroups.p2, key = { it.id }) { item ->
-                                    HeldPushRow(item, host, todos)
-                                }
-                            }
-                        }
+                        AssistantTray.HeldPushes -> heldPushesTrayItems(
+                            heldGroups = heldGroups,
+                            heldFailed = heldFailed,
+                            heldLoading = heldLoading,
+                            p2Open = p2Open,
+                            onToggleP2 = { p2Open = !p2Open },
+                            host = host,
+                            todos = todos,
+                        )
                         AssistantTray.Running -> {
                             runningTrayItems(
                                 entries = entries,
@@ -647,7 +635,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                 }
             }
         }
-        if (state.expanded != AssistantTray.NeedsYou && !acceptVerificationsUi.shownExternally) {
+        if (state.expanded != AssistantTray.Verify && !acceptVerificationsUi.shownExternally) {
             acceptVerificationsUi.feedback?.let { banner ->
                 AcceptVerificationsFeedbackStrip(banner, onDismiss = acceptVerificationsUi::clearFeedback)
             }
@@ -698,6 +686,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
             showHeldEntry = showHeldEntry,
             needsCount = needsCount,
             runningCount = runningProjection.count,
+            verifyCount = entries.verify.size,
             parkedCount = entries.parkedCount,
             finishedCount = entries.finished.size,
             heldCount = heldGroups.total,
@@ -873,18 +862,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
     taskBusy: Set<String>,
     enabled: Boolean,
     busy: Boolean,
-    acceptVerificationsUi: AcceptVerificationsUiState,
     expandedDecisions: MutableMap<String, Boolean>,
     onApprove: (List<Pair<Interaction, Resolution>>) -> Unit,
     onReview: (Interaction) -> Unit,
     onSend: (TrayDraft) -> Unit,
     onPlan: (TaskPlan) -> Unit,
 ) {
-    acceptVerificationsUi.feedback?.let { banner ->
-        item(key = "needs:accept-all-feedback") {
-            AcceptVerificationsFeedbackStrip(banner, onDismiss = acceptVerificationsUi::clearFeedback)
-        }
-    }
     if (needsCount == 0) item { JEmptyState(stringResource(R.string.chat_tray_caught_up), "", icon = PhIcons.CheckCircle) }
     // #4314: one group, as before; with several supervising conversations, each under its title,
     // this conversation's first (its own cards, plans and drafts are in it), the rows unchanged.
@@ -980,6 +963,87 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
                     MessageCard(draft.item, host, todos, enabled && !busy)
                 }
             } else TrayInboxDraftRow(draft as TrayDraft.Inbox, enabled && !busy && draftPlaceholder(draft.text) == null, "assistant-draft-${draft.id}") { onSend(draft) }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.verifyTrayItems(
+    verify: List<NeedsYouEntry.Task>,
+    host: AssistantTaskHost,
+    progressByTodo: Map<String, TrayProgress>,
+    enabled: Boolean,
+    acceptVerificationsUi: AcceptVerificationsUiState,
+) {
+    acceptVerificationsUi.feedback?.let { banner ->
+        item(key = "verify:accept-all-feedback") {
+            AcceptVerificationsFeedbackStrip(banner, onDismiss = acceptVerificationsUi::clearFeedback)
+        }
+    }
+    if (verify.isEmpty()) {
+        item(key = "verify:empty") {
+            JEmptyState(stringResource(R.string.chat_tray_verify_empty), "", icon = PersonaIcons.success)
+        }
+    }
+    items(verify, key = { "verify:${it.key}" }) { entry ->
+        val todo = entry.todo
+        if (todo.ask?.askedAt?.isNotBlank() == true) {
+            TaskOwnerDecision(todo, host, enabled = enabled, onOpen = { openTask(host, todo) })
+        } else {
+            val row = progressByTodo[todo.id]
+            val readyToVerify = stringResource(R.string.chat_tray_ready_to_verify)
+            val recheck = todo.supervision?.acceptanceRecheck
+            val parsed = todo.ask?.verdict?.let { trayVerdictText(it, readyToVerify) }
+            val subtitle = recheck?.let { acceptanceRecheckHeadline(it) }
+                ?: parsed?.text
+                ?: row?.text?.takeIf(String::isNotBlank)
+                ?: readyToVerify
+            TrayDecisionRow(
+                todo.title,
+                subtitle,
+                R.string.chat_tray_review,
+                "assistant-review-${row?.id ?: "todo:${todo.id}"}",
+                enabled,
+                verdictTone = parsed?.tone,
+                onOpen = { openTask(host, todo) },
+            ) { openTask(host, todo) }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.heldPushesTrayItems(
+    heldGroups: persona.core.domain.tasks.HeldPushGroups,
+    heldFailed: Boolean,
+    heldLoading: Boolean,
+    p2Open: Boolean,
+    onToggleP2: () -> Unit,
+    host: AssistantTaskHost,
+    todos: List<Todo>,
+) {
+    if (heldFailed) item {
+        JRow(stringResource(R.string.chat_tray_held_load_failed), modifier = Modifier.testTag("assistant-held-error"))
+    }
+    if (heldGroups.total == 0 && !heldLoading) item {
+        JEmptyState(stringResource(R.string.chat_tray_held_empty), "", icon = PhIcons.BellSimple)
+    }
+    if (heldGroups.p1.isNotEmpty()) {
+        item { JSectionHeader(stringResource(R.string.chat_tray_held_p1, heldGroups.p1.size)) }
+        items(heldGroups.p1, key = { it.id }) { item ->
+            HeldPushRow(item, host, todos)
+        }
+    }
+    if (heldGroups.p2.isNotEmpty()) {
+        item(key = "held:p2-header") {
+            JCollapsibleSectionHeader(
+                title = stringResource(R.string.chat_tray_held_p2, heldGroups.p2.size),
+                open = p2Open,
+                onToggle = onToggleP2,
+                modifier = Modifier.testTag("assistant-held-p2-header"),
+                toggleTestTag = "assistant-held-p2-toggle",
+                iconTestTag = "assistant-held-p2-icon",
+            )
+        }
+        if (p2Open) items(heldGroups.p2, key = { it.id }) { item ->
+            HeldPushRow(item, host, todos)
         }
     }
 }
@@ -1137,7 +1201,7 @@ private fun trayPanelAction(
     heldLoading: Boolean,
     onDismissSeen: (() -> Unit)?,
 ): (@Composable RowScope.() -> Unit)? = when {
-    tray == AssistantTray.NeedsYou && (acceptBatch != null || approvals.isNotEmpty()) -> ({
+    tray == AssistantTray.NeedsYou && approvals.isNotEmpty() -> ({
         if (approvals.isNotEmpty()) {
             JButton(
                 stringResource(R.string.chat_tray_approve_all),
@@ -1148,6 +1212,8 @@ private fun trayPanelAction(
                 enabled = enabled && !busy,
             )
         }
+    })
+    tray == AssistantTray.Verify || tray == AssistantTray.Running || tray == AssistantTray.Parked || tray == AssistantTray.Finished -> ({
         if (acceptBatch != null) {
             AcceptAllVerificationsButton(
                 count = acceptBatch.count,
@@ -1155,16 +1221,7 @@ private fun trayPanelAction(
                 loading = acceptingVerifications,
                 onClick = { onAcceptAll(acceptBatch) },
             )
-            JButton(
-                stringResource(R.string.chat_tasks_dock_all, dockCount),
-                { host.sheet.value = TaskSheet.Board },
-                modifier = Modifier.testTag("assistant-task-board"),
-                kind = JButtonKind.Quiet,
-                size = JButtonSize.Small,
-            )
         }
-    })
-    tray == AssistantTray.Running || tray == AssistantTray.Parked || tray == AssistantTray.Finished -> ({
         if (tray == AssistantTray.Finished) onDismissSeen?.let { onDismiss ->
             JButton(
                 text = stringResource(R.string.chat_tray_finished_clear_seen),
@@ -1200,6 +1257,7 @@ private fun AssistantTrayEntries(
     showHeldEntry: Boolean,
     needsCount: Int,
     runningCount: Int,
+    verifyCount: Int,
     parkedCount: Int,
     finishedCount: Int,
     heldCount: Int,
@@ -1208,9 +1266,10 @@ private fun AssistantTrayEntries(
     // Content-width entries at the leading edge; overflowing trays or large fonts scroll with soft edge fades.
     AssistantTrayBar(Modifier.testTag("assistant-tray-bar")) {
         leading?.invoke()
-        // Parked and Finished are there while they have rows or their tray is open (an emptied tray stays reachable till it closes)
+        // Verify, Parked and Finished are there while they have rows or their tray is open (an emptied tray stays reachable till it closes)
         for (tray in AssistantTray.entries.filter {
             (it != AssistantTray.HeldPushes || showHeldEntry) &&
+                (it != AssistantTray.Verify || verifyCount > 0 || state.expanded == AssistantTray.Verify) &&
                 (it != AssistantTray.Parked || parkedCount > 0 || state.expanded == AssistantTray.Parked) &&
                 (it != AssistantTray.Finished || finishedCount > 0 || state.expanded == AssistantTray.Finished)
         }) key(tray) {
@@ -1222,6 +1281,7 @@ private fun AssistantTrayEntries(
             val count = when (tray) {
                 AssistantTray.NeedsYou -> needsCount
                 AssistantTray.Running -> runningCount
+                AssistantTray.Verify -> verifyCount
                 AssistantTray.Parked -> parkedCount
                 AssistantTray.Finished -> finishedCount
                 AssistantTray.HeldPushes -> heldCount
@@ -1229,6 +1289,7 @@ private fun AssistantTrayEntries(
             val hint = stringResource(when (tray) {
                 AssistantTray.NeedsYou -> if (count > 0) R.string.chat_tray_hint_needs else R.string.chat_tray_hint_needs_empty
                 AssistantTray.Running -> if (count > 0) R.string.chat_tray_hint_running else R.string.chat_tray_hint_running_empty
+                AssistantTray.Verify -> R.string.chat_tray_hint_verify
                 AssistantTray.Parked -> R.string.chat_tray_hint_parked
                 AssistantTray.Finished -> R.string.chat_tray_hint_finished
                 AssistantTray.HeldPushes -> R.string.chat_tray_hint_held
@@ -1236,6 +1297,7 @@ private fun AssistantTrayEntries(
             AssistantTrayEntry(stringResource(tray.label), count, when (tray) {
                 AssistantTray.NeedsYou -> AssistantTrayTone.Pending
                 AssistantTray.Running -> AssistantTrayTone.Progress
+                AssistantTray.Verify -> AssistantTrayTone.Verify
                 AssistantTray.Parked -> AssistantTrayTone.Parked
                 AssistantTray.Finished -> AssistantTrayTone.Finished
                 AssistantTray.HeldPushes -> AssistantTrayTone.Pending
@@ -1389,15 +1451,17 @@ internal fun TaskRouteChip(host: AssistantTaskHost, modifier: Modifier = Modifie
 private val AssistantTray.label get() = when (this) {
     AssistantTray.NeedsYou -> R.string.chat_tray_entry_needs_you
     AssistantTray.Running -> R.string.chat_tray_entry_running
+    AssistantTray.Verify -> R.string.chat_tray_entry_verify
     AssistantTray.Parked -> R.string.chat_tray_entry_parked
     AssistantTray.Finished -> R.string.chat_tray_entry_finished
     AssistantTray.HeldPushes -> R.string.chat_tray_held_entry
 }
 
-/** The test tag part: `assistant-entry-needs` / `assistant-tray-running` / `assistant-tray-parked` / `assistant-tray-finished`. */
+/** The test tag part: `assistant-entry-needs` / `assistant-tray-running` / `assistant-tray-verify` / `assistant-tray-parked` / `assistant-tray-finished`. */
 internal val AssistantTray.tag get() = when (this) {
     AssistantTray.NeedsYou -> "needs"
     AssistantTray.Running -> "running"
+    AssistantTray.Verify -> "verify"
     AssistantTray.Parked -> "parked"
     AssistantTray.Finished -> "finished"
     AssistantTray.HeldPushes -> "held-pushes"

@@ -39,7 +39,9 @@ class AssistantEntriesFixtureTest(private val name: String, private val fixture:
             now = Instant.parse(input.getValue("now").jsonPrimitive.content).toEpochMilli(),
         )
         val expectedParked = expected.optionalKeys("web_parked")
-        assertEquals(name, expected.keys("needs_you"), got.needsYou.map { it.key })
+        val expectedVerify = expected.optionalKeys("web_verify")
+        assertEquals(name, expected.keys("needs_you").filterNot { it in expectedVerify }, got.needsYou.map { it.key })
+        assertEquals(name, expectedVerify, got.verify.map { it.key })
         assertEquals(name, expected.keys("running").filterNot { it in expectedParked }, got.running.map { it.key })
         assertEquals(name, expectedParked, got.parked.map { it.key })
         assertEquals(name, expected.keys("shelved"), got.shelved.map { it.key })
@@ -65,7 +67,7 @@ class AssistantEntriesFixtureTest(private val name: String, private val fixture:
             if (name == "external_wait_without_background_keeps_clock") assertTrue(name, (row as RunningEntry.Task).waiting)
         }
         // one entry each, and no agent of a listed task on its own
-        val keys = got.needsYou.map { it.key } + got.running.map { it.key } + got.parked.map { it.key } + got.shelved.map { it.key } + got.finished.map { it.key }
+        val keys = got.needsYou.map { it.key } + got.verify.map { it.key } + got.running.map { it.key } + got.parked.map { it.key } + got.shelved.map { it.key } + got.finished.map { it.key }
         assertEquals(name, keys.size, keys.toSet().size)
         val taskAgents = todos.filter { !it.isDone && "task:${it.id}" in keys }
             .flatMap { t -> t.activeAgents.map { "agent:${it.machineId}/${it.sessionId}" } }.toSet()

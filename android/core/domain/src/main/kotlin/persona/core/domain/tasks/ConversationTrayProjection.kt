@@ -87,8 +87,8 @@ private fun NeedsYouEntry.rawTrayKey(): String = when (this) {
  * - Each server row is resolved against the local item with the same raw tray key across `running`, `shelved`,
  *   and `parked` (stripping any multi-hub `GroupKeys` machine namespace on standalone Agent rows so linked-group
  *   agents match hub `agent:<raw-machine>/<session>` keys; unknown keys are omitted until the local store receives them).
- * - Freshness rule 1: any row locally filed under `Needs you` (which includes `To verify` / `user_check`
- *   on Android) stays in `needsYou`, because a newly received card is fresher than an older tray snapshot.
+ * - Freshness rule 1: any row locally filed under `Needs you` or `To verify` stays there,
+ *   because a newly received card or verification is fresher than an older tray snapshot.
  * - Freshness rule 2: any row locally in `entries.running` that the hub tray does not list stays
  *   appended at the foot (e.g., an answered card just moved to In progress before the next `assistant_tray`
  *   event arrives, or a supervisor-review row kept in Android's In progress tray).
@@ -105,7 +105,10 @@ fun withTrayRunning(
     for (item in entries.shelved) items.putIfAbsent(item.rawTrayKey(), item)
     for (item in entries.parked) items.putIfAbsent(item.rawTrayKey(), item)
 
-    val owners = entries.needsYou.mapTo(HashSet()) { it.rawTrayKey() }
+    val owners = HashSet<String>(entries.needsYou.size + entries.verify.size).apply {
+        for (item in entries.needsYou) add(item.rawTrayKey())
+        for (item in entries.verify) add(item.rawTrayKey())
+    }
     val listed = HashSet<String>()
     for (row in hub.rows.orEmpty()) listed += row.key.raw
     for (row in hub.shelved.orEmpty()) listed += row.key.raw

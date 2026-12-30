@@ -140,15 +140,19 @@ class AssistantSharedAgentShotsTest {
         badge("needs", 1); badge("running", 2)
         rule.onNodeWithTag("assistant-needs-task-cache").assertIsDisplayed()
         rule.onNodeWithTag("assistant-needs-task-release").assertDoesNotExist()
-        // Its own review still needs the owner, with no duplicate Agent approval.
+        // Its own decision still needs the owner, with no duplicate Agent approval.
         sessions = listOf(shared)
-        api.rows = todos.map { if (it.id == "tests") it.copy(supervision = Supervision(state = "user_check")) else it }
+        api.rows = todos.map { if (it.id == "tests") it.copy(supervision = Supervision(state = "needs_user")) else it }
         tasks.reloadTodos(); settle()
         badge("needs", 2); badge("running", 1)
         rule.onNodeWithTag("assistant-review-todo:tests").assertIsDisplayed()
         rule.onAllNodesWithTag("assistant-decision-permission").assertCountEquals(1)
         rule.onNodeWithTag("assistant-approve-all").performClick(); settle()
         assertEquals(listOf(request.id), approved)
+        // A plain user_check verification routes to To verify instead of inflating Needs you.
+        api.rows = todos.map { if (it.id == "tests") it.copy(supervision = Supervision(state = "user_check")) else it }
+        tasks.reloadTodos(); settle()
+        badge("needs", 1); badge("verify", 1); badge("running", 1)
         // An idle Agent of its own makes the other task Stopped, rather than blocked by the shared request.
         val idle = Session("box", "idle", state = "idle", status = "idle")
         sessions = listOf(shared, idle)

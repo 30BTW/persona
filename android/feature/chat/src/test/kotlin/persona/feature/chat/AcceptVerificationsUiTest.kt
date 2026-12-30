@@ -222,7 +222,7 @@ class AcceptVerificationsUiTest {
                             Spacer(Modifier.weight(1f))
                             AssistantTrays(
                                 host = host,
-                                state = remember { AssistantTrayState().apply { expanded = AssistantTray.NeedsYou } },
+                                state = remember { AssistantTrayState().apply { expanded = AssistantTray.Verify } },
                                 requests = emptyList(),
                                 inbox = emptyList(),
                                 maximumHeight = { AssistantTrayTokens.maximumHeight },
@@ -281,7 +281,9 @@ class AcceptVerificationsUiTest {
         )
         mountTray(fixture, conversation = "main")
 
-        // Count reflects only the 2 plain verifications, excluding the decision task.
+        // Count reflects only the 2 plain verifications in To verify, while the decision task stays in Needs you.
+        rule.onNodeWithTag("assistant-entry-needs").assertIsDisplayed()
+        rule.onNodeWithTag("assistant-entry-verify").assertIsDisplayed()
         rule.onNodeWithTag("assistant-accept-all-verifications").assertIsDisplayed()
         rule.onNodeWithText("Accept all 2").assertIsDisplayed()
         rule.onNodeWithTag("assistant-task-board").assertIsDisplayed()

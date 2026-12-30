@@ -2,6 +2,7 @@
 <resources>
     <string name="chat_tray_entry_needs_you">Needs you</string>
     <string name="chat_tray_entry_running">In progress</string>
+    <string name="chat_tray_entry_verify">To verify</string>
     <string name="chat_tray_entry_finished">Finished</string>
     <plurals name="chat_tray_items">
         <item quantity="one">%1$d item</item>
@@ -105,6 +106,7 @@
     <string name="chat_tray_plan_status_failed">Failed</string>
     <string name="chat_tray_entry_parked">Parked</string>
     <string name="chat_tray_parked_empty">No tasks parked</string>
+    <string name="chat_tray_verify_empty">Nothing waiting for your verification</string>
     <string name="chat_tray_not_started">Not started · %1$d</string>
     <plurals name="chat_tray_parked_subtasks">
         <item quantity="one">%1$d subtask</item>
@@ -166,6 +168,7 @@
     <string name="chat_tray_hint_needs_empty">Nothing waiting for your answer right now</string>
     <string name="chat_tray_hint_running">Agents and tasks currently working — tap to view progress</string>
     <string name="chat_tray_hint_running_empty">Nothing in progress right now</string>
+    <string name="chat_tray_hint_verify">Completed work waiting for your check — tap to review</string>
     <string name="chat_tray_hint_parked">Paused tasks waiting for a later step — tap to view</string>
     <string name="chat_tray_hint_finished">Recently completed work — tap to view</string>
     <string name="chat_tray_hint_held">P1 and P2 pushes held while push grading is on — tap to view</string>
