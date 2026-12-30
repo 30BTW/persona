@@ -2,12 +2,24 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+async function reserveLoopbackPort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  return String(port);
+}
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const native = '../entry/src/ohosTest/ets/';
@@ -168,6 +180,7 @@ test('the macOS harness never invokes named -stop when emulator launch fails bef
   writeFileSync(fakeEmu, `#!/bin/bash\nprintf "%s\\n" "$*" >> "${logFile}"\nexit 1\n`);
   chmodSync(fakeEmu, 0o755);
 
+  const mockHubPort = await reserveLoopbackPort();
   const scriptPath = fileURLToPath(new URL('../scripts/run_mock_hub_ui_test.sh', import.meta.url));
   const child = spawn('/bin/bash', [scriptPath], {
     env: {
@@ -181,7 +194,7 @@ test('the macOS harness never invokes named -stop when emulator launch fails bef
       IMAGE_ROOT: imageRoot,
       DEVICE_NAME: 'FakePhone',
       HAP_ROOT: hapRoot,
-      MOCK_HUB_PORT: '18099',
+      MOCK_HUB_PORT: mockHubPort,
       HDC_PORT: '15999'
     },
     stdio: ['ignore', 'pipe', 'pipe']

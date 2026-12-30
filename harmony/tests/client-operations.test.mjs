@@ -2786,10 +2786,11 @@ test('the sidebar move button saves unavailable page slots within the navigation
     assert.deepEqual(model.sidebarEnabled(), ['settings', 'p:notes/index']);
     assert.deepEqual(model.sidebarOmitted(), []);
 
-    // Toggle extension page off via v2 disable_page PATCH
+    // Toggle extension page off via v2 disable_page PATCH + N-1 v1 omit_page mirror
     editor.toggleVisibility('p:notes/index', false);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(model.sidebarEnabled(), ['settings']);
+    assert.deepEqual(model.sidebarOmitted(), ['p:notes/index']);
 
     // Reset visibility writes PUT { sidebar_enabled: [], sidebar_omitted: [] }
     editor.restore();
@@ -2802,6 +2803,7 @@ test('the sidebar move button saves unavailable page slots within the navigation
       ['/api/v1/navigation', 'PATCH', { op: 'enable_page', page: 'p:notes/index' }],
       ['/api/v1/navigation', 'PATCH', { op: 'restore_page', page: 'p:notes/index' }],
       ['/api/v1/navigation', 'PATCH', { op: 'disable_page', page: 'p:notes/index' }],
+      ['/api/v1/navigation', 'PATCH', { op: 'omit_page', page: 'p:notes/index' }],
       ['/api/v1/navigation', 'PUT', { sidebar_enabled: [], sidebar_omitted: [] }]
     ]);
   });
