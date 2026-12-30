@@ -174,7 +174,7 @@ struct DuoLeadingIconRail: View {
 
     private func isSelected(_ place: SidebarRailPlace) -> Bool {
         switch place {
-        case .main: state.atRoot
+        case .main: state.atRoot && model.assistantMain != nil && model.assistantCurrent == model.assistantMain
         case .inbox: state.shownPlace == .inbox
         case .todos: state.shownPlace == .todos
         case .knowledge: state.shownPlace == .knowledge
@@ -200,7 +200,7 @@ struct DuoLeadingIconRail: View {
     private func pick(_ place: SidebarRailPlace) {
         switch place {
         case .main:
-            if let main = model.assistantMain { model.assistantCurrent = main }
+            if let main = model.assistantMain { model.pickAssistantConversation(main) }
             router?.show(.conversation)
         case .inbox: router?.show(.inbox)
         case .todos: router?.show(.todos)

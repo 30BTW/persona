@@ -272,7 +272,8 @@ final class DemoModeTests: XCTestCase {
         see(app.buttons["assistant-drawer-close"], "the drawer's close card").tapCenter()
         sleep(1)
         see(app.buttons["shell-assistant"], "the avatar").tapCenter()
-        see(app.buttons["详细信息"], "详细信息").tap()
+        let details = UIDevice.current.userInterfaceIdiom == .phone ? "运行记录与详细信息" : "详细信息" // i18n-ignore: Main Chat menu
+        see(app.buttons[details], details).tap()
         let routines = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "定时任务")).firstMatch
         for _ in 0..<4 where !(routines.exists && routines.isHittable) { app.swipeUp() }
         see(routines, "定时任务").tap()

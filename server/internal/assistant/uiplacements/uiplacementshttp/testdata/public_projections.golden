@@ -1,4 +1,4 @@
-recommendation 7ce5986506baf8ad05e2445c3cea6ce49dc4a75496d707f10d4a13e14585620a
+recommendation 15965f873e2cb40e0e471143f440ce10aaf0b91bccb1eaad329246965d0de9a9
 global 468e09772d1d34733c7f41f73dd36d4c7042f57c99ff7cc35a76fb3b6d830931
 compact 472aa33043525f8428444ef9373e807e7bb03e62de51d5730328913483ff999b
 regular 5634b7673347dc9c65d16e69107eeaa21c93a8be030a0acace95ce11497195a2
@@ -138,8 +138,8 @@ web:regular core/knowledge.toolbar core/knowledge.search=hidden core/knowledge.f
 web:regular core/execution.pool-studio-actions core/execution.pool-usage=hidden core/execution.pool-definitions=hidden core/execution.topology-zones=hidden
 web:regular core/devices.screen-sharing-toolbar core/devices.screen-share-mode=hidden
 web:regular core/shell.desktop-and-spatial-chrome core/shell.desktop-search=hidden core/shell.split-stage-presets=hidden
-ios:compact cc01d51b57c057449d1d1eb62b1abfe4712bbc260a9f4e9a0f005c343c8e1227
-ios:compact core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.find=hidden core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more core/conversation.context-details=hidden
+ios:compact ab30c3c1ba8f640f5558703c4f9094d5b28dfc47b29d284c26176388a48ed2fe
+ios:compact core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.find=hidden core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more core/conversation.context-details=hidden core/conversation.run-history=hidden
 ios:compact core/conversation.header-actions core/conversation.screen=hidden
 ios:compact core/conversation.header-overflow core/conversation.panel-remove-task=hidden core/conversation.botmux-display-mode=hidden
 ios:compact core/conversation.chrome core/conversation.goal-bar=hidden

@@ -384,7 +384,7 @@ struct UnifiedSidebarColumn<Agents: View>: View {
     }
 
     private func open(_ key: SessionKey) {
-        model.assistantCurrent = key
+        model.pickAssistantConversation(key)
         show(.conversation)
     }
 

@@ -333,7 +333,7 @@ func TestPublicRecommendationPreservesNativeHeaderDefaults(t *testing.T) {
 			core/conversation.session-overview=pinned core/conversation.files=more core/conversation.new-chat=pinned
 			core/conversation.share=more core/conversation.find=hidden core/conversation.knowledge=more
 			core/conversation.rename=more core/conversation.terminal=more
-			core/conversation.context-details=hidden`},
+			core/conversation.context-details=hidden core/conversation.run-history=hidden`},
 		{"ios:regular", `
 			core/conversation.session-overview=pinned core/conversation.files=more core/conversation.share=more
 			core/conversation.find=hidden core/conversation.knowledge=more core/conversation.rename=more

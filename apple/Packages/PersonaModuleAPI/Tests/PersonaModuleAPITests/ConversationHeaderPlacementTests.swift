@@ -40,10 +40,11 @@ struct ConversationHeaderPlacementTests {
         let small: [Action: UIPlacementVisibility] = [
             .overview: .pinned, .files: .more, .share: .more, .newChat: .pinned,
             .knowledge: .more, .rename: .more, .terminal: .more,
-            .find: .hidden, .contextDetails: .hidden,
+            .find: .hidden, .contextDetails: .hidden, .runHistory: .hidden,
         ]
         var wide = small
         wide[.newChat] = nil
+        wide[.runHistory] = nil
         let expected: [AppleUIPlacementScope: [Action: UIPlacementVisibility]] = [
             .iPhone: small, .iPad: wide, .mac: [.terminal: .pinned],
         ]

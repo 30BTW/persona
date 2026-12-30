@@ -120,7 +120,8 @@ final class AssistantTopBarTests: XCTestCase {
                       "the main conversation did not open:\n\(app.debugDescription)")
         shot(app, "chat")
         avatar(app).tap()
-        for item in ["知识库", "详细信息"] {
+        let details = "运行记录与详细信息" // i18n-ignore: Main Chat menu label
+        for item in ["知识库", details] {
             XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 3), "no \(item) in the avatar's menu:\n\(app.debugDescription)")
         }
         XCTAssertFalse(app.buttons["回到主对话"].exists, "already on the main conversation")
@@ -135,10 +136,10 @@ final class AssistantTopBarTests: XCTestCase {
         copied(app, "已拷贝对话信息")
 
         avatar(app).tap()
-        app.buttons["详细信息"].tap()
+        app.buttons[details].tap()
         XCTAssertTrue(app.buttons["assistant-profile-avatar"].firstMatch.waitForExistence(timeout: 5),
                       "Details did not open the profile:\n\(app.debugDescription)")
-        backToMain(app, from: "详细信息")
+        backToMain(app, from: details)
         avatar(app).tap()
         app.buttons["知识库"].tap()
         XCTAssertTrue(app.navigationBars["知识库"].waitForExistence(timeout: 5), "知识库 did not open:\n\(app.debugDescription)")

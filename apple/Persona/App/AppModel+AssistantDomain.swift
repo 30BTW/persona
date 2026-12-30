@@ -178,8 +178,27 @@ extension AppModel {
         AssistantDomainStore.followingMainRoute(current: current, previous: previous, updated: updated, mainID: mainID)
     }
 
-    func openAssistantConversation(_ key: SessionKey, manager: String? = nil) {
-        assistantDomain.openAssistantConversation(key, manager: manager, in: self)
+    enum ConversationOrigin { case standard, runHistory }
+
+    func openAssistantConversation(_ key: SessionKey, manager: String? = nil, origin: ConversationOrigin = .standard) {
+        assistantDomain.openAssistantConversation(key, manager: manager, origin: origin, in: self)
+    }
+
+    /// Explicit conversation picks can return to the live end even when the root view stays mounted.
+    /// A search result supplies its own message jump before calling the same sidebar closure.
+    func pickAssistantConversation(_ key: SessionKey) {
+        let returning = key == assistantMain && (assistantRunVisit != nil || assistantCurrent == key)
+        if returning { assistantRunVisit = nil }
+        assistantCurrent = key
+        if returning, messageJump?.key != key || messageJump?.item == nil {
+            messageJump = .latest(in: key)
+        }
+    }
+
+    func dismissAssistantRun(_ key: SessionKey) {
+        guard assistantRunVisit == key, assistantCurrent == key, let main = assistantMain else { return }
+        pickAssistantConversation(main)
+        assistantReveal += 1
     }
 
     func askPersona(_ text: String) async {

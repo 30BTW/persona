@@ -943,6 +943,8 @@ final class AppModel {
     /// The Persona page's one start at a time, typed or for a call (#31254 review B1, `AssistantStarts`).
     let assistantStarts = AssistantStarts()
     @ObservationIgnored var currentStore: SessionKey?
+    /// A visit from Run History belongs only to this selection, even when a later link opens the same chat.
+    var assistantRunVisit: SessionKey?
     var assistantCurrent: SessionKey? {
         get {
             access(keyPath: \.assistantCurrent)
@@ -951,6 +953,10 @@ final class AppModel {
         set {
             let old = currentStore
             currentStore = newValue
+            if newValue != old {
+                assistantRunVisit = nil
+                if let jump = messageJump, jump.item == nil, jump.key != newValue { messageJump = nil }
+            }
             if let old, newValue != old { releaseUnheldDetail(old) }
             if newValue != old, let k = newValue {
                 SDKOperations.chatSwitchBegan(k, kind: "assistant")

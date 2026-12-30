@@ -162,7 +162,7 @@ struct ShellView: View {
                          open: { key in
                              // Under the open drawer: no slide; the page switches, then closes the drawer (AssistantView).
                              shell.select(0, animated: false)
-                             model.assistantCurrent = key
+                             model.pickAssistantConversation(key)
                              model.assistantReveal += 1
                              closeIfLeftOpen()
                          },

@@ -667,9 +667,14 @@ final class DirectionScreensUITests: XCTestCase {
         let drawerGone = off == "manager" && !app.buttons["sidebar-main"].firstMatch.isHittable
         if !drawerGone { dismissMenu() }
         let lead = off == "manager" ? nil : chat("Persona 产品")
+        let profileTitle: String
         if let lead, lead.exists {
+            profileTitle = word("Details", "详细信息", "詳細")
             lead.tap()
         } else {
+            profileTitle = UIDevice.current.userInterfaceIdiom == .phone
+                ? word("Run History & Details", "运行记录与详细信息", "実行履歴と詳細")
+                : word("Details", "详细信息", "詳細")
             // No lead here (no directions, another manager's page): the main chat. On manager m-3fa21c's page a long press on
             // Main Chat opens no menu and can open the chat itself, the drawer gone: it is then what is in front.
             let main = app.buttons["sidebar-main"].firstMatch
@@ -684,7 +689,7 @@ final class DirectionScreensUITests: XCTestCase {
         openTitleMenu()
         sleep(1)
         // An item only the menu has (an iPad's sidebar has a Knowledge row of its own).
-        XCTAssertTrue(app.buttons[word("Details", "详细信息", "詳細")].firstMatch.waitForExistence(timeout: 5),
+        XCTAssertTrue(app.buttons[profileTitle].firstMatch.waitForExistence(timeout: 5),
                       "the title menu did not open:\n\(app.debugDescription)")
         shot("off-title-menu-\(off)")
         dismissMenu()

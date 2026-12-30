@@ -101,7 +101,7 @@ func chatRegionDecls() []regionDecl {
 					ConversationOverview, ConversationNewChat, ConversationShare,
 					ConversationFiles, "core/conversation.rename", ConversationTerminal,
 					"core/conversation.knowledge", ConversationFind,
-					"core/conversation.context-details",
+					"core/conversation.context-details", "core/conversation.run-history",
 				},
 				"ios:regular": {
 					ConversationOverview, ConversationShare, ConversationFiles,
@@ -147,6 +147,7 @@ func chatRegionDecls() []regionDecl {
 					recAt("android:regular", hidden, "android").
 					hostPreAdoption("android", more),
 				hostedEntry("core/conversation.knowledge", more, "web", "android", "ios"),
+				scopedOnlyEntry("core/conversation.run-history", "ios:compact", hidden, "ios"),
 				hostedEntry("core/conversation.ask-on-side", more, "web", "harmony"),
 				hostedEntry("core/conversation.rename", more, "web", "android", "ios"),
 				webEntry("core/conversation.auto-rename", hidden),

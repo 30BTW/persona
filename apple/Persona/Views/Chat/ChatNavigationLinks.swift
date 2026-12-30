@@ -737,6 +737,7 @@ extension ChatView {
     /// A hub link asked for one of this chat's messages (AppModel.messageJump): the entry target from now; taken once.
     func takeMessageJump() -> Bool {
         guard let j = model.messageJump, j.key == key else { return false }
+        if j.item == nil, style != .assistant || backgroundActivity { return false }
         model.messageJump = nil
         #if os(iOS)
         directionLinkRequest = nil
@@ -770,7 +771,11 @@ extension ChatView {
             entry = .card(card)
             return true
         }
-        entry = .message(j.item)
+        if let item = j.item {
+            entry = .message(item)
+        } else {
+            jumpToEnd()
+        }
         return true
     }
 

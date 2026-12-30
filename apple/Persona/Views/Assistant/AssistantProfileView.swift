@@ -989,7 +989,7 @@ struct AssistantRunRow: View {
         }
         if let target {
             Button {
-                model.openAssistantConversation(model.inHub(target.key))
+                model.openAssistantConversation(model.inHub(target.key), origin: .runHistory)
             } label: { row }
             .buttonStyle(.plain)
             .accessibilityHint(target.isSource ? String(localized: "Opens the original chat [Schedule Phase]") : String(localized: "Opens this run's chat"))
@@ -1023,7 +1023,7 @@ struct AssistantRunRow: View {
         }
         if let target {
             Button {
-                model.openAssistantConversation(model.inHub(target.key))
+                model.openAssistantConversation(model.inHub(target.key), origin: .runHistory)
             } label: { content }
             .accessibilityHint(target.isSource ? String(localized: "Opens the original chat [Schedule Phase]") : String(localized: "Opens this run's chat"))
             .accessibilityIdentifier("assistant-run-\(run.id)")

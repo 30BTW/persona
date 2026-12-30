@@ -73,6 +73,15 @@ public struct AppleShellPlacements: Equatable, Sendable {
         headerVisibility(.knowledge) != .hidden
     }
 
+    /// The existing Details page includes recent runs even on hubs without a shortcut placement.
+    /// Keep its plain title when the shortcut has its own row or the user chose to hide it.
+    public var namesRunHistoryInDetails: Bool {
+        guard scope == .iPhone else { return false }
+        let id = ConversationHeaderPlacement.runHistory.id
+        guard let entry = header?.entries.first(where: { $0.id == id }) else { return true }
+        return entry.visibility == .hidden && entry.deviceVisibility == nil && entry.source != .override
+    }
+
     public var showsShareInMenu: Bool {
         headerVisibility(.share) != .hidden
     }
@@ -108,7 +117,7 @@ public struct AppleShellPlacements: Equatable, Sendable {
                 case .files: canFiles
                 case .rename: canRename
                 case .terminal: canTerminal
-                case .overview, .newChat, .share, .knowledge, .find, .contextDetails: false
+                case .overview, .newChat, .share, .knowledge, .find, .contextDetails, .runHistory: false
                 }
             }
     }

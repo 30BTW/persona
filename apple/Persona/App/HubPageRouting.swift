@@ -4,7 +4,9 @@ import SwiftUI
 /// A message to land on once its chat is open (a hub link's `?at=`, #2696): taken by that chat's view.
 struct MessageJump: Equatable {
     var key: SessionKey
-    var item: String
+    /// A nil item requests the live end, overriding a saved reading position once.
+    var item: String?
+    static func latest(in key: SessionKey) -> Self { Self(key: key, item: nil) }
     var id = UUID() // the same message linked twice still moves there again
     /// A task's card in the assistant's pager whose View in Chat opened this chat (#12625): `item` is found from it once the
     /// chat's items are in (`CardSource.source`), the message that asked or, without a tool use id, the newest question.

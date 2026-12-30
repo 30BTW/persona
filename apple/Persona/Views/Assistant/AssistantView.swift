@@ -223,11 +223,11 @@ struct AssistantView: View {
         let places = column && padPlaces
         return AssistantSidebar(current: pending == nil ? current : nil,
                                 open: { key in
-                                    model.assistantCurrent = key
+                                    model.pickAssistantConversation(key)
                                     pending = nil
                                     drawer.close()
                                     // The conversation, not the page pushed over it (the same one open: no change to see).
-                                    if places { leavePlace() }
+                                    if places || !atRoot { leavePlace() }
                                 },
                                 openDirectionAgent: { openSidebarDirectionAgent($0) },
                                 newConversation: { newConversation(); drawer.close(); if places { leavePlace() } },
@@ -495,7 +495,8 @@ struct AssistantView: View {
                             // space's past ones (#4329); elsewhere the assistant's.
                             newConversation: shell?.phoneChats == true ? newConversation : newFromTopBar,
                             openKnowledge: { if placesByValue { show(.knowledge) } else { showKnowledge = true } },
-                            openProfile: { if placesByValue { show(.profile) } else { navPath.wrappedValue.append(AssistantProfileRootRoute()) } })
+                            openProfile: { if placesByValue { show(.profile) } else { navPath.wrappedValue.append(AssistantProfileRootRoute()) } },
+                            openRunHistory: { navPath.wrappedValue.append(AssistantProfileRoute.runs) })
             .modifier(BesideStatusBar())
             #if os(iOS)
             .liftBlur(host: liftHost)
@@ -1079,7 +1080,9 @@ struct AssistantView: View {
         if !leaving { foldNav?.clearAssistant(tree: builtTree, shown: shownTree) }
         #if os(iOS)
         if embedded, let unified {
-            unified.select(.conversation, path: navPath, contentChanged: unified.atRoot)
+            // A run picked from a different root must not restore a detail over the newly opened chat.
+            unified.select(.conversation, path: navPath, contentChanged: unified.atRoot,
+                           fresh: model.assistantRunVisit != nil)
             return
         }
         #endif

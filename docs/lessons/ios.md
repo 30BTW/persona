@@ -2,6 +2,13 @@
 
 Pitfalls, odd behavior and the decisions made at the time (formerly "Lessons" in `CLAUDE.md`; index in `docs/lessons/README.md`). Add new lessons to the relevant section, or create one if none fits.
 
+## Run History and Main Chat selection (#49815)
+
+The Assistant tab stays selected for every run conversation. Its selection alone cannot drive the drawer’s
+Main Chat highlight. Compare the full session key and test the displayed conversation with the chat probe.
+Reselecting the same key leaves the transcript mounted, so returning to the newest message needs a one-shot
+scroll request. Keep a search result’s explicit message target when it uses the same sidebar callback.
+
 ## What a switch between the shell's pages redraws, and what a UI test adds to it (#5438)
 
 Both pages stay built, so a switch should only move them. Measured with `-perfCounts YES`, one switch ran the composer

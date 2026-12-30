@@ -817,13 +817,15 @@ final class AssistantDomainStore {
         }
     }
 
-    func openAssistantConversation(_ key: SessionKey, manager: String? = nil, in model: AppModel) {
+    func openAssistantConversation(_ key: SessionKey, manager: String? = nil,
+                                   origin: AppModel.ConversationOrigin = .standard, in model: AppModel) {
         guard !model.isDeletedConversation(key) else { return }
         if let manager, !manager.isEmpty { assistantItemManagers[key] = manager }
         model.shellSettings = false
         model.selectedTab = .assistant
         model.selectHub(key.group)
         model.assistantCurrent = key
+        model.assistantRunVisit = origin == .runHistory ? key : nil
         assistantReveal += 1
     }
 
@@ -1200,6 +1202,7 @@ final class AssistantDomainStore {
             if model.usesPhoneChats { model.phoneChats.resume(model.phoneChatScope, in: model) }
             #endif
             if !model.usesPhoneChats, let a = model.assistantCurrent, let s = model.session(a), s.assistant, !s.inSpace, !model.assistantShows(s.manager) { model.assistantCurrent = model.assistantMain }
+            model.assistantRunVisit = nil
             assistantSwitches += 1
             model.releaseAllSeen(keeping: model.shownThisVisit)
             SavedPromptStore.shared.forget()

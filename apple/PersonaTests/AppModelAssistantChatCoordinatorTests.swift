@@ -21,6 +21,83 @@ struct AppModelAssistantChatCoordinatorTests {
 
     // MARK: - AssistantDomainStore
 
+    private func runModel() throws -> AppModel {
+        let model = makeModel()
+        let json = """
+        {"machine_id":"default","main_machine_id":"home","main":"main","launcher":"claude","cwd":"","conversations":[]}
+        """
+        model.assistantConfig = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(json.utf8))
+        model.assistantCurrent = model.assistantMain
+        return model
+    }
+
+    @Test func runBackUsesTheConfirmedMainRouteAndKeepsBothDrafts() throws {
+        let model = try runModel()
+        let main = SessionKey(machineID: "home", sessionID: "main")
+        let report = SessionKey(machineID: "worker", sessionID: "report")
+        model.setDraft("unfinished question", for: main)
+        model.openAssistantConversation(report, origin: .runHistory)
+        #expect(model.assistantCurrent == report)
+        #expect(model.assistantRunVisit == report)
+        #expect(model.draftState(report).isEmpty)
+        model.setDraft("note for this run", for: report)
+
+        let reveal = model.assistantReveal
+        model.dismissAssistantRun(report)
+        #expect(model.assistantCurrent == main)
+        #expect(model.assistantRunVisit == nil)
+        #expect(model.assistantReveal == reveal + 1)
+        #expect(model.messageJump?.key == main)
+        #expect(model.messageJump?.item == nil)
+        #expect(model.draftState(main).text == "unfinished question")
+        #expect(model.draftState(report).text == "note for this run")
+
+        model.dismissAssistantRun(report)
+        #expect(model.assistantReveal == reveal + 1)
+        model.openAssistantConversation(report)
+        #expect(model.messageJump == nil)
+        #expect(model.assistantRunVisit == nil)
+        model.dismissAssistantRun(report)
+        #expect(model.assistantCurrent == report)
+    }
+
+    @Test func reselectingMainAfterASourceLinkRequestsLatestButPreservesExplicitMessageLinks() throws {
+        let model = try runModel()
+        let main = try #require(model.assistantMain)
+        model.openAssistantConversation(main, origin: .runHistory)
+        #expect(model.assistantRunVisit == main)
+        #expect(model.messageJump == nil)
+        model.pickAssistantConversation(main)
+        let first = try #require(model.messageJump)
+        #expect(first.key == main && first.item == nil)
+        #expect(model.assistantRunVisit == nil)
+        model.pickAssistantConversation(main)
+        #expect(model.messageJump?.id != first.id)
+        let exact = MessageJump(key: main, item: "match")
+        model.messageJump = exact
+        model.pickAssistantConversation(main)
+        #expect(model.messageJump == exact)
+    }
+
+    @Test func leavingARunForAnotherChatDoesNotRedirectNormalNavigation() throws {
+        let model = try runModel()
+        let main = try #require(model.assistantMain)
+        let report = SessionKey(machineID: "home", sessionID: "report")
+        let other = SessionKey(machineID: "home", sessionID: "other")
+        model.openAssistantConversation(report, origin: .runHistory)
+        model.pickAssistantConversation(other)
+        model.dismissAssistantRun(report)
+        #expect(model.assistantCurrent == other)
+        #expect(model.assistantRunVisit == nil)
+        model.pickAssistantConversation(main)
+        #expect(model.messageJump == nil)
+        model.openAssistantConversation(report, origin: .runHistory)
+        model.messageJump = MessageJump(key: report, item: "history")
+        model.openAssistantConversation(report)
+        #expect(model.assistantRunVisit == nil)
+        #expect(model.messageJump?.item == "history")
+    }
+
     @Test func assistantConfigSyncsNarrowObservablePropertiesAndAppModelForwards() throws {
         let model = makeModel()
         let json = """

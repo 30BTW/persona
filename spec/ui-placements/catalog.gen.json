@@ -159,7 +159,8 @@
               "core/conversation.terminal",
               "core/conversation.knowledge",
               "core/conversation.find",
-              "core/conversation.context-details"
+              "core/conversation.context-details",
+              "core/conversation.run-history"
             ]
           },
           "recommended": {
@@ -173,6 +174,7 @@
               "core/conversation.find",
               "core/conversation.context-details",
               "core/conversation.knowledge",
+              "core/conversation.run-history",
               "core/conversation.rename",
               "core/conversation.terminal"
             ]
@@ -843,6 +845,19 @@
               },
               "recommended": {
                 "visibility": "more"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/conversation.run-history",
+          "scopes": {
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }

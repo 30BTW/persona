@@ -586,6 +586,7 @@ struct LayoutPlacementRow: View {
     }
 
     private func allows(_ visibility: UIPlacementVisibility) -> Bool {
+        if id == ConversationHeaderPlacement.runHistory.id { return visibility == .hidden || visibility == .more }
         if let nativePosition {
             return visibility == .hidden || visibility == nativePosition
         }
@@ -729,6 +730,7 @@ extension ConversationHeaderPlacement {
         case .terminal: "Terminal Shortcut"
         case .find: "Find in Chat"
         case .contextDetails: "Context Details [Context Inspector]"
+        case .runHistory: "Run History"
         }
     }
 }

@@ -580,7 +580,7 @@
       "binding": {
         "apple/Persona/Views/Assistant/AssistantTopBar.swift": {
           "containers": ["bar", "body", "classicBar", "phoneChatRow", "shellBar", "shellRow"],
-          "builders": ["menuItems", "sessionActions", "phoneChatActions", "availableSessionActions"],
+          "builders": ["menuItems", "sessionActions", "phoneChatActions", "availableSessionActions", "runBack"],
           "bindings": ["knowledgeShortcut", "menu", "namePill", "newChatShortcut", "sidebarFace", "moshiCenter", "moshiTrailing", "MoshiTopBarDrawerFace", "AssistantTopBarMenuView", "sessionAction", "copySessionIDMenuItem", "PhoneHeaderVisibility"]
         },
         "apple/Persona/Views/Chat/ChatView.swift": {

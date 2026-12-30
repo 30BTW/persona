@@ -54,6 +54,7 @@ public enum UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id: "core/conversation.knowledge", visibility: .more),
                     UIPlacementReleasedEntry(id: "core/conversation.find", visibility: .more),
                     UIPlacementReleasedEntry(id: "core/conversation.context-details", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/conversation.run-history", visibility: .hidden),
                 ]
             ),
             "ios:regular": UIPlacementReleasedRegion(
