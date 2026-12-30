@@ -35,7 +35,9 @@ function properties(selector: string) {
 }
 
 it("keeps Inter variants out of code and preserves tabular digits", () => {
+  expect(properties("html")).toMatchObject({ "text-autospace": "normal" });
   expect(properties("body")).toMatchObject({
+    "text-autospace": "normal",
     "font-optical-sizing": "auto",
     "font-kerning": "normal",
     "font-synthesis": "style",
@@ -45,15 +47,81 @@ it("keeps Inter variants out of code and preserves tabular digits", () => {
   expect(properties("body")["text-rendering"]).toBeUndefined();
   for (const selector of mono) {
     expect(properties(selector)["font-feature-settings"]).toBe('"liga" 0, "calt" 0');
+    expect(properties(selector)["text-autospace"]).toBe("no-autospace");
   }
   for (const selector of ["code", "pre", "kbd", "samp"]) {
     expect(properties(selector)["line-break"]).toBe("auto");
   }
   expect(properties(".state-tally > span")["font-variant-numeric"]).toBe("tabular-nums");
+  // Global html/body autospace covers all locales and chrome without redundant :lang(zh) rules.
+  const autospaceSelectors: string[] = [];
+  css.walkDecls("text-autospace", decl => {
+    if (decl.parent?.type === "rule") autospaceSelectors.push(decl.parent.selector);
+  });
+  expect(autospaceSelectors.every(s => !s.includes(":lang(zh)"))).toBe(true);
+});
+
+it("scopes antialiased smoothing to dark mode and balances light prose weight", () => {
+  expect(properties("body")).toMatchObject({
+    "-webkit-font-smoothing": "auto",
+    "-moz-osx-font-smoothing": "auto",
+  });
+  for (const selector of [".dark", ".dark body"]) {
+    expect(properties(selector)).toMatchObject({
+      "-webkit-font-smoothing": "antialiased",
+      "-moz-osx-font-smoothing": "grayscale",
+    });
+  }
+  expect(properties(".prose-j")["font-weight"]).toBe("450");
+  expect(properties(".dark .prose-j")["font-weight"]).toBe("400");
+});
+
+it("uses integer @theme font-size tokens with paired integer line heights and tuned tracking", () => {
+  const tokens: Record<string, string> = {};
+  css.walkAtRules("theme", atRule => {
+    atRule.walkDecls(decl => {
+      if (decl.prop.startsWith("--text-")) tokens[decl.prop] = decl.value;
+    });
+  });
+  const sizeEntries = Object.entries(tokens).filter(([prop]) => !prop.includes("--", 2));
+  expect(sizeEntries.length).toBeGreaterThanOrEqual(5);
+  for (const [prop, value] of sizeEntries) {
+    // Reject fractional px tokens such as 14.5px / 12.5px / 11.5px.
+    expect(value, prop).toMatch(/^\d+px$/);
+    const size = Number.parseInt(value, 10);
+    const lh = tokens[`${prop}--line-height`];
+    expect(lh, `${prop}--line-height`).toMatch(/^calc\(\d+ \/ \d+\)$/);
+    const [, num, den] = lh!.match(/^calc\((\d+) \/ (\d+)\)$/)!;
+    expect(Number(den), `${prop}--line-height denominator`).toBe(size);
+    expect(Number(num), `${prop}--line-height numerator`).toBeGreaterThan(size);
+    expect(tokens[`${prop}--letter-spacing`], `${prop}--letter-spacing`).toBeDefined();
+  }
+  expect(tokens).toMatchObject({
+    "--text-card-title": "15px",
+    "--text-card-title--line-height": "calc(22 / 15)",
+    "--text-card-title--letter-spacing": "-.01em",
+    "--text-meta": "13px",
+    "--text-meta--line-height": "calc(20 / 13)",
+    "--text-meta--letter-spacing": "-.005em",
+    "--text-tree-row": "13px",
+    "--text-tree-row--line-height": "calc(18 / 13)",
+    "--text-tree-row--letter-spacing": "-.005em",
+    "--text-label": "12px",
+    "--text-label--line-height": "calc(16 / 12)",
+    "--text-label--letter-spacing": "0em",
+    "--text-submeta": "11px",
+    "--text-submeta--line-height": "calc(16 / 11)",
+    "--text-submeta--letter-spacing": ".01em",
+  });
+  expect(properties(".uppercase:is(.text-submeta, .text-\\[11px\\], .text-\\[10\\.5px\\])")).toMatchObject({
+    "--tw-tracking": ".06em",
+    "letter-spacing": ".06em",
+  });
 });
 
 it("lets tracking utilities override the default monospace spacing", () => {
   for (const selector of mono) {
+    expect(properties(selector)["--tw-tracking"]).toBe("normal");
     expect(properties(selector)["letter-spacing"]).toBe("normal");
     css.walkRules(rule => {
       if (!rule.selectors.includes(selector)) return;

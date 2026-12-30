@@ -411,11 +411,29 @@
 @theme { --breakpoint-xs: 340px; }
 /* The composer's tools and chips, one height for all (docs/design/DESIGN_SYSTEM.md "Web bottom row"). */
 @theme { --spacing-composer-tool: 30px; }
-/* The task cards' type scale by role (docs/design/task-cards.md §4.1): the card and row title, the meta line, the chip / label, and secondary meta. The sizes the cards already used, now named; iOS Theme.Font bodyStrong / caption / label. */
-@theme { --text-card-title: 14.5px; --text-card-title--letter-spacing: -.01em; --text-meta: 13px; --text-tree-row: 12.5px; --text-label: 12px; --text-submeta: 11.5px; }
+/* The task cards' type scale by role (docs/design/task-cards.md §4.1): integer steps on the 11 / 12 / 13 / 14 / 15 px
+   ladder (14 px is body prose / text-sm), with paired integer line heights (unitless ratios so --text-scale scales
+   leading proportionally) and size-tuned tracking. */
+@theme {
+  --text-card-title: 15px;
+  --text-card-title--line-height: calc(22 / 15);
+  --text-card-title--letter-spacing: -.01em;
+  --text-meta: 13px;
+  --text-meta--line-height: calc(20 / 13);
+  --text-meta--letter-spacing: -.005em;
+  --text-tree-row: 13px;
+  --text-tree-row--line-height: calc(18 / 13);
+  --text-tree-row--letter-spacing: -.005em;
+  --text-label: 12px;
+  --text-label--line-height: calc(16 / 12);
+  --text-label--letter-spacing: 0em;
+  --text-submeta: 11px;
+  --text-submeta--line-height: calc(16 / 11);
+  --text-submeta--letter-spacing: .01em;
+}
 @layer components {
-  .font-mono, code, pre, kbd, samp, .state-tally > span { letter-spacing: normal; }
-  .uppercase:is(.text-submeta, .text-\[11px\], .text-\[10\.5px\]) { letter-spacing: .06em; }
+  .font-mono, code, pre, kbd, samp, .state-tally > span { --tw-tracking: normal; letter-spacing: normal; }
+  .uppercase:is(.text-submeta, .text-\[11px\], .text-\[10\.5px\]) { --tw-tracking: .06em; letter-spacing: .06em; }
 }
 @theme inline {
   --color-page: var(--page);
@@ -501,11 +519,16 @@
 .font-system { font-family: system-ui, sans-serif; }
 .font-mono { font-family: var(--font-mono); }
 
+html, body {
+  text-autospace: normal;
+}
+
 body, .font-sans {
   font-feature-settings: "cv02", "cv03", "cv04", "cv05", "cv11";
 }
 .font-mono, code, pre, kbd, samp, .state-tally > span {
   font-feature-settings: "liga" 0, "calt" 0;
+  text-autospace: no-autospace;
 }
 /* Strict CJK breaks belong to prose, not code tokens or keyboard hints. */
 code, pre, kbd, samp { line-break: auto; }
@@ -518,6 +541,11 @@ body {
   line-break: strict;
   font-optical-sizing: auto;
   font-kerning: normal;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+}
+/* Light surfaces keep browser default smoothing so Inter 400 strokes stay crisp; dark surfaces opt into antialiased smoothing to avoid halation. */
+.dark, .dark body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -1290,8 +1318,9 @@ button:disabled { cursor: default; }
   .card-interactive:active { transform: none; }
 }
 
-/* Assistant prose (react-markdown): reading first, no bubble. */
-.prose-j { min-width: 0; max-width: 100%; font-size: 14px; line-height: 1.7; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+/* Assistant prose (react-markdown): reading first, no bubble. Light prose uses Inter Variable 450 for balanced typographic color; dark returns to 400 to prevent halation. */
+.prose-j { min-width: 0; max-width: 100%; font-size: 14px; font-weight: 450; line-height: 1.7; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+.dark .prose-j { font-weight: 400; }
 [data-work-detail] [data-answer] .prose-j { color: var(--ink-3); }
 [data-work-detail] [data-answer] .prose-j code { color: var(--ink-2); }
 [data-work-detail] [data-answer] .prose-j :is(a, pre) code { color: inherit; }
@@ -1308,11 +1337,9 @@ button:disabled { cursor: default; }
     line-height: 1.7 !important;
   }
 }
-[data-chat-scroll] [data-bubble-text]:not(:where([data-work-detail] *, .card-ui *, [data-export-sheet] *)):lang(zh) { line-height: 1.65; text-autospace: normal; }
+[data-chat-scroll] [data-bubble-text]:not(:where([data-work-detail] *, .card-ui *, [data-export-sheet] *)):lang(zh) { line-height: 1.65; }
 [data-chat-scroll] [data-answer]:not(:where([data-work-detail] *, .card-ui *, [data-export-sheet] *)) > .prose-j:not(.prose-compact):lang(zh) {
   letter-spacing: normal;
-  & :is(p, li, blockquote, th, td):not(:where(.card-ui *, [data-export-sheet] *)) { text-autospace: normal; }
-  & :is(code, pre, kbd, samp):not(:where(.card-ui *, [data-export-sheet] *)) { text-autospace: no-autospace; }
   & > p { margin-block: .8em; }
   & > :is(ul, ol) { margin-block: .7em; }
   & li:not(:where(.card-ui *, [data-export-sheet] *)) { margin-block: .3em; }
