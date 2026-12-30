@@ -755,13 +755,99 @@ it("keeps unique clean prepend, append, and partial-context relocations working"
 
   const nonCleanPlusUnique = await startLiveDictation([]);
   await nonCleanPlusUnique.emit("a", false);
-  nonCleanPlusUnique.setExternalDoc(["apple\na"]);
+  nonCleanPlusUnique.setExternalDoc(["banana\na"]);
   await nonCleanPlusUnique.cancel();
-  expect(nonCleanPlusUnique.docNow.current).toEqual(["apple\n"]);
+  expect(nonCleanPlusUnique.docNow.current).toEqual(["banana\n"]);
 
   const uniqueSuffixFallback = await startLiveDictation(["A "]);
   await uniqueSuffixFallback.emit("hello", false);
   uniqueSuffixFallback.setExternalDoc(["B hello"]);
   await uniqueSuffixFallback.cancel();
   expect(uniqueSuffixFallback.docNow.current).toEqual(["B "]);
+});
+
+it("preserves dual-anchor duplicated whole document on cancel and continue when the first copy has a dirty word boundary", async () => {
+  const cancelCtx = await startLiveDictation(["A "]);
+  await cancelCtx.emit("hello", false);
+  expect(cancelCtx.docNow.current).toEqual(["A hello"]);
+  cancelCtx.setExternalDoc(["A helloA hello"]);
+  const writesBeforeCancel = cancelCtx.applied.length;
+
+  await cancelCtx.cancel();
+  expect(cancelCtx.docNow.current).toEqual(["A helloA hello"]);
+  expect(cancelCtx.applied.length).toBe(writesBeforeCancel);
+  expect(cancelCtx.getSelection()).toEqual([14, 14]);
+
+  const continueCtx = await startLiveDictation(["A "]);
+  await continueCtx.emit("hello", false);
+  continueCtx.setExternalDoc(["A helloA hello"]);
+  await continueCtx.emit("hello world", false);
+  expect(continueCtx.docNow.current).toEqual(["A helloA hello hello world"]);
+  await continueCtx.emit("hello world wide", true);
+  expect(continueCtx.docNow.current).toEqual(["A helloA hello hello world wide"]);
+  await continueCtx.cancel();
+  expect(continueCtx.docNow.current).toEqual(["A helloA hello"]);
+});
+
+it("preserves symmetrically duplicated whole document when the trailing copy has a dirty word boundary", async () => {
+  const cancelCtx = await startLiveDictation([" A"], [0, 0]);
+  await cancelCtx.emit("hello", false);
+  expect(cancelCtx.docNow.current).toEqual(["hello A"]);
+  cancelCtx.setExternalDoc(["hello Ahello A"]);
+  const writesBeforeCancel = cancelCtx.applied.length;
+
+  await cancelCtx.cancel();
+  expect(cancelCtx.docNow.current).toEqual(["hello Ahello A"]);
+  expect(cancelCtx.applied.length).toBe(writesBeforeCancel);
+  expect(cancelCtx.getSelection()).toEqual([14, 14]);
+
+  const continueCtx = await startLiveDictation([" A"], [0, 0]);
+  await continueCtx.emit("hello", false);
+  continueCtx.setExternalDoc(["hello Ahello A"]);
+  await continueCtx.emit("hello world", false);
+  expect(continueCtx.docNow.current).toEqual(["hello Ahello A hello world"]);
+  await continueCtx.cancel();
+  expect(continueCtx.docNow.current).toEqual(["hello Ahello A"]);
+});
+
+it("rejects dual-anchor prefixToEnd and suffixFromStart fallback matches when one side has a dirty word boundary", async () => {
+  const dirtyPrefixCancel = await startLiveDictation(["foo bar baz"], [4, 7]);
+  await dirtyPrefixCancel.emit("qux", false);
+  expect(dirtyPrefixCancel.docNow.current).toEqual(["foo qux baz"]);
+  dirtyPrefixCancel.setExternalDoc(["foo quxX qux baz"]);
+  const dirtyPrefixWrites = dirtyPrefixCancel.applied.length;
+
+  await dirtyPrefixCancel.cancel();
+  expect(dirtyPrefixCancel.docNow.current).toEqual(["foo quxX qux baz"]);
+  expect(dirtyPrefixCancel.applied.length).toBe(dirtyPrefixWrites);
+
+  const dirtyPrefixContinue = await startLiveDictation(["foo bar baz"], [4, 7]);
+  await dirtyPrefixContinue.emit("qux", false);
+  dirtyPrefixContinue.setExternalDoc(["foo quxX qux baz"]);
+  await dirtyPrefixContinue.emit("quux", false);
+  expect(dirtyPrefixContinue.docNow.current).toEqual(["foo quxX qux baz quux"]);
+  await dirtyPrefixContinue.cancel();
+  expect(dirtyPrefixContinue.docNow.current).toEqual(["foo quxX qux baz"]);
+
+  const dirtySuffixCancel = await startLiveDictation(["foo bar baz"], [4, 7]);
+  await dirtySuffixCancel.emit("qux", false);
+  dirtySuffixCancel.setExternalDoc(["foo qux Xqux baz"]);
+  const dirtySuffixWrites = dirtySuffixCancel.applied.length;
+
+  await dirtySuffixCancel.cancel();
+  expect(dirtySuffixCancel.docNow.current).toEqual(["foo qux Xqux baz"]);
+  expect(dirtySuffixCancel.applied.length).toBe(dirtySuffixWrites);
+
+  // Single-anchor prefixToEnd and suffixFromStart fallback relocations keep working.
+  const uniquePrefixFallback = await startLiveDictation(["foo bar baz"], [4, 7]);
+  await uniquePrefixFallback.emit("qux", false);
+  uniquePrefixFallback.setExternalDoc(["foo qux tail"]);
+  await uniquePrefixFallback.cancel();
+  expect(uniquePrefixFallback.docNow.current).toEqual(["foo bar tail"]);
+
+  const uniqueSuffixFallback = await startLiveDictation(["foo bar baz"], [4, 7]);
+  await uniqueSuffixFallback.emit("qux", false);
+  uniqueSuffixFallback.setExternalDoc(["head qux baz"]);
+  await uniqueSuffixFallback.cancel();
+  expect(uniqueSuffixFallback.docNow.current).toEqual(["head bar baz"]);
 });

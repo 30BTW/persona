@@ -60,6 +60,8 @@ function relocateDictationRange(
   const suffixFromStart = span + after;
   const prefixToEnd = before + span;
 
+  if (currentText.startsWith(lastDocText) && currentText.endsWith(lastDocText)) return null;
+
   const wholeMatch = findUniqueCleanMatch(
     currentText,
     lastDocText,
@@ -71,21 +73,26 @@ function relocateDictationRange(
     return [start + wholeMatch.index, end + wholeMatch.index];
   }
 
-  const suffixNewStart = suffixFromStart.length > 0 && currentText.endsWith(suffixFromStart)
-    ? currentText.length - suffixFromStart.length
-    : -1;
-  const suffixUnique = suffixNewStart >= 0
-    ? findUniqueCleanMatch(currentText, suffixFromStart, true, after.length === 0)
-    : null;
-  const prefixUnique = prefixToEnd.length > 0 && currentText.startsWith(prefixToEnd)
-    ? findUniqueCleanMatch(currentText, prefixToEnd, before.length === 0, true)
-    : null;
-  if (suffixUnique?.status === "ambiguous" || prefixUnique?.status === "ambiguous") return null;
-  const suffixMatch = suffixUnique?.status === "unique" && suffixUnique.index === suffixNewStart;
-  const prefixMatch = prefixUnique?.status === "unique" && prefixUnique.index === 0;
-  if (suffixMatch && prefixMatch) return null;
-  if (suffixMatch) return [suffixNewStart, suffixNewStart + span.length];
-  if (prefixMatch) return [start, end];
+  const suffixAnchored = suffixFromStart.length > 0 && currentText.endsWith(suffixFromStart);
+  const prefixAnchored = prefixToEnd.length > 0 && currentText.startsWith(prefixToEnd);
+  if (suffixAnchored && prefixAnchored) return null;
+
+  if (suffixAnchored) {
+    const suffixNewStart = currentText.length - suffixFromStart.length;
+    const suffixUnique = findUniqueCleanMatch(currentText, suffixFromStart, true, after.length === 0);
+    if (suffixUnique.status === "unique" && suffixUnique.index === suffixNewStart) {
+      return [suffixNewStart, suffixNewStart + span.length];
+    }
+    return null;
+  }
+
+  if (prefixAnchored) {
+    const prefixUnique = findUniqueCleanMatch(currentText, prefixToEnd, before.length === 0, true);
+    if (prefixUnique.status === "unique" && prefixUnique.index === 0) {
+      return [start, end];
+    }
+    return null;
+  }
 
   return null;
 }
