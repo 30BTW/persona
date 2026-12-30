@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../i18n";
-import { agentRowKey, agentRowLabel, agentRowMark, agentRowStopped, todoChipState } from "./task-row-status";
+import { agentRowKey, agentRowLabel, agentRowMark, agentRowStopped, agentRowTone, todoChipState } from "./task-row-status";
 import type { Supervision } from "./supervision";
 import type { Session } from "./types";
 
@@ -81,4 +81,14 @@ describe("the to-do's own state is a chip of its own (#6492)", () => {
     const standing: Supervision = { ...continued, state: "accepted" };
     expect(todoChipState({ toStart: false, status: "working", done: false, todo: { done_at: null, supervision: standing } })).toBe(t("assistant-tasks.review_accepted"));
   });
+});
+
+it("uses the task's card ownership for the mark and tone even during background work", () => {
+  const row = { lead: session("needs_you"), todo: true, starting: false };
+  const held = agentRowKey({ ...row, status: "working", live: false });
+  expect(agentRowMark(held)).toBe("working");
+  expect(agentRowTone(held)).toBe("text-ink-2");
+  const passed = agentRowKey({ ...row, status: "needs_you", live: true });
+  expect(agentRowMark(passed)).toBe("needs_you");
+  expect(agentRowTone(passed)).toBe("text-status-needs-ink");
 });
