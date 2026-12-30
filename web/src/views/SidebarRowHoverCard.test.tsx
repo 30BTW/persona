@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
-import { type AgentSession } from "../lib/agents";
+import { refreshAgentSessions, type AgentSession } from "../lib/agents";
 import { personalAgentDraftKey } from "../lib/agent-more";
 import { resetAgentsDisplay, seedAgentsDisplay } from "../lib/agents-display";
 import { directionStateName, readDirectionTreeOnce, refreshDirectionTree, resetDirectionTree } from "../lib/direction-tree";
@@ -348,5 +348,31 @@ describe("sidebar row hover details", () => {
     storePageDraft("studio/6f1c", "Wait for Monday");
     expect((await show(bot)).preview).toContain("Wait for Monday");
     expect(vi.mocked(fetch).mock.calls.length).toBe(reads);
+  });
+
+  it("follows a bot's row while it is open: what the row no longer says goes from the card", async () => {
+    const bot: AgentSession = { ...personal, id: "bot_orca-1:endpoint", title: "Release bot", unreadCount: 0, previewText: "I drafted the notes.", bot: { machineId: "studio", sessionId: "6f1c", status: "needs_you", needsYou: 1, ask: "Publish today?", waiting: [{ id: "q", sessionId: "side", ask: "Publish today?" }] } };
+    const listed = async (s: AgentSession) => {
+      vi.mocked(fetch).mockImplementation(async (url) => mockResponse(String(url).endsWith("/agents/sessions") ? { sessions: [s] } : { sources: [] }));
+      await act(async () => { await refreshAgentSessions(); });
+    };
+    for (const line of [bot, { ...bot, id: `${bot.id}?q`, question: bot.bot!.waiting![0] }]) {
+      await listed(bot);
+      const row = render(<AgentRow {...common} s={line} pinned={false} onMenu={() => {}} />);
+      enter(row);
+      await dwell();
+      expect(preview()).toBe("Publish today?");
+      await listed({ ...bot, previewText: undefined, bot: { machineId: "studio", status: "needs_you", needsYou: 1, waiting: [{ id: "q", terminalOnly: true }] } });
+      expect(card()).toBeTruthy();
+      expect(card()!.textContent).not.toMatch(/Publish today|drafted the notes/);
+      expect(metadata()[t("sidebar-row-hover.status")]).toBe(stateName("needs_you"));
+      act(() => row.dispatchEvent(new PointerEvent("pointerout", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+    }
+    // a question's line has the words waiting in the box of the chat that asked, its bot's row those of the Home Chat
+    await listed(bot);
+    storePageDraft("studio/side", "Wait for Monday");
+    enter(render(<AgentRow {...common} s={{ ...bot, id: `${bot.id}?q`, question: bot.bot!.waiting![0] }} pinned={false} onMenu={() => {}} />));
+    await dwell();
+    expect(preview()).toContain("Wait for Monday");
   });
 });

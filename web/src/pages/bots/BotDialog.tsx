@@ -56,7 +56,9 @@ export function BotChatsDialog({ open, onClose, row, sid }: { open: boolean; onC
 function Chats({ target, row, sid, onClose }: { target: NonNullable<ReturnType<typeof botChatTarget>>; row: AgentSession; sid: string; onClose: () => void }) {
   const key = botTargetKey(target);
   const [heldKey] = useState(() => `${credentialOwner()}\n${key}`);
-  const [chats, setChats] = useState(() => held.get(heldKey));
+  // a bot whose row names no chat of its own shows none from an earlier list (#50763), only what is read now
+  const named = Boolean(row.bot?.sessionId);
+  const [chats, setChats] = useState(() => (named ? held.get(heldKey) : undefined));
   const [fresh, setFresh] = useState(false); // read since the dialog opened: only then may New chat be offered
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(""); // "new", or the closed chat being brought back
@@ -86,6 +88,7 @@ function Chats({ target, row, sid, onClose }: { target: NonNullable<ReturnType<t
   }, [heldKey]);
   useEffect(() => {
     live.current = true;
+    if (!named) setChats(undefined);
     void read();
     const off = onAgentsChanged((ids) => { if (!ids.length || ids.includes(bot.current.rowId)) void read(); });
     return () => {
@@ -94,7 +97,7 @@ function Chats({ target, row, sid, onClose }: { target: NonNullable<ReturnType<t
       reading.current?.abort();
       reading.current = null;
     };
-  }, [read]);
+  }, [read, named]);
 
   const settling = Boolean(chats?.chats.some(notListed));
   const settles = useRef(0);

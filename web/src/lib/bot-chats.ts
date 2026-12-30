@@ -67,13 +67,15 @@ export async function fetchBotChats(target: BotChatTarget, signal?: AbortSignal)
   if (!names(target, answer)) throw new BotChatMismatch();
   const seen = new Set<string>();
   const chats = (Array.isArray(answer.chats) ? answer.chats : []).filter((c) => typeof c?.chatId === "string" && c.chatId && !seen.has(c.chatId) && seen.add(c.chatId));
-  for (const c of chats) if (c.sessionId) words.set(`${target.machineId}/${c.sessionId}`, c.title?.trim() ?? "");
+  const bot = `${target.machineId}/${target.botId}`;
+  for (const [chat, said] of words) if (said.bot === bot) words.delete(chat); // a chat the hub lists no more goes with its words
+  for (const c of chats) if (c.sessionId) words.set(`${target.machineId}/${c.sessionId}`, { bot, title: c.title?.trim() ?? "" });
   return { machineId: target.machineId, botId: target.botId, canCreate: answer.canCreate === true, chats };
 }
 
-const words = new Map<string, string>();
+const words = new Map<string, { bot: string; title: string }>();
 /** What the last list of its bot's chats called a chat, for one nobody has named: the last words asked in it. */
-export const listedChatTitle = (mid: string, sid: string): string => words.get(`${mid}/${sid}`) ?? "";
+export const listedChatTitle = (mid: string, sid: string): string => words.get(`${mid}/${sid}`)?.title ?? "";
 
 export interface GroupedBotChats {
   home?: BotChat;

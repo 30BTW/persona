@@ -7,8 +7,8 @@ const sourceLabel = () => t("sidebar-row-hover.source");
 import { agentId, agentName } from "../lib/agent-kind";
 import { awaitsReply, justFinished, replyAsk, sessionSource, sourceName } from "../lib/agent-groups";
 import { agentRoute } from "../lib/agent-bot";
-import { botLine, botStateName, type BotState } from "../lib/bot-rows";
-import { providerLabel, type AgentSession } from "../lib/agents";
+import { botLine, botStateName, type BotState, personalLines } from "../lib/bot-rows";
+import { providerLabel, type AgentSession, useAgentRows } from "../lib/agents";
 import { fetchMessages, mergeMessages, personalAgentDraftKey } from "../lib/agent-more";
 import { sessionHarnessLabel } from "../lib/agent-chatlist-filter";
 import { sessionKey } from "../lib/child-sessions";
@@ -292,7 +292,9 @@ function SessionDetails({ detail, row, placement }: { detail: Extract<RowHoverDe
 
 const BOT_MARK = { needs_you: "needs_you", working: "working", paused: "idle", unavailable: "offline", idle: "idle" } as const satisfies Record<BotState, string>;
 
-function PersonalDetails({ title, agent, placement }: { title: string; agent: AgentSession; placement: ProjectedSidebarHoverCard }) {
+function PersonalDetails({ title, agent: opened, placement }: { title: string; agent: AgentSession; placement: ProjectedSidebarHoverCard }) {
+  // the row, or a bot's question line, as the hub has it now, not as it was when the card opened
+  const agent = useAgentRows((rows) => rows.flatMap(personalLines).find((line) => line.id === opened.id)) ?? opened;
   const bot = agent.bot;
   const to = agentRoute(agent);
   const draft = draftLine({ text: storedPageDraft(to.name === "session" ? `${to.mid}/${to.sid}` : personalAgentDraftKey(agent.id)), quoted: false });

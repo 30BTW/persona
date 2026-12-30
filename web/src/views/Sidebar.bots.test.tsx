@@ -10,7 +10,7 @@ vi.hoisted(() => {
   window.matchMedia ??= ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
 });
 import { initI18n, t } from "../i18n";
-import { agentsChanged, personalAgentDraftKey, personalSessions, refreshAgentSessions, resetAgents, setAgentListMode, type AgentBot, type AgentSession } from "../lib/agents";
+import { agentsChanged, personalAgentDraftKey, personalSessions, refreshAgentSessions, resetAgents, setAgentListMode, updateAgentPrefs, type AgentBot, type AgentSession } from "../lib/agents";
 import { fetchBotChats } from "../lib/bot-chats";
 import { storedPageDraft, storePageDraft } from "../lib/drafts";
 import { openFirstScreenGate } from "../lib/first-screen-gate";
@@ -267,9 +267,11 @@ describe.each([["the complete list", false], ["pages by account", true]])("the n
 
   beforeEach(async () => {
     [epoch, hold, held] = ["r", false, undefined];
+    let prefs = "{}"; // the hub keeps the pins it is sent
     vi.stubGlobal("WebSocket", Socket);
-    vi.stubGlobal("fetch", async (url: string) => {
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const { pathname: path, searchParams: q } = new URL(url, "https://example.invalid");
+      if (path === "/api/v1/agents/prefs") return new Response(init?.method === "PUT" ? (prefs = init.body as string) : prefs);
       if (path === "/api/v1/agents/sessions") {
         const mine = listed.filter((s) => !q.get("group") || s.accountId === q.get("group")), since = q.get("since");
         if (q.has("counts")) return response({ total: mine.length, revision: epoch, machine: {}, project: {}, group: Object.fromEntries(mine.map((s) => [s.accountId ?? "", 1])), state: { needs_you: 2 } });
@@ -341,6 +343,48 @@ describe.each([["the complete list", false], ["pages by account", true]])("the n
     await act(async () => held!.release());
     await settle();
     expect(lines()).toEqual(expected());
+  });
+
+  // a row can come without all that the bot's chats say and which chats they are, and with everything else it had
+  it("shows the bot, its state, count and pin, and none of its words, once its row comes without them", async () => {
+    const secret = ["Roll back or fix first?", "Which paper next?", "Login page", "Sketch", "The draft is on your desk"];
+    const full = (): AgentSession => ({ ...asking("research", "studio", waiting("Login page", "Sketch")), previewText: secret[4] });
+    const { sessionId: _, ask: __, ...facts } = full().bot!;
+    const bare = (over: Partial<AgentBot> = {}): AgentSession => ({ ...asking("research", "studio", []), previewText: undefined, bot: { ...facts, waiting: facts.waiting!.map((w) => ({ id: w.id, terminalOnly: true })), ...over } });
+    const is = async (row: AgentSession) => {
+      listed = [row, twin, other];
+      epoch += "+";
+      await push({ type: "agents", session_ids: [row.id] });
+    };
+    const own = () => rows().filter((a) => a.querySelector("[data-bot-avatar], [data-bot-question]") && !a.textContent?.includes("Bot on attic") && !a.getAttribute("href")?.includes("/attic/"));
+    const words = () => own().map((a) => a.textContent).join("\n");
+    await is(full());
+    await act(async () => { updateAgentPrefs((p) => ({ ...p, pins: [listed[0].id] })); });
+    for (const word of secret.slice(0, 4)) expect(words()).toContain(word);
+
+    const withheld = `${stateName("needs_you")}${t("bot-chats.asked_in_untitled")} · ${t("bot-chats.open_in_app", { app: "Orca" })}`;
+    const seen = () => {
+      for (const word of secret) expect(words()).not.toContain(word);
+      expect(own().slice(1).map((a) => [a.getAttribute("href"), a.getAttribute("aria-disabled"), a.textContent])).toEqual([[null, "true", withheld], [null, "true", withheld]]);
+      expect(own()[0].getAttribute("href")).toBe("/a/bot_research%3Aendpoint"); // no chat of it is named, so none is guessed
+      expect(own()[0].querySelector(`[title="${stateCount("needs_you", 2)}"]`)).toBeTruthy();
+      expect(own()[0].closest("div")!.querySelector(`button[aria-label="${t("sidebar.unpin")}"]`)).toBeTruthy();
+    };
+    await is(bare());
+    seen();
+    await act(async () => own()[1].click());
+    expect(location.pathname).toBe("/");
+    epoch = "s"; // the hub starts again
+    await online();
+    seen();
+    // at rest a row without its newest words says what the bot is for
+    await is(bare({ status: "idle", needsYou: 0, waiting: [], purpose: "Reads papers" }));
+    expect(own()).toHaveLength(1);
+    expect(own()[0].querySelector("[data-bot-line]")!.textContent).toBe("Reads papers");
+
+    await is(full());
+    for (const word of secret.slice(0, 4)) expect(words()).toContain(word);
+    expect(own()[0].getAttribute("href")).toBe("/s/studio/chat-research");
   });
 });
 

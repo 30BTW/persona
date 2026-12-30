@@ -227,6 +227,37 @@ describe("BotChatsDialog", () => {
     expect(dialog()!.querySelectorAll("a")).toHaveLength(0);
   });
 
+  it("shows no chat of an earlier list once the bot's row names none, and what the hub lists now", async () => {
+    const bare: Partial<AgentSession> = { bot: { ...row.bot!, sessionId: undefined, waiting: [{ id: "q", terminalOnly: true }] } };
+    await show();
+    expect(dialog()!.textContent).toContain("Paint");
+    await show({}, false);
+    // opened again: the answer is on its way, then it cannot be had
+    let refuse!: () => void;
+    on = (path) => (path.endsWith("/chats") ? new Promise((r) => { refuse = () => r(answer({ error: "gone", code: "bot_chat_unavailable" }, 409)); }) : undefined);
+    await show(bare);
+    expect(dialog()!.textContent).not.toMatch(/Paint|Morning check|Sketch/);
+    refuse();
+    await settle();
+    expect(dialog()!.querySelector("[role=alert]")!.textContent).toBe(t("bot-chats.read_failed"));
+    expect(dialog()!.textContent).not.toMatch(/Paint|Morning check|Sketch/);
+    on = (path) => (path.endsWith("/chats") ? list({ chats: [] }) : undefined);
+    await press(t("sidebar.retry"));
+    expect(dialog()!.textContent).toContain(t("bot-chats.empty"));
+    expect(document.querySelector("[data-testid=bot-chat-new]")).toBeTruthy(); // the hub still offers one
+    // and while it is open: the row changes, and the list cannot be read again
+    on = () => undefined;
+    await show();
+    await act(async () => agentsChanged([row.id]));
+    await settle();
+    expect(dialog()!.textContent).toContain("Paint");
+    on = (path) => (path.endsWith("/chats") ? answer({ error: "gone", code: "bot_chat_unavailable" }, 409) : undefined);
+    await show(bare);
+    await act(async () => agentsChanged([row.id]));
+    await settle();
+    expect(dialog()!.textContent).not.toMatch(/Paint|Morning check|Sketch/);
+  });
+
   it("says that a list as long as the hub makes it is not all of them", async () => {
     let n = 199;
     on = (path, method) => (path.endsWith("/chats") && method === "GET" ? list({ chats: Array.from({ length: n }, (_, i) => ({ chatId: `c${i}`, sessionId: `s${i}`, title: `Chat ${i}`, closed: i > 3 })) }) : undefined);
@@ -271,6 +302,14 @@ describe("a bot's chat page", () => {
     await fetchBotChats(botChatTarget(row)!);
     expect(botChatTitle(unnamed("offline"), sessionTitle(unnamed("offline")))).toBe("Tidy the notes");
     expect(botChatTitle(unnamed("idle", "u2"), sessionTitle(unnamed("idle", "u2")))).toBe(t("lib-format.new_chat"));
+    // a list without the chat takes its words along; another bot's list does not touch them
+    const words = () => botChatTitle(unnamed("offline"), sessionTitle(unnamed("offline")));
+    on = (path) => (path.endsWith("/chats") ? list({ botId: "b-2", chats: [] }) : undefined);
+    await fetchBotChats({ ...botChatTarget(row)!, rowId: "bot_orca-2:endpoint", botId: "b-2" });
+    expect(words()).toBe("Tidy the notes");
+    on = (path) => (path.endsWith("/chats") ? list({ chats: [] }) : undefined);
+    await fetchBotChats(botChatTarget(row)!);
+    expect(words()).toBe(t("lib-format.earlier_chat"));
     on = () => undefined;
     await act(async () => { await refreshAgentSessions(); });
     const draw = () => act(async () => root.render(<BotEyebrow session={session(false)} row={{ ...row, bot: { ...row.bot!, status: "paused" } }} machineName="Studio" />));
