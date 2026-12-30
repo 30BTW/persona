@@ -78,11 +78,11 @@ func (s *Service) skipSupervisedCloseoutStart(ctx context.Context, machine, sid 
 		return false
 	}
 	st, read := s.stages().Of(ctx, t.ID)
-	if !read || slices.Contains(st.NoReportChannelSessions, canon+"/"+sid) {
+	if !read {
 		return false
 	}
 	contract, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
-	return closeout.SkipBriefForSupervisedTask(true, true, true, !st.Readonly && s.deliveryGateForMode(ctx, contract.CompletionModeNow) == deliveryGateLive)
+	return closeout.SkipBriefForSupervisedTask(true, true, st.HasVerifiedReportChannel(canon, sid), !st.Readonly && s.deliveryGateForMode(ctx, contract.CompletionModeNow) == deliveryGateLive)
 }
 
 // reviewWorktree: cwd on machine is the copy a running review's reviewer works in (supervise_autoreview.go).

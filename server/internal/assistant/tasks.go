@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
@@ -305,7 +306,7 @@ type PlanTask struct {
 	SkipProjectMemory bool `json:"skip_project_memory,omitempty"`
 	// ProjectMemoryMode optionally selects "index", "full", or "none" for Turn-1 project memory disclosure.
 	// Unset defaults to "index" when prompt_worker_slim is active for workers and "full" otherwise; SkipProjectMemory always wins.
-	ProjectMemoryMode string `json:"project_memory_mode,omitempty"`
+	ProjectMemoryMode knowledge.ProjectMemoryMode `json:"project_memory_mode,omitzero"`
 	// Attachments: pictures and files the user gave the assistant for this task, by their paths on AttachFrom, the
 	// assistant's computer (#2437, attachments.go); Mentioned: those of them the prompt names by path without listing
 	// them. Checked when the plan is made; copied to the task's computer when it starts. AttachFrom and Mentioned are

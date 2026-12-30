@@ -69,40 +69,93 @@ func FromSupervisorReport(kind, text string, evidence []string, deliveryPR, phas
 		return proto.Closeout{}, nil, false
 	}
 	deliveryPR = strings.TrimSpace(deliveryPR)
+	verified := joinSupervisorEvidence(evidence)
 	summary := strings.TrimSpace(Strip(text))
-	var parsedDid []string
-	if summary == "" {
-		if parsed, _, has := Parse(text); has {
-			parsedDid = parsed.Did
+	parsed, parsedArtifacts, hasParsed := Parse(text)
+	artifacts := mergeSupervisorArtifacts(collectSupervisorArtifacts(deliveryPR, evidence, waitRef), parsedArtifacts)
+
+	if summary == "" && hasParsed {
+		c := parsed
+		c.Did = slices.Clone(parsed.Did)
+		if deliveryPR != "" && c.Delivery == "" {
+			c.Delivery = "pr"
 		}
+		if c.Verified == "" {
+			c.Verified = verified
+		}
+		firstDid := ""
+		if len(c.Did) > 0 {
+			firstDid = c.Did[0]
+		}
+		switch {
+		case phase == "waiting":
+			c.Status = proto.CloseoutBlocked
+			c.Waiting = clip(firstNonBlank(textfmt.OneLine(waitReason), c.Waiting, c.Missing, textfmt.OneLine(firstDid)), 120)
+			if u := supervisorWaitUnblock(waitingOn); u != "" {
+				c.Unblock = u
+			}
+		case kind == "blocked":
+			c.Status = proto.CloseoutBlocked
+			c.Waiting = clip(firstNonBlank(textfmt.OneLine(waitReason), c.Waiting, c.Missing, textfmt.OneLine(firstDid)), 120)
+			if u := supervisorWaitUnblock(waitingOn); u != "" {
+				c.Unblock = u
+			}
+		case kind == "question":
+			c.Status = proto.CloseoutBlocked
+			c.Waiting = clip(firstNonBlank(c.Waiting, c.Missing, textfmt.OneLine(firstDid)), 120)
+			c.Unblock = "user"
+		}
+		return c, artifacts, true
+	}
+
+	if summary == "" {
 		summary = strings.TrimSpace(text)
 	}
 	did := supervisorDidLines(summary)
-	if len(did) == 0 && len(parsedDid) > 0 {
-		did = slices.Clone(parsedDid)
-	}
-	verified := joinSupervisorEvidence(evidence)
-	artifacts := collectSupervisorArtifacts(deliveryPR, evidence, waitRef)
-
 	var c proto.Closeout
 	if deliveryPR != "" {
 		c.Delivery = "pr"
 	}
 	c.Verified = verified
+	if hasParsed {
+		if c.Verified == "" {
+			c.Verified = parsed.Verified
+		}
+		c.Missing = parsed.Missing
+		if c.Merged == "" {
+			c.Merged = parsed.Merged
+		}
+		if c.Deployed == "" {
+			c.Deployed = parsed.Deployed
+		}
+		if c.Delivery == "" {
+			c.Delivery = parsed.Delivery
+		}
+		if c.Unblock == "" {
+			c.Unblock = parsed.Unblock
+		}
+	}
 
 	switch {
 	case phase == "waiting":
 		c.Status = proto.CloseoutBlocked
 		c.Waiting = clip(textfmt.CmpOr(textfmt.OneLine(waitReason), textfmt.OneLine(summary)), 120)
 		c.Did = did
-		c.Unblock = supervisorWaitUnblock(waitingOn)
+		if u := supervisorWaitUnblock(waitingOn); u != "" {
+			c.Unblock = u
+		}
 	case kind == "done":
 		c.Status = proto.CloseoutDone
 		c.Did = did
+		if hasParsed && c.Waiting == "" {
+			c.Waiting = parsed.Waiting
+		}
 	case kind == "blocked":
 		c.Status = proto.CloseoutBlocked
 		c.Waiting = clip(textfmt.CmpOr(textfmt.OneLine(waitReason), textfmt.OneLine(summary)), 120)
-		c.Unblock = supervisorWaitUnblock(waitingOn)
+		if u := supervisorWaitUnblock(waitingOn); u != "" {
+			c.Unblock = u
+		}
 	case kind == "question":
 		c.Status = proto.CloseoutBlocked
 		c.Waiting = clip(textfmt.OneLine(summary), 120)
@@ -394,4 +447,35 @@ func collectSupervisorArtifacts(deliveryPR string, evidence []string, waitRef st
 		scanURLs(waitRef)
 	}
 	return out
+}
+
+func mergeSupervisorArtifacts(primary, secondary []proto.WorkArtifact) []proto.WorkArtifact {
+	if len(secondary) == 0 {
+		return primary
+	}
+	out := make([]proto.WorkArtifact, 0, min(5, len(primary)+len(secondary)))
+	seen := make(map[string]bool, len(primary)+len(secondary))
+	for _, list := range [][]proto.WorkArtifact{primary, secondary} {
+		for _, a := range list {
+			ref := strings.TrimSpace(a.Ref)
+			if ref == "" || seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			out = append(out, proto.WorkArtifact{Kind: a.Kind, Ref: clip(ref, 300)})
+			if len(out) >= 5 {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+func firstNonBlank(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

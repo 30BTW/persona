@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -496,4 +497,51 @@ func ScanWorkTickEntries(
 		*backfillAt = now
 	}
 	return due, quotaDue, waits, cards, agents, sample, prune, backfill
+}
+
+// CurrentTurnSupervisorWork returns a deep copy of an active, unsettled supervisor-report
+// work state for (canon, session) or (machine, session) covering the current turn.
+func CurrentTurnSupervisorWork(
+	entries map[[2]string]*db.SessionWork,
+	started map[[2]string]time.Time,
+	canon, machine, session string,
+) (proto.WorkState, bool) {
+	if session == "" {
+		return proto.WorkState{}, false
+	}
+	keys := [][2]string{{canon, session}}
+	if machine != canon {
+		keys = append(keys, [2]string{machine, session})
+	}
+	for _, k := range keys {
+		if e := entries[k]; e != nil && closeout.HasCurrentTurnSupervisorReport(e.Work, started[k]) {
+			return closeout.CloneWorkState(e.Work), true
+		}
+	}
+	return proto.WorkState{}, false
+}
+
+// ClearSupervisorReportWork clears an active, unsettled supervisor-report work state when
+// subsequent ordinary progress supersedes it in the same turn. Returns an empty row with
+// ok=false when no unsettled supervisor report exists so callers avoid touching open cards.
+func ClearSupervisorReportWork(cur db.SessionWork, has bool, turnStartedAt time.Time) (db.SessionWork, bool) {
+	if !has || !closeout.HasCurrentTurnSupervisorReport(cur.Work, turnStartedAt) {
+		return db.SessionWork{}, false
+	}
+	cur.Work = proto.WorkState{}
+	return cur, true
+}
+
+// SupervisorReportWorkRow builds the durable SessionWork record for an accepted supervisor report.
+func SupervisorReportWorkRow(canon, session string, w proto.WorkState, now time.Time, stopped bool, sessionUpdatedAt time.Time) db.SessionWork {
+	at := now.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	turnAt := at
+	if stopped && !sessionUpdatedAt.IsZero() {
+		turnAt = sessionUpdatedAt
+	}
+	w.TurnAt, w.At = turnAt, at
+	return db.SessionWork{MachineID: canon, SessionID: session, TurnAt: turnAt, Work: w}
 }

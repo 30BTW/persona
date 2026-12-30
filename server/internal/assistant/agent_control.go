@@ -1416,7 +1416,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		answer, queued := s.reportLater(ctx, t, machine, session, text, evidence, byMode, now)
 		if queued {
 			s.clearSpawnedDone(machine, session)
-			if !strings.HasPrefix(answer, "Nobody receives this:") {
+			if !strings.HasPrefix(answer, "Nobody receives this:") && phase == assistantwire.TaskPhaseWaiting && a.Wait != nil {
 				s.syncSupervisorReportCloseout(ctx, machine, session, a.Kind, fullReport, evidence, a.PR, phase, a.Wait, now)
 			}
 			return answer + receipt, nil

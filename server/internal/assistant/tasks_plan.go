@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -308,6 +309,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		}
 		if t.Host = strings.TrimSpace(t.Host); models.CheckStartHostName(t.Host) != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, models.CheckStartHostName(t.Host))
+		}
+		if err := t.ProjectMemoryMode.Validate(); err != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
 		if t.OwnerStep = strings.TrimSpace(t.OwnerStep); !validOwnerStep(t.OwnerStep) {
 			return "", fmt.Errorf("task %d: owner_step must be empty, %q, %q or %q", i+1, ownerStepMoney, ownerStepOutward, ownerStepIrreversible)
@@ -1113,7 +1117,7 @@ func samePendingWork(pending, release PlanTask) bool {
 		pending.Title == release.Title && a.Goal == b.Goal && slices.Equal(a.DoneWhen, b.DoneWhen) &&
 		a.WorkModeNow == b.WorkModeNow && a.CompletionModeNow == b.CompletionModeNow &&
 		pending.Machine == release.Machine && pending.Cwd == release.Cwd && pending.Readonly == release.Readonly &&
-		pending.Permission == release.Permission && pending.Project == release.Project && pending.DirectionID == release.DirectionID &&
+		pending.Permission == release.Permission && pending.Project == release.Project && pending.DirectionID == release.DirectionID && pending.ProjectMemoryMode == release.ProjectMemoryMode &&
 		pending.Supervisor == release.Supervisor && pending.Role == release.Role && pending.PartOf == release.PartOf &&
 		pending.Launcher == release.Launcher && pending.Model == release.Model && pending.Tier == release.Tier &&
 		pending.Effort == release.Effort && pending.Speed == release.Speed && reflect.DeepEqual(pending.Ultracode, release.Ultracode) &&
@@ -1171,7 +1175,7 @@ func applyPlanEdit(t *PlanTask, e PlanTask) error {
 	if e.AgyMode != nil {
 		t.AgyMode = models.CopyString(e.AgyMode)
 	}
-	return nil
+	return knowledge.ApplyProjectMemoryModeEdit(&t.ProjectMemoryMode, e.ProjectMemoryMode)
 }
 func agyRestrictionLabel(origin string, guest bool) string {
 	return planproposal.AgyRestrictionLabel(origin, guest)

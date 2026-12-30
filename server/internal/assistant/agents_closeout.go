@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
@@ -57,22 +58,10 @@ func closeoutWork(c proto.Closeout, artifacts []proto.WorkArtifact, lang i18n.La
 }
 
 func (s *Service) currentTurnSupervisorWork(machine, session string) (proto.WorkState, bool) {
-	if session == "" {
-		return proto.WorkState{}, false
-	}
 	canon := s.canonical(machine)
-	keys := [][2]string{{canon, session}}
-	if machine != canon {
-		keys = append(keys, [2]string{machine, session})
-	}
 	s.work.mu.Lock()
 	defer s.work.mu.Unlock()
-	for _, k := range keys {
-		if e := s.work.entries[k]; e != nil && closeout.HasCurrentTurnSupervisorReport(e.Work, s.work.started[k]) {
-			return closeout.CloneWorkState(e.Work), true
-		}
-	}
-	return proto.WorkState{}, false
+	return agentdelivery.CurrentTurnSupervisorWork(s.work.entries, s.work.started, canon, machine, session)
 }
 
 func (s *Service) syncSupervisorReportCloseout(ctx context.Context, machine, session, kind, text string, evidence []string, deliveryPR string, phase assistantwire.TaskPhase, wait *assistantwire.TaskWaitState, now time.Time) {
@@ -80,21 +69,17 @@ func (s *Service) syncSupervisorReportCloseout(ctx context.Context, machine, ses
 	if wait != nil {
 		waitingOn, waitReason, waitRef = string(wait.WaitingOn), wait.Reason, wait.Target.Ref
 	}
-	lang := s.lang(ctx)
+	lang, canon := s.lang(ctx), s.canonical(machine)
 	w, ok := closeout.WorkFromSupervisorReport(kind, text, evidence, deliveryPR, string(phase), waitingOn, waitReason, waitRef, lang, answerLabel(lang, answerOK), answerLabel(lang, answerSkip))
 	if !ok {
+		k := [2]string{canon, session}
+		s.putWorkWith(ctx, k, false, func(cur db.SessionWork, has bool) (db.SessionWork, bool) {
+			return agentdelivery.ClearSupervisorReportWork(cur, has, s.work.started[k])
+		})
 		return
 	}
-	canon, at := s.canonical(machine), now.UTC()
-	if at.IsZero() {
-		at = time.Now().UTC()
-	}
-	turnAt := at
-	if sess, found := s.nodeSession(canon, session); found && sess.Status != proto.StatusWorking && !sess.UpdatedAt.IsZero() {
-		turnAt = sess.UpdatedAt
-	}
-	w.TurnAt, w.At = turnAt, at
-	s.putWork(ctx, db.SessionWork{MachineID: canon, SessionID: session, TurnAt: turnAt, Work: *w})
+	sess, found := s.nodeSession(canon, session)
+	s.putWork(ctx, agentdelivery.SupervisorReportWorkRow(canon, session, *w, now, found && sess.Status != proto.StatusWorking, sess.UpdatedAt))
 }
 
 func (s *Service) checkCloseout(ctx context.Context, c *proto.Closeout, artifacts []proto.WorkArtifact) {

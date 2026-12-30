@@ -46,7 +46,7 @@ type triageOut struct {
 // triageTurnModel settles a structured closeout before asking the model about plain-text replies. An unrecognized
 // model phase leaves the work state unsure. A true same means the model recognized the previously approved wait.
 func (s *Service) triageTurnModel(ctx context.Context, v *workView, machine string, c proto.Session) (w *proto.WorkState, same bool, err error) {
-	ask, reply := s.triageRead(ctx, machine, c)
+	ask, reply, items := s.triageRead(ctx, machine, c)
 	if reply == "" {
 		reply = turnread.ReplyText(c.LastText, false)
 	}
@@ -56,7 +56,7 @@ func (s *Service) triageTurnModel(ctx context.Context, v *workView, machine stri
 			return closeoutWork(co, artifacts, s.lang(ctx)), false, nil
 		}
 	}
-	if rep, ok := s.currentTurnSupervisorWork(machine, c.SessionID); ok {
+	if rep, ok := s.currentTurnSupervisorWork(machine, c.SessionID); ok && (rep.Phase != proto.WorkBlocked || !turnread.SupersededBlockingReport(items)) {
 		s.checkCloseout(ctx, rep.Closeout, rep.Artifacts)
 		rep.By = workByRule
 		return &rep, false, nil
@@ -193,18 +193,18 @@ func triageOthers(machine, sid string, list []proto.Session) ([]prompts.AgentTri
 // triageRead reuses the same turn's transcript across model retries, even after the user reads the session.
 // Cache not_loaded as an empty read so a retry cannot relaunch the provider (#8132). The row's last words
 // stand in for the reply. Other read errors leave the transcript retryable.
-func (s *Service) triageRead(ctx context.Context, machine string, c proto.Session) (ask, reply string) {
+func (s *Service) triageRead(ctx context.Context, machine string, c proto.Session) (ask, reply string, items []proto.Item) {
 	k := [2]string{machine, c.SessionID}
 	s.work.mu.Lock()
 	t, ok := s.work.tried[k]
 	s.work.mu.Unlock()
 	if ok && t.read != nil && sameTurn(c, t.turn) {
-		return t.read.ask, t.read.reply
+		return t.read.ask, t.read.reply, t.read.items
 	}
 	ask, reply, items, err := turnread.Last(ctx, s, machine, c.SessionID)
 	var re *rpc.Error
 	if err != nil && !(errors.As(err, &re) && re.Code == proto.CodeNotLoaded) {
-		return "", ""
+		return "", "", nil
 	}
 	s.work.mu.Lock()
 	if t, ok := s.work.tried[k]; ok && sameTurn(c, t.turn) {
@@ -212,7 +212,7 @@ func (s *Service) triageRead(ctx context.Context, machine string, c proto.Sessio
 		s.work.tried[k] = t
 	}
 	s.work.mu.Unlock()
-	return ask, reply
+	return ask, reply, items
 }
 
 func first[T any](s []T, n int) []T {

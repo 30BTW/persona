@@ -25,6 +25,7 @@ type Mark struct{ apply func(*TodoStage) }
 func ReportChannel(machine, session string, verified bool) Mark {
 	return Mark{func(st *TodoStage) {
 		st.NoReportChannelSessions = taskapp.RecordNoReportChannel(st.NoReportChannelSessions, machine, session, verified)
+		st.VerifiedReportChannelSessions = taskapp.RecordVerifiedReportChannel(st.VerifiedReportChannelSessions, machine, session, verified)
 	}}
 }
 

@@ -318,7 +318,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		if rep, ok := s.currentTurnSupervisorWork(machine, c.SessionID); ok && rep.Closeout != nil && closeoutWaitsOnPerson(*rep.Closeout) {
 			w, by, personWait = nil, "", true
 		} else {
-			_, reply := s.triageRead(ctx, machine, c)
+			_, reply, _ := s.triageRead(ctx, machine, c)
 			if reply == "" {
 				reply = turnread.ReplyText(c.LastText, false) // as triageTurnModel reads it
 			}

@@ -389,3 +389,269 @@ func TestSlimSupervisedCloseoutBriefSkipping(t *testing.T) {
 		t.Fatalf("delivery-gated worker must keep closeout brief (prompt=%v hook=%v)", hasCloseout(deliveryPrompt), hasCloseout(deliveryHook))
 	}
 }
+
+// TestSlimSupervisedCloseoutStartFailClosedForUnmarkedSessions verifies that
+// pre-upgrade, manually linked, unmarked, or contradictorily marked supervised
+// sessions keep SessionStart closeout context in slim mode unless positive
+// VerifiedReportChannelSessions evidence is persisted.
+func TestSlimSupervisedCloseoutStartFailClosedForUnmarkedSessions(t *testing.T) {
+	hasCloseout := func(text string) bool {
+		return strings.Contains(text, "<closeout status=") || strings.Contains(text, "Closeout record") || strings.Contains(text, "收尾记录")
+	}
+
+	runCase := func(t *testing.T, stage stages.TodoStage) string {
+		t.Helper()
+		ctx := t.Context()
+		base := newSettleIntegrationHub(t, `{"phase":"done","line":"unused"}`)
+		base.hello.Locale = "en"
+		st := newCloseoutWorkStore()
+		hub := &closeoutSnapshotHub{settleIntegrationHub: base, workDone: st.workCh}
+		if err := st.PutSetting(ctx, "assistant", map[string]any{"machine_id": "server", "main": "owner"}); err != nil {
+			t.Fatal(err)
+		}
+		const todoID = "todo_fail_closed_brief"
+		now := time.Now().UTC().Add(-time.Minute)
+		if err := st.CreateTodo(ctx, db.TodoRow{
+			ID: todoID, Title: "Fail-closed closeoutStart task", Origin: "owner", ItemType: db.ItemTypeTask,
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{todoID: stage}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.LinkTodoAgentWithSource(ctx, todoID, "box", "s1", "Worker", "/code/app", "claude", "", "manual", "", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutTodoSupervision(ctx, db.TodoSupervisionRow{
+			TodoID: todoID, Supervisor: "owner", SupervisorSource: "manual", State: "",
+			Reviews: json.RawMessage(`[]`), UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hub.setSessions("box", proto.Session{
+			SessionID: "s1", MachineID: "box", Agent: "claude", Cwd: "/code/app",
+			Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now().UTC(),
+		})
+		devs := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
+		svc := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		t.Cleanup(svc.Close)
+		if code, body := resumeHTTPJSON(t, svc, http.MethodPut, "/api/v1/agents/triage", map[string]any{
+			"enabled": true, "closeout": true,
+		}); code != http.StatusOK {
+			t.Fatalf("put triage switches: %d %s", code, body)
+		}
+		requireCleanupHTTP(t, svc, http.MethodPut, "/api/v1/assistant?manager=assistant", map[string]any{
+			"prompt_worker_slim": true,
+			"delivery_gate":      "off",
+		})
+		return callCloseoutBrief(t, svc, "box", assistantwire.CloseoutBriefRequest{SessionID: "s1", Cwd: "/code/app"}).Context
+	}
+
+	if got := runCase(t, stages.TodoStage{}); !hasCloseout(got) {
+		t.Fatalf("pre-upgrade / manually linked session without positive verification must keep closeoutStart, got %q", got)
+	}
+	if got := runCase(t, stages.TodoStage{VerifiedReportChannelSessions: []string{"box/other"}}); !hasCloseout(got) {
+		t.Fatalf("session absent from VerifiedReportChannelSessions must keep closeoutStart, got %q", got)
+	}
+	if got := runCase(t, stages.TodoStage{
+		VerifiedReportChannelSessions: []string{"box/s1"},
+		NoReportChannelSessions:       []string{"box/s1"},
+	}); !hasCloseout(got) {
+		t.Fatalf("contradictory stage marks must stay fail-closed, got %q", got)
+	}
+	if got := runCase(t, stages.TodoStage{VerifiedReportChannelSessions: []string{"box/s1"}}); got != "" {
+		t.Fatalf("positively verified slim supervised session should skip closeoutStart, got %q", got)
+	}
+}
+
+// TestDeferredNonBlockingQuestionAndSupersededReportsDoNotHijackTriage verifies that:
+//  1. A non-blocking deferred question queued by reportLater without an explicit wait
+//     is not projected as a terminal WaitUser closeout and does not hijack triageTurnModel
+//     when the worker finishes other work and stops.
+//  2. An explicit phase="waiting" + wait_state on a deferred question still projects its wait.
+//  3. An ordinary progress report after an earlier blocking question clears the stale report.
+//  4. Non-report tool execution after an earlier urgent question supersedes the blocking
+//     report in triageTurnModel so the final reply is judged instead.
+func TestDeferredNonBlockingQuestionAndSupersededReportsDoNotHijackTriage(t *testing.T) {
+	newReportingCloseoutEnv := func(t *testing.T, triageReply string) (*assistant.Service, *closeoutSnapshotHub, *closeoutWorkStore) {
+		t.Helper()
+		ctx := t.Context()
+		base := newSettleIntegrationHub(t, triageReply)
+		base.hello.Locale = "en"
+		base.hello.Agents.Triage.SettleSeconds = 1
+		st := newCloseoutWorkStore()
+		hub := &closeoutSnapshotHub{settleIntegrationHub: base, workDone: st.workCh}
+		now := time.Now().UTC().Add(-time.Minute)
+		if err := st.PutSetting(ctx, "assistant", map[string]any{"machine_id": "server", "main": "owner"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutSetting(ctx, "assistant.task_reporters", map[string]any{
+			"report_conv": map[string]any{"machine_id": "server", "at": now.Format(time.RFC3339Nano)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		const todoID = "todo_deferred_q"
+		if err := st.CreateTodo(ctx, db.TodoRow{
+			ID: todoID, Title: "Deferred question task", Origin: "report_conv", ItemType: db.ItemTypeTask,
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.LinkTodoAgentWithSource(ctx, todoID, "box", "s1", "Worker", "/code/app", "claude", "", "manual", "", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutTodoSupervision(ctx, db.TodoSupervisionRow{
+			TodoID: todoID, Supervisor: "report_conv", SupervisorSource: "manual", State: "",
+			Reviews: json.RawMessage(`[]`), UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hub.setSessions("server", proto.Session{
+			SessionID: "report_conv", MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle,
+		})
+		hub.setSessions("box", proto.Session{
+			SessionID: "s1", MachineID: "box", Agent: "claude", Cwd: "/code/app",
+			Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now().UTC(),
+		})
+		devs := &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub}
+		svc := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return st }, Logf: safeTestLogf(t)})
+		t.Cleanup(svc.Close)
+		if code, body := resumeHTTPJSON(t, svc, "PUT", "/api/v1/agents/triage", map[string]any{
+			"enabled": true, "closeout": true, "decide": true,
+		}); code != http.StatusOK {
+			t.Fatalf("put triage switches: %d %s", code, body)
+		}
+		return svc, hub, st
+	}
+
+	t.Run("non-blocking reportLater does not project WaitUser or hijack final triage", func(t *testing.T) {
+		svc, hub, st := newReportingCloseoutEnv(t, `{"phase":"done","line":"Finished the rest of the task"}`)
+		ctx := t.Context()
+
+		out, err := runAgentToolOn(t, svc, "box", "s1", "report_to_supervisor", map[string]any{
+			"kind":   "question",
+			"urgent": false,
+			"text":   "Should we rename the old helper later?",
+		})
+		if err != nil {
+			t.Fatalf("deferred question failed: %v", err)
+		}
+		if !strings.Contains(out, "Go on with other work") {
+			t.Fatalf("expected reportLater queued reply, got %q", out)
+		}
+		// Must not store a terminal WaitUser projection or bypass Stop hook closeoutCheck.
+		if res := callCloseoutCheck(t, svc, "box", assistantwire.CloseoutCheckRequest{SessionID: "s1"}); res.Reason == "" {
+			t.Fatal("non-blocking deferred question must not satisfy closeoutCheck")
+		}
+		st.mu.Lock()
+		_, hasWork := st.rows[[2]string{"box", "s1"}]
+		st.mu.Unlock()
+		if hasWork {
+			t.Fatal("non-blocking reportLater must not write terminal WaitUser SessionWork")
+		}
+
+		// Worker continues other work and stops with a plain reply; triageTurnModel must judge the real final reply.
+		stopAt := time.Now().UTC().Add(5 * time.Second)
+		hub.setSessions("box", proto.Session{
+			SessionID: "s1", MachineID: "box", Agent: "claude", Cwd: "/code/app",
+			Status: proto.StatusDone, State: proto.StateUnread, UpdatedAt: stopAt,
+			LastText: "Finished the rest of the task cleanly.",
+		})
+		hub.setItems("s1", proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Finished the rest of the task cleanly.", TS: stopAt})
+		svc.TurnEnded(ctx, assistant.SessionRef{MachineID: "box", SessionID: "s1"})
+		settled := waitWorkEntry(t, st, "box", "s1", func(e db.SessionWork) bool {
+			return e.TurnAt.Equal(stopAt) && e.Work.Phase != ""
+		})
+		if settled.Work.Phase != proto.WorkDone || settled.Work.On == proto.WaitUser || settled.Work.Line != "Finished the rest of the task" {
+			t.Fatalf("deferred question hijacked final triage: %+v", settled.Work)
+		}
+	})
+
+	t.Run("deferred question with explicit phase waiting still projects its wait", func(t *testing.T) {
+		svc, _, st := newReportingCloseoutEnv(t, `{"phase":"done","line":"triage model must not run"}`)
+		const prURL = "https://github.com/example/app/pull/108"
+		out, err := runAgentToolOn(t, svc, "box", "s1", "report_to_supervisor", map[string]any{
+			"kind":   "question",
+			"urgent": false,
+			"phase":  "waiting",
+			"text":   "Need confirmation before release",
+			"wait_state": map[string]any{
+				"waiting_on":  "external",
+				"wait_target": map[string]any{"kind": "pr", "ref": prURL},
+				"reason":      "Waiting for PR checks before owner decision",
+			},
+		})
+		if err != nil {
+			t.Fatalf("deferred waiting question failed: %v", err)
+		}
+		if !strings.Contains(out, "Go on with other work") {
+			t.Fatalf("expected reportLater queued reply, got %q", out)
+		}
+		row := waitWorkEntry(t, st, "box", "s1", func(e db.SessionWork) bool {
+			return e.Work.Phase == proto.WorkBlocked && e.Work.Closeout != nil
+		})
+		if row.Work.Line != "Waiting for PR checks before owner decision" || row.Work.By != closeout.WorkByReport {
+			t.Fatalf("explicit waiting deferred question work mismatch: %+v", row.Work)
+		}
+		if res := callCloseoutCheck(t, svc, "box", assistantwire.CloseoutCheckRequest{SessionID: "s1"}); res.Reason != "" {
+			t.Fatalf("explicit waiting deferred question should allow Stop hook, got %q", res.Reason)
+		}
+	})
+
+	t.Run("progress report clears earlier urgent question report", func(t *testing.T) {
+		svc, _, st, _ := newSingleTrackCloseoutEnv(t)
+		if _, err := runAgentToolOn(t, svc, "box", "s1", "report_to_supervisor", map[string]any{
+			"kind": "question", "text": "Need input on optional setting?",
+		}); err != nil {
+			t.Fatalf("question failed: %v", err)
+		}
+		waitWorkEntry(t, st, "box", "s1", func(e db.SessionWork) bool {
+			return e.Work.Phase == proto.WorkBlocked && e.Work.By == closeout.WorkByReport
+		})
+		if _, err := runAgentToolOn(t, svc, "box", "s1", "report_to_supervisor", map[string]any{
+			"kind": "progress", "text": "Continuing with independent refactor",
+		}); err != nil {
+			t.Fatalf("progress failed: %v", err)
+		}
+		waitWorkEntry(t, st, "box", "s1", func(e db.SessionWork) bool {
+			return e.Work.Phase == "" && e.Work.By == ""
+		})
+		if res := callCloseoutCheck(t, svc, "box", assistantwire.CloseoutCheckRequest{SessionID: "s1"}); res.Reason == "" {
+			t.Fatal("progress report should invalidate prior question for closeoutCheck")
+		}
+	})
+
+	t.Run("later tool execution supersedes urgent blocking question in triageTurnModel", func(t *testing.T) {
+		svc, hub, st := newReportingCloseoutEnv(t, `{"phase":"done","line":"Completed independent work"}`)
+		ctx := t.Context()
+
+		if _, err := runAgentToolOn(t, svc, "box", "s1", "report_to_supervisor", map[string]any{
+			"kind": "question", "urgent": true, "text": "Prefer option A or B?",
+		}); err != nil {
+			t.Fatalf("urgent question failed: %v", err)
+		}
+		waitWorkEntry(t, st, "box", "s1", func(e db.SessionWork) bool {
+			return e.Work.Phase == proto.WorkBlocked && e.Work.By == closeout.WorkByReport
+		})
+
+		stopAt := time.Now().UTC().Add(5 * time.Second)
+		hub.setSessions("box", proto.Session{
+			SessionID: "s1", MachineID: "box", Agent: "claude", Cwd: "/code/app",
+			Status: proto.StatusDone, State: proto.StateUnread, UpdatedAt: stopAt,
+			LastText: "Completed independent work after asking.",
+		})
+		hub.setItems("s1",
+			proto.Item{ID: "t1", Role: "assistant", Kind: proto.KindToolUse, ToolName: "mcp__persona__report_to_supervisor", ToolInput: json.RawMessage(`{"kind":"question","text":"Prefer option A or B?"}`), TS: stopAt.Add(-3 * time.Second)},
+			proto.Item{ID: "t2", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Edit", ToolInput: json.RawMessage(`{"file_path":"/code/app/main.go"}`), TS: stopAt.Add(-2 * time.Second)},
+			proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Completed independent work after asking.", TS: stopAt},
+		)
+		svc.TurnEnded(ctx, assistant.SessionRef{MachineID: "box", SessionID: "s1"})
+		settled := waitWorkEntry(t, st, "box", "s1", func(e db.SessionWork) bool {
+			return e.TurnAt.Equal(stopAt) && e.Work.Phase != ""
+		})
+		if settled.Work.Phase != proto.WorkDone || settled.Work.Line != "Completed independent work" {
+			t.Fatalf("later tool execution did not supersede urgent question in triage: %+v", settled.Work)
+		}
+	})
+}

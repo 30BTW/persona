@@ -30,16 +30,20 @@ type TodoStage struct {
 	ReadonlyOrigin bool `json:"readonly_origin,omitempty"`
 	// NoReportChannelSessions lists "<machine>/<session>" keys explicitly confirmed at dispatch to lack a verified
 	// scoped reporting entry (neither MCP nor a verified CLI executable). Omitted or unmarked sessions stay fail-closed.
-	NoReportChannelSessions []string                 `json:"no_report_channel_sessions,omitempty"`
-	Change                  bool                     `json:"change,omitempty"`
-	PR                      string                   `json:"pr,omitempty"`
-	PRs                     []string                 `json:"prs,omitempty"`      // the PRs named before PR, newest last, at most stagePRsKept (#6507)
-	Delivery                *TodoDelivery            `json:"delivery,omitempty"` // delivery.go
-	Deploy                  *DeployWatch             `json:"deploy,omitempty"`   // deploy_check.go: held until the running hub has the work
-	Deployments             map[string]DeployWatch   `json:"deployments,omitempty"`
-	Verified                bool                     `json:"verified,omitempty"`  // explicit acceptance outranks delivery and reply keywords
-	Check                   *assistantwire.TaskCheck `json:"check,omitempty"`     // task_check.go
-	PRStatus                *TodoPRStatus            `json:"pr_status,omitempty"` // Observed forge facts, not a task state.
+	NoReportChannelSessions []string `json:"no_report_channel_sessions,omitempty"`
+	// VerifiedReportChannelSessions lists "<machine>/<session>" keys positively verified at dispatch to have a scoped
+	// reporting entry (MCP or a verified CLI executable). Omitted or unmarked sessions (pre-upgrade, manually linked,
+	// or legacy dispatches) are not verified and stay fail-closed.
+	VerifiedReportChannelSessions []string                 `json:"verified_report_channel_sessions,omitempty"`
+	Change                        bool                     `json:"change,omitempty"`
+	PR                            string                   `json:"pr,omitempty"`
+	PRs                           []string                 `json:"prs,omitempty"`      // the PRs named before PR, newest last, at most stagePRsKept (#6507)
+	Delivery                      *TodoDelivery            `json:"delivery,omitempty"` // delivery.go
+	Deploy                        *DeployWatch             `json:"deploy,omitempty"`   // deploy_check.go: held until the running hub has the work
+	Deployments                   map[string]DeployWatch   `json:"deployments,omitempty"`
+	Verified                      bool                     `json:"verified,omitempty"`  // explicit acceptance outranks delivery and reply keywords
+	Check                         *assistantwire.TaskCheck `json:"check,omitempty"`     // task_check.go
+	PRStatus                      *TodoPRStatus            `json:"pr_status,omitempty"` // Observed forge facts, not a task state.
 	// EarlierPRStatus: the same facts for the PRs in PRs, by URL (#7935): work that spans several PRs waits for merge
 	// while any of them is open, not only the last one named.
 	EarlierPRStatus map[string]TodoPRStatus      `json:"prs_status,omitempty"`
@@ -158,7 +162,7 @@ func (st TodoStage) OtherPRFacts() []TodoPRStatus {
 
 // empty: st keeps nothing (its row can go).
 func (st TodoStage) empty() bool {
-	return st.Stage == "" && st.Kind == "" && !st.Readonly && !st.ReadonlyOrigin && len(st.NoReportChannelSessions) == 0 && !st.Change && st.PR == "" && len(st.PRs) == 0 && st.Delivery == nil &&
+	return st.Stage == "" && st.Kind == "" && !st.Readonly && !st.ReadonlyOrigin && len(st.NoReportChannelSessions) == 0 && len(st.VerifiedReportChannelSessions) == 0 && !st.Change && st.PR == "" && len(st.PRs) == 0 && st.Delivery == nil &&
 		st.Deploy == nil && len(st.Deployments) == 0 && !st.Verified && st.Check == nil && st.PRStatus == nil && len(st.EarlierPRStatus) == 0 && st.CreationRun == nil && !st.HasRuntime()
 }
 
@@ -210,8 +214,14 @@ func (st *TodoStage) bindPR(pr string) bool {
 // HasRuntime reports whether the task's Agents report its phase themselves.
 func (st TodoStage) HasRuntime() bool { return st.Phase != "" || st.WaitState != nil }
 
+// HasVerifiedReportChannel reports whether (machine, session) has positive dispatch-time
+// verification of a scoped reporting channel and is not negatively marked.
+func (st TodoStage) HasVerifiedReportChannel(machine, session string) bool {
+	return taskapp.HasVerifiedReportChannel(st.VerifiedReportChannelSessions, st.NoReportChannelSessions, machine, session)
+}
+
 func (st TodoStage) clone() TodoStage {
-	st.NoReportChannelSessions, st.PRs = slices.Clone(st.NoReportChannelSessions), slices.Clone(st.PRs)
+	st.NoReportChannelSessions, st.VerifiedReportChannelSessions, st.PRs = slices.Clone(st.NoReportChannelSessions), slices.Clone(st.VerifiedReportChannelSessions), slices.Clone(st.PRs)
 	st.Deployments, st.EarlierPRStatus, st.MergeTrain = maps.Clone(st.Deployments), maps.Clone(st.EarlierPRStatus), maps.Clone(st.MergeTrain)
 	st.CreationRun, st.Delivery, st.Deploy, st.Check = copied(st.CreationRun), copied(st.Delivery), copied(st.Deploy), copied(st.Check)
 	st.PRStatus, st.WaitState, st.BlockedReport = copied(st.PRStatus), copied(st.WaitState), copied(st.BlockedReport)

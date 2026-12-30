@@ -247,6 +247,46 @@ func TestRecordAndCheckNoReportChannel(t *testing.T) {
 	}
 }
 
+func TestRecordAndHasVerifiedReportChannel(t *testing.T) {
+	if HasVerifiedReportChannel(nil, nil, "box", "s1") {
+		t.Fatal("nil lists must stay unverified (fail-closed)")
+	}
+	if got := RecordVerifiedReportChannel(nil, "", "s1", true); len(got) != 0 {
+		t.Fatalf("empty machine should be ignored: %v", got)
+	}
+	if got := RecordVerifiedReportChannel(nil, "box", "", true); len(got) != 0 {
+		t.Fatalf("empty session should be ignored: %v", got)
+	}
+
+	verified := RecordVerifiedReportChannel(nil, "box", "s1", true)
+	if len(verified) != 1 || verified[0] != "box/s1" {
+		t.Fatalf("RecordVerifiedReportChannel add = %v, want [box/s1]", verified)
+	}
+	if again := RecordVerifiedReportChannel(verified, "box", "s1", true); len(again) != 1 {
+		t.Fatalf("duplicate add grew slice: %v", again)
+	}
+	verified2 := RecordVerifiedReportChannel(verified, "box", "s2", true)
+	if len(verified) != 1 {
+		t.Fatalf("RecordVerifiedReportChannel mutated caller slice: %v", verified)
+	}
+	if !HasVerifiedReportChannel(verified2, nil, "box", "s1") || !HasVerifiedReportChannel(verified2, nil, "box", "s2") {
+		t.Fatalf("positively recorded sessions should verify: %v", verified2)
+	}
+	if HasVerifiedReportChannel(verified2, nil, "box", "s3") {
+		t.Fatal("unmarked session must remain unverified (fail-closed)")
+	}
+	if HasVerifiedReportChannel(verified2, []string{"box/s1"}, "box", "s1") {
+		t.Fatal("negative no-report record must override contradictory positive record")
+	}
+	cleared := RecordVerifiedReportChannel(verified2, "box", "s1", false)
+	if len(cleared) != 1 || cleared[0] != "box/s2" {
+		t.Fatalf("removing s1 = %v, want [box/s2]", cleared)
+	}
+	if empty := RecordVerifiedReportChannel(cleared, "box", "s2", false); empty != nil {
+		t.Fatalf("removing last verified session = %v, want nil", empty)
+	}
+}
+
 func TestAllWorkersConfirmedNoReportChannelRapid(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		type worker struct {

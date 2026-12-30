@@ -429,7 +429,7 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 	if t.hasTaskRuntime() {
 		p, ok = runtimeCloseoutPark(t, now)
 	} else {
-		_, reply := s.triageRead(ctx, c.MachineID, c)
+		_, reply, _ := s.triageRead(ctx, c.MachineID, c)
 		if reply == "" {
 			reply = c.LastText
 		}
@@ -636,7 +636,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 	if (t.Phase != assistantwire.TaskPhaseWorking && t.Phase != assistantwire.TaskPhaseReviewing) || !primary.UpdatedAt.After(t.runtimeAt) {
 		return t, false
 	}
-	_, reply := s.triageRead(ctx, primary.MachineID, primary)
+	_, reply, _ := s.triageRead(ctx, primary.MachineID, primary)
 	if reply == "" {
 		reply = primary.LastText
 	}

@@ -317,6 +317,14 @@ func (e *Engine) ProjectMemory(slug string, limit int) []ProjectMemoryRecord {
 // ProjectMemoryForDispatch reads backwards until each requested quota is filled or the file ends. ok is false when the
 // file is missing, unreadable, empty, or has no usable records, allowing old projects to retain their legacy prompt.
 func (e *Engine) ProjectMemoryForDispatch(slug string, outcomesMost, decisionsMost, pitfallsMost int) (out ProjectMemoryDispatch, ok bool) {
+	return e.ProjectMemoryForDispatchBounded(slug, outcomesMost, decisionsMost, pitfallsMost, 0)
+}
+
+// ProjectMemoryForDispatchBounded behaves like ProjectMemoryForDispatch while also capping the total number of
+// non-empty lines inspected from the tail of memory.jsonl when maxScanRecords > 0. This keeps Store.mu hold time
+// strictly O(1) bounded for slim/index dispatches even when a category has fewer records than its quota on long-lived
+// projects.
+func (e *Engine) ProjectMemoryForDispatchBounded(slug string, outcomesMost, decisionsMost, pitfallsMost, maxScanRecords int) (out ProjectMemoryDispatch, ok bool) {
 	s := e.Store
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,10 +338,24 @@ func (e *Engine) ProjectMemoryForDispatch(slug string, outcomesMost, decisionsMo
 		return out, false
 	}
 	superseded := map[string]bool{}
+	scanned := 0
+	emptyLines := 0
 	_ = linesBack(f, info.Size(), logChunk, func(line []byte) bool {
-		var record ProjectMemoryRecord
-		if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &record) != nil || record.ID == "" {
+		if len(bytes.TrimSpace(line)) == 0 {
+			if maxScanRecords > 0 {
+				emptyLines++
+				if emptyLines > maxScanRecords+1 {
+					return false
+				}
+			}
 			return true
+		}
+		if maxScanRecords > 0 {
+			scanned++
+		}
+		var record ProjectMemoryRecord
+		if json.Unmarshal(line, &record) != nil || record.ID == "" {
+			return maxScanRecords <= 0 || scanned < maxScanRecords
 		}
 		if record.SupersedesID != "" {
 			superseded[record.SupersedesID] = true
@@ -365,6 +387,9 @@ func (e *Engine) ProjectMemoryForDispatch(slug string, outcomesMost, decisionsMo
 			if len(out.Pitfalls) < pitfallsMost && !superseded[record.ID] {
 				out.Pitfalls = append(out.Pitfalls, record)
 			}
+		}
+		if maxScanRecords > 0 && scanned >= maxScanRecords {
+			return false
 		}
 		return len(out.Outcomes) < outcomesMost || len(out.Decisions) < decisionsMost || len(out.Pitfalls) < pitfallsMost
 	})

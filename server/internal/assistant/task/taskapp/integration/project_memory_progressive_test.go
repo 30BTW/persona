@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -318,6 +319,79 @@ func TestSlimWorkerProgressiveProjectMemoryDisclosure(t *testing.T) {
 			if strings.Contains(p, forbidden) {
 				t.Fatalf("agent_start slim prompt must omit %q:\n%s", forbidden, p)
 			}
+		}
+	})
+
+	// 4. Invalid project_memory_mode spellings are explicitly rejected on task_plan and card edits;
+	// unrecognized persisted values from newer peers decode to unknown and fail closed at dispatch.
+	t.Run("typed_project_memory_mode_validation_and_unknown_fail_closed", func(t *testing.T) {
+		svc, hub, store, todoID := setupEnv(t, "en", true, false)
+
+		for _, badMode := range []string{"fulll", "bogus", "unknown"} {
+			before := hub.cleanupStarts()
+			out, err := runToolJSON(t, svc, "conv1", "task_plan", map[string]any{
+				"tasks": []map[string]any{{
+					"title": "Bad mode", "goal": "Audit routing.", "todo_id": todoID, "readonly": true, "role": "worker",
+					"machine": "box", "cwd": "/code/atlas", "workspace": "none",
+					"project_memory_mode": badMode,
+					"why":                 "Test validation", "user_requested": true,
+					"prompt": "Audit.", "done_when": []string{"Report."},
+				}},
+			})
+			if err == nil {
+				t.Fatalf("task_plan accepted invalid project_memory_mode=%q: %s", badMode, out)
+			}
+			if !strings.Contains(err.Error(), "project_memory_mode") {
+				t.Fatalf("invalid project_memory_mode=%q returned unexpected error: %v", badMode, err)
+			}
+			if hub.cleanupStarts() != before {
+				t.Fatalf("invalid project_memory_mode=%q started an agent unexpectedly", badMode)
+			}
+		}
+
+		// A persisted plan from a newer peer carrying an unknown mode decodes cleanly and fails closed
+		// (omitting automatic project background rather than falling back to full or index), while keeping
+		// this to-do's own recorded decisions.
+		persistedTasks, err := json.Marshal([]map[string]any{{
+			"title": "Newer peer plan", "goal": "Audit routing with newer peer mode.", "reuse_todo": todoID, "readonly": true, "role": "worker",
+			"machine": "box", "cwd": "/code/atlas", "workspace": "none",
+			"project_memory_mode": "compact_future_v2",
+			"why":                 "Persisted by newer peer", "user_requested": true,
+			"prompt": "Audit routing.", "done_when": []string{"Report."},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		if err := store.CreateTaskPlan(t.Context(), db.TaskPlanRow{
+			ID: "plan_unknown_mode", Conversation: "conv1", Tasks: persistedTasks, State: "open", CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Reject invalid edit to project_memory_mode with HTTP 400.
+		if code, body := resumeHTTPJSON(t, svc, http.MethodPost, "/api/v1/task-plans/plan_unknown_mode/start", map[string]any{
+			"tasks": []map[string]any{{"project_memory_mode": "typo_mode"}},
+		}); code != http.StatusBadRequest {
+			t.Fatalf("expected 400 on invalid project_memory_mode edit, got %d: %s", code, body)
+		}
+
+		// Starting the persisted plan with no edit dispatches fail-closed on the unknown mode.
+		before := hub.cleanupStarts()
+		if code, body := resumeHTTPJSON(t, svc, http.MethodPost, "/api/v1/task-plans/plan_unknown_mode/start", map[string]any{}); code != http.StatusOK {
+			t.Fatalf("start persisted newer-peer plan = %d: %s", code, body)
+		}
+		waitWorkspaceCond(t, "dispatched newer-peer plan", func() bool { return hub.cleanupStarts() == before+1 })
+		hub.wsMu.Lock()
+		req := hub.backendStarts[len(hub.backendStarts)-1]
+		hub.wsMu.Unlock()
+		p, _ := req["prompt"].(string)
+		for _, forbidden := range []string{projectOneLine, verifiedPitfall, longSummaryMarker, historicalOutcome, projectDecision, "On-demand index"} {
+			if strings.Contains(p, forbidden) {
+				t.Fatalf("unknown persisted project_memory_mode must fail closed without falling back to full/index; leaked %q:\n%s", forbidden, p)
+			}
+		}
+		if !strings.Contains(p, ownTodoDecision) {
+			t.Fatalf("unknown persisted project_memory_mode must still preserve to-do own decisions:\n%s", p)
 		}
 	})
 }

@@ -21,3 +21,21 @@ func SupervisorReport(it proto.Item) json.RawMessage {
 	}
 	return nil
 }
+
+// SupersededBlockingReport reports whether the turn executed non-report tools
+// after its latest report_to_supervisor call, indicating later work superseded
+// an earlier blocking or question report.
+func SupersededBlockingReport(items []proto.Item) bool {
+	laterTool := false
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if it.Kind != proto.KindToolUse {
+			continue
+		}
+		if SupervisorReport(it) != nil {
+			return laterTool
+		}
+		laterTool = true
+	}
+	return false
+}

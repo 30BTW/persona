@@ -491,3 +491,71 @@ func TestFormatLeaderKBMemoryDeterministicAndBounded(t *testing.T) {
 		t.Fatalf("byte budget violated: total=%d capped=%+v", total, capped)
 	}
 }
+
+func TestProjectMemoryForDispatchBoundedCapsTotalRecords(t *testing.T) {
+	e := projectMemoryEngine(t, t.TempDir())
+	putMemoryProject(t, e, "persona")
+
+	// Seed an older pitfall and decision at the head of memory.jsonl, followed by 120 outcomes.
+	if err := e.AppendProjectMemory("persona", ProjectMemoryRecord{
+		ID: "pit-old", Type: ProjectMemoryPitfall, Conclusion: "Old pitfall beyond tail", Verification: ProjectMemoryAccepted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AppendProjectMemory("persona", ProjectMemoryRecord{
+		ID: "dec-old", Type: ProjectMemoryDecision, Question: "Old Q", Decision: "Old A", Verification: ProjectMemoryAccepted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 120; i++ {
+		if err := e.AppendProjectMemory("persona", ProjectMemoryRecord{
+			ID: fmt.Sprintf("out-%03d", i), Type: ProjectMemoryOutcome, Conclusion: fmt.Sprintf("Outcome %d", i), Verification: ProjectMemoryAccepted,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Bounded scan with maxScanRecords=50 stops at the newest 50 records even though decisions and pitfalls quotas are unfilled.
+	bounded, ok := e.ProjectMemoryForDispatchBounded("persona", 50, 50, 50, 50)
+	if !ok {
+		t.Fatal("ProjectMemoryForDispatchBounded returned ok=false")
+	}
+	if len(bounded.Outcomes) != 50 || bounded.Outcomes[0].ID != "out-120" || bounded.Outcomes[49].ID != "out-071" {
+		t.Fatalf("bounded outcomes unexpected: len=%d first=%v last=%v", len(bounded.Outcomes), bounded.Outcomes[0].ID, bounded.Outcomes[len(bounded.Outcomes)-1].ID)
+	}
+	if len(bounded.Pitfalls) != 0 || len(bounded.Decisions) != 0 {
+		t.Fatalf("bounded scan read past maxScanRecords=50 to EOF: pitfalls=%+v decisions=%+v", bounded.Pitfalls, bounded.Decisions)
+	}
+
+	// Unbounded ProjectMemoryForDispatch preserves legacy behavior and finds the older records.
+	unbounded, ok := e.ProjectMemoryForDispatch("persona", 50, 50, 50)
+	if !ok || len(unbounded.Pitfalls) != 1 || len(unbounded.Decisions) != 1 {
+		t.Fatalf("unbounded dispatch lost older records: ok=%v pitfalls=%d decisions=%d", ok, len(unbounded.Pitfalls), len(unbounded.Decisions))
+	}
+
+	// Non-dispatch lines (lessons, tombstones, malformed JSON) also count toward the scan cap.
+	putMemoryProject(t, e, "tombstones")
+	if err := e.AppendProjectMemory("tombstones", ProjectMemoryRecord{
+		ID: "out-ancient", Type: ProjectMemoryOutcome, Conclusion: "Ancient outcome", Verification: ProjectMemoryAccepted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := e.Store.Path(KindProject, "tombstones", "memory.jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 60 {
+		if i%2 == 0 {
+			_, _ = fmt.Fprintf(f, `{"id":"lesson-%d","type":"lesson","conclusion":"L"}`+"\n", i)
+		} else {
+			_, _ = fmt.Fprintln(f, "{malformed json line")
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := e.ProjectMemoryForDispatchBounded("tombstones", 50, 50, 50, 50); ok || len(got.Outcomes) != 0 {
+		t.Fatalf("bounded scan must stop after 50 non-dispatch/malformed lines: ok=%v got=%+v", ok, got)
+	}
+}

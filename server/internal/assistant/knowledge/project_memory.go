@@ -1,6 +1,9 @@
 package knowledge
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -9,15 +12,27 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-const (
+// ProjectMemoryMode is the closed set of Turn-1 project memory disclosure modes.
+// Its zero value is unset (deferring to the slim/non-slim default). Any unrecognized
+// value decoded from persisted data or a newer peer becomes ProjectMemoryModeUnknown
+// rather than silently collapsing into a real mode.
+type ProjectMemoryMode struct{ name string }
+
+var (
+	// ProjectMemoryModeUnset defers Turn-1 project memory disclosure to the slim/non-slim default.
+	ProjectMemoryModeUnset = ProjectMemoryMode{}
 	// ProjectMemoryModeFull renders the full bounded project summary, recent outcomes, effective decisions, and pitfalls.
-	ProjectMemoryModeFull = "full"
+	ProjectMemoryModeFull = ProjectMemoryMode{name: "full"}
 	// ProjectMemoryModeIndex renders a compact progressive-disclosure index (one-line overview, verified pitfalls,
 	// and an on-demand WorkerLookup index line) for slim workers.
-	ProjectMemoryModeIndex = "index"
+	ProjectMemoryModeIndex = ProjectMemoryMode{name: "index"}
 	// ProjectMemoryModeNone omits automatic project and direction background completely.
-	ProjectMemoryModeNone = "none"
+	ProjectMemoryModeNone = ProjectMemoryMode{name: "none"}
+	// ProjectMemoryModeUnknown represents an unrecognized mode decoded from persisted or newer-peer data.
+	ProjectMemoryModeUnknown = ProjectMemoryMode{name: "unknown"}
+)
 
+const (
 	projectOutcomesMost      = 5
 	projectDecisionsMost     = 5
 	projectPitfallsMost      = 3
@@ -30,25 +45,104 @@ const (
 	projectIndexScanCap = 50
 )
 
-// ResolveProjectMemoryMode returns "none", "index", or "full" for a worker's Turn-1 project memory disclosure.
-// skipProjectMemory always wins; an explicit valid mode overrides the slim default; otherwise slim defaults to
-// "index" and non-slim defaults to "full".
-func ResolveProjectMemoryMode(requested string, skipProjectMemory, slim bool) string {
+// ParseProjectMemoryMode decodes a supported mode without turning unknown values into a real mode.
+// Empty or whitespace-only input decodes to ProjectMemoryModeUnset with ok=true.
+func ParseProjectMemoryMode(raw string) (ProjectMemoryMode, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ProjectMemoryModeUnset, true
+	case "full":
+		return ProjectMemoryModeFull, true
+	case "index":
+		return ProjectMemoryModeIndex, true
+	case "none":
+		return ProjectMemoryModeNone, true
+	default:
+		return ProjectMemoryModeUnknown, false
+	}
+}
+
+func (m ProjectMemoryMode) String() string { return m.name }
+
+// IsZero lets encoding/json omit unset values via omitzero to preserve the legacy wire shape.
+func (m ProjectMemoryMode) IsZero() bool { return m.name == "" }
+
+// Validate rejects unknown or malformed modes on fresh planning or edit inputs.
+func (m ProjectMemoryMode) Validate() error {
+	switch m {
+	case ProjectMemoryModeUnset, ProjectMemoryModeFull, ProjectMemoryModeIndex, ProjectMemoryModeNone:
+		return nil
+	default:
+		return errors.New(`project_memory_mode must be empty, "index", "full", or "none"`)
+	}
+}
+
+func (m ProjectMemoryMode) MarshalJSON() ([]byte, error) { return json.Marshal(m.name) }
+
+func (m *ProjectMemoryMode) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		*m = ProjectMemoryModeUnset
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return err
+	}
+	parsed, _ := ParseProjectMemoryMode(text)
+	*m = parsed
+	return nil
+}
+
+// ApplyProjectMemoryModeEdit validates and applies a non-zero card edit to dst.
+func ApplyProjectMemoryModeEdit(dst *ProjectMemoryMode, edit ProjectMemoryMode) error {
+	if edit.IsZero() {
+		return nil
+	}
+	if err := edit.Validate(); err != nil {
+		return err
+	}
+	*dst = edit
+	return nil
+}
+
+// ResolveProjectMemoryMode resolves a typed Turn-1 project memory disclosure mode exhaustively.
+// skipProjectMemory always resolves to ProjectMemoryModeNone; explicit known modes override the slim default;
+// ProjectMemoryModeUnset selects index under slim and full otherwise; ProjectMemoryModeUnknown stays unknown.
+func ResolveProjectMemoryMode(requested ProjectMemoryMode, skipProjectMemory, slim bool) ProjectMemoryMode {
 	if skipProjectMemory {
 		return ProjectMemoryModeNone
 	}
-	switch strings.ToLower(strings.TrimSpace(requested)) {
+	switch requested {
 	case ProjectMemoryModeNone:
 		return ProjectMemoryModeNone
 	case ProjectMemoryModeIndex:
 		return ProjectMemoryModeIndex
 	case ProjectMemoryModeFull:
 		return ProjectMemoryModeFull
+	case ProjectMemoryModeUnset:
+		if slim {
+			return ProjectMemoryModeIndex
+		}
+		return ProjectMemoryModeFull
+	default:
+		return ProjectMemoryModeUnknown
 	}
-	if slim {
-		return ProjectMemoryModeIndex
+}
+
+// ProjectMemoryDispatchBehavior maps a resolved ProjectMemoryMode to whether automatic project/direction background
+// should be included and whether to render the slim progressive index. ProjectMemoryModeUnknown fails closed by
+// omitting automatic disclosure rather than silently falling back to full or index disclosure.
+func ProjectMemoryDispatchBehavior(mode ProjectMemoryMode) (include, slimIndex bool) {
+	switch mode {
+	case ProjectMemoryModeFull:
+		return true, false
+	case ProjectMemoryModeIndex:
+		return true, true
+	case ProjectMemoryModeNone:
+		return false, false
+	default:
+		return false, false
 	}
-	return ProjectMemoryModeFull
 }
 
 // ProjectSummaryRunes returns the full-mode rune ceiling for a project's summary.md.
@@ -138,7 +232,7 @@ func RenderProjectMemory(e *kb.Engine, p *kb.Project, language string, extension
 }
 
 func renderSlimProjectMemory(e *kb.Engine, p *kb.Project, language string, extensions []prompts.ExtensionContext, lookup prompts.WorkerLookup) string {
-	memory, ok := e.ProjectMemoryForDispatch(p.Slug, projectIndexScanCap, projectIndexScanCap, projectIndexScanCap)
+	memory, ok := e.ProjectMemoryForDispatchBounded(p.Slug, projectIndexScanCap, projectIndexScanCap, projectIndexScanCap, projectIndexScanCap)
 	if !ok {
 		return ""
 	}

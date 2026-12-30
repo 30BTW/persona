@@ -49,3 +49,48 @@ func TestRunProgressViewsTheLiveNotes(t *testing.T) {
 		t.Fatalf("bounds: %d subs, %d more, %d open", len(v.Subs), v.SubsMore, len(v.Open))
 	}
 }
+
+func TestSupersededBlockingReport(t *testing.T) {
+	tool := func(name, in string) proto.Item {
+		return proto.Item{Kind: proto.KindToolUse, ToolName: name, ToolInput: json.RawMessage(in)}
+	}
+	text := func(s string) proto.Item {
+		return proto.Item{Kind: proto.KindText, Role: "assistant", Text: s}
+	}
+
+	if SupersededBlockingReport(nil) {
+		t.Fatal("empty items must not be treated as superseded")
+	}
+	if SupersededBlockingReport([]proto.Item{tool("Read", `{}`), text("Done")}) {
+		t.Fatal("transcript without report_to_supervisor must return false")
+	}
+	if SupersededBlockingReport([]proto.Item{
+		tool("Read", `{}`),
+		tool("mcp__persona__report_to_supervisor", `{"kind":"question","text":"Check?"}`),
+		text("Waiting for answer."),
+	}) {
+		t.Fatal("text-only reply after report_to_supervisor must not supersede it")
+	}
+	if !SupersededBlockingReport([]proto.Item{
+		tool("mcp__persona__report_to_supervisor", `{"kind":"question","text":"Check?"}`),
+		tool("Edit", `{"file_path":"/a.go"}`),
+		text("Finished remaining edits."),
+	}) {
+		t.Fatal("later non-report tool execution must supersede earlier blocking report")
+	}
+	if !SupersededBlockingReport([]proto.Item{
+		tool("mcp__persona__persona_tool_call", `{"name":"report_to_supervisor","arguments":{"kind":"question","text":"Check?"}}`),
+		tool("Bash", `{"command":"go test"}`),
+		text("Tests pass."),
+	}) {
+		t.Fatal("later tool after folded persona_tool_call(report_to_supervisor) must supersede it")
+	}
+	if SupersededBlockingReport([]proto.Item{
+		tool("mcp__persona__report_to_supervisor", `{"kind":"question","text":"Earlier?"}`),
+		tool("Edit", `{"file_path":"/a.go"}`),
+		tool("mcp__persona__report_to_supervisor", `{"kind":"blocked","text":"Latest blocker"}`),
+		text("Stopped."),
+	}) {
+		t.Fatal("fresh report_to_supervisor after edits must not be treated as superseded")
+	}
+}

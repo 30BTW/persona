@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,21 +15,21 @@ import (
 func TestResolveProjectMemoryMode(t *testing.T) {
 	cases := []struct {
 		name      string
-		requested string
+		requested ProjectMemoryMode
 		skip      bool
 		slim      bool
-		want      string
+		want      ProjectMemoryMode
 	}{
-		{"default non-slim", "", false, false, ProjectMemoryModeFull},
-		{"default slim", "", false, true, ProjectMemoryModeIndex},
-		{"skip overrides full", "full", true, false, ProjectMemoryModeNone},
-		{"skip overrides slim", "index", true, true, ProjectMemoryModeNone},
-		{"explicit full overrides slim", "full", false, true, ProjectMemoryModeFull},
-		{"explicit index overrides non-slim", "index", false, false, ProjectMemoryModeIndex},
-		{"explicit none", "none", false, false, ProjectMemoryModeNone},
-		{"case and whitespace", "  FULL ", false, true, ProjectMemoryModeFull},
-		{"unknown falls back to slim", "bogus", false, true, ProjectMemoryModeIndex},
-		{"unknown falls back to non-slim", "bogus", false, false, ProjectMemoryModeFull},
+		{"default non-slim", ProjectMemoryModeUnset, false, false, ProjectMemoryModeFull},
+		{"default slim", ProjectMemoryModeUnset, false, true, ProjectMemoryModeIndex},
+		{"skip overrides full", ProjectMemoryModeFull, true, false, ProjectMemoryModeNone},
+		{"skip overrides slim", ProjectMemoryModeIndex, true, true, ProjectMemoryModeNone},
+		{"skip overrides unknown", ProjectMemoryModeUnknown, true, false, ProjectMemoryModeNone},
+		{"explicit full overrides slim", ProjectMemoryModeFull, false, true, ProjectMemoryModeFull},
+		{"explicit index overrides non-slim", ProjectMemoryModeIndex, false, false, ProjectMemoryModeIndex},
+		{"explicit none", ProjectMemoryModeNone, false, false, ProjectMemoryModeNone},
+		{"unknown stays unknown under slim", ProjectMemoryModeUnknown, false, true, ProjectMemoryModeUnknown},
+		{"unknown stays unknown under non-slim", ProjectMemoryModeUnknown, false, false, ProjectMemoryModeUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,6 +37,78 @@ func TestResolveProjectMemoryMode(t *testing.T) {
 				t.Fatalf("ResolveProjectMemoryMode(%q, %v, %v) = %q, want %q", tc.requested, tc.skip, tc.slim, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestProjectMemoryModeClosedSetJSONAndValidation(t *testing.T) {
+	type envelope struct {
+		Mode ProjectMemoryMode `json:"project_memory_mode,omitzero"`
+	}
+
+	// Unset omits the JSON key to preserve the legacy wire shape.
+	raw, err := json.Marshal(envelope{Mode: ProjectMemoryModeUnset})
+	if err != nil || string(raw) != `{}` {
+		t.Fatalf("unset mode changed legacy wire shape: %s, %v", raw, err)
+	}
+
+	// Valid modes parse case-insensitively and round-trip through JSON.
+	for _, tc := range []struct {
+		raw  string
+		want ProjectMemoryMode
+	}{
+		{"", ProjectMemoryModeUnset},
+		{"  FULL ", ProjectMemoryModeFull},
+		{"index", ProjectMemoryModeIndex},
+		{"None", ProjectMemoryModeNone},
+	} {
+		parsed, ok := ParseProjectMemoryMode(tc.raw)
+		if !ok || parsed != tc.want {
+			t.Fatalf("ParseProjectMemoryMode(%q) = (%q, %v), want (%q, true)", tc.raw, parsed, ok, tc.want)
+		}
+		if err := parsed.Validate(); err != nil {
+			t.Fatalf("Validate(%q) failed: %v", parsed, err)
+		}
+	}
+
+	var decoded envelope
+	if err := json.Unmarshal([]byte(`{"project_memory_mode":"full"}`), &decoded); err != nil || decoded.Mode != ProjectMemoryModeFull {
+		t.Fatalf("full mode JSON round-trip failed: %+v, %v", decoded, err)
+	}
+	if err := json.Unmarshal([]byte(`{"project_memory_mode":null}`), &decoded); err != nil || decoded.Mode != ProjectMemoryModeUnset {
+		t.Fatalf("null mode should decode to unset: %+v, %v", decoded, err)
+	}
+
+	// Unknown or newer-peer values decode to explicit ProjectMemoryModeUnknown, fail Validate(),
+	// and fail closed in ProjectMemoryDispatchBehavior (never falling back to full or index).
+	for _, rawVal := range []string{"bogus", "future_v2", "unknown"} {
+		if parsed, ok := ParseProjectMemoryMode(rawVal); ok || parsed != ProjectMemoryModeUnknown {
+			t.Fatalf("ParseProjectMemoryMode(%q) = (%q, %v), want (unknown, false)", rawVal, parsed, ok)
+		}
+		var env envelope
+		if err := json.Unmarshal([]byte(`{"project_memory_mode":"`+rawVal+`"}`), &env); err != nil {
+			t.Fatalf("unmarshal %q failed: %v", rawVal, err)
+		}
+		if env.Mode != ProjectMemoryModeUnknown || env.Mode.IsZero() || env.Mode.String() != "unknown" {
+			t.Fatalf("unrecognized value %q did not decode to unknown: %+v", rawVal, env.Mode)
+		}
+		if err := env.Mode.Validate(); err == nil {
+			t.Fatalf("Validate must reject unknown value %q", rawVal)
+		}
+		if include, slimIndex := ProjectMemoryDispatchBehavior(env.Mode); include || slimIndex {
+			t.Fatalf("unknown mode must fail closed (include=false, slimIndex=false), got (%v, %v)", include, slimIndex)
+		}
+	}
+
+	// ApplyProjectMemoryModeEdit keeps dst on zero edit, updates on valid edit, and rejects unknown edits without mutating dst.
+	dst := ProjectMemoryModeFull
+	if err := ApplyProjectMemoryModeEdit(&dst, ProjectMemoryModeUnset); err != nil || dst != ProjectMemoryModeFull {
+		t.Fatalf("zero edit mutated dst: dst=%q err=%v", dst, err)
+	}
+	if err := ApplyProjectMemoryModeEdit(&dst, ProjectMemoryModeUnknown); err == nil || dst != ProjectMemoryModeFull {
+		t.Fatalf("unknown edit must error without mutating dst: dst=%q err=%v", dst, err)
+	}
+	if err := ApplyProjectMemoryModeEdit(&dst, ProjectMemoryModeNone); err != nil || dst != ProjectMemoryModeNone {
+		t.Fatalf("valid edit did not apply: dst=%q err=%v", dst, err)
 	}
 }
 
@@ -230,5 +303,41 @@ func TestRenderProjectMemorySlimUnverifiedOnlyYieldsEmpty(t *testing.T) {
 	}
 	if got := c.RenderProjectBackground(e, proj, "English", nil, false, false, true); got != "" {
 		t.Fatalf("expected empty block when no overview, verified pitfalls, or indexed records exist, got:\n%s", got)
+	}
+}
+
+func TestRenderProjectMemorySlimRespectsTotalScanCap(t *testing.T) {
+	c := newKBService(t, newFakeHub())
+	st, err := kb.NewStore(c.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &kb.Engine{Store: st, Owner: "Owner", Logf: func(string, ...any) {}}
+	proj := &kb.Project{Slug: "longlived", Name: "LongLived", OneLine: "Long-lived repo."}
+	if err := st.PutProject(proj); err != nil {
+		t.Fatal(err)
+	}
+	// Put a verified pitfall beyond the 50-record tail scan window, followed by 80 outcomes.
+	if err := e.AppendProjectMemory(proj.Slug, kb.ProjectMemoryRecord{
+		ID: "pit-ancient", Type: kb.ProjectMemoryPitfall, Conclusion: "ANCIENT_PITFALL_BEYOND_CAP",
+		Verification: kb.ProjectMemoryAccepted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 80; i++ {
+		if err := e.AppendProjectMemory(proj.Slug, kb.ProjectMemoryRecord{
+			ID: fmt.Sprintf("out-%03d", i), Type: kb.ProjectMemoryOutcome,
+			Conclusion: fmt.Sprintf("Outcome %d", i), Verification: kb.ProjectMemoryAccepted,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	slim := c.RenderProjectBackground(e, proj, "English", nil, false, false, true)
+	if strings.Contains(slim, "ANCIENT_PITFALL_BEYOND_CAP") {
+		t.Fatalf("slim index scanned past projectIndexScanCap into ancient pitfall:\n%s", slim)
+	}
+	if !strings.Contains(slim, "50 recent outcomes") {
+		t.Fatalf("slim index missing bounded outcome count:\n%s", slim)
 	}
 }

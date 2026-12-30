@@ -272,6 +272,38 @@ func RecordNoReportChannel(existing []string, machine, session string, hasChanne
 	return append(slices.Clone(existing), key)
 }
 
+// RecordVerifiedReportChannel updates the set of worker session keys ("<machine>/<session>")
+// positively verified at dispatch to have a scoped reporting entry (MCP or a verified CLI
+// executable). When hasChannel is false, the session is removed from the positive set.
+// Omitted or unmarked sessions remain unverified (fail-closed).
+func RecordVerifiedReportChannel(existing []string, machine, session string, hasChannel bool) []string {
+	if machine == "" || session == "" {
+		return existing
+	}
+	key := machine + "/" + session
+	if !hasChannel {
+		out := slices.DeleteFunc(slices.Clone(existing), func(s string) bool { return s == key })
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	if slices.Contains(existing, key) {
+		return existing
+	}
+	return append(slices.Clone(existing), key)
+}
+
+// HasVerifiedReportChannel reports whether (machine, session) has positive dispatch-time
+// verification of a scoped reporting channel and is not marked as lacking one.
+func HasVerifiedReportChannel(verifiedSessions, noReportSessions []string, machine, session string) bool {
+	if machine == "" || session == "" {
+		return false
+	}
+	key := machine + "/" + session
+	return slices.Contains(verifiedSessions, key) && !slices.Contains(noReportSessions, key)
+}
+
 // AllWorkersConfirmedNoReportChannel reports whether a read-only task's non-review
 // workers are all explicitly recorded in noReportSessions as lacking a verified
 // reporting entry. When active non-review workers exist, every such worker must be
