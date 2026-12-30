@@ -1293,10 +1293,11 @@ func TestModeIMLargeTopicBacklogAdvancesCursorAndNeverStarvesOtherChatsOrSteps(t
 	f.Handle("/open-apis/search/v2/message", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		items := []string{"om_p2p_1"}
 		if body["chat_type"] != searchChatTypeP2P {
-			t.Errorf("ModeIM unexpected search body %v", body)
+			items = nil // the search over all chats (readRecentSearch) has nothing to add
 		}
-		syncreadtest.WriteData(w, map[string]any{"items": []string{"om_p2p_1"}})
+		syncreadtest.WriteData(w, map[string]any{"items": items})
 	})
 	f.Data("/open-apis/im/v1/messages/om_p2p_1", map[string]any{"items": []any{
 		textMsg("om_p2p_1", "oc_p2p_new", "ou_friend", "hello dm", p2pAt),

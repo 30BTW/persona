@@ -26,6 +26,12 @@ const (
 
 	// codeSearchRefused is "invalid param", which the platform also answers to a page past a window's limit.
 	codeSearchRefused = 1278001
+
+	recentSearchResource = searchResource + ":recent"          // the cursor of readRecentSearch
+	recentSearchErrors   = searchResource + ":recent_messages" // what the log calls its failures
+	// recentOverlap is readRecentSearch's messageOverlap. It is longer because nothing else in a chat run finds a late
+	// reply in an older topic, and search was seen to take about ten minutes to give a message (docs/assistant/inbox.md).
+	recentOverlap = 30 * time.Minute
 )
 
 // searchProgress is a message search cursor. Everything up to To was searched except Gaps; a cursor with neither Gaps
@@ -61,10 +67,10 @@ func (p searchProgress) encode() string {
 
 // extend adds the span since the last run (less the overlap, for messages indexed late) up to end; a search that never
 // ran starts at backfillFrom.
-func (p *searchProgress) extend(backfillFrom, end int64) {
+func (p *searchProgress) extend(backfillFrom, end int64, overlap time.Duration) {
 	from := backfillFrom
 	if p.To > 0 {
-		from = p.To - int64(messageOverlap/time.Second)
+		from = p.To - int64(overlap/time.Second)
 	}
 	if from >= end {
 		return // the clock went back: nothing new to search
@@ -134,29 +140,42 @@ type messageSearch struct {
 	// (movedCursors), and the windows searched before the failure count.
 	errResource string
 	op          string
-	chatType    string // "" for every chat
+	chatType    string        // "" for every chat
+	overlap     time.Duration // how far back before the last run it looks again (extend)
 	// take reads one window's hits. False: the budget ran out before all of them were read, so the window is asked
 	// for again.
 	take func(ctx context.Context, ids []string) (bool, error)
 }
 
-// searchMessages walks ms's unread time windows from the newest to the oldest and saves how far it got after a stop or
+// searchMessages is searchUnread for a search the run is not whole without: a stop makes the run partial, and a failure
+// counts among the run's.
+func (r *run) searchMessages(ctx context.Context, ms messageSearch) (done bool, err error) {
+	done, err = r.searchUnread(ctx, ms)
+	switch {
+	case err != nil:
+		return false, r.settle(ctx, ms.errResource, err)
+	case done:
+		r.complete(ms.errResource)
+	default:
+		r.partial = true
+	}
+	return done, nil
+}
+
+// searchUnread walks ms's unread time windows from the newest to the oldest and saves how far it got after a stop or
 // a failure, so the next run goes on there. A window that reaches the platform's limit is split in halves down to a
 // single second; a second that still reaches it is read as far as the platform goes, kept in the cursor (Dense) and
-// reported once, never asked for again as unread. done: nothing is left to search.
-func (r *run) searchMessages(ctx context.Context, ms messageSearch) (done bool, err error) {
+// reported once, never asked for again as unread. done: nothing is left to search. What a stop or a failure means for
+// the run is the caller's to say.
+func (r *run) searchUnread(ctx context.Context, ms messageSearch) (done bool, err error) {
 	prog := parseSearchProgress(r.cursors[ms.resource])
-	prog.extend(r.backfillFrom().Unix(), r.start.Unix())
+	prog.extend(r.backfillFrom().Unix(), r.start.Unix(), ms.overlap)
 	moved := false
 	stop := func(err error) (bool, error) {
 		if moved { // otherwise the saved cursor says the same already
 			r.moveCursor(ms.resource, prog.encode())
 		}
-		if err == nil {
-			r.partial = true
-			return false, nil
-		}
-		return false, r.settle(ctx, ms.errResource, err)
+		return false, err
 	}
 	for len(prog.Gaps) > 0 {
 		if r.overBudget() {
@@ -198,7 +217,6 @@ func (r *run) searchMessages(ctx context.Context, ms messageSearch) (done bool, 
 	}
 	prog.Width = 0
 	r.moveCursor(ms.resource, prog.encode())
-	r.complete(ms.errResource)
 	return true, nil
 }
 
@@ -270,10 +288,72 @@ func (r *run) unreadHits(ctx context.Context, ids []string, entries ...string) (
 }
 
 // readP2PDiscovery runs only the p2p chat discovery step (used by ModeIM incremental syncs to pick up newly started
-// single chats without running the broader unfiltered message search).
+// single chats; the search that backfills every chat is the full run's).
 func (r *run) readP2PDiscovery(ctx context.Context) error {
 	_, err := r.discoverP2PChats(ctx)
 	return err
+}
+
+// readRecentSearch brings a chat run what was written in any chat since the last one: also in a chat whose turn has not
+// come (orderChats), and in an older topic, which readChat does not open again. It only stores messages and follows
+// their links. No chat is read for it and no chat's cursor or turn moves, so what readChat brings still comes when
+// search does not give it. That is why the run is whole without it: what it could not finish is left to the next run,
+// and a failure is only logged.
+func (r *run) readRecentSearch(ctx context.Context) error {
+	if !r.completed[wire.ResIM] {
+		return nil // only the chat list says what a chat is called and whether it is a single one
+	}
+	if parseSearchProgress(r.cursors[recentSearchResource]).To == 0 {
+		r.moveCursor(recentSearchResource, unixCursor(r.start.Unix())) // the past comes with the chats
+		return nil
+	}
+	_, err := r.searchUnread(ctx, messageSearch{
+		resource: recentSearchResource, errResource: recentSearchErrors, op: "search recent messages",
+		overlap: recentOverlap, take: r.takeRecentHits,
+	})
+	if err != nil && ctx.Err() == nil && !fatal(err) {
+		r.errs = append(r.errs, wire.ResourceError{Resource: recentSearchErrors, Kind: wire.ErrKindUnreadable, Detail: err.Error()})
+		return nil
+	}
+	return r.settle(ctx, recentSearchErrors, err)
+}
+
+// takeRecentHits stores the hits of one window that are not stored yet, each as soon as it is read, so that a window
+// cut short and asked for again does not bring them twice. A stored message keeps the names it came with, so one that
+// readChat would name better is left to it: in a chat this run does not know, or in a single chat without a name yet.
+func (r *run) takeRecentHits(ctx context.Context, ids []string) (bool, error) {
+	unread, err := r.unreadHits(ctx, ids, wire.EntryChat, wire.EntrySearch)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range unread {
+		if r.overBudget() {
+			return false, nil
+		}
+		m, urls, ok, err := r.fetchMessageWithURLs(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if _, known := r.chats[string(m.ChatID)]; !ok || !known {
+			continue
+		}
+		named := []wire.Message{m}
+		r.nameSenders(ctx, named)
+		m = named[0]
+		if m.ChatType == wire.ChatP2P {
+			if m.ChatName == "" {
+				continue
+			}
+			if !m.Mine && m.SenderName == "" {
+				m.SenderName = m.ChatName // as readChat does: most often a bot, which no lookup names
+			}
+		}
+		r.addMessage(recentSearchResource, m, wire.EntrySearch)
+		for _, text := range append(urls, m.Text) {
+			r.findMessageLeads(recentSearchResource, wire.EntryMessage, text, m.At, false)
+		}
+	}
+	return true, nil
 }
 
 // readSearch first discovers single (p2p) chats via chat_type=p2p_chat search and backfills each discovered chat's
@@ -290,7 +370,7 @@ func (r *run) readSearch(ctx context.Context) error {
 	}
 	firstPass := parseUnix(r.cursors[searchResource]) == 0 // not read to its end yet: links in old messages count as backfill
 	_, err = r.searchMessages(ctx, messageSearch{
-		resource: searchResource, errResource: generalSearchErrors, op: "search messages",
+		resource: searchResource, errResource: generalSearchErrors, op: "search messages", overlap: messageOverlap,
 		take: func(ctx context.Context, ids []string) (bool, error) { return r.takeSearchHits(ctx, ids, firstPass) },
 	})
 	return err
@@ -350,7 +430,7 @@ func (r *run) discoverP2PChats(ctx context.Context) (bool, error) {
 	defer r.saveP2PChats()
 	return r.searchMessages(ctx, messageSearch{
 		resource: p2pSearchResource, errResource: searchResource, op: "search p2p messages", chatType: searchChatTypeP2P,
-		take: r.takeP2PHits,
+		overlap: messageOverlap, take: r.takeP2PHits,
 	})
 }
 

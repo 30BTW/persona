@@ -1016,8 +1016,8 @@ func TestIMIncrementalModeSkipsDriveAndWikiAndFollowsLinks(t *testing.T) {
 	f.Handle("/open-apis/search/v2/message", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body["chat_type"] != searchChatTypeP2P {
-			t.Errorf("ModeIM should only run p2p discovery search, got body %v", body)
+		if kind := body["chat_type"]; kind != "" && kind != searchChatTypeP2P {
+			t.Errorf("ModeIM searches single chats and all chats, got body %v", body)
 		}
 		syncreadtest.WriteData(w, map[string]any{"items": []any{}})
 	})

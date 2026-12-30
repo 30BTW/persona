@@ -288,8 +288,9 @@ again, and the hub's log names it on each run. A search hit in such a chat is sk
 
 **Message search** (`POST /open-apis/search/v2/message`) gives at most 100 distinct messages of one time window: past
 them it ends early with `has_more: false`, repeats hits, or refuses a later page with `1278001`. So reaching the last page
-does not prove a window was read. Single-chat discovery and the general search both walk windows of at most a day, newest
-first, and halve one that reaches 100 until the answer is below it. The cursors (`search:p2p`, `search`) keep the spans
+does not prove a window was read. Single-chat discovery, the general search and the search for recent messages (below) all
+walk windows of at most a day, newest first, and halve one that reaches 100 until the answer is below it. The cursors
+(`search:p2p`, `search`, `search:recent`) keep the spans
 still to search, so a run that runs out of budget or fails part way goes on there; a finished one is the plain end time in
 seconds. Both ends of a window count and neighbours share a second, and the dedup index keeps a message found twice to one
 copy. A single second that still reaches 100 cannot be split: what the platform gives is read, the second is kept in the
@@ -303,6 +304,18 @@ after a failure, counts from a run's end. It reads only new messages since each 
 single chats (`chat_type: "p2p_chat"`), and follows any newly linked cloud documents and meeting minutes without walking
 Drive or Wiki. It shares the binding's rate limiter and running lock with the daily full sync (never overlapping it) and
 can be turned off in Settings (`PUT /api/v1/bots/feishu/sync` with `im_poll: false`), leaving the daily full run unchanged.
+
+Each of these runs then searches all chats for messages written since the last one (`search:recent`, until 80% of the
+budget, like single-chat discovery): reading chat by chat takes many runs when there are many chats, and does not see a
+late reply in a topic from before the chat's cursor. A hit that is not stored yet is fetched and stored, and what it links
+is queued as usual; one in a chat the run cannot name is left to that chat's own reading. No chat is read for it and no
+chat's cursor or turn moves, so what the chats' own reading brings still comes when search does not give it. The search
+goes back 30 minutes before the last one, because a message can take about ten minutes to be found; the first run only
+notes the time, and a run that could not read the chat list leaves the search out. A failure, a rate limit or the end of
+its time ends it for that run only: what it stored counts, the next run goes on from there, and the binding's health and
+the next run's time stay as they are (the hub's log names a failure). Coverage: `TestRecentSearchBringsLateReplies`,
+`TestRecentSearchBringsMessagesOfChatsNotReached`, `TestRecentSearchOnlyAddsMessages`,
+`TestRecentSearchNamesMessagesAsTheirChatDoes`, `TestRecentSearchFailureIsNotTheAccounts`.
 
 Synced messages — and, on both `docs_standard` and `full_with_im` full runs, bodyless Feishu / Lark document, wiki, and
 minutes stubs recorded in the knowledge base by other connectors (queried via the internal `kb.bodyless_items` read) —

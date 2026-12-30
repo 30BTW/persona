@@ -22,6 +22,22 @@ type searchedMsg struct {
 	id, chat string
 	p2p      bool
 	at       time.Time
+	text     string // empty: "text of " and its id
+	topic    string // the topic it is in
+	reply    bool   // listed with its topic, not with its chat
+	unfound  bool   // search does not give it yet
+	from     string // who wrote it: a person, or a bot (cli_…), which no lookup names; empty: ou_peer
+}
+
+func (m searchedMsg) wire() map[string]any {
+	out := textMsg(m.id, m.chat, cmp.Or(m.from, "ou_peer"), cmp.Or(m.text, "text of "+m.id), m.at)
+	if m.topic != "" {
+		out["thread_id"] = m.topic
+	}
+	if strings.HasPrefix(m.from, "cli_") {
+		out["sender"] = map[string]string{"id": m.from, "sender_type": "app"}
+	}
+	return out
 }
 
 // fakeSearch answers message search the way the platform was measured to (#28799): both ends of a window count, and a
@@ -45,19 +61,26 @@ func newFakeSearch(f *syncreadtest.Open, msgs ...searchedMsg) *fakeSearch {
 	f.Handle("/open-apis/search/v2/message", fs.search)
 	f.Handle("/open-apis/im/v1/messages", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		from, to := parseUnix(q.Get("start_time")), parseUnix(q.Get("end_time"))
+		from, to, id := parseUnix(q.Get("start_time")), parseUnix(q.Get("end_time")), q.Get("container_id")
 		var items []any
-		for _, m := range fs.msgs {
-			if at := m.at.Unix(); m.chat == q.Get("container_id") && at >= from && at <= to {
-				items = append(items, textMsg(m.id, m.chat, "ou_peer", "text of "+m.id, m.at))
+		for _, m := range slices.SortedStableFunc(slices.Values(fs.msgs), func(a, b searchedMsg) int { return a.at.Compare(b.at) }) {
+			// A topic is given from its first message on, whatever start_time says.
+			if at := m.at.Unix(); m.chat == id && !m.reply && at >= from && at <= to || m.topic == id {
+				items = append(items, m.wire())
 			}
 		}
 		syncreadtest.WriteData(w, map[string]any{"items": items})
 	})
-	for _, m := range msgs {
-		f.Data("/open-apis/im/v1/messages/"+m.id, map[string]any{"items": []any{textMsg(m.id, m.chat, "ou_peer", "text of "+m.id, m.at)}})
-	}
+	fs.post()
 	return fs
+}
+
+// post adds messages to those the platform holds.
+func (fs *fakeSearch) post(msgs ...searchedMsg) {
+	fs.msgs = append(fs.msgs, msgs...)
+	for _, m := range fs.msgs {
+		fs.f.Data("/open-apis/im/v1/messages/"+m.id, map[string]any{"items": []any{m.wire()}})
+	}
 }
 
 func (fs *fakeSearch) search(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +99,7 @@ func (fs *fakeSearch) search(w http.ResponseWriter, r *http.Request) {
 	}
 	var hits []searchedMsg
 	for _, m := range fs.msgs {
-		if at := m.at.Unix(); (!p2p || m.p2p) && at >= from && at <= to {
+		if at := m.at.Unix(); (!p2p || m.p2p) && !m.unfound && at >= from && at <= to {
 			hits = append(hits, m)
 		}
 	}
@@ -373,11 +396,11 @@ func TestSearchProgress(t *testing.T) {
 
 	// A gap the overlap touches grows; the others stay apart.
 	p := searchProgress{To: 10000, Gaps: [][2]int64{{100, 200}, {9000, 9800}}}
-	p.extend(1, 20000)
+	p.extend(1, 20000, messageOverlap)
 	if want := [][2]int64{{100, 200}, {9000, 20000}}; !slices.Equal(p.Gaps, want) || p.To != 20000 {
 		t.Errorf("extended = %+v, want %v", p, want)
 	}
-	p.extend(1, 15000) // the clock went back
+	p.extend(1, 15000, messageOverlap) // the clock went back
 	if p.To != 20000 || len(p.Gaps) != 2 {
 		t.Errorf("after the clock went back = %+v", p)
 	}
@@ -385,7 +408,7 @@ func TestSearchProgress(t *testing.T) {
 	// However many runs leave a gap, the cursor stays small and covers all of them.
 	p = searchProgress{To: 100000}
 	for i := range int64(3 * searchGapsMost) {
-		p.extend(1, 100000+1000*(i+1))
+		p.extend(1, 100000+1000*(i+1), messageOverlap)
 		p.Gaps[len(p.Gaps)-1][1] -= 600 // the run read the newest part
 	}
 	if len(p.Gaps) != searchGapsMost || p.Gaps[0][0] != 100000-300 {

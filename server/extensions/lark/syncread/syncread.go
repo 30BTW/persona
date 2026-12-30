@@ -91,8 +91,9 @@ func (s *Syncer) Run(ctx context.Context, b wire.Binding, token func(ctx context
 // minutes linked from messages. Documents are read only in full runs while chats also have their own 15-minute runs,
 // so a chat backlog must not take the documents' turn; the linked documents need the chats first and still come
 // last (they also drain in ModeIM). In IM incremental mode
-// (wire.ModeIM), only IM chats, p2p chat discovery, and the cloud documents and minutes linked in those new
-// messages run, with reserved budget slices so a busy chat backlog cannot starve p2p discovery or linked docs.
+// (wire.ModeIM), only IM chats, p2p chat discovery, the search for recent messages, and the cloud documents and minutes
+// linked in those new messages run, with reserved budget slices so a busy chat backlog cannot starve the searches or
+// linked docs.
 func (r *run) read(ctx context.Context) error {
 	defer r.saveNameBook()
 	if r.b.Mode == wire.ModeIM {
@@ -106,6 +107,7 @@ func (r *run) read(ctx context.Context) error {
 		}{
 			{r.readIM, r.start.Add(budget * 60 / 100)},
 			{r.readP2PDiscovery, r.start.Add(budget * 80 / 100)},
+			{r.readRecentSearch, r.start.Add(budget * 80 / 100)},
 			{r.readLinkedDocs, r.deadline},
 			{r.readMinutes, r.deadline},
 		}
