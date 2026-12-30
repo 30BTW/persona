@@ -58,22 +58,46 @@ const (
 
 // Unit is what the list needs of one unit of a day.
 type Unit struct {
-	Entity  string // chats | meetings | events | recordings | docs…
-	Source  string
-	Kind    string // dm | group | mail | bot | pr | issue
-	Mine    bool   // a thread of the user's (mail)
-	Who     map[int]string
-	Lines   []norm.Line
-	Members []string          // kb person ids
-	Names   map[string]string // kb person id → display name, for @-mentions by the user
+	Entity           string // chats | meetings | events | recordings | docs…
+	Source           string
+	Kind             string // dm | group | mail | bot | pr | issue
+	Mine             bool   // a thread of the user's (mail)
+	Who              map[int]string
+	Lines            []norm.Line
+	Members          []string          // kb person ids
+	Names            map[string]string // kb person id → display name, for @-mentions by the user
+	AutomatedMembers map[string]bool
 }
 
 // Observe counts one day's dealings into the list. Call it once per day (the caller keeps a cursor): counts are
 // days, so a day counted twice would count double.
 func Observe(list map[string]*entry.Contact, day string, us []Unit, owner []string) {
 	for _, u := range us {
+		for id := range u.AutomatedMembers {
+			if c := list[speaker.PersonRef(id)]; c != nil {
+				c.Automated = true
+			}
+		}
+		var observed map[string]string
+		for _, l := range u.Lines {
+			id := speaker.PersonID(u.Who[l.N])
+			if id != "" && u.Names[id] == "" && !l.AutomatedAuthor {
+				if observed == nil {
+					observed = map[string]string{}
+				}
+				observed[id] = l.Speaker
+			}
+		}
 		for who, tie := range dealings(u, owner) {
-			add(list, who, u.Names[speaker.PersonID(who)], u.Source, tie, day)
+			id := speaker.PersonID(who)
+			if u.AutomatedMembers[id] {
+				continue
+			}
+			name := u.Names[id]
+			if name == "" {
+				name = observed[id]
+			}
+			add(list, who, name, u.Source, tie, day)
 		}
 	}
 }
@@ -82,9 +106,14 @@ func Observe(list map[string]*entry.Contact, day string, us []Unit, owner []stri
 func dealings(u Unit, owner []string) map[string]string {
 	out := map[string]string{}
 	selfSpoke := false
+	automatedSpoke := false
 	spoke := map[string]bool{}
 	mentioned := map[string]bool{}
 	for _, l := range u.Lines {
+		if l.AutomatedAuthor || entry.IsAutomatedPerson("", l.Speaker) {
+			automatedSpoke = true
+			continue
+		}
 		who := u.Who[l.N]
 		switch {
 		case who == entry.WhoSelf:
@@ -122,7 +151,7 @@ func dealings(u Unit, owner []string) map[string]string {
 		for who := range spoke {
 			out[who] = TieDM
 		}
-		if len(spoke) == 0 && selfSpoke && len(u.Members) == 1 {
+		if len(spoke) == 0 && selfSpoke && !automatedSpoke && len(u.Members) == 1 {
 			out[speaker.PersonRef(u.Members[0])] = TieDM
 		}
 	case u.Kind == "mail":
@@ -178,15 +207,24 @@ func CanonicalName(name string) string {
 
 func add(list map[string]*entry.Contact, who, name, source, tie, day string) {
 	c := list[who]
+	name = CanonicalName(name)
+	if speaker.PersonID(who) == "" || entry.IsAutomatedPerson(who, name) || (c != nil && c.Automated) {
+		return
+	}
 	if c == nil {
+		if name == "" || name == "?" {
+			return
+		}
 		c = &entry.Contact{Person: who, Ties: map[string]int{}, First: day, Last: day}
 		list[who] = c
 	}
 	if c.Ties == nil {
 		c.Ties = map[string]int{}
 	}
-	if clean := CanonicalName(name); clean != "" {
-		c.Name = clean
+	if name != "" && name != "?" {
+		c.Name = name
+	} else if entry.IsAutomatedPerson(who, c.Name) {
+		return
 	}
 	if c.Source == "" {
 		c.Source = sourceOf(who, source)
@@ -252,12 +290,23 @@ func Commitments(list map[string]*entry.Contact, entries map[string]*entry.Entry
 	}
 	for who, n := range count {
 		c := list[who]
+		display := ""
+		if c != nil {
+			display = c.Name
+		}
+		if display == "" && name != nil {
+			display = CanonicalName(name(who))
+		}
+		if display == "" || display == "?" || entry.IsAutomatedPerson(who, display) || (c != nil && c.Automated) {
+			continue
+		}
 		if c == nil {
 			c = &entry.Contact{Person: who, Ties: map[string]int{}, First: first[who], Last: last[who], Source: sourceOf(who, "")}
-			if name != nil {
-				c.Name = name(who)
-			}
 			list[who] = c
+		}
+		c.Name = display
+		if c.Ties == nil {
+			c.Ties = map[string]int{}
 		}
 		c.Ties[TieCommitment] = n
 		if last[who] > c.Last {
@@ -273,7 +322,7 @@ func Commitments(list map[string]*entry.Contact, entries map[string]*entry.Entry
 // placeholder like "HR" or "对方"), or explicitly added by the user.
 func On(list map[string]*entry.Contact, who string) bool {
 	c := list[who]
-	if c == nil {
+	if !entry.IsRankableContact(c) {
 		return false
 	}
 	switch c.Manual {
@@ -328,8 +377,11 @@ func Ranked(list map[string]*entry.Contact) []*entry.Contact {
 func Names(list map[string]*entry.Contact) []string {
 	var out []string
 	for who, c := range list {
+		if !On(list, who) {
+			continue
+		}
 		clean := CanonicalName(c.Name)
-		if On(list, who) && clean != "" && !entry.IsGenericPersonName(clean) && !slices.Contains(out, clean) {
+		if clean != "" && !entry.IsGenericPersonName(clean) && !slices.Contains(out, clean) {
 			out = append(out, clean)
 		}
 	}
@@ -393,7 +445,7 @@ func effectiveFocusLimit(limit int) int {
 // base interaction score (DM*3 + Commitment*3 + Mail*2 + Meeting*2 + Group*1) plus a recency boost
 // for contacts active within FocusRecencyDays (60 days) of today.
 func FocusScore(c *entry.Contact, today string) int {
-	if c == nil {
+	if !entry.IsRankableContact(c) {
 		return 0
 	}
 	base := Score(c)
@@ -422,9 +474,9 @@ func FocusScore(c *entry.Contact, today string) int {
 	}
 }
 
-// IsExcludedFromFocus reports whether c is explicitly excluded from Focus Roster deep portraits.
+// IsExcludedFromFocus reports whether c is ineligible for Focus Roster deep portraits.
 func IsExcludedFromFocus(c *entry.Contact) bool {
-	if c == nil {
+	if !entry.IsRankableContact(c) {
 		return true
 	}
 	return strings.EqualFold(strings.TrimSpace(c.Manual), Removed) ||

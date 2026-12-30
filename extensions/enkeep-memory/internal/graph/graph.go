@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/schema"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
@@ -235,10 +236,12 @@ func (r *Registry) List() []schema.Predicate {
 
 // Builder changes a graph.
 type Builder struct {
-	G     *store.Graph
-	Reg   *Registry
-	Owner []string
-	Today string
+	G                 *store.Graph
+	Reg               *Registry
+	Owner             []string
+	Today             string
+	personAccountRefs map[string][]string
+	confirmedPeople   []entry.PersonMerge
 }
 
 // Me is the owner's node.
@@ -280,21 +283,37 @@ func (b *Builder) Seed(typ, ref, name string, aliases []string) string {
 	if clean == "" || LooksLikeLocalPath(clean) || LooksLikeIssueOrPR(clean) {
 		return ""
 	}
+	account := ""
+	if typ == "person" {
+		account = accountID(ref)
+		retyped, _ := MisfiledPersonType(clean)
+		if !validPersonName(clean) || retyped != "" || entry.IsAutomatedAccount(account) {
+			return ""
+		}
+	}
 	for _, n := range b.G.Nodes {
-		if n.Status == "archived" || n.Status == "not_entity" {
+		if n.Status == "archived" || n.Status == "not_entity" || !validPersonNode(n) {
 			continue
 		}
 		if slices.Contains(n.Refs, ref) {
-			return b.G.Resolve(n.ID)
+			id := b.G.Resolve(n.ID)
+			if root := b.G.Nodes[id]; isLiveNode(root) && validPersonNode(root) {
+				return id
+			}
 		}
 	}
 	if id := b.find(clean, typ); id != "" {
 		n := b.G.Nodes[id]
-		if !slices.Contains(n.Refs, ref) {
-			n.Refs = append(n.Refs, ref)
-			b.G.BumpRev()
+		if account == "" || id != Me && !distinctPersonAccounts(b.accounts()[id], []string{account}) {
+			if !slices.Contains(n.Refs, ref) {
+				n.Refs = append(n.Refs, ref)
+				if account != "" && b.personAccountRefs != nil {
+					b.personAccountRefs[id] = []string{account}
+				}
+				b.G.BumpRev()
+			}
+			return id
 		}
-		return id
 	}
 	if b.Reg != nil && !slices.Contains(b.Reg.Types, typ) && !IsPersistentNodeType(typ) {
 		return ""
@@ -302,9 +321,12 @@ func (b *Builder) Seed(typ, ref, name string, aliases []string) string {
 	id := b.newNode(typ, clean, "active")
 	n := b.G.Nodes[id]
 	n.Refs = []string{ref}
+	if account != "" && b.personAccountRefs != nil {
+		b.personAccountRefs[id] = []string{account}
+	}
 	for _, a := range aliases {
 		ca := CanonicalName(a, typ)
-		if ca != "" && !isGeneric(ca) && !hasAlias(n, ca) {
+		if ca != "" && !isGeneric(ca) && !hasAlias(n, ca) && (typ != "person" || validPersonName(ca)) {
 			n.Aliases = append(n.Aliases, store.Alias{Name: ca, From: "kb"})
 		}
 	}
@@ -333,10 +355,10 @@ func (b *Builder) find(name, typ string) string {
 	}
 	var hits []string
 	for _, n := range b.G.Nodes {
-		if n.MergedInto != "" || n.Status == "not_entity" || n.Status == "archived" || (typ != "" && n.Type != typ) {
+		if !isLiveNode(n) || (typ != "" && n.Type != typ) || !validPersonNode(n) {
 			continue
 		}
-		if NormKey(n.Name, n.Type) == q || slices.ContainsFunc(n.Aliases, func(a store.Alias) bool { return NormKey(a.Name, n.Type) == q }) {
+		if matchesNodeName(n, q) {
 			hits = append(hits, n.ID)
 		}
 	}
@@ -347,6 +369,12 @@ func (b *Builder) find(name, typ string) string {
 	return ""
 }
 
+func matchesNodeName(n *store.Node, key string) bool {
+	return NormKey(n.Name, n.Type) == key || slices.ContainsFunc(n.Aliases, func(a store.Alias) bool {
+		return NormKey(a.Name, n.Type) == key
+	})
+}
+
 // Resolve turns a mention into a persistent node, making a candidate node when nothing matches and the type passes
 // the v0.4.0 persistent whitelist (person/org/project/system/repo or valid custom type). Conditional types
 // (topic/resource) require ResolveConditional with >= 3 sessions and a structural edge; disallowed types
@@ -355,19 +383,26 @@ func (b *Builder) Resolve(surface, typ, knownID string, ev *store.Evidence) (str
 	typ = strings.ToLower(strings.TrimSpace(typ))
 	clean := CanonicalName(surface, typ)
 	if knownID != "" {
-		if n := b.G.Nodes[knownID]; n != nil && n.Status != "archived" && n.Status != "not_entity" {
+		if n := b.G.Nodes[knownID]; n != nil && n.Status != "archived" && n.Status != "not_entity" && validPersonNode(n) {
 			resolved := b.G.Resolve(knownID)
-			if rn := b.G.Nodes[resolved]; rn != nil && rn.Status != "archived" && !IsDisallowedNodeType(rn.Type) {
+			if rn := b.G.Nodes[resolved]; isLiveNode(rn) && validPersonNode(rn) && !IsDisallowedNodeType(rn.Type) {
 				return resolved, true
 			}
 		}
 		for _, n := range b.G.Nodes {
-			if n.Status == "archived" || n.Status == "not_entity" || IsDisallowedNodeType(n.Type) {
+			if n.Status == "archived" || n.Status == "not_entity" || IsDisallowedNodeType(n.Type) || !validPersonNode(n) {
 				continue
 			}
 			if slices.Contains(n.Refs, knownID) {
-				return b.G.Resolve(n.ID), true
+				id := b.G.Resolve(n.ID)
+				if root := b.G.Nodes[id]; isLiveNode(root) && validPersonNode(root) {
+					return id, true
+				}
 			}
+		}
+		if typ == "person" && accountID(knownID) != "" {
+			id := b.Seed(typ, knownID, surface, nil)
+			return id, id != ""
 		}
 	}
 	if IsDisallowedNodeType(typ) || LooksLikeLocalPath(clean) || LooksLikeIssueOrPR(clean) {
@@ -383,10 +418,20 @@ func (b *Builder) Resolve(surface, typ, knownID string, ev *store.Evidence) (str
 				}
 			}
 			typ = t
+		} else if clean != norm.Me && !validPersonName(clean) {
+			return "", false
 		}
 	}
 	if id := b.find(clean, typ); id != "" {
 		return id, true
+	}
+	if typ == "person" {
+		key := NormKey(clean, typ)
+		for _, n := range b.G.Nodes {
+			if isLiveNode(n) && n.Type == "person" && validPersonNode(n) && matchesNodeName(n, key) {
+				return "", false // ambiguous names need a source person reference
+			}
+		}
 	}
 	if id := b.find(clean, ""); id != "" {
 		if n := b.G.Nodes[id]; n != nil && !IsDisallowedNodeType(n.Type) {
@@ -461,6 +506,11 @@ func (b *Builder) Add(s, p, o string, attrs map[string]string, when string, ev [
 	s, o = b.G.Resolve(s), b.G.Resolve(o)
 	if s == "" || o == "" || s == o {
 		return "", "skipped"
+	}
+	for _, id := range [...]string{s, o} {
+		if n := b.G.Nodes[id]; n != nil && n.Type == "person" && (!isLiveNode(n) || !validPersonNode(n)) {
+			return "", "skipped"
+		}
 	}
 	if p == "collaborates_with" && s > o {
 		s, o = o, s
@@ -595,6 +645,22 @@ func (b *Builder) Merge(from, into, proposal string) error {
 		from, into = into, from
 	}
 	fn, tn := b.G.Nodes[from], b.G.Nodes[into]
+	if tn.Type == "person" {
+		accounts := b.accounts()
+		if !isLiveNode(tn) || !validPersonNode(tn) ||
+			fn.Type == "person" && (!isLiveNode(fn) || !validPersonNode(fn) ||
+				distinctPersonAccounts(accounts[from], accounts[into]) && !b.confirmedPersonMerge(accounts[from], accounts[into])) {
+			return fmt.Errorf("cannot merge these person nodes without a shared or confirmed identity")
+		}
+		for _, id := range accounts[from] {
+			if !slices.Contains(accounts[into], id) {
+				accounts[into] = append(accounts[into], id)
+			}
+		}
+		delete(accounts, from)
+	} else if fn.Type == "person" {
+		b.personAccountRefs = nil
+	}
 	fn.MergedInto = into
 	tag := "merge:" + from
 	if fn.Name != "" && !hasAlias(tn, fn.Name) {
@@ -619,6 +685,7 @@ func (b *Builder) Unmerge(from string) error {
 			if fn := b.G.Nodes[from]; fn != nil {
 				fn.MergedInto = ""
 			}
+			b.personAccountRefs = nil
 			if tn := b.G.Nodes[m.Into]; tn != nil {
 				tag := "merge:" + from
 				tn.Aliases = slices.DeleteFunc(tn.Aliases, func(a store.Alias) bool { return a.From == tag })
@@ -636,7 +703,7 @@ func (b *Builder) Unmerge(from string) error {
 func (b *Builder) SameNameCandidates() [][2]string {
 	by := map[string][]string{}
 	for _, n := range b.G.Nodes {
-		if n.MergedInto != "" || n.Status == "not_entity" || n.Status == "archived" || n.ID == Me {
+		if !isLiveNode(n) || n.ID == Me || !validPersonNode(n) {
 			continue
 		}
 		key := NormKey(n.Name, n.Type)
@@ -649,6 +716,9 @@ func (b *Builder) SameNameCandidates() [][2]string {
 	for _, ids := range by {
 		sort.Strings(ids)
 		for i := 1; i < len(ids); i++ {
+			if b.G.Nodes[ids[i]].Type == "person" && distinctPersonAccounts(b.accounts()[ids[i]], b.accounts()[ids[0]]) {
+				continue
+			}
 			out = append(out, [2]string{ids[i], ids[0]})
 		}
 	}

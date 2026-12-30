@@ -581,7 +581,8 @@ func (c *compiler) plan() *plan {
 			return e.Part == entry.PartCommitment && openCommitment(e) && c.claimsAllowsMain(e)
 		})...)
 		for _, e := range c.entries(entry.People, func(e *entry.Entry) bool {
-			return e.Part != entry.PartCommitment && e.Impact.Moment == "reply_person" && c.name(e.Person) != "" &&
+			return e.Part != entry.PartCommitment && e.Impact.Moment == "reply_person" &&
+				entry.IsRankableContact(c.st.Contacts[e.Person]) && c.name(e.Person) != "" &&
 				(e.Part != entry.PartInferred || c.on(entry.K15Inferred)) && !(e.Inferred && !c.on(entry.K15Inferred)) && c.claimsAllowsMain(e)
 		}) {
 			p.inbox["people"] = append(p.inbox["people"], e)
@@ -908,7 +909,7 @@ func (c *compiler) name(person string) string {
 func (c *compiler) contactNames(n int) []string {
 	var ks []*entry.Contact
 	for _, k := range c.st.Contacts {
-		if k.Manual != "removed" && k.Name != "" {
+		if entry.IsRankableContact(k) && k.Manual != "removed" {
 			ks = append(ks, k)
 		}
 	}

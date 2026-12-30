@@ -212,7 +212,7 @@ func speakerUnit(u *Unit) speaker.Unit {
 	if u.Entity == "recordings" && strings.TrimSpace(u.Meta.Source) != "" {
 		src = u.Meta.Source
 	}
-	return speaker.Unit{Entity: u.Entity, Source: src, Kind: u.Meta.Kind, ID: u.Meta.ID, Tags: u.Meta.Tags, Lines: u.Lines}
+	return speaker.Unit{Entity: u.Entity, Source: src, Kind: u.Meta.Kind, ID: u.Meta.ID, MailSourceID: u.Meta.SourceID, Tags: u.Meta.Tags, Lines: u.Lines}
 }
 
 // attribute resolves a unit's speakers into u.Who (and says why in u.WhoWhy), and marks a unit whose user lines may
@@ -306,24 +306,37 @@ func (c *Curator) observeContactsForDay(day string, units []Unit, owner []string
 
 func (c *Curator) contactUnits(us []Unit) []people.Unit {
 	out := make([]people.Unit, 0, len(us))
+	cache := c.whoC()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
 	for i := range us {
 		u := &us[i]
 		if u.Who == nil {
 			continue
 		}
 		names := map[string]string{}
-		for _, id := range u.Meta.People {
-			if n := c.personName(id); n != "" {
-				names[id] = n
+		automated := map[string]bool{}
+		addMember := func(id string) {
+			if p, ok := cache.details[id]; ok {
+				names[id] = p.Name
+				if p.HasAutomatedAccount() {
+					automated[id] = true
+				}
 			}
+			if names[id] == "" {
+				names[id] = cache.names[id]
+			}
+		}
+		for _, id := range u.Meta.People {
+			addMember(id)
 		}
 		for _, who := range u.Who {
 			if id := speaker.PersonID(who); id != "" && names[id] == "" {
-				names[id] = c.personName(id)
+				addMember(id)
 			}
 		}
 		out = append(out, people.Unit{Entity: u.Entity, Source: unitSource(u), Kind: u.Meta.Kind, Mine: u.Meta.Mine,
-			Who: u.Who, Lines: u.Lines, Members: u.Meta.People, Names: names})
+			Who: u.Who, Lines: u.Lines, Members: u.Meta.People, Names: names, AutomatedMembers: automated})
 	}
 	return out
 }

@@ -115,6 +115,25 @@ func read(t *testing.T, dir, p string) string {
 	return string(b)
 }
 
+func TestInboxSkipsIneligibleContactsAndPortraitTips(t *testing.T) {
+	st := fixture()
+	for _, ct := range []*entry.Contact{
+		{Person: "person:mail-notifications@example.com", Name: "Alert Bot", Score: 500},
+		{Person: "person:excluded", Name: "Alys Chen", Score: 500, FocusExclusion: "example-application"},
+	} {
+		st.Contacts[ct.Person] = ct
+		tip := ent("tip-"+ct.Person, entry.People, entry.Action, "Share the example checklist.")
+		tip.Person, tip.Part, tip.Impact.Moment = ct.Person, entry.PartInferred, "reply_person"
+		st.Entries[tip.ID] = tip
+	}
+	dir := t.TempDir()
+	compile(t, st, dir, &echo{})
+	inbox := read(t, dir, InboxContextPath)
+	if !strings.Contains(inbox, st.Contacts["person:p1"].Name) || strings.Contains(inbox, "Alert Bot") || strings.Contains(inbox, "Alys Chen") {
+		t.Fatalf("ineligible contacts or tips in the static inbox: %s", inbox)
+	}
+}
+
 // allExits is every A–E file's content, joined.
 func allExits(t *testing.T, dir string) map[string]string {
 	out := map[string]string{}

@@ -221,7 +221,7 @@ func IsGuardrailExempt(e *Entry) bool {
 // IsFocusContact reports whether c belongs to the Focus Roster for deep people portraits.
 // Explicit user removal or exclusion always takes precedence over focus/added markers.
 func IsFocusContact(c *Contact) bool {
-	if c == nil {
+	if !IsRankableContact(c) {
 		return false
 	}
 	tier := strings.ToLower(strings.TrimSpace(c.PortraitTier))

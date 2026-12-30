@@ -287,8 +287,8 @@ func TestWeeklyHealthPinsApplyUndo(t *testing.T) {
 			t.Errorf("no %s proposal; report:\n%s", k, run.Report)
 		}
 	}
-	if p := kinds["not_a_person"]; len(p) > 0 && p[0].Status != "blocked" {
-		t.Errorf("marking a person as not a person waits for the hub: %s", p[0].Status)
+	if p := kinds["not_a_person"]; len(p) > 0 && (p[0].Status != "pending" || p[0].Needs != "") {
+		t.Errorf("the local Focus Roster exclusion should be ready for review: %+v", p[0])
 	}
 	alias := kinds["remove_alias"][0]
 	if !strings.Contains(alias.Title, "Orchard 项目群") || !strings.Contains(alias.Title, "周会") {

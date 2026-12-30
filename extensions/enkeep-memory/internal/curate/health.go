@@ -3,11 +3,11 @@ package curate
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
@@ -24,8 +24,6 @@ type Finding struct {
 
 // MemberBloat is the project size at which members are checked against who actually took part.
 const MemberBloat = 50
-
-var pseudoPerson = regexp.MustCompile(`(?i)系统消息|机器人|助手$|bot\b|no-?reply|notifications?|mailer|daemon|^system$`)
 
 type healthKB struct {
 	people         []wire.KBEntry
@@ -75,12 +73,17 @@ func (c *Curator) health(ctx context.Context, owner []string, today string, run 
 // Caller MUST hold c.St.Lock().
 func (c *Curator) applyHealthLocked(kb healthKB, owner []string, today string, run *store.Run) []Finding {
 	var out []Finding
+	c.releasePersonExclusions(kb.people)
 	for _, p := range kb.people {
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			continue
+		}
+		ct := c.St.S.Contacts["person:"+p.ID]
 		switch {
-		case pseudoPerson.MatchString(p.Name):
-			c.propose("not_a_person", "「"+p.Name+"」不是一个人", "系统消息、机器人或通知地址被建成了人", "people/"+p.ID,
-				Change{Update: &wire.KBUpdateParams{Kind: "people", ID: p.ID}}, nil, nil, "kb.update people status=ignored")
-			out = append(out, Finding{"pseudo_person", "people/" + p.ID, p.Name})
+		case entry.IsAutomatedPerson(p.ID, name) || ct != nil && ct.Automated:
+			c.propose("not_a_person", name, personExclusionDetail, "people/"+p.ID, Change{ContactName: name}, nil, nil, "")
+			out = append(out, Finding{"pseudo_person", "people/" + p.ID, name})
 		case slices.ContainsFunc(owner, func(o string) bool { return norm.Q(o) == norm.Q(p.Name) }):
 			c.propose("owner_as_person", "「"+p.Name+"」就是你", "你自己被建成了一个人", "people/"+p.ID,
 				Change{Update: &wire.KBUpdateParams{Kind: "people", ID: p.ID}}, nil, nil, "kb.update people status=self")

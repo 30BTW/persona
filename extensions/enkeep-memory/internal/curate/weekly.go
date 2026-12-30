@@ -810,6 +810,7 @@ func (c *Curator) RunWeekly(ctx context.Context, week string, dry bool) (*store.
 		owner := getOwner()
 		c.St.Lock()
 		b := c.builder(today, owner)
+		run.Counts["graph_people_excluded"] = b.ExcludeInvalidPeople()
 		run.Counts["graph_staled"] = b.Age(today, c.Config().StaleDays, addDays)
 		for _, pair := range b.SameNameCandidates() {
 			from, into := c.St.S.Graph.Nodes[pair[0]], c.St.S.Graph.Nodes[pair[1]]

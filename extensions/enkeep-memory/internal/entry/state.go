@@ -81,9 +81,11 @@ type Contact struct {
 	First  string         `json:"first"`
 	Last   string         `json:"last"`
 	// v0.5 focus-roster tiering, alias binding, and local-only contact support (all optional for 0.4.3 compatibility).
-	PortraitTier string   `json:"portrait_tier,omitempty"` // focus | standard | normal | excluded
-	Aliases      []string `json:"aliases,omitempty"`
-	LocalOnly    bool     `json:"local_only,omitempty"`
+	PortraitTier   string   `json:"portrait_tier,omitempty"` // focus | standard | normal | excluded
+	Aliases        []string `json:"aliases,omitempty"`
+	LocalOnly      bool     `json:"local_only,omitempty"`
+	Automated      bool     `json:"automated,omitempty"`       // confirmed by source account metadata
+	FocusExclusion string   `json:"focus_exclusion,omitempty"` // application ID of a reviewed roster exclusion
 }
 
 // PersonMerge is the user saying several person entries are one person: kept in the plugin only, never written to

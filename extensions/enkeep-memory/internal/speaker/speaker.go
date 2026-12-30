@@ -39,6 +39,17 @@ type Person struct {
 	Handles []string // accounts at the source: a mail address, a login, an open id
 }
 
+// Automated checks the account as well as the display name. A mailbox can
+// carry a different person's display name in each message.
+func (p Person) Automated() bool {
+	return p.HasAutomatedAccount() || entry.IsAutomatedPerson("", p.Name)
+}
+
+// HasAutomatedAccount identifies automation independently of the display name.
+func (p Person) HasAutomatedAccount() bool {
+	return entry.IsAutomatedAccount(p.ID) || slices.ContainsFunc(p.Handles, entry.IsAutomatedAccount)
+}
+
 // Owner is who the user is, from kb.owner (and the user's own additions in the configuration).
 type Owner struct {
 	Names   []string // the name and aliases, without generic words ("用户", "我", "owner")
@@ -87,12 +98,13 @@ func (o Owner) Is(speaker string) bool {
 
 // Unit is what resolution needs of one unit of a day.
 type Unit struct {
-	Entity  string // chats | docs | meetings | events | recordings | agents | asks | todos
-	Source  string // lark, mail, wechat, github, persona…
-	Kind    string // dm | group | mail | bot | pr | issue; recordings: memo for a voice memo
-	ID      string
-	Tags    []string
-	Members []Person // the unit's own members (meta.people), the user's own person entries included or not
+	Entity       string // chats | docs | meetings | events | recordings | agents | asks | todos
+	Source       string // lark, mail, wechat, github, persona…
+	Kind         string // dm | group | mail | bot | pr | issue; recordings: memo for a voice memo
+	ID           string
+	MailSourceID string // source conversation ID, when present
+	Tags         []string
+	Members      []Person // the unit's own members (meta.people), the user's own person entries included or not
 	// Attendees are attendee display names from recording minutes (minutes.json.attendees), used to supplement
 	// Members when meta.people is absent or incomplete.
 	Attendees []string
@@ -172,7 +184,25 @@ func Resolve(u Unit, o Owner) Result {
 		Authority:  map[int]entry.SpeakerAuthority{},
 		ReportedBy: map[int]string{},
 	}
+	automated := make(map[string]bool)
+	hasSharedMember := false
+	for _, p := range u.Members {
+		if p.Automated() {
+			automated[p.ID] = true
+		}
+		if u.Kind == "mail" && (entry.IsNotificationMailbox(p.ID) || slices.ContainsFunc(p.Handles, entry.IsNotificationMailbox)) {
+			hasSharedMember = true
+		}
+	}
+	var mailbox string
+	if u.Kind == "mail" {
+		mailbox = firstNonEmpty(entry.MailAddress(u.MailSourceID), entry.MailAddress(u.ID))
+	}
+	sharedMail := entry.IsNotificationMailbox(mailbox)
 	setFull := func(n int, who, why string, auth entry.SpeakerAuthority, reportedBy string) {
+		if automated[PersonID(who)] {
+			who, why, auth, reportedBy = "", WhyNotPerson, "", ""
+		}
 		r.Who[n], r.Why[n] = who, why
 		if auth != "" {
 			r.Authority[n] = auth
@@ -196,6 +226,8 @@ func Resolve(u Unit, o Owner) Result {
 	for _, l := range u.Lines {
 		sp := strings.TrimSpace(l.Speaker)
 		switch {
+		case l.AutomatedAuthor || sharedMail:
+			setFull(l.N, "", WhyNotPerson, "", "")
 		case sp == norm.Me && !voice.GhostWritten(l.Body):
 			if u.Kind == "mail" && pureForward(l.Body) {
 				setFull(l.N, "", WhyQuoted, "", "")
@@ -208,6 +240,18 @@ func Resolve(u Unit, o Owner) Result {
 			setFull(l.N, "", WhyNone, "", "")
 		case conversational(u) && slices.Contains(notUserLabels, sp):
 			setFull(l.N, "", WhyNotPerson, entry.AuthAutomatedDispatch, "")
+		case u.Kind == "mail" && (mailbox != "" || hasSharedMember):
+			// The archive files mail by the source sender address. The display
+			// label is free-form, even when it resembles a full From header.
+			if pureForward(l.Body) {
+				setFull(l.N, "", WhyQuoted, "", "")
+			} else if p, ok := mailActor(mailbox, others); ok {
+				setFull(l.N, PersonRef(p.ID), WhyUnique, entry.AuthReportedByOther, p.Name)
+			} else {
+				setFull(l.N, "", WhyNone, "", "")
+			}
+		case entry.IsAutomatedAccount(sp):
+			setFull(l.N, "", WhyNotPerson, "", "")
 		case sp == voice.Ghost || sp == voice.AI || voice.Automated(sp) || (u.Kind == "bot" && sp != norm.Me):
 			auth := entry.AuthAutomatedDispatch
 			if sp == voice.AI {
@@ -251,6 +295,31 @@ func Resolve(u Unit, o Owner) Result {
 		}
 	}
 	return r
+}
+
+func mailActor(mailbox string, members []Person) (Person, bool) {
+	if mailbox == "" {
+		return Person{}, false
+	}
+	matches := func(handle string) bool {
+		addr := entry.MailAddress(handle)
+		return addr != "" && (mailbox == addr || strings.HasSuffix(mailbox, "-"+addr))
+	}
+	var match Person
+	for _, p := range members {
+		if p.ID == "" || p.Automated() {
+			continue
+		}
+		idAddr, _ := strings.CutPrefix(p.ID, "mail-")
+		if !matches(idAddr) && !slices.ContainsFunc(p.Handles, matches) {
+			continue
+		}
+		if match.ID != "" && match.ID != p.ID {
+			return Person{}, false
+		}
+		match = p
+	}
+	return match, match.ID != ""
 }
 
 // otherMembers are the members that are not the user: a person entry whose name or account is the user's is the

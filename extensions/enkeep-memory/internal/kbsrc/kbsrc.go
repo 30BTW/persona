@@ -61,6 +61,7 @@ type Meta struct {
 	ID         string    `json:"id"`
 	Slug       string    `json:"slug"`
 	Source     string    `json:"source"`
+	SourceID   string    `json:"source_id,omitempty"`
 	Kind       string    `json:"kind"` // chats: dm | group | bot | mail; projects: short | long
 	Name       string    `json:"name"`
 	Status     string    `json:"status"`

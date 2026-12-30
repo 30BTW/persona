@@ -100,12 +100,13 @@ func TestClockKindSeedAndContactHelpers(t *testing.T) {
 		want bool
 	}{
 		{"nil", nil, false},
-		{"tier_focus", &Contact{Person: "person:p1", PortraitTier: PortraitTierFocus}, true},
-		{"manual_added", &Contact{Person: "person:p2", Manual: "added"}, true},
-		{"tier_normal", &Contact{Person: "person:p3", PortraitTier: PortraitTierNormal}, false},
-		{"tier_standard", &Contact{Person: "person:p4", PortraitTier: PortraitTierStandard}, false},
-		{"excluded_overrides_added", &Contact{Person: "person:p5", PortraitTier: PortraitTierExcluded, Manual: "added"}, false},
-		{"removed_overrides_focus", &Contact{Person: "person:p6", PortraitTier: PortraitTierFocus, Manual: "removed"}, false},
+		{"tier_focus", &Contact{Person: "person:p1", Name: "Alice Chen", PortraitTier: PortraitTierFocus}, true},
+		{"manual_added", &Contact{Person: "person:p2", Name: "Alys Chen", Manual: "added"}, true},
+		{"tier_normal", &Contact{Person: "person:p3", Name: "Alice Chen", PortraitTier: PortraitTierNormal}, false},
+		{"tier_standard", &Contact{Person: "person:p4", Name: "Alice Chen", PortraitTier: PortraitTierStandard}, false},
+		{"excluded_overrides_added", &Contact{Person: "person:p5", Name: "Alice Chen", PortraitTier: PortraitTierExcluded, Manual: "added"}, false},
+		{"removed_overrides_focus", &Contact{Person: "person:p6", Name: "Alice Chen", PortraitTier: PortraitTierFocus, Manual: "removed"}, false},
+		{"nameless", &Contact{Person: "person:p7", PortraitTier: PortraitTierFocus}, false},
 	}
 	for _, tc := range focusCases {
 		if got := IsFocusContact(tc.c); got != tc.want {

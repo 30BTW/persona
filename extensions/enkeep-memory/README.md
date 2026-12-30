@@ -25,6 +25,22 @@ the model the user picks for it, or per call a primary model and a fallback by l
 - [Entry structure and package contracts](internal/entry/CONTRACT.md)
 - [Exits: what reaches the assistant and agents, the hub contract](docs/exits.md)
 
+## Focus Roster and person identities
+
+Bot and app accounts, shared notification mailboxes, and unnamed contacts are ineligible for contact ranking,
+Focus portraits, and the static Focus portrait export. The extension checks source account identifiers and any
+reported bot or app author class. Mail is attributed using a personal sender address supplied by the
+source when that address resolves to one known participant. Shared notification mail remains available as context.
+
+The weekly health check offers a local Focus Roster exclusion for suspected non-person records. It also
+reopens older blocked exclusions when the source record is still available. Accept an exclusion individually
+in Review and undo it from the application record. Both actions leave the underlying contact history and Hub
+knowledge base intact.
+
+The person graph checks labels at creation and excludes legacy non-person nodes during weekly maintenance.
+Existing nodes and their evidence are kept. Separate account references protect similarly named people from
+automatic and suggested graph merges. Explicitly confirmed contact groups can still link multiple accounts.
+
 ## Archive old review items
 
 Both settings are off by default. In the extension settings, set `review_archive_days` to a number of calendar

@@ -108,7 +108,7 @@ func TestManualChoicesKept(t *testing.T) {
 
 func TestCommitmentsAndMeetings(t *testing.T) {
 	list := map[string]*entry.Contact{}
-	Observe(list, "2026-01-01", []Unit{{Entity: "meetings", Members: []string{"p3"}}}, owner)
+	Observe(list, "2026-01-01", []Unit{{Entity: "meetings", Members: []string{"p3"}, Names: map[string]string{"p3": "Alys Chen"}}}, owner)
 	entries := map[string]*entry.Entry{
 		"w-1": {Commitment: &entry.Commitment{From: entry.WhoSelf, To: "person:p2", What: "send the draft"}, First: "2026-01-01", Last: "2026-01-01"},
 		"w-2": {Commitment: &entry.Commitment{From: "person:p2", To: entry.WhoSelf, What: "review"}, First: "2026-01-02", Last: "2026-01-02"},

@@ -43,6 +43,7 @@ type MergePair struct {
 type MergeReport struct {
 	PrefixedCleaned    int `json:"prefixed_cleaned"`
 	ArchivedTasks      int `json:"archived_tasks"`
+	ExcludedPeople     int `json:"excluded_people,omitempty"`
 	ArchivedAbout      int `json:"archived_about"`
 	ArchivedSameCircle int `json:"archived_same_circle"`
 	DedupedCollabEdges int `json:"deduped_collab_edges"`
@@ -94,7 +95,7 @@ func ResolveAndMergeAt(ctx context.Context, st *store.State, m model.Model, toda
 			g.BumpRev()
 		}
 	}()
-	b := &Builder{G: g, Today: today}
+	b := &Builder{G: g, Today: today, confirmedPeople: st.PersonMerges}
 
 	// Capture original display names and prefixed flags before stripping type: prefixes.
 	origName := make(map[string]string, len(g.Nodes))
@@ -187,6 +188,7 @@ func ResolveAndMergeAt(ctx context.Context, st *store.State, m model.Model, toda
 
 	// Tier 1 Rule 0: person nodes named like software or a service go to their project/system/repo.
 	rep.MisfiledPersonRetyped, rep.MisfiledPersonMerged = fixMisfiledPersons(g, origName, doMerge)
+	rep.ExcludedPeople = b.ExcludeInvalidPeople()
 
 	// Tier 1 Rule 1: Canonical key homograph merge (same type, chat->person, and project/system/repo with shared edge).
 	rep.Tier1PrefixMerged += mergeTier1Prefix(g, hadPrefix, prefixType, doMerge)
@@ -1689,6 +1691,7 @@ func runTier2Haiku(ctx context.Context, g *store.Graph, m model.Model, hadPrefix
 
 func tier2Candidates(g *store.Graph) []tier2Pair {
 	nb := nodeNeighbors(g)
+	accounts := personAccounts(g)
 	type nameKey struct {
 		key string
 		tok string
@@ -1703,7 +1706,7 @@ func tier2Candidates(g *store.Graph) []tier2Pair {
 	var items []item
 	for _, id := range sortedNodeIDs(g) {
 		n := g.Nodes[id]
-		if !isLiveNode(n) || id == Me || IsDisallowedNodeType(n.Type) {
+		if !isLiveNode(n) || id == Me || IsDisallowedNodeType(n.Type) || !validPersonNode(n) {
 			continue
 		}
 		k := NormKey(n.Name, n.Type)
@@ -1779,6 +1782,9 @@ func tier2Candidates(g *store.Graph) []tier2Pair {
 		for j := i + 1; j < len(items); j++ {
 			a, b := items[i], items[j]
 			if !compatible(a.typ, b.typ) {
+				continue
+			}
+			if a.typ == "person" && distinctPersonAccounts(accounts[a.id], accounts[b.id]) {
 				continue
 			}
 			shared := countSharedNeighbors(nb, a.id, b.id)
