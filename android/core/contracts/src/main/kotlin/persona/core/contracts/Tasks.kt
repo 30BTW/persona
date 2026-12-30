@@ -144,7 +144,13 @@ data class TaskPlan(
     @WireTime @SerialName("created_at") val createdAt: String? = null,
     /** The rule an open plan suggests after three Starts of its kind (#4929): the hub fills it in on every read; null otherwise. */
     val suggestion: RuleSuggestion? = null,
+    /** The assistant space the plan's conversation runs in (e.g. `"health"`); null or blank for the assistant's own or older hubs. */
+    val space: String? = null,
 ) {
+    /** True when this plan belongs to the Health space (excluded from Main's `pending_plan_ids`). */
+    val isHealth: Boolean
+        get() = space == persona.core.contracts.api.AssistantSpace.HEALTH
+
     /** True when a started plan still holds tasks deferred by a partial permission start. */
     val hasDeferredTasks: Boolean
         get() = state == "started" && tasks.any { it.permissionDeferred == true }
@@ -870,6 +876,19 @@ data class FeedResponse(
     @SerialName("next_cursor") val nextCursor: String? = null,
     /** The conversation's server-sorted tray (#25810); null from an older hub or manager without it. */
     val tray: persona.core.contracts.generated.ConversationTray? = null,
+    /** On a tail read: where the timeline goes on before [items]; empty at its start. */
+    @SerialName("older_cursor") val olderCursor: String? = null,
+    /** The hub's upper bound of this read's range; null from a manager that does not know tail reads. */
+    val watermark: String? = null,
+    /** On a tail read: the open plans, unanswered drafts and active tasks with their evidence, whatever their age. */
+    @SerialName("pending_items") val pendingItems: List<FeedItem> = emptyList(),
+    /** Where [pendingItems] goes on; empty at its end. */
+    @SerialName("pending_cursor") val pendingCursor: String? = null,
+    /**
+     * On the main conversation: every plan of this manager that waits for its start, whatever its conversation. Empty: none
+     * does. Null: the hub did not say (an older one, another conversation, or a later page).
+     */
+    @SerialName("pending_plan_ids") val pendingPlanIds: List<String>? = null,
 ) {
     companion object {
         /**

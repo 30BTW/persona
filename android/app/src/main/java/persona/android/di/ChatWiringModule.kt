@@ -142,6 +142,7 @@ internal suspend fun createChatWiring(
             quickResults = quickResults,
             answerDeliveryTracker = repositories.todoSendReceipts.tracker,
             externalTodoSendSettlements = repositories.todoSendReceipts.settlements,
+            sessions = repositories.sessions.sessions,
         ),
         execution = persona.core.hub.HttpExecutionConfig(connection),
         review = persona.core.hub.HttpReviewApi(connection, ::current),

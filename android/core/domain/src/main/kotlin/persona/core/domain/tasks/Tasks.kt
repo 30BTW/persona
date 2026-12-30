@@ -269,7 +269,9 @@ object AssistantLines {
         if (fresh.isEmpty() && changed.isEmpty()) return list
         val kept = if (changed.isEmpty()) list else list.map { changed[it.id] ?: it }
         if (fresh.isEmpty()) return kept
-        return (kept + fresh).sortedWith(compareBy<FeedItem>({ time(it.at) ?: Instant.EPOCH }, { it.id }))
+        // Each time parsed once, not for every comparison.
+        return (kept + fresh).map { (time(it.at) ?: Instant.EPOCH) to it }
+            .sortedWith(compareBy({ it.first }, { it.second.id })).map { it.second }
     }
 
     /**

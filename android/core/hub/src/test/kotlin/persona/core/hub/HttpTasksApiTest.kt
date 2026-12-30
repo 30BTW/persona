@@ -445,6 +445,105 @@ class HttpTasksApiTest {
         } finally { choice.reset(); choice.forgetItems() }
     }
 
+    @Test fun aTailReadBringsTheLatestCardsAndThenEachPendingPageFromOneOwner() = runBlocking {
+        val choice = persona.core.contracts.api.AssistantManagerChoice
+        try {
+            MockWebServer().use { server ->
+                choice.choose(null, "shown-assistant", "assistant")
+                val api = api(server)
+                api.noteFeedOwner(persona.core.contracts.FeedItem("live", "conversation/one"), "assistant-one")
+                choice.noteRoster(persona.core.contracts.api.ManagerRoster(
+                    listOf(persona.core.contracts.api.HubManager("assistant-one", online = true, feedTail = true)), "assistant"))
+                server.enqueue(MockResponse().setBody("""{"items":[{"id":"n1","conversation":"conversation/one","at":"2026-11-11T08:00:00Z","kind":"task"},
+                    {"id":"n2","conversation":"conversation/one","at":"2026-11-11T09:00:00Z","kind":"task"}],"older_cursor":"older",
+                    "watermark":"2026-11-11T10:00:00Z","pending_items":[{"id":"p1","conversation":"conversation/one","kind":"plan","ref":"one"}],
+                    "pending_cursor":"more /+?&=","plans":{"one":{"id":"one","state":"open"}},"task_cards":[{"id":"card-one"}]}"""))
+                server.enqueue(MockResponse().setBody("""{"items":[],"pending_items":[{"id":"p2","conversation":"conversation/one","kind":"plan","ref":"two"}],
+                    "pending_cursor":"","plans":{"two":{"id":"two","state":"open"}},"task_cards":[{"id":"card-two"}]}"""))
+                val reader = api.feedPages("conversation/one")
+                val tail = requireNotNull(reader.tail())
+                assertEquals("2026-11-11T08:00:00Z", tail.oldest)
+                assertEquals(listOf("n1", "n2"), tail.page.items.map { it.id })
+                assertEquals(listOf("p1"), tail.page.pendingItems.map { it.id })
+                assertEquals(setOf("one"), tail.page.plans.keys)
+                assertEquals(listOf("card-one"), tail.page.taskCards?.map { it.id })
+                assertEquals(1, server.requestCount) // the next page is asked for once this one was weighed
+                val more = requireNotNull(reader.tail(tail.page.pendingCursor))
+                assertEquals(listOf("p2"), more.page.pendingItems.map { it.id })
+                assertEquals(setOf("two"), more.page.plans.keys)
+                assertEquals("", more.page.pendingCursor)
+                assertNull(more.oldest)
+                val first = server.takeRequest()
+                // Neither `since` nor `paginate`, which the hub refuses beside a tail selector.
+                assertEquals(setOf("manager", "tail"), first.requestUrl?.queryParameterNames)
+                assertEquals("200", first.requestUrl?.queryParameter("tail"))
+                assertEquals("assistant-one", first.requestUrl?.queryParameter("manager"))
+                val next = server.takeRequest()
+                assertEquals(setOf("manager", "pending_cursor"), next.requestUrl?.queryParameterNames)
+                assertEquals("more /+?&=", next.requestUrl?.queryParameter("pending_cursor"))
+                assertEquals("assistant-one", next.requestUrl?.queryParameter("manager"))
+                // The cards of both lanes are answered by the manager they came from.
+                server.enqueue(MockResponse().setBody("""{"item":{"id":"p2"},"dismissal_id":"receipt"}"""))
+                api.dismissMessage("p2", "draft")
+                assertEquals("assistant-one", server.takeRequest().requestUrl?.queryParameter("manager"))
+                server.enqueue(MockResponse().setBody("""{"items":[{"id":"n1","at":"2026-11-11T08:00:00Z"}],"older_cursor":"","watermark":"2026-11-11T10:00:00Z"}"""))
+                assertNull(api.feedPages("conversation/one").tail()?.oldest) // the whole timeline
+            }
+        } finally { choice.reset(); choice.forgetItems() }
+    }
+
+    @Test fun onlyAManagerThatSaysSoIsAskedForItsLatestCards() = runBlocking {
+        val choice = persona.core.contracts.api.AssistantManagerChoice
+        try {
+            MockWebServer().use { server ->
+                choice.choose(null, "shown-assistant", "assistant")
+                val api = api(server)
+                api.noteFeedOwner(persona.core.contracts.FeedItem("live", "conversation"), "assistant-one")
+                val reader = api.feedPages("conversation")
+                assertEquals("assistant-one", reader.owner)
+                // Not known yet: the roster is asked, and when it does not come nothing else is.
+                server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
+                assertNull(reader.tail())
+                assertEquals("/api/v1/managers", server.takeRequest().path)
+                server.enqueue(MockResponse().setBody("""{"managers":[{"id":"assistant","feed_tail":true},{"id":"assistant-one"}],"default":"assistant"}"""))
+                assertNull(reader.tail())
+                assertEquals("/api/v1/managers", server.takeRequest().path)
+                assertNull(reader.tail())
+                assertEquals(2, server.requestCount)
+                // It says so.
+                choice.noteRoster(persona.core.contracts.api.ManagerRoster(
+                    listOf(persona.core.contracts.api.HubManager("assistant-one", online = true, feedTail = true)), "assistant"))
+                server.enqueue(MockResponse().setBody("""{"items":[],"older_cursor":"","watermark":"2026-11-11T10:00:00Z"}"""))
+                assertEquals(emptyList<String>(), reader.tail()?.page?.items?.map { it.id })
+                assertEquals("200", server.takeRequest().requestUrl?.queryParameter("tail"))
+                // Rolled back since: it ignores the parameter and answers with its ordinary window.
+                server.enqueue(MockResponse().setBody("""{"items":[{"id":"n1","at":"2026-11-11T08:00:00Z"}]}"""))
+                assertNull(reader.tail())
+            }
+        } finally { choice.reset(); choice.forgetItems() }
+    }
+
+    /** The hub sends null for the task cards of a page it could not work them out for, and names no open plans or says nothing of them. */
+    @Test fun aTailPageTellsNoneFromNotSaid() = runBlocking {
+        val choice = persona.core.contracts.api.AssistantManagerChoice
+        try {
+            MockWebServer().use { server ->
+                val api = api(server)
+                choice.noteRoster(persona.core.contracts.api.ManagerRoster(
+                    listOf(persona.core.contracts.api.HubManager("assistant", online = true, feedTail = true)), "assistant"))
+                val reader = api.feedPages("conversation")
+                server.enqueue(MockResponse().setBody("""{"items":[],"watermark":"2026-11-11T10:00:00Z","pending_cursor":"next","task_cards":null}"""))
+                val first = requireNotNull(reader.tail()).page
+                assertNull(first.taskCards)
+                assertNull(first.pendingPlanIds)
+                server.enqueue(MockResponse().setBody("""{"items":[],"pending_cursor":"","task_cards":[{"id":"p2"}],"pending_plan_ids":[]}"""))
+                val next = requireNotNull(reader.tail(first.pendingCursor)).page
+                assertEquals(listOf("p2"), next.taskCards?.map { it.id })
+                assertEquals(emptyList<String>(), next.pendingPlanIds)
+            }
+        } finally { choice.reset(); choice.forgetItems() }
+    }
+
     @Test fun olderFeedResponsesRetainMissingCursorAndInvalidContinuationKeepsItsError() = runBlocking {
         MockWebServer().use { server ->
             val reader = api(server).feedPages("conversation")

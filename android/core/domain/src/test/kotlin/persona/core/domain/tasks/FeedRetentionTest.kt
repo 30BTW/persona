@@ -212,7 +212,7 @@ class FeedRetentionTest {
         assertEquals(5, store.ids("c1")?.size)
     }
 
-    /** The two whole reads of a page opened twice in a row; the first arrives, the page closes, then the second arrives. */
+    /** A whole read asked for while the page's first is on its way follows it; the page closes before that one arrives. */
     @Test fun aWholeReadOnItsWayWhileTheFeedIsTrimmedDoesNotHideTheOlderCards() {
         val api = Api(size = 5)
         val store = store(api, items = 2)
@@ -220,9 +220,9 @@ class FeedRetentionTest {
         store.visit("c1")
         val second = CompletableDeferred<Unit>().also { api.gate = it }
         store.retainConversation("c1")
-        store.load("c1")
-        assertEquals(listOf<Pair<String, String?>>("c1" to null, "c1" to null), api.asked)
+        store.load("c1", whole = true)
         first.complete(Unit)
+        assertEquals(listOf<Pair<String, String?>>("c1" to null, "c1" to null), api.asked)
         assertEquals(5, store.ids("c1")?.size)
         store.releaseConversation("c1")
         second.complete(Unit)

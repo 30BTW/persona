@@ -1319,14 +1319,56 @@ and it waits while an older page or a fold's range is on its way. The continuity
 transcript changes; duration metadata and realtime display rows also reuse unchanged inputs instead of rebuilding per
 session-list event. Item aliases and live overlays invalidate the display projection whenever they change.
 
-Assistant conversation feeds (`TasksStore`): an open conversation keeps every card it loaded. When its page closes, the feed is
-cut to its newest 2,000 cards and 4,000,000 characters at once, not with its next card, which may never come. Feeds nobody
-reads share those 4,000,000 characters and number at most 24; the least recently used are forgotten first. The main chat
+Assistant conversation feeds (`TasksStore`): one read of a conversation's feed is on its way at a time, for new cards, for the
+whole feed or for older cards alike. The page, the tray, the assist overlay and a reconnect all ask within a start; whoever asks
+meanwhile shares one more read after it. Asking only takes the request down, so it costs the drawing thread nothing however long
+the feed is. A first read takes the latest 200 timeline cards, all open plans, drafts and running tasks with their evidence
+(`tail`, `docs/protocol/protocol.md` "Opening the latest feed window") and then every card of that range, one day at least. The
+range is the later answer, so of a card or plan in both its copy counts. Only a manager whose roster entry says `feed_tail` is
+asked for a tail; a start that has no roster yet reads it first. Any other manager sends its whole feed, oldest first. Older cards
+come as the page loads the messages around them, or as a task from before is opened (`loadEarlierFeed`).
+
+One read takes at most 64 pages of a range, whatever the manager, and at most 64 more of a tail's open cards. A read that needs
+more fails and shows nothing of what it brought: a whole feed of more pages than that from a manager without tail reads, but also
+a latest range that long, such as 32,000 small cards made within one day. The cards held before stay.
+
+Later reads go on from the hub's `watermark`, taken as it is once every page of its range is in, and kept for the manager and
+the connection it came from: after a reconnect the conversation gets a first read again, as the hub's times may have changed. An
+older manager gives none: there the newest card a read brought stands in, never one an event brought, also after a reconnect. An
+answer that was asked for before the connection was lost, or for another manager, is thrown away whole and asked for again. What
+an event or an action on this phone changed while a read was on its way stays as it is. `filed_at` comes with no change to a card
+(#5693), so every read covers the unsent drafts held: through the tail, or from the oldest of them on.
+
+A conversation that moves to another manager is read again, and that manager's first answer takes the place of everything the one
+before had brought, cards and plans alike. Until it arrives the old cards are still shown.
+
+Plans are shared by all conversations, whose reads overtake each other. Of two copies the one asked for later counts, and a plan
+known to be started or dismissed is not opened by an answer that was on its way by then. Open plans that the hub no longer has go:
+those missing from a later `pending_plan_ids` of the same manager when that index covers them (Main's own plans and non-Health
+plans its index has named, dropping stale Main ownership once a conversation or plan is observed in Health via feed/plan updates or
+session rows so Health plans are left to their own reads; an empty list means none; a page without the field says nothing), and
+those of a conversation missing from its tail. A manager that sends neither takes no plan away.
+
+The text budget is 4,000,000 characters. It holds for what a conversation has and, separately, for each read while its pages go
+by (`FeedPages`), a tail's pages of open cards included, so up to twice that is in memory until the read is taken in, plus the
+page being decoded. The oldest cards go first. Unsent drafts, open plans and what belongs to running tasks go only when they fill
+the budget alone, again the oldest first. On purpose the newest card always stays, even one larger than the budget: a feed is
+never empty because its latest card is large, so one such card is what a conversation can hold beyond the budget. A newer copy
+that does not fit takes the older copy held with it. A task's card may be let go of before the to-dos are read. If a list of
+to-dos asked for after that has the task running, the feed is read again and the card stays.
+
+Older cards are fetched as far as there is room; those beyond it are not shown, however far the page scrolls back. When a card
+gets smaller or goes, the room is counted again and older cards that now fit are fetched, if the page still wants them.
+
+When its page closes, the feed is also cut to its newest 2,000 cards at once, not with its next card, which may never come. Feeds
+nobody reads share those 4,000,000 characters and number at most 24; the least recently used are forgotten first. The main chat
 widget (what it reads of the main conversation also serves the Overview) and the assist overlay read a feed with no page open:
-they collect `feedsFor`, and the feed is cut like a closed one's but not forgotten until they stop. A cut or forgotten feed is
-read whole again when its conversation is opened; until the hub answers, or offline, a forgotten one shows no cards. A
-reconnect reads the feeds still held, except those that were cut and that nobody reads. Tests: `FeedRetentionTest`,
-`StoreMainChatTrayTest`.
+they collect `feedsFor`, and the feed is cut like a closed one's but not forgotten until they stop. A cut or forgotten feed gets a
+first read again when its conversation is opened; until the hub answers, or offline, a forgotten one shows no cards. A reconnect
+reads the feeds still held, except those that were cut and that nobody reads. Tests: `FeedRetentionTest`, `FeedTailTest`,
+`FeedModelTest` (fixed random sequences against a model of the hub), `StoreMainChatTrayTest`.
+
+The app does not ask for `largeHeap`. It would move the limit without bounding what is held, and make each full collection longer.
 
 An inbox with a hub connection refreshes on inbox invalidations and reconnect, plus explicit page reads. Snapshot subscribers
 include the shell and capsule, so their count only starts a slow five-minute poll that backs up missed events. Transports

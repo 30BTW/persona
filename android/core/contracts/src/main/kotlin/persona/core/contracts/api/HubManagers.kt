@@ -287,6 +287,8 @@ data class HubManager(
     @SerialName("integrations_projection_v1") val integrationsProjectionV1: Boolean = false,
     /** Per-manager negotiated history timeline metadata and `fold_classes` support (`assistant_timeline_v1`). */
     @SerialName("assistant_timeline_v1") val assistantTimelineV1: Boolean? = null,
+    /** This connected assistant answers `tail` feed reads (#23341); absent while offline or on older builds. */
+    @SerialName("feed_tail") val feedTail: Boolean? = null,
 ) {
     val isInstalling: Boolean get() = !installing.isNullOrBlank()
 }

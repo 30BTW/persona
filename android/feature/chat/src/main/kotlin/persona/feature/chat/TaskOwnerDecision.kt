@@ -310,6 +310,8 @@ internal fun TaskLifecycleDetails(
     todo: Todo,
     host: AssistantTaskHost,
 ) {
+    // A task from before the cards the open conversation has read brings its receipt, report and instructions along.
+    LaunchedEffect(host.tasks, host.conversation, todo.id) { todo.created?.let { host.tasks.loadEarlierFeed(host.conversation, it) } }
     val feeds by host.tasks.feeds.collectAsStateWithLifecycle()
     val plans by host.tasks.plans.collectAsStateWithLifecycle()
     val cards by host.tasks.taskCards.collectAsStateWithLifecycle()

@@ -565,6 +565,10 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     val earliest = remember(snapshot.hasOlder, snapshot.olderBoundaryKnown, snapshot.loading, snapshot.items) {
         loadedEarliest(snapshot.items, snapshot.hasOlder, snapshot.olderBoundaryKnown, snapshot.loading)
     }
+    // The feed opens at its latest cards: older ones come as the messages around them do.
+    LaunchedEffect(key, tasks, earliest) {
+        if (snapshot.items.isNotEmpty() && earliest != java.time.Instant.MAX) tasks?.loadEarlierFeed(key.sessionId, earliest)
+    }
     val plainMainChat = LocalNativeTemplateStore.current?.state?.collectAsStateWithLifecycle()?.value?.plainMainChat == true &&
         renderStyle == ChatRenderStyle.Assistant
     val replyModelProjection = remember(assistantPresentation, search.selected, resolvedJumpItem, feed, tasks, taskPlans, taskTodos,
