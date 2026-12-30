@@ -828,6 +828,94 @@ it("preserves clean whole-document relocation when the opposite anchor has a dir
   gluedMidDocEdit.setExternalDoc(["xfoo qux baz\ntail"]);
   await gluedMidDocEdit.cancel();
   expect(gluedMidDocEdit.docNow.current).toEqual(["xfoo bar baz\ntail"]);
+
+  const gluedSuffixEdit = await startLiveDictation([" foo"], [0, 0]);
+  await gluedSuffixEdit.emit("hello", false);
+  gluedSuffixEdit.setExternalDoc(["hello foobar"]);
+  await gluedSuffixEdit.cancel();
+  expect(gluedSuffixEdit.docNow.current).toEqual([" foobar"]);
+
+  const gluedMidDocRightEdit = await startLiveDictation(["foo bar baz"], [4, 7]);
+  await gluedMidDocRightEdit.emit("qux", false);
+  gluedMidDocRightEdit.setExternalDoc(["head\nfoo qux bazx"]);
+  await gluedMidDocRightEdit.cancel();
+  expect(gluedMidDocRightEdit.docNow.current).toEqual(["head\nfoo bar bazx"]);
+});
+
+it("rejects mixed glued-and-clean whole-document duplicates before strict boundary matching", async () => {
+  // Glued left-context copy plus a strictly clean copy must be treated as ambiguous.
+  const gluedLeftCancel = await startLiveDictation(["A "]);
+  await gluedLeftCancel.emit("hello", false);
+  expect(gluedLeftCancel.docNow.current).toEqual(["A hello"]);
+  gluedLeftCancel.setExternalDoc(["xA hello\nA hello"]);
+  const gluedLeftWrites = gluedLeftCancel.applied.length;
+  await gluedLeftCancel.cancel();
+  expect(gluedLeftCancel.docNow.current).toEqual(["xA hello\nA hello"]);
+  expect(gluedLeftCancel.applied.length).toBe(gluedLeftWrites);
+  expect(gluedLeftCancel.getSelection()).toEqual([16, 16]);
+
+  const gluedLeftContinue = await startLiveDictation(["A "]);
+  await gluedLeftContinue.emit("hello", false);
+  gluedLeftContinue.setExternalDoc(["xA hello\nA hello"]);
+  await gluedLeftContinue.emit("hello world", false);
+  expect(gluedLeftContinue.docNow.current).toEqual(["xA hello\nA hello hello world"]);
+  await gluedLeftContinue.cancel();
+  expect(gluedLeftContinue.docNow.current).toEqual(["xA hello\nA hello"]);
+
+  // Reverse order: clean leading copy plus glued trailing copy.
+  const gluedLeftReverse = await startLiveDictation(["A "]);
+  await gluedLeftReverse.emit("hello", false);
+  gluedLeftReverse.setExternalDoc(["A hello\nxA hello"]);
+  const gluedLeftReverseWrites = gluedLeftReverse.applied.length;
+  await gluedLeftReverse.cancel();
+  expect(gluedLeftReverse.docNow.current).toEqual(["A hello\nxA hello"]);
+  expect(gluedLeftReverse.applied.length).toBe(gluedLeftReverseWrites);
+  expect(gluedLeftReverse.getSelection()).toEqual([16, 16]);
+
+  // Symmetric right-context case: clean leading copy plus glued-right trailing copy.
+  const gluedRightCancel = await startLiveDictation([" A"], [0, 0]);
+  await gluedRightCancel.emit("hello", false);
+  expect(gluedRightCancel.docNow.current).toEqual(["hello A"]);
+  gluedRightCancel.setExternalDoc(["hello A\nhello Ax"]);
+  const gluedRightWrites = gluedRightCancel.applied.length;
+  await gluedRightCancel.cancel();
+  expect(gluedRightCancel.docNow.current).toEqual(["hello A\nhello Ax"]);
+  expect(gluedRightCancel.applied.length).toBe(gluedRightWrites);
+  expect(gluedRightCancel.getSelection()).toEqual([16, 16]);
+
+  const gluedRightContinue = await startLiveDictation([" A"], [0, 0]);
+  await gluedRightContinue.emit("hello", false);
+  gluedRightContinue.setExternalDoc(["hello A\nhello Ax"]);
+  await gluedRightContinue.emit("hello world", false);
+  expect(gluedRightContinue.docNow.current).toEqual(["hello A\nhello Ax hello world"]);
+  await gluedRightContinue.cancel();
+  expect(gluedRightContinue.docNow.current).toEqual(["hello A\nhello Ax"]);
+
+  // Reverse order for right-context: glued-right leading copy plus clean trailing copy.
+  const gluedRightReverse = await startLiveDictation([" A"], [0, 0]);
+  await gluedRightReverse.emit("hello", false);
+  gluedRightReverse.setExternalDoc(["hello Ax\nhello A"]);
+  const gluedRightReverseWrites = gluedRightReverse.applied.length;
+  await gluedRightReverse.cancel();
+  expect(gluedRightReverse.docNow.current).toEqual(["hello Ax\nhello A"]);
+  expect(gluedRightReverse.applied.length).toBe(gluedRightReverseWrites);
+  expect(gluedRightReverse.getSelection()).toEqual([16, 16]);
+
+  // Mid-document context with both before and after non-empty: glued copy plus clean copy.
+  for (const externalText of [
+    "xfoo qux baz\nfoo qux baz",
+    "foo qux baz\nfoo qux bazx",
+    "xfoo qux bazx\nfoo qux baz",
+  ]) {
+    const midDoc = await startLiveDictation(["foo bar baz"], [4, 7]);
+    await midDoc.emit("qux", false);
+    expect(midDoc.docNow.current).toEqual(["foo qux baz"]);
+    midDoc.setExternalDoc([externalText]);
+    const writesBefore = midDoc.applied.length;
+    await midDoc.cancel();
+    expect(midDoc.docNow.current).toEqual([externalText]);
+    expect(midDoc.applied.length).toBe(writesBefore);
+  }
 });
 
 it("rejects clean-duplicated and dual-dirty-anchored whole documents as ambiguous", async () => {

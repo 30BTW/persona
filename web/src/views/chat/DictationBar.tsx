@@ -59,27 +59,41 @@ function relocateDictationRange(
   const after = lastDocText.slice(end);
   const suffixFromStart = span + after;
   const prefixToEnd = before + span;
+  const needCleanStart = before.length === 0;
+  const needCleanEnd = after.length === 0;
 
-  const strictWholeMatch = findUniqueCleanMatch(currentText, lastDocText, true, true);
-  if (strictWholeMatch.status === "ambiguous") return null;
-  if (strictWholeMatch.status === "unique") {
-    return [start + strictWholeMatch.index, end + strictWholeMatch.index];
-  }
+  // Evaluate relaxed whole-document uniqueness first so a strict match cannot
+  // bypass a glued duplicate copy (e.g. "xA hello\nA hello" or "hello A\nhello Ax").
+  const wholeMatch = findUniqueCleanMatch(
+    currentText,
+    lastDocText,
+    needCleanStart,
+    needCleanEnd,
+  );
+  if (wholeMatch.status === "ambiguous") return null;
 
-  if (currentText.startsWith(lastDocText) && currentText.endsWith(lastDocText)) return null;
-
-  if (before.length > 0 || after.length > 0) {
-    const wholeMatch = findUniqueCleanMatch(
-      currentText,
-      lastDocText,
-      before.length === 0,
-      after.length === 0,
-    );
-    if (wholeMatch.status === "ambiguous") return null;
-    if (wholeMatch.status === "unique") {
+  const dualAnchored =
+    currentText.startsWith(lastDocText) && currentText.endsWith(lastDocText);
+  if (wholeMatch.status === "unique") {
+    if (!dualAnchored) {
       return [start + wholeMatch.index, end + wholeMatch.index];
     }
+    // Under dual anchors, accept only when the unique match has clean word
+    // boundaries on both sides (preserves "apple\na", "a\napple",
+    // "A hellox\nA hello", and "hello A\nxhello A", while rejecting
+    // "A helloA hello" and "hello Ahello A").
+    const leftClean =
+      needCleanStart || isCleanBoundary(currentText.slice(0, wholeMatch.index), lastDocText);
+    const rightClean =
+      needCleanEnd ||
+      isCleanBoundary(lastDocText, currentText.slice(wholeMatch.index + lastDocText.length));
+    if (leftClean && rightClean) {
+      return [start + wholeMatch.index, end + wholeMatch.index];
+    }
+    return null;
   }
+
+  if (dualAnchored) return null;
 
   const suffixAnchored = suffixFromStart.length > 0 && currentText.endsWith(suffixFromStart);
   const prefixAnchored = prefixToEnd.length > 0 && currentText.startsWith(prefixToEnd);
