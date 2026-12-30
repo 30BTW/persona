@@ -383,6 +383,9 @@ func (w *keyWriter) caps(c *proto.SessionCapabilities) {
 	if c.EditInPlace {
 		w.b.WriteString(" edit_in_place=true")
 	}
+	if c.QueueRevision != "" {
+		w.b.WriteString(" queue_revision=" + c.QueueRevision)
+	}
 	if c.QueueExpected {
 		w.b.WriteString(" queue_expected=true")
 	}

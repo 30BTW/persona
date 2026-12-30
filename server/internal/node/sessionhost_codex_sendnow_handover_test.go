@@ -8,9 +8,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/sessionhost"
@@ -137,9 +139,9 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 		}
 	})
 
-	submission, message, inDoubt := q.Codex().DoubtedSend(codexHandoverTestThread)
-	if !inDoubt || submission != "qa" || message != "client-qa" {
-		t.Fatalf("B did not receive the pending removal identity: %v %q %q", inDoubt, submission, message)
+	submission, message, steerUnknown := q.Codex().DoubtedSend(codexHandoverTestThread)
+	if steerUnknown || submission != "qa" || message != "client-qa" {
+		t.Fatalf("B did not receive the pending removal identity: %v %q %q", steerUnknown, submission, message)
 	}
 
 	// Retry on B reconciles the already-steered qa; it must not steer again.
@@ -192,5 +194,23 @@ func TestCodexHandoverOldSnapshotWithoutDoubt(t *testing.T) {
 	}
 	if _, present := raw["send_now_doubt"]; present {
 		t.Fatalf("old snapshot unexpectedly carries doubt state: %v", raw["send_now_doubt"])
+	}
+}
+
+// The legacy removal field is a delete authorization. A missing steer
+// receipt must survive a round trip without granting it to older readers.
+func TestCodexHandoverUnacknowledgedSteer(t *testing.T) {
+	pending := agentexec.CodexLink{SendNowSubmission: "qa", SendNowMessage: "ca", SendNowUnknown: true}
+	raw, err := json.Marshal(newSendNowDoubt(pending))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire codexHandoverSendNowDoubt
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	var got agentexec.CodexLink
+	if wire.restore(&got); wire.SubmissionID != "" || !reflect.DeepEqual(got, pending) {
+		t.Fatalf("handover=%s restored=%+v", raw, got)
 	}
 }

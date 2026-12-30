@@ -21,7 +21,7 @@ import { useMessageFeedback, type SendFeedback } from "../../../lib/message-send
 import { inSendOrder, outboxKey } from "../../../lib/outbox";
 import { keepAllBut, moved, movedTo, parseQueued, queuedMarks, queuedQuotes, type QueuedParts } from "../../../lib/queue";
 import { relayedFrom } from "../../../lib/queue-relayed";
-import { getState, subscribe, useStore } from "../../../lib/store";
+import { getState, subscribe, upsertSession, useStore } from "../../../lib/store";
 import type { DraftQuote } from "../../../lib/drafts";
 import type { BackgroundTask, Session } from "../../../lib/types";
 import { hasFinePointer } from "../../../lib/viewport";
@@ -275,7 +275,7 @@ function QueuePanelBody({
       return { ...(confirmed[i] ?? { raw, id: `${nth}:${raw}` }), i, own: i < own, unconfirmed: session.queued_unconfirmed?.includes(i) };
     });
   }, [queued, own, confirmed, session.queued_unconfirmed]);
-  const queueKey = `${session.queued_unconfirmed ?? ""}:${own}\u0000${queued.join("\u0000")}`;
+  const queueKey = `${session.capabilities?.queue_revision ?? ""}:${session.queued_unconfirmed ?? ""}:${own}\u0000${queued.join("\u0000")}`;
   // A delayed pre-edit snapshot reuses the held queue key; show it briefly instead of applying the old keep order.
   const holdOrder = held && held.queue === queueKey && !staleShape ? held.order : null;
   const locked = busy !== null || withdraw !== null || holdOrder !== null || drag !== null;
@@ -462,6 +462,12 @@ function QueuePanelBody({
       }
       const before = checked?.rows ?? ownRows;
       const source = checked?.session ?? session;
+      if (!targetEdit && source.assistant && source.agent === "codex" && !source.capabilities?.queue_revision) {
+        // Never attach a newer revision to an edit chosen on an older display.
+        const latest = await readQueueSession(targetMid, targetSid, source.manager);
+        if (latest) upsertSession(latest);
+        throw new Error(t("chat-queuepanel.changed"));
+      }
       const finish = planEdit(keep, before);
       let matched = false;
       try {
@@ -472,6 +478,7 @@ function QueuePanelBody({
               json: {
                 keep,
                 ...(checked?.session || source.capabilities?.queue_expected || source.agent === "codex" || source.queued_unconfirmed?.length ? { expected_queue: before.map((row) => row.raw) } : {}),
+                ...(source.capabilities?.queue_revision ? { expected_queue_revision: source.capabilities.queue_revision } : {}),
                 ...(source.queued_unconfirmed?.length ? { expected_unconfirmed: source.queued_unconfirmed } : {}),
               },
             });
@@ -515,6 +522,16 @@ function QueuePanelBody({
         try {
           edited = await editQueue(keep, ctx.isMountedRun, checked, deadline);
         } catch (error) {
+          const uncertain = error instanceof ApiError
+            ? error.code === "queue_edit_in_doubt" || error.status >= 500 || error.bodyReadFailed
+            : error instanceof TypeError;
+          if (!del && !targetEdit && targetSession.assistant && targetSession.agent === "codex" && uncertain) {
+            // Preserve the pre-delete draft even when a queue-empty push unmounts us.
+            const snapshot = (error instanceof ApiError ? error.body : {}) as QueueEditResult;
+            const raw = snapshot.queue?.[targetIndex] ?? targetRaw;
+            const images = snapshot.images?.[targetIndex] ?? targetImages ?? [];
+            await (targetRestore ?? restoreQueued)(targetDraftKey, targetSession, parseQueued(raw, images.length), images);
+          }
           // Never sent again by itself: by then the same words can be another message.
           if (error instanceof UnconfirmedWithdrawal || error instanceof ApiError && error.code === "queue_changed") {
             ctx.notifyIfSameSession(t("chat-queuepanel.withdraw_retry"), "error");
@@ -594,6 +611,8 @@ function QueuePanelBody({
   const finishWithdraw = useEffectEvent((source: Session | undefined, originalQueue: string, second: boolean) => {
     if (!withdraw || !mounted.current) return;
     if (!editable || waitingForPeers || originalQueue !== queueKey || Date.now() >= withdraw.deadline) return retryWithdraw();
+    // A later lookup cannot authorize deleting a replacement with the same caption.
+    if (source && session.capabilities?.queue_revision && source.capabilities?.queue_revision !== session.capabilities.queue_revision) return retryWithdraw();
     const { id, del, entry, deadline } = withdraw;
     const rows = source ? preview(source, optimistic) : ownRows;
     const i = rows.findIndex(row => row.id === id);

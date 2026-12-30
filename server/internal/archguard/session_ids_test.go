@@ -280,7 +280,6 @@ var nodeIDMints = map[string]string{
 	"Node.openAssistantCodex": "an assistant conversation's Codex thread: assistant.send of a new conversation (KeepStart), a segment's (Starting)",
 	"Node.spawnAssistantWith": "an assistant conversation's process when none is given: assistant.send (KeepStart), a warm spare (assistant.warm), listed only once an assistant.send takes it, which answers under its id (KeepStart)",
 	// Another id, no session's.
-	"Node.assistantCodexEditQueue": "a queued message's client id",
 	"Node.ccPluginInterrupt":       "a message to Claude Code's channel plugin",
 	"Node.ccPluginSend":            "a message to Claude Code's channel plugin",
 	"Node.ccPluginSetSettings":     "a message to Claude Code's channel plugin",

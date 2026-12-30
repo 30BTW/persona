@@ -31,18 +31,22 @@ func (c *CodexConn) SentNow(turn string) {
 	c.turnID, c.endedTurnID = turn, ""
 }
 
+// QueueRecovery keeps what a queue edit of c may have lost.
+func (c *CodexConn) QueueRecovery() *QueueRecovery { return &c.queueRecovery }
+
 // DoubtedSend is the submission of thread a Send now steered whose removal from the queue is not confirmed.
-func (c *CodexConn) DoubtedSend(thread string) (submissionID, clientMsgID string, ok bool) {
+// steerUnknown: whether the steer itself arrived is not known either.
+func (c *CodexConn) DoubtedSend(thread string) (submissionID, clientMsgID string, steerUnknown bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if doubt := c.sendNowDoubt; doubt != nil && c.threadID == thread {
-		return doubt.submissionID, doubt.clientMsgID, true
+		return doubt.submissionID, doubt.clientMsgID, doubt.steerUnknown
 	}
 	return "", "", false
 }
 
 // DoubtSend notes that submission, and "" that none is in doubt any more.
-func (c *CodexConn) DoubtSend(thread, submissionID, clientMsgID string) {
+func (c *CodexConn) DoubtSend(thread, submissionID, clientMsgID string, steerUnknown bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.threadID != thread {
@@ -50,7 +54,7 @@ func (c *CodexConn) DoubtSend(thread, submissionID, clientMsgID string) {
 	}
 	c.sendNowDoubt = nil
 	if submissionID != "" {
-		c.sendNowDoubt = &codexSendNowDoubt{submissionID: submissionID, clientMsgID: clientMsgID}
+		c.sendNowDoubt = &codexSendNowDoubt{steerUnknown: steerUnknown, submissionID: submissionID, clientMsgID: clientMsgID}
 	}
 }
 

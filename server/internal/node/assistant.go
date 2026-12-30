@@ -2676,6 +2676,7 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 			}
 			record.set(&s)
 		}
+		var queueRevision string
 		liveCodex := p.StartedWith().Agent == "codex" && p.Codex() != nil
 		if liveCodex {
 			checklist, threadID := p.Codex().Plan()
@@ -2684,13 +2685,16 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 			// The persistent Codex queue waits while a turn runs and also while an interrupted
 			// thread is paused, so project it whenever the cache has it (never only while busy).
 			if threadID != "" {
-				s.Queued = codexqueue.DisplayTexts(n.codexQueuedTexts(threadID))
+				texts, revision, _ := n.codexQueues.CachedRevision(threadID, time.Now(), codexQueueCacheTTL)
+				queueRevision = revision
+				s.Queued = codexqueue.DisplayTexts(texts)
 			}
 		}
 		// A queue-only capability set would suppress the headless defaults in assistantRewindCaps.
 		n.decorateIn(&s, pass)
 		if s.Capabilities != nil {
 			s.Capabilities.QueueExpected = checksQueue || liveCodex
+			s.Capabilities.QueueRevision = queueRevision
 		}
 		if liveCodex && s.Capabilities != nil {
 			s.Capabilities.QueueEdit = proto.Bool(true)

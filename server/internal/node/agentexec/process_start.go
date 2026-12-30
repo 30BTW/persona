@@ -80,4 +80,5 @@ type CodexLink struct {
 	RefuseAsks              bool
 	// The submission a Send now steered whose removal from the queue is not confirmed yet.
 	SendNowSubmission, SendNowMessage string
+	SendNowUnknown                    bool // whether its steer arrived is not known either
 }

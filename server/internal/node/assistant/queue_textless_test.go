@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
@@ -16,9 +17,10 @@ import (
 // codexWire is a Codex app server's queue. Every entry carries a tag in an input of its own, which stays with it when
 // it is added again under a new id.
 type codexWire struct {
-	entries []CodexQueueEntry
-	writes  []string
-	added   int
+	recovery QueueRecovery
+	entries  []CodexQueueEntry
+	writes   []string
+	added    int
 }
 
 func wireEntry(tag, text string) CodexQueueEntry {
@@ -31,6 +33,9 @@ func wireEntry(tag, text string) CodexQueueEntry {
 }
 
 func wireTag(e CodexQueueEntry) string {
+	if e.TextOnly() {
+		return strings.TrimPrefix(e.ID(), "id-")
+	}
 	var in struct{ URL string }
 	_ = json.Unmarshal(e.Inputs()[0], &in)
 	return in.URL
@@ -46,21 +51,23 @@ func wireTags(entries []CodexQueueEntry) []string {
 
 func (w *codexWire) call(_ context.Context, method string, params json.RawMessage, out any) error {
 	var p struct {
-		ID    string            `json:"queuedSubmissionId"`
-		Input []json.RawMessage `json:"input"`
+		Client string            `json:"clientUserMessageId"`
+		ID     string            `json:"queuedSubmissionId"`
+		Input  []json.RawMessage `json:"input"`
 	}
 	_ = json.Unmarshal(params, &p)
 	switch method {
 	case "thread/queue/list":
 		type item struct {
-			ID    string            `json:"id"`
-			Input []json.RawMessage `json:"input"`
+			Client string            `json:"clientUserMessageId"`
+			ID     string            `json:"id"`
+			Input  []json.RawMessage `json:"input"`
 		}
 		page := struct {
 			Data []item `json:"data"`
 		}{Data: []item{}}
 		for _, e := range w.entries {
-			page.Data = append(page.Data, item{e.ID(), e.Inputs()})
+			page.Data = append(page.Data, item{e.ClientUserMessageID(), e.ID(), e.Inputs()})
 		}
 		raw, _ := json.Marshal(page)
 		return json.Unmarshal(raw, out)
@@ -72,13 +79,18 @@ func (w *codexWire) call(_ context.Context, method string, params json.RawMessag
 	case "thread/queue/add":
 		w.writes = append(w.writes, "add")
 		w.added++
-		w.entries = append(w.entries, NewCodexQueueEntry(fmt.Sprint("again-", w.added), "", p.Input))
-		return nil
+		id := fmt.Sprint("again-", w.added)
+		w.entries = append(w.entries, NewCodexQueueEntry(id, p.Client, p.Input))
+		return json.Unmarshal(fmt.Appendf(nil, `{"queuedSubmission":{"id":%q}}`, id), out)
 	}
 	return errors.New("unknown method " + method)
 }
 
-func (w *codexWire) RefreshQueue(string)                   {}
+func (w *codexWire) EditState(string) (string, *QueueRecovery)    { return "", &w.recovery }
+func (w *codexWire) SetSendNowDoubt(string, string, string, bool) {}
+func (w *codexWire) FinishEdit(_ context.Context, _ string, _ bool, m *QueueMove) {
+	w.recovery.Track(m)
+}
 func (w *codexWire) RememberQueue(context.Context, string) {}
 func (w *codexWire) NotifySessions()                       {}
 
@@ -123,10 +135,19 @@ func TestCodexQueueEditLeavesUnlistedMessages(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w := &codexWire{}
 			for i, text := range c.queue {
-				w.entries = append(w.entries, wireEntry(fmt.Sprint(i), text))
+				entry := wireEntry(fmt.Sprint(i), text)
+				if c.expected == nil && text != "" {
+					// Legacy deletes target plain text. Keep the fixture tag off the input.
+					entry = NewCodexQueueEntry(entry.ID(), "", entry.Inputs()[1:])
+				}
+				w.entries = append(w.entries, entry)
 			}
 			listed, _ := w.listed()
-			edit, err := CodexEditQueue(t.Context(), w.call, w, "thread", c.keep, c.expected, func() string { return "new" })
+			revision := CodexQueueRevision("thread", w.entries)
+			if c.expected == nil {
+				revision = ""
+			}
+			edit, err := CodexEditQueue(t.Context(), w.call, w, "thread", c.keep, c.expected, revision)
 			if got := wireTags(w.entries); err != nil || !slices.Equal(got, c.want) {
 				t.Fatalf("edit = %v, queue %q; want %q", err, got, c.want)
 			}
@@ -136,7 +157,7 @@ func TestCodexQueueEditLeavesUnlistedMessages(t *testing.T) {
 		})
 	}
 	w := &codexWire{entries: []CodexQueueEntry{wireEntry("0", "")}}
-	if _, err := CodexEditQueue(t.Context(), w.call, w, "thread", []int{}, nil, nil); refusalCode(err) != "nothing_queued" || len(w.writes) != 0 {
+	if _, err := CodexEditQueue(t.Context(), w.call, w, "thread", []int{}, nil, ""); refusalCode(err) != "nothing_queued" || len(w.writes) != 0 {
 		t.Fatalf("a queue that lists nothing = %v, writes %q", err, w.writes)
 	}
 }
@@ -201,7 +222,7 @@ func TestCodexQueueEditProperty(t *testing.T) {
 		listed, tags := w.listed()
 		before := wireTags(w.entries)
 		keep, expected := drawEdit(t, listed)
-		_, err := CodexEditQueue(t.Context(), w.call, w, "thread", keep, expected, func() string { return "new" })
+		_, err := CodexEditQueue(t.Context(), w.call, w, "thread", keep, expected, CodexQueueRevision("thread", w.entries))
 		after := wireTags(w.entries)
 		want := ""
 		if len(listed) == 0 {

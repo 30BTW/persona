@@ -918,7 +918,11 @@ var rpcFailureKeys = map[string]string{
 	"t3code_send_now_unchecked": "rpc-errors.t3code_send_now_unchecked",
 	"t3code_send_now_access":    "rpc-errors.t3code_send_now_access",
 	// queued messages edited where no pane takes the keys: a Claude in its desktop app, a background one (#12789)
-	"queue_edit_unsupported": "rpc-errors.queue_edit_unsupported",
+	"queue_edit_unsupported":             "rpc-errors.queue_edit_unsupported",
+	"queue_reconciled":                   "rpc-errors.queue_reconciled",
+	"queue_text_ambiguous":               "rpc-errors.queue_text_ambiguous",
+	"queue_edit_in_doubt":                "rpc-errors.queue_edit_in_doubt",
+	"queue_attachment_identity_required": "rpc-errors.queue_attachment_identity_required",
 	// a new agent's worktree (#6115)
 	"not_a_repository":  "rpc-errors.not_a_repository",
 	"not_our_worktree":  "rpc-errors.not_our_worktree",
@@ -1287,6 +1291,27 @@ func localizeFailure(body map[string]any, status int, err error, l i18n.Lang) {
 	}
 	key := rpcFailureKeys[code]
 	args := i18n.Args{"reason": original}
+	if code == "send_now_unrecognized" && body["reason"] == "codex_head_changed" {
+		key = "rpc-errors.codex_head_changed"
+	}
+	if code == "send_now_in_doubt" {
+		switch body["reason"] {
+		case "codex_queue_pending":
+			key = "rpc-errors.codex_queue_pending"
+		case "codex_queue_departed":
+			key = "rpc-errors.codex_queue_departed"
+		case "codex_queue_web":
+			key = "rpc-errors.codex_queue_web"
+		}
+	}
+	if code == "queue_edit_in_doubt" {
+		if pos, ok := body["position"].(string); ok && pos != "" {
+			args["position"] = pos
+			if _, ok := body["queue"]; !ok {
+				key = "rpc-errors.codex_move_in_doubt"
+			}
+		}
+	}
 	if code == proto.CodeNodeOutdated && body["reason"] == nodeproto.SessionClear {
 		if machine, _ := body["machine_name"].(string); machine != "" {
 			key, args["machine"] = "rpc-errors.session_clear_node_outdated", machine

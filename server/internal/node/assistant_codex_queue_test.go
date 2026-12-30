@@ -13,144 +13,25 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// scriptCodexQueue wires a fake app-server's queue protocol to an in-memory list. The list is
-// mutated only through the scripted delete/add handlers so the test can observe the wire calls.
-type scriptCodexQueue struct {
-	mu      sync.Mutex
-	entries []map[string]any
-	deleted []string
-	added   []map[string]any
-	steers  []map[string]any
-	starts  []map[string]any
-
-	// steerFail/deleteFail make the matching call fail without mutating the queue.
-	steerFail  string
-	deleteFail string
-	listFail   string
-	// deleteMutateFail removes the row but returns an error (lost reply).
-	deleteMutateFail bool
-}
-
-func newScriptCodexQueue(texts ...string) *scriptCodexQueue {
-	q := &scriptCodexQueue{}
-	q.seed(texts...)
-	return q
-}
-
-func (q *scriptCodexQueue) seed(texts ...string) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.entries = nil
-	for i, text := range texts {
-		q.entries = append(q.entries, map[string]any{
-			"id":                  queueID(i),
-			"clientUserMessageId": "client-" + queueID(i),
-			"input":               []map[string]any{{"type": "text", "text": text}},
-		})
-	}
-}
-
-// seedInputs replaces the queue with entries carrying the exact raw input items.
-func (q *scriptCodexQueue) seedInputs(entries ...map[string]any) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.entries = append([]map[string]any(nil), entries...)
-}
-
-func queueID(i int) string { return "q" + string(rune('a'+i)) }
-
-func toAnySlice(in []map[string]any) []any {
-	out := make([]any, len(in))
-	for i, v := range in {
-		out[i] = v
-	}
-	return out
-}
-
-func (q *scriptCodexQueue) install(f *fakeAppServer, thread string) {
-	f.onCall = func(method string, params json.RawMessage) (any, *nodekit.CodexError, bool) {
-		q.mu.Lock()
-		defer q.mu.Unlock()
-		switch method {
-		case "thread/queue/list":
-			if q.listFail != "" {
-				return nil, &nodekit.CodexError{Code: -32000, Message: q.listFail}, true
-			}
-			return map[string]any{"data": q.entries}, nil, true
-		case "thread/queue/delete":
-			var p struct {
-				QueuedSubmissionID string `json:"queuedSubmissionId"`
-			}
-			_ = json.Unmarshal(params, &p)
-			if q.deleteFail != "" {
-				return nil, &nodekit.CodexError{Code: -32000, Message: q.deleteFail}, true
-			}
-			for i, e := range q.entries {
-				if e["id"] == p.QueuedSubmissionID {
-					q.entries = append(q.entries[:i], q.entries[i+1:]...)
-					break
-				}
-			}
-			if q.deleteMutateFail {
-				return nil, &nodekit.CodexError{Code: -32000, Message: "connection closed after delete"}, true
-			}
-			q.deleted = append(q.deleted, p.QueuedSubmissionID)
-			return map[string]any{"deleted": true}, nil, true
-		case "thread/queue/add":
-			var p map[string]any
-			_ = json.Unmarshal(params, &p)
-			q.added = append(q.added, p)
-			id := "qnew" + string(rune('a'+len(q.added)))
-			q.entries = append(q.entries, map[string]any{"id": id, "input": p["input"]})
-			return map[string]any{"queuedSubmission": map[string]any{"id": id}}, nil, true
-		case "turn/steer":
-			var p map[string]any
-			_ = json.Unmarshal(params, &p)
-			q.steers = append(q.steers, p)
-			if q.steerFail != "" {
-				return nil, &nodekit.CodexError{Code: -32000, Message: q.steerFail}, true
-			}
-			return map[string]any{"turnId": "turn-1"}, nil, true
-		case "thread/queue/start":
-			var p map[string]any
-			_ = json.Unmarshal(params, &p)
-			q.starts = append(q.starts, p)
-			return map[string]any{"turn": map[string]any{"id": "turn-2", "status": "inProgress"}}, nil, true
-		case "thread/read":
-			return map[string]any{"thread": map[string]any{
-				"id":    thread,
-				"turns": []map[string]any{{"id": "turn-old", "status": "interrupted"}},
-			}}, nil, true
-		}
-		return nil, nil, false
-	}
-}
-
-func (q *scriptCodexQueue) snapshot() (entries []map[string]any, deleted []string, added, steers, starts []map[string]any) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.entries, q.deleted, q.added, q.steers, q.starts
-}
-
-func newAssistantCodexQueueProc(t *testing.T, texts ...string) (*Node, *nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, *scriptCodexQueue) {
+func newAssistantCodexQueueProc(t *testing.T, texts ...string) (*Node, *nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, *codexapptest.Queue) {
 	t.Helper()
 	return newAssistantCodexQueueProcIn(t, "", texts...)
 }
 
 // newAssistantCodexQueueProcIn has turn running, "" none.
-func newAssistantCodexQueueProcIn(t *testing.T, turn string, texts ...string) (*Node, *nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, *scriptCodexQueue) {
+func newAssistantCodexQueueProcIn(t *testing.T, turn string, texts ...string) (*Node, *nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, *codexapptest.Queue) {
 	t.Helper()
 	n := codexTestNode(t)
 	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread, Turn: turn}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
 	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
-	q := newScriptCodexQueue(texts...)
-	q.install(f, testThread)
+	q := codexapptest.NewQueue(texts...)
+	f.onCall = q.Handler(testThread)
 	return n, p, c, f, q
 }
 
@@ -193,7 +74,7 @@ func TestAssistantCodexQueueProjectionAfterEnqueue(t *testing.T) {
 	if err := n.deliverCodex(ctx, c, "<persona-context>\nsnapshot words\n</persona-context>", "please do the thing", nil); err != nil {
 		t.Fatal(err)
 	}
-	if reqs := q.steers; len(reqs) != 0 {
+	if reqs := q.Steers; len(reqs) != 0 {
 		t.Fatalf("explicit queue must not steer: %d", len(reqs))
 	}
 	row := codexAssistantRow(t, n)
@@ -216,7 +97,7 @@ func TestAssistantCodexSendNowSteersAndClears(t *testing.T) {
 	if err := n.assistantSendNow(context.Background(), testThread); err != nil {
 		t.Fatal(err)
 	}
-	_, deleted, _, steers, _ := q.snapshot()
+	_, deleted, _, steers, _ := q.Snapshot()
 	if len(steers) != 1 {
 		t.Fatalf("steers = %d, want 1", len(steers))
 	}
@@ -255,7 +136,7 @@ func TestAssistantCodexSendNowStartsPausedQueue(t *testing.T) {
 	if err := n.assistantSendNow(context.Background(), testThread); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, _, starts := q.snapshot()
+	_, _, _, _, starts := q.Snapshot()
 	if len(starts) != 1 || starts[0]["queuedSubmissionId"] != "qa" {
 		t.Fatalf("starts = %+v, want qa", starts)
 	}
@@ -279,7 +160,7 @@ func TestAssistantCodexSendNowSteersMixedInputs(t *testing.T) {
 		{"type": "localImage", "path": "/synthetic/queued-shot.png"},
 		{"type": "text", "text": "video reference: /synthetic/clip.mp4"},
 	}
-	q.seedInputs(map[string]any{
+	q.SeedInputs(map[string]any{
 		"id":                  "qa",
 		"clientUserMessageId": "client-qa",
 		"input":               wantInputs,
@@ -289,12 +170,12 @@ func TestAssistantCodexSendNowSteersMixedInputs(t *testing.T) {
 	if err := n.assistantSendNow(context.Background(), testThread); err != nil {
 		t.Fatal(err)
 	}
-	_, deleted, _, steers, _ := q.snapshot()
+	_, deleted, _, steers, _ := q.Snapshot()
 	if len(steers) != 1 {
 		t.Fatalf("steers = %d, want 1", len(steers))
 	}
 	gotInputs, _ := steers[0]["input"].([]any)
-	if !reflect.DeepEqual(gotInputs, toAnySlice(wantInputs)) {
+	if !reflect.DeepEqual(gotInputs, codexapptest.QueueInputs(wantInputs)) {
 		t.Fatalf("steer input = %#v, want original items %#v", gotInputs, wantInputs)
 	}
 	if steers[0]["clientUserMessageId"] != "client-qa" {
@@ -317,7 +198,7 @@ func TestAssistantCodexSendNowConsecutiveMixedInputs(t *testing.T) {
 		{"type": "text", "text": "second caption"},
 		{"type": "localImage", "path": "/synthetic/second.png"},
 	}
-	q.seedInputs(
+	q.SeedInputs(
 		map[string]any{"id": "qa", "input": first},
 		map[string]any{"id": "qb", "input": second},
 	)
@@ -329,13 +210,13 @@ func TestAssistantCodexSendNowConsecutiveMixedInputs(t *testing.T) {
 	if err := n.assistantSendNow(context.Background(), testThread); err != nil {
 		t.Fatalf("second send now: %v", err)
 	}
-	_, deleted, _, steers, _ := q.snapshot()
+	_, deleted, _, steers, _ := q.Snapshot()
 	if len(steers) != 2 {
 		t.Fatalf("steers = %d, want 2", len(steers))
 	}
 	for i, want := range [][]map[string]any{first, second} {
 		got, _ := steers[i]["input"].([]any)
-		if !reflect.DeepEqual(got, toAnySlice(want)) {
+		if !reflect.DeepEqual(got, codexapptest.QueueInputs(want)) {
 			t.Fatalf("steer[%d] input = %#v, want %#v", i, got, want)
 		}
 	}
@@ -347,7 +228,7 @@ func TestAssistantCodexSendNowConsecutiveMixedInputs(t *testing.T) {
 	if err := n.assistantSendNow(context.Background(), testThread); refusalCode(err) != "nothing_queued" {
 		t.Fatalf("repeat click = %v, want nothing_queued", err)
 	}
-	if _, _, _, steersAfter, _ := q.snapshot(); len(steersAfter) != 2 {
+	if _, _, _, steersAfter, _ := q.Snapshot(); len(steersAfter) != 2 {
 		t.Fatalf("repeat click steered again: %d", len(steersAfter))
 	}
 }
@@ -356,7 +237,7 @@ func TestAssistantCodexSendNowConsecutiveMixedInputs(t *testing.T) {
 // no delete, and the stable localized code names no raw type or content.
 func TestAssistantCodexSendNowUnsupportedInputKeepsQueue(t *testing.T) {
 	n, _, _, _, q := newAssistantCodexQueueProcIn(t, "turn-1")
-	q.seedInputs(map[string]any{
+	q.SeedInputs(map[string]any{
 		"id": "qa",
 		"input": []map[string]any{
 			{"type": "text", "text": "caption"},
@@ -375,7 +256,7 @@ func TestAssistantCodexSendNowUnsupportedInputKeepsQueue(t *testing.T) {
 			t.Fatalf("refusal leaks %q: %q", leaked, msg)
 		}
 	}
-	entries, deleted, _, steers, _ := q.snapshot()
+	entries, deleted, _, steers, _ := q.Snapshot()
 	if len(steers) != 0 || len(deleted) != 0 || len(entries) != 1 || entries[0]["id"] != "qa" {
 		t.Fatalf("queue mutated after refusal: entries=%#v deleted=%v steers=%v", entries, deleted, steers)
 	}
@@ -386,13 +267,13 @@ func TestAssistantCodexSendNowUnsupportedInputKeepsQueue(t *testing.T) {
 func TestAssistantCodexSendNowFailuresPreserveQueue(t *testing.T) {
 	t.Run("steer refused", func(t *testing.T) {
 		n, _, _, _, q := newAssistantCodexQueueProcIn(t, "turn-1", "caption")
-		q.steerFail = "turn has no active turn"
+		q.SteerFail = "turn has no active turn"
 		n.codexQueues.Remember(testThread, []string{"caption"}, time.Now())
 
 		if err := n.assistantSendNow(context.Background(), testThread); err == nil {
 			t.Fatal("steer failure must be returned")
 		}
-		entries, deleted, _, steers, _ := q.snapshot()
+		entries, deleted, _, steers, _ := q.Snapshot()
 		if len(steers) != 1 || len(deleted) != 0 || len(entries) != 1 || entries[0]["id"] != "qa" {
 			t.Fatalf("steer failure mutated queue: entries=%#v deleted=%v steers=%v", entries, deleted, steers)
 		}
@@ -400,7 +281,7 @@ func TestAssistantCodexSendNowFailuresPreserveQueue(t *testing.T) {
 
 	t.Run("delete uncertain then retry only removes", func(t *testing.T) {
 		n, _, c, _, q := newAssistantCodexQueueProcIn(t, "turn-1")
-		q.seedInputs(map[string]any{
+		q.SeedInputs(map[string]any{
 			"id":                  "qa",
 			"clientUserMessageId": "client-qa",
 			"input": []map[string]any{
@@ -408,7 +289,7 @@ func TestAssistantCodexSendNowFailuresPreserveQueue(t *testing.T) {
 				{"type": "localImage", "path": "/synthetic/shot.png"},
 			},
 		})
-		q.deleteFail = "connection closed"
+		q.DeleteFail = "connection closed"
 		n.codexQueues.Remember(testThread, []string{"caption"}, time.Now())
 
 		err := n.assistantSendNow(context.Background(), testThread)
@@ -421,17 +302,17 @@ func TestAssistantCodexSendNowFailuresPreserveQueue(t *testing.T) {
 		if rpcErr, ok := err.(*rpc.Error); !ok || json.Unmarshal(rpcErr.Data, &doubt) != nil || doubt.Delivered != "unknown" {
 			t.Fatalf("in-doubt envelope must carry delivered=unknown, got %v", err)
 		}
-		entries, deleted, _, steers, _ := q.snapshot()
+		entries, deleted, _, steers, _ := q.Snapshot()
 		if len(steers) != 1 || len(deleted) != 0 || len(entries) != 1 || entries[0]["id"] != "qa" {
 			t.Fatalf("uncertain delete must preserve entry: entries=%#v deleted=%v steers=%v", entries, deleted, steers)
 		}
-		submission, message, inDoubt := c.DoubtedSend(testThread)
-		if !inDoubt || submission != "qa" || message != "client-qa" {
-			t.Fatalf("in-doubt identity not retained: %v %q %q", inDoubt, submission, message)
+		submission, message, steerUnknown := c.DoubtedSend(testThread)
+		if steerUnknown || submission != "qa" || message != "client-qa" {
+			t.Fatalf("in-doubt identity not retained: %v %q %q", steerUnknown, submission, message)
 		}
 
 		// A failed queue read on retry must keep delivery unknown, not report none.
-		q.listFail = "connection reset"
+		q.ListFail = "connection reset"
 		err = n.assistantSendNow(context.Background(), testThread)
 		if refusalCode(err) != "send_now_in_doubt" {
 			t.Fatalf("list failure with doubt = %v, want send_now_in_doubt", err)
@@ -439,50 +320,49 @@ func TestAssistantCodexSendNowFailuresPreserveQueue(t *testing.T) {
 		if rpcErr, ok := err.(*rpc.Error); !ok || json.Unmarshal(rpcErr.Data, &doubt) != nil || doubt.Delivered != "unknown" {
 			t.Fatalf("list failure must preserve delivered=unknown, got %v", err)
 		}
-		entries, deleted, _, steers, _ = q.snapshot()
+		entries, deleted, _, steers, _ = q.Snapshot()
 		if len(steers) != 1 || len(deleted) != 0 || len(entries) != 1 {
 			t.Fatalf("list failure mutated queue: entries=%#v deleted=%v steers=%v", entries, deleted, steers)
 		}
-		q.listFail = ""
+		q.ListFail = ""
 
 		// Connection restored: retry must not steer the same message again; it
 		// only completes the deletion and clears the doubt.
-		q.deleteFail = ""
+		q.DeleteFail = ""
 		if err := n.assistantSendNow(context.Background(), testThread); err != nil {
 			t.Fatalf("retry after restored delete: %v", err)
 		}
-		entries, deleted, _, steers, _ = q.snapshot()
+		entries, deleted, _, steers, _ = q.Snapshot()
 		if len(steers) != 1 {
 			t.Fatalf("retry steered again: %d steers", len(steers))
 		}
 		if !reflect.DeepEqual(deleted, []string{"qa"}) || len(entries) != 0 {
 			t.Fatalf("retry should delete qa once: deleted=%v entries=%#v", deleted, entries)
 		}
-		_, _, inDoubt = c.DoubtedSend(testThread)
-		if inDoubt {
+		if submission, _, _ = c.DoubtedSend(testThread); submission != "" {
 			t.Fatal("doubt not cleared after confirmed removal")
 		}
 	})
 
 	t.Run("delete landed but reply lost", func(t *testing.T) {
 		n, _, _, _, q := newAssistantCodexQueueProcIn(t, "turn-1", "caption")
-		q.deleteMutateFail = true
+		q.DeleteMutateFail = true
 		n.codexQueues.Remember(testThread, []string{"caption"}, time.Now())
 
 		if err := n.assistantSendNow(context.Background(), testThread); refusalCode(err) != "send_now_in_doubt" {
 			t.Fatalf("lost delete reply = %v, want send_now_in_doubt", err)
 		}
-		entries, _, _, steers, _ := q.snapshot()
+		entries, _, _, steers, _ := q.Snapshot()
 		if len(steers) != 1 || len(entries) != 0 {
 			t.Fatalf("delete handler should have removed the row: entries=%#v steers=%v", entries, steers)
 		}
 
 		// Retry lists first, finds the row gone, and must not steer or delete again.
-		q.deleteMutateFail = false
+		q.DeleteMutateFail = false
 		if err := n.assistantSendNow(context.Background(), testThread); err != nil {
 			t.Fatalf("retry after landed delete: %v", err)
 		}
-		entries, deleted, _, steers, _ := q.snapshot()
+		entries, deleted, _, steers, _ := q.Snapshot()
 		if len(steers) != 1 || len(deleted) != 0 || len(entries) != 0 {
 			t.Fatalf("retry must only verify: steers=%v deleted=%v entries=%#v", steers, deleted, entries)
 		}
@@ -493,7 +373,7 @@ func TestAssistantCodexSendNowFailuresPreserveQueue(t *testing.T) {
 // steering so the wrong submission is never delivered.
 func TestAssistantCodexSendNowAmbiguousMatchPreservesQueue(t *testing.T) {
 	n, _, _, _, q := newAssistantCodexQueueProcIn(t, "turn-1")
-	q.seedInputs(
+	q.SeedInputs(
 		map[string]any{"id": "qa", "input": []map[string]any{{"type": "text", "text": "same"}, {"type": "localImage", "path": "/synthetic/a.png"}}},
 		map[string]any{"id": "qb", "input": []map[string]any{{"type": "text", "text": "same"}, {"type": "localImage", "path": "/synthetic/b.png"}}},
 	)
@@ -502,7 +382,7 @@ func TestAssistantCodexSendNowAmbiguousMatchPreservesQueue(t *testing.T) {
 	if err := n.assistantSendNow(context.Background(), testThread); refusalCode(err) != "send_now_unrecognized" {
 		t.Fatalf("ambiguous match = %v, want send_now_unrecognized", err)
 	}
-	entries, deleted, _, steers, _ := q.snapshot()
+	entries, deleted, _, steers, _ := q.Snapshot()
 	if len(steers) != 0 || len(deleted) != 0 || len(entries) != 2 {
 		t.Fatalf("ambiguity mutated queue: entries=%#v deleted=%v steers=%v", entries, deleted, steers)
 	}
@@ -511,7 +391,7 @@ func TestAssistantCodexSendNowAmbiguousMatchPreservesQueue(t *testing.T) {
 // On a paused thread the stored submission starts by id, so mixed inputs stay intact.
 func TestAssistantCodexSendNowStartsMixedPausedQueue(t *testing.T) {
 	n, _, _, _, q := newAssistantCodexQueueProc(t)
-	q.seedInputs(map[string]any{
+	q.SeedInputs(map[string]any{
 		"id": "qa",
 		"input": []map[string]any{
 			{"type": "text", "text": "waiting after interrupt"},
@@ -523,7 +403,7 @@ func TestAssistantCodexSendNowStartsMixedPausedQueue(t *testing.T) {
 	if err := n.assistantSendNow(context.Background(), testThread); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, _, starts := q.snapshot()
+	_, _, _, _, starts := q.Snapshot()
 	if len(starts) != 1 || starts[0]["queuedSubmissionId"] != "qa" {
 		t.Fatalf("starts = %+v, want qa", starts)
 	}
@@ -540,7 +420,7 @@ func TestAssistantCodexEditQueueDelete(t *testing.T) {
 	if len(answer.Queue) != 3 || answer.Queue[1] != "b" {
 		t.Fatalf("answer queue = %#v", answer.Queue)
 	}
-	_, deleted, added, _, _ := q.snapshot()
+	_, deleted, added, _, _ := q.Snapshot()
 	if len(deleted) != 1 || deleted[0] != "qb" {
 		t.Fatalf("deleted = %v, want only qb", deleted)
 	}
@@ -560,7 +440,7 @@ func TestAssistantCodexEditQueueReorder(t *testing.T) {
 	if len(answer.Queue) != 3 {
 		t.Fatalf("answer queue = %#v", answer.Queue)
 	}
-	_, deleted, added, _, _ := q.snapshot()
+	_, deleted, added, _, _ := q.Snapshot()
 	if len(deleted) != 3 {
 		t.Fatalf("reorder must delete the whole suffix (all three): %v", deleted)
 	}
@@ -611,9 +491,7 @@ func waitAssistantCodexCond(t *testing.T, label string, cond func() bool) {
 func TestAssistantCodexQueueChangedNotificationRefreshes(t *testing.T) {
 	n, _, c, _, q := newAssistantCodexQueueProc(t)
 	n.codexQueues.Remember(testThread, nil, time.Now())
-	q.mu.Lock()
-	q.entries = []map[string]any{{"id": "qz", "input": []map[string]any{{"type": "text", "text": "arrived out of band"}}}}
-	q.mu.Unlock()
+	q.SeedInputs(map[string]any{"id": "qz", "input": []map[string]any{{"type": "text", "text": "arrived out of band"}}})
 	n.codexNotified(c, "thread/queue/changed", json.RawMessage(`{"threadId":"`+testThread+`"}`))
 	waitAssistantCodexCond(t, "queue cache refresh", func() bool {
 		texts, _ := n.codexCachedQueue(testThread)
@@ -639,4 +517,78 @@ func TestAssistantCodexQueueConcurrentAccess(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// Exercise the session projection, JSON request and locked edit together.
+func TestAssistantCodexQueueRevisionRoundTrip(t *testing.T) {
+	n, _, c, _, q := newAssistantCodexQueueProc(t, "same")
+	n.rememberAssistantCodexQueue(t.Context(), c, testThread)
+	old := codexAssistantRow(t, n)
+	edit := func(row proto.Session) error {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shown struct {
+			Capabilities struct {
+				Revision string `json:"queue_revision"`
+			} `json:"capabilities"`
+		}
+		if err := json.Unmarshal(raw, &shown); err != nil || shown.Capabilities.Revision == "" {
+			t.Fatalf("missing revision: %v", err)
+		}
+		body, err := json.Marshal(map[string]any{"session_id": testThread, "keep": []int{}, "expected_queue": row.Queued, "expected_queue_revision": shown.Capabilities.Revision})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = n.handleMethod(t.Context(), "session.queue.edit", body)
+		return err
+	}
+	q.SeedInputs(map[string]any{"id": "replacement", "input": []map[string]any{{"type": "text", "text": "same"}}})
+	if err := edit(old); refusalCode(err) != "queue_changed" {
+		t.Fatalf("stale request: %v", err)
+	}
+	waitAssistantCodexCond(t, "replacement revision", func() bool {
+		return codexAssistantRow(t, n).Capabilities.QueueRevision != old.Capabilities.QueueRevision
+	})
+	fresh := codexAssistantRow(t, n)
+	if listKey([]proto.Session{old}) == listKey([]proto.Session{fresh}) {
+		t.Fatal("replacement not published")
+	}
+	if err := edit(fresh); err != nil {
+		t.Fatal(err)
+	}
+	entries, deleted, _, _, _ := q.Snapshot()
+	if len(entries) != 0 || !reflect.DeepEqual(deleted, []string{"replacement"}) {
+		t.Fatalf("entries=%v deleted=%v", entries, deleted)
+	}
+}
+
+func TestAssistantCodexReconcileDoesNotReportNextSent(t *testing.T) {
+	n, _, c, _, q := newAssistantCodexQueueProcIn(t, "turn", "A", "B")
+	q.DeleteMutateFail = true
+	body, _ := json.Marshal(map[string]any{"session_id": testThread})
+	if _, err := n.handleMethod(t.Context(), "session.queue.send_now", body); refusalCode(err) != "send_now_in_doubt" {
+		t.Fatal(err)
+	}
+	n.rememberAssistantCodexQueue(t.Context(), c, testThread)
+	if got := codexAssistantRow(t, n).Queued; !reflect.DeepEqual(got, []string{"B"}) {
+		t.Fatal(got)
+	}
+	reply, err := n.handleMethod(t.Context(), "session.queue.send_now", body)
+	left, _, _, steers, _ := q.Snapshot()
+	if reply != nil || refusalCode(err) != "queue_reconciled" || len(steers) != 1 || len(left) != 1 || left[0]["id"] != "qb" {
+		t.Fatalf("reply=%v err=%v left=%v steers=%v", reply, err, left, steers)
+	}
+}
+
+func TestAssistantCodexSendNowRejectsReplacedHead(t *testing.T) {
+	n, _, c, _, q := newAssistantCodexQueueProcIn(t, "turn", "same")
+	n.rememberAssistantCodexQueue(t.Context(), c, testThread)
+	q.SeedInputs(map[string]any{"id": "replacement", "input": []map[string]any{{"type": "text", "text": "same"}}})
+	err := n.assistantSendNow(t.Context(), testThread)
+	left, deleted, _, steers, _ := q.Snapshot()
+	if refusalCode(err) != "send_now_unrecognized" || len(steers)+len(deleted) != 0 || len(left) != 1 {
+		t.Fatalf("err=%v left=%v steers=%v", err, left, steers)
+	}
 }

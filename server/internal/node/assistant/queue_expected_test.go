@@ -108,7 +108,7 @@ func TestCodexQueueEditRefusesAnotherQueueThanExpected(t *testing.T) {
 		methods = append(methods, method)
 		return json.Unmarshal([]byte(`{"data":[{"id":"1","input":[{"type":"text","text":"A"}]},{"id":"2","input":[{"type":"text","text":"B"}]}]}`), out)
 	}
-	_, err := CodexEditQueue(t.Context(), call, nil, "thread", []int{1}, []string{"B"}, func() string { return "" })
+	_, err := CodexEditQueue(t.Context(), call, nil, "thread", []int{1}, []string{"B"}, "")
 	if wantQueueChanged(t, err); len(methods) != 1 {
 		t.Fatalf("calls %q; want the read only", methods)
 	}

@@ -26,7 +26,8 @@ type CodexConn struct {
 	onMessage                            func(agentexec.CodexMessage)
 	// nameGates tells the gate proxy the thread's id once there is one: the process's addresses were opened before it
 	// (assistantLarkEnvNamed). nil when the id was known at the start.
-	nameGates func(id string)
+	nameGates     func(id string)
+	queueRecovery QueueRecovery
 
 	mu                  sync.Mutex
 	policy              nodekit.CodexPolicy
@@ -36,7 +37,7 @@ type CodexConn struct {
 	asks                map[string]context.CancelFunc // server request id → the phone question waiting for it
 	turnID              string                        // the turn running, "" when idle
 	endedTurnID         string                        // the turn that already completed; its late started is not a new turn
-	sendNowDoubt        *codexSendNowDoubt            // a steer succeeded but queue removal is unconfirmed
+	sendNowDoubt        *codexSendNowDoubt            // a steer or its subsequent queue removal is unconfirmed
 	checklist           codexdaemon.Checklist
 	boundaryHookHash    string
 	boundaryApprovals   map[string]codexBoundaryApproval
@@ -70,7 +71,7 @@ func NewCodexConn(p *Process, l agentexec.CodexLink, nameGates func(id string), 
 		c.files = map[string][]string{}
 	}
 	if l.SendNowSubmission != "" {
-		c.sendNowDoubt = &codexSendNowDoubt{submissionID: l.SendNowSubmission, clientMsgID: l.SendNowMessage}
+		c.sendNowDoubt = &codexSendNowDoubt{steerUnknown: l.SendNowUnknown, submissionID: l.SendNowSubmission, clientMsgID: l.SendNowMessage}
 	}
 	if writeFrame != nil {
 		c.writeMessage = writeFrame
@@ -91,10 +92,10 @@ func ownFiles(files map[string][]string) map[string][]string {
 	return files
 }
 
-// codexSendNowDoubt records the submission a successful turn/steer targeted
-// while its queue deletion was not confirmed. A retry must never steer it
-// again: it only re-checks the queue and finishes the safe removal (#44285).
+// Only an acknowledged steer permits retrying queue removal (#44285).
+// A lost steer response permits neither another steer nor a delete.
 type codexSendNowDoubt struct {
+	steerUnknown bool
 	submissionID string
 	clientMsgID  string
 }
@@ -167,7 +168,7 @@ func (c *CodexConn) Stands() (link agentexec.CodexLink, pending []int64) {
 	link.Thread, link.Turn, link.EndedTurn, link.NextID = c.threadID, c.turnID, c.endedTurnID, c.nextID
 	link.Files, link.SpeedModel, link.ServiceTier, link.RefuseAsks = ownFiles(c.files), c.speedModel, c.serviceTier, c.refuseAsks
 	if c.sendNowDoubt != nil {
-		link.SendNowSubmission, link.SendNowMessage = c.sendNowDoubt.submissionID, c.sendNowDoubt.clientMsgID
+		link.SendNowSubmission, link.SendNowMessage, link.SendNowUnknown = c.sendNowDoubt.submissionID, c.sendNowDoubt.clientMsgID, c.sendNowDoubt.steerUnknown
 	}
 	return link, slices.Sorted(maps.Keys(c.pending))
 }
