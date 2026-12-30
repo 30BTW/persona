@@ -2,8 +2,6 @@ package assistant
 
 import (
 	"time"
-
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Wave 12-2 compaction sweep decisions. The node root owns the session state,
@@ -59,29 +57,4 @@ func W122CompactSweepCompactions(d W122CompactSweepDeps) {
 			d.EndCompaction(id, w122CompactSweepRestartedMessage)
 		}
 	}
-}
-
-// W122CompactFinishRecord returns the terminal copy of a running compaction
-// record: done without a failure, failed with it.
-func W122CompactFinishRecord(c *proto.Compaction, now time.Time, failure string) *proto.Compaction {
-	next := *c
-	next.FinishedAt = &now
-	next.State = proto.CompactionDone
-	next.Error = ""
-	if failure != "" {
-		next.State = proto.CompactionFailed
-		next.Error = failure
-	}
-	return &next
-}
-
-// W122CompactHealedRecord builds the done record for an overflow-only turn
-// whose transcript was removed. It keeps the running record's start time when
-// one existed.
-func W122CompactHealedRecord(existing *proto.Compaction, now time.Time) *proto.Compaction {
-	started := now
-	if existing != nil && existing.State == proto.CompactionRunning && !existing.StartedAt.IsZero() {
-		started = existing.StartedAt
-	}
-	return &proto.Compaction{State: proto.CompactionDone, StartedAt: started, FinishedAt: &now}
 }

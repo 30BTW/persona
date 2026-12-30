@@ -28,26 +28,3 @@ func FindCompactBoundary(afterSeq int, fetchPage func(after, limit int) (items [
 		}
 	}
 }
-
-// ReconcileAutomaticCompacts scans transcript pages for each pending record in
-// history and binds any observed compact boundary ID. It returns the updated
-// records and whether any record changed.
-func ReconcileAutomaticCompacts(records []sessionassistant.AutomaticCompact, history string, fetchPage func(after, limit int) (items []proto.Item, more bool)) ([]sessionassistant.AutomaticCompact, bool) {
-	current := records
-	anyChanged := false
-	for _, r := range records {
-		if r.Boundary != "" || r.History != history {
-			continue
-		}
-		boundary := FindCompactBoundary(r.AfterSeq, fetchPage)
-		if boundary == "" {
-			continue
-		}
-		next, changed := sessionassistant.BindAutomaticCompactBoundary(current, r.AfterSeq, history, boundary)
-		if changed {
-			current = next
-			anyChanged = true
-		}
-	}
-	return current, anyChanged
-}

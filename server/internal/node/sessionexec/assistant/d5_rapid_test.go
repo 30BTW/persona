@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
 
@@ -103,35 +105,32 @@ func TestRapidGuestPathContainmentSymmetry(t *testing.T) {
 	})
 }
 
-// TestRapidAutomaticCompactOriginTagging verifies only a bound auto boundary is
-// tagged and failed compactions never claim a later manual boundary.
+// TestRapidAutomaticCompactOriginTagging verifies only a bound auto boundary
+// for the current history is tagged, other boundaries stay manual, and the
+// input slice is not mutated.
 func TestRapidAutomaticCompactOriginTagging(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		history := rapid.StringMatching(`[a-z0-9]{8}`).Draw(t, "history")
 		boundary := rapid.StringMatching(`[a-f0-9-]{36}`).Draw(t, "boundary")
-		records := []AutomaticCompact{NewAutomaticCompact(10, history)}
-		next, changed := BindAutomaticCompactBoundary(records, 10, history, boundary)
-		if !changed || next[0].Boundary != boundary {
-			t.Fatalf("bound not recorded: %+v changed=%v", next, changed)
+		records := []recordwire.AutomaticCompact{{AfterSeq: 10, History: history, Boundary: boundary}}
+		items := []proto.Item{
+			{ID: boundary, Seq: 11, Compact: &proto.Compact{Trigger: "manual"}},
+			{ID: "later-manual", Seq: 12, Compact: &proto.Compact{Trigger: "manual"}},
 		}
-		if !PendingAutomaticCompacts(records) {
-			t.Fatal("original record should still be pending")
+		tagged := TagAutomaticCompactItems(items, records, history)
+		if tagged[0].Compact.Trigger != "auto" {
+			t.Fatalf("bound boundary not tagged: %+v", tagged[0].Compact)
 		}
-		// A failed/interrupted compaction drops only the still-unbound record.
-		dropped := DropPendingAutomaticCompacts(records)
-		if len(dropped) != 0 {
-			t.Fatalf("pending record survived failure: %+v", dropped)
+		if tagged[1].Compact.Trigger != "manual" {
+			t.Fatalf("unbound boundary gained auto trigger: %+v", tagged[1].Compact)
 		}
-		// A record that already bound a boundary is kept even when the overall
-		// compaction later fails; it names the real boundary.
-		kept := DropPendingAutomaticCompacts(next)
-		if len(kept) != 1 || kept[0].Boundary != boundary {
-			t.Fatalf("bound record must survive failure: %+v", kept)
+		if items[0].Compact.Trigger != "manual" {
+			t.Fatal("tagging mutated the input slice")
 		}
-		// A different after-seq must not bind.
-		other, changed := BindAutomaticCompactBoundary(records, 99, history, boundary)
-		if changed || other[0].Boundary != "" {
-			t.Fatalf("wrong seq bound: %+v changed=%v", other, changed)
+		// A replaced history does not inherit the attribution.
+		other := TagAutomaticCompactItems(items[:1], records, history+"-replacement")
+		if other[0].Compact.Trigger != "manual" {
+			t.Fatalf("replacement history inherited attribution: %+v", other[0].Compact)
 		}
 	})
 }

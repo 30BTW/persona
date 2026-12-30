@@ -226,7 +226,7 @@ func sameAgyIdleThresholds(n *Node) {
 
 // agyIdleReadyNow is IdleCompactor.Ready with the thresholds the node holds row's session to.
 func agyIdleReadyNow(n *Node, h *runtimeConn, row proto.Session, now time.Time) (time.Duration, bool) {
-	host := agyIdleHost{n}
+	host := agyIdleHost{n: n, IdleRecords: n.state}
 	limits := n.agyIdle.Limits(host, n.agyIdleCompactionPolicy(), row.SessionID, false)
 	match := n.agyIdle.Ready(host, idleCompactHostOf(h), row, limits, now, true)
 	return match.IdleFor(), match.Threshold() != 0

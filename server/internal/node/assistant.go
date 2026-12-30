@@ -2222,7 +2222,7 @@ func (n *Node) readAssistant(p *nodeassistant.Process, r io.Reader) {
 			if ev.Subtype == "compact_boundary" {
 				n.forgetCacheWarm(p.ID())
 				report := p.CompactedTo(ev.Compact.Post)
-				n.recordIdleCompactionContext(p.ID(), ev.Compact.Post)
+				n.state.RecordIdleContext(p.ID(), ev.Compact.Post)
 				n.contextCompacted(p.ID())
 				if report && !n.successorCompacts(p) {
 					n.compactionEnded(p.ID(), "")
@@ -2375,7 +2375,7 @@ func (n *Node) readAssistant(p *nodeassistant.Process, r io.Reader) {
 			}
 			n.clearExitErrorBy(p)
 			if done.Context > 0 {
-				n.recordIdleCompactionContext(p.ID(), done.Context)
+				n.state.RecordIdleContext(p.ID(), done.Context)
 			}
 			if done.WindowChanged {
 				n.logger.Printf("assistant %s: the model's window is %d tokens, idle compaction at %d", p.ID()[:8], done.Window, done.IdleAt)

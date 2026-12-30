@@ -271,15 +271,7 @@ func (n *Node) compactIdle(p *nodeassistant.Process) {
 	if state.IsMain || state.IsLeader {
 		n.beginAutomaticCompact(id)
 	}
-	n.state.update(id, func(st *sessionState) bool {
-		st.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: startedAt}
-		if (st.IsMain || st.IsLeader) && st.IdleCompaction != nil && !st.IdleCompaction.Attempted {
-			a := *st.IdleCompaction
-			a.recordAttempt(startedAt)
-			st.IdleCompaction = &a
-		}
-		return true
-	})
+	n.state.startIdleCompaction(id, startedAt)
 	n.notifySessions()
 	if err := p.WriteCompact(command); err != nil {
 		n.logger.Printf("assistant %s: compact: %v", id[:8], err)

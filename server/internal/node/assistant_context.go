@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,18 +60,7 @@ func (n *Node) turnContext(id string, c contextAnswer) (block string, commit fun
 		if c.clientMsgID != "" {
 			n.echoes.memories.Record(scope, c.clientMsgID, c.MemoryInjections, time.Now())
 		}
-		n.state.update(id, func(v *sessionState) bool {
-			changed := false
-			if c.Recovery != "" && c.RecoveryID != "" && v.RecoveryPending == c.RecoveryID {
-				v.RecoveryPending = ""
-				changed = true
-			}
-			if !v.AwaitingFirstMessage {
-				return changed
-			}
-			v.AwaitingFirstMessage = false
-			return true
-		})
+		n.state.contextDelivered(id, c.Recovery, c.RecoveryID)
 		if len(c.Receipts) > 0 {
 			n.ackViewErrors(id, c.Receipts)
 		}
@@ -110,15 +98,7 @@ func (n *Node) contextOlder(id string, answer contextAnswer) bool {
 // contextCompacted forgets what conversation id has seen: its old blocks were summarized away,
 // and marks its frozen opening record for replacement on the next start/resume/send.
 func (n *Node) contextCompacted(id string) {
-	n.state.update(id, func(v *sessionState) bool {
-		v.Opening = record.MarkOpeningCompacted(v.Opening, v.Guest != nil || v.Visitor)
-		if v.RecoveryHookPending {
-			v.RecoveryHookPending = false
-			return true
-		}
-		v.RecoveryPending = newUUID()
-		return true
-	})
+	n.state.contextCompacted(id, newUUID)
 	n.mu.Lock()
 	delete(n.ctxSent, id)
 	p := n.processes.Session(id)
@@ -207,13 +187,7 @@ func (n *Node) assistantContextForCwd(turn context.Context, id, cwd, query, clie
 	}
 	res.clientMsgID = cid
 	if res.CompactInstructions != nil {
-		n.state.update(id, func(v *sessionState) bool {
-			if v.CompactProfile == res.CompactProfile && v.CompactInstructions == *res.CompactInstructions {
-				return false
-			}
-			v.CompactProfile, v.CompactInstructions = res.CompactProfile, *res.CompactInstructions
-			return true
-		})
+		n.state.saveCompactInstructions(id, res.CompactProfile, *res.CompactInstructions)
 	}
 	if string(res.Receipts) == "null" {
 		res.Receipts = nil

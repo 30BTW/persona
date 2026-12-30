@@ -230,3 +230,39 @@ func TestCompactRecoveryRefreshesOnlyAPrefetchFromBeforeItsCheckpoint(t *testing
 		t.Fatalf("same-checkpoint answer retried immediately: %d asks", asked.Load())
 	}
 }
+
+// TestDiscussionCommitLockRecheck keeps the in-lock ledger check in the root: a ledger that changed
+// before the writeback is rejected. Cancel/loading/identity/same-content cases live in
+// sessionexec/record.TestDiscussionCommitAllowed.
+func TestDiscussionCommitLockRecheck(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+	const incarnation = "inc-1"
+	prior, next := `{"version":1}`, `{"version":2}`
+	n := assistantNode(t)
+	n.state.put(id, sessionState{Launcher: "claude", CompactProfile: compaction.Discussion(), DiscussionLedger: prior, Incarnation: incarnation})
+	n.state.update(id, func(v *sessionState) bool { v.DiscussionLedger = `{"version":9}`; return true })
+	writes := countingPersist(n)
+	if n.state.recordDiscussion(t.Context(), id, prior, next, incarnation) {
+		t.Fatal("stale ledger accepted")
+	}
+	if writes.Load() != 0 {
+		t.Fatalf("stale ledger wrote %d times", writes.Load())
+	}
+
+	// A real file capture runs the same commit callback after scan, rename and readback.
+	n2 := assistantNode(t)
+	n2.dir = t.TempDir()
+	n2.state.put(id, sessionState{Launcher: "claude", CompactProfile: compaction.Discussion()})
+	captureWrites := countingPersist(n2)
+	path := writeRefusalTranscript(t, n2, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Tail?"}}`)
+	n2.setPath(id, path)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	st, _ := n2.state.get(id)
+	if !n2.captureCompactEvidence(ctx, id, st) {
+		t.Fatal("discussion capture did not commit")
+	}
+	if captureWrites.Load() != 1 {
+		t.Fatalf("capture persist calls = %d, want 1", captureWrites.Load())
+	}
+}

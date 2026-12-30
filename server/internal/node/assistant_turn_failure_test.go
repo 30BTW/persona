@@ -204,17 +204,3 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 
 // The Antigravity pane classifier mirrors the Claude node classification: context overflow is a user error, while
 // a 503 stays transient.
-func TestClassifyAgyTurnErrorKindContextTooLong(t *testing.T) {
-	if got := classifyAgyTurnErrorKind(overflowFixtureText); got != proto.TurnErrorUser {
-		t.Fatalf("agy context overflow kind = %q, want %q", got, proto.TurnErrorUser)
-	}
-	if got := classifyAgyTurnErrorKind("Prompt is too long"); got != proto.TurnErrorUser {
-		t.Fatalf("agy classic too-long kind = %q, want %q", got, proto.TurnErrorUser)
-	}
-	if got := classifyAgyTurnErrorKind("API Error: 503 Service Unavailable"); got != proto.TurnErrorTransient {
-		t.Fatalf("agy 503 kind = %q, want %q", got, proto.TurnErrorTransient)
-	}
-	if got := classifyAgyTurnErrorKind("command too long"); got != "" {
-		t.Fatalf("agy command too long kind = %q, want empty", got)
-	}
-}

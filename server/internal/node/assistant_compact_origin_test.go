@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -126,7 +127,7 @@ func TestAssistantCompactOriginRPCAndHistory(t *testing.T) {
 func TestFailedAutomaticCompactDoesNotClaimLaterManualBoundary(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
-	n.state.put(id, sessionState{AutomaticCompacts: []automaticCompact{{AfterSeq: 1}}, Compaction: &proto.Compaction{State: proto.CompactionRunning}})
+	n.state.put(id, sessionState{AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 1}}, Compaction: &proto.Compaction{State: proto.CompactionRunning}})
 	n.compactionEnded(id, "interrupted")
 	items := []proto.Item{{ID: "later", Seq: 2, Compact: &proto.Compact{Trigger: "manual"}}}
 	if got := n.echoed(id, nil, items); got[0].Compact.Trigger != "manual" {

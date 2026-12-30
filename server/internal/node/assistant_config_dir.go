@@ -32,11 +32,6 @@ func (n *Node) claudeItself(id, launcher string) bool {
 	return nodeassistant.ClaudeItself(w12ProfileDeps{n: n}, id, launcher)
 }
 
-// startedOnAgentSDK says whether the first entrypoint on the transcript at path is the Agent SDK's.
-func startedOnAgentSDK(path string) bool {
-	return nodeassistant.StartedOnAgentSDK(path, readFirstEntrypoint, firstEntrypointReach)
-}
-
 // holdsNewestCopy reports whether copy exists and is no older than newest: the same file reached through a symlink, or
 // an equally recent copy. Comparing times rather than paths also holds when newest came from a stale remembered path.
 func holdsNewestCopy(copy, newest string) bool {

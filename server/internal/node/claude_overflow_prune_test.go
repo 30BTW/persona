@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -281,7 +282,7 @@ func TestAssistantCompactFirstTurnOverflowSettlesDone(t *testing.T) {
 	n.ctxSent = map[string]map[string]string{id: {"persona-context": "seen"}}
 	n.state.put(id, sessionState{
 		Launcher: "claude", Cwd: dir, OriginKnown: true, IsMain: true,
-		AutomaticCompacts: []automaticCompact{{AfterSeq: 7, History: "old-history"}},
+		AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 7, History: "old-history"}},
 	})
 
 	if err := n.assistantCompact(context.Background(), id, false, "auto"); err != nil {

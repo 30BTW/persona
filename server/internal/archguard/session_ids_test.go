@@ -284,8 +284,6 @@ var nodeIDMints = map[string]string{
 	"Node.ccPluginInterrupt":       "a message to Claude Code's channel plugin",
 	"Node.ccPluginSend":            "a message to Claude Code's channel plugin",
 	"Node.ccPluginSetSettings":     "a message to Claude Code's channel plugin",
-	"Node.compactRecoveryStart":    "a compaction's recovery mark",
-	"Node.contextCompacted":        "a compaction's recovery mark",
 	"Node.ensureCodexRemote":       "a remote Codex connection's generation",
 	"Node.prepareClaudeTakeover":   "a takeover's token (the takeover resumes the session's own id)",
 	"Node.runtimeAsk":              "a runtime's question's key",

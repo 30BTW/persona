@@ -21,34 +21,10 @@ func closeoutTranscript(t *testing.T, lines ...string) string {
 
 const (
 	coUserAsk    = `{"type":"user","message":{"role":"user","content":"fix the retry"}}`
-	coUserBlocks = `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"and now explain it"}]}}`
 	coToolResult = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`
 	coEditCall   = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"editing"},{"type":"tool_use","id":"t1","name":"Edit","input":{}}]}}`
-	coReadCall   = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}`
-	coSideEdit   = `{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"Edit","input":{}}]}}`
 	coAnswer     = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`
 )
-
-func TestTurnWorked(t *testing.T) {
-	for name, tc := range map[string]struct {
-		lines []string
-		want  bool
-	}{
-		"edited":                   {[]string{coUserAsk, coEditCall, coToolResult, coAnswer}, true},
-		"only read":                {[]string{coUserAsk, coReadCall, coToolResult, coAnswer}, false},
-		"plain answer":             {[]string{coUserAsk, coAnswer}, false},
-		"edit was the turn before": {[]string{coUserAsk, coEditCall, coToolResult, coAnswer, coUserBlocks, coReadCall, coToolResult, coAnswer}, false},
-		"a subagent's edit":        {[]string{coUserAsk, coSideEdit, coAnswer}, false},
-		"cut first line":           {[]string{`"content":"half a line"}}`, coUserAsk, coEditCall, coToolResult, coAnswer}, true},
-	} {
-		if got := turnWorked(closeoutTranscript(t, tc.lines...)); got != tc.want {
-			t.Errorf("%s: turnWorked = %v, want %v", name, got, tc.want)
-		}
-	}
-	if turnWorked("") || turnWorked(filepath.Join(t.TempDir(), "missing.jsonl")) {
-		t.Error("an unreadable transcript counts as a turn that worked")
-	}
-}
 
 func TestStopRecognizesOnlyTheCompleteTerminalReport(t *testing.T) {
 	n, asked := closeoutHookNode(t, func(method string, raw json.RawMessage) (any, error) {

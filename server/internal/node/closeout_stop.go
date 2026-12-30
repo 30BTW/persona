@@ -37,5 +37,3 @@ func (n *Node) closeoutStop(parent context.Context, req sockRequest, in hookInpu
 	}
 	return map[string]any{"decision": "block", "reason": result.Reason}
 }
-
-func turnWorked(path string) bool { return closeout.TurnWorked(path) }

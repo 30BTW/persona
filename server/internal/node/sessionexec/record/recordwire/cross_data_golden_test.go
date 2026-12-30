@@ -114,3 +114,35 @@ func TestCloneMCPPolicyDeepCopies(t *testing.T) {
 		t.Fatal("CloneMCPPolicy(nil) must return nil")
 	}
 }
+
+const goldenAutomaticCompact = `{"after_seq":7,"history":"rollout-1","boundary":"boundary-1"}`
+
+func goldenAutomaticCompactValue() AutomaticCompact {
+	return AutomaticCompact{AfterSeq: 7, History: "rollout-1", Boundary: "boundary-1"}
+}
+
+func TestAutomaticCompactEncodingGolden(t *testing.T) {
+	got, err := json.Marshal(goldenAutomaticCompactValue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != goldenAutomaticCompact {
+		t.Fatalf("AutomaticCompact JSON changed:\n got %s\nwant %s", got, goldenAutomaticCompact)
+	}
+	var back AutomaticCompact
+	if err := json.Unmarshal([]byte(goldenAutomaticCompact), &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back, goldenAutomaticCompactValue()) {
+		t.Fatalf("AutomaticCompact round trip mismatch:\n got %+v\nwant %+v", back, goldenAutomaticCompactValue())
+	}
+
+	// An unbound record omits the boundary key.
+	pending, err := json.Marshal(AutomaticCompact{AfterSeq: 1, History: "rollout-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"after_seq":1,"history":"rollout-1"}`; string(pending) != want {
+		t.Fatalf("pending AutomaticCompact JSON changed:\n got %s\nwant %s", pending, want)
+	}
+}

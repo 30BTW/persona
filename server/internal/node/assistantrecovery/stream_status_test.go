@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyinput"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
-	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -23,7 +23,7 @@ func TestStreamStatus(t *testing.T) {
 	now := time.Now()
 	retry := func(s string) bool {
 		run := &proto.Compaction{State: proto.CompactionFailed, StartedAt: now, FinishedAt: &now, Error: s}
-		return compactbeforeinput.RetryEligible(false, now, run, now.Add(compactbeforeinput.RetryDelay))
+		return record.RetryEligible(false, now, run, now.Add(record.RetryDelay))
 	}
 	rapid.Check(t, func(t *rapid.T) {
 		id := rapid.IntRange(400, 599).Draw(t, "id")

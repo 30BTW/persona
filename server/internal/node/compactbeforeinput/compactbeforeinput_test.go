@@ -182,49 +182,6 @@ func runExplicit(ctx context.Context, g compactbeforeinput.Gate, text string) (b
 	return compactbeforeinput.RunExplicit(ctx, g, compactbeforeinput.NewRequest("sess-1", text, nil))
 }
 
-func TestRetryEligible(t *testing.T) {
-	finished := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	started := finished.Add(-time.Second)
-	now := finished.Add(compactbeforeinput.RetryDelay)
-	run := proto.Compaction{State: proto.CompactionFailed, StartedAt: started, FinishedAt: &finished}
-	for _, failure := range []string{
-		"Summarization produced empty response", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529",
-		"UPSTREAM request failed", "Request TIMEOUT", "DEADLINE EXCEEDED", "Service OVERLOADED",
-		"CONNECTION RESET by peer", "unexpected EOF", "Bad Gateway",
-	} {
-		t.Run(failure, func(t *testing.T) {
-			run.Error = failure
-			if !compactbeforeinput.RetryEligible(false, started, &run, now) {
-				t.Fatal("transient failure was not eligible at the retry deadline")
-			}
-		})
-	}
-	for _, failure := range []string{"", "not enough messages to compact", "authentication failed (401)", "context canceled"} {
-		run.Error = failure
-		if compactbeforeinput.RetryEligible(false, started, &run, now) {
-			t.Errorf("permanent failure %q was eligible for retry", failure)
-		}
-	}
-	run.Error = "502 Bad Gateway"
-	if compactbeforeinput.RetryEligible(false, started, &run, now.Add(-time.Nanosecond)) {
-		t.Error("retried before the delay elapsed")
-	}
-	for _, otherRun := range []*proto.Compaction{
-		nil,
-		{State: proto.CompactionRunning, StartedAt: started, FinishedAt: &finished, Error: run.Error},
-		{State: proto.CompactionFailed, StartedAt: started.Add(-time.Second), FinishedAt: &finished, Error: run.Error},
-		{State: proto.CompactionFailed, StartedAt: started, Error: run.Error},
-	} {
-		if compactbeforeinput.RetryEligible(false, started, otherRun, now) {
-			t.Errorf("retried without the matching completed failure: %+v", otherRun)
-		}
-	}
-	// A second attempt (Retried=true) must not earn a third retry.
-	if compactbeforeinput.RetryEligible(true, started, &run, now) {
-		t.Error("an already-retried generation was eligible for another attempt")
-	}
-}
-
 func TestRunExplicitCompactsBeforeSend(t *testing.T) {
 	f := newFakeGate()
 	type result struct {
@@ -451,7 +408,7 @@ func idleInput() compactbeforeinput.IdleInput {
 func TestRunIdleStartsAutoAndReleasesWhenFlagClears(t *testing.T) {
 	f := newFakeGate()
 	done := make(chan error, 1)
-	go func() { done <- compactbeforeinput.RunIdle(context.Background(), f, "sess-1", idleInput()) }()
+	go func() { done <- compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", idleInput()) }()
 	f.waitStart(t)
 	f.clearCompacting()
 	select {
@@ -475,7 +432,7 @@ func TestRunIdleStartsAutoAndReleasesWhenFlagClears(t *testing.T) {
 func TestRunIdleBusyWithoutCompactingSkips(t *testing.T) {
 	f := newFakeGate()
 	f.view = fullView("claude").WithProcess(true, false, false, false, false)
-	if err := compactbeforeinput.RunIdle(context.Background(), f, "sess-1", idleInput()); err != nil {
+	if err := compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", idleInput()); err != nil {
 		t.Fatal(err)
 	}
 	if f.claimCount != 0 || f.startCount != 0 {
@@ -505,7 +462,7 @@ func TestRunIdleValidation(t *testing.T) {
 			f := newFakeGate()
 			f.view = fullView(tc.agent)
 			in := compactbeforeinput.NewIdleInput(tc.policy, tc.src)
-			if err := compactbeforeinput.RunIdle(context.Background(), f, "sess-1", in); err != nil {
+			if err := compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", in); err != nil {
 				t.Fatalf("invalid input must be inert: %v", err)
 			}
 			if f.claimCount != 0 || f.startCount != 0 {
@@ -518,7 +475,7 @@ func TestRunIdleValidation(t *testing.T) {
 func TestRunIdleAlreadyCompactingRefuses(t *testing.T) {
 	f := newFakeGate()
 	f.view = fullView("claude").WithProcess(false, true, false, false, false)
-	err := compactbeforeinput.RunIdle(context.Background(), f, "sess-1", idleInput())
+	err := compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", idleInput())
 	if err == nil {
 		t.Fatal("expected a compacting refusal")
 	}
@@ -534,7 +491,7 @@ func TestRunIdleAlreadyCompactingRefuses(t *testing.T) {
 func TestRunIdleClaimDeniedSkips(t *testing.T) {
 	f := newFakeGate()
 	f.claimOK = false
-	if err := compactbeforeinput.RunIdle(context.Background(), f, "sess-1", idleInput()); err != nil {
+	if err := compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", idleInput()); err != nil {
 		t.Fatal(err)
 	}
 	if f.startCount != 0 {
@@ -547,7 +504,7 @@ func TestRunIdleTimeoutRefuses(t *testing.T) {
 	f.idleWait = 15 * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := compactbeforeinput.RunIdle(ctx, f, "sess-1", idleInput())
+	err := compactbeforeinput.RunIdle(ctx, f, f, "sess-1", idleInput())
 	if err == nil {
 		t.Fatal("expected a timeout refusal")
 	}
@@ -561,7 +518,7 @@ func TestRunIdleCancelReturnsContextError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := newFakeGate()
 	done := make(chan error, 1)
-	go func() { done <- compactbeforeinput.RunIdle(ctx, f, "sess-1", idleInput()) }()
+	go func() { done <- compactbeforeinput.RunIdle(ctx, f, f, "sess-1", idleInput()) }()
 	f.waitStart(t)
 	cancel()
 	select {
@@ -577,7 +534,7 @@ func TestRunIdleCancelReturnsContextError(t *testing.T) {
 func TestRunIdleProcessExitReturnsError(t *testing.T) {
 	f := newFakeGate()
 	done := make(chan error, 1)
-	go func() { done <- compactbeforeinput.RunIdle(context.Background(), f, "sess-1", idleInput()) }()
+	go func() { done <- compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", idleInput()) }()
 	f.waitStart(t)
 	close(f.exited)
 	select {

@@ -272,12 +272,9 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 			execution.StartupContext = ctx
 		}
 		if st.Origin != execution.Origin || st.OriginKnown != execution.OriginKnown || (!st.Visitor && execution.Visitor) {
-			// Tool selection reads session state during spawn. Record the explicit decision before the process can start.
-			n.state.updateOrCreate(id, sessionState{Launcher: launcher, Cwd: cwd, Visitor: execution.Visitor}, func(v *sessionState) bool {
-				v.Origin, v.OriginKnown, v.Visitor = execution.Origin, execution.OriginKnown, execution.Visitor
-				v.Cwd = cmp.Or(v.Cwd, cwd)
-				return true
-			})
+			// Tool selection reads session state during spawn, so record the explicit decision before the process
+			// can start. The comparison uses the pre-spawn sample; the operation itself writes the resolved values once.
+			n.state.attestCompactOrigin(id, launcher, cwd, execution.Origin, execution.OriginKnown, execution.Visitor)
 		}
 		// A trailing refused turn is no context the compaction would summarize: it is cut, and a session left with no
 		// file by that starts under the id rather than resuming nothing.
@@ -300,13 +297,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		}
 		if st.SupervisionInstructions != execution.SupervisionInstructions || st.SupervisionRole != execution.SupervisionRole ||
 			st.StyleInstructions != execution.StyleInstructions {
-			n.state.updateOrCreate(id, sessionState{Launcher: launcher, Cwd: cwd}, func(v *sessionState) bool {
-				v.SupervisionInstructions = execution.SupervisionInstructions
-				v.SupervisionRole = execution.SupervisionRole
-				v.StyleInstructions = execution.StyleInstructions
-				v.Cwd = cmp.Or(v.Cwd, cwd)
-				return true
-			})
+			n.state.saveCompactPolicy(id, launcher, cwd, execution.SupervisionInstructions, execution.SupervisionRole, execution.StyleInstructions)
 		}
 	}
 	if proto.IsExternalLauncher(p.StartedWith().Launcher) && ctx.Err() != nil {
@@ -335,7 +326,8 @@ func (n *Node) compactAssistantProc(ctx context.Context, p *nodeassistant.Proces
 	}
 	n.forgetCacheWarm(id)
 	p.CompactionAsked(i18n.From(ctx), startedAt)
-	n.setCompaction(id, p.StartedWith().Cwd, &proto.Compaction{State: proto.CompactionRunning, StartedAt: startedAt})
+	n.state.startCompaction(id, p.StartedWith().Cwd, startedAt)
+	n.notifySessions()
 	var err error
 	if p.Codex() != nil {
 		err = p.Codex().Compact(ctx)
@@ -391,22 +383,6 @@ func (g *compactGate) CompactionOf(id string) *proto.Compaction {
 	st, _ := g.n.state.get(id)
 	return st.Compaction
 }
-func (g *compactGate) RecordIdleContext(id string, tokens int) {
-	g.n.recordIdleCompactionContext(id, tokens)
-}
-func (g *compactGate) ClaimIdleAttempt(id string, policy *assistantwire.IdleCompaction, now time.Time) bool {
-	return g.n.claimIdleCompactionAttempt(id, policy, now)
-}
-
-// setCompaction records where the user's compaction is at and pushes the session list.
-func (n *Node) setCompaction(id, cwd string, c *proto.Compaction) {
-	n.state.updateOrCreate(id, sessionState{Cwd: cwd}, func(st *sessionState) bool {
-		st.Compaction = c
-		st.Cwd = cmp.Or(st.Cwd, cwd)
-		return true
-	})
-	n.notifySessions()
-}
 
 // compactDoneSnapshot is a recently settled compaction for an assistant conversation that currently has neither
 // a live process nor a transcript file (the first-turn context-overflow heal removed the only JSONL). It carries
@@ -450,12 +426,7 @@ func (n *Node) completeHealedOverflowCompact(id string, origin []string) {
 		n.finishAutomaticCompact(id, true)
 	}
 	now := time.Now().UTC()
-	var cwd string
-	n.state.update(id, func(st *sessionState) bool {
-		st.Compaction = nodeassistant.W122CompactHealedRecord(st.Compaction, now)
-		cwd = st.Cwd
-		return true
-	})
+	cwd := n.state.healOnlyOverflow(id, now)
 	n.rememberCompactDoneSnapshot(id, cwd)
 	n.notifySessions()
 	n.logger.Printf("assistant %s: the only turn overflowed context; transcript healed and compaction settled as done", short(id))
@@ -464,16 +435,7 @@ func (n *Node) completeHealedOverflowCompact(id string, origin []string) {
 // compactionEnded ends a running compaction: done with no failure, else failed with it.
 func (n *Node) compactionEnded(id, failure string) {
 	n.finishAutomaticCompact(id, failure == "")
-	ended := false
-	n.state.update(id, func(st *sessionState) bool {
-		if st.Compaction == nil || st.Compaction.State != proto.CompactionRunning {
-			return false
-		}
-		st.Compaction = nodeassistant.W122CompactFinishRecord(st.Compaction, time.Now().UTC(), failure)
-		ended = true
-		return true
-	})
-	if !ended {
+	if !n.state.finishCompaction(id, failure) {
 		return
 	}
 	if failure != "" {

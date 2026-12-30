@@ -18,6 +18,10 @@ func TestClassifyAgyTurnErrorKindQuotaAndTransient(t *testing.T) {
 		{"verification required", "⚠ Verification Required", proto.TurnErrorUser},
 		{"503 UNAVAILABLE remains transient", "⚠ UNAVAILABLE (code 503): Slow down.", proto.TurnErrorTransient},
 		{"generic 429 rate limit remains transient", "API Error: 429 Too Many Requests", proto.TurnErrorTransient},
+		{"context overflow is a user error", "prompt length 1202961 exceeds max length 1040384", proto.TurnErrorUser},
+		{"classic prompt too long is a user error", "Prompt is too long", proto.TurnErrorUser},
+		{"503 service unavailable remains transient", "API Error: 503 Service Unavailable", proto.TurnErrorTransient},
+		{"command too long is not a turn error", "command too long", ""},
 		{"inline media budget is user", "resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824", proto.TurnErrorUser},
 	}
 	for _, tc := range cases {

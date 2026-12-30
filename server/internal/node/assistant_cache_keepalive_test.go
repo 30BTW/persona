@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -900,7 +901,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 				done = make(chan error, 1)
 				first.CompactedTo(idleCompactPolicy.ContextTokens)
 				f.n.state.update(id, func(st *sessionState) bool {
-					st.IdleCompaction = &idleCompactionState{Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: idleCompactPolicy.ContextTokens}
+					st.IdleCompaction = &recordwire.IdleCompactionState{Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: idleCompactPolicy.ContextTokens}
 					return true
 				})
 				writeFile(t, filepath.Join(f.dir, "hold"), "")

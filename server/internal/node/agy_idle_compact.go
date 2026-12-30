@@ -12,14 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type agyIdleUncompactableState struct {
-	RowUpdatedAt time.Time `json:"row_updated_at,omitzero"`
-}
-
-type agyIdleCompactedState struct {
-	RowUpdatedAt time.Time `json:"row_updated_at,omitzero"`
-}
-
 type agyRuntimeSnapshot struct {
 	host *runtimeConn
 	row  proto.Session
@@ -124,6 +116,7 @@ func (a agyQuotaAdapter) Finish(permit agy.IdleQuotaPermit, id string, now time.
 // agyIdleHost adapts *Node to agy.IdleCompactHost with zero closure allocations.
 type agyIdleHost struct {
 	n *Node
+	agy.IdleRecords
 }
 
 func (h agyIdleHost) Policy() assistantwire.AgyIdleCompaction { return h.n.agyIdleCompactionPolicy() }
@@ -236,32 +229,6 @@ func (h agyIdleHost) PersistedMarkers(id string) agy.IdlePersistedMarkers {
 	return out
 }
 
-func (h agyIdleHost) UpdatePersistedMarkers(id string, update agy.IdleMarkerUpdate) {
-	if h.n.state == nil || id == "" {
-		return
-	}
-	h.n.state.update(id, func(v *sessionState) bool {
-		changed := false
-		if update.ClearUncompactable() && v.AgyIdleUncompactable != nil {
-			v.AgyIdleUncompactable = nil
-			changed = true
-		}
-		if update.ClearCompacted() && v.AgyIdleCompacted != nil {
-			v.AgyIdleCompacted = nil
-			changed = true
-		}
-		if at, ok := update.UncompactableRowAt(); ok && (v.AgyIdleUncompactable == nil || !v.AgyIdleUncompactable.RowUpdatedAt.Equal(at)) {
-			v.AgyIdleUncompactable = &agyIdleUncompactableState{RowUpdatedAt: at}
-			changed = true
-		}
-		if at, ok := update.CompactedRowAt(); ok && (v.AgyIdleCompacted == nil || !v.AgyIdleCompacted.RowUpdatedAt.Equal(at)) {
-			v.AgyIdleCompacted = &agyIdleCompactedState{RowUpdatedAt: at}
-			changed = true
-		}
-		return changed
-	})
-}
-
 func (h agyIdleHost) OwnerOf(id string) (agy.IdleHost, bool) {
 	if h.n.runtimes == nil {
 		return nil, false
@@ -364,29 +331,29 @@ func agyCompactFailed(ctx context.Context, detail string) error {
 }
 
 func (n *Node) agySessionSafeIdle(h *runtimeConn, row proto.Session) bool {
-	return n.agyIdle.SessionSafe(agyIdleHost{n}, idleCompactHostOf(h), row, true)
+	return n.agyIdle.SessionSafe(agyIdleHost{n: n, IdleRecords: n.state}, idleCompactHostOf(h), row, true)
 }
 
 func (n *Node) agySessionSafeIdleCheck(h *runtimeConn, row proto.Session, checkGuestCwd bool) bool {
-	return n.agyIdle.SessionSafe(agyIdleHost{n}, idleCompactHostOf(h), row, checkGuestCwd)
+	return n.agyIdle.SessionSafe(agyIdleHost{n: n, IdleRecords: n.state}, idleCompactHostOf(h), row, checkGuestCwd)
 }
 
 func (n *Node) observeAgySessions(h *runtimeConn, list []proto.Session) {
-	n.agyIdle.ObserveSessions(agyIdleHost{n}, idleCompactHostOf(h), list)
+	n.agyIdle.ObserveSessions(agyIdleHost{n: n, IdleRecords: n.state}, idleCompactHostOf(h), list)
 }
 
 func (n *Node) sweepAgyIdleCompactions(ctx context.Context, now time.Time) {
-	n.agyIdle.Sweep(ctx, agyIdleHost{n}, now)
+	n.agyIdle.Sweep(ctx, agyIdleHost{n: n, IdleRecords: n.state}, now)
 }
 
 func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id, text string, images []proto.Image, isAssistant, lockHeld bool) error {
-	return n.agyIdle.CompactBeforeInput(ctx, agyIdleHost{n}, idleCompactHostOf(h), id, text, images, isAssistant, lockHeld)
+	return n.agyIdle.CompactBeforeInput(ctx, agyIdleHost{n: n, IdleRecords: n.state}, idleCompactHostOf(h), id, text, images, isAssistant, lockHeld)
 }
 
 func (n *Node) eligibleAgyCompact(h *runtimeConn, row proto.Session) bool {
-	return n.agyIdle.EligibleExplicitCompact(agyIdleHost{n}, idleCompactHostOf(h), row)
+	return n.agyIdle.EligibleExplicitCompact(agyIdleHost{n: n, IdleRecords: n.state}, idleCompactHostOf(h), row)
 }
 
 func (n *Node) compactIdleAgyTask(ctx context.Context, h *runtimeConn, id string, gen, closeGen uint64) (string, error) {
-	return n.agyIdle.CompactIdleTask(ctx, agyIdleHost{n}, idleCompactHostOf(h), id, gen, closeGen)
+	return n.agyIdle.CompactIdleTask(ctx, agyIdleHost{n: n, IdleRecords: n.state}, idleCompactHostOf(h), id, gen, closeGen)
 }

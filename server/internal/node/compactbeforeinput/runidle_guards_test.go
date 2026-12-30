@@ -27,7 +27,7 @@ func TestRunIdleRefusesManualAndReleaseCompaction(t *testing.T) {
 			f := newFakeGate()
 			f.idleWait = 20 * time.Millisecond
 			f.view = tc.view
-			err := compactbeforeinput.RunIdle(context.Background(), f, "sess-1", idleInput())
+			err := compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", idleInput())
 			if err == nil {
 				t.Fatalf("%s: expected compacting refusal, got nil (claims=%d starts=%d)", tc.name, f.claimCount, f.startCount)
 			}
@@ -56,7 +56,7 @@ func TestRunIdleSkipsWhenTurnBusyWithoutBusyFlag(t *testing.T) {
 			f := newFakeGate()
 			f.idleWait = 20 * time.Millisecond
 			f.view = tc.view
-			if err := compactbeforeinput.RunIdle(context.Background(), f, "sess-1", idleInput()); err != nil {
+			if err := compactbeforeinput.RunIdle(context.Background(), f, f, "sess-1", idleInput()); err != nil {
 				t.Fatalf("%s: unexpected error %v", tc.name, err)
 			}
 			if f.claimCount != 0 || f.startCount != 0 {
@@ -71,7 +71,7 @@ func TestRunIdlePreCanceledContextDoesNotClaimOrStart(t *testing.T) {
 	cancel()
 	f := newFakeGate()
 	f.idleWait = 20 * time.Millisecond
-	err := compactbeforeinput.RunIdle(ctx, f, "sess-1", idleInput())
+	err := compactbeforeinput.RunIdle(ctx, f, f, "sess-1", idleInput())
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
@@ -111,7 +111,7 @@ func TestRapidRunIdleProcessGuards(t *testing.T) {
 		// When compaction starts in this model, release the flag immediately so the test does not sleep.
 		done := make(chan error, 1)
 		go func() {
-			done <- compactbeforeinput.RunIdle(ctx, f, "sess-1", idleInput())
+			done <- compactbeforeinput.RunIdle(ctx, f, f, "sess-1", idleInput())
 		}()
 
 		hasCompaction := compacting || manual || release

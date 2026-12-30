@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -604,7 +605,7 @@ func TestSyntheticSegmentIDDoesNotResetIdleCompaction(t *testing.T) {
 	oldTime := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
 	n.state.update(sid, func(st *sessionState) bool {
 		st.IsMain = true
-		st.IdleCompaction = &idleCompactionState{Since: oldTime}
+		st.IdleCompaction = &recordwire.IdleCompactionState{Since: oldTime}
 		return true
 	})
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -169,7 +170,7 @@ type fakeCompactHost struct {
 	guarded          map[string]bool
 	revokedErr       map[string]error
 	guests           map[string]bool
-	persisted        map[string]IdlePersistedMarkers
+	persisted        map[string]record.AgyIdleMarkers
 	owners           map[string]IdleHost
 	untrackedOwners  bool
 	unlistedRuntimes map[string]bool
@@ -197,7 +198,7 @@ func newFakeCompactHost() *fakeCompactHost {
 		guarded:          map[string]bool{},
 		revokedErr:       map[string]error{},
 		guests:           map[string]bool{},
-		persisted:        map[string]IdlePersistedMarkers{},
+		persisted:        map[string]record.AgyIdleMarkers{},
 		owners:           map[string]IdleHost{},
 		unlistedRuntimes: map[string]bool{},
 		activeCompact:    map[string]IdleCompaction{},
@@ -282,28 +283,22 @@ func (h *fakeCompactHost) IsGuestSession(id, _ string) bool {
 func (h *fakeCompactHost) PersistedMarkers(id string) IdlePersistedMarkers {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.persisted[id]
+	m := h.persisted[id]
+	var out IdlePersistedMarkers
+	if m.Unreadable() {
+		out = out.WithUncompactable(m.UnreadableAt())
+	}
+	if m.Compacted() {
+		out = out.WithCompacted(m.CompactedAt())
+	}
+	return out
 }
 
-func (h *fakeCompactHost) UpdatePersistedMarkers(id string, update IdleMarkerUpdate) {
+func (h *fakeCompactHost) ObserveAgyIdle(id string, sample record.AgyIdleObservation) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	m := h.persisted[id]
-	if update.ClearUncompactable() {
-		m.hasUncompactable = false
-		m.uncompactableRowAt = time.Time{}
-	}
-	if update.ClearCompacted() {
-		m.hasCompacted = false
-		m.compactedRowAt = time.Time{}
-	}
-	if at, ok := update.UncompactableRowAt(); ok {
-		m = m.WithUncompactable(at)
-	}
-	if at, ok := update.CompactedRowAt(); ok {
-		m = m.WithCompacted(at)
-	}
-	h.persisted[id] = m
+	next, _ := h.persisted[id].Observe(sample)
+	h.persisted[id] = next
 }
 
 func (h *fakeCompactHost) OwnerOf(id string) (IdleHost, bool) {

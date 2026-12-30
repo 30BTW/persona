@@ -613,7 +613,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 	b, _ := json.Marshal(resp)
 	if written, err := c.Write(append(b, '\n')); err == nil && written == len(b)+1 {
 		if recoveryDelivered != nil {
-			n.compactRecoveryHookDelivered(recoveryDelivered)
+			n.state.hookRecoveryDelivered(recoveryDelivered.session, recoveryDelivered.checkpoint)
 		}
 		if postWrite != nil {
 			postWrite()

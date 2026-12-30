@@ -53,11 +53,6 @@ func newAgyMedia() *agyMedia               { return agytranscript.NewAgyMedia() 
 func newAgyPreview() *agyPreview           { return agytranscript.NewAgyPreview() }
 func newAgyTurnEvidence() *agyTurnEvidence { return agytranscript.NewAgyTurnEvidence() }
 
-// classifyAgyTurnErrorKind forwards turn-error classification (retained for assistant_turn_failure_test.go).
-func classifyAgyTurnErrorKind(text string) string {
-	return agytranscript.ClassifyTurnErrorKind(text)
-}
-
 // applyAgyActivity puts the newest landed tool call on the row as its activity (#26900).
 func (n *Node) applyAgyActivity(s *proto.Session, turn agyTurnEvidence) {
 	agytranscript.ApplyActivity(s, turn, n.live.agyOff.Load())

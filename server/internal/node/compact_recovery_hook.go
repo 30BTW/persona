@@ -28,15 +28,7 @@ func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in 
 		return nil
 	}
 	if st.RecoveryPending == "" {
-		n.state.update(string(in.SessionID), func(v *sessionState) bool {
-			if v.RecoveryPending != "" {
-				return false
-			}
-			v.RecoveryPending = newUUID()
-			// Claude can run SessionStart before its compact_boundary reaches the stream reader.
-			v.RecoveryHookPending = true
-			return true
-		})
+		n.state.beginHookRecovery(string(in.SessionID), newUUID)
 		st, _ = n.state.get(string(in.SessionID))
 	}
 	ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
@@ -47,16 +39,6 @@ func (n *Node) compactRecoveryStart(parent context.Context, req sockRequest, in 
 		return nil
 	}
 	return &compactRecoveryHookOutput{HookSpecificOutput: map[string]any{"hookEventName": "SessionStart", "additionalContext": answer.Recovery}, session: string(in.SessionID), checkpoint: answer.RecoveryID}
-}
-
-func (n *Node) compactRecoveryHookDelivered(out *compactRecoveryHookOutput) {
-	n.state.update(out.session, func(v *sessionState) bool {
-		if v.RecoveryPending != out.checkpoint {
-			return false
-		}
-		v.RecoveryPending = ""
-		return true
-	})
 }
 
 // Publish only to the session that supplied the transcript. The file stripe
@@ -74,16 +56,7 @@ func (n *Node) captureCompactEvidence(ctx context.Context, id string, st session
 		return prior
 	}
 	save := func(record string) bool {
-		accepted := false
-		n.state.update(id, func(v *sessionState) bool {
-			accepted = ctx.Err() == nil && n.state.loading == nil && v.DiscussionLedger == prior && v.CompactProfile == compaction.Discussion() && v.Guest == nil && !v.SegmentRetired && v.Incarnation == st.Incarnation
-			if !accepted || v.DiscussionLedger == record {
-				return false
-			}
-			v.DiscussionLedger = record
-			return true
-		})
-		return accepted
+		return n.state.recordDiscussion(ctx, id, prior, record, st.Incarnation)
 	}
 	return compaction.CaptureSession(ctx, n.dir, id, n.claudeTranscript(id, true), st.CompactProfile, load, save)
 }

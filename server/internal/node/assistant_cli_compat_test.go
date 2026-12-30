@@ -357,32 +357,6 @@ func TestAssistantResumesAnAgentSDKConversationPastAClaudeWrapper(t *testing.T) 
 }
 
 // The first entrypoint on a transcript is the start's, wherever the reads that take it in cut it.
-func TestStartedOnAgentSDK(t *testing.T) {
-	dir := t.TempDir()
-	read := 64 << 10
-	sdk, cli := `"entrypoint":"sdk-ts"`, `"entrypoint":"sdk-cli"`
-	for name, c := range map[string]struct {
-		text string
-		want bool
-	}{
-		"the CLI's":               {`{` + cli + `}` + "\n" + `{` + sdk + `}` + "\n", false},
-		"the SDK's":               {`{` + sdk + `}` + "\n" + `{` + cli + `}` + "\n", true},
-		"after lines without one": {`{"type":"summary"}` + "\n" + `{` + sdk + `}` + "\n", true},
-		"past the first read":     {`{"type":"user","text":"` + strings.Repeat("x", 2*read) + `",` + sdk + `}` + "\n", true},
-		"its key cut by a read":   {strings.Repeat("x", read-10) + sdk + "\n", true},
-		"its value cut by a read": {strings.Repeat("x", read-len(`"entrypoint":"`)-2) + sdk + "\n", true},
-		"none":                    {`{"type":"summary"}` + "\n", false},
-	} {
-		p := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".jsonl")
-		writeFile(t, p, c.text)
-		if got := startedOnAgentSDK(p); got != c.want {
-			t.Errorf("%s: %v, want %v", name, got, c.want)
-		}
-	}
-	if startedOnAgentSDK("") || startedOnAgentSDK(filepath.Join(dir, "missing.jsonl")) {
-		t.Error("no transcript was started on the SDK")
-	}
-}
 
 // A CLI conversation's execution fingerprint stays stable across node updates for the same effective model source
 // (#9799, #30223): an omitted model_source and an explicit default role ("main", with or without a session ID) hash to

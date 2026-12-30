@@ -1,6 +1,8 @@
 package node
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,4 +78,78 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	if st4.Compaction == nil || st4.Compaction.State != proto.CompactionRunning {
 		t.Fatalf("completion-window compaction was falsely failed: %+v", st4.Compaction)
 	}
+}
+
+// TestCompactionTerminalCommit keeps the store-level identity and lock guarantees in the root:
+// a revoked guest writes nothing and two concurrent endings produce exactly one terminal write and
+// notification. The nil/missing and non-running pure rules are covered in sessionexec/record.
+func TestCompactionTerminalCommit(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	running := func() *proto.Compaction {
+		return &proto.Compaction{State: proto.CompactionRunning, StartedAt: started}
+	}
+
+	t.Run("revoked guest writes nothing", func(t *testing.T) {
+		n, w, _ := dedupeNode(t)
+		n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir()})
+		n.state.revokeGuest(id, "meeting")
+		writes := countingPersist(n)
+		before := len(w.changed())
+		n.compactionEnded(id, "failure")
+		if writes.Load() != 0 {
+			t.Fatalf("persist calls = %d, want 0", writes.Load())
+		}
+		if got := len(w.changed()) - before; got != 0 {
+			t.Fatalf("notifications = %d, want 0", got)
+		}
+	})
+
+	t.Run("two concurrent endings", func(t *testing.T) {
+		n, w, _ := dedupeNode(t)
+		n.state.put(id, sessionState{Launcher: "claude", Compaction: running()})
+		writes := countingPersist(n)
+
+		before := len(w.changed())
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for _, failure := range []string{"", "concurrent failure"} {
+			wg.Add(1)
+			go func(failure string) {
+				defer wg.Done()
+				<-start
+				n.compactionEnded(id, failure)
+			}(failure)
+		}
+		close(start)
+		wg.Wait()
+
+		if got := writes.Load(); got != 1 {
+			t.Fatalf("concurrent terminal writes = %d, want exactly 1", got)
+		}
+		if got := len(w.changed()) - before; got != 1 {
+			t.Fatalf("concurrent notifications = %d, want exactly 1", got)
+		}
+		st, ok := n.state.get(id)
+		if !ok || st.Compaction == nil {
+			t.Fatalf("missing compaction: %+v", st)
+		}
+		c := st.Compaction
+		if c.State != proto.CompactionDone && c.State != proto.CompactionFailed {
+			t.Fatalf("record not terminal: %+v", c)
+		}
+		if !c.StartedAt.Equal(started) || c.FinishedAt == nil || !c.FinishedAt.After(started) {
+			t.Fatalf("start/finish not preserved: %+v", c)
+		}
+		if c.State == proto.CompactionFailed && c.Error != "concurrent failure" {
+			t.Fatalf("unexpected error: %+v", c)
+		}
+	})
+}
+
+// countingPersist replaces the persist callback with an atomic call counter.
+func countingPersist(n *Node) *atomic.Int32 {
+	var writes atomic.Int32
+	n.state.persist = func(string, sessionState) { writes.Add(1) }
+	return &writes
 }

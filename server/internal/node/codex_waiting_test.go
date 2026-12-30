@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -605,7 +606,7 @@ func TestCodexWaitPromotionPreservesExistingTargetAndGrant(t *testing.T) {
 	n, _, _, _ := codexWaitHerdr(t)
 	id := startWaiting(t, n).SessionID
 	w := n.panes.View().WaitByID(id)
-	target := sessionState{Pane: "old", Launcher: "old", Cwd: "/old", SegmentRetired: true, RetiredAtEpoch: 7, MinSegmentEpoch: 5, SegmentOperation: "op", SegmentInputs: []string{"in"}, Compaction: &proto.Compaction{State: proto.CompactionDone}, IdleCompaction: &idleCompactionState{Tokens: 7}, AutomaticCompacts: []automaticCompact{{AfterSeq: 2}}, DiscussionLedger: "ledger", CodexGoalPause: &codexGoalPauseOwnership{Turn: "turn"}, AgyIdleUncompactable: &agyIdleUncompactableState{}, AgyIdleCompacted: &agyIdleCompactedState{}, CreationID: "creation", Incarnation: "inc", TodoCreationID: "todo", StopCause: proto.StopUser, StopCauseAt: 11, RemoteAgent: true, Guest: []string{"kb_search"}, GuestKind: "meeting", GuestWebRead: new(bool), GuestRoomID: "room", RevokedGuestRoomID: "revoked", ExternalResume: true, LaunchTranscript: "transcript", StartOpID: "start", IsSubagent: true, ParentSessionID: "parent", ParentMachineID: "machine", SubagentOrigin: "origin"}
+	target := sessionState{Pane: "old", Launcher: "old", Cwd: "/old", SegmentRetired: true, RetiredAtEpoch: 7, MinSegmentEpoch: 5, SegmentOperation: "op", SegmentInputs: []string{"in"}, Compaction: &proto.Compaction{State: proto.CompactionDone}, IdleCompaction: &recordwire.IdleCompactionState{Tokens: 7}, AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 2}}, DiscussionLedger: "ledger", CodexGoalPause: &codexGoalPauseOwnership{Turn: "turn"}, AgyIdleUncompactable: &recordwire.AgyIdleMarker{}, AgyIdleCompacted: &recordwire.AgyIdleMarker{}, CreationID: "creation", Incarnation: "inc", TodoCreationID: "todo", StopCause: proto.StopUser, StopCauseAt: 11, RemoteAgent: true, Guest: []string{"kb_search"}, GuestKind: "meeting", GuestWebRead: new(bool), GuestRoomID: "room", RevokedGuestRoomID: "revoked", ExternalResume: true, LaunchTranscript: "transcript", StartOpID: "start", IsSubagent: true, ParentSessionID: "parent", ParentMachineID: "machine", SubagentOrigin: "origin"}
 	n.state.put(startThread, target)
 	saved := map[string]sessionState{}
 	n.state.persist = func(id string, v sessionState) { saved[id] = v }

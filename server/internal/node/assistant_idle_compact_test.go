@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -80,7 +83,7 @@ func idleCompactFixture(t *testing.T, started ...func(*procNow)) (*Node, *nodeas
 		st.Launcher, st.ConfigDir = p.StartedWith().Launcher, nowOf(p).Model.ConfigDir
 		st.IsMain = true
 		st.OriginKnown = true
-		st.IdleCompaction = &idleCompactionState{
+		st.IdleCompaction = &recordwire.IdleCompactionState{
 			Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: idleCompactPolicy.ContextTokens,
 		}
 		return true
@@ -256,49 +259,6 @@ func TestIdleCompactionBeforeUnattendedDelivery(t *testing.T) {
 	}
 }
 
-func TestIdleCompactionIneligibleDelivery(t *testing.T) {
-	for _, name := range []string{"recent user", "small context", "unknown context", "disabled", "user message", "already attempted", "active turn"} {
-		t.Run(name, func(t *testing.T) {
-			tokens := map[string]int{"small context": 299999, "unknown context": 0}
-			n, p, sink := idleCompactFixture(t, func(v *procNow) {
-				if is, ok := tokens[name]; ok {
-					v.Context = is
-				}
-			})
-			policy := idleCompactPolicy
-			source := &proto.MessageSource{Kind: proto.SourceSupervision}
-			n.state.update(p.ID(), func(st *sessionState) bool {
-				a := *st.IdleCompaction
-				switch name {
-				case "recent user":
-					a.Since = time.Now().Add(-29 * time.Minute)
-				case "small context", "unknown context":
-					a.Tokens = tokens[name]
-				case "disabled":
-					policy.Enabled = false
-					a.Policy = policy
-				case "user message":
-					source = nil
-				case "already attempted":
-					a.Attempted = true
-				case "active turn":
-					p.HoldTurn()
-				}
-				st.IdleCompaction = &a
-				return true
-			})
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			if err := idleCompactCall(ctx, n, p, policy, source); err != nil {
-				t.Fatal(err)
-			}
-			if got := sink.String(); strings.Contains(got, `"/compact"`) || !strings.Contains(got, "background wake") {
-				t.Fatalf("ineligible message must go through without compaction: %s", got)
-			}
-		})
-	}
-}
-
 func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 	n, p, sink := idleCompactFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -429,30 +389,6 @@ func TestIdleCompactionCancelledDeliveryCanRetryWithoutRecompacting(t *testing.T
 	}
 }
 
-func TestIdleCompactionLeavesOtherAgentsAndSideChatsAlone(t *testing.T) {
-	for _, name := range []string{"codex", "side chat", "older manager"} {
-		t.Run(name, func(t *testing.T) {
-			n, p, sink := idleCompactFixture(t, func(s *procNow) {
-				if name == "codex" {
-					s.Agent = "codex"
-				}
-			})
-			ctx := context.WithValue(t.Context(), idleCompactionInputKey{}, idleCompactionInput{
-				At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceSupervision},
-			})
-			switch name {
-			case "side chat":
-				n.state.update(p.ID(), func(st *sessionState) bool { st.IsMain = false; return true })
-			case "older manager":
-				ctx = t.Context()
-			}
-			if err := n.idleCompactBeforeInput(ctx, p); err != nil || sink.String() != "" {
-				t.Fatalf("unaffected path attempted compaction: %v %s", err, sink.String())
-			}
-		})
-	}
-}
-
 func TestIdleCompactionTaskNoticeIsNotUserActivity(t *testing.T) {
 	for _, protected := range []bool{false, true} {
 		t.Run(map[bool]string{false: "notice", true: "user pasted notice"}[protected], func(t *testing.T) {
@@ -485,39 +421,6 @@ func TestIdleCompactionTaskNoticeIsNotUserActivity(t *testing.T) {
 				`{"type":"result","subtype":"success"}`)
 			idleCompactAwait(t, done)
 		})
-	}
-}
-
-func TestIdleCompactionOlderInputCannotEraseNewerUserActivity(t *testing.T) {
-	n, p, _ := idleCompactFixture(t)
-	old := idleCompactionInput{
-		At: time.Now().Add(-time.Hour), Policy: &idleCompactPolicy,
-		Source: &proto.MessageSource{Kind: proto.SourceSupervision},
-	}
-	current := idleCompactPolicy
-	current.IdleMinutes = 60
-	now := time.Now()
-	n.noteIdleCompactionInput(p.ID(), idleCompactionInput{At: now, Policy: &current})
-	n.noteIdleCompactionInput(p.ID(), old)
-	st, _ := n.state.get(p.ID())
-	if st.IdleCompaction.Policy != current || !st.IdleCompaction.Since.Equal(now) {
-		t.Fatalf("older background preparation overwrote the newer user receipt: %+v", st.IdleCompaction)
-	}
-}
-
-func TestIdleCompactionContextReductionRestartsClock(t *testing.T) {
-	n, p, _ := idleCompactFixture(t)
-	n.state.update(p.ID(), func(st *sessionState) bool {
-		a := *st.IdleCompaction
-		a.Tokens, a.Attempted = 450000, true
-		st.IdleCompaction = &a
-		return true
-	})
-	before := time.Now()
-	n.recordIdleCompactionContext(p.ID(), 400000)
-	st, _ := n.state.get(p.ID())
-	if st.IdleCompaction.Since.Before(before) || !st.IdleCompaction.Attempted {
-		t.Fatalf("a reduction should restart the clock but not rearm above the threshold: %+v", st.IdleCompaction)
 	}
 }
 
@@ -671,4 +574,46 @@ func TestExplicitCompactIfFullSessionSendBusyDeliversOrQueues(t *testing.T) {
 		return
 	}
 	t.Fatalf("busy session.send was neither delivered nor queued: result=%s sink=%s", raw, sink.String())
+}
+
+// TestIdleAttemptOneOwner pins the single-owner idle attempt latch: concurrent deliveries can
+// each evaluate the eligible clock, but exactly one W claims the attempt.
+func TestIdleAttemptOneOwner(t *testing.T) {
+	const id = "22222222-3333-4444-5555-666666666666"
+	n := assistantNode(t)
+	now := time.Now().UTC()
+	policy := &assistantwire.IdleCompaction{Enabled: true, IdleMinutes: 30, ContextTokens: 300000}
+	n.state.put(id, sessionState{
+		IsMain: true,
+		IdleCompaction: &recordwire.IdleCompactionState{
+			Policy: *policy, Since: now.Add(-time.Hour), Tokens: 400000,
+		},
+	})
+
+	var wins atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if n.state.ClaimIdleAttempt(id, policy, now) {
+				wins.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if wins.Load() != 1 {
+		t.Fatalf("concurrent idle claims = %d, want exactly 1", wins.Load())
+	}
+	st, ok := n.state.get(id)
+	if !ok || st.IdleCompaction == nil || !st.IdleCompaction.Attempted || st.IdleCompaction.Retried {
+		t.Fatalf("attempt latch = %+v", st.IdleCompaction)
+	}
+	if !st.IdleCompaction.AttemptStartedAt.Equal(now) {
+		t.Fatalf("AttemptStartedAt = %v, want %v", st.IdleCompaction.AttemptStartedAt, now)
+	}
 }

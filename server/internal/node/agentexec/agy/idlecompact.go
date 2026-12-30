@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -86,31 +87,9 @@ func (m IdlePersistedMarkers) WithCompacted(rowUpdatedAt time.Time) IdlePersiste
 	return m
 }
 
-// IdleMarkerUpdate describes durable marker mutations to apply outside
-// IdleCompactor.mu.
-type IdleMarkerUpdate struct {
-	clearUncompactable bool
-	clearCompacted     bool
-	setUncompactable   bool
-	uncompactableRowAt time.Time
-	setCompacted       bool
-	compactedRowAt     time.Time
-}
-
-// ClearUncompactable reports whether the persisted uncompactable marker should be cleared.
-func (u IdleMarkerUpdate) ClearUncompactable() bool { return u.clearUncompactable }
-
-// ClearCompacted reports whether the persisted compacted watermark should be cleared.
-func (u IdleMarkerUpdate) ClearCompacted() bool { return u.clearCompacted }
-
-// UncompactableRowAt returns the row timestamp to persist as uncompactable, if set.
-func (u IdleMarkerUpdate) UncompactableRowAt() (time.Time, bool) {
-	return u.uncompactableRowAt, u.setUncompactable
-}
-
-// CompactedRowAt returns the row timestamp to persist as compacted, if set.
-func (u IdleMarkerUpdate) CompactedRowAt() (time.Time, bool) {
-	return u.compactedRowAt, u.setCompacted
+// IdleRecords is the persisted marker store the compactor mutates.
+type IdleRecords interface {
+	ObserveAgyIdle(id string, sample record.AgyIdleObservation)
 }
 
 // IdleRuntimeSnapshot pairs a connected host with one of its listed sessions.
@@ -231,7 +210,7 @@ type IdleCompactHost interface {
 	RevokedGuestError(id string) error
 	IsGuestSession(id, cwd string) bool
 	PersistedMarkers(id string) IdlePersistedMarkers
-	UpdatePersistedMarkers(id string, update IdleMarkerUpdate)
+	IdleRecords
 
 	OwnerOf(id string) (owner IdleHost, tracked bool)
 	HasUnlistedRuntime(h IdleHost) bool
@@ -510,10 +489,7 @@ func (c *IdleCompactor) updateState(host IdleCompactHost, h IdleHost, row proto.
 	c.mu.Unlock()
 
 	if (clearPersisted || clearCompacted) && row.SessionID != "" {
-		host.UpdatePersistedMarkers(row.SessionID, IdleMarkerUpdate{
-			clearUncompactable: clearPersisted,
-			clearCompacted:     clearCompacted,
-		})
+		host.ObserveAgyIdle(row.SessionID, record.ClearAgyIdleMarkers(clearPersisted, clearCompacted))
 	}
 	return idleSince, settled
 }
@@ -704,10 +680,7 @@ func (c *IdleCompactor) recordSuccess(host IdleCompactHost, h IdleHost, id strin
 	}
 	c.mu.Unlock()
 	if persist && id != "" {
-		host.UpdatePersistedMarkers(id, IdleMarkerUpdate{
-			setCompacted:   true,
-			compactedRowAt: watermark,
-		})
+		host.ObserveAgyIdle(id, record.MarkAgyIdleCompacted(watermark))
 	}
 }
 
@@ -749,10 +722,7 @@ func (c *IdleCompactor) recordFailure(host IdleCompactHost, h IdleHost, id strin
 	}
 	c.mu.Unlock()
 	if persist && id != "" {
-		host.UpdatePersistedMarkers(id, IdleMarkerUpdate{
-			setUncompactable:   true,
-			uncompactableRowAt: rowUpdatedAt,
-		})
+		host.ObserveAgyIdle(id, record.MarkAgyIdleUnreadable(rowUpdatedAt))
 	}
 }
 
