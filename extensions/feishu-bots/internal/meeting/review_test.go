@@ -34,6 +34,7 @@ type probe struct {
 	leaves                     atomic.Int32
 	refuse, ended              atomic.Bool
 	unknown, secondUnknown     atomic.Bool
+	timeout                    atomic.Bool
 	gate, resume               chan struct{}
 	leaveStarted, leaveRelease chan struct{}
 }
@@ -65,6 +66,11 @@ func setupCalendarProbe(t *testing.T, twoMeetings bool) *probe {
 			if p.gate != nil && n == 1 {
 				close(p.gate)
 				<-p.resume
+			}
+			if p.timeout.Load() {
+				w.WriteHeader(http.StatusRequestTimeout)
+				fmt.Fprint(w, `{"code":121014}`)
+				return
 			}
 			if p.unknown.Load() {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -557,6 +563,11 @@ func testCalendarCrashDuringLeave(t *testing.T, manual bool) {
 	p.ended.Store(false)
 	p.boot()
 	p.check(p.recover(), 0)
+	if manual {
+		p.check(int(p.leaves.Load()), 2)
+	} else {
+		p.check(int(p.leaves.Load()), 1)
+	}
 	p.check(p.scan(), 0)
 	p.check(int(p.count.Load()), 1)
 	p.boot()
@@ -747,6 +758,8 @@ func TestAutoJoinFailureBudget(t *testing.T) {
 		{"malformed", nil, 200, "{", false},
 		{"missing_id", nil, 200, `{"code":0,"data":{}}`, false},
 		{"server_error", nil, 503, `{"code":121014}`, false},
+		{"http_timeout", nil, 408, `{"code":121014}`, false},
+		{"conflict", nil, 409, `{"code":121014}`, false},
 		{"not_started", nil, 200, `{"code":121014}`, true},
 		{"dial", &net.OpError{Op: "dial", Net: "tcp", Err: io.EOF}, 0, "", true},
 	} {

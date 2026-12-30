@@ -414,12 +414,10 @@ type MeetingRecord struct {
 	BotID     string `json:"bot_id"`
 	MeetingID string `json:"meeting_id,omitempty"`
 	MeetingNo string `json:"meeting_no,omitempty"`
-	// CalendarEventID is the Feishu calendar instance event_id that triggered an
-	// auto-join (including recurring-instance suffix). It lets auto-join dedup
-	// survive extension/hub restarts without a new store. Manual joins leave it empty.
-	CalendarEventID string `json:"calendar_event_id,omitempty"`
-	// CalendarStartAt is the calendar instance start time when auto-joined. It
-	// identifies the occurrence for leave/ledger lookup across restarts.
+	// CalendarMatched distinguishes a manual join matched to a calendar slot
+	// from an automatic attempt. Older automatic rows omit this field.
+	CalendarMatched bool      `json:"calendar_matched,omitempty"`
+	CalendarEventID string    `json:"calendar_event_id,omitempty"`
 	CalendarStartAt time.Time `json:"calendar_start_at,omitzero"`
 	Topic           string    `json:"topic,omitempty"`
 	Status          string    `json:"status"` // joining | active | ended | failed

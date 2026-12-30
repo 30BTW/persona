@@ -341,6 +341,10 @@ func (c *Client) callWithToken(ctx context.Context, explicitToken, op, method, p
 			}
 			return redactFeishuError(err, c.appSecret, tok)
 		}
+		if op == "bot_join_meeting" && (resp.StatusCode < 200 || resp.StatusCode >= 300) && !refusedStatus(resp.StatusCode) {
+			resp.Body.Close()
+			return fmt.Errorf("feishu %s: HTTP %d: %s", op, resp.StatusCode, http.StatusText(resp.StatusCode))
+		}
 		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 		resp.Body.Close()
 		// A refusing status settles a join even when the body is unusable or has no
@@ -356,7 +360,7 @@ func (c *Client) callWithToken(ctx context.Context, explicitToken, op, method, p
 		if len(raw) > responseLimit {
 			return fmt.Errorf("feishu %s: response exceeded %d bytes", op, responseLimit)
 		}
-		if (resp.StatusCode >= 300 && resp.StatusCode < 400) || (op == "bot_join_meeting" && resp.StatusCode >= 500) {
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			return fmt.Errorf("feishu %s: HTTP %d: %s", op, resp.StatusCode, http.StatusText(resp.StatusCode))
 		}
 

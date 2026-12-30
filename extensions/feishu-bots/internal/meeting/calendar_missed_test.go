@@ -248,6 +248,7 @@ func TestCalendarLegacyRowOnlyBlocksItsOwnOccurrence(t *testing.T) {
 	}{
 		{"previous", -20 * time.Minute, -19 * time.Minute, 1},
 		{"previous_ends_at_handover", -29 * time.Minute, -time.Second, 1},
+		{"previous_ends_exactly_at_start", -20 * time.Minute, 0, 1},
 		{"joined_early_left_during", -10 * time.Minute, time.Minute, 0},
 		{"lead_time", -2 * time.Minute, -time.Minute, 0},
 		{"same", time.Minute, 2 * time.Minute, 0},

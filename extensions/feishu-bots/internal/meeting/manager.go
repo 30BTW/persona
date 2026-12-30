@@ -143,6 +143,7 @@ type Manager struct {
 	botIdentities      map[string]botIdentity                   // botID -> Feishu open_id & app_name
 	lastScanByBot      map[string]BotScanStatus                 // botID -> most recent ScanAutoJoin status
 
+	calendarMeetings  map[string][]feishu.CalendarMeeting // last successful scan, guarded by mu
 	calendarWriteMu   sync.Mutex
 	autoJoinInFlight  map[calendarOccurrence]struct{} // guarded by calendarWriteMu
 	recoveryMu        sync.Mutex
@@ -468,6 +469,7 @@ func NewManager(st *store.Store, hc *hub.Client, logf func(string, ...any)) *Man
 		statePersistWindow:      statePersistMinInterval,
 		pollErrLogWindow:        pollErrorLogMinInterval,
 		calendarRefreshLocks:    map[string]*sync.Mutex{},
+		calendarMeetings:        map[string][]feishu.CalendarMeeting{},
 		tokenRefusedCode: map[int]bool{
 			99991661: true,
 			99991663: true,
@@ -934,6 +936,9 @@ func (m *Manager) join(ctx context.Context, bot store.BotConfig, client *feishu.
 	}
 
 	rec.Status = "active"
+	if !hasCalendarIdentity(rec) {
+		m.matchCalendar(&rec)
+	}
 
 	participants := newParticipantDirectory()
 	participants.record(inviterName, inviterOpenID, id.openID)
@@ -1147,6 +1152,7 @@ func (m *Manager) RecoverActiveMeetings(
 	now := m.now().UTC()
 	records := m.store.ListMeetings("") // newest first
 	resumed := 0
+	var pendingLeaves []func()
 
 	for _, rec := range records {
 		if ctx.Err() != nil {
@@ -1214,20 +1220,28 @@ func (m *Manager) RecoverActiveMeetings(
 			continue
 		}
 
-		// A crash in the leave RPC can leave an active row behind. Finish that
-		// row without issuing another leave or resuming the old session.
-		if rec.EndReason == "manual_leave" {
-			m.convergeStaleRecord(rec, bot, hasBot, client, entries, false, rec.EndReason)
+		// An active row with an end reason was saved before the leave RPC.
+		// Register surviving sessions first, regardless of snapshot order.
+		if rec.EndConfirmed || rec.EndReason != "" {
+			m.recordCalendarEnd(rec)
+			pendingLeaves = append(pendingLeaves, func() {
+				m.convergeStaleRecord(rec, bot, hasBot, client, entries, !rec.EndConfirmed, rec.EndReason)
+			})
 			continue
 		}
-		if hasCalendarIdentity(rec) {
+		// A later manual rejoin can share a closed automatic occurrence.
+		if hasCalendarIdentity(rec) && !rec.CalendarMatched {
 			occ := occurrenceFromRecord(rec)
 			if decision, ok := m.lookupAutoJoinRecord(occ); ok && (decision.Left || decision.DefinitiveEnd) {
+				// Legacy ledgers did not distinguish local finalization from
+				// a confirmed end. An idempotent leave is safe for either.
 				reason := "recover_stale:confirmed_end"
 				if decision.Left {
 					reason = "manual_leave"
 				}
-				m.convergeStaleRecord(rec, bot, hasBot, client, entries, false, reason)
+				pendingLeaves = append(pendingLeaves, func() {
+					m.convergeStaleRecord(rec, bot, hasBot, client, entries, true, reason)
+				})
 				continue
 			}
 			m.confirmJoinFromHistory(occ)
@@ -1346,6 +1360,9 @@ func (m *Manager) RecoverActiveMeetings(
 		resumed++
 		go m.watchLoop(sctx, ctx, sess, remaining, true)
 	}
+	for _, finish := range pendingLeaves {
+		finish()
+	}
 	return resumed
 }
 
@@ -1397,6 +1414,10 @@ func (m *Manager) isRecordOwnedByActiveSession(rec store.MeetingRecord) bool {
 func (m *Manager) isMeetingHeldByActiveOrJoining(meetingID, meetingNo string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.meetingHeldLocked(meetingID, meetingNo)
+}
+
+func (m *Manager) meetingHeldLocked(meetingID, meetingNo string) bool {
 	if meetingID != "" {
 		if m.activeByMeeting[meetingID] != nil {
 			return true
@@ -1416,6 +1437,44 @@ func (m *Manager) isMeetingHeldByActiveOrJoining(meetingID, meetingNo string) bo
 	return false
 }
 
+// Fence both identifiers through the RPC so a concurrent join cannot
+// acquire this meeting between the ownership check and a retry.
+func (m *Manager) leaveDuringRecovery(rec store.MeetingRecord, client *feishu.Client) {
+	m.mu.Lock()
+	if m.meetingHeldLocked(rec.MeetingID, rec.MeetingNo) {
+		m.mu.Unlock()
+		return
+	}
+	m.joiningByMeeting[rec.MeetingID] = rec.BotID
+	if rec.MeetingNo != "" {
+		m.joiningByMeeting[rec.MeetingNo] = rec.BotID
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.joiningByMeeting, rec.MeetingID)
+		delete(m.joiningByMeeting, rec.MeetingNo)
+		m.mu.Unlock()
+	}()
+	if fresh, ok := m.reloadMeeting(rec.BotID, rec.ID); !ok || fresh.Status != "active" {
+		return
+	}
+	m.leaveWithRetry(client, rec)
+}
+
+func (m *Manager) leaveWithRetry(client *feishu.Client, rec store.MeetingRecord) {
+	const attempts = 3
+	for attempt := 1; attempt <= attempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := client.BotLeaveMeeting(ctx, rec.MeetingID)
+		cancel()
+		if err == nil || isMeetingEndedError(err) {
+			return
+		}
+		m.logf("feishu-bots [%s]: leave meeting %s attempt %d failed: %v", rec.BotID, rec.MeetingID, attempt, err)
+	}
+}
+
 func (m *Manager) convergeStaleRecord(rec store.MeetingRecord, bot store.BotConfig, hasBot bool, client *feishu.Client, entries []transcriptEntry, leaveMeeting bool, endReason string) {
 	if m.isRecordOwnedByActiveSession(rec) {
 		return
@@ -1428,12 +1487,8 @@ func (m *Manager) convergeStaleRecord(rec store.MeetingRecord, bot store.BotConf
 			return
 		}
 	}
-	if leaveMeeting && client != nil && strings.TrimSpace(rec.MeetingID) != "" && !m.isMeetingHeldByActiveOrJoining(rec.MeetingID, rec.MeetingNo) {
-		lctx, lcancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if lerr := client.BotLeaveMeeting(lctx, rec.MeetingID); lerr != nil && !isMeetingEndedError(lerr) {
-			m.logf("feishu-bots [%s]: leave expired meeting %s failed: %v", rec.BotID, rec.MeetingID, lerr)
-		}
-		lcancel()
+	if leaveMeeting && client != nil && strings.TrimSpace(rec.MeetingID) != "" {
+		m.leaveDuringRecovery(rec, client)
 	}
 
 	lines := formatTranscriptLines(entries)
@@ -1696,14 +1751,14 @@ func (m *Manager) LeaveLease(ctx context.Context, token LeaseToken) error {
 		sess.persistMu.Unlock()
 		return errStaleMeetingLease
 	}
-	if hasCalendarIdentity(rec) {
+	if hasCalendarIdentity(rec) && !rec.CalendarMatched {
 		if err := m.markLeftIntent(occurrenceFromRecord(rec)); err != nil {
 			sess.persistMu.Unlock()
 			return fmt.Errorf("persist calendar leave intent: %w", err)
 		}
 	} else if m.store != nil {
-		// Older sessions have no occurrence key. Keep the intent on the exact
-		// record instead of guessing a calendar slot from the meeting number.
+		// Manual sessions may share a ledger entry with an earlier session.
+		// Persist the intent on this exact record for recovery.
 		rec.EndReason = "manual_leave"
 		if err := m.store.SaveMeeting(rec); err != nil {
 			sess.persistMu.Unlock()
@@ -1910,6 +1965,10 @@ func (m *Manager) ScanAutoJoinWithSummary(ctx context.Context, bots []store.BotC
 			})
 			continue
 		}
+
+		m.mu.Lock()
+		m.calendarMeetings[bot.ID] = upcoming
+		m.mu.Unlock()
 
 		// While startup recovery is registering persisted active sessions,
 		// calendar scans must not race them into the same meeting. This never
@@ -3259,23 +3318,19 @@ func (m *Manager) finalizeWithReason(sess *activeSession, reason string) {
 		}
 	}
 	sess.mu.Unlock()
-	// An auto-joined occurrence is closed for auto-join however the watcher
-	// finalized it, including an empty room. A push merely wakes the poller.
-	// Manual leave was saved earlier.
-	if hasCalendarIdentity(rec) && effectiveReason != "manual_leave" {
-		if err := m.markFinalEnd(occurrenceFromRecord(rec)); err != nil {
-			m.logf("feishu-bots: persist confirmed calendar end failed: %v", err)
+	// Persist the distinction between a confirmed end and a local leave
+	// before updating the ledger or sending the leave request.
+	if m.store != nil {
+		if err := m.store.SaveMeeting(rec); err != nil {
+			m.logf("feishu-bots: save meeting end intent failed: %v", err)
 		}
 	}
+	m.recordCalendarEnd(rec)
 	sess.persistMu.Unlock()
 	sess.cancel()
 
 	if sess.client != nil && strings.TrimSpace(rec.MeetingID) != "" {
-		lctx, lcancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if lerr := sess.client.BotLeaveMeeting(lctx, rec.MeetingID); lerr != nil && !isMeetingEndedError(lerr) {
-			m.logf("feishu-bots [%s]: leave meeting %s failed: %v", sess.bot.ID, rec.MeetingID, lerr)
-		}
-		lcancel()
+		m.leaveWithRetry(sess.client, rec)
 	}
 
 	rec.Status = "ended"

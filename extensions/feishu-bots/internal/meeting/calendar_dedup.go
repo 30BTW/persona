@@ -15,6 +15,7 @@ type calendarOccurrence struct {
 	eventID   string
 	meetingNo string
 	startAt   time.Time
+	endAt     time.Time
 }
 
 // calendarAutoAttemptLimit bounds automatic join requests whose outcome is
@@ -53,6 +54,36 @@ func occurrenceFromCalendar(botID string, mt feishu.CalendarMeeting) calendarOcc
 		eventID:   strings.TrimSpace(mt.EventID),
 		meetingNo: feishu.ExtractMeetingNo(mt.MeetingNo),
 		startAt:   mt.StartAt.UTC(),
+		endAt:     mt.EndAt.UTC(),
+	}
+}
+
+// End time may change during a request and is never part of its identity.
+func (occ calendarOccurrence) identity() calendarOccurrence {
+	occ.endAt = time.Time{}
+	return occ
+}
+
+// Use the last successful scan without adding calendar requests to manual joins.
+// Ambiguous overlapping instances are left for history matching.
+func (m *Manager) matchCalendar(rec *store.MeetingRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var match *feishu.CalendarMeeting
+	for i := range m.calendarMeetings[rec.BotID] {
+		mt := &m.calendarMeetings[rec.BotID][i]
+		if mt.MeetingNo != rec.MeetingNo || rec.JoinedAt.Before(mt.StartAt.Add(-calendarJoinLead)) || !rec.JoinedAt.Before(mt.EndAt) {
+			continue
+		}
+		if match != nil {
+			return
+		}
+		match = mt
+	}
+	if match != nil {
+		rec.CalendarMatched = true
+		rec.CalendarEventID = match.EventID
+		rec.CalendarStartAt = match.StartAt
 	}
 }
 
@@ -154,12 +185,21 @@ func (m *Manager) autoJoinDecisionLocked(occ calendarOccurrence) (why string, sp
 	case rec.DefinitiveEnd:
 		return "definitive_end", 0
 	}
-	if _, inFlight := m.autoJoinInFlight[occ]; inFlight || m.isMeetingHeldByActiveOrJoining("", occ.meetingNo) {
+	if _, inFlight := m.autoJoinInFlight[occ.identity()]; inFlight || m.isMeetingHeldByActiveOrJoining("", occ.meetingNo) {
 		return "in_meeting", 0
 	}
 	hist, attended := m.meetingRecordFallback(occ)
 	if attended && (hist.Status == "active" || hist.Status == "joining") {
 		return "awaiting_recovery", 0
+	}
+	if attended && terminalHistory(hist) {
+		// Mirror it so history eviction cannot reopen the instance.
+		_ = m.updateAutoJoinRecordLocked(occ, func(l *store.AutoJoinRecord) {
+			l.DefinitiveEnd = true
+			l.Left = hist.EndReason == "manual_leave"
+			l.LastStatus = "ended"
+		})
+		return "definitive_end", 0
 	}
 	if known && rec.LastStatus != "active" {
 		// A pending entry with no request in flight survived a crash or a failed
@@ -174,14 +214,6 @@ func (m *Manager) autoJoinDecisionLocked(occ calendarOccurrence) (why string, sp
 	switch {
 	case !attended:
 		return "", 0
-	case hist.EndConfirmed || isDefinitiveEndReason(hist.EndReason):
-		// Mirror it so history eviction cannot reopen the instance.
-		_ = m.updateAutoJoinRecordLocked(occ, func(l *store.AutoJoinRecord) {
-			l.DefinitiveEnd = true
-			l.Left = hist.EndReason == "manual_leave"
-			l.LastStatus = "ended"
-		})
-		return "definitive_end", 0
 	case known && isInterruptedEndReason(hist.EndReason):
 		return "", 0
 	case rec.Attempts >= calendarAutoAttemptLimit:
@@ -189,6 +221,10 @@ func (m *Manager) autoJoinDecisionLocked(occ calendarOccurrence) (why string, sp
 	}
 	// Ambiguous end, such as an unconfirmed push from an old version: one retry.
 	return "", calendarAutoAttemptLimit - 1
+}
+
+func terminalHistory(rec store.MeetingRecord) bool {
+	return rec.EndConfirmed || isDefinitiveEndReason(rec.EndReason)
 }
 
 // meetingRecordFallback finds the attendance history for this occurrence. Rows
@@ -200,7 +236,10 @@ func (m *Manager) meetingRecordFallback(occ calendarOccurrence) (store.MeetingRe
 		return store.MeetingRecord{}, false
 	}
 	windowStart := occ.startAt.Add(-calendarLegacyWindow)
-	windowEnd := occ.startAt.Add(calendarLegacyWindow)
+	windowEnd := occ.endAt
+	if windowEnd.IsZero() {
+		windowEnd = occ.startAt.Add(calendarLegacyWindow)
+	}
 	var best store.MeetingRecord
 	found := false
 	for _, rec := range m.store.ListMeetings(occ.botID) {
@@ -221,13 +260,13 @@ func (m *Manager) meetingRecordFallback(occ calendarOccurrence) (store.MeetingRe
 			if !rec.CalendarStartAt.Equal(occ.startAt) {
 				continue
 			}
-		} else if rec.JoinedAt.Before(windowStart) || rec.JoinedAt.After(windowEnd) || closedBefore(rec, occ.startAt) {
+		} else if rec.JoinedAt.Before(windowStart) || !rec.JoinedAt.Before(windowEnd) || closedBefore(rec, occ.startAt) {
 			continue
 		}
 		if rec.Status == "active" || rec.Status == "joining" {
 			return rec, true
 		}
-		if !found || rec.JoinedAt.After(best.JoinedAt) {
+		if !found || (!terminalHistory(best) && (terminalHistory(rec) || rec.JoinedAt.After(best.JoinedAt))) {
 			best = rec
 			found = true
 		}
@@ -239,7 +278,7 @@ func (m *Manager) meetingRecordFallback(occ calendarOccurrence) (store.MeetingRe
 // meeting that finished before start. A join within the scan lead time is
 // already this occurrence, even if it closed again before the start.
 func closedBefore(rec store.MeetingRecord, start time.Time) bool {
-	return !rec.EndedAt.IsZero() && rec.EndedAt.Before(start) && rec.JoinedAt.Before(start.Add(-calendarJoinLead))
+	return !rec.EndedAt.IsZero() && !rec.EndedAt.After(start) && rec.JoinedAt.Before(start.Add(-calendarJoinLead))
 }
 
 // reserveAutoJoin serializes the eligibility check with consuming an attempt.
@@ -260,7 +299,7 @@ func (m *Manager) reserveAutoJoin(occ calendarOccurrence) (string, error) {
 	}); err != nil {
 		return "", err
 	}
-	m.autoJoinInFlight[occ] = struct{}{}
+	m.autoJoinInFlight[occ.identity()] = struct{}{}
 	return "", nil
 }
 
@@ -268,7 +307,7 @@ func (m *Manager) reserveAutoJoin(occ calendarOccurrence) (string, error) {
 func (m *Manager) releaseAutoJoin(occ calendarOccurrence) {
 	m.calendarWriteMu.Lock()
 	defer m.calendarWriteMu.Unlock()
-	delete(m.autoJoinInFlight, occ)
+	delete(m.autoJoinInFlight, occ.identity())
 }
 
 // confirmJoinFromHistory records that a join succeeded when the process stopped
@@ -307,6 +346,25 @@ func (m *Manager) markLeftIntent(occ calendarOccurrence) error {
 		rec.DefinitiveEnd = true
 		rec.LastStatus = "left"
 	})
+}
+
+// Replay the same decision if the process stopped after saving the row
+// but before updating the ledger. A manual empty room permits one auto join.
+func (m *Manager) recordCalendarEnd(rec store.MeetingRecord) {
+	if !hasCalendarIdentity(rec) {
+		return
+	}
+	occ := occurrenceFromRecord(rec)
+	var err error
+	switch {
+	case rec.EndReason == "manual_leave":
+		err = m.markLeftIntent(occ)
+	case !rec.CalendarMatched || rec.EndConfirmed:
+		err = m.markFinalEnd(occ)
+	}
+	if err != nil {
+		m.logf("feishu-bots: persist calendar end failed: %v", err)
+	}
 }
 
 // markFinalEnd runs after the watcher has committed to finalization.
