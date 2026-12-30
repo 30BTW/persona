@@ -247,6 +247,8 @@ func TestConversationTagsToolCommitsOnlyTheConfirmedProposal(t *testing.T) {
 			}
 			switch name {
 			case "group changed":
+				// No member of this conversation carries the renamed group, so the Hub-visible
+				// Profile and SessionViews are unchanged; apps re-read groups from settings_changed.
 				new(g.Trace).Edit(t, s, http.MethodPost, g.Rename, `{"from":"trip","to":"travel","expected_conversation_groups":`+groups+`}`, 200, true)
 			case "tags changed", "unchanged proposal overtaken":
 				new(g.Trace).Do(t, s, http.MethodPut, path, `{"tags":["elsewhere"]}`, 200)

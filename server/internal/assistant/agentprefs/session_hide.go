@@ -94,14 +94,17 @@ func (c *Component) retryHiddenLoad() {
 		c.hiddenWriteMu.Lock()
 		wasLoaded := c.hiddenSnap.Load() != nil
 		err := c.loadHiddenLocked(baseCtx)
-		nowLoaded := c.hiddenSnap.Load() != nil
+		loaded := c.hiddenSnap.Load()
+		hasEntries := !wasLoaded && err == nil && loaded != nil && len(*loaded) > 0
 		c.hiddenWriteMu.Unlock()
 		if err != nil {
 			c.hiddenRetryAt.Store(c.now().Add(hiddenRetryCooldown).UnixNano())
 			return
 		}
 		c.hiddenRetryAt.Store(0)
-		if !wasLoaded && nowLoaded {
+		// Before the load every row answered "not hidden". An empty store leaves that answer unchanged, so
+		// republishing would only copy the fleet again; persisted marks are what the list must show now.
+		if hasEntries {
 			c.host.UnreadChanged(true)
 		}
 	}()

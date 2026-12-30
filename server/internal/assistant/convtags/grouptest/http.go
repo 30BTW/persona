@@ -64,6 +64,20 @@ func (p *Trace) WantEvents(t *testing.T, n int, managers ...w.ManagerID) {
 	}
 }
 
+// WantEditEvents asserts the notifications of a successful mutation. The settings broadcast list is exact.
+// A request may observe zero manager.snapshot calls: an unchanged Hub-visible payload is dropped by the #49422
+// digest, or a background publish already sent the resulting payload and this request's queued snapshot was
+// coalesced. At most one snapshot may carry the request context; no-op and refusal paths still use WantEvents
+// with an exact zero count.
+func (p *Trace) WantEditEvents(t *testing.T, managers ...w.ManagerID) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.snapshots > 1 || !slices.Equal(p.managers, managers) {
+		t.Fatalf("published %d snapshots and notified %v; want at most 1 and %v", p.snapshots, p.managers, managers)
+	}
+}
+
 type ObservedHub struct{ ports.Hub }
 
 func (h ObservedHub) Snapshot(ctx context.Context, s w.Snapshot) (w.SnapshotResult, error) {
@@ -106,8 +120,9 @@ func (p *Trace) Do(t *testing.T, h http.Handler, method, path, body string, stat
 	return out
 }
 
-// Edit checks the real response as well as success publication: group changes emit
-// one snapshot and one settings event, tag changes only the snapshot, refusals neither.
+// Edit checks the real response as well as success publication: tag and placement changes emit no settings
+// broadcast, group changes one settings event, and refusals neither. Changed writes use WantEditEvents because
+// snapshot coalescing may already have published the same payload from a background goroutine.
 func (p *Trace) Edit(t *testing.T, h http.Handler, method, path, body string, status int, changed bool) {
 	t.Helper()
 	out := p.Do(t, h, method, path, body, status)
@@ -122,9 +137,9 @@ func (p *Trace) Edit(t *testing.T, h http.Handler, method, path, body string, st
 	case !changed:
 		p.WantEvents(t, 0)
 	case tags:
-		p.WantEvents(t, 1)
+		p.WantEditEvents(t)
 	default:
-		p.WantEvents(t, 1, w.AssistantID)
+		p.WantEditEvents(t, w.AssistantID)
 	}
 }
 func (p *Trace) Refusal(t *testing.T, h http.Handler, method, path, body string) {

@@ -135,6 +135,16 @@ func TestSnapshotDigestCanonical(t *testing.T) {
 	if dUsed == da {
 		t.Fatal("OpenedBy mutation did not change digest")
 	}
+
+	// Older Hubs receive the full payload: a real tag edit changes SessionView.Tags and must not be
+	// mistaken for an unchanged resend. Slim snapshots intentionally omit tags because their Hub does not read them.
+	mutTags := sampleFullSnapshot(102)
+	mutTags.Sessions[0].Tags = []string{"new-tag"}
+	dTags, _ := SnapshotDigest(mutTags)
+	dFull, _ := SnapshotDigest(sampleFullSnapshot(1))
+	if dTags == dFull {
+		t.Fatal("tag mutation did not change the full snapshot digest")
+	}
 }
 
 func TestSnapshotPublisherDedupeAndForceResync(t *testing.T) {

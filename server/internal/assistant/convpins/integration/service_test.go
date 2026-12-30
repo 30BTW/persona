@@ -166,7 +166,7 @@ func editWithEnded(t *testing.T, service http.Handler, method, path string, chan
 		t.Fatalf("%s %s = %s (want changed=%v ended=%v)", method, path, result.Body, changed, ended)
 	}
 	if changed {
-		trace.WantEvents(t, 1, w.AssistantID)
+		trace.WantEditEvents(t, w.AssistantID)
 	} else {
 		trace.WantEvents(t, 0)
 	}

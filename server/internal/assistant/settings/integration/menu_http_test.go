@@ -136,25 +136,27 @@ func TestHTTPMenuMixed(t *testing.T) {
 	g.Put(t, store, settings.ProfileKey, json.RawMessage(menuProfile))
 	s, _ := menuService(store)
 	s.Resync(t.Context()) // finish the first snapshot's unrelated migrations
-	puts := store.Puts()
+	puts := store.PutsForKey(settings.ProfileKey)
 	trace := new(g.Trace)
 	out := trace.Do(t, s, "PATCH", g.Root, `{"main_context_menu":true,"notes":"edited","expected_ui_labs":{"main_context_menu":null}}`, 200)
 	trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 1}, settings.ProfileKey)
-	trace.WantEvents(t, 1, w.AssistantID)
+	// Notes and Labs are not in the Hub Profile; settings_changed tells apps to re-read them, and the
+	// unchanged manager.snapshot may be deduplicated (#49422).
+	trace.WantEditEvents(t, w.AssistantID)
 	var reply assistant.Settings
 	if json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply.Notes == nil || *reply.Notes != "edited" || reply.Features.Labs().MainContextMenu != w.LabOn {
 		t.Fatalf("mixed reply: %s", out.Body)
 	}
 	saved := g.Read[assistant.Settings](t, store, settings.ProfileKey)
-	if store.Puts() != puts+1 || saved.Features.Labs().MainContextMenu != w.LabOn || saved.Notes == nil || *saved.Notes != "edited" || saved.MachineID != "default-machine" || saved.Launcher == "" {
-		t.Fatalf("mixed edit writes=%d menu=%v machine=%q launcher=%q", store.Puts()-puts, saved.Features.Labs().MainContextMenu, saved.MachineID, saved.Launcher)
+	if store.PutsForKey(settings.ProfileKey) != puts+1 || saved.Features.Labs().MainContextMenu != w.LabOn || saved.Notes == nil || *saved.Notes != "edited" || saved.MachineID != "default-machine" || saved.Launcher == "" {
+		t.Fatalf("mixed edit profile writes=%d menu=%v machine=%q launcher=%q", store.PutsForKey(settings.ProfileKey)-puts, saved.Features.Labs().MainContextMenu, saved.MachineID, saved.Launcher)
 	}
 	// A menu repeat cannot suppress another field, even when its edit is a reset.
 	g.Put(t, store, settings.ProfileKey, json.RawMessage(`{"main_context_menu":true,"code_projects":true,"pinned_directions_migrated":true}`))
 	trace = new(g.Trace)
 	trace.Do(t, s, "PUT", g.Root, `{"main_context_menu":true,"code_projects":null,"expected_ui_labs":{"code_projects":true}}`, 200)
 	trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 3}, settings.ProfileKey)
-	trace.WantEvents(t, 1, w.AssistantID)
+	trace.WantEditEvents(t, w.AssistantID)
 	if saved := g.Read[assistant.Settings](t, store, settings.ProfileKey); saved.Features.Labs().CodeProjects != w.LabUnset || saved.Features.Labs().MainContextMenu != w.LabOn {
 		t.Fatal("mixed edit skipped the sibling reset")
 	}

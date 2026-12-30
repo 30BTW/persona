@@ -24,8 +24,17 @@ import (
 // JSON written by a transaction and every revision the transaction advances.
 type Store struct {
 	platformtest.MemStore
-	mu   sync.Mutex
-	revs map[string]int64
+	mu     sync.Mutex
+	revs   map[string]int64
+	writes map[string]int
+}
+
+// PutsForKey counts successful commits of one setting key, including direct PutSetting calls.
+// Unlike MemStore.Puts it ignores background writes to unrelated keys (for example assistant.tasks).
+func (s *Store) PutsForKey(key string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writes[key]
 }
 
 func (s *Store) SettingWithRevision(ctx context.Context, key string, out any) (int64, bool, error) {
@@ -76,9 +85,13 @@ func (s *Store) commit(ctx context.Context, expected map[string]int64, values ma
 	if s.revs == nil {
 		s.revs = map[string]int64{}
 	}
+	if s.writes == nil {
+		s.writes = map[string]int{}
+	}
 	next := make(map[string]int64, len(values))
 	for k := range values {
 		s.revs[k]++
+		s.writes[k]++
 		next[k] = s.revs[k]
 	}
 	return next, true, nil

@@ -92,14 +92,17 @@ func (c *Component) retrySnoozeLoad() {
 		c.snoozeWriteMu.Lock()
 		wasLoaded := c.snoozeSnap.Load() != nil
 		err := c.loadSnoozesLocked(baseCtx)
-		nowLoaded := c.snoozeSnap.Load() != nil
+		loaded := c.snoozeSnap.Load()
+		hasEntries := !wasLoaded && err == nil && loaded != nil && len(*loaded) > 0
 		c.snoozeWriteMu.Unlock()
 		if err != nil {
 			c.snoozeRetryAt.Store(c.now().Add(snoozeRetryCooldown).UnixNano())
 			return
 		}
 		c.snoozeRetryAt.Store(0)
-		if !wasLoaded && nowLoaded {
+		// An empty store matches the "not snoozed" answer the unloaded read already gave; only active
+		// persisted snoozes change row decoration and need the list republished.
+		if hasEntries {
 			c.host.UnreadChanged(true)
 		}
 	}()
