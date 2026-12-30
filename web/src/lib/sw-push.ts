@@ -21,6 +21,10 @@ export interface PushMessage {
   link?: string;
   /** Inside the browser's quiet hours: shown without a sound. */
   quiet?: boolean;
+  /** Optional authoritative pending "Needs you" count when supplied by the hub. */
+  needs?: number;
+  /** Optional explicit badge count alias when supplied by the hub. */
+  badge?: number;
 }
 
 /** What the notification's click reads (sw-click.ts takes `url`); `pushed` tells the page it came by Web Push. */
@@ -36,11 +40,15 @@ export interface PushedNotification {
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+const nonNegInt = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined;
 
 /** The message out of whatever the push carried; an empty one for anything that isn't one. */
 export function readPushMessage(raw: unknown): PushMessage {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const m = raw as Record<string, unknown>;
+  const needs = nonNegInt(m.needs);
+  const badge = nonNegInt(m.badge);
   return {
     kind: str(m.kind),
     title: str(m.title),
@@ -53,6 +61,8 @@ export function readPushMessage(raw: unknown): PushMessage {
     todo_id: str(m.todo_id),
     link: str(m.link),
     quiet: m.quiet === true,
+    ...(needs !== undefined ? { needs } : {}),
+    ...(badge !== undefined ? { badge } : {}),
   };
 }
 
@@ -127,4 +137,75 @@ export function pushedNotification(raw: unknown, scope: string): PushedNotificat
       data: { url: pushUrl(m, scope), pushed: true, kind: m.kind || "alert" },
     },
   };
+}
+
+/** PWA Badging API action decided from a background Web Push payload (#49156). */
+export type PushBadgeAction =
+  | { kind: "count"; count: number }
+  | { kind: "dot" }
+  | { kind: "clear" }
+  | { kind: "none" };
+
+const DOT_PUSH_KINDS = new Set(["done", "interaction", "reply", "assistant", "alert", "call"]);
+
+/**
+ * Decides how a background Web Push should update the installed PWA's Dock/app badge while no active window holds
+ * authoritative state. Once the user opens Persona, the foreground runtime reconciles and overrides this badge.
+ */
+export function pushBadgeUpdate(raw: unknown): PushBadgeAction {
+  const m = readPushMessage(raw);
+  if (m.kind === "test") return { kind: "none" };
+  const explicitCount = m.needs ?? m.badge;
+  if (explicitCount !== undefined) {
+    if (explicitCount > 0) return { kind: "count", count: explicitCount };
+    return m.kind === "done" ? { kind: "dot" } : { kind: "clear" };
+  }
+  return m.kind && DOT_PUSH_KINDS.has(m.kind) ? { kind: "dot" } : { kind: "none" };
+}
+
+export interface WorkerBadgingNavigator {
+  setAppBadge?: (contents?: number) => Promise<void> | void;
+  clearAppBadge?: () => Promise<void> | void;
+}
+
+export interface PushBadgeClients {
+  matchAll(o: { type: "window"; includeUncontrolled: boolean }): Promise<Array<{ focused?: boolean; visibilityState?: string; url?: string }>>;
+}
+
+function isActiveAppWindow(w: { focused?: boolean; visibilityState?: string; url?: string }): boolean {
+  if (!w.focused && w.visibilityState !== "visible") return false;
+  try {
+    return !/^\/admin(\/|$)/.test(new URL(w.url ?? "/", "http://x").pathname);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Best-effort Badging API update on incoming Web Push: skipped when an active foreground app window already owns the
+ * authoritative badge or when the browser does not support Badging API in workers. Never rejects.
+ */
+export async function applyPushBadge(
+  raw: unknown,
+  nav: WorkerBadgingNavigator | undefined,
+  clients?: PushBadgeClients,
+): Promise<boolean> {
+  const action = pushBadgeUpdate(raw);
+  if (action.kind === "none" || !nav) return false;
+  if (clients) {
+    const wins = await clients.matchAll({ type: "window", includeUncontrolled: true }).catch(() => []);
+    if (wins.some(isActiveAppWindow)) return false;
+  }
+  try {
+    if (action.kind === "clear") {
+      if (typeof nav.clearAppBadge !== "function") return false;
+      await nav.clearAppBadge();
+      return true;
+    }
+    if (typeof nav.setAppBadge !== "function") return false;
+    await (action.kind === "count" ? nav.setAppBadge(action.count) : nav.setAppBadge());
+    return true;
+  } catch {
+    return false;
+  }
 }

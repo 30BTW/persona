@@ -7,7 +7,7 @@
 // lib/sw-push.ts).
 import { bounded, cachedAsset, fetchAsset, openCache } from "./lib/sw-assets";
 import { clickNotification, type ClickClients } from "./lib/sw-click";
-import { pushedNotification } from "./lib/sw-push";
+import { applyPushBadge, pushedNotification, type WorkerBadgingNavigator } from "./lib/sw-push";
 import { afterPaintIn, ASSET_CACHE, ASSET_LIMIT, assetsIn, SHELL_CACHE, SHELL_TIMEOUT_MS, strategy } from "./lib/sw-routes";
 import { dropShellIfMissingAsset, ensureKeptShell, isCacheableAsset, keepCompleteShell, onKeepShellMessage, pageFirst, restoreShellIfCached, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike } from "./lib/sw-shell";
 
@@ -30,6 +30,7 @@ interface PushEvent extends ExtendableEvent {
 }
 const worker = self as unknown as {
   location: Location;
+  navigator?: WorkerBadgingNavigator;
   registration: ServiceWorkerRegistration;
   skipWaiting(): Promise<void>;
   clients: ClickClients & { get(id: string): Promise<{ postMessage(data: string): void } | undefined>; claim(): Promise<void> };
@@ -270,5 +271,10 @@ worker.addEventListener("push", (e) => {
     raw = undefined; // not JSON: still a notification, the app's name
   }
   const n = pushedNotification(raw, worker.registration.scope);
-  e.waitUntil(worker.registration.showNotification(n.title, n.options));
+  e.waitUntil(
+    Promise.all([
+      worker.registration.showNotification(n.title, n.options),
+      applyPushBadge(raw, worker.navigator, worker.clients).catch(() => false),
+    ]),
+  );
 });

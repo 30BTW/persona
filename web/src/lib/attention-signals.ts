@@ -300,12 +300,13 @@ function recordColdSnapshot(buf: ColdBuffer | null, snap: AttentionSnapshot, now
 
 // ── the hook ─────────────────────────────────────────────
 
-/** Remove the signed-in page's native badge before it leaves. */
+/** Remove the signed-in page's native or installed-PWA badge before it leaves. */
 export function clearDesktopBadge(): void {
   try {
-    window.personaDesktop?.setBadge?.(0);
+    if (window.personaDesktop) window.personaDesktop.setBadge?.(0);
+    else void navigator.clearAppBadge?.()?.catch?.(() => {});
   } catch {
-    // A closing desktop bridge must not interrupt sign-out.
+    // A closing desktop bridge or restricted Badging API must not interrupt sign-out.
   }
 }
 
@@ -350,8 +351,8 @@ export function useAttentionSignals(label: string, pane: { mid: string; sid: str
   const interactions = useStore((s) => s.interactions);
   const pushGrading = Boolean(useStore((s) => s.pushGrading));
 
-  const latest = useRef<AttentionSnapshot>({ pane, sessions, interactions, loaded, pushGrading });
-  latest.current = { pane, sessions, interactions, loaded, pushGrading };
+  const latest = useRef<AttentionSnapshot>({ pane, needs, sessions, interactions, loaded, pushGrading });
+  latest.current = { pane, needs, sessions, interactions, loaded, pushGrading };
   const runtime = useRef<AttentionRuntime | null>(null);
   const coldBuffer = useRef<ColdBuffer | null>(null);
   const startRef = useRef<(() => void) | null>(null);
@@ -390,7 +391,7 @@ export function useAttentionSignals(label: string, pane: { mid: string; sid: str
         instance = mod.createAttentionRuntime(baseline, { sawHello, getAudioContext: readyAudioContext, hubNotify });
         instance.setPane(buf.latest.pane);
         instance.syncLoaded(buf.latest.loaded);
-        instance.update(buf.latest.sessions, buf.latest.interactions, buf.latest.loaded, buf.latest.pushGrading);
+        instance.update(buf.latest.sessions, buf.latest.interactions, buf.latest.loaded, buf.latest.pushGrading, latest.current.needs);
         instance.setPane(latest.current.pane);
       } else {
         instance = mod.createAttentionRuntime(buf ? buf.latest : latest.current, { sawHello, getAudioContext: readyAudioContext, hubNotify });
@@ -477,12 +478,12 @@ export function useAttentionSignals(label: string, pane: { mid: string; sid: str
         coldBuffer.current = null;
         return;
       }
-      const snap: AttentionSnapshot = { pane: latest.current.pane, sessions, interactions, loaded, pushGrading };
+      const snap: AttentionSnapshot = { pane: latest.current.pane, needs, sessions, interactions, loaded, pushGrading };
       coldBuffer.current = recordColdSnapshot(coldBuffer.current, snap, Date.now());
       return;
     }
-    runtime.current.update(sessions, interactions, loaded, pushGrading);
-  }, [sessions, interactions, loaded, pushGrading]);
+    runtime.current.update(sessions, interactions, loaded, pushGrading, needs);
+  }, [sessions, interactions, loaded, pushGrading, needs]);
 }
 
 /**

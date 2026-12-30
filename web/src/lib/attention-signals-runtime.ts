@@ -3,6 +3,7 @@
 // `notify` i18n namespace in client-rest is in before this module runs).
 import { moduleOn } from "../core/module-host";
 import { t } from "../i18n";
+import { isHideAgentIntroducedUnread } from "./agents-display";
 import {
   answeredTags,
   attentionSoundEnabled,
@@ -39,6 +40,7 @@ import {
   markFront,
   notificationText,
   notifyPrefs,
+  onNotifyPrefsChange,
   onSystemNotifyChange,
   otherTabInFront,
   postNotification,
@@ -49,6 +51,7 @@ import {
   wants,
 } from "./notify";
 import { agentKey } from "./pins";
+import { applyPwaBadge, computePwaBadge, hasElectronDesktopBridge, samePwaBadgeState, type PwaBadgeState } from "./pwa-badge";
 import { confirmationEnabled } from "./approval-confirmation";
 import { approvalImpact } from "./approval-impact";
 import { needsFieldValues, requiresReview } from "./quick-answers";
@@ -191,6 +194,7 @@ function notifyBatch(keys: readonly string[], names: readonly string[], more: bo
 
 export interface AttentionSnapshot {
   pane: { mid: string; sid: string } | undefined;
+  needs?: number;
   sessions: Session[];
   interactions: Interaction[];
   loaded: boolean;
@@ -211,7 +215,7 @@ export interface AttentionRuntimeOptions {
 export interface AttentionRuntime {
   setPane: (pane: { mid: string; sid: string } | undefined) => void;
   syncLoaded: (loaded: boolean) => void;
-  update: (sessions: Session[], interactions: Interaction[], loaded: boolean, pushGrading: boolean) => void;
+  update: (sessions: Session[], interactions: Interaction[], loaded: boolean, pushGrading: boolean, needs?: number) => void;
   replayHubNotify: (msg: Record<string, unknown>, at: number) => void;
   dispose: () => void;
 }
@@ -259,10 +263,17 @@ function startDesktopLifecycle(sawHello: boolean): () => void {
   return () => { offHello(); offPresence(); offNotifications(); offNotification(); };
 }
 
-function startFrontBeat(): () => void {
+function startFrontBeat(onPresence?: (becameVisible: boolean) => void): () => void {
   // Tells the other tabs whether this one is in front (notify: none of them posts then).
-  const mark = () => markFront(inFront());
-  mark();
+  let wasVisible = document.visibilityState === "visible";
+  const mark = () => {
+    const visible = document.visibilityState === "visible";
+    const becameVisible = !wasVisible && visible;
+    wasVisible = visible;
+    markFront(inFront());
+    onPresence?.(becameVisible);
+  };
+  markFront(inFront());
   const beat = setInterval(() => inFront() && markFront(true), FRONT_BEAT_MS);
   const away = () => markFront(false);
   window.addEventListener("focus", mark);
@@ -280,12 +291,11 @@ function startFrontBeat(): () => void {
 }
 
 /** Starts the background attention-signals subsystem (desktop lifecycle, SW clicks, front-tab heartbeat,
- *  session/card transitions, and hub `notify` events). Returns a controller for the thin shell hook. */
+ *  installed PWA Badging API reconciliation, session/card transitions, and hub `notify` events). Returns a controller for the thin shell hook. */
 export function createAttentionRuntime(initial: AttentionSnapshot, opts: AttentionRuntimeOptions = {}): AttentionRuntime {
   const offDesktop = startDesktopLifecycle(Boolean(opts.sawHello));
   // Allow / Deny clicked on a permission card's notification: the service worker hands it to this page (#4464)
   const offSwClicks = listenForNotificationClicks();
-  const offFront = startFrontBeat();
   const playSound = (kind: "needs" | "finished") => playOnContext(opts.getAudioContext?.(), kind);
 
   let viewing = paneKey(initial.pane);
@@ -293,7 +303,40 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
   let turns: ReadonlyMap<string, Turn> = new Map();
   const allow = rateLimiter();
   let latest = initial.sessions;
+  let latestNeeds = initial.needs;
+  let latestLoaded = initial.loaded;
+  let lastPwaBadge: PwaBadgeState | undefined;
   const timers = new Set<ReturnType<typeof setTimeout>>();
+
+  const syncPwaBadge = (force = false) => {
+    if (hasElectronDesktopBridge() || latestNeeds === undefined) return;
+    const safeNeeds = Number.isFinite(latestNeeds) && latestNeeds > 0 ? Math.floor(latestNeeds) : 0;
+    if (!latestLoaded && safeNeeds === 0) {
+      if (lastPwaBadge && lastPwaBadge.kind !== "clear") {
+        lastPwaBadge = { kind: "clear" };
+        applyPwaBadge(lastPwaBadge);
+      }
+      return;
+    }
+    const nextBadge = computePwaBadge({
+      needs: safeNeeds,
+      sessions: latest,
+      mutes: getState().mutes ?? { spaces: [], sessions: [], allowed: [] },
+      prefs: notifyPrefs(),
+      defaultManager: defaultManager(),
+      viewing: { key: viewing, focused: inFront() },
+      hideQuietUnread: isHideAgentIntroducedUnread(),
+    });
+    if (!force && samePwaBadgeState(lastPwaBadge, nextBadge)) return;
+    lastPwaBadge = nextBadge;
+    applyPwaBadge(nextBadge);
+  };
+
+  const offFront = startFrontBeat((becameVisible) => syncPwaBadge(becameVisible));
+  const offPrefs = onNotifyPrefsChange(() => syncPwaBadge());
+  // On reconnect (`hello`), reconcile the OS badge with authoritative hub state (e.g. overriding any badge set by SW while offline).
+  // Skip on Electron desktop hosts where startDesktopLifecycle owns the native Dock badge and its `onHello` hook.
+  const offBadgeHello = hasElectronDesktopBridge() ? () => {} : onHello(() => syncPwaBadge(true));
   // the card occurrence keys seen pending (undefined before the first run), the card each "Needs you" notification is about, and the
   // sessions whose "Needs you" came before any card (its first card is the same wait, CardEvent.follows)
   let cards: ReadonlyMap<string, number> | undefined = undefined;
@@ -319,8 +362,11 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
   let lastUpdateLoaded: boolean | undefined;
   let lastPushGrading: boolean | undefined;
 
-  const update = (sessions: Session[], interactions: Interaction[], loaded: boolean, pushGrading: boolean) => {
+  const update = (sessions: Session[], interactions: Interaction[], loaded: boolean, pushGrading: boolean, needs?: number) => {
     latest = sessions;
+    latestLoaded = loaded;
+    if (needs !== undefined) latestNeeds = needs;
+    syncPwaBadge();
     if (
       initialized &&
       Object.is(sessions, lastSessions) &&
@@ -497,11 +543,12 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
   const offNotify = onHubEvent("notify", (msg) => handleHubNotify(msg));
 
   syncLoaded(initial.loaded);
-  update(initial.sessions, initial.interactions, initial.loaded, initial.pushGrading);
+  update(initial.sessions, initial.interactions, initial.loaded, initial.pushGrading, initial.needs);
 
   return {
     setPane(pane) {
       viewing = paneKey(pane);
+      syncPwaBadge();
     },
     syncLoaded,
     update,
@@ -512,6 +559,8 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
       offDesktop();
       offSwClicks();
       offFront();
+      offPrefs();
+      offBadgeHello();
       offSound();
       offSystem();
       offNotify();

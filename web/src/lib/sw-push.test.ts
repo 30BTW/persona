@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { pushedNotification, pushTag, pushUrl, readPushMessage } from "./sw-push";
+import { describe, expect, it, vi } from "vitest";
+import { applyPushBadge, pushBadgeUpdate, pushedNotification, pushTag, pushUrl, readPushMessage } from "./sw-push";
 
 const scope = "https://hub.example/";
 
@@ -92,5 +92,76 @@ describe("pushedNotification (#7459)", () => {
     const n = pushedNotification({ title: "t", body: "x".repeat(2000) }, scope);
     expect(n.options.body.length).toBe(400);
     expect(n.options.body.endsWith("…")).toBe(true);
+  });
+});
+
+describe("service worker push badge updates (#49156)", () => {
+  it("maps explicit needs/badge counts and completion pushes to the right Badging API action", () => {
+    expect(pushBadgeUpdate({ kind: "interaction", needs: 3 })).toEqual({ kind: "count", count: 3 });
+    expect(pushBadgeUpdate({ kind: "interaction", badge: 2 })).toEqual({ kind: "count", count: 2 });
+    expect(pushBadgeUpdate({ kind: "interaction", needs: 4, badge: 1 })).toEqual({ kind: "count", count: 4 });
+    expect(pushBadgeUpdate({ kind: "done", needs: 0 })).toEqual({ kind: "dot" });
+    expect(pushBadgeUpdate({ kind: "done", badge: 0 })).toEqual({ kind: "dot" });
+    expect(pushBadgeUpdate({ kind: "interaction", needs: 0 })).toEqual({ kind: "clear" });
+    expect(pushBadgeUpdate({ badge: 0 })).toEqual({ kind: "clear" });
+    for (const kind of ["done", "interaction", "reply", "assistant", "alert", "call"]) {
+      expect(pushBadgeUpdate({ kind }), kind).toEqual({ kind: "dot" });
+    }
+    expect(pushBadgeUpdate({ kind: "test" })).toEqual({ kind: "none" });
+    expect(pushBadgeUpdate({ kind: "test", needs: 5 })).toEqual({ kind: "none" });
+    expect(pushBadgeUpdate(undefined)).toEqual({ kind: "none" });
+    expect(pushBadgeUpdate("not json")).toEqual({ kind: "none" });
+  });
+
+  it("updates the PWA badge while no Persona window is open or visible", async () => {
+    const setAppBadge = vi.fn(() => Promise.resolve());
+    const clearAppBadge = vi.fn(() => Promise.resolve());
+    const closedClients = { matchAll: vi.fn(async () => []) };
+
+    expect(await applyPushBadge({ kind: "interaction", needs: 2 }, { setAppBadge, clearAppBadge }, closedClients)).toBe(true);
+    expect(setAppBadge).toHaveBeenLastCalledWith(2);
+
+    expect(await applyPushBadge({ kind: "done", machine_id: "m", session_id: "s" }, { setAppBadge, clearAppBadge }, closedClients)).toBe(true);
+    expect(setAppBadge).toHaveBeenLastCalledWith();
+
+    expect(await applyPushBadge({ badge: 0 }, { setAppBadge, clearAppBadge }, closedClients)).toBe(true);
+    expect(clearAppBadge).toHaveBeenCalledOnce();
+
+    // Hidden app window or visible /admin tab still allows background push badge updates.
+    const bgClients = {
+      matchAll: vi.fn(async () => [
+        { focused: false, visibilityState: "hidden", url: "https://hub.example/" },
+        { focused: true, visibilityState: "visible", url: "https://hub.example/admin/overview" },
+      ]),
+    };
+    setAppBadge.mockClear();
+    expect(await applyPushBadge({ kind: "done" }, { setAppBadge, clearAppBadge }, bgClients)).toBe(true);
+    expect(setAppBadge).toHaveBeenCalledWith();
+  });
+
+  it("skips overwriting the badge when an active foreground Persona window owns authoritative state", async () => {
+    const setAppBadge = vi.fn(() => Promise.resolve());
+    const clearAppBadge = vi.fn(() => Promise.resolve());
+    const activeClients = {
+      matchAll: vi.fn(async () => [{ focused: true, visibilityState: "visible", url: "https://hub.example/s/m/s" }]),
+    };
+    expect(await applyPushBadge({ kind: "done" }, { setAppBadge, clearAppBadge }, activeClients)).toBe(false);
+    expect(setAppBadge).not.toHaveBeenCalled();
+    expect(clearAppBadge).not.toHaveBeenCalled();
+  });
+
+  it("falls back safely when worker Badging API is missing, throws, or rejects", async () => {
+    expect(await applyPushBadge({ kind: "done" }, undefined)).toBe(false);
+    expect(await applyPushBadge({ kind: "done" }, {})).toBe(false);
+    expect(await applyPushBadge({ kind: "test" }, { setAppBadge: vi.fn() })).toBe(false);
+    expect(await applyPushBadge({ kind: "done" }, { setAppBadge: () => Promise.reject(new Error("denied")) })).toBe(false);
+    expect(await applyPushBadge({ kind: "done" }, { setAppBadge: () => { throw new Error("boom"); } })).toBe(false);
+    expect(
+      await applyPushBadge(
+        { kind: "done" },
+        { setAppBadge: vi.fn(() => Promise.resolve()) },
+        { matchAll: () => Promise.reject(new Error("clients unavailable")) },
+      ),
+    ).toBe(true);
   });
 });

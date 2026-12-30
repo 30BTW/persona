@@ -172,6 +172,42 @@ describe("signing out without the revoke", () => {
     expect(location.href).toBe("/");
   });
 
+  it("clears the installed PWA app badge before redirecting on sign-out and ignores Badging API errors", async () => {
+    const pageAtClear: string[] = [];
+    const clearAppBadge = vi.fn(() => {
+      pageAtClear.push(location.href);
+      return Promise.resolve();
+    });
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("navigator", { userAgent: "", clearAppBadge });
+    signOutHere("dev_browser");
+    expect(clearAppBadge).toHaveBeenCalledOnce();
+    expect(pageAtClear).toEqual(["/settings"]);
+    expect(location.href).toBe("/");
+
+    // Rejected promise or synchronous throw must never block sign-out.
+    location.href = "/settings";
+    vi.stubGlobal("navigator", { userAgent: "", clearAppBadge: vi.fn(() => Promise.reject(new Error("blocked"))) });
+    expect(() => signOutHere()).not.toThrow();
+    expect(location.href).toBe("/");
+    await Promise.resolve();
+
+    location.href = "/settings";
+    vi.stubGlobal("navigator", { userAgent: "", clearAppBadge: vi.fn(() => { throw new Error("unsupported"); }) });
+    expect(() => signOutHere()).not.toThrow();
+    expect(location.href).toBe("/");
+
+    // Electron desktop hosts use personaDesktop.setBadge(0) instead of navigator.clearAppBadge().
+    location.href = "/settings";
+    const setBadge = vi.fn();
+    const pwaClear = vi.fn();
+    vi.stubGlobal("window", { personaDesktop: { setBadge } });
+    vi.stubGlobal("navigator", { userAgent: "", clearAppBadge: pwaClear });
+    signOutHere();
+    expect(setBadge).toHaveBeenCalledWith(0);
+    expect(pwaClear).not.toHaveBeenCalled();
+  });
+
   it("still resets store and redirects to sign-in when localStorage throws SecurityError or is undefined", () => {
     vi.mocked(reset).mockClear();
     vi.stubGlobal("localStorage", {

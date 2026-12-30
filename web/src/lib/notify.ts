@@ -290,6 +290,11 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
+/** Subscribes to changes in this browser's notification preferences (including muted_managers sync). */
+export function onNotifyPrefsChange(listener: () => void): () => void {
+  return subscribe(listener);
+}
+
 export function useNotifyPrefs(): NotifyPrefs {
   return useSyncExternalStore(subscribe, notifyPrefs, () => DEFAULT_PREFS);
 }
