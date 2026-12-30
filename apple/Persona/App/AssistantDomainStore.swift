@@ -149,6 +149,8 @@ final class AssistantDomainStore {
     @ObservationIgnored var pendingExtensionPlaces: ExtensionSlots.Source?
     @ObservationIgnored var directionTreeAsk = 0
     @ObservationIgnored var directionTreeLanded = 0
+    /// The tree's reads after a push or a hello, by hub and manager (`directionTreeChanged`).
+    @ObservationIgnored var directionTreeReads: [String: ReadCoalescer] = [:]
     @ObservationIgnored var assistantRetryInFlight: Task<Void, Never>?
     @ObservationIgnored var assistantNewChat = 0
     /// Each group's default manager's Persona settings, kept for when its page shows again.
@@ -169,8 +171,21 @@ final class AssistantDomainStore {
     @ObservationIgnored var lastAssistantLauncherSignature: AppModel.AssistantLauncherSignature?
     @ObservationIgnored var lastAssistantLauncherInvalidation: Date?
     @ObservationIgnored var assistantLauncherCache: [AppModel.AssistantLauncherScope: APIClient.LaunchersResponse] = [:] {
-        didSet { if assistantLauncherCache.isEmpty { assistantLauncherCachedAt = [:] } }
+        didSet {
+            if assistantLauncherCache.isEmpty {
+                assistantLauncherCachedAt = [:]
+                assistantLauncherModelCache = [:]
+                assistantLauncherModelDrops += 1
+            }
+        }
     }
+    /// Each launcher's model list for the main chat's top bar (`assistantLauncherModelOptions`), dropped with
+    /// `assistantLauncherCache`.
+    @ObservationIgnored var assistantLauncherModelCache: [AppModel.AssistantLauncherModelsKey: (at: Date, options: [AgentModelOption])] = [:]
+    /// Bumped whenever those copies are dropped: a read begun before answers from before the drop.
+    @ObservationIgnored var assistantLauncherModelDrops = 0
+    /// The read of each launcher's models under way, and the drop it began after: callers meanwhile share it.
+    @ObservationIgnored var assistantLauncherModelReads: [AppModel.AssistantLauncherModelsKey: (drops: Int, revision: Int, read: Task<[AgentModelOption], any Error>)] = [:]
     @ObservationIgnored var assistantLauncherCachedAt: [AppModel.AssistantLauncherScope: Date] = [:]
     @ObservationIgnored var assistantLauncherClock: () -> Date = Date.init
     @ObservationIgnored var assistantLauncherReads: [AppModel.AssistantLauncherScope: Int] = [:]

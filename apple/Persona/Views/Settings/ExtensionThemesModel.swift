@@ -130,9 +130,12 @@ extension APIClient {
         return try? JSON.decoder.decode(Saved.self, from: data)
     }
 
-    func refresh(api: APIClient?) async {
+    /// Reads the hub's themes; false when no answer came (offline, a failure, a newer read under way), so the caller asks
+    /// again sooner.
+    @discardableResult
+    func refresh(api: APIClient?) async -> Bool {
         await waitForHydration()
-        guard let api else { return }
+        guard let api, !Task.isCancelled else { return false }
         mutated = true
         generation += 1
         let mine = generation
@@ -142,18 +145,19 @@ extension APIClient {
             offers = []
             clearSelection()
         }
-        guard api.extensionsAPI else { offers = []; clearSelection(); return }
+        guard api.extensionsAPI else { offers = []; clearSelection(); return true }
         let fresh: [ExtensionThemeOffer]
         do { fresh = try await api.extensionThemes() }
         catch let error as APIError where error.status == 404 { fresh = [] }
-        catch { return }
-        guard generation == mine, !Task.isCancelled else { return }
+        catch { return false }
+        guard generation == mine, !Task.isCancelled else { return false }
         let valid = fresh.filter { ExtensionThemeContrast.palette($0) != nil }
         if valid != offers { offers = valid }
         if let selected {
             if let updated = valid.first(where: { $0.id == selected.id }) { apply(updated) }
             else { clearSelection() }
         }
+        return true
     }
 
     func select(_ offer: ExtensionThemeOffer) {

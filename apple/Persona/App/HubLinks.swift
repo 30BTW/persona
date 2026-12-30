@@ -537,6 +537,7 @@ extension AppModel {
         linksSuspendedPathGeneration = nil
         addressBoard.cameToFront(at: .now) // probes from now on say what they came to (#11390)
         TodoStore.shared.cameToFront() // the first conversation opening reads the task list (#41256)
+        ExtensionDeclarations.changed() // what the extensions declare is read again (#41159)
         reportGroups() // a period in front begins for Developing Persona's connection tally
         for link in links {
             link.live.suspended = false

@@ -336,11 +336,13 @@ extension APIClient {
     }
 
     @discardableResult func uninstallExtension(_ id: String, keepData: Bool = true, cascade: Bool = false, members: Bool = false) async throws -> ExtensionRemovalResult {
-        try JSON.decoder.decode(ExtensionRemovalResult.self, from: try await request("DELETE", extensionPath("/\(id)/-/"), query: [
+        let result = try JSON.decoder.decode(ExtensionRemovalResult.self, from: try await request("DELETE", extensionPath("/\(id)/-/"), query: [
             "keep_data": keepData ? "1" : "0",
             "cascade": cascade ? "1" : "",
             "members": members ? "1" : "",
         ], timeout: 60))
+        ExtensionDeclarations.changed()
+        return result
     }
 }
 

@@ -499,6 +499,9 @@ extension APIClient {
                          body: (any Encodable)? = nil, timeout: TimeInterval = 30) async throws -> HubExtensionDetail {
         let data = try await request(method, path, query: query, body: body, timeout: timeout,
                                      extraHeaders: extensionUIHeaders)
+        // A change this phone made to an extension (a switch, its settings, a secret): the copies of what the extensions
+        // declare and list are read again (#41159). The hub pushes none of these.
+        if method != "GET" { ExtensionDeclarations.changed() }
         return try JSON.decoder.decode(HubExtensionDetail.self, from: data)
     }
 

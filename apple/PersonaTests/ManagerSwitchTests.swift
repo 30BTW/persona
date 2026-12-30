@@ -182,6 +182,22 @@ struct ManagerSwitchTests {
         #expect(model.assistantByGroup[group]?.launcher == "claude", "Health and the channels have the new default's settings")
     }
 
+    /// The extensions' prompts, themes and list are kept per hub with no manager named, which follows the default: the
+    /// default moving drops those copies (#41159 review).
+    @Test func theDefaultMovingDropsTheExtensionCopies() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: #"{"machine_id":"h","launcher":"claude","cwd":"/h","conversations":[]}"#)
+        let model = try model(hub, roster: try Self.roster())
+        hub.on("GET", "/api/v1/managers", json: #"""
+        {"default":"m-2","managers":[{"id":"assistant","name":"助手","online":true,"builtin":true},
+          {"id":"m-1","name":"工作","online":true},{"id":"m-2","name":"家里","online":true,"default":true}]}
+        """#)
+        let before = ExtensionDeclarations.revision
+        await model.refreshManagerRoster("")
+        #expect(model.managerRosters[""]?.defaultID == "m-2")
+        #expect(ExtensionDeclarations.revision > before)
+    }
+
     @Test func aSettingsReadForAPageLeftDoesntSayTheyCouldntLoad() async throws {
         let saved = UserDefaults.standard.object(forKey: "assistant.current")
         defer { UserDefaults.standard.set(saved, forKey: "assistant.current") }

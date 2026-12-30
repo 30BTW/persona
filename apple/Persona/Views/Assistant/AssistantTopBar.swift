@@ -1053,13 +1053,15 @@ struct AssistantTopBar: View {
         model.toast = Toast(String(localized: "Using the default, \(defaultLauncher), from the next message"), style: .success)
     }
 
-    /// Each launcher's /model list; a failure just leaves the submenu without entries.
+    /// Each launcher's /model list, from the model's short copy (`assistantLauncherModelOptions`); a failure just leaves
+    /// the submenu without entries.
     private func loadModelOptions() async {
         let machine = model.hubRef(machineID)
-        guard let api = model.api(machine.group), !launchers.isEmpty, !Task.isCancelled else { return }
+        guard model.api(machine.group) != nil, !launchers.isEmpty, !Task.isCancelled else { return }
+        let model = model
         await withTaskGroup(of: (String, [AgentModelOption]?).self) { group in
             for l in launchers {
-                group.addTask { (l.name, try? await api.launcherModels(machine: machine.id, launcher: l.name, purpose: "assistant")) }
+                group.addTask { (l.name, try? await model.assistantLauncherModelOptions(machine, launcher: l.name)) }
             }
             // An empty answer counts too (the last typed ID forgotten); a failed one keeps what was there.
             for await (name, options) in group {

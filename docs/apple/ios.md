@@ -148,7 +148,7 @@ conversation's id) last; with `?conversation_homes=1`, `conversations` carries o
 **Expand tasks & agents in sidebar** (`SidebarConversationTreePrefs`, key `sidebar.conversationTree` on iOS)
 is **on by default** and can be turned off anytime in Settings › Appearance › Icons & Navigation (persisted locally on this device only, restoring the compact classic sidebar immediately). The app neither groups to-dos by supervisor nor works out their state: it draws the tree.
 
-- **Reading it**: `AppModel.refreshDirectionTree` into `AppModel.directionTree`, read on every hello of the hub and on the `{"type":"directions"}` event (`ServerEvent.directions`); an answer older than the last
+- **Reading it**: `AppModel.refreshDirectionTree` into `AppModel.directionTree`, read on every hello of the hub and on the `{"type":"directions"}` event (`ServerEvent.directions`; those two through `directionTreeChanged`: asks within a second of the last such read go as one read at the end of it, #41159); an answer older than the last
   one taken is dropped (a newer read that fails does not count, so it never throws away a good answer); a 404 leaves it
   nil, another failure keeps what was read. `refreshAssistant` reads it only while none is held, in its own task after
   the settings land (it runs on every page's appear; Couldn't Load Settings does not wait for the tree). Only the default manager's page reads it (the tree is the default
@@ -3962,7 +3962,9 @@ group's. With one installed manager, or a hub without a roster, nothing below sh
   hub without the route or with no answer, and then the hub's on or off; a change shows at once, and a refusal puts it back and
   says why. `AssistantNotificationsStore.lowDistractionEnabled`, the copy the Inbox's History tab goes by, starts at the hub's
   default (on), starts over at it for another hub, keeps it through a read without an answer, and a `push_grading` event
-  without `enabled` reads the switch again instead of turning it off. Tests `LowDistractionSettingsTests`,
+  without `enabled` reads the switch again instead of turning it off. The store reads the switch only while it does not know it
+  (#41159): a new hub or manager, a new connection of the hub-level socket, an event without `enabled`, a pull to refresh; an
+  event with `enabled` makes it known, and its word stands over a load already under way, whatever that load was reading. Each notifications read used to ask again. Tests `LowDistractionSettingsTests`,
   `AssistantNotificationsTests`. `docs/server/server.md` "Push grading (push urgency filtering, `hub/push_grading.go`)".
 - **Extension alerts** (#13402): the last section of Settings › Notifications, after push grading, is **Extension alerts**
   (`ExtensionAlertsModel` / `ExtensionAlertsSection.swift`): one switch per declared `notification_categories` item of every

@@ -922,6 +922,11 @@ final class AppModel {
         get { assistantDomain.directionTreeLanded }
         set { assistantDomain.directionTreeLanded = newValue }
     }
+    /// The tree's reads after a push or a hello, by hub and manager (`directionTreeChanged`).
+    var directionTreeReads: [String: ReadCoalescer] {
+        get { assistantDomain.directionTreeReads }
+        set { assistantDomain.directionTreeReads = newValue }
+    }
     var assistantRetryInFlight: Task<Void, Never>? {
         get { assistantDomain.assistantRetryInFlight }
         set { assistantDomain.assistantRetryInFlight = newValue }
@@ -1155,6 +1160,29 @@ final class AppModel {
         get { assistantDomain.assistantLauncherCache }
         set { assistantDomain.assistantLauncherCache = newValue }
     }
+    /// Each launcher's model list for the main chat's top bar (`assistantLauncherModelOptions`), dropped with
+    /// `assistantLauncherCache`.
+    var assistantLauncherModelCache: [AssistantLauncherModelsKey: (at: Date, options: [AgentModelOption])] {
+        get { assistantDomain.assistantLauncherModelCache }
+        set { assistantDomain.assistantLauncherModelCache = newValue }
+    }
+    /// Bumped whenever those copies are dropped: a read begun before answers from before the drop.
+    var assistantLauncherModelDrops: Int {
+        get { assistantDomain.assistantLauncherModelDrops }
+        set { assistantDomain.assistantLauncherModelDrops = newValue }
+    }
+    /// The read of each launcher's models under way, and the drop it began after: callers meanwhile share it.
+    var assistantLauncherModelReads: [AssistantLauncherModelsKey: (drops: Int, revision: Int, read: Task<[AgentModelOption], any Error>)] {
+        get { assistantDomain.assistantLauncherModelReads }
+        set { assistantDomain.assistantLauncherModelReads = newValue }
+    }
+    nonisolated struct AssistantLauncherModelsKey: Hashable {
+        var machine: MachineRef
+        var manager: String?
+        var launcher: String
+    }
+    /// How long the top bar uses a launcher's model list before it reads it again.
+    nonisolated static let assistantLauncherModelsFresh: TimeInterval = 120
     var assistantLauncherCachedAt: [AssistantLauncherScope: Date] {
         get { assistantDomain.assistantLauncherCachedAt }
         set { assistantDomain.assistantLauncherCachedAt = newValue }
@@ -1856,6 +1884,10 @@ final class AppModel {
         let plan = ReconnectPlan(resumed: link.live.resumed)
         // Manual mark as read (#7356): each hub's own switch, read again on every connect (another device may have flipped it)
         Task { await refreshReadSettings(group) }
+        #if os(iOS)
+        // Push grading's switch likewise: the next notifications read asks for it (#41159).
+        if group == hub?.group { AssistantNotificationsStore.shared.connected() }
+        #endif
         // A resumed socket can have missed the last total too. Reserve the read before the first replayed push.
         if link.refreshSidebarOnConnect {
             let totals = AssistantSidebarTotals()
@@ -2453,7 +2485,7 @@ final class AppModel {
             // Whether words can be looked up may have changed while the socket was down, or with this hello's features.
             if isHub { textLookup.refresh() }
             // The direction tree changes while the socket is down: read it again on every (re)connect (#4352).
-            if isHub, let hubAPI = api { Task { await refreshDirectionTree(hubAPI) } }
+            if isHub, let hubAPI = api { Task { await directionTreeChanged(hubAPI) } }
             if isHub, let link = link(group) {
                 if link.isDemo {
                     WebPublishingAvailability.shared.reset()
@@ -2482,12 +2514,20 @@ final class AppModel {
                 MeetingAttendanceDefaults.remember(hello: Set(hello.features), role: MeetingAttendees.hubDefault(self))
             }
             #endif
-            Task { await refreshInAppTunnel(group) }
+            let tunnelRead = Task { await refreshInAppTunnel(group) }
             let rosterRead = scheduleManagerRosterRefresh(group)
             // Back on the hub: an install that moved on while the connection was down shows where it is now (#3307).
             if isHub, Set(hello.features).hasExtensionFeature("operations") {
                 Task {
+                    let declared = ExtensionDeclarations.revision
                     await ExtensionOperations.shared.reload()
+                    // One that ended while the connection was down (no push for it) may have added or removed the
+                    // tunnel's extension, and the check above may have used the list from before (#41159): after it,
+                    // the tunnel is checked again on a fresh list.
+                    if ExtensionDeclarations.revision != declared {
+                        await tunnelRead.value
+                        await refreshInAppTunnel(group)
+                    }
                     await rosterRead.value
                     if managerRoster != nil, let manager = assistantManagerID {
                         await ExtensionOperations.shared.reload(manager: manager)
@@ -2721,7 +2761,7 @@ final class AppModel {
         case .directions:
             // The direction tree changed (#4352): read it again. Its answer is the default manager's alone, so another
             // manager's page keeps what GET leaders gave it (docs/assistant/managers.md "Clients").
-            if isHub, let hubAPI = api, assistantShows(nil) { Task { await refreshDirectionTree(hubAPI) } }
+            if isHub, let hubAPI = api, assistantShows(nil) { Task { await directionTreeChanged(hubAPI) } }
             if isHub, agentsHighlightsEnabled { highlightsInvalidationRevision &+= 1 }
         case .assistantPages:
             // Dashboards pages belong to the default assistant of the Hub that sent the event.
@@ -2789,8 +2829,10 @@ final class AppModel {
             // counts only for the copy of the manager that sent it.
             op.manager = pushedBy(manager)
             if isHub { ExtensionOperations.shared.received(op) }
-            // An install, upgrade or uninstall that ended may add or take away the lookup extension.
+            // An install, upgrade or uninstall that ended may add or take away the lookup extension, and changes what
+            // the extensions declare and list (#41159).
             if isHub, !op.isActive { textLookup.refresh() }
+            if !op.isActive { ExtensionDeclarations.changed() }
         case .extensionAuth(let id, let auth, let manager):
             if isHub { ExtensionAuthStore.shared.received(id, auth, manager: pushedBy(manager)) }
         case .pluginBadge(let plugin, let id, let badge, let manager):

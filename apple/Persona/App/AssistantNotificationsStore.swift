@@ -52,6 +52,12 @@ import PersonaWire
     @ObservationIgnored private var readID = 0
     @ObservationIgnored private var inFlight = false
     @ObservationIgnored private var pendingReload = false
+    /// Whether `lowDistractionEnabled` is the hub's current word (#41159): from a read, or a `push_grading` event that
+    /// named it. Each load read the switch again (361 reads a day on one phone, one per notifications read); now only
+    /// while it is not known: a new hub or manager, a new connection (`connected`), an event without the switch, a pull
+    /// to refresh. `modeAsks` counts those, so a read already under way at one does not make the switch known.
+    @ObservationIgnored private var modeKnown = false
+    @ObservationIgnored private var modeAsks = 0
 
     init(deps: AssistantDeps,
          knownTodoIDs: @escaping @MainActor () -> Set<String> = { Set(TasksStore.shared.todos.keys) },
@@ -92,6 +98,7 @@ import PersonaWire
             intercepts = []
             answered = []
             lowDistractionEnabled = true // another hub's switch: its default until it answers
+            modeMayHaveChanged()
             errorMessage = nil
             isRefreshing = false
             applyRecords()
@@ -124,6 +131,8 @@ import PersonaWire
     }
 
     func handlePushGradingChangedAndWait(enabled: Bool?) async {
+        modeMayHaveChanged()
+        if enabled != nil { modeKnown = true } // the event names the switch: nothing to read
         if let enabled, lowDistractionEnabled != enabled {
             lowDistractionEnabled = enabled
             if !enabled {
@@ -156,6 +165,21 @@ import PersonaWire
 
     func refresh() {
         Task { await load() }
+    }
+
+    /// The hub-level socket connected again: the switch may have been flipped on another device meanwhile, and the
+    /// event saying so missed. The next load reads it.
+    func connected() { modeMayHaveChanged() }
+
+    /// The person pulled to refresh: everything is read again, the switch too.
+    func reloadAll() async {
+        modeMayHaveChanged()
+        await load()
+    }
+
+    private func modeMayHaveChanged() {
+        modeKnown = false
+        modeAsks += 1
     }
 
     /// The cards still waiting, from the page (`AppModel.aggregatePendingInteractions`): left out of History. A card
@@ -209,7 +233,10 @@ import PersonaWire
         async let notificationsResult: Result<AssistantNotificationsResponse, Error> = {
             do { return .success(try await api.assistantNotifications(limit: limit)) } catch { return .failure(error) }
         }()
-        async let lnModeResult: Result<LnModeResponse, Error> = {
+        let readsMode = !modeKnown
+        let modeAsk = modeAsks
+        async let lnModeResult: Result<LnModeResponse, Error>? = {
+            guard readsMode else { return nil }
             do { return .success(try await api.pushLnMode()) } catch { return .failure(error) }
         }()
         async let historyResult: Result<[InteractionRecord], Error> = {
@@ -227,12 +254,19 @@ import PersonaWire
         }
 
         var nextLnEnabled = lowDistractionEnabled
+        // An answer to a read the switch changed under (an event, Settings) may predate the change: the value stays.
         switch modeRes {
-        case .success(let mode):
+        case .success(let mode)? where modeAsk == modeAsks:
             nextLnEnabled = mode.enabled
-        case .failure(let error):
+            modeKnown = true
+        case .failure(let error)?:
             if error is CancellationError { return }
-            if isUnsupportedHub(error) { nextLnEnabled = false }
+            if isUnsupportedHub(error), modeAsk == modeAsks {
+                nextLnEnabled = false
+                modeKnown = true
+            }
+        default:
+            break
         }
 
         var nextIntercepts: [PushIntercept] = nextLnEnabled ? intercepts : []
@@ -253,6 +287,16 @@ import PersonaWire
             }
         }
 
+        // The switch changed while this load ran (an event or Settings, during any of its reads, the intercepts' too): its
+        // word stands over this load's, and the load queued behind it (`pendingReload`) reads what that word needs.
+        if modeAsk != modeAsks {
+            if !lowDistractionEnabled {
+                nextIntercepts = []
+            } else if !nextLnEnabled {
+                nextIntercepts = intercepts
+            }
+            nextLnEnabled = lowDistractionEnabled
+        }
         lowDistractionEnabled = nextLnEnabled
         intercepts = nextIntercepts
 

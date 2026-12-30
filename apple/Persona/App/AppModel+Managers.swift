@@ -104,6 +104,9 @@ extension AppModel {
                 assistantByManager[Self.managerKey(group, old)] = held
             }
             assistantByGroup[group] = roster.flatMap { assistantByManager[Self.managerKey(group, $0.defaultID)] }
+            // The copies of what the extensions declare and list, read without a manager named, were the default's: the
+            // next reader reads the new default's (#41159 review).
+            ExtensionDeclarations.changed()
         }
         managerRosters[group] = roster
         // A pick of a manager that left the roster goes with it: back to the default, also should it come back. So does

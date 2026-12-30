@@ -115,6 +115,7 @@ import Observation
             try await ContinuousClock().sleep(until: earliestCommit)
             guard let api else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
             try await api.forgetCustomModel(machine: machine.id, launcher: launcher, model: id)
+            AppModel.shared.forgetAssistantLauncherModels() // the main chat's top bar lists it too (#41159)
             if key == k && loading {
                 // A read started before DELETE can still contain the old row.
                 requestID += 1

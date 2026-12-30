@@ -241,7 +241,8 @@ extension AppModel {
         guard let link = link(group), !link.isDemo, link.features.contains("extensions"), let on = link.live.currentConfig,
               let hub = registry.members(group).first(where: { $0.configs.contains(on) }) else { return }
         let api = link.api
-        guard let list = try? await api.plugins() else { return }
+        // A short shared copy (`ExtensionListCache`, #41159): every hello asked for the list.
+        guard let list = try? await ExtensionListCache.shared.plugins(api) else { return }
         guard let id = InAppTunnelRoute.extensionOn(list) else {
             setInAppTunnel(nil, hub: hub.id)
             return
