@@ -178,7 +178,7 @@ larkx opens the point in its manifest (`exports.extension_points`, id `outbound_
 }
 ```
 
-Omit `depends` when the sender can do its other work without larkx: it starts normally, and the registration is simply inactive until larkx is installed and enabled (and becomes inactive again when larkx is disabled or uninstalled, without restarting the sender). Write `depends` only when the extension cannot run at all without larkx; then a missing or disabled larkx puts the whole extension into `needs_setup`, and switching larkx off asks for dependents. Optional registration needs a hub build containing it (`engines.persona` `>=202612310000`); older hubs reject a contribution without `depends`, so callers targeting them must keep `depends`.
+Omit `depends` when the sender can do its other work without larkx: it starts normally, and the registration is simply inactive until larkx is installed and enabled (and becomes inactive again when larkx is disabled or uninstalled, without restarting the sender). Write `depends` only when the extension cannot run at all without larkx; then a missing or disabled larkx puts the whole extension into `needs_setup`, and switching larkx off asks for dependents. Optional registration needs a hub build containing it (`engines.persona` `>=202612301608`); older hubs reject a contribution without `depends`, so callers targeting them must keep `depends`.
 
 When larkx is not installed, the HTTP call fails. The claim loop should wait between failed attempts (for example exponential backoff capped at a minute or two) instead of polling in a tight loop; once larkx is present, the long-poll claim (`wait=25`) keeps the loop idle until an answer is offered.
 

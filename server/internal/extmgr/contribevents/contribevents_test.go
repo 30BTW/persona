@@ -312,6 +312,25 @@ func (h *realHub) setEnabled(id string, enabled bool) (int, map[string]any) {
 		fmt.Sprintf(`{"enabled":%t}`, enabled))
 }
 
+// waitStatus polls the detail endpoint until the extension's process reports want. initialize returns before the hub
+// attaches the running session, and a notification in that window is dropped with ErrNotRunning, so events must wait
+// for the running status rather than for the initialize response.
+func (h *realHub) waitStatus(t *testing.T, id, want string) {
+	t.Helper()
+	deadline := time.After(20 * time.Second)
+	for {
+		code, detail := h.call(http.MethodGet, fmt.Sprintf("/api/v1/extensions/%s/-/", id), "")
+		if code == http.StatusOK && detail["status"] == want {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("%s status did not become %q (last code=%d detail=%v)", id, want, code, detail)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 func senderManifest(id, owner string) string {
 	return fmt.Sprintf(`{"manifest_version":1,"id":%q,"name":%q,"version":"1.0.0",
 		"engines":{"extension_protocol":1},
@@ -348,6 +367,9 @@ func TestOptionalContributionEvents(t *testing.T) {
 	if len(got["sources"][0].Item) == 0 {
 		t.Fatal("exporter received an empty contribution")
 	}
+	// initialize returns before the session is registered for Notify; wait for the running status before toggling
+	// the contributor, whose change event is delivered to this exporter.
+	h.waitStatus(t, owner, "running")
 
 	// Disabling the contributor withdraws the registration and notifies the running exporter.
 	code, out := h.setEnabled("event-sender", false)
@@ -381,6 +403,7 @@ func TestOptionalContributionEvents(t *testing.T) {
 		t.Fatalf("enable exporter: %d %v", code, out)
 	}
 	exporter.waitInit(t, 1)
+	h.waitStatus(t, owner, "running")
 
 	// Uninstalling the contributor withdraws the registration and notifies the exporter, with no dependent block.
 	code, out = h.call(http.MethodDelete, "/api/v1/extensions/event-sender/-/", "")

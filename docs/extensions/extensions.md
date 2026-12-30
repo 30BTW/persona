@@ -3116,7 +3116,7 @@ CLI: `personad extension contributions <id>` (list), `personad extension contrib
 
 **Compatibility**: these three fields are new. Older hubs (before #1854) read the manifest strictly: an extension that has them fails to install, and its marketplace entry is dropped with a warning. Extensions that use them put a hub build number that includes #1854 in `engines.persona`.
 
-**Optional registrations (#50555)**: registering at another extension's point without listing that extension in `depends` requires a hub build containing this change (`engines.persona` `>=202612310000`). Older hubs reject such a manifest with `contributes "<point>": contributes to <owner>, which is not in depends`. Extensions that must run without the owner should omit `depends` and declare that build; extensions that genuinely require the owner keep `depends`, which older hubs accept and which keeps the hard-dependency behavior on every hub.
+**Optional registrations (#50555)**: registering at another extension's point without listing that extension in `depends` requires a hub build containing this change (`engines.persona` `>=202612301608`). Older hubs reject such a manifest with `contributes "<point>": contributes to <owner>, which is not in depends`. Extensions that must run without the owner should omit `depends` and declare that build; extensions that genuinely require the owner keep `depends`, which older hubs accept and which keeps the hard-dependency behavior on every hub.
 
 ### Command line
 
