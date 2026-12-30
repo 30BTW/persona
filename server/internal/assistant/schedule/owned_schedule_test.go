@@ -3,9 +3,11 @@ package schedule
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -70,6 +72,10 @@ func TestOwnedTaskLifecycleIsExactAndDisabledFirst(t *testing.T) {
 	off, ok, err := c.OwnedTask(ctx, "task-workspace", "b/dir/tenure")
 	if err != nil || !ok || off.Enabled {
 		t.Fatalf("retire did not disable: ok=%v off=%+v err=%v", ok, off, err)
+	}
+
+	if text := c.DescribeScheduleScope(ctx, "", spaceprofileadapt.DefaultScope("")); strings.Contains(text, first.ID) || !strings.Contains(text, "- (none)") {
+		t.Fatalf("retired owned task should be invisible: %s", text)
 	}
 
 	// A wrong task id must not retire the binding.

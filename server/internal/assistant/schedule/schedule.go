@@ -1705,7 +1705,7 @@ func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace strin
 	b.WriteString("Scheduled tasks (the user sees and edits them in Persona › 定时任务; permission mode is theirs to set; a launcher / model / effort is the task's own when it has one, Main chat's otherwise):\n")
 	n := 0
 	for _, t := range sc.Tasks {
-		if t.Done() || !c.scheduleSpaceVisible(ctx, callerSpace, scope, t.Space) || requestrole.Visitor(ctx) != "" && t.DMVisitor != requestrole.Visitor(ctx) {
+		if t.owned() || t.Done() || !c.scheduleSpaceVisible(ctx, callerSpace, scope, t.Space) || requestrole.Visitor(ctx) != "" && t.DMVisitor != requestrole.Visitor(ctx) {
 			continue // a visitor's tree lists its own alone
 		}
 		n++

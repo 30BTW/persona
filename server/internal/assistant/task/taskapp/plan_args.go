@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // planTaskShape is the smallest task_plan task the refusal can show: the schema's required keys.
@@ -43,13 +44,33 @@ func normalizePlanTasks(args json.RawMessage) (json.RawMessage, error) {
 	for i, entry := range entries {
 		entry = bytes.TrimSpace(entry)
 		if inner, ok := encodedJSON(entry, '{'); ok {
-			entries[i] = inner
-			continue
+			entry = inner
 		}
-		if len(entry) > 0 && entry[0] == '{' {
-			continue
+		if len(entry) == 0 || entry[0] != '{' {
+			return nil, fmt.Errorf("tasks[%d] must be an object such as %s; got %s. Nothing was planned", i, planTaskShape, jsonKind(entry))
 		}
-		return nil, fmt.Errorf("tasks[%d] must be an object such as %s; got %s. Nothing was planned", i, planTaskShape, jsonKind(entry))
+		entries[i] = entry
+		// Some MCP clients lose the array type of nested brief fields.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &fields); err != nil {
+			return nil, err
+		}
+		changed := false
+		for _, key := range []string{"done_when", "out_of_bounds"} {
+			raw := fields[key]
+			var item string
+			if len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &item) == nil && strings.TrimSpace(item) != "" {
+				fields[key] = append(append(json.RawMessage{'['}, raw...), ']')
+				changed = true
+			}
+		}
+		if changed {
+			task, err := json.Marshal(fields)
+			if err != nil {
+				return nil, err
+			}
+			entries[i] = task
+		}
 	}
 	tasks, err := json.Marshal(entries)
 	if err != nil {

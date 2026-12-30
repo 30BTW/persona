@@ -328,7 +328,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			return nil, planInvalid{err}
 		}
 		if strings.TrimSpace(task.Cwd) == "" && !task.backendWorkspace() && !s.canInferContainerWorkspace(ctx, *task) && !task.scratchWorkspace() && !task.spaceWorkspace() {
-			return nil, planInvalid{errors.New("title, prompt and cwd are required")}
+			return nil, planInvalid{errors.New("title, prompt and cwd are required (or set workspace: \"scratch\")")}
 		}
 		if p.Tasks[i].Machine != "" {
 			if err := s.resolveTaskWorkspace(ctx, &p.Tasks[i]); err != nil {

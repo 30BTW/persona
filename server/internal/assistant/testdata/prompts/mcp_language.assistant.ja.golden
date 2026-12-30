@@ -3717,7 +3717,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Main/lead,readonly,user_requested,preapproved start now; else/owner_step need 开始. Queued!=started. Edits:readonly=false. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out, no wrong reply\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Auto:main/lead,readonly,user_requested,preapproved. Else/owner_step:开始. Queued!=started. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out,no wrong reply\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3738,6 +3738,7 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 8,
+          "description": "日本語でタイトル（20文字未満）、ディレクトリとモデルの理由、読み取り専用なら目標も記入。",
           "items": {
             "type": "object",
             "required": [
@@ -3794,8 +3795,7 @@
                 }
               },
               "title": {
-                "type": "string",
-                "description": "カードに表示する日本語のタイトル（20文字未満）。"
+                "type": "string"
               },
               "context": {
                 "type": "string"
@@ -3819,8 +3819,7 @@
                 "description": "id/alias"
               },
               "machine": {
-                "type": "string",
-                "description": "omit=auto"
+                "type": "string"
               },
               "machine_policy": {
                 "type": "string",
@@ -3895,7 +3894,7 @@
               },
               "cwd": {
                 "type": "string",
-                "description": "絶対パスか ~/（Space は省略可）"
+                "description": "絶対パスか ~/ が必須（scratch/backend/container/Space を除く）"
               },
               "workspace": {
                 "type": [
@@ -4123,8 +4122,7 @@
                 ]
               },
               "why": {
-                "type": "string",
-                "description": "ディレクトリ・モデルの理由（日本語）。"
+                "type": "string"
               },
               "done_when": {
                 "type": "array",
@@ -4132,11 +4130,10 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "検証可能な完了条件（日本語）。"
+                "description": "string[] 検証可能な完了条件（日本語）。"
               },
               "goal": {
-                "type": "string",
-                "description": "得られる結果（日本語）。読み取り専用タスクは必須。"
+                "type": "string"
               },
               "out_of_bounds": {
                 "type": "array",
@@ -4250,8 +4247,7 @@
                 "type": "string"
               },
               "tier": {
-                "type": "string",
-                "description": "preset"
+                "type": "string"
               },
               "speed": {
                 "type": "string",

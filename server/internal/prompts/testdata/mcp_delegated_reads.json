@@ -1564,7 +1564,7 @@
   },
   "task_plan/en": {
     "Name": "task_plan",
-    "Description": "Main/lead,readonly,user_requested,preapproved start now; else/owner_step need 开始. Queued!=started. Edits:readonly=false. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out, no wrong reply\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Auto:main/lead,readonly,user_requested,preapproved. Else/owner_step:开始. Queued!=started. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out,no wrong reply\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "required": [
@@ -1585,6 +1585,7 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 8,
+          "description": "English title≤19,why(dir/model),goal(readonly)",
           "items": {
             "type": "object",
             "required": [
@@ -1641,8 +1642,7 @@
                 }
               },
               "title": {
-                "type": "string",
-                "description": "English \u003c20 chars"
+                "type": "string"
               },
               "context": {
                 "type": "string"
@@ -1662,8 +1662,7 @@
                 "description": "default false; no project/direction memory in prompt"
               },
               "machine": {
-                "type": "string",
-                "description": "omit=auto"
+                "type": "string"
               },
               "machine_policy": {
                 "type": "string",
@@ -1738,7 +1737,7 @@
               },
               "cwd": {
                 "type": "string",
-                "description": "abs/~/; Space opt"
+                "description": "abs/~/ req unless scratch/backend/container/Space"
               },
               "workspace": {
                 "type": [
@@ -1966,8 +1965,7 @@
                 ]
               },
               "why": {
-                "type": "string",
-                "description": "English dir/model"
+                "type": "string"
               },
               "done_when": {
                 "type": "array",
@@ -1975,11 +1973,10 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Checkable English"
+                "description": "string[] Checkable English"
               },
               "goal": {
-                "type": "string",
-                "description": "English; readonly"
+                "type": "string"
               },
               "out_of_bounds": {
                 "type": "array",
@@ -1987,7 +1984,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Prompt-only English; enforce via boundary_constraints"
+                "description": "Advice. See boundary_constraints"
               },
               "boundary_constraints": {
                 "type": "object",
@@ -2093,8 +2090,7 @@
                 "type": "string"
               },
               "tier": {
-                "type": "string",
-                "description": "preset"
+                "type": "string"
               },
               "speed": {
                 "type": "string",
@@ -2115,7 +2111,7 @@
   },
   "task_plan/ja": {
     "Name": "task_plan",
-    "Description": "Main/lead,readonly,user_requested,preapproved start now; else/owner_step need 开始. Queued!=started. Edits:readonly=false. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out, no wrong reply\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "Auto:main/lead,readonly,user_requested,preapproved. Else/owner_step:开始. Queued!=started. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out,no wrong reply\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "required": [
@@ -2136,6 +2132,7 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 8,
+          "description": "日本語でタイトル（20文字未満）、ディレクトリとモデルの理由、読み取り専用なら目標も記入。",
           "items": {
             "type": "object",
             "required": [
@@ -2192,8 +2189,7 @@
                 }
               },
               "title": {
-                "type": "string",
-                "description": "カードに表示する日本語のタイトル（20文字未満）。"
+                "type": "string"
               },
               "context": {
                 "type": "string"
@@ -2213,8 +2209,7 @@
                 "description": "default false; no project/direction memory in prompt"
               },
               "machine": {
-                "type": "string",
-                "description": "omit=auto"
+                "type": "string"
               },
               "machine_policy": {
                 "type": "string",
@@ -2289,7 +2284,7 @@
               },
               "cwd": {
                 "type": "string",
-                "description": "絶対パスか ~/（Space は省略可）"
+                "description": "絶対パスか ~/ が必須（scratch/backend/container/Space を除く）"
               },
               "workspace": {
                 "type": [
@@ -2517,8 +2512,7 @@
                 ]
               },
               "why": {
-                "type": "string",
-                "description": "ディレクトリ・モデルの理由（日本語）。"
+                "type": "string"
               },
               "done_when": {
                 "type": "array",
@@ -2526,11 +2520,10 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "検証可能な完了条件（日本語）。"
+                "description": "string[] 検証可能な完了条件（日本語）。"
               },
               "goal": {
-                "type": "string",
-                "description": "得られる結果（日本語）。読み取り専用タスクは必須。"
+                "type": "string"
               },
               "out_of_bounds": {
                 "type": "array",
@@ -2644,8 +2637,7 @@
                 "type": "string"
               },
               "tier": {
-                "type": "string",
-                "description": "preset"
+                "type": "string"
               },
               "speed": {
                 "type": "string",
@@ -2666,7 +2658,7 @@
   },
   "task_plan/zh-Hans": {
     "Name": "task_plan",
-    "Description": "Main/lead,readonly,user_requested,preapproved start now; else/owner_step need 开始. Queued!=started. Edits:readonly=false. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out, no wrong reply",
+    "Description": "Auto:main/lead,readonly,user_requested,preapproved. Else/owner_step:开始. Queued!=started. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out,no wrong reply",
     "InputSchema": {
       "type": "object",
       "required": [
@@ -2687,6 +2679,7 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 8,
+          "description": "Chinese title≤19,why(dir/model),goal(readonly)",
           "items": {
             "type": "object",
             "required": [
@@ -2743,8 +2736,7 @@
                 }
               },
               "title": {
-                "type": "string",
-                "description": "Chinese \u003c20 chars"
+                "type": "string"
               },
               "context": {
                 "type": "string"
@@ -2764,8 +2756,7 @@
                 "description": "default false; no project/direction memory in prompt"
               },
               "machine": {
-                "type": "string",
-                "description": "omit=auto"
+                "type": "string"
               },
               "machine_policy": {
                 "type": "string",
@@ -2840,7 +2831,7 @@
               },
               "cwd": {
                 "type": "string",
-                "description": "abs/~/; Space opt"
+                "description": "abs/~/ req unless scratch/backend/container/Space"
               },
               "workspace": {
                 "type": [
@@ -3068,8 +3059,7 @@
                 ]
               },
               "why": {
-                "type": "string",
-                "description": "Chinese dir/model"
+                "type": "string"
               },
               "done_when": {
                 "type": "array",
@@ -3077,11 +3067,10 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Checkable Chinese"
+                "description": "string[] Checkable Chinese"
               },
               "goal": {
-                "type": "string",
-                "description": "Chinese; readonly"
+                "type": "string"
               },
               "out_of_bounds": {
                 "type": "array",
@@ -3089,7 +3078,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Prompt-only Chinese; enforce via boundary_constraints"
+                "description": "Advice. See boundary_constraints"
               },
               "boundary_constraints": {
                 "type": "object",
@@ -3195,8 +3184,7 @@
                 "type": "string"
               },
               "tier": {
-                "type": "string",
-                "description": "preset"
+                "type": "string"
               },
               "speed": {
                 "type": "string",

@@ -362,8 +362,13 @@ func TestCleanCriterionReportsNormalizationAndErrors(t *testing.T) {
 		t.Fatalf("empty done_when err = %v", err)
 	}
 	if _, err := CleanCriterionReports([]assistantwire.CriterionReport{{Number: 3, State: "met", Evidence: "ok"}}, doneWhen); err == nil ||
-		!strings.Contains(err.Error(), "between 1 and 2") || !strings.Contains(err.Error(), "criteria[1]") {
+		!strings.Contains(err.Error(), "between 1 and 2") || !strings.Contains(err.Error(), "got 3 at criteria[0]") {
 		t.Fatalf("out-of-range err = %v", err)
+	}
+	if _, err := CleanCriterionReports([]assistantwire.CriterionReport{
+		{Number: 1, State: "pending"}, {Number: 2, State: "pending"}, {Number: 3, State: "pending"},
+	}, doneWhen); err == nil || !strings.Contains(err.Error(), "got 3 at criteria[2]") {
+		t.Fatalf("third report err = %v", err)
 	}
 	if _, err := CleanCriterionReports([]assistantwire.CriterionReport{{Number: 1, State: "met"}}, doneWhen); err == nil || !strings.Contains(err.Error(), "needs evidence") {
 		t.Fatalf("missing evidence err = %v", err)

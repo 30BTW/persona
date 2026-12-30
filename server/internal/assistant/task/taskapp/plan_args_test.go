@@ -2,6 +2,7 @@ package taskapp
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,26 @@ func TestDecodePlanTasksUnwrapsEncodedEntries(t *testing.T) {
 				t.Fatalf("decoded %+v", in)
 			}
 		})
+	}
+}
+
+func TestDecodePlanTasksBriefLists(t *testing.T) {
+	var in struct {
+		Tasks []struct {
+			DoneWhen    []string `json:"done_when"`
+			OutOfBounds []string `json:"out_of_bounds"`
+		} `json:"tasks"`
+	}
+	args := `{"tasks":[{"done_when":"Tests pass","out_of_bounds":"No push"},{"done_when":["Build","Test"],"out_of_bounds":["No edits"]}]}`
+	if err := DecodePlanTasks(json.RawMessage(args), &in); err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Tasks) != 2 || !slices.Equal(in.Tasks[0].DoneWhen, []string{"Tests pass"}) || !slices.Equal(in.Tasks[0].OutOfBounds, []string{"No push"}) ||
+		!slices.Equal(in.Tasks[1].DoneWhen, []string{"Build", "Test"}) || !slices.Equal(in.Tasks[1].OutOfBounds, []string{"No edits"}) {
+		t.Fatalf("decoded %+v", in)
+	}
+	if err := DecodePlanTasks(json.RawMessage(`{"tasks":[{"done_when":" "}]}`), &in); err == nil {
+		t.Fatal("accepted a blank criterion")
 	}
 }
 
