@@ -6,13 +6,27 @@ import { describe, expect, it, vi } from "vitest";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
+// Auto-discover every Settings v2 page file so newly added v2 settings rows cannot silently drop out of search.
+const SETTINGS_V2_EXCLUDED = new Set([
+  "AssistantMigrationWizard.tsx", // modal wizard steps inside the move-assistant flow (entry row is indexed in AssistantPage)
+]);
+const SETTINGS_V2_PAGES = (readdirSync(new URL("../settings-v2/", import.meta.url)) as string[])
+  .filter((file) => file.endsWith(".tsx") && !file.includes(".test.") && !SETTINGS_V2_EXCLUDED.has(file))
+  .sort()
+  .map((file) => `../settings-v2/${file}`);
+
 // The pages the search covers, by the files that draw their rows. Lists of things (connectors, channels, extensions,
 // assistants, purposes, profiles) are named by what is in them, not by fixed labels, and are left out.
 const PAGES = [
-  "../settings-v2/GeneralPage.tsx",
+  ...SETTINGS_V2_PAGES,
   "./About.tsx",
+  "./AgentsDisplayRow.tsx",
+  "./CollabSettingsRows.tsx",
+  "./DesktopIslandSettings.tsx",
+  "./DevModeSettings.tsx",
   "./Devices.tsx",
   "./LocalApprovalSettings.tsx",
+  "./LowDistractionSettings.tsx",
   "./ModelProviders.tsx",
   "./LookSettings.tsx",
   "./LanguageRow.tsx",
@@ -21,10 +35,17 @@ const PAGES = [
   "./AgentOpenSetting.tsx",
   "./AgentDefaultViewSetting.tsx",
   "./TerminalModeSetting.tsx",
-  "../settings-v2/AppearancePagesCard.tsx",
   "./AssistantSettings.tsx",
   "./AssistantTimezone.tsx",
+  "./OrchestrationPolicyControl.tsx",
+  "./PreferenceScopeControls.tsx",
   "./PromptSlimSwitches.tsx",
+  "./RepoMirrorSettings.tsx",
+  "./SupervisionDigestRows.tsx",
+  "./UnreadQuietSettings.tsx",
+  "./UrgentCallRingSettings.tsx",
+  "./UsageSettingsRow.tsx",
+  "./WatchStallSettings.tsx",
   "./WorkspaceCleanupRetention.tsx",
   "./InboxTwinSettings.tsx",
   "./AgentAutoNaming.tsx",
@@ -51,6 +72,14 @@ const NOT_SETTINGS: Record<string, string> = {
   "settings-notifications.load_failed": "the row that says the page could not be read, with its retry",
   "settings-assistantsettings.cache_keepalive": "a recovery row mounted only while a persisted cache keepalive value differs from the Hub default",
   "settings-assistantsettings.work_guide": "a recovery row mounted only while the persisted work_guide value differs from the Hub default",
+  "settings-agent-approval-routing.unknown": "fallback row label for an unknown agent routing rule",
+  "settings-assistantsettings.task_workspace_moved_label": "cross-reference link to the Task Workspace capability module (indexed under task_workspace_module_title)",
+  "settings-assistantsettings.task_workspace_enable_label": "cross-reference link to enable the Task Workspace capability module (indexed under task_workspace_module_title)",
+  "settings-messages.sources_loading": "transient loading row inside the Messages sources card",
+  "settings-messages.sources_load_failed_title": "transient error row inside the Messages sources card",
+  "settings-messages.sources_empty": "empty-state row inside the Messages sources card",
+  "settings-messages.source_read_only": "dynamic per-source permission row inside the Messages sources card",
+  "settings-messages.source_interactive": "dynamic per-source permission row inside the Messages sources card",
 };
 
 /** From `from` (just after an opening "{" or after "<Row"), the index of the "}" or ">" that closes it, past nested braces and strings. */
@@ -106,8 +135,9 @@ async function inLanguage(lang: string) {
   const { initI18n, t } = await import("../../i18n");
   await initI18n(lang);
   const { SEARCH_INDEX, searchSettings } = await import("./search");
+  const { V2_EXTRA_SEARCH, searchV2Settings } = await import("../settings-v2/registry");
   const { registerModule, resetModulesForTest } = await import("../../core/module-host");
-  return { lang, t, SEARCH_INDEX, searchSettings, registerModule, resetModulesForTest };
+  return { lang, t, SEARCH_INDEX, V2_EXTRA_SEARCH, searchSettings, searchV2Settings, registerModule, resetModulesForTest };
 }
 const languages: Awaited<ReturnType<typeof inLanguage>>[] = [];
 // resetModules changes the registry: constructing these fixtures concurrently would mix their catalogs.
@@ -121,6 +151,7 @@ it.each(languages)("finds the ongoing Health conversation in $lang", ({ searchSe
 
 const { SHORTCUTS } = await import("../../lib/shortcuts");
 const { LOCAL_SHORTCUTS } = await import("../../lib/shortcuts-edit");
+const { MEMORY_QUALITY_KEYS } = await import("../../lib/memory-quality");
 const terminalLocalOutputAnchor = "configuration-terminal-local-output-local_output";
 // PromptSlimRows draws one row per field of PROMPT_SLIM_FIELDS, anchored from its own table. Each field's anchors are read
 // from what it draws with only that switch reported, not listed here: a hand list here missed new switches (#30661, #30660).
@@ -171,8 +202,14 @@ describe("the settings search's index", () => {
     expect(labels.length).toBeGreaterThan(60);
   });
 
-  it.each(languages)("has every fixed row label of the pages it covers in $lang", ({ t, SEARCH_INDEX }) => {
-    const words = new Set(SEARCH_INDEX.flatMap((g) => [...g.group.split(/ › | \/ /), ...(g.hint?.split(" / ") ?? [])]));
+  it.each(languages)("has every fixed row label of the pages it covers in $lang", ({ t, SEARCH_INDEX, V2_EXTRA_SEARCH }) => {
+    const words = new Set([
+      ...SEARCH_INDEX.flatMap((g) => [...g.group.split(/ › | \/ /), ...(g.hint?.split(" / ") ?? [])]),
+      ...V2_EXTRA_SEARCH.flatMap((entry) => [
+        t(entry.labelKey),
+        ...(entry.extraKeywordKeys?.map((key) => t(key)) ?? []),
+      ]),
+    ]);
     const missing = labels.filter((k) => !words.has(t(k)));
     expect(missing).toEqual([]);
   });
@@ -435,9 +472,9 @@ describe("the settings search's index", () => {
       ["supervision_triage", "supervision-triage"], ["delivery_gate", "delivery-gate"],
       ["orchestration_policy", "orchestration-policy"], ["claude_interactive", "claude-interactive"],
     ]) {
-      expect(searchSettings(t(`settings-assistantsettings.${key}`)).groups).toEqual([
+      expect(searchSettings(t(`settings-assistantsettings.${key}`)).groups[0]).toEqual(
         expect.objectContaining({ tab: "persona", anchor }),
-      ]);
+      );
     }
   });
 
@@ -478,6 +515,7 @@ describe("the settings search's index", () => {
       [/^triage-(.+)$/, 'anchor={`triage-${field.replaceAll("_", "-")}`}', (name) => triageFields.some((f) => f.replaceAll("_", "-") === name)],
       [/^coding-agent-permission$/, "anchor={CODING_AGENT_PERMISSION_ANCHOR}", () => true],
       [/^coding-agent-role-permissions$/, "anchor={ROLE_PERMISSIONS_ANCHOR}", () => true],
+      [/^memory-quality-(.+)$/, 'anchor={`memory-quality-${key.replaceAll("_", "-")}`}', (name) => MEMORY_QUALITY_KEYS.some((k) => k.replaceAll("_", "-") === name)],
       // Labs' anchored(group, child) draws its first argument as the card's data-settings-group.
       [/^(.+-lab)$/, "data-settings-group={group}", (group) => sources.includes(`anchored("${group}",`)],
       [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => `configuration-${id}` === terminalLocalOutputAnchor || id === "sidebar-keep-place-keep_place" || /^channel-routing-feishu-(thread_(mode|idle_hours)|private_policy|group_policy)$/.test(id) || id === "assistant-main-context-menu-main_context_menu" || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights" || id === "kb-topic-tree-topic_tree"],
@@ -491,5 +529,91 @@ describe("the settings search's index", () => {
     expect(SEARCH_INDEX.filter((g) => g.anchor ? !drawn(g.anchor) : !g.sub).map((g) => g.anchor)).toEqual([]);
     const keys = SEARCH_INDEX.map((g) => `${g.tab}/${g.anchor}/${g.group}`);
     expect(keys.length).toBe(new Set(keys).size);
+  });
+
+  it.each(languages)("finds newly audited Settings v2 rows including Show Agents in navigation in $lang", ({ t, searchSettings, searchV2Settings }) => {
+    const cases: [string, string, string][] = [
+      ["settings-agents.sidebar_agents_always_show", "agents", "sidebar-agents-always-show"],
+      ["settings-agents.sidebar_terminals", "agents", "sidebar-terminals"],
+      ["settings-agents.sidebar_shell", "agents", "sidebar-shell"],
+      ["settings.put_in_terminal", "agents", "put-in-terminal"],
+      ["terminal-full.mode_group", "agents", "terminal-mode"],
+      ["ui-look.tone", "appearance", "tone"],
+      ["ui-look.glass_translucency", "appearance", "glass-translucency"],
+      ["ui-look.sidebar_conversation_tree", "appearance", "sidebar-conversation-tree"],
+      ["settings-ui-layout.item_msg_react", "appearance", "message-reactions"],
+      ["settings-devmode.title", "general", "developing-persona"],
+      ["settings-notifications.island", "notifications", "notify-island"],
+      ["push-intercepts.held_entry", "notifications", "held-pushes"],
+      ["settings-messages.coding_mix_label", "notifications", "messages-mix-coding"],
+      ["settings-memory-quality.title", "memory", "memory-quality"],
+      ["settings-assistantsettings.approval_inline_preview", "safety", "approval-inline-preview"],
+      ["settings-repositories.mirror_defaults_mode", "repositories", "repository-mirror-default-mode"],
+      ["settings-assistantsettings.migration_entry", "assistant", "runs-on-move"],
+      ["settings-knowledgetopics.open_map", "knowledge", "knowledge-map"],
+      ["settings-v2.devices_local_appearance", "devices", "device-local-appearance"],
+    ];
+    for (const [key, category, anchor] of cases) {
+      const label = t(key);
+      expect(searchSettings(label).groups, `${key} in searchSettings`).toContainEqual(expect.objectContaining({ anchor }));
+      expect(searchV2Settings(label).items, `${key} in searchV2Settings`).toContainEqual(expect.objectContaining({ category, anchor }));
+    }
+  });
+
+  it("supports multi-word tokenized, cross-field, and hint search with exact title ranking first", () => {
+    // Chinese multi-word & mixed-language queries
+    expect(chinese.searchV2Settings("在导航中显示 Agents").items[0]).toEqual(
+      expect.objectContaining({ category: "agents", anchor: "sidebar-agents-always-show" }),
+    );
+    expect(chinese.searchV2Settings("导航 agents").items).toContainEqual(
+      expect.objectContaining({ category: "agents", anchor: "sidebar-agents-always-show" }),
+    );
+    expect(chinese.searchV2Settings("侧栏 终端").items.map((item) => item.anchor)).toEqual(
+      expect.arrayContaining(["sidebar-shell"]),
+    );
+    // Cross-field query combining category name + row hint/title
+    expect(chinese.searchV2Settings("通用 动效").items).toContainEqual(
+      expect.objectContaining({ category: "general", anchor: "reply-motion" }),
+    );
+    expect(chinese.searchV2Settings("外观 磨砂玻璃").items).toContainEqual(
+      expect.objectContaining({ category: "appearance", anchor: "surface-style" }),
+    );
+    // English multi-word & hint search
+    expect(english.searchV2Settings("sidebar agents").items).toContainEqual(
+      expect.objectContaining({ category: "agents", anchor: "sidebar-agents-always-show" }),
+    );
+    expect(english.searchV2Settings("terminal sidebar").items).toContainEqual(
+      expect.objectContaining({ category: "agents", anchor: "sidebar-shell" }),
+    );
+    // Exact title match ranks ahead of a hint-only match
+    const exactTitle = english.t("settings-agents.sidebar_agents_always_show");
+    expect(english.searchV2Settings(exactTitle).items[0]).toEqual(
+      expect.objectContaining({ anchor: "sidebar-agents-always-show" }),
+    );
+  });
+
+  it("refreshes the settings search index immediately when language changes dynamically", async () => {
+    vi.resetModules();
+    const { initI18n, t } = await import("../../i18n");
+    const { searchSettings } = await import("./search");
+    const { searchV2Settings } = await import("../settings-v2/registry");
+
+    await initI18n("en");
+    const enLabel = t("settings-agents.sidebar_agents_always_show");
+    expect(searchSettings(enLabel).groups).toContainEqual(expect.objectContaining({ anchor: "sidebar-agents-always-show" }));
+    expect(searchV2Settings(enLabel).items).toContainEqual(expect.objectContaining({ category: "agents", anchor: "sidebar-agents-always-show" }));
+
+    // Switch to zh-Hans without resetting modules — index must refresh live.
+    await initI18n("zh-Hans");
+    const zhLabel = t("settings-agents.sidebar_agents_always_show");
+    expect(zhLabel).not.toBe(enLabel);
+    expect(searchSettings(zhLabel).groups).toContainEqual(expect.objectContaining({ anchor: "sidebar-agents-always-show" }));
+    expect(searchV2Settings(zhLabel).items).toContainEqual(expect.objectContaining({ category: "agents", anchor: "sidebar-agents-always-show" }));
+
+    // Switch to ja without resetting modules.
+    await initI18n("ja");
+    const jaLabel = t("settings-agents.sidebar_agents_always_show");
+    expect(searchSettings(jaLabel).groups).toContainEqual(expect.objectContaining({ anchor: "sidebar-agents-always-show" }));
+    expect(searchV2Settings(jaLabel).items).toContainEqual(expect.objectContaining({ category: "agents", anchor: "sidebar-agents-always-show" }));
   });
 });

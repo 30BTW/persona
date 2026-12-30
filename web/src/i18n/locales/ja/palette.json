@@ -53,5 +53,14 @@
   "save_search": "検索を保存",
   "saved_searches_failed": "検索ツールを読み込めませんでした。",
   "saved_searches_retry": "再試行",
-  "open_split_stage": "分割ステージを開く"
+  "open_split_stage": "分割ステージを開く",
+  "group_settings": "設定",
+  "group_commands": "コマンド",
+  "setting_on": "オン",
+  "setting_off": "オフ",
+  "toggle_setting": "切り替え",
+  "cycle_setting": "切り替え",
+  "open_in_settings": "設定で開く",
+  "setting_updated": "{title}：{value}",
+  "show_more_settings": "一致する設定をすべて表示（{count} 件）"
 }

@@ -59,7 +59,9 @@ import { useSavedSearches, type SavedSearchPanel } from "../../palette/SavedSear
 
 const aiSearchParts = onDemand(() => import("../../palette/AiSearchSection"));
 const extensionDiscoverParts = onDemand(() => import("../../palette/ExtensionDiscoverSection"));
+const settingsSearchParts = onDemand(() => import("../../palette/SettingsSection").then((m) => m.loadSettingsSection()));
 import type { ExtensionOfferRow } from "../../palette/ExtensionDiscoverSection";
+import type { SettingRow, SettingsMoreRow } from "../../palette/SettingsSection";
 import type { OfferNavigationTarget, TaskOffer } from "../../../lib/extension-discover";
 import type { SavedAgentSearch } from "../../../lib/saved-agent-searches";
 import { runtimeSearchKey, useRuntimeSearch } from "../../palette/RuntimeSearch";
@@ -93,6 +95,8 @@ type Row =
   | { kind: "place"; key: string; hit: PlaceHit }
   | { kind: "command"; key: string; cmd: PaletteCommand }
   | { kind: "saved"; key: string; item: SavedAgentSearch }
+  | SettingRow
+  | SettingsMoreRow
   | ExtensionOfferRow
   | FileRow;
 
@@ -293,6 +297,10 @@ export interface PaletteProps {
   onFilterAgentList?: (query: string) => void;
   /** Controlled visibility of "Filter Agents list"; defaults to shown. */
   showAgentsFilter?: boolean;
+  /** Controlled visibility of inline Settings search & quick toggles in jump mode; defaults to on outside controlledScope. */
+  showSettingsSearch?: boolean;
+  /** Controlled callback when opening a setting row in Settings (path with `?tab=...#anchor`), replacing `navigate(path)`. */
+  onNavigateSetting?: (path: string) => void;
   /** Controlled notification callback replacing `toast(message)`. */
   onNotify?: (message: string) => void;
   /** Set `false` to disable browser-history `useCloseOnBack` on narrow screens. */
@@ -633,6 +641,8 @@ function PaletteView({
   resolveInboxRoute,
   onFilterAgentList,
   showAgentsFilter,
+  showSettingsSearch,
+  onNavigateSetting,
   onNotify,
   closeOnBack = true,
 }: PaletteViewProps) {
@@ -709,6 +719,10 @@ function PaletteView({
   const [box, setBox] = useState<{ top: number; height: number } | null>(null);
   const formatHref = resolveHref ?? (onNavigate ? JSON.stringify : href);
   const go = onNavigate ?? navigate;
+  const goSetting = (path: string) => {
+    if (onNavigateSetting) onNavigateSetting(path);
+    else navigate(path);
+  };
   const conversationRouteFor = useCallback(
     (s: Session, at?: string) => (resolveConversationRoute ? resolveConversationRoute(s, at) : conversationPage(s.session_id, s.machine_id, s.manager, at)),
     [resolveConversationRoute],
@@ -813,6 +827,55 @@ function PaletteView({
   const discoverOn = open && !managing && mode === "jump" && !operators && text.trim().length > 0 && (Boolean(controlledDiscoverExtensions) || !controlledScope);
   const extDiscoverMod = extensionDiscoverParts.useModule(discoverOn);
   const [extensionRows, setExtensionRows] = useState<ExtensionOfferRow[]>([]);
+  const settingsSearchOn = open && !managing && mode === "jump" && !operators && text.trim().length > 0 && (showSettingsSearch ?? !controlledScope);
+  const settingsMod = settingsSearchParts.useModule(settingsSearchOn);
+  const [settingsRev, setSettingsRev] = useState(0);
+  const [settingsExpandedFor, setSettingsExpandedFor] = useState("");
+  useEffect(() => {
+    if (!open) setSettingsExpandedFor("");
+  }, [open]);
+
+  const jumpCommandsAllowed = !controlledScope || controlledCommands !== undefined || controlledContextCommands !== undefined || isCommandAvailable !== undefined;
+  const jumpCommandsOn = open && !managing && mode === "jump" && !operators && text.trim().length > 0 && jumpCommandsAllowed;
+  const jumpCommandRows = useMemo((): (Extract<Row, { kind: "command" }> & { score: number })[] => {
+    if (!jumpCommandsOn || !settingsMod) return [];
+    const run = (id: string, digit?: number) => {
+      const ok = onRunCommand ? onRunCommand(id, digit) !== false : runShortcut(id, { digit });
+      if (!ok) notify(t("palette.command_unavailable"));
+    };
+    const can = isCommandAvailable ?? defaultAvailable;
+    const available = (id: string) => (id !== "open-terminal" || homeOn) && can(id);
+    return settingsMod.queryJumpCommandHits(text, {
+      controlledCommands,
+      controlledContextCommands,
+      route,
+      pane,
+      bindings,
+      available,
+      run,
+      machines,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `route` is parsed anew each render; its path says it all
+  }, [jumpCommandsOn, settingsMod, text, controlledCommands, controlledContextCommands, isCommandAvailable, onRunCommand, bindings, machines, homeOn, pane?.mid, pane?.sid, formatHref(route), nodeCommandsToken, notify]);
+
+  const settingGroup = useMemo((): ((SettingRow | SettingsMoreRow) & { score: number })[] => {
+    void settingsRev;
+    if (!settingsSearchOn || !settingsMod) return [];
+    const found = settingsMod.searchPaletteSettings(text, {
+      features,
+      assistant,
+      manager,
+      controlledScope,
+      hasInboxSources: features.includes("inbox_sources"),
+      hasWebShells: false,
+      expandAll: settingsExpandedFor === text.trim(),
+    });
+    if (found.rows.length === 0) return [];
+    if (!found.truncated) return found.rows;
+    const tailScore = found.rows[found.rows.length - 1]!.score;
+    return [...found.rows, { kind: "settings-more", key: "settings:more", totalCount: found.totalCount, score: tailScore }];
+  }, [settingsSearchOn, settingsMod, text, features, assistant, manager, controlledScope, settingsExpandedFor, settingsRev]);
+
   const hits = useMemo((): Row[] => {
     if (mode !== "jump") return EMPTY_ROWS;
     const query = text.toLowerCase();
@@ -869,8 +932,8 @@ function PaletteView({
     // Loaded runtime pages stay reachable; unrelated local groups retain their existing cap.
     let others = 0;
     const window = all.filter((row) => remoteKeys.has(row.key) || others++ < 40);
-    return [...recentRows, ...savedRows, ...orderGroups<Row & { score: number }>([window, mail, goRows]).flat()];
-  }, [mode, text, operators, agentSearch, homeOn, sessions, assistant, machines, pins, interactions, machinePanes, inboxItems, places, recentChats, answer, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, revision, preferTab, isDeleted, conversationRouteFor]);
+    return [...recentRows, ...savedRows, ...orderGroups<Row & { score: number }>([window, mail, goRows, settingGroup, jumpCommandRows]).flat()];
+  }, [mode, text, operators, agentSearch, homeOn, sessions, assistant, machines, pins, interactions, machinePanes, inboxItems, places, recentChats, answer, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, revision, preferTab, isDeleted, conversationRouteFor, settingGroup, jumpCommandRows]);
 
   // command mode: what other modules offer for here, then the registered commands with their shortcuts
   const commands = useMemo((): Row[] => {
@@ -1033,9 +1096,25 @@ function PaletteView({
     return <saved.module.SavedSearchesDialog key={saved.scope} model={saved.model} initialQuery={managing.initialQuery} onReturn={() => finish(managing.returnQuery)} onApply={finish} />;
   }
   if (!exit.mounted) return null;
-  const pick = (r: Row) => {
+  const pick = (r: Row, e?: { metaKey?: boolean; ctrlKey?: boolean; target?: EventTarget | null }) => {
     if (!currentScope() || (r.kind === "session" && isDeleted(r.hit.s.machine_id, r.hit.s.session_id))) return;
     if (r.kind === "saved") { setQ(r.item.query); input.current?.focus({ preventScroll: true }); return; }
+    if (r.kind === "settings-more") { setSettingsExpandedFor(text.trim()); input.current?.focus({ preventScroll: true }); return; }
+    if (r.kind === "setting") {
+      const openSettingsTarget = Boolean(
+        e && (e.metaKey || e.ctrlKey || (e.target instanceof Element && e.target.closest("[data-open-in-settings]"))),
+      );
+      if (r.quick && !openSettingsTarget) {
+        const updated = r.quick.toggle();
+        setSettingsRev((v) => v + 1);
+        notify(t("palette.setting_updated", { title: r.title, value: updated.valueLabel }));
+        input.current?.focus({ preventScroll: true });
+        return;
+      }
+      onClose();
+      goSetting(r.to);
+      return;
+    }
     onClose();
     if (r.kind === "command") r.cmd.run();
     else if (r.kind === "extension") extDiscoverMod?.openOfferTarget(r.offer, manager, onNavigate, onOpenExtension);
@@ -1126,6 +1205,9 @@ function PaletteView({
                 if (row?.kind === "file" && (e.metaKey || e.ctrlKey)) {
                   onClose();
                   void copyFile(row);
+                } else if (row?.kind === "setting" && row.quick && (e.metaKey || e.ctrlKey)) {
+                  onClose();
+                  goSetting(row.to);
                 } else if (row) pick(row);
               }
             }}
@@ -1264,21 +1346,40 @@ function PaletteView({
                 ),
               };
             }
-            const h = r.hit;
-            const st = activityOf(h.s);
-            const isMain = Boolean(h.assistant && h.s.session_id === assistant?.main && h.s.machine_id === assistant.machine_id);
+            const isSetting = r.kind === "setting" || r.kind === "settings-more";
+            const settingHeading =
+              r.kind === "setting" && prev !== "setting" && prev !== "settings-more" && settingsMod
+                ? <settingsMod.SettingsHeading />
+                : null;
+            const settingAttrs =
+              r.kind === "setting"
+                ? { "data-setting-anchor": r.anchor, "data-setting-quick": r.quick?.kind }
+                : r.kind === "settings-more"
+                  ? { "data-settings-show-more": "" }
+                  : undefined;
+            const h = r.kind === "session" ? r.hit : null;
+            const st = h ? activityOf(h.s) : "idle";
+            const isMain = Boolean(h && h.assistant && h.s.session_id === assistant?.main && h.s.machine_id === assistant.machine_id);
             // a Persona chat says what was said last (its folder is the assistant's own, the same for every chat); an Agent
             // where it runs
-            const cli = h.assistant ? "" : sessionTitleDetail(h.s, preferTab);
-            const tab = sessionDisplayTab(h.s, preferTab) ? "" : tabLabel(h.s);
-            const meta = h.assistant
-              ? [isSwitchedMachine(h.s, assistant?.machine_id) ? machineWithHub(executionMachineId(h.s), machines as Machine[]) : "", plainMarkdown(h.s.last_text) || "Persona"].filter(Boolean).join(" · ")
-              : [cli, [machineWithHub(h.s.machine_id, machines as Machine[]), spaceLabel(h.s), tab].filter(Boolean).join(" › "), shortPath(h.s.cwd)].filter(Boolean).join(" · ");
+            const cli = !h || h.assistant ? "" : sessionTitleDetail(h.s, preferTab);
+            const tab = !h || sessionDisplayTab(h.s, preferTab) ? "" : tabLabel(h.s);
+            const meta = !h
+              ? ""
+              : h.assistant
+                ? [isSwitchedMachine(h.s, assistant?.machine_id) ? machineWithHub(executionMachineId(h.s), machines as Machine[]) : "", plainMarkdown(h.s.last_text) || "Persona"].filter(Boolean).join(" · ")
+                : [cli, [machineWithHub(h.s.machine_id, machines as Machine[]), spaceLabel(h.s), tab].filter(Boolean).join(" › "), shortPath(h.s.cwd)].filter(Boolean).join(" · ");
             return {
-              key: h.key,
-              heading: sessionsHeading,
+              key: isSetting ? r.key : h!.key,
+              heading: isSetting ? settingHeading : sessionsHeading,
               row: (
-              <button ref={ref} type="button" {...option} onMouseMove={() => setActive(i)} onClick={() => pick(r)} className={rowClass}>
+              <button ref={ref} type="button" {...option} {...settingAttrs} onMouseMove={() => setActive(i)} onClick={(e) => pick(r, e)} className={rowClass}>
+                {r.kind === "setting" ? (
+                  settingsMod ? <settingsMod.SettingRowBody row={r} /> : null
+                ) : r.kind === "settings-more" ? (
+                  settingsMod ? <settingsMod.SettingsMoreRowBody row={r} /> : null
+                ) : h && (
+                <>
                 {!h.assistant && <SessionMark s={h.s} size={14} />}
                 <span className="flex size-5 shrink-0 items-center justify-center">{h.assistant ? <Icon name={isMain ? "home" : "spark"} size={14} className="text-ink-3" /> : <StatusMark state={st} />}</span>
                 <span className="min-w-0 flex-1">
@@ -1304,6 +1405,8 @@ function PaletteView({
                   )}
                 </span>
                 {st === "offline" || h.assistant ? <When at={h.s.updated_at} className={ROW_END} /> : <span className={ROW_END}>{STATE_LABEL[st]}</span>}
+                </>
+                )}
               </button>
               ),
             };
@@ -1332,8 +1435,21 @@ function PaletteView({
             <Kbd>↓</Kbd> {t("palette.select")}
           </span>
           <span className="flex items-center gap-1">
-            <Kbd>↵</Kbd> {command ? t("palette.run") : t("palette.open")}
+            <Kbd>↵</Kbd>{" "}
+            {command || shown[active]?.kind === "command"
+              ? t("palette.run")
+              : shown[active]?.kind === "setting" && shown[active].quick
+                ? shown[active].quick.kind === "toggle"
+                  ? t("palette.toggle_setting")
+                  : t("palette.cycle_setting")
+                : t("palette.open")}
           </span>
+          {shown[active]?.kind === "setting" && shown[active].quick && (
+            <span className="flex items-center gap-1">
+              <Kbd>{chordParts("Mod+Enter")[0]}</Kbd>
+              <Kbd>↵</Kbd> {t("palette.open_in_settings")}
+            </span>
+          )}
           {shown[active]?.kind === "file" && (
             <span className="flex items-center gap-1">
               <Kbd>{chordParts("Mod+Enter")[0]}</Kbd>

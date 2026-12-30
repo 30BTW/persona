@@ -53,5 +53,14 @@
   "save_search": "保存搜索",
   "saved_searches_failed": "无法加载搜索工具。",
   "saved_searches_retry": "重试",
-  "open_split_stage": "打开多会话分屏"
+  "open_split_stage": "打开多会话分屏",
+  "group_settings": "设置",
+  "group_commands": "命令",
+  "setting_on": "已开启",
+  "setting_off": "已关闭",
+  "toggle_setting": "切换",
+  "cycle_setting": "切换选项",
+  "open_in_settings": "在设置中打开",
+  "setting_updated": "{title}：{value}",
+  "show_more_settings": "展开全部 {count} 项匹配设置"
 }

@@ -1115,4 +1115,35 @@ describe("Settings v2 shell behavior", () => {
     expect(mobileList.textContent).toContain("Labs");
     expect(mobileList.textContent).not.toContain("More settings");
   });
+
+  it("finds '在导航中显示 Agents' in Settings search, jumps to its row, and highlights it", async () => {
+    await initI18n("zh-Hans");
+    history.replaceState(null, "", "/settings?tab=agents");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    const input = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "在导航中显示 Agents");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+
+    const results = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")];
+    const match = results.find((btn) => btn.textContent?.includes("在导航中显示 Agents"));
+    expect(match).toBeDefined();
+
+    await act(async () => match!.click());
+    await flush();
+    expect(location.hash).toBe("#sidebar-agents-always-show");
+    const row = host.querySelector<HTMLElement>('[data-settings-row="sidebar-agents-always-show"]');
+    expect(row).not.toBeNull();
+    expect(row!.style.boxShadow).toContain("var(--accent)");
+  });
 });

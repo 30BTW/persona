@@ -65,36 +65,46 @@ const PERSONA_CHAPTER_LINKS = new Set([
   "/settings/safety#standing-authorizations",
 ]);
 
+const tabMeta = (labelKey: string, icon: IconName, hintKey: string) => ({
+  get label() {
+    return t(labelKey);
+  },
+  icon,
+  get hint() {
+    return t(hintKey);
+  },
+});
+
 // `hint`: one short line under the category on the phone's list (#3636), so what it holds is clear without opening it.
 export const TAB_INFO: Record<CoreTab, { label: string; icon: IconName; hint: string }> = {
-  general: { label: t("settings-nav.tab_general"), icon: "gear", hint: t("settings-nav.hint_general") },
-  appearance: { label: t("settings-nav.tab_appearance"), icon: "sun", hint: t("settings-nav.hint_appearance") },
-  messaging: { label: t("settings-nav.tab_messaging"), icon: "send", hint: t("settings-nav.hint_messaging") },
-  persona: { label: t("settings-nav.tab_profile"), icon: "spark", hint: t("settings-nav.hint_persona") },
-  avatar: { label: t("settings.avatar"), icon: "smile", hint: t("settings-nav.hint_avatar") },
+  general: tabMeta("settings-nav.tab_general", "gear", "settings-nav.hint_general"),
+  appearance: tabMeta("settings-nav.tab_appearance", "sun", "settings-nav.hint_appearance"),
+  messaging: tabMeta("settings-nav.tab_messaging", "send", "settings-nav.hint_messaging"),
+  persona: tabMeta("settings-nav.tab_profile", "spark", "settings-nav.hint_persona"),
+  avatar: tabMeta("settings.avatar", "smile", "settings-nav.hint_avatar"),
   // the user's own "/" prompts, this assistant's (#7329, SavedPrompts.tsx)
-  prompts: { label: t("settings-nav.tab_prompts"), icon: "book", hint: t("settings-nav.hint_prompts") },
+  prompts: tabMeta("settings-nav.tab_prompts", "book", "settings-nav.hint_prompts"),
   // what Persona reads and keeps: a filter on its sources (Models keeps the layers mark)
-  knowledge: { label: t("settings-nav.tab_knowledge"), icon: "filter", hint: t("settings-nav.hint_knowledge") },
-  notifications: { label: t("settings-nav.tab_notifications"), icon: "bell", hint: t("settings-nav.hint_notifications") },
-  models: { label: t("settings-nav.tab_models"), icon: "layers", hint: t("settings-nav.hint_models") },
-  agents: { label: t("settings-nav.tab_agents"), icon: "terminal", hint: t("settings-nav.hint_agents") },
-  integrations: { label: t("settings-nav.tab_integrations"), icon: "plug", hint: t("settings-nav.hint_integrations") },
-  channels: { label: t("settings-nav.tab_channels"), icon: "chat", hint: t("settings-nav.hint_channels") },
-  connectors: { label: t("settings-nav.tab_connectors"), icon: "link", hint: t("settings-nav.hint_connectors") },
+  knowledge: tabMeta("settings-nav.tab_knowledge", "filter", "settings-nav.hint_knowledge"),
+  notifications: tabMeta("settings-nav.tab_notifications", "bell", "settings-nav.hint_notifications"),
+  models: tabMeta("settings-nav.tab_models", "layers", "settings-nav.hint_models"),
+  agents: tabMeta("settings-nav.tab_agents", "terminal", "settings-nav.hint_agents"),
+  integrations: tabMeta("settings-nav.tab_integrations", "plug", "settings-nav.hint_integrations"),
+  channels: tabMeta("settings-nav.tab_channels", "chat", "settings-nav.hint_channels"),
+  connectors: tabMeta("settings-nav.tab_connectors", "link", "settings-nav.hint_connectors"),
   // the manager's pages of every source of the Inbox (#5278), shown with inbox_sources
-  sources: { label: t("settings-nav.tab_sources"), icon: "inbox", hint: t("settings-nav.hint_sources") },
-  extensions: { label: t("settings-nav.tab_extensions"), icon: "extension", hint: t("settings-nav.hint_extensions") },
-  shortcuts: { label: t("settings-nav.tab_shortcuts"), icon: "keyboard", hint: t("settings-nav.hint_shortcuts") },
+  sources: tabMeta("settings-nav.tab_sources", "inbox", "settings-nav.hint_sources"),
+  extensions: tabMeta("settings-nav.tab_extensions", "extension", "settings-nav.hint_extensions"),
+  shortcuts: tabMeta("settings-nav.tab_shortcuts", "keyboard", "settings-nav.hint_shortcuts"),
   // #13398: the opt-in looks (theme color, extension theme, fonts, colored sidebar icons) live here, not in General.
-  advanced: { label: t("settings-nav.tab_advanced"), icon: "sliders", hint: t("settings-nav.hint_advanced") },
+  advanced: tabMeta("settings-nav.tab_advanced", "sliders", "settings-nav.hint_advanced"),
   // Temporary trials with a stable default, lossless rollback and a tracked exit (docs/web/web.md "Labs").
   // Put lasting advanced preferences in their owning category and
   // keep debug controls, demos and irreversible changes out of Labs.
-  labs: { label: t("settings-nav.tab_labs"), icon: "sparkles", hint: t("settings-nav.hint_labs") },
-  devices: { label: t("settings-nav.tab_devices"), icon: "key", hint: t("settings-nav.hint_devices") },
-  hub: { label: t("settings-nav.tab_hub"), icon: "hub", hint: t("settings-nav.hint_hub") },
-  managers: { label: t("settings-nav.tab_managers"), icon: "person", hint: t("settings-nav.hint_managers") },
+  labs: tabMeta("settings-nav.tab_labs", "sparkles", "settings-nav.hint_labs"),
+  devices: tabMeta("settings-nav.tab_devices", "key", "settings-nav.hint_devices"),
+  hub: tabMeta("settings-nav.tab_hub", "hub", "settings-nav.hint_hub"),
+  managers: tabMeta("settings-nav.tab_managers", "person", "settings-nav.hint_managers"),
 };
 
 /** The sidebar (desktop) and the phone's list: the categories in three groups, in this order (docs/assistant/managers.md

@@ -1080,8 +1080,13 @@ function SettingsSearchBox({
             onQuery("");
           } else if (e.key === "Enter" && query.trim() && !composing(e.nativeEvent)) {
             e.preventDefault();
-            if (results.categories.length) onPick(results.categories[0].id);
-            else if (results.items.length) onSearchItem(results.items[0]);
+            const topItem = results.items[0];
+            const topCat = results.categories[0];
+            if (topItem && (!topCat || (topItem.score ?? 0) > (results.topCategoryScore ?? 0))) {
+              onSearchItem(topItem);
+            } else if (topCat) {
+              onPick(topCat.id);
+            }
           }
         }}
         placeholder={t("settings.search_placeholder_settings")}

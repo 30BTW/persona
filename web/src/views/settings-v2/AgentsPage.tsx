@@ -111,7 +111,7 @@ function AgentPreferencesCard() {
           <Switch on={alwaysShowSidebarAgents} onChange={setAlwaysShowSidebarAgents} label={t("settings-agents.sidebar_agents_always_show")} />
         </Row>
         {!workBrowserReady && (
-          <Row label={t("settings-agents.sidebar_terminals")} hint={<>{t("settings.sidebar_terminals_hint")}{" "}{t("settings-agents.sidebar_terminals_off")}</>} wrapHint wrapLabel>
+          <Row label={t("settings-agents.sidebar_terminals")} hint={<>{t("settings.sidebar_terminals_hint")}{" "}{t("settings-agents.sidebar_terminals_off")}</>} wrapHint wrapLabel anchor="sidebar-terminals">
             <Switch on={sidebarTerminals} onChange={setSidebarTerminals} label={t("settings-agents.sidebar_terminals")} />
           </Row>
         )}

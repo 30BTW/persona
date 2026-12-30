@@ -14,7 +14,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["general", { category: "general" }, [
     "general-basics", "language", "account-language", "reply-motion", "starred-messages", "needs-you-auto-open",
     "main-chat-return-position", "start-page", "open-on", "settings-translation", "translate-allow", "translate-auto", "translate-model",
-    "translate-reply-display", "templates", "about-persona",
+    "translate-reply-display", "templates", "developing-persona", "about-persona",
   ]],
   ["general", { category: "appearance" }, ["recent-chats", "sidebar-usage", "sidebar-usage-alert", "usage", "sidebar-pages"]],
   ["general", { category: "agents" }, ["agent-preferences", "agent-open", "agent-default-view", "agent-details"]],
@@ -22,18 +22,18 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["general", { category: "hub" }, ["hubs"]],
   ["general", { category: "safety" }, ["outward-confirmation"]],
   ["appearance", { category: "appearance" }, [
-    "appearance", "theme", "surface-style", "theme-color", "reply-highlight", "extension-theme", "typography", "text-size", "chat-width", "chat-composer-width", "tray-height", "font",
-    "icons-nav", "agent-icon-backdrop", "agent-engine-badge", "sidebar-icons", "directions-order", "sidebar-time-sort", "phone-nav", "turn-loading",
-    "turn-loading-icon", "turn-loading-surface", "assistant-token-speed", "conversation-topics-bar", "nav-rail-side", "composer-quota-window",
+    "appearance", "theme", "tone", "surface-style", "glass-translucency", "theme-color", "reply-highlight", "extension-theme", "typography", "text-size", "chat-width", "chat-composer-width", "tray-height", "font",
+    "icons-nav", "agent-icon-backdrop", "agent-engine-badge", "sidebar-icons", "sidebar-conversation-tree", "directions-order", "sidebar-time-sort", "phone-nav", "turn-loading",
+    "turn-loading-icon", "turn-loading-surface", "assistant-token-speed", "conversation-topics-bar", "message-reactions", "nav-rail-side", "interface-layout-entry", "preference-scope-toggle", "surface-host", "composer-quota-window",
   ]],
   ["persona", { category: "automation" }, [
-    "inbox-twin", "routines", "watches", "park-watch-auto-approve", "watch-stall-guard", "quiet-tasks", "background-folded", "follow-up-behavior",
+    "inbox-twin", "routines", "watches", "park-watch-auto-approve", "watch-stall-guard", "quiet-tasks", "background-folded", "main-background-to-notifications", "follow-up-behavior",
     // relay-replies was retired into the unified default background fold (#35466); old deep links still resolve via
     // compat-routes, but it is no longer a current searchable anchor.
     "recent-task-chats", "next-suggestions", "dashboards", "start-requested", "workspace-preference", "workspace-cleanup-retention", "workspace-naming", "task-trust", "task-attention",
     "reply-wake-default",
     "agents", "wait-until", "inbox-todo-forward", "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage",
-    "supervision-digest", "delivery-gate", "orchestration-policy", "prompt-runtime-slim", "prompt-context-dedup", "prompt-worker-slim", "schedule-conclusion-relay", "schedule-launcher-fallback",
+    "supervision-digest", "delivery-gate", "orchestration-policy", "usage-task-outcomes", "prompt-runtime-slim", "prompt-context-dedup", "prompt-worker-slim", "schedule-conclusion-relay", "schedule-launcher-fallback",
     "claude-interactive", "main-auto-rotate", "auto-fresh-segment", "triage", "triage-decide",
     "triage-auto-continue", "triage-wake", "triage-tool-loop", "triage-closeout", "triage-closeout-ask", "triage-transient-retry", "triage-reply-reminder",
     // Landing guards sit on their own line a few stable lines below the prompt/schedule line
@@ -44,12 +44,18 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "main-compact-window", "idle-auto-compact", "idle-release",
   ]],
   ["persona", { category: "safety" }, [
-    "coding-agent-permission", "coding-agent-role-permissions", "agent-approval-routing", "default-permissions", "readonly-mode", "approval-mirror-main", "rule-suggestions", "owner-reply-approval", "standing-authorizations",
+    "coding-agent-permission", "coding-agent-role-permissions", "agent-approval-routing", "default-permissions", "assistant-write-boundary", "readonly-mode", "approval-mirror-main", "approval-inline-preview", "approval-inline-preview-max-chars", "rule-suggestions", "owner-reply-approval", "standing-authorizations",
   ]],
-  ["persona", { category: "memory" }, ["knows", "memory-dreaming", "memory-turn-display", "standing-memory", "direction-notes", "task-lessons"]],
-  ["persona", { category: "repositories" }, ["repositories", "repository-mirror-defaults"]],
-  ["persona", { category: "skills" }, ["skills"]],
-  ["persona", { category: "assistant" }, ["runs-on", "runs-on-machine", "runs-on-cwd"]],
+  ["persona", { category: "memory" }, [
+    "knows", "memory-dreaming", "memory-turn-display", "memory-quality",
+    "memory-quality-repeat-memory-cooldown", "memory-quality-preference-source-evidence", "memory-quality-task-outcome-evidence",
+    "memory-quality-style-regression-gate", "memory-quality-weighted-lexical-ranking", "memory-quality-unique-project-alias",
+    "memory-quality-budget-fairness", "memory-quality-quality-report",
+    "standing-memory", "direction-notes", "task-lessons",
+  ]],
+  ["persona", { category: "repositories" }, ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode", "repository-mirror-default-interval"]],
+  ["persona", { category: "skills" }, ["skills", "cli-write-boundary"]],
+  ["persona", { category: "assistant" }, ["runs-on", "runs-on-machine", "runs-on-move", "runs-on-cwd"]],
   ["avatar", { category: "assistant" }, ["avatar"]],
   ["hub", { category: "hub" }, [
     "hub-recovery", "hub-version", "hub-channel", "hub-check-interval", "hub-update", "hub-auto-update", "hub-computer-auto-update", "hub-hide-update-notice", "hub-dev-backup", "hub-sharing-site",
@@ -58,19 +64,19 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "settings-providers", "settings-model-config", "settings-voice-model", "settings-runtimes", "settings-model-groups", "model-profiles",
   ]],
   ["agents", { category: "agents" }, [
-    "workflow-board",
+    "workflow-board", "terminal-mode", "sidebar-agents-always-show", "sidebar-terminals", "sidebar-shell", "put-in-terminal",
     "settings-claude", "settings-codex", "settings-agy", "settings-omp", "settings-grok", "turn-changes-card",
     "botmux-display", "botmux-transcript-format", "agents-sort-by-activity", "herdr-tab-session-name",
     "agents-keep-seen-unread", "quiet-agent-introduced-unread", "quiet-background-unread", "quiet-routine-task-unread",
     "quiet-unread-origins", "quiet-unread-prefixes", "quiet-unread-settle-hours", "settings-herdr-sessions", "hide-dispatched-agents",
   ]],
   ["knowledge", { category: "knowledge" }, [
-    "knowledge-topics", "knowledge-items", "knowledge-messages", "knowledge-docs", "knowledge-source-overrides",
+    "knowledge-topics", "knowledge-map", "knowledge-items", "knowledge-messages", "knowledge-docs", "knowledge-source-overrides",
   ]],
-  ["messaging", { category: "notifications" }, ["messages-entry", "messages-sources", "messages-collab", "messages-agents"]],
+  ["messaging", { category: "notifications" }, ["messages-entry", "messages-sources", "messages-collab", "messages-agents", "messages-mix-coding"]],
   ["notifications", { category: "notifications" }, [
-    "system", "notify-system", "notify-system-always", "notify-sound", "notify-urgent-computers", "notify-input",
-    "done", "notify-quiet", "low-distraction", "attention-decay", "extension-alerts", "read-group",
+    "system", "notify-system", "notify-system-always", "notify-sound", "notify-island", "notify-urgent-computers", "notify-input",
+    "done", "notify-quiet", "low-distraction", "held-pushes", "attention-decay", "extension-alerts", "read-group",
   ]],
   ["shortcuts", { category: "shortcuts" }, [
     "shortcuts-all", "shortcuts-terminal", ...[...SHORTCUTS, ...LOCAL_SHORTCUTS].map((shortcut) => `shortcut-${shortcut.id}`),
@@ -90,7 +96,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "configuration-terminal-local-output-local_output",
     "health-main-chat-lab",
   ]],
-  ["devices", { category: "devices" }, ["devices", "browser-extension"]],
+  ["devices", { category: "devices" }, ["devices", "browser-extension", "device-local-appearance", "device-local-shortcuts", "device-local-scope"]],
   ["integrations", { category: "integrations" }, [
     "", "mirrors", "mail", "lark-display", "sent", "inbox-sources", "inbox-todo-forward", "integrations",
     "meetings", "meeting-companion", "meeting-reminders", "recordings", "voice-dictation",
