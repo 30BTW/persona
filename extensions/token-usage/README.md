@@ -80,8 +80,13 @@ For “Which model handled the most requests today?”, use `usage_top` with
 `{"range":"today","dim":"model","metric":"req","n":1}`. Choose `in`, `out`,
 `cache_read` or `cache_write` for one token component. The tool ranks the entire
 filtered breakdown by that count before limiting the list. Ties sort by name.
-An explicit `metric` is echoed in the reply. Omit it for the original total-token
-ranking and response. The change report ranks differences between periods instead.
+An explicit `metric` is echoed in the reply. Omit it to rank by total tokens.
+The change report ranks differences between periods instead.
+
+If the limit cuts through a tie, `omitted_ties` counts additional entries with
+the same value as the last row. For counts of 12, 7, 7 and 2, asking for two
+results returns 12 and 7 with `omitted_ties: 1`. The leader is still unique.
+Asking for three returns both rows with 7 and omits the field.
 
 For “Which three days had the most requests in the last 30 days?”, use
 `usage_top` with `{"range":"30d","dim":"day","metric":"req","n":3}`.

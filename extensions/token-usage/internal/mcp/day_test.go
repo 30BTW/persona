@@ -51,6 +51,13 @@ func TestUsageTopRecordedDays(t *testing.T) {
 	if !slices.Equal(dates, []string{"2026-11-09", "2026-11-12", "2026-11-13"}) {
 		t.Errorf("tied dates: %v", dates)
 	}
+	// All three recorded dates have zero cache writes. Gaps cannot join the tie.
+	limited := usageReply(t, st, query+`,"metric":"cache_write","n":1}}`)
+	rows := limited["top"].([]any)
+	if limited["omitted_ties"] != 2.0 || limited["recorded_days"] != 3.0 ||
+		len(rows) != 1 || rows[0].(map[string]any)["name"] != "2026-11-09" {
+		t.Errorf("wrong ties among recorded dates: %v", limited)
+	}
 }
 
 func TestUsageTopDayCoverage(t *testing.T) {

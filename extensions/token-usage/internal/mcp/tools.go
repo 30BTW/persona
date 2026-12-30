@@ -222,6 +222,9 @@ func (s *server) top(args json.RawMessage) (any, error) {
 		usage.RankShares(shares, metric)
 	}
 	if len(shares) > p.N {
+		if ties := usage.OmittedTies(shares, metric, p.N); ties > 0 {
+			out["omitted_ties"] = ties
+		}
 		shares = shares[:p.N]
 	}
 	out["top"] = rankedUsage(shares, calendarReport(p.Range) || p.Dim == "day")

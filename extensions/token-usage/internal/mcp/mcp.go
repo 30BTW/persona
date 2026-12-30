@@ -69,7 +69,7 @@ func Tools() []Tool {
 				"filter": usageFilterProp(),
 				"metric": enumProp("Rank by total tokens (default), input, output, cache writes, cache reads or request count. Equal counts sort by name.", usage.ChangeMetrics()),
 				"dim":    enumProp("Rank by this dimension", usageDimensions()),
-				"n":      map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum entries to return (default 8)"},
+				"n":      map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum entries to return (default 8). If the limit splits a tie, omitted_ties counts additional entries tied with the last result."},
 			}, "range", "dim")},
 		changeTool(),
 		{Name: "budget_status", Read: true, About: "Report each local token budget, recorded usage, tokens remaining or over the limit, its next reset date, and a pace forecast for the elapsed calendar period in the reporting time zone. pace_status is on_track, at_risk, exceeded or insufficient_data. period_elapsed_ratio is reported for every valid budget, tokens_per_hour and projected_total when the period is far enough along to forecast, and projected_exhaustion_at when at risk; fields that do not apply are omitted. These are user-defined budgets, not provider quotas.",

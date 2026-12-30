@@ -174,18 +174,33 @@ func ranked(m map[string]*Tokens) []Share {
 	return out
 }
 
-// RankShares orders a complete breakdown by a validated metric, then by name.
 // Group totals use the same measures as comparisons, without taking a delta.
-func RankShares(shares []Share, metric string) {
-	value := func(s Share) int64 {
-		if metric == "tokens" {
-			return s.Total()
-		}
-		return counts(s.Tokens).metric(metric)
+func (s Share) rankValue(metric string) int64 {
+	if metric == "tokens" {
+		return s.Total()
 	}
+	return counts(s.Tokens).metric(metric)
+}
+
+// RankShares orders a complete breakdown by a validated metric, then by name.
+func RankShares(shares []Share, metric string) {
 	slices.SortFunc(shares, func(a, b Share) int {
-		return cmp.Or(cmp.Compare(value(b), value(a)), cmp.Compare(a.Name, b.Name))
+		return cmp.Or(cmp.Compare(b.rankValue(metric), a.rankValue(metric)), cmp.Compare(a.Name, b.Name))
 	})
+}
+
+// OmittedTies counts only the rows beyond the limit that tie with the last
+// visible row. The complete ranking must already be sorted by metric.
+func OmittedTies(ranked []Share, metric string, limit int) int {
+	if limit < 1 || limit >= len(ranked) {
+		return 0
+	}
+	cutoff := ranked[limit-1].rankValue(metric)
+	end := limit
+	for end < len(ranked) && ranked[end].rankValue(metric) == cutoff {
+		end++
+	}
+	return end - limit
 }
 
 // dateOf is the calendar day of t in loc, at midnight UTC so day arithmetic needs no zone.

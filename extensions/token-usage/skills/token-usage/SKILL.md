@@ -71,6 +71,10 @@ group and filters. Choose `req` for requests, `in` or `out` for input or output 
 and `cache_read` or `cache_write` for cached tokens. Total tokens are the default.
 
 Report the requested count and unit. Check that the reply echoes an explicit metric.
+If `omitted_ties` is present, say how many more entries tied with the last row.
+For example, with one positive result and `omitted_ties: 2`, three groups share the lead.
+In a longer list the tie can be below first place. Keep the requested list length.
+
 Never re-sort a short token ranking to answer a different question. For all ties
 or an older command without metric support, use the complete `usage_summary`
 breakdown for that same scope and compare the requested field. A zero count across

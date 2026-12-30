@@ -321,6 +321,10 @@
   Put an unrelated cell inside an XML extension between a real error and the next implicit address.
   Verify that both error locations survive and that a text lookalike adds no warning.
 
+- A stable sort can hide a tie when the user asks for a short ranking
+  (#49987). Count the omitted entries tied with the last visible row before
+  truncating. Test both a shared lead and a tie below a unique leader.
+
 - A rolling seven-day leader can have no usage since Monday's budget reset
   (#49235). Share the start of the week with the budget and check the total
   against its recorded usage. Test both sides of Monday midnight after a

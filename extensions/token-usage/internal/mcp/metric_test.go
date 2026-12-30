@@ -34,6 +34,45 @@ func TestUsageTopMetric(t *testing.T) {
 	}
 }
 
+func TestUsageTopOmittedTies(t *testing.T) {
+	st := store.Open("")
+	// Beta and gamma tie with alpha by requests, but only beta ties by tokens.
+	if _, err := st.Merge("desk", []store.Bucket{
+		{Minute: nowAt().Unix(), Model: "alpha", Input: 40, CacheRead: 60, Requests: 7},
+		{Minute: nowAt().Unix(), Model: "beta", Output: 100, Requests: 7},
+		{Minute: nowAt().Unix(), Model: "gamma", Input: 30, Requests: 7},
+		{Minute: nowAt().Unix(), Model: "delta", Input: 20, Requests: 2},
+		{Minute: nowAt().Unix(), Model: "first", Input: 10, Requests: 12, Launcher: "cli"},
+	}, loc); err != nil {
+		t.Fatal(err)
+	}
+	const start = `{"name":"usage_top","arguments":{"range":"today","dim":"model",`
+	for _, tc := range []struct {
+		args  string
+		names []string
+		ties  any
+	}{
+		{`"n":1`, []string{"alpha"}, 1.0},
+		{`"metric":"req","n":1,"filter":{"launcher":""}`, []string{"alpha"}, 2.0},
+		{`"metric":"req","n":2`, []string{"first", "alpha"}, 2.0},
+		{`"metric":"req","n":3`, []string{"first", "alpha", "beta"}, 1.0},
+		{`"metric":"req","n":4`, []string{"first", "alpha", "beta", "gamma"}, nil},
+		{`"metric":"req","n":1`, []string{"first"}, nil},
+		{`"metric":"out","n":1`, []string{"beta"}, nil},
+		{`"metric":"req","n":1,"filter":{"machine":"absent"}`, nil, nil},
+	} {
+		got := usageReply(t, st, start+tc.args+`}}`)
+		var names []string
+		for _, row := range got["top"].([]any) {
+			names = append(names, row.(map[string]any)["name"].(string))
+		}
+		ties, present := got["omitted_ties"]
+		if !slices.Equal(names, tc.names) || ties != tc.ties || present != (tc.ties != nil) {
+			t.Errorf("%s: got %v, want %v with omitted_ties %v", tc.args, got, tc.names, tc.ties)
+		}
+	}
+}
+
 func TestUsageTopMetricFiltersAndTies(t *testing.T) {
 	st, _ := fixture(t)
 	if _, err := st.Merge("m-b", []store.Bucket{
