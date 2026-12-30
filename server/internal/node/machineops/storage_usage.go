@@ -312,3 +312,16 @@ func (s *UsageService) purgeOne(id proto.StorageTrashID) proto.StoragePurgeItem 
 	it.Status = proto.StoragePurgePurged
 	return it
 }
+
+// UsageServiceHolder builds the disk-usage service once for a node connection.
+// The host is supplied on the first Get; later calls return the same service.
+type UsageServiceHolder struct {
+	once sync.Once
+	svc  *UsageService
+}
+
+// Get returns the cached service, constructing it with host on first use.
+func (h *UsageServiceHolder) Get(host UsageHost) *UsageService {
+	h.once.Do(func() { h.svc = NewUsageService(host) })
+	return h.svc
+}

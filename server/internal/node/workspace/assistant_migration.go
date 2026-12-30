@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 // ErrAssistantMigrationDenied means a migration path is not the trusted manager's own assistant directory.
@@ -81,31 +80,6 @@ func (p assistantMigrationPolicy) check(path string, resolve func(string) (strin
 func CheckAssistantMigrationPath(managerID *string, dataDirs []string, path string,
 	resolve func(string) (string, error)) error {
 	return assistantMigrationPolicy{managerID: managerID, dataDirs: dataDirs}.check(path, resolve)
-}
-
-// EvalExistingPrefix resolves symlinks in the longest existing prefix of path and rejoins the remaining tail so paths
-// under a symlinked root (for example /var -> /private/var on macOS) match even before the target exists on disk.
-func EvalExistingPrefix(path string) string {
-	path = filepath.Clean(path)
-	if !filepath.IsAbs(path) {
-		return ""
-	}
-	var tail []string
-	cur := path
-	for {
-		if real, err := localpath.EvalPathLinks(cur); err == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				real = filepath.Join(real, tail[i])
-			}
-			return real
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return ""
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-	}
 }
 
 // RenameUpload publishes a completed upload. noReplace is for migration uploads, whose destination was not created

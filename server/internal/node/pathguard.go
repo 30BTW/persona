@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
-	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
 // What a client may look at by a path a conversation names (fs.stat, file.read, fs.list, downloads): anything the
@@ -295,29 +294,12 @@ func (n *Node) inDataDirs(p string) []string {
 			rels = append(rels, strings.Join(parts[i+1:], "/"))
 		}
 	}
-	for _, dir := range n.dataDirs() {
+	for _, dir := range n.dataDirs.Get(n.home) {
 		if rel, ok := strings.CutPrefix(p, dir+"/"); ok {
 			rels = append(rels, rel)
 		}
 	}
 	return rels
-}
-
-// dataDirs are this node's data folder (folded), as written and with its links followed: looked up once, not on
-// every component of every path a client asks about. None without a home or PERSONA_HOME to find it by.
-func (n *Node) dataDirs() []string {
-	n.dataDirOnce.Do(func() {
-		dir := identity.DataDir(n.home)
-		if !filepath.IsAbs(dir) {
-			return
-		}
-		dir = filepath.Clean(dir)
-		n.dataDirList = []string{fold(dir)}
-		if real := workspace.EvalExistingPrefix(dir); real != "" && fold(real) != fold(dir) {
-			n.dataDirList = append(n.dataDirList, fold(real))
-		}
-	})
-	return n.dataDirList
 }
 
 // homeRel is the folded path p relative to home, home as written or with its links followed: realPath hands over

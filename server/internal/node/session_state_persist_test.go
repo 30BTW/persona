@@ -728,7 +728,7 @@ func TestARecordKeepsThePaneItsSessionLeft(t *testing.T) {
 	if st, _ := n.state.get(sidB); !st.PersonaTab {
 		t.Error("the tab's mark did not go on to the session that has it now")
 	}
-	n.herdrSessionsBlocked = []string{"work"}
+	n.herdrBlocked.SetNames([]string{"work"})
 	if !n.herdrSessionIDBlocked(sidA) || n.isAssistantSession(sidA) {
 		t.Errorf("blocked %v, an assistant's %v", n.herdrSessionIDBlocked(sidA), n.isAssistantSession(sidA))
 	}

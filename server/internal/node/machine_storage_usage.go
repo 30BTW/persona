@@ -41,8 +41,8 @@ func (h usageMapHost) RestoreOne(files, info string, t machinefile.TrashID) erro
 func (h usageMapHost) VerifyTrashDirs() error { return h.n.machineEditor.VerifyTrashDirs() }
 
 func (n *Node) usageService() *machineops.UsageService {
-	n.usageSvcOnce.Do(func() { n.usageSvc = machineops.NewUsageService(usageMapHost{n: n}) })
-	return n.usageSvc
+	host := usageMapHost{n: n}
+	return n.usageSvc.Get(host)
 }
 
 func (n *Node) storageUsage(ctx context.Context, p proto.StorageUsageParams) (proto.StorageUsageReport, error) {

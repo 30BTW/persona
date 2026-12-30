@@ -11,12 +11,6 @@ import (
 
 // Machine monitoring (docs/server/machines.md): system goes out with node.info, metrics every proto.MetricEvery.
 
-func (n *Node) system(ctx context.Context) *proto.System {
-	n.sysOnce.Do(func() { n.sys = sysmon.ReadSystem(ctx) })
-	s := n.sys
-	return &s
-}
-
 func (n *Node) sampleMetrics(ctx context.Context) {
 	epoch := n.resident.NextMetricsEpoch()
 	c := sysmon.NewCollector(ctx)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -14,7 +15,7 @@ func TestNodeInfoSigningReport(t *testing.T) {
 	n.exe = "/Users/owner/.persona/bin/persona-node"
 	var gotExe string
 	calls := 0
-	n.signingProbe = func(_ context.Context, exe string) *proto.NodeSigning {
+	n.signing = machineops.NewSigningInfo(func(_ context.Context, exe string) *proto.NodeSigning {
 		calls++
 		gotExe = exe
 		return &proto.NodeSigning{
@@ -24,7 +25,7 @@ func TestNodeInfoSigningReport(t *testing.T) {
 			Suggest:    true,
 			Identities: []proto.NodeSigningIdentity{{SHA1: "0123456789ABCDEF0123456789ABCDEF01234567", Name: "Apple Development: me@example.com (ABCDE12345)"}},
 		}
-	}
+	})
 
 	info := n.info(context.Background())
 	if info.Signing == nil {
@@ -53,7 +54,7 @@ func TestNodeInfoSigningReport(t *testing.T) {
 // A nil probe result (non-darwin platform gate) omits signing so older hubs and Linux nodes see no new field.
 func TestNodeInfoSigningOmittedWhenUnavailable(t *testing.T) {
 	n, _ := testNode(t)
-	n.signingProbe = func(context.Context, string) *proto.NodeSigning { return nil }
+	n.signing = machineops.NewSigningInfo(func(context.Context, string) *proto.NodeSigning { return nil })
 	if info := n.info(context.Background()); info.Signing != nil {
 		t.Fatalf("signing field must be omitted when the probe returns nil: %+v", info.Signing)
 	}
@@ -64,10 +65,10 @@ func TestNodeInfoSigningUsesBinWhenExeUnknown(t *testing.T) {
 	n, _ := testNode(t)
 	n.bin = "/usr/local/bin/persona-node"
 	var got string
-	n.signingProbe = func(_ context.Context, exe string) *proto.NodeSigning {
+	n.signing = machineops.NewSigningInfo(func(_ context.Context, exe string) *proto.NodeSigning {
 		got = exe
 		return &proto.NodeSigning{Available: true}
-	}
+	})
 	_ = n.info(context.Background())
 	if got != n.bin {
 		t.Errorf("probe executable = %q, want bin %q", got, n.bin)

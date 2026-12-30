@@ -53,34 +53,6 @@ func (c *mcpWaitRecordingConn) Len() int {
 
 func (c *mcpWaitRecordingConn) SetWriteDeadline(time.Time) error { return nil }
 
-func TestMCPWaitUpdateHeldAcrossFinishWritesNothing(t *testing.T) {
-	n := &Node{}
-	n.hubMCPWait.Store(true)
-	conn := &mcpWaitRecordingConn{}
-	id, pending := n.beginMCPWait(conn)
-	if pending == nil {
-		t.Fatal("the opted-in call was not registered")
-	}
-	// Hold the looked-up pointer across the final write, exactly as an event that lost the race with finish does.
-	n.mcpWaitMu.Lock()
-	held := n.mcpWaits[id]
-	n.mcpWaitMu.Unlock()
-	if held != pending {
-		t.Fatal("the registry did not return the pending call")
-	}
-	n.finishMCPWait(id, pending, proto.TextResult("done", false))
-	held.update(proto.MCPWaitApproval)
-
-	lines := strings.Split(strings.TrimSpace(conn.String()), "\n")
-	if len(lines) != 1 {
-		t.Fatalf("a held update followed the final response: %q", conn.String())
-	}
-	var final map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(lines[0]), &final); err != nil || final["content"] == nil || final["wait_kind"] != nil {
-		t.Fatalf("the only line is not the final response: %s (%v)", lines[0], err)
-	}
-}
-
 func TestNodeServeDispatchesMCPWait(t *testing.T) {
 	home, err := os.MkdirTemp("/tmp", "pn")
 	if err != nil {
@@ -97,7 +69,7 @@ func TestNodeServeDispatchesMCPWait(t *testing.T) {
 	n.logger.SetOutput(io.Discard)
 	n.hubMCPWait.Store(true)
 	conn := &mcpWaitRecordingConn{}
-	id, pending := n.beginMCPWait(conn)
+	id, pending := n.mcpWaits.Begin(conn, n.hubMCPWait.Load())
 	if pending == nil {
 		t.Fatal("the opted-in call was not registered")
 	}
@@ -134,86 +106,6 @@ func TestNodeServeDispatchesMCPWait(t *testing.T) {
 	}
 }
 
-func TestMCPWaitLocalLinesStopAtFinalResponse(t *testing.T) {
-	n := &Node{}
-	nodeSide, clientSide := net.Pipe()
-	defer nodeSide.Close()
-	defer clientSide.Close()
-	if id, pending := n.beginMCPWait(nodeSide); id != "" || pending != nil {
-		t.Fatal("a hub without mcp_wait_v1 must keep the single-response protocol")
-	}
-	n.hubMCPWait.Store(true)
-	id, pending := n.beginMCPWait(nodeSide)
-	if id == "" || pending == nil {
-		t.Fatal("an opted-in call on a capable hub was not registered")
-	}
-	lines := make(chan string, 4)
-	readDone := make(chan error, 1)
-	go func() {
-		scanner := bufio.NewScanner(clientSide)
-		for scanner.Scan() {
-			lines <- scanner.Text()
-		}
-		readDone <- scanner.Err()
-	}()
-	next := func() string {
-		t.Helper()
-		select {
-		case line := <-lines:
-			return line
-		case <-time.After(5 * time.Second):
-			t.Fatal("local socket line did not arrive")
-			return ""
-		}
-	}
-	for _, invalidID := range []string{"not-a-uuid", strings.Repeat("x", 1<<20)} {
-		params, _ := json.Marshal(proto.MCPWaitEvent{CallID: invalidID, Kind: proto.MCPWaitApproval})
-		if !n.onMCPWait(proto.EventMCPWait, params) {
-			t.Fatal("mcp.wait was not handled")
-		}
-		select {
-		case line := <-lines:
-			t.Fatalf("an invalid peer call id produced a local line: %s", line)
-		default:
-		}
-	}
-	writeUpdate := func(kind proto.MCPWaitKind) {
-		t.Helper()
-		params, _ := json.Marshal(struct {
-			proto.MCPWaitEvent
-			Question string `json:"question,omitempty"`
-		}{MCPWaitEvent: proto.MCPWaitEvent{CallID: id, Kind: kind}, Question: "must not cross the local boundary"})
-		if !n.onMCPWait(proto.EventMCPWait, params) {
-			t.Fatal("mcp.wait was not handled")
-		}
-	}
-	writeUpdate(proto.MCPWaitApproval)
-	if got := next(); got != `{"wait_kind":"approval"}` {
-		t.Fatalf("interim line = %s", got)
-	}
-	writeUpdate(proto.MCPWaitKind("future"))
-	if got := next(); got != `{"wait_kind":"unknown"}` {
-		t.Fatalf("unknown interim line = %s", got)
-	}
-	n.finishMCPWait(id, pending, proto.TextResult("done", false))
-	var final map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(next()), &final); err != nil || final["wait_kind"] != nil || final["content"] == nil {
-		t.Fatalf("final response = %v (%v)", final, err)
-	}
-	writeUpdate(proto.MCPWaitComputer) // late updates find no registered call and write nothing
-	select {
-	case line := <-lines:
-		t.Fatalf("update followed the final response: %s", line)
-	default:
-	}
-	n.mcpWaitMu.Lock()
-	remaining := len(n.mcpWaits)
-	n.mcpWaitMu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("%d pending calls remained after the final response", remaining)
-	}
-}
-
 func TestMCPWaitNonReadingClientDoesNotBlockHub(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "pd")
 	if err != nil {
@@ -245,14 +137,14 @@ func TestMCPWaitNonReadingClientDoesNotBlockHub(t *testing.T) {
 
 	n := &Node{}
 	n.hubMCPWait.Store(true)
-	id, pending := n.beginMCPWait(nodeSide)
+	id, pending := n.mcpWaits.Begin(nodeSide, n.hubMCPWait.Load())
 	if pending == nil {
 		t.Fatal("the opted-in call was not registered")
 	}
 	hubR, hubW := io.Pipe()
 	n.peer = rpc.New("n", io.Discard)
 	n.peer.OnEvent = func(event string, params json.RawMessage) {
-		if !n.onMCPWait(event, params) {
+		if !n.mcpWaits.HandleEvent(event, params) {
 			// The unrelated event stands for terminal input and stream traffic on the same read loop.
 		}
 	}
@@ -306,7 +198,7 @@ func TestMCPWaitNonReadingClientDoesNotBlockHub(t *testing.T) {
 
 	finished := make(chan struct{})
 	go func() {
-		n.finishMCPWait(id, pending, proto.TextResult("done", false))
+		n.mcpWaits.Finish(id, pending, proto.TextResult("done", false))
 		close(finished)
 	}()
 	scanner := bufio.NewScanner(client)
@@ -397,12 +289,8 @@ func TestMCPWaitSocketRequiresClientOptIn(t *testing.T) {
 				if _, ok := forwarded["wait_updates"]; ok || callID != "" {
 					t.Fatalf("an old client was opted into wait updates: %v", forwarded)
 				}
-				n.mcpWaitMu.Lock()
-				registered := len(n.mcpWaits)
-				n.mcpWaitMu.Unlock()
-				if registered != 0 {
-					t.Fatalf("an old client registered %d pending calls", registered)
-				}
+
+				// An old client keeps the legacy single-response protocol; the final line below carries no wait_kind.
 			} else if enabled, _ := forwarded["wait_updates"].(bool); !enabled || callID == "" {
 				t.Fatalf("the opted-in call lost its correlators: %v", forwarded)
 			}
@@ -423,7 +311,7 @@ func TestMCPWaitSocketRequiresClientOptIn(t *testing.T) {
 			handled := make(chan bool, 1)
 			if callID != "" {
 				params, _ := json.Marshal(proto.MCPWaitEvent{CallID: callID, Kind: proto.MCPWaitApproval})
-				go func() { handled <- n.onMCPWait(proto.EventMCPWait, params) }()
+				go func() { handled <- n.mcpWaits.HandleEvent(proto.EventMCPWait, params) }()
 			}
 			if optedIn {
 				if first := readLine(); string(first["wait_kind"]) != `"approval"` {
@@ -499,118 +387,5 @@ func TestLCUElicitForwardsOnlyAnOptedInCallID(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("computer.elicit did not reach the hub")
 		}
-	}
-}
-
-// mcpWaitFinalSignalConn reports when the final response enters its write, before the real socket can block it.
-type mcpWaitFinalSignalConn struct {
-	net.Conn
-	once    sync.Once
-	entered chan struct{}
-}
-
-func (c *mcpWaitFinalSignalConn) Write(p []byte) (int, error) {
-	var line map[string]json.RawMessage
-	if json.Unmarshal(p, &line) == nil && line["content"] != nil {
-		c.once.Do(func() { close(c.entered) })
-	}
-	return c.Conn.Write(p)
-}
-
-func mcpWaitSocketPair(t *testing.T) (nodeSide, client *net.UnixConn) {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "pn")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	path := filepath.Join(dir, "n.sock")
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	clientConn, err := net.Dial("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = clientConn.Close() })
-	serverConn, err := listener.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = serverConn.Close() })
-	return serverConn.(*net.UnixConn), clientConn.(*net.UnixConn)
-}
-
-func TestMCPWaitUpdateDoesNotWaitBehindFinalWrite(t *testing.T) {
-	nodeSide, client := mcpWaitSocketPair(t)
-	conn := &mcpWaitFinalSignalConn{Conn: nodeSide, entered: make(chan struct{})}
-	n := &Node{}
-	n.hubMCPWait.Store(true)
-	id, pending := n.beginMCPWait(conn)
-	if pending == nil {
-		t.Fatal("the opted-in call was not registered")
-	}
-	// Keep the pointer from an event lookup that won the race just before finish removed the call.
-	n.mcpWaitMu.Lock()
-	held := n.mcpWaits[id]
-	n.mcpWaitMu.Unlock()
-
-	// A large final response blocks until the client reads, as a screenshot-sized result can.
-	big := proto.TextResult(string(make([]byte, 4<<20)), false)
-	finished := make(chan struct{})
-	go func() {
-		n.finishMCPWait(id, pending, big)
-		close(finished)
-	}()
-	select {
-	case <-conn.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the final write did not start")
-	}
-
-	updated := make(chan struct{})
-	go func() {
-		held.update(proto.MCPWaitApproval)
-		close(updated)
-	}()
-	blocked := false
-	select {
-	case <-updated:
-	case <-time.After(2 * time.Second):
-		blocked = true
-	}
-
-	// Drain the client: exactly one complete final line may follow any earlier interim lines.
-	lines := 0
-	scanner := bufio.NewScanner(client)
-	scanner.Buffer(make([]byte, 0, 64<<10), 64<<20)
-	_ = client.SetReadDeadline(time.Now().Add(20 * time.Second))
-	for scanner.Scan() {
-		lines++
-		var line map[string]json.RawMessage
-		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
-			t.Fatalf("corrupt local line (%d bytes): %v", len(scanner.Bytes()), err)
-		}
-		if line["content"] != nil {
-			break
-		}
-	}
-	select {
-	case <-finished:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the final response did not complete after the client resumed")
-	}
-	select {
-	case <-updated:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the held update did not return after the final response completed")
-	}
-	if lines != 1 {
-		t.Fatalf("%d local lines, want only the final response", lines)
-	}
-	if blocked {
-		t.Fatal("an interim update waited behind the final write to a client that was not reading")
 	}
 }

@@ -10,15 +10,7 @@ import (
 
 // syncTodoTokens receives expected persona_* tokens for sessions from hub and triggers reconciliation.
 func (n *Node) syncTodoTokens(ctx context.Context, expected map[string]map[string]string) error {
-	n.expectedTokensMu.Lock()
-	if expected == nil {
-		n.expectedTokens = make(map[string]map[string]string)
-	} else {
-		n.expectedTokens = expected
-	}
-	n.expectedSynced = true
-	n.expectedTokensMu.Unlock()
-
+	n.expectedTokens.Set(expected)
 	return n.reconcileTodoTokens(ctx)
 }
 
@@ -26,21 +18,11 @@ func (n *Node) syncTodoTokens(ctx context.Context, expected map[string]map[strin
 // updating missing/different tokens, clearing obsolete ones, and consuming persona_from.
 // It only touches persona_todo, persona_todo_ref, and persona_from.
 func (n *Node) reconcileTodoTokens(ctx context.Context) error {
-	n.expectedTokensMu.Lock()
-	if !n.expectedSynced {
+	expectedBySession, synced := n.expectedTokens.Snapshot()
+	if !synced {
 		// Before receiving sync from hub, read-only: do not clear any tokens.
-		n.expectedTokensMu.Unlock()
 		return nil
 	}
-	expectedBySession := make(map[string]map[string]string, len(n.expectedTokens))
-	for sid, m := range n.expectedTokens {
-		cp := make(map[string]string, len(m))
-		for k, v := range m {
-			cp[k] = v
-		}
-		expectedBySession[sid] = cp
-	}
-	n.expectedTokensMu.Unlock()
 
 	var reporter host.MetadataReporter
 	var h host.Host

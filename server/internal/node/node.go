@@ -45,6 +45,8 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
@@ -140,9 +142,8 @@ type Node struct {
 	bundleOS            string
 	launchBundleUpdate  func(context.Context, string, string) error
 
-	// dataDirOnce finds the data folder the path guard refuses the credentials of (pathguard.go dataDirs).
-	dataDirOnce sync.Once
-	dataDirList []string
+	// dataDirs is the cached folded data-folder list owned by machineops.
+	dataDirs machineops.DataDirs
 
 	// decided: calls another PermissionRequest hook answered (hookdecided.go).
 	decided hooks.Authorizer
@@ -193,9 +194,8 @@ type Node struct {
 	// fileReadDeps replaces file.read's filesystem operations in tests.
 	fileReadDeps   *fileReadDependencies
 	workspaceState localws.State
-	// usageSvc is the disk usage map's scans, cache and trash ledger (machine_storage_usage.go), built once.
-	usageSvcOnce sync.Once
-	usageSvc     *machineops.UsageService
+	// usageSvc owns the lazy disk-usage service (machineops).
+	usageSvc machineops.UsageServiceHolder
 
 	home                string
 	allowTempCodexHomes bool   // tests with short-lived fixture homes only; production leaves this false
@@ -207,10 +207,8 @@ type Node struct {
 	bin                 string // the spelling of this program handed to the processes it starts (selfprogram.go)
 	uid                 string // the computer's own id (machineuid.go); empty when it could not be read or made
 
-	// signingOnce caches the darwin code-signing probe behind node.info (#21415); signingProbe is a test seam.
-	signingOnce   sync.Once
-	signingResult *proto.NodeSigning
-	signingProbe  signingProbeFunc
+	// signing owns the cached code-signing probe (machineops).
+	signing machineops.SigningInfo
 
 	personaStartedSessionsOnly atomic.Bool
 	sessionListingPending      atomic.Bool
@@ -258,9 +256,8 @@ type Node struct {
 	// ownerLines is the report (ownerlines.go): a resident node's, carried from connection to connection (attach.go),
 	// else made on first use (n.mu).
 	ownerLines *ownerLineReport
-	// mcpWaits are only the local calls that asked for progress updates, by their opaque per-call id.
-	mcpWaitMu sync.Mutex
-	mcpWaits  map[string]*pendingMCPWait
+	// mcpWaits are the local calls that asked for progress updates, owned by the resident package.
+	mcpWaits resident.MCPWaits
 	// The LCU stdio session and its MCP machinery live in the computer-use module (nodecua); this root keeps only the
 	// peer-bound elicit callback and the lcuComputerCall delegate (lcu_peer.go).
 
@@ -422,8 +419,7 @@ type Node struct {
 	machineEditor     *filelocal.Editor  // rename/move/trash/restore owner (machineops/local)
 	machineMaker      *filelocal.Maker   // mkdir/write/zip/copy/chmod owner (machineops/local)
 	archiveStreams    archiveStreamCache // bounded in-memory cursors for file.archive_entry (file_archive.go)
-	sysOnce           sync.Once          // system: read once (metrics.go)
-	sys               proto.System
+	systemInfo        machineops.SystemInfo
 	health            machineHealth // disks and limits near exhaustion, read with the samples (machine_health.go)
 
 	// Streaming uploads and test hooks for machine file browser (machine_files_write.go).
@@ -535,9 +531,7 @@ type Node struct {
 	agentRoots    map[string]bool         // first shells of Agent worktrees on engines without tokens (personatab.go)
 	herdrTabMarks map[string]herdrTabMark // pane -> {serverID, id} when herdr ReportMetadata failed transiently
 
-	expectedTokensMu sync.Mutex
-	expectedTokens   map[string]map[string]string
-	expectedSynced   bool
+	expectedTokens termhost.ExpectedTokens
 
 	// ctxSent: assistant conversation → the snapshot sections it has seen. ctxOpenTodoIndex/ctxTools live in assistantState.
 	ctxSent map[string]map[string]string
@@ -590,10 +584,8 @@ type Node struct {
 	agentFilters []proto.AgentFilter
 	// agentDirsBlocked: the patterns of the Agent folder rules that block (node.configure agent_dirs_blocked, agentdirs.go)
 	agentDirsBlocked []string
-	// herdrSessionsBlocked: named herdr sessions kept out of Persona (node.configure herdr_sessions_blocked, herdrsessions.go)
-	herdrSessionsBlocked []string
-	// herdrBlockedIDs: session ID -> named herdr session for sessions seen inside a blocked herdr session (herdrsessions.go)
-	herdrBlockedIDs map[string]string
+	// herdrBlocked owns the blocked named-session list and remembered session IDs (termhost/herdr).
+	herdrBlocked termherdr.BlockedState
 
 	restores    restoreMarks     // "back to the configured model" asked, until newer model evidence (model_restore.go)
 	hookFlights hookFlights      // hook calls in progress by session: their process waits on them (model_restore.go)
@@ -941,7 +933,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 			return
 		}
 		if n.resident.ManagerEpochs().CheckRPC(ctx, &n.mgrEpoch, event) == nil &&
-			!n.receipts.Signal(event, params) && !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
+			!n.receipts.Signal(event, params) && !n.mcpWaits.HandleEvent(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
 			!n.onSessionsResync(event) && !n.stopLoss.HandleEvent(event, params, func() { n.stopLoss.ScheduleInterrupt(ctx, func() { _ = n.interruptStopLossMatches() }) }) {
 			n.onTerminalEvent(event, params)
 		}
@@ -3957,7 +3949,7 @@ func (n *Node) connectionInfo(ctx context.Context, deferVersion bool) proto.Node
 		HerdrRunningKnown:  runningKnown,
 		ClaudeVersion:      version,
 		Version:            n.Version,
-		System:             n.system(ctx),
+		System:             n.systemInfo.Read(ctx),
 		Engine:             n.engine(),
 		Engines:            n.engRep.said(n.engines(ctx, hv)),
 		EngineHosts:        &choice, // this node takes sets in engine.use (the hub then sends it hosts and default)
@@ -3970,8 +3962,8 @@ func (n *Node) connectionInfo(ctx context.Context, deferVersion bool) proto.Node
 		Runners:            n.runnerInventory(), // runner_handover.go: the resident keeper's runner inventory
 		RunnersBefore:      before,
 		RunnersReattached:  reattached,
-		Handover:           n.handoverReport(), // runner_handover.go: reported with session_host_v1
-		Signing:            n.signingInfo(ctx), // darwin code-signing state for the signing-setup offer (#21415); nil off macOS
+		Handover:           n.handoverReport(),                      // runner_handover.go: reported with session_host_v1
+		Signing:            n.signing.Report(n.signingExecutable()), // darwin code-signing state for the signing-setup offer (#21415); nil off macOS
 	}
 }
 

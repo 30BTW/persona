@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -96,7 +97,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 	var postWrite func()
 	var recoveryDelivered *compactRecoveryHookOutput
 	var waitID string
-	var wait *pendingMCPWait
+	var wait *resident.MCPWait
 	// Only a live socket can prove the caller and acknowledge a complete write.
 	live := func(ctx context.Context, req sockRequest) (any, error) {
 		owns := func(session string) bool {
@@ -580,7 +581,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			}
 			n.routerMCPAttestation(sid).ApplyCallParams(params, !guest && sid != "")
 			if req.WaitUpdates {
-				waitID, wait = n.beginMCPWait(c)
+				waitID, wait = n.mcpWaits.Begin(c, n.hubMCPWait.Load())
 				if wait != nil {
 					params["wait_updates"], params["call_id"] = true, waitID
 				}
@@ -608,7 +609,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		}
 	}
 	if wait != nil {
-		n.finishMCPWait(waitID, wait, resp)
+		n.mcpWaits.Finish(waitID, wait, resp)
 		return
 	}
 	b, _ := json.Marshal(resp)
