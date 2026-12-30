@@ -4,9 +4,11 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/quiet"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,26 +24,23 @@ func TestInboxNoOutputConversationStopDoesNotSpendItsRetry(t *testing.T) {
 			items[0].Text = prompt
 			f.setItems(items...)
 			f.setSessions("box", turnRow(proto.StatusWorking, 10, ""))
-			s.taskWorking(ctx, "box", "s1", startRow{})
-			s.noteStopped("box", "s1", s.taskStretch(todo))
+			s.taskWorking(ctx, "box", "s1", turns.StartRow{})
+			s.tasks.quiet.NoteStop("box", "s1", s.taskStretch(todo))
 			row := turnRow(proto.StatusDone, 11, "")
 			f.setSessions("box", row)
-			s.stopTurnEnded("box", "s1", time.Now())
+			s.tasks.quiet.Ended("box", "s1", time.Now())
 			if phase == "before receipt" {
 				s.taskInboxTurnEnded(ctx, todo, row, items, true)
 			}
 			s.taskTurnSettled(ctx, "box", "s1")
-			if e, ok := s.turnOf(ctx, todo.ID); !ok || e.Silent != proto.TurnErrorStopped {
+			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Silent != proto.TurnErrorStopped {
 				t.Fatalf("the conversation stop lost its upstream verdict: %+v", e)
 			}
 			if phase == "manager reload" {
-				s.tasks.turns.mu.Lock()
-				s.tasks.turns.loaded = false
-				s.tasks.turns.mu.Unlock()
-				s.tasks.quiet.mu.Lock()
-				s.tasks.quiet.marks = nil
-				s.tasks.quiet.stops = nil
-				s.tasks.quiet.mu.Unlock()
+				// Rebuild the ledger over the same persistent store and start an empty quiet book: the first Lookup
+				// restores the verdict from the ledger, as a restart does.
+				s.tasks.quiet = quiet.Book{}
+				s.tasks.turns = reloadTestTurnsLedger(s)
 			}
 			if !s.recoverTurn(ctx, todo, row) {
 				t.Fatal("the recorded stopped turn was not recoverable")
@@ -52,7 +51,7 @@ func TestInboxNoOutputConversationStopDoesNotSpendItsRetry(t *testing.T) {
 			if got := unhandledInboxSignals(s); len(got) != 0 {
 				t.Fatalf("a conversation stop escalated an external event: %+v", got)
 			}
-			if !s.taskInboxRecipient(ctx, todo.ID, "box", "s1") {
+			if !s.tasks.turns.InboxRecipient(ctx, todo.ID, "box", "s1") {
 				t.Fatal("the stopped turn acknowledged its unhandled event")
 			}
 			inboxRetryTurn(s, f, "resumed-external-empty", prompt, "", 20)

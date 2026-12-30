@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1065,7 +1066,7 @@ func TestCardlessClaimRetrySurvivesDigestAcknowledgment(t *testing.T) {
 			g := pendingCardlessSignal(t, s, todo.ID)
 			list := []superviseSignal{g}
 			if mode != "all_retry" {
-				sibling := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "review-sibling", At: time.Now()}
+				sibling := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "review-sibling", At: time.Now()}
 				if mode == "deduplicated_sibling" {
 					failSupervisionIf(t, !queueAndDeliverCardlessDigest(s, sibling), "the sibling's first real delivery failed")
 					rearmDigest(s) // the real timer races the delivery under test, as in the other modes

@@ -105,7 +105,7 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 		}
 		escalation := g.Kind == sigEscalated || g.Kind == sigStuckEscalated || g.Kind == sigLeaderStuck || g.Kind == sigLeaderDown
 		changed, reset := supervisequeue.Retarget(oldID, target, &g.To, &g.Recipient, &g.RaisedBy, escalation,
-			g.Kind == sigAgentSendReplies || g.TaskResultID != "", g.Kind == sigReview, func() string { return s.digestTo(ctx, cfg, g) })
+			g.Kind == sigAgentSendReplies || g.TaskResultID != "", g.Kind == supervisequeue.SigReview, func() string { return s.digestTo(ctx, cfg, g) })
 		if reset {
 			g.batchTo, g.batchUntil = "", time.Time{}
 		}
@@ -142,7 +142,7 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 	}
 	var fresh []superviseSignal
 	now := time.Now()
-	_, history, err := supervisequeue.LoadHistory(ctx, s.store(), &s.tasks.turns.judging, superviseDedupKey, &b.dedup)
+	_, history, err := supervisequeue.LoadHistory(ctx, s.store(), &s.tasks.judging, superviseDedupKey, &b.dedup)
 	if err != nil {
 		return err
 	}
@@ -222,9 +222,9 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 	b.mu.Unlock()
 	reviews := map[string]bool{}
 	for _, g := range slices.Concat(requeued, retargeted) {
-		if g.Kind == sigReview && !reviews[g.Todo] {
+		if g.Kind == supervisequeue.SigReview && !reviews[g.Todo] {
 			reviews[g.Todo] = true
-			s.retargetTurnSignalRecipient(ctx, g.Todo, target)
+			s.tasks.turns.Retarget(ctx, g.Todo, target)
 		}
 	}
 	return err

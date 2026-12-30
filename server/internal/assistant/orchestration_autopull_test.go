@@ -1832,7 +1832,7 @@ func TestAutopullReplenishAndSelfCheckIntegration(t *testing.T) {
 		}
 		listRows(s, "server", []proto.Session{{SessionID: "lead2", MachineID: "server", Assistant: true, Agent: "claude", Status: proto.StatusWorking}})
 		if s.autopullQuietTurnActive("server", "lead2") {
-			t.Fatal("new turn during doneDelay must clear quietTurns")
+			t.Fatal("new turn during doneDelay must clear quiet.Book")
 		}
 		s.autopull.MarkQuietTurn("server", "lead2", *now)
 		s.autopull.MarkReplenishTurn("server", "lead2", *now)

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -40,7 +42,7 @@ func unlinkedPaneFixture(t *testing.T, locale string) (*Service, *fakeHub, Todo,
 // Render through the same last-mile recipient check used by supervisor delivery.
 func unlinkedSupervisorMessage(t *testing.T, s *Service, todoID string) string {
 	t.Helper()
-	g, _ := pendingSuperviseSignal(s, todoID, sigUnjudged)
+	g, _ := pendingSuperviseSignal(s, todoID, supervisequeue.SigUnjudged)
 	message := s.agyRelayText(context.Background(), "server", "conv1", relayMsg{
 		Tool: superviseTool, Text: g.Detail, Signals: encodeDigestSignals([]superviseSignal{g}),
 	})
@@ -77,7 +79,7 @@ func TestAgyUnlinkedKeepsOrdinaryNoReply(t *testing.T) {
 				f.setItems(tc.item)
 			}
 			c, err := s.judgeTaskDone(context.Background(), todo)
-			if err != nil || c.Verdict != verdictUnsure || c.reasonKey != checkReasonNoReply {
+			if err != nil || c.Verdict != verdictUnsure || c.ReasonKey != checkReasonNoReply {
 				t.Fatalf("ordinary no-reply check = %+v, error %v", c, err)
 			}
 		})
@@ -114,7 +116,7 @@ func TestAgyUnlinkedCandidates(t *testing.T) {
 		row("agy-taken", time.Minute), hidden, otherSpace, otherDir, anotherPane, aliased, codex)
 	ctx := context.Background()
 	c, err := s.judgeTaskDone(ctx, todo)
-	if err != nil || c.reasonKey != testUnlinkedReason || c.Verdict != verdictUnsure {
+	if err != nil || c.ReasonKey != testUnlinkedReason || c.Verdict != verdictUnsure {
 		t.Fatalf("unlinked agy pane = %+v, error %v", c, err)
 	}
 	short := i18n.T(i18n.En, testUnlinkedReason)
@@ -169,7 +171,7 @@ func TestGoldenAgyUnlinked(t *testing.T) {
 			check := func(work time.Time) string {
 				t.Helper()
 				c, err := s.judgeTaskDone(ctx, todo)
-				if err != nil || c.reasonKey != testUnlinkedReason {
+				if err != nil || c.ReasonKey != testUnlinkedReason {
 					t.Fatalf("missing unlinked reason: %+v, %v", c, err)
 				}
 				s.superviseJudged(ctx, todo, work, c, nil)
@@ -222,7 +224,7 @@ func TestAgyUnlinkedWithAnotherAgent(t *testing.T) {
 				return map[string]any{"items": []proto.Item{item}}, nil
 			})
 			got, err := s.judgeTaskDone(context.Background(), todo)
-			if err != nil || got.Verdict != tc.verdict || got.reasonKey != tc.reasonKey {
+			if err != nil || got.Verdict != tc.verdict || got.ReasonKey != tc.reasonKey {
 				t.Fatalf("judgment = %+v, error %v", got, err)
 			}
 			out, _ := s.outcomeAgents(context.Background(), todo)
@@ -253,13 +255,13 @@ func TestAgyUnlinkedJudgmentReplaysAfterRestart(t *testing.T) {
 		SourceInstanceID: "agy", Cwd: pane.Cwd, UpdatedAt: time.Now().UTC()}
 	f.setSessions("box", pane, candidate)
 	f.setItems(proto.Item{ID: "agy#0", Role: "system", Kind: proto.KindNotice})
-	s.takeTurn(ctx, todo, pane, nil, turnClose{}, false, todo.CreatedAt, turnDone)
+	s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, pane, nil, turns.TurnClose{}, false, todo.CreatedAt, turns.Done, "", "", nil)
 	check, err := s.judgeTaskDone(ctx, todo)
-	if err != nil || check.reasonKey != testUnlinkedReason {
+	if err != nil || check.ReasonKey != testUnlinkedReason {
 		t.Fatalf("before restart: %+v, error %v", check, err)
 	}
 	s.keepTaskCheck(ctx, todo, todo.CreatedAt, check)
-	s.turnJudged(ctx, todo.ID, check, nil, "")
+	s.tasks.turns.RecordJudgment(ctx, todo.ID, todo.Supervision != nil, check, nil, "")
 
 	// The process stopped after the judgment write, before a signal was registered.
 	// The sweep must recover it without a new start, using the current inventory.
@@ -271,7 +273,7 @@ func TestAgyUnlinkedJudgmentReplaysAfterRestart(t *testing.T) {
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
-	saved, ok := again.turnOf(ctx, todo.ID)
+	saved, ok, _ := again.tasks.turns.Lookup(ctx, todo.ID)
 	if !ok || saved.Judged == nil || saved.Signal != nil {
 		t.Fatalf("expected an undelivered judgment from storage: %+v", saved)
 	}
@@ -291,7 +293,7 @@ func TestAgyUnlinkedJudgmentReplaysAfterRestart(t *testing.T) {
 		t.Fatalf("unexpected recovered pane or candidates: %q", notice)
 	}
 	sweeps(t, again, todo.ID, 2)
-	if turn, _ := again.turnOf(ctx, todo.ID); countNotices() != 1 || turn.Signal == nil || turn.Signal.Told == nil {
+	if turn, _, _ := again.tasks.turns.Lookup(ctx, todo.ID); countNotices() != 1 || turn.Signal == nil || turn.Signal.Told == nil {
 		t.Fatalf("signal was not delivered exactly once: %+v, %v", turn.Signal, hub.notices())
 	}
 }
@@ -335,8 +337,8 @@ func TestAgyUnlinkedLogicalSwitchQueuesOnlyShortReason(t *testing.T) {
 		Agents:      []TodoAgent{{MachineID: "box", SessionID: pane.SessionID, LinkedAt: linked, Cwd: pane.Cwd, Agent: pane.Agent}}}
 	putTodo(s, todo)
 	reason := i18n.T(s.lang(ctx), checkReasonAgyUnlinked)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Detail: reason,
-		Unlinked: []unlinkedPane{{MachineID: "box", SessionID: pane.SessionID, LinkedAt: linked}}}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Detail: reason,
+		Unlinked: []turns.UnlinkedPane{{MachineID: "box", SessionID: pane.SessionID, LinkedAt: linked}}}
 	const otherContext = `<persona-context kind="context" title="another notice">Original context.</persona-context>`
 	msg := relayMsg{From: superviseTool, Tool: superviseTool, Text: otherContext + "\n" + reason, Signals: encodeDigestSignals([]superviseSignal{g}), At: time.Now()}
 	if rendered := s.agyRelayText(ctx, machine, root, msg); !strings.Contains(rendered, candidate.SessionID) {

@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentref/agentrefadapt"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
-	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome
+	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 )
 
 // Where the Service runs what its modules registered through the kernel (kernel/seam; docs/server/architecture.md

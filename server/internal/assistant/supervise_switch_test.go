@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -138,7 +139,7 @@ func TestAutoSupervisionOffGathersAndSchedulesNothing(t *testing.T) {
 		putAutoSupervision(t, s, false)
 		before := len(f.notices())
 		s.signal(superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "off-1", Minutes: 50})
-		s.queueSignal(superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "off-2"})
+		s.queueSignal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "off-2"})
 		s.restoreDigest([]superviseSignal{{Todo: todo.ID, Kind: sigInterrupted, Key: "off-3"}}, time.Now(), time.Time{})
 		checkWithdrawnSignals(t, s, "gathered while off: memory=%d durable=%d timer=%v")
 		time.Sleep(4 * shortSuperviseTimings.every) // sleep-ok: a negative check, nothing must go out over a window several digest ticks long; there is no event to wait for
@@ -592,8 +593,8 @@ func TestSupervisionModeOfFallsBackToTheSwitch(t *testing.T) {
 // the routine checks while a task runs do not. all sends every one and off none.
 func TestSupervisionSignalAllowedByMode(t *testing.T) {
 	outcomes := []superviseSignal{
-		{Kind: sigReview}, {Kind: sigHandoffResult}, {Kind: sigParentCloseout}, {Kind: sigPRMerged}, {Kind: sigIdle},
-		{Kind: sigUnjudged}, {Kind: sigFailed}, {Kind: sigInterrupted}, {Kind: sigTimedOut}, {Kind: sigAllStopped},
+		{Kind: supervisequeue.SigReview}, {Kind: sigHandoffResult}, {Kind: sigParentCloseout}, {Kind: sigPRMerged}, {Kind: sigIdle},
+		{Kind: supervisequeue.SigUnjudged}, {Kind: sigFailed}, {Kind: sigInterrupted}, {Kind: sigTimedOut}, {Kind: sigAllStopped},
 		{Kind: sigOrphaned}, {Kind: sigRecovered}, {Kind: sigNeedsYou}, {Kind: sigAsk}, {Kind: sigDecide},
 		{Kind: sigEscalated}, {Kind: sigDecisionReply}, {Kind: sigUndecidable}, {Kind: sigDeliveryHold},
 		{Kind: sigOwnerCannot}, {Kind: sigCardlessWait}, {Kind: sigNeedsUserExternalInfo}, {Kind: sigParkDecided},
@@ -618,7 +619,7 @@ func TestSupervisionSignalAllowedByMode(t *testing.T) {
 		checkSupervisionIf(t, !supervisionSignalAllowed(supervisionModeAll, g) || supervisionSignalAllowed(supervisionModeOff, g), "%s/%s: all must send it and off must not", g.Kind, g.Report)
 	}
 	// A message is judged by what it carries: one outcome among routine checks is enough; legacy text is sent unless off.
-	mixed := []superviseSignal{{Kind: sigStalled}, {Kind: sigReview}}
+	mixed := []superviseSignal{{Kind: sigStalled}, {Kind: supervisequeue.SigReview}}
 	failSupervisionIf(t, !supervisionSignalsAllowed(supervisionModeOutcomes, mixed) || supervisionSignalsAllowed(supervisionModeOutcomes, routine), "outcomes judged a message by the wrong member")
 	routineMsg := relayMsg{Tool: superviseTool, Text: "x", Signals: encodeDigestSignals(routine)}
 	legacy := relayMsg{Tool: superviseTool, Text: "queued before signals"}
@@ -709,7 +710,7 @@ func TestAutoSupervisionAllToOutcomesWithdrawsOnlyRoutine(t *testing.T) {
 	s, f, tasks := queuedDigestFixture(t, "Outcome example") // conv1 waits with an interrupted + unjudged digest
 	todo := tasks[0]
 	s.signal(superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "w-stalled", Minutes: 50})
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "w-review"})
+	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "w-review"})
 	s.updateSupervisePending(func(p map[string]superviseSignal) {
 		g := superviseSignal{Todo: todo.ID, Kind: sigEstimateDue, Key: "w-estimate"}
 		p[g.id()] = g
@@ -727,7 +728,7 @@ func TestAutoSupervisionAllToOutcomesWithdrawsOnlyRoutine(t *testing.T) {
 	putSupervisionMode(t, s, "outcomes")
 	s.supervise.mu.Lock()
 	_, stalled := s.supervise.pending[todo.ID+"|"+sigStalled]
-	_, review := s.supervise.pending[todo.ID+"|"+sigReview]
+	_, review := s.supervise.pending[todo.ID+"|"+supervisequeue.SigReview]
 	_, indexed := s.supervise.queued["conv2"]
 	s.supervise.mu.Unlock()
 	failSupervisionIf(t, stalled || !review, "memory after outcomes: stalled=%v review=%v", stalled, review)
@@ -738,7 +739,7 @@ func TestAutoSupervisionAllToOutcomesWithdrawsOnlyRoutine(t *testing.T) {
 	for id, g := range durable {
 		checkSupervisionIf(t, !supervisionSignalAllowed(supervisionModeOutcomes, g), "the durable outbox kept the routine %s", id)
 	}
-	_, survived := durable[todo.ID+"|"+sigReview]
+	_, survived := durable[todo.ID+"|"+supervisequeue.SigReview]
 	failSupervisionIf(t, !survived, "the durable outbox lost the review")
 	failSupervisionIf(t, conv2 != 0 || indexed, "the routine-only message stayed: queued=%d indexed=%v", conv2, indexed)
 	queued, withdrawn := queuedSupervise(s, "conv1")
@@ -791,7 +792,7 @@ func TestAutoSupervisionOutcomesKeepsMixedAndMarksInFlightRoutine(t *testing.T) 
 func TestAutoSupervisionOutcomesToOffWithdrawsEverything(t *testing.T) {
 	s, f, tasks := queuedDigestFixture(t, "Off after outcomes")
 	putSupervisionMode(t, s, "outcomes")
-	s.signal(superviseSignal{Todo: tasks[0].ID, Kind: sigReview, Key: "x-review"})
+	s.signal(superviseSignal{Todo: tasks[0].ID, Kind: supervisequeue.SigReview, Key: "x-review"})
 	mem, _, _ := gatheredSignals(s)
 	failSupervisionIf(t, mem != 1, "fixture: memory=%d", mem)
 	queued := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking, Queued: []string{"督办消息"}}
@@ -854,7 +855,7 @@ func TestAutoSupervisionOutcomesLeaderRouting(t *testing.T) {
 	s.escalateLeaderMessage(lead, routine, routine, nil, "text", false, nil) // returns at once
 	got := f.callCount() - calls
 	failSupervisionIf(t, got != 0, "%d node call(s) for a routine leader message", got)
-	outcome := []superviseSignal{{Todo: todo.ID, Kind: sigReview, Key: "l-review"}}
+	outcome := []superviseSignal{{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "l-review"}}
 	sendErr = s.sendToLeaderNow(context.Background(), lead, "text", outcome)
 	failSupervisionIf(t, relaySuppressed(sendErr), "sendToLeaderNow(outcome) suppressed")
 	failSupervisionIf(t, f.callCount() == calls, "an outcome leader message was not sent")

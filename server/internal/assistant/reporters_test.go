@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -124,7 +125,7 @@ func TestStopReportingDropsQueuedNotices(t *testing.T) {
 func TestStopReportingDropsPendingSupervision(t *testing.T) {
 	s, f := reportingWithTask(t)
 	todo := onlyTodo(s)
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "before-stop", Detail: "ready"})
+	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "before-stop", Detail: "ready"})
 	if w := serve(s, "POST", "/api/v1/assistant/conversations/lark1/stop", ""); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -140,7 +141,7 @@ func TestStopReportingDropsPendingSupervision(t *testing.T) {
 		t.Fatalf("pending supervision reached main after stop: %q", got)
 	}
 	s.supervise.mu.Lock()
-	_, pending := s.supervise.pending[todo.ID+"|"+sigUnjudged]
+	_, pending := s.supervise.pending[todo.ID+"|"+supervisequeue.SigUnjudged]
 	s.supervise.mu.Unlock()
 	if pending {
 		t.Fatal("the stopped task's signal is still pending")

@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"html"
 	"maps"
 	"strings"
@@ -46,7 +47,7 @@ func (s *Service) agyRelayBlock(ctx context.Context, machine, to string, msg rel
 	signals, _ := decodeDigestSignals(msg.Signals)
 	var blocks strings.Builder
 	for _, g := range signals {
-		if len(g.Unlinked) == 0 || g.Kind != sigUnjudged && g.Kind != sigNeedsUserExternalInfo {
+		if len(g.Unlinked) == 0 || g.Kind != supervisequeue.SigUnjudged && g.Kind != sigNeedsUserExternalInfo {
 			continue
 		}
 		t, ok := s.todoNow(g.Todo)

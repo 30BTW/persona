@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -67,7 +68,7 @@ func TestAutoReviewSkipsUnattributedCheckout(t *testing.T) {
 	}
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", WorkspaceCwd: "/code/app",
 		RepoRoot: "/projects/app", Worktree: "/code/app", Status: proto.StatusIdle})
-	s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
+	s.superviseJudged(t.Context(), todo, time.Now(), turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
 	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || v.AutoReview != nil {
 		t.Fatalf("shared checkout entered automatic review: %+v", v)
 	}
@@ -158,7 +159,7 @@ func TestAutoReviewAdmission(t *testing.T) {
 			worker := reviewWorker(proto.StatusDone)
 			peers := tc.change(t, s, todo, &worker)
 			f.setSessions("box", append([]proto.Session{worker}, peers...)...)
-			s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
+			s.superviseJudged(t.Context(), todo, time.Now(), turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
 			if tc.reason == "" {
 				waitFor(t, "the automatic reviewer", func() bool { return autoReviewOf(s, todo.ID).SessionID != "" })
 				run := autoReviewOf(s, todo.ID)
@@ -222,7 +223,7 @@ func addReviewPeerTask(t *testing.T, s *Service, cwd string) {
 func TestAutoReviewPreservesCommandWatch(t *testing.T) {
 	s, f, todo, _ := autoReviewTask(t, nil)
 	parkReviewTask(t, s, todo, &ParkEvidence{Kind: "watch", Watch: &parkWatch{Machine: "box", Command: "gh run list", Trigger: "changed"}})
-	s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
+	s.superviseJudged(t.Context(), todo, time.Now(), turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
 	if v := todoNow(s, todo.ID).Supervision; v.parking() == nil || v.AutoReview != nil {
 		t.Fatalf("agent completion replaced the command watch: %+v", v)
 	}
@@ -236,7 +237,7 @@ func TestAutoReviewCleansCopyIfTreeBecomesShared(t *testing.T) {
 		f.sessions["box"] = []proto.Session{reviewWorker(proto.StatusIdle), reviewPeer(reviewWork)}
 	}
 	f.mu.Unlock()
-	s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
+	s.superviseJudged(t.Context(), todo, time.Now(), turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Work reported complete"}, nil)
 	waitFor(t, "the copy to be removed", func() bool {
 		_, removed := n.cleaned(f)
 		return len(removed) == 1 && removed[0]["path"] == reviewCopy

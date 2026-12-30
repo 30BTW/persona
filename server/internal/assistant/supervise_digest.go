@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,10 +41,10 @@ type inboxReminderReader interface {
 // superviseTool marks a queued supervision message (relayMsg.Tool).
 const superviseTool = "supervise"
 
-// hasPendingTurnSignalLocked reports whether pending already carries sigReview or another turn-ending signal for todoID,
+// hasPendingTurnSignalLocked reports whether pending already carries supervisequeue.SigReview or another turn-ending signal for todoID,
 // so a pre-lock activeReviews snapshot never re-holds sigReport(done) after auto-review has finished.
 func hasPendingTurnSignalLocked(pending map[string]superviseSignal, todoID string) bool {
-	if _, ok := pending[todoID+"|"+sigReview]; ok {
+	if _, ok := pending[todoID+"|"+supervisequeue.SigReview]; ok {
 		return true
 	}
 	for _, other := range pending {
@@ -518,17 +519,17 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		return false
 	}
 	holds := kept
-	if !s.tasks.turns.judging.Enter("") {
+	if !s.tasks.judging.Enter("") {
 		s.releaseFailedStartBatches(ctx, kept)
 		s.restoreDigest(kept, now, prev)
 		return false
 	}
-	defer s.tasks.turns.judging.Add("", -1) // drain waits through rollback/ack of the reservation begun before Stop
+	defer s.tasks.judging.Add("", -1) // drain waits through rollback/ack of the reservation begun before Stop
 	dir := supervisequeue.NewDirectionReserveTarget[superviseSignal](to)
 	entries, kept, rollback, err := s.reserveBatch(ctx, entries, kept, now, digestDelivery, &holds, &dir)
 	ackable := append(slices.Clone(moot), holds...)
 	if err != nil {
-		s.tasks.turns.judging.LogErr(err, s.logf, "supervise: deduplication unavailable; retrying: %v")
+		s.tasks.judging.LogErr(err, s.logf, "supervise: deduplication unavailable; retrying: %v")
 		s.releaseFailedStartBatches(ctx, kept)
 		s.restoreDigest(kept, now, prev)
 		return false
@@ -540,7 +541,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		s.agentDecisionRepliesTold(ctx, holds)
 		s.handoffResultsTold(ctx, holds)
 		s.topicFollowupsTold(ctx, holds)
-		s.turnsTold(ctx, holds) // said the same within the window: told
+		s.tasks.turns.RememberTold(ctx, turnReceipts(holds), turns.Batch{}) // said the same within the window: told
 		s.finishFailedStartBatches(ctx, to, nil, holds, now)
 		b.mu.Lock()
 		if b.last.Equal(now) {
@@ -601,7 +602,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		s.agentDecisionRepliesTold(ctx, kept)
 		s.handoffResultsTold(ctx, kept)
 		s.topicFollowupsTold(ctx, holds)
-		s.turnsTold(ctx, holds) // and how a turn ended: kept went, the rest of them was said the same within the window
+		s.tasks.turns.RememberTold(ctx, turnReceipts(holds), turns.Batch{}) // and how a turn ended: kept went, the rest of them was said the same within the window
 		s.finishFailedStartBatches(ctx, to, kept, settled, now)
 		s.noteDigestRoutineTodos(to, delivered, now, digestPolicy)
 	}()
@@ -1100,15 +1101,15 @@ func (s *Service) noticeTurnSource(ctx context.Context, g superviseSignal) (stri
 	if !isTurnScopedReport(g) && (g.Handoff || !turnSignalKind(g)) {
 		return g.Machine, g.Session, time.Time{}
 	}
-	t, _ := s.turnOf(ctx, g.Todo)
-	turn := supervisequeue.NewNoticeTurn([2]string{s.canonical(t.Machine), t.Session}, t.Work, t.At, t.State == turnDone || t.State == turnInterrupted)
+	t, _, _ := s.tasks.turns.Lookup(ctx, g.Todo)
+	turn := supervisequeue.NewNoticeTurn([2]string{s.canonical(t.Machine), t.Session}, t.Work, t.At, t.State == turns.Done || t.State == turns.Interrupted)
 	if t.Judged != nil {
 		turn = turn.WithJudgedWork(t.Judged.Work)
 	}
 	if g.Kind == sigReport {
 		return g.Machine, g.Session, turn.ReportWork(s.canonical(g.Machine), g.Session, g.At, signalTurnTime(g))
 	}
-	if sig := t.Signal; sig.matches(g) {
+	if sig := t.Signal; sig != nil && taskapp.TurnSignalMatches(sig.Kind, sig.Key, sig.Recipient, g.Kind, g.Key, g.Recipient, g.To) {
 		turn = turn.WithStopReceipt(g.Key, [2]string{s.canonical(sig.Machine), sig.Session})
 	}
 	return turn.StopSource(g.Key, s.canonical(g.Machine), g.Session, g.Kind == sigIdle)
@@ -1166,8 +1167,10 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if s.ownerCardSuppressesIdle(t, g) {
 		return prompts.SuperviseEntry{}, false, false
 	}
-	if g.Rewound.IsZero() && s.turnSignalSuppressed(ctx, g) {
-		return prompts.SuperviseEntry{}, false, false
+	if g.Rewound.IsZero() {
+		if _, dealt := s.tasks.turns.SignalNotice(ctx, turnSaid(g), g.queuedCopy); dealt {
+			return prompts.SuperviseEntry{}, false, false
+		}
 	}
 	if g.Kind == sigReport && g.DeliveryAssociationPR != "" && s.deliveryAssociationResolved(ctx, t, g.DeliveryAssociationPR) {
 		return prompts.SuperviseEntry{}, false, false
@@ -1213,7 +1216,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false
 		}
 		// Render through the existing review entry, with this receipt as the evidence.
-		e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: sigReview, Detail: handoffResultDetail(h),
+		e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: supervisequeue.SigReview, Detail: handoffResultDetail(h),
 			DoneWhen: v.DoneWhen, Round: v.Round, Link: todoLink(web, t.ID), Quiet: t.Quiet}
 		s.setEntryTaskContext(ctx, t, web, &e)
 		return e, true, false
@@ -1283,7 +1286,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if st != reviewTimedOut {
 			return prompts.SuperviseEntry{}, false, false
 		}
-	case sigReview:
+	case supervisequeue.SigReview:
 		if st != reviewPending || v.handoffResult() != nil || g.Recipient != "" && g.Recipient != v.Supervisor {
 			return prompts.SuperviseEntry{}, false, false
 		}
@@ -1377,9 +1380,9 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}) {
 			return prompts.SuperviseEntry{}, false, false // the quiet stretch ended while the alert waited for delivery
 		}
-	case sigIdle, sigUnjudged, sigStalled:
+	case sigIdle, supervisequeue.SigUnjudged, sigStalled:
 		if g.JudgeDown {
-			if turn, ok := s.turnOf(ctx, t.ID); ok && turn.Work.UTC().Format(time.RFC3339Nano) == g.Key &&
+			if turn, ok, _ := s.tasks.turns.Lookup(ctx, t.ID); ok && turn.Work.UTC().Format(time.RFC3339Nano) == g.Key &&
 				turn.Judged != nil && turn.Judged.Err == "" {
 				return prompts.SuperviseEntry{}, false, false
 			}
@@ -1593,7 +1596,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			Text: replyAsk.AgentReply.Text, Closeout: replyAsk.AgentReply.Closeout}
 		return e, true, false // the reply's exact session is in AgentReply; no arbitrary last Agent is evidence
 	}
-	if a := v.AutoReview; g.Kind == sigReview && a != nil && a.Round == v.Round && (a.State == autoClean || a.State == autoBlocking || a.State == autoFailed) {
+	if a := v.AutoReview; g.Kind == supervisequeue.SigReview && a != nil && a.Round == v.Round && (a.State == autoClean || a.State == autoBlocking || a.State == autoFailed) {
 		e.Review = &prompts.SuperviseReviewed{State: a.State, Count: a.Count, Blocking: a.Blocking, Findings: a.Findings, Error: a.Error,
 			SameModelWarning: a.SameModelWarning, ReviewerModel: codereview.ReviewerDisplayLabel(a.Launcher, a.Model), WorkerModel: codereview.ReviewerDisplayLabel(a.WorkerLauncher, a.WorkerModel)}
 	}
@@ -1614,9 +1617,9 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigReport { // what it said is the report itself, not a reason in brackets
 		e.Detail, e.Report, e.Said, e.Evidence, e.Step, e.Steps = "", g.Report, g.Detail, g.Evidence, g.Step, g.Steps
 	}
-	if g.Kind == sigReview || g.Kind == sigReport && g.Report == upReportDone {
+	if g.Kind == supervisequeue.SigReview || g.Kind == sigReport && g.Report == upReportDone {
 		binding, extra, primary := deliveryverify.ReportBinding(g.At, g.Key), "", g.DeliveryAssociationPR
-		if g.Kind == sigReview {
+		if g.Kind == supervisequeue.SigReview {
 			binding = deliveryverify.ReviewBinding(reviewKey(v))
 		} else {
 			extra = strings.Join(append([]string{g.Detail}, g.Evidence...), "\n")
@@ -1626,11 +1629,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		cancel()
 		e.DeliveryEvidence = deliveryverify.RenderSummary(report, string(s.botLang(ctx)))
 	}
-	if g.Kind == sigUnjudged || g.Kind == sigOutageRecovery {
+	if g.Kind == supervisequeue.SigUnjudged || g.Kind == sigOutageRecovery {
 		work, err := time.Parse(time.RFC3339Nano, g.Key)
 		if g.Outage != nil {
 			for _, key := range g.Outage.TurnKeys {
-				if candidate, parseErr := time.Parse(time.RFC3339Nano, key.Key); key.Kind == sigUnjudged && parseErr == nil && candidate.After(work) {
+				if candidate, parseErr := time.Parse(time.RFC3339Nano, key.Key); key.Kind == supervisequeue.SigUnjudged && parseErr == nil && candidate.After(work) {
 					work, err = candidate, nil
 				}
 			}
@@ -1716,7 +1719,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		text := strings.TrimSpace(last.LastText)
 		if g.Kind == sigReport {
 			text = "" // it said what it had to in the report
-		} else if g.Kind == sigReview || g.Kind == sigIdle || g.Kind == sigUnjudged || g.Kind == sigOutageRecovery {
+		} else if g.Kind == supervisequeue.SigReview || g.Kind == sigIdle || g.Kind == supervisequeue.SigUnjudged || g.Kind == sigOutageRecovery {
 			if answer := s.lastTurnAnswer(ctx, last.MachineID, last.SessionID); answer != "" {
 				text = answer
 				e.LastFromTurn = true

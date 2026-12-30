@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -69,7 +70,7 @@ func TestExternalPRParkWakesFromItsBoundObject(t *testing.T) {
 					t.Fatal("the independent open PR was displaced by the bound external source")
 				}
 				s.sweepPRStatuses(ctx, now.Add(deployRecheck))
-				if !slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
+				if !slices.Equal(pendingKinds(s, task.ID), []string{supervisequeue.SigReview}) {
 					t.Fatal("terminal replay introduced another logical wake")
 				}
 			})
@@ -343,7 +344,7 @@ func TestExternalPRParkReceiptAndReviewRecoverTogether(t *testing.T) {
 		t.Fatal("receipt and review did not survive another reconstruction")
 	}
 	signals := watchSignals(loaded, nil, now.Add(2*time.Minute))
-	if len(signals) != 1 || signals[0].Kind != sigReview || signals[0].Key != reviewKey(got.Supervision) {
+	if len(signals) != 1 || signals[0].Kind != supervisequeue.SigReview || signals[0].Key != reviewKey(got.Supervision) {
 		t.Fatalf("lost in-memory wake was not recoverable from the persisted review: %v", signals)
 	}
 	hub.mu.Lock()
@@ -427,7 +428,7 @@ func TestQueuedExternalPRWakeStaysWithMainForLegacySideSupervisor(t *testing.T) 
 	s.deploy.forge = &externalPRForge{terminal: "merged"}
 	s.sweepPRStatuses(ctx, time.Now())
 	s.supervise.mu.Lock()
-	wake, ok := s.supervise.pending[(superviseSignal{Todo: task.ID, Kind: sigReview}).id()]
+	wake, ok := s.supervise.pending[(superviseSignal{Todo: task.ID, Kind: supervisequeue.SigReview}).id()]
 	s.supervise.mu.Unlock()
 	if !ok || !hasTodoDelivery(wake) {
 		t.Fatalf("the merged PR did not raise an Outbox-owned review wake: %+v", wake)
@@ -493,8 +494,8 @@ func TestExternalPRParkWakesOnMergeConflict(t *testing.T) {
 				// Open with conflicts + head wakes the external park once, without duplicating sigPRConflict.
 				sweep(stages.TodoPRStatus{State: "open", HeadOID: "head-conflict-1", Conflicts: true}, 2*deployRecheck)
 				got := todoNow(s, task.ID)
-				if got.Supervision.State != reviewPending || !slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
-					t.Fatalf("conflicting bound PR did not wake once via sigReview: state=%q pending=%v", got.Supervision.State, pendingKinds(s, task.ID))
+				if got.Supervision.State != reviewPending || !slices.Equal(pendingKinds(s, task.ID), []string{supervisequeue.SigReview}) {
+					t.Fatalf("conflicting bound PR did not wake once via supervisequeue.SigReview: state=%q pending=%v", got.Supervision.State, pendingKinds(s, task.ID))
 				}
 				receipt := externalPRReceipt(t, got)
 				if receipt["conflicts"] != true || receipt["head_oid"] != "head-conflict-1" {
@@ -510,7 +511,7 @@ func TestExternalPRParkWakesOnMergeConflict(t *testing.T) {
 				}
 				// Repeated sweep on the same conflicting head must not emit a duplicate sigPRConflict.
 				s.sweepPRStatuses(ctx, now.Add(3*deployRecheck))
-				if !slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
+				if !slices.Equal(pendingKinds(s, task.ID), []string{supervisequeue.SigReview}) {
 					t.Fatalf("repeated sweep on same conflicting head added duplicate signal: %v", pendingKinds(s, task.ID))
 				}
 			})
@@ -548,13 +549,13 @@ func TestExternalPRParkConflictRespectsAgentRoutingAndFallback(t *testing.T) {
 				}
 				return
 			}
-			// Agent offline: fallback must wake external park once via sigReview, without duplicate sigPRConflict.
-			if sends := len(sentToAgent(f)) - before; sends != 0 || got.Supervision.State != reviewPending || !slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
+			// Agent offline: fallback must wake external park once via supervisequeue.SigReview, without duplicate sigPRConflict.
+			if sends := len(sentToAgent(f)) - before; sends != 0 || got.Supervision.State != reviewPending || !slices.Equal(pendingKinds(s, task.ID), []string{supervisequeue.SigReview}) {
 				t.Fatalf("fallback did not wake external park cleanly: sends=%d state=%q pending=%v", sends, got.Supervision.State, pendingKinds(s, task.ID))
 			}
 			// Repeated sweep on same head does not add a duplicate sigPRConflict.
 			s.sweepPRStatuses(ctx, now.Add(deployRecheck))
-			if !slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
+			if !slices.Equal(pendingKinds(s, task.ID), []string{supervisequeue.SigReview}) {
 				t.Fatalf("fallback repeated sweep added duplicate wake: %v", pendingKinds(s, task.ID))
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -115,7 +116,7 @@ func TestSupervisionDedupKeepsNewInformation(t *testing.T) {
 			case "agent":
 				g.Session = "another-agent"
 			case "state":
-				g.Kind = sigReview
+				g.Kind = supervisequeue.SigReview
 			case "summary":
 				e.Last = "Task evidence is available now."
 			case "question":
@@ -164,7 +165,7 @@ func TestSupervisionDedupKeepsEachNewEvent(t *testing.T) {
 
 // A new turn or sweep of a signal whose key only moves with time is not news while its agent's words stay the same.
 func TestSupervisionDedupFoldsANewTurnWithTheSameWords(t *testing.T) {
-	for _, kind := range []string{sigIdle, sigStalled, sigInterrupted, sigUnjudged} {
+	for _, kind := range []string{sigIdle, sigStalled, sigInterrupted, supervisequeue.SigUnjudged} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := context.Background()
 			s, _ := newQuietServiceOn(t, &memStore{})

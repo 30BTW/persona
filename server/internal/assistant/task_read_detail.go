@@ -54,7 +54,7 @@ type taskDetailRow struct {
 	DecisionLater  *assistantwire.TodoDecisionLater `json:"decision_later,omitempty"`
 	Delivery       *stages.TodoDelivery             `json:"delivery,omitempty"`
 	Check          *TodoCheck                       `json:"check,omitempty"`
-	ResultReport   *taskResultReport                `json:"result_report,omitempty"`
+	ResultReport   *assistantwire.TaskResultReport  `json:"result_report,omitempty"`
 	Stage          string                           `json:"stage,omitempty"`
 	StageKind      string                           `json:"stage_kind,omitempty"`
 	// Keep the pull request facts and ending flag available to existing clients.

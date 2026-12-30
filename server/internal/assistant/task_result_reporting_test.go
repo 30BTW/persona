@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -20,7 +21,7 @@ import (
 
 const resultFixtureText = "The requested checks passed."
 
-func takeReportingTurn(t *testing.T, s *Service, f *fakeHub, todo Todo, turn string, rev int64) taskTurn {
+func takeReportingTurn(t *testing.T, s *Service, f *fakeHub, todo Todo, turn string, rev int64) turns.TaskTurn {
 	t.Helper()
 	items := turnPage(turn, resultFixtureText, true)
 	f.setItems(items...)
@@ -34,7 +35,7 @@ func takeReportingTurn(t *testing.T, s *Service, f *fakeHub, todo Todo, turn str
 	if work.IsZero() {
 		work = time.Now()
 	}
-	e, _ := s.takeTurn(t.Context(), todo, row, items, end, true, work, turnDone)
+	e, _ := s.tasks.turns.Take(t.Context(), todo.ID, todo.ReopenedAt, row, items, end, true, work, turns.Done, "", "", nil)
 	return e
 }
 
@@ -116,7 +117,7 @@ func TestTaskResultVerdictSurvivesHoldAndRestart(t *testing.T) {
 	s.UserSpoke(ctx, SessionRef{MachineID: "box", SessionID: "s1"})
 	e := takeReportingTurn(t, s, f, todo, "held-result", 10)
 	s.autoFinishTask(todo, e.Work, true)
-	if got, _ := s.turnOf(ctx, todo.ID); got.Judged == nil || got.Judged.Check.Verdict != verdictDone {
+	if got, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); got.Judged == nil || got.Judged.Check.Verdict != verdictDone {
 		t.Fatal("the result was held without storing its successful verdict")
 	}
 	wait := readTestResult(t, s, todo.ID)
@@ -141,7 +142,7 @@ func TestTaskResultVerdictSurvivesHoldAndRestart(t *testing.T) {
 	if got := countTurns(t, next, todo.ID, f, nextHub); got.judgments != 1 || got.messages != 1 {
 		t.Fatalf("expiry after restart: %+v, want one judge call and one parent delivery", got)
 	}
-	next.taskWorking(ctx, "box", "s1", startRow{})
+	next.taskWorking(ctx, "box", "s1", turns.StartRow{})
 	if got := readTestResult(t, next, todo.ID); got.ID != "" {
 		t.Fatalf("new work kept the previous result eligible: %+v", got)
 	}
@@ -171,7 +172,7 @@ func TestTaskResultManualAndAutomaticSendDeliverOnce(t *testing.T) {
 		t.Errorf("stale result send: %d %s", rec.Code, rec.Body.String())
 	}
 	clock.advance(taskUserIdle)
-	saved, _ := s.turnOf(ctx, todo.ID)
+	saved, _, _ := s.tasks.turns.Lookup(ctx, todo.ID)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -294,11 +295,11 @@ func TestMainBackgroundHoldsTurnExemptsTaskResultDigest(t *testing.T) {
 	}
 }
 
-func readTestResult(t *testing.T, s *Service, id string) taskResultReport {
+func readTestResult(t *testing.T, s *Service, id string) assistantwire.TaskResultReport {
 	t.Helper()
 	var body struct {
 		Todo struct {
-			Result taskResultReport `json:"result_report"`
+			Result assistantwire.TaskResultReport `json:"result_report"`
 		} `json:"todo"`
 	}
 	if err := json.Unmarshal(getJSON(t, s, "/api/v1/todos/"+id), &body); err != nil {

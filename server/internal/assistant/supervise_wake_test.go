@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -30,7 +31,7 @@ func TestRoutineSignalUnchangedIsNotToldAgainWhileTheTaskIsOpen(t *testing.T) {
 		requireSupervisionOK(t, err)
 		return len(out)
 	}
-	for _, kind := range []string{sigIdle, sigUnjudged, sigStalled, sigNoProgress, sigReview, sigReport, sigOrphaned, sigInterrupted, sigOverdue} {
+	for _, kind := range []string{sigIdle, supervisequeue.SigUnjudged, sigStalled, sigNoProgress, supervisequeue.SigReview, sigReport, sigOrphaned, sigInterrupted, sigOverdue} {
 		e := prompts.SuperviseEntry{ID: "todo_" + kind, Last: "Stopped: waiting for the build."}
 		g := superviseSignal{Todo: e.ID, Kind: kind, Key: "turn-a"}
 		first := reserve(e, g, now)
@@ -185,7 +186,7 @@ func TestRoutineSignalsMergeIntoOneWakeEndToEnd(t *testing.T) {
 func TestDecisionSignalsBypassTheCooldown(t *testing.T) {
 	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	const cooldown = 10 * time.Minute
-	for _, kind := range []string{sigReview, sigIdle, sigAllStopped, sigTimedOut, sigInterrupted, sigNeedsYou, sigFailed, sigAsk, sigDecide, sigDecisionReply, sigParkDecided, sigOwnerCannot, sigRecheck, sigUndecidable, sigEscalated, sigParkedDue} {
+	for _, kind := range []string{supervisequeue.SigReview, sigIdle, sigAllStopped, sigTimedOut, sigInterrupted, sigNeedsYou, sigFailed, sigAsk, sigDecide, sigDecisionReply, sigParkDecided, sigOwnerCannot, sigRecheck, sigUndecidable, sigEscalated, sigParkedDue} {
 		s := withKnowledge(&Service{})
 		s.supervise.init()
 		s.toldRecipient("lead", now)

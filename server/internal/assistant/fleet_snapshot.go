@@ -141,7 +141,7 @@ func (s *Service) fleetKeepSnapshot(snap Snapshot) func() {
 	changed = fleetinventory.AppendUniqueStrings(changed, fleetinventory.ChangedOriginMachines(oldOrigins, r.originWork, r.sessions, main, mainMachine, profileMachine)...)
 	changed, left := fleetinventory.DiffFleetSnapshotMaps(changed, oldWork, r.work, oldLinks, r.links, oldCompleted, r.completed, oldQuiet, r.quiet, oldMarks, r.marks)
 	return func() {
-		s.quietTasksLeft(left) // before publishing the affected lists
+		s.tasks.quiet.Left(left) // before publishing the affected lists
 		s.pubMu.Lock()
 		// A newer publication may have superseded these phone cards.
 		if snap.Seq == 0 || snap.Seq == s.seq {

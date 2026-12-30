@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func goalParkedTodo(t *testing.T, s *Service, id string) Todo {
 func TestCodexGoalTurnDoesNotWakeParkedTask(t *testing.T) {
 	s, _, todo := newSupervisedService(t)
 	todo = goalParkedTodo(t, s, todo.ID)
-	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, startRow{GoalTurn: true})
+	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, turns.StartRow{GoalTurn: true})
 	current := todoNow(s, todo.ID)
 	if current.Supervision.parking() == nil {
 		t.Fatal("a Codex goal continuation cleared the supervisor's park")
@@ -40,7 +41,7 @@ func TestCodexGoalTurnDoesNotClearStructuredWait(t *testing.T) {
 		st.WaitState = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: "https://example.invalid/check"}}
 		st.RuntimeAt = time.Now().UTC()
 	})
-	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, startRow{GoalTurn: true})
+	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, turns.StartRow{GoalTurn: true})
 	current := todoNow(s, todo.ID)
 	if current.Phase != assistantwire.TaskPhaseWaiting || current.WaitState == nil {
 		t.Fatalf("a Codex goal continuation cleared the structured wait: phase=%s wait=%+v", current.Phase, current.WaitState)
@@ -50,7 +51,7 @@ func TestCodexGoalTurnDoesNotClearStructuredWait(t *testing.T) {
 func TestOrdinaryTurnStillWakesParkedTask(t *testing.T) {
 	s, _, todo := newSupervisedService(t)
 	todo = goalParkedTodo(t, s, todo.ID)
-	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, startRow{})
+	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, turns.StartRow{})
 	if current := todoNow(s, todo.ID); current.Supervision.parking() != nil {
 		t.Fatal("an ordinary Agent turn did not end the park")
 	}

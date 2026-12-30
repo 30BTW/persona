@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/clubagentread"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -214,7 +215,7 @@ func TestClubAgentStartFollowsATodoAndWakesSupervision(t *testing.T) {
 	s.pollClubAgentRuns(ctx, time.Now())
 	done := todoNow(s, todo.ID)
 	if done.ExternalRun.Status != assistantwire.TodoExternalRunStatusDone || done.ExternalRun.Summary != "Ported; 42 tests pass." ||
-		done.Supervision.State != reviewPending || !clubHasKind(s, todo.ID, sigReview) {
+		done.Supervision.State != reviewPending || !clubHasKind(s, todo.ID, supervisequeue.SigReview) {
 		t.Fatalf("done: run=%+v ledger=%+v pending=%v", done.ExternalRun, done.Supervision, pendingKinds(s, todo.ID))
 	}
 	reviews := pendingCount(s, todo.ID)
@@ -340,7 +341,7 @@ func TestClubAgentAsyncAnswerAfterAcknowledgementWakesAgain(t *testing.T) {
 	ext.setRead(clubRead("", ack))
 	s.pollClubAgentRuns(ctx, now)
 	s.pollClubAgentRuns(ctx, now)
-	if got := todoNow(s, todo.ID); got.ExternalRun.Summary != ack.Text || !clubHasKind(s, todo.ID, sigReview) {
+	if got := todoNow(s, todo.ID); got.ExternalRun.Summary != ack.Text || !clubHasKind(s, todo.ID, supervisequeue.SigReview) {
 		t.Fatalf("the acknowledgement: run=%+v pending=%v", got.ExternalRun, pendingKinds(s, todo.ID))
 	}
 	// The supervisor sends the work back; its wake is consumed.
@@ -361,7 +362,7 @@ func TestClubAgentAsyncAnswerAfterAcknowledgementWakesAgain(t *testing.T) {
 	s.pollClubAgentRuns(ctx, now.Add(clubagentread.AfterDoneEvery)) // the next read agrees: done
 	done := todoNow(s, todo.ID)
 	if done.ExternalRun.Status != assistantwire.TodoExternalRunStatusDone || done.ExternalRun.Summary != answer.Text ||
-		done.Supervision.State != reviewPending || !clubHasKind(s, todo.ID, sigReview) {
+		done.Supervision.State != reviewPending || !clubHasKind(s, todo.ID, supervisequeue.SigReview) {
 		t.Fatalf("the late answer: run=%+v ledger=%+v pending=%v", done.ExternalRun, done.Supervision, pendingKinds(s, todo.ID))
 	}
 }

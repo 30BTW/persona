@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -30,7 +31,7 @@ func TestTaskReceiptReview(t *testing.T) {
 		{name: "ordinary task", ordinary: true, verdict: verdictDone},
 		{name: "unfinished", verdict: verdictNotDone, wantReview: true},
 		{name: "rework", state: reviewRework, verdict: verdictNotDone, wantReview: true},
-		{name: "needs user", state: reviewNeedsUser, verdict: verdictNeedsUser},
+		{name: "needs user", state: reviewNeedsUser, verdict: turns.VerdictNeedsUser},
 		{name: "reopened accepted", state: reviewAccepted, verdict: verdictNotDone, wantReview: true},
 		{name: "reopened cancelled", state: reviewCancelled, verdict: verdictNotDone, wantReview: true},
 		{name: "judge unavailable", wantReview: true},

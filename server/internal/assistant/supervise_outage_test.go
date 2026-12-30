@@ -15,6 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -180,7 +182,7 @@ func TestOutageCoalescesInterruptedAndUnjudgedIntoOneRecoveryDigest(t *testing.T
 	d.setCapacity(saturated("claude", recovery1, false))
 
 	s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-	s.superviseJudged(ctx, todo, time.Now().Add(-2*time.Minute), taskDoneCheck{}, errors.New("503 Service Unavailable: upstream attempt budget exhausted"))
+	s.superviseJudged(ctx, todo, time.Now().Add(-2*time.Minute), turns.TaskDoneCheck{}, errors.New("503 Service Unavailable: upstream attempt budget exhausted"))
 	s.taskNotice(ctx, todo, "box", "interrupted", "", "529 overloaded: no other eligible account")
 
 	// Send pass during the active outage must NOT wake the supervisor.
@@ -226,7 +228,7 @@ func TestOutageCoalescesInterruptedAndUnjudgedIntoOneRecoveryDigest(t *testing.T
 	recovery2 := time.Now().Add(10 * time.Minute)
 	d.setCapacity(saturated("claude", recovery2, false))
 	s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-	s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), taskDoneCheck{}, errors.New("503 Service Unavailable: no eligible upstream account"))
+	s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), turns.TaskDoneCheck{}, errors.New("503 Service Unavailable: no eligible upstream account"))
 	s.sendDigest(ctx)
 	requireSupervisionEqual(t, len(f.notices()), 1, "expected no wake during second outage, got %d notices")
 	held2, ok := pendingOutageSignal(s, todo.ID)
@@ -317,9 +319,9 @@ func TestOutageHoldPreservesOwnerDecisionAndUnrelatedFailures(t *testing.T) {
 
 	// 2. Judge model not configured must NOT be held.
 	_, notConfiguredErr := ai.New(ai.Config{}).Chat(ctx, ai.Request{})
-	s.superviseJudged(ctx, todo, time.Now().Add(-3*time.Minute), taskDoneCheck{}, notConfiguredErr)
+	s.superviseJudged(ctx, todo, time.Now().Add(-3*time.Minute), turns.TaskDoneCheck{}, notConfiguredErr)
 	// 3. Valid unsure verdict on a non-outage task must NOT be held.
-	s.superviseJudged(ctx, codexTodo, time.Now().Add(-2*time.Minute), taskDoneCheck{Verdict: verdictUnsure, Reason: "ambiguous result"}, nil)
+	s.superviseJudged(ctx, codexTodo, time.Now().Add(-2*time.Minute), turns.TaskDoneCheck{Verdict: verdictUnsure, Reason: "ambiguous result"}, nil)
 	// 4. Codex outage symptom while only claude is saturated must NOT be held.
 	s.taskNotice(ctx, codexTodo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
 
@@ -328,9 +330,9 @@ func TestOutageHoldPreservesOwnerDecisionAndUnrelatedFailures(t *testing.T) {
 		return strings.Contains(joined, "判定模型未配置") && strings.Contains(joined, "ambiguous result")
 	})
 
-	// 5. Explicit owner decision (verdictNeedsUser even with model error) must NOT be held.
-	s.superviseJudged(ctx, codexTodo, time.Now().Add(-time.Minute), taskDoneCheck{
-		Verdict: verdictNeedsUser, Reason: "confirm production cutover",
+	// 5. Explicit owner decision (turns.VerdictNeedsUser even with model error) must NOT be held.
+	s.superviseJudged(ctx, codexTodo, time.Now().Add(-time.Minute), turns.TaskDoneCheck{
+		Verdict: turns.VerdictNeedsUser, Reason: "confirm production cutover",
 	}, errors.New("503 Service Unavailable"))
 
 	waitFor(t, "owner decision and unrelated failures delivered", func() bool {
@@ -420,9 +422,9 @@ func TestOutageWithoutRecoveryMetadataFallsBackToBoundedPath(t *testing.T) {
 		f.setLocale("en")
 		until := time.Now().Add(80 * time.Millisecond)
 		pausedErr := &ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonQuota, Until: until}}
-		s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), taskDoneCheck{}, pausedErr)
+		s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), turns.TaskDoneCheck{}, pausedErr)
 		if _, ok := pendingOutageSignal(s, todo.ID); !ok {
-			t.Fatal("expected ai.PausedError with future Until to hold sigUnjudged")
+			t.Fatal("expected ai.PausedError with future Until to hold supervisequeue.SigUnjudged")
 		}
 		requireSupervisionEqual(t, len(f.notices()), 0, "expected 0 immediate notices while paused, got %d")
 		waitFor(t, "paused recovery digest delivered once Until passes", func() bool { return len(f.notices()) == 1 })
@@ -434,13 +436,13 @@ func TestOutageWithoutRecoveryMetadataFallsBackToBoundedPath(t *testing.T) {
 		s, f, _, todo := newOutageSupervisedService(t, newOutagePlanStore())
 		ctx := context.Background()
 		pausedErr := &ai.PausedError{Pause: ai.Pause{Reason: ai.ReasonQuota, Until: time.Now().Add(-time.Second)}}
-		s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), taskDoneCheck{}, pausedErr)
+		s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), turns.TaskDoneCheck{}, pausedErr)
 		if _, ok := pendingOutageSignal(s, todo.ID); ok {
 			t.Fatal("past PausedError.Until must not hold signal")
 		}
 		waitFor(t, "immediate unjudged fallback", func() bool { return len(f.notices()) == 1 })
-		if !strings.Contains(f.notices()[0], "signal="+sigUnjudged) {
-			t.Fatalf("expected sigUnjudged fallback, got:\n%s", f.notices()[0])
+		if !strings.Contains(f.notices()[0], "signal="+supervisequeue.SigUnjudged) {
+			t.Fatalf("expected supervisequeue.SigUnjudged fallback, got:\n%s", f.notices()[0])
 		}
 	})
 }
@@ -469,7 +471,7 @@ func TestOutageHoldUsesGatewayRetryAtRecoveryMetadata(t *testing.T) {
 	d.mu.Unlock()
 
 	s.taskNotice(ctx, todo, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-	s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), taskDoneCheck{Verdict: verdictUnsure, Reason: "no reply", reasonKey: checkReasonNoReply}, nil)
+	s.superviseJudged(ctx, todo, time.Now().Add(-time.Minute), turns.TaskDoneCheck{Verdict: verdictUnsure, Reason: "no reply", ReasonKey: checkReasonNoReply}, nil)
 	held, ok := pendingOutageSignal(s, todo.ID)
 	if !ok || held.Outage == nil || held.Outage.Source != outageSourceGateway || held.Outage.Suppressed != 2 {
 		t.Fatalf("expected gateway-backed outage hold with suppressed=2, got ok=%v %+v", ok, held.Outage)
@@ -490,7 +492,7 @@ func TestOutageHoldPersistsAcrossRestartAndSeparatesPerTaskDigests(t *testing.T)
 	d1.setCapacity(saturated("claude", recovery, false))
 
 	s1.taskNotice(ctx, todo1, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
-	s1.superviseJudged(ctx, todo1, time.Now().Add(-time.Minute), taskDoneCheck{}, errors.New("503 Service Unavailable: no eligible upstream account"))
+	s1.superviseJudged(ctx, todo1, time.Now().Add(-time.Minute), turns.TaskDoneCheck{}, errors.New("503 Service Unavailable: no eligible upstream account"))
 	s1.taskNotice(ctx, todo2, "box", "interrupted", "", "503 Service Unavailable: no eligible upstream account")
 
 	// Restart manager on the same store before recovery, carrying over the persisted todos.
@@ -543,8 +545,8 @@ func TestTaskInterruptedNotice(t *testing.T) {
 				}
 			}
 			list()
-			s.taskWorking(ctx, "box", "s1", startRow{})
-			s.taskWorking(ctx, machine, "s2", startRow{})
+			s.taskWorking(ctx, "box", "s1", turns.StartRow{})
+			s.taskWorking(ctx, machine, "s2", turns.StartRow{})
 			a.Status, a.TurnError, a.UpdatedAt = proto.StatusDone, "connection reset", turnStamp()
 			list()
 			s.taskTurnEnded(ctx, "box", "s1")
@@ -564,7 +566,7 @@ func TestTaskInterruptedNotice(t *testing.T) {
 			for i, turn := range []string{"second", "third"} {
 				b.Status, b.TurnError, b.UpdatedAt = proto.StatusWorking, "", turnStamp()
 				list()
-				s.taskWorking(ctx, machine, "s2", startRow{})
+				s.taskWorking(ctx, machine, "s2", turns.StartRow{})
 				b.Status, b.TurnError, b.UpdatedAt = proto.StatusDone, "connection reset", turnStamp()
 				list()
 				f.setItems(turnPage(turn, b.LastText, true)...)

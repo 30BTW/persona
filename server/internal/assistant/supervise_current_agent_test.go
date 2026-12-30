@@ -4,10 +4,12 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -124,7 +126,7 @@ func TestTakeoverStopTellsTheSupervisor(t *testing.T) {
 	}
 	f.setItems(text("assistant", "查了一半，没有全部解决。"))
 	turn(proto.StatusWorking, proto.StateWorking, "")
-	s.taskWorking(ctx, "box", "s2", startRow{})
+	s.taskWorking(ctx, "box", "s2", turns.StartRow{})
 	turn(proto.StatusDone, proto.StateUnread, "查了一半，没有全部解决。")
 	s.taskTurnEnded(ctx, "box", "s2")
 	waitFor(t, "the stopped-short message", func() bool { return len(f.notices()) == 1 })
@@ -155,7 +157,7 @@ func TestStaleUnknownTakeoverStopTellsTheSupervisor(t *testing.T) {
 			working := turnRow(proto.StatusWorking, 1, "")
 			working.SessionID = "s2"
 			f.setSessions("box", old, working)
-			s.taskWorking(ctx, "box", "s2", startRow{})
+			s.taskWorking(ctx, "box", "s2", turns.StartRow{})
 			if path == "supervision sweep" {
 				sweeps(t, s, todo.ID, 1) // The ledger is kept before the transcript's turn ends.
 			}
@@ -173,7 +175,7 @@ func TestStaleUnknownTakeoverStopTellsTheSupervisor(t *testing.T) {
 				t.Fatalf("receipts = %+v, want one finished turn from s2", got)
 			}
 			waitFor(t, "the supervision notice", func() bool { return len(f.notices()) == 1 })
-			if n := entryLine(f.notices()[0]); !strings.Contains(n, todo.ID) || !strings.Contains(n, "signal="+sigUnjudged) {
+			if n := entryLine(f.notices()[0]); !strings.Contains(n, todo.ID) || !strings.Contains(n, "signal="+supervisequeue.SigUnjudged) {
 				t.Fatalf("expected the supervisor to hear of the stopped turn, got %q", n)
 			}
 		})

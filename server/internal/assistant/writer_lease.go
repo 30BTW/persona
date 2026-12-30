@@ -89,7 +89,7 @@ func drainServiceWork(s *Service, timeout time.Duration, stopping bool) bool {
 	stage1 := []func(){
 		s.schedule().WaitInflight, s.relays.inflight.Wait, s.supervise.sentinelWg.Wait,
 		s.parkWatchSweep.Wait, s.agentWaitWg.Wait, s.notifs.deliveryWG.Wait,
-		s.tasks.turns.judging.Wait, s.tasks.turns.recover.Wait, s.tasks.outcomeRuns.Wait,
+		s.tasks.judging.Wait, s.tasks.recover.Wait, s.tasks.outcomeRuns.Wait,
 	}
 	var stage2 []func()
 	if stopping {

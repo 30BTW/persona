@@ -119,6 +119,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans"
 	"github.com/nwverse/persona/server/internal/assistant/task/revision"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	"github.com/nwverse/persona/server/internal/assistant/todo/categories"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
@@ -842,8 +843,12 @@ func New(o Options) *Service {
 	s.dismissals = newDismissals(s)
 	s.accept = newAcceptance(s)
 	s.writerLease.SetFence(o.WriterLeaseFence)
-	s.tasks.turns.judging.Observe(s.observeStoreWriteErr) // a supervision write the writer lease refused stops the manager
-	s.tasks.turns.judging.Bind(s.writerLease.Bind)        // task supervision's model, node and card calls end with the writer lease
+	// The turn ledger owns its lock, maps and recovery state. The judging and recovery gates and the round bases stay
+	// on tasksState; the ledger shares their addresses and the quiet book. The store and device reads are deferred so
+	// the ledger never keeps a temporary tasksState literal.
+	s.tasks.turns = s.newTurnLedger(func() roundbind.RoundStore { return s.store() })
+	s.tasks.judging.Observe(s.observeStoreWriteErr) // a supervision write the writer lease refused stops the manager
+	s.tasks.judging.Bind(s.writerLease.Bind)        // task supervision's model, node and card calls end with the writer lease
 	s.remoteImages = remoteimage.New(remoteimage.Options{CacheDir: o.RemoteImageCache, Logf: o.Logf, DoH: func() string { return remoteimagehttp.DoH(s.repositoryConfig) }})
 	if _, ok := s.store().(logicalhistory.LogicalConversationStore); ok && s.devs != nil {
 		s.devs = logicalhistory.NewLogicalDevices(s.devs, s.logicalHistory())
@@ -1761,6 +1766,14 @@ func (s *Service) broadcastEvent(ctx context.Context, ev any) {
 func (s *Service) publish(ctx context.Context)                 { s.publishSnapshot(ctx, true) }
 func (s *Service) publishSnapshot(ctx context.Context, d bool) { s.publishSnapshotMode(ctx, d, false) }
 func (s *Service) publishSnapshotMode(ctx context.Context, directions, force bool) {
+	finishFleet := s.commitSnapshotMode(ctx, directions, force)
+	s.fleet.followUp(finishFleet)
+	if directions {
+		s.directionsSoon()
+	}
+}
+
+func (s *Service) commitSnapshotMode(ctx context.Context, directions, force bool) func() {
 	s.seedFleetSessionViews(fleetinventory.WithDeferredSeedTagRefresh(ctx))
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		s.logf("assistant: snapshot: to-dos: %v", err)
@@ -1791,11 +1804,9 @@ func (s *Service) publishSnapshotMode(ctx context.Context, directions, force boo
 	}); err != nil && !errors.Is(err, ErrStaleSnapshot) {
 		s.logf("assistant: snapshot: %v", err)
 	}
-	s.fleet.followUp(finishFleet)
-	if directions {
-		s.directionsSoon()
-	}
+	return finishFleet
 }
+
 func (s *Service) Resync(ctx context.Context) {
 	s.publishSnapshotMode(ctx, true, true)
 	s.fleet.sidebar.PublishObserved(s.managerIdentity(), func(event assistantwire.SidebarEvent) {
@@ -1998,13 +2009,13 @@ func (s *Service) TurnStarted(ctx context.Context, r SessionRef) {
 		return // a meeting's batch started it: a side exchange (meeting_turns.go)
 	}
 	s.fleet.cards.TurnStarted(r.MachineID, r.SessionID)
-	s.turnStartedObserved(ctx, r, true, startRow{})
+	s.turnStartedObserved(ctx, r, true, turns.StartRow{})
 }
 
 // turnStartedObserved: session r started a turn; row is the list's row that showed it (zero: the hub's own word).
-func (s *Service) turnStartedObserved(ctx context.Context, r SessionRef, newTurn bool, row startRow) {
+func (s *Service) turnStartedObserved(ctx context.Context, r SessionRef, newTurn bool, row turns.StartRow) {
 	s.noteOrdinaryTurnStarted(ctx, r.SessionID)
-	s.quietTurnOver(r.MachineID, r.SessionID) // a turn with no output before this one is over (silent_turns.go)
+	s.tasks.quiet.Started(r.MachineID, r.SessionID) // a turn with no output before this one is over (task/quiet)
 	s.taskWorking(ctx, r.MachineID, r.SessionID, row)
 	s.workStartedObserved(ctx, r.MachineID, r.SessionID, time.Now(), newTurn)
 	s.availability().AvailTurnStarted(r.MachineID, r.SessionID, newTurn, time.Now())
@@ -2039,7 +2050,7 @@ func (s *Service) TurnEnded(ctx context.Context, r SessionRef) {
 // turnEnded is TurnEnded; meeting: the turn was a meeting's batch's (meeting_turns.go), a side exchange that is
 // neither a task's progress nor triaged, mirrored or a reason to name the conversation.
 func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
-	s.stopTurnEnded(r.MachineID, r.SessionID, time.Now()) // the turn a Stop interrupted, if one did (silent_turns.go)
+	s.tasks.quiet.Ended(r.MachineID, r.SessionID, time.Now()) // the turn a Stop interrupted, if one did (task/quiet)
 	s.clearToolLoop([2]string{r.MachineID, r.SessionID}, loopTurnChanged)
 	go s.viewsComp().RegisterInlineTurn(context.WithoutCancel(ctx), r)
 	s.afterSettle(context.WithoutCancel(ctx), s.viewsComp().RegisterInlineTurnSettled, r.MachineID, r.SessionID)
@@ -2053,7 +2064,7 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 		s.scheduleTaskTurnSettle(context.WithoutCancel(ctx), r.MachineID, r.SessionID)
 		// A review's reviewer answered (supervise_autoreview.go, agents_session_review.go): task supervision's, ended by
 		// the stop as the rest of it (stopTasks).
-		s.tasks.turns.judging.Go(context.WithoutCancel(ctx), "", func(ctx context.Context) { s.autoReviewTurnEnded(ctx, r.MachineID, r.SessionID) })
+		s.tasks.judging.Go(context.WithoutCancel(ctx), "", func(ctx context.Context) { s.autoReviewTurnEnded(ctx, r.MachineID, r.SessionID) })
 		go s.sessionReviewTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID)
 		go s.workTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID)    // its triage (agents_work_turns.go)
 		go s.channelTurnEnded(context.WithoutCancel(ctx), r.MachineID, r.SessionID) // a channel's answer, the sync mirror

@@ -152,7 +152,7 @@ func TestIndependentSupervisorDispatchAndReview(t *testing.T) {
 	s, f := independentFixture(t)
 	task := dispatchReviewTask(t, s, f)
 	completeBackgroundWork(s, f, "Completed the repair and verified the tests.")
-	cfg := independentDelivery(t, s, f, task, sigReview)
+	cfg := independentDelivery(t, s, f, task, supervisequeue.SigReview)
 	bg := cfg.BackgroundSupervisor
 	for _, kind := range []string{sigFailed, sigEscalated, sigAsk, sigDecisionReply, sigStuckEscalated} {
 		failSupervisionIf(t, s.digestTarget(ctx, cfg, superviseSignal{Todo: task.ID, Kind: kind}) != cfg.Main, "stole %s", kind)
@@ -160,7 +160,7 @@ func TestIndependentSupervisorDispatchAndReview(t *testing.T) {
 	for _, kind := range []string{sigStarted, sigInterrupted, sigStalled, sigTimedOut, sigStuck, sigOrphaned, sigNoProgress, sigRecovered, sigReport, sigReviewNudge, sigOutageRecovery} {
 		failSupervisionIf(t, s.digestTarget(ctx, cfg, superviseSignal{Todo: task.ID, Kind: kind}) != bg, "Main took %s", kind)
 	}
-	g := superviseSignal{Todo: task.ID, Kind: sigReview}
+	g := superviseSignal{Todo: task.ID, Kind: supervisequeue.SigReview}
 	failSupervisionIf(t, s.recheckDigestTarget(ctx, cfg, g) != bg, "queue recheck moved review to Main")
 	now := time.Now()
 	s.background.Denied(func() time.Time { return now }, "task_review", "", nil)
@@ -334,7 +334,7 @@ func TestNoMainBackgroundOriginNoticeDoesNotGrantCloseout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			queued := name != "direct"
 			s, f, todo := originReviewFixture(t, queued)
-			s.signal(superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "no-main-origin-review", At: time.Now()})
+			s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "no-main-origin-review", At: time.Now()})
 			if queued {
 				waitFor(t, "the no-main Origin queue", func() bool { return s.queuedFor("bg1") == 1 })
 				checkQueuedOrigin(t, s)
@@ -360,7 +360,7 @@ func TestNoMainPendingReviewAfterRehomeDoesNotGrantCloseout(t *testing.T) {
 	s, _, todo := originReviewFixture(t, false)
 	ctx := t.Context()
 	setSuperviseTimingsForTest(s, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "pending-through-rehome", At: time.Now()})
+	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "pending-through-rehome", At: time.Now()})
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	_, _, updateErr := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor = "conv1"; return true })
 	requireSupervisionOK(t, updateErr)
@@ -376,7 +376,7 @@ func TestPreUpgradeNoMainQueueDoesNotGainGrantAfterRehome(t *testing.T) {
 			handover := name == "origin_handover"
 			s, _, todo := originReviewFixture(t, true)
 			ctx := t.Context()
-			g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "pre-origin-only-queue", At: time.Now()}
+			g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "pre-origin-only-queue", At: time.Now()}
 			depth := s.queueRelay("bg1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "old no-main Origin review", Signals: encodeDigestSignals([]superviseSignal{g}), At: g.At})
 			failSupervisionIf(t, depth != 1, "queue the pre-upgrade Origin notice: %d", depth)
 			setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
@@ -819,7 +819,7 @@ func TestDigestToWithBackgroundSupervisor(t *testing.T) {
 		checkSupervisionIf(t, !ok || got != want, "a task %s plans is supervised by %q %v, want %q", conv, got, ok, want)
 	}
 	cfg := s.settings(ctx)
-	for _, kind := range []string{sigReview, sigReport, sigStalled, sigIdle, sigUnjudged, sigNeedsYou, sigInterrupted, sigOrphaned, sigOverdue, sigParkedDue, sigInbox, sigRecheck, sigUndecidable, sigOwnerCannot, sigFailed, sigStarted, sigEscalated} {
+	for _, kind := range []string{supervisequeue.SigReview, sigReport, sigStalled, sigIdle, supervisequeue.SigUnjudged, sigNeedsYou, sigInterrupted, sigOrphaned, sigOverdue, sigParkedDue, sigInbox, sigRecheck, sigUndecidable, sigOwnerCannot, sigFailed, sigStarted, sigEscalated} {
 		failSupervisionIf(t, s.digestTo(ctx, cfg, superviseSignal{Todo: todo.ID, Kind: kind}) != "conv1", "default %s bypassed Main", kind)
 	}
 	for _, c := range []struct {
@@ -828,14 +828,14 @@ func TestDigestToWithBackgroundSupervisor(t *testing.T) {
 		want string
 	}{
 		{"a leader stuck", superviseSignal{Todo: led.ID, Kind: sigLeaderStuck}, "conv1"},
-		{"a leader's review", superviseSignal{Todo: led.ID, Kind: sigReview}, "lead1"},
-		{"a side conversation's review", superviseSignal{Todo: sided.ID, Kind: sigReview}, "conv1"},
+		{"a leader's review", superviseSignal{Todo: led.ID, Kind: supervisequeue.SigReview}, "lead1"},
+		{"a side conversation's review", superviseSignal{Todo: sided.ID, Kind: supervisequeue.SigReview}, "conv1"},
 		{"a side conversation's task waiting for the user", superviseSignal{Todo: waits.ID, Kind: sigIdle}, "conv1"},
 		{"a card's rung", superviseSignal{Todo: led.ID, Kind: sigAsk, To: "lead1"}, "lead1"},
 		{"a card raised to the main conversation", superviseSignal{Todo: led.ID, Kind: sigAsk, To: "conv1"}, "conv1"},
 		{"a task leader's decision for the main conversation", superviseSignal{Todo: todo.ID, Kind: sigDecide, To: "conv1"}, "conv1"},
 		{"a task leader's decision for a leader", superviseSignal{Todo: led.ID, Kind: sigDecide, To: "lead1"}, "lead1"},
-		{"a task that is gone", superviseSignal{Todo: "none", Kind: sigReview}, "conv1"},
+		{"a task that is gone", superviseSignal{Todo: "none", Kind: supervisequeue.SigReview}, "conv1"},
 	} {
 		got := s.digestTo(ctx, cfg, c.g)
 		checkSupervisionIf(t, got != c.want, "%s goes to %q, want %q", c.name, got, c.want)
@@ -846,7 +846,7 @@ func TestDigestToWithBackgroundSupervisor(t *testing.T) {
 	moved := cfg
 	moved.BackgroundSupervisorMachineID = "laptop"
 	for name, c := range map[string]Settings{"off": off, "moved": moved} {
-		got := s.digestTo(ctx, c, superviseSignal{Todo: todo.ID, Kind: sigReview})
+		got := s.digestTo(ctx, c, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview})
 		checkSupervisionIf(t, got != "conv1", "%s: a review goes to %q", name, got)
 		got = s.digestTo(ctx, c, superviseSignal{Todo: todo.ID, Kind: sigAsk, To: "bg1"})
 		checkSupervisionIf(t, got != "conv1", "%s: a card held by the background supervisor goes to %q", name, got)

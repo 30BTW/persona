@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -2024,7 +2025,7 @@ func raiseDecision(t *testing.T, s *Service, f *fakeHub, todo Todo, allTodos []T
 	sid := todo.Agents[0].SessionID
 	f.judge = `{"verdict":"done","reason":"Ready for a decision."}`
 	setAllBatchSessions(f, allTodos, sid, proto.StatusWorking, "")
-	s.taskWorking(ctx, "box", sid, startRow{})
+	s.taskWorking(ctx, "box", sid, turns.StartRow{})
 	setAllBatchSessions(f, allTodos, sid, proto.StatusDone, "Ready for a decision.")
 	s.taskTurnEnded(ctx, "box", sid)
 	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })

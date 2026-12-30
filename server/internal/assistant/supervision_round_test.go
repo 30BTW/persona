@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -96,7 +97,7 @@ func TestContinuationStartsANewSupervisionRound(t *testing.T) {
 					t.Fatalf("the earlier acceptance still stands for the new round: %+v", v)
 				}
 				// The new round stops short: its supervisor hears of it.
-				s.superviseJudged(ctx, got, time.Now(), taskDoneCheck{Verdict: verdictNotDone, Reason: "The report is half written"}, nil)
+				s.superviseJudged(ctx, got, time.Now(), turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "The report is half written"}, nil)
 				if !roundSignalled(s, todo.ID, sigIdle) {
 					t.Fatal("the continuation's stop short did not reach its supervisor")
 				}

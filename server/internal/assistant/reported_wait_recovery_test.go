@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -93,7 +94,7 @@ func TestReportedWaitSurvivesMissedStartSettlement(t *testing.T) {
 						t.Fatalf("todo_get omitted %q: %s", field, readback)
 					}
 				}
-				if got := pendingKinds(s, task.ID); slices.Contains(got, sigReview) || slices.Contains(got, sigCardlessWait) {
+				if got := pendingKinds(s, task.ID); slices.Contains(got, supervisequeue.SigReview) || slices.Contains(got, sigCardlessWait) {
 					t.Fatalf("a reported wait became review/owner action: %v", got)
 				}
 				s.superviseWatch(ctx, deadline)

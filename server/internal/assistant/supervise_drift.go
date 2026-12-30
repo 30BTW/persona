@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -621,7 +622,7 @@ func (s *Service) driftCheckStillValid(ctx context.Context, to string, t Todo, e
 
 func driftCheckSignalEligible(g superviseSignal) bool {
 	switch g.Kind {
-	case sigReview, sigIdle, sigUnjudged, sigStalled, sigNoProgress, sigLoopNoop,
+	case supervisequeue.SigReview, sigIdle, supervisequeue.SigUnjudged, sigStalled, sigNoProgress, sigLoopNoop,
 		sigAllStopped, sigInterrupted, sigTimedOut, sigOverdue, sigEstimateDue, sigStuck:
 		return true
 	case sigReport:
@@ -725,7 +726,7 @@ func shouldTriggerDriftCheck(t Todo, brief *briefs.TaskBrief, g superviseSignal,
 	nonCode := isNonCodeOrNoDiffPhase(t, brief)
 
 	// Avoid duplicating work right after a clean code-diff independent review on a 0/1-round task.
-	if g.Kind == sigReview && hasFreshCleanAutoReview(v) && v.Round < driftCheckMinRounds && stalled < driftCheckMinRounds {
+	if g.Kind == supervisequeue.SigReview && hasFreshCleanAutoReview(v) && v.Round < driftCheckMinRounds && stalled < driftCheckMinRounds {
 		return false, ""
 	}
 
@@ -751,7 +752,7 @@ func shouldTriggerDriftCheck(t Todo, brief *briefs.TaskBrief, g superviseSignal,
 		}
 	}
 
-	if nonCode && g.Kind == sigReview && v.Round >= 1 {
+	if nonCode && g.Kind == supervisequeue.SigReview && v.Round >= 1 {
 		return true, "non_code_rework_review"
 	}
 
@@ -1113,7 +1114,7 @@ func (s *Service) attachDriftChecks(ctx context.Context, here Settings, to strin
 		if g.DriftCheck != "" {
 			evaluatedTodos[g.Todo] = true
 		}
-		if g.Kind == sigReview || g.Kind == sigIdle || g.Kind == sigUnjudged || g.Kind == sigInterrupted {
+		if g.Kind == supervisequeue.SigReview || g.Kind == sigIdle || g.Kind == supervisequeue.SigUnjudged || g.Kind == sigInterrupted {
 			hasStopSignal[g.Todo] = true
 		}
 	}

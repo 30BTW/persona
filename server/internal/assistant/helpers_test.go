@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -142,4 +144,48 @@ func linkedPRItem(s *Service, todo, last, preview string) *record.InboxItem {
 		Agent: &record.InboxAgent{State: record.AgentQueued, TodoID: todo}}
 	receive(b, it, last, preview, 1)
 	return it
+}
+
+// reloadTestTurnsLedger is the ledger as a manager started again reads it from the store.
+func reloadTestTurnsLedger(s *Service) *turns.Ledger {
+	return s.newTurnLedger(func() roundbind.RoundStore { return s.store() })
+}
+
+// replaceLedgerWithDoc rewrites the ledger and has s read it again. A service with no store gets one for it, with the
+// turns it had in memory.
+func replaceLedgerWithDoc(t *testing.T, s *Service, mutate func(*turns.TaskTurnsDoc)) {
+	t.Helper()
+	ctx := context.Background()
+	ids, _ := s.tasks.turns.PruneCandidates(ctx) // read, and kept for the first time
+	st, doc := s.store(), turns.TaskTurnsDoc{Turns: map[string]turns.TaskTurn{}}
+	if st != nil {
+		doc = ledgerDocForTest(t, s)
+	} else {
+		st = &memStore{}
+		for _, id := range ids {
+			if e, ok, _ := s.tasks.turns.Lookup(ctx, id); ok {
+				doc.Turns[id] = e
+			}
+		}
+	}
+	mutate(&doc)
+	if err := st.PutSetting(ctx, turns.Key, doc); err != nil {
+		t.Fatalf("write task turns ledger: %v", err)
+	}
+	s.tasks.turns = s.newTurnLedger(func() roundbind.RoundStore { return st })
+	if _, _, ok := s.tasks.turns.Lookup(ctx, ""); !ok {
+		t.Fatal("the rewritten ledger could not be read")
+	}
+}
+
+// ledgerDocForTest is the ledger as the store has it; a missing or unreadable one fails the test.
+func ledgerDocForTest(t *testing.T, s *Service) (doc turns.TaskTurnsDoc) {
+	t.Helper()
+	if s.store() == nil {
+		t.Fatal("this service keeps its ledger in memory")
+	}
+	if found, err := s.store().Setting(context.Background(), turns.Key, &doc); err != nil || !found {
+		t.Fatalf("read task turns ledger: found=%v, %v", found, err)
+	}
+	return doc
 }

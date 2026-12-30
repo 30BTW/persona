@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
@@ -248,7 +249,7 @@ func TestQueuedDigestPersistsAcrossServiceRestart(t *testing.T) {
 	task, err := s.createTodo(ctx, "Persisted example", "Verify restart", "conv1", "")
 	requireSupervisionOK(t, err)
 	s.superviseTodo(ctx, task.ID, "conv1", []string{"Verified"}, 0)
-	signals := []superviseSignal{{Todo: task.ID, Kind: sigInterrupted, Key: "cut-off", Detail: "Capacity unavailable"}, {Todo: task.ID, Kind: sigUnjudged, Key: "review", Detail: "Needs review"}}
+	signals := []superviseSignal{{Todo: task.ID, Kind: sigInterrupted, Key: "cut-off", Detail: "Capacity unavailable"}, {Todo: task.ID, Kind: supervisequeue.SigUnjudged, Key: "review", Detail: "Needs review"}}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {
 		for _, g := range signals {
 			pending[g.id()] = g

@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -499,11 +500,11 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 	if session.Status == proto.StatusOffline {
 		delivery = leaderResumeDelivery
 	}
-	if !s.tasks.turns.judging.Enter("") {
+	if !s.tasks.judging.Enter("") {
 		s.restoreDigest(kept, now, prev)
 		return false
 	}
-	defer s.tasks.turns.judging.Add("", -1)
+	defer s.tasks.judging.Add("", -1)
 	entries, kept, rollback, err := s.reserveBatch(ctx, entries, kept, now, delivery, &holds)
 	batch := append(moot, holds...)
 	for i, g := range kept {
@@ -516,7 +517,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		}
 	}
 	if err != nil {
-		s.tasks.turns.judging.LogErr(err, s.logf, "supervise: deduplication unavailable; retrying: %v")
+		s.tasks.judging.LogErr(err, s.logf, "supervise: deduplication unavailable; retrying: %v")
 		s.restoreDigest(kept, now, prev)
 		return false
 	}
@@ -525,7 +526,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		s.topicFollowupsTold(ctx, holds)
 		s.todoReadyTold(ctx, holds)
 		s.parentCloseoutTold(ctx, holds)
-		s.turnsTold(ctx, holds) // already covered by the deduplication history
+		s.tasks.turns.RememberTold(ctx, turnReceipts(holds), turns.Batch{}) // already covered by the deduplication history
 		return false
 	}
 	delivered := func(ctx context.Context) {
@@ -661,7 +662,7 @@ func (s *Service) finishLeaderDelivery(ctx context.Context, all, sent, receipts 
 	s.todoReadyTold(ctx, receipts)
 	s.prMergeWakeTold(ctx, sent)
 	s.parentCloseoutTold(ctx, receipts)
-	s.turnsTold(ctx, receipts)
+	s.tasks.turns.RememberTold(ctx, turnReceipts(receipts), turns.Batch{})
 }
 
 func (s *Service) sendToLeaderNow(ctx context.Context, lead TodoAgent, text string, kept []superviseSignal) error {
@@ -773,7 +774,7 @@ func (s *Service) escalateLeaderMessage(lead TodoAgent, all, sent, receipts []su
 				s.ackSupervisePending(all)
 				s.parkedDueTold(ctx, sent)
 				s.parkedDueDelivered(ctx, sent)
-				s.turnsTold(ctx, receipts)
+				s.tasks.turns.RememberTold(ctx, turnReceipts(receipts), turns.Batch{})
 			}
 		})
 }
@@ -937,7 +938,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		if err := deliveryHoldAcceptError(t, "", false, false, true, a.Note, a.Reason); err != nil {
 			return "", err
 		}
-		if err := s.todoCloseDeclineError(ctx, t); err != nil {
+		if err := s.tasks.turns.CloseDeclineError(ctx, t.ID, t.DoneAt != nil); err != nil {
 			return "", err
 		}
 	}
@@ -1107,7 +1108,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	b.mu.Lock()
 	b.init()
 	var keys []string
-	for _, k := range []string{sigReview, sigIdle, sigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigTimedOut, sigOrphaned, sigRecovered, sigEstimateDue, sigFailed, sigStuck, sigStuckEscalated} {
+	for _, k := range []string{supervisequeue.SigReview, sigIdle, supervisequeue.SigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigTimedOut, sigOrphaned, sigRecovered, sigEstimateDue, sigFailed, sigStuck, sigStuckEscalated} {
 		keys = append(keys, t.ID+"|"+k)
 	}
 	forgetPendingLocked(s, keys...)

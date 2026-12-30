@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -349,7 +350,7 @@ func (s *Service) markRolePipelineReview(ctx context.Context, t Todo, p *assista
 	}
 	if changed {
 		s.todosChanged(ctx)
-		s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: fmt.Sprintf("role-pipeline:%s:%d", t.ID, p.Revision),
+		s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: fmt.Sprintf("role-pipeline:%s:%d", t.ID, p.Revision),
 			Detail: "Collaboration pipeline: the final stage passed; review the result with task_review.", At: now})
 	}
 	return nil

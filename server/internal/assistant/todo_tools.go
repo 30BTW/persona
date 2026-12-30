@@ -760,7 +760,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 			return receipt, nil
 		}
 		if _, err := s.toolVisibilityRefusal(ctx, machine, self, "todo_complete", true); err != nil || t.ReopenedAt != nil || t.Supervision != nil ||
-			s.todoCompleteNeedsConfirm(ctx, t, self) || s.taskCloseActivityError(ctx, t, now) != nil || s.todoCloseDeclineError(ctx, t) != nil {
+			s.todoCompleteNeedsConfirm(ctx, t, self) || s.taskCloseActivityError(ctx, t, now) != nil || s.tasks.turns.CloseDeclineError(ctx, t.ID, t.DoneAt != nil) != nil {
 			return askround.SupersededPending, nil
 		}
 		reason := i18n.T(s.lang(ctx), "assistant-todos.ask_superseded")
@@ -769,7 +769,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 				if cur.DoneAt != nil || cur.ReopenedAt != nil || !cur.UpdatedAt.Equal(t.UpdatedAt) {
 					return errors.New("question changed before retirement")
 				}
-				return s.todoCloseDeclineError(ectx, cur)
+				return s.tasks.turns.CloseDeclineError(ectx, cur.ID, cur.DoneAt != nil)
 			})
 			return err
 		})
@@ -1041,7 +1041,7 @@ func (s *Service) confirmTodoCard(ctx context.Context, machine, self, tool, summ
 		s.tasks.completionMu.Lock()
 		defer s.tasks.completionMu.Unlock()
 		if cur, ok := s.todoNow(id); ok && cur.DoneAt == nil {
-			if err := s.recordTodoCloseDecline(context.WithoutCancel(ctx), id, time.Now().UTC()); err != nil {
+			if err := s.tasks.turns.RecordCloseDecline(context.WithoutCancel(ctx), id, time.Now().UTC()); err != nil {
 				return "", fmt.Errorf("the user declined and nothing changed, but the decline could not be saved: %w", err)
 			}
 		}

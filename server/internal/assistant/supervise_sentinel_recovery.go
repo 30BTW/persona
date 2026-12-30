@@ -14,11 +14,11 @@ import (
 // #18675: a supervised coding task can end a mid-task turn with the runtime's whole-reply "No response requested."
 // sentinel (a known stand-in emitted after an interrupted tool call or an OOM cascade) while its done_when criteria
 // are still unmet. Without this recovery the deterministic judgment classifies the turn as not-done and the generic
-// unsure path raises sigUnjudged, after which the task sits idle until a human sends a follow-up.
+// unsure path raises supervisequeue.SigUnjudged, after which the task sits idle until a human sends a follow-up.
 //
 // The recovery is deliberately narrow and model-free:
 //   - the sentinel is classified in taskDoneWithoutModel (done.go) via transcript.ReplyPlaceholder, and only when the
-//     feature switch is on (so turning it off restores the legacy model-judged sigUnjudged path);
+//     feature switch is on (so turning it off restores the legacy model-judged supervisequeue.SigUnjudged path);
 //   - a durable per-task episode budget (settings KV, no migration) allows at most sentinelRecoveryMaxNudgesDefault
 //     automatic resume nudges;
 //   - the supervision watch loads the budget document once per tick and only touches tasks that have an episode, so
@@ -88,7 +88,7 @@ var sentinelRecoveryMaxNudges = sentinelRecoveryMaxNudgesDefault
 
 // sentinelRecoveryEnabled reports whether the bounded recovery is on. The setting is unset means on (like the
 // transient retry switch); an explicit false disables the deterministic classification and the planner, restoring the
-// historical model-judged sigUnjudged behavior.
+// historical model-judged supervisequeue.SigUnjudged behavior.
 func (s *Service) sentinelRecoveryEnabled(ctx context.Context) bool {
 	cfg := s.settings(ctx)
 	return cfg.SentinelRecovery == nil || *cfg.SentinelRecovery
@@ -146,7 +146,7 @@ func (s *Service) loadSentinelRecovery(ctx context.Context) sentinelRecoveryDoc 
 // mutateSentinelDoc instead.
 func (s *Service) saveSentinelRecovery(ctx context.Context, doc sentinelRecoveryDoc) {
 	if st := s.store(); st != nil {
-		s.tasks.turns.judging.LogErr(s.tasks.turns.judging.DetachPut(ctx, 5*time.Second, st, sentinelRecoveryKey, doc), s.logf, "sentinel recovery: save budget: %v")
+		s.tasks.judging.LogErr(s.tasks.judging.DetachPut(ctx, 5*time.Second, st, sentinelRecoveryKey, doc), s.logf, "sentinel recovery: save budget: %v")
 		return
 	}
 	// Storeless fallback: publish the document through the atomic pointer. Production writes reach here only
@@ -497,7 +497,7 @@ func (s *Service) dispatchSentinelNudge(sweepCtx context.Context, t Todo, d sent
 			delete(b.sentinelInflight, t.ID)
 			b.sentinelInflightMu.Unlock()
 		}()
-		nctx, cancel := s.tasks.turns.judging.Ctx(context.WithoutCancel(sweepCtx))
+		nctx, cancel := s.tasks.judging.Ctx(context.WithoutCancel(sweepCtx))
 		defer cancel()
 		s.deliverSentinelNudge(nctx, t, d)
 	}()
@@ -588,7 +588,7 @@ func (s *Service) sentinelTurnSuperseded(ctx context.Context, todoID, workKey st
 	if workKey == "" {
 		return false
 	}
-	turn, ok := s.turnOf(ctx, todoID)
+	turn, ok, _ := s.tasks.turns.Lookup(ctx, todoID)
 	if !ok || turn.Work.IsZero() {
 		return false
 	}
@@ -596,7 +596,7 @@ func (s *Service) sentinelTurnSuperseded(ctx context.Context, todoID, workKey st
 		return false
 	}
 	// A newer turn exists. If it was judged and its check is not the sentinel classification, the armed nudge is stale.
-	if turn.Judged != nil && !turn.Judged.Check.sentinelTurn {
+	if turn.Judged != nil && !turn.Judged.Check.SentinelTurn {
 		return true
 	}
 	// A newer turn that is still running or unjudged is not yet a completed replacement; keep the nudge armed.

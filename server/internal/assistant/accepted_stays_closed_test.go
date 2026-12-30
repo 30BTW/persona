@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -220,7 +222,7 @@ func TestLateJudgmentOfAnAcceptedTaskIsDropped(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	verdicts := []taskDoneCheck{{Verdict: verdictDone, Reason: "merged"}, {Verdict: verdictNotDone, Reason: "one case left"},
+	verdicts := []turns.TaskDoneCheck{{Verdict: verdictDone, Reason: "merged"}, {Verdict: verdictNotDone, Reason: "one case left"},
 		{Verdict: verdictUnsure, Reason: "cannot tell"}}
 	for _, c := range verdicts {
 		s.superviseJudged(ctx, judgedCopy, work, c, nil)
@@ -242,7 +244,7 @@ func TestLateJudgmentOfAnAcceptedTaskIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.superviseJudged(ctx, todoNow(s, todo.ID), time.Now(), verdicts[0], nil)
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), sigReview) {
+	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), supervisequeue.SigReview) {
 		t.Fatalf("work after the reopen judged done: ledger %s, waiting %v", v.State, pendingKinds(s, todo.ID))
 	}
 }
@@ -281,7 +283,7 @@ func TestLateJudgmentLeavesAnAcceptedTaskAsItWas(t *testing.T) {
 			if was.Check != nil || was.Delivery != nil {
 				t.Fatalf("the task has a check or delivery before the late judgment: %+v %+v", was.Check, was.Delivery)
 			}
-			for _, c := range []taskDoneCheck{{Verdict: verdictNotDone, Reason: "one case left"},
+			for _, c := range []turns.TaskDoneCheck{{Verdict: verdictNotDone, Reason: "one case left"},
 				{Verdict: verdictDone, Reason: "live", Delivery: &stages.TodoDelivery{State: stages.DeliveryLive, At: time.Now()}}} {
 				s.applyTaskDone(ctx, judgedCopy, work, true, c, nil)
 				got := todoNow(s, todo.ID)
@@ -312,7 +314,7 @@ func TestAcceptedPlanTaskReopensWhenItsConversationSendsMore(t *testing.T) {
 				f.setSessions("box", proto.Session{SessionID: sid, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: status,
 					State: state, UpdatedAt: time.Now()})
 				if state == proto.StateWorking {
-					s.taskWorking(ctx, "box", sid, startRow{})
+					s.taskWorking(ctx, "box", sid, turns.StartRow{})
 				}
 			}
 			done := time.Now()
@@ -403,7 +405,7 @@ func TestAcceptedPlanTaskReopensForACardMessageAfterItsAgentStopped(t *testing.T
 		f.setSessions("box", stopped, proto.Session{SessionID: body.NewAgent, MachineID: "box", Cwd: "/code/app", Agent: "claude",
 			Status: status, State: state, LastText: text, UpdatedAt: time.Now()})
 		if status == proto.StatusWorking {
-			s.taskWorking(ctx, "box", body.NewAgent, startRow{})
+			s.taskWorking(ctx, "box", body.NewAgent, turns.StartRow{})
 		} else {
 			s.taskTurnEnded(ctx, "box", body.NewAgent)
 		}

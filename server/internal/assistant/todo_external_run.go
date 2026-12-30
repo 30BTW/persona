@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -327,7 +328,7 @@ func (s *Service) externalRunTerminalNotice(t Todo, before *assistantwire.TodoEx
 	}
 	if after.Status == assistantwire.TodoExternalRunStatusDone {
 		if current.Supervision.State == reviewPending {
-			s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(current.Supervision), Detail: freshness.ExternalRunNotice(after)})
+			s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(current.Supervision), Detail: freshness.ExternalRunNotice(after)})
 		}
 		return
 	}
@@ -510,7 +511,7 @@ func (s *Service) toolTodoExternalRun(ctx context.Context, args json.RawMessage)
 		verb = "Already current:"
 	}
 	if todo.ExternalRun == nil {
-		return verb + " the external run was unlinked: " + todoLine(todo, time.Now(), s.location(ctx)), nil
+		return verb + " the external run was Unlinked: " + todoLine(todo, time.Now(), s.location(ctx)), nil
 	}
 	return verb + " external run " + todo.ExternalRun.Source + "/" + clip(oneLine(string(todo.ExternalRun.RunID)), 160) + " (" + string(todo.ExternalRun.Status) + "): " +
 		todoLine(todo, time.Now(), s.location(ctx)), nil

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -62,7 +63,7 @@ func TestSupervisorReviewKeepsOwnerResultOpen(t *testing.T) {
 			if tc.readonly {
 				reportCleanFindings(t, s, todo)
 			}
-			entry, ok := s.digestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: sigReview}, "")
+			entry, ok := s.digestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, "")
 			digest := prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{entry}})
 			hasAudience := todo.Audience != ""
 			if !ok || strings.Contains(digest, "audience="+todo.Audience) != hasAudience {

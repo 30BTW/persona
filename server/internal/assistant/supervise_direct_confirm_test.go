@@ -46,7 +46,7 @@ func directSupervisionTask(t *testing.T, s *Service, f *fakeHub, supervisor, tit
 		t.Fatal(err)
 	}
 	g := superviseSignal{
-		Todo: task.ID, Kind: sigReview, Key: "review-" + task.ID, Detail: "Needs supervisor review",
+		Todo: task.ID, Kind: supervisequeue.SigReview, Key: "review-" + task.ID, Detail: "Needs supervisor review",
 		To: supervisor, At: time.Now().UTC(),
 	}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {

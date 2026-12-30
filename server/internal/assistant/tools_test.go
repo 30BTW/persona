@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -216,16 +218,14 @@ func requireStartUnknownState(t *testing.T, s *Service, todoID string, want bool
 	t.Helper()
 	key := "start-unknown@" + todoID
 	s.supervise.mu.Lock()
-	pending := s.supervise.pending[todoID+"|"+sigUnjudged]
+	pending := s.supervise.pending[todoID+"|"+supervisequeue.SigUnjudged]
 	s.supervise.mu.Unlock()
-	durable := storedSupervisePending(t, s)[todoID+"|"+sigUnjudged]
-	s.tasks.turns.mu.Lock()
-	var ledger *turnSignal
-	if sig := s.tasks.turns.doc.Turns[todoID].Signal; sig != nil {
-		copy := *sig
+	durable := storedSupervisePending(t, s)[todoID+"|"+supervisequeue.SigUnjudged]
+	var ledger *turns.TurnSignal
+	if turn, _, _ := s.tasks.turns.Lookup(context.Background(), todoID); turn.Signal != nil {
+		copy := *turn.Signal
 		ledger = &copy
 	}
-	s.tasks.turns.mu.Unlock()
 	if want {
 		if pending.Key != key || durable.Key != key {
 			t.Fatalf("start-unknown is not pending everywhere: memory=%+v durable=%+v", pending, durable)
@@ -235,16 +235,12 @@ func requireStartUnknownState(t *testing.T, s *Service, todoID string, want bool
 	if pending.Key == key || durable.Key == key {
 		t.Fatalf("start-unknown survived confirmation: memory=%+v durable=%+v", pending, durable)
 	}
-	if ledger != nil && ledger.Kind == sigUnjudged && ledger.Key == key && ledger.Told == nil {
+	if ledger != nil && ledger.Kind == supervisequeue.SigUnjudged && ledger.Key == key && ledger.Told == nil {
 		t.Fatalf("start-unknown can still replay from the turn ledger: %+v", ledger)
 	}
 }
 
-func resetTaskTurns(s *Service) {
-	s.tasks.turns.mu.Lock()
-	s.tasks.turns.loaded, s.tasks.turns.doc = false, taskTurnsDoc{}
-	s.tasks.turns.mu.Unlock()
-}
+func resetTaskTurns(s *Service) { s.tasks.turns = reloadTestTurnsLedger(s) }
 
 // Exact creation-id confirmation can arrive after the acknowledged outbox was cleared but before the first
 // post-restart ledger load. The ledger-only signal must be told without being gathered into a new outbox (#5732).
@@ -256,7 +252,7 @@ func TestExactCreationConfirmationRetractsLedgerOnlyStartUnknownAfterRestart(t *
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, todo.ID, "conv1", []string{"confirm the exact start"}, 30)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	s.signal(g)
 	s.ackSupervisePending([]superviseSignal{g}) // queue admission acknowledged the outbox before the crash
@@ -266,20 +262,17 @@ func TestExactCreationConfirmationRetractsLedgerOnlyStartUnknownAfterRestart(t *
 
 	simulateSupervisionRestart(t, s)
 	resetTaskTurns(s)
-	turns := &s.tasks.turns
 	session := proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		Hierarchy: &proto.SessionHierarchy{CreationID: todo.ID}, StartedByPersona: true, Status: proto.StatusDone,
 		State: proto.StateUnread, UpdatedAt: time.Now()}
 	s.autoLinkTodos("box", []proto.Session{session})
 
-	// Read the loaded memory without calling turnOf: watchTurn itself must perform the first post-restart ledger load.
-	turns.mu.Lock()
-	var confirmed *turnSignal
-	if sig := turns.doc.Turns[todo.ID].Signal; sig != nil {
+	// Read the persisted document without loading the in-memory ledger: watchTurn performs the first post-restart load.
+	var confirmed *turns.TurnSignal
+	if sig := ledgerDocForTest(t, s).Turns[todo.ID].Signal; sig != nil {
 		copy := *sig
 		confirmed = &copy
 	}
-	turns.mu.Unlock()
 	s.watchTurn(ctx, todoNow(s, todo.ID), []proto.Session{session})
 	if confirmed == nil || confirmed.Told == nil {
 		t.Errorf("start-unknown survived exact creation-id confirmation in the turn ledger: %+v", confirmed)
@@ -287,7 +280,7 @@ func TestExactCreationConfirmationRetractsLedgerOnlyStartUnknownAfterRestart(t *
 	if got := storedSupervisePending(t, s)[g.id()]; got.Key == g.Key {
 		t.Error("the confirmed start-unknown replayed into the durable supervision outbox")
 	}
-	entry, ok := s.turnOf(ctx, todo.ID)
+	entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
 	if !ok || entry.Signal == nil || entry.Signal.Told == nil {
 		t.Errorf("the exact signal's told mark was not persisted: ok=%v entry=%+v", ok, entry)
 	}
@@ -306,7 +299,7 @@ func TestWatchTurnKeepsStartUnknownUntilExactCreationConfirmation(t *testing.T) 
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, todo.ID, "conv1", []string{"confirm the exact start"}, 30)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	s.signal(g)
 	manual := proto.Session{SessionID: "manual", MachineID: "box", Cwd: "/code/app", Agent: "claude",
@@ -336,7 +329,7 @@ func TestAgentStartConfirmationRetriesIncompleteLedgerRetraction(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.superviseTodo(ctx, todo.ID, "conv1", []string{"confirm the exact start"}, 30)
-			g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
+			g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
 			markLeaderTurnSignalled(t, s, g)
 			s.signal(g)
 			simulateSupervisionRestart(t, s)
@@ -365,7 +358,7 @@ func TestAgentStartConfirmationRetriesIncompleteLedgerRetraction(t *testing.T) {
 			if got := storedSupervisePending(t, s)[g.id()]; got.Key == g.Key {
 				t.Errorf("the confirmed start-unknown replayed after the %s failure recovered", mode)
 			}
-			entry, ok := s.turnOf(ctx, todo.ID)
+			entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
 			if !ok || entry.Signal == nil || entry.Signal.Told == nil {
 				t.Errorf("the recovered %s-failure retraction did not persist told: ok=%v entry=%+v", mode, ok, entry)
 			}
@@ -381,13 +374,13 @@ func TestAgentStartConfirmationCleansOutboxWhenToldPredatesRestart(t *testing.T)
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, todo.ID, "conv1", []string{"confirm the exact start"}, 30)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	s.signal(g)
 	if err := s.linkTodoAgent(ctx, todo.ID, "box", "s1", todo.Title, "/code/app", "claude"); err != nil {
 		t.Fatal(err)
 	}
-	if !s.turnsToldDurably(ctx, []superviseSignal{g}) {
+	if !s.tasks.turns.ConfirmTold(ctx, turnReceipts([]superviseSignal{g}), turns.Batch{}) {
 		t.Fatal("the crash-boundary fixture did not persist told")
 	}
 	// The process stopped after the ledger receipt but before the outbox cleanup. The exact link remains confirmed.
@@ -416,13 +409,13 @@ func TestSessionsChangedRetractsToldStartUnknownBeforeRelayDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	if !s.queueDigest("conv1", relayMsg{Tool: superviseTool, Text: "stale unknown start " + todo.ID, At: time.Now()},
 		[]superviseSignal{g}, time.Now(), time.Time{}) {
 		t.Fatal("the unknown start was not admitted to the durable relay queue")
 	}
-	if !s.turnsToldDurably(ctx, []superviseSignal{g}) {
+	if !s.tasks.turns.ConfirmTold(ctx, turnReceipts([]superviseSignal{g}), turns.Batch{}) {
 		t.Fatal("the crash-boundary fixture did not persist told")
 	}
 	simulateSupervisionRestart(t, s)
@@ -456,13 +449,13 @@ func TestSessionsChangedDoesNotDrainAfterARelayReadFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	if !s.queueDigest("conv1", relayMsg{Tool: superviseTool, Text: "stale unknown start " + todo.ID, At: time.Now()},
 		[]superviseSignal{g}, time.Now(), time.Time{}) {
 		t.Fatal("the unknown start was not admitted to the durable relay queue")
 	}
-	if !s.turnsToldDurably(ctx, []superviseSignal{g}) {
+	if !s.tasks.turns.ConfirmTold(ctx, turnReceipts([]superviseSignal{g}), turns.Batch{}) {
 		t.Fatal("the crash-boundary fixture did not persist told")
 	}
 	simulateSupervisionRestart(t, s)
@@ -513,13 +506,13 @@ func TestToldOutboxRetractedBeforeDigest(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
-			g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
+			g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
 			markLeaderTurnSignalled(t, s, g)
 			s.signal(g)
 			if got := storedSupervisePending(t, s)[g.id()]; got.Key != g.Key {
 				t.Fatalf("the outbox fixture was not persisted: %+v", got)
 			}
-			if !s.turnsToldDurably(ctx, []superviseSignal{g}) {
+			if !s.tasks.turns.ConfirmTold(ctx, turnReceipts([]superviseSignal{g}), turns.Batch{}) {
 				t.Fatal("the crash-boundary fixture did not persist told")
 			}
 			simulateSupervisionRestart(t, s)
@@ -573,12 +566,12 @@ func (s *turnsFailureStore) over(base Store) *storeOver {
 		if key == relayKey && s.failRelayRead.CompareAndSwap(true, false) {
 			return false, errors.New("injected first relay read failure")
 		}
-		if key == taskTurnsKey && s.readFailure.Load() {
+		if key == turns.Key && s.readFailure.Load() {
 			return false, errors.New("injected task-ledger read failure")
 		}
 		return base.Setting(ctx, key, v)
 	}, putSetting: func(ctx context.Context, key string, v any) error {
-		if key == taskTurnsKey && s.writeFailure.Load() {
+		if key == turns.Key && s.writeFailure.Load() {
 			return errors.New("injected task-ledger write failure")
 		}
 		return base.PutSetting(ctx, key, v)
@@ -671,7 +664,7 @@ func TestAgentStartUnknownReportsStartedWhenTaskClosesDuringLaunch(t *testing.T)
 				// fakeHub invokes onStart with its mutex held. The production batch scheduler reads settings through Hello,
 				// so let that nested hub call take the mutex while the signal is still raised synchronously during this start.
 				f.mu.Unlock()
-				s.signal(superviseSignal{Todo: id, Kind: sigUnjudged, Key: "start-unknown@" + id, Detail: "earlier unknown start"})
+				s.signal(superviseSignal{Todo: id, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + id, Detail: "earlier unknown start"})
 				f.mu.Lock()
 				sess := proto.Session{SessionID: "s-late", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 					Launcher: a["launcher"].(string), StartedByPersona: true, Status: proto.StatusWorking,
@@ -769,16 +762,16 @@ func TestAgentStartUnknownKeepsPendingTaskAndLinksByCreationID(t *testing.T) {
 	}
 	requireStartUnknownState(t, s, todo.ID, false)
 	// A later, genuinely unjudged stop has another key and is not part of this retraction.
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "later-real-stop", Detail: "a later judge failure"})
+	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "later-real-stop", Detail: "a later judge failure"})
 	if _, err := s.linkStartedAgentTask(context.Background(), got, Device{ID: "box"}, "/code/app", "s-other", ""); err != nil {
 		t.Fatal(err)
 	}
 	requireStartUnknownState(t, s, todo.ID, false)
 	s.supervise.mu.Lock()
-	pending := s.supervise.pending[todo.ID+"|"+sigUnjudged]
+	pending := s.supervise.pending[todo.ID+"|"+supervisequeue.SigUnjudged]
 	s.supervise.mu.Unlock()
-	if pending.Key != "later-real-stop" || storedSupervisePending(t, s)[todo.ID+"|"+sigUnjudged].Key != "later-real-stop" {
-		t.Fatalf("confirmation deleted the later unjudged stop: memory=%+v durable=%+v", pending, storedSupervisePending(t, s)[todo.ID+"|"+sigUnjudged])
+	if pending.Key != "later-real-stop" || storedSupervisePending(t, s)[todo.ID+"|"+supervisequeue.SigUnjudged].Key != "later-real-stop" {
+		t.Fatalf("confirmation deleted the later unjudged stop: memory=%+v durable=%+v", pending, storedSupervisePending(t, s)[todo.ID+"|"+supervisequeue.SigUnjudged])
 	}
 }
 
@@ -917,7 +910,7 @@ func TestDelayedCreationRecognitionRetractsUnknown(t *testing.T) {
 				delete(s.todos.activeBySession, key)
 			}
 			s.todos.mu.Unlock()
-			s.signal(superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start"})
+			s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "provisional start"})
 			requireStartUnknownState(t, s, todo.ID, true)
 
 			handled, linked := s.linkDelayedDoneCreation("box", proto.Session{SessionID: "s-late", MachineID: "box"}, todo.ID, "", nil)
@@ -946,7 +939,7 @@ func TestAgentStartConfirmationRetractsQueuedStartUnknown(t *testing.T) {
 	}
 	s.superviseTodo(context.Background(), todo.ID, "conv1", nil, 0)
 	todo = todoNow(s, todo.ID)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
 	other := superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "later-real-stop", Detail: "a later genuine stop", At: time.Now()}
 	signals := []superviseSignal{g, other}
 	if !s.queueDigest("conv1", relayMsg{Tool: superviseTool, Text: "stale unknown start", At: time.Now()}, signals, time.Now(), time.Time{}) {
@@ -1027,7 +1020,7 @@ func TestAgentStartConfirmationWithdrawsDrainingStartUnknown(t *testing.T) {
 	}
 	s.superviseTodo(context.Background(), todo.ID, "conv1", nil, 0)
 	todo = todoNow(s, todo.ID)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
 	other := superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "later-real-stop", Detail: "a later genuine stop", At: time.Now()}
 	signals := []superviseSignal{g, other}
 	if !s.queueDigest("conv1", relayMsg{Tool: superviseTool, Text: "stale unknown start", At: time.Now()}, signals, time.Now(), time.Time{}) {
@@ -1087,7 +1080,7 @@ func TestAgentStartConfirmationAcknowledgesOtherSignalsAfterSuccessfulHead(t *te
 			}
 			s.superviseTodo(context.Background(), todo.ID, "conv1", nil, 0)
 			todo = todoNow(s, todo.ID)
-			g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
+			g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
 			other := superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "later-real-stop", Detail: "a later genuine stop", At: time.Now()}
 			signals := []superviseSignal{g, other}
 			if !s.queueDigest("conv1", relayMsg{Tool: superviseTool, Text: "mixed supervision", At: time.Now()}, signals, time.Now(), time.Time{}) {

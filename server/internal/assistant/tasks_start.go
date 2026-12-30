@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
+	"github.com/nwverse/persona/server/internal/assistant/task/quiet"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -2535,25 +2536,25 @@ func cutAgent(agents []proto.Session) proto.Session {
 }
 
 // cutRow is the identity of cut's turn that Continue goes by (continueTakenUp): for the hub's own word on a turn with
-// no output (silent_turns.go), the row its verdict was made at, which is what the verdict holds by; a row read later
+// no output (task/quiet), the row its verdict was made at, which is what the verdict holds by; a row read later
 // (a moment late, its time corrected since) is no other turn. Otherwise the row as picked.
-func (s *Service) cutRow(cut proto.Session) rowAt {
+func (s *Service) cutRow(cut proto.Session) quiet.RowAt {
 	if proto.SilentTurnKind(cut.TurnErrorKind) {
-		if m, ok := s.quietMarks(cut.MachineID)[cut.SessionID]; ok {
-			return m.rowAt
+		if m, ok := s.tasks.quiet.ForMachine(cut.MachineID)[cut.SessionID]; ok {
+			return m.Row()
 		}
 	}
-	return rowOf(cut)
+	return quiet.RowOf(cut)
 }
 
 // continueTakenUp: agent c (the node's row, or the lists') is no longer at cut, the turn "Continue" was sent for, at
-// row at (cutRow). The hub's own word on a turn with no output (silent_turns.go) is not on the node's row: that turn
-// is over once the verdict no longer holds for c (rowAt.holds, the very check that shows it), so the guard is never let
+// row at (cutRow). The hub's own word on a turn with no output (task/quiet) is not on the node's row: that turn
+// is over once the verdict no longer holds for c (quiet.RowAt.Holds, the very check that shows it), so the guard is never let
 // go while the verdict still shows. Otherwise the error that cut it off is gone: Claude Code's is its last words, a
 // Codex turn's the node's own TurnError (#2185).
-func continueTakenUp(c, cut proto.Session, at rowAt) bool {
+func continueTakenUp(c, cut proto.Session, at quiet.RowAt) bool {
 	if proto.SilentTurnKind(cut.TurnErrorKind) {
-		return !at.holds(c)
+		return !at.Holds(c)
 	}
 	return strings.TrimSpace(c.LastText) != cut.TurnError && c.TurnError != cut.TurnError
 }

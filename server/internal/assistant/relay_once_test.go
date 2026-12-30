@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -759,7 +760,7 @@ func retireRelay(s *Service, id string, msg relayMsg, again, ended bool) (bool, 
 // and a landed check that could not remove that changed head, or a later drain replays delivered signals (#5732).
 func TestWithdrawnRelayReplayRequiresRemovingSameHead(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
-	start := superviseSignal{Todo: "todo-b", Kind: sigUnjudged, Key: "start-unknown@todo-b", At: time.Now()}
+	start := superviseSignal{Todo: "todo-b", Kind: supervisequeue.SigUnjudged, Key: "start-unknown@todo-b", At: time.Now()}
 	other := superviseSignal{Todo: "todo-c", Kind: sigStalled, Key: "still-pending", At: time.Now()}
 	oldSignals := []superviseSignal{start, other}
 	msg := relayMsg{Tool: superviseTool, Text: "mixed supervision", At: time.Now(), Withdrawn: true, DoubtedAt: time.Now().Add(-time.Second), Signals: encodeDigestSignals(oldSignals)}
@@ -793,11 +794,11 @@ func TestWithdrawnRelayReplayRequiresRemovingSameHead(t *testing.T) {
 // both its queue head and durable outbox entry even when the narrowed head is withdrawn (#5732).
 func TestSuccessfulRelayRemovalRejectsUncoveredSupervisionSignals(t *testing.T) {
 	s, _ := newQuietServiceOn(t, &memStore{})
-	start := superviseSignal{Todo: "todo-a", Kind: sigUnjudged, Key: "start", At: time.Now()}
+	start := superviseSignal{Todo: "todo-a", Kind: supervisequeue.SigUnjudged, Key: "start", At: time.Now()}
 	other := superviseSignal{Todo: "todo-b", Kind: sigStalled, Key: "other", At: time.Now()}
 	sent := relayMsg{Tool: superviseTool, Text: "mixed supervision", At: time.Now(), Signals: encodeDigestSignals([]superviseSignal{start, other})}
 	failSupervisionIf(t, s.queueRelay("conv1", sent) != 1, "the mixed digest was not queued")
-	newSignal := superviseSignal{Todo: "todo-c", Kind: sigReview, Key: "new-after-send", At: time.Now()}
+	newSignal := superviseSignal{Todo: "todo-c", Kind: supervisequeue.SigReview, Key: "new-after-send", At: time.Now()}
 	r := &s.relays
 	r.mu.Lock()
 	r.st.Queue["conv1"][0].Withdrawn = true
@@ -814,7 +815,7 @@ func TestSuccessfulRelayRemovalRejectsUncoveredSupervisionSignals(t *testing.T) 
 // in-doubt marker, yet its original line is already in the conversation: the remaining signals must not be replayed.
 func TestWithdrawnRelayLandedBeforeRestartDoesNotReplayWithoutDoubt(t *testing.T) {
 	s, f := newQuietServiceOn(t, &memStore{})
-	start := superviseSignal{Todo: "todo-b", Kind: sigUnjudged, Key: "start-unknown@todo-b", At: time.Now()}
+	start := superviseSignal{Todo: "todo-b", Kind: supervisequeue.SigUnjudged, Key: "start-unknown@todo-b", At: time.Now()}
 	other := superviseSignal{Todo: "todo-c", Kind: sigStalled, Key: "already-delivered", At: time.Now()}
 	signals := []superviseSignal{start, other}
 	msg := relayMsg{Tool: superviseTool, Text: "mixed supervision", At: time.Now(), Withdrawn: true, Signals: encodeDigestSignals(signals)}
@@ -842,8 +843,8 @@ func TestStopDoubtfulMixedDigestDoesNotResendStoppedTask(t *testing.T) {
 	}
 	s, f := newQuietServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	stopped := superviseSignal{Todo: "stopped-task", Kind: sigReview, Key: "stopped-review", At: time.Now()}
-	other := superviseSignal{Todo: "other-task", Kind: sigReview, Key: "other-review", At: time.Now()}
+	stopped := superviseSignal{Todo: "stopped-task", Kind: supervisequeue.SigReview, Key: "stopped-review", At: time.Now()}
+	other := superviseSignal{Todo: "other-task", Kind: supervisequeue.SigReview, Key: "other-review", At: time.Now()}
 	signals := []superviseSignal{stopped, other}
 	msg := relayMsg{Tool: superviseTool, Text: "stopped task\nremaining task", At: time.Now(), DoubtedAt: time.Now().Add(-time.Second), Signals: encodeDigestSignals(signals)}
 	s.queueRelay("conv1", msg)

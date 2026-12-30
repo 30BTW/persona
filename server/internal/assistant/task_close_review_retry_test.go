@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -109,10 +110,10 @@ func testReviewActivityRetry(t *testing.T, worker bool) {
 					listRows(s, agent.MachineID, rows)
 					end, _ := turnEndOf(items)
 					work := time.Now()
-					s.takeTurn(ctx, todo, row, items, end, true, work, turnDone)
-					s.applyTaskDone(ctx, todo, work, true, taskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Checked"}, nil)
+					s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, row, items, end, true, work, turns.Done, "", "", nil)
+					s.applyTaskDone(ctx, todo, work, true, turns.TaskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Checked"}, nil)
 					before := todoNow(s, todo.ID)
-					if e, _ := s.turnOf(ctx, todo.ID); e.Judged == nil || before.Supervision.State != reviewPending {
+					if e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); e.Judged == nil || before.Supervision.State != reviewPending {
 						t.Fatalf("the fixture did not reach a judged review: %+v", e)
 					}
 					if _, ok := reviewSignal(s, todo.ID); !ok {
@@ -182,13 +183,13 @@ func testReviewActivityRetry(t *testing.T, worker bool) {
 					}
 					sweeps(t, s, todo.ID, turnJudgeTries+1)
 					held := todoNow(s, todo.ID)
-					if e, _ := s.turnOf(ctx, todo.ID); e.Judged == nil || e.Signal == nil || held.DoneAt != nil ||
+					if e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); e.Judged == nil || e.Signal == nil || held.DoneAt != nil ||
 						!reflect.DeepEqual(held.Supervision, before.Supervision) || feedKinds(s, todo.Origin) != feed {
 						t.Fatalf("blocked closure changed the reported result or review: turn=%+v supervision=%+v", e, held.Supervision)
 					}
 					if st != nil {
-						var saved taskTurnsDoc
-						if found, err := st.Setting(ctx, taskTurnsKey, &saved); err != nil || !found {
+						var saved turns.TaskTurnsDoc
+						if found, err := st.Setting(ctx, turns.Key, &saved); err != nil || !found {
 							t.Fatalf("read the completed turn: %v %v", found, err)
 						}
 						if e := saved.Turns[todo.ID]; e.Judged == nil || e.Signal == nil {
@@ -209,7 +210,7 @@ func testReviewActivityRetry(t *testing.T, worker bool) {
 					s.taskActivity.mu.Unlock()
 					sweeps(t, s, todo.ID, 2)
 					resumed := todoNow(s, todo.ID)
-					if e, _ := s.turnOf(ctx, todo.ID); e.Judged == nil || e.Key != end.Key || !e.Work.Equal(work) ||
+					if e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); e.Judged == nil || e.Key != end.Key || !e.Work.Equal(work) ||
 						resumed.DoneAt != nil || resumed.Supervision.State != reviewPending || resumed.Supervision.PendingSince == nil ||
 						resumed.Supervision.Round != before.Supervision.Round ||
 						!reflect.DeepEqual(resumed.Supervision.Reviews, before.Supervision.Reviews) {

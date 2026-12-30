@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -26,7 +27,7 @@ func TestReporterCloseLateActivityRollsBackAndReusesJudgment(t *testing.T) {
 			nodeListed(s, f, row)
 			end, _ := turnEndOf(items)
 			work := time.Now().UTC()
-			s.takeTurn(ctx, todo, row, items, end, true, work, turnDone)
+			s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, row, items, end, true, work, turns.Done, "", "", nil)
 			agent := todo.Agents[0]
 			reachedCommit := false
 			st.beforeCommit = func() {
@@ -38,7 +39,7 @@ func TestReporterCloseLateActivityRollsBackAndReusesJudgment(t *testing.T) {
 					s.rememberSessionActivity(ctx, agent.MachineID, agent.SessionID)
 				}
 			}
-			check := taskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Checked"}
+			check := turns.TaskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Checked"}
 			s.applyTaskDone(ctx, todo, work, true, check, nil)
 			if !reachedCommit {
 				t.Fatal("automatic close did not reach its transaction's final guard")
@@ -48,8 +49,8 @@ func TestReporterCloseLateActivityRollsBackAndReusesJudgment(t *testing.T) {
 			if err != nil || stored.DoneAt != nil || current.DoneAt != nil || current.DoneBy != "" {
 				t.Fatalf("late activity did not roll back closure: memory=%+v stored=%+v err=%v", current, stored, err)
 			}
-			turn, ok := s.turnOf(ctx, todo.ID)
-			if !ok || turn.deferredAction() == nil || !turn.deferredAction().Close || turn.Judged.Check.Verdict != verdictDone {
+			turn, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
+			if !ok || turn.DeferredAction() == nil || !turn.DeferredAction().Close || turn.Judged.Check.Verdict != verdictDone {
 				t.Fatalf("refused automatic closure lost its checked verdict: %+v", turn)
 			}
 			st.beforeCommit = nil

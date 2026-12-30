@@ -86,7 +86,7 @@ func (s *Service) saveBackgroundForks(ctx context.Context, forks map[string]back
 	if forks == nil {
 		forks = map[string]background.Fork{}
 	}
-	s.tasks.turns.judging.LogErr(s.tasks.turns.judging.DetachPut(ctx, 5*time.Second, s.store(), background.ForksKey, forks), s.logf, "supervise: save background round forks: %v")
+	s.tasks.judging.LogErr(s.tasks.judging.DetachPut(ctx, 5*time.Second, s.store(), background.ForksKey, forks), s.logf, "supervise: save background round forks: %v")
 }
 
 // cachedBackgroundSettings reads the current background and main routing settings.

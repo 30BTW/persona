@@ -113,7 +113,7 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 
 func (s *Service) reserveBatch(ctx context.Context, entries []prompts.SuperviseEntry, signals []superviseSignal, now time.Time, delivery supervisionDelivery, eligible *[]superviseSignal, dir ...*supervisequeue.DirectionReserveTarget[superviseSignal]) ([]prompts.SuperviseEntry, []superviseSignal, func(), error) {
 	b := &s.supervise
-	history, next, err := supervisequeue.LoadHistory(ctx, s.store(), &s.tasks.turns.judging, superviseDedupKey, &b.dedup)
+	history, next, err := supervisequeue.LoadHistory(ctx, s.store(), &s.tasks.judging, superviseDedupKey, &b.dedup)
 	if err != nil {
 		return nil, signals, nil, err
 	}
@@ -194,7 +194,7 @@ func (s *Service) reserveBatch(ctx context.Context, entries []prompts.SuperviseE
 		} else if owned {
 			continue
 		}
-		scoped, handled := s.turnSignalScoped(ctx, signals[i]) // of its agent: what was told of another one is no sibling of it (#49047)
+		scoped, handled := s.tasks.turns.SignalNotice(ctx, turnSaid(signals[i]), signals[i].queuedCopy) // of its agent (#49493); sibling said is mainline #49047
 		if g := signals[i]; g.Rewound.IsZero() && (handled || scoped.SiblingSaidIn(g.Kind, func(key string) (string, time.Time) { return previous[key].Hash, previous[key].At })) {
 			continue
 		}
@@ -220,6 +220,7 @@ func (s *Service) reserveBatch(ctx context.Context, entries []prompts.SuperviseE
 			ok = ok && currentOwner
 		}
 		if ok && isTurnScopedReport(signals[i]) {
+			// Reuse the cutoff read with this signal's scope, not a later directive snapshot (#interleave).
 			if directiveAt := scoped.Cutoff(); !directiveAt.IsZero() && signalTurnTime(signals[i]).After(directiveAt) && !seen.At.After(directiveAt) {
 				ok = false
 			}
@@ -337,7 +338,7 @@ type dedupChange struct {
 
 // Under dedupMu, retain confirmed sends locally even if the save fails.
 func (s *Service) updateDedupLocked(ctx context.Context, operation dedupChange, change func(map[string]superviseFingerprint)) error {
-	return supervisequeue.ChangeHistory(ctx, s.store(), &s.tasks.turns.judging, superviseDedupKey, &s.supervise.dedup, operation.cached, operation.confirmed, change)
+	return supervisequeue.ChangeHistory(ctx, s.store(), &s.tasks.judging, superviseDedupKey, &s.supervise.dedup, operation.cached, operation.confirmed, change)
 }
 
 func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []superviseSignal, rendered ...map[[2]string]string) {
@@ -379,7 +380,7 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 			}
 		}
 	})
-	s.tasks.turns.judging.LogErr(err, s.logf, "supervise: could not persist delivery acknowledgment: %v")
+	s.tasks.judging.LogErr(err, s.logf, "supervise: could not persist delivery acknowledgment: %v")
 }
 
 // Retire only the unsent stretch under dedupMu.
@@ -410,7 +411,7 @@ func (s *Service) releaseSupervision(ctx context.Context, signals []superviseSig
 			var entry prompts.SuperviseEntry
 			if g.Kind != sigAllStopped && !g.externalPRReview() && !(g.Kind == sigIdle && g.Handoff) {
 				lookup := g
-				if lookup.Kind == sigReview {
+				if lookup.Kind == supervisequeue.SigReview {
 					lookup.Recipient = ""
 				}
 				var ok bool
@@ -437,7 +438,9 @@ func (s *Service) releaseSupervision(ctx context.Context, signals []superviseSig
 func (s *Service) forgetWithdrawnStops(ctx context.Context, stops []superviseSignal, rest ...superviseSignal) error {
 	return s.updateDedupLocked(ctx, dedupChange{}, func(next map[string]superviseFingerprint) {
 		all := slices.Concat(stops, rest)
-		supervisequeue.ForgetTurnSiblingBatch(next, all, func(g superviseSignal) supervisequeue.TurnScoped { sc, _ := s.turnSignalScoped(ctx, g); return sc }, func(f superviseFingerprint) (string, time.Time) { return f.Hash, f.At })
+		supervisequeue.ForgetTurnSiblingBatch(next, all, func(g superviseSignal) supervisequeue.TurnScoped {
+			return s.tasks.turns.SignalScope(ctx, turnSaid(g)) // agent and directive cutoff as the ledger reads them (#49493)
+		}, func(f superviseFingerprint) (string, time.Time) { return f.Hash, f.At })
 		for i, g := range all {
 			if g.Kind == sigAllStopped {
 				key, hash := digestFingerprint(prompts.SuperviseEntry{}, g)
@@ -476,7 +479,7 @@ func (s *Service) pruneAllStoppedDedup(ctx context.Context) {
 			return todo != "" && (task == nil || task.DoneAt != nil)
 		})
 	})
-	s.tasks.turns.judging.LogErr(err, s.logf, "supervise: cannot prune inactivity fingerprints: %v")
+	s.tasks.judging.LogErr(err, s.logf, "supervise: cannot prune inactivity fingerprints: %v")
 }
 
 // Reopening a task allows a new readiness transition.
@@ -497,7 +500,7 @@ func (s *Service) clearTaskBoundSignalDedup(ctx context.Context, todoID, kind st
 		key, _ := digestFingerprint(prompts.SuperviseEntry{}, superviseSignal{Todo: todoID, Kind: kind})
 		delete(next, key)
 	})
-	s.tasks.turns.judging.LogErr(err, s.logf, "supervise: cannot clear %s deduplication entry for %s: %v", kind, todoID)
+	s.tasks.judging.LogErr(err, s.logf, "supervise: cannot clear %s deduplication entry for %s: %v", kind, todoID)
 }
 
 // An empty key targets a stale pending wake, including a row awaiting restoration. Preserve newer completions.
@@ -785,7 +788,7 @@ func (s *Service) reconcileStops(parent context.Context) bool {
 			})
 		})
 	if !settled {
-		s.tasks.turns.judging.LogErr(err, s.logf, "supervise: retry stop settlement: %v")
+		s.tasks.judging.LogErr(err, s.logf, "supervise: retry stop settlement: %v")
 		if ctx.Err() == nil {
 			go s.retrySupervisionSoon()
 		}

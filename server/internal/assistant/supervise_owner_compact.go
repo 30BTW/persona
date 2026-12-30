@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -28,8 +29,8 @@ import (
 // (settled rows, raw session state, agent turn end, history reply or live
 // supervision round with a substantive result).
 func (s *Service) ownerResultCompactTail(ctx context.Context, t Todo) bool {
-	turn, ok := s.turnOf(ctx, t.ID)
-	if !ok || turn.State != turnDone || turn.Key == "" {
+	turn, ok, _ := s.tasks.turns.Lookup(ctx, t.ID)
+	if !ok || turn.State != turns.Done || turn.Key == "" {
 		return false
 	}
 	// The poisoned ledger signature is that the re-settlement of the compact
@@ -61,7 +62,7 @@ func (s *Service) ownerResultCompactTail(ctx context.Context, t Todo) bool {
 		// closing duration names the ledger turn key. A real resume appends a
 		// newer open or closed turn and this match fails.
 		end, closed := turnEndForSession(agent, last)
-		if !closed || !turn.of(agent, end) {
+		if !closed || !turn.Of(agent, end) {
 			return false
 		}
 		// Everything after the result turn's closing item must be compaction

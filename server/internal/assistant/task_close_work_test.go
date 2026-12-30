@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -105,7 +106,7 @@ func TestTaskCloseWorkRefusesCloseAndAllowsReporting(t *testing.T) {
 			}
 			clock := &fakeClock{now: time.Now().Add(taskUserIdle + time.Second)}
 			s.taskActivity.now = clock.Now
-			s.applyTaskDone(ctx, todo, time.Time{}, false, taskDoneCheck{Verdict: verdictDone}, nil)
+			s.applyTaskDone(ctx, todo, time.Time{}, false, turns.TaskDoneCheck{Verdict: verdictDone}, nil)
 			after := todoNow(s, todo.ID)
 			if after.DoneAt != nil || after.Supervision.state(after) != reviewPending || len(s.pendingQuestions()) != 0 {
 				t.Fatalf("the result did not enter review with follow-up work still protected: %+v", after)
@@ -182,8 +183,8 @@ func TestTaskCloseDeclineSurvivesRestartUntilAgentTurn(t *testing.T) {
 	if _, err := runJSON(t, restart, "conv1", "task_review", review); err == nil || !strings.Contains(err.Error(), "user declined") {
 		t.Fatalf("accepted after phone refusal: %v", err)
 	}
-	restart.taskWorking(ctx, "mac", row.SessionID, startRow{})
-	if err := restart.todoCloseDeclineError(ctx, todoNow(restart, todo.ID)); err != nil {
+	restart.taskWorking(ctx, "mac", row.SessionID, turns.StartRow{})
+	if err := restart.tasks.turns.CloseDeclineError(ctx, todo.ID, todoNow(restart, todo.ID).DoneAt != nil); err != nil {
 		t.Fatalf("next turn did not release decline: %v", err)
 	}
 }

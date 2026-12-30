@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -418,7 +419,7 @@ func deliverPendingReview(t *testing.T, s *Service, f *fakeHub, todo Todo, super
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigReview, Key: reviewKey(&v), To: supervisor})
+	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), To: supervisor})
 	waitFor(t, "the initial review notice", func() bool { return reviewsTold(f, supervisor, todo.ID) == 1 })
 	if v := todoNow(s, todo.ID).Supervision; v == nil || v.Supervisor != supervisor || v.State != reviewPending {
 		t.Fatalf("ledger = %+v, want %s waiting for review", v, supervisor)
@@ -1496,31 +1497,16 @@ func restartedOn(t *testing.T, st Store) (*Service, *fakeHub) {
 	return restartedOnTimed(t, st, shortSuperviseTimings)
 }
 
-// restartedOnTimed is restartedOn with times as the supervision timings, set before main is listed: a restored
-// digest can go out from there on.
-func restartedOnTimed(t *testing.T, st Store, times superviseTimings) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := newTaskServiceOn(t, st)
-	superviseTimed(t, s, times)
-	f.mu.Lock()
-	f.hello.Assistant.MachineID = "server"
-	f.known["conv1"] = true
-	f.mu.Unlock()
-	// Settings changes can deliver a restored digest at once, so list main before they can look it up (#13418).
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	return s, f
-}
-
 // turnsQuiet waits until manager s is in the middle of nothing for task todo: no turn end being settled or judged, no
 // sweep's look going. A restart is taken from there, so that the two managers of a test never work at once.
 func turnsQuiet(t *testing.T, s *Service, todo string) {
 	t.Helper()
 	waitFor(t, "the manager to be done with the turn", func() bool {
-		b := &s.tasks.turns
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return !b.settling(todo) && !b.recovering[todo]
+		if s.tasks.judging.Has(todo) {
+			return false
+		}
+		s.tasks.recover.Wait() // drain every sweep recovery admitted so far, then re-check the same task
+		return !s.tasks.judging.Has(todo)
 	})
 }
 

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -572,7 +574,7 @@ func TestWorkerSignalsGoToTheLeaderAndTheJudgeDoesNotCloseIt(t *testing.T) {
 			proto.Session{SessionID: worker, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: status, State: state, LastText: text,
 				PendingInteractions: pending, UpdatedAt: time.Now()})
 		if status == proto.StatusWorking {
-			s.taskWorking(ctx, "box", worker, startRow{})
+			s.taskWorking(ctx, "box", worker, turns.StartRow{})
 		} else {
 			s.taskTurnEnded(ctx, "box", worker)
 		}
@@ -900,7 +902,7 @@ func TestJudgeDoesNotCloseALeadersWorkerThatPassedItsCheck(t *testing.T) {
 	f.mu.Unlock()
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Agent: "claude", Status: proto.StatusIdle},
 		proto.Session{SessionID: worker, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-	s.taskWorking(ctx, "box", worker, startRow{})
+	s.taskWorking(ctx, "box", worker, turns.StartRow{})
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Agent: "claude", Status: proto.StatusIdle},
 		proto.Session{SessionID: worker, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone, State: proto.StateUnread,
 			LastText: "做完了，证据见 PR\n交付：已上线并实测；卡点：无；谁来解：无", UpdatedAt: time.Now()})
@@ -988,7 +990,7 @@ func TestUnreachableLeaderEscalatesInsteadOfDropping(t *testing.T) {
 	requireSupervisionEqual(t, s.supervisorAbove(ctx, leadRow), "conv1", "setup: the conversation above the released leader is %q")
 	f.setSessions("box", proto.Session{SessionID: w.Agents[0].SessionID, MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		Status: proto.StatusDone, State: proto.StateUnread, LastText: "做完了", UpdatedAt: time.Now()})
-	s.signal(superviseSignal{Todo: w.ID, Kind: sigReview, Key: "review@1", Detail: "做完了，等你验收"})
+	s.signal(superviseSignal{Todo: w.ID, Kind: supervisequeue.SigReview, Key: "review@1", Detail: "做完了，等你验收"})
 	waitFor(t, "the decision to go up to the main conversation", func() bool {
 		return len(f.notices()) == 1
 	})
@@ -1039,7 +1041,7 @@ func TestLeaderResumeFailureEscalatesAndRetries(t *testing.T) {
 	f.mu.Lock()
 	f.failSend = context.DeadlineExceeded
 	f.mu.Unlock()
-	kept := []superviseSignal{{Todo: w.ID, Kind: sigReview, Key: "review@1", Detail: "做完了"}}
+	kept := []superviseSignal{{Todo: w.ID, Kind: supervisequeue.SigReview, Key: "review@1", Detail: "做完了"}}
 	text := prompts.RenderWorkerSupervise([]prompts.SuperviseEntry{{ID: w.ID, Title: w.Title, Kind: "review"}})
 	s.resumeLeaderForSupervision(lead, text, kept, kept, kept, func(context.Context, error) {}, nil)
 	waitFor(t, "the failed resume to go up", func() bool { return len(f.notices()) >= 1 })
@@ -1066,7 +1068,7 @@ func TestUndeliveredMessageWithNobodyAboveIsRetried(t *testing.T) {
 	f.mu.Lock()
 	f.failSend = context.DeadlineExceeded
 	f.mu.Unlock()
-	kept := []superviseSignal{{Todo: w.ID, Kind: sigReview, Key: "review@1", Detail: "做完了"}}
+	kept := []superviseSignal{{Todo: w.ID, Kind: supervisequeue.SigReview, Key: "review@1", Detail: "做完了"}}
 	const text = "Persona · supervision: undelivered"
 	s.resumeLeaderForSupervision(lead, text, kept, kept, kept, func(context.Context, error) {}, nil)
 	time.AfterFunc(150*time.Millisecond, func() { f.mu.Lock(); f.failSend = nil; f.mu.Unlock() })
@@ -1249,17 +1251,12 @@ func TestLeaderSendUnconfirmedLeavesTheTurnUntold(t *testing.T) {
 	s.supervise.mu.Lock()
 	s.supervise.init()
 	s.supervise.mu.Unlock()
-	g := superviseSignal{Todo: w.ID, Kind: sigReview, Key: reviewKey(todoNow(s, w.ID).Supervision), Machine: "box",
+	g := superviseSignal{Todo: w.ID, Kind: supervisequeue.SigReview, Key: reviewKey(todoNow(s, w.ID).Supervision), Machine: "box",
 		Session: w.Agents[0].SessionID, Detail: "done", At: time.Now()}
-	b := &s.tasks.turns
-	b.mu.Lock()
-	if !s.turnsLocked(ctx) {
-		b.mu.Unlock()
-		t.Fatal("cannot load the turn ledger")
-	}
-	b.doc.Turns[w.ID] = taskTurn{Machine: "box", Session: g.Session, Key: g.Key, State: turnInterrupted,
-		Signal: &turnSignal{Kind: g.Kind, Key: g.Key, Detail: g.Detail}}
-	b.mu.Unlock()
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		doc.Turns[w.ID] = turns.TaskTurn{Machine: "box", Session: g.Session, Key: g.Key, State: turns.Interrupted,
+			Signal: &turns.TurnSignal{Kind: g.Kind, Key: g.Key, Detail: g.Detail}}
+	})
 	f.mu.Lock()
 	f.failSend = &rpc.Error{Code: "peer_unconfirmed", Message: "dropped there", Data: json.RawMessage(`{"delivered":"unknown"}`)}
 	f.mu.Unlock()
@@ -1268,9 +1265,10 @@ func TestLeaderSendUnconfirmedLeavesTheTurnUntold(t *testing.T) {
 	s.supervise.dedupMu.Lock()
 	delivered := s.deliverToLeaderAgent(ctx, lead, []superviseSignal{g}, "", time.Now(), time.Time{})
 	s.supervise.dedupMu.Unlock()
-	b.mu.Lock()
-	told := b.doc.Turns[w.ID].Signal.Told != nil
-	b.mu.Unlock()
+	told := false
+	if t, _, _ := s.tasks.turns.Lookup(ctx, w.ID); t.Signal != nil {
+		told = t.Signal.Told != nil
+	}
 	if delivered || told {
 		t.Errorf("an unconfirmed send: delivered %v, turn told %v", delivered, told)
 	}
@@ -1340,20 +1338,15 @@ func checkLeaderRetryDelivery(t *testing.T, status string) {
 	s.supervise.mu.Lock()
 	s.supervise.init()
 	s.supervise.mu.Unlock()
-	g := superviseSignal{Todo: w.ID, Kind: sigReview, Key: reviewKey(todoNow(s, w.ID).Supervision), Machine: "box",
+	g := superviseSignal{Todo: w.ID, Kind: supervisequeue.SigReview, Key: reviewKey(todoNow(s, w.ID).Supervision), Machine: "box",
 		Session: w.Agents[0].SessionID, Detail: "done", At: time.Now()}
 	// The blocked report renders before the review, which is first in the input.
 	signals := []superviseSignal{g, {Todo: blocked.ID, Kind: sigReport, Report: upReportBlocked, Machine: "box",
 		Session: blocked.Agents[0].SessionID, Detail: "waiting for access", At: g.At}}
-	b := &s.tasks.turns
-	b.mu.Lock()
-	if !s.turnsLocked(ctx) {
-		b.mu.Unlock()
-		t.Fatal("cannot load the turn ledger")
-	}
-	b.doc.Turns[w.ID] = taskTurn{Machine: "box", Session: g.Session, Key: g.Key, State: turnInterrupted,
-		Signal: &turnSignal{Kind: g.Kind, Key: g.Key, Detail: g.Detail}}
-	b.mu.Unlock()
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		doc.Turns[w.ID] = turns.TaskTurn{Machine: "box", Session: g.Session, Key: g.Key, State: turns.Interrupted,
+			Signal: &turns.TurnSignal{Kind: g.Kind, Key: g.Key, Detail: g.Detail}}
+	})
 	lead, _, ok := s.leaderSupervisor(todoNow(s, w.ID))
 	failSupervisionIf(t, !ok, "no leader")
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
@@ -1364,19 +1357,21 @@ func checkLeaderRetryDelivery(t *testing.T, status string) {
 	s.supervise.dedupMu.Lock()
 	first := s.deliverToLeaderAgent(ctx, lead, signals, "", time.Now(), time.Time{})
 	s.supervise.dedupMu.Unlock()
-	b.mu.Lock()
-	toldBefore := b.doc.Turns[w.ID].Signal.Told != nil
-	b.mu.Unlock()
-	failSupervisionIf(t, first || toldBefore, "the unconfirmed send: delivered %v, told %v", first, toldBefore)
+	toldBefore := false
+	if t, _, _ := s.tasks.turns.Lookup(ctx, w.ID); t.Signal != nil {
+		toldBefore = t.Signal.Told != nil
+	}
+	if first || toldBefore {
+		t.Fatalf("the unconfirmed send: delivered %v, told %v", first, toldBefore)
+	}
 	waitFor(t, "the first attempt to escalate", func() bool { return leaderEscalations(f) > 0 })
 	f.mu.Lock()
 	f.failSend = nil
 	f.mu.Unlock()
 	waitFor(t, "the retry to reach the leader", func() bool { return len(deliveredTo(f, "s1")) > 0 })
 	waitFor(t, "the retried turn to be told", func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return b.doc.Turns[w.ID].Signal.Told != nil
+		t, _, _ := s.tasks.turns.Lookup(ctx, w.ID)
+		return t.Signal != nil && t.Signal.Told != nil
 	})
 
 	var entries []prompts.SuperviseEntry
@@ -1617,7 +1612,7 @@ func TestLeaderRetryDeliveredIsNotRedeliveredAfterRestart(t *testing.T) {
 	f.setSessions("box",
 		proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle},
 		proto.Session{SessionID: worker, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-	s.taskWorking(ctx, "box", worker, startRow{})
+	s.taskWorking(ctx, "box", worker, turns.StartRow{})
 	f.mu.Lock()
 	f.failSend = &rpc.Error{Code: "peer_unconfirmed", Message: "not taken", Data: json.RawMessage(`{"delivered":"unknown"}`)}
 	f.mu.Unlock()
@@ -1634,7 +1629,7 @@ func TestLeaderRetryDeliveredIsNotRedeliveredAfterRestart(t *testing.T) {
 	f.mu.Unlock()
 	waitFor(t, "the retry to reach the leader", func() bool { return len(deliveredTo(f, "s1")) > 0 })
 	waitFor(t, "the retried turn to be told", func() bool {
-		turn, ok := s.turnOf(ctx, w.ID)
+		turn, ok, _ := s.tasks.turns.Lookup(ctx, w.ID)
 		return ok && turn.Signal != nil && turn.Signal.Told != nil
 	})
 

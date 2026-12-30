@@ -398,7 +398,7 @@ var prStatusPassMost = time.Minute
 
 // sweepPRStatusesBounded is sweepPRStatuses, then sweepParkIssues, with its own deadline (prStatusPassMost).
 func (s *Service) sweepPRStatusesBounded(now time.Time) {
-	ctx, cancel := s.tasks.turns.judging.Detach(context.Background(), prStatusPassMost) // ended by the stop (stopTasks)
+	ctx, cancel := s.tasks.judging.Detach(context.Background(), prStatusPassMost) // ended by the stop (stopTasks)
 	defer cancel()
 	s.refreshServingCriterionBuilds(ctx)
 	s.sweepPRStatuses(ctx, now)
@@ -410,7 +410,7 @@ func (s *Service) sweepPRStatusesBounded(now time.Time) {
 func (s *Service) sweepDeploys(now time.Time) {
 	defer s.sweepTopicFollowupsBounded(now)
 	defer s.sweepParkRepliesBounded(now)
-	ctx, cancel := s.tasks.turns.judging.Detach(context.Background(), 2*time.Minute) // ended by the stop (stopTasks)
+	ctx, cancel := s.tasks.judging.Detach(context.Background(), 2*time.Minute) // ended by the stop (stopTasks)
 	defer cancel()
 	watches := s.stages().All(ctx)
 	// The PR facts come after the deploy checks, with a time of their own: slow or hanging forge reads for many PRs

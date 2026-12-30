@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -126,7 +127,7 @@ func TestArchivedTurnStillNeedsNativeEnd(t *testing.T) {
 		t.Fatal("verified archive still holds settlement")
 	}
 	rows := s.stoppedHistory(t.Context(), todo, nil, nil)
-	if holders := taskSettleHolders(todo, rows, s.roundProofs(t.Context(), todo, rows).ProvenSet(rows), nil); holders != "" {
+	if holders := taskSettleHolders(todo, rows, s.tasks.turns.RoundProofs(todo.ID, rows, s.roundLink(t.Context(), todo), s.machineFresh).ProvenSet(rows), nil); holders != "" {
 		t.Fatal(holders)
 	}
 }
@@ -212,7 +213,7 @@ func TestParkedTaskIsNotInNeedsYouAndSuppressesRoutineSignals(t *testing.T) {
 		t.Fatalf("orphaned while parked: %+v", o)
 	}
 	s.superviseWatch(ctx, later)
-	s.superviseJudged(ctx, cur, time.Now(), taskDoneCheck{Verdict: verdictNotDone, Reason: "not finished"}, nil)
+	s.superviseJudged(ctx, cur, time.Now(), turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "not finished"}, nil)
 	if got := pendingKinds(s, todo.ID); slices.ContainsFunc(got, func(kind string) bool { return kind != sigParkContactDue }) {
 		t.Fatalf("signals while parked: %v", got)
 	}
@@ -250,9 +251,6 @@ func TestParkedTaskDoesNotReplayAnUntoldTurnSignal(t *testing.T) {
 			g := superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "stop-before-park", Detail: "在等别人或别的事：旧决定"}
 			markLeaderTurnSignalled(t, s, g)
 			last := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle, UpdatedAt: time.Now().UTC()}
-			s.tasks.turns.mu.Lock()
-			s.tasks.turns.looked[turnRecoveryKey{Todo: todo.ID, Machine: last.MachineID, Session: last.SessionID}] = lookOf(last) // only the ledger replay is under test, not another transcript read
-			s.tasks.turns.mu.Unlock()
 			if parked {
 				_, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
 					v.State = reviewParked
@@ -266,7 +264,7 @@ func TestParkedTaskDoesNotReplayAnUntoldTurnSignal(t *testing.T) {
 			}
 			s.watchTurn(context.Background(), todoNow(s, todo.ID), []proto.Session{last})
 			got := pendingKinds(s, todo.ID)
-			e, ok := s.turnOf(context.Background(), todo.ID)
+			e, ok, _ := s.tasks.turns.Lookup(context.Background(), todo.ID)
 			if !ok || e.Signal == nil {
 				t.Fatalf("the turn signal is missing: %+v", e)
 			}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -627,15 +628,12 @@ func reviewArtifactFixture(t *testing.T) (*Service, *fakeHub, Todo, proto.Sessio
 
 func recordToldCloseout(t *testing.T, s *Service, task Todo, c proto.Session, now time.Time) {
 	t.Helper()
-	s.turnOf(context.Background(), "")
-	b := &s.tasks.turns
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	told := now.Add(-time.Minute)
-	b.doc.Turns[task.ID] = taskTurn{Machine: c.MachineID, Session: c.SessionID, Rev: c.Rev,
-		State: turnDone, Receipt: true, Judged: &turnJudged{At: c.UpdatedAt},
-		Signal: &turnSignal{Kind: sigIdle, Key: "old-stop", Told: &told}}
-	s.saveTurnsLocked(context.Background())
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		doc.Turns[task.ID] = turns.TaskTurn{Machine: c.MachineID, Session: c.SessionID, Rev: c.Rev,
+			State: turns.Done, Receipt: true, Judged: &turns.TurnJudged{At: c.UpdatedAt},
+			Signal: &turns.TurnSignal{Kind: sigIdle, Key: "old-stop", Told: &told}}
+	})
 }
 
 func TestAutomaticCloseoutReviewArtifactBinding(t *testing.T) {
@@ -713,7 +711,7 @@ func TestAutomaticCloseoutPassivePRRequiresExternalActor(t *testing.T) {
 func TestAutomaticCloseoutStartupBackfill(t *testing.T) {
 	s, _, task, c, now := reviewArtifactFixture(t)
 	ctx := context.Background()
-	if !s.tasks.turns.doc.Turns[task.ID].settled() {
+	if turn, _, _ := s.tasks.turns.Lookup(ctx, task.ID); !turn.Settled() {
 		t.Fatal("fixture needs an already-told stop, not a new completion edge")
 	}
 	s.superviseWatch(ctx, now)
@@ -820,18 +818,18 @@ func TestAutomaticCloseoutStartupBackfillReadinessAndGuards(t *testing.T) {
 func TestAutomaticCloseoutStartupBackfillConsumesOldIdle(t *testing.T) {
 	s, _, task, _, now := reviewArtifactFixture(t)
 	ctx := context.Background()
-	b := &s.tasks.turns
-	b.mu.Lock()
-	e := b.doc.Turns[task.ID]
-	signal := *e.Signal
-	signal.Told = nil
-	e.Signal = &signal
-	b.doc.Turns[task.ID] = e
-	s.saveTurnsLocked(ctx)
-	b.mu.Unlock()
+	var idleSignalKey string
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		e := doc.Turns[task.ID]
+		signal := *e.Signal
+		idleSignalKey = signal.Key
+		signal.Told = nil
+		e.Signal = &signal
+		doc.Turns[task.ID] = e
+	})
 	s.supervise.mu.Lock()
 	s.supervise.init()
-	s.supervise.pending[task.ID+"|idle"] = superviseSignal{Todo: task.ID, Kind: sigIdle, Key: signal.Key}
+	s.supervise.pending[task.ID+"|idle"] = superviseSignal{Todo: task.ID, Kind: sigIdle, Key: idleSignalKey}
 	s.supervise.pending[task.ID+"|report"] = superviseSignal{Todo: task.ID, Kind: "report", Key: "new-report"}
 	s.supervise.mu.Unlock()
 	s.superviseWatch(ctx, now)
@@ -846,7 +844,7 @@ func TestAutomaticCloseoutStartupBackfillConsumesOldIdle(t *testing.T) {
 	if cur.Supervision.State != reviewParked {
 		t.Fatal("old untold idle prevented startup parking")
 	}
-	stopped, _ := s.turnOf(ctx, task.ID)
+	stopped, _, _ := s.tasks.turns.Lookup(ctx, task.ID)
 	if stopped.Signal == nil || stopped.Signal.Told == nil {
 		t.Fatal("startup parking left the durable idle receipt retryable")
 	}

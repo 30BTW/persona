@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +29,7 @@ func TestDigestWaitsForTheMainConversation(t *testing.T) {
 	f.mu.Lock()
 	f.hello.Assistant.MachineID = "" // the hub is not reachable: no hello
 	f.mu.Unlock()
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "1", Detail: "做完了"})
+	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "1", Detail: "做完了"})
 	time.Sleep(10 * shortSuperviseTimings.gather) // the digest was due, and found nowhere to go
 	if n := f.notices(); len(n) != 0 {
 		t.Fatalf("sent with no main conversation: %q", n)
@@ -61,7 +62,7 @@ func TestDigestKeptWhenRelayUnreadable(t *testing.T) {
 	}
 	busy := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
 	f.setSessions("server", busy)
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "1", Detail: "做完了", At: time.Now().Add(-time.Minute)}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "1", Detail: "做完了", At: time.Now().Add(-time.Minute)}
 	b := &s.supervise
 	b.mu.Lock()
 	b.init()

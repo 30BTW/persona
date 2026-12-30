@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/task/recovery"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -151,7 +152,7 @@ func (h taskRecoveryHost) AppendFeedOnce(ctx context.Context, id, conversation, 
 func recoveryTaskReady(t Todo, rec db.TodoRecoveryState) bool {
 	return activeRecoveryAgent(t, rec.MachineID, rec.SessionID) &&
 		t.Supervision.state(t) == "" && t.Supervision.Waits == nil && !t.planPending &&
-		(t.Check == nil || t.Check.Verdict != verdictNeedsUser && t.Check.Verdict != verdictDone) &&
+		(t.Check == nil || t.Check.Verdict != turns.VerdictNeedsUser && t.Check.Verdict != verdictDone) &&
 		(t.Supervision.Progress == nil || t.Supervision.Progress.Kind != "done")
 }
 

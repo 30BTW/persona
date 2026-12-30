@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,16 +25,16 @@ func TestPassingJudgeCheckCannotCloseAnActiveTask(t *testing.T) {
 	listRows(s, agent.MachineID, []proto.Session{row})
 	end, _ := turnEndOf(items)
 	work := time.Now().UTC()
-	s.takeTurn(ctx, todo, row, items, end, true, work, turnDone)
-	var checks []autoCheckItem
+	s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, row, items, end, true, work, turns.Done, "", "", nil)
+	var checks []turns.AutoCheckItem
 	for _, criterion := range todo.Supervision.DoneWhen {
-		checks = append(checks, autoCheckItem{
+		checks = append(checks, turns.AutoCheckItem{
 			ReviewCheck: ReviewCheck{Criterion: criterion, Met: true, Evidence: "Checked"},
 			Checkable:   true,
 		})
 	}
-	check := taskDoneCheck{Verdict: verdictDone, Reason: "Checked",
-		AutoCheck: &taskAutoCheck{Delivery: "live", Checks: checks}}
+	check := turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Checked",
+		AutoCheck: &turns.TaskAutoCheck{Delivery: "live", Checks: checks}}
 	s.applyTaskDone(ctx, todo, work, true, check, nil)
 	after := todoNow(s, todo.ID)
 	if after.DoneAt != nil || after.Supervision.State != reviewPending || len(after.Supervision.Reviews) != 0 {

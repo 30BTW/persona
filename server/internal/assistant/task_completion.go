@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -47,7 +48,7 @@ func (s *Service) stoppedHistory(ctx context.Context, t Todo, listed []proto.Ses
 		a := t.Agents[i]
 		return a.MachineID, a.SessionID, a.active()
 	}, func(ctx context.Context, m, id string) *proto.Session {
-		return taskapp.ProbeStoppedHistoryRow(ctx, m, id, s.call, s.machineFresh, s.machineProofEpoch, s.loadWork, s.queuedFor, func(m, id string) (proto.WorkState, bool, bool, bool) {
+		return taskapp.ProbeStoppedHistoryRow(ctx, m, id, s.call, s.machineFresh, s.tasks.turns.ProofEpoch, s.loadWork, s.queuedFor, func(m, id string) (proto.WorkState, bool, bool, bool) {
 			e, ok := s.workEntry([2]string{m, id})
 			return e.Work, e.InteractionID != "", e.WakeAt != nil, ok
 		})
@@ -151,7 +152,7 @@ func settledRoundAgents(ctx context.Context, s *Service, t Todo, raw []proto.Ses
 		})
 }
 func releaseReplacedRoundAgents(ctx context.Context, s *Service, t Todo, last proto.Session, gone map[[2]string]bool, proofs roundbind.RoundProofs, since time.Time) Todo {
-	if t.Supervision == nil || s.tasks.turns.judging.Stopped() {
+	if t.Supervision == nil || s.tasks.judging.Stopped() {
 		return t
 	}
 	if replaced := roundbind.CollectReplacedAgents(t.Agents, func(a TodoAgent) (string, string, bool, bool, time.Time) {
@@ -168,8 +169,6 @@ func releaseReplacedRoundAgents(ctx context.Context, s *Service, t Todo, last pr
 func currentTaskAgents(agents []proto.Session, gone map[[2]string]bool) []proto.Session {
 	return taskapp.CurrentTaskAgents(agents, gone)
 }
-
-func taskTurnAwaitingAnswer(items []proto.Item) bool { return taskapp.TaskTurnAwaitingAnswer(items) }
 
 // A final answer can arrive after an idle tick without another working tick.
 // Retry only a receipt held for that answer, rather than notifying the turn twice.
@@ -243,13 +242,13 @@ func (s *Service) resumedReview(ctx context.Context, t Todo) (stillStopped func(
 		return nil, false
 	}
 	active, mark, roundRefused := activeUnsupersededAgents(t, nil), s.archiveMark(), false
-	_, unconf := unconfirmedStart(ctx, s, t.ID, "", false, false) // read only, and used only when no agent is linked
-	check := taskapp.ReviewResumedStops(ctx, len(t.Agents), len(active), s.taskStartInFlight(t.ID), s.tasks.turns.settling(t.ID), unconf, func() bool {
+	_, unconf := s.tasks.turns.Unconfirmed(ctx, t.ID) // read only, and used only when no agent is linked
+	check := taskapp.ReviewResumedStops(ctx, len(t.Agents), len(active), s.taskStartInFlight(t.ID), s.tasks.judging.Has(t.ID), unconf, func() bool {
 		roundRefused = s.resumedRoundStop(ctx, t, at).Refuses()
 		return roundRefused
 	},
 		func(i int) (string, string) { return active[i].MachineID, active[i].SessionID },
-		s.sessionsMutedWithCompleteness, s.readNodeSession, s.machineFresh, s.machineProofEpoch, s.queuedFor, func(c proto.Session) bool {
+		s.sessionsMutedWithCompleteness, s.readNodeSession, s.machineFresh, s.tasks.turns.ProofEpoch, s.queuedFor, func(c proto.Session) bool {
 			return limitwait.LimitTakenUp(c, time.Now()) || models.TransientRateLimited(c) || s.endHeld(ctx, c.MachineID, c.SessionID)
 		})
 	if check == nil {
@@ -268,15 +267,15 @@ func resumedReviewStillCurrent(s *Service, id string, at time.Time, active []Tod
 		return false
 	}
 	progKind, progAt, lastRev := supervisionTimes(cur.Supervision)
-	e, known, loaded := s.turnLookup(context.Background(), id)
+	e, known, loaded := s.tasks.turns.Lookup(context.Background(), id)
 	var extra []time.Time
 	var curTimer, curHeard, curUnconf bool
 	if strict {
 		extra, curTimer = resumedSendAndTimerState(s, cur)
 		curHeard, _ = s.turnStartHeard(id)
 	}
-	roundbind.RunLocked(&s.tasks.turns.mu, func() { _, curUnconf = s.tasks.turns.doc.UnconfirmedStart[id] })
-	return roundbind.ResumedReviewStillCurrent(true, true, cur.Supervision.ResumedAt, at, slices.Equal(active, activeUnsupersededAgents(cur, nil)), s.archiveMark() == mark, s.taskStartInFlight(id), s.tasks.turns.settling(id), s.taskWorkCurrent(id, at.Add(time.Microsecond-time.Nanosecond)), !loaded || roundbind.InterruptedSinceResumed(known, e.State == turnInterrupted, e.At, at, progKind, progAt), strict, cur.DoneAt != nil, cur.Cancelled(), curHeard, curTimer, curUnconf, cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.State == autoRunning, cur.Supervision.FollowedUpAt, lastRev, extra)
+	curUnconf = s.tasks.turns.ReviewUnconfirmed(id)
+	return roundbind.ResumedReviewStillCurrent(true, true, cur.Supervision.ResumedAt, at, slices.Equal(active, activeUnsupersededAgents(cur, nil)), s.archiveMark() == mark, s.taskStartInFlight(id), s.tasks.judging.Has(id), s.taskWorkCurrent(id, at.Add(time.Microsecond-time.Nanosecond)), !loaded || roundbind.InterruptedSinceResumed(known, e.State == turns.Interrupted, e.At, at, progKind, progAt), strict, cur.DoneAt != nil, cur.Cancelled(), curHeard, curTimer, curUnconf, cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.State == autoRunning, cur.Supervision.FollowedUpAt, lastRev, extra)
 }
 
 func (s *Service) resumedRoundStop(ctx context.Context, t Todo, at time.Time) taskapp.RoundStop {
@@ -284,9 +283,9 @@ func (s *Service) resumedRoundStop(ctx context.Context, t Todo, at time.Time) ta
 }
 
 func resumedRoundStopRead(ctx context.Context, s *Service, t Todo, at time.Time, read func(context.Context, string, string) ([]proto.Item, bool)) taskapp.RoundStop {
-	e, known := s.turnOf(ctx, t.ID)
+	e, known, _ := s.tasks.turns.Lookup(ctx, t.ID)
 	progKind, progAt, _ := supervisionTimes(t.Supervision)
-	return taskapp.ResumedRoundStop(ctx, roundbind.InterruptedSinceResumed(known, e.State == turnInterrupted, e.At, at, progKind, progAt), slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool { return a.Source == sourceReview }),
+	return taskapp.ResumedRoundStop(ctx, roundbind.InterruptedSinceResumed(known, e.State == turns.Interrupted, e.At, at, progKind, progAt), slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool { return a.Source == sourceReview }),
 		func(a TodoAgent) (string, string, *time.Time) { return a.MachineID, a.SessionID, a.ReleasedAt }, read, s.readNodeSession, at)
 }
 

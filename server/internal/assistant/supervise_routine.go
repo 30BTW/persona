@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 )
 
 // Use the same two-minute window as the conversation relay. OwnerWork records verified direct input.
@@ -41,7 +42,7 @@ func (limits relayTimings) routineSupervisionSuppressedAt(t Todo, g superviseSig
 		if g.Handoff || ownerWaitSignal(t, g) || t.DoneAt == nil && g.supervisorFollowUp() {
 			return false // deliver the decision or handoff itself
 		}
-	case sigOrphaned, sigEstimateDue, sigOverdue, sigStalled, sigForegroundStalled, sigNoProgress, sigUnjudged, sigInterrupted, sigOutageRecovery:
+	case sigOrphaned, sigEstimateDue, sigOverdue, sigStalled, sigForegroundStalled, sigNoProgress, supervisequeue.SigUnjudged, sigInterrupted, sigOutageRecovery:
 	default:
 		return false
 	}

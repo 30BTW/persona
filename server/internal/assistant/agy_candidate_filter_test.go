@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func agyPaneRef(t Todo) unlinkedPane {
+func agyPaneRef(t Todo) turns.UnlinkedPane {
 	a := t.Agents[0]
-	return unlinkedPane{MachineID: a.MachineID, SessionID: a.SessionID, LinkedAt: a.LinkedAt}
+	return turns.UnlinkedPane{MachineID: a.MachineID, SessionID: a.SessionID, LinkedAt: a.LinkedAt}
 }
 
 func TestAgyUnlinkedCurrentAssignments(t *testing.T) {
@@ -31,7 +32,7 @@ func TestAgyUnlinkedCurrentAssignments(t *testing.T) {
 		{MachineID: "box", SessionID: "former-retained"}, {MachineID: "box", SessionID: "former-released", ReleasedAt: &now},
 	}})
 	putTodo(s, Todo{ID: "assigned", Responsible: &TodoResponsible{Kind: "session", SessionID: "former-responsible"}})
-	detail := s.agyUnlinkedDetail(context.Background(), task, []unlinkedPane{agyPaneRef(task)}, "server", "conv1")
+	detail := s.agyUnlinkedDetail(context.Background(), task, []turns.UnlinkedPane{agyPaneRef(task)}, "server", "conv1")
 	if !strings.Contains(detail, released.SessionID) || strings.Contains(detail, owned.SessionID) || strings.Contains(detail, retained.SessionID) {
 		t.Fatalf("detail after a release and two retained assignments: %q", detail)
 	}
@@ -47,7 +48,7 @@ func TestAgyUnlinkedCanonicalDirectory(t *testing.T) {
 			pane.Cwd, pane.WorkspaceCwd = tc.paneCwd, tc.paneReal
 			c := proto.Session{Agent: "agy", SessionID: "agy-real", SourceKind: proto.SourceRuntime, Cwd: tc.rowCwd, WorkspaceCwd: tc.rowReal, UpdatedAt: time.Now()}
 			f.setSessions("box", pane, c)
-			detail := s.agyUnlinkedDetail(context.Background(), task, []unlinkedPane{agyPaneRef(task)}, "server", "conv1")
+			detail := s.agyUnlinkedDetail(context.Background(), task, []turns.UnlinkedPane{agyPaneRef(task)}, "server", "conv1")
 			if !strings.Contains(detail, c.SessionID) {
 				t.Fatalf("missing candidate at same physical directory: %q", detail)
 			}
@@ -62,10 +63,10 @@ func TestAgyUnlinkedActualRecipient(t *testing.T) {
 	f.setSessions("server", proto.Session{SessionID: "conv1", Assistant: true}, proto.Session{SessionID: "another", Assistant: true, Space: "health"})
 	ref := agyPaneRef(task)
 	detail := func(to string) string {
-		return s.agyUnlinkedDetail(context.Background(), task, []unlinkedPane{ref}, "server", to)
+		return s.agyUnlinkedDetail(context.Background(), task, []turns.UnlinkedPane{ref}, "server", to)
 	}
 	f.setSessions("another-machine", proto.Session{SessionID: "conv1", Assistant: true, Space: "health"})
-	if got := s.agyUnlinkedDetail(context.Background(), task, []unlinkedPane{ref}, "another-machine", "conv1"); got != i18n.T(i18n.En, checkReasonAgyUnlinked) {
+	if got := s.agyUnlinkedDetail(context.Background(), task, []turns.UnlinkedPane{ref}, "another-machine", "conv1"); got != i18n.T(i18n.En, checkReasonAgyUnlinked) {
 		t.Fatalf("same recipient ID on a different machine received %q", got)
 	}
 	ref.LinkedAt = ref.LinkedAt.Truncate(time.Microsecond) // the link in Postgres has microsecond precision
@@ -96,7 +97,7 @@ func agyUnavailableGolden(t *testing.T, s *Service, f *fakeHub, todo Todo, pane 
 	f.mu.Lock()
 	f.sessionsFail["box"] = 1
 	f.mu.Unlock()
-	got := s.agyUnlinkedDetail(context.Background(), todo, []unlinkedPane{agyPaneRef(todo)}, "server", "conv1")
+	got := s.agyUnlinkedDetail(context.Background(), todo, []turns.UnlinkedPane{agyPaneRef(todo)}, "server", "conv1")
 	if strings.Contains(got, pane.SessionID) || strings.Contains(got, "agy-conversation") {
 		t.Fatalf("unverified inventory exposed an ID: %q", got)
 	}
@@ -125,7 +126,7 @@ func TestAgyUnlinkedRestrictedGuestOrUnlistedMachine(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			detail := s.agyUnlinkedDetail(ctx, task, []unlinkedPane{agyPaneRef(task)}, "server", "conv1")
+			detail := s.agyUnlinkedDetail(ctx, task, []turns.UnlinkedPane{agyPaneRef(task)}, "server", "conv1")
 			if strings.Contains(detail, pane.SessionID) || strings.Contains(detail, c.SessionID) {
 				t.Fatalf("%s exposed session identities: %q", kind, detail)
 			}

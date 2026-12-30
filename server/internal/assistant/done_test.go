@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -21,7 +22,7 @@ func TestTaskDoneSourceSurvivesTranscriptParsing(t *testing.T) {
 			todo := startedTask(t, s, f)
 			ctx := context.Background()
 			s.superviseTodo(ctx, todo.ID, "conv1", []string{"Login test passes"}, 0)
-			s.taskWorking(ctx, "box", "s1", startRow{})
+			s.taskWorking(ctx, "box", "s1", turns.StartRow{})
 			text := prompts.RenderSideConversation("Did you handle a separate parser problem?")
 			if !wrapped {
 				text = "<persona-context>Source: another conversation.</persona-context>\n<persona-side-conversation />\nDid you handle a separate parser problem?"
@@ -164,14 +165,13 @@ func TestLegacyDoneRetriesUntilMainSupervisionTakesIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			work := time.Now().UTC()
-			if _, again := s.takeTurn(ctx, todo, turnRow(proto.StatusDone, 1, "delivered"), nil,
-				turnClose{Key: "legacy-turn"}, true, work, turnDone); again {
+			if _, again := s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, turnRow(proto.StatusDone, 1, "delivered"), nil, turns.TurnClose{Key: "legacy-turn"}, true, work, turns.Done, "", "", nil); again {
 				t.Fatal("the terminated test turn was already taken")
 			}
 			block()
-			check := taskDoneCheck{Verdict: verdictDone, Reason: "delivered"}
+			check := turns.TaskDoneCheck{Verdict: verdictDone, Reason: "delivered"}
 			s.applyTaskDone(ctx, todo, work, true, check, nil)
-			if e, ok := s.turnOf(ctx, todo.ID); !ok || e.Judged != nil {
+			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Judged != nil {
 				t.Fatalf("the turn was marked judged without main supervision: %+v, %v", e, ok)
 			}
 			if cur := todoNow(s, todo.ID); cur.DoneAt != nil || cur.Supervision != nil {
@@ -184,7 +184,7 @@ func TestLegacyDoneRetriesUntilMainSupervisionTakesIt(t *testing.T) {
 			if cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.Supervisor != "conv1" || cur.Supervision.State != reviewPending {
 				t.Fatalf("the retry did not reach main review: %+v", cur)
 			}
-			if e, ok := s.turnOf(ctx, todo.ID); !ok || e.Judged == nil {
+			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Judged == nil {
 				t.Fatalf("the successful retry did not record its judgment: %+v, %v", e, ok)
 			}
 		})
@@ -252,7 +252,7 @@ func TestTaskDoneSideTurnSaysWhy(t *testing.T) {
 	f.setItems(proto.Item{Kind: proto.KindText, Role: "user", Text: "Did you handle a separate parser problem?", Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv2"}, TS: time.Now()},
 		proto.Item{Kind: proto.KindText, Role: "assistant", Text: "No, this session did not touch the parser."})
 	c, err := s.judgeTaskDone(ctx, todoNow(s, todo.ID))
-	if err != nil || c.Verdict != verdictNotDone || c.reasonKey != checkReasonSideTurn || c.Reason == verdictWords[verdictNotDone] || c.Reason == "" {
+	if err != nil || c.Verdict != verdictNotDone || c.ReasonKey != checkReasonSideTurn || c.Reason == verdictWords[verdictNotDone] || c.Reason == "" {
 		t.Fatalf("side turn judged %+v, %v", c, err)
 	}
 }

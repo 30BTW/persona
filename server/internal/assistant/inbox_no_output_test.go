@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -47,7 +48,7 @@ func inboxRetryTurn(s *Service, f *fakeHub, turn, prompt, answer string, rev int
 	page = append(page, end)
 	f.setItems(page...)
 	f.setSessions("box", turnRow(proto.StatusWorking, rev, ""))
-	s.taskWorking(ctx, "box", "s1", startRow{})
+	s.taskWorking(ctx, "box", "s1", turns.StartRow{})
 	f.setSessions("box", turnRow(proto.StatusDone, rev+1, answer))
 	s.taskTurnSettled(ctx, "box", "s1")
 }
@@ -207,9 +208,7 @@ func TestInboxNoOutputRedeliveryFeedFailureWaitsForActualTurn(t *testing.T) {
 				t.Fatalf("accepted redelivery was reported as failed before its turn ended: %+v", got)
 			}
 			// Reload the pending event to check the persisted outcome, not just a queued notice.
-			s.tasks.turns.mu.Lock()
-			s.tasks.turns.loaded = false
-			s.tasks.turns.mu.Unlock()
+			s.tasks.turns = reloadTestTurnsLedger(s)
 			s.superviseWatch(ctx, time.Now())
 			var ledger struct {
 				Events map[string]struct {
@@ -217,7 +216,7 @@ func TestInboxNoOutputRedeliveryFeedFailureWaitsForActualTurn(t *testing.T) {
 					Failure string `json:"failure"`
 				} `json:"inbox_events"`
 			}
-			if _, err := st.Setting(ctx, taskTurnsKey, &ledger); err != nil {
+			if _, err := st.Setting(ctx, turns.Key, &ledger); err != nil {
 				t.Fatal(err)
 			}
 			event, pending := ledger.Events[id]
@@ -231,7 +230,7 @@ func TestInboxNoOutputRedeliveryFeedFailureWaitsForActualTurn(t *testing.T) {
 			signals := unhandledInboxSignals(s)
 			if answer != "" {
 				ledger.Events = nil
-				if _, err := st.Setting(ctx, taskTurnsKey, &ledger); err != nil {
+				if _, err := st.Setting(ctx, turns.Key, &ledger); err != nil {
 					t.Fatal(err)
 				}
 				if len(signals) != 0 || len(ledger.Events) != 0 {
@@ -243,22 +242,6 @@ func TestInboxNoOutputRedeliveryFeedFailureWaitsForActualTurn(t *testing.T) {
 				t.Fatalf("the retry's empty result did not name the unhandled event: %+v", signals)
 			}
 		})
-	}
-}
-
-func TestInboxNoOutputRetryBudgetSurvivesLedgerReload(t *testing.T) {
-	s, f, todo := inboxRetryService(t, todoTestDB(t))
-	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
-	sent := sentToAgent(f)
-	prompt, before := sent[len(sent)-1], len(sent)
-	inboxRetryTurn(s, f, "empty-1", prompt, "", 10)
-	// Force the next completion to read its provenance and attempt from Postgres.
-	s.tasks.turns.mu.Lock()
-	s.tasks.turns.loaded = false
-	s.tasks.turns.mu.Unlock()
-	inboxRetryTurn(s, f, "empty-2", prompt, "", 20)
-	if got := len(sentToAgent(f)); got != before+1 || len(unhandledInboxSignals(s)) != 1 {
-		t.Fatalf("reload forgot the retry budget: sends=%d, failures=%d", got, len(unhandledInboxSignals(s)))
 	}
 }
 
@@ -293,9 +276,7 @@ func TestInboxNoOutputFailuresRemainDistinctAndRecoverable(t *testing.T) {
 	s.supervise.mu.Lock()
 	clear(s.supervise.pending)
 	s.supervise.mu.Unlock()
-	s.tasks.turns.mu.Lock()
-	s.tasks.turns.loaded = false
-	s.tasks.turns.mu.Unlock()
+	s.tasks.turns = reloadTestTurnsLedger(s)
 	s.superviseWatch(context.Background(), time.Now())
 	if got := unhandledInboxSignals(s); len(got) != 2 {
 		t.Fatalf("reload lost the source-bearing failures: %+v", got)
@@ -311,7 +292,7 @@ func TestInboxNoOutputModelErrorStillRetries(t *testing.T) {
 	page[0].Text = prompt
 	f.setItems(page...)
 	f.setSessions("box", turnRow(proto.StatusWorking, 10, ""))
-	s.taskWorking(context.Background(), "box", "s1", startRow{})
+	s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 	row := turnRow(proto.StatusDone, 11, "")
 	row.TurnError = "API Error: upstream returned no output"
 	f.setSessions("box", row)
@@ -352,7 +333,7 @@ func TestInboxNoOutputRetryRespectsAnOwnerWait(t *testing.T) {
 	page[0].Text = prompt
 	f.setItems(page...)
 	f.setSessions("box", turnRow(proto.StatusWorking, 10, ""))
-	s.taskWorking(context.Background(), "box", "s1", startRow{})
+	s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
 		v.State = reviewNeedsUser
 		return true
@@ -370,7 +351,7 @@ func TestInboxNoOutputPersistenceFailureStillNamesEvent(t *testing.T) {
 	var fail atomic.Bool
 	base := repositorystore.New(todoTestDB(t))
 	st := &storeOver{Store: base, putSetting: func(ctx context.Context, key string, value any) error {
-		if fail.Load() && key == taskTurnsKey {
+		if fail.Load() && key == turns.Key {
 			return errors.New("retry ledger unavailable")
 		}
 		return base.PutSetting(ctx, key, value)
@@ -686,16 +667,14 @@ func TestInboxNoOutputRecoveryContinuesPastAnUnreadableRecipient(t *testing.T) {
 				return map[string]any{"items": page}, nil
 			})
 			f.setSessions("box", first, second, peer)
-			s.tasks.turns.mu.Lock()
-			s.tasks.turns.loaded = false
-			s.tasks.turns.mu.Unlock()
+			s.tasks.turns = reloadTestTurnsLedger(s)
 			s.watchTurn(ctx, todo, []proto.Session{first, second, peer})
 			turnsQuiet(t, s, todo.ID)
 			if firstReads.Load() == 0 || secondReads.Load() == 0 {
 				t.Fatalf("one failed read starved a later recipient: first=%d, later=%d", firstReads.Load(), secondReads.Load())
 			}
 			if answer != "" {
-				if s.taskInboxRecipient(ctx, todo.ID, "box", "s2") || !s.taskInboxRecipient(ctx, todo.ID, "box", "s1") {
+				if s.tasks.turns.InboxRecipient(ctx, todo.ID, "box", "s2") || !s.tasks.turns.InboxRecipient(ctx, todo.ID, "box", "s1") {
 					t.Fatal("the later reply did not acknowledge only its own event")
 				}
 				if len(sentToAgent(f)) != before {
@@ -707,14 +686,8 @@ func TestInboxNoOutputRecoveryContinuesPastAnUnreadableRecipient(t *testing.T) {
 				t.Fatal("the later empty turn did not retry its original recipient")
 			}
 			reads := firstReads.Load()
-			s.tasks.turns.mu.Lock()
-			for key, retry := range s.tasks.turns.retry {
-				if retry.look.Session == "s1" {
-					retry.at = time.Now().Add(time.Hour)
-					s.tasks.turns.retry[key] = retry
-				}
-			}
-			s.tasks.turns.mu.Unlock()
+			_, conn := s.tasks.turns.ProofEpoch(first.MachineID)
+			s.tasks.turns.Retry(todo.ID, first, conn, time.Hour, time.Hour)
 			retryEnded.Store(true)
 			second.Rev++
 			f.setSessions("box", first, second, peer)
@@ -755,19 +728,15 @@ func TestInboxNoOutputUnconfirmedNoticeSurvivesAnOwnerWait(t *testing.T) {
 	inboxRetryTurn(s, f, "empty-before-wait", sent[len(sent)-1], "", 10)
 	sends := len(sentToAgent(f))
 	// Model a manager stopped after reserving the retry but before saving its outcome.
-	if err := s.updateTaskInboxEvents(ctx, func(events map[string]taskInboxEvent) bool {
-		for id, event := range events {
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		for id, event := range doc.InboxEvents {
 			if event.Todo == todo.ID && event.Retried {
-				event.Failure = inboxRetryUnconfirmed
+				event.Failure = turns.InboxRetryUnconfirmed
 				event.RetryAt = time.Now().Add(-6 * time.Minute)
-				events[id] = event
-				return true
+				doc.InboxEvents[id] = event
 			}
 		}
-		return false
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	s.recoverTaskInboxEvents(ctx)
 	pending := unhandledInboxSignals(s)
 	if len(pending) != 1 || pending[0].immediate() {
@@ -852,7 +821,7 @@ func TestInboxNoOutputRetryPinsTheOriginalRecipient(t *testing.T) {
 	page[0].Text = prompt
 	inboxRetryPages(f, map[string][]proto.Item{"s1": page, "s2": turnPage("peer", "Unrelated work.", true)})
 	f.setSessions("box", first, peer)
-	s.taskWorking(context.Background(), "box", "s1", startRow{})
+	s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 	s.taskTurnSettled(context.Background(), "box", "s1")
 	if len(sentToAgent(f)) != before+1 || inboxRetryLastSession(f) != "s1" {
 		t.Fatalf("retry changed recipients: sends=%d, last recipient=%q", len(sentToAgent(f)), inboxRetryLastSession(f))
@@ -888,7 +857,7 @@ func TestInboxNoOutputUnavailableRecipientDoesNotRerouteToPeer(t *testing.T) {
 					f.setSessions("box", stopped, peer)
 				}
 			}}
-			s.taskWorking(context.Background(), "box", "s1", startRow{})
+			s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 			s.taskTurnSettled(context.Background(), "box", "s1")
 			failures := unhandledInboxSignals(s)
 			if len(sentToAgent(f)) != before || len(failures) != 1 ||
@@ -915,7 +884,7 @@ func TestInboxNoOutputSettlementReadsTheTriggeringRecipient(t *testing.T) {
 			page[0].Text = prompt
 			inboxRetryPages(f, map[string][]proto.Item{"s1": page, "s2": turnPage("peer", "Unrelated work.", true)})
 			f.setSessions("box", first, peer)
-			s.taskWorking(context.Background(), "box", "s1", startRow{})
+			s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 			s.taskTurnSettled(context.Background(), "box", "s1")
 			if len(sentToAgent(f)) != before+1 || inboxRetryLastSession(f) != "s1" {
 				t.Fatalf("the peer's newer transcript hid the empty event turn: sends=%d, recipient=%q",
@@ -954,16 +923,10 @@ func TestInboxNoOutputRecoveryVisitsEachRecordedRecipient(t *testing.T) {
 			pages["s1"][0].Text, pages["s2"][0].Text = prompt1, prompt2
 			inboxRetryPages(f, pages)
 			f.setSessions("box", first, second, peer)
-			s.tasks.turns.mu.Lock()
-			s.tasks.turns.loaded = false
-			s.tasks.turns.mu.Unlock()
+			s.tasks.turns = reloadTestTurnsLedger(s)
 			for range 3 {
 				s.watchTurn(context.Background(), todo, []proto.Session{first, second, peer})
-				waitFor(t, "the recovery pass", func() bool {
-					s.tasks.turns.mu.Lock()
-					defer s.tasks.turns.mu.Unlock()
-					return !s.tasks.turns.recovering[todo.ID]
-				})
+				s.tasks.recover.Wait()
 			}
 			if got := len(sentToAgent(f)); got != before+2 {
 				t.Fatalf("recovery looked only at the newest peer: sends=%d, want %d", got, before+2)
@@ -991,7 +954,7 @@ func TestInboxNoOutputEarlierStopDoesNotHideTheRetryResult(t *testing.T) {
 			page[0].Text = prompt
 			f.setItems(append(earlier, page...)...)
 			f.setSessions("box", turnRow(proto.StatusWorking, 20, ""))
-			s.taskWorking(context.Background(), "box", "s1", startRow{})
+			s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 			f.setSessions("box", turnRow(proto.StatusDone, 21, answer))
 			s.taskTurnSettled(context.Background(), "box", "s1")
 			if len(sentToAgent(f)) != before+1 {
@@ -1002,13 +965,7 @@ func TestInboxNoOutputEarlierStopDoesNotHideTheRetryResult(t *testing.T) {
 					t.Fatalf("an earlier stop hid the empty retry: %+v", got)
 				}
 			} else {
-				s.tasks.turns.mu.Lock()
-				raw, err := json.Marshal(s.tasks.turns.doc)
-				s.tasks.turns.mu.Unlock()
-				if err != nil {
-					t.Fatal(err)
-				}
-				if strings.Contains(string(raw), `"inbox_events"`) {
+				if s.tasks.turns.HasInboxEvents(context.Background()) {
 					t.Fatal("an earlier stop prevented the answer from acknowledging its event")
 				}
 			}
@@ -1017,6 +974,7 @@ func TestInboxNoOutputEarlierStopDoesNotHideTheRetryResult(t *testing.T) {
 }
 
 func TestInboxNoOutputRecoveryRetriesTheRecipientAfterAReadFailure(t *testing.T) {
+	shortTurnRetries(t, time.Nanosecond) // the look that failed is due again at the next pass
 	s, f, todo := inboxRetryService(t, nil)
 	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
 	sent := sentToAgent(f)
@@ -1044,21 +1002,9 @@ func TestInboxNoOutputRecoveryRetriesTheRecipientAfterAReadFailure(t *testing.T)
 		return map[string]any{"items": turnPage("peer", "Unrelated work.", true)}, nil
 	})
 	f.setSessions("box", first, peer)
-	key := turnRecoveryKey{Todo: todo.ID, Machine: first.MachineID, Session: first.SessionID}
 	for pass := range 2 {
-		if pass == 1 {
-			s.tasks.turns.mu.Lock()
-			retry := s.tasks.turns.retry[key]
-			retry.at = time.Now().Add(-time.Second)
-			s.tasks.turns.retry[key] = retry
-			s.tasks.turns.mu.Unlock()
-		}
 		s.watchTurn(context.Background(), todo, []proto.Session{first, peer})
-		waitFor(t, "the recovery pass", func() bool {
-			s.tasks.turns.mu.Lock()
-			defer s.tasks.turns.mu.Unlock()
-			return !s.tasks.turns.recovering[todo.ID]
-		})
+		s.tasks.recover.Wait()
 		if pass == 0 && len(sentToAgent(f)) != before {
 			t.Fatal("a refused settlement used the sweep's stale read to spend the retry")
 		}
@@ -1105,9 +1051,7 @@ func TestInboxNoOutputFailureStaysSeparateFromOrdinaryInboxThroughRecovery(t *te
 	delete(s.supervise.pending, failure.id()) // lose the undelivered failure across recovery
 	s.supervise.sent[ordinary.id()] = failure.Key
 	s.supervise.mu.Unlock()
-	s.tasks.turns.mu.Lock()
-	s.tasks.turns.loaded = false
-	s.tasks.turns.mu.Unlock()
+	s.tasks.turns = reloadTestTurnsLedger(s)
 	s.superviseWatch(ctx, time.Now())
 	if got := unhandledInboxSignals(s); len(got) != 1 || got[0].id() == ordinary.id() ||
 		got[0].Inbox.URL != failure.Inbox.URL || got[0].Inbox.Sender != failure.Inbox.Sender {
@@ -1124,4 +1068,37 @@ func TestInboxNoOutputFailureStaysSeparateFromOrdinaryInboxThroughRecovery(t *te
 		}
 		return false
 	})
+}
+
+// The first send's error can come after a no-output end claimed the automatic retry: its late cleanup keeps the record.
+// The first send is held until that retry went out, which fixes the order of the two.
+func TestInboxFirstSendFailureKeepsRetriedRecord(t *testing.T) {
+	s, f, todo := inboxRetryService(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
+	g := inboxRetryEvent(todo.ID, "review-1")
+	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	f.beforeSend = func() { close(entered); <-release }
+	go func() { defer close(returned); s.inboxToAgent(context.Background(), g) }()
+	<-entered
+	event := func() turns.TaskInboxEvent {
+		for _, e := range ledgerDocForTest(t, s).InboxEvents {
+			return e
+		}
+		return turns.TaskInboxEvent{}
+	}
+	inboxRetryTurn(s, f, "empty-1", event().Prompt, "", 10)
+	waitFor(t, "the automatic redelivery to be sent", func() bool { return len(sentToAgent(f)) == 1 })
+	f.mu.Lock()
+	f.failSend = errors.New("node refused the late first send")
+	f.mu.Unlock()
+	close(release)
+	<-returned
+	if e := event(); !e.Retried || !reloadTestTurnsLedger(s).InboxUnhandled(context.Background(), e.ID) {
+		t.Fatalf("the late first-send error deleted the retried record: %+v", e)
+	}
+	for _, p := range storedSupervisePending(t, s) {
+		if p.Kind == sigInbox && p.Key == g.Key {
+			return
+		}
+	}
+	t.Fatal("the failed first send did not raise the supervisor notice")
 }

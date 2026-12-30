@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 )
 
 const parkedIssue = "https://github.com/example/app/issues/40"
@@ -44,7 +45,7 @@ func TestParkOnAnIssueIsWokenWhenItCloses(t *testing.T) {
 	}
 	b := &s.supervise
 	b.mu.Lock()
-	g, ok := b.pending[(superviseSignal{Todo: todo.ID, Kind: sigReview}).id()]
+	g, ok := b.pending[(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}).id()]
 	b.mu.Unlock()
 	if !ok || !strings.Contains(g.Detail, "issue this park waits on is closed: "+parkedIssue) {
 		t.Fatalf("review signal = %+v (%v)", g, ok)

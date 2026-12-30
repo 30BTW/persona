@@ -91,7 +91,7 @@ func (s *Service) prFollowupDB() prFollowupStore {
 
 // sweepPRFollowupsBounded is sweepPRFollowups with the same per-pass deadline as the open-to-do PR sweep.
 func (s *Service) sweepPRFollowupsBounded(now time.Time) {
-	s.tasks.turns.judging.RunTimeout(context.Background(), "", prStatusPassMost, func(ctx context.Context) { s.sweepPRFollowups(ctx, now) })
+	s.tasks.judging.RunTimeout(context.Background(), "", prStatusPassMost, func(ctx context.Context) { s.sweepPRFollowups(ctx, now) })
 }
 
 // followupRecheck bounds how often one subscription's PR is polled, reusing the deploy sweep's cadence. A var so tests

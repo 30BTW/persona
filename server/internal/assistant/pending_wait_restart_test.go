@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"runtime"
 	"strings"
 	"sync"
@@ -166,7 +167,7 @@ func testTaskReceiptRecheckRestoredAfterRestart(t *testing.T, st Store) {
 	first := newServiceOn(t, f, st)
 	startedTask(t, first, f)
 	ctx := context.Background()
-	first.taskWorking(ctx, "box", "s1", startRow{})
+	first.taskWorking(ctx, "box", "s1", turns.StartRow{})
 	f.setItems(turnPage("turn-1", "Delivery verified", true)...)
 	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "codex", Status: proto.StatusDone,
 		State: proto.StateIdle, LastText: "Delivery verified", UpdatedAt: time.Now(), Rev: 1})

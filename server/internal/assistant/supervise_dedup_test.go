@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/bgjobwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -249,9 +250,9 @@ func TestSupervisionPRConflictFailedDispatchReleasesReservation(t *testing.T) {
 func TestParkWakeReviewNewRoundBypassesIdenticalAnswerDedup(t *testing.T) {
 	s, _ := newQuietServiceOn(t, &memStore{})
 	now := time.Now()
-	entry := prompts.SuperviseEntry{ID: "todo_watch", Kind: sigReview, AgentID: "worker1", Machine: "box",
+	entry := prompts.SuperviseEntry{ID: "todo_watch", Kind: supervisequeue.SigReview, AgentID: "worker1", Machine: "box",
 		Last: "MR review complete: no blocking findings, ready to approve."}
-	g := superviseSignal{Todo: "todo_watch", Kind: sigReview, Machine: "box", Session: "worker1", To: "conv1"}
+	g := superviseSignal{Todo: "todo_watch", Kind: supervisequeue.SigReview, Machine: "box", Session: "worker1", To: "conv1"}
 	for i, tc := range []struct {
 		key      string
 		parkWake bool

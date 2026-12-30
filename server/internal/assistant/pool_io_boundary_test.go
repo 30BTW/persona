@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -248,7 +249,7 @@ func TestTodoRecoverySweepAndExternalInboxLeaseUnderMaxConns1(t *testing.T) {
 			d := &ownerResultDelivery{
 				replyID: "msg-1",
 				task:    tItem,
-				agents:  []turnLook{{Machine: "m1", Session: "s-auto"}},
+				agents:  []turns.TurnLook{{Machine: "m1", Session: "s-auto"}},
 			}
 			_ = d.current(s, tItem)
 		}

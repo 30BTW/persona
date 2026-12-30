@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
@@ -109,7 +110,7 @@ func TestClosedPRWakeNamesLinkedSuccessors(t *testing.T) {
 	s.sweepPRStatuses(ctx, now.Add(2*deployRecheck)) // the first read is dated at the park, after now
 	b := &s.supervise
 	b.mu.Lock()
-	g, ok := b.pending[(superviseSignal{Todo: task.ID, Kind: sigReview}).id()]
+	g, ok := b.pending[(superviseSignal{Todo: task.ID, Kind: supervisequeue.SigReview}).id()]
 	b.mu.Unlock()
 	if !ok {
 		t.Fatalf("the closed PR did not wake the park: %v", pendingKinds(s, task.ID))

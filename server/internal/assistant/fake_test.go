@@ -2306,3 +2306,19 @@ func announcedSince(s *Service, ix proto.Interaction) bool {
 func (s *Service) setChannelTestClock(now func() time.Time) {
 	s.channelBook.Store(channelbook.New(channelHost{s}, now))
 }
+
+// restartedOnTimed is restartedOn with times as the supervision timings, set before main is listed: a restored
+// digest can go out from there on.
+func restartedOnTimed(t *testing.T, st Store, times superviseTimings) (*Service, *fakeHub) {
+	t.Helper()
+	s, f := newTaskServiceOn(t, st)
+	superviseTimed(t, s, times)
+	f.mu.Lock()
+	f.hello.Assistant.MachineID = "server"
+	f.known["conv1"] = true
+	f.mu.Unlock()
+	// Settings changes can deliver a restored digest at once, so list main before they can look it up (#13418).
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	return s, f
+}

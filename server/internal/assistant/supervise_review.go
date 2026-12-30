@@ -42,6 +42,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -187,7 +188,7 @@ func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Pa
 		if a.ReleasedAt != nil || a.DismissedAt != nil || a.SessionID == "" {
 			continue
 		}
-		connections.Observe(a.MachineID, s.machineProofEpoch)
+		connections.Observe(a.MachineID, s.tasks.turns.ProofEpoch)
 		list, _, complete, listErr := s.sessionsMutedWithCompleteness(ctx, a.MachineID)
 		if listErr != nil {
 			return fmt.Errorf("parked is refused: cannot confirm that Agent %s is not executing (%v); retry when its computer is reachable", short(a.SessionID), listErr)
@@ -201,7 +202,7 @@ func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Pa
 		}
 		confirmed := a.MachineID != "" && complete && ctx.Err() == nil && s.machineFresh(a.MachineID)
 		if confirmed && !listed {
-			_, confirmed = taskapp.ProbeSessionStop(ctx, a.MachineID, a.SessionID, s.call, s.machineFresh, s.machineProofEpoch)
+			_, confirmed = taskapp.ProbeSessionStop(ctx, a.MachineID, a.SessionID, s.call, s.machineFresh, s.tasks.turns.ProofEpoch)
 		}
 		if !confirmed {
 			return fmt.Errorf("parked is refused: cannot confirm that Agent %s is stopped; retry when its computer is reachable", short(a.SessionID))
@@ -633,7 +634,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 	}
 	if verdict == reviewAccepted {
-		if err := s.todoCloseDeclineError(ctx, t); err != nil {
+		if err := s.tasks.turns.CloseDeclineError(ctx, t.ID, t.DoneAt != nil); err != nil {
 			return "", err
 		}
 	}
@@ -977,7 +978,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				if verdict == reviewParked {
 					if !parkChecked.IsZero() && (ctx.Err() != nil || !slices.EqualFunc(t.Agents, cur.Agents, sameOwnerResultAgent) ||
 						!s.taskWorkCurrent(t.ID, parkChecked) || s.tasks.starts.TaskStartOnWay(t.ID) ||
-						!parkConnections.Current(s.machineFresh, s.machineProofEpoch)) {
+						!parkConnections.Current(s.machineFresh, s.tasks.turns.ProofEpoch)) {
 						parkTargetErr = errors.New("task changed before parking was recorded; review it again")
 						return false
 					}
@@ -1351,7 +1352,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	b.mu.Lock()
 	b.init()
 	var keys []string
-	for _, k := range []string{sigAcceptanceRecheck, sigReview, sigReviewNudge, sigIdle, sigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigAllStopped, sigTimedOut, sigOrphaned, sigRecovered, sigOverdue, sigEstimateDue, sigRecheck, sigUndecidable, sigDeliveryHold, sigOwnerCannot, sigParkedDue, sigCardlessWait, sigFailed, sigStuck, sigStuckEscalated} {
+	for _, k := range []string{sigAcceptanceRecheck, supervisequeue.SigReview, sigReviewNudge, sigIdle, supervisequeue.SigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigAllStopped, sigTimedOut, sigOrphaned, sigRecovered, sigOverdue, sigEstimateDue, sigRecheck, sigUndecidable, sigDeliveryHold, sigOwnerCannot, sigParkedDue, sigCardlessWait, sigFailed, sigStuck, sigStuckEscalated} {
 		keys = append(keys, t.ID+"|"+k)
 	}
 	if verdict == reviewAccepted || verdict == reviewCancelled {
@@ -1369,7 +1370,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	s.forgetSupervisePendingPrefix(extPrefix)
 	b.mu.Unlock()
 	if verdict == reviewAccepted || verdict == reviewCancelled {
-		s.recordTurnDirective(ctx, t.ID, supervisequeue.TurnAgent{}, reviewedAt) // a verdict is on the whole task
+		s.tasks.turns.RecordDirective(ctx, t.ID, supervisequeue.TurnAgent{}, reviewedAt) // a verdict is on the whole task
 		_ = s.retractSupervisedTurnSignals(ctx, t.ID, supervisequeue.DirectiveRetraction(supervisequeue.TurnAgent{}, reviewedAt))
 	} else if verdict == reviewRework {
 		// Retract pre-review queued/pending signals at review time without stamping a future
@@ -1411,7 +1412,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			s.supersedeDecision(ctx, t.ID, "")
 			s.sendsAccepted(ctx, t.ID, time.Now())
 			s.clearDriftCheck(t.ID)
-			s.clearPlaceholderState(ctx, t.ID, false)
+			s.tasks.turns.ClearPlaceholder(ctx, t.ID, false)
 			if cur, ok := s.todoNow(t.ID); ok {
 				ag := lastAgent(cur)
 				s.askAcceptanceRound(ctx, cur, ag.MachineID, ag.SessionID, taskapp.ReviewReply(note, checks), true)
@@ -1470,7 +1471,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			s.sendsAccepted(ctx, t.ID, time.Now()) // what was sent its agent before is answered: closed already, too (#7539)
 		}
 		s.clearDriftCheck(t.ID)
-		s.clearPlaceholderState(ctx, t.ID, true)
+		s.tasks.turns.ClearPlaceholder(ctx, t.ID, true)
 		backlogHint := s.supervisorBacklogHint(ctx, self, t.ID)
 		if verdict == reviewCancelled {
 			s.oneShot.RevokeTodo(t.ID)
@@ -2075,7 +2076,7 @@ func (s *Service) sendToTaskAs(ctx context.Context, t Todo, text string, wait bo
 	return s.sendTaskInput(ctx, t, text, wait, nil, false, nil)
 }
 
-func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait bool, event *taskInboxEvent, rework bool, beforeSend func(context.Context) error) (string, error) {
+func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait bool, event *turns.TaskInboxEvent, rework bool, beforeSend func(context.Context) error) (string, error) {
 	var machine, session string
 	if event != nil && event.Retried {
 		machine, session = event.Machine, event.Session
@@ -2105,7 +2106,7 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait b
 	return s.sendTaskInputTo(ctx, t, c, text, wait, event, rework, beforeSend)
 }
 
-func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, text string, wait bool, event *taskInboxEvent, rework bool, beforeSend func(context.Context) error) (string, error) {
+func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, text string, wait bool, event *turns.TaskInboxEvent, rework bool, beforeSend func(context.Context) error) (string, error) {
 	if _, ok, err := s.deviceWithErr(ctx, c.MachineID); err != nil || !ok {
 		return "", cmp.Or(err, errors.New("its machine is offline"))
 	}
@@ -2127,7 +2128,7 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 			if !event.Retried {
 				event.Machine, event.Session = c.MachineID, c.SessionID
 			}
-			duplicate, err := s.recordTaskInboxEvent(ctx, *event)
+			duplicate, err := s.tasks.turns.RecordInboxEvent(ctx, *event)
 			if err != nil {
 				return err
 			}

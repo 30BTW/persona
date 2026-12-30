@@ -235,7 +235,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 					return
 				}
 				if s.applyTaskReplyStage(ctx, current, machine, session, text, stage, link, len(accepted) > 0, legacy) {
-					s.tasks.turns.judging.Go(ctx, t.ID, func(ctx context.Context) { s.askAcceptance(ctx, current, machine, session, text) })
+					s.tasks.judging.Go(ctx, t.ID, func(ctx context.Context) { s.askAcceptance(ctx, current, machine, session, text) })
 				}
 			})
 		if err != nil {
@@ -348,9 +348,9 @@ func (h taskHost) StageStore() stages.Store {
 }
 func (h taskHost) Logf(format string, args ...any) { h.s.logf(format, args...) }
 func (h taskHost) Write(ctx context.Context, write func(context.Context) error) error {
-	return h.s.tasks.turns.judging.Write(ctx, write)
+	return h.s.tasks.judging.Write(ctx, write)
 }
-func (h taskHost) ReportsStopped() bool { return h.s.tasks.turns.judging.Stopped() }
+func (h taskHost) ReportsStopped() bool { return h.s.tasks.judging.Stopped() }
 
 // stageMirrorsLink matches an unbound link to the current or an earlier stage PR. Rows saved before provenance was
 // recorded use the same stage comparison (#17796).
@@ -522,7 +522,7 @@ func (s *Service) readonlyReportStage(ctx context.Context, id string) (stages.To
 // A status that cannot be read or a transport failure is no drop: what it returns goes back to the queue and is retried.
 func (h taskHost) SendReports(items []reports.Report) (left []reports.Report, tried bool) {
 	s := h.s
-	ctx, cancel := s.tasks.turns.judging.Detach(context.Background(), 60*time.Second) // 60s report-card budget; also ends on stop
+	ctx, cancel := s.tasks.judging.Detach(context.Background(), 60*time.Second) // 60s report-card budget; also ends on stop
 	defer cancel()
 	if ctx.Err() != nil {
 		s.logf("bots: report: stopped before send (%d dropped)", len(items))
@@ -532,7 +532,7 @@ func (h taskHost) SendReports(items []reports.Report) (left []reports.Report, tr
 	f := st.Features
 	s.larkModule().WorkbenchOn(f, err == nil && st.Ready)
 	if err != nil || s.writerLease.Held().Err() != nil { // an unread bot is not one that is off: defer without burning retry budget
-		if s.tasks.turns.judging.Stopped() {
+		if s.tasks.judging.Stopped() {
 			s.logf("bots: report: stopped before send (%d dropped)", len(items))
 		}
 		return items, false
@@ -595,7 +595,7 @@ func (h taskHost) SendReports(items []reports.Report) (left []reports.Report, tr
 	// Every card must land: a failure after some went out requeues the whole batch (reposts early ones, retry-capped).
 	for i, c := range cards {
 		if _, err := s.chat().Post(ctx, larkhost.Target{}, "", c, fallbacks[i], ""); err != nil {
-			if !s.tasks.turns.judging.StoppedErr(err) {
+			if !s.tasks.judging.StoppedErr(err) {
 				if !errors.Is(err, db.ErrWriterLeaseLost) {
 					s.logf("bots: report: %v", err)
 				}
@@ -616,12 +616,12 @@ func (s *Service) postReportAsks(items []reports.Report) (left []reports.Report)
 		if !it.Is(reports.Needs) || it.Ask() == nil || s.botCardOut(it.Ask().ID) {
 			continue
 		}
-		actx, cancel := s.tasks.turns.judging.Detach(context.Background(), 30*time.Second)
+		actx, cancel := s.tasks.judging.Detach(context.Background(), 30*time.Second)
 		stopped, deferNow := actx.Err() != nil, s.writerLease.Held().Err() != nil
 		if !stopped && !deferNow {
 			err := s.larkModule().AskPost(actx, *it.Ask())
 			deferNow = errors.Is(err, roundbind.ErrSendNotStarted)
-			stopped = deferNow && s.tasks.turns.judging.StoppedErr(err)
+			stopped = deferNow && s.tasks.judging.StoppedErr(err)
 		}
 		cancel()
 		if stopped || deferNow {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -48,7 +49,7 @@ func (s *Service) screenMechanicalSignals(ctx context.Context, list []superviseS
 			g.hold = g.hold.Defer(now, retry, "")
 			s.restoreScreened(g, now, prev)
 		case handled:
-			s.turnsTold(ctx, []superviseSignal{g})
+			s.tasks.turns.RememberTold(ctx, turnReceipts([]superviseSignal{g}), turns.Batch{})
 			s.logf("supervise: task %s %s handled without a model", g.Todo, g.Kind)
 		default:
 			if t, ok := s.todoNow(g.Todo); ok && !actionable[g.Todo] {

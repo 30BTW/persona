@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -238,7 +239,7 @@ func (s *Service) autoReviewBegin(ctx context.Context, t Todo, work time.Time, r
 	}
 	s.holdDoneReportForAutoReview(t.ID, run.DeadlineAt)
 	s.logf("task %s: review %s begins on %s", t.ID, run.ID, run.MachineID)
-	s.tasks.turns.judging.Go(context.WithoutCancel(ctx), "", func(ctx context.Context) { s.runAutoReview(ctx, t.ID, run) }) // ended by the stop (stopTasks)
+	s.tasks.judging.Go(context.WithoutCancel(ctx), "", func(ctx context.Context) { s.runAutoReview(ctx, t.ID, run) }) // ended by the stop (stopTasks)
 	return true, ""
 }
 
@@ -615,7 +616,7 @@ func (s *Service) endAutoReview(ctx context.Context, todoID, id string, e review
 	}
 	actualModel, endWarn := codereview.CleanModelID(e.model), false
 	if ar := cur.Supervision.AutoReview; ar != nil && e.cancelled == "" {
-		sctx, scancel := s.tasks.turns.judging.Detach(ctx, 3*time.Second)
+		sctx, scancel := s.tasks.judging.Detach(ctx, 3*time.Second)
 		if _, done := coord.FlightResult(id); actualModel == "" && ar.SessionID != "" && (!ar.DedupJoined || !done) {
 			if c, ok := s.session(sctx, ar.MachineID, ar.SessionID); ok {
 				actualModel = codereview.CleanModelID(c.Model)
@@ -716,7 +717,7 @@ func (s *Service) endAutoReview(ctx context.Context, todoID, id string, e review
 		s.sendAutoReviewRework(ctx, cur, worker, ended, v.Round, beforeRework, text)
 	case pending:
 		s.logf("task %s: waits for review (reviewed: %s)", todoID, ended.State)
-		s.signal(superviseSignal{Todo: todoID, Kind: sigReview, Key: reviewKey(&v), Detail: ended.Judged})
+		s.signal(superviseSignal{Todo: todoID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), Detail: ended.Judged})
 	}
 	host := s.codeReviewHost()
 	if ended.State == autoCancelled {
@@ -743,7 +744,7 @@ func (s *Service) sendAutoReviewRework(ctx context.Context, t Todo, worker proto
 			v.AutoReview.ID == run.ID && v.AutoReview.State == autoBlocking
 	}
 	work, _ := time.Parse(time.RFC3339Nano, run.Work)
-	sctx, cancel := s.tasks.turns.judging.Detach(ctx, 90*time.Second)
+	sctx, cancel := s.tasks.judging.Detach(ctx, 90*time.Second)
 	defer cancel()
 	var skip string
 	attemptToken := randomHex(12) // one token per attempt; a late old receipt cannot confirm a newer pending
@@ -811,7 +812,7 @@ func (s *Service) sendAutoReviewRework(ctx context.Context, t Todo, worker proto
 		}
 		if skip != "" {
 			if changed {
-				s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: run.Judged})
+				s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), Detail: run.Judged})
 			}
 			return
 		}
@@ -1025,7 +1026,7 @@ func (s *Service) sendReviewRework(ctx context.Context, turn *acceptance.Turn, t
 // ---- the tick ----
 // autoReviewTick monitors running reviews (deadlines, hard budgets, blocked fast-fail, restart recovery) and cleans ended ones.
 func (s *Service) autoReviewTick(ctx context.Context, now time.Time) {
-	ctx, cancel := s.tasks.turns.judging.Ctx(ctx)
+	ctx, cancel := s.tasks.judging.Ctx(ctx)
 	defer cancel()
 	if ctx.Err() != nil {
 		return

@@ -9,13 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The task lock (s.tasks.mu) is the package's hot lock: starting tasks, routing messages, cards, stages, the
-// workspace. The turns' ledger is read and written in the database with its own mutex held (task_turns.go), so
-// nothing may wait for that mutex while it holds the task lock: one ledger write that does not come back would park
-// every one of those behind it, for as long as the write's context allows (#5718, the second review).
+// The task lock (s.tasks.mu) is the package's hot lock: starting tasks, routing messages, cards, stages, the workspace.
+// The turns' ledger is read and written in the database with its own mutex held (task_turns.go), so nothing may wait for
+// that mutex while it holds the task lock: a ledger write that does not come back would park the work behind it (#5718).
 
 // comesBack runs do and says whether it returned within d. One that did not is still running: the test lets go of
 // what it waits for before it ends.
@@ -43,7 +45,7 @@ func TestTaskLockDoesNotWaitForALedgerWrite(t *testing.T) {
 	waits, answer := make(chan struct{}, 1), make(chan struct{})
 	st := &memOver{memStore: &memStore{}}
 	st.putSetting = func(ctx context.Context, key string, v any) error {
-		if key == taskTurnsKey && stalled.Load() {
+		if key == turns.Key && stalled.Load() {
 			select {
 			case waits <- struct{}{}:
 			default:
@@ -58,7 +60,7 @@ func TestTaskLockDoesNotWaitForALedgerWrite(t *testing.T) {
 	}
 	s, _ := newTaskServiceOn(t, st)
 	ctx := context.Background()
-	s.turnOf(ctx, "") // the ledger is read, and kept for the first time, while the database still answers
+	s.tasks.turns.Lookup(ctx, "") // the ledger is read, and kept for the first time, while the database still answers
 	var once sync.Once
 	answers := func() { once.Do(func() { close(answer) }) }
 	defer answers()
@@ -67,7 +69,7 @@ func TestTaskLockDoesNotWaitForALedgerWrite(t *testing.T) {
 	wrote := make(chan struct{})
 	go func() { // a turn is taken up, and its ledger write does not come back
 		defer close(wrote)
-		s.takeTurn(ctx, Todo{ID: "todo_a"}, turnRow(proto.StatusIdle, 3, "修好了"), nil, turnClose{Key: "turn-1"}, true, time.Now(), turnDone)
+		s.tasks.turns.Take(ctx, "todo_a", nil, turnRow(proto.StatusIdle, 3, "修好了"), nil, turns.TurnClose{Key: "turn-1"}, true, time.Now(), turns.Done, "", "", nil)
 	}()
 	select {
 	case <-waits:
@@ -80,8 +82,8 @@ func TestTaskLockDoesNotWaitForALedgerWrite(t *testing.T) {
 	}{
 		{"a look asking whether a start was heard, under the task lock (turnStartHeard)", func() { s.turnStartHeard("todo_b") }},
 		{"an end's mark, set with its reservation under the task lock (judging)", func() {
-			s.tasks.turns.judging.Add("todo_b", 1)
-			s.tasks.turns.judging.Add("todo_b", -1)
+			s.tasks.judging.Add("todo_b", 1)
+			s.tasks.judging.Add("todo_b", -1)
 		}},
 		{"a caller that needs the task lock alone (taskWorkCurrent)", func() { s.taskWorkCurrent("todo_b", time.Now()) }},
 	} {
@@ -101,41 +103,44 @@ func TestTaskLockDoesNotWaitForALedgerWrite(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the ledger write did not come back once the database answered")
 	}
-	if e, ok := s.turnOf(ctx, "todo_a"); !ok || e.Key != "turn-1" || e.State != turnDone {
+	if e, ok, _ := s.tasks.turns.Lookup(ctx, "todo_a"); !ok || e.Key != "turn-1" || e.State != turns.Done {
 		t.Fatalf("the turn on the ledger after the write = %+v, %v", e, ok)
 	}
 }
 
 // The same on the path that takes an end up. A turn that ended unheard is found by the sweep; while its end's own
-// look goes from its transcript read to its receipt's reservation, the ledger's mutex is taken and kept, as a write
-// that does not come back keeps it. The reservation is still made, with its mark, the task lock stays free for
+// look goes from its transcript read to its receipt's reservation, a write of the ledger for another task that does
+// not come back holds the ledger. The reservation is still made, with its mark, the task lock stays free for
 // everybody else, and the turn gets its receipt, its judgment and its message once the ledger answers.
 func TestTurnEndReservesWhileTheLedgerIsHeld(t *testing.T) {
-	s, f, todo := newSupervisedService(t)
+	ctx := context.Background()
+	held, answer := make(chan struct{}), make(chan struct{})
+	var stall atomic.Bool
+	s, f, todo := newSupervisedServiceOn(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}, onPut: func(key string, _ any) {
+		if key == turns.Key && stall.CompareAndSwap(true, false) {
+			close(held)
+			<-answer
+		}
+	}}})
 	nodeListed(s, f, turnRow(proto.StatusIdle, 1, ""))
 	sweeps(t, s, todo.ID, 1)
 	f.setItems(turnPage("turn-1", "修好了", true)...)
 	nodeListed(s, f, turnRow(proto.StatusIdle, 3, "修好了"))
-
-	b := &s.tasks.turns
-	held := make(chan struct{})
-	var hold, free sync.Once
 	f.hookReads(receiptHooks{after: func(read int) {
 		if read == 2 { // the end's own read (settleTurn): nothing asks the ledger from here to the reservation
-			hold.Do(func() {
-				b.mu.Lock()
-				close(held)
-			})
+			stall.Store(true)
+			go s.tasks.turns.RecordDirective(ctx, "todo_other", supervisequeue.TurnAgent{}, time.Now())
+			<-held
 		}
 	}})
-	s.superviseWatch(context.Background(), time.Now())
+	answers := sync.OnceFunc(func() { close(answer) })
+	defer answers()
+	s.superviseWatch(ctx, time.Now())
 	select {
 	case <-held:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the sweep did not take the turn up")
 	}
-	answers := func() { free.Do(b.mu.Unlock) }
-	defer answers()
 
 	// The end reaches its reservation: a look at the same task, which reads the reservation and the mark under the
 	// task lock, sees it being handled. No such look waits for the ledger on the way there. What goes wrong is said

@@ -26,7 +26,7 @@ func (s *Service) askAcceptance(ctx context.Context, t Todo, machine, session, r
 
 // askAcceptanceRound is askAcceptance; again: the owner is to look after all (task_review user_check), so an ask of this round already passed (by the assistant or the supervisor) gives way to a new one, its cards dead from then on. It outlasts its caller, never the stop: the model is not asked, nor the ask kept, once stopped for good (stopTasks).
 func (s *Service) askAcceptanceRound(ctx context.Context, t Todo, machine, session, reply string, again bool) {
-	ctx, cancel := s.tasks.turns.judging.Detach(ctx, 2*time.Minute)
+	ctx, cancel := s.tasks.judging.Detach(ctx, 2*time.Minute)
 	defer cancel()
 	t = s.withReviewsNow(t)
 	earlier, ok := s.accept.ClaimVerification(ctx, t.ID, taskFacts(t), again)
@@ -141,7 +141,7 @@ func (s *Service) postAsk(ctx context.Context, t Todo, a acceptance.Ask) bool {
 	}
 	// The ask is kept whether or not the caller still waits: a tool call given up on while the bot's status was read
 	// must not leave it in memory only, gone with the next restart (#3804).
-	sctx, cancel := s.tasks.turns.judging.Detach(ctx, 30*time.Second)
+	sctx, cancel := s.tasks.judging.Detach(ctx, 30*time.Second)
 	defer cancel()
 	if !s.accept.Keep(sctx, t.ID, a, taskFacts(s.withReviewsNow(t))) {
 		return false

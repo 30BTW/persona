@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func TestDecisionReplyInterjectKeepsOlderQueuedSupervision(t *testing.T) {
 	s, f, todo := decisionAgentReplyService(t)
 	g := pendingDecisionReply(t, s, todo)
 	setSupervisorWorking(f)
-	older := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "older-review"}
+	older := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "older-review"}
 	s.queueRelay("conv1", relayMsg{From: superviseTool, FromTitle: "督办", Tool: superviseTool, Text: "older supervision", At: time.Now().Add(-time.Minute)})
 	s.supervise.mu.Lock()
 	s.supervise.setQueuedLocked("conv1", []superviseSignal{older})

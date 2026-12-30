@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/models/modeleval"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -927,7 +928,7 @@ func TestNotifyJudgmentClassifiesOwnerFacingCalls(t *testing.T) {
 		{ID: "w", Kind: sigNeedsYou, Asks: []prompts.SuperviseAsk{{ID: "iw"}}},
 		{ID: "nocard", Kind: sigNeedsYou},
 		{ID: "done", Kind: sigEscalated, Asks: []prompts.SuperviseAsk{{ID: "ixd"}}},
-		{ID: "r", Kind: sigReview},
+		{ID: "r", Kind: supervisequeue.SigReview},
 	}}}.env()
 	needsUserWith := func(todo, why string, edit func(map[string]any)) modeleval.Call {
 		args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "todo_id": todo, "verdict": "needs_user", "why_owner": why, "headline": "Which one first?", "recommend": "A",

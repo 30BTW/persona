@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -79,7 +80,7 @@ func (s *Service) pendingNeedsUserSummary(t Todo) (question, recommend string) {
 
 // emitNeedsUserExternalInfo emits an idempotent, non-destructive wake to task t's supervisor when external
 // information arrives while t is in reviewNeedsUser. It never mutates the task's supervision state or ask card.
-func (s *Service) emitNeedsUserExternalInfo(ctx context.Context, t Todo, source, summary, signalKey string, panes ...unlinkedPane) bool {
+func (s *Service) emitNeedsUserExternalInfo(ctx context.Context, t Todo, source, summary, signalKey string, panes ...turns.UnlinkedPane) bool {
 	if !needsUserWakeEligible(t) {
 		return false
 	}
@@ -261,8 +262,8 @@ func (s *Service) claimedCIPRs(ctx context.Context, t Todo) []string {
 // answers or replaces the question. The turn that raised the decision is no news, nor is one its review came after.
 // Nothing is changed on the task or its card; the supervisor decides as for any external information (#13112). followed
 // false: the message waits in this manager's memory alone, since it could not be saved.
-func (s *Service) needsUserAgentTurn(ctx context.Context, t Todo, c taskDoneCheck, err error) (followed bool) {
-	e, ok := s.turnOf(ctx, t.ID)
+func (s *Service) needsUserAgentTurn(ctx context.Context, t Todo, c turns.TaskDoneCheck, err error) (followed bool) {
+	e, ok, _ := s.tasks.turns.Lookup(ctx, t.ID)
 	if !ok || e.Session == "" || e.At.IsZero() {
 		return true
 	}
@@ -279,10 +280,10 @@ func (s *Service) needsUserAgentTurn(ctx context.Context, t Todo, c taskDoneChec
 	}
 	source := fmt.Sprintf("agent turn %s/%s", e.Machine, short(e.Session))
 	key := fmt.Sprintf("agent_turn:%s/%s@%s", e.Machine, e.Session, e.At.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano))
-	if len(c.unlinked) > 0 {
+	if len(c.Unlinked) > 0 {
 		source = "agent turn"
 	}
-	if s.emitNeedsUserExternalInfo(ctx, t, source, summary, key, c.unlinked...) {
+	if s.emitNeedsUserExternalInfo(ctx, t, source, summary, key, c.Unlinked...) {
 		s.logf("task %s: agent turn while the owner decides: supervisor told", t.ID)
 		return true
 	}

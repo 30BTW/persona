@@ -7,19 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// unlinkedPane identifies the task link that produced the node's unavailable-history notice.
-// Candidate conversations belong to the recipient's current inventory, never to this record.
-type unlinkedPane struct {
-	MachineID string    `json:"machine_id"`
-	SessionID string    `json:"session_id"`
-	LinkedAt  time.Time `json:"linked_at"`
-}
 
 func isUnlinkedAgyPane(pane proto.Session, items []proto.Item) bool {
 	// The node returns this single notice until it can identify the conversation (agyNotice).
@@ -56,7 +49,7 @@ func (s *Service) agyReaderSpace(ctx context.Context, machine, recipient string)
 	return runSpace(row), true
 }
 
-func (s *Service) agyUnlinkedDetail(ctx context.Context, t Todo, panes []unlinkedPane, machine, recipient string) string {
+func (s *Service) agyUnlinkedDetail(ctx context.Context, t Todo, panes []turns.UnlinkedPane, machine, recipient string) string {
 	lang := s.lang(ctx)
 	shortReason := i18n.T(lang, checkReasonAgyUnlinked)
 	space, ok := s.agyReaderSpace(ctx, machine, recipient)
@@ -119,7 +112,7 @@ func (s *Service) agyUnlinkedDetail(ctx context.Context, t Todo, panes []unlinke
 }
 
 // agyCandidatesLocked reads retained links and current responsibilities together with the live task link.
-func (s *Service) agyCandidatesLocked(todo string, ref unlinkedPane, dir, space string, list []proto.Session) []string {
+func (s *Service) agyCandidatesLocked(todo string, ref turns.UnlinkedPane, dir, space string, list []proto.Session) []string {
 	taken := map[string]bool{}
 	for _, t := range s.todos.todos {
 		if t.ID == todo {

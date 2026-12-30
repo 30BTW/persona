@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"maps"
 	"slices"
 	"strings"
@@ -46,18 +47,15 @@ func requireEmptyOutbox(t *testing.T, s *Service) {
 func requireLeaderTurnToldAfterRestart(t *testing.T, s *Service, g superviseSignal) {
 	t.Helper()
 	waitFor(t, "the leader delivery's told receipt", func() bool {
-		e, ok := s.turnOf(context.Background(), g.Todo)
+		e, ok, _ := s.tasks.turns.Lookup(context.Background(), g.Todo)
 		return ok && e.Signal != nil && e.Signal.Told != nil
 	})
-	b := &s.tasks.turns
-	b.mu.Lock()
-	b.loaded, b.doc = false, taskTurnsDoc{}
-	b.mu.Unlock()
-	if _, ok := s.turnOf(context.Background(), g.Todo); !ok { // the sweep loads the ledger before asking turnSignalled
+	s.tasks.turns = reloadTestTurnsLedger(s)
+	if _, ok, _ := s.tasks.turns.Lookup(context.Background(), g.Todo); !ok { // the sweep loads the ledger before asking RegisterSignal
 		t.Fatal("the persisted turn is missing after restart")
 	}
-	if told, _ := s.turnSignalled(g); !told {
-		e, ok := s.turnOf(context.Background(), g.Todo)
+	if told, _ := s.tasks.turns.RegisterSignal(g.Todo, g.To, turnNotice(g)); !told {
+		e, ok, _ := s.tasks.turns.Lookup(context.Background(), g.Todo)
 		t.Fatalf("the %s success path did not record the turn as told after restart: ok %v, turn %+v, signal %+v, original %+v", g.Key, ok, e, e.Signal, g)
 	}
 }
@@ -214,7 +212,7 @@ func TestWorkingRetractsQueuedIdleWithoutOwnerWait(t *testing.T) {
 			t.Errorf("ordinary resumed work left the old idle in the durable relay queue: %+v", msg)
 		}
 	}
-	if entry, ok := s.turnOf(ctx, todo.ID); !ok || entry.Signal == nil || entry.Signal.Told == nil {
+	if entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || entry.Signal == nil || entry.Signal.Told == nil {
 		t.Errorf("ordinary resumed work did not persist the old idle's told receipt: %+v", entry)
 	}
 	requireStoredStretch(t, s, other)
@@ -303,7 +301,7 @@ func TestTaskLeaderDeliveryAcknowledgesPending(t *testing.T) {
 func TestOfflineTaskLeaderAcknowledgesOnlyAfterSend(t *testing.T) {
 	s, f, todo := pendingService(t)
 	setPendingReview(t, s, todo.ID, reviewPending)
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "offline-worker-stall", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "offline-worker-stall", At: time.Now()}
 	s.signal(g)
 	markLeaderTurnSignalled(t, s, g)
 	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusOffline})
@@ -336,8 +334,8 @@ func TestOfflineLeaderSecondBatchDoesNotAcknowledgeInflightSignal(t *testing.T) 
 		setPendingReview(t, s, id, reviewPending)
 	}
 	ctx := context.Background()
-	first := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "first-offline-send", At: time.Now()}
-	newer := superviseSignal{Todo: second.ID, Kind: sigReview, Key: "second-offline-send", At: time.Now()}
+	first := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "first-offline-send", At: time.Now()}
+	newer := superviseSignal{Todo: second.ID, Kind: supervisequeue.SigReview, Key: "second-offline-send", At: time.Now()}
 	s.signal(first)
 	s.signal(newer)
 	markLeaderTurnSignalled(t, s, first)
@@ -357,9 +355,9 @@ func TestOfflineLeaderSecondBatchDoesNotAcknowledgeInflightSignal(t *testing.T) 
 	if got := storedSupervisePending(t, s)[newer.id()]; got.Key != "" {
 		t.Fatalf("the second batch's own signal stayed pending: %+v", got)
 	}
-	told, _ := s.turnSignalled(first)
+	told, _ := s.tasks.turns.RegisterSignal(first.Todo, first.To, turnNotice(first))
 	failSupervisionIf(t, told, "the second batch closed the first in-flight signal's turn receipt")
-	told, _ = s.turnSignalled(newer)
+	told, _ = s.tasks.turns.RegisterSignal(newer.Todo, newer.To, turnNotice(newer))
 	failSupervisionIf(t, !told, "the second batch's own turn receipt was not closed")
 	s.supervise.dedupMu.Lock()
 	rollback()
@@ -386,7 +384,7 @@ func TestOfflineLeaderSuccessAcknowledgesFilteredBatch(t *testing.T) {
 			closed := Todo{ID: "closed-before-leader-delivery", Title: "已关闭", Origin: "conv1", DoneAt: &closedAt,
 				Supervision: &Supervision{Supervisor: "box/s1", State: reviewPending}}
 			putTodo(s, closed)
-			stale := superviseSignal{Todo: closed.ID, Kind: sigReview, Key: "closed-before-delivery", At: time.Now()}
+			stale := superviseSignal{Todo: closed.ID, Kind: supervisequeue.SigReview, Key: "closed-before-delivery", At: time.Now()}
 			live := superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "live-offline-batch", At: time.Now()}
 			s.signal(stale)
 			s.signal(live)
@@ -446,7 +444,7 @@ func TestUnreachableLeaderEscalationReplacesPending(t *testing.T) {
 // A retry after the first resume failure is a real delivery too, and acknowledges the worker's durable signal.
 func TestLeaderRetrySuccessAcknowledgesPending(t *testing.T) {
 	s, f, todo := pendingService(t)
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "retry-leader", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "retry-leader", At: time.Now()}
 	s.signal(g)
 	markLeaderTurnSignalled(t, s, g)
 	setSettings(t, s, func(v *Settings) { v.Main = "" }) // nobody above: only the leader retry can deliver it
@@ -567,7 +565,7 @@ func TestInitialSupervisionOutboxFailureBlocksDeliveryUntilDurable(t *testing.T)
 	ownerTurnTimes(t, 0, 0)
 	ctx := context.Background()
 	setPendingReview(t, s, todo.ID, reviewPending)
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "unreplayable-owner-decision", Detail: "only the owner can choose", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "unreplayable-owner-decision", Detail: "only the owner can choose", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	st.setFail(true)
 	s.signal(g)
@@ -575,7 +573,7 @@ func TestInitialSupervisionOutboxFailureBlocksDeliveryUntilDurable(t *testing.T)
 	accepted := s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{g}, testWeb, time.Now(), time.Time{})
 	failSupervisionIf(t, accepted, "a signal with no durable outbox entry was accepted for direct delivery")
 	requireSupervisionEqual(t, len(f.noticesTo("conv1")), 0, "a non-durable decision was sent: %d messages")
-	entry, ok := s.turnOf(ctx, todo.ID)
+	entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
 	failSupervisionIf(t, ok && entry.Signal != nil && entry.Signal.Told != nil, "the non-durable decision was marked told: %+v", entry.Signal)
 	st.setFail(false)
 	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
@@ -596,7 +594,7 @@ func TestFailedSupervisionQueueWriteDoesNotMarkTurnTold(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
 	setPendingReview(t, s, todo.ID, reviewPending)
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "queue-write-failure", Detail: "durable admission", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "queue-write-failure", Detail: "durable admission", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
 	st.setFail(true)
@@ -609,7 +607,7 @@ func TestFailedSupervisionQueueWriteDoesNotMarkTurnTold(t *testing.T) {
 	if got := s.queuedFor("conv1"); got != 0 {
 		t.Errorf("a relay write failure left %d messages apparently admitted", got)
 	}
-	entry, ok := s.turnOf(ctx, todo.ID)
+	entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
 	told := ok && entry.Signal != nil && entry.Signal.Told != nil
 	if told {
 		t.Errorf("the failed queue write finalized the turn receipt: %+v", entry.Signal)
@@ -638,7 +636,7 @@ func TestFailedQueuedSupervisionReplacementDoesNotMarkTurnTold(t *testing.T) {
 	requireSupervisionEqual(t, s.queueRelay("conv1", relayMsg{Tool: superviseTool, Text: old.Detail, Signals: encodeDigestSignals([]superviseSignal{old}), At: time.Now()}), 1, "queue the original supervision message: %d")
 	before := queuedRelays(s, "conv1")[0]
 
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "replacement-write-failure", Detail: "replacement admission", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "replacement-write-failure", Detail: "replacement admission", At: time.Now()}
 	markLeaderTurnSignalled(t, s, g)
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
 	st.setFail(true)
@@ -651,7 +649,7 @@ func TestFailedQueuedSupervisionReplacementDoesNotMarkTurnTold(t *testing.T) {
 	if after.Text != before.Text || after.Signals != before.Signals {
 		t.Errorf("the failed replacement changed the original queue entry: before=%+v after=%+v", before, after)
 	}
-	entry, ok := s.turnOf(ctx, todo.ID)
+	entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
 	if ok && entry.Signal != nil && entry.Signal.Told != nil {
 		t.Errorf("the failed replacement finalized the new turn receipt: %+v", entry.Signal)
 	}
@@ -701,7 +699,7 @@ func TestLeaderEmptyDeliveryMarksTurnToldAfterRestart(t *testing.T) {
 			s, f, todo := pendingService(t)
 			ctx := context.Background()
 			setPendingReview(t, s, todo.ID, reviewPending)
-			g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "leader-empty-" + strings.ReplaceAll(mode, " ", "-"), At: time.Now()}
+			g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "leader-empty-" + strings.ReplaceAll(mode, " ", "-"), At: time.Now()}
 			s.signal(g)
 			markLeaderTurnSignalled(t, s, g)
 			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking})
@@ -789,7 +787,7 @@ func TestDeliveredPredecessorDoesNotWakeReplacement(t *testing.T) {
 func TestMixedDedupBatchDeliversEveryPending(t *testing.T) {
 	s, f, todo := pendingService(t)
 	old := superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "mixed-old", Detail: "旧的用户决定", At: time.Now()}
-	newer := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "mixed-new", Detail: "新的未判断停止", At: time.Now()}
+	newer := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "mixed-new", Detail: "新的未判断停止", At: time.Now()}
 	s.signal(old)
 	reserveUndelivered(t, s, old)
 	s.signal(newer)
@@ -807,7 +805,7 @@ func TestTaskLeaderMixedDedupBatchDeliversEveryPending(t *testing.T) {
 	s, f, todo := pendingService(t)
 	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking})
 	old := superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "leader-mixed-old", Detail: "旧的 worker 决定", At: time.Now()}
-	newer := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "leader-mixed-new", Detail: "新的 worker 停止", At: time.Now()}
+	newer := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "leader-mixed-new", Detail: "新的 worker 停止", At: time.Now()}
 	s.signal(old)
 	reserveUndelivered(t, s, old)
 	s.signal(newer)
@@ -826,8 +824,8 @@ func TestLeaderMixedDeliveryMarksDedupHitTurnTold(t *testing.T) {
 	setPendingReview(t, s, todo.ID, reviewPending)
 	other := Todo{ID: "other-worker", Title: "Other worker", Origin: "conv1", Supervision: &Supervision{Supervisor: "box/s1", State: reviewPending}}
 	putTodo(s, other)
-	old := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "leader-mixed-acknowledged", At: time.Now()}
-	newer := superviseSignal{Todo: other.ID, Kind: sigReview, Key: "leader-mixed-new-send", At: time.Now()}
+	old := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "leader-mixed-acknowledged", At: time.Now()}
+	newer := superviseSignal{Todo: other.ID, Kind: supervisequeue.SigReview, Key: "leader-mixed-new-send", At: time.Now()}
 	s.signal(old)
 	markLeaderTurnSignalled(t, s, old)
 	reserveUndelivered(t, s, old)
@@ -855,7 +853,7 @@ func TestStopReportingDropsPersistedPending(t *testing.T) {
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	todo := onlyTodo(s)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "before-stop", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "before-stop", At: time.Now()}
 	s.signal(g)
 	requireStoredStretch(t, s, g)
 	simulateSupervisionRestart(t, s)

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
 
@@ -89,7 +90,7 @@ func (s *Service) forwardDeploymentSkipToWait(ctx context.Context, it *record.In
 }
 
 func (s *Service) sweepParkDeployments(now time.Time, hub string) {
-	s.tasks.turns.judging.RunTimeout(context.Background(), "", 30*time.Second, func(ctx context.Context) {
+	s.tasks.judging.RunTimeout(context.Background(), "", 30*time.Second, func(ctx context.Context) {
 		verifier := s.externalDeploymentVerifier(ctx)
 		if hub == "" && verifier == nil || s.ensureTodosLoaded(ctx) != nil {
 			return
@@ -156,7 +157,7 @@ func (s *Service) applyParkDeployment(ctx context.Context, id string, held *Task
 		s.logf("task %s: record deployed wait: %v", id, err)
 	}
 	if changed {
-		s.signal(superviseSignal{Todo: id, Kind: sigReview, Key: reviewKey(&v), ParkWake: true})
+		s.signal(superviseSignal{Todo: id, Kind: supervisequeue.SigReview, Key: reviewKey(&v), ParkWake: true})
 	}
 }
 

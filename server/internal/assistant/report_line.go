@@ -19,13 +19,13 @@ import (
 // reportline.SettingTimeout. text is the report as kept for the supervisor (at most 2000 characters), not the
 // progress's one clipped line.
 func (s *Service) goReportLine(t Todo, at time.Time, kind, text string) {
-	rctx, cancel := s.tasks.turns.judging.Ctx(context.Background())
+	rctx, cancel := s.tasks.judging.Ctx(context.Background())
 	defer cancel()
 	if rctx.Err() != nil {
 		return
 	}
 	s.supervise.reportLines.Report(rctx, s.store(), t.ID, func() {
-		ctx, leave, ok := s.tasks.turns.judging.TrackTimeout(context.Background(), "", reportline.Timeout)
+		ctx, leave, ok := s.tasks.judging.TrackTimeout(context.Background(), "", reportline.Timeout)
 		if !ok {
 			return
 		}

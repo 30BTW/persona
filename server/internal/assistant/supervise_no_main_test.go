@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -134,11 +135,11 @@ func TestUnreachableLeaderWithNobodyAboveWaitsWithoutAMainConversation(t *testin
 	}
 	f.setSessions("box", proto.Session{SessionID: w.Agents[0].SessionID, MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		Status: proto.StatusDone, State: proto.StateUnread, LastText: "做完了", UpdatedAt: time.Now()})
-	s.signal(superviseSignal{Todo: w.ID, Kind: sigReview, Key: "review@1", Detail: "做完了，等你验收", At: time.Now().Add(-time.Minute)})
+	s.signal(superviseSignal{Todo: w.ID, Kind: supervisequeue.SigReview, Key: "review@1", Detail: "做完了，等你验收", At: time.Now().Add(-time.Minute)})
 	for range 5 { // the watch's passes
 		s.sendDigest(ctx)
 	}
-	id := superviseSignal{Todo: w.ID, Kind: sigReview}.id()
+	id := superviseSignal{Todo: w.ID, Kind: supervisequeue.SigReview}.id()
 	b := &s.supervise
 	b.mu.Lock()
 	_, waiting := b.pending[id]

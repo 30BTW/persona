@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans/orphantest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -245,7 +246,7 @@ func TestAgentTransferAssignmentRowRoundTrip(t *testing.T) {
 
 func TestAgentTransferDeliversIssueSignalsOnlyOnceAcrossRestart(t *testing.T) {
 	for _, mode := range []string{"planned_by_lead", "transferred_from_main"} {
-		for _, kind := range []string{sigEstimateDue, sigReport, sigIdle, sigReview, sigUndecidable, sigAllStopped, sigOrphaned, sigFailed, sigStarted} {
+		for _, kind := range []string{sigEstimateDue, sigReport, sigIdle, supervisequeue.SigReview, sigUndecidable, sigAllStopped, sigOrphaned, sigFailed, sigStarted} {
 			t.Run(mode+"/"+kind, func(t *testing.T) {
 				database := todoTestDB(t)
 				caller := "lead1"
@@ -281,7 +282,7 @@ func TestAgentTransferDeliversIssueSignalsOnlyOnceAcrossRestart(t *testing.T) {
 				case sigOrphaned:
 					state = ""
 					orphantest.Look(&s.orphans).SetObservation(task.ID, orphanOffline, time.Time{}, time.Time{}, g.Key)
-				case sigReview:
+				case supervisequeue.SigReview:
 					state = reviewPending
 				}
 				requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool { v.State = state; return true })))

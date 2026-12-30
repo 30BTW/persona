@@ -25,24 +25,28 @@ func startOlderApprovalSnapshotPublisher(t *testing.T, ft *fleetTest) (<-chan st
 	r.links = map[[2]string]TodoLink{key: {MachineID: key[0], SessionID: key[1], TodoID: "old_approval_snapshot_link"}}
 	r.mu.Unlock()
 
-	quiet := &ft.s.tasks.quiet
-	quiet.mu.Lock()
-	release := sync.OnceFunc(quiet.mu.Unlock)
+	finishFleet := ft.s.commitSnapshotMode(context.Background(), true, false)
+	if finishFleet != nil {
+		ft.s.fleet.followUps.Add(1) // the follow-up stays outstanding until release runs it
+	}
 
 	done := make(chan struct{})
-	go func() {
-		ft.s.publish(context.Background())
-		close(done)
-	}()
-	for {
-		r.mu.RLock()
-		reached := r.got && len(r.links) == 0
-		r.mu.RUnlock()
-		if reached {
-			return done, release
+	close(done) // the commit itself is done; only its fleet follow-up is held back
+	release := sync.OnceFunc(func() {
+		if finishFleet != nil {
+			go func() {
+				defer ft.s.fleet.followUps.Add(-1)
+				finishFleet()
+			}()
 		}
-		runtime.Gosched()
+	})
+	r.mu.RLock()
+	reached := r.got && len(r.links) == 0
+	r.mu.RUnlock()
+	if !reached {
+		t.Fatalf("older snapshot commit did not reach the hub and clear its link: got=%v links=%d", r.got, len(r.links))
 	}
+	return done, release
 }
 
 // startPreparedInteractionAtSnapshotGate is startPreparedInteraction with a
@@ -50,9 +54,9 @@ func startOlderApprovalSnapshotPublisher(t *testing.T, ft *fleetTest) (<-chan st
 // is still parked on an ordinary mutex, so virtual time cannot advance yet.
 func startPreparedInteractionAtSnapshotGate(t *testing.T, ft *fleetTest, ix proto.Interaction, op approvalops.Operation) <-chan preparedTestResult {
 	t.Helper()
-	// The snapshot gate holds quiet.mu, which a cache-miss session lookup also
-	// needs. Register against the already-observed complete session list so the
-	// prepared caller can reach its card without passing through that gate.
+	// The snapshot gate holds the fleet follow-up closure, which a cache-miss session
+	// lookup also waits on. Register against the already-observed complete session
+	// list so the prepared caller can reach its card without passing through that gate.
 	keepRows(ft.s, ix.MachineID, []proto.Session{{SessionID: ix.SessionID, Status: proto.StatusIdle}})
 	done := make(chan preparedTestResult, 1)
 	go func() {

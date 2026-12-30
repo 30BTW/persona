@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -233,7 +234,7 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, at 
 				}
 			}
 			if pending { // the old conversation was told; the new one has not been
-				g := superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Recipient: to, Detail: "主对话换了，这个任务转给你验收"} // i18n-ignore: the supervision message is the assistant's prompt
+				g := superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), Recipient: to, Detail: "主对话换了，这个任务转给你验收"} // i18n-ignore: the supervision message is the assistant's prompt
 				// A handover can keep the same external-PR review key. Its previous supervisor's
 				// early admission and delivery fingerprint do not acknowledge the new supervisor.
 				s.supervise.mu.Lock()

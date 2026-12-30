@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -180,7 +181,7 @@ func TestOwnerResultOrdinaryTurnDelivery(t *testing.T) {
 				items[0].Source = &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "other"}
 				fields["reason"] = investigationAnswer
 			case "Agent resumed":
-				s.taskWorking(t.Context(), "box", "s1", startRow{})
+				s.taskWorking(t.Context(), "box", "s1", turns.StartRow{})
 			case "owner check":
 				if _, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
 					"verdict": reviewAccepted, "user_check": true, "note": investigationAnswer,
@@ -457,35 +458,14 @@ func nativeLoopTestPage(t *testing.T, i int, fire, end time.Time, reply string) 
 	return page
 }
 
-func TestNativeLoopNoopSignalRequiresBothThresholds(t *testing.T) {
-	s, _, todo := newSupervisedService(t)
-	ctx := t.Context()
-	row := turnRow(proto.StatusIdle, 0, "noop")
-	at := todo.CreatedAt.Add(time.Minute)
-	for i, offset := range []time.Duration{0, 30, 60, 90, 179, 179, 180, 210} {
-		fire := at.Add(offset*time.Minute + time.Duration(i)*2*time.Millisecond)
-		end := fire.Add(time.Millisecond)
-		items := nativeLoopTestPage(t, i, fire, end, "noop")
-		closed, named := turnEndOf(items)
-		row.Rev++
-		turn, again := s.takeTurnAs(ctx, todo, row, items, closed, named, fire, turnLoopNoop, "", "same evidence")
-		if again || turn.LoopNoop == nil || turn.LoopNoop.Count != i+1 {
-			t.Fatalf("round %d was miscounted: %+v", i+1, turn.LoopNoop)
-		}
-		if replay, again := s.takeTurnAs(ctx, todo, row, items, closed, named, fire, turnLoopNoop, "", "same evidence"); !again || replay.LoopNoop.Count != i+1 {
-			t.Fatalf("round %d replay was counted: %+v", i+1, replay.LoopNoop)
-		}
-		if signal, ok := s.nativeLoopNoopSignal(ctx, todo); ok != (i >= 6) || ok && signal.Kind != sigLoopNoop {
-			t.Fatalf("wrong threshold at round %d and %v: %+v, %v", i+1, end.Sub(at), signal, ok)
-		}
+// Only a supervised task's loop round can be a no-change one: an unsupervised one's gets its receipt.
+func TestNativeLoopNoopNeedsSupervision(t *testing.T) {
+	fire := nativeLoopTestPage(t, 0, time.Now(), time.Now(), "noop")[0]
+	if got := nativeLoopNoopEvidence(Todo{}, fire, "noop"); got != "" {
+		t.Fatalf("an unsupervised round was taken for a no-change one: %q", got)
 	}
-	fire := at.Add(4 * time.Hour)
-	items := nativeLoopTestPage(t, 8, fire, fire.Add(time.Second), "The deployment completed.")
-	closed, named := turnEndOf(items)
-	row.Rev++
-	s.takeTurn(ctx, todo, row, items, closed, named, fire, turnDone)
-	if signal, ok := s.nativeLoopNoopSignal(ctx, todo); ok {
-		t.Fatalf("progress did not retire the streak: %+v", signal)
+	if nativeLoopNoopEvidence(Todo{Supervision: &Supervision{}}, fire, "noop") == "" {
+		t.Fatal("a supervised no-change round was not recognised")
 	}
 }
 
@@ -504,7 +484,7 @@ func TestNativeLoopNoopKeepsParkingAndDeadline(t *testing.T) {
 	working := turnRow(proto.StatusWorking, 1, "")
 	working.Loop = &proto.LoopInfo{Kind: "cron"}
 	f.setSessions("box", working)
-	s.taskWorking(ctx, "box", "s1", startRow{Rev: working.Rev, At: working.UpdatedAt, NativeLoop: true})
+	s.taskWorking(ctx, "box", "s1", turns.StartRow{Rev: working.Rev, At: working.UpdatedAt, NativeLoop: true})
 	checkPark := func() {
 		t.Helper()
 		current := todoNow(s, todo.ID)
@@ -525,7 +505,7 @@ func TestNativeLoopNoopKeepsParkingAndDeadline(t *testing.T) {
 	if got := s.settleTurn(ctx, "box", "s1", ""); got != settleTaken {
 		t.Fatalf("native turn not handled: %v", got)
 	}
-	if turn, ok := s.turnOf(ctx, todo.ID); !ok || turn.State != turnLoopNoop {
+	if turn, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || turn.State != turns.LoopNoop {
 		t.Fatalf("native turn not recorded as no-change: %+v", turn)
 	}
 	checkPark()
@@ -697,10 +677,7 @@ func TestAcceptedReviewDeferredScope(t *testing.T) {
 }
 
 func resetTurnLedgerForIdleReplayTest(s *Service) {
-	b := &s.tasks.turns
-	b.mu.Lock()
-	b.loaded, b.doc = false, taskTurnsDoc{}
-	b.mu.Unlock()
+	s.tasks.turns = reloadTestTurnsLedger(s)
 }
 
 func idlePendingForReplayTest(s *Service, g superviseSignal) bool {

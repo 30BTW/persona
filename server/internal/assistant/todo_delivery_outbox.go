@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/freshness"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -99,7 +100,7 @@ func (s *Service) enqueueTodoWake(ctx context.Context, g superviseSignal, covers
 func hasTodoDelivery(g superviseSignal) bool { return len(g.Deliveries) != 0 }
 
 func (s *Service) outboxOwnsReviewWake(ctx context.Context, g superviseSignal) (bool, error) {
-	if g.Kind != sigReview || g.Recipient != "" {
+	if g.Kind != supervisequeue.SigReview || g.Recipient != "" {
 		return false, nil
 	}
 	t, ok := s.todoNow(g.Todo)

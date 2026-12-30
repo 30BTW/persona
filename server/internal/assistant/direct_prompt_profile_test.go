@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -35,7 +36,7 @@ func TestDirectPromptProfileMainSupervisionFlow(t *testing.T) {
 		t.Fatalf("direct main policy = %q, leader direct %v", pointer, leader.Direct)
 	}
 	_, _, _ = s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "review-" + todo.ID, Detail: "Needs supervisor review", To: "conv1", At: time.Now().UTC()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "review-" + todo.ID, Detail: "Needs supervisor review", To: "conv1", At: time.Now().UTC()}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) { pending[g.id()] = g })
 	if !s.deliverDigest(ctx, cfg, "conv1", []superviseSignal{g}, "", time.Now(), time.Time{}) || f.lastSend(t)["supervision_instructions"] != pointer {
 		t.Fatal("the supervision wake did not reach the direct main conversation with its pointer")

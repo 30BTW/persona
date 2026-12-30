@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -259,7 +260,7 @@ func TestCloseoutParkUsesReportedWait(t *testing.T) {
 		t.Fatal("owner-only decision was automatically parked")
 	}
 	got, err := s.judgeTaskDone(t.Context(), task)
-	if err != nil || got.Verdict != verdictNeedsUser || got.Reason != wait.Reason {
+	if err != nil || got.Verdict != turns.VerdictNeedsUser || got.Reason != wait.Reason {
 		t.Fatalf("done judge ignored the reported owner wait: %+v, %v", got, err)
 	}
 	wait.WaitingOn, wait.Target.Ref, wait.Reason = assistantwire.WaitDate, "Publishing window", "The window opens in an hour"

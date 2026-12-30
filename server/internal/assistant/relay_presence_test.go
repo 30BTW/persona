@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,14 +35,14 @@ func TestSupervisionSignalWaitsOnDecision(t *testing.T) {
 		{superviseSignal{Kind: sigReport, Report: upReportDone}, false},
 		{superviseSignal{Kind: sigReport, Report: upReportProgress}, false},
 		{superviseSignal{Kind: sigStarted}, false},
-		{superviseSignal{Kind: sigReview}, false},
+		{superviseSignal{Kind: supervisequeue.SigReview}, false},
 		{superviseSignal{Kind: sigStalled}, false},
 	} {
 		if got := tc.g.waitsOnDecision(); got != tc.want {
 			t.Errorf("%s %s waits on a decision: %v, want %v", tc.g.Kind, tc.g.Report, got, tc.want)
 		}
 	}
-	if !anyDecision([]superviseSignal{{Kind: sigReview}, {Kind: sigNeedsYou}}) || anyDecision([]superviseSignal{{Kind: sigStarted}, {Kind: sigStalled}}) {
+	if !anyDecision([]superviseSignal{{Kind: supervisequeue.SigReview}, {Kind: sigNeedsYou}}) || anyDecision([]superviseSignal{{Kind: sigStarted}, {Kind: sigStalled}}) {
 		t.Fatal("a supervision message waits on a decision exactly when one of its signals does")
 	}
 }
@@ -101,7 +102,7 @@ func TestSupervisionMessageWaitsOnADecisionByItsSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
-	s.signal(superviseSignal{Todo: ids[0], Kind: sigReview, Key: "1", Detail: "looks finished"})
+	s.signal(superviseSignal{Todo: ids[0], Kind: supervisequeue.SigReview, Key: "1", Detail: "looks finished"})
 	waitFor(t, "the supervision message to queue", func() bool { return s.queuedFor("conv1") == 1 })
 	first := queuedRelays(s, "conv1")[0]
 	if first.Tool != superviseTool || first.Urgent || first.rank() != relayRankOther || f.sentTo("conv1") != 0 {

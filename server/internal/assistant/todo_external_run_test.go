@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -136,7 +137,7 @@ func TestTodoExternalRunWakesSupervision(t *testing.T) {
 		t.Fatalf("done: %d %s", w.Code, w.Body.String())
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision == nil || cur.Supervision.State != reviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), sigReview) {
+	if cur.Supervision == nil || cur.Supervision.State != reviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), supervisequeue.SigReview) {
 		t.Fatalf("done did not wake review: ledger=%+v pending=%v", cur.Supervision, pendingKinds(s, todo.ID))
 	}
 
@@ -232,7 +233,7 @@ func TestTodoExternalRunReviewRollsBackAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded := todoNow(restarted, todo.ID)
-	if signals := watchSignals(reloaded, nil, at); len(signals) != 1 || signals[0].Kind != sigReview {
+	if signals := watchSignals(reloaded, nil, at); len(signals) != 1 || signals[0].Kind != supervisequeue.SigReview {
 		t.Fatalf("the reloaded review cannot be recovered: %+v", signals)
 	}
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewRework; return true }); err != nil {

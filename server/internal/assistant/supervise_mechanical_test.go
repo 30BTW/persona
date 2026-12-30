@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -104,11 +105,11 @@ func TestMechanicalSignalFailsOpen(t *testing.T) {
 		signal superviseSignal
 		mutate func(*testing.T, *Service, *fakeHub, *Todo, *proto.Session, time.Time)
 	}{
-		{"review signal", superviseSignal{Kind: sigReview}, nil}, {"failed signal", superviseSignal{Kind: sigFailed}, nil},
+		{"review signal", superviseSignal{Kind: supervisequeue.SigReview}, nil}, {"failed signal", superviseSignal{Kind: sigFailed}, nil},
 		{"needs you", superviseSignal{Kind: sigNeedsYou}, nil}, {"interrupted", superviseSignal{Kind: sigInterrupted}, nil},
 		{"all agents stopped needs judgment", superviseSignal{Kind: sigAllStopped}, nil},
 		{"owner ended parking with a decision", superviseSignal{Kind: sigParkDecided}, nil},
-		{"unjudged", superviseSignal{Kind: sigUnjudged}, nil}, {"question report", superviseSignal{Kind: sigReport, Report: upReportQuestion}, nil},
+		{"unjudged", superviseSignal{Kind: supervisequeue.SigUnjudged}, nil}, {"question report", superviseSignal{Kind: sigReport, Report: upReportQuestion}, nil},
 		{"rework", superviseSignal{Kind: sigIdle}, func(_ *testing.T, _ *Service, _ *fakeHub, t *Todo, _ *proto.Session, _ time.Time) {
 			t.Supervision.State = reviewRework
 		}},
@@ -386,7 +387,7 @@ func TestSupervisionIdleShell(t *testing.T) {
 		wake := func(text string) {
 			c.LastText, c.UpdatedAt = text, time.Now()
 			f.setSessions("box", c)
-			s.superviseJudged(t.Context(), todo, c.UpdatedAt, taskDoneCheck{Verdict: verdictNotDone, Reason: text}, nil)
+			s.superviseJudged(t.Context(), todo, c.UpdatedAt, turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: text}, nil)
 			time.Sleep(time.Second) // sleep-ok: advance the virtual digest clock
 		}
 		wake("first")
@@ -404,7 +405,7 @@ func TestSupervisionIdleShell(t *testing.T) {
 			t.Errorf("live wait brought wakes to %d, want 1", n)
 		}
 		idle, ok := pendingSuperviseSignal(s, todo.ID, sigIdle)
-		for _, kind := range []string{sigFailed, sigReview, sigNeedsYou, sigDecide, sigTimedOut, sigStuck, sigInterrupted} {
+		for _, kind := range []string{sigFailed, supervisequeue.SigReview, sigNeedsYou, sigDecide, sigTimedOut, sigStuck, sigInterrupted} {
 			kept, held := s.partitionFinalWakeSignals(t.Context(), []superviseSignal{idle, {Todo: todo.ID, Kind: kind}}, time.Now(), "drain")
 			failSupervisionIf(t, !ok || len(kept) != 1 || kept[0].Kind != kind || len(held) != 1 || held[0].Kind != sigIdle, "lost %s or released waiting idle", kind)
 		}
@@ -421,10 +422,10 @@ func TestSupervisionIdleShell(t *testing.T) {
 func TestAskingAnswersWhatRaisingDoes(t *testing.T) {
 	s, _, todo := newSupervisedServiceOn(t, planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
 	stopSupervisionTimers(s)
-	s.turnOf(t.Context(), todo.ID) // reads the ledger, which a turn's signal is written to
+	s.tasks.turns.Lookup(t.Context(), todo.ID) // reads the ledger, which a turn's signal is written to
 	todo.Supervision.Waits = &OwnerWait{At: time.Now()}
 	kinds := map[string]string{"sigStalled": sigStalled, "sigForegroundStalled": sigForegroundStalled, "sigNoProgress": sigNoProgress, "sigOrphaned": sigOrphaned,
-		"sigEstimateDue": sigEstimateDue, "sigNeedsYou": sigNeedsYou, "sigReview": sigReview, "sigTimedOut": sigTimedOut, "sigAllStopped": sigAllStopped}
+		"sigEstimateDue": sigEstimateDue, "sigNeedsYou": sigNeedsYou, "supervisequeue.SigReview": supervisequeue.SigReview, "sigTimedOut": sigTimedOut, "sigAllStopped": sigAllStopped}
 	src, err := os.ReadFile("supervise_signals.go")
 	mustDo(t, err)
 	_, watch, _ := strings.Cut(string(src), "\nfunc watchSignals(")
@@ -435,7 +436,7 @@ func TestAskingAnswersWhatRaisingDoes(t *testing.T) {
 	b, stretch := &s.supervise, rapid.SampledFrom([]string{"", "before", "now"})
 	reporters := rapid.SampledFrom([]map[string]reporter{{}, {todo.Origin: {StoppedAt: &todo.CreatedAt}}})
 	state := func() string {
-		raw, err := json.Marshal([]any{s.tasks.turns.doc, b.pending, b.sent, b.taken, storedSupervisePending(t, s)})
+		raw, err := json.Marshal([]any{ledgerDocForTest(t, s), b.pending, b.sent, b.taken, storedSupervisePending(t, s)})
 		mustDo(t, err)
 		return string(raw)
 	}

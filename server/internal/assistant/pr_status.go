@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/prfacts"
 	"github.com/nwverse/persona/server/internal/assistant/prwait"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
@@ -484,7 +485,7 @@ func (s *Service) applyExternalParkOnlyPRStatus(ctx context.Context, current Tod
 	if st == nil {
 		return s.applyPRStatusClaim(ctx, claim)
 	}
-	if err := s.tasks.turns.judging.Gated(st).PutSetting(ctx, claim.key(), claim); err != nil {
+	if err := s.tasks.judging.Gated(st).PutSetting(ctx, claim.key(), claim); err != nil {
 		return err
 	}
 	return s.completePRStatusClaim(ctx, claim.key())
@@ -672,7 +673,7 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 		switch g.Kind {
 		case sigPRConflict:
 			fallback = append(fallback, routes.conflictFallback)
-		case sigReview:
+		case supervisequeue.SigReview:
 			if routes.terminal {
 				return
 			}
@@ -682,7 +683,7 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 				fallback = append(fallback, routes.conflictFallback)
 			}
 		}
-		if status.State == "merged" && (g.Kind == sigReview || g.Kind == sigNeedsUserExternalInfo) {
+		if status.State == "merged" && (g.Kind == supervisequeue.SigReview || g.Kind == sigNeedsUserExternalInfo) {
 			covers = append(covers, wakeDeliveryKey(superviseSignal{Todo: t.ID, Kind: sigPRMerged,
 				Key: prMergeSignalKeyFor(status.URL, concernGeneration(t))}))
 		}
@@ -783,7 +784,7 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 				if reviewChange {
 					detail = "PR changes requested: " + status.URL
 				}
-				wake(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: detail})
+				wake(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), Detail: detail})
 			}
 		}
 	}

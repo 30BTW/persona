@@ -557,7 +557,7 @@ func (s *Service) restoreParkAfterSideTurn(ctx context.Context, id string, work 
 // writes: a service stopped for good writes no ledger, whatever context its caller has (stopTasks).
 func (s *Service) supervisionDB() roundbind.SupervisionStore {
 	st, _ := s.store().(roundbind.SupervisionStore)
-	return s.tasks.turns.judging.GatedSupervision(st)
+	return s.tasks.judging.GatedSupervision(st)
 }
 func supervisionFromRow(r db.TodoSupervisionRow) *Supervision {
 	if v := decodeSupervision(r); v != nil {
@@ -690,7 +690,7 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 		return
 	}
 	s.clearDriftCheck(id)
-	s.clearPlaceholderState(ctx, id, false)
+	s.tasks.turns.ClearPlaceholder(ctx, id, false)
 	wasParked := t.Supervision.parking() != nil
 	if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
 		changed := false
@@ -988,7 +988,7 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 	}
 	after := t // a review or an owner wait opened a round (a judgment closes its own)
 	if after.Supervision = v; roundbind.RoundOpened(roundOpens(after)).After(roundbind.RoundOpened(roundOpens(t))) {
-		s.tasks.turns.judging.Go(s.runCtx(), "", func(ctx context.Context) { s.markRound(ctx, id, time.Time{}) })
+		s.tasks.judging.Go(s.runCtx(), "", func(ctx context.Context) { s.markRound(ctx, id, time.Time{}) })
 	}
 	return *v, true, supervisionProgressEvent(t, before, *v), nil
 }

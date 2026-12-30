@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,8 +33,8 @@ func TestRestoredTaskReviewBeforeFirstNodeList(t *testing.T) {
 
 			// A pre-upgrade manager used all of the observation's nanoseconds in its outbox and turn ledger.
 			// Give it a real sub-microsecond value even on a clock that only supplies whole microseconds.
-			entry, ok := s.turnOf(ctx, todo.ID)
-			if !ok || entry.Signal == nil || entry.Signal.Kind != sigReview {
+			entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
+			if !ok || entry.Signal == nil || entry.Signal.Kind != supervisequeue.SigReview {
 				t.Fatalf("missing judged review: %+v", entry.Signal)
 			}
 			at := todoNow(s, todo.ID).Supervision.UpdatedAt.Truncate(time.Microsecond).Add(time.Microsecond + 437*time.Nanosecond)
@@ -39,7 +42,7 @@ func TestRestoredTaskReviewBeforeFirstNodeList(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			old := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "review@" + v.UpdatedAt.UTC().Format(time.RFC3339Nano), Detail: entry.Signal.Detail}
+			old := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "review@" + v.UpdatedAt.UTC().Format(time.RFC3339Nano), Detail: entry.Signal.Detail}
 			s.signal(old)
 			if when == "delivered" {
 				setSuperviseTimingsForTest(s, shortSuperviseTimings)
@@ -53,7 +56,7 @@ func TestRestoredTaskReviewBeforeFirstNodeList(t *testing.T) {
 			if err := again.ensureTodosLoaded(ctx); err != nil {
 				t.Fatal(err)
 			}
-			loaded, ok := again.turnOf(ctx, todo.ID)
+			loaded, ok, _ := again.tasks.turns.Lookup(ctx, todo.ID)
 			if !ok || loaded.Signal == nil || loaded.Signal.Key != old.Key || (loaded.Signal.Told != nil) != (when == "delivered") {
 				t.Fatalf("wrong durable legacy signal after restart: %+v", loaded.Signal)
 			}
@@ -77,16 +80,16 @@ func TestOrdinaryTaskReviewKeyKeepsDistinctEvents(t *testing.T) {
 	if key(at) != key(stored) || key(at) == key(stored.Add(time.Microsecond)) {
 		t.Fatal("review identity changed across SQL precision or merged the next review")
 	}
-	legacy := &turnSignal{Kind: sigReview, Key: "review@" + at.Format(time.RFC3339Nano)}
+	legacy := &turns.TurnSignal{Kind: supervisequeue.SigReview, Key: "review@" + at.Format(time.RFC3339Nano)}
 	for _, g := range []superviseSignal{
-		{Kind: sigReview, Key: key(stored.Add(time.Microsecond))},
-		{Kind: sigReview, Key: "review@" + at.Add(time.Nanosecond).Format(time.RFC3339Nano)},
-		{Kind: sigReview, Key: key(stored), Recipient: "new-supervisor"},
-		{Kind: sigReview, Key: key(stored), To: "other-conversation"},
-		{Kind: sigReview, Key: externalPRReviewPrefix + stored.Format(time.RFC3339Nano)},
-		{Kind: sigUnjudged, Key: key(stored)},
+		{Kind: supervisequeue.SigReview, Key: key(stored.Add(time.Microsecond))},
+		{Kind: supervisequeue.SigReview, Key: "review@" + at.Add(time.Nanosecond).Format(time.RFC3339Nano)},
+		{Kind: supervisequeue.SigReview, Key: key(stored), Recipient: "new-supervisor"},
+		{Kind: supervisequeue.SigReview, Key: key(stored), To: "other-conversation"},
+		{Kind: supervisequeue.SigReview, Key: externalPRReviewPrefix + stored.Format(time.RFC3339Nano)},
+		{Kind: supervisequeue.SigUnjudged, Key: key(stored)},
 	} {
-		if legacy.matches(g) {
+		if taskapp.TurnSignalMatches(legacy.Kind, legacy.Key, legacy.Recipient, g.Kind, g.Key, g.Recipient, g.To) {
 			t.Errorf("legacy review matched distinct signal %+v", g)
 		}
 	}

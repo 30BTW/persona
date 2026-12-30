@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -59,9 +60,9 @@ func TestParkWatchSurvivesAgentReply(t *testing.T) {
 			case "native loop reply":
 				s.finishNativeLoopPark(t.Context(), task, now.Add(time.Second))
 			case "judged done":
-				s.superviseJudged(t.Context(), task, now.Add(time.Second), taskDoneCheck{Verdict: verdictDone, Reason: "Reported status"}, nil)
+				s.superviseJudged(t.Context(), task, now.Add(time.Second), turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Reported status"}, nil)
 			case "stale judged done":
-				s.superviseJudged(t.Context(), before, now.Add(-time.Second), taskDoneCheck{Verdict: verdictDone, Reason: "Reported status"}, nil)
+				s.superviseJudged(t.Context(), before, now.Add(-time.Second), turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Reported status"}, nil)
 			}
 			got := todoNow(s, task.ID)
 			if p := got.Supervision.parking(); p == nil || !p.At.Equal(now) {
@@ -156,7 +157,7 @@ func TestParkWatchChangedStillWakesAfterAgentReply(t *testing.T) {
 		t.Fatal("first observation failed to preserve parked baseline")
 	}
 	s.supervisedWorking(t.Context(), todoNow(s, task.ID))
-	s.superviseJudged(t.Context(), todoNow(s, task.ID), now, taskDoneCheck{Verdict: verdictDone, Reason: "Status reply"}, nil)
+	s.superviseJudged(t.Context(), todoNow(s, task.ID), now, turns.TaskDoneCheck{Verdict: verdictDone, Reason: "Status reply"}, nil)
 	row = st.row
 	d.hash = strings.Repeat("b", 64)
 	s.checkParkWatch(t.Context(), st, row, now.Add(time.Minute))

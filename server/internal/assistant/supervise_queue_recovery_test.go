@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -48,7 +49,7 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 			t.Fatal(err)
 		}
 		tasks = append(tasks, task)
-		g := superviseSignal{Todo: task.ID, Kind: sigReview, Key: "review-" + task.ID, Detail: "Needs review", At: time.Now().UTC()}
+		g := superviseSignal{Todo: task.ID, Kind: supervisequeue.SigReview, Key: "review-" + task.ID, Detail: "Needs review", At: time.Now().UTC()}
 		signals = append(signals, g)
 	}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {

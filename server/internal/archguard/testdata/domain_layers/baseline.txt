@@ -82,7 +82,9 @@ internal/assistant/task/acceptance app-exported-record 7
 internal/assistant/task/briefs app-exported-record 11
 internal/assistant/task/decisionbridge app-exported-record 1
 internal/assistant/task/gates app-exported-record 3
+internal/assistant/task/quiet app-exported-record 1
 internal/assistant/task/stages app-exported-record 9
+internal/assistant/task/turns app-exported-record 15
 internal/assistant/todo/conflict app-exported-record 2
 internal/assistant/todo/mergetrain app-exported-record 3
 internal/assistant/todo/mergetrain app-named-primitive 1

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -153,7 +154,7 @@ func TestSupervisorWithdrawsAnOwnerWait(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	withWebBot(f, testWeb)
 	work := time.Now().UTC()
-	s.superviseJudged(context.Background(), todo, work, taskDoneCheck{Verdict: verdictNeedsUser, Reason: "需要你本人操作"}, nil)
+	s.superviseJudged(context.Background(), todo, work, turns.TaskDoneCheck{Verdict: turns.VerdictNeedsUser, Reason: "需要你本人操作"}, nil)
 	if w := todoNow(s, todo.ID).Supervision.Waits; w == nil || len(f.pushed()) != 0 {
 		t.Fatalf("owner wait = %+v, pushes %+v", w, f.pushed())
 	}
@@ -167,7 +168,7 @@ func TestSupervisorWithdrawsAnOwnerWait(t *testing.T) {
 
 func TestSupervisorWithdrawalRespectsOwnerActivity(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
-	s.superviseJudged(t.Context(), todo, time.Now().UTC(), taskDoneCheck{Verdict: verdictNeedsUser, Reason: "owner action"}, nil)
+	s.superviseJudged(t.Context(), todo, time.Now().UTC(), turns.TaskDoneCheck{Verdict: turns.VerdictNeedsUser, Reason: "owner action"}, nil)
 	before := todoNow(s, todo.ID)
 	failSupervisionIf(t, before.Supervision.Waits == nil, "expected an owner wait")
 	agent := before.Agents[0]

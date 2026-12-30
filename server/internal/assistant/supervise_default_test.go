@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"strings"
 	"sync"
 	"testing"
@@ -140,7 +141,7 @@ func TestBackfillReturnsLegacyLeadPlansToTheirLead(t *testing.T) {
 		}
 	}
 	cfg := s.settings(ctx)
-	requireSupervisionEqual(t, s.digestTo(ctx, cfg, superviseSignal{Todo: "legacy-default-leader-plan", Kind: sigReview}), "lead1", "the backfilled task's review routes to %q, want lead1")
+	requireSupervisionEqual(t, s.digestTo(ctx, cfg, superviseSignal{Todo: "legacy-default-leader-plan", Kind: supervisequeue.SigReview}), "lead1", "the backfilled task's review routes to %q, want lead1")
 	requireSupervisionEqual(t, s.effectiveSupervisor(ctx, cfg, todoNow(s, "explicit-leader")), "lead1", "the explicit leader resolves to %q")
 
 	// Once: a later explicit move stays put through another load.
@@ -172,7 +173,7 @@ func TestOpenLegacySideTaskRehomesToMain(t *testing.T) {
 	putTodo(s, Todo{ID: "legacy-default-leader-plan", Origin: "lead1", PlanID: "old-default-leader-plan", Supervision: &Supervision{Supervisor: "lead1"}})
 	cfg := s.settings(ctx)
 	for _, id := range []string{"legacy-leader-plan", "explicit-leader", "legacy-default-leader-plan"} {
-		if got := s.digestTo(ctx, cfg, superviseSignal{Todo: id, Kind: sigReview}); got != "lead1" {
+		if got := s.digestTo(ctx, cfg, superviseSignal{Todo: id, Kind: supervisequeue.SigReview}); got != "lead1" {
 			t.Fatalf("%s routes to %q before the load-time pass, want its leader", id, got)
 		}
 	}
@@ -219,7 +220,7 @@ func TestLegacyLeaderWorkKeepsItsLeaderAfterUpgrade(t *testing.T) {
 		for _, state := range []string{"", reviewNeedsUser} {
 			requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, id, func(v *Supervision) bool { v.State = state; return true })))
 			cfg := s.settings(ctx)
-			for _, kind := range []string{sigReview, sigIdle, sigUndecidable, sigCardlessWait, sigAllStopped} {
+			for _, kind := range []string{supervisequeue.SigReview, sigIdle, sigUndecidable, sigCardlessWait, sigAllStopped} {
 				g := superviseSignal{Todo: id, Kind: kind}
 				if got := s.digestTo(ctx, cfg, g); got != "lead1" {
 					t.Errorf("%s %q/%s went to %q, want lead1", id, state, kind, got)
@@ -261,7 +262,7 @@ func TestBackfilledLeadPlanReplaysQueuedReviewToLead(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: time.Millisecond}
 	ctx := context.Background()
 	legacyLeadTask(t, s, todo, "side1")
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-side-review", Detail: "legacy-review-marker-5732", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-side-review", Detail: "legacy-review-marker-5732", At: time.Now()}
 	s.signal(g)
 	reserveUndelivered(t, s, g) // the old digest reserved dedup and took the signal out of memory before queue admission
 	if !s.queueDigest("side1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "queued legacy review for " + todo.ID, At: g.At},
@@ -303,7 +304,7 @@ func TestAmbiguousPreUpgradeBackgroundQueueDefersToMain(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "intentional-background-review", Detail: "legacy-background-marker", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "intentional-background-review", Detail: "legacy-background-marker", At: time.Now()}
 	s.signal(g)
 	reserveUndelivered(t, s, g)
 	if !s.queueDigest("bg1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "queued background review for " + todo.ID, At: g.At},
@@ -345,7 +346,7 @@ func TestLegacyBackgroundEmptyToDeliveryKeepsCloseout(t *testing.T) {
 		proto.Session{SessionID: "bg1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	ctx := context.Background()
 	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })))
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-empty-to-delivery", Detail: "legacy-empty-to-marker", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-empty-to-delivery", Detail: "legacy-empty-to-marker", At: time.Now()}
 	failSupervisionIf(t, !s.deliverDigest(ctx, s.settings(ctx), "bg1", []superviseSignal{g}, testWeb, time.Now(), time.Time{}), "the legacy background did not accept its direct delivery")
 	failSupervisionIf(t, !s.backgroundSupervises(ctx, "bg1", todoNow(s, todo.ID)), "an empty-To direct legacy delivery did not publish its closeout grant")
 	if _, err := runJSON(t, s, "bg1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "legacy closeout", "checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
@@ -366,14 +367,14 @@ func TestRehomeRestoreKeepsNewerDurableReview(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	old := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "old-queued-review", Detail: "old-queued-marker-5732", At: time.Now()}
+	old := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "old-queued-review", Detail: "old-queued-marker-5732", At: time.Now()}
 	s.signal(old)
 	reserveUndelivered(t, s, old)
 	if !s.queueDigest("side1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "queued old review", At: old.At},
 		[]superviseSignal{old}, old.At, time.Time{}) {
 		t.Fatal("the legacy side did not accept its queued review")
 	}
-	newer := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "newer-durable-review", Detail: "newer-durable-marker-5732", At: old.At.Add(time.Second)}
+	newer := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "newer-durable-review", Detail: "newer-durable-marker-5732", At: old.At.Add(time.Second)}
 	s.signal(newer)
 	if got := storedSupervisePending(t, s)[newer.id()]; got.Key != newer.Key {
 		t.Fatalf("the newer stretch was not durable before restart: %+v", got)
@@ -400,15 +401,15 @@ func TestDropMixedDigestKeepsNewerDurableSignal(t *testing.T) {
 	other := Todo{ID: "other-task", Supervision: &Supervision{Supervisor: "side1", State: reviewPending}}
 	putTodo(s, other)
 	at := time.Now()
-	target := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "target-old", Detail: "target", At: at}
-	oldOther := superviseSignal{Todo: other.ID, Kind: sigReview, Key: "other-old", Detail: "other old", At: at}
+	target := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "target-old", Detail: "target", At: at}
+	oldOther := superviseSignal{Todo: other.ID, Kind: supervisequeue.SigReview, Key: "other-old", Detail: "other old", At: at}
 	s.signal(target)
 	s.signal(oldOther)
 	if !s.queueDigest("side1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "mixed", At: at},
 		[]superviseSignal{target, oldOther}, at, time.Time{}) {
 		t.Fatal("the mixed digest did not enter the queue")
 	}
-	newOther := superviseSignal{Todo: other.ID, Kind: sigReview, Key: "other-new", Detail: "other new", At: at.Add(time.Second)}
+	newOther := superviseSignal{Todo: other.ID, Kind: supervisequeue.SigReview, Key: "other-new", Detail: "other new", At: at.Add(time.Second)}
 	s.signal(newOther)
 	if got := storedSupervisePending(t, s)[newOther.id()]; got.Key != newOther.Key {
 		t.Fatalf("the newer mixed-digest stretch was not durable: %+v", got)
@@ -446,7 +447,7 @@ func TestRehomeQueueAndReplayShareOneDurableWrite(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
 	legacyLeadTask(t, s, todo, "side1")
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "atomic-rehome", Detail: "atomic rehome", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "atomic-rehome", Detail: "atomic rehome", At: time.Now()}
 	s.signal(g)
 	reserveUndelivered(t, s, g)
 	if !s.queueDigest("side1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "queued", At: g.At},
@@ -471,7 +472,7 @@ func TestDetachedQueueHeadStillStopsByTodoID(t *testing.T) {
 	s.queueRelay("side1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "detached review for " + todo.ID,
 		Signals: encodeDigestSignals(empty), At: time.Now()})
 	n, taken := s.dropQueuedSupervisionTasks("side1", map[string]bool{todo.ID: true}, []Todo{todo})
-	failSupervisionIf(t, n != 1 || len(taken) != 1 || taken[0].Todo != todo.ID || taken[0].Kind != sigUnjudged, "detached /stop drop = %d, %+v", n, taken)
+	failSupervisionIf(t, n != 1 || len(taken) != 1 || taken[0].Todo != todo.ID || taken[0].Kind != supervisequeue.SigUnjudged, "detached /stop drop = %d, %+v", n, taken)
 	requireSupervisionEqual(t, s.queuedFor("side1"), 0, "the stopped task's detached text stayed queued: %d")
 }
 
@@ -535,7 +536,7 @@ func TestLegacySideDrainingReviewRehomesAfterRestart(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
 	legacyLeadTask(t, s, todo, "side1")
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-draining-review", Detail: "legacy-draining-marker-5732", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-draining-review", Detail: "legacy-draining-marker-5732", At: time.Now()}
 	s.signal(g)
 	reserveUndelivered(t, s, g)
 	if !s.queueDigest("side1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "queued legacy review for " + todo.ID, At: g.At},
@@ -597,7 +598,7 @@ func TestLegacySideDrainingTextNoticeRehomesAfterRestart(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
 	legacyLeadTask(t, s, todo, "side1")
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-text-review", Detail: "legacy text", At: time.Now()}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-text-review", Detail: "legacy text", At: time.Now()}
 	s.signal(g)
 	reserveUndelivered(t, s, g)
 	s.queueRelay("side1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "pre-structured review for " + todo.ID, At: g.At})

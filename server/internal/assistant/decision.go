@@ -973,7 +973,7 @@ func (s *Service) raiseAgain(ctx context.Context, t Todo, returnedAt, now time.T
 	if !directionwake.RaiseAgain(returnedAt, time.Time{}, false, now) || directionwake.PutOff(t.SomedayUntil, now) {
 		return false
 	}
-	e, _ := s.turnOf(ctx, t.ID)
+	e, _, _ := s.tasks.turns.Lookup(ctx, t.ID)
 	if s.devs != nil { // a computer that is off runs nothing
 		t.Agents = slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool { d, _ := s.devs.Summary(a.MachineID); return !d.Online })
 	}

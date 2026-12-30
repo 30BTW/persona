@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -763,7 +764,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 				Supervisor: "lead1", State: reviewPending, Round: 0,
 			},
 		}
-		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: sigReview}, now); ok {
+		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now); ok {
 			t.Fatalf("quick 10m 0-round task should not trigger drift check, got reason=%q", reason)
 		}
 	})
@@ -778,7 +779,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 				},
 			},
 		}
-		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: sigReview}, now); ok {
+		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now); ok {
 			t.Fatalf("mostly-parked task (15m active) should not trigger drift check, got reason=%q", reason)
 		}
 	})
@@ -790,7 +791,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 				Supervisor: "lead1", State: reviewPending, Round: 0,
 			},
 		}
-		ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: sigReview}, now)
+		ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now)
 		failSupervisionIf(t, !ok || reason != "long_active_non_code", "got (%v, %q), want (true, long_active_non_code)", ok, reason)
 	})
 
@@ -803,7 +804,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 				AutoReview: &AutoReview{State: autoFailed, Round: 1, Error: whyNoChange},
 			},
 		}
-		ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: sigReview}, now)
+		ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now)
 		failSupervisionIf(t, !ok || reason != "non_code_rework_review", "got (%v, %q), want (true, non_code_rework_review)", ok, reason)
 	})
 
@@ -816,7 +817,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 				AutoReview: &AutoReview{State: autoClean, Round: 1},
 			},
 		}
-		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: sigReview}, now); ok {
+		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now); ok {
 			t.Fatalf("fresh clean code review on round 1 should skip drift check, got reason=%q", reason)
 		}
 	})
@@ -850,11 +851,11 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 			},
 		}
 		failSupervisionIf(t, isNonCodeOrNoDiffPhase(codeTodo, nil), "StageKind=code without PR must not be misclassified as non_code_phase")
-		if ok, reason := shouldTriggerDriftCheck(codeTodo, nil, superviseSignal{Todo: codeTodo.ID, Kind: sigReview}, now); ok {
+		if ok, reason := shouldTriggerDriftCheck(codeTodo, nil, superviseSignal{Todo: codeTodo.ID, Kind: supervisequeue.SigReview}, now); ok {
 			t.Fatalf("35m StageKind=code task should not trigger before 45m, got reason=%q", reason)
 		}
 		codeTodo.CreatedAt = now.Add(-46 * time.Minute)
-		ok, reason := shouldTriggerDriftCheck(codeTodo, nil, superviseSignal{Todo: codeTodo.ID, Kind: sigReview}, now)
+		ok, reason := shouldTriggerDriftCheck(codeTodo, nil, superviseSignal{Todo: codeTodo.ID, Kind: supervisequeue.SigReview}, now)
 		failSupervisionIf(t, !ok || reason != "long_active", "46m StageKind=code task: got (%v, %q), want (true, long_active)", ok, reason)
 	})
 
@@ -867,7 +868,7 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 		}
 		brief := &briefs.TaskBrief{WorkModeNow: assistantwire.WorkModeExecute}
 		failSupervisionIf(t, isNonCodeOrNoDiffPhase(execTodo, brief), "WorkModeExecute without PR must not be misclassified as non_code_phase")
-		if ok, reason := shouldTriggerDriftCheck(execTodo, brief, superviseSignal{Todo: execTodo.ID, Kind: sigReview}, now); ok {
+		if ok, reason := shouldTriggerDriftCheck(execTodo, brief, superviseSignal{Todo: execTodo.ID, Kind: supervisequeue.SigReview}, now); ok {
 			t.Fatalf("35m WorkModeExecute task should not trigger before 45m, got reason=%q", reason)
 		}
 	})
@@ -880,11 +881,11 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 			},
 		}
 		brief := &briefs.TaskBrief{ExpectNow: 60}
-		if ok, reason := shouldTriggerDriftCheck(todo, brief, superviseSignal{Todo: todo.ID, Kind: sigReview}, now); ok {
+		if ok, reason := shouldTriggerDriftCheck(todo, brief, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now); ok {
 			t.Fatalf("50m task with brief.ExpectNow=60 should not trigger yet, got reason=%q", reason)
 		}
 		todo.CreatedAt = now.Add(-61 * time.Minute)
-		if ok, reason := shouldTriggerDriftCheck(todo, brief, superviseSignal{Todo: todo.ID, Kind: sigReview}, now); !ok || reason != "long_active_non_code" {
+		if ok, reason := shouldTriggerDriftCheck(todo, brief, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now); !ok || reason != "long_active_non_code" {
 			t.Fatalf("61m task with brief.ExpectNow=60: got (%v, %q), want (true, long_active_non_code)", ok, reason)
 		}
 	})
@@ -902,7 +903,7 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 			},
 		}
 		requireSupervisionEqual(t, countCurrentStretchReviews(todo), 0, "countCurrentStretchReviews = %d, want 0 (parked entries excluded)")
-		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: sigReview}, now); ok {
+		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now); ok {
 			t.Fatalf("pure parked reviews must not trigger multi_cycle_supervision, got reason=%q", reason)
 		}
 	})

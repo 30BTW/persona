@@ -458,7 +458,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 					agents = withHistory
 					s.watchTurn(ctx, t, agents)
 				}
-				proven = s.roundProofs(ctx, t, agents).ProvenSet(agents)
+				proven = s.tasks.turns.RoundProofs(t.ID, agents, s.roundLink(ctx, t), s.machineFresh).ProvenSet(agents)
 			}
 			c.detail = stuckDetail(t, c, retries, agents, proven)
 		}

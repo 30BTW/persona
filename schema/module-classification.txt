@@ -650,6 +650,7 @@ go server/internal/assistant/task/planproposal core
 go server/internal/assistant/task/planproposal/integration core
 go server/internal/assistant/task/projection core
 go server/internal/assistant/task/projection/integration core
+go server/internal/assistant/task/quiet core
 go server/internal/assistant/task/records core
 go server/internal/assistant/task/recovery core
 go server/internal/assistant/task/reports core
@@ -667,6 +668,7 @@ go server/internal/assistant/task/taskapp/integration core
 go server/internal/assistant/task/taskapp/roundbind core
 go server/internal/assistant/task/taskfiles core
 go server/internal/assistant/task/tokens core
+go server/internal/assistant/task/turns core
 go server/internal/assistant/task/wakemarks core
 go server/internal/assistant/task/workspace core
 go server/internal/assistant/task/workspace/boardtest core

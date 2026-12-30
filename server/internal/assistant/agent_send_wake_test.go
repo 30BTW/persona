@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -288,7 +289,7 @@ func TestAgentSendReplyWakeSkipsExitOnlyCommandsAndHandoffs(t *testing.T) {
 	}
 }
 func TestAgentSendReplyDigestCoalescesWithTodoTurn(t *testing.T) {
-	for _, kind := range []string{sigReview, sigIdle} {
+	for _, kind := range []string{supervisequeue.SigReview, sigIdle} {
 		t.Run(kind, func(t *testing.T) {
 			s, f := newQuietService(t)
 			s.stopSuperviseTimers()
@@ -300,7 +301,7 @@ func TestAgentSendReplyDigestCoalescesWithTodoTurn(t *testing.T) {
 			if err := s.superviseTodo(ctx, todo.ID, "conv1", nil, 0); err != nil {
 				t.Fatal(err)
 			}
-			if kind == sigReview {
+			if kind == supervisequeue.SigReview {
 				if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
 					v.State = reviewPending
 					return true

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -218,7 +219,7 @@ func TestFreshUserCheckJudgmentStillWakesSupervisor(t *testing.T) {
 	s, _, todo := acceptedForUserCheck(t)
 	s.stopSuperviseTimers()
 	work := time.Now().Add(time.Second)
-	s.applyTaskDone(t.Context(), todo, work, true, taskDoneCheck{Verdict: verdictWaiting, Reason: "Awaiting supervisor decision"}, nil)
+	s.applyTaskDone(t.Context(), todo, work, true, turns.TaskDoneCheck{Verdict: verdictWaiting, Reason: "Awaiting supervisor decision"}, nil)
 	if g, ok := pendingSuperviseSignal(s, todo.ID, sigIdle); !ok || defaultRelayTimings().routineSupervisionSuppressed(todo, g, work) {
 		t.Fatalf("fresh work lost: %+v, %v", g, ok)
 	}

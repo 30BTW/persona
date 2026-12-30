@@ -13,6 +13,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -133,7 +135,7 @@ func TestParkWatchAgentCanParkOnlyItsOwnTaskWithoutOwnerDecision(t *testing.T) {
 	holdDigest(s)
 	request := agentParkWatchRequest{Condition: parkWatch{Machine: "box", Command: "gh run list", Trigger: "changed"}, Until: "1h", Target: "Build", Wake: "New result"}
 	reviewTask(t, s, task.ID, rolloutDecision())
-	s.superviseJudged(t.Context(), task, time.Now(), taskDoneCheck{Verdict: verdictDone}, nil)
+	s.superviseJudged(t.Context(), task, time.Now(), turns.TaskDoneCheck{Verdict: verdictDone}, nil)
 	if cur := todoNow(s, task.ID); cur.Supervision.state(cur) != reviewNeedsUser {
 		t.Fatal("worker judgment displaced the owner decision")
 	}
@@ -636,8 +638,8 @@ func TestParkWakesTagTheirReview(t *testing.T) {
 // The ParkWake marker survives digest merging (a wake coalesced with a sibling keeps its new-round identity) and the
 // durable relay and outbox JSON; a row an older hub wrote has none (rolling upgrade).
 func TestParkWakeMarkerSurvivesMergeAndJSON(t *testing.T) {
-	marked := superviseSignal{Todo: "todo_watch", Kind: sigReview, Key: "review@old", ParkWake: true}
-	if got := mergeTwoSignals(marked, superviseSignal{Todo: "todo_watch", Kind: sigReview, Key: "review@new"}); !got.ParkWake {
+	marked := superviseSignal{Todo: "todo_watch", Kind: supervisequeue.SigReview, Key: "review@old", ParkWake: true}
+	if got := mergeTwoSignals(marked, superviseSignal{Todo: "todo_watch", Kind: supervisequeue.SigReview, Key: "review@new"}); !got.ParkWake {
 		t.Fatal("merge dropped the ParkWake marker")
 	}
 	var got, legacy superviseSignal

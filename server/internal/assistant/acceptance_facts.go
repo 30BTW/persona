@@ -25,7 +25,7 @@ func (h acceptanceHost) TaskSaved(row db.TodoRow) {
 }
 
 func newAcceptance(s *Service) *acceptance.Book {
-	return acceptance.NewBook(acceptanceHost{s}, &s.tasks.turns.judging, s.logf)
+	return acceptance.NewBook(acceptanceHost{s}, &s.tasks.judging, s.logf)
 }
 
 // taskFacts is t as the rounds' rules read it; the zero Todo is one that is not there.

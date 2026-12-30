@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,10 +27,10 @@ func TestTaskScopeInvalidatesTerminalReview(t *testing.T) {
 			wantSignal string
 		}{
 			{name: "added criterion", change: "add", verdict: verdictNotDone, wantSignal: sigIdle},
-			{name: "replaced criteria", change: "replace", verdict: verdictUnsure, wantSignal: sigUnjudged},
+			{name: "replaced criteria", change: "replace", verdict: verdictUnsure, wantSignal: supervisequeue.SigUnjudged},
 			{name: "removed criterion", change: "remove", verdict: verdictNotDone, wantSignal: sigIdle},
-			{name: "judge unavailable", change: "add", judgeError: errors.New("judge unavailable"), wantSignal: sigUnjudged},
-			{name: "completed follow-up", change: "add", verdict: verdictDone, wantSignal: sigReview},
+			{name: "judge unavailable", change: "add", judgeError: errors.New("judge unavailable"), wantSignal: supervisequeue.SigUnjudged},
+			{name: "completed follow-up", change: "add", verdict: verdictDone, wantSignal: supervisequeue.SigReview},
 			{name: "existing rework round", change: "add", round: 1, verdict: verdictNotDone, wantSignal: sigIdle},
 			{name: "same criteria", change: "same", verdict: verdictNotDone},
 			{name: "reordered criteria", change: "reorder", verdict: verdictNotDone},
@@ -98,10 +100,10 @@ func TestTaskScopeInvalidatesTerminalReview(t *testing.T) {
 						t.Fatalf("unchanged criterion lost its evidence: %+v", criterion)
 					}
 				}
-				s.superviseJudged(ctx, current, time.Now(), taskDoneCheck{Verdict: c.verdict, Reason: "Follow-up result"}, c.judgeError)
+				s.superviseJudged(ctx, current, time.Now(), turns.TaskDoneCheck{Verdict: c.verdict, Reason: "Follow-up result"}, c.judgeError)
 				s.supervise.mu.Lock()
 				defer s.supervise.mu.Unlock()
-				for _, kind := range []string{sigIdle, sigUnjudged, sigReview} {
+				for _, kind := range []string{sigIdle, supervisequeue.SigUnjudged, supervisequeue.SigReview} {
 					_, pending := s.supervise.pending[todo.ID+"|"+kind]
 					_, sent := s.supervise.sent[todo.ID+"|"+kind]
 					if got, want := pending || sent, kind == c.wantSignal; got != want {
@@ -178,7 +180,7 @@ func TestAgentSendRescopeRestoresMainSupervision(t *testing.T) {
 			Status: status, State: state, LastText: reply, UpdatedAt: time.Now(),
 		})
 		if status == proto.StatusWorking {
-			s.taskWorking(ctx, agent.MachineID, agent.SessionID, startRow{})
+			s.taskWorking(ctx, agent.MachineID, agent.SessionID, turns.StartRow{})
 		} else {
 			s.taskTurnEnded(ctx, agent.MachineID, agent.SessionID)
 		}

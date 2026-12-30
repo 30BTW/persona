@@ -72,7 +72,7 @@ func (msg relayMsg) rankInWith(lead, urgentRelay bool) int {
 // waitsOnDecision: somebody waits on what the conversation decides about the signal, so a present owner holds the
 func (g superviseSignal) waitsOnDecision() bool {
 	switch g.Kind {
-	case sigReview, sigStarted, sigAgentSendReplies:
+	case supervisequeue.SigReview, sigStarted, sigAgentSendReplies:
 		return false
 	case sigReport:
 		return g.Report == upReportQuestion || g.Report == upReportBlocked

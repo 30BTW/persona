@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -353,7 +354,7 @@ func TestLateTaskDecisionDoesNotSendAfterCompletion(t *testing.T) {
 					t.Fatal("the old decision is still pending")
 				}
 				if !reopen {
-					s.taskWorking(context.Background(), "box", "s1", startRow{})
+					s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 					if got := todoNow(s, todo.ID); got.DoneAt == nil || got.DoneBy != "" {
 						t.Fatalf("late supervisor work changed the user's completion: %+v", got)
 					}
@@ -385,7 +386,7 @@ func TestCompletedTaskDirectMessageStillReachesAgent(t *testing.T) {
 		!strings.HasSuffix(prompt, "Check one more case") {
 		t.Fatalf("unknown stop was resumed or lost the user's message: %v", starts)
 	}
-	s.taskWorking(context.Background(), "box", "s1", startRow{})
+	s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 	if todoNow(s, todo.ID).DoneAt == nil {
 		t.Fatal("direct user input reopened a user-completed task")
 	}

@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"reflect"
 	"slices"
 	"testing"
@@ -56,7 +57,7 @@ func TestPRReviewWakeBoundWait(t *testing.T) {
 			wokeBy := wakeBound(at.Add(2 * time.Second))
 			cur := todoNow(s, task.ID)
 			if cur.DoneAt != nil || cur.Supervision.State != reviewPending || cur.Supervision.Parked != nil ||
-				!slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
+				!slices.Equal(pendingKinds(s, task.ID), []string{supervisequeue.SigReview}) {
 				t.Fatalf("the bound change request did not return to review: %+v; signals %v", cur, pendingKinds(s, task.ID))
 			}
 			reviews := requireParkEnded(t, before.Supervision, cur.Supervision.Reviews, wokeBy)
@@ -68,7 +69,7 @@ func TestPRReviewWakeBoundWait(t *testing.T) {
 				t.Fatal("a change request waited for or replaced the other open PR")
 			}
 			s.sweepPRStatuses(ctx, at.Add(2*deployRecheck))
-			if !slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
+			if !slices.Equal(pendingKinds(s, task.ID), []string{supervisequeue.SigReview}) {
 				t.Fatalf("the same review created another logical wake: %v", pendingKinds(s, task.ID))
 			}
 		})
@@ -279,7 +280,7 @@ func TestPRReviewWakePersistsAndRecovers(t *testing.T) {
 	mustDo(t, err)
 	if cur.DoneAt != nil || cur.Supervision.State != reviewPending ||
 		cur.Supervision.Supervisor != before.Supervision.Supervisor ||
-		!slices.Equal(pendingKinds(again, task.ID), []string{sigReview}) {
+		!slices.Equal(pendingKinds(again, task.ID), []string{supervisequeue.SigReview}) {
 		t.Fatalf("the saved review did not recover through the same wait: state=%s closed=%v supervisor=%q/%q signals=%v; history=%s/%s",
 			cur.Supervision.State, cur.DoneAt != nil, cur.Supervision.Supervisor, before.Supervision.Supervisor,
 			pendingKinds(again, task.ID), afterHistory, beforeHistory)
@@ -291,7 +292,7 @@ func TestPRReviewWakePersistsAndRecovers(t *testing.T) {
 		t.Fatalf("the recovered wake rewrote the saved review's history: %s/%s", afterHistory, beforeHistory)
 	}
 	again.sweepPRStatuses(ctx, at.Add(3*deployRecheck))
-	if kinds := pendingKinds(again, task.ID); !slices.Equal(kinds, []string{sigReview}) {
+	if kinds := pendingKinds(again, task.ID); !slices.Equal(kinds, []string{supervisequeue.SigReview}) {
 		t.Fatalf("the same recorded review queued another logical wake: signals=%v", kinds)
 	}
 	rows, err := database.DB.ListTodoSupervision(ctx)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -248,20 +249,17 @@ func TestSentinelRecoveryDropsStaleArmedNudge(t *testing.T) {
 	ctx := context.Background()
 	oldWork := time.Now().Add(-time.Hour).UTC()
 	newWork := time.Now().UTC()
-	// Seed the turn ledger with a newer turn that was judged as a normal (non-sentinel) outcome. Mark the ledger
-	// loaded so turnOf reads this in-memory seed instead of reloading the (empty) store document.
-	b := &s.tasks.turns
-	b.mu.Lock()
-	b.loaded = true
-	if b.doc.Turns == nil {
-		b.doc.Turns = map[string]taskTurn{}
-	}
-	b.doc.Turns[todo.ID] = taskTurn{
-		State:  turnDone,
-		Work:   newWork,
-		Judged: &turnJudged{Check: taskDoneCheck{Verdict: verdictNotDone}},
-	}
-	b.mu.Unlock()
+	// Seed the stored ledger with a newer turn judged as a normal (non-sentinel) outcome; the next lookup loads it.
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		if doc.Turns == nil {
+			doc.Turns = map[string]turns.TaskTurn{}
+		}
+		doc.Turns[todo.ID] = turns.TaskTurn{
+			State:  turns.Done,
+			Work:   newWork,
+			Judged: &turns.TurnJudged{Check: turns.TaskDoneCheck{Verdict: verdictNotDone}},
+		}
+	})
 	doc := sentinelRecoveryDoc{todo.ID: sentinelEpisode{
 		EpisodeKey: oldWork.Format(time.RFC3339Nano), WorkKey: oldWork.Format(time.RFC3339Nano), Pending: true,
 	}}

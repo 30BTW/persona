@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -2460,7 +2461,7 @@ func agentTurn(s *Service, f *fakeHub, status, text string, pending int) {
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: status, State: st,
 		LastText: text, PendingInteractions: pending, UpdatedAt: time.Now()})
 	if status == proto.StatusWorking {
-		s.taskWorking(ctx, "box", "s1", startRow{})
+		s.taskWorking(ctx, "box", "s1", turns.StartRow{})
 	} else {
 		s.taskTurnEnded(ctx, "box", "s1")
 	}

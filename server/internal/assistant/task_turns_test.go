@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,8 +41,8 @@ func TestTaskJudgmentReplayChecksSavedRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			row := turnRow(proto.StatusDone, 3, "The work is complete.")
-			s.takeTurn(ctx, todo, row, nil, turnClose{}, false, todo.CreatedAt, turnDone)
-			s.turnJudged(ctx, todo.ID, taskDoneCheck{run: &first, Verdict: verdictDone, Reason: "The work is complete."}, nil, "")
+			s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, row, nil, turns.TurnClose{}, false, todo.CreatedAt, turns.Done, "", "", nil)
+			s.tasks.turns.RecordJudgment(ctx, todo.ID, todo.Supervision != nil, turns.TaskDoneCheck{Run: &first, Verdict: verdictDone, Reason: "The work is complete."}, nil, "")
 			if restartRun {
 				if _, err := database.QueueTodoRun(ctx, todo.ID, true, &first); err != nil {
 					t.Fatal(err)
@@ -50,7 +53,7 @@ func TestTaskJudgmentReplayChecksSavedRun(t *testing.T) {
 			if err := again.ensureTodosLoaded(ctx); err != nil {
 				t.Fatal(err)
 			}
-			saved, ok := again.turnOf(ctx, todo.ID)
+			saved, ok, _ := again.tasks.turns.Lookup(ctx, todo.ID)
 			if !ok || saved.Judged == nil || saved.Judged.Run == nil || *saved.Judged.Run != first {
 				t.Fatalf("judgment lost its run across restart: %+v", saved.Judged)
 			}
@@ -288,8 +291,8 @@ func transcriptRevised(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	wantTurns(t, "receipt and judgment before delivery", turnCounts{1, 1, 0}, s, todo.ID, f)
 	turnsQuiet(t, s, todo.ID)
 
-	entry, ok := s.turnOf(ctx, todo.ID)
-	if !ok || entry.Signal == nil || entry.Signal.Kind != sigUnjudged || entry.Signal.Told != nil {
+	entry, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
+	if !ok || entry.Signal == nil || entry.Signal.Kind != supervisequeue.SigUnjudged || entry.Signal.Told != nil {
 		t.Fatalf("outstanding signal before reconnect: %+v", entry.Signal)
 	}
 
@@ -325,7 +328,7 @@ func transcriptRevised(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	s.TurnEnded(ctx, SessionRef{MachineID: done.MachineID, SessionID: done.SessionID})
 	sweeps(t, s, todo.ID, 2)
 	stillTurns(t, "after duplicate end events", oneEach, s, todo.ID, f)
-	if entry, _ = s.turnOf(ctx, todo.ID); entry.Key != "native-a" || entry.Signal == nil || entry.Signal.Told == nil {
+	if entry, _, _ = s.tasks.turns.Lookup(ctx, todo.ID); entry.Key != "native-a" || entry.Signal == nil || entry.Signal.Told == nil {
 		t.Fatalf("delivered turn: %+v", entry)
 	}
 	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Check == nil || now.Check.Verdict != verdictUnsure {
@@ -368,69 +371,11 @@ func TestCompletionDeliveryAfterTranscriptRevisionAcrossRestart(t *testing.T) {
 	again.TurnEnded(ctx, SessionRef{MachineID: done.MachineID, SessionID: done.SessionID})
 	sweeps(t, again, todo.ID, 2)
 	stillTurns(t, "no duplicate after restart", oneEach, again, todo.ID, f, f2)
-	if entry, ok := again.turnOf(ctx, todo.ID); !ok || entry.Signal == nil || entry.Signal.Told == nil {
+	if entry, ok, _ := again.tasks.turns.Lookup(ctx, todo.ID); !ok || entry.Signal == nil || entry.Signal.Told == nil {
 		t.Fatalf("signal delivery was not persisted: %+v", entry)
 	}
 	if now := todoNow(again, todo.ID); now.DoneAt != nil || now.Check == nil || now.Check.Verdict != verdictUnsure {
 		t.Fatalf("recovery changed the review: %+v", now.Check)
-	}
-}
-
-// A snapshot taken before Inbox I/O is not permission to rewrite or queue a newer turn's signal.
-func TestCompletionReplayRejectsStaleLedger(t *testing.T) {
-	for _, change := range []string{"machine", "session", "native turn", "judgment", "told", "missing", "unchanged"} {
-		t.Run(change, func(t *testing.T) {
-			s, _ := newQuietService(t)
-			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-			old := taskTurn{Machine: "box", Session: "session", Key: "turn-a", Seen: time.Now(),
-				Signal: &turnSignal{Kind: sigUnjudged, Key: "signal-a", Machine: "box", Detail: "Needs review"}}
-			current := old
-			sig := *old.Signal
-			current.Signal = &sig
-			switch change {
-			case "machine":
-				current.Machine = "other-box"
-			case "session":
-				current.Session = "other-session"
-			case "native turn":
-				current.Key = "turn-b"
-			case "judgment":
-				current.Signal.Key = "signal-b"
-			case "told":
-				now := time.Now()
-				current.Signal.Told = &now
-			}
-			b := &s.tasks.turns
-			b.mu.Lock()
-			if !s.turnsLocked(context.Background()) {
-				t.Fatal("load ledger")
-			}
-			if change != "missing" {
-				b.doc.Turns["task"] = current
-			}
-			b.mu.Unlock()
-			s.replayTurnSignal("task", old)
-			b.mu.Lock()
-			got, exists := b.doc.Turns["task"]
-			b.mu.Unlock()
-			if change == "missing" {
-				if exists {
-					t.Fatal("replay created a ledger entry")
-				}
-			} else if got.Key != current.Key || got.Machine != current.Machine || got.Session != current.Session || *got.Signal != *current.Signal {
-				t.Fatalf("replay changed the ledger: %+v", got)
-			}
-			s.supervise.mu.Lock()
-			n := len(s.supervise.pending)
-			s.supervise.mu.Unlock()
-			want := 0
-			if change == "unchanged" {
-				want = 1
-			}
-			if n != want {
-				t.Fatalf("queued %d signals, want %d", n, want)
-			}
-		})
 	}
 }
 
@@ -633,13 +578,6 @@ func TestTaskReceiptReservationIsReleased(t *testing.T) {
 	}
 }
 
-func TestTaskTurnReceiptID(t *testing.T) {
-	if a, b := receiptID("todo1", taskTurn{Machine: "box", Session: "s1", Key: "turn-7"}), receiptID("todo1", taskTurn{Machine: "box", Session: "s1", Key: "turn-8"}); a == b ||
-		a != receiptID("todo1", taskTurn{Machine: "box", Session: "s1", Key: "turn-7", Rev: 9}) || receiptID("todo1", taskTurn{Machine: "box", Session: "s1"}) != "" {
-		t.Errorf("receipt ids: %q %q", a, b)
-	}
-}
-
 // A cancelled task that is still open is left as it is when its agent ends a turn unheard: no receipt, judgment or
 // message, no start taken for it (its stage and its supervision stay), and its transcript is read once, not on every
 // tick. (Todo.Cancelled: the cancellation mark. No path sets it on an open todo today; the end's refusal is there.)
@@ -666,7 +604,7 @@ func cancelledOpenTask(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	if !workMark(s, todo.ID).Equal(mark) || now.Stage != before.Stage || now.Supervision.State != before.Supervision.State || !now.Cancelled() || now.DoneAt != nil {
 		t.Fatalf("the task was changed for a turn whose end is refused: start %v → %v, stage %q → %q, %+v", mark, workMark(s, todo.ID), before.Stage, now.Stage, now.Supervision)
 	}
-	if e, ok := s.turnOf(context.Background(), todo.ID); !ok || e.State != turnBefore || e.Key != "turn-1" {
+	if e, ok, _ := s.tasks.turns.Lookup(context.Background(), todo.ID); !ok || e.State != turns.Before || e.Key != "turn-1" {
 		t.Fatalf("the ledger's turn = %+v, want turn-1 kept as seen", e)
 	}
 	// The row moves with the same turn (its node lists it again): it is known as seen, nothing more is made of it.
@@ -813,7 +751,7 @@ func TestCompletionUnnamedThenNamed(t *testing.T) {
 			wantTurns(t, "the turn, with no name yet", oneEach, s, todo.ID, f)
 			waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
 			turnsQuiet(t, s, todo.ID)
-			if e, ok := s.turnOf(ctx, todo.ID); !ok || e.Key != "" || e.State != turnDone || (e.Open == "") != (how != laterRecord) {
+			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Key != "" || e.State != turns.Done || (e.Open == "") != (how != laterRecord) {
 				t.Fatalf("the ledger's turn = %+v, want one with no name", e)
 			}
 			mark, judged := workMark(s, todo.ID), todoNow(s, todo.ID)
@@ -823,7 +761,7 @@ func TestCompletionUnnamedThenNamed(t *testing.T) {
 				nodeListed(s, f, turnRow(proto.StatusWorking, 3, ""))
 				startTaken(t, s, todo.ID, mark)
 				nodeListed(s, f, done)
-				waitFor(t, "the turn to get its name", func() bool { e, _ := s.turnOf(ctx, todo.ID); return e.Key == "turn-1" })
+				waitFor(t, "the turn to get its name", func() bool { e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); return e.Key == "turn-1" })
 				waitFor(t, "the review to wait again", func() bool {
 					now := todoNow(s, todo.ID)
 					return now.Check != nil && now.Supervision.State == reviewPending
@@ -841,7 +779,7 @@ func TestCompletionUnnamedThenNamed(t *testing.T) {
 			if now.Supervision.State != reviewPending || now.Check == nil || judged.Check == nil || now.Check.Verdict != judged.Check.Verdict {
 				t.Fatalf("the turn was taken for a new one: %+v, check %+v", now.Supervision, now.Check)
 			}
-			if e, ok := s.turnOf(ctx, todo.ID); !ok || e.Key != "turn-1" || e.Judged == nil {
+			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Key != "turn-1" || e.Judged == nil {
 				t.Fatalf("the ledger's turn = %+v, want turn-1 with its judgment", e)
 			}
 			// And told once more by the list: still that turn.
@@ -883,7 +821,7 @@ func clockBehind(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	nodeListed(s, f, row(proto.StatusDone, 3, "修了崩溃，测试还没补"))
 	wantTurns(t, "the first turn, not read", oneEach, s, todo.ID, f)
 	turnsQuiet(t, s, todo.ID)
-	if e, ok := s.turnOf(context.Background(), todo.ID); !ok || e.Key != "" || e.Open != "" {
+	if e, ok, _ := s.tasks.turns.Lookup(context.Background(), todo.ID); !ok || e.Key != "" || e.Open != "" {
 		t.Fatalf("the ledger's turn = %+v, want one with no name and no prompt", e)
 	}
 
@@ -894,7 +832,7 @@ func clockBehind(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	f.setItems(page("turn-2", "测试补上了，PR https://github.com/o/r/pull/901 已合并")...)
 	nodeListed(s, f, row(proto.StatusDone, 5, "测试补上了，PR https://github.com/o/r/pull/901 已合并"))
 	wantTurns(t, "the turn after it", turnCounts{2, 2, 2}, s, todo.ID, f)
-	if e, ok := s.turnOf(context.Background(), todo.ID); !ok || e.Key != "turn-2" {
+	if e, ok, _ := s.tasks.turns.Lookup(context.Background(), todo.ID); !ok || e.Key != "turn-2" {
 		t.Fatalf("the ledger's turn = %+v, want turn-2", e)
 	}
 	sweeps(t, s, todo.ID, 3)
@@ -932,7 +870,7 @@ func unheardMeetingTurn(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 }
 
 // A turn the user stopped between a tool and the answer gets no receipt until something is written (the end's own
-// rule, taskTurnAwaitingAnswer). Found by the sweep with no start heard, no start is taken for it either, and its
+// rule, taskapp.TaskTurnAwaitingAnswer). Found by the sweep with no start heard, no start is taken for it either, and its
 // transcript is read for the look that found it, not tick after tick.
 func TestCompletionUnheardStoppedBeforeItsAnswer(t *testing.T) { turnBubble(t, stoppedBeforeItsAnswer) }
 func stoppedBeforeItsAnswer(t *testing.T, s *Service, f *fakeHub, todo Todo) {
@@ -1082,7 +1020,7 @@ func TestCompletionJudgmentThatNeverLands(t *testing.T) {
 	}
 	want := turnCounts{receipts: 1, judgments: 1 + turnJudgeTries, messages: 1}
 	wantTurns(t, "told unjudged", want, s, todo.ID, f)
-	if e, ok := s.turnOf(context.Background(), todo.ID); !ok || e.Judged == nil || e.Judged.Err == "" || e.Signal == nil || e.Signal.Kind != sigUnjudged {
+	if e, ok, _ := s.tasks.turns.Lookup(context.Background(), todo.ID); !ok || e.Judged == nil || e.Judged.Err == "" || e.Signal == nil || e.Signal.Kind != supervisequeue.SigUnjudged {
 		t.Fatalf("the ledger's turn = %+v, want it told unjudged", e)
 	}
 	turnsQuiet(t, s, todo.ID)
@@ -1261,10 +1199,9 @@ func TestCompletionAntigravityTurnEndAndRecovery(t *testing.T) {
 func TestStaleAcceptRoundRevalidatedAtWork(t *testing.T) {
 	s := newTestService(t, newFakeHub())
 	id, marker, work := "todo_p1_revalidate", time.Now().Add(-time.Hour), time.Now().Add(-59*time.Minute)
-	s.tasks.turns.mu.Lock()
-	s.tasks.turns.loaded = true
-	s.tasks.turns.doc.Turns = map[string]taskTurn{id: {State: turnDone, Work: work, Judged: &turnJudged{}}}
-	s.tasks.turns.mu.Unlock()
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		doc.Turns = map[string]turns.TaskTurn{id: {State: turns.Done, Work: work, Judged: &turns.TurnJudged{}}}
+	})
 	s.tasks.working[id] = work
 	if err := s.staleAcceptRefusalAtWork(id, reviewAccepted, true, true, &marker); err != nil {
 		t.Fatalf("settled round at current edge must supersede marker: %v", err)
@@ -1272,5 +1209,118 @@ func TestStaleAcceptRoundRevalidatedAtWork(t *testing.T) {
 	s.tasks.working[id] = time.Now().Add(time.Hour) // a turn start landed after any pre-lock snapshot
 	if err := s.staleAcceptRefusalAtWork(id, reviewAccepted, true, true, &marker); err == nil {
 		t.Fatal("newer working edge at the write boundary must refuse acceptance")
+	}
+}
+
+// endedAt is the row and the transcript page of a turn that ended at at.
+func endedAt(key string, at time.Time) (proto.Session, []proto.Item) {
+	row, page := turnRow(proto.StatusDone, 3, "修好了"), turnPage(key, "修好了", true)
+	row.UpdatedAt = at
+	for i := range page {
+		page[i].TS = at
+	}
+	return row, page
+}
+
+// An unsupervised task has no supervision record: the watch runs all the same, with a turn owed its judgment or none.
+func TestWatchTurnUnsupervisedKeepsWatch(t *testing.T) {
+	for _, owed := range []bool{false, true} {
+		ft := newFleetTestNoStore(t)
+		task := Todo{ID: "todo_unsup", Origin: "conv1", CreatedAt: time.Now().Add(-time.Hour),
+			Agents: []TodoAgent{{MachineID: "mac", SessionID: "s1", LinkedAt: time.Now().Add(-time.Hour)}}}
+		putTodo(ft.s, task)
+		row, page := endedAt("turn-1", time.Now())
+		ft.f.setSessions("mac", row)
+		if owed {
+			ft.f.setItems(page...)
+			ft.s.tasks.turns.Take(t.Context(), task.ID, nil, row, nil, turns.TurnClose{Key: "turn-1", At: row.UpdatedAt}, true, time.Now().Add(-time.Minute), turns.Done, "", "", nil)
+		}
+		ft.s.watchTurn(t.Context(), task, []proto.Session{row})
+		turnsQuiet(t, ft.s, task.ID)
+		if e, ok, _ := ft.s.tasks.turns.Lookup(t.Context(), task.ID); ok != owed || owed && (e.Key != "turn-1" || e.State != turns.Done) {
+			t.Fatalf("owed %v: the watch left %+v, %v", owed, e, ok)
+		}
+	}
+}
+
+// startMissedTurn takes no start for an end from before the round, as the task is once the end was read: a verdict that
+// landed meanwhile counts. A resumed round tolerates a slow node clock.
+func TestStartMissedTurnOldRoundExclusion(t *testing.T) {
+	verdict := &Supervision{Supervisor: "conv1", State: reviewPending, Reviews: []TaskReview{{Verdict: reviewRework}}}
+	for name, tc := range map[string]struct {
+		shift time.Duration // the end, from the task's creation; verdict is a minute after that
+		zero  bool
+		sup   *Supervision
+		want  bool
+	}{
+		"verdict after the read": {shift: 30 * time.Second, sup: verdict},
+		"zero end time":          {zero: true},
+		"at the round's opening": {},
+		"slow clock on resume":   {shift: -30 * time.Second, sup: &Supervision{Supervisor: "conv1", ResumedAt: new(time.Time)}, want: true},
+		"new end":                {shift: 2 * time.Minute, want: true},
+	} {
+		s, f := newQuietService(t)
+		todo := startedTask(t, s, f)
+		if tc.sup != nil {
+			for i := range tc.sup.Reviews {
+				tc.sup.Reviews[i].At = todo.CreatedAt.Add(time.Minute)
+			}
+			if tc.sup.ResumedAt != nil {
+				*tc.sup.ResumedAt = todo.CreatedAt.Add(time.Minute)
+			}
+			todo.Supervision = tc.sup
+			putTodo(s, todo)
+		}
+		at := todo.CreatedAt.Add(tc.shift)
+		if tc.zero {
+			at = time.Time{}
+		}
+		row, page := endedAt("turn-missed", at)
+		f.setSessions("box", row)
+		before := taskWorkAt(s, todo.ID)
+		if _, _, ok := startMissedTurn(t.Context(), s, todo.ID, false, page, row, time.Time{}); ok != tc.want || !ok && !taskWorkAt(s, todo.ID).Equal(before) {
+			t.Errorf("%s: taken up %v, want %v (work moved %v)", name, ok, tc.want, !taskWorkAt(s, todo.ID).Equal(before))
+		}
+	}
+}
+
+type countingRoundsStore struct {
+	planUpdateStore
+	reads atomic.Int32
+	fail  bool
+}
+
+func (s *countingRoundsStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if key == roundbind.RoundBasesKey {
+		if s.reads.Add(1); s.fail {
+			return false, errors.New("rounds store unavailable")
+		}
+	}
+	return s.planUpdateStore.Setting(ctx, key, out)
+}
+
+// An end from before the round is left out by its time, with no read of where the round closed; a later end reads it,
+// and that read may fail.
+func TestRecoverTurnTimeExclusionPrecedesClosedBasisRead(t *testing.T) {
+	for _, tc := range []struct {
+		after time.Duration // the end, from the verdict that opened the round a minute ago: after the ledger and the link too
+		fail  bool
+	}{{-time.Minute, false}, {2 * time.Minute, false}, {2 * time.Minute, true}} {
+		store := &countingRoundsStore{fail: tc.fail, planUpdateStore: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
+		s, f, todo := newSupervisedServiceOn(t, store)
+		stopSupervisionTimers(s)
+		opened := time.Now().Add(-time.Minute)
+		todo.Supervision = &Supervision{Supervisor: "conv1", State: reviewPending, Reviews: []TaskReview{{At: opened, Verdict: reviewRework}}}
+		putTodo(s, todo)
+		turnsQuiet(t, s, todo.ID)
+		row, page := endedAt("turn-basis", opened.Add(tc.after))
+		f.setSessions("box", row)
+		f.setItems(page...)
+		s.tasks.rounds = roundbind.RoundBases{} // the next look at the round reads the store
+		store.reads.Store(0)
+		s.recoverTurn(t.Context(), todoNow(s, todo.ID), row)
+		if got := store.reads.Load(); (got > 0) != (tc.after > 0) {
+			t.Errorf("an end %v from the verdict (failing store %v): %d reads of the round's start", tc.after, tc.fail, got)
+		}
 	}
 }

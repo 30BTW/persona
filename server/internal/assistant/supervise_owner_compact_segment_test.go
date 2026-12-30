@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -39,13 +41,12 @@ func installCompactTailPoison(t *testing.T, s *Service, f *fakeHub, todo Todo, e
 	s.tasks.mu.Unlock()
 	// The settlement that re-read the same closed result turn rewrites the
 	// ledger turn's Work to the newer stretch (takeTurnAs), as in production.
-	b := &s.tasks.turns
-	b.mu.Lock()
-	if e, ok := b.doc.Turns[todo.ID]; ok {
-		e.Work = poison
-		b.doc.Turns[todo.ID] = e
-	}
-	b.mu.Unlock()
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		if e, ok := doc.Turns[todo.ID]; ok {
+			e.Work = poison
+			doc.Turns[todo.ID] = e
+		}
+	})
 }
 
 func compactMetaTail(at time.Time) []proto.Item {
@@ -107,13 +108,13 @@ func TestOwnerResultBareAcceptAfterCompactionTail(t *testing.T) {
 		s, f, todo, at := ownerDeliveryTask(t, nil)
 		installCompactTailPoison(t, s, f, todo, at, compactMetaTail(at)...)
 
-		turn, ok := s.turnOf(t.Context(), todo.ID)
+		turn, ok, _ := s.tasks.turns.Lookup(t.Context(), todo.ID)
 		if !ok {
 			t.Fatal("missing judged turn")
 		}
 		input := ownerDeliveryInput(at.Add(time.Nanosecond), true)
 		input.Source.ConversationID = todo.Origin
-		input.Source.TaskResultTurnID = proto.TaskResultTurnID(receiptID(todo.ID, turn))
+		input.Source.TaskResultTurnID = proto.TaskResultTurnID(taskapp.TurnReceiptID(todo.ID, turn.Machine, turn.Session, turn.Key))
 		items := ownerDeliveryReply(input, input.TS)
 		ownerDeliveryHistory(f, todo.Origin, items...)
 

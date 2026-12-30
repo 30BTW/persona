@@ -14,6 +14,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -29,7 +31,7 @@ import (
 // "(no content)": see transcript.ReplyPlaceholder), typically after a tool call or process was interrupted. On an
 // open supervised task this is no answer and no handoff: judged, it left the task unjudged with its Agent idle.
 //
-// Such a turn is recognised before the receipt and the judgment and taken up on the turn ledger as turnPlaceholder.
+// Such a turn is recognised before the receipt and the judgment and taken up on the turn ledger as turns.Placeholder.
 // Its Agent is sent at most placeholderResumeMost (2) resume messages per streak of consecutive placeholder turns
 // (session.send_once with a deterministic id of the turn, or the guarded resumeAllowed + resumeAndSend path when
 // stopped). Transient delivery failures or busy/unsettled siblings defer without consuming the resume budget;
@@ -42,21 +44,6 @@ var placeholderResumeMost = 2
 // placeholderSendFailMost bounds consecutive transient send failures for one placeholder turn before escalating so a
 // persistently unreachable node does not retry silently forever without waking the supervisor.
 var placeholderSendFailMost = 2
-
-// placeholderStreak is kept on the latest turn: how many consecutive placeholder turns its session ended, how many
-// resumes were consumed in the streak, since when, and whether the supervisor was told that recovery did not help.
-type placeholderStreak struct {
-	Since       time.Time `json:"since"`
-	Count       int       `json:"count"`
-	Resumes     int       `json:"resumes"`
-	Exhausted   bool      `json:"exhausted,omitempty"`
-	Unresumable bool      `json:"unresumable,omitempty"`
-}
-
-// placeholderFailKey keys consecutive transient send failures for one exact placeholder turn.
-type placeholderFailKey struct {
-	Todo, Machine, Session, Key string
-}
 
 type placeholderOutcome struct{ kind uint8 }
 
@@ -110,8 +97,8 @@ func placeholderTurn(t Todo, last proto.Session, items []proto.Item, text string
 	if schedule.CutOff(text) {
 		return false
 	}
-	if nativeLoopStart(items).NativeLoopID != "" {
-		return false // a scheduled check's quiet result has its own streak (supervise_loop_noop.go)
+	if schedulewatch.NativeLoopStart(items).NativeLoopID != "" {
+		return false // a scheduled check's quiet result has its own streak (turns/loop_noop.go)
 	}
 	if _, source := taskTurnSource(t, items); source != "" {
 		return false // side conversations, peer messages and meetings never trigger task recovery
@@ -128,20 +115,6 @@ func placeholderTurn(t Todo, last proto.Session, items []proto.Item, text string
 
 // nextPlaceholderStreak computes the prospective streak for a new placeholder turn ending at end on row, continuing
 // prev when prev is the same session's previous placeholder turn of the same opening of task t.
-func nextPlaceholderStreak(t Todo, prev taskTurn, row proto.Session, end time.Time) *placeholderStreak {
-	next := &placeholderStreak{Since: end, Count: 1}
-	old := prev.Placeholder
-	if old != nil && prev.State == turnPlaceholder && prev.Machine == row.MachineID && prev.Session == row.SessionID &&
-		(t.ReopenedAt == nil || !old.Since.Before(*t.ReopenedAt)) {
-		next.Since = old.Since
-		next.Count = old.Count + 1
-		next.Resumes = old.Resumes
-		next.Exhausted = old.Exhausted
-		next.Unresumable = old.Unresumable
-	}
-	return next
-}
-
 // placeholderResumeID is the deterministic send-once id for attempt of turn key on machine/session.
 func placeholderResumeID(todo, machine, session, key string, attempt int) string {
 	sum := sha256.Sum256([]byte(todo + "\x00" + machine + "\x00" + session + "\x00" + key + "\x00" + strconv.Itoa(attempt)))
@@ -150,82 +123,11 @@ func placeholderResumeID(todo, machine, session, key string, attempt int) string
 
 // clearPlaceholderState drops in-memory transient send-failure counts for todo and invalidates any persisted
 // placeholder-only streak on its turn ledger. When removeEntry is true (task closed, cancelled, accepted or deleted),
-// a turnPlaceholder entry is removed from the ledger; when false (task reopened or starting a new round), a
-// turnPlaceholder entry is demoted to turnBefore with its streak cleared so the old turn is neither resumed nor
+// a turns.Placeholder entry is removed from the ledger; when false (task reopened or starting a new round), a
+// turns.Placeholder entry is demoted to turns.Before with its streak cleared so the old turn is neither resumed nor
 // counted toward a new streak.
-func (s *Service) clearPlaceholderState(ctx context.Context, todo string, removeEntry bool) {
-	if todo == "" {
-		return
-	}
-	b := &s.tasks.turns
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for k := range b.placeholderFails {
-		if k.Todo == todo {
-			delete(b.placeholderFails, k)
-		}
-	}
-	if !s.turnsReadLocked(ctx) {
-		return
-	}
-	e, ok := b.doc.Turns[todo]
-	if !ok || (e.State != turnPlaceholder && e.Placeholder == nil) {
-		return
-	}
-	if removeEntry {
-		delete(b.doc.Turns, todo)
-		b.proofs.ClearClosed(e.Machine, e.Session)
-	} else {
-		e.State = turnBefore
-		e.Placeholder = nil
-		e.Signal = nil
-		b.doc.Turns[todo] = e
-	}
-	s.saveTurnsLocked(ctx)
-}
-
 // commitPlaceholderTurn records a placeholder turn and its streak on the turn ledger atomically under b.mu.
 // If this exact turn was already taken up concurrently, it returns the existing entry with again=true.
-func (s *Service) commitPlaceholderTurn(ctx context.Context, t Todo, last proto.Session, items []proto.Item, end turnClose, since time.Time, streak *placeholderStreak) (e taskTurn, again bool) {
-	fresh := taskTurn{
-		Machine: last.MachineID,
-		Session: last.SessionID,
-		Key:     end.Key,
-		Open:    turnOpen(items),
-		Rev:     last.Rev,
-		Seen:    last.UpdatedAt.UTC(),
-		State:   turnPlaceholder,
-		Work:    since.UTC(),
-		At:      time.Now().UTC(),
-		Placeholder: &placeholderStreak{
-			Since:       streak.Since,
-			Count:       streak.Count,
-			Resumes:     streak.Resumes,
-			Exhausted:   streak.Exhausted,
-			Unresumable: streak.Unresumable,
-		},
-	}
-	b := &s.tasks.turns
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.turnsLocked(ctx) {
-		return fresh, false
-	}
-	if cur, ok := b.doc.Turns[t.ID]; ok && cur.State != turnBefore && (cur.of(last, end) || cur.sameUnnamed(last, items, end)) {
-		return cur, true
-	}
-	s.projectReviewTurn(ctx, t, last, end, turnPlaceholder)
-	b.doc.Turns[t.ID] = fresh
-	delete(b.tries, t.ID)
-	for k := range b.placeholderFails {
-		if k.Todo == t.ID {
-			delete(b.placeholderFails, k)
-		}
-	}
-	s.saveTurnsLocked(ctx)
-	return fresh, false
-}
-
 // placeholderTargetState freshly verifies that every non-superseded active agent of task t is settled and returns
 // the current row of target (last). Any working, needs_you, starting, queued or unreachable peer/target defers
 // recovery without consuming the resume budget.
@@ -270,21 +172,17 @@ func (s *Service) placeholderTargetState(ctx context.Context, t Todo, last proto
 // placeholderTurnEnded handles a placeholder-only turn of supervised task t (placeholderTurn already returned true).
 // It resumes the agent up to placeholderResumeMost times per consecutive streak, or wakes the supervisor once with
 // sigInterrupted when the budget is spent or recovery cannot proceed.
-func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.Session, items []proto.Item, end turnClose, since time.Time) placeholderOutcome {
+func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.Session, items []proto.Item, end turns.TurnClose, since time.Time) placeholderOutcome {
 	if s.reporterStopped(ctx, t.Origin) {
 		return placeholderFallthrough // /stop silenced reporting for this conversation: do not auto-resume
 	}
 
-	b := &s.tasks.turns
-	b.mu.Lock()
-	if !s.turnsLocked(ctx) {
-		b.mu.Unlock()
+	cur, streak, taken, loaded := s.tasks.turns.CheckPlaceholder(ctx, t.ID, t.ReopenedAt, last, items, end)
+	if !loaded {
 		return placeholderFallthrough
 	}
-	cur, hasCur := b.doc.Turns[t.ID]
-	if hasCur && cur.State != turnBefore && (cur.of(last, end) || cur.sameUnnamed(last, items, end)) {
-		b.mu.Unlock()
-		if cur.State != turnPlaceholder || cur.Placeholder == nil {
+	if taken {
+		if cur.State != turns.Placeholder || cur.Placeholder == nil {
 			return placeholderTaken // taken up before as another state: that handling stands
 		}
 		if cur.Placeholder.Exhausted {
@@ -292,13 +190,12 @@ func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.S
 		}
 		return placeholderTaken // already resumed or escalated for this exact turn
 	}
-	streak := nextPlaceholderStreak(t, cur, last, end.At)
-	b.mu.Unlock()
 
 	if streak.Exhausted || streak.Resumes >= placeholderResumeMost {
 		streak.Exhausted = true
-		saved, again := s.commitPlaceholderTurn(ctx, t, last, items, end, since, streak)
-		if again && (saved.State != turnPlaceholder || saved.Placeholder == nil) {
+		project := func(end turns.TurnClose, state string) { s.projectReviewTurn(ctx, t, last, end, state) }
+		saved, again := s.tasks.turns.CommitPlaceholder(ctx, t.ID, last, items, end, since, streak, project)
+		if again && (saved.State != turns.Placeholder || saved.Placeholder == nil) {
 			return placeholderTaken
 		}
 		s.placeholderStall(ctx, t, saved, false)
@@ -330,7 +227,8 @@ func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.S
 	case placeholderSendOK:
 		streak.Resumes = attempt
 		streak.Exhausted = false
-		s.commitPlaceholderTurn(ctx, current, target, items, end, since, streak)
+		project := func(end turns.TurnClose, state string) { s.projectReviewTurn(ctx, current, target, end, state) }
+		s.tasks.turns.CommitPlaceholder(ctx, current.ID, target, items, end, since, streak, project)
 		s.logf("task %s: its agent %s/%s ended a turn with only a placeholder: resumed (%d/%d)",
 			current.ID, target.MachineID, short(target.SessionID), attempt, placeholderResumeMost)
 		return placeholderTaken
@@ -341,9 +239,10 @@ func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.S
 		streak.Resumes = attempt
 		streak.Exhausted = true
 		streak.Unresumable = true
-		saved, again := s.commitPlaceholderTurn(ctx, current, target, items, end, since, streak)
+		project := func(end turns.TurnClose, state string) { s.projectReviewTurn(ctx, current, target, end, state) }
+		saved, again := s.tasks.turns.CommitPlaceholder(ctx, current.ID, target, items, end, since, streak, project)
 		s.logf("task %s: placeholder resume refused for %s/%s: %v", current.ID, target.MachineID, short(target.SessionID), err)
-		if !again || (saved.State == turnPlaceholder && saved.Placeholder != nil) {
+		if !again || (saved.State == turns.Placeholder && saved.Placeholder != nil) {
 			s.placeholderStall(ctx, current, saved, true)
 		}
 		return placeholderTaken
@@ -351,14 +250,7 @@ func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.S
 	default: // placeholderSendTransient
 		// Do not swallow the resume budget on a transient non-sent delivery failure; bound retries so a
 		// persistently unreachable node still converges to supervisor escalation.
-		failKey := placeholderFailKey{Todo: current.ID, Machine: target.MachineID, Session: target.SessionID, Key: end.Key}
-		b.mu.Lock()
-		if b.placeholderFails == nil {
-			b.placeholderFails = map[placeholderFailKey]int{}
-		}
-		b.placeholderFails[failKey]++
-		fails := b.placeholderFails[failKey]
-		b.mu.Unlock()
+		fails := s.tasks.turns.CountPlaceholderFailure(current.ID, target.MachineID, target.SessionID, end.Key)
 		s.logf("task %s: transient failure resuming placeholder turn of %s/%s (%d/%d): %v",
 			current.ID, target.MachineID, short(target.SessionID), fails, placeholderSendFailMost, err)
 		if fails < placeholderSendFailMost {
@@ -366,8 +258,9 @@ func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.S
 		}
 		streak.Exhausted = true
 		streak.Unresumable = true
-		saved, again := s.commitPlaceholderTurn(ctx, current, target, items, end, since, streak)
-		if !again || (saved.State == turnPlaceholder && saved.Placeholder != nil) {
+		project := func(end turns.TurnClose, state string) { s.projectReviewTurn(ctx, current, target, end, state) }
+		saved, again := s.tasks.turns.CommitPlaceholder(ctx, current.ID, target, items, end, since, streak, project)
+		if !again || (saved.State == turns.Placeholder && saved.Placeholder != nil) {
 			s.placeholderStall(ctx, current, saved, true)
 		}
 		return placeholderTaken
@@ -443,7 +336,7 @@ func (s *Service) resumeStoppedPlaceholderTarget(ctx context.Context, t Todo, ta
 
 // placeholderStall emits a one-time sigInterrupted signal to the supervisor once the streak's automatic resumes
 // are exhausted or recovery could not proceed.
-func (s *Service) placeholderStall(ctx context.Context, t Todo, e taskTurn, unresumable bool) {
+func (s *Service) placeholderStall(ctx context.Context, t Todo, e turns.TaskTurn, unresumable bool) {
 	turns := 1
 	if e.Placeholder != nil && e.Placeholder.Count > 0 {
 		turns = e.Placeholder.Count

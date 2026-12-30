@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -189,7 +190,7 @@ func TestAssignedLeadLosingRuntimePolicyKeepsSignalsAwayFromMain(t *testing.T) {
 	requireSupervisionOK(t, err)
 	// Represents a lead whose runtime capabilities changed after an accepted assignment.
 	requireSupervisionOK(t, s.superviseTodo(t.Context(), task.ID, "lead1", nil, 0, "plan"))
-	for _, kind := range []string{sigEstimateDue, sigReport, sigIdle, sigReview, sigUndecidable, sigAllStopped, sigOrphaned, sigFailed, sigStarted, sigAsk} {
+	for _, kind := range []string{sigEstimateDue, sigReport, sigIdle, supervisequeue.SigReview, sigUndecidable, sigAllStopped, sigOrphaned, sigFailed, sigStarted, sigAsk} {
 		g := superviseSignal{Todo: task.ID, Kind: kind, To: "lead1"}
 		if got := s.digestTarget(t.Context(), cfg, g); got != "" {
 			t.Errorf("%s incompatible runtime target: %s", kind, got)

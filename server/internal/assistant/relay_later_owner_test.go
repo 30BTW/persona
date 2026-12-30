@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -800,7 +801,7 @@ func TestMainBackgroundHoldsTurnExemptsTodoDeliveryOutbox(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "round-1", Detail: "routine review"}
+	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "round-1", Detail: "routine review"}
 	if g.waitsOnDecision() {
 		t.Fatal("test signal must be non-urgent so only TodoDeliveryID exempts it from holdMainBackground")
 	}

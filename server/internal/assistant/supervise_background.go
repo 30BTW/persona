@@ -200,7 +200,7 @@ func (s *Service) rememberLegacyBackground(conversation string, list []supervise
 
 // followUpWords tells the caller who follows a newly handed-out task: the caller when it supervises the task itself
 func (s *Service) followUpWords(ctx context.Context, self, supervisor, task string) string {
-	if s.independentFollowup(s.settings(ctx), superviseSignal{Todo: task, Kind: sigReview}) {
+	if s.independentFollowup(s.settings(ctx), superviseSignal{Todo: task, Kind: supervisequeue.SigReview}) {
 		return "the background supervisor reviews this task and Main receives escalations"
 	}
 	if supervisor != "" && supervisor != self {

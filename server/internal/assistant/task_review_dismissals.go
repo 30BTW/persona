@@ -15,7 +15,7 @@ import (
 )
 
 func newDismissals(s *Service) *acceptance.Dismissals {
-	return acceptance.NewDismissals(acceptanceHost{s}.Settings, &s.tasks.turns.judging, s.logf)
+	return acceptance.NewDismissals(acceptanceHost{s}.Settings, &s.tasks.judging, s.logf)
 }
 
 // currentDecisionReview names the latest review while it waits for the owner, not the separately generated acceptance

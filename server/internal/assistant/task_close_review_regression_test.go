@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -38,11 +39,11 @@ func TestTaskReworkWaitsForOwnerBeforeIndependentReviewRound(t *testing.T) {
 	nodeListed(s, f, row)
 	end, _ := turnEndOf(items)
 	work := time.Now()
-	s.takeTurn(ctx, current, row, items, end, true, work, turnDone)
+	s.tasks.turns.Take(ctx, current.ID, current.ReopenedAt, row, items, end, true, work, turns.Done, "", "", nil)
 	feed := feedKinds(s, todo.Origin)
-	s.applyTaskDone(ctx, current, work, true, taskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Rework checked"}, nil)
+	s.applyTaskDone(ctx, current, work, true, turns.TaskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Rework checked"}, nil)
 	sweeps(t, s, todo.ID, turnJudgeTries+2)
-	if e, _ := s.turnOf(ctx, todo.ID); e.deferredAction() == nil || e.Judged.Check.Verdict != verdictDone || e.Signal != nil {
+	if e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); e.DeferredAction() == nil || e.Judged.Check.Verdict != verdictDone || e.Signal != nil {
 		t.Fatalf("recent owner input did not hold the checked rework result: %+v", e.Judged)
 	}
 	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != reviewRework ||
@@ -75,7 +76,7 @@ func TestClosedTaskJudgmentIsDroppedBeforeOwnerActivityHold(t *testing.T) {
 				nodeListed(s, f, row)
 				end, _ := turnEndOf(items)
 				work := todo.CreatedAt.Add(time.Millisecond)
-				s.takeTurn(ctx, todo, row, items, end, true, work, turnDone)
+				s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, row, items, end, true, work, turns.Done, "", "", nil)
 				if ok, err := s.reviewDoneTodo(ctx, todo.ID, "Closed before the judgment returned", verdict == reviewAccepted); err != nil || !ok {
 					t.Fatalf("close: %v %v", ok, err)
 				}
@@ -87,8 +88,8 @@ func TestClosedTaskJudgmentIsDroppedBeforeOwnerActivityHold(t *testing.T) {
 				}
 
 				// The judge still holds its open copy; that old work must be dropped, not deferred for a new retry.
-				s.applyTaskDone(ctx, todo, work, true, taskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Late result"}, nil)
-				if e, ok := s.turnOf(ctx, todo.ID); !ok || e.Judged == nil || e.Judged.Skip != "done" {
+				s.applyTaskDone(ctx, todo, work, true, turns.TaskDoneCheck{Verdict: verdictDone, WouldClose: true, Reason: "Late result"}, nil)
+				if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Judged == nil || e.Judged.Skip != "done" {
 					t.Fatalf("owner activity kept a closed task's old judgment retryable: %+v", e)
 				}
 				now := todoNow(s, todo.ID)
@@ -121,7 +122,7 @@ func TestTaskJudgmentActivityHoldDoesNotBlockStartRemedy(t *testing.T) {
 				t.Fatal("a start without a linked Agent inherited another task's activity")
 			}
 			s.watchTurn(ctx, failed, nil)
-			if e, ok := s.turnOf(ctx, failed.ID); ok {
+			if e, ok, _ := s.tasks.turns.Lookup(ctx, failed.ID); ok {
 				t.Fatalf("a start without an Agent entered completion recovery: %+v", e)
 			}
 			if _, _, _, r, err := s.remedyTool(ctx, "conv1", failed.ID); err != nil || r.State != remedying {
@@ -155,7 +156,7 @@ func TestTaskJudgmentActivityHoldDoesNotBlockStartRemedy(t *testing.T) {
 			if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State == reviewPending {
 				t.Fatalf("failed-start finalization changed the active task: %+v", now)
 			}
-			if e, _ := s.turnOf(ctx, todo.ID); e.deferredAction() == nil || e.Signal != nil {
+			if e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); e.DeferredAction() == nil || e.Signal != nil {
 				t.Fatalf("the active task's held result was consumed: %+v", e.Judged)
 			}
 			f.mu.Lock()
@@ -177,7 +178,7 @@ func TestLegacyTaskReportsWithoutWaitingForAViewer(t *testing.T) {
 	todo = todoNow(s, todo.ID)
 	setTaskViewer(t, s, "box", "s1", true)
 	e := takeReportingTurn(t, s, f, todo, "legacy-result", 10)
-	s.applyTaskDone(ctx, todo, e.Work, true, taskDoneCheck{Verdict: verdictDone, Reason: resultFixtureText}, nil)
+	s.applyTaskDone(ctx, todo, e.Work, true, turns.TaskDoneCheck{Verdict: verdictDone, Reason: resultFixtureText}, nil)
 	current := todoNow(s, todo.ID)
 	if current.DoneAt != nil || current.Supervision == nil || current.Supervision.State != reviewPending {
 		t.Fatalf("a viewer held the legacy task's review: %+v", current)

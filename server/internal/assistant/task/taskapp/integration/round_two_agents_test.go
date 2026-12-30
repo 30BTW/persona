@@ -594,6 +594,12 @@ func TestARoundIsJudgedOnlyByWorkFromThatRoundKnownSequences(t *testing.T) {
 		{"abBibk", "the first agent is no agent of the next round: the second one, alone, is held open (found by the property below)"},
 		{"abBibj", "the same, heard, with the second agent left open: told"},
 		{"abBibkbB", "and the second agent's own end after it is judged"},
+		// #43445: the first agent's interruption belongs to the previous round. The second agent starts the next
+		// round and its native end is settled without hearing it; the old interruption must not be told again.
+		{"abaiBqibrk", "the first agent was interrupted before the second agent's new round: its old native end is not this round's last word"},
+		{"abaiBqibxk", "the same shape replayed after a manager restart, from the rapid fail sample"},
+		{"abaiBqibrkbB", "the old abort is looked at, and the second agent's own end in its new round is still judged"},
+		{"abaiBqibrj", "the second agent's own interrupt is heard and told once after the old abort is skipped"},
 		{"ai", "the first agent itself is interrupted in the next round"},
 		{"aibB", "and the second agent finishes it"},
 		{"aibkx", "a restart after both interruptions does not repeat either message"},
@@ -615,6 +621,81 @@ func TestARoundIsJudgedOnlyByWorkFromThatRoundKnownSequences(t *testing.T) {
 				if err := playRounds(t, judge, tc.ops, machine, 0, strings.ContainsRune(tc.ops, roundOpRestart)); err != nil {
 					t.Fatalf("%s: %v", tc.what, err)
 				}
+			})
+		}
+	}
+}
+
+// The second agent's runtime dies while no manager runs and leaves no end of its turn, so the next manager finds no
+// interruption within the round to put before the first agent's, which is from the round before: that one is not told
+// for the new round (#43445), also when a rework had the sweep keep it as seen (abBir), and what the second agent does
+// next is told or judged as ever.
+func TestAnEarlierInterruptionIsNotToldWhenTheRoundsAgentDiedUnheard(t *testing.T) {
+	if os.Getenv(dbtest.Env) == "" {
+		t.Skip(dbtest.Env + " not set")
+	}
+	roundTimings(t)
+	judge := newRoundJudge(t)
+	for _, tc := range []struct {
+		before, machine string
+		skew            time.Duration // the first agent's row is to be the later one
+	}{{"abiB", "box", 0}, {"abiB", "box2", 0}, {"abBir", "box2", time.Hour}} {
+		for _, clean := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%s/clean=%v", tc.before, tc.machine, clean), func(t *testing.T) {
+				now := time.Now()
+				synctest.Test(t, func(t *testing.T) {
+					time.Sleep(time.Until(now)) // sleep-ok: the database's own clock is the real one
+					w := newRoundWorld(t, judge, openIsolatedManagerDB(t), tc.machine, tc.skew)
+					defer func() { w.end() }()
+					for _, op := range tc.before + "b" {
+						switch op {
+						case roundOpStartFirst:
+							w.starts(0)
+						case roundOpStartSecond:
+							w.starts(1)
+						case roundOpCutFirst:
+							w.ends(0, false, false, true)
+						case roundOpEndSecond:
+							w.ends(1, true, false, true)
+						case roundOpRework:
+							if _, err := runToolOn(t, w.s, "server", "main0001", "task_review", map[string]any{
+								"todo_id": w.todoID, "verdict": "rework", "note": "Please cover the edge cases",
+							}); err != nil {
+								t.Fatal(err)
+							}
+						}
+						w.spend(roundStep)
+						w.sweeps()
+					}
+					judged := judge.calls.Load()
+					w.end()
+					w.tick(1, proto.StatusIdle, proto.StateIdle)
+					a := w.agents[1]
+					a.row = stoppedRow(a.machine, a.row.SessionID, a.row.Title, "codex", false, "", a.at, a.row.Rev)
+					w.publish()
+					w.manager()
+					w.publish()
+					w.runs()
+					w.spend(roundStep)
+					w.sweeps()
+					w.sweeps()
+					if told := w.toldInterrupted(); told != "" {
+						t.Fatalf("the supervisor was told of an interruption from the round before: %q", told)
+					}
+					if cur := readStaleTodo(t, w.s, w.todoID); judge.calls.Load() != judged || cur.Supervision == nil || cur.Supervision.ResumedAt == nil {
+						t.Fatal("the round of the agent that died was judged or closed")
+					}
+					w.starts(1)
+					w.spend(roundStep)
+					w.sweeps()
+					w.ends(1, clean, false, true)
+					w.spend(roundStep)
+					w.sweeps()
+					told, more := w.toldInterrupted(), judge.calls.Load()-judged
+					if clean && (told != "" || more != 1) || !clean && (told != "b" || more != 0) {
+						t.Fatalf("after its next turn (clean %v) the supervisor was told of interruptions %q and %d round(s) were judged", clean, told, more)
+					}
+				})
 			})
 		}
 	}

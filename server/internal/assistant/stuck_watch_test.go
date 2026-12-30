@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"sync"
 	"testing"
@@ -545,7 +546,7 @@ func r3Deadline(t *testing.T, mode string) (*Service, Todo, time.Time) {
 		mustDo(t, err)
 		fresh := roundAgentOn(t, s, todo.ID, longAgent)
 		f.setSessions("box", proto.Session{SessionID: fresh, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: t0})
-		s.taskWorking(t.Context(), "box", fresh, startRow{})
+		s.taskWorking(t.Context(), "box", fresh, turns.StartRow{})
 		waitFor(t, "replacement start to settle", func() bool { return !s.tasks.starts.TaskStartOnWay(todo.ID) })
 	} else {
 		s.todos.mu.Lock()

@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol/waitcheck"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
@@ -225,7 +226,7 @@ func TestWaitUntilDialogRetryKeepsOriginalWake(t *testing.T) {
 					v.State = reviewPending
 					return true
 				})
-				if !s.interceptAgentWaitReview(superviseSignal{Todo: task.ID, Kind: sigReview}) {
+				if !s.interceptAgentWaitReview(superviseSignal{Todo: task.ID, Kind: supervisequeue.SigReview}) {
 					t.Fatal("provider wake not intercepted")
 				}
 			} else {

@@ -626,7 +626,7 @@ func (s *Service) recordBriefCompletion(ctx context.Context, t Todo, source stri
 	}
 	now = cmp.Or(now, time.Now().UTC())
 	var skip bool
-	if roundID, start, skip = roundbind.BriefCompletionRoundLazy(roundID, start, prevAt, source, t.Supervision.ResumedAt, func() bool { _, u := unconfirmedStart(ctx, s, t.ID, "", false, false); return u }, now); skip || brief.CompletionFor(roundID, t.ID) != nil {
+	if roundID, start, skip = roundbind.BriefCompletionRoundLazy(roundID, start, prevAt, source, t.Supervision.ResumedAt, func() bool { _, u := s.tasks.turns.Unconfirmed(ctx, t.ID); return u }, now); skip || brief.CompletionFor(roundID, t.ID) != nil {
 		return
 	}
 	actual := max(1, int((now.Sub(start)+time.Minute-1)/time.Minute)) // sub-minute work and an equal timestamp both remain a real, nonzero sample

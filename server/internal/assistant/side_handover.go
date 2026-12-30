@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -320,12 +321,12 @@ func (s *Service) handOverReview(ctx context.Context, t Todo, side, to string, n
 	s.signalHandedOverReview(t.ID, to, reviewKey(t.Supervision), detail)
 }
 
-// signalHandedOverReview emits a handed-over sigReview scoped to recipient to.
+// signalHandedOverReview emits a handed-over supervisequeue.SigReview scoped to recipient to.
 // Setting Recipient preserves the previous supervisor's deduplication receipt while giving to its own fingerprint and
 // ensuring digestEntry verifies that to still supervises the task; clearing any matching early sent entry lets a
 // same-key handover (such as an external-PR wake or same-microsecond update) pass admission.
 func (s *Service) signalHandedOverReview(todoID, to, key, detail string) {
-	g := superviseSignal{Todo: todoID, Kind: sigReview, Key: key, Recipient: to, Detail: detail}
+	g := superviseSignal{Todo: todoID, Kind: supervisequeue.SigReview, Key: key, Recipient: to, Detail: detail}
 	s.supervise.mu.Lock()
 	s.supervise.forgetToldLocked(g)
 	s.supervise.mu.Unlock()

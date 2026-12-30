@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -176,7 +177,7 @@ func TestPersonWaitWithBackgroundGetsItsReceipt(t *testing.T) {
 func TestNeedsUserTurnKeepsTheOpenDecision(t *testing.T) {
 	s, _, todo, _, _ := setupNeedsUserTaskWithLark(t, nil)
 	holdDigest(s)
-	s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictNeedsUser, Reason: "The owner still needs to decide."}, nil)
+	s.superviseJudged(t.Context(), todo, time.Now(), turns.TaskDoneCheck{Verdict: turns.VerdictNeedsUser, Reason: "The owner still needs to decide."}, nil)
 	current := todoNow(s, todo.ID)
 	if current.Supervision.State != reviewNeedsUser || current.Supervision.Waits != nil || listedAsk(t, s, todo.ID) == nil {
 		t.Fatal("the owner decision was replaced by a new wait")
@@ -193,7 +194,7 @@ func TestNeedsUserTurnKeepsTheOpenDecision(t *testing.T) {
 func TestTurnThatRaisedTheDecisionIsNoNews(t *testing.T) {
 	s, f, todo, _, _ := setupNeedsUserTaskWithLark(t, nil)
 	before := len(f.notices())
-	s.needsUserAgentTurn(context.Background(), todo, taskDoneCheck{Verdict: verdictNotDone, Reason: "The raising turn, judged again."}, nil)
+	s.needsUserAgentTurn(context.Background(), todo, turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "The raising turn, judged again."}, nil)
 	f.judge = `{"verdict":"not_done","reason":"A later turn found another route."}`
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "Found another route.", 0)

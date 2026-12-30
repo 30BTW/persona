@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -481,7 +482,7 @@ func TestBriefOfAssistantInitiatedWork(t *testing.T) {
 	f.setItems(proto.Item{ID: "m1", Seq: 1, TS: asked, Role: "user", Kind: proto.KindText, Text: "what is on my calendar today?"},
 		proto.Item{ID: "a1", Seq: 2, TS: asked.Add(time.Minute), Role: "assistant", Kind: proto.KindText, Text: "Two meetings."},
 		proto.Item{ID: "m2", Seq: 3, TS: asked.Add(time.Hour), Role: "user", Kind: proto.KindText,
-			Text: prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{{ID: "todo_1", Title: "deploy", Kind: sigReview}}})})
+			Text: prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{{ID: "todo_1", Title: "deploy", Kind: supervisequeue.SigReview}}})})
 	if got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"started_why": "the deploy task left its issue open"})); isErr {
 		t.Fatal(got)
 	}
@@ -753,7 +754,7 @@ func TestGoldenSuperviseBrief(t *testing.T) {
 	golden(t, "supervise.brief", prompts.RenderSupervise(prompts.Supervise{Overdue: true, Entries: []prompts.SuperviseEntry{
 		{ID: "todo_1", Title: "接手登录修复", Kind: sigOverdue, Minutes: 1500, DoneWhen: []string{"PR 合并到 main"},
 			Asked: "登录页横屏会崩，周五前修好", AskedAt: "2026-11-03", Dropped: []string{"横屏有测试覆盖"}},
-		{ID: "todo_2", Title: "清理旧日志", Kind: sigReview, DoneWhen: []string{"旧日志已删除"}, Started: briefs.ByAssistant, StartedWhy: "部署任务留下的尾巴"},
+		{ID: "todo_2", Title: "清理旧日志", Kind: supervisequeue.SigReview, DoneWhen: []string{"旧日志已删除"}, Started: briefs.ByAssistant, StartedWhy: "部署任务留下的尾巴"},
 	}}))
 }
 

@@ -4,10 +4,12 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -17,7 +19,7 @@ func (s *Service) agyRelayText(ctx context.Context, machine, to string, msg rela
 }
 
 func TestAgyUnlinkedRelayUsesFinalRecipientAndCurrentInventory(t *testing.T) {
-	for _, kind := range []string{sigUnjudged, sigNeedsUserExternalInfo} {
+	for _, kind := range []string{supervisequeue.SigUnjudged, sigNeedsUserExternalInfo} {
 		t.Run(kind, func(t *testing.T) {
 			s, f, todo, pane := unlinkedPaneFixture(t, "en")
 			ctx := context.Background()
@@ -30,14 +32,14 @@ func TestAgyUnlinkedRelayUsesFinalRecipientAndCurrentInventory(t *testing.T) {
 				SourceInstanceID: "agy", Cwd: pane.Cwd, UpdatedAt: time.Now()}
 			f.setSessions("box", pane, candidate)
 			check, err := s.judgeTaskDone(ctx, todo)
-			if err != nil || check.reasonKey != testUnlinkedReason {
+			if err != nil || check.ReasonKey != testUnlinkedReason {
 				t.Fatalf("judge: %+v, %v", check, err)
 			}
 			if kind == sigNeedsUserExternalInfo {
 				todo.Supervision = todo.Supervision.clone()
 				todo.Supervision.State = reviewNeedsUser
 				pane.MachineID = "box"
-				s.takeTurn(ctx, todo, pane, nil, turnClose{}, false, todo.CreatedAt, turnDone)
+				s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, pane, nil, turns.TurnClose{}, false, todo.CreatedAt, turns.Done, "", "", nil)
 			}
 			putTodo(s, todo)
 			s.superviseJudged(ctx, todo, todo.CreatedAt, check, nil)
@@ -124,7 +126,7 @@ func TestAgyUnlinkedTaskLeaderReceivesOnlyShortReason(t *testing.T) {
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Agent: "claude", Status: proto.StatusIdle}, pane, candidate)
 	f.setItems(proto.Item{ID: "agy#0", Role: "system", Kind: proto.KindNotice})
 	check, err := s.judgeTaskDone(ctx, worker)
-	if err != nil || check.reasonKey != testUnlinkedReason {
+	if err != nil || check.ReasonKey != testUnlinkedReason {
 		t.Fatalf("expected an unlinked pane: %+v, %v", check, err)
 	}
 	s.superviseJudged(ctx, worker, time.Now(), check, nil)

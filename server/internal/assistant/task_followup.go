@@ -68,7 +68,7 @@ func (s *Service) noteSupervisorDirective(ctx context.Context, self, mid, sid st
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	agent := supervisequeue.ScopedTurnAgent(len(t.Agents), s.canonical(mid), sid)
-	s.recordTurnDirective(ctx, t.ID, agent, sentAt)
+	s.tasks.turns.RecordDirective(ctx, t.ID, agent, sentAt)
 	if !s.retractSupervisedTurnSignals(ctx, t.ID, supervisequeue.DirectiveRetraction(agent, sentAt)) {
 		s.logf("task %s: could not retire turn signals before supervisor directive; durable forms stay for retry", t.ID)
 	}

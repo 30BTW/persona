@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -74,7 +75,7 @@ func TestReopenedTerminalNeedsUserGoesToTheSupervisor(t *testing.T) {
 			reopened.Supervision = &sup
 			putTodo(s, reopened)
 			work := time.Now().UTC()
-			s.superviseJudged(context.Background(), reopened, work, taskDoneCheck{Verdict: verdictNeedsUser, Reason: "需要你本人操作"}, nil)
+			s.superviseJudged(context.Background(), reopened, work, turns.TaskDoneCheck{Verdict: turns.VerdictNeedsUser, Reason: "需要你本人操作"}, nil)
 			ownerWaitHeldBySupervisor(t, s, f, todo.ID)
 			if st := todoNow(s, todo.ID).Supervision.State; st == terminal {
 				t.Fatalf("reopened %s work kept its terminal state %q", terminal, st)
@@ -142,9 +143,7 @@ func TestOwnerWaitWriteFailureLeavesTurnRecoverable(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the owner-wait write was not attempted")
 	}
-	s.tasks.turns.mu.Lock()
-	turn := s.tasks.turns.doc.Turns[todo.ID]
-	s.tasks.turns.mu.Unlock()
+	turn, _, _ := s.tasks.turns.Lookup(context.Background(), todo.ID)
 	if turn.Judged != nil {
 		t.Error("a failed owner-wait write left the turn finally judged, so recovery would skip it")
 	}
@@ -178,7 +177,7 @@ func TestOwnerWaitSurvivesJudgeFailure(t *testing.T) {
 	todo := onlyTodo(s)
 	work := time.Now().UTC()
 	s.applyTaskDone(context.Background(), todo, work, true,
-		taskDoneCheck{Verdict: verdictNeedsUser, Reason: "Should I proceed with the implementation?"}, errors.New("model unavailable"))
+		turns.TaskDoneCheck{Verdict: turns.VerdictNeedsUser, Reason: "Should I proceed with the implementation?"}, errors.New("model unavailable"))
 	waitFor(t, "the wait despite the judge failure", func() bool { return todoNow(s, todo.ID).Supervision.Waits != nil })
 	ownerWaitHeldBySupervisor(t, s, f, todo.ID)
 }
@@ -197,7 +196,9 @@ func TestOwnerWaitSurvivesAnUnconfiguredJudge(t *testing.T) {
 	check, judgeErr := judgeTaskDoneWith(ctx, s.models().PurposeModel("inbox.judge"), taskDoneInput{
 		Replies: []taskDoneReply{{TaskDoneReply: prompts.TaskDoneReply{Text: "Spec 已完成，下一步由你发起实现。"}}},
 	})
-	failSupervisionIf(t, !ai.IsNotConfigured(judgeErr) || check.Verdict != verdictNeedsUser, "the deterministic owner action was not kept before apply: %+v, %v", check, judgeErr)
+	if !ai.IsNotConfigured(judgeErr) || check.Verdict != turns.VerdictNeedsUser {
+		t.Fatalf("the deterministic owner action was not kept before apply: %+v, %v", check, judgeErr)
+	}
 	work := time.Now().UTC()
 	s.applyTaskDone(ctx, todo, work, true, check, judgeErr)
 	ownerWaitHeldBySupervisor(t, s, f, todo.ID)
@@ -386,7 +387,7 @@ func TestReportedUserWaitFollowUp(t *testing.T) {
 				f.setSessions("box", proto.Session{SessionID: "s1abcdef", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone, State: proto.StateUnread, LastText: text, UpdatedAt: time.Now()})
 				s.taskTurnEnded(ctx, "box", "s1abcdef")
 			}
-			s.taskWorking(ctx, "box", "s1abcdef", startRow{})
+			s.taskWorking(ctx, "box", "s1abcdef", turns.StartRow{})
 			reportAs(t, s, `{"kind":"blocked","phase":"waiting","text":"Choose a version","wait_state":{"waiting_on":"user","wait_target":{"ref":"version"},"reason":"Choose a version"}}`)
 			endTurn("Choose a version")
 			waitFor(t, "initial owner wait", func() bool { return todoNow(s, todo.ID).Supervision.Waits != nil })
@@ -394,7 +395,7 @@ func TestReportedUserWaitFollowUp(t *testing.T) {
 			requireSupervisionOK(t, err)
 			failSupervisionIf(t, todoNow(s, todo.ID).Supervision.Waits == nil, "send alone cleared the wait")
 			// A goal continuation retains the wait at start until the agent reports what changed.
-			s.taskWorking(ctx, "box", "s1abcdef", startRow{GoalTurn: tc.report != ""})
+			s.taskWorking(ctx, "box", "s1abcdef", turns.StartRow{GoalTurn: tc.report != ""})
 			question := tc.name == "pending owner question"
 			if question {
 				_, err = s.toolAskUser(ctx, "server", "conv1", json.RawMessage(`{"todo_id":"`+todo.ID+`","decision_scope":"owner",`+askLaterArgs[1:]))
@@ -409,7 +410,7 @@ func TestReportedUserWaitFollowUp(t *testing.T) {
 			failSupervisionIf(t, cur.Phase != tc.want || (cur.WaitState != nil) != (tc.want == assistantwire.TaskPhaseWaiting) ||
 				tc.want != assistantwire.TaskPhaseWaiting && cur.runtimeBlock != nil, "phase=%s wait=%+v block=%+v", cur.Phase, cur.WaitState, cur.runtimeBlock)
 			if question {
-				s.superviseJudged(ctx, cur, taskWorkingSince(s, todo.ID), taskDoneCheck{Verdict: verdictDone}, nil)
+				s.superviseJudged(ctx, cur, taskWorkingSince(s, todo.ID), turns.TaskDoneCheck{Verdict: verdictDone}, nil)
 			} else if tc.name != "done before judgment" {
 				endTurn("Version A shipped and verified")
 				if tc.want == assistantwire.TaskPhaseWaiting {

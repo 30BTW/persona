@@ -218,10 +218,10 @@ func (s *Service) stopReporting(ctx context.Context, sid, by string) (stopResult
 				continue
 			}
 			// The turn it works on, ending with no output now, was stopped by the owner, not failed by the model service
-			// (silent_turns.go, #10187). Before the interrupt: the turn may end before the call comes back.
-			attempt := s.noteStopped(a.MachineID, a.SessionID, s.taskStretch(t))
+			// (task/quiet, #10187). Before the interrupt: the turn may end before the call comes back.
+			attempt := s.tasks.quiet.NoteStop(a.MachineID, a.SessionID, s.taskStretch(t))
 			if err := s.call(ctx, a.MachineID, "session.interrupt", map[string]any{"session_id": a.SessionID}, nil); err != nil {
-				s.forgetStopAttempt(a.MachineID, a.SessionID, attempt)
+				s.tasks.quiet.ForgetAttempt(a.MachineID, a.SessionID, attempt)
 				s.logf("stop %s: task %s: agent %s: %v", short(sid), t.ID, short(a.SessionID), err)
 				continue
 			}
@@ -382,7 +382,7 @@ func pickSupervision(m relayMsg, ids map[string]bool, known []Todo, exact *super
 			}
 		}
 	} else if exact != nil {
-		legacy := exact.Kind == sigUnjudged && legacyStartUnknownMessage(m.Text, exact.Todo) ||
+		legacy := exact.Kind == supervisequeue.SigUnjudged && legacyStartUnknownMessage(m.Text, exact.Todo) ||
 			exact.Kind == sigIdle && legacyIdleMessage(m.Text, exact.Todo)
 		if !structuredPayload && legacy {
 			target = true
@@ -399,7 +399,7 @@ func pickSupervision(m relayMsg, ids map[string]bool, known []Todo, exact *super
 			}
 			for id := range ids {
 				if strings.Contains(m.Text, id) {
-					taken = append(taken, superviseSignal{Todo: id, Kind: sigUnjudged,
+					taken = append(taken, superviseSignal{Todo: id, Kind: supervisequeue.SigUnjudged,
 						Key: "pre-restart-" + at.UTC().Format(time.RFC3339Nano), At: at, Detail: "重启前排队的督办"}) // i18n-ignore: the supervision message is the assistant's prompt
 				}
 			}
@@ -407,7 +407,7 @@ func pickSupervision(m relayMsg, ids map[string]bool, known []Todo, exact *super
 				if other.ID == "" || ids[other.ID] || !strings.Contains(m.Text, other.ID) {
 					continue
 				}
-				remaining = append(remaining, superviseSignal{Todo: other.ID, Kind: sigUnjudged,
+				remaining = append(remaining, superviseSignal{Todo: other.ID, Kind: supervisequeue.SigUnjudged,
 					Key: "pre-restart-" + at.UTC().Format(time.RFC3339Nano), At: at, Detail: "重启前排队的督办"}) // i18n-ignore: the supervision message is the assistant's prompt
 			}
 		}

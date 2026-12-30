@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
@@ -114,7 +115,7 @@ func longTurn(s *Service, f *fakeHub, status, text string) {
 	ctx := context.Background()
 	longRow(f, status, text)
 	if status == proto.StatusWorking {
-		s.taskWorking(ctx, "box", longAgent, startRow{})
+		s.taskWorking(ctx, "box", longAgent, turns.StartRow{})
 	} else {
 		s.taskTurnEnded(ctx, "box", longAgent)
 	}

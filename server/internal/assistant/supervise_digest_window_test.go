@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"strings"
 	"sync"
 	"testing"
@@ -65,7 +66,7 @@ func reviewWaitingTodo(t *testing.T, s *Service) (Todo, superviseSignal) {
 	t.Helper()
 	todo, _ := failingStartTodo(t, s)
 	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })))
-	return todo, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "r1", Detail: "做完了"}
+	return todo, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "r1", Detail: "做完了"}
 }
 
 // A signal its digest has taken is told once, even when the same signal is raised again before that digest marked it

@@ -5,12 +5,14 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -56,7 +58,7 @@ func TestSideConversationAgentStartOwnedAndSignalledThere(t *testing.T) {
 	agentSessionID := todo.Agents[0].SessionID
 	f.setSessions("box", proto.Session{SessionID: agentSessionID, MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-	s.taskWorking(ctx, "box", agentSessionID, startRow{})
+	s.taskWorking(ctx, "box", agentSessionID, turns.StartRow{})
 	f.setSessions("box", proto.Session{SessionID: agentSessionID, MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		Status: proto.StatusDone, State: proto.StateUnread, LastText: "Fixed the timeout and added unit tests.", UpdatedAt: time.Now()})
 	s.taskTurnEnded(ctx, "box", agentSessionID)
@@ -183,7 +185,7 @@ func TestSideConversationSupervisionRoundPushesUserLevelOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		g := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: reviewKey(&v), At: time.Now()}
+		g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), At: time.Now()}
 		msg := relayMsg{From: superviseTool, FromTitle: "督办", Tool: superviseTool, Text: "Review ready", Signals: encodeDigestSignals([]superviseSignal{g}), At: time.Now()}
 		if err := ft.s.deliverRelay(ctx, "mac", "side1", msg); err != nil {
 			t.Fatal(err)
@@ -268,7 +270,7 @@ func TestMainChatShowsSideTaskWithOriginAndCannotReviewIt(t *testing.T) {
 	}
 
 	// SuperviseEntry carries origin conversation id, title, and link.
-	entry, ok := s.digestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: reviewKey(todoNow(s, todo.ID).Supervision)}, "https://hub.example.com")
+	entry, ok := s.digestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: reviewKey(todoNow(s, todo.ID).Supervision)}, "https://hub.example.com")
 	if !ok {
 		t.Fatal("digestEntry returned ok=false")
 	}

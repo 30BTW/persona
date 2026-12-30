@@ -71,6 +71,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
@@ -2007,7 +2008,7 @@ func (s *Service) pendingAgentStart(ctx context.Context, task Todo, m Device, cw
 	current, ok := s.todoNow(task.ID)
 	closed := ok && current.DoneAt != nil
 	if !closed {
-		s.signal(superviseSignal{Todo: task.ID, Kind: sigUnjudged, Key: "start-unknown@" + task.ID, Detail: startUnknownDetail})
+		s.signal(superviseSignal{Todo: task.ID, Kind: supervisequeue.SigUnjudged, Key: "start-unknown@" + task.ID, Detail: startUnknownDetail})
 	}
 	return startfailure.PendingAgentStart(m.Name, cwd, task.ID, note, closed)
 }

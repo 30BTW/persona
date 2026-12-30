@@ -291,7 +291,7 @@ func TestDecisionRefreshGraceDoesNotPushAndFreshReviewAnswers(t *testing.T) {
 func TestDecisionRefreshWaitsForTheAgentsTurn(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	recheckPendingDecision(t, s, f, todo, dropTableDecision())
-	ageDecision(s, todo.ID, 2*decisionRecheckAfter+time.Hour) // it went back a day ago
+	ageDecision(t, s, todo.ID, 2*decisionRecheckAfter+time.Hour) // it went back a day ago
 	back := func(when string, want bool) {
 		t.Helper()
 		s.sweepDecisionDeadlines(time.Now())
@@ -302,9 +302,12 @@ func TestDecisionRefreshWaitsForTheAgentsTurn(t *testing.T) {
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	back("while its Agent works", false)
 	agentTurn(s, f, proto.StatusDone, "The export is ready.", 0)
-	waitFor(t, "the turn's end", func() bool { e, _ := s.turnOf(t.Context(), todo.ID); return time.Since(e.At) < time.Hour })
+	waitFor(t, "the turn's end", func() bool {
+		e, _, _ := s.tasks.turns.Lookup(t.Context(), todo.ID)
+		return time.Since(e.At) < time.Hour
+	})
 	back("as its turn ended", false)
-	ageDecision(s, todo.ID, decisionRecheckAfter)
+	ageDecision(t, s, todo.ID, decisionRecheckAfter)
 	back("a day after its turn", true)
 }
 

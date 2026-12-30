@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -77,7 +78,7 @@ func TestSuperviseReportAgentSendSuppressesLateIdleSameTurn(t *testing.T) {
 			}
 
 			// Late sigIdle for the same turn (work = workStart) arrives after supervisor agent_send.
-			s.superviseJudged(ctx, todoNow(s, todo.ID), workStart, taskDoneCheck{Verdict: verdictNotDone, Reason: "stopped short"}, nil)
+			s.superviseJudged(ctx, todoNow(s, todo.ID), workStart, turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "stopped short"}, nil)
 			s.signal(superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: workStart.UTC().Format(time.RFC3339Nano), Detail: "late same-turn idle"})
 
 			s.superviseTimes = superviseTimings{gather: time.Nanosecond, every: time.Nanosecond, urgent: time.Nanosecond}
@@ -114,7 +115,7 @@ func TestSuperviseReportAgentSendSuppressesLateIdleSameTurn(t *testing.T) {
 
 		simulateSupervisionRestart(t, s)
 		s.superviseTimes = superviseTimings{gather: time.Nanosecond, every: time.Nanosecond, urgent: time.Nanosecond}
-		s.superviseJudged(ctx, todoNow(s, todo.ID), workStart, taskDoneCheck{Verdict: verdictNotDone, Reason: "stopped on question"}, nil)
+		s.superviseJudged(ctx, todoNow(s, todo.ID), workStart, turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "stopped on question"}, nil)
 		s.sendDigest(ctx)
 		if notices := f.noticesTo("conv1"); len(notices) != 1 {
 			t.Fatalf("late sigIdle after delivered sigReport+agent_send re-woke supervisor: %q", notices)
@@ -141,7 +142,7 @@ func TestSuperviseReportAgentSendSuppressesLateIdleSameTurn(t *testing.T) {
 
 		simulateSupervisionRestart(t, s)
 		s.superviseTimes = superviseTimings{gather: time.Nanosecond, every: time.Nanosecond, urgent: time.Nanosecond}
-		s.superviseJudged(ctx, todoNow(s, todo.ID), workStart, taskDoneCheck{Verdict: verdictNotDone, Reason: "blocked on credentials"}, nil)
+		s.superviseJudged(ctx, todoNow(s, todo.ID), workStart, turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "blocked on credentials"}, nil)
 		s.sendDigest(ctx)
 		if notices := f.noticesTo("conv1"); len(notices) != 1 {
 			t.Fatalf("late sigIdle for already-handled report turn re-woke supervisor: %q", notices)
@@ -298,7 +299,7 @@ func TestSuperviseNewReportAfterAgentSendDeliveredNextTurn(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("agent_send: %v", err)
 		}
-		s.superviseJudged(ctx, todoNow(s, todo.ID), turn1Work, taskDoneCheck{Verdict: verdictNotDone, Reason: "late turn 1 idle"}, nil)
+		s.superviseJudged(ctx, todoNow(s, todo.ID), turn1Work, turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "late turn 1 idle"}, nil)
 		s.sendDigest(ctx)
 		if notices := f.noticesTo("conv1"); len(notices) != 1 {
 			t.Fatalf("late turn 1 idle should be suppressed, got %q", notices)

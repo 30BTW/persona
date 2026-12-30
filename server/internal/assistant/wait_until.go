@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/parkwaitguard"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -447,7 +448,7 @@ func (s *Service) cancelAgentWaitOnWork(ctx context.Context, t Todo) {
 // interceptAgentWaitReview turns a provider's ordinary "condition met, supervisor review" signal into a worker wake.
 // The durable outcome is committed before the signal is dropped, so a restart performs the same wake once.
 func (s *Service) interceptAgentWaitReview(g superviseSignal) bool {
-	if g.Kind != sigReview || g.Todo == "" {
+	if g.Kind != supervisequeue.SigReview || g.Todo == "" {
 		return false
 	}
 	t, ok := s.todoNow(g.Todo)
@@ -469,7 +470,7 @@ func (s *Service) interceptAgentWaitReview(g superviseSignal) bool {
 // sweepAgentWaits performs timeout fan-out and retries the exact worker wake without holding the supervision lock
 // across a node RPC. It runs from the existing minute watch, so no model call and no new scheduler is involved.
 func (s *Service) startAgentWaitSweep(ctx context.Context, now time.Time) {
-	if ctx.Err() != nil || s.tasks.turns.judging.Stopped() {
+	if ctx.Err() != nil || s.tasks.judging.Stopped() {
 		return
 	}
 	s.supervise.mu.Lock()
@@ -482,7 +483,7 @@ func (s *Service) startAgentWaitSweep(ctx context.Context, now time.Time) {
 	go func() {
 		defer s.agentWaitWg.Done()
 		defer s.agentWaitSweep.Unlock()
-		s.tasks.turns.judging.RunTimeout(context.WithoutCancel(ctx), "", 5*time.Minute, func(bounded context.Context) { s.sweepAgentWaits(bounded, now) })
+		s.tasks.judging.RunTimeout(context.WithoutCancel(ctx), "", 5*time.Minute, func(bounded context.Context) { s.sweepAgentWaits(bounded, now) })
 	}()
 }
 
@@ -641,7 +642,7 @@ func (s *Service) sweepAgentWaits(ctx context.Context, now time.Time) {
 				}
 			}
 			if outcome == agentWaitOutcomeFailed {
-				s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: "wait-until-failed@" + r.At.UTC().Format(time.RFC3339Nano),
+				s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: "wait-until-failed@" + r.At.UTC().Format(time.RFC3339Nano),
 					Detail: "The Agent-owned condition watch failed repeatedly after " + r.At.UTC().Format(time.RFC3339) + ": " + w.Failure})
 			}
 		}()
@@ -784,7 +785,7 @@ func (s *Service) agentWaitSupervisorFallback(ctx context.Context, id string, at
 			}
 		} else {
 			v.State, v.PendingSince = reviewPending, nil
-			g.Kind, g.Key = sigReview, "wait-until-fallback@"+at.UTC().Format(time.RFC3339Nano)
+			g.Kind, g.Key = supervisequeue.SigReview, "wait-until-fallback@"+at.UTC().Format(time.RFC3339Nano)
 		}
 		return true
 	})

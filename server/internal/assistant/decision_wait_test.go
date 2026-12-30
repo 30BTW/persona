@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -318,12 +319,12 @@ func TestHeldDecisionIsPushedBeforeItsDefaultIsTaken(t *testing.T) {
 }
 
 // ageDecision makes task id's decision by older, as if that time had passed: the sweeps read the clock themselves.
-func ageDecision(s *Service, id string, by time.Duration) {
-	s.tasks.turns.mu.Lock()
-	turn := s.tasks.turns.doc.Turns[id]
-	turn.At, turn.RecoveredEndAt = turn.At.Add(-by), time.Time{}
-	s.tasks.turns.doc.Turns[id] = turn
-	s.tasks.turns.mu.Unlock()
+func ageDecision(t *testing.T, s *Service, id string, by time.Duration) {
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		turn := doc.Turns[id]
+		turn.At, turn.RecoveredEndAt = turn.At.Add(-by), time.Time{}
+		doc.Turns[id] = turn
+	})
 	age := func(times ...*time.Time) {
 		for _, at := range times {
 			if !at.IsZero() {
@@ -428,14 +429,14 @@ func TestUnansweredDecisionReachesTheOwner(t *testing.T) {
 				if rec := answerAsk(s, todo.ID, map[string]string{"option": "直接全量"}); rec.Code != http.StatusOK {
 					rt.Fatalf("hour %d: not answerable: %d %s", h, rec.Code, rec.Body.String())
 				}
-				ageDecision(s, todo.ID, 10*24*time.Hour)
+				ageDecision(t, s, todo.ID, 10*24*time.Hour)
 				s.sweepDecisionDeadlines(time.Now())
 				if _, listed := s.todoAsks(context.Background())[todo.ID]; listed || deadlinePushes(f, todo.ID) != pushes {
 					rt.Fatal("still in Needs you or pushed after the answer")
 				}
 				return
 			}
-			ageDecision(s, todo.ID, time.Hour)
+			ageDecision(t, s, todo.ID, time.Hour)
 		}
 	})
 }

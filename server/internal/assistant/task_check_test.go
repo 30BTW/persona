@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,7 +24,7 @@ import (
 func judgedTask(t *testing.T, s *Service, f *fakeHub, text, judge string) (Todo, time.Time) {
 	t.Helper()
 	todo := startedTask(t, s, f)
-	s.taskWorking(context.Background(), "box", "s1", startRow{})
+	s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 	s.tasks.mu.Lock()
 	work := s.tasks.working[todo.ID]
 	s.tasks.mu.Unlock()
@@ -51,7 +53,7 @@ func TestAutoFinishKeepsTheCheck(t *testing.T) {
 		{name: "done without a reason", locale: "en", text: "Merged", judge: `{"verdict":"done","reason":""}`, verdict: verdictDone, reason: "Done"},
 		{name: "not done", text: "还差两处", judge: `{"verdict":"not_done","reason":"还差两处没改"}`, verdict: verdictNotDone, reason: "还差两处没改"},
 		{name: "waiting", locale: "en", text: "Waiting for CI", judge: `{"verdict":"waiting","reason":"Waiting for CI"}`, verdict: verdictWaiting, reason: "Waiting for CI"},
-		{name: "needs the user", text: "要你选", judge: `{"verdict":"needs_user","reason":"等你选方案"}`, verdict: verdictNeedsUser, reason: "等你选方案"},
+		{name: "needs the user", text: "要你选", judge: `{"verdict":"needs_user","reason":"等你选方案"}`, verdict: turns.VerdictNeedsUser, reason: "等你选方案"},
 		{name: "a made-up verdict", text: "嗯", judge: `{"verdict":"maybe","reason":"看不出"}`, verdict: verdictUnsure, reason: "看不出"},
 		{name: "undelivered", text: "开了 PR https://github.com/o/r/pull/7", delivery: true, judge: `{"verdict":"done","reason":"开了 PR","delivery":"pr","gate":"等合并","unblock":"user"}`, verdict: verdictUndelivered, reason: "开了 PR"},
 		{name: "no reply", locale: "ja", verdict: verdictUnsure, reason: "エージェントの返信を読めませんでした"},
@@ -145,7 +147,7 @@ func TestEnsureDeliveryEvidenceApplyTaskDoneAndReviewReuse(t *testing.T) {
 			t.Fatalf("notice missing %q:\n%s", want, f.notices()[0])
 		}
 	}
-	entry, ok, _ := s.digestEntryRecheck(ctx, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: reviewKey(cur.Supervision), Detail: "done"}, "", false)
+	entry, ok, _ := s.digestEntryRecheck(ctx, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: reviewKey(cur.Supervision), Detail: "done"}, "", false)
 	if !ok || !strings.Contains(entry.DeliveryEvidence, "pr: verified") || !strings.Contains(entry.DeliveryEvidence, "gate: verified") {
 		t.Fatalf("digest entry = %+v, ok=%v", entry, ok)
 	}
@@ -216,7 +218,7 @@ func TestAutoFinishKeepsNoStaleCheck(t *testing.T) {
 	f.hookReads(receiptHooks{before: func(int) {
 		if !turned {
 			turned = true
-			s.taskWorking(context.Background(), "box", "s1", startRow{})
+			s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 		}
 	}})
 	s.autoFinishTask(todo, work, true)
@@ -233,7 +235,7 @@ func TestTaskCheckClearedByANewTurnAndAReopen(t *testing.T) {
 	if todoNow(s, todo.ID).Check == nil {
 		t.Fatal("no check")
 	}
-	s.taskWorking(ctx, "box", "s1", startRow{})
+	s.taskWorking(ctx, "box", "s1", turns.StartRow{})
 	if got := todoNow(s, todo.ID); got.Check != nil || keptCheck(s, todo.ID) != nil || got.Stage != "develop" {
 		t.Fatalf("after a new turn: %+v %+v", got.Check, keptCheck(s, todo.ID))
 	}

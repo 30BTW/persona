@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 )
 
@@ -113,7 +114,7 @@ func supervisionDigestKnownRoutine(g superviseSignal) bool {
 		return true
 	case sigStalled:
 		return !g.reportedBlock()
-	case sigUnjudged:
+	case supervisequeue.SigUnjudged:
 		return g.JudgeDown
 	case sigCheck:
 		return g.Report == checkNoProgressReport

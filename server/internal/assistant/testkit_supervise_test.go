@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -21,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
-	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
@@ -820,7 +821,7 @@ func reviewWorkerTurn(s *Service, f *fakeHub, status, text string) {
 	worker.LastText = text
 	f.setSessions("box", worker)
 	if status == proto.StatusWorking {
-		s.taskWorking(context.Background(), "box", "s1", startRow{})
+		s.taskWorking(context.Background(), "box", "s1", turns.StartRow{})
 	} else {
 		s.taskTurnEnded(context.Background(), "box", "s1")
 	}
@@ -1517,7 +1518,7 @@ func ownerDeliveryAgentTurn(t *testing.T, s *Service, f *fakeHub, id string) tim
 		}
 	}
 	setStatus(proto.StatusWorking, proto.StateWorking, "")
-	s.taskWorking(ctx, agent.MachineID, agent.SessionID, startRow{})
+	s.taskWorking(ctx, agent.MachineID, agent.SessionID, turns.StartRow{})
 	now := time.Now().UTC()
 	reportCleanFindings(t, s, todoNow(s, id))
 	items := ownerDeliveryReply(ownerDeliveryInput(now, false), now)
@@ -1526,7 +1527,7 @@ func ownerDeliveryAgentTurn(t *testing.T, s *Service, f *fakeHub, id string) tim
 	setStatus(proto.StatusDone, proto.StateUnread, investigationAnswer)
 	s.taskTurnEnded(ctx, agent.MachineID, agent.SessionID)
 	waitFor(t, "supervisor review", func() bool { return todoNow(s, id).Supervision.State == reviewPending })
-	turn, ok := s.turnOf(t.Context(), id)
+	turn, ok, _ := s.tasks.turns.Lookup(t.Context(), id)
 	failSupervisionIf(t, !ok || turn.Key != items[2].ID, "missing Agent turn: %+v", turn)
 	return items[2].TS
 }
@@ -1605,10 +1606,10 @@ func simulateSupervisionRestart(t *testing.T, s *Service) {
 func markLeaderTurnSignalled(t *testing.T, s *Service, g superviseSignal) {
 	t.Helper()
 	last := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle, UpdatedAt: time.Now().UTC()}
-	if _, again := s.takeTurn(context.Background(), Todo{ID: g.Todo}, last, nil, turnClose{Key: "turn-" + g.Key}, true, time.Now().Add(-time.Hour), turnDone); again {
+	if _, again := s.tasks.turns.Take(context.Background(), g.Todo, nil, last, nil, turns.TurnClose{Key: "turn-" + g.Key}, true, time.Now().Add(-time.Hour), turns.Done, "", "", nil); again {
 		t.Fatal("the terminated test turn was already taken")
 	}
-	if told, _ := s.turnSignalled(g); told {
+	if told, _ := s.tasks.turns.RegisterSignal(g.Todo, g.To, turnNotice(g)); told {
 		t.Fatal("the test turn signal was told before delivery")
 	}
 }
@@ -1625,7 +1626,7 @@ func queuedDigestFixture(t *testing.T, titles ...string) (*Service, *fakeHub, []
 		requireSupervisionOK(t, err)
 		s.superviseTodo(context.Background(), task.ID, "conv1", []string{"Verified"}, 0)
 		tasks = append(tasks, task)
-		signals = append(signals, superviseSignal{Todo: task.ID, Kind: sigInterrupted, Key: "interrupted", Detail: "Capacity unavailable"}, superviseSignal{Todo: task.ID, Kind: sigUnjudged, Key: "unjudged", Detail: "Needs review"})
+		signals = append(signals, superviseSignal{Todo: task.ID, Kind: sigInterrupted, Key: "interrupted", Detail: "Capacity unavailable"}, superviseSignal{Todo: task.ID, Kind: supervisequeue.SigUnjudged, Key: "unjudged", Detail: "Needs review"})
 	}
 	failSupervisionIf(t, !s.deliverDigest(context.Background(), s.settings(context.Background()), "conv1", signals, "", time.Now(), time.Time{}), "digest not queued")
 	failSupervisionIf(t, s.queuedFor("conv1") != 1, "expected one digest")
@@ -1838,7 +1839,7 @@ func (m *memRepoStore) SetTodoRepositoryLinks(_ context.Context, id, repoID stri
 }
 
 // backgroundSignals are the signals an existing background conversation can receive for explicitly addressed legacy notices. Without that explicit legacy target, all of them stay with main for new assistant-dispatched work (#5732).
-var backgroundSignals = []string{sigReview, sigReviewNudge, sigIdle, sigUnjudged, sigNeedsYou, sigStalled, sigNoProgress, sigTimedOut, sigAllStopped, sigInterrupted,
+var backgroundSignals = []string{supervisequeue.SigReview, sigReviewNudge, sigIdle, supervisequeue.SigUnjudged, sigNeedsYou, sigStalled, sigNoProgress, sigTimedOut, sigAllStopped, sigInterrupted,
 	sigPRConflict, sigDraftPR, sigPRMerged, sigReport, sigOrphaned, sigRecovered, sigAsk, sigDecide, sigDecisionReply, sigRecheck, sigUndecidable, sigDeliveryHold, sigCardlessWait,
 	sigOwnerCannot, sigParkedDue, sigParkedSummary, sigParkDecided, sigInbox, sigNeedsUserExternalInfo, sigOwnerPresent, sigOverdue, sigCheck,
 	sigStuck, sigStuckEscalated}
@@ -1891,7 +1892,7 @@ func reviewSignal(s *Service, id string) (superviseSignal, bool) {
 	b := &s.supervise
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	g, ok := b.pending[id+"|"+sigReview]
+	g, ok := b.pending[id+"|"+supervisequeue.SigReview]
 	return g, ok
 }
 

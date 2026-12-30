@@ -175,7 +175,7 @@ type Todo struct {
 	// show the todo as ever.
 	Check *TodoCheck `json:"check,omitempty"`
 	// ResultReport is an optional read projection for one completed turn waiting to be reported.
-	ResultReport *taskResultReport `json:"result_report,omitempty"`
+	ResultReport *assistantwire.TaskResultReport `json:"result_report,omitempty"`
 	// Thread: the chat thread the todo is bound to (#5279, todo_thread.go); nil while it has none.
 	Thread *TodoThread `json:"thread,omitempty"`
 	// Source: where the todo was asked for when that is another chat (#6146, todo_source.go): the outcome is told
@@ -2230,7 +2230,7 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 		}
 		if reopened {
 			// its new round starts where its links are now
-			s.tasks.turns.judging.Go(s.runCtx(), "", func(ctx context.Context) { s.markRound(ctx, id, time.Time{}) })
+			s.tasks.judging.Go(s.runCtx(), "", func(ctx context.Context) { s.markRound(ctx, id, time.Time{}) })
 			s.dropSourcePlan(id) // what was planned to be told may not be what it comes to now (todo_source.go)
 			s.dropReopenedCheck(id)
 			s.workEvent("", "", todoReopenedEvent, reopenedEvent) // a wrong "done" in the work stats (agents_work_wrong_done.go)
@@ -2669,7 +2669,7 @@ func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid
 			target.Agents = append(target.Agents, TodoAgent{MachineID: mid, SessionID: sid, LinkedAt: linkedAt, Title: title, Cwd: cwd,
 				Agent: agent, StartError: startError, Source: source, Via: via})
 		}
-		s.tasks.turns.rounds.Linked(todoID, proto.Session{MachineID: mid, SessionID: sid}, linkedAt, was, len(runs) > 0 || mode.started) // the link's time: Mark takes no later write as its own (#38902)
+		s.tasks.rounds.Linked(todoID, proto.Session{MachineID: mid, SessionID: sid}, linkedAt, was, len(runs) > 0 || mode.started) // the link's time: Mark takes no later write as its own (#38902)
 		if source == "assistant_start" || source == sourceSpawned || source == sourceReview || source == "dispatched" {
 			s.recordAgentIntroduced(mid, sid)
 		}
@@ -3226,7 +3226,7 @@ func (h projectTodoHost) SetRow(id string, r db.TodoRow) (func(context.Context) 
 				marks["push_over"] = "fulfilled"
 			}
 			h.s.clearDriftCheck(id)
-			h.s.clearPlaceholderState(ctx, id, true)
+			h.s.tasks.turns.ClearPlaceholder(ctx, id, true)
 			h.s.askTodoClosed(context.WithoutCancel(ctx), id, r.Title)
 			h.s.onTodoWorkspaceReleased(ctx, before, r.StartError == "" && r.DoneBy != db.DoneByCancelled)
 			h.s.evaluateTodoAfterDependents(ctx, id)

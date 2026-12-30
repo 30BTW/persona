@@ -11,7 +11,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -681,8 +683,8 @@ func TestRolePipelineReportSuppressesIntermediateDoneAndWakesOnlyOnFinalPass(t *
 	if v.State != reviewPending || v.Waits != nil {
 		t.Fatalf("final pass supervision = %+v", v)
 	}
-	if got := pendingKinds(s, todo.ID); !slices.Contains(got, sigReview) {
-		t.Fatalf("final pass signals = %v, want %s", got, sigReview)
+	if got := pendingKinds(s, todo.ID); !slices.Contains(got, supervisequeue.SigReview) {
+		t.Fatalf("final pass signals = %v, want %s", got, supervisequeue.SigReview)
 	}
 	if p := mustRolePipeline(t, s, todo.ID); p.State != assistantwire.RolePipelinePendingReview {
 		t.Fatalf("final pass pipeline = %+v", p)
@@ -863,8 +865,8 @@ func TestRolePipelineToolReportDoesNotCloseOnAnIntermediateStage(t *testing.T) {
 	if cur.DoneAt != nil || cur.Supervision.State != "" {
 		t.Fatalf("an intermediate stage closed the task: done=%v supervision=%+v", cur.DoneAt, cur.Supervision)
 	}
-	if got := pendingKinds(s, todo.ID); slices.Contains(got, sigReview) {
-		t.Fatalf("an intermediate stage raised %s: %v", sigReview, got)
+	if got := pendingKinds(s, todo.ID); slices.Contains(got, supervisequeue.SigReview) {
+		t.Fatalf("an intermediate stage raised %s: %v", supervisequeue.SigReview, got)
 	}
 	head := strings.Repeat("e", 40)
 	waitFor(t, "independent reviewer", func() bool {
@@ -880,8 +882,8 @@ func TestRolePipelineToolReportDoesNotCloseOnAnIntermediateStage(t *testing.T) {
 	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending {
 		t.Fatalf("final stage supervision = %+v", v)
 	}
-	if got := pendingKinds(s, todo.ID); !slices.Contains(got, sigReview) {
-		t.Fatalf("final stage signals = %v, want %s", got, sigReview)
+	if got := pendingKinds(s, todo.ID); !slices.Contains(got, supervisequeue.SigReview) {
+		t.Fatalf("final stage signals = %v, want %s", got, supervisequeue.SigReview)
 	}
 }
 func TestSuperviseJudgedKeepsAMidPipelineTaskOutOfReview(t *testing.T) {
@@ -891,13 +893,13 @@ func TestSuperviseJudgedKeepsAMidPipelineTaskOutOfReview(t *testing.T) {
 	saveTestPipeline(t, s, todo, []assistantwire.RolePipelineStage{
 		{Role: "@codeinsight", Prompt: "find"}, {Role: "@dev", Prompt: "fix"}, {Role: "@review", Prompt: "review"},
 	})
-	s.superviseJudged(t.Context(), todoNow(s, todo.ID), time.Now().UTC(), taskDoneCheck{Verdict: verdictDone, Reason: "finished"}, nil)
+	s.superviseJudged(t.Context(), todoNow(s, todo.ID), time.Now().UTC(), turns.TaskDoneCheck{Verdict: verdictDone, Reason: "finished"}, nil)
 	cur := todoNow(s, todo.ID)
 	if cur.DoneAt != nil || cur.Supervision.State == reviewPending {
 		t.Fatalf("a stopped mid-pipeline Agent moved the task to review: done=%v state=%q", cur.DoneAt, cur.Supervision.State)
 	}
-	if got := pendingKinds(s, todo.ID); slices.Contains(got, sigReview) {
-		t.Fatalf("a stopped mid-pipeline Agent raised %s: %v", sigReview, got)
+	if got := pendingKinds(s, todo.ID); slices.Contains(got, supervisequeue.SigReview) {
+		t.Fatalf("a stopped mid-pipeline Agent raised %s: %v", supervisequeue.SigReview, got)
 	}
 }
 func TestRoleHotSwapStartsANewAgentWhenTheRuntimeChanges(t *testing.T) {
@@ -978,8 +980,8 @@ func TestRolePipelineBlockedReceiptNeedsTheUserWithoutAFalseReview(t *testing.T)
 	if p := mustRolePipeline(t, s, "todo_blocked"); p.State != assistantwire.RolePipelineNeedsUser {
 		t.Fatalf("blocked pipeline = %+v", p)
 	}
-	if got := pendingKinds(s, "todo_blocked"); slices.Contains(got, sigReview) {
-		t.Fatalf("a blocked stage raised %s: %v", sigReview, got)
+	if got := pendingKinds(s, "todo_blocked"); slices.Contains(got, supervisequeue.SigReview) {
+		t.Fatalf("a blocked stage raised %s: %v", supervisequeue.SigReview, got)
 	}
 }
 
@@ -1181,7 +1183,7 @@ func TestRolePipelineReportToolAdvancesASummaryOnlyStage(t *testing.T) {
 	if cur.DoneAt != nil || cur.Supervision.State != reviewPending {
 		t.Fatalf("summary-only final pass supervision = %+v", cur.Supervision)
 	}
-	if got := pendingKinds(s, todo.ID); !slices.Contains(got, sigReview) {
+	if got := pendingKinds(s, todo.ID); !slices.Contains(got, supervisequeue.SigReview) {
 		t.Fatalf("summary-only final pass signals = %v", got)
 	}
 }
@@ -1204,7 +1206,7 @@ func TestRolePipelineReportToolRefusesMissingContractFields(t *testing.T) {
 	if cur.DoneAt != nil || cur.Supervision.State != "" {
 		t.Fatalf("missing-field report closed or moved the task: done=%v supervision=%+v", cur.DoneAt, cur.Supervision)
 	}
-	if got := pendingKinds(s, todo.ID); slices.Contains(got, sigReview) {
+	if got := pendingKinds(s, todo.ID); slices.Contains(got, supervisequeue.SigReview) {
 		t.Fatalf("missing-field report woke the supervisor: %v", got)
 	}
 }

@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,7 +88,7 @@ func (fx *fastSettleFixture) startWorking(t *testing.T, rev int64) {
 		Status: proto.StatusWorking, State: proto.StateWorking, Rev: rev, UpdatedAt: time.Now(),
 	}
 	fx.f.setSessions("box", working)
-	fx.s.taskWorking(ctx, "box", fx.sid, startRow{Rev: rev, At: working.UpdatedAt})
+	fx.s.taskWorking(ctx, "box", fx.sid, turns.StartRow{Rev: rev, At: working.UpdatedAt})
 	synctest.Wait()
 }
 

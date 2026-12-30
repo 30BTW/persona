@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -133,7 +134,7 @@ func TestJudgeAsksForChecksOnlyWhenSampling(t *testing.T) {
 	}
 	ac := c.AutoCheck
 	if ac == nil || ac.Delivery != stages.DeliveryLive || len(ac.Checks) != 2 || ac.Checks[0].Criterion != "PR merged" || ac.Checks[0].Met ||
-		ac.Checks[1].Met || ac.passed() { // one check for two criteria: none counts
+		ac.Checks[1].Met || ac.Passed() { // one check for two criteria: none counts
 		t.Fatalf("auto check %+v", ac)
 	}
 	if c.Delivery != nil || c.Verdict != verdictDone {
@@ -201,20 +202,20 @@ func TestJudgeLeavesAReopenedTaskToTheSupervisor(t *testing.T) {
 // Checks that are not one per criterion, each copied in its place, count as not met.
 func TestMisalignedChecksDoNotPass(t *testing.T) {
 	criteria := []string{"PR merged", "deployed"}
-	ok := func(c string) autoCheckItem {
-		return autoCheckItem{ReviewCheck: ReviewCheck{Criterion: c, Met: true, Evidence: "e"}, Checkable: true}
+	ok := func(c string) turns.AutoCheckItem {
+		return turns.AutoCheckItem{ReviewCheck: ReviewCheck{Criterion: c, Met: true, Evidence: "e"}, Checkable: true}
 	}
-	for name, got := range map[string][]autoCheckItem{
+	for name, got := range map[string][]turns.AutoCheckItem{
 		"one more":  {ok("something else"), ok("PR merged"), ok("deployed")},
 		"one less":  {ok("PR merged")},
 		"swapped":   {ok("deployed"), ok("PR merged")},
 		"rephrased": {ok("the PR is merged"), ok("deployed")},
 	} {
-		if autoCheckOf(criteria, got, stages.DeliveryLive).passed() {
+		if autoCheckOf(criteria, got, stages.DeliveryLive).Passed() {
 			t.Errorf("%s: passed", name)
 		}
 	}
-	if !autoCheckOf(criteria, []autoCheckItem{ok(" PR  merged"), ok("deployed")}, stages.DeliveryLive).passed() {
+	if !autoCheckOf(criteria, []turns.AutoCheckItem{ok(" PR  merged"), ok("deployed")}, stages.DeliveryLive).Passed() {
 		t.Error("the same criteria, spacing aside, do not pass")
 	}
 }
@@ -228,7 +229,7 @@ func TestAutoCheckLiveIsTheJudgesOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.AutoCheck.passed() {
+	if c.AutoCheck.Passed() {
 		t.Fatalf("passed on the agent's line alone: %+v", c.AutoCheck)
 	}
 }

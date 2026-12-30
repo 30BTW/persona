@@ -482,7 +482,7 @@ func (s *Service) editTodoIn(ctx context.Context, id string, e db.TodoEdit, chec
 		s.resetTodoReadyWake(ctx, id)
 		s.resetParentCloseoutWake(ctx, id)
 		s.clearDriftCheck(id)
-		s.clearPlaceholderState(ctx, id, false)
+		s.tasks.turns.ClearPlaceholder(ctx, id, false)
 	}
 	// Unified due-commit point: every owner/API/tool/import/appointment/personal-module due edit lands here on success;
 	// the hub's own estimate-derived edit carries AutoDue and stays resettable. Mark the current plan record committed.
@@ -558,7 +558,7 @@ func afterTodoRemoved(ctx context.Context, s *Service, cur Todo) {
 		s.resolveCard(taskFailedCardID(cur.ID))
 	}
 	s.clearDriftCheck(cur.ID)
-	s.clearPlaceholderState(ctx, cur.ID, true)
+	s.tasks.turns.ClearPlaceholder(ctx, cur.ID, true)
 	s.oneShot.RevokeTodo(cur.ID)
 	s.askTodoClosed(context.WithoutCancel(ctx), cur.ID, cur.Title) // a question's to-do deleted unanswered (ask_todo.go)
 	s.onTodoWorkspaceReleased(ctx, cur, false)
@@ -725,7 +725,7 @@ func (s *Service) afterTodoClosed(ctx context.Context, cur, out Todo, row db.Tod
 	}
 	s.todoPushOver(row.ID)
 	s.clearDriftCheck(row.ID)
-	s.clearPlaceholderState(ctx, row.ID, true)
+	s.tasks.turns.ClearPlaceholder(ctx, row.ID, true)
 	s.askTodoClosed(context.WithoutCancel(ctx), row.ID, row.Title)
 	s.onTodoWorkspaceReleased(ctx, cur, row.StartError == "" && row.DoneBy != db.DoneByCancelled)
 	s.evaluateTodoAfterDependents(ctx, row.ID)

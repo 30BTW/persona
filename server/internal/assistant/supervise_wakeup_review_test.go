@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery/deliverytest"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -52,25 +54,23 @@ func queuedIdleWakeFixtureOn(t *testing.T, st Store) (*Service, *fakeHub, Todo, 
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
 	idle := superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "turn-wake", Machine: "box", Session: sid,
 		Detail: "synthetic idle after a failed turn", At: now.Add(-time.Minute)}
-	turns := &s.tasks.turns
-	turns.mu.Lock()
-	if !s.turnsLocked(ctx) {
-		turns.mu.Unlock()
-		t.Fatal("cannot load the turn ledger")
-	}
-	turns.doc.Turns[todo.ID] = taskTurn{Machine: "box", Session: sid, Key: idle.Key, State: turnDone, Seen: now,
-		Signal: &turnSignal{Kind: idle.Kind, Key: idle.Key, Machine: idle.Machine, Detail: idle.Detail}}
-	turns.mu.Unlock()
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		doc.Turns[todo.ID] = turns.TaskTurn{Machine: "box", Session: sid, Key: idle.Key, State: turns.Done, Seen: now,
+			Signal: &turns.TurnSignal{Kind: idle.Kind, Key: idle.Key, Machine: idle.Machine, Detail: idle.Detail}}
+	})
 
 	s.supervise.dedupMu.Lock()
 	s.updateSupervisePending(func(pending map[string]superviseSignal) { pending[idle.id()] = idle })
 	accepted := s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{idle}, s.webBase(ctx), now, time.Time{})
 	s.supervise.dedupMu.Unlock()
-	failSupervisionIf(t, !accepted || s.queuedFor("conv1") != 1, "real digest admission did not queue the idle: accepted=%v queue=%d", accepted, s.queuedFor("conv1"))
-	turns.mu.Lock()
-	told := turns.doc.Turns[todo.ID].Signal.Told != nil
-	turns.mu.Unlock()
-	failSupervisionIf(t, !told, "queue admission did not reserve the turn ledger")
+	if !accepted || s.queuedFor("conv1") != 1 {
+		t.Fatalf("real digest admission did not queue the idle: accepted=%v queue=%d", accepted, s.queuedFor("conv1"))
+	}
+	ledgerDoc := ledgerDocForTest(t, s)
+	told := ledgerDoc.Turns[todo.ID].Signal != nil && ledgerDoc.Turns[todo.ID].Signal.Told != nil
+	if !told {
+		t.Fatal("queue admission did not reserve the turn ledger")
+	}
 	return s, f, todo, idle, agent
 }
 func TestQueuedWakeDrainReleasesDeliveryReservations(t *testing.T) {
@@ -91,10 +91,8 @@ func TestQueuedWakeDrainReleasesDeliveryReservations(t *testing.T) {
 			f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 			wakeRound(s)
 			if got := idleDigestSends(f, "conv1"); len(got) != 1 || !strings.Contains(got[0], idle.Detail) {
-				turns := &s.tasks.turns
-				turns.mu.Lock()
-				sig := turns.doc.Turns[todo.ID].Signal
-				turns.mu.Unlock()
+				turnSnap, _, _ := s.tasks.turns.Lookup(context.Background(), todo.ID)
+				sig := turnSnap.Signal
 				s.supervise.mu.Lock()
 				pending := len(s.supervise.pending)
 				s.supervise.mu.Unlock()
@@ -274,14 +272,9 @@ func TestUndeliveredDecisionIdleRestartIgnoresFutureWake(t *testing.T) {
 	f.setSessions("box", proto.Session{SessionID: sid, MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone,
 		State: proto.StateNeedsYou, PendingInteractions: 1, LastText: "synthetic question", UpdatedAt: now.Add(-time.Minute),
 		Loop: &proto.LoopInfo{Kind: "wakeup", NextAt: now.Add(time.Hour)}})
-	turns := &s.tasks.turns
-	turns.mu.Lock()
-	if !s.turnsLocked(ctx) {
-		turns.mu.Unlock()
-		t.Fatal("cannot load the turn ledger")
-	}
-	turns.doc.Turns[todo.ID] = taskTurn{Machine: "box", Session: sid, Key: "decision-turn", State: turnDone, Seen: now}
-	turns.mu.Unlock()
+	replaceLedgerWithDoc(t, s, func(doc *turns.TaskTurnsDoc) {
+		doc.Turns[todo.ID] = turns.TaskTurn{Machine: "box", Session: sid, Key: "decision-turn", State: turns.Done, Seen: now}
+	})
 	askedAt := now.Add(-time.Minute)
 	s.decisionNotDelivered(ctx, todo.ID, askedAt, "use the safe option", errors.New("synthetic send failure"))
 	id := decisionHandbackSlot(todo.ID, "undelivered|"+askedAt.UTC().Format(time.RFC3339Nano))
@@ -325,7 +318,7 @@ func TestAutomaticReviewUnsentReworkIdleIgnoresFutureWake(t *testing.T) {
 	// automatic rework but go to the supervisor with the reason, and the future wakeup does not hold them back.
 	waitFor(t, "the blocking findings to reach the supervisor despite the future wakeup", func() bool {
 		for _, send := range assistantSendsTo(f, "conv1") {
-			if text, _ := send["text"].(string); strings.Contains(text, "signal="+sigReview) && strings.Contains(text, "login/view.swift:11") {
+			if text, _ := send["text"].(string); strings.Contains(text, "signal="+supervisequeue.SigReview) && strings.Contains(text, "login/view.swift:11") {
 				return true
 			}
 		}

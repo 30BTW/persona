@@ -5,9 +5,11 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -65,14 +67,14 @@ func TestReceiptNamesItsRun(t *testing.T) {
 				var old receiptBody
 				if c.before {
 					old = receiptBody{Title: todo.Title, State: "done", Summary: "Fixed before the upgrade", Machine: "box"}
-					id := receiptID(todo.ID, taskTurn{Machine: "box", Session: "s1", Key: c.turnKey})
+					id := taskapp.TurnReceiptID(todo.ID, "box", "s1", c.turnKey)
 					if _, err := s.appendFeedOnce(ctx, id, "conv1", feedReceipt, todo.ID, old); err != nil {
 						t.Fatal(err)
 					}
 				}
 				f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 					Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-				s.taskWorking(ctx, "box", "s1", startRow{})
+				s.taskWorking(ctx, "box", "s1", turns.StartRow{})
 				f.setSessions("box", ended)
 				s.taskTurnEnded(ctx, "box", "s1")
 
@@ -102,20 +104,12 @@ func TestReceiptNamesItsRun(t *testing.T) {
 					t.Fatalf("receipt = %s, want the run %s/%s", receipt.Body, machine, session)
 				}
 				if c.turnKey != "" {
-					if want := receiptID(todo.ID, taskTurn{Machine: machine, Session: session, Key: c.turnKey}); receipt.ID != want {
+					if want := taskapp.TurnReceiptID(todo.ID, machine, session, c.turnKey); receipt.ID != want {
 						t.Fatalf("receipt id = %q, want %q", receipt.ID, want)
 					}
 				}
 			})
 		}
-	}
-}
-
-// A turn's receipt id hashes what it hashed before receipts named their run: a manager upgraded between a turn's
-// receipt and a second look at that turn finds the receipt under the same id and writes no second one.
-func TestReceiptIDKeepsItsInputs(t *testing.T) {
-	if got := receiptID("todo1", taskTurn{Machine: "box", Session: "s1", Key: "turn-7"}); got != "feed_turn_6ea0311ff3f9e31dc14e" {
-		t.Fatalf("receiptID = %q", got)
 	}
 }
 

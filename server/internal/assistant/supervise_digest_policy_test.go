@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -45,7 +46,7 @@ func TestSupervisionDigestProtectedSignalsNeverWait(t *testing.T) {
 	// also classify ordinary review and done reports as Return; this test fails if batching swallows them again.
 	cases := map[string]superviseSignal{
 		"agent replies settled": {Kind: sigAgentSendReplies},
-		"ready for acceptance":  {Kind: sigReview},
+		"ready for acceptance":  {Kind: supervisequeue.SigReview},
 		"parked time reached":   {Kind: sigParkedDue},
 		"agent reports done":    {Kind: sigReport, Report: upReportDone},
 		"owner decision":        {Kind: sigDecide},

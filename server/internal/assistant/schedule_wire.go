@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/quiet"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -605,11 +606,11 @@ func (s *Service) pushRoutine(ctx context.Context, src string, n Notification, t
 }
 
 // quietRow is the turn row c is at, as a test that a later row of its conversation is still at it (rowAt.holds).
-func (s *Service) quietRow(c proto.Session) func(proto.Session) bool { return rowOf(c).holds }
+func (s *Service) quietRow(c proto.Session) func(proto.Session) bool { return quiet.RowOf(c).Holds }
 
 // quietRowAt is the row a quiet run's revision and time name, its words not kept (quietRunBook.restore).
 func (s *Service) quietRowAt(rev int64, seen time.Time) func(proto.Session) bool {
-	return rowAt{rev: rev, seen: seen}.holds
+	return quiet.NewRowAt(rev, seen).Holds
 }
 
 type scheduleBriefing struct{ s *Service }

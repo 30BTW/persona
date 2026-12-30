@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -420,14 +421,14 @@ func TestOwnerResultRetiredFrozenSegmentWithTruncatedToolResult(t *testing.T) {
 	}
 
 	s, f, todo, at := ownerDeliveryTask(t, st)
-	turn, _ := s.turnOf(t.Context(), todo.ID)
+	turn, _, _ := s.tasks.turns.Lookup(t.Context(), todo.ID)
 	after := at.Add(time.Second)
 
 	// Retired frozen segment holds the exact visible reply PLUS a >4KB truncated tool_result.
 	retiredItems := []proto.Item{
 		{
 			ID: "wake-1", Seq: 1, TS: after, Role: "user", Kind: proto.KindText, Text: "result wake",
-			Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: todo.Origin, TaskResultTurnID: proto.TaskResultTurnID(receiptID(todo.ID, turn))},
+			Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: todo.Origin, TaskResultTurnID: proto.TaskResultTurnID(taskapp.TurnReceiptID(todo.ID, turn.Machine, turn.Session, turn.Key))},
 		},
 		{ID: "tu-1", Seq: 2, TS: after.Add(time.Second), Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "call-read", ToolName: "Read"},
 		{ID: "tr-1", Seq: 3, TS: after.Add(2 * time.Second), Role: "user", Kind: proto.KindToolResult, ToolUseID: "call-read", Text: "truncated file output", FullSize: 25687},
@@ -470,7 +471,7 @@ func TestOwnerResultAgentEndDurableTruncatedToolResult(t *testing.T) {
 	st := newOwnerResultDurableStore()
 	s, f, todo, at := ownerDeliveryTask(t, st)
 	agent := todoNow(s, todo.ID).Agents[0]
-	turn, _ := s.turnOf(t.Context(), todo.ID)
+	turn, _, _ := s.tasks.turns.Lookup(t.Context(), todo.ID)
 
 	// Populate durable history for the worker session with a truncated tool_result inside its closed last turn.
 	workerItems := []proto.Item{
@@ -531,14 +532,14 @@ func TestOwnerResultSiblingSupervisionRoundReasonClosure(t *testing.T) {
 		second := startOwnerDeliveryTask(t, s, PlanTask{Title: "Check data format", Prompt: "Identify the file format.", Cwd: "/code/data"})
 		afterBoth := ownerDeliveryAgentTurn(t, s, f, second.ID).Add(time.Second)
 
-		turnFirst, _ := s.turnOf(t.Context(), first.ID)
+		turnFirst, _, _ := s.tasks.turns.Lookup(t.Context(), first.ID)
 		wakeForFirst := proto.Item{
 			ID: "wake-first", Seq: 1, TS: afterBoth, Role: "user", Kind: proto.KindText,
 			Text: "Review the first investigation.",
 			Source: &proto.MessageSource{
 				Kind:             proto.SourceSupervision,
 				ConversationID:   first.Origin,
-				TaskResultTurnID: proto.TaskResultTurnID(receiptID(first.ID, turnFirst)),
+				TaskResultTurnID: proto.TaskResultTurnID(taskapp.TurnReceiptID(first.ID, turnFirst.Machine, turnFirst.Session, turnFirst.Key)),
 			},
 		}
 		ownerDeliveryHistory(f, first.Origin, wakeForFirst)

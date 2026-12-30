@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -207,7 +208,7 @@ func TestUnconfiguredDoneJudgeLeavesTheReasonOnTheTask(t *testing.T) {
 	if !ai.IsNotConfigured(judgeErr) {
 		t.Fatalf("judge error: %v", judgeErr)
 	}
-	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, taskDoneCheck{}, judgeErr)
+	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, turns.TaskDoneCheck{}, judgeErr)
 	got := todoNow(s, todo.ID)
 	want := models.Mc(i18n.En, models.ModelNoAPIStatus)
 	if got.DoneAt != nil || got.Check == nil || got.Check.Verdict != verdictWaiting || got.Check.Reason != want {
@@ -228,7 +229,7 @@ func TestUnconfiguredDoneJudgeUsesNeutralReasonWithoutCodex(t *testing.T) {
 	if !ai.IsNotConfigured(judgeErr) {
 		t.Fatalf("judge error: %v", judgeErr)
 	}
-	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, taskDoneCheck{}, judgeErr)
+	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, turns.TaskDoneCheck{}, judgeErr)
 	got := todoNow(s, todo.ID)
 	if got.Check == nil || got.Check.Verdict != verdictWaiting || got.Check.Reason != models.Mc(i18n.En, models.ModelNoAPIStatus) {
 		t.Fatalf("task check: %+v", got.Check)
@@ -250,7 +251,7 @@ func TestUnconfiguredDoneJudgeDoesNotRefreshLaunchers(t *testing.T) {
 		t.Fatalf("judge error: %v", judgeErr)
 	}
 	before := len(f.calls)
-	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, taskDoneCheck{}, judgeErr)
+	s.applyTaskDone(ctx, todo, todo.CreatedAt, false, turns.TaskDoneCheck{}, judgeErr)
 	for _, call := range f.calls[before:] {
 		if call.Method == DeviceLaunchersList {
 			t.Fatalf("done judge refreshed launchers on %s just to choose its reason", call.Device)

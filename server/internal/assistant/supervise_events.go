@@ -12,8 +12,10 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -133,15 +135,15 @@ func (s *Service) taskNoticeOfStart(ctx context.Context, t Todo, machine, state,
 // superviseJudged: supervised task t's agents all stopped after work since work, and the judge said c (err: it could
 // not). Finished: the task waits for review. Not finished: the supervisor hears it stopped short. followed false: that
 // could not be read or saved, and is still owed (followJudgment). A second time a task that waits for review stays so,
-// and a message the turn has on the ledger already is not told again (turnSignalled).
-func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c taskDoneCheck, err error) (followed bool) {
+// and a message the turn has on the ledger already is not told again (turns.Ledger.RegisterSignal).
+func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c turns.TaskDoneCheck, err error) (followed bool) {
 	releaseExecuteWakeTodo(s, t.ID)
 	followed = true
 	if current, ok := s.todoNow(t.ID); ok {
 		if p := current.Supervision.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
 			// A reply is not a watch observation and must not move the park; still reconcile a stale resumed_at
 			// left by a maintenance compaction edge so it cannot block acceptance forever (#33827).
-			clearSupervisionResumed(ctx, s, t.ID, work, c.run)
+			clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
 			return
 		}
 		t = current
@@ -174,13 +176,13 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}
 	}
 	// #18675: a deterministic whole-reply "No response requested." sentinel owns its own bounded recovery episode.
-	// Intercept before any generic stop signal (sigUnjudged/sigIdle); the watch planner sends the resume nudges and
+	// Intercept before any generic stop signal (supervisequeue.SigUnjudged/sigIdle); the watch planner sends the resume nudges and
 	// the one-time interrupted escalation. The persisted check already records not_done/interrupted.
-	if err == nil && c.sentinelTurn && s.noteSentinelTurn(ctx, t, work) {
+	if err == nil && c.SentinelTurn && s.noteSentinelTurn(ctx, t, work) {
 		return
 	}
 	if err == nil && c.Verdict == verdictDone && st != reviewNeedsUser {
-		detail, guard, unavailReason := c.Reason, db.TodoSupervisionGuard{Run: c.run}, ""
+		detail, guard, unavailReason := c.Reason, db.TodoSupervisionGuard{Run: c.Run}, ""
 		if t.Supervision != nil {
 			if shouldRun, unavailable, reason := codereview.EvaluatePolicy(s.todoDirectionPolicy(ctx, t), s.autoReviewConfigTarget(ctx).Configured); shouldRun {
 				skip := whyReviewParked
@@ -232,48 +234,48 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}
 		bindDeliveryEvidence(ctx, s, t.ID, c.DeliveryVerification, reviewKey(&v))
 		s.logf("task %s: waits for review: %s", t.ID, detail)
-		s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), Detail: detail})
+		s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), Detail: detail})
 		return
 	}
-	if st == reviewNeedsUser && c.Verdict != verdictNeedsUser {
-		clearSupervisionResumed(ctx, s, t.ID, work, c.run)
+	if st == reviewNeedsUser && c.Verdict != turns.VerdictNeedsUser {
+		clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
 		return s.needsUserAgentTurn(ctx, t, c, err)
 	}
 	if st == reviewNeedsUser || st == reviewParked {
-		clearSupervisionResumed(ctx, s, t.ID, work, c.run)
+		clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
 		return // the supervisor knows it waits: for the user, or parked until its time (parked.go)
 	}
 	outageUnjudged := (err != nil || c.Verdict == verdictUnsure) && s.isOutageCausedUnjudged(ctx, t, c, err)
-	if c.Verdict != verdictNeedsUser && !outageUnjudged && s.settleSupervisedExecution(ctx, t.ID, c.run) {
+	if c.Verdict != turns.VerdictNeedsUser && !outageUnjudged && s.settleSupervisedExecution(ctx, t.ID, c.Run) {
 		return // this stop belongs to work that is no longer current
 	}
-	if v := t.Supervision; t.DoneAt == nil && (v.State == reviewAccepted || v.State == reviewCancelled) && c.Verdict != verdictNeedsUser {
+	if v := t.Supervision; t.DoneAt == nil && (v.State == reviewAccepted || v.State == reviewCancelled) && c.Verdict != turns.VerdictNeedsUser {
 		// Closed by its review, open again only because its agent was sent more (taskWorking, #5892): what it did then
 		// is no task stopped short. Done, it waits for review again (above); an explicit owner action still waits for
 		// the owner (below); every other outcome leaves the supervisor out of it (#3111, #5732).
-		clearSupervisionResumed(ctx, s, t.ID, work, c.run)
+		clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
 		s.logf("task %s: %s before, more work since judged %s: not told", t.ID, v.State, cmp.Or(c.Verdict, "with an error"))
 		return
 	}
-	if c.Verdict == verdictNeedsUser {
+	if c.Verdict == turns.VerdictNeedsUser {
 		// An explicit owner action is deterministic evidence, even when the model call carrying the rest of the
 		// judgment failed (#5732). It is not an unjudged stop and must still reach the owner.
 		s.logf("task %s: judged %s (%s)", t.ID, cmp.Or(c.Verdict, "unknown"), clip(oneLine(c.Reason), 200))
-		return s.noteOwnerWait(ctx, t, work, c.Reason, c.run)
+		return s.noteOwnerWait(ctx, t, work, c.Reason, c.Run)
 	}
-	clearSupervisionResumed(ctx, s, t.ID, work, c.run)
+	clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
 	if err != nil {
 		s.logf("task %s: judged %s (%s)", t.ID, "error", clip(oneLine(err.Error()), 200))
-		detail := taskapp.FormatJudgeErrorDetail(ai.IsNotConfigured(err), errors.Is(err, errTaskDoneJudgeExhausted), taskDoneDeferredRetries)
-		g := superviseSignal{Todo: t.ID, Kind: sigUnjudged, Key: key, Detail: detail, JudgeDown: true}
+		detail := taskapp.FormatJudgeErrorDetail(ai.IsNotConfigured(err), errors.Is(err, turns.ErrTaskDoneJudgeExhausted), turns.TaskDoneDeferredRetries)
+		g := superviseSignal{Todo: t.ID, Kind: supervisequeue.SigUnjudged, Key: key, Detail: detail, JudgeDown: true}
 		g.Machine, g.Session, _ = s.noticeTurnSource(ctx, g)
 		s.signalOutageAware(ctx, t, g, err, outageUnjudged)
 		return
 	}
 	s.logf("task %s: judged %s (%s)", t.ID, cmp.Or(c.Verdict, "unknown"), clip(oneLine(c.Reason), 200))
 	if c.Verdict == verdictUnsure { // no word on it either way: not "stopped short" (#3111)
-		detail := taskapp.FormatJudgeStopDetail(verdictWords[c.Verdict], c.Reason, c.reasonKey == checkReasonNoReply || len(c.unlinked) != 0, false, "", "")
-		g := superviseSignal{Todo: t.ID, Kind: sigUnjudged, Key: key, Detail: detail, Unlinked: c.unlinked}
+		detail := taskapp.FormatJudgeStopDetail(verdictWords[c.Verdict], c.Reason, c.ReasonKey == checkReasonNoReply || len(c.Unlinked) != 0, false, "", "")
+		g := superviseSignal{Todo: t.ID, Kind: supervisequeue.SigUnjudged, Key: key, Detail: detail, Unlinked: c.Unlinked}
 		g.Machine, g.Session, _ = s.noticeTurnSource(ctx, g)
 		s.signalOutageAware(ctx, t, g, nil, outageUnjudged)
 		return
@@ -284,7 +286,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		label, gate = deliveryLabels[c.Delivery.State], c.Delivery.Gate
 	}
 	detail := taskapp.FormatJudgeStopDetail(verdictWords[c.Verdict], c.Reason, false, held, label, gate)
-	g := superviseSignal{Todo: t.ID, Kind: sigIdle, Key: key, Detail: detail, Unfinished: c.Verdict == verdictNotDone && c.reasonKey == ""}
+	g := superviseSignal{Todo: t.ID, Kind: sigIdle, Key: key, Detail: detail, Unfinished: c.Verdict == verdictNotDone && c.ReasonKey == ""}
 	g.Machine, g.Session, _ = s.noticeTurnSource(ctx, g)
 	s.signal(g)
 	return
@@ -331,7 +333,7 @@ func reviewClosedSince(v *Supervision, work time.Time) bool {
 	return (r.Verdict == reviewAccepted || r.Verdict == reviewCancelled) && r.At.After(work)
 }
 
-var verdictWords = map[string]string{verdictNotDone: "没做完", verdictWaiting: "在等别人或别的事", verdictNeedsUser: "要用户决定",
+var verdictWords = map[string]string{verdictNotDone: "没做完", verdictWaiting: "在等别人或别的事", turns.VerdictNeedsUser: "要用户决定",
 	verdictUnsure: "看不出做没做完", verdictUndelivered: "做完了但还没上线"}
 
 // noteOwnerWait records that the judge found a supervised task's stretch of work stopped on a decision its agent says
@@ -347,20 +349,20 @@ func (s *Service) noteOwnerWait(ctx context.Context, t Todo, work time.Time, rea
 	}
 	g := superviseSignal{Todo: t.ID, Kind: sigIdle, Key: work.UTC().Format(time.RFC3339Nano), Detail: ownerWaitDetail(reason)}
 	g.Machine, g.Session, _ = s.noticeTurnSource(ctx, g)
-	if scoped, _ := s.turnSignalScoped(ctx, g); !scoped.Cutoff().IsZero() && !work.After(scoped.Cutoff()) {
+	if directiveAt := s.tasks.turns.DirectiveAt(ctx, turnSaid(g)); !directiveAt.IsZero() && !work.After(directiveAt) {
 		return true
 	}
-	e, ok := s.turnOf(ctx, t.ID)
+	e, ok, _ := s.tasks.turns.Lookup(ctx, t.ID)
 	closed, keepAutoHold, untold := false, false, false
 	_, changed, err := s.updateSupervisionGuarded(ctx, t.ID, func(current Todo) bool {
 		// task_review writes its terminal ledger before closing the todo. Check both at this single write boundary:
 		// otherwise a late judgment can recreate Waits after acceptance and then be closed with that wait still live.
 		closed = current.DoneAt != nil || reviewClosedSince(current.Supervision, work)
-		keepAutoHold = ok && e.State == turnDone && e.Work.Equal(work) && current.automaticReviewFollowsTurn(e.RecoveredEndAt, work)
+		keepAutoHold = ok && e.State == turns.Done && e.Work.Equal(work) && current.automaticReviewFollowsTurn(e.RecoveredEndAt, work)
 		return !closed && (current.Supervision.state(current) != reviewNeedsUser || !s.accept.DecisionPending(current.ID, taskFacts(current)))
 	}, func(v *Supervision) bool {
 		if v.State == reviewUserCheck || v.Waits != nil && v.Waits.Work.Equal(work) && v.ResumedAt == nil {
-			untold = v.State != reviewUserCheck && ok && e.State == turnDone && e.Work.Equal(work) && !e.Signal.matches(g) // a manager stopped right after saving it
+			untold = v.State != reviewUserCheck && ok && e.State == turns.Done && e.Work.Equal(work) && !(e.Signal != nil && taskapp.TurnSignalMatches(e.Signal.Kind, e.Signal.Key, e.Signal.Recipient, g.Kind, g.Key, g.Recipient, g.To)) // a manager stopped right after saving it
 			return false
 		}
 		v.Waits = &OwnerWait{Work: work.UTC(), At: time.Now().UTC(), Reason: clip(oneLine(reason), 200)}
@@ -422,7 +424,7 @@ func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string,
 		return nil, nil
 	}
 	ctx = roundbind.WithAcceptJudge(ctx)
-	uKey, suppressed := unconfirmedStart(ctx, s, tp.ID, "", false, false)
+	uKey, suppressed := s.tasks.turns.Unconfirmed(ctx, tp.ID)
 	active, activeDetail := false, ""
 	detailErr := func() error {
 		if suppressed && tp.Supervision.ResumedAt == nil {
@@ -451,14 +453,14 @@ func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string,
 }
 
 func (s *Service) acceptWriteRefusal(t Todo, open bool, at *time.Time, stillStopped func() bool) error {
-	_, pending := unconfirmedStart(context.Background(), s, t.ID, "", false, false)
+	_, pending := s.tasks.turns.Unconfirmed(context.Background(), t.ID)
 	return roundbind.AcceptWriteRefusal(t.ID, t.DoneAt == nil || open, pending, at, stillStopped, func() error { return s.staleAcceptRefusalAtWork(t.ID, reviewAccepted, t.DoneAt == nil, open, at) })
 }
 
 // Revalidate the ledger and working edge at precheck and again under completionMu (#33827).
 func (s *Service) staleAcceptRefusalAtWork(id, verdict string, snap, now bool, at *time.Time) error {
-	e, ok := s.turnOf(context.Background(), id)
-	closed := ok && (e.State == turnDone || e.State == turnInterrupted)
+	e, ok, _ := s.tasks.turns.Lookup(context.Background(), id)
+	closed := ok && (e.State == turns.Done || e.State == turns.Interrupted)
 	return taskapp.StaleAcceptRefusalWithRound(id, verdict, snap, now, at, e.Work, closed, e.Judged != nil, s.taskWorkCurrent(id, e.Work))
 }
 
@@ -477,7 +479,7 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	}
 	b := &s.supervise
 	b.mu.Lock()
-	keys := []string{t.ID + "|" + sigReview, t.ID + "|" + sigReviewNudge, t.ID + "|" + sigTimedOut, t.ID + "|" + sigEstimateDue, t.ID + "|" + sigOutageRecovery}
+	keys := []string{t.ID + "|" + supervisequeue.SigReview, t.ID + "|" + sigReviewNudge, t.ID + "|" + sigTimedOut, t.ID + "|" + sigEstimateDue, t.ID + "|" + sigOutageRecovery}
 	if p := t.Supervision.parking(); p == nil || p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeTimeout || !p.DueAt.IsZero() || !p.DueDeliveredAt.IsZero() {
 		keys = append(keys, t.ID+"|"+sigParkedDue)
 	}
@@ -496,7 +498,7 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 		}
 	}
 	if t.Supervision == nil || !taskapp.ShouldMarkSupervisionResumed(t.Supervision.State, len(t.Supervision.Reviews), t.Supervision.Waits != nil) {
-		s.roundStarted(ctx, t) // a first round gets no resumed mark: the turn ledger keeps its start instead
+		s.tasks.turns.MarkRoundStarted(ctx, t.ID, t.Supervision != nil) // a first round gets no resumed mark: the turn ledger keeps its start instead
 		return
 	}
 	ownerWaitEnded, endedPendingReview := false, false

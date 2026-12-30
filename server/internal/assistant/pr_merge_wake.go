@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -16,7 +17,7 @@ import (
 // Idempotent PR-merge review wake for open supervised tasks (#13100, #14049).
 //
 // When applyPRStatus observes an open supervised task's delivery PR transition to merged (and no other delivery PR of
-// that task remains open), a park waiting on that PR continues using the existing sigReview path, while other tasks,
+// that task remains open), a park waiting on that PR continues using the existing supervisequeue.SigReview path, while other tasks,
 // including ones parked on something else (a date, a person), receive a durable, idempotent sigPRMerged wake without
 // mutating Supervision.State, without ending an unrelated park, and without blindly marking the task done.
 
@@ -64,7 +65,7 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 		if t.Supervision == nil || t.Supervision.externalPRWake() != nil {
 			return nil, false, nil
 		}
-		// A park that waits on this PR is woken by its own sigReview path (applyPRStatus). Any other park (a date, someone
+		// A park that waits on this PR is woken by its own supervisequeue.SigReview path (applyPRStatus). Any other park (a date, someone
 		// else, a handoff to another task) stays parked, but its supervisor still hears that the delivery is complete (#14049).
 		held := t.Supervision.parking()
 		if parkWaitsOnPR(held, prURL) {
@@ -181,19 +182,19 @@ func (s *Service) clearSentPRMerged(list []superviseSignal) {
 	}
 }
 
-// hasPendingReviewSignal reports whether a sigReview wake is already queued for todoID.
+// hasPendingReviewSignal reports whether a supervisequeue.SigReview wake is already queued for todoID.
 func (s *Service) hasPendingReviewSignal(todoID string) bool {
 	b := &s.supervise
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, ok := b.pending[(superviseSignal{Todo: todoID, Kind: sigReview}).id()]
+	_, ok := b.pending[(superviseSignal{Todo: todoID, Kind: supervisequeue.SigReview}).id()]
 	return ok
 }
 
 // maybeEmitUnparkedPRMerged emits one durable, idempotent sigPRMerged wake when an unparked open supervised task's
 // delivery PR transitions to merged (or is observed merged while sitting in stage: merge / waiting supervision) and no
 // other delivery PR of the task remains open. Parked tasks (including unrelated active parks) and tasks already
-// carrying a PR-park or pending sigReview wake are left untouched.
+// carrying a PR-park or pending supervisequeue.SigReview wake are left untouched.
 func (s *Service) maybeEmitUnparkedPRMerged(ctx context.Context, todoID, prURL string, held *TaskReview, parkWoke, wasOpen bool, preStage string) error {
 	if parkWoke || parkWaitsOnPR(held, prURL) {
 		return nil

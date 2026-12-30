@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -228,7 +229,7 @@ func TestRelayCASConfirmationFailureRetainsHead(t *testing.T) {
 	if _, _, err = box.Dispatch(t.Context(), e, todoRelayTransport("delivery")); err != nil {
 		t.Fatal(err)
 	}
-	g := superviseSignal{Todo: "synthetic-todo", Kind: sigReview, Key: "round", Deliveries: []todoruntime.Key{key}}
+	g := superviseSignal{Todo: "synthetic-todo", Kind: supervisequeue.SigReview, Key: "round", Deliveries: []todoruntime.Key{key}}
 	s.queueRelay("conv1", relayMsg{From: "source", Tool: "conversation_send", Text: "synthetic report", At: time.Now().UTC(), Quote: &relayRequest{}, TodoDeliveryID: "delivery", Signals: encodeDigestSignals([]superviseSignal{g})})
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	tries := relayTries(f, "conv1")

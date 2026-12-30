@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/searchindex"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -156,6 +157,6 @@ func TestSuperviseLoopUsesBackgroundPoolWhenForegroundSaturated(t *testing.T) {
 	s := newServiceOn(t, newFakeHub(), st)
 	roles.HoldForeground()
 	pooltest.StartLoop(t, s.superviseLoop)
-	waitFor(t, "supervision ledger write", func() bool { return roles.Saw("PutSetting:" + taskTurnsKey) })
-	roles.Require(t, db.PoolBackground, "Setting:"+taskTurnsKey, "PutSetting:"+taskTurnsKey)
+	waitFor(t, "supervision ledger write", func() bool { return roles.Saw("PutSetting:" + turns.Key) })
+	roles.Require(t, db.PoolBackground, "Setting:"+turns.Key, "PutSetting:"+turns.Key)
 }

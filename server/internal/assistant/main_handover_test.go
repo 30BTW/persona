@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -87,7 +88,7 @@ func TestNewMainConversationTakesOverOpenTasks(t *testing.T) {
 		return reviewsTold(f, next, todo.ID) == 1
 	})
 
-	if _, valid := s.digestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: sigReview, Recipient: "conv1"}, s.webBase(ctx)); valid {
+	if _, valid := s.digestEntry(ctx, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Recipient: "conv1"}, s.webBase(ctx)); valid {
 		t.Fatal("the former review recipient still admitted a delivery after the handover")
 	}
 
@@ -219,10 +220,10 @@ func TestMainTaskHandoverKeepsMainSupervision(t *testing.T) {
 	if wake := taskCardWake(s, "conv2", todo.ID); wake != wakeActive {
 		t.Fatalf("the transferred task's card wake = %q", wake)
 	}
-	if to := s.digestTo(ctx, s.settings(ctx), superviseSignal{Todo: todo.ID, Kind: sigReview}); to != "conv2" {
+	if to := s.digestTo(ctx, s.settings(ctx), superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}); to != "conv2" {
 		t.Fatalf("review routed to %q", to)
 	}
-	if to := s.digestTo(ctx, s.settings(ctx), superviseSignal{Todo: led.ID, Kind: sigReview}); to != "lead1" {
+	if to := s.digestTo(ctx, s.settings(ctx), superviseSignal{Todo: led.ID, Kind: supervisequeue.SigReview}); to != "lead1" {
 		t.Fatalf("the leader's review routed to %q", to)
 	}
 	waitFor(t, "the transferred task's review sent to the new main conversation", func() bool {

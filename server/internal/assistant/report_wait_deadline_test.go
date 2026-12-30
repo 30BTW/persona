@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestReportedTimedSupervisorActionParksAndWakes(t *testing.T) {
 			// Exercise the normal Agent-start event, not a direct rewrite of the parking ledger.
 			c.State, c.Status, c.UpdatedAt = proto.StateWorking, proto.StatusWorking, time.Now().UTC()
 			f.setSessions(c.MachineID, c)
-			s.taskWorking(t.Context(), c.MachineID, c.SessionID, startRow{})
+			s.taskWorking(t.Context(), c.MachineID, c.SessionID, turns.StartRow{})
 			resumed := todoNow(s, task.ID)
 			if resumed.Supervision.parking() != nil || resumed.WaitState != nil || resumed.Phase != assistantwire.TaskPhaseWorking {
 				t.Fatalf("new Agent turn retained the old wait: phase=%s wait=%+v supervision=%+v", resumed.Phase, resumed.WaitState, resumed.Supervision)

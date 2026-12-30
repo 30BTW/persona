@@ -150,7 +150,7 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 	})
 	_, cacheBuild := todolist.InputsFromContext(ctx)
 	var reportIDs []string
-	var reports []*taskResultReport
+	var reports []*assistantwire.TaskResultReport
 	for i := range list {
 		piece := &list[i]
 		if resultReports {
@@ -191,8 +191,8 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 		}
 	}
 	if len(reportIDs) != 0 {
-		observeTodoListInput(ctx, reports, func(ctx context.Context) []*taskResultReport {
-			current := make([]*taskResultReport, 0, len(reportIDs))
+		observeTodoListInput(ctx, reports, func(ctx context.Context) []*assistantwire.TaskResultReport {
+			current := make([]*assistantwire.TaskResultReport, 0, len(reportIDs))
 			for _, id := range reportIDs {
 				row, _ := s.todoNow(id)
 				current = append(current, s.taskResultReport(ctx, row))

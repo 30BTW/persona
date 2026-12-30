@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
@@ -35,7 +36,7 @@ func (s *Service) sweepParkRepliesBounded(now time.Time) {
 		return
 	}
 	defer b.running.Unlock()
-	s.tasks.turns.judging.RunTimeout(context.Background(), "", 30*time.Second, func(ctx context.Context) {
+	s.tasks.judging.RunTimeout(context.Background(), "", 30*time.Second, func(ctx context.Context) {
 		if s.ensureTodosLoaded(ctx) != nil {
 			return
 		}
@@ -75,7 +76,7 @@ func (s *Service) sweepParkRepliesBounded(now time.Time) {
 				err = s.applyParkReply(ctx, t, receipt)
 			}
 			if err != nil {
-				s.tasks.turns.judging.LogErr(err, s.logf, "task %s: read bound person reply: %v", t.ID)
+				s.tasks.judging.LogErr(err, s.logf, "task %s: read bound person reply: %v", t.ID)
 			}
 		}
 	})
@@ -113,7 +114,7 @@ func (s *Service) applyParkReply(ctx context.Context, t Todo, o connectorwire.La
 		return err
 	}
 	if changed {
-		s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(&v), ParkWake: true,
+		s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), ParkWake: true,
 			Detail: fmt.Sprintf("The named person replied in the bound Lark topic: %s (message %s). This is a source reply, not an owner decision or Agent delivery.",
 				held.Evidence.Contact.URL, o.Reply.ID)})
 	}
@@ -172,6 +173,6 @@ func (s *Service) applyParkWakeOn(ctx context.Context, todoID string, parkedAt t
 		return
 	}
 	if changed {
-		s.signal(superviseSignal{Todo: todoID, Kind: sigReview, Key: reviewKey(&v), ParkWake: true, Detail: detail})
+		s.signal(superviseSignal{Todo: todoID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), ParkWake: true, Detail: detail})
 	}
 }

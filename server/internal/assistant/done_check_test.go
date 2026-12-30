@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -113,7 +114,7 @@ func TestDoneCheckApplyKeepsOwnerActionWhenJudgeFails(t *testing.T) {
 			t.Fatalf("a deterministic owner action was discarded with the judge error: %d %s", w.Code, w.Body.String())
 		}
 		var out doneCheckAnswer
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Verdict != verdictNeedsUser || out.Applied == nil || !*out.Applied {
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Verdict != turns.VerdictNeedsUser || out.Applied == nil || !*out.Applied {
 			t.Fatalf("applied owner action = %+v, %v", out, err)
 		}
 		if cur := todoNow(s, todo.ID); cur.Supervision.Waits == nil {

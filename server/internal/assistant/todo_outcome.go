@@ -14,6 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/db"
@@ -198,7 +200,7 @@ func (s *Service) outcomeRecorded(ctx context.Context, todoID, key string) bool 
 // outcomeAgents are t's agents that said something last, the most recently linked first: their whole last reply
 // from the transcript (the turn's last text, turnExchange's), else the session list's clipped last_text. The task's
 // lessons read them so (task_lessons.go); only the outcome passes over lead-ins (recordTaskOutcome).
-func (s *Service) outcomeAgents(ctx context.Context, t Todo) ([]outcomeAgent, []unlinkedPane) {
+func (s *Service) outcomeAgents(ctx context.Context, t Todo) ([]outcomeAgent, []turns.UnlinkedPane) {
 	all, unlinked := s.taskOutcomeAgents(ctx, t, false)
 	return repliedAgents(all), unlinked
 }
@@ -211,7 +213,7 @@ func repliedAgents(agents []outcomeAgent) []outcomeAgent {
 // taskOutcomeAgents are t's agents still linked, the most recently linked first, each with its last reply ("" when it
 // has none to read): outcomeAgents' and, for where the work was done, those that said nothing usable too. skipLeadIn:
 // the reply is the outcome's (turnread.OutcomeReply), else the turn's last text (turnread.Exchange's).
-func (s *Service) taskOutcomeAgents(ctx context.Context, t Todo, skipLeadIn bool) (out []outcomeAgent, unlinked []unlinkedPane) {
+func (s *Service) taskOutcomeAgents(ctx context.Context, t Todo, skipLeadIn bool) (out []outcomeAgent, unlinked []turns.UnlinkedPane) {
 	awaitingAnswer := false
 	for i := len(t.Agents) - 1; i >= 0; i-- {
 		a := t.Agents[i]
@@ -225,10 +227,10 @@ func (s *Service) taskOutcomeAgents(ctx context.Context, t Todo, skipLeadIn bool
 		resolved, sid, listed := s.resolveTaskSession(ctx, a.MachineID, a.SessionID)
 		items, _ := s.lastTurnItems(ctx, a.MachineID, sid)
 		if listed && isUnlinkedAgyPane(resolved, items) {
-			unlinked = append(unlinked, unlinkedPane{MachineID: a.MachineID, SessionID: a.SessionID, LinkedAt: a.LinkedAt})
+			unlinked = append(unlinked, turns.UnlinkedPane{MachineID: a.MachineID, SessionID: a.SessionID, LinkedAt: a.LinkedAt})
 			continue
 		}
-		awaitingAnswer = awaitingAnswer || taskTurnAwaitingAnswer(items)
+		awaitingAnswer = awaitingAnswer || taskapp.TaskTurnAwaitingAnswer(items)
 		var text string
 		leadIn := false
 		if skipLeadIn {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"net/http"
 	"slices"
 	"sort"
@@ -1405,7 +1406,7 @@ func (e *unpinEnv) handedBack(s *Service) {
 		if v == nil || v.Supervisor != "conv1" || v.SupervisorSource != "explicit" {
 			e.t.Errorf("%q was not handed to main: %+v", task.Title, v)
 		}
-		for _, kind := range []string{sigReport, sigIdle, sigReview, sigFailed, sigStarted, sigAllStopped} {
+		for _, kind := range []string{sigReport, sigIdle, supervisequeue.SigReview, sigFailed, sigStarted, sigAllStopped} {
 			if got := s.digestTo(e.t.Context(), cfg, superviseSignal{Todo: task.ID, Kind: kind}); got != "conv1" {
 				e.t.Errorf("%q's %s goes to %s", task.Title, kind, got)
 			}

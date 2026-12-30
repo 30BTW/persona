@@ -616,20 +616,16 @@ func TestClarificationTurnEndOrderSurvivesDelayedTurnEnded(t *testing.T) {
 	ft.sessions("mac", sess(proto.StatusWorking))
 	drainInOrder(t, ft.s)
 
-	// Plant a stopMark to observe deterministically when Turn 1's delayed TurnEnded runs past approvalAnswerTurnEnded.
-	ref := SessionRef{MachineID: "mac", SessionID: "s1"}
-	ft.s.tasks.quiet.mu.Lock()
-	if ft.s.tasks.quiet.stops == nil {
-		ft.s.tasks.quiet.stops = map[SessionRef]stopMark{}
-	}
-	ft.s.tasks.quiet.stops[ref] = stopMark{at: time.Now().Add(-time.Second)}
-	ft.s.tasks.quiet.mu.Unlock()
+	// Plant a Stop for the task's current stretch to observe deterministically when Turn 1's delayed TurnEnded runs
+	// past approvalAnswerTurnEnded: its Ended mark then makes StopFor match the same attempt.
+	todo := onlyTodo(ft.s)
+	stretch := ft.s.taskStretch(todo)
+	attempt := ft.s.tasks.quiet.NoteStop("mac", "s1", stretch)
 
 	close(release)
 	waitFor(t, "Turn 1 delayed TurnEnded ran past approvalAnswerTurnEnded", func() bool {
-		ft.s.tasks.quiet.mu.Lock()
-		defer ft.s.tasks.quiet.mu.Unlock()
-		return !ft.s.tasks.quiet.stops[ref].ended.IsZero()
+		got, ok := ft.s.tasks.quiet.StopFor("mac", "s1", stretch)
+		return ok && got.Equal(attempt)
 	})
 
 	// Turn 2 is STILL running, so the delayed TurnEnded from Turn 1 must NOT have resumed the pause, or have taken Turn 2

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/background"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -34,7 +35,7 @@ import (
 const (
 	roundHeader = "这一轮通常从干净的上下文开始"
 	roundIdle   = "signal=" + sigIdle
-	roundReview = "signal=" + sigReview
+	roundReview = "signal=" + supervisequeue.SigReview
 )
 
 // newRoundService adds an in-memory store for archiving retired supervisors.
@@ -72,7 +73,7 @@ func TestBackgroundRoundStartsFresh(t *testing.T) {
 	failSupervisionIf(t, backgroundKeepsContext(s.settings(ctx)), "the background supervisor keeps its context by default")
 	completeBackgroundWork(s, f, "做完了，PR https://github.com/o/r/pull/7 已合并")
 	bg := withBackgroundBG1(t, s, f)
-	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-review"})
+	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-review"})
 	waitFor(t, "the background supervisor's round", func() bool { return len(f.noticesTo(bg)) == 1 })
 	send := assistantSendsTo(f, bg)[0]
 	text, _ := send["text"].(string)
@@ -201,7 +202,7 @@ func TestBackgroundRoundSettlement(t *testing.T) {
 			hold := b.holds[bg]
 			b.mu.Unlock()
 			failSupervisionIf(t, hold.RelayID != next || !s.supervising(bg), "second lease: %+v", hold)
-			s.rememberLegacyBackground(bg, []superviseSignal{{Todo: todo.ID, Kind: sigReview, To: bg}})
+			s.rememberLegacyBackground(bg, []superviseSignal{{Todo: todo.ID, Kind: supervisequeue.SigReview, To: bg}})
 			args := reviewRaw(t, todo.ID, map[string]any{"change": "Check progress", "why": "Review evidence"})
 			res := s.Tool(ctx, ToolCall{MachineID: "server", SessionID: tc.owner, Name: "task_scope", Arguments: args})
 			failSupervisionIf(t, res.IsError, "task_scope: %v", res)
@@ -291,14 +292,14 @@ func TestBackgroundRoundDelivery(t *testing.T) {
 					checkLeases(t, recovered, bg, 1, 0)
 					if inQueue {
 						failSupervisionIf(t, disk == nil || recovered.queuedFor(bg) != 1, "lost durable head")
-						recovered.noteStopped("server", ref.SessionID, msg.At)
+						recovered.tasks.quiet.NoteStop("server", ref.SessionID, msg.At)
 						recovered.TurnEnded(ctx, SessionRef{MachineID: "other", SessionID: ref.SessionID})
 						checkLeases(t, recovered, bg, 1, 0)
 					}
 					recovered.TurnEnded(ctx, ref)
 					if inQueue {
 						drainRelayTest(t, recovered, row)
-						_, ended := recovered.stopFor("server", ref.SessionID, msg.At)
+						_, ended := recovered.tasks.quiet.StopFor("server", ref.SessionID, msg.At)
 						failSupervisionIf(t, !ended, "recovered end still waiting")
 						failSupervisionIf(t, recovered.queuedFor(bg) != 0 || len(assistantSendsTo(f, bg)) != 1, "recovery queued=%d sends=%d", recovered.queuedFor(bg), len(assistantSendsTo(f, bg)))
 					}
@@ -330,11 +331,11 @@ func TestBackgroundRoundDelivery(t *testing.T) {
 				st := &roundFault{planUpdateStore: s.store().(planUpdateStore), readKey: relayKey}
 				s = newServiceOn(t, f, st)
 				failSupervisionIf(t, !st.failed.Load(), "missing first read failure")
-				s.noteStopped("server", ref.SessionID, msg.At)
+				s.tasks.quiet.NoteStop("server", ref.SessionID, msg.At)
 				closeRound(f, ref.SessionID, time.Now())
 				s.TurnEnded(ctx, ref)
 				s.expireSupervisionHolds(ctx, time.Now())
-				_, ended := s.stopFor("server", ref.SessionID, msg.At)
+				_, ended := s.tasks.quiet.StopFor("server", ref.SessionID, msg.At)
 				failSupervisionIf(t, !ended, "orphan waiter still pending")
 				checkLeases(t, s, bg, 0, 0)
 				checkLeases(t, restartRound(t, s, f), bg, 0, 0)
@@ -366,11 +367,11 @@ func TestBackgroundRoundDelivery(t *testing.T) {
 				putRoundInput(f, ref.SessionID, "Show the result.")
 				closeRound(f, ref.SessionID, time.Now())
 			}
-			s.noteStopped("server", ref.SessionID, msg.At)
+			s.tasks.quiet.NoteStop("server", ref.SessionID, msg.At)
 			s.TurnEnded(ctx, ref)
 			checkLeases(t, s, bg, 1, 0)
 			if mode != "ordinary" {
-				_, ended := s.stopFor("server", ref.SessionID, msg.At)
+				_, ended := s.tasks.quiet.StopFor("server", ref.SessionID, msg.At)
 				failSupervisionIf(t, ended, "missing evidence bypassed receipt")
 				b := &s.supervise
 				b.mu.Lock()
@@ -386,7 +387,7 @@ func TestBackgroundRoundDelivery(t *testing.T) {
 					requireSupervisionOK(t, s.tryDirectRelay(ctx, "server", bg, &next))
 				}
 			}
-			_, ended := s.stopFor("server", ref.SessionID, msg.At)
+			_, ended := s.tasks.quiet.StopFor("server", ref.SessionID, msg.At)
 			failSupervisionIf(t, !ended, "turn end still waiting after %s", mode)
 		})
 	}
@@ -1267,10 +1268,10 @@ func TestBackgroundRoundObservation(t *testing.T) {
 				if entry == "owner" {
 					checkLeases(t, s, bg, 0, 0)
 					checkBackgroundRound(t, s, "first", 0, false, 1)
-					s.noteStopped("server", bg, time.Now())
+					s.tasks.quiet.NoteStop("server", bg, time.Now())
 					closeRound(f, bg, time.Now())
 					s.TurnEnded(ctx, ref)
-					_, ended := s.stopFor("server", bg, time.Now())
+					_, ended := s.tasks.quiet.StopFor("server", bg, time.Now())
 					failSupervisionIf(t, !ended, "owner turn still waiting")
 					checkBackgroundRound(t, s, "first", 0, false, 1)
 					return
@@ -1320,7 +1321,7 @@ func TestBackgroundReviewFromThePreviousRound(t *testing.T) {
 	ctx := context.Background()
 	completeBackgroundWork(s, f, "做完了")
 	bg := withBackgroundBG1(t, s, f)
-	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-review"})
+	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-review"})
 	waitFor(t, "round 1", func() bool { return len(f.noticesTo(bg)) == 1 })
 	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigInterrupted, Key: "k2"})
 	waitFor(t, "round 2", func() bool { return len(f.noticesTo(bg)) == 2 })
@@ -1423,7 +1424,7 @@ func TestBackgroundWithoutAnchorMovesLegacyWorkToMain(t *testing.T) {
 	roundAnswers(f, map[string]any{"context": "kept", "why": "no_anchor", "transcript_bytes": 4096})
 	completeBackgroundWork(s, f, "做完了")
 	old := withBackgroundBG1(t, s, f)
-	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-review"})
+	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-review"})
 	waitFor(t, "the answer noted", func() bool { return outgrownOf(s, old) == "no_anchor" })
 
 	// Working: it stays, and the explicitly legacy wake queues for it.
@@ -1574,7 +1575,7 @@ func TestBackgroundKeepsContextSetting(t *testing.T) {
 		setSettings(t, s, func(v *Settings) { v.BackgroundSupervisorKeepsContext = &on })
 		completeBackgroundWork(s, f, "做完了")
 		bg := withBackgroundBG1(t, s, f)
-		wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-review"})
+		wakeRound(s, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-review"})
 		waitFor(t, "the message", func() bool { return len(f.noticesTo(bg)) == 1 })
 		a := assistantSendsTo(f, bg)[0]
 		text, _ := a["text"].(string)

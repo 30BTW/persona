@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"slices"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func TestPersonReplyPersistsAndRecovers(t *testing.T) {
 	cur := todoNow(again, task.ID)
 	if reads != 1 || cur.DoneAt != nil || cur.Supervision.State != reviewPending ||
 		cur.Supervision.Supervisor != before.Supervision.Supervisor ||
-		!slices.Equal(pendingKinds(again, task.ID), []string{sigReview}) {
+		!slices.Equal(pendingKinds(again, task.ID), []string{supervisequeue.SigReview}) {
 		t.Fatalf("reconstruction did not retry the exact saved park: reads=%d state=%s supervisor=%q signals=%v",
 			reads, cur.Supervision.State, cur.Supervision.Supervisor, pendingKinds(again, task.ID))
 	}
@@ -115,7 +116,7 @@ func TestPersonReplyPersistsAndRecovers(t *testing.T) {
 		t.Fatalf("reply rewrote the supervisor's review: %s/%s", unchanged, oldJSON)
 	}
 	again.sweepDeploys(now.Add(2 * time.Minute))
-	if reads != 1 || !slices.Equal(pendingKinds(again, task.ID), []string{sigReview}) {
+	if reads != 1 || !slices.Equal(pendingKinds(again, task.ID), []string{supervisequeue.SigReview}) {
 		t.Fatal("the same receipt was read or logically signaled again")
 	}
 	// Let the old manager's pending review reach its durable delivery queue before
@@ -143,11 +144,11 @@ func TestPersonReplyPersistsAndRecovers(t *testing.T) {
 		t.Fatalf("the atomic receipt/transition did not survive restart: %s", storedRaw)
 	}
 	signals := watchSignals(stored, nil, now.Add(3*time.Minute))
-	if len(signals) != 1 || signals[0].Kind != sigReview {
+	if len(signals) != 1 || signals[0].Kind != supervisequeue.SigReview {
 		t.Fatalf("post-commit reconstruction did not recover review: %+v", signals)
 	}
 	third.signal(signals[0])
-	if !slices.Equal(pendingKinds(third, task.ID), []string{sigReview}) {
+	if !slices.Equal(pendingKinds(third, task.ID), []string{supervisequeue.SigReview}) {
 		t.Fatal("the persisted review was not recoverable by the existing signal path")
 	}
 	decisions, err := database.DB.ListTodoDecisions(ctx, task.ID, false)

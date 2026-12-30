@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -297,8 +298,8 @@ func TestUserCheckFailedCompletionLeavesPassRetryable(t *testing.T) {
 func TestUserCheckIsNotOverwrittenByAnotherJudgment(t *testing.T) {
 	ctx := context.Background()
 	s, _, todo := acceptedForUserCheck(t)
-	s.superviseJudged(ctx, todo, time.Now().Add(time.Hour), taskDoneCheck{Verdict: verdictDone}, nil)
-	s.superviseJudged(ctx, todo, time.Now().Add(time.Hour), taskDoneCheck{Verdict: verdictNotDone}, nil)
+	s.superviseJudged(ctx, todo, time.Now().Add(time.Hour), turns.TaskDoneCheck{Verdict: verdictDone}, nil)
+	s.superviseJudged(ctx, todo, time.Now().Add(time.Hour), turns.TaskDoneCheck{Verdict: verdictNotDone}, nil)
 	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.state(got) != "user_check" {
 		t.Fatalf("a later automatic judgment settled personal verification: %+v", got)
 	}

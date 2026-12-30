@@ -17,8 +17,11 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -31,7 +34,7 @@ import (
 func TestDigestWait(t *testing.T) {
 	now := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
 	stalled := superviseSignal{Kind: sigStalled, At: now}
-	review := superviseSignal{Kind: sigReview, At: now}
+	review := superviseSignal{Kind: supervisequeue.SigReview, At: now}
 	needs := superviseSignal{Kind: sigNeedsYou, At: now}
 	for _, c := range []struct {
 		name    string
@@ -114,7 +117,7 @@ func TestWatchSignals(t *testing.T) {
 		{"stuck", Todo{ID: "t", Supervision: sup}, []proto.Session{working(61 * time.Minute)}, sigStalled}, // over 60
 		{"unverified terminal turn stuck", Todo{ID: "t", Supervision: sup}, []proto.Session{{Agent: "agy", PaneID: "pane", State: proto.StateWorking, UpdatedAt: now.Add(-61 * time.Minute)}}, sigStalled},
 		{"stuck, no estimate", Todo{ID: "t", Supervision: &Supervision{}}, []proto.Session{working(21 * time.Minute)}, sigStalled},
-		{"waits for review", Todo{ID: "t", Supervision: &Supervision{State: reviewPending}}, []proto.Session{waiting(time.Hour)}, sigReview},
+		{"waits for review", Todo{ID: "t", Supervision: &Supervision{State: reviewPending}}, []proto.Session{waiting(time.Hour)}, supervisequeue.SigReview},
 		{"waits for the user", Todo{ID: "t", Supervision: &Supervision{State: reviewNeedsUser}}, []proto.Session{working(time.Hour)}, ""},
 		{"done", Todo{ID: "t", Supervision: sup, DoneAt: &now}, []proto.Session{waiting(time.Hour)}, ""},
 		{"not supervised", Todo{ID: "t"}, []proto.Session{waiting(time.Hour)}, ""},
@@ -377,7 +380,7 @@ func TestDigestBatches(t *testing.T) {
 		ids = append(ids, todo.ID)
 	}
 	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, ids[0], func(v *Supervision) bool { v.State = reviewPending; return true })))
-	s.signal(superviseSignal{Todo: ids[0], Kind: sigReview, Key: "1", Detail: "做完了"})
+	s.signal(superviseSignal{Todo: ids[0], Kind: supervisequeue.SigReview, Key: "1", Detail: "做完了"})
 	s.signal(superviseSignal{Todo: ids[1], Kind: sigFailed, Key: "x", Detail: "box 离线"})
 	waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })
 	if n := f.notices()[0]; !strings.Contains(n, "有 2 个要你处理") || strings.Index(n, "任务「乙」") > strings.Index(n, "任务「甲」") {
@@ -751,7 +754,7 @@ func TestRoutineSupervisionSignalRules(t *testing.T) {
 		}
 	}
 	for _, g := range []superviseSignal{
-		{Kind: sigReview}, {Kind: sigReport}, {Kind: sigAsk}, {Kind: sigNeedsYou}, {Kind: sigDecide},
+		{Kind: supervisequeue.SigReview}, {Kind: sigReport}, {Kind: sigAsk}, {Kind: sigNeedsYou}, {Kind: sigDecide},
 		{Kind: sigFailed}, {Kind: sigEscalated}, {Kind: sigOwnerCannot}, {Kind: sigPRConflict},
 		{Kind: sigNeedsUserExternalInfo}, {Kind: sigIdle, Handoff: true}, {Kind: sigPREvent, Report: prEventKindConflict},
 	} {
@@ -759,7 +762,7 @@ func TestRoutineSupervisionSignalRules(t *testing.T) {
 			t.Errorf("%+v must take the direct path", g)
 		}
 	}
-	if supervisionTriageEligible(superviseSignal{Kind: sigUnjudged}) || supervisionTriageEligible(superviseSignal{Kind: sigUnjudged, JudgeDown: true}) {
+	if supervisionTriageEligible(superviseSignal{Kind: supervisequeue.SigUnjudged}) || supervisionTriageEligible(superviseSignal{Kind: supervisequeue.SigUnjudged, JudgeDown: true}) {
 		t.Errorf("unjudged stops must bypass triage even when the judge is down")
 	}
 }
@@ -812,7 +815,7 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	now := time.Now()
 	wake := superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "build", At: now.Add(-time.Minute), Detail: "Build is stuck"}
 	deferSignal := superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "idle", At: now.Add(-time.Minute), Detail: "Routine pause"}
-	down := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, JudgeDown: true, Key: "down", At: now.Add(-time.Minute), Detail: "Judge unavailable"}
+	down := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, JudgeDown: true, Key: "down", At: now.Add(-time.Minute), Detail: "Judge unavailable"}
 	failed := superviseSignal{Todo: todo.ID, Kind: sigFailed, Key: "launch", At: now.Add(-time.Minute), Detail: "Start failed"}
 	for _, g := range []superviseSignal{wake, deferSignal, down, failed} {
 		s.signal(g)
@@ -820,12 +823,12 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	s.sendDigest(ctx)
 	got := strings.Join(f.sentTexts("conv1"), "\n")
 	if !strings.Contains(got, "signal="+sigStalled) || !strings.Contains(got, "signal="+sigFailed) ||
-		!strings.Contains(got, "signal="+sigUnjudged) || strings.Contains(got, "signal="+sigIdle) {
+		!strings.Contains(got, "signal="+supervisequeue.SigUnjudged) || strings.Contains(got, "signal="+sigIdle) {
 		t.Fatalf("supervision delivery: %q", got)
 	}
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "unsure-stop", At: now, Detail: "Judge unsure on read-only stop"})
+	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigUnjudged, Key: "unsure-stop", At: now, Detail: "Judge unsure on read-only stop"})
 	s.sendDigest(ctx)
-	requireSupervisionText(t, strings.Join(f.sentTexts("conv1"), "\n"), "Judge unsure on read-only stop", true, "stopped-turn sigUnjudged (JudgeDown=false) was swallowed by triage: %q")
+	requireSupervisionText(t, strings.Join(f.sentTexts("conv1"), "\n"), "Judge unsure on read-only stop", true, "stopped-turn supervisequeue.SigUnjudged (JudgeDown=false) was swallowed by triage: %q")
 	failSupervisionIf(t, calls.Load() != 1, "expected one sorting request, got %d", calls.Load())
 	failSupervisionIf(t, !s.noteOwnerWait(ctx, todo, time.Now(), "Please confirm the release scope."), "could not record the new owner decision")
 	s.sendDigest(ctx)
@@ -896,10 +899,10 @@ func TestOwnerResultRequiresCurrentVisibleReply(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, f, todo, at := ownerDeliveryTask(t, nil)
 			after := at.Add(time.Nanosecond)
-			turn, _ := s.turnOf(t.Context(), todo.ID)
+			turn, _, _ := s.tasks.turns.Lookup(t.Context(), todo.ID)
 			input := ownerDeliveryInput(after, true)
 			input.Source.ConversationID = todo.Origin
-			input.Source.TaskResultTurnID = proto.TaskResultTurnID(receiptID(todo.ID, turn))
+			input.Source.TaskResultTurnID = proto.TaskResultTurnID(taskapp.TurnReceiptID(todo.ID, turn.Machine, turn.Session, turn.Key))
 			items := ownerDeliveryReply(input, after)
 			switch name {
 			case "promoted", "silent", "empty promoted":
@@ -923,7 +926,7 @@ func TestOwnerResultRequiresCurrentVisibleReply(t *testing.T) {
 				items = ownerDeliveryReply(input, input.TS)
 			case "Agent resumed":
 				// The start arrived before the new runtime row. Its prior, stopped row still looks current.
-				s.taskWorking(t.Context(), "box", "s1", startRow{})
+				s.taskWorking(t.Context(), "box", "s1", turns.StartRow{})
 			case "narration":
 				items[1].Narration = true
 			case "other conversation":
@@ -954,12 +957,12 @@ func TestOwnerResultDoesNotCrossInvestigationsInOneConversation(t *testing.T) {
 	second := startOwnerDeliveryTask(t, s, PlanTask{Title: "Check data format", Prompt: "Identify the input file format.", Cwd: "/code/data"})
 	afterBoth := ownerDeliveryAgentTurn(t, s, f, second.ID).Add(time.Nanosecond)
 	ctx := t.Context()
-	var turn taskTurn
+	var turn turns.TaskTurn
 	waitFor(t, "review wake for the first investigation", func() bool {
-		turn, _ = s.turnOf(ctx, first.ID)
-		return turn.Signal != nil && turn.Signal.Kind == sigReview
+		turn, _, _ = s.tasks.turns.Lookup(ctx, first.ID)
+		return turn.Signal != nil && turn.Signal.Kind == supervisequeue.SigReview
 	})
-	g := superviseSignal{Todo: first.ID, Kind: sigReview, Key: turn.Signal.Key, Recipient: turn.Signal.Recipient}
+	g := superviseSignal{Todo: first.ID, Kind: supervisequeue.SigReview, Key: turn.Signal.Key, Recipient: turn.Signal.Recipient}
 	msg := relayMsg{Tool: superviseTool, Text: "Review the sample comparison.", Signals: encodeDigestSignals([]superviseSignal{g}), At: afterBoth}
 	if _, _, err := s.sendRelay(ctx, "server", first.Origin, msg); err != nil {
 		t.Fatal(err)
@@ -970,7 +973,7 @@ func TestOwnerResultDoesNotCrossInvestigationsInOneConversation(t *testing.T) {
 	failSupervisionIf(t, len(wakes) != 1, "expected one wake in the original conversation, got %d", len(wakes))
 	wake := wakes[0]
 	if source := prompts.ItemSource(wake); source == nil || source.ConversationID != first.Origin ||
-		source.TaskResultTurnID != proto.TaskResultTurnID(receiptID(first.ID, turn)) {
+		source.TaskResultTurnID != proto.TaskResultTurnID(taskapp.TurnReceiptID(first.ID, turn.Machine, turn.Session, turn.Key)) {
 		t.Fatalf("missing task result correlation on the persisted wake: %+v", source)
 	}
 	ownerDeliveryHistory(f, first.Origin, ownerDeliveryReply(wake, wake.TS.Add(time.Nanosecond))...)
@@ -1160,8 +1163,8 @@ func TestLeaderFailedMixedDeliveryEscalatesOnlyTheSentSignals(t *testing.T) {
 		proto.Session{MachineID: "box", SessionID: "worker", Status: proto.StatusDone, State: proto.StateUnread, LastText: "已完成", UpdatedAt: time.Now()})
 	other := Todo{ID: "other-worker", Title: "Other worker", Origin: "conv1", Supervision: &Supervision{Supervisor: "box/s1", State: reviewPending}}
 	putTodo(s, other)
-	old := superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "leader-mixed-acknowledged", At: time.Now()}
-	newer := superviseSignal{Todo: other.ID, Kind: sigReview, Key: "leader-mixed-new-send", At: time.Now()}
+	old := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "leader-mixed-acknowledged", At: time.Now()}
+	newer := superviseSignal{Todo: other.ID, Kind: supervisequeue.SigReview, Key: "leader-mixed-new-send", At: time.Now()}
 	s.signal(old)
 	markLeaderTurnSignalled(t, s, old)
 	reserveUndelivered(t, s, old)

@@ -211,7 +211,7 @@ func (s *Service) allStoppedGroup(ctx context.Context, t Todo, tasks []Todo, lis
 		}
 	}
 	group.proven = roundbind.ProvenByTask(group.sessions, links, func(i int, own []proto.Session) roundbind.RoundProofs {
-		return s.roundProofs(ctx, group.tasks[i], own)
+		return s.tasks.turns.RoundProofs(group.tasks[i].ID, own, s.roundLink(ctx, group.tasks[i]), s.machineFresh)
 	})
 	return group
 }

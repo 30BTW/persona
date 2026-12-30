@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -32,10 +33,10 @@ const (
 	doneReasonFallback     = "assistant-tasks.done" // a done verdict with no reason
 )
 
-func checkOf(l i18n.Lang, c taskDoneCheck, work, at time.Time) TodoCheck {
+func checkOf(l i18n.Lang, c turns.TaskDoneCheck, work, at time.Time) TodoCheck {
 	reason := c.Reason
-	if c.reasonKey != "" {
-		reason = i18n.T(l, c.reasonKey)
+	if c.ReasonKey != "" {
+		reason = i18n.T(l, c.ReasonKey)
 	} else if reason == "" && c.Verdict == verdictDone {
 		reason = i18n.T(l, doneReasonFallback)
 	}
@@ -64,12 +65,12 @@ func verifyDeliveryForTodo(ctx context.Context, s *Service, t Todo, primary stri
 	return deliveryverify.CheckSourcesPtr(ctx, call, s.codeHostFor, primary, prs, current, previous, s.taskAgents(ctx, t), now)
 }
 
-func verifyTaskDoneDelivery(ctx context.Context, s *Service, t Todo, c taskDoneCheck, since time.Time) *assistantwire.DeliveryVerification {
-	current := slices.Clone(c.claimCurrent)
+func verifyTaskDoneDelivery(ctx context.Context, s *Service, t Todo, c turns.TaskDoneCheck, since time.Time) *assistantwire.DeliveryVerification {
+	current := slices.Clone(c.ClaimCurrent)
 	if extra, _ := doneReportOf(t.Supervision, since); extra != "" {
 		current = append([]string{extra}, current...)
 	}
-	return verifyDeliveryForTodo(ctx, s, t, "", current, c.claimEarlier, c.freshDeliveryGate)
+	return verifyDeliveryForTodo(ctx, s, t, "", current, c.ClaimEarlier, c.FreshDeliveryGate)
 }
 
 func collectReplyClaims(replies []taskDoneReply) (current, previous []string) {
@@ -156,7 +157,7 @@ func saveDeliveryEvidence(ctx context.Context, s *Service, id string, report *as
 	}
 }
 
-func keepTaskCheckLocked(ctx context.Context, s *Service, t Todo, work time.Time, c taskDoneCheck) {
+func keepTaskCheckLocked(ctx context.Context, s *Service, t Todo, work time.Time, c turns.TaskDoneCheck) {
 	if !s.taskWorkCurrent(t.ID, work) {
 		return
 	}
@@ -166,7 +167,7 @@ func keepTaskCheckLocked(ctx context.Context, s *Service, t Todo, work time.Time
 	}
 }
 
-func (s *Service) keepTaskCheck(ctx context.Context, t Todo, work time.Time, c taskDoneCheck) {
+func (s *Service) keepTaskCheck(ctx context.Context, t Todo, work time.Time, c turns.TaskDoneCheck) {
 	s.tasks.completionMu.Lock()
 	defer s.tasks.completionMu.Unlock()
 	keepTaskCheckLocked(ctx, s, t, work, c)

@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestTurnJudgedOnceWhenTheListCatchesUpWithASweep(t *testing.T) {
 	release := sweepTakesUpBeforeListedTurn(t, s, f, todo.ID, 2)
 	release()
 	waitFor(t, "the turn's judgment", func() bool {
-		e, ok := s.turnOf(context.Background(), todo.ID)
+		e, ok, _ := s.tasks.turns.Lookup(context.Background(), todo.ID)
 		return ok && e.Judged != nil
 	})
 	turnsQuiet(t, s, todo.ID)
@@ -64,7 +65,7 @@ func TestTurnJudgedAgainWhenTheJudgmentOutFails(t *testing.T) {
 	release := sweepTakesUpBeforeListedTurn(t, s, f, todo.ID, 0)
 	release()
 	waitFor(t, "the turn's judgment", func() bool {
-		e, ok := s.turnOf(context.Background(), todo.ID)
+		e, ok, _ := s.tasks.turns.Lookup(context.Background(), todo.ID)
 		return ok && e.Judged != nil && e.Judged.Err == ""
 	})
 	turnsQuiet(t, s, todo.ID)
@@ -86,7 +87,7 @@ func TestTurnLookDoesNotWaitForAJudgmentOut(t *testing.T) {
 	f.mu.Unlock()
 	release := sweepTakesUpBeforeListedTurn(t, s, f, todo.ID, 0)
 	ctx := context.Background()
-	s.taskWorking(ctx, "box", "s1", startRow{}) // a start with nothing to compare: a new stretch, as before #13711
+	s.taskWorking(ctx, "box", "s1", turns.StartRow{}) // a start with nothing to compare: a new stretch, as before #13711
 	began := time.Now()
 	got := s.settleTurn(ctx, "box", "s1", "")
 	if took := time.Since(began); took >= judging/2 {
@@ -96,7 +97,7 @@ func TestTurnLookDoesNotWaitForAJudgmentOut(t *testing.T) {
 		t.Fatalf("settle = %v with %d judge calls, want taken with only the one out", got, judgeCalls(f))
 	}
 	waitFor(t, "the turn's judgment", func() bool {
-		e, ok := s.turnOf(ctx, todo.ID)
+		e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID)
 		return ok && e.Judged != nil
 	})
 	release()
@@ -117,7 +118,7 @@ func TestStartAfterTheTakenTurnOpensAStretchWhateverItsRev(t *testing.T) {
 	turnsQuiet(t, s, todo.ID)
 
 	before := workMark(s, todo.ID)
-	s.taskWorking(context.Background(), "box", "s1", startRow{Rev: stale.Rev, At: stale.UpdatedAt})
+	s.taskWorking(context.Background(), "box", "s1", turns.StartRow{Rev: stale.Rev, At: stale.UpdatedAt})
 	if !workMark(s, todo.ID).Equal(before) {
 		t.Fatal("a start older than the turn taken up opened a new stretch")
 	}

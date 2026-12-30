@@ -278,7 +278,7 @@ func (s *Service) toldTargetLocked(ctx context.Context, from, target string, e p
 	}
 	source, _ := digestFingerprint(e, alt)
 	var review, reviewHash, epoch string
-	if g.Kind == sigReview {
+	if g.Kind == supervisequeue.SigReview {
 		g.Recipient = target
 		review, reviewHash = digestFingerprint(e, g)
 	}
@@ -356,7 +356,7 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 	} else {
 		signals = mergeSignals(nil, signals)
 	}
-	ctx = supervisequeue.WithQueuedNoticeBatch(ctx, signals)
+	ctx = supervisequeue.WithQueuedNoticeBatch(ctx, turnSaidBatch(signals))
 	for _, g := range signals {
 		if s.externalRunFollowUpPaused(ctx, g) {
 			continue // the outbox still owns the follow-up
@@ -530,7 +530,7 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			if gm.Kind == sigAllStopped {
 				gm.hold = gm.hold.RememberRoute(target, here.BackgroundSupervisor)
 			}
-			if gm.Recipient != "" && gm.Recipient != target && (gm.Kind == sigReview ||
+			if gm.Recipient != "" && gm.Recipient != target && (gm.Kind == supervisequeue.SigReview ||
 				gm.Kind == sigFailed && target == here.BackgroundSupervisor && s.independentFollowup(here, g)) {
 				gm.Recipient = target
 			}
@@ -641,7 +641,7 @@ func (s *Service) restoreDrainedWakeSignals(ctx context.Context, deferred []supe
 	if len(deferred) == 0 {
 		return
 	}
-	s.turnsUntold(ctx, deferred)
+	s.tasks.turns.RetractTold(ctx, turnReceipts(deferred))
 	for i := range deferred {
 		deferred[i].queuedCopy, deferred[i].batchTo, deferred[i].batchUntil = false, "", time.Time{}
 	}

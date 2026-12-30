@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
@@ -183,7 +184,7 @@ func TestPRStatusPollReturnsTerminalPRToSupervision(t *testing.T) {
 			b.mu.Lock()
 			found := false
 			for _, signal := range b.pending {
-				found = found || signal.Todo == task.ID && signal.Kind == sigReview
+				found = found || signal.Todo == task.ID && signal.Kind == supervisequeue.SigReview
 			}
 			b.mu.Unlock()
 			if !found {

@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestReportAndStopOfOneTurnAreOneMessage(t *testing.T) {
 	if n := len(assistantSendsTo(f, "conv1")); n != 0 {
 		t.Fatalf("the report went out before its Agent stopped: %d message(s)", n)
 	}
-	s.takeTurn(ctx, todo, proto.Session{SessionID: sid, MachineID: todo.Agents[0].MachineID}, nil, turnClose{}, false, work, turnDone)
+	s.tasks.turns.Take(ctx, todo.ID, nil, proto.Session{SessionID: sid, MachineID: todo.Agents[0].MachineID}, nil, turns.TurnClose{}, false, work, turns.Done, "", "", nil)
 	s.signal(superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: work.Format(time.RFC3339Nano), Session: sid, Machine: todo.Agents[0].MachineID, Detail: "Not finished"})
 	waitFor(t, "the supervision message", func() bool { return len(assistantSendsTo(f, "conv1")) == 1 })
 	text, _ := lastSendTo(f, "conv1")["text"].(string)

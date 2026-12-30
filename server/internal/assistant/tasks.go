@@ -33,10 +33,13 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
+	"github.com/nwverse/persona/server/internal/assistant/task/quiet"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -586,10 +589,18 @@ type tasksState struct {
 	// trust owns tasks.trust reads, batch edits and rollback restoration (settings.TrustWriter).
 	trust      settings.TrustWriter
 	workspaces managedworkspace.Occupancy
-	// turns: the turns completion handling took up, kept in the database (task_turns.go).
-	turns turnsState
-	// quiet: the verdicts on task Agents' turns with no output, and the agents Persona's Stop interrupted (silent_turns.go).
-	quiet quietTurns
+	// turns: the turns completion handling took up, kept in the database (task_turns.go); its lock and state are owned
+	// by the turns package.
+	turns *turns.Ledger
+	// judgments counts the done judgments being made and their follow-ups; its leaf lock is not the judging gate.
+	judgments turns.Judgments
+	// judging gates turn handling from a receipt reservation to its judgment; rounds keeps round starts and recover
+	// gates recovery runs. Their own types encapsulate their state and locks.
+	judging roundbind.Judging
+	rounds  roundbind.RoundBases
+	recover roundbind.RecoverGate
+	// quiet: the verdicts on task Agents' turns with no output, and the agents Persona's Stop interrupted (task/quiet).
+	quiet quiet.Book
 	// dirMeta: short-TTL, bounded, singleflight cache for immutable directory/repo identity RPCs during task placement and start.
 	dirMeta taskDirRPCCache
 	// overlaps owns the suspected-overlap cache and its todo-version basis (dispatchmatch.OverlapCache).
@@ -608,8 +619,7 @@ func newTasksState() tasksState {
 		reachBackoff:    agentReachBackoff,
 		reachMax:        agentReachMax,
 		overlaps:        dispatchmatch.NewOverlapCache(),
-		turns: turnsState{again: map[string]bool{}, unnoted: map[string]bool{}, looked: map[turnRecoveryKey]turnLook{}, recovering: map[string]bool{}, tries: map[string]int{},
-			retry: map[turnRecoveryKey]turnRetry{}}}
+	}
 }
 
 // ---- plans and the feed: storage ----

@@ -142,7 +142,7 @@ func (s *Service) reportTodoRecipientInvalid(ctx context.Context, todoID string,
 
 // retryAcceptance posts unanswered ask cards and daily reminders. Save failures wait for the next tick; stale, ended, offline, quiet-held or expired rounds gain no card, and the existing round keys prevent duplicate sends.
 func (s *Service) retryAcceptance(now time.Time) {
-	s.tasks.turns.judging.RunTimeout(context.Background(), "", time.Minute, func(ctx context.Context) {
+	s.tasks.judging.RunTimeout(context.Background(), "", time.Minute, func(ctx context.Context) {
 		due := s.accept.CardsDue(ctx)
 		if len(due) == 0 {
 			return // nothing waits: the bot's status is not even asked for
@@ -183,7 +183,7 @@ func (s *Service) retryAcceptance(now time.Time) {
 			turn.End()
 			if done != nil {
 				if err := s.chat().UpdateCard(ctx, mid, s.acceptCard(ctx, t, *done, false)); err != nil {
-					s.tasks.turns.judging.LogErr(err, s.logf, "task %s: acceptance card: %v", id)
+					s.tasks.judging.LogErr(err, s.logf, "task %s: acceptance card: %v", id)
 				}
 			}
 		}
@@ -191,7 +191,7 @@ func (s *Service) retryAcceptance(now time.Time) {
 }
 
 func (s *Service) remindAcceptance(now time.Time) {
-	s.tasks.turns.judging.RunTimeout(context.Background(), "", time.Minute, func(ctx context.Context) {
+	s.tasks.judging.RunTimeout(context.Background(), "", time.Minute, func(ctx context.Context) {
 		loc := s.location(ctx)
 		local := now.In(loc)
 		hh, mm := s.briefingClock(ctx)
@@ -235,7 +235,7 @@ func (s *Service) remindAcceptance(now time.Time) {
 			done := s.accept.ReminderPosted(ctx, id, &cp, mid, now)
 			if done != nil {
 				if err := s.chat().UpdateCard(ctx, mid, s.acceptCard(ctx, t, *done, false)); err != nil {
-					s.tasks.turns.judging.LogErr(err, s.logf, "task %s: acceptance card: %v", id)
+					s.tasks.judging.LogErr(err, s.logf, "task %s: acceptance card: %v", id)
 				}
 			}
 		}

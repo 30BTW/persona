@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -307,7 +308,7 @@ func TestReportingTaskCompletionKeepsLegacyAutoClose(t *testing.T) {
 	if todo.Supervision != nil {
 		t.Fatalf("reporting fixture gained a ledger: %+v", todo.Supervision)
 	}
-	s.applyTaskDone(context.Background(), todo, time.Now(), true, taskDoneCheck{Verdict: verdictDone, Reason: "finished"}, nil)
+	s.applyTaskDone(context.Background(), todo, time.Now(), true, turns.TaskDoneCheck{Verdict: verdictDone, Reason: "finished"}, nil)
 	got := todoNow(s, todo.ID)
 	if got.DoneAt == nil || got.DoneBy != db.DoneByAuto || got.Supervision != nil {
 		t.Fatalf("reporting completion did not keep its ordinary auto-close: %+v", got)

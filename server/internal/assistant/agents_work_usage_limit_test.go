@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
 	"time"
@@ -331,7 +332,7 @@ func TestUsageLimitReceipt(t *testing.T) {
 			s := newServiceOn(t, f, withDelayedWaitCAS(planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}))
 			todo, ctx := startedTask(t, s, f), t.Context()
 			endLimit := func(resetIn time.Duration, resumes bool) time.Time {
-				s.taskWorking(ctx, "box", "s1", startRow{})
+				s.taskWorking(ctx, "box", "s1", turns.StartRow{})
 				c := proto.Session{MachineID: "box", SessionID: "s1", Agent: "claude", Status: proto.StatusDone, State: proto.StateUnread, UpdatedAt: time.Now(), TurnError: "Usage limit reached", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResumes: resumes}
 				if resetIn > 0 {
 					c.TurnErrorResetsAt = new(c.UpdatedAt.Add(resetIn))
