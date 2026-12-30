@@ -83,9 +83,17 @@ jobs:
           test -f "$NDK_ROOT/source.properties"
           printf 'ANDROID_NDK_HOME=%s\n' "$NDK_ROOT" >> "$GITHUB_ENV"
           printf 'ANDROID_NDK_ROOT=%s\n' "$NDK_ROOT" >> "$GITHUB_ENV"
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.98.0
-          "$HOME/.cargo/bin/rustup" target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android
-          printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin"
+          if ! command -v rustup >/dev/null 2>&1 && [[ ! -x "$CARGO_BIN/rustup" ]]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.98.0
+          fi
+          RUSTUP_BIN="$(command -v rustup || printf '%s\n' "$CARGO_BIN/rustup")"
+          test -x "$RUSTUP_BIN"
+          if ! "$RUSTUP_BIN" toolchain list | grep -E '^1\.98\.0([[:space:]-]|$)' >/dev/null; then
+            "$RUSTUP_BIN" toolchain install 1.98.0 --profile minimal
+          fi
+          "$RUSTUP_BIN" target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android
+          printf '%s\n' "$(dirname "$RUSTUP_BIN")" >> "$GITHUB_PATH"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
