@@ -1083,7 +1083,7 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (snap toolSn
 			if primary {
 				deferLoading = !toolfold.CodePrimaryDirect(t.Name)
 			}
-			if deferLoading && !compact {
+			if deferLoading && !compact && !directGuestReply(t.Name) {
 				foldEntries = append(foldEntries, toolfold.NewEntry(t.Name, foldGroup(t.Name), description, schema))
 				if !routine {
 					continue
@@ -1167,6 +1167,12 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (snap toolSn
 // asks for the assistant-only tools, which the node gives only when this process is one it runs for the assistant
 // (node/clicall.go mcpAssistantOf), and the hub knows which conversation a call (e.g. ask_user) belongs to.
 func isAssistant() bool { return identity.Getenv("PERSONA_ASSISTANT") == "1" }
+
+// Preserve direct access only to the reply tool already selected by the
+// manager. Never add a tool to the session or approve the folded dispatcher.
+func directGuestReply(name string) bool {
+	return name == assistantwire.LarkxDMReplyTool && isAssistant()
+}
 
 // isGuest: a guest conversation's process (node/assistant_guest.go). The hub knows its guests itself; this is its word
 // for one the hub cannot tell about, which then gets nothing.

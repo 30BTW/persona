@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -92,6 +93,9 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 		var config map[string]any
 		if c.Process().StartedWith().Visitor {
 			config = n.codexAssistantConfig(firstNonEmpty(string(link.VisitorID), id, link.Key), codexThreadOptions{})
+			// Allow only the reviewed reply through the runtime approval gate. The
+			// manager still owns the tool catalog and checks the session and request.
+			config["mcp_servers.persona.tools."+assistantwire.LarkxDMReplyTool+".approval_mode"] = "approve"
 			config["shell_environment_policy.inherit"] = "none"
 			config["shell_environment_policy.ignore_default_excludes"] = false
 			config["project_doc_max_bytes"] = 0

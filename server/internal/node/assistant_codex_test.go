@@ -1468,6 +1468,9 @@ func TestVisitorCodexExcludesOwnerMemory(t *testing.T) {
 	if strings.Contains(raw, "private-synthetic-marker") || strings.Contains(raw, "MEMORY.md") || !strings.Contains(raw, "read-only") || !strings.Contains(raw, "prebound") || !strings.Contains(raw, `"mcp_servers.personal.enabled":false`) {
 		t.Error("visitor received owner memory or writable permissions")
 	}
+	if !strings.Contains(raw, `"mcp_servers.persona.tools.larkx_guest_reply.approval_mode":"approve"`) || strings.Count(raw, `approval_mode":"approve"`) != 1 {
+		t.Error("only the reviewed guest reply tool should be preapproved")
+	}
 	if st, ok := n.state.get(p.ID()); !ok || !st.Visitor {
 		t.Error("thread published before its visitor mark")
 	}

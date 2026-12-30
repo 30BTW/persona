@@ -14,7 +14,7 @@ import (
 
 const (
 	// ReplyTool is the only tool offered to this guest kind.
-	ReplyTool = "larkx_guest_reply"
+	ReplyTool = assistantwire.LarkxDMReplyTool
 	// GuestKind marks its independent conversation in the assistant guest book.
 	GuestKind = "larkx_dm"
 	// DecisionCallerKey separates these owner decisions from bot handoffs.

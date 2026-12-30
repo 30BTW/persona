@@ -14,6 +14,10 @@ type LarkxDMRequestChatID string
 // LarkxDMSenderID is the source visitor's stable account id.
 type LarkxDMSenderID string
 
+// LarkxDMReplyTool must be callable by its own name when the manager
+// includes it in the visitor catalog. The generic dispatcher is not approved.
+const LarkxDMReplyTool = "larkx_guest_reply"
+
 // MethodLarkxDMGuest is larkx.guest: an allowlisted visitor's private-DM request, admitted by the extension manager.
 // The assistant keeps this path separate from channels.receive, whose messages act for the owner.
 const MethodLarkxDMGuest = "larkx.guest"

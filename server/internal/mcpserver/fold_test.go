@@ -2078,3 +2078,32 @@ func TestFoldSearchFindsHeldCoreTools(t *testing.T) {
 		}
 	})
 }
+
+func TestFoldKeepsAuthorizedVisitorReplyDirect(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	for _, mode := range []string{"folded", "compact", "absent"} {
+		t.Run(mode, func(t *testing.T) {
+			tools := []foldNodeTool{{Name: "other_deferred", DeferLoading: true}}
+			if mode != "absent" {
+				tools = append(tools, foldNodeTool{Name: "larkx_guest_reply", DeferLoading: true})
+			}
+			body, err := json.Marshal(map[string]any{"revision": "r1", "folding": true, "sota_surface": mode == "compact", "tools": tools})
+			if err != nil {
+				t.Fatal(err)
+			}
+			installFoldRecorder(t, body, nil)
+			ctx := context.WithValue(t.Context(), sotaConnectionKey{}, &sotaConnection{})
+			snap, err := listToolsOnce(ctx, toolSnapshot{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, tool := range snap.Tools {
+				names = append(names, tool["name"].(string))
+			}
+			if slices.Contains(names, "larkx_guest_reply") != (mode != "absent") || slices.Contains(names, "other_deferred") {
+				t.Fatalf("direct tools: %v", names)
+			}
+		})
+	}
+}

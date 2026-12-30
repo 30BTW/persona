@@ -91,20 +91,26 @@ func CodexModelRunArgs(p proto.ModelRunParams) []string {
 		"exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check",
 		"-s", "read-only", "--color", "never", "--json",
 	}
-	args = withoutCodexTools(args)
+	args = restrictedCodexArgs(args, false)
 	if p.Model != "" {
 		args = append(args, "-m", p.Model)
 	}
 	return append(args, "-") // Read the prompt from stdin.
 }
 
-func withoutCodexTools(args []string) []string {
+// Only a visitor assistant needs the Code Mode host to reach its scoped MCP
+// reply tool on code_mode_only models. Children and model.run keep it off.
+func restrictedCodexArgs(args []string, visitorAssistant bool) []string {
 	for _, feature := range []string{
 		"shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent_v2", "multi_agent",
 		"sleep_tool", "view_image", "goals", "code_mode_host", "browser_use", "computer_use", "image_generation", "memories",
 		"current_time_reminder",
 	} {
-		args = append(args, "--disable", feature)
+		flag := "--disable"
+		if visitorAssistant && feature == "code_mode_host" {
+			flag = "--enable"
+		}
+		args = append(args, flag, feature)
 	}
 	return args
 }
@@ -117,7 +123,7 @@ func VisitorCodexArgs(bin, home, id string, assistant bool) []string {
 		flag = "1"
 	}
 	servers := fmt.Sprintf(`mcp_servers={persona={command=%q,args=["mcp"],env={PERSONA_HOME=%q,PERSONA_SESSION_ID=%q,PERSONA_ASSISTANT=%q}}}`, bin, home, id, flag)
-	return withoutCodexTools([]string{"-c", servers, "-c", "project_doc_max_bytes=0", "-c", "web_search=\"disabled\""})
+	return restrictedCodexArgs([]string{"-c", servers, "-c", "project_doc_max_bytes=0", "-c", "web_search=\"disabled\""}, assistant)
 }
 
 // AgyModelRunArgs is the isolated Antigravity one-turn invocation: stream JSON

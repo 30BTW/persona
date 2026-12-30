@@ -76,7 +76,7 @@ func (s toolSnapshot) withSurface(clientBytes int, startupBytes, discoveryBytes 
 	core := make(map[string]bool)
 	for _, tool := range s.SOTA.tools {
 		name := tool["name"].(string)
-		if plan.Eager(name) {
+		if plan.Eager(name) || directGuestReply(name) {
 			meta := map[string]any{"anthropic/alwaysLoad": true}
 			if plan.Reason(name) == toolfold.SOTAReasonPinned {
 				meta[pinnedLoadingMeta] = true
