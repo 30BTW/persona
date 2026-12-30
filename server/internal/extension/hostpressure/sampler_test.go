@@ -50,6 +50,28 @@ func TestSamplerReadsSourcesAndDeltas(t *testing.T) {
 	}
 }
 
+// Cgroup v2 PSI files describe the process's own cgroup, so they win over the host-wide /proc files; a missing
+// cgroup file falls back to /proc for that signal alone.
+func TestSamplerPrefersCgroupPSI(t *testing.T) {
+	s := newSampler(sources{readFile: fakeFiles(map[string]string{
+		"/sys/fs/cgroup/io.pressure":  "some avg10=45.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=16.00 avg60=0.00 avg300=0.00 total=1\n",
+		"/proc/pressure/io":           "some avg10=1.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=0.50 avg60=0.00 avg300=0.00 total=1\n",
+		"/sys/fs/cgroup/cpu.pressure": "some avg10=55.00 avg60=0.00 avg300=0.00 total=1\n",
+		"/proc/pressure/cpu":          "some avg10=0.10 avg60=0.00 avg300=0.00 total=1\n",
+	})})
+	if r := s.Sample(at(0)); r.IOSomeAvg10 != 45 || r.IOFullAvg10 != 16 || r.CPUSomeAvg10 != 55 {
+		t.Fatalf("cgroup readings must win: %+v", r)
+	}
+	s = newSampler(sources{readFile: fakeFiles(map[string]string{
+		"/sys/fs/cgroup/io.pressure": "some avg10=45.00 avg60=0.00 avg300=0.00 total=1\n",
+		"/proc/pressure/io":          "some avg10=1.00 avg60=0.00 avg300=0.00 total=1\n",
+		"/proc/pressure/cpu":         "some avg10=7.50 avg60=0.00 avg300=0.00 total=1\n",
+	})})
+	if r := s.Sample(at(0)); r.IOSomeAvg10 != 45 || r.IOFullAvg10 != 0 || r.CPUSomeAvg10 != 7.5 {
+		t.Fatalf("per-signal fallback: %+v", r)
+	}
+}
+
 // Nothing to read is L0, and so is a process without a sampler.
 func TestSamplerWithoutSourcesIsL0(t *testing.T) {
 	s := newSampler(sources{})

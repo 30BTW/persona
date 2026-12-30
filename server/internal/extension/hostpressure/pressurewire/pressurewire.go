@@ -57,9 +57,9 @@ type Snapshot struct {
 	DBFgUtilization          float64 `json:"db_fg_utilization"`            // 0-1, acquired of the pool's maximum
 	DBSaturatedDelta         int64   `json:"db_saturated_delta"`           // saturated acquires since the previous sample
 	DBLockContentionDelta    int64   `json:"db_lock_contention_delta"`     // 55P03 refusals since the previous sample
-	IOSomeAvg10              float64 `json:"io_some_avg10"`                // /proc/pressure/io some avg10, percent
-	IOFullAvg10              float64 `json:"io_full_avg10"`                // /proc/pressure/io full avg10, percent
-	CPUSomeAvg10             float64 `json:"cpu_some_avg10"`               // /proc/pressure/cpu some avg10, percent
+	IOSomeAvg10              float64 `json:"io_some_avg10"`                // Linux PSI io some avg10, percent
+	IOFullAvg10              float64 `json:"io_full_avg10"`                // Linux PSI io full avg10, percent
+	CPUSomeAvg10             float64 `json:"cpu_some_avg10"`               // Linux PSI cpu some avg10, percent
 	LoadPerCPU               float64 `json:"load_per_cpu"`                 // 1-minute load average / CPUs
 	ManagerMemBytes          uint64  `json:"manager_mem_bytes"`            // the Manager's live Go heap
 	ManagerMemSoftLimitBytes uint64  `json:"manager_mem_soft_limit_bytes"` // its soft memory limit (0: none)

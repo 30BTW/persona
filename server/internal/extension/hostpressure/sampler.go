@@ -43,7 +43,7 @@ type sources struct {
 	foreground func() (pressurewire.Foreground, bool)
 	cpus       int
 
-	// readFile reads /proc/pressure/{io,cpu} and /proc/loadavg.
+	// readFile reads the Linux PSI files (/sys/fs/cgroup/{cpu,io}.pressure, /proc/pressure/{io,cpu}) and /proc/loadavg.
 	readFile func(string) ([]byte, error)
 
 	// memory is the live heap and the soft memory limit in bytes (limit 0: none).
@@ -134,6 +134,26 @@ type reading struct {
 	satTotal, lockTotal int64
 }
 
+// PSI paths, most specific first. Inside a container with its own cgroup namespace /sys/fs/cgroup is the
+// container's cgroup, so cpu.pressure and io.pressure grade its share of the machine rather than the whole host's;
+// /proc/pressure/* is host-wide and is the fallback when the cgroup files are absent (cgroup v1) or unreadable.
+const (
+	cgroupIOPressure  = "/sys/fs/cgroup/io.pressure"
+	cgroupCPUPressure = "/sys/fs/cgroup/cpu.pressure"
+	procIOPressure    = "/proc/pressure/io"
+	procCPUPressure   = "/proc/pressure/cpu"
+)
+
+// readFirst reads the first readable file of paths.
+func (s *Sampler) readFirst(paths ...string) ([]byte, bool) {
+	for _, p := range paths {
+		if raw, err := s.src.readFile(p); err == nil {
+			return raw, true
+		}
+	}
+	return nil, false
+}
+
 func (s *Sampler) read() reading {
 	var out reading
 	if s.src.foreground != nil {
@@ -147,10 +167,10 @@ func (s *Sampler) read() reading {
 		}
 	}
 	if s.src.readFile != nil {
-		if raw, err := s.src.readFile("/proc/pressure/io"); err == nil {
+		if raw, ok := s.readFirst(cgroupIOPressure, procIOPressure); ok {
 			out.snap.IOSomeAvg10, out.snap.IOFullAvg10 = parsePSI(raw)
 		}
-		if raw, err := s.src.readFile("/proc/pressure/cpu"); err == nil {
+		if raw, ok := s.readFirst(cgroupCPUPressure, procCPUPressure); ok {
 			out.snap.CPUSomeAvg10, _ = parsePSI(raw)
 		}
 		if raw, err := s.src.readFile("/proc/loadavg"); err == nil && s.src.cpus > 0 {
@@ -171,7 +191,7 @@ func (s *Sampler) read() reading {
 
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
 
-// parsePSI reads the avg10 percentages of a /proc/pressure/* file. Malformed or negative values read as zero.
+// parsePSI reads the avg10 percentages of a Linux PSI file. Malformed or negative values read as zero.
 func parsePSI(raw []byte) (some, full float64) {
 	for _, line := range strings.Split(string(raw), "\n") {
 		fields := strings.Fields(line)
