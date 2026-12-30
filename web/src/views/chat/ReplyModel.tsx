@@ -8,6 +8,7 @@
 import { lazy, Suspense, useCallback, useContext, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { replyModelName, type ReplyModel } from "../../lib/model-change";
+import { useHideReplyModelMismatch } from "../../lib/settings/reply-model-warning";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ReplyCardContext } from "./reply-card";
@@ -29,6 +30,8 @@ export function ReplyModelLabel({ model }: { model: ReplyModel }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
   const card = useContext(ReplyCardContext);
+  const hideMismatch = useHideReplyModelMismatch();
+  if (model.off && hideMismatch) model = { ...model, off: false };
   if (!model.off && !model.switched && card !== "none") return null;
   const text = replyModelText(model);
   const detail = open && (

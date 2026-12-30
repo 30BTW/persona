@@ -17,7 +17,7 @@ import { sourceLabel } from "../../lib/message-source";
 import type { Item, Session } from "../../lib/types";
 import type { LatestPlan } from "./latest-plan";
 import { useCollaborationRole } from "../../lib/use-collaboration-role";
-import { Button, cx, Dialog } from "../../ui/atoms";
+import { Button, cx } from "../../ui/atoms";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
@@ -38,6 +38,7 @@ export const RefusalNotice = lazyPage(() => import("./RefusalNotice").then((m) =
 export const RefusalUpdatesPausedLine = lazyPage(() => import("./RefusalUpdatesPausedLine").then((m) => m.RefusalUpdatesPausedLine));
 const RefusedTurnRecovery = lazy(() => import("./RefusalNotice").then((m) => ({ default: m.RefusedTurnRecovery })));
 const EmptyResponse = lazy(() => import("./EmptyResponse"));
+const RecapDrawer = lazy(() => import("./RecapDrawer"));
 const SupervisionTrace = lazy(() => import("./SupervisionTrace"));
 
 export interface LineProps {
@@ -260,27 +261,14 @@ function RecapChip({ items }: { items: Item[] }) {
         {newest.ts && <span>· {ago(newest.ts)}</span>}
         <Icon name="chevronRight" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
       </button>
-      <RecapDrawer items={items} open={open} onClose={() => setOpen(false)} />
+      {open && (
+        <OverlayBoundary open onClose={() => setOpen(false)}>
+          <Suspense fallback={null}>
+            <RecapDrawer items={items} open onClose={() => setOpen(false)} />
+          </Suspense>
+        </OverlayBoundary>
+      )}
     </>
-  );
-}
-
-function RecapDrawer({ items, open, onClose }: { items: Item[]; open: boolean; onClose: () => void }) {
-  return (
-    <Dialog open={open} onClose={onClose} title={items.length > 1 ? t("chat-lines.recap_title_many", { count: items.length }) : t("chat-lines.recap")} width={600}>
-      <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto pr-1" data-scroll-box>
-        {[...items].reverse().map((it, n) => (
-          <section key={it.id} className={cx("flex flex-col gap-2", n > 0 && "border-t border-line pt-4")}>
-            {it.ts && (
-              <span className="text-[11.5px] text-ink-3">
-                {t(n === 0 && items.length > 1 ? "chat-lines.recap_newest_written" : "chat-lines.recap_written", { ago: ago(it.ts) })}
-              </span>
-            )}
-            <MarkdownOnDemand text={it.text ?? ""} lineBreaks />
-          </section>
-        ))}
-      </div>
-    </Dialog>
   );
 }
 

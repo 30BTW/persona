@@ -5,8 +5,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { effectiveRequestedModel } from "../../lib/model-change";
+import { setHideReplyModelMismatch } from "../../lib/settings/reply-model-warning";
 import { chatLines, type ChatLinesOptions } from "../../lib/turns";
 import type { Item } from "../../lib/types";
+import { ReplyCardContext } from "./reply-card";
 import { ReplyModelLabel, replyModelText } from "./ReplyModel";
 import { SegmentView } from "./SegmentView";
 
@@ -361,6 +363,26 @@ describe("Antigravity folded variant reply attribution", () => {
     const [downgraded] = replyModels(exchange(1, DOWNGRADE), { asked: ALIAS, reportedModels });
     expect(downgraded).toEqual({ answered: DOWNGRADE, picked: ALIAS, off: true });
     expect(renderToStaticMarkup(<ReplyModelLabel model={downgraded} />)).toContain('data-reply-model="off"');
+  });
+
+  it("hides the orange mismatch warning when the browser preference is enabled while keeping quiet attribution and detail access", () => {
+    const mismatch = { answered: ROUTED, picked: "seed-ultrafast", off: true };
+    try {
+      expect(renderToStaticMarkup(<ReplyModelLabel model={mismatch} />)).toContain('data-reply-model="off"');
+      setHideReplyModelMismatch(true);
+      const quiet = renderToStaticMarkup(<ReplyModelLabel model={mismatch} />);
+      expect(quiet).not.toContain('data-reply-model="off"');
+      expect(quiet).toContain('data-reply-model=""');
+      expect(quiet).toContain("Seed Serving Dev Test");
+      expect(renderToStaticMarkup(
+        <ReplyCardContext.Provider value="card">
+          <ReplyModelLabel model={mismatch} />
+        </ReplyCardContext.Provider>,
+      )).toBe("");
+    } finally {
+      setHideReplyModelMismatch(false);
+    }
+    expect(renderToStaticMarkup(<ReplyModelLabel model={mismatch} />)).toContain('data-reply-model="off"');
   });
 });
 

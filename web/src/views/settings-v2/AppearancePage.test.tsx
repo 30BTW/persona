@@ -95,6 +95,7 @@ const deepLinks = [
     "nav-rail-side",
     "scroll-mode",
     "keep-panel-composer-open",
+    "hide-reply-model-mismatch",
   ].map((target) => ({ group: "icons-nav", target })),
   ...["turn-loading-icon", "turn-loading-surface", "assistant-token-speed"]
     .map((target) => ({ group: "turn-loading", target })),
@@ -202,6 +203,23 @@ describe("Settings v2 AppearancePage low-frequency folds", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
     await act(async () => toggle().click());
     expect(localStorage.getItem("persona.keep-panel-composer-open")).toBeNull();
+    expect(hasModifiedAppearancePreferences()).toBe(false);
+  });
+
+  it("keeps the hide-reply-model-mismatch preference in this browser and removes the override when off", async () => {
+    const anchor = "hide-reply-model-mismatch";
+    history.replaceState(null, "", `/settings?tab=appearance#${anchor}`);
+    await renderPage("mismatch-pref");
+    const toggle = () => row(anchor).querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(hasModifiedAppearancePreferences()).toBe(false);
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(hasModifiedAppearancePreferences()).toBe(true);
+    await renderPage("mismatch-pref-reopened");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle().click());
+    expect(localStorage.getItem("persona.hide-reply-model-mismatch")).toBeNull();
     expect(hasModifiedAppearancePreferences()).toBe(false);
   });
 

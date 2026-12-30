@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { setKeepPanelComposerOpen, useKeepPanelComposerOpen } from "../../lib/settings/panel-composer";
+import { setHideReplyModelMismatch, useHideReplyModelMismatch } from "../../lib/settings/reply-model-warning";
 import {
   readSettingsScrollMode,
   subscribeSettingsScrollMode,
@@ -49,6 +50,7 @@ import { AppearanceCustomizationSection } from "./AppearanceCustomization";
 export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayout?: () => void } = {}) {
   const theme = useTheme();
   const keepOpen = useKeepPanelComposerOpen();
+  const hideMismatch = useHideReplyModelMismatch();
   const scrollMode = useSyncExternalStore(subscribeSettingsScrollMode, readSettingsScrollMode, () => false);
   const themes: { k: Theme; label: string; icon: IconName }[] = [
     { k: "system", label: t("language.system"), icon: "monitor" },
@@ -144,6 +146,19 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
           wrapHint
         >
           <Switch on={keepOpen} onChange={setKeepPanelComposerOpen} label={t("settings-v2.keep_panel_composer_open")} />
+        </Row>
+        <Row
+          anchor="hide-reply-model-mismatch"
+          label={t("settings-v2.hide_reply_model_mismatch")}
+          hint={t("settings-v2.hide_reply_model_mismatch_hint")}
+          wrapLabel
+          wrapHint
+        >
+          <Switch
+            on={hideMismatch}
+            onChange={setHideReplyModelMismatch}
+            label={t("settings-v2.hide_reply_model_mismatch")}
+          />
         </Row>
       </Group>
 
