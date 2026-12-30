@@ -76,6 +76,16 @@ func (s *MemoryStore) SaveSelectedDevice(ctx context.Context, deviceID string) e
 	return nil
 }
 
+func checkTellReplay(existing, incoming Tell) error {
+	if (existing.DeviceID != "" || incoming.DeviceID != "") && existing.DeviceID != incoming.DeviceID {
+		return ErrUnverifiedCaller
+	}
+	if existing.Text != incoming.Text || existing.Source != incoming.Source {
+		return ErrConflict
+	}
+	return nil
+}
+
 // CreateTell persists a new received entry or returns the existing entry for
 // the same installation and client ID.
 func (s *MemoryStore) CreateTell(ctx context.Context, tell Tell) (Tell, bool, error) {
@@ -87,8 +97,8 @@ func (s *MemoryStore) CreateTell(ctx context.Context, tell Tell) (Tell, bool, er
 	key := tellIdempotencyKey(tell.InstallationID, tell.ClientID)
 	if id, ok := s.byClient[key]; ok {
 		existing := s.tells[id]
-		if existing.Text != tell.Text || existing.Source != tell.Source {
-			return Tell{}, false, ErrConflict
+		if err := checkTellReplay(existing, tell); err != nil {
+			return Tell{}, false, err
 		}
 		return existing, false, nil
 	}

@@ -75,3 +75,87 @@ func TestQuickTellIsReceivedOnlyAndOwnedByDevice(t *testing.T) {
 		t.Fatalf("own receipt=%+v err=%v", got, err)
 	}
 }
+
+func TestReceiveQuickCrossDeviceDoesNotLeakOrProbe(t *testing.T) {
+	run := func(t *testing.T, store Store) {
+		ctx := context.Background()
+		dev, err := New(Options{Store: store, InstallationID: "install-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		caller, err := dev.QuickCaller("install-1", "watch")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		secretReq := TellRequest{ClientID: "op-tell-privacy-0001", Text: "took evening dose"}
+		received, err := dev.TellInbox().ReceiveQuick(ctx, caller, "watch-a", secretReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if leaked, err := dev.TellInbox().ReceiveQuick(ctx, caller, "phone-b", secretReq); !errors.Is(err, ErrUnverifiedCaller) {
+			t.Fatalf("cross-device exact match = (%+v, %v), want ErrUnverifiedCaller", leaked, err)
+		}
+
+		wrongReq := TellRequest{ClientID: secretReq.ClientID, Text: "different guess"}
+		if leaked, err := dev.TellInbox().ReceiveQuick(ctx, caller, "phone-b", wrongReq); !errors.Is(err, ErrUnverifiedCaller) {
+			t.Fatalf("cross-device mismatch = (%+v, %v), want ErrUnverifiedCaller", leaked, err)
+		}
+
+		replay, err := dev.TellInbox().ReceiveQuick(ctx, caller, "watch-a", secretReq)
+		if err != nil || !replay.Duplicate || replay.Tell.ID != received.Tell.ID {
+			t.Fatalf("same-device replay = (%+v, %v)", replay, err)
+		}
+	}
+
+	t.Run("memory_store", func(t *testing.T) {
+		run(t, NewMemoryStore())
+	})
+	t.Run("record_store", func(t *testing.T) {
+		run(t, newDevicesRecordStore(t))
+	})
+}
+
+func TestQuickReceiptRejectsEmptyDeviceIDAndNonQuickTells(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	dev, err := New(Options{Store: store, InstallationID: "install-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, err := BindCaller("install-1", HealthSpaceID, "conv-1", SourceShortcut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := TellRequest{ClientID: "legacy-shortcut-0001", Text: "non-quick private note"}
+	if _, err := dev.TellInbox().ReceiveCompatManager(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := dev.TellInbox().QuickReceipt(ctx, caller, "", req.ClientID); !errors.Is(err, ErrUnverifiedCaller) {
+		t.Fatalf("QuickReceipt empty deviceID = (%+v, %v), want ErrUnverifiedCaller", got, err)
+	}
+	if got, err := dev.TellInbox().QuickReceipt(ctx, caller, "watch-b", req.ClientID); !errors.Is(err, ErrUnverifiedCaller) {
+		t.Fatalf("QuickReceipt on non-quick tell = (%+v, %v), want ErrUnverifiedCaller", got, err)
+	}
+	if got, err := dev.TellInbox().ReceiveQuick(ctx, caller, "watch-b", req); !errors.Is(err, ErrUnverifiedCaller) {
+		t.Fatalf("ReceiveQuick on non-quick tell = (%+v, %v), want ErrUnverifiedCaller", got, err)
+	}
+}
+
+func TestDevicesStrictJSONRejectsLoneSurrogates(t *testing.T) {
+	for _, raw := range []string{
+		`{"client_id":"client-12345678","text":"pain \uD800 level"}`,
+		`{"client_id":"client-12345678","text":"\uDC00"}`,
+		`{"client_id":"client-12345678","text":"\uD800\u0041"}`,
+		`{"\uD800":"client-12345678","text":"ok"}`,
+	} {
+		if _, err := ParseTellRequest([]byte(raw)); err == nil {
+			t.Fatalf("ParseTellRequest accepted lone surrogate %s", raw)
+		}
+	}
+	if req, err := ParseTellRequest([]byte(`{"client_id":"client-12345678","text":"water \uD83D\uDCA7"}`)); err != nil {
+		t.Fatalf("ParseTellRequest rejected valid surrogate pair: %v (req=%+v)", err, req)
+	}
+}

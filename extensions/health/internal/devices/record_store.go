@@ -202,8 +202,8 @@ func (s *RecordStore) CreateTell(ctx context.Context, tell Tell) (Tell, bool, er
 		if existing, found, err := s.tellByClientKey(ctx, clientKey); err != nil {
 			return Tell{}, false, err
 		} else if found {
-			if existing.Text != tell.Text || existing.Source != tell.Source {
-				return Tell{}, false, ErrConflict
+			if err := checkTellReplay(existing, tell); err != nil {
+				return Tell{}, false, err
 			}
 			return existing, false, nil
 		}
@@ -221,8 +221,8 @@ func (s *RecordStore) CreateTell(ctx context.Context, tell Tell) (Tell, bool, er
 			if existing, found, readErr := s.tellByClientKey(ctx, clientKey); readErr != nil {
 				return Tell{}, false, readErr
 			} else if found {
-				if existing.Text != tell.Text || existing.Source != tell.Source {
-					return Tell{}, false, ErrConflict
+				if err := checkTellReplay(existing, tell); err != nil {
+					return Tell{}, false, err
 				}
 				return existing, false, nil
 			}
@@ -267,8 +267,8 @@ func (s *RecordStore) CreateTell(ctx context.Context, tell Tell) (Tell, bool, er
 			}
 			// A lost response may already have committed this exact tell.
 			if existing, found, readErr := s.tellByClientKey(ctx, clientKey); readErr == nil && found {
-				if existing.Text != tell.Text || existing.Source != tell.Source {
-					return Tell{}, false, ErrConflict
+				if err := checkTellReplay(existing, tell); err != nil {
+					return Tell{}, false, err
 				}
 				return existing, false, nil
 			}
@@ -282,8 +282,8 @@ func (s *RecordStore) CreateTell(ctx context.Context, tell Tell) (Tell, bool, er
 	if existing, found, readErr := s.tellByClientKey(ctx, clientKey); readErr != nil {
 		return Tell{}, false, readErr
 	} else if found {
-		if existing.Text != tell.Text || existing.Source != tell.Source {
-			return Tell{}, false, ErrConflict
+		if err := checkTellReplay(existing, tell); err != nil {
+			return Tell{}, false, err
 		}
 		return existing, false, nil
 	}

@@ -1,11 +1,19 @@
 package strength
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/exttest"
+	"github.com/nwverse/persona/sdk/go/wire"
+
+	"github.com/nwverse/persona-extensions/extensions/health/internal/healthtest"
 )
 
 func settleForDraft(draft Draft, command CommandID, action SettlementAction) SettlementCommand {
@@ -437,4 +445,188 @@ func TestExplicitDraftSetAtIsBoundedAtSaveAndSettle(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("one-year-old timestamp rejected: %v", err)
 	}
+}
+
+func TestCrossConversationCommandIDDoesNotDiscloseReceiptOrDraft(t *testing.T) {
+	run := func(t *testing.T, store Store) {
+		ctx := t.Context()
+		clock := healthtest.NewClock(recordNow)
+		svc, err := New(Options{Store: store, Clock: clock, Location: time.UTC, Locale: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex, err := svc.CreateExercise(ctx, ExerciseInput{Name: "Bench press"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		setAt := recordNow.Add(-time.Minute)
+
+		draftA, err := store.CreateDraft(ctx, Draft{
+			ID: "draft-conv-a", Kind: DraftWorkout, Status: DraftOpen, Revision: 1,
+			Card: CardReference{ID: "card-conv-a", ConversationID: "conv-a", Version: 1, Revision: 1},
+			Body: DraftBody{Sets: []DraftSet{{ExerciseID: ex.ID, WeightKg: 80, Reps: 5, At: &setAt}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		settledA, err := svc.HandleCardAction(ctx, CardAction{
+			CardID: draftA.Card.ID, ConversationID: "conv-a", CommandID: "cmd-shared-1",
+			Action: SettleSave, Version: 1, Declared: true, Lang: "en",
+		})
+		if err != nil || settledA.Outcome != CardOutcomeDone || settledA.Receipt == nil {
+			t.Fatalf("settle conv-a = (%+v, %v)", settledA, err)
+		}
+
+		draftB, err := store.CreateDraft(ctx, Draft{
+			ID: "draft-conv-b", Kind: DraftWorkout, Status: DraftOpen, Revision: 1,
+			Card: CardReference{ID: "card-conv-b", ConversationID: "conv-b", Version: 1, Revision: 1},
+			Body: DraftBody{Sets: []DraftSet{{ExerciseID: ex.ID, WeightKg: 60, Reps: 8, At: &setAt}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cardRes, err := svc.HandleCardAction(ctx, CardAction{
+			CardID: draftB.Card.ID, ConversationID: "conv-b", CommandID: "cmd-shared-1",
+			Action: SettleSave, Version: 1, Declared: true, Lang: "en",
+		})
+		if err != nil {
+			t.Fatalf("conv-b HandleCardAction err = %v", err)
+		}
+		if cardRes.Outcome != CardOutcomeNotFound || cardRes.Receipt != nil {
+			t.Fatalf("conv-b leaked conv-a receipt/outcome: %+v", cardRes)
+		}
+
+		for _, targetDraft := range []DraftID{draftA.ID, draftB.ID} {
+			res, err := svc.Settle(ctx, SettlementCommand{
+				DraftID: targetDraft, CardID: draftB.Card.ID, ConversationID: "conv-b",
+				CommandID: "cmd-shared-1", Action: SettleSave,
+				ExpectedRevision: 1, ExpectedCardVersion: 1, At: recordNow, Lang: "en",
+			})
+			if err != nil {
+				t.Fatalf("Settle(%s) err = %v", targetDraft, err)
+			}
+			if res.Outcome != SettlementNotFound || res.Receipt != nil || res.Draft != nil || len(res.Sets) != 0 {
+				t.Fatalf("Settle(%s) disclosed cross-conversation data: %+v", targetDraft, res)
+			}
+		}
+	}
+
+	t.Run("memory_store", func(t *testing.T) {
+		run(t, NewMemoryStore())
+	})
+	t.Run("record_store", func(t *testing.T) {
+		store, _, _ := newStrengthRecordStore(t)
+		run(t, store)
+	})
+}
+
+func TestDraftByCardEmptyNeverMatchesCardlessDraftAndPropagatesReceiptReadError(t *testing.T) {
+	setAt := recordNow.Add(-time.Minute)
+
+	t.Run("empty_card_id_memory_store", func(t *testing.T) {
+		store := NewMemoryStore()
+		svc, err := New(Options{Store: store, Clock: healthtest.NewClock(recordNow), Location: time.UTC, Locale: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex, err := svc.CreateExercise(t.Context(), ExerciseInput{Name: "Squat"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateDraft(t.Context(), Draft{
+			ID:     "draft-page-only",
+			Kind:   DraftWorkout,
+			Status: DraftOpen, Revision: 1,
+			Body: DraftBody{Sets: []DraftSet{{ExerciseID: ex.ID, WeightKg: 100, Reps: 5, At: &setAt}}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := store.DraftByCard(t.Context(), ""); err != nil || got != nil {
+			t.Fatalf("MemoryStore.DraftByCard(\"\") = (%+v, %v), want (nil, nil)", got, err)
+		}
+	})
+
+	t.Run("empty_card_id_and_receipt_error_record_store", func(t *testing.T) {
+		hub := &strengthRecordHub{seq: map[string]int64{}, records: map[string]map[string]wire.StorageRecord{}}
+		var sdkHub *ext.Hub
+		failSettledReceipt := false
+		program := ext.Program{
+			ID: "strength-receipt-err-test", Version: "1.0.0",
+			Init: func(_ context.Context, _ *ext.Init, h *ext.Hub) (map[string]any, error) {
+				sdkHub = h
+				return nil, nil
+			},
+		}
+		manifest := []byte(`{"manifest_version":1,"id":"strength-receipt-err-test","name":"Strength receipt err test","version":"1.0.0","engines":{"extension_protocol":1},"permissions":{"storage":{"records":["strength_exercises","strength_sets","strength_workouts","strength_plans","strength_drafts","strength_receipts"]}}}`)
+		host := exttest.Start(t, manifest, exttest.Serve(t, program))
+		host.Answer("storage.request", func(json.RawMessage) (any, error) {
+			hub.request++
+			return wire.StorageRequestResult{RequestID: "1766476800000:00000000000000000001"}, nil
+		})
+		host.Answer("storage.records.get", func(raw json.RawMessage) (any, error) {
+			var p wire.RecordsGetParams
+			if err := json.Unmarshal(raw, &p); err == nil && failSettledReceipt && p.Collection == colReceipts {
+				for _, k := range p.Keys {
+					if k == receiptRecordKey("cmd-first") {
+						return nil, &ext.Error{Code: "unavailable", Message: "simulated receipt outage"}
+					}
+				}
+			}
+			return hub.get(raw)
+		})
+		host.Answer("storage.records.scan", hub.scan)
+		host.Answer("storage.records.commit", hub.commit)
+
+		store := NewRecordStore(sdkHub)
+		svc, err := New(Options{Store: store, Clock: healthtest.NewClock(recordNow), Location: time.UTC, Locale: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex, err := svc.CreateExercise(t.Context(), ExerciseInput{Name: "Deadlift"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateDraft(t.Context(), Draft{
+			ID:     "draft-cardless",
+			Kind:   DraftWorkout,
+			Status: DraftOpen, Revision: 1,
+			Body: DraftBody{Sets: []DraftSet{{ExerciseID: ex.ID, WeightKg: 120, Reps: 5, At: &setAt}}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := store.DraftByCard(t.Context(), ""); err != nil || got != nil {
+			t.Fatalf("RecordStore.DraftByCard(\"\") = (%+v, %v), want (nil, nil)", got, err)
+		}
+
+		cardDraft, err := store.CreateDraft(t.Context(), Draft{
+			ID: "draft-settled", Kind: DraftWorkout, Status: DraftOpen, Revision: 1,
+			Card: CardReference{ID: "card-settled", ConversationID: "conv-1", Version: 1, Revision: 1},
+			Body: DraftBody{Sets: []DraftSet{{ExerciseID: ex.ID, WeightKg: 120, Reps: 5, At: &setAt}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.SettleDraft(t.Context(), SettlementCommand{
+			DraftID: cardDraft.ID, CardID: cardDraft.Card.ID, ConversationID: "conv-1",
+			CommandID: "cmd-first", Action: SettleSave, ExpectedRevision: 1, ExpectedCardVersion: 1, At: recordNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		failSettledReceipt = true
+		res, err := store.SettleDraft(t.Context(), SettlementCommand{
+			DraftID: cardDraft.ID, CardID: cardDraft.Card.ID, ConversationID: "conv-1",
+			CommandID: "cmd-second", Action: SettleDiscard, ExpectedRevision: 1, ExpectedCardVersion: 1, At: recordNow,
+		})
+		if err == nil {
+			t.Fatalf("SettleDraft swallowed receipt read error and returned %+v", res)
+		}
+		if !errors.Is(err, ErrUnavailable) {
+			var coded *ext.Error
+			if !errors.As(err, &coded) || coded.Code != "unavailable" {
+				t.Fatalf("unexpected error = %v", err)
+			}
+		}
+	})
 }

@@ -63,19 +63,23 @@ func (svc *service) initialize(ctx context.Context, init *ext.Init, hub *ext.Hub
 	}
 
 	eligible := healthRuntimeEligible(init, hub)
+	drainSupported := init != nil && slices.Contains(init.Hub.Capabilities, wire.HubCapabilityExtensionDrain)
+	svc.drainMu.Lock()
 	svc.runtimeMu.Lock()
 	svc.runContext = ctx
 	svc.hub = hub
 	svc.httpClient = nil
 	svc.assembly++
+	svc.drainEpoch++
 	svc.runtimeEligible = eligible
 	svc.runtimeQualified = false
-	svc.drainSupported = init != nil && slices.Contains(init.Hub.Capabilities, wire.HubCapabilityExtensionDrain)
+	svc.drainSupported = drainSupported
+	assembly := svc.assembly
 	svc.runtimeMu.Unlock()
-	svc.business.Enable(svc.drainSupported)
+	svc.business.Enable(drainSupported)
+	svc.drainMu.Unlock()
 
 	if eligible && svc.background {
-		assembly := svc.assembly
 		go svc.qualifyAndStart(ctx, assembly, hub)
 	}
 	return nil, nil

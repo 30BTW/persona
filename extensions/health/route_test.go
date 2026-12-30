@@ -68,3 +68,20 @@ func TestRegistryRejectsUnknownAndDuplicateAreas(t *testing.T) {
 		t.Fatalf("duplicate registration: %v", err)
 	}
 }
+
+func TestParseRouteRejectsBareNullAndPaddedPage(t *testing.T) {
+	for _, raw := range []string{
+		"null",
+		"  null  ",
+		`{"page":" archive "}`,
+		`{"page":" intake"}`,
+		`{"page":"strength "}`,
+		`{"page":"intake"}{"page":"archive"}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			if route, err := healthapi.ParseRoute(raw); !errors.Is(err, healthapi.ErrInvalidState) {
+				t.Fatalf("ParseRoute(%q) = (%+v, %v), want ErrInvalidState", raw, route, err)
+			}
+		})
+	}
+}

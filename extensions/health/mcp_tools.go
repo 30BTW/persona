@@ -22,9 +22,9 @@ func decodeMCPEnvelope(raw json.RawMessage, dst any) error {
 // allowlisting are delegated to ext.Methods and the typed Tools dispatcher.
 func (svc *service) mcpNamespace() ext.Handler {
 	return ext.Methods{
-		"call":     svc.mcpCall,
-		"describe": svc.mcpDescribe,
-		"do":       svc.mcpDo,
+		"call":     svc.admitMCP(svc.mcpCall),
+		"describe": svc.admitMCP(svc.mcpDescribe),
+		"do":       svc.admitMCP(svc.mcpDo),
 	}.For()
 }
 

@@ -419,6 +419,10 @@ func (h *HealthTell) QuickReceipt(ctx context.Context, caller VerifiedCaller, de
 	if err := h.checkCaller(caller); err != nil {
 		return Tell{}, err
 	}
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" || len(deviceID) > 128 {
+		return Tell{}, ErrUnverifiedCaller
+	}
 	if h.store == nil {
 		return Tell{}, ErrUnavailable
 	}
@@ -432,7 +436,7 @@ func (h *HealthTell) QuickReceipt(ctx context.Context, caller VerifiedCaller, de
 	if !ok {
 		return Tell{}, ErrNotFound
 	}
-	if tell.DeviceID != "" && tell.DeviceID != deviceID {
+	if tell.DeviceID == "" || tell.DeviceID != deviceID {
 		return Tell{}, ErrUnverifiedCaller
 	}
 	return tell, nil

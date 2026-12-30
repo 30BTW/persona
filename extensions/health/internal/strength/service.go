@@ -294,7 +294,7 @@ func (s *Strength) Settle(ctx context.Context, command SettlementCommand) (Settl
 	if err != nil {
 		return SettlementResult{}, err
 	}
-	if result.Draft == nil && draft != nil {
+	if result.Draft == nil && draft != nil && result.Outcome != SettlementNotFound {
 		result.Draft = draft
 	}
 	if result.Receipt == nil && result.Draft != nil && result.Draft.Status.Settled() && result.Draft.SettlementCommand != "" {

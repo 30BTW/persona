@@ -75,12 +75,13 @@ func (svc *service) compatHTTP() http.Handler {
 	mux.HandleFunc("POST "+compatWorkoutReportPath, svc.compatWorkoutReport)
 	svc.registerCompatArchiveRoutes(mux)
 
+	admitted := svc.admitHTTP(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(compatMarker) != compatMarkerValue {
 			http.NotFound(w, r)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		admitted.ServeHTTP(w, r)
 	})
 }
 
@@ -699,34 +700,36 @@ func (svc *service) compatImportWater(w http.ResponseWriter, r *http.Request) {
 	withConfig := false
 	validateOnly := false
 	var fields map[string]json.RawMessage
-	if err := strictJSONDecode(body, &fields, strictJSONOptions{MaxBytes: compatWaterImportMaxBody}); err == nil {
-		_, hasState := fields["state"]
-		_, hasTopLevelRecords := fields["records"]
-		if hasState && !hasTopLevelRecords {
-			var envelope struct {
-				State        json.RawMessage `json:"state"`
-				Config       json.RawMessage `json:"config"`
-				Version      string          `json:"version"`
-				Enabled      *bool           `json:"enabled"`
-				ValidateOnly bool            `json:"validate_only"`
-			}
-			if err := json.Unmarshal(body, &envelope); err != nil {
-				compatWriteError(w, http.StatusBadRequest, "water_import_failed", compatMessage(lang, "compat.error.import"))
-				return
-			}
-			snapshot.State = envelope.State
-			snapshot.Config = envelope.Config
-			snapshot.Version = envelope.Version
-			// The standard Manager bridge has already stopped the extension and
-			// does not send its prior enabled bit. A present enabled field is
-			// honored; otherwise legacy configured reminders remain eligible.
-			snapshot.Enabled = true
-			if envelope.Enabled != nil {
-				snapshot.Enabled = *envelope.Enabled
-			}
-			withConfig = true
-			validateOnly = envelope.ValidateOnly
+	if err := strictJSONDecode(body, &fields, strictJSONOptions{MaxBytes: compatWaterImportMaxBody}); err != nil {
+		compatWriteError(w, http.StatusBadRequest, "water_import_failed", compatMessage(lang, "compat.error.import"))
+		return
+	}
+	_, hasState := fields["state"]
+	_, hasTopLevelRecords := fields["records"]
+	if hasState && !hasTopLevelRecords {
+		var envelope struct {
+			State        json.RawMessage `json:"state"`
+			Config       json.RawMessage `json:"config"`
+			Version      string          `json:"version"`
+			Enabled      *bool           `json:"enabled"`
+			ValidateOnly bool            `json:"validate_only"`
 		}
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			compatWriteError(w, http.StatusBadRequest, "water_import_failed", compatMessage(lang, "compat.error.import"))
+			return
+		}
+		snapshot.State = envelope.State
+		snapshot.Config = envelope.Config
+		snapshot.Version = envelope.Version
+		// The standard Manager bridge has already stopped the extension and
+		// does not send its prior enabled bit. A present enabled field is
+		// honored; otherwise legacy configured reminders remain eligible.
+		snapshot.Enabled = true
+		if envelope.Enabled != nil {
+			snapshot.Enabled = *envelope.Enabled
+		}
+		withConfig = true
+		validateOnly = envelope.ValidateOnly
 	}
 	var result intake.ImportResult
 	if validateOnly {

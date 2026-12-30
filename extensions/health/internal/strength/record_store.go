@@ -744,6 +744,9 @@ func (s *RecordStore) DraftByCard(ctx context.Context, cardID CardID) (*Draft, e
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
+	if cardID == "" {
+		return nil, nil
+	}
 	records, _, err := recordio.Scan(ctx, s.hub, wire.RecordsScanParams{Collection: colDrafts, Order: "sort_asc"})
 	if err != nil {
 		return nil, err
@@ -945,9 +948,12 @@ func (s *RecordStore) setsForReceipt(ctx context.Context, receipt Receipt) ([]Se
 }
 
 func (s *RecordStore) receiptOutcome(ctx context.Context, command SettlementCommand, receipt Receipt) (SettlementResult, error) {
-	draft, _, _, err := s.draft(ctx, receipt.DraftID)
+	draft, _, found, err := s.draft(ctx, receipt.DraftID)
 	if err != nil {
 		return SettlementResult{}, err
+	}
+	if command.ConversationID != "" && (!found || draft.Card.ConversationID != command.ConversationID) {
+		return SettlementResult{Outcome: SettlementNotFound}, nil
 	}
 	if receipt.DraftID == command.DraftID && receipt.Action == command.Action && receipt.CardVersion == command.ExpectedCardVersion {
 		sets, err := s.setsForReceipt(ctx, receipt)
@@ -993,9 +999,16 @@ func (s *RecordStore) SettleDraft(ctx context.Context, command SettlementCommand
 		return SettlementResult{Outcome: SettlementNotFound}, nil
 	}
 	if draft.Status.Settled() {
-		receipt, _, _ := s.receipt(ctx, draft.SettlementCommand)
+		receipt, found, err := s.receipt(ctx, draft.SettlementCommand)
+		if err != nil {
+			return SettlementResult{}, err
+		}
+		var receiptPtr *Receipt
+		if found {
+			receiptPtr = cloneReceipt(&receipt)
+		}
 		return SettlementResult{
-			Outcome: SettlementAlreadySettled, Receipt: cloneReceipt(&receipt), Draft: recordDraftPtr(draft),
+			Outcome: SettlementAlreadySettled, Receipt: receiptPtr, Draft: recordDraftPtr(draft),
 		}, nil
 	}
 	if draft.Revision != command.ExpectedRevision || draft.Card.Version != command.ExpectedCardVersion || draft.Card.ID != command.CardID {
@@ -1137,9 +1150,16 @@ func (s *RecordStore) settleConflict(ctx context.Context, command SettlementComm
 		return SettlementResult{Outcome: SettlementNotFound}, nil
 	}
 	if draft.Status.Settled() {
-		receipt, _, _ := s.receipt(ctx, draft.SettlementCommand)
+		receipt, found, err := s.receipt(ctx, draft.SettlementCommand)
+		if err != nil {
+			return SettlementResult{}, err
+		}
+		var receiptPtr *Receipt
+		if found {
+			receiptPtr = cloneReceipt(&receipt)
+		}
 		return SettlementResult{
-			Outcome: SettlementAlreadySettled, Receipt: cloneReceipt(&receipt), Draft: recordDraftPtr(draft),
+			Outcome: SettlementAlreadySettled, Receipt: receiptPtr, Draft: recordDraftPtr(draft),
 		}, nil
 	}
 	return SettlementResult{Outcome: SettlementVersionMismatch, Draft: recordDraftPtr(draft)}, nil

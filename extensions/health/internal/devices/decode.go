@@ -67,7 +67,7 @@ func strictInspect(raw []byte, dst any, opts strictOptions) ([]byte, error) {
 		return nil, errStrictJSONInvalid
 	}
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || !utf8.Valid(trimmed) {
+	if len(trimmed) == 0 || !utf8.Valid(trimmed) || strictHasLoneSurrogate(trimmed) {
 		return nil, errStrictJSONInvalid
 	}
 	known := strictKnownNames(dst)
@@ -205,4 +205,75 @@ func strictFoldKey(key string) string {
 		b.WriteRune(minRune)
 	}
 	return b.String()
+}
+
+// strictHasLoneSurrogate scans raw JSON string literals for unpaired UTF-16
+// surrogate escapes (\uD800..\uDFFF) that encoding/json silently coerces to U+FFFD.
+func strictHasLoneSurrogate(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			continue
+		}
+		if c == '"' {
+			inString = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return true
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		code, ok := parseStrictHex4(raw, i+2)
+		if !ok {
+			return true
+		}
+		i += 5
+		if code >= 0xDC00 && code <= 0xDFFF {
+			return true
+		}
+		if code >= 0xD800 && code <= 0xDBFF {
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return true
+			}
+			low, ok := parseStrictHex4(raw, i+3)
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 6
+		}
+	}
+	return false
+}
+
+func parseStrictHex4(raw []byte, start int) (uint16, bool) {
+	if start+4 > len(raw) {
+		return 0, false
+	}
+	var out uint16
+	for j := 0; j < 4; j++ {
+		b := raw[start+j]
+		var nibble uint16
+		switch {
+		case b >= '0' && b <= '9':
+			nibble = uint16(b - '0')
+		case b >= 'a' && b <= 'f':
+			nibble = uint16(b-'a') + 10
+		case b >= 'A' && b <= 'F':
+			nibble = uint16(b-'A') + 10
+		default:
+			return 0, false
+		}
+		out = (out << 4) | nibble
+	}
+	return out, true
 }

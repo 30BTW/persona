@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -475,14 +476,38 @@ func verifyReceipt(receipt ImportReceipt, snapshot LegacyWaterSnapshot) error {
 func mergeCurrentReminder(next *ReminderState, current ReminderState) {
 	if current.Last.After(next.Last) {
 		next.Last = current.Last
-		if current.Snooze.After(next.Snooze) {
-			next.Snooze = current.Snooze
-		}
+	}
+	if current.Snooze.After(next.Snooze) {
+		next.Snooze = current.Snooze
 	}
 	if current.Pending != nil && !current.Last.Before(next.Last) {
-		next.Pending = current.Pending
+		pending := *current.Pending
+		next.Pending = &pending
 		if current.Reason != ReasonNone {
 			next.Reason = current.Reason
+		}
+	}
+	if current.Installation != "" {
+		next.Installation = current.Installation
+	}
+	for _, revoked := range current.RevokedInstallations {
+		next.RevokedInstallations = appendRevokedInstallation(next.RevokedInstallations, revoked)
+	}
+	if len(current.Occurrences) > 0 {
+		if next.Occurrences == nil {
+			next.Occurrences = make(map[string]ReminderOccurrence, len(current.Occurrences))
+		}
+		for ref, occ := range current.Occurrences {
+			occ.AllowedActions = slices.Clone(occ.AllowedActions)
+			next.Occurrences[ref] = occ
+		}
+	}
+	if len(current.QuickReceipts) > 0 {
+		if next.QuickReceipts == nil {
+			next.QuickReceipts = make(map[string]QuickReceiptRecord, len(current.QuickReceipts))
+		}
+		for op, rec := range current.QuickReceipts {
+			next.QuickReceipts[op] = rec
 		}
 	}
 }

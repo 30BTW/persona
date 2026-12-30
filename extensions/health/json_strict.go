@@ -96,11 +96,18 @@ func strictJSONDecodeFirst(raw []byte, dst any, opts strictJSONOptions) error {
 }
 
 func strictJSONDecodeEnvelope(raw []byte, dst any, maxBytes int) error {
+	limit := maxBytes
+	if limit <= 0 {
+		limit = strictJSONDefaultMaxBytes
+	}
+	if len(raw) > limit {
+		return errStrictJSONInvalid
+	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
 	}
-	return strictJSONDecode(raw, dst, strictJSONOptions{MaxBytes: maxBytes, Envelope: true})
+	return strictJSONDecode(raw, dst, strictJSONOptions{MaxBytes: limit, Envelope: true})
 }
 
 func strictJSONValidateObject(raw []byte, maxBytes int) error {
@@ -139,6 +146,9 @@ func strictJSONScan(raw []byte, maxDepth int, known map[string]struct{}, mode st
 			if !started || len(frames) != 0 {
 				return errStrictJSONInvalid
 			}
+			if strictJSONHasLoneSurrogate(raw) {
+				return errStrictJSONInvalid
+			}
 			return nil
 		}
 		if err != nil {
@@ -172,6 +182,13 @@ func strictJSONScan(raw []byte, maxDepth int, known map[string]struct{}, mode st
 				}
 				frames = frames[:len(frames)-1]
 				if len(frames) == 0 && allowTrailing {
+					end := int(dec.InputOffset())
+					if end < 0 || end > len(raw) {
+						end = len(raw)
+					}
+					if strictJSONHasLoneSurrogate(raw[:end]) {
+						return errStrictJSONInvalid
+					}
 					return nil
 				}
 				if len(frames) > 0 && frames[len(frames)-1].object {
@@ -289,4 +306,76 @@ func strictJSONFoldKey(key string) string {
 		b.WriteRune(minRune)
 	}
 	return b.String()
+}
+
+// strictJSONHasLoneSurrogate scans raw JSON string literals for unpaired
+// UTF-16 surrogate escapes (\uD800..\uDFFF) that encoding/json silently
+// coerces to U+FFFD instead of rejecting.
+func strictJSONHasLoneSurrogate(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			continue
+		}
+		if c == '"' {
+			inString = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return true
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		code, ok := parseJSONHex4(raw, i+2)
+		if !ok {
+			return true
+		}
+		i += 5
+		if code >= 0xDC00 && code <= 0xDFFF {
+			return true
+		}
+		if code >= 0xD800 && code <= 0xDBFF {
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return true
+			}
+			low, ok := parseJSONHex4(raw, i+3)
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 6
+		}
+	}
+	return false
+}
+
+func parseJSONHex4(raw []byte, start int) (uint16, bool) {
+	if start+4 > len(raw) {
+		return 0, false
+	}
+	var out uint16
+	for j := 0; j < 4; j++ {
+		b := raw[start+j]
+		var nibble uint16
+		switch {
+		case b >= '0' && b <= '9':
+			nibble = uint16(b - '0')
+		case b >= 'a' && b <= 'f':
+			nibble = uint16(b-'a') + 10
+		case b >= 'A' && b <= 'F':
+			nibble = uint16(b-'A') + 10
+		default:
+			return 0, false
+		}
+		out = (out << 4) | nibble
+	}
+	return out, true
 }

@@ -424,6 +424,12 @@ func (s *RecordStore) commitAttempt(
 		if err != nil {
 			return Result{}, false, err
 		}
+		if reconcile.samplesHigh != samplesHigh || reconcile.observationsHigh != observationsHigh {
+			// A concurrent commit modified samples or observations after our
+			// priorRecords read. Retry from the top instead of advancing guards
+			// over a potentially stale base plan.
+			return Result{}, true, nil
+		}
 	}
 
 	if prepFound {
@@ -533,10 +539,6 @@ func (s *RecordStore) commitAttempt(
 	guards := []wire.RecordGuard{
 		{Collection: colSamples, ExpectedHighSeq: ext.RecordSequence(samplesHigh)},
 		{Collection: colObservations, ExpectedHighSeq: ext.RecordSequence(observationsHigh)},
-	}
-	if batch.Complete && batch.Phase == PhaseBackfill {
-		guards[0].ExpectedHighSeq = ext.RecordSequence(reconcile.samplesHigh)
-		guards[1].ExpectedHighSeq = ext.RecordSequence(reconcile.observationsHigh)
 	}
 	if err := recordio.Commit(ctx, s.hub, allOps, guards...); err != nil {
 		return Result{}, false, err
@@ -652,6 +654,7 @@ func (s *RecordStore) buildBatchBase(
 
 	for _, id := range batch.Deleted {
 		base.deleted[id] = true
+		delete(base.newLive, id)
 		prior, priorExists := working[id]
 		if priorExists && prior.Op == OpDelete && prior.Reason == DeletedByHealthKit {
 			continue
@@ -955,6 +958,9 @@ func (s *RecordStore) scanReconcile(ctx context.Context, batch Batch, base *batc
 		}
 	}
 	for id := range base.newLive {
+		if base.deleted[id] {
+			continue
+		}
 		live++
 		if base.observed[id] {
 			round++

@@ -141,6 +141,11 @@ func (in *Intake) consumeReminderQuickLegacy(ctx context.Context, cmd ReminderQu
 		if !ok {
 			return QuickReceiptRecord{}, false, ErrOccurrenceInvalid
 		}
+		if occ.State == OccurrenceRevoked || occ.State == OccurrenceSuperseded ||
+			quickGenerationActive(current, cmd.Installation) != nil ||
+			(occ.Installation != "" && occ.Installation != cmd.Installation) {
+			return QuickReceiptRecord{}, false, ErrOccurrenceInvalid
+		}
 		if occ.WinningOperation != "" {
 			if occ.WinningOperation != cmd.Operation {
 				return QuickReceiptRecord{}, false, ErrOccurrenceConsumed
@@ -152,6 +157,9 @@ func (in *Intake) consumeReminderQuickLegacy(ctx context.Context, cmd ReminderQu
 			break
 		}
 		if err := in.validateOccurrenceChoice(ctx, current, occ, cmd, now); err != nil {
+			return QuickReceiptRecord{}, false, err
+		}
+		if err := validateQuickReminderAmount(cmd.Action, cmd.AmountML, occ.PresetAmount); err != nil {
 			return QuickReceiptRecord{}, false, err
 		}
 		next := cloneReminderState(current)
@@ -283,6 +291,11 @@ func (in *Intake) consumeReminderQuickAtomic(ctx context.Context, cmd ReminderQu
 		if !ok {
 			return QuickReceiptRecord{}, false, ErrOccurrenceInvalid
 		}
+		if occ.State == OccurrenceRevoked || occ.State == OccurrenceSuperseded ||
+			quickGenerationActive(current, cmd.Installation) != nil ||
+			(occ.Installation != "" && occ.Installation != cmd.Installation) {
+			return QuickReceiptRecord{}, false, ErrOccurrenceInvalid
+		}
 		if occ.WinningOperation != "" {
 			if occ.WinningOperation != cmd.Operation {
 				return QuickReceiptRecord{}, false, ErrOccurrenceConsumed
@@ -378,6 +391,20 @@ func (in *Intake) consumeReminderQuickAtomic(ctx context.Context, cmd ReminderQu
 		return QuickReceiptRecord{}, false, err
 	}
 	return QuickReceiptRecord{}, false, ErrReminderConflict
+}
+
+func validateQuickReminderAmount(action ReminderAction, amountML int, preset Amount) error {
+	switch action {
+	case ReminderLog:
+		if amountML < 1 || amountML > 3000 {
+			return ErrInvalidEntry
+		}
+	case ReminderDrink:
+		if amountML != 0 || !preset.ValidFor(KindWater) {
+			return ErrInvalidEntry
+		}
+	}
+	return nil
 }
 
 func (in *Intake) validateOccurrenceChoice(ctx context.Context, current ReminderState, occ ReminderOccurrence,

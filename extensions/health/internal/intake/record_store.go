@@ -608,7 +608,15 @@ func (s *RecordStore) FinishWaterImport(ctx context.Context, settings Settings, 
 		if err != nil {
 			return err
 		}
-		reminderData, err := json.Marshal(reminderToDTO(reminder))
+		mergedReminder := cloneReminderState(reminder)
+		if currentRec, ok := records[recordStateReminder]; ok {
+			var dto recordReminderDTO
+			if err := json.Unmarshal(currentRec.data, &dto); err != nil {
+				return err
+			}
+			mergeCurrentReminder(&mergedReminder, reminderFromDTO(dto))
+		}
+		reminderData, err := json.Marshal(reminderToDTO(mergedReminder))
 		if err != nil {
 			return err
 		}

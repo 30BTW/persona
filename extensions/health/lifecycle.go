@@ -250,6 +250,7 @@ func (svc *service) drainResult(resumed bool) wire.DrainResult {
 
 func (svc *service) pauseBackground() wire.DrainResult {
 	svc.runtimeMu.Lock()
+	svc.drainEpoch++
 	svc.loopsPaused = true
 	generation := svc.loops
 	svc.runtimeMu.Unlock()
@@ -257,28 +258,67 @@ func (svc *service) pauseBackground() wire.DrainResult {
 	return svc.drainResult(false)
 }
 
-// resumeBackground waits for the old workers to exit, gives Intake a fresh
-// instance (its Run guard is one-shot), and only then starts the replacement.
-func (svc *service) resumeBackground(ctx context.Context) (wire.DrainResult, error) {
+// resumeDrain waits for the old workers to exit before reopening business
+// admission, gives Intake a fresh instance (its Run guard is one-shot), and
+// fences against any concurrent Drain(drain) or re-initialization that arrived
+// while waiting.
+func (svc *service) resumeDrain(ctx context.Context, gate func(context.Context, wire.DrainParams) (wire.DrainResult, error), req wire.DrainParams) (wire.DrainResult, error) {
 	svc.lifecycleMu.Lock()
 	defer svc.lifecycleMu.Unlock()
 
+	svc.drainMu.Lock()
 	svc.runtimeMu.Lock()
+	epoch := svc.drainEpoch
 	runCtx := svc.runContext
-	qualified := svc.runtimeQualified
 	paused := svc.loopsPaused
 	generation := svc.loops
 	svc.runtimeMu.Unlock()
 	if !paused && generation != nil && !generation.stopped() {
-		return svc.drainResult(true), nil
+		business, err := gate(ctx, req)
+		loop := svc.drainResult(true)
+		svc.drainMu.Unlock()
+		if err != nil {
+			return wire.DrainResult{}, err
+		}
+		return combineDrain(loop, business), nil
+	}
+	svc.drainMu.Unlock()
+
+	if hook := svc.beforeResumeWait; hook != nil {
+		hook()
 	}
 	if err := generation.waitBoth(ctx, runCtx); err != nil {
-		return svc.drainResult(false), err
+		return wire.DrainResult{}, err
 	}
 
+	svc.drainMu.Lock()
+	defer svc.drainMu.Unlock()
+
 	svc.runtimeMu.Lock()
+	superseded := svc.drainEpoch != epoch || svc.runContext != runCtx
+	if superseded {
+		svc.runtimeMu.Unlock()
+		business, err := gate(ctx, wire.DrainParams{Action: wire.DrainActionStatus})
+		if err != nil {
+			return wire.DrainResult{}, err
+		}
+		return combineDrain(svc.drainResult(false), business), nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		svc.runtimeMu.Unlock()
+		return wire.DrainResult{}, ctx.Err()
+	}
 	svc.loopsPaused = false
+	qualified := svc.runtimeQualified
 	svc.runtimeMu.Unlock()
+
+	business, err := gate(ctx, req)
+	if err != nil {
+		svc.runtimeMu.Lock()
+		svc.loopsPaused = true
+		svc.runtimeMu.Unlock()
+		return wire.DrainResult{}, err
+	}
 
 	if qualified && runCtx != nil && runCtx.Err() == nil {
 		if current := svc.currentIntake(); current != nil {
@@ -288,5 +328,5 @@ func (svc *service) resumeBackground(ctx context.Context) (wire.DrainResult, err
 		}
 		svc.startLoops(runCtx)
 	}
-	return svc.drainResult(true), nil
+	return combineDrain(svc.drainResult(true), business), nil
 }

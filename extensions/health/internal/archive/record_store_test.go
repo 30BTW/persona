@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -804,5 +805,139 @@ func TestRecordStoreReconcileHeldAndRejectedUploadKeepsProgress(t *testing.T) {
 	}
 	if after.HighWater != before.HighWater || !reflect.DeepEqual(after.Streams, before.Streams) {
 		t.Fatalf("rejected batch moved high water or progress\nbefore=%#v\nafter=%#v", before, after)
+	}
+}
+
+func TestRecordStoreBackfillOverlappingSampleAndDeleteHonorsSweepGuard(t *testing.T) {
+	ctx := context.Background()
+	rs, ms, _ := newArchiveTestStore(t)
+	now := testNow
+
+	enableTestArchive(t, ctx, rs)
+	enableTestArchive(t, ctx, ms)
+
+	seed := testBatch("batch-seed-1", 1, 2)
+	seed.Generation = 1
+	if _, err := rs.CommitBatch(ctx, seed, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ms.CommitBatch(ctx, seed, now); err != nil {
+		t.Fatal(err)
+	}
+
+	overlap := testBatch("batch-overlap-1", 3, 2)
+	overlap.Generation = 2
+	overlap.Phase = PhaseBackfill
+	overlap.Complete = true
+	overlap.Deleted = []SampleUUID{testUUID(3), testUUID(4)}
+
+	rsRes, err := rs.CommitBatch(ctx, overlap, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msRes, err := ms.CommitBatch(ctx, overlap, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msRes.Reconcile != ReconcileHeld {
+		t.Fatalf("MemoryStore oracle reconcile = %q, want %q", msRes.Reconcile, ReconcileHeld)
+	}
+	if rsRes.Reconcile != ReconcileHeld {
+		t.Fatalf("RecordStore reconcile = %q (deleted=%d), want %q (sweep guard bypassed)", rsRes.Reconcile, rsRes.Deleted, ReconcileHeld)
+	}
+	page, err := rs.Samples(ctx, SampleQuery{Of: "heart_rate", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Samples) != 2 {
+		t.Fatalf("live samples after held sweep = %d, want 2", len(page.Samples))
+	}
+}
+
+func TestRecordStoreBackfillRetriesWhenConcurrentWriteAdvancesHighSeq(t *testing.T) {
+	ctx := context.Background()
+	host := &fakeArchiveHost{
+		seq: map[string]int64{}, records: map[string]map[string]wire.StorageRecord{},
+		staged: map[string][]wire.RecordOperation{}, done: map[string]wire.RecordsCommitResult{},
+	}
+	var sdkHub *ext.Hub
+	program := ext.Program{
+		ID: "archive-stale-guard-test", Version: "1.0.0",
+		Init: func(_ context.Context, _ *ext.Init, h *ext.Hub) (map[string]any, error) {
+			sdkHub = h
+			return nil, nil
+		},
+	}
+	manifest := []byte(`{"manifest_version":1,"id":"archive-stale-guard-test","name":"Archive stale guard test","version":"1.0.0","engines":{"extension_protocol":1},"permissions":{"storage":{"records":["archive_samples","archive_observations","archive_progress","archive_batches","archive_settings","archive_refs","archive_parts","archive_sweeps"]}}}`)
+	rpc := exttest.Start(t, manifest, exttest.Serve(t, program))
+	rpc.Answer("storage.request", func(json.RawMessage) (any, error) {
+		return wire.StorageRequestResult{RequestID: fmt.Sprintf("%d:abcdefghijklmnopqrst", time.Now().UnixNano())}, nil
+	})
+	rpc.Answer("storage.records.get", host.get)
+	rpc.Answer("storage.records.commit", host.commit)
+
+	sampleID := testUUID(10)
+	now := testNow
+	var armed atomic.Bool
+	var injected atomic.Bool
+
+	rpc.Answer("storage.records.scan", func(raw json.RawMessage) (any, error) {
+		var p wire.RecordsScanParams
+		if err := json.Unmarshal(raw, &p); err == nil && p.Collection == colSamples && armed.Load() && injected.CompareAndSwap(false, true) {
+			host.mu.Lock()
+			rec := host.records[colSamples][string(sampleID)]
+			decoded, decErr := base64.StdEncoding.DecodeString(rec.DataB64)
+			if decErr == nil {
+				var dto sampleDTO
+				if json.Unmarshal(decoded, &dto) == nil {
+					dto.Op = OpDelete
+					dto.Reason = DeletedByReconcile
+					delAt := At(now.Add(30 * time.Second))
+					dto.DeletedAt = delAt
+					if updated, mErr := json.Marshal(dto); mErr == nil {
+						host.seq[colSamples]++
+						nextSeq := ext.RecordSequence(host.seq[colSamples])
+						rec.Seq = nextSeq
+						rec.Revision = nextSeq
+						rec.DataB64 = base64.StdEncoding.EncodeToString(updated)
+						host.records[colSamples][string(sampleID)] = rec
+					}
+				}
+			}
+			host.mu.Unlock()
+		}
+		return host.scan(raw)
+	})
+
+	rs := NewRecordStore(sdkHub)
+	enableTestArchive(t, ctx, rs)
+
+	initial := testBatch("batch-initial", 10, 1)
+	initial.Generation = 1
+	if _, err := rs.CommitBatch(ctx, initial, now); err != nil {
+		t.Fatal(err)
+	}
+
+	armed.Store(true)
+	reupload := testBatch("batch-reupload-complete", 10, 1)
+	reupload.Generation = 2
+	reupload.Phase = PhaseBackfill
+	reupload.Complete = true
+	res, err := rs.CommitBatch(ctx, reupload, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !injected.Load() {
+		t.Fatal("test setup: concurrent tombstone was not injected")
+	}
+	if res.Revived != 1 {
+		t.Fatalf("CommitBatch result = %+v, want Revived=1 after retrying on concurrent tombstone", res)
+	}
+	page, err := rs.Samples(ctx, SampleQuery{Of: "heart_rate", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Samples) != 1 || page.Samples[0].UUID != sampleID {
+		t.Fatalf("live samples after backfill = %+v, want %s revived", page.Samples, sampleID)
 	}
 }

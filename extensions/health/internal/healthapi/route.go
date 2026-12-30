@@ -3,6 +3,7 @@ package healthapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 )
 
@@ -35,14 +36,25 @@ func ParseRoute(raw string) (Route, error) {
 	if len(raw) > MaxStateBytes {
 		return Route{}, ErrInvalidState
 	}
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return Route{}, ErrInvalidState
+	}
 	var state struct {
 		Page string `json:"page"`
 		Kind string `json:"kind"`
 	}
-	if err := json.Unmarshal([]byte(raw), &state); err != nil {
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	if err := dec.Decode(&state); err != nil {
 		return Route{}, ErrInvalidState
 	}
-	page := strings.TrimSpace(state.Page)
+	if _, err := dec.Token(); err != io.EOF {
+		return Route{}, ErrInvalidState
+	}
+	if strings.TrimSpace(state.Page) != state.Page {
+		return Route{}, ErrInvalidState
+	}
+	page := state.Page
 	if page == "" {
 		// The old reserved intake page stored {kind, days, offset, edit} with
 		// no page field. Its zero value selected water, so an empty object is

@@ -358,6 +358,9 @@ func (m *MemoryStore) Draft(_ context.Context, id DraftID) (*Draft, error) {
 }
 
 func (m *MemoryStore) DraftByCard(_ context.Context, cardID CardID) (*Draft, error) {
+	if cardID == "" {
+		return nil, nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, draft := range m.drafts {
@@ -447,14 +450,16 @@ func (m *MemoryStore) SettleDraft(_ context.Context, command SettlementCommand) 
 	defer m.mu.Unlock()
 
 	if receipt, ok := m.receipts[command.CommandID]; ok {
+		draft, draftOK := m.drafts[receipt.DraftID]
+		if command.ConversationID != "" && (!draftOK || draft.Card.ConversationID != command.ConversationID) {
+			return SettlementResult{Outcome: SettlementNotFound}, nil
+		}
 		if receipt.DraftID == command.DraftID && receipt.Action == command.Action && receipt.CardVersion == command.ExpectedCardVersion {
-			draft := m.drafts[receipt.DraftID]
 			return SettlementResult{
 				Outcome: SettlementReplayed, Receipt: cloneReceipt(&receipt),
 				Draft: draftPtr(draft), Sets: m.setsForDraftLocked(receipt.DraftID),
 			}, nil
 		}
-		draft := m.drafts[receipt.DraftID]
 		return SettlementResult{
 			Outcome: SettlementCommandConflict, Receipt: cloneReceipt(&receipt), Draft: draftPtr(draft),
 		}, nil
@@ -468,9 +473,12 @@ func (m *MemoryStore) SettleDraft(_ context.Context, command SettlementCommand) 
 		return SettlementResult{Outcome: SettlementNotFound}, nil
 	}
 	if draft.Status.Settled() {
-		receipt := m.receipts[draft.SettlementCommand]
+		var receiptPtr *Receipt
+		if receipt, ok := m.receipts[draft.SettlementCommand]; ok {
+			receiptPtr = cloneReceipt(&receipt)
+		}
 		return SettlementResult{
-			Outcome: SettlementAlreadySettled, Receipt: cloneReceipt(&receipt), Draft: draftPtr(draft),
+			Outcome: SettlementAlreadySettled, Receipt: receiptPtr, Draft: draftPtr(draft),
 		}, nil
 	}
 	if draft.Revision != command.ExpectedRevision || draft.Card.Version != command.ExpectedCardVersion || draft.Card.ID != command.CardID {

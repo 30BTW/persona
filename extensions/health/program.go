@@ -77,6 +77,7 @@ type service struct {
 	quickSupported bool
 
 	lifecycleMu sync.Mutex
+	drainMu     sync.Mutex
 	business    ext.DrainGate
 	runtimeMu   sync.RWMutex
 	runContext  context.Context
@@ -84,6 +85,7 @@ type service struct {
 	httpClient  *ext.HubHTTPClient
 	loops       *loopGeneration
 	loopsPaused bool
+	drainEpoch  uint64
 
 	assembly         uint64
 	runtimeEligible  bool
@@ -102,8 +104,9 @@ type service struct {
 
 	// Tests replace the worker bodies to observe generation joining without
 	// constructing a full record store. Production leaves them nil.
-	reminderWorker func(context.Context, <-chan struct{})
-	tellWorker     func(context.Context, <-chan struct{})
+	reminderWorker   func(context.Context, <-chan struct{})
+	tellWorker       func(context.Context, <-chan struct{})
+	beforeResumeWait func()
 }
 
 func newService(options Options) *service {
