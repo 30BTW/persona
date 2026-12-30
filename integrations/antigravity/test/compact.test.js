@@ -1077,3 +1077,149 @@ test('a send that must find the conversation idle is not sent later when Send no
   assert.equal(prompts().includes('next'), false)
   assert.equal(row().queued, undefined)
 })
+
+// #50484: a /compact turn whose foreground already settled (deferring finishPending)
+// can resume via late activity, then trigger compactStopping at its CHECKPOINT.
+for (const [name, { cancelOutcome, expectError }] of Object.entries({
+  'unconfirmed cancel does not deadlock queued messages': { cancelOutcome: 'ignore', expectError: undefined },
+  'confirmed cancelled stopReason settles compaction cleanly without an interrupted notice': { cancelOutcome: 'cancelled', expectError: undefined },
+  'interrupted cancel error settles compaction cleanly without turn_error': { cancelOutcome: 'interrupted', expectError: undefined },
+  'genuine non-interrupted error after checkpoint cancel still surfaces as a failure': { cancelOutcome: 'error', expectError: 'upstream compaction broke' },
+})) {
+  test(`deferred finishPending with compactStopping: ${name} (#50484)`, { timeout: 10_000 }, async t => {
+    const setup = await setupCompactRuntime(t, {
+      runtimeOptions: {
+        foregroundLimitMs: 120,
+        promptInactivityMs: 0,
+        interruptSettleMs: 120,
+        exportPollMs: 20,
+      },
+      promptHandler: ({ msg, idx, text, send, ctx }) => {
+        const at = () => new Date().toISOString()
+        const step = (s) => ctx.appendFileSync(ctx.transcriptPath, JSON.stringify({ created_at: at(), ...s }) + '\n')
+        const once = (flag, then) => {
+          const check = setInterval(() => {
+            if (!existsSync(ctx.transcriptPath + flag)) return
+            clearInterval(check)
+            then()
+          }, 20)
+        }
+        if (idx === 0) {
+          globalThis.nextStep = initialCount
+          step({ step_index: globalThis.nextStep++, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })
+          const d = new ctx.DatabaseSync(ctx.dbPath)
+          d.prepare('UPDATE conversation_summaries SET status = ?, step_count = ?, last_modified_time = ? WHERE conversation_id = ?')
+            .run('CASCADE_RUN_STATUS_RUNNING', globalThis.nextStep, at(), ctx.rawId)
+          d.close()
+          once('.resume-and-checkpoint', () => {
+            send({ method: 'session/update', params: { sessionId: msg.params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Finishing compaction.' } } } })
+            step({ step_index: globalThis.nextStep++, type: 'CHECKPOINT', source: 'SYSTEM', status: 'DONE', content: '# Resuming from compaction', input_tokens: 3000, cache_read_tokens: 2000, output_tokens: 500 })
+            const db2 = new ctx.DatabaseSync(ctx.dbPath)
+            db2.prepare('UPDATE conversation_summaries SET status = ?, step_count = ?, last_modified_time = ? WHERE conversation_id = ?')
+              .run('CASCADE_RUN_STATUS_IDLE', globalThis.nextStep, at(), ctx.rawId)
+            db2.close()
+          })
+          once('.cancel', () => {
+            const outcome = existsSync(ctx.transcriptPath + '.outcome-cancelled') ? 'cancelled'
+              : existsSync(ctx.transcriptPath + '.outcome-interrupted') ? 'interrupted'
+              : existsSync(ctx.transcriptPath + '.outcome-error') ? 'error'
+              : 'ignore'
+            if (outcome === 'cancelled') send({ id: msg.id, result: { stopReason: 'cancelled' } })
+            else if (outcome === 'interrupted') send({ id: msg.id, error: { code: -32000, message: 'The stream was interrupted.' } })
+            else if (outcome === 'error') send({ id: msg.id, error: { code: -32000, message: 'upstream compaction broke' } })
+          })
+          return
+        }
+        ctx.appendFileSync(ctx.transcriptPath + '.prompts', JSON.stringify({ text }) + '\n')
+        step({ step_index: globalThis.nextStep++, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })
+        step({ step_index: globalThis.nextStep++, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content: 'Recovered.' })
+        const db3 = new ctx.DatabaseSync(ctx.dbPath)
+        db3.prepare('UPDATE conversation_summaries SET status = ?, step_count = ?, last_modified_time = ? WHERE conversation_id = ?')
+          .run('CASCADE_RUN_STATUS_IDLE', globalThis.nextStep, at(), ctx.rawId)
+        db3.close()
+        send({ method: 'session/update', params: { sessionId: msg.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered.' } } } })
+        send({ id: msg.id, result: { stopReason: 'end_turn' } })
+      },
+    })
+    const { node, row, transcriptPath } = setup
+    const { flag, prompts } = compactFlags(setup)
+    if (cancelOutcome !== 'ignore') flag(`.outcome-${cancelOutcome}`)
+
+    await node.peer.call('session.send', { session_id: SESSION, text: '/compact', silent_compaction: true })
+    // Wait for foreground deadline to yield the turn while the native prompt remains open (finishPending deferred).
+    await until('foreground yielded before checkpoint', () => row()?.turn_error_code === 'foreground_unconfirmed')
+
+    // Resume activity (clearing released(done)) and emit CHECKPOINT so observeCompaction sets compactStopping.
+    flag('.resume-and-checkpoint')
+    await until('checkpoint cancel sent', () => existsSync(transcriptPath + '.cancel'))
+
+    // Queue a user message while compactStopping is active (or immediately after).
+    const queued = await node.peer.call('session.send', { session_id: SESSION, text: 'after compact', client_msg_id: 'after-compact-50484' })
+    assert.ok(queued, 'follow-up send accepted')
+
+    await until('compaction settled and queued follow-up delivered', () =>
+      node.all('session.compaction.settled').length === 1 &&
+      prompts().some(p => p.text === 'after compact') &&
+      row()?.last_text === 'Recovered.' &&
+      !row()?.queued?.length,
+      4000)
+
+    const settled = node.all('session.compaction.settled')[0]
+    if (expectError) {
+      assert.equal(settled.error, 'Compaction failed')
+    } else {
+      assert.deepEqual(settled, { session_id: SESSION })
+    }
+    const { items } = await node.peer.call('session.items', { session_id: SESSION, limit: 20 })
+    assert.equal(items.some(item => item.text === '已中断'), false) // i18n-ignore
+    assert.equal(items.some(item => item.text === 'Recovered.'), true)
+  })
+}
+
+test('deferred finishPending with unconfirmed compactStopping cancel still becomes idle when nothing is queued (#50484)', { timeout: 10_000 }, async t => {
+  const setup = await setupCompactRuntime(t, {
+    runtimeOptions: {
+      foregroundLimitMs: 120,
+      promptInactivityMs: 0,
+      interruptSettleMs: 120,
+      exportPollMs: 20,
+    },
+    promptHandler: ({ msg, text, send, ctx }) => {
+      const at = () => new Date().toISOString()
+      const step = (s) => ctx.appendFileSync(ctx.transcriptPath, JSON.stringify({ created_at: at(), ...s }) + '\n')
+      const once = (flag, then) => {
+        const check = setInterval(() => {
+          if (!existsSync(ctx.transcriptPath + flag)) return
+          clearInterval(check)
+          then()
+        }, 20)
+      }
+      globalThis.nextStep = initialCount
+      step({ step_index: globalThis.nextStep++, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })
+      const d = new ctx.DatabaseSync(ctx.dbPath)
+      d.prepare('UPDATE conversation_summaries SET status = ?, step_count = ?, last_modified_time = ? WHERE conversation_id = ?')
+        .run('CASCADE_RUN_STATUS_RUNNING', globalThis.nextStep, at(), ctx.rawId)
+      d.close()
+      once('.resume-and-checkpoint', () => {
+        send({ method: 'session/update', params: { sessionId: msg.params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Finishing compaction.' } } } })
+        step({ step_index: globalThis.nextStep++, type: 'CHECKPOINT', source: 'SYSTEM', status: 'DONE', content: '# Resuming from compaction', input_tokens: 3000, cache_read_tokens: 2000, output_tokens: 500 })
+        const db2 = new ctx.DatabaseSync(ctx.dbPath)
+        db2.prepare('UPDATE conversation_summaries SET status = ?, step_count = ?, last_modified_time = ? WHERE conversation_id = ?')
+          .run('CASCADE_RUN_STATUS_IDLE', globalThis.nextStep, at(), ctx.rawId)
+        db2.close()
+      })
+    },
+  })
+  const { node, runtime, row, transcriptPath } = setup
+  const { flag } = compactFlags(setup)
+
+  await node.peer.call('session.send', { session_id: SESSION, text: '/compact', silent_compaction: true })
+  await until('foreground yielded before checkpoint', () => row()?.turn_error_code === 'foreground_unconfirmed')
+  flag('.resume-and-checkpoint')
+  await until('checkpoint cancel sent', () => existsSync(transcriptPath + '.cancel'))
+  await until('compaction settled and runtime returned idle without queued input', () =>
+    runtime.idle() && node.all('session.compaction.settled').length === 1 && !row()?.compaction,
+    4000)
+  assert.deepEqual(node.all('session.compaction.settled'), [{ session_id: SESSION }])
+  assert.equal(row()?.turn_error, undefined)
+})

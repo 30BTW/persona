@@ -5159,7 +5159,7 @@ async function runQueue(rawId, pid, runner, entry) {
       if (native?.open || head()) syncTranscriptAppend(rawId);
       const nextOptions = {
         abandoned,
-        ready: () => !runner.finishPending || released(done) || done.cancelled || !runner.acp.proc,
+        ready: () => !runner.finishPending || released(done) || done.cancelled || done.cancelUnconfirmed || !runner.acp.proc,
         compatible: head => handoffEligible(rawId, runner, head),
         timeoutMs: interruptSettleMs,
         expired: head => {
@@ -5606,10 +5606,14 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
   if (released(turn) && runner.nativePrompt?.open && !turn.cancelled) runner.finishPending = () => {
     // Work that came after it was settled is what the request ended with: as an error or a stop, if that is how it ended.
     const ended = !released(turn) && !turn.cancelled && !cancelling.has(rawId) && !stopped && !archived.has(rawId) && runner.nativePrompt.ended;
+    const expectedCompactStop = ended && turn.compactStopping &&
+      (ended.result?.stopReason === "cancelled" || isInterruptedErrorText(ended.failure?.message));
     try {
-      const failure = ended && (ended.failure ?? streamedFailure(ended.result));
-      if (failure) fail(failure);
-      else if (ended) endedAs(ended.result);
+      if (ended && !expectedCompactStop && !silentFinishTailNoiseSuppressed(rawId, turn, ended.failure)) {
+        const failure = ended.failure ?? streamedFailure(ended.result);
+        if (failure) fail(failure);
+        else endedAs(ended.result);
+      }
     } finally {
       finish();
     }
