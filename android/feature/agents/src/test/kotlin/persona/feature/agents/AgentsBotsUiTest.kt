@@ -311,6 +311,9 @@ class AgentsBotsUiTest {
         // A hub that keeps the card's back and does not yet do so in the row.
         cards.value = listOf(card.copy(sessionTitle = null)); line("a card without a name", "Asked in another chat")
         assertEquals(asking, counted())
+        // The card knows first that nobody has named the chat: the list's row still has a name, and no word of it.
+        cards.value = listOf(card.copy(sessionTitle = null, bot = side.copy(untitled = true))); line("a card of a chat nobody has named", "Asked in another chat")
+        cards.value = listOf(card); line("named again", "Asked in “Trip”")
     }
 
     @Test fun likeNamedBotsSayWhichComputerTheyAreOn() {
@@ -342,14 +345,14 @@ class AgentsBotsUiTest {
             waiting = listOf(BotQuestion("i1", "side", "Paint", "Which color?"), BotQuestion("i2", "home", ask = "Which source?"))))
         val home = Session("laptop", "home", title = "Helper", status = "blocked", state = "needs_you", bot = SessionBot("b-1", "Helper", home = true))
         val rows = MutableStateFlow(listOf(home, home.copy(sessionId = "side", title = "Paint", foldedUnder = "home", foldedAs = FoldedAs.SIDE, bot = SessionBot("b-1", "Helper"))))
-        fun card(id: String, chat: String, under: String? = null) = Interaction(id, machineId = "laptop", sessionId = chat, foldedUnder = under,
+        fun card(id: String, chat: String, title: String, under: String? = null) = Interaction(id, machineId = "laptop", sessionId = chat, sessionTitle = title, foldedUnder = under,
             foldedAs = under?.let { FoldedAs.SIDE }, kind = "question", agent = "claude", questions = listOf(Question("Which?")))
         show(sessions = object : SessionsRepository {
             override val sessions = rows
             override val machines = MutableStateFlow(listOf(Machine("laptop", "Laptop", online = true)))
             override suspend fun refresh() = Unit
         }, interactions = object : InteractionCenter {
-            override val pending = MutableStateFlow(listOf(card("q1", "side", under = "home"), card("q2", "home")))
+            override val pending = MutableStateFlow(listOf(card("q1", "side", "Paint", under = "home"), card("q2", "home", "Helper")))
             override suspend fun refresh() = Unit
             override suspend fun resolve(id: String, resolution: Resolution) = Unit
         })

@@ -1,12 +1,15 @@
 package persona.platform.notify
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.Interaction
 
@@ -44,10 +47,10 @@ internal class InteractionNotificationReconciler(
 
 /**
  * Gives [retitle] the bots' waiting requests whenever one of them is called something else: told by an event, or found in the
- * list after a reconnect or a restart that missed it.
+ * list after a reconnect or a restart that missed it. The next change does not wait for what a hub is asked about the one before.
  */
-internal suspend fun followRequestTitles(pending: Flow<List<Interaction>>, retitle: (List<Interaction>) -> Unit) {
+internal suspend fun followRequestTitles(pending: Flow<List<Interaction>>, retitle: suspend (List<Interaction>) -> Unit) = coroutineScope {
     pending.map { list -> list.filter { it.bot != null } }
         .distinctUntilChangedBy { list -> list.map { listOf(it.id, it.createdAt, it.sessionTitle, it.bot?.name) } }
-        .collect(retitle)
+        .collect { requests -> launch(start = CoroutineStart.UNDISPATCHED) { retitle(requests) } }
 }

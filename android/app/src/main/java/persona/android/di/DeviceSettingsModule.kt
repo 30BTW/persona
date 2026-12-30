@@ -7,6 +7,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import persona.android.PersonaApp
 import persona.core.contracts.api.*
+import persona.core.data.ScopedHubData
 import persona.core.hub.*
 import persona.feature.settings.SettingsBinding
 import persona.platform.notify.NotificationPreferencesSource
@@ -34,12 +35,16 @@ class WiredDeviceSettings @Inject constructor(
     val binding = mutableBinding.asStateFlow()
     private val mutablePreferences = MutableStateFlow<DeviceNotificationPreferences?>(null)
     override val preferences = mutablePreferences.asStateFlow()
+    /** Whose [preferences] are. Another hub's never stand under it: it is taken off before they go and set once they are gone. */
+    @Volatile private var preferencesOf: ScopedHubData? = null
 
     init {
         app.scope.launch {
             runtime.scopedData.collectLatest { data ->
+                preferencesOf = null
                 mutableBinding.value = null
                 mutablePreferences.value = null
+                preferencesOf = data
                 if (data == null) return@collectLatest
                 val connection = runtime.connectionFor(data)
                 connection.route.collectLatest { route ->
@@ -96,6 +101,12 @@ class WiredDeviceSettings @Inject constructor(
     }
 
     override suspend fun refreshPreferences(): DeviceNotificationPreferences? = binding.value?.deviceSettings?.preferences()
+
+    override fun knownPreferences(namespace: String?): DeviceNotificationPreferences? {
+        val data = runtime.groups.value.firstOrNull { it.namespace == namespace }?.data ?: return null
+        if (preferencesOf !== data) return null
+        return mutablePreferences.value.takeIf { preferencesOf === data }
+    }
 
     override suspend fun refreshPreferencesForGroup(namespace: String?): DeviceNotificationPreferences? =
         runtime.groups.value.firstOrNull { it.namespace == namespace }?.let { catchUpPreferences(it) }

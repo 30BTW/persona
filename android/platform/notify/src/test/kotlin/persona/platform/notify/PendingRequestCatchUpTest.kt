@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
 import persona.core.contracts.Resolution
@@ -76,16 +77,20 @@ class PendingRequestCatchUpTest {
             desktopOnline = { desktops[it] },
             now = { this@PendingRequestCatchUpTest.now },
             catchUpPreferences = { settings },
-            retitle = { requests -> retitled += requests.map { it.id to it.sessionTitle } },
+            retitle = { requests, settings -> retitled += requests.map { Triple(it.id, it.sessionTitle, settings(GroupKeys.namespaceOf(it.machineId))) } },
         )
-        val retitled = mutableListOf<Pair<String, String?>>()
+        val retitled = mutableListOf<Triple<String, String?, DeviceNotificationPreferences?>>()
     }
 
     /** What a card shown before is called now is for its notification alone: it is not posted as a new one. */
     @Test fun aRequestShownBeforeGetsItsPresentTitleWithoutAnotherAlert() = runBlocking {
-        val fixture = Fixture(listOf(request.copy(sessionTitle = null), request.copy(id = "display", mirrorOf = "request")), emptyList(), notified = mutableSetOf("request"))
+        // Each by the settings of its own hub group.
+        val home = DeviceNotificationPreferences(lockDetails = true)
+        val other = DeviceNotificationPreferences()
+        val fixture = Fixture(listOf(request.copy(sessionTitle = null), otherRequest(), request.copy(id = "display", mirrorOf = "request")), emptyList(),
+            settings = mapOf(null to home, otherNamespace to other), notified = mutableSetOf("request", otherRequest().id))
         fixture.delivery.catchUp()
-        assertEquals(listOf("request" to null), fixture.retitled)
+        assertEquals(listOf(Triple("request", null, home), Triple(otherRequest().id, null, other)), fixture.retitled)
         assertTrue(fixture.posted.isEmpty())
     }
 

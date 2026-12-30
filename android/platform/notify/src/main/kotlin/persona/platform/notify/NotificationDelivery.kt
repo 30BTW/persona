@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 
-private const val NOTIFICATION_TIMEOUT_MS = 8_000L
+internal const val NOTIFICATION_TIMEOUT_MS = 8_000L
 private const val NOTIFICATION_RETRIES = 2
 
 /**
@@ -117,12 +117,17 @@ internal class NotificationDelivery(
     private val acknowledge: (String) -> Boolean = { false },
     private val groupPreferences: suspend (String?) -> DeviceNotificationPreferences? = { preferences() },
     private val postWithPreferences: (NotifyEvent, DeviceNotificationPreferences) -> Unit = { event, _ -> postNotify(event) },
-    /** Draws the ones of these requests that are on the shade again where they are called something else by now. */
-    private val retitle: (List<Interaction>) -> Unit = {},
+    /** Draws the ones of these requests that are on the shade again where they are called something else by now, by each hub group's settings. */
+    private val retitle: suspend (List<Interaction>, (String?) -> DeviceNotificationPreferences?) -> Unit = { _, _ -> },
 ) {
     private fun retractCard(id: String, createdAt: String?) {
         if (createdAt != null && retractOccurrence != null) retractOccurrence.invoke(id, createdAt) else retract(id)
     }
+
+    /** Those of the hub group [ix] is from; null when they cannot be read now, which shows nothing of it on the lock screen unless they are at hand. */
+    private suspend fun ownPreferences(ix: Interaction): DeviceNotificationPreferences? =
+        try { groupPreferences(GroupKeys.namespaceOf(ix.machineId)) }
+        catch (failure: Exception) { if (failure is CancellationException) throw failure; null }
 
     suspend fun accept(event: ServerEvent) {
         // A notify is in no snapshot a refetch reads: [receipts] bounds each try and retries it.
@@ -142,7 +147,7 @@ internal class NotificationDelivery(
                 if (current.isSupervisorHeld) return
                 if (NotificationPolicy.expired(current)) { retractCard(current.id, current.createdAt); return }
                 val session = current.sessionKey.takeIf { it.machineId.isNotBlank() && it.sessionId.isNotBlank() }
-                if (session == null || !suppressed(session)) postInteraction(current, false, null)
+                if (session == null || !suppressed(session)) postInteraction(current, false, ownPreferences(current))
             }
             is NotifyEvent -> receipts.deliver(event.deliveryId, acknowledge) {
                 val session = NotificationPolicy.session(event)
@@ -191,7 +196,7 @@ internal class NotificationDelivery(
                 "Notification preferences are not ready for the request's hub group"
             }
         }
-        retitle(pending.map { it.first })
+        retitle(pending.map { it.first }) { settings[it] }
         val alreadyNotified = notified()
         val occurrences = notifiedOccurrences()
         val pendingIds = pending.mapTo(HashSet()) { it.first.id }

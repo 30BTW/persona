@@ -6,10 +6,12 @@ import android.app.Notification
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import persona.core.contracts.Interaction
+import persona.core.contracts.InteractionEvent
 import persona.core.contracts.InteractionResolvedEvent
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Machine
@@ -147,6 +150,86 @@ class InteractionNotificationPostingTest {
         pending.value = asked.map { it.copy(sessionTitle = "Colors") }
         assertEquals("Colors", titles()["shown"])
         following.cancel()
+    }
+
+    /** Two paired hub groups: the primary one is selected in the app. What only a hub knows is asked through [ask]. */
+    private class Groups(selected: DeviceNotificationPreferences?, var ask: suspend () -> DeviceNotificationPreferences?) : NotificationPreferencesSource {
+        override val preferences = MutableStateFlow(selected)
+        override suspend fun refreshPreferences() = preferences.value
+        override suspend fun refreshPreferencesForGroup(namespace: String?) = if (namespace == null) preferences.value else ask()
+    }
+    private val hides = DeviceNotificationPreferences(lockDetails = false)
+    private val shows = DeviceNotificationPreferences(lockDetails = true)
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private fun notifier(groups: Groups): Notifier {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        return Notifier(app, object : SessionsRepository {
+            override val machines = MutableStateFlow<List<Machine>>(emptyList())
+            override val sessions = MutableStateFlow<List<Session>>(emptyList())
+            override suspend fun refresh() = Unit
+        }, groups)
+    }
+    private fun asked(title: String?) = Interaction("q", machineId = "studio~g0a1b2c3d", sessionId = "side", sessionTitle = title, kind = "permission",
+        createdAt = "2026-12-30T09:00:00Z", bot = SessionBot("b-1", "Helper"), canClarify = true)
+    private fun shown() = app.getSystemService(NotificationManager::class.java).activeNotifications.single { it.tag == "interaction:q" }.notification
+        .let { it.extras.getCharSequence(Notification.EXTRA_TITLE).toString() to (it.visibility == Notification.VISIBILITY_PUBLIC) }
+
+    /** The old title goes at once, whatever the hub is about to say; details are on the lock screen only by that hub's own word. */
+    @Test fun aNewTitleWaitsForNoHubAndShowsDetailsOnlyByItsOwnHubsWord() = runBlocking {
+        for ((own, details) in listOf(hides to false, shows to true, null to false)) for (selected in listOf(shows, hides, shows.copy(input = false))) {
+            val word = CompletableDeferred<DeviceNotificationPreferences?>()
+            val notifier = notifier(Groups(selected) { word.await() })
+            notifier.postInteraction(asked("Trip"), false, shows)
+            assertEquals("Trip" to true, shown())
+            val pending = MutableStateFlow(listOf(asked("Trip")))
+            val following = launch(Dispatchers.Unconfined) { followRequestTitles(pending) { notifier.retitle(it) } }
+            pending.value = listOf(asked("Paint"))
+            assertEquals("$own, $selected", "Paint" to false, shown())
+            // Taken back while the hub is still being asked about the change before.
+            pending.value = listOf(asked(null))
+            assertEquals("$own, $selected", "Helper" to false, shown())
+            if (own == null) word.completeExceptionally(java.io.IOException("offline")) else word.complete(own)
+            yield()
+            assertEquals("$own, $selected", "Helper" to details, shown())
+            following.cancel()
+            notifier.retract("q")
+        }
+    }
+
+    /** The two other ways a request comes back to the shade: its deadline moves, and a tap that did not reach the hub. */
+    @Test fun aRequestThatComesBackIsDrawnByItsOwnHubsWord() = runBlocking {
+        for ((own, details) in listOf(hides to false, shows to true, null to false)) {
+            val groups = Groups(shows) { own ?: throw java.io.IOException("offline") }
+            val notifier = notifier(groups)
+            notifier.postInteraction(asked("Trip"), false, own ?: hides)
+            val center = object : InteractionCenter {
+                override val pending = MutableStateFlow(listOf(asked("Trip")))
+                override suspend fun refresh() = Unit
+                override suspend fun resolve(id: String, resolution: Resolution) = Unit
+            }
+            NotificationDelivery(center, object : SessionsRepository {
+                override val machines = MutableStateFlow<List<Machine>>(emptyList())
+                override val sessions = MutableStateFlow<List<Session>>(emptyList())
+                override suspend fun refresh() = Unit
+            }, { false }, notifier::postInteraction, { notifier.postNotify(it) }, { notifier.retract(it) }, showing = notifier::showingRequests,
+                groupPreferences = groups::refreshPreferencesForGroup).accept(InteractionEvent(asked("Trip")))
+            assertEquals("$own: another deadline", "Trip" to details, shown())
+            // Without the hub there is only what is at hand, which is the other group's.
+            notifier.notSent("q", asked("Trip"), asked("Trip").sessionKey, assistant = null, createdAt = asked("Trip").createdAt)
+            assertEquals("$own: not sent", "Trip" to false, shown())
+            notifier.retract("q")
+        }
+        // The selected group's own requests are drawn by its word, without asking.
+        val home = asked("Trip").copy(machineId = "studio")
+        for (selected in listOf(shows, hides)) {
+            val notifier = notifier(Groups(selected) { error("Not this one's hub") })
+            notifier.postInteraction(home)
+            notifier.notSent("q", home, home.sessionKey, assistant = null, createdAt = home.createdAt)
+            assertEquals("Trip" to selected.lockDetails, shown())
+            notifier.retitle(listOf(home.copy(sessionTitle = "Paint")))
+            assertEquals("Paint" to selected.lockDetails, shown())
+            notifier.retract("q")
+        }
     }
 
     @Test fun irreversibleQuestionPostsOnlyTheOpenAction() {

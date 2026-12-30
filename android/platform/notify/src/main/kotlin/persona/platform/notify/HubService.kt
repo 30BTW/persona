@@ -170,7 +170,7 @@ open class HubService : Service() {
                         .run(interactions.pending, connection.state.map { it == ConnectionState.Online },
                             sessions.machines.map { list -> list.mapTo(HashSet()) { GroupKeys.namespaceOf(it.id) } })
                 }
-                scope.launch(Dispatchers.Default) { followRequestTitles(interactions.pending, notifier::retitle) }
+                scope.launch(Dispatchers.Default) { followRequestTitles(interactions.pending) { notifier.retitle(it) } }
                 // "Finished" notifications left by an earlier process, for sessions seen meanwhile (#4088).
                 (sessions as? VerifiedSessionsRepository)?.let { verified ->
                     scope.launch(Dispatchers.Default) {

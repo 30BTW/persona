@@ -1445,3 +1445,10 @@ The hub decides what a waiting card may call its chat, apart from what the sessi
 missing must not look the session up and use its name: the hub may have kept it off on purpose. Name a bot's card with
 `Interaction.named` or `botCardName`, and test with a listed session that has a name and a card that has none. A copy
 outlives the change as well: the page's opened card, a kept list, and a notification on the shade, which nobody redraws unless told to.
+
+## The notification settings at hand are the selected hub's (#50708)
+
+`NotificationPreferencesSource.preferences` follows the hub group selected in the app, while requests, events and notifications come from
+every paired group. Reading it to draw a notification again gave a request of one hub the lock screen setting of another. Ask for
+`knownPreferences(GroupKeys.namespaceOf(machineId))`, take null as "show nothing on the lock screen", and test with two groups whose
+settings differ: with one hub, or two that agree, the mistake does not show.

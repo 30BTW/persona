@@ -140,6 +140,13 @@ private fun NeedsYouAutoOpenEffect(isMain: Boolean, state: AssistantTrayState, n
     }
 }
 
+/**
+ * What a row calls the one who asks: a bot's by its card alone ([botCardName]), any other as [listed]. With no name at all it says
+ * what is asked. A title the hub keeps off a bot's card is not looked for elsewhere.
+ */
+private fun Interaction.trayTitle(asker: Session?, listed: () -> String?): String =
+    (botCardName(asker) ?: listed())?.takeIf(String::isNotBlank) ?: headline.shown
+
 /** Only policy-valid one-shot approvals are eligible; drafts, field-bearing, and sender-choice permissions never are. */
 internal fun trayApproval(request: Interaction, session: Session?): Resolution? {
     if (session?.canApprove != true || request.blocksQuickAllow || request.isTerminalOnly) return null
@@ -889,7 +896,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
         items(asking.filter(group::has), key = { it.key }) { entry ->
             val (title, asks, tag) = when (entry) {
                 is NeedsYouEntry.Task -> Triple(entry.todo.title, entry.asks, "assistant-needs-task-${entry.todo.id}")
-                is NeedsYouEntry.Agent -> Triple(entry.asks.first().botCardName(entry.session) ?: entry.session.displayTitle, entry.asks, "assistant-needs-agent-${entry.session.sessionId}")
+                is NeedsYouEntry.Agent -> Triple(entry.asks.first().trayTitle(entry.session) { entry.session.displayTitle }, entry.asks, "assistant-needs-agent-${entry.session.sessionId}")
                 else -> return@items
             }
             // one row for the task or Agent: its oldest card, the next one once that is answered
@@ -905,7 +912,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
         items(own.takeIf { group.conversation == host.conversation }.orEmpty(), key = { "request:${it.id}" }) { request ->
             val approval = trayApproval(request, bySession[GroupKeys.rawKey(request.sessionKey)])
             val asker = bySession[GroupKeys.rawKey(request.sessionKey)]
-            TrayDecisionRow(request.botCardName(asker) ?: request.sessionTitle ?: asker?.displayTitle ?: request.headline.shown,
+            TrayDecisionRow(request.trayTitle(asker) { request.sessionTitle ?: asker?.displayTitle },
                 request.headline.shown, if (approval != null) R.string.chat_tray_approve else R.string.chat_tray_review,
                 "assistant-decision-${request.id}", enabled && !busy, onOpen = { onReview(request) }) {
                 if (approval != null) onApprove(listOf(request to approval)) else onReview(request)

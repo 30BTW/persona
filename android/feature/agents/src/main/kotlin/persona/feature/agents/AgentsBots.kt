@@ -45,7 +45,6 @@ import persona.core.domain.sort.answeredInMainChat
 import persona.core.domain.sort.asSession
 import persona.core.domain.sort.chatOf
 import persona.core.domain.sort.likeNamedBots
-import persona.core.domain.sort.named
 import persona.core.domain.sort.isFoldedSide
 import persona.core.domain.sort.line
 import persona.core.domain.sort.questions
@@ -195,7 +194,7 @@ internal fun LazyListScope.agentsBotsItems(
             val chat = bot.chatOf(question)
             val session = sessions.firstOrNull { it.key == chat }
             val closed = session?.let { !it.isLive } ?: question.closed
-            val unnamed = cards.any { card -> card.sessionKey == chat && card.named(session).let { it.bot?.untitled == true || isGenericTitle(it.sessionTitle) } }
+            val unnamed = cards.any { it.sessionKey == chat && (it.bot?.untitled == true || session?.bot?.untitled == true || isGenericTitle(it.sessionTitle)) }
             // The main chat is lit as its bot's own row, a question's other chat as the question's.
             BotQuestionRow(bot, if (unnamed) question.copy(chatTitle = null) else question, closed, computer(bot), GroupPosition(first = false, last = end),
                 selected = chat != null && chat != bot.chat && isSessionSelected(detail, chat),
