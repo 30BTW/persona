@@ -120,6 +120,38 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     expect(q("switch-all-open")).toBeNull();
   });
 
+  it("loads the selected runtime catalog lazily and keeps runtime-only sources out of balanced pools", async () => {
+    const calls: { url: string; body?: unknown }[] = [];
+    const runtime = { provider: "launcher.fixture-runtime", name: "Fixture runtime", group: "launcher", health: "ok", single_source_only: true, models: [] };
+    const legacy = switchAll.ModelSwitchSources[0] as { sources: unknown[] };
+    await render(catalog(true), calls, { switchAll: (sent) => sent.dry_run ? json({ ...(switchAll.ModelSwitchAllResult[0] as object), runtime_preview: "opaque-preview" }) : undefined, other: (url) => {
+      if (url.includes("&provider=launcher.fixture-runtime")) {
+        return json({ sources: [{ ...runtime, default_model: "exact-model", models: [{ id: "exact-model", name: "Exact model", efforts: ["high"] }] }] });
+      }
+      if (url.endsWith("/switch-sources?runtime_sources=1")) return json({ ...legacy, sources: [...legacy.sources, runtime] });
+      return undefined;
+    } });
+    await click("switch-all-open");
+    expect(calls.some((call) => call.url.includes("&provider="))).toBe(false);
+    await click("switch-all-mode-balanced");
+    expect(q("switch-all-balanced-source-launcher.fixture-runtime")).toBeNull();
+    await click("switch-all-mode-single");
+    await pick("switch-all-source", runtime.provider);
+    expect(calls.filter((call) => call.url.includes("&provider=launcher.fixture-runtime"))).toHaveLength(1);
+    expect(q("switch-all-includeTiers")).toBeNull();
+    expect(q("switch-all-followDefaults")).toBeNull();
+    await pick("switch-all-model", "exact-model");
+    await pick("switch-all-effort", "high");
+    await click("switch-all-preview");
+    expect(calls.find((call) => call.url.endsWith("/switch-all"))?.body).toMatchObject({
+      provider: runtime.provider, model: "exact-model", effort: "high", include_tiers: false, follow_defaults: false, dry_run: true,
+    });
+    await click("switch-all-apply");
+    expect(calls.filter((call) => call.url.endsWith("/switch-all")).at(-1)?.body).toMatchObject({
+      provider: runtime.provider, dry_run: false, runtime_preview: "opaque-preview",
+    });
+  });
+
   it("previews with the catalog revision, applies the same request and undoes with the receipt", async () => {
     const calls: { url: string; body?: unknown }[] = [];
     const body = catalog(true);

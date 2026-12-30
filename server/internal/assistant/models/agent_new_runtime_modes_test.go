@@ -52,7 +52,8 @@ func TestAgentsDefaultOnARuntimeJoinsItsComputersPermissionModes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := scopeService(t)
 			f.mu.Lock()
-			f.zshrc = map[string][]proto.Launcher{"server": {tc.server}, "mac": {tc.mac}}
+			// scopeService also has an online "work" node; explicitly report that it offers no launchers.
+			f.zshrc = map[string][]proto.Launcher{"server": {tc.server}, "mac": {tc.mac}, "work": {}}
 			f.mu.Unlock()
 			for _, mode := range tc.take {
 				if code, body := saveAgentNewMode(t, s, mode); code != http.StatusOK {

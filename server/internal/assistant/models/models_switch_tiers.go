@@ -129,6 +129,13 @@ func (s *switchAllPlan) planTiers() error {
 	}
 	profile := profiles.Profiles[i]
 	s.out.ActiveProfileID, s.out.ActiveProfileName = assistantwire.ModelSwitchProfileID(profile.ID), profile.Name
+	if s.targets[0].runtime != nil {
+		// Preset candidates don't bind a computer, even when they name a runtime/channel.
+		for _, name := range slices.Sorted(maps.Keys(profile.Tiers)) {
+			s.skip(kind, name, cmp.Or(profile.Tiers[name].DisplayName, name), assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "switch_skip_runtime_preset"))
+		}
+		return nil
+	}
 	launcher, ok := strings.CutPrefix(s.provider.ID, "launcher.")
 	if !ok || s.provider.Kind != "launcher" {
 		for _, name := range slices.Sorted(maps.Keys(profile.Tiers)) {

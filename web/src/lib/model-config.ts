@@ -44,6 +44,8 @@ export interface ModelProvider {
   /** Explicit permission modes supported by a runtime launcher when not using the standard set. */
   permission_modes?: string[];
   machines?: string[];
+  /** Agent-default detail only: the catalog reader to confirm when saving an explicit runtime model. */
+  runtime_machine?: string;
   hidden?: boolean;
   has_key?: boolean;
 }

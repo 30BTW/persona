@@ -3,6 +3,9 @@ package models
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -12,8 +15,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Switch all models (docs/assistant/model-config.md "Switch all models") changes the defaults only: the conversation
@@ -95,7 +102,11 @@ func (c *Component) serveSwitchAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.DryRun = *body.DryRun
-	out, follow, err := c.switchAll(r.Context(), in)
+	ctx := r.Context()
+	if !assistantPickerFullRequest(r) {
+		ctx = context.WithValue(ctx, switchRuntimeReadDenied{}, true)
+	}
+	out, follow, err := c.switchAll(ctx, in)
 	if err != nil {
 		c.writeOverrideError(w, r, err)
 		return
@@ -148,13 +159,43 @@ func (c *Component) switchAll(ctx context.Context, in assistantwire.ModelSwitchA
 		}
 	} else {
 		provider := overrideProvider(in.Provider, plan.inputs.providers)
-		if provider.ID == "" || provider.Kind == "plugin" {
+		target := switchTarget{req: assistantwire.ModelSwitchSourceTarget{Provider: in.Provider, Model: in.Model, Effort: in.Effort}, provider: provider}
+		if provider.ID == "" && strings.HasPrefix(in.Provider, "launcher.") && !ExternalProvider(in.Provider) && ctx.Value(switchRuntimeReadDenied{}) != true {
+			liveCtx := c.host.WithRequestDeviceMemo(ctx)
+			machine := c.host.Settings(liveCtx).machineID
+			listed, _ := c.runtimeModelSources(liveCtx, machine)
+			if source, ok := switchRuntimeSources(machine, listed, plan.inputs.providers)[in.Provider]; ok {
+				if in.FollowDefaults {
+					return out, nil, &overrideIncompatible{"", assistantwire.ModelResetReasonConnectionIncompatible, i18n.Err("assistant-models.err_switch_runtime_follow")}
+				}
+				if !in.DryRun && in.RuntimePreview == "" {
+					return out, nil, ErrModelConflict
+				}
+				p, err := c.readSwitchRuntimeCatalog(liveCtx, machine, source, "assistant")
+				if err != nil {
+					if !in.DryRun && in.RuntimePreview != "" {
+						return out, nil, ErrModelConflict
+					}
+					return out, nil, &overrideIncompatible{"", assistantwire.ModelResetReasonCapabilityUnknown, err}
+				}
+				if !switchRuntimeBindingOffered(p, target.req.Model, target.req.Effort) {
+					if !in.DryRun && in.RuntimePreview != "" {
+						return out, nil, ErrModelConflict
+					}
+					return out, nil, &overrideIncompatible{"", assistantwire.ModelResetReasonConnectionIncompatible, i18n.Err("assistant-models.err_switch_runtime_model")}
+				}
+				target.provider, target.runtime, target.runtimeCtx = p, &source, liveCtx
+			} else {
+				target.provider = ModelProvider{} // stale/global inventory is not evidence of a runtime on this machine
+			}
+		}
+		if target.provider.ID == "" || target.provider.Kind == "plugin" {
+			if !in.DryRun && in.RuntimePreview != "" {
+				return out, nil, ErrModelConflict
+			}
 			return out, nil, &overrideIncompatible{"", assistantwire.ModelResetReasonConnectionUnconfigured, i18n.Err("assistant-models.err_switch_all_provider")}
 		}
-		targets = []switchTarget{{
-			req:      assistantwire.ModelSwitchSourceTarget{Provider: in.Provider, Model: in.Model, Effort: in.Effort},
-			provider: provider,
-		}}
+		targets = []switchTarget{target}
 	}
 	sw := &switchAllPlan{plan: plan, catalog: catalog, in: in, provider: targets[0].provider, targets: targets, lang: c.RequestCtxLang(ctx), out: &out}
 	out.Target = sw.summary(assistantwire.ModelBinding{Provider: targets[0].req.Provider, Model: targets[0].req.Model, Effort: targets[0].req.Effort})
@@ -190,10 +231,38 @@ func (c *Component) switchAll(ctx context.Context, in assistantwire.ModelSwitchA
 		out.Revision = projected.OverridesRevision
 	}
 	var follow []assistantwire.ModelConversationPick
-	if !in.TiersOnly && in.FollowDefaults {
+	if targets[0].runtime == nil && !in.TiersOnly && in.FollowDefaults {
 		follow = sw.planFollow(pinned)
 	}
-	if in.DryRun || len(plan.changes) == 0 && sw.tiers == nil {
+	if targets[0].runtime != nil {
+		token, err := c.runtimeSwitchPreview(sw)
+		if err != nil {
+			return out, nil, err
+		}
+		if in.DryRun {
+			out.RuntimePreview = token
+		} else if !hmac.Equal([]byte(token), []byte(in.RuntimePreview)) {
+			return out, nil, ErrModelConflict
+		}
+	} else if in.RuntimePreview != "" {
+		return out, nil, ErrModelConflict // never replay a runtime preview against a different source kind
+	}
+	if in.DryRun {
+		return out, follow, nil
+	}
+	if rt := targets[0].runtime; rt != nil && (len(plan.changes) != 0 || len(follow) != 0) {
+		// A plan can take time. Do not turn an earlier successful preview or planner read into a write to a now absent runtime.
+		freshCtx, _ := devicelist.LiveContext(c.host.WithoutRequestDeviceMemo(ctx))
+		freshCtx = WithLauncherRefresh(c.host.WithRequestDeviceMemo(freshCtx))
+		machine := targets[0].provider.Machines[0]
+		listed, _ := c.runtimeModelSources(freshCtx, machine)
+		fresh, ok := switchRuntimeSources(machine, listed, plan.inputs.providers)[in.Provider]
+		if !ok || fresh.Source != rt.Source || fresh.provider(machine).Agent != targets[0].provider.Agent ||
+			rt.ModelRun && !fresh.ModelRun || rt.AgentStart && !fresh.AgentStart || c.host.Settings(freshCtx).machineID != machine {
+			return out, nil, ErrModelConflict
+		}
+	}
+	if len(plan.changes) == 0 && sw.tiers == nil {
 		return out, follow, nil
 	}
 	undo := plan.undoForRows(sw.rowIDs, time.Now())
@@ -212,28 +281,85 @@ func (c *Component) switchAll(ctx context.Context, in assistantwire.ModelSwitchA
 	return out, follow, nil
 }
 
+type switchRuntimeReadDenied struct{}
+
+// The token holds no model or device data. It proves that the same manager planned this
+// exact write and follow-up set, even when live runtime eligibility changes without changing
+// the stored settings revision. The write still performs its normal revision and live checks.
+func (c *Component) runtimeSwitchPreview(s *switchAllPlan) (string, error) {
+	key, err := c.overrideUndoKey()
+	if err != nil {
+		return "", err
+	}
+	intent := s.in
+	intent.DryRun, intent.RuntimePreview = false, ""
+	result := *s.out
+	result.DryRun, result.RuntimePreview = false, ""
+	changes := make(map[string]json.RawMessage, len(s.plan.changes))
+	for id, change := range s.plan.changes {
+		changes[id] = change.row.raw
+	}
+	identity := s.targets[0]
+	raw, err := json.Marshal(struct {
+		Manager                assistantwire.ManagerID
+		Machine, Source, Agent string
+		Default                string
+		Intent                 assistantwire.ModelSwitchAllRequest
+		Result                 assistantwire.ModelSwitchAllResult
+		Changes                map[string]json.RawMessage
+	}{c.overrideManager(), identity.provider.Machines[0], identity.provider.Source, identity.provider.Agent, identity.provider.Model, intent, result, changes})
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("runtime-switch-preview-v1\x00"))
+	mac.Write(raw)
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+}
+
 type switchTarget struct {
-	req      assistantwire.ModelSwitchSourceTarget
-	provider ModelProvider
+	req        assistantwire.ModelSwitchSourceTarget
+	provider   ModelProvider
+	runtime    *runtimeModelSource
+	runtimeCtx context.Context
+}
+
+func switchRuntimeBindingOffered(p ModelProvider, model, effort string) bool {
+	if model == "" && effort == "" {
+		return true // no model or effort is pinned: the runtime uses its own default
+	}
+	model = cmp.Or(model, p.Model)
+	return slices.ContainsFunc(p.Models, func(m proto.ProviderModel) bool {
+		return m.ID == model && (effort == "" || slices.Contains(m.Efforts, effort))
+	})
 }
 
 type switchAllPlan struct {
-	plan     *overridePlan
-	catalog  inheritanceCatalog
-	in       assistantwire.ModelSwitchAllRequest
-	provider ModelProvider
-	targets  []switchTarget
-	lang     i18n.Lang
-	out      *assistantwire.ModelSwitchAllResult
-	rowIDs   []assistantwire.ModelPurposeID // the purpose rows the receipt restores, in plan order
-	tiers    *overrideUndoTiers
+	plan                  *overridePlan
+	catalog               inheritanceCatalog
+	in                    assistantwire.ModelSwitchAllRequest
+	provider              ModelProvider
+	targets               []switchTarget
+	lang                  i18n.Lang
+	out                   *assistantwire.ModelSwitchAllResult
+	rowIDs                []assistantwire.ModelPurposeID // the purpose rows the receipt restores, in plan order
+	tiers                 *overrideUndoTiers
+	runtimeRunCatalog     ModelProvider
+	runtimeRunCatalogRead bool
 }
 
 func (s *switchAllPlan) balanced() bool { return len(s.targets) >= 2 }
 
 func (s *switchAllPlan) summary(b assistantwire.ModelBinding) assistantwire.ModelSwitchBinding {
+	p := overrideProvider(b.Provider, s.plan.inputs.providers)
+	for _, target := range s.targets {
+		if target.provider.ID == b.Provider {
+			p = target.provider
+			break
+		}
+	}
 	return assistantwire.ModelSwitchBinding{
-		Provider: b.Provider, ProviderName: overrideProvider(b.Provider, s.plan.inputs.providers).Name, Model: b.Model, Effort: b.Effort,
+		Provider: b.Provider, ProviderName: p.Name, Model: b.Model, Effort: b.Effort,
 	}
 }
 
@@ -303,6 +429,18 @@ func (s *switchAllPlan) planPurposes() error {
 func (s *switchAllPlan) targetEffortFor(row ModelPurpose, target switchTarget) string {
 	if target.req.Effort != "" {
 		return target.req.Effort
+	}
+	if target.runtime != nil {
+		// A one-shot can differ from the Assistant catalog: do not transfer inferred effort to it.
+		if row.Kind == "api" || row.ID == "agent.new" {
+			return ""
+		}
+		for _, m := range target.provider.Models {
+			if m.ID == cmp.Or(target.req.Model, target.provider.Model) {
+				return losslessEffort(row.ID, row.Effective.Effort, m.Efforts)
+			}
+		}
+		return ""
 	}
 	if row.Kind != "launcher" && !(row.Kind == "api" && providerOffersAPIEffort(target.provider)) {
 		return ""
@@ -375,7 +513,41 @@ func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelS
 	if s.balanced() && (id == PurposeMain || memoryPurpose(id) && codexTarget(cand.provider, cand.req.Model)) {
 		return assistantwire.ModelSwitchSkipCodeIncompatible, "", true, nil
 	}
-	if !slices.Contains(row.ProviderIDs, cand.provider.ID) {
+	providers := p.inputs.providers
+	bindingProvider := cand.provider
+	var runtimeAgent bool
+	if cand.runtime != nil {
+		machine := cand.provider.Machines[0]
+		launcher := cand.runtime.ConfiguredLauncher
+		runtimeAgent = row.ID == "agent.new" && row.MachineID == ""
+		if runtimeAgent {
+			var reason string
+			launcher, bindingProvider, reason = c.checkSwitchRuntimeAgent(cand, machine)
+			if reason != "" {
+				return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, reason), false, nil
+			}
+		} else if reason := switchRuntimeRowReason(row, machine, *cand.runtime); reason != "" {
+			return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, reason), false, nil
+		}
+		if row.Kind == "api" && cand.req.Effort != "" {
+			// The Assistant thinking controls describe its conversation protocol, not model.run.
+			return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "switch_skip_runtime_model_run_effort"), false, nil
+		}
+		if row.Kind == "api" && cand.req.Model != "" {
+			if !s.runtimeRunCatalogRead {
+				s.runtimeRunCatalog, _ = c.readSwitchRuntimeCatalog(cand.runtimeCtx, machine, *cand.runtime, "")
+				s.runtimeRunCatalogRead = true
+			}
+			if !switchRuntimeBindingOffered(s.runtimeRunCatalog, cand.req.Model, "") {
+				return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "err_switch_runtime_model"), false, nil
+			}
+		}
+		if !c.ModelLauncherCompatible(row, launcher, c.StoredLaunchers(ctx)) {
+			return assistantwire.ModelSwitchSkipCodeIncompatible, "", false, nil
+		}
+		row.ProviderIDs = append(slices.Clone(row.ProviderIDs), cand.provider.ID)
+		providers = append([]ModelProvider{cand.provider}, providers...)
+	} else if !slices.Contains(row.ProviderIDs, cand.provider.ID) {
 		code := assistantwire.ModelSwitchSkipCodeIncompatible
 		if row.Kind == "launcher" && cand.provider.Kind != "launcher" {
 			code = assistantwire.ModelSwitchSkipCodeLauncherRequired
@@ -388,7 +560,7 @@ func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelS
 			return assistantwire.ModelSwitchSkipCodeInvalidModel, i18n.Localize(err, s.lang), false, nil
 		}
 	}
-	if switchMatches(row.Effective, target, cand.provider.Model) {
+	if switchMatches(row.Effective, target, bindingProvider.Model) {
 		return assistantwire.ModelSwitchSkipCodeAlreadyMatches, "", true, nil
 	}
 	saved, err := p.readRow(id)
@@ -407,7 +579,17 @@ func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelS
 	} else if err != nil {
 		return "", "", false, err
 	}
-	if err := c.ValidateModel(ctx, row, effective, p.inputs.providers); err != nil {
+	var validation error
+	if runtimeAgent {
+		// The exact Agent host's catalog was checked above. Validate the preserved permission mode
+		// here rather than rerunning the hub-wide default validator, which can probe other computers.
+		if !PermissionModeSupportedForPurpose(row.ID, bindingProvider.Agent, bindingProvider.PermissionModes, effective.PermissionMode) {
+			validation = i18n.Err("assistant-models.err_permission_mode_unsupported")
+		}
+	} else {
+		validation = c.ValidateModel(ctx, row, effective, providers)
+	}
+	if err := validation; err != nil {
 		return assistantwire.ModelSwitchSkipCodeIncompatible, i18n.Localize(err, s.lang), false, nil
 	}
 	proposed, err := p.next.evaluate(row, &next.record, nil)
@@ -416,11 +598,11 @@ func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelS
 	}
 	checked := row
 	checked.Override, checked.Effective = next.record.Binding, proposed.effective
-	if ok, code := c.overrideCompatibility(ctx, &checked, proposed.from, cand.provider); !ok.Or(false) {
+	if ok, code := c.overrideCompatibility(ctx, &checked, proposed.from, bindingProvider); !ok.Or(false) {
 		return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "reset_"+string(code)), false, nil
 	}
 	p.changes[id] = overrideChange{row: next, before: before}
-	if code, reason, skipped, err := s.checkInheritors(row); err != nil || skipped {
+	if code, reason, skipped, err := s.checkInheritors(row, cand); err != nil || skipped {
 		return code, reason, false, err
 	}
 	s.rowIDs = append(s.rowIDs, assistantwire.ModelPurposeID(id))
@@ -430,10 +612,111 @@ func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelS
 	return "", "", true, nil
 }
 
+func switchRuntimeRowReason(row ModelPurpose, machine string, source runtimeModelSource) string {
+	if visitorsPurpose(row.ID) || row.ID == kb.PurposeMeetingRoom && !guestIsolatedLauncher(source.Launcher) {
+		return "switch_skip_runtime_isolation"
+	}
+	if row.MachineID == "" || row.MachineID != machine {
+		return "reset_launcher_out_of_scope"
+	}
+	if row.Kind == "api" && !source.ModelRun {
+		return "switch_skip_runtime_model_run"
+	}
+	if row.ID == "agent.new" && !source.AgentStart {
+		return "switch_skip_runtime_agent"
+	}
+	return ""
+}
+
+func (c *Component) checkSwitchRuntimeAgent(cand switchTarget, machine string) (assistantwire.ConfiguredLauncher, ModelProvider, string) {
+	var absent assistantwire.ConfiguredLauncher
+	if !cand.runtime.AgentStart {
+		return absent, ModelProvider{}, "switch_skip_runtime_agent"
+	}
+	// This reads metadata to detect collisions in the global Agent default; the model catalog
+	// below is still queried only on the selected source's exact machine and start host.
+	agent := c.agentNewRuntimeProvider(cand.runtimeCtx, cand.provider.ID)
+	if agent == nil || c.runtimeAgentModelMachine(cand.runtimeCtx, *agent) != machine ||
+		compat.Source(agent.Source) != compat.Source(cand.provider.Source) || agent.Agent != cand.provider.Agent {
+		return absent, ModelProvider{}, "switch_skip_runtime_agent"
+	}
+	d, ok := c.host.Device(cand.runtimeCtx, machine)
+	if !ok || !d.Online || d.ExternalInventory {
+		return absent, ModelProvider{}, "switch_skip_runtime_agent"
+	}
+	ctx, cancel := context.WithTimeout(cand.runtimeCtx, LauncherSyncTimeout+2*PickerSlack())
+	defer cancel()
+	launchers, _, complete, err := c.runtimePickerLaunchers(ctx, d, AgentStartHost(d, ""), true)
+	if err != nil || !complete {
+		return absent, ModelProvider{}, "switch_skip_runtime_agent"
+	}
+	shown, _ := c.WithHealth(ctx, machine, launchers, "")
+	for _, l := range shown {
+		source := runtimeModelSource{ConfiguredLauncher: l.ConfiguredLauncher, AgentStart: true}
+		p := source.provider(machine)
+		if p.ID != cand.provider.ID || compat.Source(p.Source) != compat.Source(cand.provider.Source) || p.Agent != cand.provider.Agent {
+			continue
+		}
+		if cand.req.Model != "" || cand.req.Effort != "" {
+			p, err = c.readSwitchRuntimeCatalog(cand.runtimeCtx, machine, source, "agent.new")
+			if err != nil || !switchRuntimeBindingOffered(p, cand.req.Model, cand.req.Effort) {
+				return absent, ModelProvider{}, "switch_skip_runtime_agent_model"
+			}
+		}
+		return source.ConfiguredLauncher, p, ""
+	}
+	return absent, ModelProvider{}, "switch_skip_runtime_agent"
+}
+
 // checkInheritors takes row's planned change back when a use that inherits it could no longer run, or when the
 // screening model it leads to would break the plugins that need it, and returns the skip code and reason.
-func (s *switchAllPlan) checkInheritors(row ModelPurpose) (assistantwire.ModelSwitchSkipCode, string, bool, error) {
+func (s *switchAllPlan) checkInheritors(row ModelPurpose, cand switchTarget) (assistantwire.ModelSwitchSkipCode, string, bool, error) {
 	p := s.plan
+	if cand.runtime != nil {
+		for _, child := range s.catalog.Purposes {
+			if child.ID == row.ID || !overrideEligible(child) {
+				continue
+			}
+			if _, changed := p.changes[child.ID]; changed {
+				continue
+			}
+			// An unset visitor Agent setting keeps the visitor's own launch policy, not the global Agent default.
+			if child.ID == PurposeLarkxGuestAgent {
+				stored, err := p.readRow(child.ID)
+				if err != nil {
+					return "", "", false, err
+				}
+				if stored.record.Binding == (assistantwire.ModelBinding{}) && len(stored.record.FallbackList()) == 0 {
+					continue
+				}
+			}
+			next, err := p.next.evaluate(child, nil, nil)
+			if err != nil {
+				return "", "", false, err
+			}
+			if next.effective == child.Effective {
+				continue
+			}
+			provider := overrideProvider(next.effective.Provider, p.inputs.providers)
+			child.Effective = next.effective
+			if next.effective.Provider == cand.provider.ID {
+				models := cand.provider
+				if child.Kind == "api" && next.effective.Model != "" {
+					models = s.runtimeRunCatalog
+				}
+				if switchRuntimeRowReason(child, cand.provider.Machines[0], *cand.runtime) != "" ||
+					!switchRuntimeBindingOffered(models, next.effective.Model, next.effective.Effort) {
+					delete(p.changes, row.ID)
+					return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "switch_skip_inheritor", i18n.Args{"use": child.Name}), true, nil
+				}
+				provider = cand.provider
+			}
+			if ok, _ := p.next.c.overrideCompatibility(p.next.ctx, &child, next.from, provider); !ok.Or(false) {
+				delete(p.changes, row.ID)
+				return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "switch_skip_inheritor", i18n.Args{"use": child.Name}), true, nil
+			}
+		}
+	}
 	// An unchanged child record can still receive a new model through its parent.
 	if s.balanced() {
 		for _, child := range s.catalog.Purposes {
@@ -451,7 +734,10 @@ func (s *switchAllPlan) checkInheritors(row ModelPurpose) (assistantwire.ModelSw
 			}
 		}
 	}
-	err := p.checkRetained(s.catalog)
+	var err error
+	if cand.runtime == nil {
+		err = p.checkRetained(s.catalog)
+	}
 	if err == nil {
 		err = p.next.checkFinalTriage(p.live, false)
 	}
@@ -491,6 +777,16 @@ func (s *switchAllPlan) resetRoutine(row ModelPurpose) error {
 	}
 	checked := row
 	checked.Override, checked.Effective = next.record.Binding, proposed.effective
+	if cand := s.targets[0]; cand.runtime != nil && proposed.effective.Provider == cand.provider.ID {
+		if reason := switchRuntimeRowReason(checked, cand.provider.Machines[0], *cand.runtime); reason != "" {
+			s.skip(assistantwire.ModelSwitchTargetKindRoutine, row.ID, row.Name, assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, reason))
+			return nil
+		}
+		if !switchRuntimeBindingOffered(cand.provider, proposed.effective.Model, proposed.effective.Effort) {
+			s.skip(assistantwire.ModelSwitchTargetKindRoutine, row.ID, row.Name, assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "err_switch_runtime_model"))
+			return nil
+		}
+	}
 	reset := c.describeOverrideReset(ctx, checked, proposed.from, saved.record.Role, p.inputs.providers)
 	if !reset.Compatible.Or(false) {
 		s.skip(assistantwire.ModelSwitchTargetKindRoutine, row.ID, row.Name, assistantwire.ModelSwitchSkipCodeIncompatible, reset.Reason)

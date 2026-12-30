@@ -233,9 +233,12 @@ public nonisolated struct ModelSwitchSource: Codable, Hashable, Sendable {
     /// The tightest remaining quota window in percent, when one is known.
     public var quotaLeftPercent: Int?
     public var defaultModel: String?
+    /// This machine-local runtime is not eligible for balanced pools or preset changes. For its model catalog, read
+    /// switch-sources again with this provider as the provider query parameter.
+    public var singleSourceOnly: Bool?
     public var models: [ModelSwitchSourceModel]
 
-    public init(provider: String = "", name: String = "", group: ModelSwitchSourceGroup = .unknown(""), agent: String? = nil, machines: [String]? = nil, health: ModelSwitchSourceHealth = .unknown(""), healthNote: String? = nil, quotaLeftPercent: Int? = nil, defaultModel: String? = nil, models: [ModelSwitchSourceModel] = []) {
+    public init(provider: String = "", name: String = "", group: ModelSwitchSourceGroup = .unknown(""), agent: String? = nil, machines: [String]? = nil, health: ModelSwitchSourceHealth = .unknown(""), healthNote: String? = nil, quotaLeftPercent: Int? = nil, defaultModel: String? = nil, singleSourceOnly: Bool? = nil, models: [ModelSwitchSourceModel] = []) {
         self.provider = provider
         self.name = name
         self.group = group
@@ -245,6 +248,7 @@ public nonisolated struct ModelSwitchSource: Codable, Hashable, Sendable {
         self.healthNote = healthNote
         self.quotaLeftPercent = quotaLeftPercent
         self.defaultModel = defaultModel
+        self.singleSourceOnly = singleSourceOnly
         self.models = models
     }
 
@@ -258,6 +262,7 @@ public nonisolated struct ModelSwitchSource: Codable, Hashable, Sendable {
         case healthNote = "health_note"
         case quotaLeftPercent = "quota_left_percent"
         case defaultModel = "default_model"
+        case singleSourceOnly = "single_source_only"
         case models
     }
 
@@ -272,6 +277,7 @@ public nonisolated struct ModelSwitchSource: Codable, Hashable, Sendable {
         self.healthNote = try c.decodeIfPresent(String.self, forKey: .healthNote)
         self.quotaLeftPercent = try c.decodeIfPresent(Int.self, forKey: .quotaLeftPercent)
         self.defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel)
+        self.singleSourceOnly = try c.decodeIfPresent(Bool.self, forKey: .singleSourceOnly)
         self.models = try c.decode([ModelSwitchSourceModel].self, forKey: .models)
     }
 }
@@ -406,8 +412,10 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
     public var dryRun: Bool
     /// The overrides_revision from this Manager's inheritance catalog.
     public var expectedRevision: String
+    /// For a runtime-only source, applying requires the token returned by previewing this exact switch.
+    public var runtimePreview: String?
 
-    public init(provider: String = "", model: String? = nil, effort: String? = nil, sources: [ModelSwitchSourceTarget]? = nil, includeBackground: Bool? = nil, includeOverrides: Bool? = nil, includeTiers: Bool? = nil, tiersOnly: Bool? = nil, balancedTiers: [String]? = nil, tiersMode: ModelSwitchTiersMode? = nil, followDefaults: Bool? = nil, clearRoutineOverrides: Bool? = nil, dryRun: Bool = false, expectedRevision: String = "") {
+    public init(provider: String = "", model: String? = nil, effort: String? = nil, sources: [ModelSwitchSourceTarget]? = nil, includeBackground: Bool? = nil, includeOverrides: Bool? = nil, includeTiers: Bool? = nil, tiersOnly: Bool? = nil, balancedTiers: [String]? = nil, tiersMode: ModelSwitchTiersMode? = nil, followDefaults: Bool? = nil, clearRoutineOverrides: Bool? = nil, dryRun: Bool = false, expectedRevision: String = "", runtimePreview: String? = nil) {
         self.provider = provider
         self.model = model
         self.effort = effort
@@ -422,6 +430,7 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
         self.clearRoutineOverrides = clearRoutineOverrides
         self.dryRun = dryRun
         self.expectedRevision = expectedRevision
+        self.runtimePreview = runtimePreview
     }
 
     enum CodingKeys: String, CodingKey {
@@ -439,6 +448,7 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
         case clearRoutineOverrides = "clear_routine_overrides"
         case dryRun = "dry_run"
         case expectedRevision = "expected_revision"
+        case runtimePreview = "runtime_preview"
     }
 
     public init(from decoder: Decoder) throws {
@@ -457,6 +467,7 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
         self.clearRoutineOverrides = try c.decodeIfPresent(Bool.self, forKey: .clearRoutineOverrides)
         self.dryRun = try c.decode(Bool.self, forKey: .dryRun)
         self.expectedRevision = try c.decode(String.self, forKey: .expectedRevision)
+        self.runtimePreview = try c.decodeIfPresent(String.self, forKey: .runtimePreview)
     }
 }
 
@@ -898,8 +909,10 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
     /// that keep their agent are listed in skipped.
     public var conversations: [ModelConversationPick]
     public var undoReceipt: ModelOverrideUndoReceipt?
+    /// Opaque token binding a runtime-only switch to the previewed request and plan. Echo it when applying.
+    public var runtimePreview: String?
 
-    public init(dryRun: Bool = false, applied: Bool = false, revision: String = "", target: ModelSwitchBinding = ModelSwitchBinding(), sources: [ModelSwitchBinding]? = nil, activeProfileId: ModelSwitchProfileID? = nil, activeProfileName: String? = nil, willCreateProfile: Bool? = nil, createdProfile: Bool? = nil, changes: [ModelSwitchChange] = [], skipped: [ModelSwitchSkipped] = [], conversations: [ModelConversationPick] = [], undoReceipt: ModelOverrideUndoReceipt? = nil) {
+    public init(dryRun: Bool = false, applied: Bool = false, revision: String = "", target: ModelSwitchBinding = ModelSwitchBinding(), sources: [ModelSwitchBinding]? = nil, activeProfileId: ModelSwitchProfileID? = nil, activeProfileName: String? = nil, willCreateProfile: Bool? = nil, createdProfile: Bool? = nil, changes: [ModelSwitchChange] = [], skipped: [ModelSwitchSkipped] = [], conversations: [ModelConversationPick] = [], undoReceipt: ModelOverrideUndoReceipt? = nil, runtimePreview: String? = nil) {
         self.dryRun = dryRun
         self.applied = applied
         self.revision = revision
@@ -913,6 +926,7 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
         self.skipped = skipped
         self.conversations = conversations
         self.undoReceipt = undoReceipt
+        self.runtimePreview = runtimePreview
     }
 
     enum CodingKeys: String, CodingKey {
@@ -929,6 +943,7 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
         case skipped
         case conversations
         case undoReceipt = "undo_receipt"
+        case runtimePreview = "runtime_preview"
     }
 
     public init(from decoder: Decoder) throws {
@@ -946,6 +961,7 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
         self.skipped = try c.decode([ModelSwitchSkipped].self, forKey: .skipped)
         self.conversations = try c.decode([ModelConversationPick].self, forKey: .conversations)
         self.undoReceipt = try c.decodeIfPresent(ModelOverrideUndoReceipt.self, forKey: .undoReceipt)
+        self.runtimePreview = try c.decodeIfPresent(String.self, forKey: .runtimePreview)
     }
 }
 

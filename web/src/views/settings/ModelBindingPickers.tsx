@@ -9,7 +9,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { providerName, type ModelBinding, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
 import { providersFor } from "../../lib/model-config-execution";
-import { modelProviderOptionLabels } from "../../lib/model-provider-labels";
+import { modelProviderOptionLabels, runtimeModelProvider } from "../../lib/model-provider-labels";
 import { EFFORT_LEVELS, type ProviderModel } from "../../lib/providers";
 import { Loading } from "../../ui/atoms";
 import { LauncherEffortSelect } from "../../ui/LauncherEffortSelect";
@@ -27,13 +27,27 @@ export const pickerInputClass =
 
 export type LauncherModelState = ModelList & { machine?: string; provider?: string };
 
+/** An unbound Agent default may read a runtime catalog only on the one computer named by this provider. */
+export function purposeLauncherCatalog(providerId: string, purpose?: Pick<ModelPurpose, "id" | "machine_id">, provider?: ModelProvider) {
+  const machine = purpose?.machine_id;
+  if (purpose?.id !== "agent.new") return { providerId, machine };
+  const modelPurpose = "agent.new" as const;
+  if (!runtimeModelProvider(provider)) return { providerId, machine, purpose: modelPurpose };
+  const eligible = provider?.machines ?? [];
+  const reader = provider?.runtime_machine;
+  const target = reader
+    ? (!machine || machine === reader ? reader : undefined)
+    : machine ? (eligible.includes(machine) ? machine : undefined) : eligible.length === 1 ? eligible[0] : undefined;
+  return { providerId: target ? providerId : "", machine: target, purpose: modelPurpose };
+}
+
 /** Loads a launcher provider's /model list (`providerModels`), keeping the previous list during explicit reloads. */
 export function useLauncherModels(
   providerId: string,
-  opts: { manager?: string; machine?: string; onProviderChange?: () => void } = {},
+  opts: { manager?: string; machine?: string; purpose?: "agent.new"; onProviderChange?: () => void } = {},
 ): { list: LauncherModelState; reload: () => void; hasPicker: boolean } {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
-  const key = JSON.stringify([owner, providerId, opts.manager ?? "", opts.machine ?? ""]);
+  const key = JSON.stringify([owner, providerId, opts.manager ?? "", opts.machine ?? "", opts.purpose ?? ""]);
   const [loaded, setList] = useState<LauncherModelState & { key?: string }>({ status: "idle" });
   const list: LauncherModelState = loaded.key === key ? loaded : { status: providerId ? "loading" : "idle", provider: providerId };
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -64,7 +78,7 @@ export function useLauncherModels(
       provider: providerId,
       list: refresh && prev.key === reqKey ? prev.list : undefined,
     }));
-    providerModels(providerId, { manager: opts.manager, refresh, machine: opts.machine, signal: controller.signal })
+    providerModels(providerId, { manager: opts.manager, refresh, machine: opts.machine, purpose: opts.purpose, signal: controller.signal })
       .then((res) => {
         if (isCurrent()) setList({ status: "ready", list: res, key: reqKey, machine: res?.machine, provider: providerId });
       })
@@ -75,7 +89,7 @@ export function useLauncherModels(
       controller.abort();
       seqRef.current += 1;
     };
-  }, [owner, providerId, reloadSeq, opts.manager, opts.machine, key]);
+  }, [owner, providerId, reloadSeq, opts.manager, opts.machine, opts.purpose, key]);
 
   const reload = () => {
     refreshNext.current = true;

@@ -101,8 +101,11 @@ type ModelSwitchSource struct {
 	// A short localized explanation of a health other than ok.
 	HealthNote string `json:"health_note,omitempty"`
 	// The tightest remaining quota window in percent, when one is known.
-	QuotaLeftPercent int                      `json:"quota_left_percent,omitempty"`
-	DefaultModel     string                   `json:"default_model,omitempty"`
+	QuotaLeftPercent int    `json:"quota_left_percent,omitempty"`
+	DefaultModel     string `json:"default_model,omitempty"`
+	// This machine-local runtime is not eligible for balanced pools or preset changes. For its model catalog, read
+	// switch-sources again with this provider as the provider query parameter.
+	SingleSourceOnly bool                     `json:"single_source_only,omitempty"`
 	Models           []ModelSwitchSourceModel `json:"models"`
 }
 
@@ -182,6 +185,8 @@ type ModelSwitchAllRequest struct {
 	DryRun bool `json:"dry_run"`
 	// The overrides_revision from this Manager's inheritance catalog.
 	ExpectedRevision string `json:"expected_revision"`
+	// For a runtime-only source, applying requires the token returned by previewing this exact switch.
+	RuntimePreview string `json:"runtime_preview,omitempty"`
 }
 
 type ModelSwitchBinding struct {
@@ -370,6 +375,8 @@ type ModelSwitchAllResult struct {
 	// keep their agent are listed in skipped.
 	Conversations []ModelConversationPick  `json:"conversations"`
 	UndoReceipt   ModelOverrideUndoReceipt `json:"undo_receipt,omitempty"`
+	// Opaque token binding a runtime-only switch to the previewed request and plan. Echo it when applying.
+	RuntimePreview string `json:"runtime_preview,omitempty"`
 }
 
 // ModelDirectionPin: A model a direction lead pinned for itself and the Agents it starts. Switch all models never

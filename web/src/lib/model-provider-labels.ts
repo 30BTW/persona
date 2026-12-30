@@ -1,11 +1,17 @@
 import { t } from "../i18n";
 import { agentId, collaborationAgentName, isTraeCli } from "./agent-kind";
+import { managedProvider } from "./compatibility";
 import { modelProviderTitle, providerAgent, type ModelProvider } from "./model-config";
 
 const LAUNCHER_PREFIX = "launcher.";
 
 export function launcherId(providerId: string): string {
   return providerId.startsWith(LAUNCHER_PREFIX) ? providerId.slice(LAUNCHER_PREFIX.length) : providerId;
+}
+
+export function runtimeModelProvider(provider?: ModelProvider): boolean {
+  const source = provider?.source;
+  return provider?.kind === "launcher" && Boolean(source && !managedProvider(source) && !["builtin", "zshrc", "path"].includes(source));
 }
 
 export function modelProviderAgent(provider?: ModelProvider, id?: string): string {
@@ -40,8 +46,12 @@ function distinguishProviderIds(providers: ModelProvider[], labels: string[]): M
 }
 
 /** Flat pickers distinguish same-name connections by Agent, then by their launcher ID if needed. */
-export function modelProviderOptionLabels(providers: ModelProvider[]): Map<string, string> {
-  const titles = providers.map((provider) => modelProviderTitle(provider) || launcherId(provider.id));
+export function modelProviderOptionLabels(providers: ModelProvider[], machineName?: (id: string) => string | undefined): Map<string, string> {
+  const titles = providers.map((provider) => {
+    const title = modelProviderTitle(provider) || launcherId(provider.id);
+    const machine = provider.machines?.length === 1 ? machineName?.(provider.machines[0]) : undefined;
+    return machine && runtimeModelProvider(provider) ? t("settings-modelconfiguration.runtime_provider_option", { title, machine }) : title;
+  });
   const duplicates = repeatedLabels(titles);
   const labels = providers.map((provider, index) => {
     const title = titles[index];

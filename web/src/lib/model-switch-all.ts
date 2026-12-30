@@ -1,7 +1,7 @@
 // Switch all models (docs/assistant/model-config.md "Switch all models"): preview, apply and undo through the
 // selected Manager. The hub decides every change; this file only calls it and words what it said.
 import { t } from "../i18n";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { MANAGER_HEADER } from "./manager-choice";
 import type { ModelConfigurationBody } from "./model-config";
 import type {
@@ -22,8 +22,16 @@ export function canSwitchAll(catalog: ModelConfigurationBody | null | undefined)
   return catalog?.switch_all === true;
 }
 
-export const modelSwitchSources = (manager?: string) =>
-  api<ModelSwitchSources>("/model-config/switch-sources", { headers: managerHeaders(manager) });
+export async function modelSwitchSources(manager?: string, provider?: string): Promise<ModelSwitchSources> {
+  const base = "/model-config/switch-sources";
+  const options = { headers: managerHeaders(manager) };
+  try {
+    return await api<ModelSwitchSources>(`${base}?runtime_sources=1${provider ? `&provider=${encodeURIComponent(provider)}` : ""}`, options);
+  } catch (e) {
+    if (provider || !(e instanceof ApiError) || (e.status !== 400 && e.status !== 404)) throw e;
+    return api<ModelSwitchSources>(base, options);
+  }
+}
 
 export function switchAllModels(request: ModelSwitchAllRequest, manager?: string): Promise<ModelSwitchAllResult> {
   return api<ModelSwitchAllResult>("/model-config/switch-all", { method: "POST", json: request, headers: managerHeaders(manager) });

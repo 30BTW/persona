@@ -55,7 +55,8 @@ import { localMachines, registrable, type RegisterFrom } from "../../lib/local-l
 import { dropImportLink, importLinkHeld, onImportLink } from "../../lib/import-link";
 import { linkable } from "../../lib/provider-link";
 import { ProviderLinkCopy } from "./ProviderLinkCopy";
-import { builtinRows, loadLaunchers, rcFilesOf, rcGroups, syncStateText, type LauncherSync } from "../../lib/launcher-list";
+import { builtinRows, loadLaunchers, rcFilesOf, rcGroups, syncStateText, type LauncherSync, type RuntimeConnection } from "../../lib/launcher-list";
+import { matchingRuntimeConnections, RuntimeConnections } from "./RuntimeConnections";
 import { lazyDialog, lazyOverlay, useOpened } from "../LazyOverlay";
 import { lazyPage } from "../../lib/lazy-page";
 import { AgyProfilesSection } from "../machines/AgyProfilesSection";
@@ -151,6 +152,7 @@ export function Models({ catalog, manager, onOpenIntegration }: ModelsProps = {}
     (pickedManager && (knownDefault || pickedManager !== BUILTIN_MANAGER) ? pickedManager : knownDefault);
   const [list, setList] = useState<LauncherView[] | null>(null);
   const [sync, setSync] = useState<LauncherSync[]>([]);
+  const [runtimeSources, setRuntimeSources] = useState<RuntimeConnection[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
@@ -227,14 +229,19 @@ export function Models({ catalog, manager, onOpenIntegration }: ModelsProps = {}
   }, [busy]);
 
   // the list read again; rejects when it couldn't be
-  const refresh = () => loadLaunchers<LauncherView>(undefined, true).then((r) => (setList(r.launchers), setSync(r.sync ?? []), r.launchers));
+  const refresh = () => loadLaunchers<LauncherView>(undefined, true, true).then((r) => {
+    setList(r.launchers);
+    setSync(r.sync ?? []);
+    setRuntimeSources(r.runtime_sources ?? []);
+    return r.launchers;
+  });
   const reloadChannels = () => setChannelRound((n) => n + 1);
   const load = () => {
     setLoading(true);
     setError("");
     reloadChannels();
     return refresh()
-      .catch((e) => setError(errorText(e)))
+      .catch((e) => { setRuntimeSources([]); setError(errorText(e)); })
       .finally(() => setLoading(false));
   };
   useEffect(() => void load(), []);
@@ -428,8 +435,13 @@ export function Models({ catalog, manager, onOpenIntegration }: ModelsProps = {}
   const managed = shown.filter((l) => managedProvider(l.source) && !(l.channel && loadedChannelNames.has(l.channel)));
   const builtin = builtinRows(shown);
   const rc = rcGroups(shown);
-  // a wrapper script on PATH or a runtime's launcher (agy, omp): a computer's, but not from an rc file
-  const onPath = shown.filter((l) => !managedProvider(l.source) && l.source !== "builtin" && l.source !== "zshrc" && !l.hidden);
+  const shownRuntimeSources = matchingRuntimeConnections(runtimeSources, query);
+  // Suppress a legacy runtime entry only when every machine is covered by the live rows in this view.
+  // Antigravity account rows keep their existing account controls.
+  const coveredRuntime = (l: LauncherView) => !isAgyAccount(l.name) && Boolean(l.machines?.length)
+    && l.machines?.every((id) => shownRuntimeSources.some((r) =>
+      r.machine_id === id && r.runtime === l.source && r.name === l.name && (!r.agent || !l.agent || r.agent === l.agent)));
+  const onPath = shown.filter((l) => !managedProvider(l.source) && l.source !== "builtin" && l.source !== "zshrc" && !l.hidden && !coveredRuntime(l));
   const hidden = shown.filter((l) => !managedProvider(l.source) && l.hidden);
 
   const visibleHealth = useMemo(
@@ -521,7 +533,7 @@ export function Models({ catalog, manager, onOpenIntegration }: ModelsProps = {}
         <p role="alert" className="min-w-0 flex-1 text-[13px] break-words text-red">{t("settings.launchers_failed", { error })}</p>
         <Button icon="retry" onClick={() => void load()} busy={loading}>{t("settings.retry")}</Button>
       </div>}
-      {list && query && shown.length === 0 && shownChannels.length === 0 && <p className="py-10 text-center text-[13px] text-ink-3">{t("settings.no_matching_providers", { query })}</p>}
+      {list && query && shown.length === 0 && shownChannels.length === 0 && shownRuntimeSources.length === 0 && <p className="py-10 text-center text-[13px] text-ink-3">{t("settings.no_matching_providers", { query })}</p>}
       {list && (!query || managed.length > 0 || shownChannels.length > 0) && (
         <Group title={t("settings.managed_title")} id="settings-execution-channels" anchor="execution-channels">
           {managed.length > 0 || shownChannels.length > 0 ? (
@@ -561,6 +573,7 @@ export function Models({ catalog, manager, onOpenIntegration }: ModelsProps = {}
           machineName={name}
         />
       )}
+      <RuntimeConnections sources={shownRuntimeSources} />
       {builtin.length > 0 && (
         <Group title={t("settings.builtin_title")} footer={t("settings.builtin_footer")}>
           {builtin.map((b) => (

@@ -122,6 +122,10 @@
         "default_model": {
           "type": "string"
         },
+        "single_source_only": {
+          "type": "boolean",
+          "description": "This machine-local runtime is not eligible for balanced pools or preset changes. For its model catalog, read switch-sources again with this provider as the provider query parameter."
+        },
         "models": {
           "type": "array",
           "items": {
@@ -249,6 +253,10 @@
         "expected_revision": {
           "type": "string",
           "description": "The overrides_revision from this Manager's inheritance catalog."
+        },
+        "runtime_preview": {
+          "type": "string",
+          "description": "For a runtime-only source, applying requires the token returned by previewing this exact switch."
         }
       }
     },
@@ -545,6 +553,10 @@
         },
         "undo_receipt": {
           "$ref": "model-inheritance.schema.json#/$defs/ModelOverrideUndoReceipt"
+        },
+        "runtime_preview": {
+          "type": "string",
+          "description": "Opaque token binding a runtime-only switch to the previewed request and plan. Echo it when applying."
         }
       }
     },

@@ -66,6 +66,7 @@ type ModelProvider struct {
 	Effort          string                  `json:"effort,omitempty"`
 	Model           string                  `json:"model,omitempty"`
 	Machines        []string                `json:"machines,omitempty"`
+	RuntimeMachine  string                  `json:"runtime_machine,omitempty"` // opt-in reader precondition for runtime-only Agent defaults
 	Hidden          bool                    `json:"hidden,omitempty"`
 	HasKey          bool                    `json:"has_key,omitempty"`
 	Fallbacks       []proto.FallbackTarget  `json:"fallbacks,omitempty"`

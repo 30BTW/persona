@@ -107,6 +107,11 @@ export interface ModelSwitchSource {
   /** The tightest remaining quota window in percent, when one is known. */
   quota_left_percent?: number;
   default_model?: string;
+  /**
+   * This machine-local runtime is not eligible for balanced pools or preset changes. For its model catalog, read
+   * switch-sources again with this provider as the provider query parameter.
+   */
+  single_source_only?: boolean;
   models: ModelSwitchSourceModel[];
 }
 
@@ -204,6 +209,8 @@ export interface ModelSwitchAllRequest {
   dry_run: boolean;
   /** The overrides_revision from this Manager's inheritance catalog. */
   expected_revision: string;
+  /** For a runtime-only source, applying requires the token returned by previewing this exact switch. */
+  runtime_preview?: string;
 }
 
 export interface ModelSwitchBinding {
@@ -376,6 +383,8 @@ export interface ModelSwitchAllResult {
    */
   conversations: ModelConversationPick[];
   undo_receipt?: ModelOverrideUndoReceipt;
+  /** Opaque token binding a runtime-only switch to the previewed request and plan. Echo it when applying. */
+  runtime_preview?: string;
 }
 
 /**

@@ -486,6 +486,14 @@ samples live in `schema/wire/model-switch-all.schema.json` and
   overrides along with the other defaults even when `include_background` is omitted. All clients disclose this legacy
   behavior and require an explicit confirmation before Apply; they still omit `include_background` so strict older
   Managers accept the request. Confirmation resets when the Manager or page changes or sources are reloaded.
+- **Machine runtimes** (#50078): full-access clients that opt in with `runtime_sources=1` can offer a compatible live
+  runtime in single-model mode without a managed account. Opening the source menu reads launcher availability, not
+  every model list. Selecting such a runtime asks `GET /api/v1/model-config/switch-sources?runtime_sources=1&provider=<id>`
+  for the advertised model IDs and thinking levels on the Assistant computer. Without opt-in, the existing source list
+  is unchanged. A `single_source_only` row cannot join balanced pools or change Agent presets. To apply a runtime-only
+  switch, echo the `runtime_preview` token from the dry run; HTTP 409 means another preview is needed, including when
+  the live plan changes with no settings edit. Runtime-only switches reject `follow_defaults: true`; existing
+  conversations keep their model choices. This never grants background invocation or changes pinned settings.
 - `POST /api/v1/model-config/switch-all` takes `provider`, an optional `model` and `effort`, optional `sources`
   (2–3 distinct `{provider, model?, effort?}` entries with at least two launcher or managed sources for a balanced
   pool), `include_background` (off by default; clients omit it unless the Manager advertises `background_opt_in: true`
@@ -1249,6 +1257,8 @@ After choosing a launcher for a new Agent, select this run's model from the “M
 When a Claude Code / Codex launcher provider is selected in “Model Settings,” “Specific model” also selects from that launcher's `/model` list, using the same list and picker as new-Agent creation (web `ui/ModelPicker.tsx`, Android design-system `JModelSheet`).
 
 **Conversation defaults and Main chat** also offer compatible runtime launchers from the Assistant's online computer (#49394). For example, a connected DSH runtime can be selected without registering another model account. Its models are read from that computer, not from a different computer with a launcher of the same name. Opening the editor does not select a runtime or change what Main chat inherits.
+
+**Connections and Agent defaults** (#50078) use the machine runtime inventory too. Connections shows the computer and which operations are available there: Assistant conversations, Agent starts, and single model calls. A runtime that can start an Agent can be selected for the coding default when the launcher identity is unambiguous. This does not make its session API a background model service: lightweight processing still requires a compatible direct API or a verified single-call driver. Opening or refreshing Connections never changes a default.
 
 - **Which computer is asked**: Model configuration belongs to the manager, not a computer. `GET /api/v1/model-config/providers/{id}/models` chooses an online computer with this launcher and asks node's `launchers.models`: the one specified by `?machine=`, the assistant's computer, the local hub computer, then the others, in that order (`pickMachine` in `assistant/models/models_launchers_routes.go`). ~/.zshrc launchers exist only on the computer defining them; Persona-managed launchers (`personad launch`) run on every computer in their device scope, and “Claude Code default” on every computer. The response includes `machine`, and the page identifies the source computer.
 - **“Default” means empty**: Empty here means inherit. If neither provider nor model was selected, the “Default” row shows the inherited model (the one under “In Effect”); with a selected provider, it shows that provider's default model (the list's default entry).

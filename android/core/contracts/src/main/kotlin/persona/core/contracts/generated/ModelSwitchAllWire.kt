@@ -172,6 +172,11 @@ data class ModelSwitchSource(
      */
     @SerialName("quota_left_percent") val quotaLeftPercent: Int? = null,
     @SerialName("default_model") val defaultModel: String? = null,
+    /**
+     * This machine-local runtime is not eligible for balanced pools or preset changes. For its model catalog, read
+     * switch-sources again with this provider as the provider query parameter.
+     */
+    @SerialName("single_source_only") val singleSourceOnly: Boolean? = null,
     val models: List<ModelSwitchSourceModel>,
 )
 
@@ -308,6 +313,10 @@ data class ModelSwitchAllRequest(
      * The overrides_revision from this Manager's inheritance catalog.
      */
     @SerialName("expected_revision") val expectedRevision: String,
+    /**
+     * For a runtime-only source, applying requires the token returned by previewing this exact switch.
+     */
+    @SerialName("runtime_preview") val runtimePreview: String? = null,
 )
 
 @Serializable
@@ -621,6 +630,10 @@ data class ModelSwitchAllResult(
      */
     val conversations: List<ModelConversationPick>,
     @SerialName("undo_receipt") val undoReceipt: ModelOverrideUndoReceipt? = null,
+    /**
+     * Opaque token binding a runtime-only switch to the previewed request and plan. Echo it when applying.
+     */
+    @SerialName("runtime_preview") val runtimePreview: String? = null,
 )
 
 /**

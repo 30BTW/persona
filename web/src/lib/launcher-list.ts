@@ -35,6 +35,20 @@ export interface LaunchersResponse<L> {
   launchers: L[];
   /** Absent from hubs before the per-machine sync state. */
   sync?: LauncherSync[];
+  /** Opt-in, full-access runtime inventory; absent from older hubs. */
+  runtime_sources?: RuntimeConnection[];
+}
+
+export interface RuntimeConnection {
+  machine_id: string;
+  machine_name: string;
+  runtime: string;
+  name: string;
+  display_name?: string;
+  agent?: string;
+  assistant: boolean;
+  agent_start: boolean;
+  single_call: boolean;
 }
 
 export class LaunchersTimeout extends Error {
@@ -46,13 +60,17 @@ export class LaunchersTimeout extends Error {
 
 /** GET /launchers with a deadline: a machine that hangs must not leave the page loading forever. `sameName` also asks
  *  for a computer's own launcher whose name is registered as a local one for other computers; the hub leaves it out
- *  otherwise, since an app that hides or deletes by name would reach the registration. */
-export async function loadLaunchers<L>(timeoutMs = LAUNCHERS_TIMEOUT_MS, sameName = false): Promise<LaunchersResponse<L>> {
+ *  otherwise, since an app that hides or deletes by name would reach the registration. `runtimeSources` also asks for
+ *  the independent, full-access Connections projection of online runtime sources. */
+export async function loadLaunchers<L>(timeoutMs = LAUNCHERS_TIMEOUT_MS, sameName = false, runtimeSources = false): Promise<LaunchersResponse<L>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const r = await api<LaunchersResponse<L>>(sameName ? "/launchers?same_name=1" : "/launchers", { signal: controller.signal });
-    return { launchers: r.launchers ?? [], sync: r.sync };
+    const query = new URLSearchParams();
+    if (sameName) query.set("same_name", "1");
+    if (runtimeSources) query.set("runtime_sources", "1");
+    const r = await api<LaunchersResponse<L>>(`/launchers${query.size ? `?${query}` : ""}`, { signal: controller.signal });
+    return { launchers: r.launchers ?? [], sync: r.sync, ...(r.runtime_sources !== undefined && { runtime_sources: r.runtime_sources }) };
   } catch (e) {
     if (controller.signal.aborted) throw new LaunchersTimeout();
     throw e;

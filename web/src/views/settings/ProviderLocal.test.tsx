@@ -40,9 +40,10 @@ function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const method = init?.method ?? "GET";
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
   calls.push({ method, path: query ? `${path}?${query}` : path!, body });
-  const machine = new URLSearchParams(query).get("machine");
+  const params = new URLSearchParams(query);
+  const machine = params.get("machine");
   // the hub leaves out the computers' own launcher of a registered name unless it is asked for (same_name)
-  if (path === "/launchers" && method === "GET") return Promise.resolve(json({ launchers: query === "same_name=1" || !registration ? listed() : [registration] }));
+  if (path === "/launchers" && method === "GET") return Promise.resolve(json({ launchers: params.get("same_name") === "1" || !registration ? listed() : [registration] }));
   if (path === "/launchers" && method === "POST") {
     registration = body as typeof REGISTERED;
     return Promise.resolve(json({ launcher: { ...body, source: "persona" } }));
@@ -215,7 +216,7 @@ describe("a registration beside the computers' own launcher", () => {
     registration = REGISTERED;
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await show();
-    expect(sent("GET", "/launchers?same_name=1")).toHaveLength(1);
+    expect(sent("GET", "/launchers?same_name=1&runtime_sources=1")).toHaveLength(1);
     expect(rows()).toHaveLength(2);
     // on a narrow screen, where the right column is hidden, each says its computer under its name
     expect(rows().map((r) => r.querySelector('[data-testid="launcher-computers"]')?.textContent)).toEqual(["Desk", "Test box"]);

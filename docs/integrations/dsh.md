@@ -175,6 +175,8 @@ The assistant computer (hub computer, or `assistant.machine`) must run persisten
 Differences from the Claude version: persistent `dsh web` required, and a `dsh web` restart interrupts the active turn; assistant chats also appear in DSH's Web GUI (continue viewing on the computer).
 
 Model discovery first reads `modelController.catalog()` on hosts that expose it, preserving its default provider/model pair and each model's own reasoning levels. The earlier model registry and session-controller catalogs are still supported. Models with no advertised levels have no effort control. The same catalog is used when starting a coding Agent; this does not add a live mode switch to an already running coding Agent.
+
+In **Settings › Models › Connections**, DSH is a runtime on a computer, not a model account. The coding Agent default and single-source **Switch all models** picker can use its models where the computer supports the requested operation. The DSH bridge's support for interactive sessions does not provide the separate single-call capability needed by lightweight background processing; use Preview to see which defaults stay unchanged.
 DSH authorization has only "Allow once"; the Lark gate's "Always allow in this chat" is still remembered by node; denial reasons are steered to the model; switching a chat to Claude / Codex requires a new chat.
 
 ## Subagents and background tasks

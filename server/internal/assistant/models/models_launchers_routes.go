@@ -29,6 +29,46 @@ func (c *Component) LauncherRoutes() {
 		ctx, cancel := context.WithTimeout(devicelist.WithCachedDevices(r.Context()), LauncherSyncTimeout+5*time.Second)
 		defer cancel()
 		ctx = c.host.WithRequestDeviceMemo(ctx)
+		extension := r.Header.Get(assistantwire.RoleHeader) == roleExtension
+		// Only Connections asks for the live, machine-scoped inventory. Its rows
+		// never go through the legacy launcher detail or mutation APIs.
+		type runtimeConnection struct {
+			MachineID   string `json:"machine_id"`
+			MachineName string `json:"machine_name"`
+			Runtime     string `json:"runtime"`
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name,omitempty"`
+			Agent       string `json:"agent,omitempty"`
+			Assistant   bool   `json:"assistant"`
+			AgentStart  bool   `json:"agent_start"`
+			SingleCall  bool   `json:"single_call"`
+		}
+		var runtimeResults chan []runtimeConnection
+		var runtimeReads int
+		if assistantPickerFullRequest(r) && r.URL.Query().Get("runtime_sources") == "1" {
+			devices := c.host.DeviceList(ctx)
+			runtimeResults = make(chan []runtimeConnection, len(devices))
+			for _, d := range devices {
+				if !d.Online || d.ExternalInventory {
+					continue
+				}
+				runtimeReads++
+				go func(ctx context.Context) {
+					sources, err := c.runtimeModelSources(ctx, d.ID)
+					var rows []runtimeConnection
+					if err == nil {
+						for _, s := range sources {
+							rows = append(rows, runtimeConnection{
+								MachineID: d.ID, MachineName: d.Name, Runtime: s.Source,
+								Name: s.Name, DisplayName: s.DisplayName, Agent: cmp.Or(s.AgentType, s.Agent),
+								Assistant: s.Assistant, AgentStart: s.AgentStart, SingleCall: s.ModelRun,
+							})
+						}
+					}
+					runtimeResults <- rows
+				}(ctx)
+			}
+		}
 		// A last-seen snapshot answers at once; a first-ever list still fills before it answers.
 		zshrc, cached := c.ZshrcLaunchersLastSeen(ctx)
 		if cached {
@@ -37,7 +77,6 @@ func (c *Component) LauncherRoutes() {
 			ctx, _ = devicelist.LiveContext(ctx)
 			zshrc = c.ZshrcLaunchers(ctx, true)
 		}
-		extension := r.Header.Get(assistantwire.RoleHeader) == roleExtension
 		views := c.withKeyMachines(ctx, c.launcherViewsFrom(ctx, zshrc, c.StoredLaunchers(ctx), !extension))
 		if r.URL.Query().Get("same_name") != "1" {
 			stored := c.StoredLaunchers(ctx)
@@ -55,7 +94,25 @@ func (c *Component) LauncherRoutes() {
 		if views == nil {
 			views = []LauncherView{} // No launchers is an empty list, never null (#28600).
 		}
-		apierr.WriteJSON(w, map[string]any{"launchers": views, "sync": launcherSyncList(zshrc)})
+		result := map[string]any{"launchers": views, "sync": launcherSyncList(zshrc)}
+		if runtimeResults != nil {
+			rows := []runtimeConnection{}
+		collect:
+			for range runtimeReads {
+				select {
+				case next := <-runtimeResults:
+					rows = append(rows, next...)
+				case <-ctx.Done():
+					break collect
+				}
+			}
+			slices.SortFunc(rows, func(a, b runtimeConnection) int {
+				return cmp.Or(cmp.Compare(a.MachineName, b.MachineName), cmp.Compare(a.MachineID, b.MachineID),
+					cmp.Compare(a.Runtime, b.Runtime), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Agent, b.Agent))
+			})
+			result["runtime_sources"] = rows
+		}
+		apierr.WriteJSON(w, result)
 	})
 	c.host.Handle("GET /api/v1/launchers/{name}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
@@ -880,44 +937,30 @@ func assistantPickerFullRequest(r *http.Request) bool {
 
 // assistantRuntimePickerProviders supplies runtime launchers missing from Model Providers but pickable in Assistant.
 // It uses the native picker's capability and health rules, never an external inventory or a different computer.
-func (c *Component) assistantRuntimePickerProviders(ctx context.Context, machine string, lang i18n.Lang, catalog []ModelProvider) []ModelProvider {
-	if machine == "" {
-		return nil
-	}
-	d, ok := c.host.Device(ctx, machine)
-	if !ok || !d.Online || d.ExternalInventory {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, LauncherSyncTimeout+2*PickerSlack())
-	defer cancel()
-	deadline, _ := ctx.Deadline()
-	ctx = context.WithValue(ctx, PickerDiscoveryDeadline{}, deadline)
-	_, fit, _, err := c.AssistantPickerLaunchers(ctx, d, false, lang)
+func (c *Component) assistantRuntimePickerProviders(ctx context.Context, machine string, catalog []ModelProvider) []ModelProvider {
+	sources, err := c.runtimeModelSources(ctx, machine)
 	if err != nil {
 		return nil
 	}
-	stored := c.StoredLaunchers(ctx)
-	fit = slices.DeleteFunc(slices.Clone(fit), func(l assistantwire.ConfiguredLauncher) bool {
-		return l.Name == "" || proto.IsExternalLauncher(l.Name) || l.Source == proto.ExternalLauncherSource ||
-			!RuntimeSource(l.Source) || listedRCLauncher(l.Launcher) || ownUnderRegisteredName(stored, l.Name, l.Source)
-	})
-	shown, _ := c.WithHealthForPurpose(ctx, d, "assistant", fit, "", false)
 	var out []ModelProvider
-	for _, l := range shown {
-		id := "launcher." + l.Name
-		if slices.ContainsFunc(catalog, func(v ModelProvider) bool { return v.ID == id }) ||
+	for _, l := range sources {
+		if !l.Assistant {
+			continue
+		}
+		id := LauncherProvider(l.Name)
+		if slices.ContainsFunc(catalog, func(v ModelProvider) bool {
+			return v.ID == id && (!RuntimeSource(v.Source) || v.Source != l.Source || v.Agent != cmp.Or(l.AgentType, l.Agent))
+		}) ||
 			slices.ContainsFunc(out, func(v ModelProvider) bool { return v.ID == id }) {
 			continue
 		}
-		// The launcher's Model may be a display label. Resolve defaults from model rows or local settings instead.
-		out = append(out, ModelProvider{ID: id, Name: cmp.Or(l.DisplayName, l.Name), Kind: "launcher",
-			Source: l.Source, Agent: cmp.Or(l.AgentType, l.Agent), Machines: []string{machine}, PermissionModes: l.PermissionModes})
+		out = append(out, l.provider(machine))
 	}
 	return out
 }
 
 // providerModels serves the model list for a launcher. Catalog providers can use any online machine that offers them
-// (pickMachine); a runtime-only Assistant choice can only be resolved on its exact machine with full credentials.
+// (pickMachine); a runtime choice can only be resolved on its exact machine with full credentials.
 func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 	extension := r.Header.Get(assistantwire.RoleHeader) == roleExtension
 	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
@@ -930,8 +973,9 @@ func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	found, everywhere := name == "claude", name == "claude"
+	ordinary := found
 	var has []string
-	for _, v := range c.LauncherViews(ctx) {
+	for _, v := range c.LauncherViewsFrom(ctx, c.ZshrcLaunchers(ctx, false), c.StoredLaunchers(ctx)) {
 		if v.Name != name {
 			continue
 		}
@@ -940,6 +984,7 @@ func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		found = true
+		ordinary = ordinary || !RuntimeSource(v.Source)
 		if compat.Source(v.Source) == "persona" { // personad launch runs on every computer in the provider's scope
 			if l, ok := c.ManagedNamed(ctx, name); ok {
 				for _, d := range c.host.DeviceList(ctx) {
@@ -959,15 +1004,36 @@ func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 		found, has = ok, p.Machines
 	}
 	wantMachine := r.URL.Query().Get("machine")
+	purpose := r.URL.Query().Get("purpose")
 	var machine string
-	if !found {
-		if !assistantPickerFullRequest(r) || proto.IsExternalLauncher(name) || wantMachine == "" || wantMachine != c.host.Settings(ctx).machineID ||
-			!slices.ContainsFunc(c.assistantRuntimePickerProviders(ctx, wantMachine, c.host.RequestLang(r), nil), func(v ModelProvider) bool { return v.ID == r.PathValue("id") }) {
+	runtimeLookup := !ordinary && name != ClaudeDesktopLauncher && assistantPickerFullRequest(r) && wantMachine != "" &&
+		(purpose == "agent.new" || purpose == "assistant" || purpose == PurposeMain)
+	if !found || runtimeLookup {
+		if !assistantPickerFullRequest(r) || proto.IsExternalLauncher(name) {
 			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_provider"))
 			return
 		}
-		machine = wantMachine
-		ctx = WithLauncherPurpose(ctx, "assistant")
+		switch purpose {
+		case "", "assistant", PurposeMain:
+			if wantMachine != "" && wantMachine == c.host.Settings(ctx).machineID &&
+				slices.ContainsFunc(c.assistantRuntimePickerProviders(ctx, wantMachine, nil), func(v ModelProvider) bool { return v.ID == r.PathValue("id") }) {
+				machine = wantMachine
+				ctx = WithLauncherPurpose(ctx, "assistant")
+			}
+		case "agent.new":
+			if wantMachine != "" {
+				if v := c.agentNewRuntimeProvider(ctx, r.PathValue("id")); v != nil && c.runtimeAgentModelMachine(ctx, *v) == wantMachine {
+					if d, ok := c.host.Device(ctx, wantMachine); ok {
+						machine = wantMachine
+						ctx = context.WithValue(ctx, LauncherModelHostKey{}, AgentStartHost(d, ""))
+					}
+				}
+			}
+		}
+		if machine == "" {
+			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-models_launchers.err_no_provider"))
+			return
+		}
 	} else {
 		if everywhere {
 			has = has[:0]
@@ -984,7 +1050,15 @@ func (c *Component) providerModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := c.AskLauncherModels(ctx, machine, name, r.URL.Query().Get("refresh") == "1")
+	refresh := r.URL.Query().Get("refresh") == "1"
+	var res proto.LauncherModels
+	var err error
+	if !found {
+		// A runtime supplies this catalog itself. Don't augment it with a provider's inferred aliases or presets.
+		res, err = c.LauncherModelRows(ctx, machine, name, refresh)
+	} else {
+		res, err = c.AskLauncherModels(ctx, machine, name, refresh)
+	}
 	if err != nil {
 		if extension {
 			writeExtensionModelCatalogError(w, http.StatusBadGateway)

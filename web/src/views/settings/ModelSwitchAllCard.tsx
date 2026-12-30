@@ -99,6 +99,8 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const [mode, setMode] = useState<"single" | "balanced">("single");
   const [balancedPicks, setBalancedPicks] = useState<BalancedPick[]>([]);
   const [provider, setProvider] = useState("");
+  const [runtimeCatalog, setRuntimeCatalog] = useState<ModelSwitchSource | null>(null);
+  const [runtimeCatalogError, setRuntimeCatalogError] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [options, setOptions] = useState<Options>(NO_OPTIONS);
@@ -192,6 +194,8 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     setMode("single");
     setBalancedPicks([]);
     setProvider("");
+    setRuntimeCatalog(null);
+    setRuntimeCatalogError("");
     setModel("");
     setEffort("");
     setOptions(NO_OPTIONS);
@@ -232,8 +236,22 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     return () => { live = false; };
   }, [open, sources, manager, invalidateRequests]);
 
-  const source = sources?.find((s) => s.provider === provider);
-  const efforts = useMemo(() => source?.models.find((m) => m.id === model)?.efforts ?? [], [source, model]);
+  const baseSource = sources?.find((s) => s.provider === provider);
+  const runtimeSource = baseSource?.single_source_only === true;
+  const source = runtimeSource && runtimeCatalog?.provider === provider ? runtimeCatalog : baseSource;
+  const runtimeReady = !runtimeSource || runtimeCatalog?.provider === provider;
+  const efforts = useMemo(() => source?.models.find((m) => m.id === (model || (runtimeSource ? source?.default_model : "")))?.efforts ?? [], [source, model, runtimeSource]);
+  useEffect(() => {
+    if (!open || !runtimeSource || mode !== "single") return;
+    let live = true;
+    modelSwitchSources(manager, provider).then((body) => {
+      if (!live) return;
+      const row = body.sources.find((s) => s.provider === provider && s.single_source_only === true);
+      if (row) setRuntimeCatalog(row);
+      else setRuntimeCatalogError(t("settings-modelconfiguration.switch_all_runtime_unavailable"));
+    }, (e) => live && setRuntimeCatalogError(errorText(e)));
+    return () => { live = false; };
+  }, [open, runtimeSource, provider, mode, manager]);
   // The choice is locked while Apply is in flight: the write already carries it, and changing it would only make the
   // panel disagree with what the hub is writing.
   const choiceLocked = busy === "apply";
@@ -250,16 +268,17 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const isBalanced = balancedSupported && mode === "balanced";
   const balancedLauncherCount = balancedPicks.filter((p) => {
     const s = sources?.find((x) => x.provider === p.provider);
-    return s?.group === "launcher" || s?.group === "managed";
+    return !s?.single_source_only && (s?.group === "launcher" || s?.group === "managed");
   }).length;
   const canPreview = isBalanced
     ? balancedPicks.length >= 2 && balancedPicks.length <= 3 && balancedLauncherCount >= 2
-    : Boolean(provider);
+    : Boolean(provider) && runtimeReady;
   const needsLegacyBackgroundConfirmation = sources !== null && !backgroundOptInSupported;
   const canApply = canPreview
     && (!needsLegacyBackgroundConfirmation || legacyBackgroundConfirmed)
     && busy === ""
     && Boolean(preview)
+    && (!runtimeSource || Boolean(preview?.runtime_preview))
     && Boolean(preview && (preview.changes.length > 0 || preview.conversations.length > 0 || preview.will_create_profile));
 
   const toggleBalanced = (prov: string) => choose(() => setBalancedPicks((prev) => {
@@ -288,9 +307,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     : {
       provider, model: model || undefined, effort: effort || undefined,
       include_background: includeBackground, include_overrides: options.includeOverrides,
-      include_tiers: options.includeTiers,
-      tiers_mode: options.includeTiers ? (options.replaceBalancedTiers ? "all" : "keep_balanced") : undefined,
-      clear_routine_overrides: options.clearRoutines, follow_defaults: options.followDefaults,
+      include_tiers: !runtimeSource && options.includeTiers,
+      tiers_mode: !runtimeSource && options.includeTiers ? (options.replaceBalancedTiers ? "all" : "keep_balanced") : undefined,
+      clear_routine_overrides: options.clearRoutines, follow_defaults: !runtimeSource && options.followDefaults,
       dry_run: dry, expected_revision: rev,
     });
 
@@ -338,6 +357,8 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     setMode("single");
     setBalancedPicks([]);
     setProvider("");
+    setRuntimeCatalog(null);
+    setRuntimeCatalogError("");
     setModel("");
     setEffort("");
     setOptions(NO_OPTIONS);
@@ -354,7 +375,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     panelBusyRef.current = "apply";
     setBusy("apply"); setError(""); setUndoError("");
     try {
-      const result = await switchAllModels(request(false, revision), manager);
+      const result = await switchAllModels({ ...request(false, revision), runtime_preview: preview.runtime_preview }, manager);
       // The hub has written the switch: keep its Undo receipt and reload the catalog even when the panel was closed
       // (or closed and reopened) meanwhile. Only a change of Manager drops it, as its receipt belongs to the old one.
       if (!isManagerCurrent(managerScope)) return;
@@ -411,7 +432,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const pinText = (pin: Pick<ModelDirectionPin, "provider" | "model" | "effort">) =>
     [sourceName(pin.provider), pin.model || t("settings-modelconfiguration.switch_all_source_default"), pin.effort].filter(Boolean).join(" · ");
   // Only a launcher can be a direction's pin (the server refuses the rest).
-  const pinSources = (sources ?? []).filter((s) => s.provider.startsWith("launcher.") && s.health !== "down");
+  const pinSources = (sources ?? []).filter((s) => !s.single_source_only && s.provider.startsWith("launcher.") && s.health !== "down");
 
   async function savePin(draft: PinDraft) {
     if (pinBusyRef.current) return;
@@ -509,7 +530,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       {sources && !isBalanced && (
         <div className="grid gap-2 sm:grid-cols-3">
           <select aria-label={t("settings-modelconfiguration.switch_all_source")} data-testid="switch-all-source" className={pickerInputClass}
-            value={provider} disabled={choiceLocked} onChange={(e) => choose(() => { setProvider(e.target.value); setModel(""); setEffort(""); })}>
+            value={provider} disabled={choiceLocked} onChange={(e) => choose(() => { setProvider(e.target.value); setModel(""); setEffort(""); setRuntimeCatalog(null); setRuntimeCatalogError(""); })}>
             <option value="">{t("settings-modelconfiguration.switch_all_pick_source")}</option>
             {(["launcher", "managed", "api"] as const).map((group) => {
               const list = sources.filter((s) => s.group === group);
@@ -525,12 +546,12 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
             })}
           </select>
           <select aria-label={t("settings-modelconfiguration.switch_all_model")} data-testid="switch-all-model" className={pickerInputClass}
-            value={model} disabled={!source || choiceLocked} onChange={(e) => choose(() => { setModel(e.target.value); setEffort(""); })}>
+            value={model} disabled={!source || !runtimeReady || choiceLocked} onChange={(e) => choose(() => { setModel(e.target.value); setEffort(""); })}>
             <option value="">{t("settings-modelconfiguration.switch_all_source_default")}</option>
             {source?.models.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
           </select>
           <select aria-label={t("settings-modelconfiguration.switch_all_effort")} data-testid="switch-all-effort" className={pickerInputClass}
-            value={effort} disabled={!source || choiceLocked} onChange={(e) => choose(() => setEffort(e.target.value))}>
+            value={effort} disabled={!source || !runtimeReady || choiceLocked} onChange={(e) => choose(() => setEffort(e.target.value))}>
             <option value="">{t("settings-modelconfiguration.switch_all_keep_effort")}</option>
             {efforts.map((level) => <option key={level} value={level}>{level}</option>)}
           </select>
@@ -540,7 +561,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
         <div data-testid="switch-all-balanced-picker" className="space-y-2">
           <p className="text-submeta leading-relaxed text-ink-3">{t("settings-modelconfiguration.switch_all_balanced_intro")}</p>
           {(["launcher", "managed", "api"] as const).map((group) => {
-            const list = sources.filter((s) => s.group === group);
+            const list = sources.filter((s) => s.group === group && !s.single_source_only);
             if (list.length === 0) return null;
             return (
               <div key={group} className="rounded-control bg-inset px-2.5 py-1.5">
@@ -592,6 +613,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
           {source.name}: {sourceStatus(source)}
         </p>
       )}
+      {!isBalanced && !runtimeReady && (runtimeCatalogError
+        ? <p role="alert" className="mt-2 text-meta text-red">{runtimeCatalogError}</p>
+        : <p className="mt-1 text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_loading")}</p>)}
       <div className="mt-2">
         {sources && backgroundOptInSupported && check("includeBackground", t("settings-modelconfiguration.switch_all_include_background"), t("settings-modelconfiguration.switch_all_include_background_hint"))}
         {needsLegacyBackgroundConfirmation && (
@@ -611,6 +635,8 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
               <span className="block text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_balanced_tiers_included")}</span>
             </span>
           </label>
+        ) : runtimeSource ? (
+          <p className="py-1 text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_runtime_no_presets")}</p>
         ) : (
           <>
             <label className="flex items-start gap-2 py-1 text-meta text-ink">
@@ -636,7 +662,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
           </>
         )}
         {check("clearRoutines", t("settings-modelconfiguration.switch_all_clear_routines"))}
-        {check("followDefaults", t("settings-modelconfiguration.switch_all_follow"), t("settings-modelconfiguration.switch_all_follow_hint"))}
+        {!isBalanced && runtimeSource
+          ? <p className="py-1 text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_runtime_no_follow")}</p>
+          : check("followDefaults", t("settings-modelconfiguration.switch_all_follow"), t("settings-modelconfiguration.switch_all_follow_hint"))}
       </div>
       {across && <AcrossAgents value={across} busy={acrossBusy} onChange={(on) => void saveAcross(on)} />}
       {pins?.leads && (
@@ -645,7 +673,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       )}
       {error && <p role="alert" className="mt-2 text-meta text-red">{error}</p>}
       {preview && <PreviewList result={preview} replacesBalanced={previewReplacesBalanced} />}
-      <WillSkip directions={counts.directions} conversations={options.followDefaults ? counts.conversations : 0} />
+      <WillSkip directions={counts.directions} conversations={options.followDefaults && (isBalanced || !runtimeSource) ? counts.conversations : 0} />
       <div className="mt-3 flex flex-wrap justify-end gap-2">
         <Button tone="secondary" size="sm" testId="switch-all-preview" disabled={!canPreview || busy !== ""} busy={busy === "preview"} onClick={() => void runPreview()}>
           {t("settings-modelconfiguration.switch_all_preview")}

@@ -54,6 +54,7 @@ import {
   pickerInputClass,
   ProfileEffortSelect,
   ProviderSelect,
+  purposeLauncherCatalog,
   useDiscoveredApiModels,
   useLauncherModels,
 } from "./ModelBindingPickers";
@@ -655,9 +656,11 @@ function PurposeBindingCard({
   const effectiveProvider = providers.find((v) => v.id === purpose.effective?.provider);
   const isDirectApi = chosen?.kind === "api";
   const listProvider = entry.included && runsOn.startsWith("launcher.") && (!chosen || chosen.kind === "launcher") ? runsOn : "";
-  const { list: launcherList, reload: reloadLauncher, hasPicker } = useLauncherModels(listProvider, {
+  const catalogTarget = purposeLauncherCatalog(listProvider, purpose, chosen);
+  const { list: launcherList, reload: reloadLauncher, hasPicker } = useLauncherModels(catalogTarget.providerId, {
     manager,
-    machine: purpose.machine_id,
+    machine: catalogTarget.machine,
+    purpose: catalogTarget.purpose,
   });
   const apiModels = useDiscoveredApiModels(entry.included && expanded && isDirectApi ? chosen : undefined, manager);
   const effortAllowed = effortOffered(purpose, chosen, effectiveProvider, false, chatEffortKnown);
