@@ -105,6 +105,7 @@ type ProxyChange = proxyChangeWatch
 type proxyChangeWatch struct {
 	Seen    string
 	Pending bool
+	logged  bool
 }
 
 // See returns true once initial differs from now on two consecutive probes.
@@ -114,8 +115,139 @@ func (c *proxyChangeWatch) See(initial, now string) bool {
 		return false
 	}
 	if !c.Pending || c.Seen != now {
-		c.Seen, c.Pending = now, true
+		c.Seen, c.Pending, c.logged = now, true, false
 		return false
 	}
 	return true
+}
+
+// LogWait says once per confirmed proxy change that the restart waits for the
+// companion's active work to finish.
+func (c *proxyChangeWatch) LogWait(logger *log.Logger) {
+	if c == nil || c.logged {
+		return
+	}
+	c.logged = true
+	if logger != nil {
+		logger.Printf("agy runtime: system proxy changed; restarting once no agy session is working or running background work")
+	}
+}
+
+// PackageChange tracks a built-in companion package hash mismatch while the
+// supervisor waits for active sessions to drain before replacing the companion.
+// All timestamps are passed by the caller so tests can drive transitions
+// deterministically without wall-clock sleeps.
+type PackageChange = packageChangeWatch
+
+type packageChangeWatch struct {
+	runningHash string
+	targetHash  string
+	drainSince  time.Time
+	lastLogAt   time.Time
+	loggedNear  bool
+}
+
+// Reset clears any pending package drain state.
+func (c *packageChangeWatch) Reset() {
+	if c == nil {
+		return
+	}
+	*c = packageChangeWatch{}
+}
+
+// Draining reports whether a package mismatch has entered the busy drain state.
+func (c *packageChangeWatch) Draining() bool {
+	return c != nil && !c.drainSince.IsZero()
+}
+
+// Waited returns how long the current package mismatch has been draining at now.
+func (c *packageChangeWatch) Waited(now time.Time) time.Duration {
+	if c == nil || c.drainSince.IsZero() {
+		return 0
+	}
+	return max(now.Sub(c.drainSince), 0)
+}
+
+// ObserveBusy records that the companion is still busy while runningHash
+// differs from targetHash, starting the drain timer on the first observation
+// for this pair and returning the elapsed drain duration.
+func (c *packageChangeWatch) ObserveBusy(runningHash, targetHash string, now time.Time) time.Duration {
+	if c == nil {
+		return 0
+	}
+	if runningHash == "" || targetHash == "" || runningHash == targetHash {
+		c.Reset()
+		return 0
+	}
+	if c.runningHash != runningHash || c.targetHash != targetHash || c.drainSince.IsZero() {
+		c.runningHash = runningHash
+		c.targetHash = targetHash
+		c.drainSince = now
+		c.lastLogAt = time.Time{}
+		c.loggedNear = false
+	}
+	return c.Waited(now)
+}
+
+// LimitReached reports whether the active drain has reached or exceeded drainMax.
+// A non-positive drainMax disables the deadline.
+func (c *packageChangeWatch) LimitReached(now time.Time, drainMax time.Duration) bool {
+	if c == nil || c.drainSince.IsZero() || drainMax <= 0 {
+		return false
+	}
+	return c.Waited(now) >= drainMax
+}
+
+// LogWait emits a rate-limited structured wait log while a built-in companion
+// package replacement is waiting for active sessions to finish. It logs on the
+// first busy observation, once when crossing the approaching-limit threshold
+// (remaining <= 25% of drainMax), and at most once per interval thereafter.
+// Returns true when a wait log transition occurred.
+func (c *packageChangeWatch) LogWait(logger *log.Logger, now time.Time, drainMax, interval time.Duration) bool {
+	if c == nil || c.drainSince.IsZero() {
+		return false
+	}
+	waited := c.Waited(now)
+	limitReached := drainMax > 0 && waited >= drainMax
+	remaining := max(drainMax-waited, 0)
+	approaching := drainMax > 0 && !limitReached && remaining <= drainMax/4
+	first := c.lastLogAt.IsZero()
+	periodic := !first && interval > 0 && now.Sub(c.lastLogAt) >= interval
+	crossedApproaching := approaching && !c.loggedNear
+	if !first && !periodic && !crossedApproaching {
+		return false
+	}
+	c.lastLogAt = now
+	if approaching {
+		c.loggedNear = true
+	}
+	if logger != nil {
+		oldShort := shortPackageHash(c.runningHash)
+		newShort := shortPackageHash(c.targetHash)
+		if drainMax > 0 {
+			state := "draining"
+			if limitReached {
+				state = "limit_reached"
+			} else if approaching {
+				state = "approaching_limit"
+			}
+			logger.Printf(
+				"agy runtime: companion package upgrade waiting for active sessions (old=%s new=%s waited=%s drain_limit=%s remaining=%s state=%s)",
+				oldShort, newShort, waited.Round(time.Millisecond), drainMax.Round(time.Millisecond), remaining.Round(time.Millisecond), state,
+			)
+		} else {
+			logger.Printf(
+				"agy runtime: companion package upgrade waiting for active sessions (old=%s new=%s waited=%s drain_limit=none state=draining)",
+				oldShort, newShort, waited.Round(time.Millisecond),
+			)
+		}
+	}
+	return true
+}
+
+func shortPackageHash(hash string) string {
+	if len(hash) > 12 {
+		return hash[:12]
+	}
+	return hash
 }

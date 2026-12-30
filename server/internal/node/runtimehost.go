@@ -1314,6 +1314,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			rows = slices.Clone(list)
 		}
 		rewatch, driven := rh.reg.takeSessionList(h, rows, agy, waits)
+		rh.maybeWakeAgyPackageDrain(h)
 		for _, id := range driven { // started for the hub by another runtime: its cards go to the phone first here too
 			if h.peer != nil {
 				_ = h.peer.Notify("runtime.driven", map[string]any{"session_id": id})
