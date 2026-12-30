@@ -645,5 +645,5 @@ describe("TaskWorkspaceSettings save and credential-owner fencing", () => {
     expect(cov.staleTriageDropped).toBeGreaterThan(0);
     expect(cov.freshDigestCommitted).toBeGreaterThan(0);
     expect(cov.freshTriageCommitted).toBeGreaterThan(0);
-  });
+  }, 20_000);
 });

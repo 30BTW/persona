@@ -196,6 +196,8 @@ describe("the complete catalog on the main first screen in the App shell", () =>
   let App: typeof import("../App")["App"];
 
   beforeEach(async () => {
+    const { keepStartPage } = await import("../lib/start-page");
+    keepStartPage("persona");
     history.replaceState(null, "", "/");
     // Load the shell before timing the test that holds its first messages.
     ({ App } = await import("../App"));

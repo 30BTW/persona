@@ -58,7 +58,7 @@ async function renderPage(extension: string, ui: string) {
 }
 
 const backButton = () =>
-  host.querySelector<HTMLButtonElement>(`header button[aria-label="${t("extensions-extensionslots.back")}"]`);
+  host.querySelector<HTMLButtonElement>(`header button[aria-label="${t("sidepanel.back")}"]`);
 
 describe("ExtensionNavPage subpage header back button", () => {
   it("does not show a back button on a top-level sidebar nav_page or Dashboards index", async () => {

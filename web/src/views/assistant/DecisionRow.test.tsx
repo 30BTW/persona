@@ -4,7 +4,7 @@
 // input under the options, and the answers that are no option in the ⋯ menu. An ask without options keeps the row it had.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { getFeedState, loadFeed, setRoute, type FeedItem, type TaskPlan } from "../../lib/feed";
@@ -140,6 +140,10 @@ async function mount() {
     }, { timeout: 5000, interval: 20 });
   }
 }
+
+beforeAll(async () => {
+  await Promise.all([import("./TaskDecision"), import("../shell/overlays/AssistantTrayContents")]);
+}, 30_000);
 
 beforeEach(() => {
   resetSignedURLCache();

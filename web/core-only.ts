@@ -66,7 +66,6 @@ export function coreOnly(enabled = CORE_ONLY): Plugin {
         `export async function standalonePage() { return null; }`,
         `export function moduleListed() { return false; }`,
         `export function registerModules() {}`,
-        `export function moduleListed() { return false; }`,
       ].join("\n");
     },
   };
