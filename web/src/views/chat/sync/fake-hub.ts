@@ -331,6 +331,12 @@ export class SyncHub {
   fromPage(s: FakeSocket, raw: string) {
     if (s !== this.socket) return;
     const m = JSON.parse(raw) as Record<string, unknown>;
+    // Because open() advertises `app_ping`, answer pings so store.ts's 5s real setInterval(checkSocket) never sees a
+    // >70s quiet socket and reconnects asynchronously during long fake-timer tests (which would flip outboxConnected).
+    if (m.type === "ping" && this.accepting) {
+      this.push({ type: "pong", ...(typeof m.id === "string" ? { id: m.id } : {}) });
+      return;
+    }
     if (m.type === "subscribe" && m.session_id === this.c.chat.session_id) {
       this.seen.push({ ws: "subscribe", since_seq: typeof m.since_seq === "number" ? m.since_seq : undefined });
       // the first subscription's replay (the last turns) is how the chat loads; later ones come from the case
