@@ -141,6 +141,8 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     @ObservationIgnored private(set) var openWorked = 0
     /// How many times the inputs were read again (tests).
     @ObservationIgnored private(set) var refreshed = 0
+    /// How many background results came after a newer draw and were dropped (tests).
+    @ObservationIgnored private(set) var dropped = 0
     /// Nothing queued or under way (tests).
     var idle: Bool { state == .idle }
     #endif
@@ -319,6 +321,7 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
                 }
             }
             #if DEBUG
+            if mine != stamp { dropped += 1 }
             taken?(inputs, result)
             #endif
         }
@@ -425,31 +428,102 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
         }
     }
 
-    // MARK: One per conversation
+    // MARK: One per scope
 
-    private static var models: [Scope: ActionBarModel] = [:]
-    private static var order: [Scope] = []
-    /// Conversations kept; the oldest goes past it.
-    static let kept = 16
+    /// Whose bar it is: the conversation, its hub group, its key's computer and shown manager. Any of them changing
+    /// in place (a switch to the same conversation on another computer or manager) is another bar.
+    static func scope(_ conversation: String, key: SessionKey?, manager: String? = nil, itemManager: String? = nil) -> Scope {
+        ActionBarModels.shared.scope(conversation, key: key, manager: manager, itemManager: itemManager)
+    }
 
     static func model(_ conversation: String, key: SessionKey?, manager: String? = nil, itemManager: String? = nil) -> ActionBarModel {
-        let resolvedManager = manager ?? AppModel.shared.assistantShown(for: key, itemManager: itemManager)?.manager
-        let scope = Scope(conversation: conversation, group: key?.group ?? AppModel.shared.hub?.group ?? "",
-                          machine: key?.machineID, manager: resolvedManager)
-        return model(for: scope, key: key, itemManager: itemManager)
+        ActionBarModels.shared.model(conversation, key: key, manager: manager, itemManager: itemManager)
     }
 
     static func model(for scope: Scope, key: SessionKey?, itemManager: String? = nil) -> ActionBarModel {
+        ActionBarModels.shared.model(for: scope, key: key, itemManager: itemManager)
+    }
+
+    static func existing(for scope: Scope) -> ActionBarModel? {
+        ActionBarModels.shared.existing(scope)
+    }
+
+    /// The bar moved in place from `old` to another scope (`ActionBarModels.moved`).
+    static func moved(from old: Scope, to new: Scope, key: SessionKey?, itemManager: String? = nil) {
+        ActionBarModels.shared.moved(from: old, to: new, key: key, itemManager: itemManager)
+    }
+}
+
+/// The bars' models, one per scope, the most recent `kept` of them.
+@MainActor final class ActionBarModels {
+    static let shared = ActionBarModels()
+
+    private let kept: Int
+    private let currentGroup: @MainActor () -> String
+    private let resolveManager: @MainActor (SessionKey?, String?) -> String?
+    private let make: @MainActor (ActionBarModel.Scope, SessionKey?, String?) -> ActionBarModel
+    private var models: [ActionBarModel.Scope: ActionBarModel] = [:]
+    private var order: [ActionBarModel.Scope] = []
+
+    init(kept: Int = 16,
+         currentGroup: @escaping @MainActor () -> String = { AppModel.shared.hub?.group ?? "" },
+         resolveManager: @escaping @MainActor (SessionKey?, String?) -> String? = { key, itemManager in
+             AppModel.shared.assistantShown(for: key, itemManager: itemManager)?.manager
+         },
+         make: @escaping @MainActor (ActionBarModel.Scope, SessionKey?, String?) -> ActionBarModel = { scope, key, itemManager in
+             ActionBarModel { AssistantActionBar.inputs(scope.conversation, key: key, itemManager: itemManager) }
+         }) {
+        self.kept = kept
+        self.currentGroup = currentGroup
+        self.resolveManager = resolveManager
+        self.make = make
+    }
+
+    convenience init(kept: Int = 16,
+                     currentGroup: @escaping @MainActor () -> String = { AppModel.shared.hub?.group ?? "" },
+                     make: @escaping @MainActor (String, SessionKey?) -> ActionBarModel) {
+        self.init(kept: kept, currentGroup: currentGroup, resolveManager: { _, _ in nil }, make: { scope, key, _ in
+            make(scope.conversation, key)
+        })
+    }
+
+    func scope(_ conversation: String, key: SessionKey?, manager: String? = nil, itemManager: String? = nil) -> ActionBarModel.Scope {
+        let resolvedManager = manager ?? resolveManager(key, itemManager)
+        return ActionBarModel.Scope(conversation: conversation, group: key?.group ?? currentGroup(),
+                                    machine: key?.machineID, manager: resolvedManager)
+    }
+
+    /// The model kept for `scope`, if any, without making one.
+    func existing(_ scope: ActionBarModel.Scope) -> ActionBarModel? { models[scope] }
+
+    func model(_ conversation: String, key: SessionKey?, manager: String? = nil, itemManager: String? = nil) -> ActionBarModel {
+        let scope = self.scope(conversation, key: key, manager: manager, itemManager: itemManager)
+        return model(for: scope, key: key, itemManager: itemManager)
+    }
+
+    func model(for scope: ActionBarModel.Scope, key: SessionKey?, itemManager: String? = nil) -> ActionBarModel {
         if let model = models[scope] {
             if order.last != scope { order.removeAll { $0 == scope }; order.append(scope) }
             return model
         }
-        let model = ActionBarModel { AssistantActionBar.inputs(scope.conversation, key: key, itemManager: itemManager) }
+        let model = make(scope, key, itemManager)
         models[scope] = model
         order.append(scope)
         if order.count > kept { models[order.removeFirst()] = nil }
         return model
     }
 
-    static func existing(for scope: Scope) -> ActionBarModel? { models[scope] }
+    /// The bar moved in place from `old` to `new` (another conversation, or the same one on another computer, hub group
+    /// or manager; #41247 review): the model it left stops counting it shown, the one it shows now starts. Nothing
+    /// changes when the scope is the same.
+    func moved(from old: ActionBarModel.Scope, to new: ActionBarModel.Scope, key: SessionKey?, itemManager: String? = nil) {
+        guard new != old else { return }
+        existing(old)?.disappeared()
+        model(for: new, key: key, itemManager: itemManager).appeared()
+    }
+
+    func moved(from old: ActionBarModel.Scope, to conversation: String, key: SessionKey?, manager: String? = nil, itemManager: String? = nil) {
+        moved(from: old, to: scope(conversation, key: key, manager: manager, itemManager: itemManager), key: key, itemManager: itemManager)
+    }
 }
+

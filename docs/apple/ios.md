@@ -3171,7 +3171,11 @@ which reads the inputs under observation, works them out off the main thread onl
 minute's tick for that, and one at each return to the bar, its tab or the app), one at a time with one more for a change meanwhile, and replaces the whole content, so a count
 never disagrees with its list; an equal result does not redraw. The first draw, and the first after the data changed while
 no bar showed it, work it out at once; an open tray works it out at each draw, so what the person opens is the latest.
-Tests `ActionBarModelTests`.
+The models are kept per scope in `ActionBarModels`. A bar that moves in place to another scope (another conversation, or
+the same one on another computer or hub group) hands over with `ActionBarModels.moved`: the model it left stops counting it
+shown, the one it shows now starts, and its minute's tick follows the scope shown. Tests `ActionBarModelTests`, and
+`ActionBarModelPropertyTests`: seeded runs of pushes, draws, hiding and showing, in-place switches through `moved`, ticks
+and work released late and out of order, each step let run until every model is idle or parked, so a seed replays.
 
 **Task cards, fused with the web (#5569, `docs/design/task-cards.md`).** What changed on iOS:
 - **Needs You rows are folded.** A plan, a reply draft and a task with an open owner ask (a decision or a to-do to verify) are one line each (mark, title, kind word, a second line, ›); a tap, or the chevron, opens that row in place into its card (`AssistantActionBar.opening`): `PlanCard`, `MessageCard` or `BriefAcceptRow`. Several rows may be open; a card drawn once stays in the tree (folded to height 0) so a plan's "Start these directly" and a draft's edit survive folding. The tray grows to `box380` while a row is open and scrolls the row to the top; the open plan's Start / Edit / Don't Start are pinned under the list (`PlanActions`, choices in `PlanChoices`). The conversation's own ask rows keep their old behaviour (the card is in the chat footer; the row closes the tray), and task and Agent rows without a card open their detail. DEBUG: `-openNeedsRow plan:|task:|message:` opens the tray with the first row of that kind opened (the Release check refuses the name anywhere in the binary's `strings`: it is in `RUNTIME_CLI` in `scripts/release/debug_switches.py`, not in the whole-line list `scripts/release/debug_switches.txt`).

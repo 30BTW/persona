@@ -248,6 +248,50 @@ struct ActionBarModelTests {
         #expect(model.content == AssistantActionBar.work(inputs("main", source)), "the late result did not replace it")
     }
 
+    /// The bar moving in place to the same conversation on another computer, then another hub group, hands "shown" over
+    /// (#41247 review): a change on the scope now shown redraws the closed bar; the one left counts it no more.
+    @Test func anInPlaceSwitchHandsTheBarOver() async throws {
+        var sources: [String: Source] = [:]
+        for name in ["m0", "m1", "g1-m1"] {
+            let source = Source()
+            source.todos = (0..<3).map { todo("\(name)-t\($0)", at: Double($0)) }
+            sources[name] = source
+        }
+        let models = ActionBarModels(currentGroup: { "" }, make: { [self] conversation, key in
+            let name = (key?.group.isEmpty ?? true ? "" : key!.group + "-") + (key?.machineID ?? "")
+            let source = sources[name]!
+            return ActionBarModel { [self] in inputs(conversation, source) }
+        })
+        let onM0 = SessionKey(machineID: "m0", sessionID: "s"), onM1 = SessionKey(machineID: "m1", sessionID: "s")
+        let inG1 = SessionKey(group: "g1", machineID: "m1", sessionID: "s")
+        let first = models.model("chat", key: onM0)
+        _ = first.current()
+        first.appeared()
+        try await settle(first)
+        for (from, to, name) in [(onM0, onM1, "m1"), (onM1, inG1, "g1-m1")] {
+            let next = models.model("chat", key: to)
+            _ = next.current()
+            models.moved(from: models.scope("chat", key: from), to: "chat", key: to)
+            try await settle(next)
+            let revision = next.revision
+            sources[name]!.todos[0] = todo("\(name)-t0", at: 0, done: true)
+            try await settle(next)
+            #expect(next.revision == revision + 1, "the change on \(name) redraws the bar")
+            #expect(next.content == AssistantActionBar.work(inputs("chat", sources[name]!)))
+        }
+        // The same scope again is no switch: nothing is handed over.
+        let shown = models.model("chat", key: inG1)
+        models.moved(from: models.scope("chat", key: inG1), to: "chat", key: inG1)
+        sources["g1-m1"]!.todos[1] = todo("g1-m1-t1", at: 1, done: true)
+        try await settle(shown)
+        #expect(shown.content == AssistantActionBar.work(inputs("chat", sources["g1-m1"]!)), "still counted shown once")
+        // The first computer's model counts the bar no longer: its change waits for its next draw.
+        let revision = first.revision, worked = first.worked
+        sources["m0"]!.todos[1] = todo("m0-t1", at: 1, done: true)
+        try await settle(first)
+        #expect(first.revision == revision && first.worked == worked, "the scope left works nothing out")
+    }
+
     @Test func eachConversationHasItsOwnModel() {
         let one = ActionBarModel.model("conversation-one", key: nil)
         #expect(ActionBarModel.model("conversation-one", key: nil) === one)

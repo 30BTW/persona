@@ -197,9 +197,10 @@ struct AssistantActionBar: View {
         // The capsules and tray carry their own backgrounds when the chat scrolls behind them.
         .onAppear { bar.appeared() }
         .onDisappear { bar.disappeared() }
+        // The bar moved to another scope in place: another conversation, or the same one on another computer, hub group
+        // or manager (#41247 review). The one it left stops counting it shown; the one it shows now starts.
         .onChange(of: barScope) { old, new in
-            ActionBarModel.existing(for: old)?.disappeared()
-            ActionBarModel.model(for: new, key: key, itemManager: itemManager).appeared()
+            ActionBarModel.moved(from: old, to: new, key: key, itemManager: itemManager)
         }
         .onChange(of: barResetKey) {
             open = nil; wrapUpOpen = false; pipelineOpen = false; pipelineSelectedID = nil
@@ -260,7 +261,8 @@ struct AssistantActionBar: View {
             Text("Questions, decisions, and approvals still need individual attention.")
         }
         .tabActiveTask(id: barScope) {
-            // In front again (the tab, the app): what turned with the clock meanwhile is worked out now, not a minute on.
+            // In front again (the tab, the app), or another scope: what turned with the clock meanwhile is worked out now,
+            // not a minute on. Restarted for each scope, so it ticks only the bar shown.
             ActionBarModel.model(for: barScope, key: key, itemManager: itemManager).tick()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
