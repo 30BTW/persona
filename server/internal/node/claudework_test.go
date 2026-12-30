@@ -147,7 +147,9 @@ func TestIdleCompactionIsNoTurn(t *testing.T) {
 		if err := os.Chtimes(p, now, now); err != nil { // the metadata, rewritten just now
 			t.Fatal(err)
 		}
-		return &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}, id
+		n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
+		return n, id
 	}
 	n, id := write(lines)
 	st, err := os.Stat(n.localTranscripts.Paths().Path(id))
@@ -209,6 +211,7 @@ func TestPeerMessageStartsATurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
 		st, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)

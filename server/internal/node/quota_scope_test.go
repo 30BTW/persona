@@ -11,13 +11,12 @@ import (
 func TestTerminalQuotaScopeWiredToProfileSources(t *testing.T) {
 	home := t.TempDir()
 	claudePath := filepath.Join(home, ".claude", "projects", "-home", "s1.jsonl")
-	_ = claudePath
 	codexHome := filepath.Join(home, ".codex")
 	n := &Node{
-		mu: sync.Mutex{},
-
+		mu:      sync.Mutex{},
 		codices: &codexRegistry{mu: sync.Mutex{}, threads: map[string]codexSource{"t1": {home: codexHome}}},
 	}
+	n.localTranscripts.Paths().Replace(map[string]string{"s1": claudePath}, nil)
 	for _, tc := range []struct {
 		id, agent, want string
 	}{

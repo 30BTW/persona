@@ -94,6 +94,12 @@ func TestShareProjectionRefusesAssistantSessions(t *testing.T) {
 		home:  home,
 		state: newState(),
 	}
+	n.localTranscripts.Paths().Replace(map[string]string{
+		agentSID:          agentPath,
+		assistantProcSID:  procPath,
+		assistantDirSID:   dirPath,
+		assistantStateSID: statePath,
+	}, nil)
 	n.processes.Register(assistantProcSID, "", testProc(agentexec.ProcessStart{}))
 	n.state.put(assistantStateSID, sessionState{RuntimeAssistant: true, Cwd: filepath.Join(home, ".persona", "assistant")})
 

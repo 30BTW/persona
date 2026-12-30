@@ -20,6 +20,7 @@ func TestToolLoopIncrementalAndListPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{metas: map[string]quickMeta{}}
+	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	appendText := func(s string) {
 		t.Helper()
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
@@ -170,6 +171,7 @@ func TestToolLoopRetriesAfterReadFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := &Node{metas: map[string]quickMeta{}}
+			n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 			var records [4]string
 			for i := range records {
 				records[i] = fmt.Sprintf(`{"type":"assistant","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_use","id":"%d","name":"Read","input":{}}]}}`+"\n"+`{"type":"user","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_result","tool_use_id":"%d","content":"ok"}]}}`+"\n", i, i, i, i)
@@ -203,6 +205,7 @@ func TestToolLoopLargeResultsIncremental(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{metas: map[string]quickMeta{}}
+	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	for i := 0; i < 4; i++ {
 		at := fmt.Sprintf("2026-01-01T00:00:0%dZ", i)
 		call := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":%q,"name":"Read","input":{}}]}}`+"\n", at, fmt.Sprint(i))
@@ -232,6 +235,7 @@ func TestToolLoopLargeTailAndRewrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{metas: map[string]quickMeta{}}
+	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 		t.Fatalf("tail missed large results: %+v", got)
 	}
@@ -260,6 +264,7 @@ func TestToolLoopSkipsOverlongPartialLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{metas: map[string]quickMeta{}}
+	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("unexpected candidate: %+v", got)
 	}
@@ -289,6 +294,7 @@ func TestToolLoopLargeGapDoesNotReuseOldCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{metas: map[string]quickMeta{}}
+	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatal(err)

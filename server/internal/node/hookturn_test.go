@@ -164,6 +164,7 @@ func TestClaudeStatusFromHooks(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, hooks: newHookTurns()}
+			n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
 			if tc.turn != nil {
 				v := tc.turn
 				n.hooks.Agent(id, v.pid, v.start, now)

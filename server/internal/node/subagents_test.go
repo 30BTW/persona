@@ -98,7 +98,9 @@ func subagentTree(tb testing.TB) (*Node, string, string) {
 	if err := os.WriteFile(tp, []byte("{}\n"), 0o600); err != nil {
 		tb.Fatal(err)
 	}
-	return &Node{home: home}, parent, dir
+	n := &Node{home: home}
+	n.localTranscripts.Paths().Replace(map[string]string{parent: tp}, nil)
+	return n, parent, dir
 }
 
 // writeSubagent writes agent-<id>.jsonl, last touched age ago, and its meta.
@@ -417,6 +419,7 @@ func TestSubagentListsStepsLastToolAndContentTime(t *testing.T) {
 		t.Fatal("write subagent files")
 	}
 	n := &Node{home: home}
+	n.localTranscripts.Paths().Replace(map[string]string{parent: tp}, nil)
 	subs := n.subagents(parent)
 	if len(subs) != 1 {
 		t.Fatalf("listed %+v", subs)
@@ -692,6 +695,7 @@ func TestSubagentHandbackIsNoStep(t *testing.T) {
 		t.Fatal("write subagent files")
 	}
 	n := &Node{home: home}
+	n.localTranscripts.Paths().Replace(map[string]string{parent: tp}, nil)
 	subs := n.subagents(parent)
 	if len(subs) != 1 {
 		t.Fatalf("listed %+v", subs)

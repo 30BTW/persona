@@ -118,6 +118,7 @@ func TestAutomaticClaudeSendNowOwnsOneMessageAndRequiresAbsorptionReceipt(t *tes
 				}
 			}
 			n := &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": {Agent: "claude", PaneID: "orca:t1:l1"}}, nil), metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+			n.localTranscripts.Paths().Replace(map[string]string{"s1": path}, nil)
 			err := n.sendQueuedNowAt(t.Context(), "s1", "follow-up")
 			switch outcome {
 			case "confirmed":

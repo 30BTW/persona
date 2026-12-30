@@ -41,6 +41,7 @@ func TestUltracodeBusyUsesClaudeStatus(t *testing.T) {
 			}
 			n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, hooks: newHookTurns(),
 				panes: panes.SeededForTest(nil, map[string]host.Agent{id: {Agent: "claude", AgentStatus: tc.status, RawTitle: tc.title}}, nil)}
+			n.localTranscripts.Paths().Replace(map[string]string{id: path}, nil)
 			if tc.hookOpen {
 				now := time.Now()
 				old := now.Add(-time.Hour)

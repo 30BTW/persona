@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // session.items: with fold_work the latest page folds the agent's work (older callers still get all of it); a fold
@@ -39,6 +40,7 @@ func TestSessionItemsFoldWork(t *testing.T) {
 	const sid = "s1"
 	n := &Node{home: t.TempDir(),
 		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: &stateFile{Sessions: map[string]sessionState{}}}
+	n.localTranscripts.Files().Put(sid, transcript.NewFile(path))
 	call := func(params string) (res struct {
 		Items   []proto.Item `json:"items"`
 		More    bool         `json:"more"`
