@@ -24,6 +24,8 @@ type fakeStore struct {
 	observations     map[string][]db.TodoPRMergeObservation
 	proposals        map[string]db.TodoReconcileProposal
 	byID             map[string]string
+	onGetTodo        func() error
+	onListBlockers   func() error
 	blockerErr       error
 	observedErr      error
 	proposalErr      error
@@ -41,6 +43,14 @@ func newFakeStore(row db.TodoRow) *fakeStore {
 
 func (f *fakeStore) GetTodo(_ context.Context, id string) (*db.TodoRow, error) {
 	f.mu.Lock()
+	onGetTodo := f.onGetTodo
+	f.mu.Unlock()
+	if onGetTodo != nil {
+		if err := onGetTodo(); err != nil {
+			return nil, err
+		}
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	row, ok := f.todos[id]
 	if !ok {
@@ -51,6 +61,14 @@ func (f *fakeStore) GetTodo(_ context.Context, id string) (*db.TodoRow, error) {
 }
 
 func (f *fakeStore) ListTodoBlockersByTodo(_ context.Context, todoID string) ([]db.TodoBlockerRow, error) {
+	f.mu.Lock()
+	onListBlockers := f.onListBlockers
+	f.mu.Unlock()
+	if onListBlockers != nil {
+		if err := onListBlockers(); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]db.TodoBlockerRow(nil), f.blockers[todoID]...), f.blockerErr

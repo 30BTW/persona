@@ -187,22 +187,29 @@ func autoProtectionFromParts(row db.TodoRow, snapshot Snapshot, blockers []db.To
 	return protection
 }
 
-// autoProtection always returns a usable result. Snapshot/store failures deliberately become Protected=true so
-// the proposal remains available for owner review while auto-close is suppressed.
-func (r *Reconciler) autoProtection(ctx context.Context, row db.TodoRow) Protection {
+// autoProtectionChecked separates transient read/probe errors from definitive protection signals.
+// A nil snapshot probe is a static configuration rather than a transient error and fails closed.
+func (r *Reconciler) autoProtectionChecked(ctx context.Context, row db.TodoRow) (Protection, error) {
 	fail := Protection{Protected: true}
 	if r.snapshot == nil {
-		return fail
+		return fail, nil
 	}
 	snapshot, err := r.snapshot(ctx, row)
 	if err != nil {
-		return fail
+		return fail, err
 	}
 	blockers, err := r.store.ListTodoBlockersByTodo(ctx, row.ID)
 	if err != nil {
-		return fail
+		return fail, err
 	}
-	return autoProtectionFromParts(row, snapshot, blockers)
+	return autoProtectionFromParts(row, snapshot, blockers), nil
+}
+
+// autoProtection always returns a usable result. Snapshot/store failures deliberately become Protected=true so
+// the proposal remains available for owner review while auto-close is suppressed.
+func (r *Reconciler) autoProtection(ctx context.Context, row db.TodoRow) Protection {
+	protection, _ := r.autoProtectionChecked(ctx, row)
+	return protection
 }
 
 func permanentRecipientCode(code int) bool {

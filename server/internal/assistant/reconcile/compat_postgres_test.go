@@ -613,6 +613,11 @@ func TestPostgresCrashRecoveryAfterRecordAndCloseAcrossRestart(t *testing.T) {
 		if _, _, err := Dismiss(context.Background(), f.two, "todo_pg_crash_record", string(proposal.ID)); !errors.Is(err, ErrProposalConflict) {
 			t.Fatalf("dismiss after crash err=%v, want conflict", err)
 		}
+		// Refreshing the proposal list keeps the unsettled owner confirmation discoverable for retry.
+		listed, err := ListProposals(context.Background(), f.two, "todo_pg_crash_record")
+		if err != nil || len(listed) != 1 || listed[0].ID != proposal.ID || listed[0].State != db.TodoReconcileProposalConfirmed {
+			t.Fatalf("list after crash=%+v err=%v", listed, err)
+		}
 		// Restarted process (f.two): recovers close without calling record again.
 		got, changed, err := Confirm(context.Background(), f.two, "todo_pg_crash_record", string(proposal.ID),
 			func(context.Context, db.TodoDecisionRow) error {
@@ -628,6 +633,9 @@ func TestPostgresCrashRecoveryAfterRecordAndCloseAcrossRestart(t *testing.T) {
 		if err != nil || !changed || got.State != db.TodoReconcileProposalConfirmed || recordCalls.Load() != 1 || closeCalls.Load() != 2 || f.todo(t, "todo_pg_crash_record").DoneAt == nil {
 			t.Fatalf("restart recovery got=%+v changed=%v err=%v record=%d close=%d done=%v",
 				got, changed, err, recordCalls.Load(), closeCalls.Load(), f.todo(t, "todo_pg_crash_record").DoneAt)
+		}
+		if listed, err := ListProposals(context.Background(), f.two, "todo_pg_crash_record"); err != nil || len(listed) != 0 {
+			t.Fatalf("list after settlement=%+v err=%v", listed, err)
 		}
 		decisions, err := f.two.ListTodoDecisions(context.Background(), "todo_pg_crash_record", true)
 		if err != nil || len(decisions) != 1 {

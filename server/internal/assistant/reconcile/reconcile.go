@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,19 +250,28 @@ func autoCloseAllowed(row db.TodoRow, current *Proposal, protection Protection, 
 		(row.ReopenedAt == nil || row.ReopenedAt.Before(current.ObservedAt) && row.ReopenedAt.Before(current.CreatedAt))
 }
 
-func (r *Reconciler) autoCloseLive(ctx context.Context, current *Proposal) (*db.TodoRow, bool) {
+func (r *Reconciler) autoCloseLiveChecked(ctx context.Context, current *Proposal) (*db.TodoRow, bool, error) {
 	live, err := r.store.GetTodo(ctx, string(current.TodoID))
-	if err != nil || live == nil || live.DoneAt != nil || live.Kind == db.KindConcern {
-		return nil, false
+	if errors.Is(err, db.ErrTodoNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if live == nil || live.DoneAt != nil || live.Kind == db.KindConcern {
+		return nil, false, nil
 	}
 	if !actionableEvidence(current.Evidence, *live, r.now(), false) {
-		return nil, false
+		return nil, false, nil
 	}
-	protection := r.autoProtection(ctx, *live)
+	protection, err := r.autoProtectionChecked(ctx, *live)
+	if err != nil {
+		return nil, false, err
+	}
 	if !autoCloseAllowed(*live, current, protection, r.now()) {
-		return nil, false
+		return nil, false, nil
 	}
-	return live, true
+	return live, true, nil
 }
 
 func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Proposal, mode string, subSwitch bool, protection Protection) error {
@@ -323,8 +333,8 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 			return err
 		}
 		var ok bool
-		live, ok = r.autoCloseLive(ctx, current)
-		if !ok {
+		live, ok, err = r.autoCloseLiveChecked(ctx, current)
+		if err != nil || !ok {
 			return nil
 		}
 		pending := proposalSettlement{
@@ -354,7 +364,11 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 			return err
 		}
 		var ok bool
-		live, ok = r.autoCloseLive(ctx, current)
+		live, ok, err = r.autoCloseLiveChecked(ctx, current)
+		if err != nil {
+			// Preserve pending settlement on transient read/probe failures so later sweeps can retry.
+			return err
+		}
 		if !ok {
 			_, err = settleConfirmedProposal(ctx, r.store, stored, *current, settlement, now)
 			return err
@@ -362,7 +376,11 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 	}
 	_, err = r.close(ctx, live.ID, evidenceDoneReason(current.Evidence, now), current.ObservedAt, db.TodoProtectionGuard(func(ctx context.Context, tx pgx.Tx, row db.TodoRow) error {
 		if tx == nil {
-			if _, ok := r.autoCloseLive(ctx, current); !ok {
+			_, ok, err := r.autoCloseLiveChecked(ctx, current)
+			if err != nil {
+				return err
+			}
+			if !ok {
 				return errReconcileCloseSuppressed
 			}
 			return nil
@@ -388,23 +406,64 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 	return err
 }
 
-// ListProposals is the read-only detail projection source. Decided and dismissed rows never reappear as proposals.
+// ListProposals is the read-only detail projection source. Settled confirmations and dismissed rows never reappear;
+// unsettled owner-confirmed rows stay discoverable while the todo remains open in the same round so failed
+// confirmations can be retried after a refresh.
 func ListProposals(ctx context.Context, store Store, todoID string) ([]Proposal, error) {
 	if store == nil {
 		return []Proposal{}, nil
 	}
-	rows, err := store.ListTodoReconcileProposals(ctx, todoID, db.TodoReconcileProposalProposed)
+	proposedRows, err := store.ListTodoReconcileProposals(ctx, todoID, db.TodoReconcileProposalProposed)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Proposal, 0, len(rows))
-	for i := range rows {
-		p, err := proposalFromRow(&rows[i])
+	confirmedRows, err := store.ListTodoReconcileProposals(ctx, todoID, db.TodoReconcileProposalConfirmed)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Proposal, 0, len(proposedRows))
+	for i := range proposedRows {
+		p, err := proposalFromRow(&proposedRows[i])
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, *p)
 	}
+	type pendingOwnerProposal struct {
+		proposal   Proposal
+		settlement *proposalSettlement
+	}
+	var pendingOwner []pendingOwnerProposal
+	for i := range confirmedRows {
+		p, settlement, err := decodeStoredProposal(&confirmedRows[i])
+		if err != nil {
+			return nil, err
+		}
+		if settlement == nil || settlement.Actor != settlementActorOwner || isProposalSettled(confirmedRows[i].State, settlement) {
+			continue
+		}
+		pendingOwner = append(pendingOwner, pendingOwnerProposal{proposal: *p, settlement: settlement})
+	}
+	if len(pendingOwner) > 0 {
+		row, err := store.GetTodo(ctx, todoID)
+		if err != nil && !errors.Is(err, db.ErrTodoNotFound) {
+			return nil, err
+		}
+		if err == nil && row != nil && row.DoneAt == nil {
+			for _, item := range pendingOwner {
+				if reopenedAfterConfirm(row, item.proposal.DecidedAt, item.settlement) {
+					continue
+				}
+				out = append(out, item.proposal)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Proposal) int {
+		if cmp := a.CreatedAt.Compare(b.CreatedAt); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(string(a.ID), string(b.ID))
+	})
 	return out, nil
 }
 

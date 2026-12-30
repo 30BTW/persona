@@ -474,3 +474,287 @@ func TestReopenMatrixSameNewAndOldStillProposedRounds(t *testing.T) {
 		}
 	})
 }
+
+func TestAutoCloseRecoveryStaysPendingAfterTransientReadFailures(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	t.Run("transient snapshot error during recovery keeps pending until store recovers", func(t *testing.T) {
+		h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
+		h.closeErr = errors.New("interrupted auto close")
+		proposal, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1"))
+		if err == nil || proposal == nil {
+			t.Fatalf("initial auto-close proposal=%+v err=%v", proposal, err)
+		}
+		h.closeErr = nil
+
+		// Sweep 2: initial pre-lock probe succeeds, then post-lock recovery snapshot probe fails transiently.
+		var snapCalls int
+		h.reconciler.snapshot = func(context.Context, db.TodoRow) (Snapshot, error) {
+			snapCalls++
+			if snapCalls == 2 {
+				return Snapshot{}, errors.New("transient snapshot store timeout")
+			}
+			return Snapshot{}, nil
+		}
+		if _, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1")); err == nil {
+			t.Fatal("expected transient snapshot error during recovery")
+		}
+		if h.store.todos["todo_1"].DoneAt != nil || len(h.closes) != 1 {
+			t.Fatalf("unexpected close on transient snapshot error: done=%v closes=%d", h.store.todos["todo_1"].DoneAt, len(h.closes))
+		}
+		stored, err := h.store.TodoReconcileProposalByID(context.Background(), "todo_1", string(proposal.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, settlement, err := decodeStoredProposal(stored)
+		if err != nil || isProposalSettled(stored.State, settlement) {
+			t.Fatalf("transient snapshot failure settled proposal prematurely: state=%s settlement=%+v err=%v", stored.State, settlement, err)
+		}
+		// Dismissal remains rejected while settlement is pending.
+		if _, _, err := Dismiss(context.Background(), h.store, "todo_1", string(proposal.ID)); !errors.Is(err, ErrProposalConflict) {
+			t.Fatalf("dismiss err=%v, want conflict", err)
+		}
+
+		// Sweep 3: once snapshot reads succeed again, recovery closes the todo and settles.
+		h.reconciler.snapshot = func(context.Context, db.TodoRow) (Snapshot, error) { return Snapshot{}, nil }
+		if _, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1")); err != nil {
+			t.Fatalf("recovered sweep err=%v", err)
+		}
+		if h.store.todos["todo_1"].DoneAt == nil || len(h.closes) != 2 {
+			t.Fatalf("recovered sweep did not close todo: done=%v closes=%d", h.store.todos["todo_1"].DoneAt, len(h.closes))
+		}
+		stored, _ = h.store.TodoReconcileProposalByID(context.Background(), "todo_1", string(proposal.ID))
+		_, settlement, _ = decodeStoredProposal(stored)
+		if !isProposalSettled(stored.State, settlement) {
+			t.Fatalf("expected settled after successful recovery: settlement=%+v", settlement)
+		}
+	})
+
+	t.Run("transient blocker and todo read errors during recovery and closeGuard stay retryable", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			setup func(h *harness)
+			clear func(h *harness)
+		}{
+			{
+				name: "post-lock blocker read error",
+				setup: func(h *harness) {
+					var calls int
+					h.store.onListBlockers = func() error {
+						calls++
+						if calls == 2 {
+							return errors.New("transient blockers query failure")
+						}
+						return nil
+					}
+				},
+				clear: func(h *harness) { h.store.onListBlockers = nil },
+			},
+			{
+				name: "post-lock GetTodo error inside autoCloseLiveChecked",
+				setup: func(h *harness) {
+					var calls int
+					h.store.onGetTodo = func() error {
+						calls++
+						// Call 1: apply's GetTodo; Call 2: maybeAutoClose's initial GetTodo; Call 3: autoCloseLiveChecked.
+						if calls == 3 {
+							return errors.New("transient todo read failure")
+						}
+						return nil
+					}
+				},
+				clear: func(h *harness) { h.store.onGetTodo = nil },
+			},
+			{
+				name: "transient snapshot error inside nil-tx closeGuard",
+				setup: func(h *harness) {
+					var calls int
+					h.reconciler.snapshot = func(context.Context, db.TodoRow) (Snapshot, error) {
+						calls++
+						// Call 1: apply; Call 2: post-lock recovery; Call 3: inside closeGuard(tx=nil).
+						if calls == 3 {
+							return Snapshot{}, errors.New("transient closeGuard snapshot failure")
+						}
+						return Snapshot{}, nil
+					}
+				},
+				clear: func(h *harness) {
+					h.reconciler.snapshot = func(context.Context, db.TodoRow) (Snapshot, error) { return Snapshot{}, nil }
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
+				h.closeErr = errors.New("interrupted auto close")
+				proposal, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1"))
+				if err == nil || proposal == nil {
+					t.Fatalf("initial auto-close proposal=%+v err=%v", proposal, err)
+				}
+				h.closeErr = nil
+
+				tc.setup(h)
+				if _, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1")); err == nil {
+					t.Fatal("expected transient read failure error")
+				}
+				stored, _ := h.store.TodoReconcileProposalByID(context.Background(), "todo_1", string(proposal.ID))
+				_, settlement, _ := decodeStoredProposal(stored)
+				if isProposalSettled(stored.State, settlement) || h.store.todos["todo_1"].DoneAt != nil {
+					t.Fatalf("transient error settled or closed prematurely: settlement=%+v done=%v", settlement, h.store.todos["todo_1"].DoneAt)
+				}
+
+				tc.clear(h)
+				if _, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1")); err != nil {
+					t.Fatalf("recovery after transient failure cleared err=%v", err)
+				}
+				if h.store.todos["todo_1"].DoneAt == nil {
+					t.Fatal("expected todo closed once transient failure cleared")
+				}
+			})
+		}
+	})
+
+	t.Run("definitive dynamic protection during recovery settles without closing", func(t *testing.T) {
+		h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
+		h.closeErr = errors.New("interrupted auto close")
+		proposal, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1"))
+		if err == nil || proposal == nil {
+			t.Fatalf("initial auto-close proposal=%+v err=%v", proposal, err)
+		}
+		h.closeErr = nil
+
+		// Sweep 2: pre-lock check sees unprotected, post-lock check definitively detects an open child.
+		var snapCalls int
+		h.reconciler.snapshot = func(context.Context, db.TodoRow) (Snapshot, error) {
+			snapCalls++
+			if snapCalls >= 2 {
+				return Snapshot{OpenChildren: true}, nil
+			}
+			return Snapshot{}, nil
+		}
+		if _, err := h.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, h.attestation("todo_1")); err != nil {
+			t.Fatalf("definitive protection suppression err=%v", err)
+		}
+		stored, _ := h.store.TodoReconcileProposalByID(context.Background(), "todo_1", string(proposal.ID))
+		_, settlement, _ := decodeStoredProposal(stored)
+		if !isProposalSettled(stored.State, settlement) || h.store.todos["todo_1"].DoneAt != nil {
+			t.Fatalf("definitive suppression should settle without closing: settlement=%+v done=%v", settlement, h.store.todos["todo_1"].DoneAt)
+		}
+	})
+}
+
+func TestListProposalsExposesUnsettledOwnerConfirmationUntilSettledOrClosed(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	t.Run("failed record and failed close stay discoverable until retry settles", func(t *testing.T) {
+		for _, failStage := range []string{"record", "close"} {
+			t.Run(failStage, func(t *testing.T) {
+				h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
+				proposal, err := h.reconciler.ExternalAttestation(context.Background(), ModeRepair, false, h.attestation("todo_1"))
+				if err != nil || proposal == nil {
+					t.Fatalf("create proposal=%+v err=%v", proposal, err)
+				}
+				recordCalls, closeCalls := 0, 0
+				failRecord := failStage == "record"
+				failClose := failStage == "close"
+				record := func(context.Context, db.TodoDecisionRow) error {
+					recordCalls++
+					if failRecord {
+						return errors.New("record failed")
+					}
+					return nil
+				}
+				closeOwner := func(_ context.Context, todoID, reason string) error {
+					closeCalls++
+					if failClose {
+						return errors.New("close failed")
+					}
+					row := h.store.todos[todoID]
+					row.DoneAt, row.DoneReason = &now, reason
+					h.store.todos[todoID] = row
+					return nil
+				}
+				if _, _, err := Confirm(context.Background(), h.store, "todo_1", string(proposal.ID), record, closeOwner); err == nil {
+					t.Fatalf("expected %s failure", failStage)
+				}
+				// Client refresh via ListProposals rediscovers the unsettled owner confirmation.
+				listed, err := ListProposals(context.Background(), h.store, "todo_1")
+				if err != nil || len(listed) != 1 || listed[0].ID != proposal.ID || listed[0].State != db.TodoReconcileProposalConfirmed {
+					t.Fatalf("list after failed %s=%+v err=%v", failStage, listed, err)
+				}
+				// Dismiss remains blocked with conflict.
+				if _, _, err := Dismiss(context.Background(), h.store, "todo_1", string(proposal.ID)); !errors.Is(err, ErrProposalConflict) {
+					t.Fatalf("dismiss err=%v, want conflict", err)
+				}
+
+				failRecord, failClose = false, false
+				got, changed, err := Confirm(context.Background(), h.store, "todo_1", string(listed[0].ID), record, closeOwner)
+				if err != nil || !changed || got.State != db.TodoReconcileProposalConfirmed || h.store.todos["todo_1"].DoneAt == nil {
+					t.Fatalf("retry confirm got=%+v changed=%v err=%v done=%v", got, changed, err, h.store.todos["todo_1"].DoneAt)
+				}
+				if failStage == "close" && recordCalls != 1 {
+					t.Fatalf("close-stage retry repeated record: recordCalls=%d", recordCalls)
+				}
+				// Once settled, the proposal disappears from ListProposals.
+				listed, err = ListProposals(context.Background(), h.store, "todo_1")
+				if err != nil || len(listed) != 0 {
+					t.Fatalf("list after settlement=%+v err=%v", listed, err)
+				}
+			})
+		}
+	})
+
+	t.Run("hides unsettled owner confirmation once todo is already closed or reopened, and hides auto-pending and legacy confirmed rows", func(t *testing.T) {
+		// Case 1: failed only at final settled write (todo already closed).
+		h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
+		proposal, _ := h.reconciler.ExternalAttestation(context.Background(), ModeRepair, false, h.attestation("todo_1"))
+		h.store.onUpdatePayload = func(toPayload json.RawMessage) error {
+			if strings.Contains(string(toPayload), `"settled"`) {
+				return errors.New("final settle failed")
+			}
+			return nil
+		}
+		if _, _, err := Confirm(context.Background(), h.store, "todo_1", string(proposal.ID),
+			func(context.Context, db.TodoDecisionRow) error { return nil },
+			func(_ context.Context, todoID, reason string) error {
+				row := h.store.todos[todoID]
+				row.DoneAt, row.DoneReason = &now, reason
+				h.store.todos[todoID] = row
+				return nil
+			}); err == nil {
+			t.Fatal("expected final settle error")
+		}
+		if listed, err := ListProposals(context.Background(), h.store, "todo_1"); err != nil || len(listed) != 0 {
+			t.Fatalf("closed todo should hide unsettled confirmation: %+v err=%v", listed, err)
+		}
+
+		// Case 2: todo reopened after failed owner confirm before settlement.
+		reopened := now.Add(time.Minute)
+		row := h.store.todos["todo_1"]
+		row.DoneAt, row.ReopenedAt = nil, &reopened
+		h.store.todos["todo_1"] = row
+		if listed, err := ListProposals(context.Background(), h.store, "todo_1"); err != nil || len(listed) != 0 {
+			t.Fatalf("reopened todo should hide prior-round unsettled confirmation: %+v err=%v", listed, err)
+		}
+
+		// Case 3: unsettled auto-close confirmation is retried by sweeps, not shown in owner ListProposals.
+		hAuto := newHarness(db.TodoRow{ID: "todo_2", CreatedAt: now.Add(-2 * time.Hour)}, now)
+		hAuto.closeErr = errors.New("interrupted auto close")
+		if _, err := hAuto.reconciler.ExternalAttestation(context.Background(), ModeAuto, true, hAuto.attestation("todo_2")); err == nil {
+			t.Fatal("expected auto-close error")
+		}
+		if listed, err := ListProposals(context.Background(), hAuto.store, "todo_2"); err != nil || len(listed) != 0 {
+			t.Fatalf("auto-pending confirmation should not appear in ListProposals: %+v err=%v", listed, err)
+		}
+
+		// Case 4: legacy confirmed row without _settlement is treated as settled and hidden.
+		hLegacy := newHarness(db.TodoRow{ID: "todo_3", CreatedAt: now.Add(-2 * time.Hour)}, now)
+		legacy, _ := hLegacy.reconciler.ExternalAttestation(context.Background(), ModeRepair, false, hLegacy.attestation("todo_3"))
+		if _, _, err := hLegacy.store.DecideTodoReconcileProposal(context.Background(), "todo_3", string(legacy.ID),
+			db.TodoReconcileProposalProposed, db.TodoReconcileProposalConfirmed, now); err != nil {
+			t.Fatal(err)
+		}
+		if listed, err := ListProposals(context.Background(), hLegacy.store, "todo_3"); err != nil || len(listed) != 0 {
+			t.Fatalf("legacy confirmed row should stay hidden: %+v err=%v", listed, err)
+		}
+	})
+}
