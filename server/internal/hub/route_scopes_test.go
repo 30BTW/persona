@@ -179,22 +179,3 @@ func TestApprovalExplanationRequiresFullCredentials(t *testing.T) {
 		t.Fatalf("owner-only routes must require full credentials: approval scope %q, tension scope %q", scope, extwire.RouteScopes[tensionPattern])
 	}
 }
-
-func TestAnnualReviewRequiresFullCredentials(t *testing.T) {
-	patterns := routePatterns(t)
-	for _, pattern := range []string{
-		devicewire.UsageAnnualReviewRoute,
-		devicewire.UsageAnnualReviewSeenRoute,
-	} {
-		if !slices.Contains(patterns, pattern) {
-			t.Fatalf("missing annual review route: %s", pattern)
-		}
-		if scope := extwire.RouteScopes[pattern]; scope != "" {
-			t.Fatalf("annual review route %s must not grant extension scope %q", pattern, scope)
-		}
-	}
-	if allowed(principal{Role: roleAnswer}, "GET", "/api/v1/usage/annual-review") ||
-		allowed(principal{Role: roleAnswer}, "PUT", "/api/v1/usage/annual-review/seen") {
-		t.Fatal("answer-only role must not access annual review routes")
-	}
-}

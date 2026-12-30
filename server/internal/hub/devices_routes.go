@@ -37,22 +37,14 @@ func (h *Hub) forwardAwaited(w http.ResponseWriter, r *http.Request, by ownerOf)
 }
 
 // metricsRoutesRelayed relays the monitoring's routes (devicewire.MetricsRoutes: the machines' samples, their history,
-// the token usage) to the manager, which keeps them. Mutating annual-review seen state requires one of the user's own
-// signed-in devices (userDeviceWrite), matching usageRoutesRelayed's write gate.
+// the token usage) to the manager, which keeps them.
 func (h *Hub) metricsRoutesRelayed(api *http.ServeMux) {
 	for _, pattern := range devicewire.MetricsRoutes {
 		by := h.byRequest
 		if strings.Contains(pattern, "/machines/{id}/") {
 			by = h.byMachine
 		}
-		writeProtected := pattern == devicewire.UsageAnnualReviewSeenRoute
-		api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			if writeProtected && !userDeviceWrite(principalOf(r.Context())) {
-				writeErrCode(w, http.StatusForbidden, "forbidden", i18n.Err("hub-devices_routes.usage_annual_review_write"))
-				return
-			}
-			h.forwardAwaited(w, r, by)
-		})
+		api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { h.forwardAwaited(w, r, by) })
 	}
 }
 
@@ -62,7 +54,7 @@ func (h *Hub) metricsRoutesRelayed(api *http.ServeMux) {
 // (userDeviceWrite): the details name accounts, and a refresh runs collectors on the computers.
 func (h *Hub) usageRoutesRelayed(api *http.ServeMux) {
 	for _, pattern := range devicewire.UsageRoutes {
-		private := pattern == devicewire.UsageDetailsRoute || pattern == devicewire.UsageRefreshRoute
+		private := devicewire.UsageRouteRequiresDeviceWrite(pattern)
 		api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if private && !userDeviceWrite(principalOf(r.Context())) {
 				writeErrCode(w, http.StatusForbidden, "forbidden", i18n.Err("hub-devices_routes.usage_private"))

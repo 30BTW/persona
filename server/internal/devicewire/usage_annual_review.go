@@ -13,7 +13,13 @@ const (
 )
 
 func init() {
-	MetricsRoutes = append(MetricsRoutes, UsageAnnualReviewRoute, UsageAnnualReviewSeenRoute)
+	UsageRoutes = append(UsageRoutes, UsageAnnualReviewRoute, UsageAnnualReviewSeenRoute)
+}
+
+// UsageRouteRequiresDeviceWrite reports whether a pattern in UsageRoutes requires one of the user's own signed-in
+// devices (userDeviceWrite) instead of the hub's master token, a pairing code, or a read-only/answer-only device.
+func UsageRouteRequiresDeviceWrite(pattern string) bool {
+	return pattern == UsageDetailsRoute || pattern == UsageRefreshRoute || pattern == UsageAnnualReviewSeenRoute
 }
 
 // AnnualReviewTokens are the token totals of one annual review bucket (a day, month, agent, machine, model or

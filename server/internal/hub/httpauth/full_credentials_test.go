@@ -202,4 +202,10 @@ func TestAnnualReviewRequiresFullCredentials(t *testing.T) {
 			t.Errorf("annual review route %s grants extension scope %s", pattern, scope)
 		}
 	}
+	if !devicewire.UsageRouteRequiresDeviceWrite(devicewire.UsageAnnualReviewSeenRoute) ||
+		!devicewire.UsageRouteRequiresDeviceWrite(devicewire.UsageDetailsRoute) ||
+		!devicewire.UsageRouteRequiresDeviceWrite(devicewire.UsageRefreshRoute) ||
+		devicewire.UsageRouteRequiresDeviceWrite(devicewire.UsageAnnualReviewRoute) {
+		t.Errorf("unexpected UsageRouteRequiresDeviceWrite classification")
+	}
 }

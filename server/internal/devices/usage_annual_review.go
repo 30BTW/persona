@@ -335,7 +335,7 @@ func (d *Devices) usageAnnualReviewRoutes(mux *http.ServeMux) {
 		switch r.Header.Get(assistantwire.RoleHeader) {
 		case "", "full":
 		default:
-			writeErr(w, http.StatusForbidden, i18n.Err("hub-devices_routes.usage_annual_review_write"))
+			writeErr(w, http.StatusForbidden, i18n.Err("hub-devices_routes.usage_private"))
 			return
 		}
 		req, err := decodeAnnualReviewSeenRequest(w, r)
