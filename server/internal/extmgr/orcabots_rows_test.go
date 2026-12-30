@@ -17,7 +17,8 @@ import (
 func twoBots() proto.OrcaBotRoster {
 	return proto.OrcaBotRoster{Running: true, Bots: []proto.OrcaBot{
 		{BotID: "bot-1", Name: "Helper", Agent: "claude", HomeSessionID: "chat-home", SessionID: "persona-1", LastActiveMs: 1000,
-			Folder: "/home/example/.orca/bots/helper", NeedsYou: 1, Open: 2, State: proto.OrcaBotStateIdle, LastSaid: "The fix is ready.", Ask: "Merge it?"},
+			Folder: "/home/example/.orca/bots/helper", NeedsYou: 1, Open: 2, State: proto.OrcaBotStateIdle, LastSaid: "The fix is ready.", Ask: "Merge it?",
+			Waiting: []proto.OrcaBotWaiting{{ID: "i1/e1", SessionID: "persona-3", ChatTitle: "Release notes", Ask: "Merge it?"}}},
 		{BotID: "bot-2", Name: "Nightly", Agent: "codex", HomeSessionID: "chat-nightly", SessionID: "persona-2", LastActiveMs: 2000,
 			Folder: "/home/example/.orca/bots/nightly", State: proto.OrcaBotStateWorking, LastSaid: "Looking."}}}
 }
@@ -61,6 +62,14 @@ func toldOf(h *Manager, seen *int) []string {
 	return ids
 }
 
+// wantTold fails unless the apps were told of these ids alone since the last call.
+func wantTold(t *testing.T, h *Manager, seen *int, what string, want ...string) {
+	t.Helper()
+	if ids := toldOf(h, seen); !slices.Equal(ids, want) {
+		t.Fatalf("%s: told of %v, want %v", what, ids, want)
+	}
+}
+
 // The list, a session and the paged list carry each bot as its computer's roster last had it, and ask no computer: with
 // two bots a list used to cost a call for each.
 func TestOrcaBotRowsComeFromTheRoster(t *testing.T) {
@@ -79,7 +88,8 @@ func TestOrcaBotRowsComeFromTheRoster(t *testing.T) {
 			t.Fatalf("%s: %v", path, rows)
 		}
 		want := map[string]any{"botId": "bot-1", "machineId": "machine-b", "machineName": "Machine B", "sessionId": "persona-1", "agent": "claude",
-			"status": "needs_you", "needsYou": 1.0, "openItems": 2.0, "ask": "Merge it?"}
+			"status": "needs_you", "needsYou": 1.0, "openItems": 2.0, "ask": "Merge it?",
+			"waiting": []any{map[string]any{"id": "i1/e1", "sessionId": "persona-3", "ask": "Merge it?"}}} // no title policy: no chatTitle
 		got, _ := helper["bot"].(map[string]any)
 		if a, b := string(mustJSON(got)), string(mustJSON(want)); a != b || helper["previewText"] != "The fix is ready." || helper["canSend"] != true {
 			t.Errorf("%s: bot %s, want %s (row %v)", path, a, b, helper)
@@ -119,18 +129,14 @@ func TestOrcaBotsTellOnlyWhatChanged(t *testing.T) {
 	h.discoverOrcaBots(t.Context())
 	h.agents.PollOnce(t.Context())
 	h.agents.PollOnce(t.Context())
-	if ids := toldOf(h, &seen); len(ids) != 0 {
-		t.Fatalf("nothing changed, told of %v", ids)
-	}
+	wantTold(t, h, &seen, "nothing changed")
 	peer.set(func(p *orcaBotsPeer) {
 		b := &p.roster.Bots[1]
 		b.State, b.LastSaid, b.LastActiveMs = proto.OrcaBotStateIdle, "Nothing broke.", 3000
 	})
 	h.discoverOrcaBots(t.Context())
 	h.agents.PollOnce(t.Context())
-	if ids := toldOf(h, &seen); !slices.Equal(ids, []string{botSource("bot-2", "Nightly") + ":endpoint"}) {
-		t.Fatalf("told of %v, want the bot that came to rest", ids)
-	}
+	wantTold(t, h, &seen, "one bot came to rest", botSource("bot-2", "Nightly")+":endpoint")
 	list, err := h.agents.Sessions(t.Context(), botSource("bot-2", "Nightly"), "")
 	if err != nil || len(list) != 1 || list[0].Bot.Status != proto.BotIdle || list[0].PreviewText != "Nothing broke." || list[0].RankTimeMs != 3000 {
 		t.Fatalf("after its turn: %+v %v", list, err)
@@ -144,16 +150,11 @@ func TestOrcaBotsTellOnlyWhatChanged(t *testing.T) {
 		slices.Reverse(p.roster.Bots)
 	})
 	h.discoverOrcaBots(t.Context())
-	if ids := toldOf(h, &seen); len(ids) != 0 {
-		t.Fatalf("no row says anything else, told of %v", ids)
-	}
+	wantTold(t, h, &seen, "no row says anything else")
 	h.machineByID("machine-b").listed.Store(&MachineConfig{ID: "machine-b", Name: "Studio"})
 	h.discoverOrcaBots(t.Context())
-	both := []string{botSource("bot-1", "Helper") + ":endpoint", botSource("bot-2", "Nightly") + ":endpoint"}
-	slices.Sort(both)
-	if ids := toldOf(h, &seen); !slices.Equal(ids, both) {
-		t.Fatalf("the computer has another name: told of %v, want %v", ids, both)
-	}
+	both := slices.Sorted(slices.Values([]string{botSource("bot-1", "Helper") + ":endpoint", botSource("bot-2", "Nightly") + ":endpoint"}))
+	wantTold(t, h, &seen, "the computer has another name", both...)
 }
 
 // A computer that goes offline keeps its bots, which say they cannot be reached, and are read again as soon as it is
@@ -161,22 +162,25 @@ func TestOrcaBotsTellOnlyWhatChanged(t *testing.T) {
 func TestOrcaBotsOfAComputerThatGoesOffline(t *testing.T) {
 	h, peer := orcaBotsManager(t, true)
 	peer.set(func(p *orcaBotsPeer) { p.roster = twoBots() })
+	seen, kept := 0, false
+	h.opts.KeepsChatTitle = func(machine, session, folder string) bool { return kept || folder != "/home/example/.orca/bots/helper" }
 	h.initAgents()
 	h.discoverOrcaBots(t.Context())
-	seen := 0
 	toldOf(h, &seen)
 	m := h.machineByID("machine-b")
 	online := func(on bool) { m.mu.Lock(); m.online = on; m.mu.Unlock() }
-	both := []string{botSource("bot-1", "Helper") + ":endpoint", botSource("bot-2", "Nightly") + ":endpoint"}
-	slices.Sort(both)
+	both := slices.Sorted(slices.Values([]string{botSource("bot-1", "Helper") + ":endpoint", botSource("bot-2", "Nightly") + ":endpoint"}))
 	statuses := func() map[string]proto.BotStatus {
 		list, err := h.agents.Sessions(t.Context(), "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
 		out := map[string]proto.BotStatus{}
 		for _, s := range list {
 			out[s.Title] = s.Bot.Status
+			if len(s.Bot.Waiting) > 0 && (s.Bot.Waiting[0].ChatTitle == "") != kept {
+				t.Errorf("kept back: %t, and it waits in %+v", kept, s.Bot.Waiting[0])
+			}
+		}
+		if err != nil || len(out) != 2 {
+			t.Fatal(out, err)
 		}
 		return out
 	}
@@ -199,16 +203,12 @@ func TestOrcaBotsOfAComputerThatGoesOffline(t *testing.T) {
 	}
 	online(true)
 	read()
-	if ids := toldOf(h, &seen); len(ids) != 0 {
-		t.Fatalf("back before anybody noticed: told of %v", ids)
-	}
+	wantTold(t, h, &seen, "back before anybody noticed")
 
 	online(false)
 	h.discoverOrcaBots(t.Context())
-	if ids := toldOf(h, &seen); !slices.Equal(ids, both) {
-		t.Fatalf("offline: told of %v", ids)
-	}
-	if got := statuses(); len(got) != 2 || got["Helper"] != proto.BotUnavailable || got["Nightly"] != proto.BotUnavailable {
+	wantTold(t, h, &seen, "offline", both...)
+	if got := statuses(); got["Helper"] != proto.BotUnavailable || got["Nightly"] != proto.BotUnavailable {
 		t.Fatalf("offline: %v", got)
 	}
 	for _, st := range h.agents.Statuses(t.Context()) { // an error would have the apps say that a bot cannot be listed
@@ -217,18 +217,18 @@ func TestOrcaBotsOfAComputerThatGoesOffline(t *testing.T) {
 		}
 	}
 	h.discoverOrcaBots(t.Context())
-	if ids := toldOf(h, &seen); len(ids) != 0 {
-		t.Fatalf("still offline: told of %v", ids)
-	}
+	wantTold(t, h, &seen, "still offline")
+	kept = true // the title policy changes meanwhile (#50636)
+	h.NodeEvent("machine-b", proto.EventOrcaBotsChanged, nil)
+	wantTold(t, h, &seen, "another title policy while offline", botSource("bot-1", "Helper")+":endpoint")
+	statuses()
 
 	online(true)
 	read()
 	if got := statuses(); got["Helper"] != proto.BotNeedsYou || got["Nightly"] != proto.BotWorking {
 		t.Fatalf("back online: %v", got)
 	}
-	if ids := toldOf(h, &seen); !slices.Equal(ids, both) {
-		t.Fatalf("back online: told of %v", ids)
-	}
+	wantTold(t, h, &seen, "back online", both...)
 }
 
 // A node that says its bots changed has them read at once, not at the next look. Any other event is still left to the hub.

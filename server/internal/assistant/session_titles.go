@@ -275,6 +275,19 @@ func (s *Service) resolveInteractionLinkTitle(ix proto.Interaction, allowNonTask
 	return "", ""
 }
 
+// TitlePolicy decides from memory whether the title of session sid on machine is kept back from cards and lists about it: a Just me turn runs, its
+// directory is hidden, or it is in a space that is kept back. cwd is where the asker says it runs. known: an explicit cwd or space, the asker's or the
+// live node session's, let the space policy be verified. sess is that session, the zero one without hasSess.
+func (s *Service) TitlePolicy(machine, sid, cwd string) (sess proto.Session, hasSess, known, kept bool) {
+	if sess, hasSess = s.lookupNodeSession(machine, sid); !hasSess {
+		sess = proto.Session{}
+	}
+	space := runSpace(sess)
+	kept = s.meetingHooks().JustMeNow(machine, sid) || sess.HiddenByDirectory() || s.cachedHiddenByDirectory(machine, sess, hasSess, cwd) ||
+		s.cachedSpaceBlocked(identity.SpaceAt(cwd)) || s.cachedSpaceBlocked(space)
+	return sess, hasSess, cwd != "" || sess.Cwd != "" || space != "", kept
+}
+
 // resolveInteractionSessionTitleCached is the pure in-memory hot-path resolver used by withTask:
 // zero DB, zero hub RPC, zero map cloning, nil-hub safe, and fail-closed when space or main identity cannot be verified.
 func (s *Service) resolveInteractionSessionTitleCached(ix proto.Interaction) proto.Interaction {
@@ -290,25 +303,10 @@ func (s *Service) resolveInteractionSessionTitleCached(ix proto.Interaction) pro
 		return ix
 	}
 	ix = ix.WithOwnTitle(ix.SessionTitle) // it names nothing, until it is given a to-do's
-	if ix.Private || s.meetingHooks().JustMeNow(ix.MachineID, ix.SessionID) {
+	sess, hasSess, localSpaceKnown, kept := s.TitlePolicy(ix.MachineID, ix.SessionID, ix.Cwd)
+	if ix.Private || kept {
 		return ix
 	}
-	sess, hasSess := s.lookupNodeSession(ix.MachineID, ix.SessionID)
-	if (hasSess && sess.HiddenByDirectory()) || s.cachedHiddenByDirectory(ix.MachineID, sess, hasSess, ix.Cwd) {
-		return ix
-	}
-	if ix.Cwd != "" && s.cachedSpaceBlocked(identity.SpaceAt(ix.Cwd)) {
-		return ix
-	}
-	sessSpace := ""
-	if hasSess {
-		sessSpace = runSpace(sess)
-		if s.cachedSpaceBlocked(sessSpace) {
-			return ix
-		}
-	}
-	// Require explicit cwd or space on the interaction or live node session to verify space policy in-memory.
-	localSpaceKnown := ix.Cwd != "" || (hasSess && (sess.Cwd != "" || sessSpace != ""))
 	cfg, hasCfg := s.cachedSettingsRead()
 	isMain := cfg.Main != "" && ix.SessionID == cfg.Main
 	mainChecked := hasCfg || (hasSess && !s.interactionSessionIsAssistant(ix.MachineID, sess))

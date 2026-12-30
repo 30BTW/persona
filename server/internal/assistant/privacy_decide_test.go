@@ -70,7 +70,7 @@ func TestPrivacyDecideSpaceTimeoutAndCustodyBoundary(t *testing.T) {
 	checks.CheckHandoffsAndRelays(t, ctx, withOutwardReader(ctx))
 	stale := callerSpaceSnapshot{machine: "qa-machine", session: "qa-health-1", known: true, row: proto.Session{Space: "qa-plain"}}
 	checks.CheckStaleSource(t, context.WithValue(ctx, callerSpaceSnapshotKey{}, stale))
-	checks.CheckPrivate(t, ctx, func(testing.TB) { startRecording(s) }, s.meetingHooks().JustMeSent, s.meetingHooks().JustMeStarted, s.meetingHooks().JustMeNow)
+	checks.CheckPrivate(t, ctx, func(testing.TB) { startRecording(s) }, s.meetingHooks().JustMeSent, s.meetingHooks().JustMeStarted, s.meetingHooks().JustMeNow, func(m, id string) bool { _, _, _, kept := s.TitlePolicy(m, id, ""); return kept })
 	checks.CheckInternalTaskWrites(t, ctx, withOutwardReader(ctx), func(id, origin, sup, sp, agM, agS string) {
 		putTodo(s, Todo{ID: id, Title: "Protected task", Origin: origin, Supervision: map[bool]*Supervision{true: {Supervisor: sup}}[sup != ""], Spaces: map[bool][]TodoSpace{true: {{MachineID: "qa-machine", Space: sp}}}[sp != ""], Agents: map[bool][]TodoAgent{true: {{MachineID: agM, SessionID: agS}}}[agS != ""]})
 	})

@@ -363,3 +363,40 @@ func TestBotCardEndsAsTheTitlePolicyHasIt(t *testing.T) {
 		})
 	}
 }
+
+// The policy that a bot's row asks about the names of the chats that wait (#50636) is the one its cards go by: in every state
+// of the chat it keeps the title back exactly where the card has none.
+func TestTitlePolicyIsTheOneOfTheCards(t *testing.T) {
+	states := map[string]func(b *botChat, row *proto.Session){
+		"shown": func(*botChat, *proto.Session) {},
+		"another folder's": func(b *botChat, _ *proto.Session) {
+			b.rules = []proto.HiddenAgentDir{{Pattern: "/home/u/notes", Enabled: true}}
+		},
+		"a rule that is off": func(b *botChat, _ *proto.Session) { b.rules = []proto.HiddenAgentDir{{Pattern: "/home/u/bots"}} },
+	}
+	for name, keep := range kept {
+		if name != "private" { // that is of the card, not of the chat
+			states[name] = func(b *botChat, row *proto.Session) { keep(b, row, &proto.Interaction{}) }
+		}
+	}
+	for name, set := range states {
+		b := &botChat{row: botRow("Synthetic", "Helper", false, false)}
+		set(b, &b.row)
+		m := manageBotChat(t, b)
+		_, withdraw := m.ask(t, proto.Interaction{})
+		m.svc.FleetUp(t.Context())
+		m.until(t, "the inventory", func() bool { return m.listed > 0 })
+		_, listed, known, withheld := m.svc.TitlePolicy("computer", "chat", "")
+		b.mu.Lock()
+		titled := b.sent[len(b.sent)-1] != ""
+		b.mu.Unlock()
+		if !listed || titled != (known && !withheld) || titled != (kept[name] == nil) {
+			t.Errorf("%s: the card is titled %t, the policy knows %t and keeps back %t", name, titled, known, withheld)
+		}
+		// A chat no list has is judged by the bot's folder, and one on a computer nobody knows as well.
+		if _, listed, known, withheld := m.svc.TitlePolicy("computer", "gone", botCwd); listed || !known || withheld != (b.cold || slices.Equal(b.rules, hideBots)) {
+			t.Errorf("%s, not listed: known %t, kept back %t", name, known, withheld)
+		}
+		withdraw()
+	}
+}

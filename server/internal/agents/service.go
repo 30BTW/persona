@@ -557,6 +557,13 @@ func (s *Service) Outbox(ctx context.Context, id string, limit int) []OutboxEntr
 // their cache and tell the apps. No keys means "something changed": only the list is dropped.
 func (s *Service) Updated(source string, keys []string) { s.report(source, keys, 0, nil) }
 
+// UpdatedBots is Updated for the rows of these bots' sources.
+func (s *Service) UpdatedBots(sources []string) {
+	for _, source := range sources {
+		s.Updated(source, []string{BotSessionKey})
+	}
+}
+
 // report drops what changed of source from the cache and tells the apps. The poll passes the list it found the
 // change in (asked at gen), which stays cached (cache.putChanged).
 func (s *Service) report(source string, keys []string, gen int, list []Session) {

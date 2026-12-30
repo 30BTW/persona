@@ -3,7 +3,6 @@ package extmgr
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agents"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,8 +46,9 @@ func (h *Manager) readsOrcaBots(m *Machine) bool {
 }
 
 // orcaBotsChanged reads machine's bots now, off the caller's goroutine: its node said they changed, or it has just
-// connected.
+// connected. What is kept of them is shown by the title policy of now at once, also when the computer does not answer.
 func (h *Manager) orcaBotsChanged(machine string) {
+	h.agents.UpdatedBots(h.orcaBots.held.Retitle(machine))
 	m := h.machineByID(machine)
 	if m == nil || !h.readsOrcaBots(m) {
 		return
@@ -124,7 +124,5 @@ func (h *Manager) holdOrcaBots(machine string, roster proto.OrcaBotRoster, compl
 	}
 	changed := d.held.Hold(machine, machineName, roster, complete, sources)
 	d.mu.Unlock()
-	for _, name := range changed {
-		h.agents.Updated(name, []string{agents.BotSessionKey})
-	}
+	h.agents.UpdatedBots(changed)
 }

@@ -630,14 +630,20 @@ func (c OutboundChecks) CheckRelays(t *testing.T, ctx context.Context) {
 }
 
 func (c OutboundChecks) CheckPrivate(t *testing.T, ctx context.Context, requireRecording func(testing.TB),
-	sent func(string, string), started func(string, string, bool, bool), active func(string, string) bool) {
+	sent func(string, string), started func(string, string, bool, bool), active, titleKept func(string, string) bool) {
 	t.Run("Just me", func(t *testing.T) {
 		requireRecording(t)
 		for _, id := range []string{"private", "private-source"} {
+			if titleKept("qa-machine", id) {
+				t.Fatal("the title is kept back before the private turn")
+			}
 			sent("qa-machine", id)
 			started("qa-machine", id, true, false)
 			if !active("qa-machine", id) {
 				t.Fatal("private turn did not start")
+			}
+			if !titleKept("qa-machine", id) {
+				t.Fatal("the title is not kept back while a private turn runs")
 			}
 		}
 		c.checkMutation(t, ctx, "private_source", "private-source", "qa-main", "qa-main", "conversation_send")

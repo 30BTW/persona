@@ -111,6 +111,8 @@ type Options struct {
 	Build      update.Build
 	Hub        Host
 	Devices    Devices
+	// KeepsChatTitle is the title policy for the Orca bots' chats (agents.HeldBots); nil keeps every title back.
+	KeepsChatTitle agents.KeepsChatTitle
 	// ManagerID is the manager's id ("" is the built-in one's, the assistant).
 	ManagerID string
 	// HubURL and HubClient are how the manager reaches the hub (its manager.json's hub, and the client that pins the

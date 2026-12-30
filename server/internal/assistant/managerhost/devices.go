@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type nodeExtensions interface {
@@ -79,6 +80,16 @@ func (peers *Peers) devices(opts devices.Options) devices.Options {
 			return current.NodeEvent(machine, event, params)
 		}
 		return false
+	}
+	rulesChanged := opts.HiddenAgentDirsChanged
+	opts.HiddenAgentDirsChanged = func(machine string) {
+		if rulesChanged != nil {
+			rulesChanged(machine)
+		}
+		if current := peers.ready(); current != nil { // the bots' rows go by the same rules as the cards of their chats
+			defer peers.contain()
+			current.NodeEvent(machine, proto.EventOrcaBotsChanged, nil)
+		}
 	}
 	opts.UsageExtension = func(ctx context.Context, id, launcher string) (result json.RawMessage, err error) {
 		err = errUnavailable
