@@ -318,7 +318,7 @@ func TestSessionsHistoryLeavesARuntimeSessionInABlockedFolderOut(t *testing.T) {
 	waitFor(t, "ready", func() bool { return len(n.runtimes.ready()) == 1 })
 	testSetBlockedAgent(n, []string{"/work/bot/*"})
 	n.mu.Lock()
-	n.kept = map[string]bool{"held": true}
+	n.listPolicy.ReplaceKeep(map[string]bool{"held": true})
 	n.mu.Unlock()
 
 	since := now.Add(-24 * time.Hour).Format(time.RFC3339Nano)

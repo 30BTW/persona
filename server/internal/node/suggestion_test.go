@@ -52,14 +52,14 @@ func TestSuggestionAfterATurn(t *testing.T) {
 	if b, _ := os.ReadFile(reads); len(b) != 2 { // found on the first read: no more
 		t.Fatalf("read the screen %d times", len(b)/2)
 	}
-	n.suggests.Drop("s1")
+	n.listPolicy.Suggestions().Drop("s1")
 	if s := got(); s != "" {
 		t.Fatalf("after a send: %q", s)
 	}
 	if s := n.noteStatus("s1", "w1:p1", proto.StatusWorking); s != "" {
 		t.Fatalf("working: %q", s)
 	}
-	n.suggests.Set("s2", "Run the tests", nil)
+	n.listPolicy.Suggestions().Set("s2", "Run the tests", nil)
 	for route, want := range map[string]string{codexdaemon.RouteTerminal: "", codexdaemon.RouteAppServer: "Run the tests"} {
 		r := &listedPane{listedPanes: &listedPanes{n: n}, id: "s2", a: host.Agent{Agent: "codex", PaneID: "w1:p2"}, s: proto.Session{Status: proto.StatusDone, CodexRoute: route}}
 		if n.cli("codex").live(r).settled(); r.s.Suggestion != want {
@@ -91,7 +91,7 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		n.mu.Unlock()
 		n.state.put(gid, sessionState{Launcher: "claude", Cwd: guest.StartedWith().Cwd, OriginKnown: true})
 		feed := func(line string) { n.readAssistant(p, strings.NewReader(line+"\n")) }
-		sug := func() string { return n.suggests.Text(id) }
+		sug := func() string { return n.listPolicy.Suggestions().Text(id) }
 		feed(`{"type":"prompt_suggestion","suggestion":"Run the unit tests","session_id":"as-claude-1"}`)
 		if got := sug(); got != "" {
 			t.Fatalf("unwatched kept %q", got)
@@ -133,14 +133,14 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		n.watches[gid] = &watch{cancel: func() {}}
 		n.mu.Unlock()
 		n.readAssistant(guest, strings.NewReader(`{"type":"prompt_suggestion","suggestion":"Guest","session_id":"as-claude-guest"}`+"\n"))
-		if got := n.suggests.Text(gid); got != "" {
+		if got := n.listPolicy.Suggestions().Text(gid); got != "" {
 			t.Fatalf("guest kept %q", got)
 		}
 		feed(`{"type":"prompt_suggestion","suggestion":"Ship it","session_id":"as-claude-1"}`)
 		if got := sug(); got != "Ship it" {
 			t.Fatalf("before disable = %q", got)
 		}
-		n.suggests.SetEnabled(false, n)
+		n.listPolicy.Suggestions().SetEnabled(false, n)
 		if got := sug(); got != "" {
 			t.Fatalf("after disable = %q", got)
 		}
@@ -173,9 +173,9 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		f.results["thread/sample"] = map[string]any{"sourceTurnId": "turn-1", "responseId": "resp-1", "text": "Run go test next"}
 		f.mu.Unlock()
 		completed(n, c, "turn-1")
-		waitFor(t, "codex assistant native suggestion", func() bool { return n.suggests.Text(testThread) == "Run go test next" })
+		waitFor(t, "codex assistant native suggestion", func() bool { return n.listPolicy.Suggestions().Text(testThread) == "Run go test next" })
 		n.codexNotified(c, "turn/started", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-2","status":"inProgress"}}`))
-		if got := n.suggests.Text(testThread); got != "" {
+		if got := n.listPolicy.Suggestions().Text(testThread); got != "" {
 			t.Fatalf("suggestion survived turn/started: %q", got)
 		}
 		n.claudeV.set("2.1.50")
@@ -204,8 +204,8 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 			return unsupported
 		})
 		completed(n, c, "turn-2")
-		if n.suggests.Pending(testThread) || len(f.sent("thread/sample")) != 1 {
-			t.Fatalf("retried after -32601: pending=%v calls=%d", n.suggests.Pending(testThread), len(f.sent("thread/sample")))
+		if n.listPolicy.Suggestions().Pending(testThread) || len(f.sent("thread/sample")) != 1 {
+			t.Fatalf("retried after -32601: pending=%v calls=%d", n.listPolicy.Suggestions().Pending(testThread), len(f.sent("thread/sample")))
 		}
 	})
 
@@ -237,7 +237,7 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 			remote.message(agentexec.CodexMessage{Method: "turn/completed", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"raw-1","turn":{"id":"` + turn + `","status":"completed"}}`))})
 		}
 		msg("turn-r1")
-		waitFor(t, "codex remote native suggestion", func() bool { return n.suggests.Text("pub-1") == "Deploy to staging" })
+		waitFor(t, "codex remote native suggestion", func() bool { return n.listPolicy.Suggestions().Text("pub-1") == "Deploy to staging" })
 		mu.Lock()
 		got := sampleCalls
 		mu.Unlock()
@@ -245,7 +245,7 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 			t.Fatalf("remote sample calls = %d, want 1", got)
 		}
 		remote.message(agentexec.CodexMessage{Method: "turn/started", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"raw-1","turn":{"id":"turn-r2","status":"inProgress"}}`))})
-		if s := n.suggests.Text("pub-1"); s != "" {
+		if s := n.listPolicy.Suggestions().Text("pub-1"); s != "" {
 			t.Fatalf("remote suggestion survived turn/started: %q", s)
 		}
 	})

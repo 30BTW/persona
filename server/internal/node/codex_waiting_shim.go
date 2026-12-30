@@ -237,7 +237,7 @@ func (n *Node) codexHeldThreads() codexHeld {
 				continue
 			}
 			id := n.codexPublicID(home, thread)
-			if n.herdrSessionBlocked(p.herdrSession) && !n.isAssistantSession(id) && !n.keptSessions()[id] {
+			if n.herdrSessionBlocked(p.herdrSession) && !n.isAssistantSession(id) && !n.listPolicy.KeepHas(id) {
 				n.noteHerdrSessionID(id, p.herdrSession)
 				continue
 			}

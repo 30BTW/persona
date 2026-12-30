@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"io"
 	"os"
 	"path/filepath"
@@ -277,7 +278,7 @@ func TestAuditedCodexZstReaders(t *testing.T) {
 	}
 
 	// 2. readSessionMarks / agentfilters on .jsonl.zst.
-	marks := sessionMarks(zstPath)
+	marks := transcriptindex.SessionMarks(zstPath)
 	if marks.Originator != "Codex Desktop" || marks.First != "Fix compressed rollouts" {
 		t.Fatalf("sessionMarks(.zst) = %+v", marks)
 	}

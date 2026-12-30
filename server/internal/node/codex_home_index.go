@@ -691,7 +691,7 @@ func (r *codexPaneRow) dialog(string) string {
 // settled shows what the thread's app-server suggests to send next.
 func (r *codexPaneRow) settled() {
 	if s := &r.s; nodeassistant.CodexAppServerSuggestionEligible(s.Suggestion, s.CodexRoute, codexdaemon.RouteAppServer, s.Status) {
-		if s.Suggestion = r.n.suggests.Text(r.id); s.Suggestion == "" && r.n.suggests.Pending(r.id) {
+		if s.Suggestion = r.n.listPolicy.Suggestions().Text(r.id); s.Suggestion == "" && r.n.listPolicy.Suggestions().Pending(r.id) {
 			s.SetNativeSuggestionPending(true)
 		}
 	}

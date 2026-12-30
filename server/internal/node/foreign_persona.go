@@ -173,7 +173,7 @@ func (n *Node) ownsSessionRecord(id string) bool {
 		return false
 	}
 	_, running := n.Assistants().Current(id)
-	if running || n.keptSessions()[id] {
+	if running || n.listPolicy.KeepHas(id) {
 		return true
 	}
 	if n.state != nil {

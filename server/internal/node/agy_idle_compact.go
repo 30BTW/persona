@@ -156,7 +156,7 @@ func (h agyIdleHost) IsManaged(id string) bool {
 		return true
 	}
 	h.n.mu.Lock()
-	kept := h.n.kept[id]
+	kept := h.n.listPolicy.KeepHas(id)
 	h.n.mu.Unlock()
 	return kept
 }

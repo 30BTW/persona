@@ -14,7 +14,7 @@ import (
 
 func (n *Node) switchSourcesQuiet() bool {
 	if n.codices == nil || n.runtimes == nil || n.state == nil || n.state.isLoading() || n.sessionScope != nil ||
-		n.listIncomplete.Load() || !n.canPublishSessionList() || AssistantsBusy() {
+		n.inventory.Incomplete() || !n.canPublishSessionList() || AssistantsBusy() {
 		return false
 	}
 	select {

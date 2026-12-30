@@ -7,20 +7,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const sessionProbeInventoryMaxAge = sessionexec.SessionProbeInventoryMaxAge
 
 func init() {
 	nodeRPC(devicewire.MethodSessionsExists, (*Node).sessionsExists)
-}
-
-// probeList is the list last published and when; neither is written once kept.
-func (n *Node) probeList() ([]proto.Session, time.Time) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.sessionProbeList, n.sessionProbeAt
 }
 
 func (n *Node) sessionsExists(ctx context.Context, p devicewire.SessionsExistsParams) (devicewire.SessionsExistsReply, error) {
@@ -31,7 +23,7 @@ func (n *Node) sessionsExists(ctx context.Context, p devicewire.SessionsExistsPa
 	if err := ctx.Err(); err != nil {
 		return none, err
 	}
-	list, at := n.probeList()
+	list, at := n.inventory.Probe()
 	if !sessionexec.FreshProbeInventory(at, time.Now()) {
 		return none, errors.New("sessions.exists: fresh session inventory unavailable")
 	}

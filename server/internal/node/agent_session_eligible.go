@@ -74,7 +74,7 @@ func (n *Node) claudeCandidateAllowed(c eligCtx, id, base, path string, st os.Fi
 	if c.own().assistantProject(base) {
 		return true, true
 	}
-	if !c.forked[id] && n.agentFiltered("claude", path) {
+	if !c.forked[id] && n.listPolicy.Filtered(n.home, "claude", path) {
 		return false, false
 	}
 	if !c.forked[id] && !c.unlisted[id] && !inDesktop && n.oneShotRun(id, base, path, st, c.persona) {
@@ -145,7 +145,7 @@ func (n *Node) claudeAgentEligible(c eligCtx, id, path string, st os.FileInfo, m
 // review opened for a tool call rather than an Agent (codexThreadOriginIn's guardian, #5486), and a runtime's live
 // claim on the thread.
 func (n *Node) codexAgentEligible(id, path, cwd string, keep map[string]bool, allowAssistantDir ...bool) bool {
-	if n.agentFiltered("codex", path) && !keep[id] { // another platform's runs (agentfilters.go)
+	if n.listPolicy.Filtered(n.home, "codex", path) && !keep[id] { // another platform's runs (agentfilters.go)
 		return false
 	}
 	// A verified child thread of a headless assistant/Space conversation may inherit its parent's assistant

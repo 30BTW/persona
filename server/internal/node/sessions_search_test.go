@@ -195,8 +195,9 @@ func TestSessionsSearchExcludesPlatformFilteredRun(t *testing.T) {
 	)
 	writeClaudeTranscript(t, dir, filteredID, "fix the quuxmatch93 bug", []string{bundle}, time.Hour)
 	writeClaudeTranscript(t, dir, mineID, "fix the quuxmatch93 bug", nil, time.Hour)
-	n.setAgentFilters(platformFilters)
-	t.Cleanup(func() { n.setAgentFilters(nil) })
+	n.listPolicy.SetFilters(platformFilters)
+	forgetOfflineScan()
+	t.Cleanup(func() { n.listPolicy.SetFilters(nil); forgetOfflineScan() })
 
 	reply, err := n.sessionsSearch(t.Context(), devicewire.SessionsSearchParams{Query: "quuxmatch93"})
 	if err != nil {

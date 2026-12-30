@@ -29,7 +29,6 @@ type runtimeEndpoint interface {
 	runtimePeer() *rpc.Peer
 	runtimePaths() (home, bin, dir string)
 	gateReleaser() func([]string)
-	keptSessionList() []string
 	engineHostOff(string) bool
 	pushLive(string, *proto.SessionLive)
 	notifySessions()

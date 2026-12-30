@@ -59,7 +59,7 @@ func (n *Node) codexNotified(c *nodeassistant.CodexConn, method string, params j
 		if !c.TurnStarted(ev.ThreadID(), ev.TurnObjectID()) {
 			return // a duplicate notification after turn/completed cannot make the same turn active again
 		}
-		n.suggests.DropNative(p.ID())
+		n.listPolicy.Suggestions().DropNative(p.ID())
 		n.ttft.armIfUnarmed(p.ID(), time.Now(), ev.TurnObjectID())
 		had, resumed := p.CodexTurnStarted()
 		n.clearExitErrorBy(p)

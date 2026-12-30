@@ -50,7 +50,7 @@ func (n *Node) addContextInventory(s *proto.Session, p *listRound) {
 
 func (n *Node) sessionContextDetail(ctx context.Context, id string) (any, error) {
 	var s *proto.Session
-	if list, at := n.probeList(); !at.IsZero() {
+	if list, at := n.inventory.Probe(); !at.IsZero() {
 		s = localext.ContextSession(list, id, agyRemoteRuntimeID)
 	}
 	if s != nil {

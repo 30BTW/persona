@@ -135,7 +135,7 @@ func (n *Node) stopInventoryClear(ctx context.Context, id string, archived bool)
 		return false
 	}
 	// Check freshness and positive evidence from the same publication.
-	list, at := n.probeList()
+	list, at := n.inventory.Probe()
 	return (archived || sessionexec.FreshProbeInventory(at, time.Now())) &&
 		!sessionexec.InventoryContains(list, id) && ctx.Err() == nil
 }

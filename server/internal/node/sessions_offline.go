@@ -85,37 +85,16 @@ func (n *Node) setKept(ids []string) bool {
 			m[id] = true
 		}
 	}
-	n.mu.Lock()
-	changed := n.kept == nil || !maps.Equal(n.kept, m)
-	n.kept = m
+	changed := n.listPolicy.ReplaceKeep(m)
 	rh := n.runtimeHost
-	n.mu.Unlock()
 	forgetOfflineScan()
 	if changed && rh != nil {
-		rh.setKeepSessions(n.keptSessionList())
+		rh.setKeepSessions(n.listPolicy.KeepSessionIDs())
 	}
 	return changed
 }
 
 // keptSessionList returns a deterministic, bounded slice of the node's kept session IDs.
-func (n *Node) keptSessionList() []string {
-	n.mu.Lock()
-	if len(n.kept) == 0 {
-		n.mu.Unlock()
-		return nil
-	}
-	out := make([]string, 0, len(n.kept))
-	for id := range n.kept {
-		out = append(out, id)
-	}
-	n.mu.Unlock()
-	slices.Sort(out)
-	if len(out) > maxRuntimeKeepSessions {
-		out = out[:maxRuntimeKeepSessions]
-	}
-	return out
-}
-
 // offlineDesktop is what the last offline scan of this node's home read of the desktop app's index: the side sessions'
 // parents and the sessions' start folders (offlineCache.parents, .Origins); nil when another home's scan is cached.
 func (n *Node) offlineDesktop() (parents, origins map[string]string) {
@@ -156,7 +135,7 @@ func (n *Node) offlineDesktopArchived(id string) bool {
 // (the main conversation) and "Branch to New Chat"'s copies (fork.go).
 func (n *Node) alwaysListed() map[string]bool {
 	out := map[string]bool{}
-	for id := range n.keptSessions() {
+	for id := range n.listPolicy.KeepSnapshot() {
 		out[id] = true
 	}
 	n.mu.Lock()
@@ -172,12 +151,6 @@ func forgetOfflineScan() {
 	offlineCache.Lock()
 	offlineCache.at = time.Time{}
 	offlineCache.Unlock()
-}
-
-func (n *Node) keptSessions() map[string]bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.kept
 }
 
 func (n *Node) scanOffline() []proto.Session {
@@ -204,7 +177,7 @@ func (n *Node) scanOffline() []proto.Session {
 		count int
 	}
 	var cands []cand
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	n.mu.Lock()
 	forked := maps.Clone(n.forked) // "Branch to New Chat"'s copies (fork.go)
 	n.mu.Unlock()
@@ -358,7 +331,7 @@ func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *listRound) []
 		return nil
 	}
 	cwds := n.state.codexAssistantCwds()
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	type cand struct {
 		id, path, cwd string
 		st            os.FileInfo

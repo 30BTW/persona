@@ -413,9 +413,7 @@ func wireOutsideHub(t *testing.T, n *Node, onRequest func(ctx context.Context, m
 	go func() { _ = n.peer.Serve(ctx, h2nR) }()
 	t.Cleanup(func() {
 		waitFor(t, "listPush idle", func() bool {
-			n.listPush.mu.Lock()
-			defer n.listPush.mu.Unlock()
-			return !n.listPush.building
+			return !n.listPush.Building()
 		})
 		cancel()
 		_ = n2hW.Close()
@@ -837,9 +835,7 @@ func TestOutsideAskFlushesApproveEvenWhenLastListPreUpdated(t *testing.T) {
 	appendLines(t, p, askCall(sidA, "toolu_wireorder", `{"questions":[{"question":"Go?","header":"Run","options":[{"label":"Yes"},{"label":"No"}],"multiSelect":false}]}`))
 	writeOutsideClaude(t, home, sidA, "claude-desktop-3p", "waiting", inbox, nil)
 	preList := n.sessionList(context.Background(), false)
-	n.mu.Lock()
-	n.lastList = listKey(preList)
-	n.mu.Unlock()
+	n.inventory.SetKey(listKey(preList))
 
 	n.syncCodexCards(context.Background())
 

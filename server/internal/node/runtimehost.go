@@ -214,8 +214,12 @@ func (rh *RuntimeHost) watchesOf(binding *sessionexec.Binding[runtimeEndpoint]) 
 
 // attach makes n the Node serving the hub: it lists and drives the runtimes' sessions from now on. What the last hub
 // connection watched is forgotten (the new one watches afresh); runtimes hear that a hub is there.
-func (rh *RuntimeHost) attach(n runtimeEndpoint) func() {
-	release, initialKeep, peer := n.gateReleaser(), n.keptSessionList(), n.runtimePeer()
+func (rh *RuntimeHost) attach(n runtimeEndpoint, keepSessions ...[]string) func() {
+	var initialKeep []string
+	if len(keepSessions) > 0 {
+		initialKeep = keepSessions[0]
+	}
+	release, peer := n.gateReleaser(), n.runtimePeer()
 	rh.mu.Lock()
 	n.useRuntimeHost(rh)
 	if rh.hub.Load() != n {

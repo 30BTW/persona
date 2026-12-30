@@ -63,7 +63,8 @@ func TestOfflineListFollowsTheDesktopSidebar(t *testing.T) {
 	listed := func(t *testing.T, withIndex bool) map[string]bool {
 		n, home := testNode(t)
 		n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
-		n.forked, n.kept = map[string]bool{fork: true}, map[string]bool{kept: true}
+		n.forked = map[string]bool{fork: true}
+		n.listPolicy.ReplaceKeep(map[string]bool{kept: true})
 		dir := filepath.Join(home, ".claude", "projects", "-src-app")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -223,7 +224,8 @@ func TestDesktopSessionsHaveACountOfTheirOwn(t *testing.T) {
 	run := filepath.Join(dir, platform+".jsonl")
 	os.WriteFile(run, []byte(`{"type":"user","uuid":"u1","timestamp":"2026-11-05T07:31:12Z","cwd":"/src/app","entrypoint":"claude-desktop-3p","message":{"role":"user","content":"[bot run] summarize"}}`+"\n"+strings.Repeat(" ", 4096)+"\n"), 0o600)
 	writeDesktopEntry(t, third, "platform", platform, false, nil, "")
-	n.setAgentFilters([]proto.AgentFilter{{Extension: "bot", ID: "bot", Agents: []string{"claude"}, FirstMessagePrefixes: []string{"[bot run]"}}})
+	n.listPolicy.SetFilters([]proto.AgentFilter{{Extension: "bot", ID: "bot", Agents: []string{"claude"}, FirstMessagePrefixes: []string{"[bot run]"}}})
+	forgetOfflineScan()
 	desktop, others := 0, 0
 	listed := map[string]bool{}
 	for _, s := range n.scanOffline() {

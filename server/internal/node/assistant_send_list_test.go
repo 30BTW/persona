@@ -34,9 +34,7 @@ func TestAssistantSendDoesNotWaitForTheList(t *testing.T) {
 		return nowOf(p).ClaudeVersion != ""
 	})
 	building := func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return n.listPush.building
+		return n.listPush.Building()
 	}
 	waitWithin(t, time.Minute, "the first send's list", func() bool { return !building() })
 
@@ -80,17 +78,13 @@ func TestNotifySessionsSoonFoldsAsks(t *testing.T) {
 	for range 20 {
 		n.notifySessionsSoon()
 	}
-	n.listPush.mu.Lock()
-	building, again := n.listPush.building, n.listPush.again
-	n.listPush.mu.Unlock()
+	building, again := n.listPush.Building(), n.listPush.Again()
 	offlineCache.Unlock()
 	if !building || !again {
 		t.Fatalf("20 asks during a build: building %v, another after it %v; want one build running and one more after it", building, again)
 	}
 	waitFor(t, "the builds to end", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return !n.listPush.building
+		return !n.listPush.Building()
 	})
 }
 
@@ -158,14 +152,10 @@ func TestAssistantSendAnswersAfterItsList(t *testing.T) {
 	}
 	t.Cleanup(func() { n.stopAssistant(id) })
 	pushed := func() int {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return n.listPush.pushed
+		return n.listPush.Pushed()
 	}
 	waitWithin(t, time.Minute, "the first send's list", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return !n.listPush.building
+		return !n.listPush.Building()
 	})
 	before := pushed()
 	if _, err := n.assistantSend(context.Background(), id, "", "claude", "second", nil, "", ""); err != nil {

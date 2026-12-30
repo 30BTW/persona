@@ -28,7 +28,7 @@ func (n *Node) sessionBlocked(sid, cwd string) bool {
 	if !n.claudeDirsOwner().AgentPathBlocked(cwd) {
 		return false
 	}
-	return sid == "" || (!n.isAssistantSession(sid) && !n.keptSessions()[sid])
+	return sid == "" || (!n.isAssistantSession(sid) && !n.listPolicy.KeepHas(sid))
 }
 
 // restBlocked: a session at rest (a transcript or rollout on disk, listed or in history) working in cwd is left out.

@@ -38,7 +38,8 @@ func TestSessionListOfNoneSendsNull(t *testing.T) {
 		}
 		w := &wireRec{}
 		n.peer = rpc.New("n", w)
-		n.sendSessions(n.sessionList(context.Background(), false), false, false, 0)
+		list := n.sessionList(context.Background(), false)
+		n.sent.Send(n.peer, list, false, n.managerListPatch.Load(), false, &n.outsideListGen, 0)
 		got := w.changed()
 		if want := `{"event":"sessions.changed","params":{"sessions":null}}` + "\n"; len(got) != 1 || string(got[0]) != want {
 			t.Errorf("%d rows, none kept: wrote %q, want %q", rows, got, want)

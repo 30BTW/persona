@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
+	"github.com/nwverse/persona/server/internal/node/resident/listpush"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -615,7 +616,7 @@ func newCloseCauseNode(t rapid.TB, conn, record proto.StopCause) (*closeCauseNod
 		}
 		return map[string]any{"ok": true}, nil
 	})
-	c.Node = &Node{state: newState(), runtimes: newRuntimeRegistry(), logger: log.New(io.Discard, "", 0), listPush: listPush{}}
+	c.Node = &Node{state: newState(), runtimes: newRuntimeRegistry(), logger: log.New(io.Discard, "", 0), listPush: listpush.Coalescer{}}
 	hub, dropHub := closeCausePeer(func(_ context.Context, method string, _ json.RawMessage) (any, error) {
 		if method != "state.load" {
 			return nil, nil

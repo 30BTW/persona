@@ -244,7 +244,7 @@ func (n *Node) claudeHistory(q historywire.Query, ownedOnly bool) []sessionhisto
 		if base := filepath.Base(filepath.Dir(p)); own.assistantProject(base) || assistantShapedProject(base) {
 			continue
 		}
-		if !forked[id] && (n.agentFiltered("claude", p) || !unlisted[id] && n.oneShotRun(id, filepath.Base(filepath.Dir(p)), p, st, persona)) {
+		if !forked[id] && (n.listPolicy.Filtered(n.home, "claude", p) || !unlisted[id] && n.oneShotRun(id, filepath.Base(filepath.Dir(p)), p, st, persona)) {
 			continue
 		}
 		if c, ok := newest[id]; ok && !st.ModTime().After(c.st.ModTime()) {
@@ -252,7 +252,7 @@ func (n *Node) claudeHistory(q historywire.Query, ownedOnly bool) []sessionhisto
 		}
 		newest[id] = cand{p, st}
 	}
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	var out []sessionhistory.Item[historywire.Row]
 	for id, c := range newest {
 		m := n.metaQuick(c.path, c.st)
@@ -320,10 +320,10 @@ func (n *Node) codexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 			newest[id] = cand{home, p, thread, st, i >= len(live)}
 		}
 	}
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	var out []sessionhistory.Item[historywire.Row]
 	for id, c := range newest {
-		if n.isAssistantSession(id) || n.agentFiltered("codex", c.path) && !keep[id] || n.codexBlocked(id) {
+		if n.isAssistantSession(id) || n.listPolicy.Filtered(n.home, "codex", c.path) && !keep[id] || n.codexBlocked(id) {
 			continue
 		}
 		m := n.metaQuick(c.path, c.st)

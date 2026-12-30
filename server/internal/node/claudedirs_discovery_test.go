@@ -305,8 +305,8 @@ func TestPartialConfigureKeepsEarlierSettings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(n.agentFilters) != 1 || n.agentFilters[0].Extension != "ext-a" {
-		t.Fatalf("agent filters = %+v, want ext-a", n.agentFilters)
+	if len(n.listPolicy.Filters()) != 1 || n.listPolicy.Filters()[0].Extension != "ext-a" {
+		t.Fatalf("agent filters = %+v, want ext-a", n.listPolicy.Filters())
 	}
 	if !n.claudeDirsOwner().AgentPathBlocked(dir) {
 		t.Fatalf("blocked agent dirs do not include %s", dir)
@@ -318,8 +318,8 @@ func TestPartialConfigureKeepsEarlierSettings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(n.agentFilters) != 1 || n.agentFilters[0].Extension != "ext-a" {
-		t.Fatalf("omitted agent_filters were reset: %+v", n.agentFilters)
+	if len(n.listPolicy.Filters()) != 1 || n.listPolicy.Filters()[0].Extension != "ext-a" {
+		t.Fatalf("omitted agent_filters were reset: %+v", n.listPolicy.Filters())
 	}
 	if !n.claudeDirsOwner().AgentPathBlocked(dir) {
 		t.Fatalf("omitted agent_dirs_blocked were reset: %s is not blocked", dir)
@@ -331,8 +331,8 @@ func TestPartialConfigureKeepsEarlierSettings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(n.agentFilters) != 0 {
-		t.Fatalf("explicit empty agent_filters = %+v, want cleared", n.agentFilters)
+	if len(n.listPolicy.Filters()) != 0 {
+		t.Fatalf("explicit empty agent_filters = %+v, want cleared", n.listPolicy.Filters())
 	}
 	if !n.claudeDirsOwner().AgentPathBlocked(dir) {
 		t.Fatalf("an omitted agent_dirs_blocked changed after another section cleared filters: %s is not blocked", dir)

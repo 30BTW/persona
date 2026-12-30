@@ -101,16 +101,15 @@ func TestSessionInfoCheckStopped(t *testing.T) {
 					t.Fatalf("ordinary session.info: %v", err)
 				}
 			}
-			n.rememberSessionProbeList(nil, true)
+			n.inventory.RememberProbe(nil, true, time.Now())
 			check(ext != "")
 			alias := proto.Session{SessionID: "live"}
 			alias.SetAliases([]string{remoteRaw})
-			n.rememberSessionProbeList([]proto.Session{alias}, false)
-			n.mu.Lock()
-			n.sessionProbeAt = time.Now().Add(-sessionProbeInventoryMaxAge - time.Second)
-			n.mu.Unlock()
+			n.inventory.RememberProbe([]proto.Session{alias}, false, time.Now())
+			probe, _ := n.inventory.Probe()
+			n.inventory.SetProbe(probe, time.Now().Add(-sessionProbeInventoryMaxAge-time.Second))
 			check(false)
-			codexapptest.CheckPartialStopVeto(alias, n.rememberSessionProbeList, check)
+			codexapptest.CheckPartialStopVeto(alias, func(list []proto.Session, incomplete bool) { n.inventory.RememberProbe(list, incomplete, time.Now()) }, check)
 			n.state.beginLoad()
 			check(false)
 			n.state.endLoad()

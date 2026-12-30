@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/sessionspatch"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/resident/listpush"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -21,7 +21,7 @@ func inventory(t *testing.T, consume func(json.RawMessage, []proto.Session)) {
 		{SessionID: "failed", Status: proto.StatusWorking, Assistant: true, Rev: 4},
 		{SessionID: "finishing", Status: proto.StatusWorking, Assistant: true, Rev: 5},
 	}
-	var sent nodekit.SentList
+	var sent listpush.SentList
 	var buf bytes.Buffer
 	peer := rpc.New("fixture", &buf)
 	sent.Send(peer, rows, false, false, false, nil, 0)

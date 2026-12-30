@@ -215,7 +215,7 @@ func (orcaBridgeLocal) StartID(requested string) string {
 
 func (n *Node) handleAgentBot(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	if rh := n.runtimeHost; rh != nil {
-		return rh.orca().bots.Handle(ctx, method, raw, orcaClient, n.orcaChatSessions(), orca.KeptBotQuestions(orcaBookPath()), n.probeList, n.notifySessionsSoon)
+		return rh.orca().bots.Handle(ctx, method, raw, orcaClient, n.orcaChatSessions(), orca.KeptBotQuestions(orcaBookPath()), n.inventory.Probe, n.notifySessionsSoon)
 	}
 	return orcahost.HandleAgentBot(ctx, method, raw, orcaClient)
 }

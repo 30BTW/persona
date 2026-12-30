@@ -159,7 +159,7 @@ func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 	n.claudeTiming = claude.DefaultPaneTiming()
 	n.claudeTiming.Window = 0
 	n.initFileEngines()
-	t.Cleanup(n.listPush.drain)
+	t.Cleanup(n.listPush.Drain)
 	t.Cleanup(n.resumeWait.Wait)
 	t.Cleanup(n.cursor.hooksWait.Wait)
 	t.Cleanup(n.starts.close)
@@ -169,14 +169,6 @@ func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 		n.stopHostedAssistants()
 	})
 	return n, home
-}
-
-// Close admission under the scheduler lock before waiting, including for late runtime callbacks.
-func (b *listPush) drain() {
-	b.mu.Lock()
-	b.stopped = true
-	b.mu.Unlock()
-	b.wg.Wait()
 }
 
 // Stop active, spare and retired conversations through their runners. A fake PID may belong to the test itself.

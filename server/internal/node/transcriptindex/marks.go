@@ -1,4 +1,4 @@
-package node
+package transcriptindex
 
 import (
 	"bufio"
@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -18,27 +19,6 @@ import (
 // computer (a cloud agent platform's chats and automations start codex and claude here, hundreds a week) are left out of the list, by
 // marks in the head of their files. The assistant's sessions and the kept ones never go; neither do agents in a host
 // (herdr's panes, runtimes): the filters are for transcripts found on disk only.
-
-// setAgentFilters takes the hub's filters (node.configure agent_filters); the next list has them applied.
-func (n *Node) setAgentFilters(filters []proto.AgentFilter) {
-	n.mu.Lock()
-	n.agentFilters = filters
-	n.mu.Unlock()
-	offlineCache.Lock()
-	offlineCache.at = time.Time{}
-	offlineCache.Unlock()
-}
-
-// agentFiltered says whether a filter takes the session in the file at path, of agent "claude" or "codex".
-func (n *Node) agentFiltered(agent, path string) bool {
-	n.mu.Lock()
-	filters := n.agentFilters
-	n.mu.Unlock()
-	if len(filters) == 0 || path == "" {
-		return false
-	}
-	return proto.AgentFiltered(filters, agent, sessionMarks(path), n.home)
-}
 
 // marksHead is how much of a file's head sessionMarks reads: a Codex rollout puts tens of KB of instructions before the
 // first prompt (an assistant's AGENTS.md: 74 KB), a Claude transcript its first prompt and environment within a few.
@@ -70,7 +50,8 @@ var marksNow = time.Now // tests move the clock
 // sessionMarks reads what the head of a Claude transcript or Codex rollout says of where the session came from:
 // Codex's originator, Claude's added directories (the environment attachment after the first prompt) and the first
 // user message. Kept once the first prompt is in; read again while the file is new and growing.
-func sessionMarks(path string) proto.SessionMarks {
+// SessionMarks reads the cached originator, added directories and first user prompt from a transcript head.
+func SessionMarks(path string) proto.SessionMarks {
 	st, err := os.Stat(path)
 	if err != nil {
 		marksCache.Lock()
@@ -116,7 +97,7 @@ func readSessionMarks(path string) marksEntry {
 		return e
 	}
 	defer f.Close()
-	reader, closeReader, err := codexRolloutReader(f)
+	reader, closeReader, err := usagezst.OpenFile(f)
 	if err != nil {
 		return e
 	}

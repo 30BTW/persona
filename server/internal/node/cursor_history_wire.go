@@ -56,7 +56,7 @@ func (n *Node) cursorHistory(q historywire.Query, ownedOnly bool, runtimeIDs map
 	if ownedOnly {
 		return nil
 	}
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	linked := n.cursorPanes.LinkedIDs()
 	var out []sessionhistory.Item[historywire.Row]
 	for _, ch := range n.cursorChats() {

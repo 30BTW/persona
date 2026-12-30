@@ -22,7 +22,7 @@ import (
 // scanOffline's 7-day window or small-file grace: content search reaches further back than the list does.
 func (n *Node) searchClaudeCandidates(ctx context.Context) []sessionexec.SearchCandidate {
 	files := n.globProjects("*", "*.jsonl")
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	n.mu.Lock()
 	forked := maps.Clone(n.forked)
 	n.mu.Unlock()
@@ -72,7 +72,7 @@ func (n *Node) searchClaudeCandidates(ctx context.Context) []sessionexec.SearchC
 // Agent work (codexAgentEligible), one candidate per logical thread at its newest segment, with any older
 // continuation segments of the same thread kept for a search of their own (SearchCandidate.OlderCodexSegments).
 func (n *Node) searchCodexCandidates(ctx context.Context) []sessionexec.SearchCandidate {
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	var out []sessionexec.SearchCandidate
 	for _, home := range n.codexInventory().Homes {
 		if err := ctx.Err(); err != nil {
@@ -117,7 +117,7 @@ func (n *Node) searchCodexCandidates(ctx context.Context) []sessionexec.SearchCa
 // searchCodexAppCandidates lists every Codex App chat with no rollout this node would consider its own Agent
 // work, across every Codex home it reads.
 func (n *Node) searchCodexAppCandidates(ctx context.Context) []sessionexec.SearchCandidate {
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	var out []sessionexec.SearchCandidate
 	for _, home := range n.codexInventory().Homes {
 		if err := ctx.Err(); err != nil {

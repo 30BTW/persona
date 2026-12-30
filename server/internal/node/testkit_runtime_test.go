@@ -174,7 +174,7 @@ func runtimeNodeTapped(t *testing.T, shared *RuntimeHost, tap io.Writer) (*Node,
 		ownRH.waitDone()
 	})
 	// Drain both list producers while the hub reads, before later tests replace botmuxBin.
-	t.Cleanup(n.listPush.drain)
+	t.Cleanup(n.listPush.Drain)
 	t.Cleanup(n.engLists.Wait)
 	return n, end
 }

@@ -26,13 +26,9 @@ func TestRuntimeSessionPublishesCoalesce(t *testing.T) {
 	_, h := listedRuntime(t, n, "coalesce")
 	waitFor(t, "initial list", func() bool { return len(hub.lastList()) > 0 })
 	waitFor(t, "initial build finished", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return !n.listPush.building
+		return !n.listPush.Building()
 	})
-	n.listPush.mu.Lock()
-	before := n.listPush.pushed
-	n.listPush.mu.Unlock()
+	before := n.listPush.Pushed()
 	offlineCache.Lock()
 	done := make(chan struct{})
 	go func() {
@@ -66,13 +62,9 @@ func TestRuntimeSessionPublishesCoalesce(t *testing.T) {
 		return false
 	})
 	waitFor(t, "coalesced builds finished", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return !n.listPush.building
+		return !n.listPush.Building()
 	})
-	n.listPush.mu.Lock()
-	builds := n.listPush.pushed - before
-	n.listPush.mu.Unlock()
+	builds := n.listPush.Pushed() - before
 	if builds != 2 {
 		t.Fatalf("burst built %d lists, want 2", builds)
 	}
@@ -86,9 +78,7 @@ func TestRuntimeSessionPublishWaitsForBotmuxConfig(t *testing.T) {
 	n, _ := runtimeNodeTapped(t, nil, w)
 	_, h := listedRuntime(t, n, "configured")
 	waitFor(t, "initial runtime build", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return n.listPush.pushed > 0 && !n.listPush.building
+		return n.listPush.Pushed() > 0 && !n.listPush.Building()
 	})
 	if got := len(w.changed()); got != 0 {
 		t.Fatalf("published %d incomplete lists before botmux configuration", got)
@@ -97,9 +87,7 @@ func TestRuntimeSessionPublishWaitsForBotmuxConfig(t *testing.T) {
 	n.runtimeHost.event(h, "runtime.sessions", json.RawMessage(`{"sessions":[{"session_id":"configured","title":"ready"}]}`))
 	waitFor(t, "configured runtime list", func() bool { return len(w.changed()) > 0 })
 	waitFor(t, "configured build finished", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return !n.listPush.building
+		return !n.listPush.Building()
 	})
 }
 
@@ -108,16 +96,12 @@ func TestRuntimeSessionPublishUsesRevs(t *testing.T) {
 	n, _ := runtimeNodeTapped(t, nil, w)
 	_, h := listedRuntime(t, n, "revision")
 	waitFor(t, "initial runtime build", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return n.listPush.pushed > 0 && !n.listPush.building
+		return n.listPush.Pushed() > 0 && !n.listPush.Building()
 	})
 	before := len(w.changed())
 	n.runtimeHost.event(h, "runtime.sessions", json.RawMessage(`{"sessions":[{"session_id":"revision","rev":5}]}`))
 	waitFor(t, "revision build finished", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return !n.listPush.building
+		return !n.listPush.Building()
 	})
 	if got := len(w.changed()); got != before {
 		t.Fatalf("revision-only update sent a full list: %d -> %d", before, got)
@@ -146,9 +130,7 @@ func TestRuntimePublishSharesNotifyQueue(t *testing.T) {
 	n, _ := runtimeNodeTapped(t, nil, w)
 	_, h := listedRuntime(t, n, "mixed")
 	waitFor(t, "initial runtime build", func() bool {
-		n.listPush.mu.Lock()
-		defer n.listPush.mu.Unlock()
-		return n.listPush.pushed > 0 && !n.listPush.building
+		return n.listPush.Pushed() > 0 && !n.listPush.Building()
 	})
 	before := len(w.changed())
 	offlineCache.Lock()
@@ -165,10 +147,8 @@ func TestRuntimePublishSharesNotifyQueue(t *testing.T) {
 	if got := len(w.changed()); got != before+1 {
 		t.Fatalf("full-list notification lost behind runtime revisions: %d -> %d", before, got)
 	}
-	n.listPush.mu.Lock()
-	defer n.listPush.mu.Unlock()
-	if n.listPush.pushed != 3 || n.listPush.building {
-		t.Fatalf("mixed requests built %d lists, building=%v", n.listPush.pushed, n.listPush.building)
+	if n.listPush.Pushed() != 3 || n.listPush.Building() {
+		t.Fatalf("mixed requests built %d lists, building=%v", n.listPush.Pushed(), n.listPush.Building())
 	}
 }
 

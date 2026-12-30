@@ -89,7 +89,7 @@ func (n *Node) traexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 	home := n.traexHome()
 	threads := n.traexHistoryThreads(home)
 	archived := n.traexArchivedSet(home)
-	keep := n.keptSessions()
+	keep := n.listPolicy.KeepSnapshot()
 	var out []sessionhistory.Item[historywire.Row]
 	for id, t := range threads {
 		if !traex.Conversation(traex.Thread{ID: t.ID, Source: t.Source}) {

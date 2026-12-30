@@ -21,7 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
-	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -87,7 +86,7 @@ func (n *Node) sessionListIncompleteWithWriters(pass *listRound, recordLog, writ
 	}
 	incomplete := unavailableHomes > 0 || unlistedRuntime || writersIncomplete
 	if recordLog {
-		if prev := n.listIncomplete.Swap(incomplete); prev != incomplete {
+		if prev := n.inventory.SetIncomplete(incomplete); prev != incomplete {
 			if incomplete {
 				n.logf("session list incomplete (unavailable_codex_homes=%d unlisted_runtime=%q writer_scan_incomplete=%t): keeping hub state marks and sending whole lists until complete",
 					unavailableHomes, unlistedName, writersIncomplete)
@@ -120,7 +119,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 
 	// One slice for the whole list, sized from the last one, filtered where it is (#2826): grown from nil and copied again
 	// into the rows kept, with the runtimes' rows in a third, a list of 300 rows (1,520 bytes each) took about 4.8 MB.
-	size := int(n.listRows.Load())
+	size := int(n.inventory.Rows())
 	out := make([]proto.Session, 0, size+4) // room for a few new sessions; more regrow it once
 	seen := make(map[string]bool, size)
 	dialogs := map[string]bool{} // panes whose screens are read for a dialog
@@ -183,7 +182,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	var rowIDs map[string]bool // the runtimes' rows, where the line of a fork stops (aliasesOf)
 	for i := from; i < len(out); i++ {
 		s := &out[i]
-		if sess := n.paneHerdrSession(n.ownPane(s.PaneID)); n.herdrSessionBlocked(sess) && !n.isAssistantSessionIn(s.SessionID, pass) && !n.keptSessions()[s.SessionID] {
+		if sess := n.paneHerdrSession(n.ownPane(s.PaneID)); n.herdrSessionBlocked(sess) && !n.isAssistantSessionIn(s.SessionID, pass) && !n.listPolicy.KeepHas(s.SessionID) {
 			n.noteHerdrSessionID(s.SessionID, sess)
 			continue
 		}
@@ -315,7 +314,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 		out = append(out, s)
 		seen[s.SessionID] = true
 	}
-	n.listRows.Store(int32(max(peak, len(out))))
+	n.inventory.SetRows(int32(max(peak, len(out))))
 	// Terminal-owned Codex parents were already seen before history was added: over the whole list, before any row goes.
 	n.linkCodexSidesIn(out, pass.rolloutFacts())
 	reparentClaimedAgy(out, agyClaims, agyRuntimeIDs)
@@ -339,7 +338,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 		if earlier[s.SessionID] || !n.sessionSourceVisible(s, own) {
 			continue
 		}
-		if sess := n.paneHerdrSession(s.PaneID); n.herdrSessionBlocked(sess) && !n.isAssistantSessionIn(s.SessionID, pass) && !n.keptSessions()[s.SessionID] {
+		if sess := n.paneHerdrSession(s.PaneID); n.herdrSessionBlocked(sess) && !n.isAssistantSessionIn(s.SessionID, pass) && !n.listPolicy.KeepHas(s.SessionID) {
 			n.noteHerdrSessionID(s.SessionID, sess)
 			continue
 		}
@@ -804,39 +803,22 @@ func (n *Node) publishChecked(list []proto.Session, incomplete, checkGen bool, g
 		return nil
 	}
 	list = n.visibleSessions(list)
-	n.mu.Lock()
-	size := len(n.lastList)
-	n.mu.Unlock()
-	key := nodekit.ListKeyWithCompleteness(list, size, incomplete)
-	n.mu.Lock()
 	if checkGen && n.outsideListGen.Load() != gen {
-		n.mu.Unlock()
 		return nil
 	}
-	n.rememberSessionProbeListLocked(list, incomplete)
-	changed := key != n.lastList
-	n.lastList = key
-	revs := n.revsChanged(list)
-	n.mu.Unlock()
+	revs, changed, accepted := n.inventory.Record(list, incomplete, time.Now(), checkGen, &n.outsideListGen, gen)
+	if !accepted {
+		return nil
+	}
 	if n.peer == nil {
 		return revs
 	}
 	if changed {
-		n.sendSessions(list, incomplete, checkGen, gen)
+		n.sent.Send(n.peer, list, incomplete, n.managerListPatch.Load(), checkGen, &n.outsideListGen, gen)
 	} else if len(revs) > 0 {
-		n.sendRevs(revs)
+		n.sent.SendRevs(n.peer, revs)
 	}
 	return revs
-}
-
-func (n *Node) rememberSessionProbeListLocked(list []proto.Session, incomplete bool) {
-	n.sessionProbeList, n.sessionProbeAt = sessionexec.ProbePublication(n.sessionProbeList, list, incomplete, time.Now())
-}
-
-func (n *Node) rememberSessionProbeList(list []proto.Session, incomplete bool) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.rememberSessionProbeListLocked(list, incomplete)
 }
 
 var (
@@ -948,28 +930,11 @@ func (n *Node) startedByPersona(row *proto.Session) bool {
 	return transcript != "" && n.state.ownsLaunch(transcript)
 }
 
-// revsChanged records the list's revs and returns those that differ from the last pushed. Callers hold n.mu.
-func (n *Node) revsChanged(list []proto.Session) map[string]int64 {
-	var out map[string]int64
-	next := make(map[string]int64, len(list))
-	for _, s := range list {
-		next[s.SessionID] = s.Rev
-		if s.Rev != 0 && n.lastRevs[s.SessionID] != s.Rev {
-			if out == nil {
-				out = map[string]int64{}
-			}
-			out[s.SessionID] = s.Rev
-		}
-	}
-	n.lastRevs = next
-	return out
-}
-
 func (n *Node) listBlockedIn(sid, cwd string, pass *listRound) bool {
 	if n.herdrSessionIDBlocked(sid) {
 		return true
 	}
-	return cwd != "" && n.claudeDirsOwner().CwdBlocked(cwd) && !n.isAssistantSessionIn(sid, pass) && !n.keptSessions()[sid]
+	return cwd != "" && n.claudeDirsOwner().CwdBlocked(cwd) && !n.isAssistantSessionIn(sid, pass) && !n.listPolicy.KeepHas(sid)
 }
 
 // Keep the start response and later inventory snapshots in step with the owning daemon.

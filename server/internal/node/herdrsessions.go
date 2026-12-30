@@ -178,7 +178,7 @@ func (n *Node) herdrSessionIDBlocked(sid string) bool {
 	if !blocked {
 		return false
 	}
-	return !n.isAssistantSession(sid) && !n.keptSessions()[sid]
+	return !n.isAssistantSession(sid) && !n.listPolicy.KeepHas(sid)
 }
 
 // claudeProcHerdrSession reads the named herdr session of a running claude process from its environment ("" if none).

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/resident/listpush"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
@@ -137,7 +137,7 @@ func TestRunnerActiveExitReachesHub(t *testing.T) {
 	buf := captureRunnerLog(t)
 	s := attachExitFixture(t, "/bin/cat")
 	id := s.Conv()
-	var sent nodekit.SentList
+	var sent listpush.SentList
 	var hub bytes.Buffer
 	peer := rpc.New("hub", &hub)
 	active := []proto.Session{{SessionID: id, Assistant: true, Status: proto.StatusWorking}}

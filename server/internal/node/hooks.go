@@ -63,7 +63,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	if req.ReadonlyOnly {
 		return nil, nil
 	}
-	if sess := n.paneHerdrSession(req.Pane); n.herdrSessionBlocked(sess) && !n.isAssistantSession(sid) && !n.keptSessions()[sid] {
+	if sess := n.paneHerdrSession(req.Pane); n.herdrSessionBlocked(sess) && !n.isAssistantSession(sid) && !n.listPolicy.KeepHas(sid) {
 		n.noteHerdrSessionID(sid, sess)
 		return nil, nil // a blocked named herdr session (herdrsessions.go): nothing reported, no card; Claude Code asks itself
 	}
@@ -120,7 +120,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			}
 			out := n.receipts.Result(in.HookEventName, hooks.PermissionScope(in), string(in.ToolUseID), hooks.PermissionKey(in))
 			if !req.Resume && in.HookEventName == "PostToolUse" {
-				rows, at := n.probeList()
+				rows, at := n.inventory.Probe()
 				if time.Since(at) > sessionProbeInventoryMaxAge {
 					rows = nil
 				}
@@ -556,12 +556,12 @@ func (n *Node) enterActiveAsk(ctx context.Context, ix proto.Interaction) func() 
 	id := ix.SessionID
 	first, leave := n.activeAskTable().Enter(ctx, ix)
 	if first && n.isOutsideListed(id) {
-		n.outsideListGen.Add(1)
+		n.inventory.BumpGeneration(&n.outsideListGen)
 		n.flushOutsideSessions(ctx)
 	}
 	return func() {
 		if leave() && n.isOutsideListed(id) {
-			n.outsideListGen.Add(1)
+			n.inventory.BumpGeneration(&n.outsideListGen)
 			n.pokeOutsideSessionsAsync()
 		}
 	}
@@ -612,7 +612,7 @@ func (n *Node) replaySpool(ctx context.Context, sp *hooks.Spool) bool {
 
 func (n *Node) observeReplay(req sockRequest, in hookInput, at time.Time) (string, bool) {
 	sid := string(in.SessionID)
-	if sess := n.paneHerdrSession(req.Pane); n.herdrSessionBlocked(sess) && !n.isAssistantSession(sid) && !n.keptSessions()[sid] {
+	if sess := n.paneHerdrSession(req.Pane); n.herdrSessionBlocked(sess) && !n.isAssistantSession(sid) && !n.listPolicy.KeepHas(sid) {
 		n.noteHerdrSessionID(sid, sess)
 		return "", false // a blocked named herdr session (herdrsessions.go): kept while the hub was away, never sent
 	}

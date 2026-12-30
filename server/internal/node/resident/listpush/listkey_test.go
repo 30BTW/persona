@@ -1,4 +1,8 @@
-package nodekit
+// Package listpush owns the session list bytes the hub last received, patch bases,
+// answer epochs, incomplete-list throttling and coalesced build scheduling.
+//
+//persona:layer application
+package listpush
 
 import (
 	"fmt"

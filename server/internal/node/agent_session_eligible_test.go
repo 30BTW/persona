@@ -45,8 +45,9 @@ func TestClaudeCandidateAllowed(t *testing.T) {
 
 	t.Run("another platform's run is excluded", func(t *testing.T) {
 		n, _ := claudeHome(t)
-		n.setAgentFilters(platformFilters)
-		t.Cleanup(func() { n.setAgentFilters(nil) })
+		n.listPolicy.SetFilters(platformFilters)
+		forgetOfflineScan()
+		t.Cleanup(func() { n.listPolicy.SetFilters(nil); forgetOfflineScan() })
 		const id = "aaaaaaaa-0000-0000-0000-000000000002"
 		dir := t.TempDir()
 		writeClaudeTranscript(t, dir, id, "You are running as an agent in a bot workspace chat.\n\nChat ID: c1", nil, 0)
@@ -64,8 +65,9 @@ func TestClaudeCandidateAllowed(t *testing.T) {
 
 	t.Run("a fork is spared the platform filter", func(t *testing.T) {
 		n, _ := claudeHome(t)
-		n.setAgentFilters(platformFilters)
-		t.Cleanup(func() { n.setAgentFilters(nil) })
+		n.listPolicy.SetFilters(platformFilters)
+		forgetOfflineScan()
+		t.Cleanup(func() { n.listPolicy.SetFilters(nil); forgetOfflineScan() })
 		const id = "aaaaaaaa-0000-0000-0000-000000000003"
 		dir := t.TempDir()
 		writeClaudeTranscript(t, dir, id, "You are running as an agent in a bot workspace chat.\n\nChat ID: c1", nil, 0)
@@ -282,8 +284,9 @@ func TestClaudeAgentEligible(t *testing.T) {
 func TestCodexAgentEligible(t *testing.T) {
 	t.Run("another platform's run is excluded", func(t *testing.T) {
 		n, _ := claudeHome(t)
-		n.setAgentFilters(platformFilters)
-		t.Cleanup(func() { n.setAgentFilters(nil) })
+		n.listPolicy.SetFilters(platformFilters)
+		forgetOfflineScan()
+		t.Cleanup(func() { n.listPolicy.SetFilters(nil); forgetOfflineScan() })
 		path := filepath.Join(t.TempDir(), "rollout-filtered.jsonl")
 		statFile(t, path, `{"type":"session_meta","payload":{"originator":"codex-bot","source":"vscode","cwd":"/home/me"}}`+"\n")
 		if n.codexAgentEligible("codex-id-1", path, "/home/me", map[string]bool{}) {
@@ -293,8 +296,9 @@ func TestCodexAgentEligible(t *testing.T) {
 
 	t.Run("a kept session is spared the platform filter", func(t *testing.T) {
 		n, _ := claudeHome(t)
-		n.setAgentFilters(platformFilters)
-		t.Cleanup(func() { n.setAgentFilters(nil) })
+		n.listPolicy.SetFilters(platformFilters)
+		forgetOfflineScan()
+		t.Cleanup(func() { n.listPolicy.SetFilters(nil); forgetOfflineScan() })
 		path := filepath.Join(t.TempDir(), "rollout-kept.jsonl")
 		statFile(t, path, `{"type":"session_meta","payload":{"originator":"codex-bot","source":"vscode","cwd":"/home/me"}}`+"\n")
 		if !n.codexAgentEligible("codex-id-2", path, "/home/me", map[string]bool{"codex-id-2": true}) {

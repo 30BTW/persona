@@ -181,7 +181,7 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 	if l.added {
 		// Flush sessions.changed (Approve = true) onto the wire before codex.interactions so clients never see a new
 		// clq_ card before Approve = true has actually been written, even if pollAgents already updated lastList.
-		n.outsideListGen.Add(1)
+		n.inventory.BumpGeneration(&n.outsideListGen)
 		n.flushOutsideSessions(ctx)
 	}
 	if l.changed && n.peer != nil && ctx.Err() == nil {
@@ -203,7 +203,7 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 	} else if !l.outsideChange || l.added {
 		return
 	}
-	n.outsideListGen.Add(1)
+	n.inventory.BumpGeneration(&n.outsideListGen)
 	n.flushOutsideSessions(ctx)
 }
 

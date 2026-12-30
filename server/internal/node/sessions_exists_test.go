@@ -22,7 +22,7 @@ func TestSessionsExistsMatchesFreshRuntimeAndHostAliases(t *testing.T) {
 	runtimeRow.SetAliases([]string{"runtime-alias", "shared-fork"})
 	hostRow := proto.Session{SessionID: "host-current", PaneID: "host-pane"}
 	hostRow.SetAliases([]string{"host-alias", "shared-fork"})
-	n.rememberSessionProbeList([]proto.Session{runtimeRow, hostRow}, false)
+	n.inventory.RememberProbe([]proto.Session{runtimeRow, hostRow}, false, time.Now())
 
 	for _, id := range []string{"runtime-current", "runtime-alias", "host-current", "host-alias", "shared-fork"} {
 		got, err := n.sessionsExists(t.Context(), devicewire.SessionsExistsParams{SessionID: wireids.SessionID(id)})
@@ -38,11 +38,13 @@ func TestSessionsExistsMatchesFreshRuntimeAndHostAliases(t *testing.T) {
 func TestSessionsExistsRegisteredWithoutRebuildingInventory(t *testing.T) {
 	row := proto.Session{SessionID: "listed"}
 	row.SetAliases([]string{"listed-alias"})
-	n := &Node{sessionProbeList: []proto.Session{row}, sessionProbeAt: time.Now().Add(-sessionexec.SessionProbeInventoryMaxAge - time.Second)}
+	n := &Node{}
+	n.inventory.SetProbe([]proto.Session{row}, time.Now().Add(-sessionexec.SessionProbeInventoryMaxAge-time.Second))
 	if _, err := n.handle(t.Context(), devicewire.MethodSessionsExists, json.RawMessage(`{"session_id":"listed-alias"}`)); err == nil {
 		t.Fatal("stale sessions.exists incorrectly used an old alias as a public presence proof")
 	}
-	if !sessionexec.InventoryContains(n.sessionProbeList, "listed-alias") {
+	probe, _ := n.inventory.Probe()
+	if !sessionexec.InventoryContains(probe, "listed-alias") {
 		t.Fatal("stop-check evidence lost the stale positive alias")
 	}
 	if !slices.Contains((&Node{}).capabilities(), nodeproto.SessionExists) {
@@ -61,9 +63,9 @@ func TestSessionsExistsUnavailableOrCancelledFailsClosed(t *testing.T) {
 	n := &Node{}
 	check(n, t.Context(), "")
 	check(n, t.Context(), "worker")
-	n.sessionProbeAt = time.Now().Add(-sessionexec.SessionProbeInventoryMaxAge - time.Second)
+	n.inventory.SetProbe(nil, time.Now().Add(-sessionexec.SessionProbeInventoryMaxAge-time.Second))
 	check(n, t.Context(), "worker")
-	n.rememberSessionProbeList([]proto.Session{{SessionID: "other"}}, false)
+	n.inventory.RememberProbe([]proto.Session{{SessionID: "other"}}, false, time.Now())
 	check(n, cancelled, "worker")
 }
 
@@ -72,7 +74,7 @@ func TestPartialInventoryInvalidatesPresenceUntilNextCompletePublish(t *testing.
 	n.eng.botmuxSaid.Store(true)
 	id := devicewire.SessionsExistsParams{SessionID: "present"}
 	rows := []proto.Session{{SessionID: "present", Status: proto.StatusWorking}}
-	n.rememberSessionProbeList(rows, false)
+	n.inventory.RememberProbe(rows, false, time.Now())
 	n.publish(nil, true)
 	if _, err := n.sessionsExists(t.Context(), id); err == nil {
 		t.Fatal("a timed out scan refreshed the absence cache")

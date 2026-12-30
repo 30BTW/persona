@@ -306,7 +306,7 @@ func (n *Node) syncExtraEngineHostsLocked(on bool) (changed bool, terms map[stri
 	for _, h := range added {
 		n.startHostWatchLocked(h)
 	}
-	n.outsideListGen.Add(1)
+	n.inventory.BumpGeneration(&n.outsideListGen)
 	return true, terms
 }
 
@@ -317,7 +317,7 @@ func (n *Node) detachHostViews(kinds []string) map[string]*termStream {
 	resolved := n.resolveCodexRows(nil)
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
+	n.inventory.ResetProbe()
 	terms := map[string]*termStream{}
 	v := n.panes.View()
 	for id, s := range n.terms {
@@ -387,11 +387,10 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	n.eng.name, n.eng.set = engine, &c
 	n.mu.Lock()
 	n.panes.SwitchHosts(n.sweepingGrants(readonlyreport.CodexSessions{})) // no row is left to resolve
-	gen := n.outsideListGen.Add(1)                                        // a list begun before the switch is not published after it
+	gen := n.inventory.SwitchGeneration(&n.outsideListGen)                // a list begun before the switch is not published after it
 	n.panePIDs = map[string]panePID{}
-	n.codexPanePIDs, n.lastList = nil, ""
+	n.codexPanePIDs = nil
 	n.processSessions = nil
-	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
 	terms := n.terms
 	n.terms = nil
 	n.mu.Unlock()

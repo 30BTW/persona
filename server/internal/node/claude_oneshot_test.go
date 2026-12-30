@@ -60,7 +60,8 @@ func TestOfflineListLeavesOneShotRunsOut(t *testing.T) {
 		longFirst = "5d500000-0000-4000-8000-000000000011" // its first entrypoint is past 64 KiB
 		longCli   = "5d500000-0000-4000-8000-000000000012" // a terminal start past 64 KiB, then a program's continuation
 	)
-	n.kept, n.forked = map[string]bool{kept: true}, map[string]bool{fork: true}
+	n.listPolicy.ReplaceKeep(map[string]bool{kept: true})
+	n.forked = map[string]bool{fork: true}
 	n.state.Sessions[driven] = sessionState{Cwd: "/src/app"}
 	projects := filepath.Join(home, ".claude", "projects")
 	dir := filepath.Join(projects, "-src-app")

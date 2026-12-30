@@ -509,7 +509,7 @@ func (n *Node) discoverCodex() {
 				if thread := rolloutThreadID(home, path); thread != "" {
 					if n.herdrSessionBlocked(p.herdrSession) {
 						id := n.codexPublicID(home, thread)
-						if !n.isAssistantSession(id) && !n.keptSessions()[id] {
+						if !n.isAssistantSession(id) && !n.listPolicy.KeepHas(id) {
 							n.noteHerdrSessionID(id, p.herdrSession)
 							continue
 						}
@@ -1289,7 +1289,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			}
 		}
 		if ok && !seen[id] && !pass.runtimeOf(src.thread).live &&
-			(!n.agentFiltered("codex", src.path) || n.keptSessions()[id]) {
+			(!n.listPolicy.Filtered(n.home, "codex", src.path) || n.listPolicy.KeepHas(id)) {
 			seen[id] = true
 			if last.Status == proto.StatusOffline && cdx.coverage.Carries(src.home, cdx.rollouts.unavailableHomes[src.home]) {
 				out = append(out, last) // nothing runs in the home: its last row still holds
@@ -1370,7 +1370,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		// count its work; unrelated assistant-directory threads stay hidden (#29846).
 		allowAssistantChild := origin.Sub() && (n.assistantCodexParent(src.home, origin.Parent(), pass) ||
 			origin.Root() != "" && origin.Root() != origin.Parent() && n.assistantCodexParent(src.home, origin.Root(), pass))
-		if n.agentFiltered("codex", src.path) && !n.keptSessions()[id] { // another platform's runs (agentfilters.go)
+		if n.listPolicy.Filtered(n.home, "codex", src.path) && !n.listPolicy.KeepHas(id) { // another platform's runs (agentfilters.go)
 			continue
 		}
 		s := proto.Session{SessionID: id, Agent: "codex", SourceKind: "codex_history", SourceThreadID: src.thread, Status: proto.StatusOffline,
@@ -1390,7 +1390,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			}
 			if err == nil {
 				m = n.meta(readPath, st)
-				if !n.codexAgentEligible(id, src.path, m.cwd, n.keptSessions(), allowAssistantChild) {
+				if !n.codexAgentEligible(id, src.path, m.cwd, n.listPolicy.KeepSnapshot(), allowAssistantChild) {
 					continue
 				}
 				s.Cwd, s.Model, s.LastText, s.UpdatedAt, s.Rev = m.cwd, m.model, snippet(m.lastText), lastUsed(m, st), st.Size()
@@ -1423,7 +1423,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			}
 		} else if t, ok := codexAppThreadOfIn(src, cdx.rolloutFacts()); ok {
 			// A Codex App chat whose rollout is gone: its row in the App's database (codex_appdb.go).
-			if !n.codexAgentEligible(id, src.path, t.Cwd, n.keptSessions(), allowAssistantChild) {
+			if !n.codexAgentEligible(id, src.path, t.Cwd, n.listPolicy.KeepSnapshot(), allowAssistantChild) {
 				continue
 			}
 			s.Cwd, s.Title, s.UpdatedAt, s.Rev = t.Cwd, t.Title, t.updated(), t.UpdatedAtMs
@@ -1506,8 +1506,8 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			n.codexSpeedRow(&s)
 			n.codexRewindRow(id, &s)
 			if s.Suggestion == "" && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) && t.failure == "" && !t.interrupted && t.parent == "" {
-				s.Suggestion = n.suggests.Text(id)
-				if s.Suggestion == "" && n.suggests.Pending(id) {
+				s.Suggestion = n.listPolicy.Suggestions().Text(id)
+				if s.Suggestion == "" && n.listPolicy.Suggestions().Pending(id) {
 					s.SetNativeSuggestionPending(true)
 				}
 			}

@@ -86,7 +86,7 @@ func (n *Node) ccPluginPermission(ctx context.Context, pid int, claude claudePro
 	if !n.ccPluginServesPermissions(claude) || n.peer == nil || n.ccPlugins.ClassicPassedOver(sid, pid, time.Now()) {
 		return http.StatusOK, map[string]any{"action": "passthrough"}
 	}
-	if sess := n.claudeProcHerdrSession(claude); n.herdrSessionBlocked(sess) && !n.isAssistantSession(sid) && !n.keptSessions()[sid] {
+	if sess := n.claudeProcHerdrSession(claude); n.herdrSessionBlocked(sess) && !n.isAssistantSession(sid) && !n.listPolicy.KeepHas(sid) {
 		n.noteHerdrSessionID(sid, sess)
 		return http.StatusOK, map[string]any{"action": "passthrough"}
 	}

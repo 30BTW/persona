@@ -91,17 +91,9 @@ func TestListStartedBoundsListPushWait(t *testing.T) {
 	listPushWait = 40 * time.Millisecond
 	t.Cleanup(func() { listPushWait = oldWait })
 
-	// Simulate an in-flight slow sessionList build in listPush.
-	n.listPush.mu.Lock()
-	n.listPush.building = true
-	n.listPush.mu.Unlock()
-	t.Cleanup(func() {
-		n.listPush.mu.Lock()
-		n.listPush.building = false
-		n.listPush.again = false
-		n.listPush.next = nil
-		n.listPush.mu.Unlock()
-	})
+	// Hold the offline scan so the list build stays in flight while listStarted waits only briefly.
+	offlineCache.Lock()
+	t.Cleanup(offlineCache.Unlock)
 
 	start := time.Now()
 	started, err := n.listStartedAtGen(h, h.currentProfileGen(), proto.Session{
@@ -120,9 +112,7 @@ func TestListStartedBoundsListPushWait(t *testing.T) {
 	if elapsed > 500*time.Millisecond {
 		t.Fatalf("listStarted blocked for %v with listPushWait=%v", elapsed, listPushWait)
 	}
-	n.listPush.mu.Lock()
-	again := n.listPush.again
-	n.listPush.mu.Unlock()
+	again := n.listPush.Again()
 	if !again {
 		t.Errorf("listStarted did not queue a coalesced follow-up list push")
 	}

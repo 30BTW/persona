@@ -13,7 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/resident/listpush"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -271,4 +271,4 @@ func BenchmarkGuestDirChecks(b *testing.B) {
 }
 
 // listKey computes the same key when there is no previous size to reuse.
-func listKey(list []proto.Session) string { return nodekit.ListKey(list, 0) }
+func listKey(list []proto.Session) string { return listpush.ListKey(list, 0) }

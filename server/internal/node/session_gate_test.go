@@ -171,18 +171,14 @@ func TestSessionsListMarksIncompleteWhileReadyRuntimeHasNotListed(t *testing.T) 
 
 	// Non-publishing sessionList must not toggle the transition log state.
 	_ = n.sessionList(context.Background(), false)
-	if logs.Len() != 0 || n.listIncomplete.Load() {
-		t.Fatalf("non-publishing sessionList toggled log state: incomplete=%v logs=%q", n.listIncomplete.Load(), logs.String())
+	if logs.Len() != 0 || n.inventory.Incomplete() {
+		t.Fatalf("non-publishing sessionList toggled log state: incomplete=%v logs=%q", n.inventory.Incomplete(), logs.String())
 	}
-	n.mu.Lock()
-	n.lastList = "stale-complete-key"
-	n.mu.Unlock()
+	n.inventory.SetKey("stale-complete-key")
 	if out, err := request(t, n, "sessions.list", map[string]any{}); err != nil || out["incomplete"] != true {
 		t.Fatalf("sessions.list with unlisted runtime = (%+v, %v), want incomplete=true", out, err)
 	}
-	n.mu.Lock()
-	cleared := n.lastList == ""
-	n.mu.Unlock()
+	cleared := n.inventory.Key() == ""
 	if !cleared {
 		t.Fatal("incomplete sessions.list reply did not clear n.lastList")
 	}
@@ -287,10 +283,11 @@ func TestWriterSnapshotListFences(t *testing.T) {
 		default:
 			n.events.Poke(true)
 			n.pollAgents(ctx)
-			if n.lastList == "" || n.listIncomplete.Load() != n.sessionProbeAt.IsZero() {
+			_, probeAt := n.inventory.Probe()
+			if n.inventory.Key() == "" || n.inventory.Incomplete() != probeAt.IsZero() {
 				t.Fatal("poll did not publish expected completeness")
 			}
-			return n.listIncomplete.Load(), r.listSeq
+			return n.inventory.Incomplete(), r.listSeq
 		}
 	})
 }
