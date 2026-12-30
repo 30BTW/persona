@@ -66,6 +66,7 @@ func xssGuardLoadBaselineAtBase(t *testing.T, repoRoot string) (Baseline, bool) 
 // shrink-only baseline. Set UPDATE_XSSGUARD_BASELINE=1 to regenerate it; the
 // regeneration never raises an existing count.
 func TestExtensionsNoNewXSS(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := xssGuardFindRepoRoot(t)
 	findings, checked, err := xssGuardScanExtensionsDir(repoRoot)
 	if err != nil {

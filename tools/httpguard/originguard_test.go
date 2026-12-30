@@ -535,6 +535,7 @@ func h() http.Handler {
 // shrink-only baseline. Set UPDATE_ORIGINGUARD_BASELINE=1 to regenerate it; a rise
 // or a newly listed file against CI_BASE_SHA is refused.
 func TestExtensionsNoUnsafeOrigin(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := originGuardFindRepoRoot(t)
 	findings, checked, err := OriginGuardScanExtensionsDir(repoRoot)
 	if err != nil {

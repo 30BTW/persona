@@ -158,7 +158,13 @@ def version_at(ref, id):
     for p in ("extensions/%s/%s" % (id, NEW), "extensions/%s/%s" % (id, OLD), "%s/%s" % (id, OLD)):
         r = git("show", "--end-of-options", "%s:%s" % (resolved, p))
         if r.returncode == 0:
-            return json.loads(r.stdout).get("version")
+            try:
+                data = json.loads(r.stdout, object_pairs_hook=_no_duplicate_keys)
+                if not isinstance(data, dict) or data.get("version") is None:
+                    raise ValueError("missing manifest version")
+                return data["version"]
+            except ValueError as error:
+                sys.exit("invalid manifest %s at %s: %s" % (p, ref, error))
         # show fails both for a path that is not at the ref and when git is broken (an unreadable object). ls-tree
         # tells them apart: an absent path lists nothing, a present one lists a line, a broken git fails itself.
         t = git("ls-tree", resolved, "--", p)
@@ -245,32 +251,32 @@ def check_version_bumps(base_ref):
     base_sha = _commit_sha(base_ref)
     if not base_sha:
         sys.exit("%r is not a git commit here" % base_ref)
-    result = git("diff", "--name-only", "--diff-filter=ACMR", "--end-of-options", base_sha, "HEAD",
+    result = git("diff", "--name-only", "-z", "--no-renames", "--diff-filter=ACMRT",
+                 "--end-of-options", base_sha, "HEAD",
                  "--", "extensions/*/%s" % NEW, "extensions/*/%s" % OLD)
     if result.returncode != 0:
         sys.exit("git could not diff %s against HEAD: %s"
                  % (base_ref, (result.stderr or "git gave no error").strip()))
     errors = []
-    for path in result.stdout.splitlines():
+    for path in result.stdout.split("\0"):
         parts = path.split("/")
         if len(parts) != 3 or parts[0] != "extensions" or parts[2] not in (NEW, OLD):
             continue
         extension_id = parts[1]
-        if not os.path.isfile(os.path.join(ROOT, "extensions", extension_id, NEW)):
-            continue
         try:
             new_version = load(extension_id).get("version")
         except (ValueError, OSError) as error:
             errors.append("%s: %s" % (path, error))
             continue
-        old_version = version_at(base_sha, extension_id)
-        if old_version is None:
+        if version_at("HEAD", extension_id) != new_version:
+            errors.append("%s: checkout version does not match HEAD" % path)
             continue
-        if not catalog.valid_version(new_version) or not catalog.valid_version(old_version):
+        old_version = version_at(base_sha, extension_id)
+        if not catalog.valid_version(new_version) or (old_version is not None and not catalog.valid_version(old_version)):
             errors.append("%s: version %r is not valid semantic version (base %r)"
                          % (path, new_version, old_version))
             continue
-        if catalog.version_key(new_version) < catalog.version_key(old_version):
+        if old_version is not None and catalog.version_key(new_version) < catalog.version_key(old_version):
             errors.append("%s: version downgrade %s -> %s is forbidden; keep or raise the version"
                          % (path, old_version, new_version))
     return errors

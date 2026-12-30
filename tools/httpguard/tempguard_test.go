@@ -37,6 +37,7 @@ func tempGuardFindRepoRoot(t *testing.T) string {
 // TestExtensionsNoNewInsecureTemp scans the real extensions/ tree and enforces
 // the shrink-only baseline. Set UPDATE_TEMPGUARD_BASELINE=1 to regenerate it.
 func TestExtensionsNoNewInsecureTemp(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := tempGuardFindRepoRoot(t)
 	findings, checked, err := ScanTempGuardExtensionsDir(repoRoot)
 	if err != nil {

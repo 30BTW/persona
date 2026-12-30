@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """Policy checks for monorepo extension publication, signing and CI coverage."""
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import host_bash  # noqa: E402
+
 PUBLISH_WORKFLOW = ROOT / ".github/workflows/extensions-publish.yml"
 EXTENSIONS_CI = ROOT / ".github/workflows/extensions-ci.yml"
 
@@ -201,6 +210,68 @@ class PublishPolicyTests(unittest.TestCase):
         self.assertIn("if: always()", final_report)
 
 
+class MergeBaseTests(unittest.TestCase):
+    """Run the workflow step against synthetic Git history and the real downgrade guard."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        scripts = self.root / "scripts/extensions"
+        scripts.mkdir(parents=True)
+        for name in ("manifest.py", "catalog.py", "config_form.py", "icons.py"):
+            shutil.copy2(ROOT / "scripts/extensions" / name, scripts)
+        self.manifest = self.root / "extensions/demo/persona-extension.json"
+        self.manifest.parent.mkdir(parents=True)
+        self.git("init", "-q")
+        self.event_base = self.commit("1.0.0")
+        self.base = self.commit("3.0.0", self.event_base)
+        self.head = self.commit("2.0.0", self.event_base)
+        guards = job(EXTENSIONS_CI.read_text(), "guards")
+        step = guards.split("Reject extension version downgrades against the PR base", 1)[1]
+        self.script = textwrap.dedent(step.split("run: |\n", 1)[1].split("      - name:", 1)[0])
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", str(self.root), "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+            text=True).strip()
+
+    def commit(self, version, *parents):
+        self.manifest.write_text('{"id":"demo","version":"%s"}\n' % version)
+        self.git("add", "extensions")
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        return self.git("commit-tree", self.git("write-tree"), *args, "-m", "fixture")
+
+    def check(self, commit, *, success=False, merge_sha=None):
+        self.git("update-ref", "HEAD", commit)
+        output = self.root / "env"
+        output.write_text("")
+        env = dict(os.environ, GITHUB_SHA=merge_sha or commit, HEAD_SHA=self.head,
+                   BASE_SHA=self.event_base, GITHUB_ENV=str(output))
+        result = subprocess.run([host_bash.bash(), "-c", self.script], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+        self.assertEqual(output.read_text(), f"CI_BASE_SHA={self.base}\n" if success else "")
+        return result.stderr
+
+    def test_advanced_base_is_exported_to_go(self):
+        self.check(self.commit("4.0.0", self.base, self.head), success=True)
+
+    def test_downgrade_relative_only_to_advanced_base_fails(self):
+        error = self.check(self.commit("2.0.0", self.base, self.head))
+        self.assertIn("version downgrade 3.0.0 -> 2.0.0", error)
+
+    def test_requires_exactly_two_parents(self):
+        for parents in ((), (self.base,), (self.base, self.head, self.event_base)):
+            with self.subTest(parents=parents):
+                self.assertIn("exactly two parents", self.check(self.commit("4.0.0", *parents)))
+
+    def test_wrong_pr_head_or_checkout_fails(self):
+        self.assertIn("does not match", self.check(self.commit("4.0.0", self.base, self.event_base)))
+        self.assertIn("does not match", self.check(self.commit("4.0.0", self.base, self.head),
+                                                  merge_sha=self.head))
+
+
 class ExtensionsCiWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -213,9 +284,28 @@ class ExtensionsCiWiringTests(unittest.TestCase):
     def test_version_downgrade_guard_runs_against_pr_base(self):
         guards = job(self.text, "guards")
         self.assertIn("Reject extension version downgrades against the PR base", guards)
-        self.assertIn("github.event.pull_request.base.sha", guards)
-        self.assertIn('git fetch --no-tags --filter=blob:none origin "$BASE_SHA"', guards)
-        self.assertIn("manifest.py check-bump \"$BASE_SHA\"", guards)
+        self.assertNotIn("github.event.pull_request.base.sha", guards)
+        self.assertIn("HEAD_SHA: ${{ github.event.pull_request.head.sha }}", guards)
+        self.assertIn("fetch-depth: 2", guards)
+        self.assertNotIn("CI_BASE_SHA:", guards)
+        self.assertNotIn("git fetch", guards)
+        self.assertIn('manifest.py check-bump "$base"', guards)
+
+    def test_guard_inputs_and_uncached_race_tests(self):
+        guards = job(self.text, "guards")
+        self.assertIn("timeout-minutes: 15", guards)
+        self.assertIn("filter: blob:none", guards)
+        self.assertIn("check-layout.py --tracked-root", guards)
+        sparse = guards.split("sparse-checkout: |", 1)[1].split("- uses:", 1)[0].split()
+        for tree in (".github", "catalog", "extensions", "pluginkit", "schema", "scripts", "sdk", "tools"):
+            self.assertIn(tree, sparse)
+        cache = guards.split("cache-dependency-path: |", 1)[1].split("- name:", 1)[0].split()
+        self.assertCountEqual(cache, ["tools/go.mod", "pluginkit/go.mod", "sdk/go/go.mod"])
+        for path in cache:
+            self.assertTrue((ROOT / path).is_file(), path)
+        for module in ("tools", "pluginkit"):
+            self.assertIn(f"go -C {module} vet ./...", guards)
+            self.assertIn(f"go -C {module} test -race -count=1 ./...", guards)
 
     def test_every_changed_extension_must_report_its_packaged_version(self):
         self.assertIn('python3 -I scripts/extensions/check-program-version.py "$EXT_ID"', job(self.text, "test-extension"))

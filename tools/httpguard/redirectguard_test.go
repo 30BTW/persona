@@ -1625,6 +1625,7 @@ func redirectGuardFindRepoRoot() string {
 // enforces the shrink-only baseline. Set UPDATE_REDIRECTGUARD_BASELINE=1 to
 // regenerate it; raising an existing count or adding a new file is refused.
 func TestExtensionsNoNewInsecureRedirect(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := redirectGuardFindRepoRoot()
 	findings, checked, err := RedirectGuardScanExtensionsDir(repoRoot)
 	if err != nil {

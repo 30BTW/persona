@@ -2323,6 +2323,7 @@ func TestFileCloseGuardRepoRoot(t *testing.T) {
 // the shrink-only baseline. Set UPDATE_FILECLOSEGUARD_BASELINE=1 to regenerate
 // it; raising an existing count or adding an entry is refused.
 func TestExtensionsNoNewUnclosedFiles(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := FileCloseGuardRepoRoot()
 	findings, checked, err := FileCloseGuardScanExtensionsDir(repoRoot)
 	if err != nil {

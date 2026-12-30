@@ -1032,6 +1032,7 @@ func f() {
 // enforces the shrink-only baseline. Set UPDATE_LISTENADDRGUARD_BASELINE=1 to
 // regenerate it; a rise against CI_BASE_SHA is refused.
 func TestExtensionsNoNewWildcardListen(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := listenAddrGuardFindRepoRoot(t)
 	findings, checked, err := ListenAddrGuardScanExtensionsDir(repoRoot)
 	if err != nil {

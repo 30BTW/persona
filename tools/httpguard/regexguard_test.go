@@ -484,6 +484,7 @@ func TestRegexGuardLoadBaselineAtBaseMissingIsIntroducingPR(t *testing.T) {
 // the shrink-only baseline. Set UPDATE_REGEXGUARD_BASELINE=1 to regenerate it;
 // regeneration refuses to raise counts versus the file or BASE_SHA.
 func TestRegexGuardExtensionsBaseline(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := regexGuardFindRepoRoot(t)
 	findings, checked, err := regexGuardScanExtensionsDir(repoRoot)
 	if err != nil {

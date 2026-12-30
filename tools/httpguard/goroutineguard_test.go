@@ -19,6 +19,7 @@ import (
 // are refused. Set BASE_SHA (or CI_BASE_SHA) to a git ref whose baseline must
 // only shrink per key.
 func TestGoroutineGuardExtensionsRatchet(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := GoroutineGuardFindRepoRoot()
 	findings, checked, err := GoroutineGuardScanExtensionsDir(repoRoot)
 	if err != nil {

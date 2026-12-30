@@ -842,6 +842,7 @@ func f() {
 // enforces the shrink-only baseline. Set UPDATE_TRANSPORTGUARD_BASELINE=1 to
 // regenerate; new files and raised counts are refused.
 func TestExtensionsNoNewUnboundedTransport(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := filepath.Join("..", "..")
 	findings, checked, err := ScanTransportExtensionsDir(repoRoot)
 	if err != nil {

@@ -3,6 +3,7 @@
 compiled program is committed.
 
   scripts/check-layout.py           check, print what is wrong and exit 1 if anything is
+  scripts/check-layout.py --tracked-root   also check root names omitted by a sparse checkout
   scripts/check-layout.py modules   the Go modules scripts/ci.sh vets and tests, one directory per line
                                     (pluginkit, tools, then extensions/<id>; sdk/go has its own step)
 
@@ -302,9 +303,15 @@ def compiled(path):
         return False
 
 
-def problems(root):
+def problems(root, *, tracked_root=False):
     out = []
-    for name in sorted(os.listdir(root)):
+    names = set(os.listdir(root))
+    if tracked_root:
+        # Cone checkout materializes root files but can hide forbidden directories.
+        raw = subprocess.check_output(["git", "-C", root, "ls-tree", "-z", "--name-only", "HEAD"],
+                                      timeout=GIT_LS_FILES_TIMEOUT)
+        names.update(os.fsdecode(name) for name in raw.split(b"\0") if name)
+    for name in sorted(names):
         if forbidden(name):
             out.append(f"{name}: package-manager files do not go at the repository root; "
                        "put dependencies in the extension that needs them (extensions/<id>/)")
@@ -350,10 +357,10 @@ def main(argv):
     if argv[1:] == ["modules"]:
         print("\n".join(modules(root)))
         return 0
-    if argv[1:]:
+    if argv[1:] not in ([], ["--tracked-root"]):
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    bad = problems(root)
+    bad = problems(root, tracked_root=bool(argv[1:]))
     for p in bad:
         print(p)
     if bad:

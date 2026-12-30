@@ -581,6 +581,7 @@ func TestResCloseBaselineEvaluation(t *testing.T) {
 // enforces the shrink-only baseline. Set UPDATE_RESCLOSE_BASELINE=1 to
 // regenerate it; new files and raised counts are refused.
 func TestExtensionsNoUnclosedResponseBody(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := resCloseTestRoot()
 	findings, checked, err := ScanResCloseExtensionsDir(repoRoot)
 	if err != nil {

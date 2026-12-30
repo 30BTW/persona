@@ -13,6 +13,7 @@ import (
 // zero baseline. Set UPDATE_DIALGUARD_BASELINE=1 to regenerate the baseline;
 // new files and raised counts are refused.
 func TestExtensionsNoNoCtxDial(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := filepath.Join("..", "..")
 	findings, checked, err := ScanDialExtensionsDir(repoRoot)
 	if err != nil {

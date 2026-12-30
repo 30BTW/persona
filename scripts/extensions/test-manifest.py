@@ -111,6 +111,49 @@ class VersionBumpGuardTests(unittest.TestCase):
         self.commit("new extension")
         self.assertEqual(manifest.check_version_bumps(self.base), [])
 
+    def test_unreadable_or_ambiguous_base_is_not_a_new_extension(self):
+        for content in ('{', '[]', '{}', '{"version":null}', '{"version":"1.0.0","version":"0.0.1"}'):
+            with self.subTest(content=content):
+                self.ext.joinpath(manifest.NEW).write_text(content)
+                self.commit("invalid base")
+                base = self.git("rev-parse", "HEAD").strip()
+                self.write("0.1.0")
+                self.commit()
+                with self.assertRaisesRegex(SystemExit, "invalid manifest"):
+                    manifest.check_version_bumps(base)
+
+    def test_worktree_cannot_hide_a_committed_downgrade(self):
+        self.write("0.0.1")
+        self.commit()
+        self.write("1.0.0")
+        self.assertIn("does not match HEAD", manifest.check_version_bumps(self.base)[0])
+
+    def test_changed_manifest_missing_from_checkout_is_fatal(self):
+        self.write("0.0.1")
+        self.commit()
+        self.ext.joinpath(manifest.NEW).unlink()
+        with self.assertRaises(SystemExit):
+            manifest.check_version_bumps(self.base)
+
+    def test_legacy_manifest_still_protects_version(self):
+        self.ext.joinpath(manifest.NEW).rename(self.ext / manifest.OLD)
+        self.commit("legacy manifest")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.ext.joinpath(manifest.OLD).unlink()
+        self.write("0.0.1")
+        self.commit()
+        self.assertIn("downgrade", manifest.check_version_bumps(base)[0])
+
+    def test_deleted_extension_is_left_to_publication(self):
+        self.ext.joinpath(manifest.NEW).unlink()
+        self.commit()
+        self.assertEqual(manifest.check_version_bumps(self.base), [])
+
+    def test_invalid_version_in_new_extension_is_rejected(self):
+        self.write("invalid", extension="fresh")
+        self.commit()
+        self.assertIn("not valid", manifest.check_version_bumps(self.base)[0])
+
     def test_unknown_base_is_a_failure(self):
         with self.assertRaises(SystemExit):
             manifest.check_version_bumps("0" * 40)

@@ -13,6 +13,7 @@ import (
 // enforces the shrink-only baseline. Set UPDATE_BODY_COPY_BASELINE=1 to
 // regenerate the baseline; new files and raised counts are refused.
 func TestExtensionsNoUnboundedBodyCopy(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := filepath.Join("..", "..")
 	findings, checked, err := ScanBodyCopyExtensionsDir(repoRoot)
 	if err != nil {

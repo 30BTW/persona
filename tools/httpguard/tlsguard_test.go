@@ -22,6 +22,7 @@ func TestTLSGuardBaselinePathConstant(t *testing.T) {
 // the shrink-only baseline. Set UPDATE_TLSGUARD_BASELINE=1 to regenerate the
 // baseline; new files and raised counts are refused.
 func TestExtensionsNoNewInsecureTLS(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := filepath.Join("..", "..")
 	findings, checked, err := ScanTLSExtensionsDir(repoRoot)
 	if err != nil {

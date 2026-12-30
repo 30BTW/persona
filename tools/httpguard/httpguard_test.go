@@ -11,7 +11,19 @@ import (
 
 const baselineFilename = "outbound_http_baseline.json"
 
+// Each repository scan reads the same sources with an independent analyzer.
+// Bound concurrent syntax trees even on hosts with a high default -parallel.
+var extensionScanSlots = make(chan struct{}, 4)
+
+func parallelExtensionScan(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	extensionScanSlots <- struct{}{}
+	t.Cleanup(func() { <-extensionScanSlots })
+}
+
 func TestExtensionsOutboundHTTPGuard(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := filepath.Join("..", "..")
 	findings, checked, err := ScanExtensionsDir(repoRoot)
 	if err != nil {

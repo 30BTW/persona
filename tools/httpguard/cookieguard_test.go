@@ -80,6 +80,7 @@ func cookieGuardLoadBaselineAtBase(t *testing.T, repoRoot string) (CookieGuardBa
 // the shrink-only baseline. Set UPDATE_COOKIEGUARD_BASELINE=1 to regenerate it;
 // regeneration never adds a key or raises an existing count.
 func TestCookieGuardExtensionsBaseline(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := cookieGuardFindRepoRoot(t)
 	findings, checked, err := CookieGuardScanExtensionsDir(repoRoot)
 	if err != nil {

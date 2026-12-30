@@ -40,6 +40,7 @@ func permGuardFindRepoRoot(t *testing.T) string {
 // tree and enforces the shrink-only baseline. Set
 // UPDATE_PERMGUARD_BASELINE=1 to regenerate it.
 func TestPermGuardExtensionsNoNewInsecureFilePerm(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := permGuardFindRepoRoot(t)
 	findings, checked, err := ScanPermGuardExtensionsDir(repoRoot)
 	if err != nil {

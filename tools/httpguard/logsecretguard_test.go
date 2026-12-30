@@ -25,6 +25,7 @@ func logSecretGuardTestRoot(t *testing.T) string {
 // regenerate tools/httpguard/log_secret_baseline.json; regeneration never
 // raises an existing count.
 func TestExtensionsNoNewLogSecretLeak(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := logSecretGuardTestRoot(t)
 	findings, checked, err := logSecretGuardScanExtensionsDir(repoRoot)
 	if err != nil {

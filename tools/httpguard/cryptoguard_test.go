@@ -47,6 +47,7 @@ func TestCryptoGuardBaselineConstants(t *testing.T) {
 // the shrink-only baseline. Set UPDATE_CRYPTOGUARD_BASELINE=1 to regenerate it;
 // new files and raised counts are refused against the base ref when available.
 func TestExtensionsNoNewWeakCrypto(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := cryptoGuardFindRepoRoot(t)
 	findings, checked, err := ScanCryptoGuardExtensionsDir(repoRoot)
 	if err != nil {

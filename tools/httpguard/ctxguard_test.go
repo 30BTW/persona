@@ -13,6 +13,7 @@ import (
 // enforces the shrink-only baseline. Set UPDATE_CTXGUARD_BASELINE=1 to
 // regenerate the baseline; new files and raised counts are refused.
 func TestExtensionsNoContextRequestRatchet(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := filepath.Join("..", "..")
 	findings, checked, err := ScanCtxExtensionsDir(repoRoot)
 	if err != nil {

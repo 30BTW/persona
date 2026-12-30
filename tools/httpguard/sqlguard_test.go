@@ -22,6 +22,7 @@ func sqlGuardTestRoot(t *testing.T) string {
 // regenerate tools/httpguard/sql_injection_baseline.json; the regeneration
 // never raises an existing count.
 func TestExtensionsNoNewSQLInjection(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := sqlGuardTestRoot(t)
 	findings, checked, err := sqlGuardScanExtensionsDir(repoRoot)
 	if err != nil {

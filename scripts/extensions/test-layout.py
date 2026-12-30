@@ -57,6 +57,26 @@ class LayoutTests(unittest.TestCase):
         with tmp:
             self.assertEqual(layout.modules(root), ['pluginkit', 'tools', 'extensions/alpha'])
 
+    def test_sparse_checkout_cannot_hide_forbidden_directories(self):
+        tmp, root = tree({**GOOD, 'vendor/modules.txt': '', 'node_modules/demo/index.js': ''})
+        with tmp:
+            def git(*args):
+                subprocess.run(['git', '-C', root, *args], check=True)
+
+            git('init', '-q')
+            git('add', '-f', '.')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture')
+            git('sparse-checkout', 'set', '--cone', 'extensions', 'tools', 'sdk', 'pluginkit')
+            self.assertFalse((pathlib.Path(root) / 'vendor').exists())
+            errors = layout.problems(root, tracked_root=True)
+            self.assertEqual([error.split(':')[0] for error in errors], ['node_modules', 'vendor'])
+
+    def test_unreadable_tracked_root_is_fatal(self):
+        tmp, root = tree(GOOD)
+        with tmp, mock.patch.object(subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, 'git')):
+            with self.assertRaises(subprocess.CalledProcessError):
+                layout.problems(root, tracked_root=True)
+
     def test_root_package_files(self):
         for name in ['go.mod', 'go.sum', 'go.work', 'package.json', 'package-lock.json', 'pnpm-lock.yaml',
                      'yarn.lock', 'node_modules/x/index.js', 'Cargo.toml', 'pyproject.toml', 'requirements.txt',

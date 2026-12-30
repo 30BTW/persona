@@ -13,6 +13,7 @@ import (
 // enforces the shrink-only baseline. Set UPDATE_CMDGUARD_BASELINE=1 to
 // regenerate the baseline; new files and raised counts are refused.
 func TestCmdGuardExtensionsBaseline(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := CmdGuardFindRepoRoot()
 	if !isDir(filepath.Join(repoRoot, "extensions")) {
 		t.Fatalf("repo root %q does not contain extensions/", repoRoot)

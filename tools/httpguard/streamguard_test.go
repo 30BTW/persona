@@ -16,6 +16,7 @@ import (
 // enforces the shrink-only baseline. Set UPDATE_STREAM_GUARD_BASELINE=1 to
 // regenerate it; new files and raised counts are refused.
 func TestExtensionsNoUnboundedStreamBody(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := filepath.Join("..", "..")
 	findings, checked, err := ScanStreamExtensionsDir(repoRoot)
 	if err != nil {

@@ -1656,6 +1656,7 @@ func f() []*time.Timer {
 // the shrink-only timer_leak_baseline.json. Set UPDATE_TIMERGUARD_BASELINE=1 to
 // regenerate it; new files and raised counts are refused.
 func TestExtensionsNoNewTimerLeaks(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := TimerGuardFindRepoRoot()
 	findings, checked, err := ScanTimerGuardExtensionsDir(repoRoot)
 	if err != nil {

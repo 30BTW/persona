@@ -600,6 +600,7 @@ func TestDBCloseGuardBaselineEvaluation(t *testing.T) {
 // the shrink-only baseline. Set UPDATE_DBCLOSE_BASELINE=1 to regenerate it;
 // raising a count is refused.
 func TestExtensionsNoNewUnclosedSQL(t *testing.T) {
+	parallelExtensionScan(t)
 	repoRoot := dbCloseGuardTestRoot()
 	findings, checked, err := ScanDBCloseGuardExtensionsDir(repoRoot)
 	if err != nil {
