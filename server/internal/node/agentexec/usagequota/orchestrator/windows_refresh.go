@@ -134,8 +134,10 @@ func (w *Windows) Refresh(ctx context.Context, mode RefreshMode) {
 // round, not by the regular snapshot RPC, matching the historical behavior.
 func (w *Windows) collectLocalWindowFiles(now time.Time) map[string]proto.UsageNodeAccount {
 	homes := w.codexHomes()
-	claudeDirs := w.sources.claudeDirs()
-	return w.collectWithClaudeDirs(now, homes, claudeDirs)
+	// Snapshot collection leaves Claude dir discovery lazy: pass no dirs so
+	// collectWithClaudeDirs scans them only for one unnamed status drop that
+	// needs local plan enrichment, matching collectUsageWindows' nil argument.
+	return w.collectWithClaudeDirs(now, homes, nil)
 }
 
 // collectWithClaudeDirs reads the Codex rollouts and Claude status drops once.
