@@ -62,6 +62,31 @@ func LadderHistory(read func(int) ReworkReview, n int, reopenedAt *time.Time) (v
 	return verdicts, kinds
 }
 
+// QualityReworkCount counts quality-attributed rework rounds in the current acceptance
+// cycle, including the review being recorded. The cycle ends at the latest accepted
+// review or at ReopenedAt, matching Quality; unlike CountQualityFailures it counts
+// repeated rounds of the same defect, because the reminder targets repeated
+// single-point fixes rather than distinct defect identities.
+func QualityReworkCount(reopenedAt *time.Time, n int, read func(int) ReworkReview) int {
+	if n <= 0 || read == nil {
+		return 0
+	}
+	count := 0
+	for i := n - 1; i >= 0; i-- {
+		rv := read(i)
+		if reopenedAt != nil && rv.at.Before(*reopenedAt) {
+			break
+		}
+		if rv.verdict == ReworkAcceptedVerdict {
+			break
+		}
+		if LadderKind(rv) == "quality_defect" {
+			count++
+		}
+	}
+	return count
+}
+
 // ReworkReview is the dispatch-relevant projection of one supervision review.
 type ReworkReview struct {
 	verdict       string
@@ -77,13 +102,10 @@ func NewReworkReview(verdict, reworkKind string, qualityDefect bool, round int, 
 	return ReworkReview{verdict: verdict, reworkKind: reworkKind, qualityDefect: qualityDefect, round: round, at: at, checks: checks}
 }
 
-// ReworkEscalate runs the original supervisor rework path: the shadow quality
-// observation, then the opt-in escalation ladder, labeling the context for
-// the ordinary send when the ladder does not handle delivery. It returns the
-// ladder action taken (for the receipt note), whether it handled delivery or an
-// owner handoff, and the context for a fallback ordinary send. It is the
-// component home of the root Service.reworkEscalate orchestration; the host
-// supplies the ladder dependencies and the root review projection.
+// ReworkEscalate runs the shadow quality observation and the opt-in escalation
+// ladder, labeling the context for the ordinary send when the ladder does not
+// handle delivery. It returns the ladder action, whether it handled delivery,
+// and that context; the host supplies the review projection and dependencies.
 func ReworkEscalate(
 	ctx context.Context,
 	store any,
@@ -99,6 +121,7 @@ func ReworkEscalate(
 	if read == nil {
 		n = 0
 	}
+	ctx = r.WithQualityReworkCount(ctx, QualityReworkCount(reopenedAt, n, read))
 	var samples any
 	if publishSamples {
 		samples = store

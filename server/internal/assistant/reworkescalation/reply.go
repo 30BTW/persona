@@ -1,6 +1,7 @@
 package reworkescalation
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -8,6 +9,21 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+type qualityReworkCountKey struct{}
+
+// WithQualityReworkCount carries the current cycle's quality-failure round count to
+// the receipt renderer. The ladder owns its own de-duplicated ids; this count only
+// feeds the supervisor's design-review reminder.
+func WithQualityReworkCount(ctx context.Context, count int) context.Context {
+	return context.WithValue(ctx, qualityReworkCountKey{}, count)
+}
+
+// QualityReworkCountFromContext reads the count attached by ReworkEscalate.
+func QualityReworkCountFromContext(ctx context.Context) int {
+	n, _ := ctx.Value(qualityReworkCountKey{}).(int)
+	return n
+}
 
 const retryPrefix = "rework:"
 
@@ -30,17 +46,24 @@ func StaleRetry(lang i18n.Lang, retry string, cause error) error {
 	return fmt.Errorf("%s: %w", i18n.T(lang, "assistant-tasks.rework_delivery_stale", nil), cause)
 }
 
-// DeliveryError distinguishes a refused send from a missing receipt after recording a round.
-func DeliveryError(lang i18n.Lang, round int, err error, unknown bool, retryKey string) error {
+// DeliveryError distinguishes a refused send from a missing receipt after recording a round. The round is already
+// accounted for, so the same quality reminder the delivered receipt carries is appended from the context count; the
+// retry key is unchanged.
+func DeliveryError(ctx context.Context, lang i18n.Lang, round int, err error, unknown bool, retryKey string) error {
 	args := i18n.Args{"round": round, "reason": err.Error()}
+	var text string
 	if unknown {
-		return errors.New(i18n.T(lang, "assistant-tasks.rework_delivery_unknown", args))
-	}
-	if retryKey != "" {
+		text = i18n.T(lang, "assistant-tasks.rework_delivery_unknown", args)
+	} else if retryKey != "" {
 		args["key"] = DeliveryKey(retryKey)
-		return errors.New(i18n.T(lang, "assistant-tasks.rework_delivery_retry", args))
+		text = i18n.T(lang, "assistant-tasks.rework_delivery_retry", args)
+	} else {
+		text = i18n.T(lang, "assistant-tasks.rework_delivery_failed", args)
 	}
-	return errors.New(i18n.T(lang, "assistant-tasks.rework_delivery_failed", args))
+	if reminder := QualityReminder(QualityReworkCountFromContext(ctx)); reminder != "" {
+		text += reminder
+	}
+	return errors.New(text)
 }
 
 // ReviewAgainNote ends every rework reply: the supervisor is told where its next look comes from. It is moved out of
@@ -57,25 +80,41 @@ func SentNote(action string) string {
 	return "started on the next model candidate"
 }
 
+// DesignReviewNote is appended once the current acceptance cycle has two or more
+// quality-attributed reworks (this one included). It nudges the supervisor to revisit
+// the overall design instead of assigning another single-point fix; it never blocks.
+func DesignReviewNote(qualityCount int) string {
+	if qualityCount < 2 {
+		return ""
+	}
+	return fmt.Sprintf(" Quality review note: this is quality failure %d in this acceptance cycle; re-check the overall design and look for the same class of issue before requesting another single-point fix.", qualityCount)
+}
+
+// QualityReminder returns the design-review nudge only at two or more quality rounds.
+func QualityReminder(qualityCount int) string {
+	return DesignReviewNote(qualityCount)
+}
+
 // Reply renders the supervisor's tool result after a rework round was delivered (or escalated). It is a pure move of
 // the root's former inline formatting so the exact words stay stable.
-func Reply(round, cap, maxTotal int, sent, kind string, stalled int, modelLed bool) string {
+func Reply(round, cap, maxTotal int, sent, kind string, stalled int, modelLed bool, qualityCount int) string {
+	reminder := QualityReminder(qualityCount)
 	if modelLed {
 		roiNote := ""
 		if round >= cap {
 			roiNote = fmt.Sprintf(" Note: this task is now on rework round %d/%d; evaluate ROI before requesting another rework.", round, maxTotal)
 		}
-		return fmt.Sprintf("Rework round %d of %d is %s. ", round, maxTotal, sent) + ReviewAgainNote + roiNote
+		return fmt.Sprintf("Rework round %d of %d is %s. ", round, maxTotal, sent) + ReviewAgainNote + roiNote + reminder
 	}
 	if IsStalledKind(kind) && round == stalled {
-		return fmt.Sprintf("Rework round %d of %d is %s. ", round, cap, sent) + ReviewAgainNote
+		return fmt.Sprintf("Rework round %d of %d is %s. ", round, cap, sent) + ReviewAgainNote + reminder
 	}
 	if kind != "" {
 		return fmt.Sprintf("Rework round %d of %d (%s; stalled/low-ROI %d of %d) is %s. ", round,
-			maxTotal, kind, stalled, cap, sent) + ReviewAgainNote
+			maxTotal, kind, stalled, cap, sent) + ReviewAgainNote + reminder
 	}
 	return fmt.Sprintf("Rework round %d of %d (stalled/low-ROI %d of %d) is %s. ", round,
-		maxTotal, stalled, cap, sent) + ReviewAgainNote
+		maxTotal, stalled, cap, sent) + ReviewAgainNote + reminder
 }
 
 // IsStalledKind mirrors taskapp.IsStalledReworkKind without importing the root-facing task package: external input
@@ -85,7 +124,7 @@ func IsStalledKind(kind string) bool {
 }
 
 // ManualReply selects the receipt for the caller who recorded the review.
-func ManualReply(leader bool) func(int, int, int, string, string, int, bool) string {
+func ManualReply(leader bool) func(int, int, int, string, string, int, bool, int) string {
 	if leader {
 		return LeaderReply
 	}
@@ -94,19 +133,20 @@ func ManualReply(leader bool) func(int, int, int, string, string, int, bool) str
 
 // LeaderReply renders the task-leader agent's tool result after sending a worker rework. Moved from the root
 // task_leader.go to keep the root OnlyShrinks line budget neutral.
-func LeaderReply(round, cap, maxTotal int, sent, kind string, stalled int, modelLed bool) string {
+func LeaderReply(round, cap, maxTotal int, sent, kind string, stalled int, modelLed bool, qualityCount int) string {
+	reminder := QualityReminder(qualityCount)
 	if modelLed && round > cap {
-		return fmt.Sprintf("Rework round %d of %d: %s. Its next stop comes back to you as a supervision message.", round, maxTotal, sent)
+		return fmt.Sprintf("Rework round %d of %d: %s. Its next stop comes back to you as a supervision message.", round, maxTotal, sent) + reminder
 	}
 	if IsStalledKind(kind) && round == stalled {
-		return fmt.Sprintf("Rework round %d of %d: %s. Its next stop comes back to you as a supervision message.", round, cap, sent)
+		return fmt.Sprintf("Rework round %d of %d: %s. Its next stop comes back to you as a supervision message.", round, cap, sent) + reminder
 	}
 	if kind != "" {
 		return fmt.Sprintf("Rework round %d of %d (%s; stalled/low-ROI %d of %d): %s. Its next stop comes back to you as a supervision message.",
-			round, maxTotal, kind, stalled, cap, sent)
+			round, maxTotal, kind, stalled, cap, sent) + reminder
 	}
 	return fmt.Sprintf("Rework round %d of %d (stalled/low-ROI %d of %d): %s. Its next stop comes back to you as a supervision message.",
-		round, maxTotal, stalled, cap, sent)
+		round, maxTotal, stalled, cap, sent) + reminder
 }
 
 // ReworkReceipt reports delivery separately from review accounting. Only

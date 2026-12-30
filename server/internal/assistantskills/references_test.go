@@ -1,6 +1,7 @@
 package assistantskills
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -44,5 +45,27 @@ func TestResolveSelectionUsesCatalogIdentityNotClientPathOrName(t *testing.T) {
 	}
 	if _, err := Resolve(strings.ReplaceAll(text, catalog[1].ID, "/secret"), catalog); err == nil {
 		t.Fatal("accepted a client path")
+	}
+}
+
+// The rework note guidance must distinguish the executing role's briefing granularity
+// without changing the tool schema or the always-loaded MCP description.
+func TestTaskReviewReworkNoteMatchesBriefingStyle(t *testing.T) {
+	raw, err := os.ReadFile("builtin/persona-work/references/task-review.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(raw)
+	for _, want := range []string{
+		"briefing_style",
+		"`outcome`",
+		"`guided`",
+		"real counterexample",
+		"do not prescribe the fix",
+		"keep the previous concrete-instruction style",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("task-review.md missing %q", want)
+		}
 	}
 }

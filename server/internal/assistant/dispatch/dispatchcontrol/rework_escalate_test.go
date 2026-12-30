@@ -69,3 +69,96 @@ func TestReworkEscalateCutsHistoryAtReopenedAt(t *testing.T) {
 		t.Fatalf("handoff = %+v, want one next at index 1", deps)
 	}
 }
+
+// QualityReworkCount counts quality-attributed rework rounds in the current cycle,
+// including the review being recorded. Unlike failure-id de-duplication, repeated
+// rounds of the same defect each count, so the design reminder fires on round two.
+func TestQualityReworkCountCycle(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	review := func(verdict, kind string, quality bool, at time.Time) ReworkReview {
+		return NewReworkReview(verdict, kind, quality, 1, at, nil)
+	}
+	cases := []struct {
+		name     string
+		reopened *time.Time
+		reviews  []ReworkReview
+		want     int
+	}{
+		{
+			name: "first quality failure counts one",
+			reviews: []ReworkReview{
+				review("rework", "substantive_new", true, now),
+			},
+			want: 1,
+		},
+		{
+			name: "second round of the same defect counts two",
+			reviews: []ReworkReview{
+				review("rework", "substantive_new", true, now.Add(-time.Hour)),
+				review("rework", "substantive_new", true, now),
+			},
+			want: 2,
+		},
+		{
+			name: "external input and unmarked scope changes do not count",
+			reviews: []ReworkReview{
+				review("rework", "external_input", false, now.Add(-2*time.Hour)),
+				review("rework", "substantive_new", false, now.Add(-time.Hour)),
+				review("rework", "repeated_error", false, now),
+			},
+			want: 0,
+		},
+		{
+			name: "an accepted review closes the cycle",
+			reviews: []ReworkReview{
+				review("rework", "substantive_new", true, now.Add(-3*time.Hour)),
+				review("accepted", "", false, now.Add(-2*time.Hour)),
+				review("rework", "substantive_new", true, now.Add(-time.Hour)),
+				review("rework", "substantive_new", true, now),
+			},
+			want: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := QualityReworkCount(tc.reopened, len(tc.reviews), func(i int) ReworkReview {
+				return tc.reviews[i]
+			})
+			if got != tc.want {
+				t.Fatalf("QualityReworkCount=%d want %d", got, tc.want)
+			}
+		})
+	}
+
+	// Reopening starts a fresh cycle: older quality rounds before ReopenedAt do not count.
+	reopened := now.Add(-30 * time.Minute)
+	reviews := []ReworkReview{
+		review("rework", "substantive_new", true, now.Add(-2*time.Hour)),
+		review("rework", "substantive_new", true, now.Add(-time.Hour)),
+		review("rework", "substantive_new", true, now),
+	}
+	if got := QualityReworkCount(&reopened, len(reviews), func(i int) ReworkReview {
+		return reviews[i]
+	}); got != 1 {
+		t.Fatalf("reopened cycle count=%d want 1", got)
+	}
+}
+
+// ReworkEscalate attaches the cycle count to its context so both the main
+// conversation and task-leader receipts render the same reminder.
+func TestReworkEscalateAttachesQualityCount(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	reviews := []ReworkReview{
+		NewReworkReview("rework", "substantive_new", true, 1, now.Add(-time.Hour), nil),
+		NewReworkReview("rework", "substantive_new", true, 2, now, nil),
+	}
+	store := escalateSettingStore{raw: json.RawMessage(`{"enabled":false}`)}
+	_, done, ctx := ReworkEscalate(context.Background(), store, &escalateDeps{}, "t1", "proj", nil,
+		len(reviews), func(i int) ReworkReview { return reviews[i] }, "substantive_new", "fix", false, func(string, ...any) {})
+	if done {
+		t.Fatal("disabled ladder must not handle delivery")
+	}
+	if got := r.QualityReworkCountFromContext(ctx); got != 2 {
+		t.Fatalf("attached count=%d want 2", got)
+	}
+}

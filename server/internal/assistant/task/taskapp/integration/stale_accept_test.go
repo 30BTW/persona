@@ -93,6 +93,8 @@ type staleAcceptHub struct {
 	judgeReply string
 	judgeFail  bool
 	nextSess   int
+	// sendErr makes the next DeviceSessionSend fail before any write is recorded.
+	sendErr error
 }
 
 func newStaleAcceptHub(t *testing.T, initialJudge string) *staleAcceptHub {
@@ -177,6 +179,14 @@ func (d *staleAcceptDevices) Call(ctx context.Context, id, method string, params
 }
 
 func (h *staleAcceptHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
+	if p.Method == assistantwire.DeviceSessionSend {
+		h.mu.Lock()
+		sendErr := h.sendErr
+		h.mu.Unlock()
+		if sendErr != nil {
+			return nil, sendErr
+		}
+	}
 	if p.Method == assistantwire.DeviceSessionStart {
 		h.mu.Lock()
 		h.nextSess++
