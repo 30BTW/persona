@@ -8,6 +8,7 @@ import { clearFeedCache } from "./feed-cache";
 import { forgetForwards } from "./forward-memory";
 import { forgetHandOffs } from "./handoff-memory-storage";
 import { forgetPanels } from "./panel-memory-session";
+import { clearPrivateBrowserStorage } from "./private-storage-cleanup";
 import { forgetTranslations } from "./reply-translation-memory";
 import { keepUnrevoked } from "./auth-token";
 import { BASE } from "./base";
@@ -79,6 +80,7 @@ export function signOutHere(unrevoked = "") {
   forgetForwards(); // and where forwards went (#3899)
   forgetPanels(); // and the side panels' folders and files, of computers this browser leaves (#25359)
   forgetTranslations(); // and which replies showed their translation, on a hub this browser leaves (#29428)
+  clearPrivateBrowserStorage(); // unsent drafts, quotes, and tab send history belong to the account being left
   if (unrevoked) keepUnrevoked(unrevoked);
   reset();
   location.href = BASE + "/";
