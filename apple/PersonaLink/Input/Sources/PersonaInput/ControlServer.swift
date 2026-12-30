@@ -72,15 +72,40 @@ final class LineReader {
 /// One control session: the pure arbiter, the HID controller, the passive human-input tap and the AX tree.
 /// All mutable state is guarded by `lock`; the CGEvent tap callback only enters this lock briefly.
 final class ControlSession {
+    typealias TargetResolver = (_ app: String?, _ pid: Int?) -> TargetPolicy.Resolution
+    typealias HIDRelease = (_ modifiers: [String], _ buttons: [String]) -> Void
+
     private let lock = NSLock()
-    private var arbiter = InputArbiter()
-    private let hid = HIDController()
+    /// Internal so tests can inspect lease/held state; production access goes through `lock`.
+    var arbiter = InputArbiter()
+    private let hid: HIDController
+    private let resolveTarget: TargetResolver
+    private let releaseHID: HIDRelease
     private lazy var tap: HumanInputTap = HumanInputTap { [weak self] in
         self?.humanInput()
     }
     private var tapStarted = false
     private var treeIndex: [String: AXUIElement] = [:]
     private var elementFrames: [String: ControlElement] = [:]
+
+    init(hid: HIDController = HIDController(),
+         resolveTarget: @escaping TargetResolver = { TargetProtection.resolve(app: $0, pid: $1) },
+         releaseHID: HIDRelease? = nil) {
+        self.hid = hid
+        self.resolveTarget = resolveTarget
+        self.releaseHID = releaseHID ?? { modifiers, buttons in
+            hid.release(modifiers: modifiers, buttons: buttons)
+        }
+    }
+
+    /// Testing hook: true while `lock` is held on this thread or another (NSLock is not recursive).
+    var isLockHeld: Bool {
+        if lock.try() {
+            lock.unlock()
+            return false
+        }
+        return true
+    }
 
     func startTap() {
         lock.lock()
@@ -97,14 +122,14 @@ final class ControlSession {
         let epoch = arbiter.currentLeaseEpoch
         let decision = arbiter.release(epoch: epoch)
         lock.unlock()
-        hid.release(modifiers: decision.releasedModifiers, buttons: decision.releasedButtons)
+        releaseHID(decision.releasedModifiers, decision.releasedButtons)
     }
 
     private func humanInput() {
         lock.lock()
         let decision = arbiter.humanPreempt()
         lock.unlock()
-        hid.release(modifiers: decision.releasedModifiers, buttons: decision.releasedButtons)
+        releaseHID(decision.releasedModifiers, decision.releasedButtons)
     }
 
     func handle(_ request: ControlRequest) -> ControlResult {
@@ -113,33 +138,52 @@ final class ControlSession {
             return statusResult()
 
         case "open_lease":
-            let resolution = TargetProtection.resolve(app: request.app, pid: request.pid)
-            return lock.withLock { () -> ControlResult in
+            let resolution = resolveTarget(request.app, request.pid)
+            let owner = request.session ?? "node"
+            let target = InputArbiter.Target(app: request.app ?? "", pid: request.pid ?? 0,
+                                             windowID: request.windowID ?? 0)
+            let outcome: (result: ControlResult, release: LeaseRelease?) = lock.withLock {
                 switch resolution {
                 case .resolved:
-                    arbiter.setProtected(false)
+                    _ = arbiter.setProtected(false)
+                    let d = arbiter.acquire(owner: owner, target: target,
+                                            approvalRevision: request.approvalRevision ?? 0,
+                                            minEpoch: request.minEpoch ?? 0)
+                    let release = Self.releaseForSupersededLease(d)
+                    return (Self.result(from: d, op: request.op), release)
+
                 case .protected:
-                    arbiter.setProtected(true)
+                    // Protected targets revoke fail-closed regardless of owner; the release is posted outside lock.
+                    let protection = arbiter.setProtected(true)
+                    let d = arbiter.acquire(owner: owner, target: target,
+                                            approvalRevision: request.approvalRevision ?? 0,
+                                            minEpoch: request.minEpoch ?? 0)
+                    var result = Self.result(from: d, op: request.op)
+                    guard protection.safeReleased else { return (result, nil) }
+                    result.releasedModifiers = protection.releasedModifiers
+                    result.releasedButtons = protection.releasedButtons
+                    result.safeReleased = protection.safeReleased
+                    return (result, LeaseRelease(modifiers: protection.releasedModifiers,
+                                                 buttons: protection.releasedButtons))
+
                 case .notFound(let reason):
-                    arbiter.setProtected(false)
-                    return ControlResult(ok: false, op: request.op,
-                                         code: TargetPolicy.targetNotFoundCode, reason: reason)
+                    _ = arbiter.setProtected(false)
+                    return Self.refusedOpenLease(arbiter: &arbiter, owner: owner, op: request.op,
+                                                 code: TargetPolicy.targetNotFoundCode, reason: reason)
+
                 case .ambiguous(_, let reason):
-                    arbiter.setProtected(false)
-                    return ControlResult(ok: false, op: request.op,
-                                         code: TargetPolicy.ambiguousTargetCode, reason: reason)
+                    _ = arbiter.setProtected(false)
+                    return Self.refusedOpenLease(arbiter: &arbiter, owner: owner, op: request.op,
+                                                 code: TargetPolicy.ambiguousTargetCode, reason: reason)
                 }
-                let app = request.app ?? ""
-                let target = InputArbiter.Target(app: app, pid: request.pid ?? 0,
-                                                 windowID: request.windowID ?? 0)
-                let d = arbiter.acquire(owner: request.session ?? "node", target: target,
-                                         approvalRevision: request.approvalRevision ?? 0,
-                                         minEpoch: request.minEpoch ?? 0)
-                return Self.result(from: d, op: request.op)
             }
+            if let release = outcome.release {
+                releaseHID(release.modifiers, release.buttons)
+            }
+            return outcome.result
 
         case "tree":
-            let resolution = TargetProtection.resolve(app: request.app, pid: request.pid)
+            let resolution = resolveTarget(request.app, request.pid)
             if let failure = TargetProtection.failure(resolution, op: "tree") {
                 return failure
             }
@@ -163,14 +207,14 @@ final class ControlSession {
             lock.lock()
             let d = arbiter.humanPreempt()
             lock.unlock()
-            hid.release(modifiers: d.releasedModifiers, buttons: d.releasedButtons)
+            releaseHID(d.releasedModifiers, d.releasedButtons)
             return Self.result(from: d, op: "preempt")
 
         case "reconnect":
             lock.lock()
             let d = arbiter.reconnect(oldEpoch: request.leaseEpoch ?? 0)
             lock.unlock()
-            hid.release(modifiers: d.releasedModifiers, buttons: d.releasedButtons)
+            releaseHID(d.releasedModifiers, d.releasedButtons)
             return Self.result(from: d, op: "reconnect")
 
         case "release", "release_lease", "close":
@@ -178,7 +222,7 @@ final class ControlSession {
             lock.lock()
             let d = arbiter.release(epoch: epoch)
             lock.unlock()
-            hid.release(modifiers: d.releasedModifiers, buttons: d.releasedButtons)
+            releaseHID(d.releasedModifiers, d.releasedButtons)
             if request.op == "close" { tap.stop() }
             return Self.result(from: d, op: request.op)
 
@@ -191,7 +235,7 @@ final class ControlSession {
             let buttons = held.buttons.isEmpty
                 ? (request.action?.button.map { [$0] } ?? [])
                 : held.buttons
-            hid.release(modifiers: mods, buttons: buttons)
+            releaseHID(mods, buttons)
             var r = ControlResult(ok: true, op: "safe_release")
             r.safeReleased = true
             return r
@@ -203,7 +247,7 @@ final class ControlSession {
     }
 
     private func executeWrite(_ request: ControlRequest) -> ControlResult {
-        let resolution = TargetProtection.resolve(app: request.app, pid: request.pid)
+        let resolution = resolveTarget(request.app, request.pid)
         if let failure = TargetProtection.failure(resolution, op: request.op) {
             return failure
         }
@@ -367,6 +411,34 @@ final class ControlSession {
         r.treeRevision = tree
         r.reason = status
         return r
+    }
+
+    private struct LeaseRelease {
+        let modifiers: [String]
+        let buttons: [String]
+    }
+
+    /// Release payload for an acquire that superseded a previous epoch with held modifiers or buttons.
+    private static func releaseForSupersededLease(_ d: InputArbiter.Decision) -> LeaseRelease? {
+        guard !d.releasedModifiers.isEmpty || !d.releasedButtons.isEmpty else { return nil }
+        return LeaseRelease(modifiers: d.releasedModifiers, buttons: d.releasedButtons)
+    }
+
+    /// Revokes the active lease only when it belongs to the requesting owner and reports the released input.
+    /// A different owner's lease and held keys stay untouched; no lease means nothing to release.
+    private static func refusedOpenLease(arbiter: inout InputArbiter, owner: String, op: String,
+                                         code: String, reason: String)
+        -> (result: ControlResult, release: LeaseRelease?) {
+        var result = ControlResult(ok: false, op: op, code: code, reason: reason)
+        guard arbiter.currentLeaseOwner == owner, arbiter.currentLeaseEpoch != 0 else {
+            return (result, nil)
+        }
+        let released = arbiter.release(epoch: arbiter.currentLeaseEpoch)
+        result.releasedModifiers = released.releasedModifiers
+        result.releasedButtons = released.releasedButtons
+        result.safeReleased = released.safeReleased
+        return (result, LeaseRelease(modifiers: released.releasedModifiers,
+                                     buttons: released.releasedButtons))
     }
 
     private static func result(from d: InputArbiter.Decision, op: String, accepted: Int? = nil) -> ControlResult {

@@ -105,22 +105,34 @@ public struct InputArbiter: Sendable {
     }
 
     public var currentLeaseEpoch: Int64 { lease?.epoch ?? 0 }
+    public var currentLeaseOwner: String? { lease?.owner }
     public var currentHumanEpoch: Int64 { humanEpoch }
     public var currentApprovalRevision: Int64 { approvalRevision }
     public var currentTreeRevision: Int64 { treeRevision }
     public var heldModifiers: [String] { agentHeldMods.sorted() }
     public var heldButtons: [String] { agentHeldButtons.sorted() }
 
-    /// Marks the resolved target protected. Marking a live lease protected revokes it fail-closed.
-    public mutating func setProtected(_ protected: Bool) {
+    /// Marks the resolved target protected. Marking a live lease protected revokes it fail-closed and returns the
+    /// safe-release decision so the caller can post HID release events outside its own lock.
+    @discardableResult
+    public mutating func setProtected(_ protected: Bool) -> Decision {
         protectedTarget = protected
-        if protected, lease != nil {
-            closedEpoch = lease?.epoch ?? closedEpoch
+        if protected, let live = lease {
+            closedEpoch = live.epoch
             lease = nil
             queue.removeAll()
             queueCanceled = true
-            _ = safeRelease()
+            let released = safeRelease()
+            return Decision(accepted: false, code: .protectedApp, leaseEpoch: 0,
+                            humanEpoch: humanEpoch, approvalRevision: approvalRevision,
+                            treeRevision: treeRevision, safeReleased: true,
+                            releasedModifiers: released.modifiers,
+                            releasedButtons: released.buttons, status: status)
         }
+        return Decision(accepted: !protected, code: protected ? .protectedApp : nil,
+                        leaseEpoch: currentLeaseEpoch, humanEpoch: humanEpoch,
+                        approvalRevision: approvalRevision, treeRevision: treeRevision,
+                        status: status)
     }
 
     public mutating func setTreeRevision(_ revision: Int64) {

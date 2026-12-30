@@ -19,6 +19,11 @@ let package = Package(
         .executableTarget(name: "PersonaInput", dependencies: [.product(name: "PersonaInputKit", package: "PersonaInputKit"),
                                                                "CGVirtualDisplayBridge"],
                           path: "Sources/PersonaInput",
-                          linkerSettings: [.unsafeFlags(["-Xlinker", "-S"])])
+                          // Release drops debug symbols so the helper is path-independent; debug test builds keep them.
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-S"], .when(configuration: .release))]),
+        .testTarget(name: "PersonaInputTests",
+                    dependencies: ["PersonaInput",
+                                   .product(name: "PersonaInputKit", package: "PersonaInputKit")],
+                    path: "Tests/PersonaInputTests")
     ]
 )

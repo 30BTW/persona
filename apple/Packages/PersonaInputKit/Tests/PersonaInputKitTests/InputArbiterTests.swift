@@ -100,6 +100,51 @@ final class InputArbiterTests: XCTestCase {
         XCTAssertTrue(a.checkInvariants().isEmpty)
     }
 
+    func testCurrentLeaseOwnerTracksActiveLease() {
+        var a = InputArbiter()
+        XCTAssertNil(a.currentLeaseOwner)
+        let lease = a.acquire(owner: "session-a", target: target(), approvalRevision: 1)
+        XCTAssertEqual(a.currentLeaseOwner, "session-a")
+        XCTAssertEqual(a.currentLeaseEpoch, lease.leaseEpoch)
+        _ = a.release(epoch: lease.leaseEpoch)
+        XCTAssertNil(a.currentLeaseOwner)
+        XCTAssertEqual(a.currentLeaseEpoch, 0)
+        XCTAssertTrue(a.checkInvariants().isEmpty)
+    }
+
+    func testSetProtectedReportsReleasedHeldState() {
+        var a = InputArbiter()
+        let lease = a.acquire(owner: "a", target: target(), approvalRevision: 1)
+        _ = a.keyDown(epoch: lease.leaseEpoch, key: "cmd")
+        _ = a.beginAction(epoch: lease.leaseEpoch, approvalRevision: 1, treeRevision: 0,
+                          target: target(), app: "com.example.app", pid: 10, windowID: 1,
+                          action: ControlAction(op: .buttonDown, button: "left"))
+        XCTAssertEqual(a.heldModifiers, ["cmd"])
+        XCTAssertEqual(a.heldButtons, ["left"])
+
+        let revoked = a.setProtected(true)
+
+        XCTAssertTrue(revoked.safeReleased)
+        XCTAssertEqual(revoked.code, .protectedApp)
+        XCTAssertEqual(revoked.releasedModifiers, ["cmd"])
+        XCTAssertEqual(revoked.releasedButtons, ["left"])
+        XCTAssertEqual(a.currentLeaseEpoch, 0)
+        XCTAssertNil(a.currentLeaseOwner)
+        XCTAssertTrue(a.heldModifiers.isEmpty)
+        XCTAssertTrue(a.heldButtons.isEmpty)
+        XCTAssertTrue(a.checkInvariants().isEmpty)
+    }
+
+    func testSetProtectedWithoutLeaseReportsNoRelease() {
+        var a = InputArbiter()
+        let unchanged = a.setProtected(true)
+        XCTAssertFalse(unchanged.safeReleased)
+        XCTAssertTrue(unchanged.releasedModifiers.isEmpty)
+        XCTAssertTrue(unchanged.releasedButtons.isEmpty)
+        XCTAssertEqual(a.currentLeaseEpoch, 0)
+        XCTAssertTrue(a.checkInvariants().isEmpty)
+    }
+
     func testReconnectNeverRestoresLease() {
         var a = InputArbiter()
         let lease = a.acquire(owner: "a", target: target(), approvalRevision: 1)
