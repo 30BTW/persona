@@ -2287,8 +2287,8 @@ export async function loadFeed(conversation: string, { main = false, beforeAt }:
       }
     } while (epoch === feedEpoch && again.has(conversation));
   } finally {
-    earlierFeedSince.delete(conversation);
     if (epoch === feedEpoch) {
+      earlierFeedSince.delete(conversation);
       again.delete(conversation);
       loading.delete(conversation);
       received(st.feeds[conversation] ?? [], undefined, false, false, true, "preserve");
@@ -3225,7 +3225,7 @@ onConversationDeleted((_mid, sid) => {
   causalLoadedEpoch.delete(sid); liveOnlyFeedCardIds.delete(sid);
   feedBranchRewinds.delete(sid); rewindWindowCaches.delete(sid); deferredRewindCards.delete(sid); branchRewriteBumps.delete(sid); settledFallbacks.delete(sid); clearBoundaries.delete(sid);
   feedReads.delete(sid);
-  again.delete(sid); todayAsked.delete(sid);
+  again.delete(sid); earlierFeedSince.delete(sid); todayAsked.delete(sid);
   feedChars.delete(`after:${sid}`); feedChars.delete(`before:${sid}`);
   for (const key of itemRevisions.keys()) if (key.startsWith(`${sid}/`)) itemRevisions.delete(key);
   const plans = Object.fromEntries(Object.entries(st.plans).filter(([id, plan]) => {
@@ -3238,7 +3238,7 @@ onConversationDeleted((_mid, sid) => {
 
 function resetFeedState() {
   st = emptyFeedState();
-  for (const memory of [feedReads, clearFloors, clearFloorSeqs, clearFences, clearFenceProvisional, causalHighWater, causalGenerations, causalLoadedEpoch, liveOnlyFeedCardIds, feedBranchRewinds, rewindWindowCaches, deferredRewindCards, branchRewriteBumps, settledFallbacks, clearBoundaries, feedChars, itemRevisions, planRevisions, loading, again, todayAsked, reconnectFeeds]) memory.clear();
+  for (const memory of [feedReads, clearFloors, clearFloorSeqs, clearFences, clearFenceProvisional, causalHighWater, causalGenerations, causalLoadedEpoch, liveOnlyFeedCardIds, feedBranchRewinds, rewindWindowCaches, deferredRewindCards, branchRewriteBumps, settledFallbacks, clearBoundaries, feedChars, itemRevisions, planRevisions, loading, again, earlierFeedSince, todayAsked, reconnectFeeds]) memory.clear();
   feedMounts = new MountReferences();
   draftOwners = new WeakMap();
   feedEpoch++;
