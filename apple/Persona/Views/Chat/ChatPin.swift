@@ -146,6 +146,18 @@ import SwiftUI
     /// Set by the chat: a kept hold whose header the list could not keep where it was (a work line folded at the newest
     /// end, `glide`) took the list to the newest end. The chat follows again from there (#1173).
     var landed: (() -> Void)?
+    /// Set by the chat: whether `key`'s row is currently drawn in the viewport (`scratch.drawnLines`). While the held
+    /// header is still drawn on screen, `watch()` must not extrapolate `list.contentSize.height` growth onto
+    /// `contentOffset.y` (in a long chat, `LazyVStack` re-estimating older rows above the header would teleport the list
+    /// screens upward into old history).
+    var isRowDrawn: ((String) -> Bool)?
+
+    /// Whether `watch()` may extrapolate `list.contentSize.height` growth onto `contentOffset.y`. Only allowed when the
+    /// held header has not yet reported a geometry move AND is no longer drawn on screen (genuinely evicted in one pass).
+    nonisolated static func shouldWatchContentGrowth(reported: Bool, rowDrawn: Bool?) -> Bool {
+        guard !reported else { return false }
+        return rowDrawn != true
+    }
 
     func unregisterCallbacks() {
         release()
@@ -154,6 +166,7 @@ import SwiftUI
         toggled = nil
         landed = nil
         keepsPlace = nil
+        isRowDrawn = nil
         #if DEBUG && (os(iOS) || os(visionOS))
         PagePerf.touchers.removeValue(forKey: ObjectIdentifier(self))
         #endif
@@ -254,6 +267,10 @@ import SwiftUI
                 try? await Task.sleep(for: .milliseconds(16))
                 guard let self, let h = self.held, !h.reported, let list = self.list else { return }
                 if list.isTracking || list.isDecelerating { return }
+                // While the tapped header is still drawn on screen, any genuine expansion below it reports its exact
+                // content shift through `moved(_:to:)`; `contentSize.height` changes before that come from LazyVStack
+                // re-estimating older rows above the header and must not teleport the scroll offset upward.
+                guard Self.shouldWatchContentGrowth(reported: h.reported, rowDrawn: self.isRowDrawn?(h.key)) else { continue }
                 let grown = list.contentSize.height - h.height
                 guard grown > 0.5 else { continue }
                 self.rising(grown)

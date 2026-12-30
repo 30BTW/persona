@@ -530,6 +530,40 @@ nonisolated struct TaskNote: Codable, Hashable, Sendable {
     }
 
     var failed: Bool { status == "failed" || (exitCode ?? 0) != 0 }
+
+    /// Whether this background task notice reports a terminal outcome (completed, failed, stopped, or carries an exit code).
+    var isTerminal: Bool {
+        if let status {
+            switch status {
+            case "completed", "ended", "done", "failed", "killed", "stopped": return true
+            default: break
+            }
+        }
+        return exitCode != nil
+    }
+}
+
+/// Turn-end metadata carried on `kind == .turnDuration` items (`turn_duration`, matching web `turns.ts`).
+/// Decoded lossily so older hubs or unexpected fields never fail transcript item decoding.
+nonisolated struct TurnDurationInfo: Codable, Hashable, Sendable {
+    var durationMS: Int?
+    var userItemID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case durationMS = "duration_ms"
+        case userItemID = "user_item_id"
+    }
+
+    init(durationMS: Int? = nil, userItemID: String? = nil) {
+        self.durationMS = durationMS
+        self.userItemID = userItemID
+    }
+
+    init(from decoder: Decoder) {
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        durationMS = c?.decodeLossyIfPresent(Int.self, forKey: .durationMS)
+        userItemID = c?.decodeLossyIfPresent(String.self, forKey: .userItemID)
+    }
 }
 
 /// What a tool call came to (`outcome` on a tool_result, docs/protocol/protocol.md "Tool outcomes"), read by the node from
@@ -654,6 +688,8 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     var causalSeq: Int? = nil
     /// Optional U7 transcript turn identity (`turn_id`) used by branch-rewind turn retirement; nil from older hubs.
     var turnID: String? = nil
+    /// Optional turn-end metadata on `kind == .turnDuration` items (`turn_duration`). Nil from older hubs.
+    var turnDuration: TurnDurationInfo? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, seq, ts, role, kind, text, image, queued, from, wake, fold, task, compact, injected, source, outcome, usage, model, botmux
@@ -666,7 +702,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
         case toolViews = "tool_views"
         case planSnapshot = "plan_snapshot"
         case beforeCompact = "before_compact", retiredSegment = "retired_segment", branchGroup = "branch_group", branchRef = "branch_ref"
-        case causalSeq = "causal_seq", turnID = "turn_id"
+        case causalSeq = "causal_seq", turnID = "turn_id", turnDuration = "turn_duration"
     }
 
     /// Effective U7 causal sequence of this transcript item: positive `causal_seq` when present, else positive `seq`, else 0.

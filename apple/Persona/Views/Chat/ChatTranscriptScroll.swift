@@ -193,13 +193,17 @@ extension ChatView {
         // a running turn's steps keep coming in under it (following on would scroll it away, holding back would freeze
         // the turn, #1046). Closed there while following, the list follows on. A fold the list could not keep the header
         // for glides to the newest end and follows from there (`ChatPin.landed`).
-        let following = follow.follows
+        let following = follow.followsNext
+        let atNewest = ChatWorkHeaderRecovery.isAtNewest(
+            reportedAtNewest: scratch.atNewest,
+            measuredNewestGap: pin.measuredNewestGap
+        )
         var anchored = false, rise: CGFloat = 0
         if fromHeader {
             var next = follow
-            let how = next.toggledRow(closing: wasOpen, atNewest: scratch.atNewest)
+            let how = next.toggledRow(closing: wasOpen, atNewest: atNewest)
             anchored = how != .moment
-            rise = how == .rising ? workRise(id) : 0
+            rise = how == .rising ? workRise(id, atNewest: atNewest) : 0
             pin.hold(id, from: id, slow: true, rise: rise, keep: anchored)
         }
         if wasOpen { scratch.foldedAt = .now; scratch.foldedAnchored = anchored }
@@ -223,9 +227,10 @@ extension ChatView {
     /// the header. Held where it was, its steps came in under the composer, out of sight: the first tap seemed to do
     /// nothing, and what arrived meanwhile was held back until the next tap folded it, when it all came in at once.
     /// Elsewhere it stays where it was tapped.
-    func workRise(_ id: String) -> CGFloat {
-        guard scratch.atNewest, let y = scratch.workHeadY[id], scratch.listFrame.height > 0 else { return 0 }
-        return y - riseTop
+    func workRise(_ id: String, atNewest: Bool? = nil) -> CGFloat {
+        let nearBottom = atNewest ?? scratch.atNewest
+        guard nearBottom, let y = scratch.workHeadY[id], scratch.listFrame.height > 0 else { return 0 }
+        return max(0, y - riseTop)
     }
 
     /// How high on screen a row opened at the newest end goes (window y): just under the top bar (#1173, #3757).
@@ -1084,6 +1089,7 @@ extension ChatView {
             Self.setFollow(follow, pin: pin) { $0.follow() }
         }
         pin.keepsPlace = { [weak scratch] in scratch?.landingKeeps != nil }
+        pin.isRowDrawn = { [weak scratch] id in scratch?.drawnLines.contains(id) ?? false }
         #if DEBUG && (os(iOS) || os(visionOS))
         // The page measurements move the list's scroll view themselves (`PagePerf`): tell the chat a finger is on
         // it, as a drag does (`onScrollPhaseChange`), or it keeps following the newest end and puts its stored
@@ -1141,27 +1147,45 @@ extension ChatView {
     /// it goes to the top, under the bar as far as `rise` let it, and the pin holds it from there.
     func keepHeader(_ key: String, rise: CGFloat) {
         let target = riseTop
-        land {
+        land(on: key) {
+            defer { if landing == key { landing = nil } }
             for _ in 0..<3 {
                 try await Task.sleep(for: .milliseconds(300))
-                guard follow.anchored, !scratch.userDragging else { return }
-                let y = scratch.workHeadY[key] ?? -.infinity
-                if y >= target - 1, y < scratch.listFrame.maxY { return }
+                guard follow.anchored, isOpen(key), !scratch.userDragging,
+                      scratch.stackRows.contains(where: { $0.id == key }) else { return }
+                let drawn = scratch.drawnLines.contains(key)
+                guard ChatWorkHeaderRecovery.needsRecovery(
+                    rowDrawn: drawn,
+                    y: scratch.workHeadY[key],
+                    target: target,
+                    listMaxY: scratch.listFrame.maxY
+                ) else { return }
                 pin.release()
                 // Flipped: the scroll view's bottom edge is the top of the screen.
                 position.scrollTo(id: key, anchor: .bottomLeading)
                 try await Task.sleep(for: .milliseconds(100))
+                guard follow.anchored, isOpen(key), !scratch.userDragging else { return }
                 // The rest on the list itself, as the pin moves it (`ChatPin.list`): a point asked of `ScrollPosition`
                 // was taken now as the offset, now as the offset past the content inset at the newest end (80 pt), and
                 // the header was left that much short, under the top bar (y 69 for 149, 2026-12-10), where the pin then
-                // kept it.
-                if let y = scratch.workHeadY[key], scratch.listFrame.height > 0, let list = pin.list {
+                // kept it. Clamp and bound the delta so a stale or off-screen `workHeadY` can never throw the list
+                // screens upward into older history.
+                if let list = pin.list,
+                   let corrected = ChatWorkHeaderRecovery.correctedOffset(
+                       currentOffset: list.contentOffset.y,
+                       targetY: target,
+                       measuredY: scratch.workHeadY[key],
+                       viewportHeight: scratch.listFrame.height,
+                       newestOffset: ChatJumpRun.newest(list),
+                       oldestOffset: ChatJumpRun.oldest(list),
+                       rowDrawn: scratch.drawnLines.contains(key)
+                   ) {
                     position = ScrollPosition(idType: String.self)
-                    // > 0: too high; toward older lowers it.
                     let x = list.contentOffset.x
-                    list.setContentOffset(CGPoint(x: x, y: list.contentOffset.y + (target - y)), animated: false)
+                    list.setContentOffset(CGPoint(x: x, y: corrected), animated: false)
                 }
                 try await Task.sleep(for: .milliseconds(100))
+                guard follow.anchored, isOpen(key), !scratch.userDragging else { return }
                 pin.hold(key, slow: true, keep: true)
             }
         }
@@ -1229,20 +1253,24 @@ extension ChatView {
     }
 
     var liveTurnID: String? {
-        guard case .turn(let t) = store.blocks.last else { return nil }
-        // The work is for a message of yours still on its way, not for this turn: that message's getting-ready line
-        // stands for it until its copy comes in (`startingTurn`).
-        if viewedAgent == nil,
-           ChatAwaitingTurn.workIsForPending(shownPending, status: status, stateSince: session?.stateSince,
-                                             newestLine: store.newestLineAt) { return nil }
-        // Your message is in and nothing answered it yet: running already, before the hub's working comes (#3853).
-        if let feedback = store.sendFeedback, feedback.belongs(to: t) {
-            if sendPhase == .sending { return nil }
-            if sendPhase == .processing { return t.id }
-            // Finished local attempts must not be revived by transcript-only speculation.
-            return status.isActive ? t.id : nil
-        }
-        return status.isActive || awaiting.turnID == t.id ? t.id : nil
+        ChatLiveTurnResolver.liveTurnID(
+            lastBlock: store.blocks.last,
+            status: status,
+            session: session,
+            viewingSubagent: viewedAgent != nil,
+            hasLiveText: store.hasLiveText,
+            workIsForPending: viewedAgent == nil && ChatAwaitingTurn.workIsForPending(
+                shownPending,
+                status: status,
+                stateSince: session?.stateSince,
+                newestLine: store.newestLineAt
+            ),
+            sendFeedback: store.sendFeedback,
+            sendPhase: sendPhase,
+            awaitingTurnID: awaiting.turnID,
+            lastTurnClosed: store.lastTurnClosed,
+            hasPendingForegroundTool: store.hasPendingForegroundTool
+        )
     }
 
     /// The live turn's reply, while it is still at work: no cost under it until the turn stops. Waiting on you, the
@@ -3097,5 +3125,92 @@ struct ChatSkeleton: View {
             }
         }
         .onAppear { if !reduceMotion { withAnimation(Theme.Motion.expand.speed(0.45).repeatForever()) { on = true } } }
+    }
+}
+
+/// Pure scroll-recovery rules for expanding a `WorkLine` header in the inverted `LazyVStack` (`ChatView.changeWork`
+/// and `ChatView.keepHeader`). Kept free of SwiftUI/UIKit types so unit tests can verify every edge case directly.
+nonisolated enum ChatWorkHeaderRecovery {
+    /// Treats a tiny sub-tolerance gap at the newest end (e.g. subpixel rounding or Duo footer inset) as sitting at the
+    /// newest end so tapping the bottom work line rises the header instead of pinning it at the bottom with all expanded
+    /// steps hidden below the composer.
+    static func isAtNewest(reportedAtNewest: Bool, measuredNewestGap: CGFloat?) -> Bool {
+        if reportedAtNewest { return true }
+        guard let gap = measuredNewestGap, gap.isFinite else { return false }
+        return gap <= ChatListRebuildRestore.snapTolerance
+    }
+
+    /// Whether an opened work header needs `scrollTo` recovery: always when evicted off-screen (`!rowDrawn`), or when
+    /// drawn outside `[target - 1, listMaxY)`.
+    static func needsRecovery(rowDrawn: Bool, y: CGFloat?, target: CGFloat, listMaxY: CGFloat) -> Bool {
+        guard rowDrawn, let y, y.isFinite else { return true }
+        return y < target - 1 || y >= listMaxY
+    }
+
+    /// Computes a bounded, clamped `UIScrollView.contentOffset.y` adjustment after `position.scrollTo(id:anchor:)`.
+    /// Returns `nil` when the header row is not currently drawn on screen or the measured delta exceeds one viewport
+    /// height (stale off-screen geometry), preventing unbounded multi-screen jumps into older history.
+    static func correctedOffset(
+        currentOffset: CGFloat,
+        targetY: CGFloat,
+        measuredY: CGFloat?,
+        viewportHeight: CGFloat,
+        newestOffset: CGFloat,
+        oldestOffset: CGFloat,
+        rowDrawn: Bool
+    ) -> CGFloat? {
+        guard rowDrawn, viewportHeight > 0, let measuredY, measuredY.isFinite,
+              currentOffset.isFinite, targetY.isFinite, newestOffset.isFinite, oldestOffset.isFinite else {
+            return nil
+        }
+        let delta = targetY - measuredY
+        guard abs(delta) <= viewportHeight else { return nil }
+        let lower = min(newestOffset, oldestOffset)
+        let upper = max(newestOffset, oldestOffset)
+        return min(max(currentOffset + delta, lower), upper)
+    }
+}
+
+/// Pure resolver for `ChatView.liveTurnID`: settles the bottom work line when only background work remains (matching
+/// web `ChatView.tsx` `backgroundEnded`) or when the transcript already recorded a closing foreground boundary
+/// (`turn_duration`, interrupt, or model refusal), while preserving live feedback for active foreground turns.
+nonisolated enum ChatLiveTurnResolver {
+    static func liveTurnID(
+        lastBlock: ChatBlock?,
+        status: SessionStatus,
+        session: Session?,
+        viewingSubagent: Bool,
+        hasLiveText: Bool,
+        workIsForPending: Bool,
+        sendFeedback: ChatSendFeedback?,
+        sendPhase: ChatSendFeedback.Phase?,
+        awaitingTurnID: String?,
+        lastTurnClosed: Bool,
+        hasPendingForegroundTool: Bool
+    ) -> String? {
+        guard case .turn(let turn) = lastBlock else { return nil }
+        // The work is for a message of yours still on its way, not for this turn: that message's getting-ready line
+        // stands for it until its copy comes in (`startingTurn`).
+        if !viewingSubagent && workIsForPending { return nil }
+
+        let backgroundOnly: Bool = !viewingSubagent && !hasLiveText && awaitingTurnID != turn.id && !hasPendingForegroundTool && {
+            guard let session else { return false }
+            if session.backgroundWorking || session.backgroundWaiting { return true }
+            if case .background = session.agentView.reason { return true }
+            return false
+        }()
+
+        let transcriptClosed = !viewingSubagent && !hasLiveText && awaitingTurnID != turn.id && lastTurnClosed
+
+        // Your message is in and nothing answered it yet: running already, before the hub's working comes (#3853).
+        if let feedback = sendFeedback, feedback.belongs(to: turn) {
+            if sendPhase == .sending { return nil }
+            if sendPhase == .processing { return turn.id }
+            // Finished local attempts must not be revived by transcript-only speculation.
+            return (status.isActive && !backgroundOnly && !transcriptClosed) ? turn.id : nil
+        }
+
+        if awaitingTurnID == turn.id { return turn.id }
+        return (status.isActive && !backgroundOnly && !transcriptClosed) ? turn.id : nil
     }
 }

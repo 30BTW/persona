@@ -12,6 +12,9 @@ nonisolated struct ToolCall: Identifiable, Hashable, Sendable {
     var results: [Item] = []
     var agentStatus: String?
     var toolViews: [ExtensionView] = []
+    /// A terminal `TaskNote` notice (`completed`, `failed`, `killed`, `stopped`, `ended`, or non-zero exit code) arrived
+    /// for this call without a separate `tool_result`.
+    var taskTerminal: Bool = false
 
     var id: String { use.id }
     var name: String { folded?.name ?? use.toolName ?? "tool" }
@@ -21,6 +24,7 @@ nonisolated struct ToolCall: Identifiable, Hashable, Sendable {
     }
     var isRunning: Bool {
         if let agentStatus { return !SubagentDelivery.isTerminal(agentStatus) }
+        if taskTerminal { return false }
         return result == nil
     }
     var isError: Bool { agentStatus == "failed" || agentStatus == "error" || (result?.isError ?? false) }
@@ -244,6 +248,13 @@ nonisolated struct TaskIndex: Equatable, Sendable {
     /// agentId below", and "below" taken for the id left its notice without its card (#6381).
     nonisolated(unsafe) private static let launched = /(?:(?:running in background with ID|Monitor started \(task|moved to the background \(ID):?|agentId:)\s*([A-Za-z0-9_-]+)/
 
+    /// Extracts the background task id announced in a tool result launch receipt, if any.
+    static func launchedTaskID(in text: String) -> String? {
+        guard text.contains("background") || text.contains("Monitor started") || text.contains("agentId"),
+              let match = text.firstMatch(of: launched) else { return nil }
+        return String(match.1)
+    }
+
     static func build(_ items: [Item]) -> TaskIndex {
         var x = TaskIndex()
         var byTask: [String: String] = [:]
@@ -345,6 +356,108 @@ nonisolated enum ChatBlock: Identifiable, Hashable, Sendable {
             }
         }
         return out
+    }
+
+    /// Foreground boundary state of the newest turn in `items` (matching web `turns.ts` `foregroundBoundary` and
+    /// `foregroundToolPending`, #40722): whether the newest turn has already closed via a matching `turn_duration`,
+    /// interrupt, or model refusal notice, and whether any foreground tool call in the newest turn is still awaiting a
+    /// result or terminal task notice.
+    nonisolated struct ForegroundState: Equatable, Sendable {
+        var lastTurnClosed: Bool = false
+        var hasPendingForegroundTool: Bool = false
+    }
+
+    static func foregroundState<S: Sequence>(in items: S) -> ForegroundState where S.Element == Item {
+        var openerIDs: Set<String>? = nil
+        var previousInput: Item? = nil
+        var closed = false
+        var openToolUses: Set<String> = []
+        var byTask: [String: String] = [:]
+
+        for item in items where !item.isWithdrawn {
+            let isWake = item.wake == true && item.queued != true
+            let isPlainInput = item.queued != true && item.isUserInput && item.task == nil && item.toolUseID == nil
+            if isWake || isPlainInput {
+                let continued: Bool
+                if let prev = previousInput, prev.isUserInput && isPlainInput {
+                    if item.seq > 0 && prev.seq > 0 {
+                        continued = item.seq == prev.seq
+                    } else {
+                        continued = item.seq == 0 && prev.seq == 0
+                            && !item.entry.isEmpty && item.entry == prev.entry && item.id != prev.id
+                            && openerIDs?.contains(item.id) != true
+                    }
+                } else {
+                    continued = false
+                }
+                if !continued {
+                    openerIDs = []
+                    closed = false
+                    openToolUses.removeAll(keepingCapacity: true)
+                }
+                openerIDs?.insert(item.id)
+                previousInput = item
+                continue
+            }
+
+            if item.kind == .turnDuration {
+                let uid = item.turnDuration?.userItemID
+                if let uid, !uid.isEmpty, let openerIDs, !openerIDs.contains(uid) {
+                    continue
+                }
+                previousInput = nil
+                closed = true
+                openToolUses.removeAll(keepingCapacity: true)
+                continue
+            }
+
+            if item.kind == .notice {
+                previousInput = nil
+                if let task = item.task {
+                    if task.isTerminal,
+                       let tid = task.toolUseID ?? item.toolUseID ?? task.taskID.flatMap({ byTask[$0] }) {
+                        openToolUses.remove(tid)
+                    }
+                    continue
+                }
+                if item.compact != nil { continue }
+                if item.modelRefusal != nil || isTurnInterrupt(item) {
+                    closed = true
+                    openToolUses.removeAll(keepingCapacity: true)
+                }
+                continue
+            }
+
+            if item.queued == true && item.role == "user" {
+                openerIDs?.insert(item.id)
+                previousInput = nil
+                closed = false
+                continue
+            }
+
+            switch item.kind {
+            case .toolUse:
+                previousInput = nil
+                closed = false
+                if let tid = item.toolUseID, !tid.isEmpty { openToolUses.insert(tid) }
+            case .toolResult:
+                previousInput = nil
+                if let tid = item.toolUseID, !tid.isEmpty {
+                    if let taskID = item.task?.taskID, !taskID.isEmpty {
+                        byTask[taskID] = tid
+                    } else if let text = item.text, let taskID = TaskIndex.launchedTaskID(in: text) {
+                        byTask[taskID] = tid
+                    }
+                    openToolUses.remove(tid)
+                }
+            case .thinking, .text, .visualization:
+                previousInput = nil
+                if item.role == "assistant" { closed = false }
+            default:
+                previousInput = nil
+            }
+        }
+        return ForegroundState(lastTurnClosed: closed, hasPendingForegroundTool: !openToolUses.isEmpty)
     }
 
     /// Whether the automated input opening `rest` arrived while the owner's turn (`own`, since the owner's input) was
@@ -724,6 +837,7 @@ nonisolated struct ChatStoreDerived: Equatable, Sendable {
     var latestComputerCall: ChatComputerCall? = nil
     var workflowFoldIndex: WorkflowFoldIndex = .empty
     var latestPlanSource: ChatPlan.Latest = .transcript(nil)
+    var foregroundState: ChatBlock.ForegroundState = .init()
 
     static let empty = ChatStoreDerived()
 
@@ -731,7 +845,8 @@ nonisolated struct ChatStoreDerived: Equatable, Sendable {
         ChatStoreDerived(
             latestComputerCall: ChatComputerCall.latest(in: items),
             workflowFoldIndex: WorkflowFoldIndex.build(items),
-            latestPlanSource: ChatPlan.newest(in: items)
+            latestPlanSource: ChatPlan.newest(in: items),
+            foregroundState: ChatBlock.foregroundState(in: items)
         )
     }
 }
