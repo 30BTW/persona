@@ -3717,7 +3717,7 @@ These are SDK/manager lifecycle contracts, not new pages, permissions, source re
 
 ### Opt-in exact JSON integer request params (#1201)
 
-The TypeScript SDK keeps `Handler(method, params)` and its default `JSON.parse` / `Number` behavior. A namespace that needs the original request tokens explicitly wraps its handler with `withExactParams`. Only inbound namespace RPC requests get the third `ExactCall` argument; events get `undefined`. This does not change tool schemas, replies, outbound calls/events, state, HTTP response parsing, authorization, egress or resource gates.
+The TypeScript SDK keeps `Handler(method, params)` and its default `JSON.parse` / `Number` behavior. A namespace that needs the original request or notification tokens explicitly wraps its handler with `withExactParams`. Only inbound namespace RPC requests and notifications get the third `ExactCall` argument; unbranded handlers still receive two arguments. This does not change tool schemas, replies, outbound calls/events, state, HTTP response parsing, authorization, egress or resource gates.
 
 ```ts
 import { withExactParams, type Program } from "@persona/extension";
