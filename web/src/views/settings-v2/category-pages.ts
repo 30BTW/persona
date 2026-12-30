@@ -10,7 +10,7 @@ import { resolveSettingsV2Route, type SettingsCategoryId } from "../../lib/setti
 import { restoredSettingsPage } from "./last-page";
 
 export { GeneralPage } from "./GeneralPage";
-export const AppearancePage = lazyPage<{ onOpenInterfaceLayout?: () => void }>(() =>
+export const AppearancePage = lazyPage<{ onOpenInterfaceLayout?: () => void; manager?: string }>(() =>
   import("./AppearancePage").then((m) => m.AppearancePage),
 );
 export const InterfaceLayoutPage = lazyPage(() => import("./InterfaceLayoutPage").then((m) => m.InterfaceLayoutPage));
@@ -32,7 +32,9 @@ export const SkillsPage = lazyPage(() => import("./SkillsPage").then((m) => m.Sk
 export const IntegrationsPage = lazyPage(() => import("./SystemIntegrationsPages").then((m) => m.IntegrationsPage));
 export const DevicesPage = lazyPage(() => import("./SystemIntegrationsPages").then((m) => m.DevicesPage));
 export const HubPage = lazyPage(() => import("./SystemIntegrationsPages").then((m) => m.HubPage));
-export const LabsPage = lazyPage(() => import("./SystemIntegrationsPages").then((m) => m.LabsPage));
+export const LabsPage = lazyPage<{ manager?: string }>(() =>
+  import("./SystemIntegrationsPages").then((m) => m.LabsPage),
+);
 
 /** Each lazy category's page; a new category does not compile until it has one. */
 const PAGE_OF: { [C in Exclude<SettingsCategoryId, "general">]: { preload: () => Promise<unknown> } } = {

@@ -2,8 +2,9 @@
 // Loaded on demand only when the user types a jump query so first-screen and idle-tier budgets stay untouched.
 import { moduleOn } from "../../core/module-host";
 import { t } from "../../i18n";
+import { api } from "../../lib/api";
 import { stripBase } from "../../lib/base";
-import { sameManager } from "../../lib/manager-choice";
+import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { currentRoster } from "../../lib/managers";
 import { appCommands, contextCommands, filterCommands, type PaletteCommand, type PaletteContext } from "../../lib/palette";
 import { textScore } from "../../lib/palette-search";
@@ -303,8 +304,27 @@ export function watchPaletteWebShells(onChange: (hasWebShells: boolean) => void)
 function settingsRoute(category: V2CategoryId, sub?: string, anchor?: string, explicitManager?: string): string {
   const q = new URLSearchParams({ tab: category });
   if (sub) q.set(SUB[category] ?? "sub", sub);
-  if (explicitManager && categoryMeta(category).assistantScoped) q.set("manager", explicitManager);
+  const carriesManager =
+    categoryMeta(category).assistantScoped
+    || category === "labs"
+    || (category === "appearance" && anchor === "sidebar-keep-place");
+  if (explicitManager && carriesManager) q.set("manager", explicitManager);
   return `/settings?${q.toString()}${anchor ? `#${encodeURIComponent(anchor)}` : ""}`;
+}
+
+export function resolveLinkedSettingsManager(ctx: PaletteSettingsContext): string | undefined {
+  const explicitManager = resolveExplicitSettingsManager(ctx);
+  if (!explicitManager) return undefined;
+  if (ctx.assistant && sameManager(ctx.assistant.manager, explicitManager)) return undefined;
+  return explicitManager;
+}
+
+export async function fetchLinkedAssistant(manager: string, signal?: AbortSignal): Promise<AssistantInfo | null> {
+  const view = await api<AssistantInfo>("/assistant", {
+    headers: { [MANAGER_HEADER]: manager },
+    signal,
+  });
+  return view && typeof view === "object" && sameManager(view.manager, manager) ? view : null;
 }
 
 function resolveTaskWorkspace(ctx: PaletteSettingsContext, manager?: string): boolean {

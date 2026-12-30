@@ -600,4 +600,43 @@ describe("Labs discovery window display placement on Web (#35437)", () => {
     act(() => openBtn2.click());
     expect(location.pathname + location.hash).toBe("/settings/agents#highlights");
   });
+
+  it("renders linked-manager Labs cards from that manager's routed feature projection without reusing the global assistant", async () => {
+    const requestedManagers: (string | null)[] = [];
+    const seenWrites: string[] = [];
+    const linkedOpenView = {
+      manager: "work",
+      feature_channel: "stable",
+      features: LABS_WINDOW_OPEN,
+      feature_channel_changes: {},
+      sidebar_keep_place: null,
+      agents_highlights: false,
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const mgr = new Headers(init?.headers).get(MANAGER_HEADER);
+      if (url.endsWith("/api/v1/assistant") && (!init?.method || init.method === "GET")) {
+        requestedManagers.push(mgr);
+        if (mgr === "work") return Response.json(linkedOpenView);
+      }
+      if (init?.method === "PUT" && url.includes("labs-seen")) {
+        seenWrites.push(mgr ?? "");
+      }
+      return Response.json({ manager: mgr ?? "assistant" });
+    });
+
+    // Global store holds the shown assistant with both trials settled to Advanced.
+    seedStore({ features: LABS_WINDOW_SETTLED, labsSeen: [] });
+
+    act(() => root.render(<LabsSettings manager="work" />));
+    await settle();
+
+    // Linked manager "work" fetches its own routed projection and renders the agents_highlights Labs card,
+    // without touching the global assistant's labsSeen visit state.
+    expect(requestedManagers).toContain("work");
+    expect(seenWrites).toEqual([]);
+    expect(host.querySelector('[data-settings-target="agents.highlights"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-target="appearance.sidebar-keep-place"]')).not.toBeNull();
+  });
 });

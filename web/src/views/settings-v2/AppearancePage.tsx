@@ -47,7 +47,10 @@ import { UsageSettingsRow } from "../settings/UsageSettingsRow";
 import { WebShellPicker } from "../settings/WebShellPicker";
 import { AppearanceCustomizationSection } from "./AppearanceCustomization";
 
-export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayout?: () => void } = {}) {
+export function AppearancePage({
+  onOpenInterfaceLayout,
+  manager,
+}: { onOpenInterfaceLayout?: () => void; manager?: string } = {}) {
   const theme = useTheme();
   const keepOpen = useKeepPanelComposerOpen();
   const hideMismatch = useHideReplyModelMismatch();
@@ -113,7 +116,7 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
         <RecentChatsRow />
         <SidebarTimeSortRow />
         <SidebarConversationTreeRow />
-        <SettledFeatureSetting target="appearance.sidebar-keep-place" />
+        <SettledFeatureSetting target="appearance.sidebar-keep-place" manager={manager} />
         <SidebarUsageRow />
         <ComposerQuotaWindowRow />
         <UsageSettingsRow />

@@ -141,11 +141,11 @@ export function HubPage({
 
 // ── Labs ───────────────────────────────────────────────────────────
 
-export function LabsPage() {
+export function LabsPage({ manager }: { manager?: string } = {}) {
   return (
     <div data-settings-v2-page="labs">
       <Suspense fallback={<Loading />}>
-        <LabsSettings />
+        <LabsSettings manager={manager} />
       </Suspense>
     </div>
   );

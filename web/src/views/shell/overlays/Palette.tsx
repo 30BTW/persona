@@ -874,13 +874,37 @@ function PaletteView({
   const settingsLocationKey = open && route.name === "settings" && typeof location !== "undefined"
     ? `${location.pathname}${location.search}${location.hash}`
     : "";
+  const linkedSettingsManager = useMemo(() => {
+    void settingsLocationKey;
+    if (!settingsSearchOn || !settingsMod || controlledScope || route.name !== "settings") return undefined;
+    return settingsMod.resolveLinkedSettingsManager({ features, assistant, manager, route, controlledScope });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `settingsLocationKey` tracks the active `/settings` URL
+  }, [settingsSearchOn, settingsMod, controlledScope, route.name, settingsLocationKey, features, assistant, manager]);
+  const [linkedAssistantState, setLinkedAssistantState] = useState<{ scope: string; manager: string; assistant: AssistantInfo | null } | null>(null);
+  useEffect(() => {
+    if (!linkedSettingsManager || !settingsMod) return;
+    const ctrl = new AbortController();
+    void settingsMod.fetchLinkedAssistant(linkedSettingsManager, ctrl.signal)
+      .then((view) => {
+        if (!ctrl.signal.aborted && currentScope()) {
+          setLinkedAssistantState({ scope, manager: linkedSettingsManager, assistant: view });
+        }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [linkedSettingsManager, settingsMod, scope, currentScope]);
+  const effectiveSettingsAssistant = linkedSettingsManager
+    && linkedAssistantState?.scope === scope
+    && linkedAssistantState.manager === linkedSettingsManager
+    ? linkedAssistantState.assistant
+    : assistant;
   const settingGroup = useMemo((): ((SettingRow | SettingsMoreRow) & { score: number })[] => {
     void settingsRev;
     void settingsLocationKey;
     if (!settingsSearchOn || !settingsMod) return [];
     const found = settingsMod.searchPaletteSettings(text, {
       features,
-      assistant,
+      assistant: effectiveSettingsAssistant,
       manager,
       route,
       controlledScope,
@@ -893,7 +917,7 @@ function PaletteView({
     const tailScore = found.rows[found.rows.length - 1]!.score;
     return [...found.rows, { kind: "settings-more", key: "settings:more", totalCount: found.totalCount, score: tailScore }];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `settingsLocationKey` tracks the active `/settings` URL
-  }, [settingsSearchOn, settingsMod, text, features, assistant, manager, route.name, settingsLocationKey, controlledScope, hasWebShells, settingsExpandedFor, settingsRev]);
+  }, [settingsSearchOn, settingsMod, text, features, effectiveSettingsAssistant, manager, route.name, settingsLocationKey, controlledScope, hasWebShells, settingsExpandedFor, settingsRev]);
 
   const hits = useMemo((): Row[] => {
     if (mode !== "jump") return EMPTY_ROWS;

@@ -101,7 +101,7 @@ function CategoryPage({
     case "general":
       return <GeneralPage onModel={() => onNavigate("models", { sub: "translate", view: "uses" })} />;
     case "appearance":
-      return <AppearancePage onOpenInterfaceLayout={() => onNavigate("interface-layout")} />;
+      return <AppearancePage manager={linkedManager} onOpenInterfaceLayout={() => onNavigate("interface-layout")} />;
     case "interface-layout":
       return (
         <InterfaceLayoutPage
@@ -202,7 +202,7 @@ function CategoryPage({
         />
       );
     case "labs":
-      return <LabsPage />;
+      return <LabsPage manager={linkedManager} />;
     default:
       return null;
   }
