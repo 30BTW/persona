@@ -68,3 +68,40 @@ test("extractLinkPairURI rejects control characters, fragments, and extra paths 
     assert.equal(linkArguments({ action: "pair-active", value: bad }), undefined, bad);
   }
 });
+
+test("Link commands reject non-text values from the setup page before trimming", () => {
+  for (const value of [42, false, null, [], { name: "desk" }]) {
+    const input = value as unknown as string; // The IPC boundary can receive values outside LinkCommand.
+    assert.equal(linkArguments({ action: "rename", value: input }), undefined);
+    assert.equal(linkArguments({ action: "pair-passive", value: input }), undefined);
+  }
+  assert.deepEqual(linkArguments({ action: "pair-passive" }), { args: ["pair", "--listen"] });
+});
+
+test("machine names cannot be flags or contain control characters, even at the edges", () => {
+  for (const value of ["--reset", "  -desk ", "-", "desk\u0000", "\troom", "room\n", "a\rb", "a\u001fb", "a\u007fb"]) {
+    assert.equal(linkArguments({ action: "rename", value }), undefined, JSON.stringify(value));
+  }
+  for (const name of ["Study - East", "x".repeat(40)]) {
+    assert.deepEqual(linkArguments({ action: "rename", value: " " + name + " " }), { args: ["name", name] });
+  }
+});
+
+test("mixed-case link hosts reach the CLI in canonical form without rewriting the query", () => {
+  const query = "?label=Desk%23A&url=https://hub.example:9443/path?a=b@c";
+  for (const scheme of ["persona", "jarvis"]) {
+    const value = scheme + "://LiNK/" + query;
+    const expected = scheme + "://link/" + query;
+    assert.equal(extractLinkPairURI(value), expected);
+    assert.deepEqual(linkArguments({ action: "pair-active", value: "persona-link pair '" + value + "'" }),
+      { args: ["pair", "-"], stdin: expected });
+  }
+});
+
+test("empty authority markers and a bare fragment are invalid in pasted links and commands", () => {
+  for (const part of ["link?label=Desk#", "@link?label=Desk", "link:?label=Desk"]) {
+    const value = "persona://" + part;
+    assert.equal(extractLinkPairURI(value), undefined);
+    assert.equal(extractLinkPairURI("persona-link pair '" + value + "'"), undefined);
+  }
+});

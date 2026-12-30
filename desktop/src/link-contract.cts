@@ -13,31 +13,26 @@ export function extractLinkPairURI(raw: string): string | undefined {
       trimmed = trimmed.slice(1, -1).trim();
     }
   }
-  if (!trimmed) return undefined;
-  let candidate: string | undefined;
-  if (/^(?:persona|jarvis):\/\/link(?:[/?#]|$)/i.test(trimmed)) {
-    if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
-    candidate = trimmed;
-  } else {
-    candidate = trimmed.match(/(?:persona|jarvis):\/\/link\/?\?[^\s'"<>]+/i)?.[0];
-    if (!candidate || /[\u0000-\u001f\u007f]/.test(candidate)) return undefined;
-  }
+  const candidate = /^(?:persona|jarvis):\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.match(/(?:persona|jarvis):\/\/link\/?\?[^\s'"<>]+/i)?.[0];
+  // URL normalizes away an empty userinfo or port, and .hash cannot distinguish a bare '#'.
+  // Check the literal authority and fragment before parsing, leaving the query opaque.
+  if (!candidate || !/^(?:persona|jarvis):\/\/link\/?\?[^#\s\u0000-\u001f\u007f]+$/i.test(candidate)) return undefined;
   try {
     const parsed = new URL(candidate);
-    return (parsed.protocol === "persona:" || parsed.protocol === "jarvis:")
-      && parsed.host === "link"
-      && (!parsed.pathname || parsed.pathname === "/")
-      && !parsed.username && !parsed.password && !parsed.port && !parsed.hash
-      && parsed.search
-      ? parsed.href
-      : undefined;
+    // Custom schemes keep host case, but persona-link expects the lowercase host.
+    parsed.hostname = "link";
+    return parsed.href;
   } catch {
     return undefined;
   }
 }
 
 export function linkArguments(command: LinkCommand): { args: string[]; stdin?: string } | undefined {
-  const value = command.value?.trim() ?? "";
+  const raw = command.value;
+  if (raw !== undefined && typeof raw !== "string") return undefined;
+  const value = raw?.trim() ?? "";
   switch (command.action) {
     case "status": return { args: ["status", "--json"] };
     case "node-status": return { args: ["node", "status", "--json"] };
@@ -45,7 +40,9 @@ export function linkArguments(command: LinkCommand): { args: string[]; stdin?: s
     case "node-install": return { args: ["node", "install"] };
     case "plugin-install": return { args: ["plugin", "install"] };
     case "plugin-uninstall": return { args: ["plugin", "uninstall"] };
-    case "rename": return value.length > 0 && value.length <= 40 ? { args: ["name", value] } : undefined;
+    case "rename":
+      if (!raw || !value || value.length > 40 || value.startsWith("-") || /[\u0000-\u001f\u007f]/.test(raw)) return undefined;
+      return { args: ["name", value] };
     case "pair-active": {
       const linkURI = extractLinkPairURI(value);
       return linkURI ? { args: ["pair", "-"], stdin: linkURI } : undefined;
