@@ -92,6 +92,7 @@
   "tray_summary": "Summary",
   "tray_tip_needs": "Questions and approvals waiting for you — click to open",
   "tray_tip_running": "Agents and tasks currently working — click to view progress",
+  "tray_can_wait": "Later",
   "tray_tip_verify": "Completed work waiting for your check — click to review",
   "tray_tip_parked": "Paused tasks waiting for a later step — click to view",
   "tray_tip_review": "Work ready for review — click to open",

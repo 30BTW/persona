@@ -846,7 +846,8 @@ describe("a decision in the Needs you tray", () => {
     await flush();
     expect(posts).toEqual([{ path: expect.stringContaining(`/tasks/decision-task/asks/${encodeURIComponent(`todo:decision@${at}`)}/answer`), body: { outcome: "decline" } }]);
     expect(row()).toBeNull();
-    expect(host.querySelector('[data-tray-entry="needs"]')?.textContent).toBe(t("lib-state-labels.needs_you"));
+    // With nothing left waiting, the Needs you capsule is not drawn (zero counts hide it).
+    expect(host.querySelector('[data-tray-entry="needs"]')).toBeNull();
     expect(toast).toHaveBeenCalledWith(t("assistant-brief.recorded_not_delivered"), "ok");
     toast.mockRestore();
   });

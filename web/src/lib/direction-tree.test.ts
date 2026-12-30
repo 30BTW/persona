@@ -72,6 +72,21 @@ describe("direction tree", () => {
     const planned = normalizeTree({ directions: [{ id: "c", counts: { planned: 2 }, tasks: [{ id: "p", title: "P", state: "planned" }] }] }).directions[0];
     expect(planned.tasks?.[0].state).toBe("planned");
     expect(planned.counts).toEqual(counts(0, 0, 0, 0, 2));
+    // Can wait (#U8 listed-not-counted): counts.can_wait and deferred_tasks are additive; an older hub omits them
+    const deferred = normalizeTree({
+      directions: [{
+        id: "cw",
+        counts: { working: 0, needs_you: 0, can_wait: 2, stuck: 0, review: 0, planned: 0 },
+        running: false,
+        tasks: [],
+        deferred_tasks: [{ id: "t1", title: "Held decision" }, { id: "t2" }, { title: "no id" }, null],
+      }],
+    }).directions[0];
+    expect(deferred.counts.can_wait).toBe(2);
+    expect(deferred.deferred_tasks).toEqual([{ id: "t1", title: "Held decision" }, { id: "t2", title: "" }]);
+    const oldHub = normalizeTree({ directions: [{ id: "old", counts: { working: 0, needs_you: 0, stuck: 0, review: 0, planned: 0 }, tasks: [] }] }).directions[0];
+    expect(oldHub.counts).not.toHaveProperty("can_wait");
+    expect(oldHub).not.toHaveProperty("deferred_tasks");
     // responsible (#12712) is preserved when valid and omitted when malformed or absent
     const withResp = normalizeTree({
       directions: [{

@@ -54,11 +54,16 @@ beforeEach(async () => {
   history.pushState(null, "", "/inbox");
   history.pushState(null, "", "/");
   const plan: TaskPlan = { id: "p1", conversation, state: "started", created_at: at, tasks: [] };
+  const waiting = {
+    id: "back-needs", title: "Back test decision", origin: conversation, created_at: at, updated_at: at,
+    supervision: { supervisor: conversation, state: "needs_user", updated_at: at, reviews: [] },
+    view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+  };
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = String(url);
     const body = path.includes("/push/grading") ? { enabled: false }
       : path.includes("/feed") ? { items: [], plans: { [plan.id]: plan }, task_cards: [] }
-      : path.includes("/todos") ? { todos: [] }
+      : path.includes("/todos") ? { todos: [waiting] }
       : path.includes("/sessions") ? { sessions: [] }
       : path.includes("/interactions") ? { interactions: [] }
       : /\/assistant(\?|$)/.test(path) ? { machine_id: "hub", main: conversation, conversations: [] }
@@ -101,7 +106,7 @@ describe("AssistantActionBar phone Back history (#11643)", () => {
     const lenAfterOpen = history.length;
 
     // Switching trays keeps the same single history entry.
-    await act(async () => entry("running")!.click());
+    await act(async () => { window.dispatchEvent(new CustomEvent("persona:task-running", { detail: conversation })); });
     await flush();
     expect(traySection()).toBeTruthy();
     expect(overlayDepth()).toBe(1);

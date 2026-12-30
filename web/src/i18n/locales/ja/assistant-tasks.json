@@ -89,6 +89,7 @@
   "tray_summary": "まとめ",
   "tray_tip_needs": "確認や承認待ちの項目 — クリックして開く",
   "tray_tip_running": "現在進行中のタスクとエージェント — クリックして進捗を表示",
+  "tray_can_wait": "後で",
   "tray_tip_verify": "あなたの確認待ちの完了済み作業 — クリックして表示",
   "tray_tip_parked": "次のステップ待ちで一時停止中のタスク — クリックして表示",
   "tray_tip_review": "レビュー待ちの作業 — クリックして開く",

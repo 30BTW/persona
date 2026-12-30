@@ -45,6 +45,47 @@ const makeSession = (overrides: Partial<Session> & { machine_id: string; session
 });
 
 describe("computeConversationSubtaskStatuses", () => {
+  it("lists briefing-held Can wait decisions as deferred without counting needs_you (U8) and surfaces user_check-only rows", () => {
+    const held = makeTodo({
+      id: "t-held", title: "Held decision", origin: "dir-a",
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true } as Todo["ask"],
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+    });
+    const verify = makeTodo({
+      id: "t-check", title: "Verify fix", origin: "dir-b",
+      view: { phase: "todo", section: "just_finished", reason: "finished_unseen", rank: 0 },
+      supervision: { supervisor: "dir-b", state: "user_check", updated_at: AT },
+    });
+    const tree: DirectionTree = {
+      directions: [
+        {
+          id: "dir-a", name: "A", running: false,
+          counts: { working: 0, needs_you: 0, stuck: 0, review: 0, can_wait: 1 },
+          tasks: [],
+          deferred_tasks: [{ id: "t-held", title: "Held decision" }],
+        },
+        {
+          id: "dir-b", name: "B", running: false,
+          counts: { working: 0, needs_you: 0, stuck: 0, review: 1, user_check: 1 },
+          tasks: [{ id: "t-check", title: "Verify fix", state: "review", agents: [] }],
+        },
+      ],
+    };
+    const res = computeConversationSubtaskStatuses({
+      directionTree: tree,
+      todos: [held, verify],
+      knownConversationIds: new Set(["dir-a", "dir-b"]),
+      mainId: "main",
+      now: Date.parse("2026-12-22T10:01:00Z"),
+    });
+    const a = res.get("dir-a");
+    expect(a).toMatchObject({ phase: "idle", needsYou: 0, userCheck: 0, deferred: 1, activeCount: 0 });
+    expect(a?.deferredItems).toEqual([{ key: "task:t-held", title: "Held decision" }]);
+    const b = res.get("dir-b");
+    expect(b).toMatchObject({ phase: "idle", needsYou: 0, userCheck: 1, deferred: 0 });
+    expect(b?.items).toEqual([]);
+  });
+
   it("reports a dispatched subtask entering startup immediately before any agent is working", () => {
     const todos: Todo[] = [
       makeTodo({

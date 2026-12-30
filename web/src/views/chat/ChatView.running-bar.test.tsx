@@ -504,6 +504,9 @@ describe("the Persona conversation says its foreground turn exactly once (#6230)
 
   it("closes the task tray before Escape can interrupt a foreground turn", async () => {
     captured.session = { ...captured.session, status: "working", state: "working", capabilities: { send: true, interrupt: true } };
+    // A pending question from a session folded under this chat gives the dock its Needs you capsule.
+    const store = await import("../../lib/store");
+    Object.assign(store.getState(), { interactions: [{ id: "ix_w1", machine_id: "hub", session_id: "w1", folded_under: "c1", session_title: "Worker", kind: "question", questions: [{ question: "Proceed?", header: "Confirm", options: [{ label: "Yes", description: "Proceed" }] }], created_at: "2026-11-13T01:00:00Z" }] });
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));
     await flush();
     const entry = host.querySelector<HTMLButtonElement>('[data-tray-entry="needs"]')!;

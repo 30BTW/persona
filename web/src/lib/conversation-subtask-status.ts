@@ -46,6 +46,10 @@ export interface ConversationSubtaskStatus {
   userCheck: number;
   /** The tree's verification count includes these tasks with a distinct delivery approval. */
   deliveryChecks?: number;
+  /** Open owner decisions held for the briefing (Can wait): listed low-emphasis, never counted in needsYou (U8). */
+  deferred: number;
+  /** The deferred decisions, for the low-emphasis badge's hover/focus preview. */
+  deferredItems: readonly { key: string; title: string }[];
   /** Active subtask breakdown ordered by priority (needs_you -> running -> starting) for hover/focus details. */
   items: readonly ConversationSubtaskItem[];
 }
@@ -637,6 +641,16 @@ function classifyTask(
   return taskResult(null, false);
 }
 
+/** Whether a to-do is an open owner decision held for the briefing (Can wait) in this conversation: canceled,
+ * closed, quiet, carried elsewhere, delivery approval, dismissed, Later and locally deferred rows are excluded;
+ * listed low-emphasis and never counted in Needs you (U8). */
+export function deferredTodo(todo: Todo | undefined, convId: string, deferred: Record<string, unknown> = {}): boolean {
+  if (!todo || isClosedTodo(todo) || todo.quiet || ownerRequestElsewhere(todo, convId) || ownerDeliveryApproval(todo) ||
+    decisionDismissed(todo) || activeDecisionLater(todo) || deferred[decisionLaterKey(todo)]) return false;
+  const v = todo.view;
+  return v?.can_wait === true || v?.reason === "can_wait" || v?.section === "can_wait" || heldForBriefing(todo);
+}
+
 /** Pure, deterministic rollup of every non-main conversation's active subtask status. */
 export function computeConversationSubtaskStatuses(input: ConversationSubtaskInput): Map<string, ConversationSubtaskStatus> {
   const {
@@ -815,6 +829,7 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
         Boolean(activeDecisionLater(todo) || deferred[decisionLaterKey(todo)])) && !ownerDeliveryApproval(todo));
     let userCheckCount = 0;
     const suppressedTreeRows: string[] = [];
+    const deferredRows = new Map<string, { key: string; title: string }>();
 
     for (const cand of candidates) {
       const treeAgentRequest = treeTaskAgentRequest(cand.treeTask, directAgents, input.settledTreeAgents, foldedElsewhere, homeOf);
@@ -854,7 +869,13 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
           detail: res.detail,
           todo: cand.todo,
         });
+      } else if (deferredTodo(todo, convId, deferred)) {
+        // Briefing-held owner decisions (Can wait) are listed low-emphasis and never folded into needsYou (U8).
+        deferredRows.set(cand.id, { key: `task:${cand.id}`, title: cand.title });
       }
+    }
+    for (const row of node?.deferred_tasks ?? []) {
+      if (row.id && !deferredRows.has(row.id)) deferredRows.set(row.id, { key: `task:${row.id}`, title: row.title });
     }
 
     // Reconcile freshly dispatched tray running rows whose todo has not arrived in store.todos yet.
@@ -1036,6 +1057,9 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
 
     const deliveryChecks = treeDeliveryChecks(node?.tasks ?? [], todosById);
     const userCheck = Math.max(userCheckCount, (node?.counts.user_check ?? 0) - deliveryChecks);
+    // The hub's additive counts.can_wait is authoritative when present; an older hub falls back to local rows.
+    const deferredCount = Math.max(deferredRows.size, node?.counts.can_wait ?? 0);
+    const deferredItems = [...deferredRows.values()].sort((a, b) => a.key.localeCompare(b.key));
 
     // Determine overall phase with strict priority: needs_you > running > starting > idle.
     let phase: ConversationSubtaskPhase = "idle";
@@ -1045,10 +1069,10 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
 
     const activeCount = phase === "idle" ? 0 : phase === "needs_you" ? needsYou : running + starting;
 
-    if (phase === "idle" && userCheck === 0 && !deliveryChecks && !suppressedTreeNeeds) continue;
+    if (phase === "idle" && userCheck === 0 && !deliveryChecks && !suppressedTreeNeeds && deferredCount === 0) continue;
 
     items.sort((a, b) => PHASE_RANK[a.phase] - PHASE_RANK[b.phase] || a.key.localeCompare(b.key));
-    out.set(convId, { phase, needsYou, running, starting, activeCount, userCheck, items, ...(deliveryChecks > 0 && { deliveryChecks }) });
+    out.set(convId, { phase, needsYou, running, starting, activeCount, userCheck, deferred: deferredCount, deferredItems, items, ...(deliveryChecks > 0 && { deliveryChecks }) });
   }
 
   return out;
@@ -1080,9 +1104,11 @@ export function mergeLeaderCountsWithSubtasks(
 export function sameSubtaskStatus(a: ConversationSubtaskStatus | undefined, b: ConversationSubtaskStatus | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  for (const k of ["phase", "needsYou", "running", "starting", "activeCount", "userCheck", "deliveryChecks"] as const) {
+  for (const k of ["phase", "needsYou", "running", "starting", "activeCount", "userCheck", "deliveryChecks", "deferred"] as const) {
     if (a[k] !== b[k]) return false;
   }
+  if (a.deferredItems.length !== b.deferredItems.length ||
+    a.deferredItems.some((x, i) => x.key !== b.deferredItems[i].key || x.title !== b.deferredItems[i].title)) return false;
   if (a.items.length !== b.items.length) return false;
   for (let i = 0; i < a.items.length; i++) {
     const x = a.items[i];

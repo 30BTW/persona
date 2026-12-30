@@ -89,6 +89,7 @@
   "tray_summary": "汇总",
   "tray_tip_needs": "等待你回复的问题和审批，点击展开",
   "tray_tip_running": "正在进行中的任务和 Agent，点击查看进度",
+  "tray_can_wait": "简报暂缓",
   "tray_tip_verify": "已完成、等待你验收的工作，点击查看",
   "tray_tip_parked": "正在等待后续进展的任务，点击查看",
   "tray_tip_review": "等待复核的工作，点击展开",

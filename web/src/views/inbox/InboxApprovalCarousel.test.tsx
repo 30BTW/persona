@@ -289,8 +289,11 @@ describe("Inbox Needs you -> approval carousel targeting", () => {
   });
 
   it("keeps action bar DOM, open tray, and capsule identity mounted across cards.length 0 <-> 1 transitions", async () => {
+    // One persistent own request keeps the bar and its Needs you capsule drawn while the turn card comes and goes
+    // (zero-item capsules are not drawn, so without it the bar would close with the card).
+    const persistent = makeCard("ix_persistent", "echo persistent", "2026-12-01T00:00:00Z");
     act(() => root.render(
-      <AssistantActionBar conversation="c1" ownAsks={[]} turnAsks={[]} taskDecisions={[]} openDecisionSource={() => {}} />,
+      <AssistantActionBar conversation="c1" ownAsks={[persistent]} turnAsks={[]} taskDecisions={[]} openDecisionSource={() => {}} />,
     ));
     await flush();
     const barBefore = host.querySelector("[data-assistant-actionbar]");
@@ -309,7 +312,7 @@ describe("Inbox Needs you -> approval carousel targeting", () => {
     // Card arrives (0 -> 1): action bar, open tray, and capsule must stay the exact same DOM nodes
     Object.assign(getState(), { interactions: [card1] });
     act(() => root.render(
-      <AssistantActionBar conversation="c1" ownAsks={[]} turnAsks={[card1]} taskDecisions={[]} openDecisionSource={() => {}} />,
+      <AssistantActionBar conversation="c1" ownAsks={[persistent]} turnAsks={[card1]} taskDecisions={[]} openDecisionSource={() => {}} />,
     ));
     await flush();
     expect(host.querySelector("[data-assistant-actionbar]")).toBe(barBefore);
@@ -320,7 +323,7 @@ describe("Inbox Needs you -> approval carousel targeting", () => {
     // Card resolves (1 -> 0): action bar, open tray, and capsule still remain mounted
     Object.assign(getState(), { interactions: [] });
     act(() => root.render(
-      <AssistantActionBar conversation="c1" ownAsks={[]} turnAsks={[]} taskDecisions={[]} openDecisionSource={() => {}} />,
+      <AssistantActionBar conversation="c1" ownAsks={[persistent]} turnAsks={[]} taskDecisions={[]} openDecisionSource={() => {}} />,
     ));
     await flush();
     expect(host.querySelector("[data-assistant-actionbar]")).toBe(barBefore);

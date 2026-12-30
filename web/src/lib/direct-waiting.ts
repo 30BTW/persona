@@ -130,3 +130,19 @@ export function takeDirectWaitingRequest(conversation: string): boolean {
   return true;
 }
 
+let runningRequested = "";
+
+/** Opens the In progress tray over a conversation's composer (the Today card's "N tasks in progress", S16, and a
+ *  sidebar running badge's tap): the one way to the list of running work. A click from another page waits until that
+ *  conversation's action bar mounts. */
+export function requestRunningTray(conversation: string): void {
+  runningRequested = conversation;
+  window.dispatchEvent(new CustomEvent("persona:task-running", { detail: conversation }));
+}
+
+export function takeRunningTrayRequest(conversation: string): boolean {
+  if (runningRequested !== conversation) return false;
+  runningRequested = "";
+  return true;
+}
+

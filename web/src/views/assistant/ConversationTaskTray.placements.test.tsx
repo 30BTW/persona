@@ -71,6 +71,8 @@ import {
   projectConversationTaskTray,
 } from "./conversation-task-tray-placements";
 import { AssistantActionBar } from "./Tasks";
+import { putTodo, reset } from "../../lib/store";
+import { getFeedState } from "../../lib/feed";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -168,9 +170,14 @@ describe("core/conversation.task-tray placements (#28869 Phase 8-2)", () => {
   });
 
   it("applies projected order & visibility in AssistantActionBar and safely closes hidden trays while keeping next_unanswered intact", async () => {
+    // Zero-count capsules are not drawn: give the main chat one waiting request and one running row so both entries
+    // exist to be ordered.
+    const { getFeedState } = await import("../../lib/feed");
+    getFeedState().trays["conv-main"] = { epoch: "e1", rev: 1, as_of: 0, entries: { running: { n: 1 } } } as never;
+    const ask = { id: "ix-main", machine_id: "m1", session_id: "conv-main", kind: "question", title: "Confirm?" } as never;
     // 1. Default unadopted order renders needs then running.
     await act(async () => {
-      root.render(<AssistantActionBar conversation="conv-main" />);
+      root.render(<AssistantActionBar conversation="conv-main" ownAsks={[ask]} />);
     });
     const defaultCapsules = [...host.querySelectorAll<HTMLElement>("[data-tray-entry]")].map(
       (el) => el.dataset.trayEntry,
@@ -223,5 +230,69 @@ describe("core/conversation.task-tray placements (#28869 Phase 8-2)", () => {
     });
     expect(host.querySelectorAll("[data-tray-entry]")).toHaveLength(0);
     expect(host.querySelector("[data-next-own-ask]")).not.toBeNull();
+    delete getFeedState().trays["conv-main"];
+  });
+
+  it("keeps view-derived can_wait first and behind the bar switch as an unregistered exception like next_unanswered", async () => {
+    const held = {
+      id: "held-main",
+      title: "Pick later",
+      origin: "conv-main",
+      created_at: "2026-11-10T08:00:00Z",
+      updated_at: "2026-11-10T08:00:00Z",
+      agents: [],
+      supervision: { supervisor: "conv-main", state: "needs_user", reviews: [{ at: "2026-11-10T08:00:00Z", verdict: "needs_user" }] },
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: "2026-11-10T08:00:00Z", for_briefing: true },
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+    } as never;
+    getFeedState().trays["conv-main"] = { epoch: "e1", rev: 1, as_of: 0, entries: { running: { n: 1 } } } as never;
+    const keys = () => [...host.querySelectorAll<HTMLElement>("[data-tray-entry]")].map((el) => el.dataset.trayEntry);
+    try {
+      await act(async () => {
+        putTodo(held, true);
+        root.render(<AssistantActionBar conversation="conv-main" />);
+      });
+      expect(keys()).toEqual(["can_wait", "running"]);
+
+      await act(async () => {
+        trayPlacementsState.set(makeTraySnapshot({
+          order: [uIPlacementID(CONVERSATION_TASK_TRAY_RUNNING)],
+          entries: [{ id: uIPlacementID(CONVERSATION_TASK_TRAY_NEEDS), visibility: "hidden" }],
+        }));
+      });
+      expect(keys()).toEqual(["can_wait", "running"]);
+
+      await act(async () => {
+        trayPlacementsState.set(makeTraySnapshot({
+          entries: [{ id: uIPlacementID(CONVERSATION_TASK_TRAY_RUNNING), visibility: "hidden" }],
+        }));
+      });
+      expect(keys()).toEqual(["can_wait"]);
+
+      const ask = { id: "ix-main", machine_id: "m1", session_id: "conv-side", kind: "question", title: "Confirm?" } as never;
+      await act(async () => {
+        trayPlacementsState.set(makeTraySnapshot({
+          entries: [{ id: uIPlacementID(CONVERSATION_TASK_TRAY_BAR), visibility: "hidden" }],
+        }));
+        root.render(<AssistantActionBar conversation="conv-side" ownAsks={[ask]} />);
+      });
+      expect(keys()).toEqual([]);
+      expect(host.querySelector("[data-next-own-ask]")).not.toBeNull();
+
+      await act(async () => {
+        trayPlacementsState.set(undefined);
+        root.render(<AssistantActionBar conversation="conv-main" plain />);
+      });
+      expect(keys()).toEqual([]);
+
+      await act(async () => {
+        reset();
+        root.render(<AssistantActionBar conversation="conv-main" />);
+      });
+      expect(keys()).toEqual(["running"]);
+    } finally {
+      delete getFeedState().trays["conv-main"];
+      reset();
+    }
   });
 });

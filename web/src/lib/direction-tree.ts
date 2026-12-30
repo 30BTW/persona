@@ -34,8 +34,16 @@ export interface DirectionCounts {
   user_check?: number;
   /** Open tasks parked or externally waiting with no running agent; absent from an older hub. */
   waiting?: number;
+  /** Open owner decisions held for the briefing (Can wait), listed-not-counted (U8); absent from an older hub. */
+  can_wait?: number;
   /** Not started (#5846): absent from an older hub; normalizeCounts makes it 0. */
   planned?: number;
+}
+
+/** One open owner decision held for the briefing (Can wait) as the direction tree lists it. */
+export interface DirectionDeferredTask {
+  id: string;
+  title: string;
 }
 
 export interface DirectionAgent {
@@ -123,6 +131,8 @@ export interface Direction {
    *  working count is not shown. A hub without it: whether it counts a working task, as the rows read it before. */
   running: boolean;
   tasks?: DirectionTask[];
+  /** Owner decisions held for the briefing (Can wait), listed-not-counted; absent when none or from an older hub. */
+  deferred_tasks?: DirectionDeferredTask[];
   /** Live sessions (`working` / `needs_you`) filed under this direction (#11391); omitted on older hubs. */
   sessions?: DirectionFiledSession[];
 }
@@ -185,6 +195,9 @@ function normalizeDirections(list: unknown): Direction[] {
   const agent = (a: DirectionAgent): DirectionAgent => ({ ...a, title: a.title ?? "", state: a.state ?? "", children: Array.isArray(a.children) ? a.children.filter(validAgent).map(agent) : [] });
   return list.filter((d): d is Direction => !!d && typeof d.id === "string" && Boolean(d.id)).map((d) => {
     const counts = normalizeCounts(d.counts);
+    const deferredTasks = (Array.isArray(d.deferred_tasks) ? d.deferred_tasks : [])
+      .filter((td): td is DirectionDeferredTask => !!td && typeof td.id === "string" && Boolean(td.id))
+      .map((td): DirectionDeferredTask => ({ id: td.id, title: typeof td.title === "string" ? td.title : "" }));
     const sessions = Array.isArray(d.sessions) ? d.sessions.map(normalizeFiledSession).filter((s) => s !== undefined) : [];
     const tasks = (Array.isArray(d.tasks) ? d.tasks : [])
       .filter((td): td is DirectionTask => !!td && typeof td.id === "string")
@@ -209,6 +222,7 @@ function normalizeDirections(list: unknown): Direction[] {
       counts,
       running: typeof d.running === "boolean" ? d.running : counts.working > 0,
       tasks,
+      ...(deferredTasks.length > 0 ? { deferred_tasks: deferredTasks } : {}),
       ...(sessions.length > 0 ? { sessions } : {}),
     };
   });
@@ -220,7 +234,8 @@ function normalizeCounts(raw: unknown): DirectionCounts {
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const user_check = n(c.user_check);
   const waiting = n(c.waiting);
-  return { working: n(c.working), needs_you: n(c.needs_you), stuck: n(c.stuck), review: n(c.review), ...(user_check > 0 ? { user_check } : {}), ...(waiting > 0 ? { waiting } : {}), planned: n(c.planned) };
+  const can_wait = n(c.can_wait);
+  return { working: n(c.working), needs_you: n(c.needs_you), stuck: n(c.stuck), review: n(c.review), ...(user_check > 0 ? { user_check } : {}), ...(waiting > 0 ? { waiting } : {}), ...(can_wait > 0 ? { can_wait } : {}), planned: n(c.planned) };
 }
 
 function validAgent(a: unknown): a is DirectionAgent {

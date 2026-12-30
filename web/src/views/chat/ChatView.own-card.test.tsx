@@ -272,7 +272,7 @@ describe("a Persona conversation's own approval card (#4883)", () => {
     await flush();
     expect(host.querySelector("[data-decision-pager]")).toBeNull();
     expect(card(workerBash.id)).toBeNull();
-    expect(tray()?.querySelector('[data-tray-entry="needs"] [data-tray-entry-count]')).toBeNull();
+    expect(tray()?.querySelector('[data-tray-entry="needs"]')).toBeNull();
     act(() => tray()!.querySelector<HTMLButtonElement>('[data-tray-entry="running"]')!.click());
     await flush();
     expect(tray()?.querySelector('[data-task-slot="task:review"]')?.textContent).toContain(task.title);
@@ -457,7 +457,6 @@ describe("cards the chat's own turn waits on", () => {
   });
 
   const above = () => host.querySelector("[data-decision-pager]");
-  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
   it("opens the selected Bash card in the assistant decision pager", async () => {
     const second = { ...bash, id: "second-bash", tool_input: { command: "npm run build" } };
@@ -488,20 +487,16 @@ describe("cards the chat's own turn waits on", () => {
     expect(host.querySelector("[data-chat-cards-position]")).toBeNull();
     expect(host.querySelector("[data-chat-cards-fold]")).toBeNull();
     // above the capsules, and the tray is closed
-    const needs = host.querySelector<HTMLButtonElement>('[data-tray-entry="needs"]')!;
-    expect(before(above()!, needs)).toBe(true);
+    // The turn's cards live in the pager above and are not counted behind a Needs you capsule: none is drawn.
+    expect(host.querySelectorAll("[data-tray-entry]")).toHaveLength(0);
     expect(tray()?.contains(above())).toBe(true);
     expect(host.querySelector("[data-tray-list]")).toBeNull();
     // the cards give up their height and scroll in their own box; the capsules under them never shrink out of view
     expect(above()?.querySelector("[data-scroll-box]")?.className).toContain("overflow-y-auto");
     // answerable in place, and not counted or listed behind the capsule as well
     expect(card(question.id)!.querySelector("button")).not.toBeNull();
-    expect(needs.textContent).toBe(t("lib-state-labels.needs_you"));
     expect(nextOwn()).toBeNull();
-    act(() => needs.click());
     expect(host.querySelector(`[data-own-ask="${bash.id}"]`)).toBeNull();
-    expect(above()).toBeNull();
-    expect(host.querySelectorAll(`[data-card="${bash.id}"]`)).toHaveLength(0);
   });
 
   it("leave the other cards folded as before", async () => {

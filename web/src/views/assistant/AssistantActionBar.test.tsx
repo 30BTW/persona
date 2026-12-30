@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatDate, t } from "../../i18n";
 import { requestRunningTray } from "./TodayCard";
-import { getFeedState, loadFeed, setRoute, type FeedItem, type TaskPlan } from "../../lib/feed";
+import { getFeedState, later as markFeedLater, loadFeed, setRoute, type FeedItem, type TaskPlan } from "../../lib/feed";
+import { decisionLaterKey } from "../../lib/assistant-entries";
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { setAgentOpenMode } from "../../lib/agent-open";
@@ -117,7 +118,7 @@ const entry = (key: string) => host.querySelector<HTMLButtonElement>(`[data-assi
 /** Opens the Needs you rows the tray folds to a line (#5569); a row with its key opens that one. */
 const openRows = (key?: string) => act(async () => host.querySelectorAll<HTMLButtonElement>(`button[data-needs-row${key ? `="${key}"` : ""}][aria-expanded="false"]`).forEach((b) => b.click()));
 
-const label = { needs: t("lib-state-labels.needs_you"), running: t("assistant-tasks.tray_running"), review: t("assistant-tasks.tray_review"), parked: t("todos.section_parked"), finished: t("assistant-tasks.tray_finished") };
+const label = { needs: t("lib-state-labels.needs_you"), running: t("assistant-tasks.tray_running"), can_wait: t("assistant-tasks.tray_can_wait"), review: t("assistant-tasks.tray_review"), parked: t("todos.section_parked"), finished: t("assistant-tasks.tray_finished") };
 // where a click went as a page (set to Full page, #5096); the side panel, the default, says so itself (getPanel)
 const opened = () => location.pathname + location.search;
 const trays = () => host.querySelector("[data-assistant-actionbar]")!.textContent;
@@ -129,6 +130,17 @@ describe("Assistant Needs you / In progress trays", () => {
     await act(async () => requestRunningTray("another-conversation"));
     expect(entry("running").getAttribute("aria-expanded")).toBe("false");
     await act(async () => requestRunningTray(conversation));
+    expect(entry("running").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("consumes a pending running-tray request when its conversation mounts", async () => {
+    act(() => root.unmount());
+    requestRunningTray(conversation);
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<AssistantActionBar conversation={conversation} />);
+      await Promise.resolve();
+    });
     expect(entry("running").getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -710,7 +722,7 @@ describe("Assistant Needs you / In progress trays", () => {
     moreTodos = [held, merging];
     await act(async () => refreshTodos());
     expect(entry("parked")).not.toBeNull();
-    expect(entries().map((button) => button.getAttribute("data-tray-entry"))).toEqual(["needs", "running", "parked"]);
+    expect(entries().map((button) => button.getAttribute("data-tray-entry"))).toEqual(["running", "parked"]);
     expect(entry("parked").textContent).toBe(`${label.parked}2`);
     expect(entry("running").textContent).toBe(`${label.running}1`);
     expect(entry("pr")).toBeNull();
@@ -780,6 +792,7 @@ describe("Assistant Needs you / In progress trays", () => {
       await loadFeed(conversation);
       upsertSession({ machine_id: "demo", session_id: "worker", title: "Demo agent", cwd: "/demo", state: "idle", status: "idle", updated_at: at });
     });
+    // Open rows remain listed in the In progress tray, so its capsule stays reachable as a quiet mark.
     expect(entry("running").textContent).toBe(label.running);
     expect(entry("running").classList).toContain("text-ink-3");
     expect(entry("running").querySelector("[aria-hidden]")?.classList).toContain("bg-ink-3");
@@ -836,7 +849,7 @@ describe("Assistant Needs you / In progress trays", () => {
     await hubRunning(0);
     expect(entry("parked").textContent).toContain(label.parked);
     expect(entry("parked").textContent).toContain("1");
-    expect(entry("running").textContent).not.toContain("1");
+    expect(entry("running")).toBeNull();
     act(() => entry("parked").click());
     const row = host.querySelector<HTMLElement>("[data-pr-waiting-row='tray-task']")!;
     expect(row.textContent).toContain("Demo task");
@@ -926,7 +939,7 @@ describe("Assistant Needs you / In progress trays", () => {
     // Once the foreground turn ends, the quiet usage-limited Agent alone does not keep the task active.
     act(() => upsertSession({ machine_id: "demo", session_id: "worker", title: "Demo agent", cwd: "/demo", status: "idle", state: "idle", updated_at: at }));
     await hubRunning(0);
-    expect(entry("running").textContent).toBe(label.running);
+    expect(entry("running")).toBeNull();
     expect(entry("parked").textContent).toBe(`${label.parked}1`);
   });
 
@@ -1169,8 +1182,8 @@ describe("Assistant Needs you / In progress trays", () => {
   });
 
   it("keeps the two populated entries in order, collapses by default and replaces conversation cards with the dispatch's hand-off card", () => {
-    expect(entries().map((button) => button.getAttribute("data-tray-entry"))).toEqual(["needs", "running"]);
-    expect(entries().map((button) => button.textContent)).toEqual([label.needs, `${label.running}1`]);
+    expect(entries().map((button) => button.getAttribute("data-tray-entry"))).toEqual(["running"]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.running}1`]);
     expect(host.querySelector("section")).toBeNull();
     // the plan's one Agent; the task line of a planned task adds none; its receipt and review are no cards (#8237)
     expect(host.querySelectorAll("[data-handoff-cards]")).toHaveLength(1);
@@ -1398,8 +1411,8 @@ describe("Assistant Needs you / In progress trays", () => {
     await hubRunning(0);
     // finished: counted in neither entry and no longer work going on; the Finished entry lists it, new till it is opened
     // (#8237, #10922)
-    expect(entry("running").textContent).toBe(label.running);
-    expect(entry("needs").textContent).toBe(label.needs);
+    expect(entry("running")).toBeNull();
+    expect(entry("needs")).toBeNull();
     expect(host.textContent).toContain(t("assistant-tasks.tray_empty_progress"));
     expect(host.querySelector("[data-task-slot]")).toBeNull();
     expect(entry("finished").textContent).toBe(`${label.finished}1`);
@@ -1418,7 +1431,7 @@ describe("Assistant Needs you / In progress trays", () => {
       done("f-old", "Move the docs", "2026-11-09T08:00:00Z"),
     ];
     await act(async () => refreshTodos());
-    expect(entries().map((b) => b.dataset.trayEntry)).toEqual(["needs", "running", "finished"]);
+    expect(entries().map((b) => b.dataset.trayEntry)).toEqual(["running", "finished"]);
     expect(entry("finished").textContent).toBe(`${label.finished}1`);
     expect(entry("finished").className).toContain("text-ink-2");
     expect(entry("finished").querySelector(".bg-green")).not.toBeNull();
@@ -1839,7 +1852,7 @@ describe("Assistant Needs you / In progress trays", () => {
     moreTodos = [reviewed("2026-11-10T08:50:00Z")]; // ten minutes before `now`
     await act(async () => { await refresh(); await refreshTodos(); });
     // the supervisor's review is not the owner's: Needs you stays empty and uncounted, In progress keeps only the task at work
-    expect(entries().map((button) => button.textContent)).toEqual([label.needs, `${label.running}1`, `${label.review}1`]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.running}1`, `${label.review}1`]);
     // a neutral entry: a grey dot and secondary ink, neither the attention nor the working colour
     const dot = entry("review").querySelector("span[aria-hidden]")!;
     expect(dot.className).toContain("bg-ink-3");
@@ -1863,10 +1876,10 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(getPanel()).toEqual({ kind: "task", todo: "tray-review" });
     // an hour on, nobody reviewed it yet: still Persona's, not the owner's
     act(() => putTodo(reviewed("2026-11-10T07:00:00Z")));
-    expect(entries().map((button) => button.textContent)).toEqual([label.needs, `${label.running}1`, `${label.review}1`]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.running}1`, `${label.review}1`]);
     // a hub that does not say since when: the same
     act(() => putTodo(reviewed()));
-    expect(entries().map((button) => button.textContent)).toEqual([label.needs, `${label.running}1`, `${label.review}1`]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.running}1`, `${label.review}1`]);
     // the review ends on a decision only the owner can make: Needs you; the open tray stays to say it is empty, and
     // once closed Persona reviewing goes away
     act(() => putTodo(reviewed(undefined, { supervision: { supervisor: conversation, state: "needs_user", updated_at: at, reviews: [] } })));
@@ -1879,7 +1892,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}1`, `${label.running}1`]);
     // accepted: closed, uncounted and under Finished, though its please-verify ask is still on it (#12974)
     act(() => putTodo(reviewed(undefined, { done_at: at, supervision: { supervisor: conversation, state: "accepted", updated_at: at, reviews: [] } })));
-    expect(entries().map((button) => button.textContent)).toEqual([label.needs, `${label.running}1`, `${label.finished}1`]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.running}1`, `${label.finished}1`]);
   });
 
   it("puts a task waiting on the user and a draft in Needs you only, without sending anything", async () => {
@@ -1889,7 +1902,7 @@ describe("Assistant Needs you / In progress trays", () => {
     todo = { ...todo, supervision: { ...todo.supervision!, state: "needs_user" } };
     act(() => putTodo(todo));
     await hubRunning(0);
-    expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}2`, label.running]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}2`]);
     await act(async () => {
       entry("needs").click();
       await import("./MessageDraft");
@@ -1909,8 +1922,8 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(later).toBeDefined();
     act(() => later.click());
     expect(host.querySelector('[data-testid="message-card"]')).toBeNull();
-    expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}1`, label.running]);
-    act(() => entry("running").click());
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}1`]);
+    expect(entry("running")).toBeNull();
     expect(host.querySelector("[data-task-slot]")).toBeNull();
     expect(writes).toEqual([]);
   });
@@ -1923,7 +1936,7 @@ describe("Assistant Needs you / In progress trays", () => {
       upsertSession(moreSessions[0]);
     });
     await hubRunning(0);
-    expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}1`, label.running]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}1`]);
     act(() => entry("needs").click());
     const row = host.querySelector('[data-needs-row="task:tray-task"]')!;
     expect(row.textContent).toContain("Demo task");
@@ -1957,7 +1970,7 @@ describe("Assistant Needs you / In progress trays", () => {
       upsertSession({ machine_id: "demo", session_id: "worker", title: "Demo agent", cwd: "/demo", state: "working", status: "working", updated_at: "2026-11-10T08:05:00Z" });
     });
     await hubRunning(1);
-    expect(entries().map((button) => button.textContent)).toEqual([label.needs, `${label.running}1`]);
+    expect(entries().map((button) => button.textContent)).toEqual([`${label.running}1`]);
   });
 
   it("shows a released worker's verified pending prompt once and answers its exact card with its existing defer action", async () => {
@@ -2143,7 +2156,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(host.querySelector("[data-assistant-actionbar] .grid")).toBeNull();
     for (const button of entries()) expect(button.className).not.toMatch(/rounded-control|py-2\b|flex-1/);
     // the open tray is the selected capsule; aria-expanded / aria-controls still say which one
-    expect(entries().map((button) => button.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    expect(entries().map((button) => button.getAttribute("aria-expanded"))).toEqual(["false"]);
     act(() => entry("running").click());
     expect(entry("running").getAttribute("aria-expanded")).toBe("true");
     // selected as the site's segmented control's segment is, keeping its own working mark (#24551)
@@ -2151,7 +2164,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(entry("running").classList).not.toContain("bg-ink");
     expect(entry("running").querySelector(".status-mark")?.getAttribute("data-state")).toBe("working");
     expect(document.getElementById(entry("running").getAttribute("aria-controls")!)?.tagName).toBe("SECTION");
-    expect(entry("needs").classList).not.toContain("shadow-btn");
+    expect(entry("needs")).toBeNull();
     act(() => entry("running").click());
     expect(entry("running").getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelector("section")).toBeNull();
@@ -2169,36 +2182,62 @@ describe("Assistant Needs you / In progress trays", () => {
     dockHost.remove();
   });
 
-  it("keeps an empty Needs you quiet (grey) but still opens it", () => {
-    const needs = entry("needs");
-    expect(needs.disabled).toBe(false);
-    expect(needs.classList).toContain("text-ink-3");
-    expect(needs.querySelector("[aria-hidden]")?.classList).toContain("bg-ink-3");
-    // In progress with work going on draws the agents' working arc, not a dot
-    expect(entry("running").querySelector('[aria-hidden][data-shape="arc"]')?.getAttribute("data-state")).toBe("working");
-    act(() => needs.click());
+  it("lists briefing-held Can wait decisions in the quiet capsule and excludes canceled, closed, Later and dismissed rows", async () => {
+    const held = (id: string, extra: Partial<Todo> = {}): Todo => ({
+      id, title: `Held ${id}`, origin: conversation, created_at: at, updated_at: at, agents: [],
+      supervision: { supervisor: conversation, state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: at, for_briefing: true },
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+      ...extra,
+    });
+    const laterRound = { round_at: at, later_until: "2026-11-11T08:00:00Z", receipt: "later" as TodoDecisionLaterReceipt };
+    const waitOne = held("wait-1");
+    const waitTwo = held("wait-2");
+    const waitLater = held("wait-later", { decision_later: laterRound });
+    moreTodos = [
+      waitOne,
+      waitTwo,
+      held("wait-canceled", { cancelled_at: at }),
+      held("wait-closed", { done_at: at }),
+      waitLater,
+      held("wait-dismissed", { decision_review: { review_at: at, dismissal_id: "dismissed" } }),
+    ];
+    await act(async () => refreshTodos());
+    expect(entry("can_wait")).not.toBeNull();
+    expect(entry("can_wait").querySelector("[data-tray-entry-count]")?.textContent).toBe("2");
+    expect(entry("can_wait").textContent).toBe(`${label.can_wait}2`);
+    expect(entry("can_wait").querySelector('svg[width="14"]')).not.toBeNull();
+
+    const localLaterKey = decisionLaterKey(waitTwo);
+    await act(async () => markFeedLater(localLaterKey));
+    expect(entry("can_wait").querySelector("[data-tray-entry-count]")?.textContent).toBe("1");
+    await act(async () => markFeedLater(localLaterKey, false));
+  });
+
+  it("omits an empty Needs you capsule (progressive disclosure) while In progress with work keeps its neutral arc", () => {
+    expect(entry("needs")).toBeNull();
+    // In progress with work going on draws the neutral working arc, not a dot or the warm orange
+    const arc = entry("running").querySelector('[aria-hidden][data-shape="arc"]');
+    expect(arc?.getAttribute("data-state")).toBe("working");
+    expect(entry("running").querySelector(".bg-orange")).toBeNull();
+    // The empty Needs tray is still reachable from its request event
+    act(() => { window.dispatchEvent(new CustomEvent("persona:task-pending", { detail: conversation })); });
     expect(host.textContent).toContain(t("assistant-tasks.tray_empty_pending"));
   });
 
-  it("draws an empty In progress quiet (grey) as well, like an empty Needs you, and still opens it", () => {
+  it("draws no Needs you or In progress capsule when there is nothing to show (progressive disclosure)", () => {
     const emptyHost = document.createElement("div");
     document.body.append(emptyHost);
     const emptyRoot = createRoot(emptyHost);
     act(() => emptyRoot.render(<AssistantActionBar conversation="nothing-here" />));
-    for (const key of ["needs", "running"]) {
-      const button = emptyHost.querySelector<HTMLButtonElement>(`[data-tray-entry="${key}"]`)!;
-      expect(button.classList).toContain("text-ink-3");
-      expect(button.classList).not.toContain("text-ink");
-      expect(button.querySelector("[aria-hidden]")?.classList).toContain("bg-ink-3");
-    }
-    act(() => emptyHost.querySelector<HTMLButtonElement>('[data-tray-entry="running"]')!.click());
-    expect(emptyHost.textContent).toContain(t("assistant-tasks.tray_empty_progress"));
+    expect(emptyHost.querySelector('[data-tray-entry="needs"]')).toBeNull();
+    expect(emptyHost.querySelector('[data-tray-entry="running"]')).toBeNull();
     act(() => emptyRoot.unmount());
     emptyHost.remove();
-    // one with work going on is drawn as before: its working arc, never the quiet grey dot
+    // one with work going on draws its neutral working arc, never a quiet grey dot or the warm orange
     expect(entry("running").classList).toContain("text-ink");
     expect(entry("running").querySelector('[aria-hidden][data-shape="arc"]')?.getAttribute("data-state")).toBe("working");
-    expect(entry("running").querySelector(".bg-ink-3")).toBeNull();
+    expect(entry("running").querySelector(".bg-orange")).toBeNull();
   });
 
   it("stops spinning the In progress capsule when only idle/finished open tasks remain (#40744)", async () => {
@@ -2211,7 +2250,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(entry("running").querySelector('[data-shape="arc"]')).toBeNull();
     const dot = entry("running").querySelector("[aria-hidden]");
     expect(dot?.classList).toContain("rounded-full");
-    expect(dot?.classList).toContain("bg-orange");
+    expect(dot?.classList).toContain("bg-ink-3");
     // Still opens its tray normally when clicked.
     act(() => entry("running").click());
     expect(entry("running").getAttribute("aria-expanded")).toBe("true");
@@ -2245,6 +2284,7 @@ describe("Assistant Needs you / In progress trays", () => {
       await refreshTodos();
       await loadFeed(conversation);
     });
+    // Idle rows still keep the In progress entry, drawn quiet and without its working arc.
     expect(entry("running").querySelector('[data-shape="arc"]')).toBeNull();
     expect(entry("running").classList).toContain("text-ink-3");
   });
@@ -2254,12 +2294,12 @@ describe("Assistant Needs you / In progress trays", () => {
     window.addEventListener("keydown", windowEsc);
     const esc = (el: Element) => act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     try {
-      entry("needs").focus();
-      act(() => entry("needs").click());
+      entry("running").focus();
+      act(() => entry("running").click());
       expect(host.querySelector("section")).not.toBeNull();
-      esc(entry("needs"));
+      esc(entry("running"));
       expect(host.querySelector("section")).toBeNull();
-      expect(document.activeElement).toBe(entry("needs"));
+      expect(document.activeElement).toBe(entry("running"));
 
       act(() => entry("running").click());
       const inside = host.querySelector<HTMLButtonElement>(`section button[aria-label="${t("ui-atoms.close")}"]`)!;
@@ -2498,7 +2538,7 @@ describe("Assistant Needs you / In progress trays", () => {
         getFeedState().plans[waiting.id] = { ...waiting, state: "dismissed" };
         putTodo({ ...todo, updated_at: "2026-11-10T08:01:00Z" });
       });
-      expect(entry("needs").textContent).toBe(label.needs);
+      expect(entry("needs")).toBeNull();
       expect(host.textContent).toContain(t("assistant-tasks.tray_empty_pending"));
     } finally {
       delete getFeedState().plans[waiting.id];
@@ -2553,7 +2593,7 @@ describe("Assistant Needs you / In progress trays", () => {
       expect(JSON.parse(String(vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PATCH")![1]?.body))).toEqual({ done: true });
       // the row leaves Needs you at once and the badge drops with it
       expect(host.querySelector('[data-needs-row="task:held-elsewhere"]')).toBeNull();
-      expect(entry("needs").textContent).toBe(label.needs);
+      expect(entry("needs")).toBeNull();
       const undo = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("assistant-tasks.undo_close"));
       expect(undo).toBeDefined();
       await act(async () => undo!.click());
@@ -2670,10 +2710,8 @@ describe("Assistant Needs you / In progress trays", () => {
       await refreshTodos();
       upsertSession(moreSessions[0]);
     });
-    expect(entry("needs").textContent).toBe(label.needs);
-    act(() => entry("needs").click());
+    expect(entry("needs")).toBeNull();
     expect(host.querySelector('[data-needs-row="task:tray-task"]')).toBeNull();
-    act(() => entry("needs").click());
     expect(entry("running").textContent).toBe(`${label.running}1`);
     await act(async () => entry("running").click());
     const heldStatus = host.querySelector('[data-task-slot] [data-task-status="working"]');
@@ -2705,7 +2743,7 @@ describe("Assistant Needs you / In progress trays", () => {
       await refresh();
       await refreshTodos();
     });
-    expect(entry("needs").textContent).toBe(label.needs);
+    expect(entry("needs")).toBeNull();
 
     // Escalated via ask_escalate (`!delegating`, `delegate` set, hub view `needs_you` / `agent_asks`):
     // visible, counted, renders CommandScreenCard, and confirmation resolves the exact screen card.
@@ -2716,7 +2754,7 @@ describe("Assistant Needs you / In progress trays", () => {
     });
     await hubRunning(0);
     expect(entry("needs").textContent).toBe(`${label.needs}1`);
-    expect(entry("running").textContent).toBe(label.running);
+    expect(entry("running")).toBeNull();
     act(() => entry("needs").click());
     const folded = host.querySelector<HTMLButtonElement>('button[data-needs-row="task:tray-task"]')!;
     expect(folded).not.toBeNull();
@@ -2854,7 +2892,7 @@ describe("Assistant Needs you / In progress trays", () => {
       act(() => dockRoot.render(<StrictMode><TaskDock conversation={conversation} /></StrictMode>));
       await hubRunning(2);
       // Only m-second's task and standalone agent count; assistant's task, decision, and solo agent stay out.
-      expect(entry("needs").textContent).toBe(label.needs);
+      expect(entry("needs")).toBeNull();
       expect(entry("running").textContent).toBe(`${label.running}2`);
       expect(dockHost.textContent).toContain("Second assistant task");
       expect(dockHost.textContent).toContain("Second solo agent");

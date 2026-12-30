@@ -209,6 +209,11 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
     if (second) rows.push("task:delivery-second");
     if (live) rows.unshift("agent:studio/worker");
     if (independent) rows.push("task:todo_od_date");
+    // Progressive disclosure: with nothing to list, no empty Needs you capsule is drawn.
+    if (!rows.length) {
+      expect(tray).toBeNull();
+      return;
+    }
     expect(Number(tray?.querySelector("[data-tray-entry-count]")?.textContent ?? 0)).toBe(rows.length);
     await act(async () => tray!.click());
     await flush();
@@ -1713,7 +1718,7 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
     const answers = fetchHub.mock.calls.filter(([url, init]) => String(url) === resolvePath && init?.method === "POST");
     expect(answers.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ allow: true }]);
     expect(host.querySelector(row)).toBeNull();
-    expect(needs.textContent).toBe(needsLabel);
+    expect(host.querySelector('[data-assistant-actionbar] [data-tray-entry="needs"]')).toBeNull();
     expect(badge()).toBeNull();
   }, 60_000); // the first test loads the sidebar's on-demand chunks cold (3–5 s here under load)
 

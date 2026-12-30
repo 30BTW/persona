@@ -198,7 +198,9 @@ describe("root overlays", () => {
       <UsageBars accounts={[account]} />
     </>));
     expect([seen.trayLoads, seen.usageLoads]).toEqual([0, 0]);
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-tray-entry=running]")!.click());
+    // With no running work the capsule is not drawn (progressive disclosure); the task event opens the tray directly.
+    expect(host.querySelector("[data-tray-entry=running]")).toBeNull();
+    await act(async () => { window.dispatchEvent(new CustomEvent("persona:task-running", { detail: "example" })); });
     await until(() => expect(host.querySelector("[data-tray-loaded]")).not.toBeNull());
     expect([seen.trayLoads, seen.usageLoads]).toEqual([1, 0]);
     const trigger = host.querySelector<HTMLButtonElement>("[data-usage-bars] button")!;
