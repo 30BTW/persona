@@ -50,7 +50,9 @@ jobs:
           printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
   smoke:
     needs: authorize
-    runs-on: persona-linux-heavy
+    # Keep container smoke and multi-arch QEMU publish on ubuntu-latest (#50646):
+    # ARC DinD sidecars isolate /tmp from the runner and diverge on binfmt/QEMU.
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -91,7 +93,7 @@ jobs:
         run: scripts/ci/hub-image.sh
   publish:
     needs: [authorize, smoke]
-    runs-on: persona-linux-heavy
+    runs-on: ubuntu-latest
     # 120 min: the multi-arch QEMU build plus the GHA cache export tail can
     # exceed 60 min on a slow cache path even after the image is already pushed.
     # beta.7 tag run 48109360195 (2026-12-09) pushed the amd64+arm64 index at

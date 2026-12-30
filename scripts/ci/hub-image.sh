@@ -18,7 +18,10 @@ if [ "$mode" != smoke ]; then
 fi
 version="${CI_IMAGE_VERSION:-dev}"
 image="persona-hub:ci"
-fixture="$(mktemp -d "${TMPDIR:-/tmp}/persona-ci-image.XXXXXX")"
+# Prefer RUNNER_TEMP so the bind-mounted Compose fixture stays on the shared
+# runner/DinD volume when executed under an ARC DinD sidecar (#50646).
+fixture_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+fixture="$(mktemp -d "${fixture_base%/}/persona-ci-image.XXXXXX")"
 # A compose project name takes only lowercase letters, digits, "-" and "_": the folder's "." (and any other) becomes "-".
 export COMPOSE_PROJECT_NAME="persona-ci-$(basename "$fixture" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-')"
 cleanup() {

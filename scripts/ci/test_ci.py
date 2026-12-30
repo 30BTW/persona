@@ -827,6 +827,8 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertEqual(release['name'], 'release')
         self.assertEqual(set(release['on']), {'push', 'workflow_dispatch'})
         self.assertEqual(release['permissions'], {'contents': 'read'})
+        self.assertEqual(release['jobs']['smoke']['runs-on'], 'ubuntu-latest')
+        self.assertEqual(release['jobs']['publish']['runs-on'], 'ubuntu-latest')
         self.assertNotIn('permissions', release['jobs']['smoke'])
         self.assertEqual(release['jobs']['publish']['needs'], ['authorize', 'smoke'])
         self.assertEqual(release['jobs']['publish']['permissions'], {'contents': 'write', 'packages': 'write'})
@@ -1372,6 +1374,74 @@ ci_run_step() {
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("Usage: scripts/ci/server.sh [all|compile|build|", result.stderr)
                 self.assertIn("core-other]", result.stderr)
+
+
+class HubImageFixtureRootTests(unittest.TestCase):
+    """hub-image.sh keeps its bind-mounted Compose fixture on RUNNER_TEMP when set (#50646)."""
+
+    def run_smoke(self, *, runner_temp=None, tmpdir=None):
+        with tempfile.TemporaryDirectory(prefix="hub-image-fixture-") as directory:
+            root = Path(directory)
+            ci_dir = root / "scripts/ci"
+            docker_dir = root / "deploy/docker"
+            ci_dir.mkdir(parents=True)
+            docker_dir.mkdir(parents=True)
+            shutil.copyfile(Path(__file__).with_name("hub-image.sh"), ci_dir / "hub-image.sh")
+            (ci_dir / "common.sh").write_text(
+                'CI_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"\n'
+                'cd "$CI_ROOT"\n'
+                'ci_run() {\n'
+                '  local label="$1"\n'
+                '  if [ "$label" = "Compose hub smoke" ]; then\n'
+                '    printf "%s\\n" "$CI_IMAGE_FIXTURE" > "$FIXTURE_CAPTURE"\n'
+                '    test -f "$CI_IMAGE_FIXTURE/.env"\n'
+                '  fi\n'
+                '}\n'
+            )
+            for name in ("compose.yaml", "extension-seccomp.json", "switch.sh"):
+                (docker_dir / name).write_text("# fixture\n")
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            fake_exe.write(fake_bin / "docker", fake_exe.PYTHON + "raise SystemExit(0)\n")
+            capture = root / "captured-fixture"
+            env = {k: v for k, v in os.environ.items() if k not in ("RUNNER_TEMP", "TMPDIR")}
+            env.update(
+                CI_IMAGE_PREBUILT="1",
+                FIXTURE_CAPTURE=str(capture),
+                PATH=f"{fake_bin}{os.pathsep}{env.get('PATH', '')}",
+            )
+            if runner_temp is not None:
+                env["RUNNER_TEMP"] = str(runner_temp)
+            if tmpdir is not None:
+                env["TMPDIR"] = str(tmpdir)
+            result = subprocess.run(
+                [host_bash.bash(), str(ci_dir / "hub-image.sh"), "smoke"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            fixture = Path(capture.read_text().strip())
+            return fixture, fixture.exists()
+
+    def test_prefers_runner_temp_over_tmpdir_and_cleans_up(self):
+        with tempfile.TemporaryDirectory(prefix="hub-image-runner-") as runner_dir, \
+                tempfile.TemporaryDirectory(prefix="hub-image-tmp-") as tmp_dir:
+            fixture, still_exists = self.run_smoke(runner_temp=runner_dir + "/", tmpdir=tmp_dir)
+            self.assertEqual(fixture.parent.resolve(), Path(runner_dir).resolve())
+            self.assertRegex(fixture.name, r"^persona-ci-image\.")
+            self.assertFalse(still_exists)
+
+    def test_falls_back_to_tmpdir_when_runner_temp_is_unset_or_empty(self):
+        with tempfile.TemporaryDirectory(prefix="hub-image-tmp-") as tmp_dir:
+            for runner_temp in (None, ""):
+                with self.subTest(runner_temp=runner_temp):
+                    fixture, still_exists = self.run_smoke(runner_temp=runner_temp, tmpdir=tmp_dir)
+                    self.assertEqual(fixture.parent.resolve(), Path(tmp_dir).resolve())
+                    self.assertRegex(fixture.name, r"^persona-ci-image\.")
+                    self.assertFalse(still_exists)
 
 
 class RunnerTests(unittest.TestCase):
