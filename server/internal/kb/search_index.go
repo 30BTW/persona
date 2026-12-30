@@ -105,11 +105,13 @@ type docRef struct {
 // searchSnap is the index as one search sees it. Never changed once published.
 type searchSnap struct {
 	segs  []*indexSeg
-	where map[string]docRef    // by path: the file's entry in the newest segment that has one
+	where locations            // by path: the file's entry in the newest segment that has one
 	log   map[string]*builtDoc // by path: the files in the log; they come before where
 }
 
-func (s *searchSnap) empty() bool { return s == nil || len(s.where) == 0 && len(s.log) == 0 }
+func (s *searchSnap) empty() bool {
+	return s == nil || len(s.where.base)+len(s.where.delta) == 0 && len(s.log) == 0
+}
 
 // indexState is what a store knows of the index on disk: the snapshot searches use, and what the next update goes
 // on from. Never changed once stored: loading and publishing store another.
@@ -375,7 +377,7 @@ func indexNamed(name, kind, ext string) bool {
 }
 
 // whereOf maps every path of segs to its entry in the newest segment that has one.
-func whereOf(segs []*indexSeg) map[string]docRef {
+func whereOf(segs []*indexSeg) locations {
 	n := 0
 	for _, s := range segs {
 		n += len(s.docs)
@@ -386,7 +388,7 @@ func whereOf(segs []*indexSeg) map[string]docRef {
 			where[d.name] = docRef{seg: int32(i), id: uint32(id), mod: d.mod, size: d.size}
 		}
 	}
-	return where
+	return locations{base: where}
 }
 
 // readIndexLog reads the log at path: its files (the last entry of each), how many of its bytes are whole entries,
@@ -524,7 +526,7 @@ func (f *searchFilter) skip(name string, st fileTime) bool {
 		}
 		return !keysMay(d.keys, f.clauses)
 	}
-	r, ok := f.snap.where[name]
+	r, ok := f.snap.where.lookup(name)
 	return ok && r.mod == st.mod && r.size == st.size && !f.cand[r.seg].has(r.id)
 }
 
@@ -783,13 +785,41 @@ func SearchIndexFileKind(path string) string {
 }
 
 // cloneWhere copies where for a new snapshot that adds seg (at index i) to it.
-func cloneWhere(where map[string]docRef, i int, seg *indexSeg) map[string]docRef {
-	out := maps.Clone(where)
-	if out == nil {
-		out = make(map[string]docRef, len(seg.docs))
+func cloneWhere(where locations, i int, seg *indexSeg) locations {
+	if len(where.base) == 0 && i == 0 {
+		return whereOf([]*indexSeg{seg})
 	}
+	out := make(map[string]docRef, len(where.delta)+len(seg.docs))
+	maps.Copy(out, where.delta)
 	for id, d := range seg.docs {
 		out[d.name] = docRef{seg: int32(i), id: uint32(id), mod: d.mod, size: d.size}
 	}
-	return out
+	return locations{base: where.base, delta: out}
+}
+
+// Opening or merging segments establishes an immutable base. Only the newer
+// names are copied on append. Log entries still take priority over both.
+type locations struct {
+	base, delta map[string]docRef
+}
+
+func (w locations) lookup(name string) (docRef, bool) {
+	if r, ok := w.delta[name]; ok {
+		return r, true
+	}
+	r, ok := w.base[name]
+	return r, ok
+}
+
+func (w locations) entries(yield func(string, docRef) bool) {
+	for name, r := range w.delta {
+		if !yield(name, r) {
+			return
+		}
+	}
+	for name, r := range w.base {
+		if _, shadowed := w.delta[name]; !shadowed && !yield(name, r) {
+			return
+		}
+	}
 }

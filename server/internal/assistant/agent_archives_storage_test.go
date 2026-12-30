@@ -169,7 +169,7 @@ func TestAgentSessionArchiveHTTPStorageDeadline(t *testing.T) {
 func TestAgentSessionArchiveStoreBecomesReady(t *testing.T) {
 	ft, rows := archiveTestService(t)
 	key := runtimeListID("mac", rows[0].SessionID)
-	persisted := map[string]agentArchive{key: {Session: archiveread.Snapshot(rows[0]), Archived: true, ChangedAt: time.Now().UTC()}}
+	persisted := map[string]agentArchive{key: {Session: archiveread.KeepSession(archiveread.Snapshot(rows[0])), Archived: true, ChangedAt: time.Now().UTC()}}
 	if err := ft.st.PutSetting(t.Context(), agentArchivesKey, persisted); err != nil {
 		t.Fatal(err)
 	}

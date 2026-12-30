@@ -31,7 +31,7 @@ func TestUpdateSearchIndexDedupsMetadataOnlyRewrites(t *testing.T) {
 		if ld.mod != st.mod || ld.size != st.size {
 			t.Fatalf("log stat was not refreshed: doc=%+v disk=%+v", ld.segDoc, st)
 		}
-	} else if r, ok := snap.where[rel]; !ok || r.mod != st.mod || r.size != st.size {
+	} else if r, ok := snap.where.lookup(rel); !ok || r.mod != st.mod || r.size != st.size {
 		t.Fatalf("segment stat was not refreshed: ref=%+v present=%v disk=%+v", r, ok, st)
 	}
 

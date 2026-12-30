@@ -58,7 +58,7 @@ func (b *Plans) MoveAuthorized(ctx context.Context, store platform.Store, row *d
 		row.UpdatedAt = time.Now().UTC()
 		moved, err := writer.UpdateTaskPlanWithSettingRevision(ctx, row.ID, from, row.State, row.Tasks, row.UpdatedAt, previous, key, rev)
 		if moved && err == nil {
-			traytell.Invalidate()
+			traytell.InvalidatePlan(row.ID)
 		}
 		return moved, err
 	}

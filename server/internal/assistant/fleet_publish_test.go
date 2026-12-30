@@ -254,7 +254,7 @@ func TestFleetLogicalIndexUnknownRead(t *testing.T) {
 				if mode.apart {
 					old := proto.Session{MachineID: "mac", SessionID: "archived", Agent: "claude"}
 					if err := store.PutSetting(context.Background(), agentArchivesKey, map[string]agentArchive{
-						runtimeListID("mac", "archived"): {Session: archiveread.Snapshot(old), Archived: true},
+						runtimeListID("mac", "archived"): {Session: archiveread.KeepSession(archiveread.Snapshot(old)), Archived: true},
 					}); err != nil {
 						t.Fatal(err)
 					}

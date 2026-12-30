@@ -196,7 +196,7 @@ func TestCompletedTaskStopEvidenceAcrossManagerRestart(t *testing.T) {
 			running := idleAgent(now.Add(-time.Hour))
 			if tc.legacy {
 				// An older manager restored the Agent from a confirmed archive without the new setting.
-				record := agentArchive{Session: archiveread.Snapshot(running), ClosedAt: closedAt.Add(time.Minute), ChangedAt: running.UpdatedAt}
+				record := agentArchive{Session: archiveread.KeepSession(archiveread.Snapshot(running)), ClosedAt: closedAt.Add(time.Minute), ChangedAt: running.UpdatedAt}
 				if err := database.PutSetting(ctx, agentArchivesKey, map[string]agentArchive{runtimeListID("box", "s1"): record}); err != nil {
 					t.Fatal(err)
 				}

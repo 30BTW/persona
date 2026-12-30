@@ -363,8 +363,8 @@ func TestProjectionReadsOnlyTheLinkedRunsOnTheFleet(t *testing.T) {
 	gone := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
 	archive := map[string]agentArchive{}
 	for _, sid := range []string{"gone", "old1", "old2"} {
-		archive[runtimeListID("box", sid)] = agentArchive{Session: archiveread.Snapshot(proto.Session{MachineID: "box", SessionID: sid,
-			Title: "Ferry booking", UpdatedAt: gone}), Archived: true, ChangedAt: gone}
+		archive[runtimeListID("box", sid)] = agentArchive{Session: archiveread.KeepSession(archiveread.Snapshot(proto.Session{MachineID: "box", SessionID: sid,
+			Title: "Ferry booking", UpdatedAt: gone})), Archived: true, ChangedAt: gone}
 	}
 	if err := st.PutSetting(ctx, agentArchivesKey, archive); err != nil {
 		t.Fatal(err)

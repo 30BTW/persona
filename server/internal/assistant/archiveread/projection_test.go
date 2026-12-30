@@ -10,7 +10,7 @@ import (
 
 func archiveRec(machine, session string, archived bool, changed time.Time) Record {
 	return Record{
-		Session:   proto.Session{MachineID: machine, SessionID: session, Status: proto.StatusOffline, State: proto.StateOffline},
+		Session:   storedSession{MachineID: machine, SessionID: session, Status: proto.StatusOffline, State: proto.StateOffline},
 		Archived:  archived,
 		ChangedAt: changed,
 	}
@@ -254,9 +254,9 @@ func TestArchivedAtSessionMatchesAliasesAndNewestRestore(t *testing.T) {
 		t.Fatal("unloaded ledger reported archived")
 	}
 	aliasedArchived := archiveRec("mac", "canon-1", true, t1)
-	aliasedArchived.Session.SetAliases([]string{"pane-1"})
+	aliasedArchived.Session.Hierarchy = &proto.SessionHierarchy{Aliases: []string{"pane-1"}}
 	overriddenArchived := archiveRec("mac", "canon-2", true, t1)
-	overriddenArchived.Session.SetAliases([]string{"pane-2"})
+	overriddenArchived.Session.Hierarchy = &proto.SessionHierarchy{Aliases: []string{"pane-2"}}
 	records := map[string]Record{
 		RuntimeListID("mac", "canon-1"): aliasedArchived,
 		RuntimeListID("mac", "canon-2"): overriddenArchived,

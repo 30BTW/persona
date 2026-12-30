@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -500,10 +501,8 @@ func TestPlanReadsDecodeOncePerGeneration(t *testing.T) {
 	reads := s.planReads()
 	var decoded [3]int
 	path := 0
-	reads.decode = func(row db.TaskPlanRow) *TaskPlan {
-		decoded[path]++
-		return planFromRow(row)
-	}
+	reads.decode = func(row db.TaskPlanRow) *TaskPlan { decoded[path]++; return planFromRow(row) }
+	reads.decodeRoute = func(row db.TaskPlanRow) *traytell.Route { decoded[1]++; return traytell.DecodeRoute(row) }
 	check := func(title string, want int) {
 		t.Helper()
 		path = 0
@@ -511,9 +510,8 @@ func TestPlanReadsDecodeOncePerGeneration(t *testing.T) {
 		if err != nil || len(list) != 2 || list["missing"] != nil || list["plan"].Tasks[0].Title != title {
 			t.Fatalf("list %v, %v", list, err)
 		}
-		path = 1
 		history, err := reads.recent(ctx)
-		if err != nil || len(history) != 1 || history[0].Tasks[0].Title != title {
+		if err != nil || len(history) != 1 || history[0].TaskTitle(0) != title {
 			t.Fatalf("history %v, %v", history, err)
 		}
 		path = 2

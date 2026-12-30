@@ -973,7 +973,7 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 		b.unlock()
 		return idleArchiveStage{}, err
 	}
-	snapshot := archiveread.Snapshot(row)
+	snapshot := archiveread.KeepSession(archiveread.Snapshot(row))
 	snapshot.SessionID = archiveread.SessionIDOf(row)
 	key := runtimeListID(row.MachineID, snapshot.SessionID)
 	prev, hadPrev := b.records[key]
@@ -999,7 +999,7 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 		hadPrev:   hadPrev,
 		prev:      prev,
 		changedAt: changedAt,
-		snapshot:  snapshot,
+		snapshot:  snapshot.Expand(),
 	}, nil
 }
 

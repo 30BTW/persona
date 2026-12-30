@@ -185,3 +185,22 @@ func TestTodoHistoryRetainsAndClearsColdHandoffs(t *testing.T) {
 		t.Fatalf("expected Promote to clear cold handoff, got %v", seen)
 	}
 }
+
+func TestClosedSupervisionSevenDayBoundary(t *testing.T) {
+	var mu sync.RWMutex
+	store := &todoDetailStore{}
+	before := time.Now()
+	h := newHistory(store)
+	if ResidentAge != 7*24*time.Hour || h.cutoff.Before(before.Add(-ResidentAge)) || h.cutoff.After(time.Now().Add(-ResidentAge)) {
+		t.Fatal("unexpected supervision window")
+	}
+	if h.Index("active", h.cutoff) || !h.Index("ledger", h.cutoff.Add(-time.Nanosecond)) {
+		t.Fatal("wrong cold boundary")
+	}
+	mu.RLock()
+	defer mu.RUnlock()
+	rows, err := h.BatchLocked(t.Context(), &mu, nil, nil)
+	if err != nil || store.calls != 1 || !slices.Equal(store.last, []string{"ledger"}) || rows["ledger"] == nil || rows["ledger"].ledger == nil || len(rows["ledger"].ledger.DoneWhen) != 1 {
+		t.Fatalf("cold supervision lookup %v, %v", store.last, err)
+	}
+}

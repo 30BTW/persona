@@ -18,7 +18,7 @@ func TestClosedTaskArchiveOverlayPreservesCurrentProvenance(t *testing.T) {
 				c := proto.Session{MachineID: "box", SessionID: "closed-codex", Agent: "codex", PaneID: pane,
 					Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: now.Add(-time.Hour)}
 				c.Capabilities = &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopTaskCompleted}
-				rec := Record{Session: Snapshot(c), Archived: true, ClosedAt: now, ChangedAt: now}
+				rec := Record{Session: KeepSession(Snapshot(c)), Archived: true, ClosedAt: now, ChangedAt: now}
 				rec.Session.ReadOnlyReason = "The linked to-do was closed."
 				c.Capabilities = &proto.SessionCapabilities{Read: true, Send: true, Terminal: true, StopCause: cause,
 					Modes: proto.CanModes(true), Model: proto.CanModes(true)}

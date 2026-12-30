@@ -70,7 +70,7 @@ func (b *Plans) Create(ctx context.Context, store platform.Store, row db.TaskPla
 		b.rows[row.ID] = copyPlanRow(row)
 		b.mu.Unlock()
 	}
-	traytell.Invalidate()
+	traytell.InvalidatePlan(row.ID)
 	return nil
 }
 
@@ -235,7 +235,7 @@ type versionedPlans interface {
 func (b *Plans) Move(ctx context.Context, store platform.Store, row *db.TaskPlanRow, from string, previous *time.Time) (moved bool, err error) {
 	defer func() {
 		if moved && err == nil {
-			traytell.Invalidate()
+			traytell.InvalidatePlan(row.ID)
 		}
 	}()
 	row.UpdatedAt = time.Now().UTC()

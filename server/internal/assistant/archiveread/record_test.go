@@ -33,19 +33,19 @@ func TestRecordJSONIsByteEquivalentToLegacyEnvelope(t *testing.T) {
 	}{
 		{
 			name: "minimal archived",
-			rec:  Record{Session: session, Archived: true, ChangedAt: changed},
+			rec:  Record{Session: KeepSession(session), Archived: true, ChangedAt: changed},
 			old:  legacyRecord{Session: session, Archived: true, ChangedAt: changed},
 		},
 		{
 			name: "all optional fields",
-			rec: Record{Session: session, Archived: true, ReadOnlyCodex: true, ChangedAt: changed,
+			rec: Record{Session: KeepSession(session), Archived: true, ReadOnlyCodex: true, ChangedAt: changed,
 				ClosedAt: closed, Source: source},
 			old: legacyRecord{Session: session, Archived: true, ReadOnlyCodex: true, ChangedAt: changed,
 				ClosedAt: closed, Source: source},
 		},
 		{
 			name: "restored with zero closed and source",
-			rec:  Record{Session: session, Archived: false, ChangedAt: changed},
+			rec:  Record{Session: KeepSession(session), Archived: false, ChangedAt: changed},
 			old:  legacyRecord{Session: session, Archived: false, ChangedAt: changed},
 		},
 	}
@@ -126,11 +126,11 @@ func TestActiveAfterBoundaries(t *testing.T) {
 		t.Fatalf("zero UpdatedAt: %v want %v", got, changed)
 	}
 	// A normal row uses its last update.
-	if got := (Record{Session: proto.Session{UpdatedAt: updated}, ChangedAt: changed}).ActiveAfter(); !got.Equal(updated) {
+	if got := (Record{Session: storedSession{UpdatedAt: updated}, ChangedAt: changed}).ActiveAfter(); !got.Equal(updated) {
 		t.Fatalf("UpdatedAt: %v want %v", got, updated)
 	}
 	// A close fence after the update wins: activity while closing is not new (#4372).
-	rec := Record{Session: proto.Session{UpdatedAt: updated}, ChangedAt: changed, ClosedAt: closed}
+	rec := Record{Session: storedSession{UpdatedAt: updated}, ChangedAt: changed, ClosedAt: closed}
 	if got := rec.ActiveAfter(); !got.Equal(closed) {
 		t.Fatalf("ClosedAt: %v want %v", got, closed)
 	}
@@ -138,7 +138,7 @@ func TestActiveAfterBoundaries(t *testing.T) {
 
 func TestActiveWriteMarkFenceAndActivity(t *testing.T) {
 	changed := time.Date(2026, 12, 19, 1, 0, 0, 0, time.UTC)
-	rec := Record{Session: proto.Session{UpdatedAt: changed}, ChangedAt: changed}
+	rec := Record{Session: storedSession{UpdatedAt: changed}, ChangedAt: changed}
 	rec.StampWrite(5)
 
 	// A row read before the record's write (mark < wrote) cannot restore it.

@@ -17,7 +17,7 @@ type Record = record
 // format and must stay byte-compatible with older stores; wrote is the in-memory archive write stamp and never
 // serialized.
 type record struct {
-	Session       proto.Session `json:"session"`
+	Session       storedSession `json:"session"`
 	Archived      bool          `json:"archived"`
 	ReadOnlyCodex bool          `json:"read_only_codex,omitempty"`
 	ChangedAt     time.Time     `json:"changed_at"`

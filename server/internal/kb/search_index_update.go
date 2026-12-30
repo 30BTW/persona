@@ -497,7 +497,7 @@ func (u *indexUpdate) look(ctx context.Context, ents []*dirEnt) (todo []int, sta
 			continue // gone since the walk
 		}
 		u.stats.Files++
-		r, inSeg := snap.where[d.rel]
+		r, inSeg := snap.where.lookup(d.rel)
 		if inSeg {
 			u.seen[r.seg].set(r.id)
 		}
@@ -582,7 +582,7 @@ func (u *indexUpdate) read(ctx context.Context, ents []*dirEnt, todo []int, stat
 			previous, known := u.ix.cachedContent(d.rel)
 			var digest [sha256.Size]byte
 			digestSet := false
-			_, inSeg := u.snap.where[d.rel]
+			_, inSeg := u.snap.where.lookup(d.rel)
 			_, inLog := u.snap.log[d.rel]
 			if known && previous.keys != nil {
 				digest = sha256.Sum256(textBytes)
@@ -827,7 +827,7 @@ func (u *indexUpdate) maintain(ctx context.Context, purge bool) error {
 			alive += u.alive[i].count()
 		}
 	}
-	for name, r := range snap.where {
+	for name, r := range snap.where.entries {
 		if u.seen[r.seg] != nil && !u.seen[r.seg].has(r.id) && snap.log[name] == nil {
 			gone++
 		}

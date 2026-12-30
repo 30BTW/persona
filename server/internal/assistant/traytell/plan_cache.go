@@ -79,6 +79,8 @@ type ownerEntry struct {
 }
 
 type historyEntry struct {
+	dirty  map[string]bool
+	bytes  int
 	valid  bool
 	limit  int
 	since  time.Time
@@ -216,7 +218,7 @@ func loadKeyedAttempt[V any](ctx context.Context, owner any, unique []string, ro
 	loader func(context.Context, []string) (map[string]V, error),
 ) (map[string]V, bool, error) {
 	out := make(map[string]V, len(unique))
-	rev := generation.Load()
+	var rev uint64
 	var toLoad []string
 	var ownFlight *keyFlight
 	var flightCtx context.Context
@@ -224,6 +226,7 @@ func loadKeyedAttempt[V any](ctx context.Context, owner any, unique []string, ro
 	waitByID := map[string]*keyFlight{}
 
 	cache.Lock()
+	rev = generation.Load()
 	entry := ownerLocked(owner, rev)
 	values, flights := getMaps(entry)
 	seenFlight := map[*keyFlight]bool{}
@@ -448,10 +451,10 @@ func History[T any](ctx context.Context, owner any, since time.Time, limit int,
 	since = since.Round(0)
 	role := flightRole(ctx)
 	for attempt := 0; attempt < 3; attempt++ {
-		rev := generation.Load()
 		cache.Lock()
+		rev := generation.Load()
 		entry := ownerLocked(owner, rev)
-		if entry.history.valid && entry.history.limit == limit && !entry.history.since.After(since) {
+		if entry.history.valid && len(entry.history.dirty) == 0 && entry.history.limit == limit && !entry.history.since.After(since) {
 			if values, ok := entry.history.values.([]*T); ok {
 				out := historyWindow(values, since, limit, created)
 				cache.Unlock()
@@ -477,8 +480,8 @@ func History[T any](ctx context.Context, owner any, since time.Time, limit int,
 				cache.Lock()
 				if generation.Load() == rev {
 					e := ownerLocked(owner, rev)
-					if !e.history.valid || e.history.limit != limit || e.history.since.After(since) {
-						e.history = historyEntry{valid: true, limit: limit, since: since, values: loaded}
+					if len(e.history.dirty) > 0 || !e.history.valid || e.history.limit != limit || e.history.since.After(since) {
+						e.rememberHistory(limit, since, loaded)
 					}
 				}
 				cache.Unlock()
@@ -535,8 +538,8 @@ func runHistoryFlight[T any](callerCtx, flightCtx context.Context, owner any, re
 				delete(entry.historyFlights, role)
 			}
 			if completed && loadErr == nil && generation.Load() == rev {
-				if !entry.history.valid || entry.history.limit != limit || entry.history.since.After(since) {
-					entry.history = historyEntry{valid: true, limit: limit, since: since, values: loaded}
+				if len(entry.history.dirty) > 0 || !entry.history.valid || entry.history.limit != limit || entry.history.since.After(since) {
+					entry.rememberHistory(limit, since, loaded)
 				}
 			}
 		}

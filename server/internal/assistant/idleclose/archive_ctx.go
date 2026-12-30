@@ -66,7 +66,7 @@ func ApplyConfirmationFence(prev archiveread.Record, hasPrev bool, snapshot prot
 	if closing {
 		changedAt := archiveread.NextChangedAt(prev.ChangedAt, now)
 		rec := archiveread.Record{
-			Session:   snapshot,
+			Session:   archiveread.KeepSession(snapshot),
 			Archived:  true,
 			ChangedAt: changedAt,
 			ClosedAt:  now.Add(fenceTTL),
@@ -132,7 +132,7 @@ func ShouldQueueNativeArchive(next, prev archiveread.Record, archived, nativeAsk
 func BuildArchiveRecord(prev archiveread.Record, snapshot, original proto.Session, archived bool, now time.Time, src *proto.ArchiveSource) (archiveread.Record, time.Time) {
 	changedAt := archiveread.NextChangedAt(prev.ChangedAt, now)
 	return archiveread.Record{
-		Session:       snapshot,
+		Session:       archiveread.KeepSession(snapshot),
 		Archived:      archived,
 		ReadOnlyCodex: archived && archiveread.ReadOnlyCodexWait(original),
 		ChangedAt:     changedAt,

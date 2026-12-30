@@ -135,6 +135,7 @@ func FindAssignment[P any](
 	isStarted func(*P) bool,
 	eachTask func(*P, func(int, string)),
 	ambiguousErr error,
+	view ...func(*P) *Route,
 ) (*P, int, error) {
 	shared := history != nil
 	var own uniquePlanMatch[P]
@@ -163,7 +164,24 @@ func FindAssignment[P any](
 	if ambiguous {
 		return nil, 0, ambiguousErr
 	}
-	if shared && (len(plans) >= historyLimit || cold) {
+	exact := len(plans) >= historyLimit || cold || incomplete(plans, view)
+	if shared && !exact && found != nil && len(view) > 0 {
+		if route := view[0](found); route != nil {
+			full, err := loadDirect(ctx, route.PlanID(), true)
+			if err != nil {
+				return nil, 0, err
+			}
+			matched, idx, duplicate := UniqueStartedBinding([]*P{full}, todoID, isStarted, eachTask)
+			if duplicate {
+				return nil, 0, ambiguousErr
+			}
+			if matched != nil {
+				return matched, idx, nil
+			}
+			exact = true
+		}
+	}
+	if shared && exact {
 		if plans, err = exactCandidates(ctx, todoID); err != nil {
 			return nil, 0, err
 		}
@@ -194,6 +212,7 @@ func ResolveAssignments[Item, P any](
 	isStarted func(*P) bool,
 	eachTask func(*P, func(int, string)),
 	visit func(int, *P, int),
+	view ...func(*P) *Route,
 ) error {
 	if len(items) == 0 {
 		return nil
@@ -246,7 +265,7 @@ func ResolveAssignments[Item, P any](
 		}
 		return firstErr
 	}
-	truncated := len(plans) >= historyLimit
+	truncated := len(plans) >= historyLimit || incomplete(plans, view)
 	var (
 		hotIndex    map[string]uniquePlanMatch[P]
 		coldIndices []int
@@ -273,7 +292,8 @@ func ResolveAssignments[Item, P any](
 	}
 	for _, i := range unresolved {
 		item := items[i]
-		if truncated || cold(item) {
+		match := hotIndex[itemID(item)]
+		if truncated || cold(item) || match.plan != nil && len(view) > 0 && view[0](match.plan) != nil {
 			coldIndices = append(coldIndices, i)
 			coldIDs = append(coldIDs, itemID(item))
 			continue

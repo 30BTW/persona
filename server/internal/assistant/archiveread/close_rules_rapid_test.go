@@ -58,7 +58,7 @@ func TestCodexQuestionArchiveSafeBoundaries(t *testing.T) {
 func TestRecordActiveForceArchiveCodexCloseWindow(t *testing.T) {
 	baseAt := time.Date(2026, 12, 30, 8, 0, 0, 0, time.UTC)
 	fenceRec := Record{
-		Session:   proto.Session{Agent: "codex", UpdatedAt: baseAt.Add(-time.Hour)},
+		Session:   storedSession{Agent: "codex", UpdatedAt: baseAt.Add(-time.Hour)},
 		Archived:  true,
 		ChangedAt: baseAt,
 		ClosedAt:  baseAt.Add(23 * time.Second),
@@ -202,7 +202,7 @@ func TestRecordActiveForceArchiveRapid(t *testing.T) {
 		pending := rapid.IntRange(0, 2).Draw(rt, "pending")
 
 		rec := Record{
-			Session:   proto.Session{Agent: agent, UpdatedAt: baseAt.Add(-time.Hour)},
+			Session:   storedSession{Agent: agent, UpdatedAt: baseAt.Add(-time.Hour)},
 			Archived:  true,
 			ChangedAt: baseAt,
 			Source:    &proto.ArchiveSource{Kind: proto.ArchiveSourceAssistant, Action: action},

@@ -97,7 +97,7 @@ func TestAppendArchiveRowsRetainsOneGeneration(t *testing.T) {
 // allocates only the caller's own slice. Before, each machine's turn replaced the other's cached tail and cloned its
 // keys and rows again, three allocations and two copies of the tail per read.
 func TestAppendArchiveRowsAlternatingMachinesAllocateOnlyTheResult(t *testing.T) {
-	const machines, perMachine = 4, 800
+	const machines, perMachine = 4, maxCachedRows / 4
 	fleet := newFleetArchive(machines, perMachine)
 	records := fleet.generation()
 	for m := range machines {
@@ -144,7 +144,7 @@ func TestAppendArchiveRowsBeyondTheBudgetStaysExact(t *testing.T) {
 				t.Fatalf("row %d = %q archived=%v state=%v", i, got[i+1].Title, got[i+1].Archived, got[i+1].State)
 			}
 		}
-		if cached := cachedRowCount(&records); cached > maxCachedRows {
+		if cached := cachedRowCount(&records); cached != 2048 {
 			t.Fatalf("cached %d rows, budget %d", cached, maxCachedRows)
 		}
 	}

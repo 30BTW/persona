@@ -66,3 +66,33 @@ func StartedForTodos(ctx context.Context, store any, todoIDs []string) ([]db.Tas
 	}
 	return Rows(ctx, store, time.Time{}, 0)
 }
+
+// DecodeRows also serves the storeless full-history fallback.
+func DecodeRows[P any](decode func(db.TaskPlanRow) *P, rows []db.TaskPlanRow, err error) ([]*P, error) {
+	if err != nil {
+		return nil, err
+	}
+	var plans []*P
+	for _, row := range rows {
+		plans = append(plans, decode(row))
+	}
+	return plans, nil
+}
+
+// MapRows shares decoded direct lookups, including negative results.
+func MapRows[P any](ctx context.Context, owner any, ids []string, decode func(db.TaskPlanRow) *P, load func(context.Context, []string) ([]db.TaskPlanRow, error)) (map[string]*P, error) {
+	return Map(ctx, owner, ids, func(ctx context.Context, missing []string) (map[string]*P, error) {
+		rows, err := load(ctx, missing)
+		if err != nil {
+			return nil, err
+		}
+		plans := make(map[string]*P, len(missing))
+		for _, id := range missing {
+			plans[id] = nil
+		}
+		for _, row := range rows {
+			plans[row.ID] = decode(row)
+		}
+		return plans, nil
+	})
+}

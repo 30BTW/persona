@@ -9,7 +9,7 @@ import (
 
 // maxCachedRows bounds the projections kept for the current record set. Rows past it are projected on every read
 // instead of being kept: the cache never holds more than one bounded row set.
-const maxCachedRows = 1 << 15
+const maxCachedRows = 2048
 
 // rowCache holds the row projections of one record set only: the archive replaces its published set on every write,
 // and a replaced set is never read again but by a reader racing that write. Keeping older sets (eight once) held each

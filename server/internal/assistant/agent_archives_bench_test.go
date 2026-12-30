@@ -34,7 +34,7 @@ func BenchmarkPublishListWithArchive(b *testing.B) {
 					at := time.Unix(1600000000+int64(i), 0)
 					sess := archiveread.Snapshot(proto.Session{MachineID: "box", SessionID: fmt.Sprintf("a%05d", i), Title: "An archived task",
 						Cwd: "/code/example", Agent: "claude", UpdatedAt: at, LastText: strings.Repeat("x", 180)})
-					archive[runtimeListID("box", sess.SessionID)] = agentArchive{Session: sess, Archived: true, ChangedAt: at}
+					archive[runtimeListID("box", sess.SessionID)] = agentArchive{Session: archiveread.KeepSession(sess), Archived: true, ChangedAt: at}
 				}
 				if err := st.PutSetting(context.Background(), agentArchivesKey, archive); err != nil {
 					b.Fatal(err)
@@ -98,7 +98,7 @@ func BenchmarkApplyArchives_500Sessions(b *testing.B) {
 		list[i] = sess
 		if i < 50 {
 			archive[runtimeListID("box", sid)] = agentArchive{
-				Session:   archiveread.Snapshot(sess),
+				Session:   archiveread.KeepSession(archiveread.Snapshot(sess)),
 				Archived:  i < 25,
 				ChangedAt: at,
 			}
@@ -114,7 +114,7 @@ func BenchmarkApplyArchives_500Sessions(b *testing.B) {
 			UpdatedAt: at,
 		})
 		archive[runtimeListID("box", sid)] = agentArchive{
-			Session:   sess,
+			Session:   archiveread.KeepSession(sess),
 			Archived:  true,
 			ChangedAt: at,
 		}

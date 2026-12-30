@@ -138,7 +138,7 @@ func TestAgentArchiveGenerationExplicitConcurrentRestart(t *testing.T) {
 	ft, database, store := archiveGenerationFixture(t, row)
 
 	// A persisted marker ahead of the wall clock models a clock that was set back.
-	seed := agentArchive{Session: archiveread.Snapshot(row), Archived: false, ChangedAt: time.Now().Add(24 * time.Hour).UTC()}
+	seed := agentArchive{Session: archiveread.KeepSession(archiveread.Snapshot(row)), Archived: false, ChangedAt: time.Now().Add(24 * time.Hour).UTC()}
 	archiveGenerationPut(t, database, seed)
 
 	const goroutines = 6
@@ -298,7 +298,7 @@ func TestAgentArchiveGenerationForceRollbackFencingRestart(t *testing.T) {
 			row := proto.Session{MachineID: "mac", SessionID: "force-rollback-" + tc.name, Agent: "claude", Status: proto.StatusBlocked,
 				State: proto.StateNeedsYou, UpdatedAt: time.Now().Add(-2 * time.Hour).UTC()}
 			ft, database, _ := archiveGenerationFixture(t, row)
-			seed := agentArchive{Session: archiveread.Snapshot(row), Archived: false, ChangedAt: time.Now().Add(24 * time.Hour).UTC()}
+			seed := agentArchive{Session: archiveread.KeepSession(archiveread.Snapshot(row)), Archived: false, ChangedAt: time.Now().Add(24 * time.Hour).UTC()}
 			archiveGenerationPut(t, database, seed)
 
 			closeStarted := make(chan struct{})

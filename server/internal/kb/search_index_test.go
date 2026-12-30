@@ -681,7 +681,7 @@ func indexHolds(t *testing.T, dir string) map[string]builtDoc {
 	for i, seg := range snap.segs {
 		keys[i] = segKeys(t, seg)
 	}
-	for name, r := range snap.where {
+	for name, r := range snap.where.entries {
 		out[name] = builtDoc{segDoc: snap.segs[r.seg].docs[r.id], keys: keys[r.seg][r.id]}
 	}
 	for name, d := range snap.log {
@@ -1517,7 +1517,7 @@ func TestReadOnlyStoreFollowsTheIndex(t *testing.T) {
 		st := statFile(filepath.Join(e.Store.Dir, day))
 		// The day is one the index read as it is now, and it holds the word: not ruled out, and not unknown.
 		_, inLog := f.snap.log[day]
-		_, inSeg := f.snap.where[day]
+		_, inSeg := f.snap.where.lookup(day)
 		return st.ok && (inLog || inSeg) && !f.skip(day, st)
 	}
 	if reader.searchFilter(words("build")) == nil {

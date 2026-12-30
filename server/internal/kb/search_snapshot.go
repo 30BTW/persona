@@ -51,7 +51,7 @@ func (s *searchSnap) stamp(name string) fileTime {
 	if d := s.log[name]; d != nil {
 		return fileTime{mod: d.mod, size: d.size, ok: true}
 	}
-	if r, ok := s.where[name]; ok {
+	if r, ok := s.where.lookup(name); ok {
 		return fileTime{mod: r.mod, size: r.size, ok: true}
 	}
 	return fileTime{}
@@ -181,7 +181,7 @@ func (f *searchFilter) candidates(kind string, messages bool, dirty map[string]b
 					break
 				}
 				name := docs[id].name
-				r, ok := f.snap.where[name]
+				r, ok := f.snap.where.lookup(name)
 				if ok && int(r.seg) == i && int(r.id) == id && f.snap.log[name] == nil && !dirty[name] {
 					o.addRanked(rankedEntry(name), kind, messages)
 				}

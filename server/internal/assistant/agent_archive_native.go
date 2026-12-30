@@ -103,5 +103,5 @@ func (r loadedArchiveSnapshot) Lookup(key string) (s proto.Session, archived, pe
 	}
 	defer r.pub.Read()()
 	p, ok := (*r.m)[key]
-	return p.Session, p.Archived, p.PersonaOnly() || (p.Archived && idleclose.RequiresRetirementToken(p.Session, p.Source)), ok
+	return p.Session.Expand(), p.Archived, p.PersonaOnly() || (p.Archived && idleclose.RequiresRetirementToken(p.Session.Expand(), p.Source)), ok
 }

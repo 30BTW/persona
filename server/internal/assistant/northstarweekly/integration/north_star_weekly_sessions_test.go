@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestNorthStarWeeklySessionsThatMayBeGone(t *testing.T) {
@@ -33,9 +33,9 @@ func TestNorthStarWeeklySessionsThatMayBeGone(t *testing.T) {
 		mustDo(t, err)
 	}
 	archives := map[string]agentArchive{
-		"old":      {Archived: true, Session: proto.Session{UpdatedAt: old}},
-		"recent":   {Archived: true, Session: proto.Session{UpdatedAt: recent}},
-		"restored": {Archived: false, Session: proto.Session{UpdatedAt: old}},
+		"old":      {Archived: true, Session: archiveread.StoredSession{UpdatedAt: old}},
+		"recent":   {Archived: true, Session: archiveread.StoredSession{UpdatedAt: recent}},
+		"restored": {Archived: false, Session: archiveread.StoredSession{UpdatedAt: old}},
 	}
 	mustDo(t, database.PutSetting(ctx, agentArchivesKey, archives))
 

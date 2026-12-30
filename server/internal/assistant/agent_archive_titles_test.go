@@ -31,7 +31,7 @@ func TestArchiveRowsCarryBoundedTitles(t *testing.T) {
 
 	saved, _ := archiveTestService(t)
 	records := map[string]agentArchive{runtimeListID("mac", "old-session"): {
-		Session: proto.Session{MachineID: "mac", SessionID: "old-session", Agent: "codex", Title: long,
+		Session: archiveread.StoredSession{MachineID: "mac", SessionID: "old-session", Agent: "codex", Title: long,
 			Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: time.Now().Add(-48 * time.Hour),
 			Capabilities: &proto.SessionCapabilities{Read: true}},
 		Archived: true, ChangedAt: time.Now().Add(-24 * time.Hour),

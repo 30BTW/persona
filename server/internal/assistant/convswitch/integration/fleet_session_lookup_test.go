@@ -290,7 +290,7 @@ func seedLookupArchives(t *testing.T, store *handoffTestStore, rows ...proto.Ses
 	records := make(map[string]archiveread.Record)
 	for _, row := range rows {
 		records[archiveread.RuntimeListID(row.MachineID, row.SessionID)] = archiveread.Record{
-			Session: row, Archived: row.Archived, ChangedAt: time.Now().UTC(),
+			Session: archiveread.KeepSession(row), Archived: row.Archived, ChangedAt: time.Now().UTC(),
 		}
 	}
 	if err := store.PutSetting(t.Context(), "sessions.archived", records); err != nil {
