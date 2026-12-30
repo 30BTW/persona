@@ -158,8 +158,8 @@ class HubChatRepository(
         var clearFloorSeq: Int? = null
         /** History generation owning [clearFloorSeq]. Guarded by [lock]. */
         var clearFloorHistory: String? = null
-        /** Retired pre-clear history ID ignored on late frames so stale pushes never roll back a committed clear. Guarded by [lock]. */
-        var retiredClearHistory: String? = null
+        /** Retired pre-clear / superseded clear history IDs ignored on late frames so stale reads never roll back a clear. Guarded by [lock]. */
+        val retiredClearHistories = LinkedHashSet<String>()
         /** True once the user explicitly enters before-clear paging (`include_before_clear=1`). Guarded by [lock]. */
         var showingBeforeClear: Boolean = false
         /** Next `before_seq` cursor for continuation pages in before-clear mode; null when exhausted or inactive. Guarded by [lock]. */
@@ -179,7 +179,13 @@ class HubChatRepository(
         val clearFloorSeq: Int? = null,
         val clearFloorHistory: String? = null,
         val updateClearFloor: Boolean = false,
-        val authoritativeReload: Boolean = false,
+    )
+
+    private data class BeforeClearFoldTarget(
+        val activeKey: String,
+        val replaceFoldId: String?,
+        val floor: Int,
+        val expectedHistory: String?,
     )
 
     private val entries = LinkedHashMap<SessionKey, Entry>(64, 0.75f, true)
@@ -239,8 +245,18 @@ class HubChatRepository(
             )
         }
 
-    override suspend fun loadBackgroundFoldPage(session: SessionKey, fromSeq: Int, throughSeq: Int): ItemsResponse =
-        transport.items(session, ItemsQuery(fromSeq = fromSeq, throughSeq = throughSeq, foldWork = true))
+    override suspend fun loadBackgroundFoldPage(session: SessionKey, fromSeq: Int, throughSeq: Int): ItemsResponse {
+        val includeBeforeClear = includeBeforeClearForRange(session, fromSeq)
+        return transport.items(
+            session,
+            ItemsQuery(
+                fromSeq = fromSeq,
+                throughSeq = throughSeq,
+                foldWork = true,
+                includeBeforeClear = includeBeforeClear,
+            ),
+        )
+    }
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -249,22 +265,20 @@ class HubChatRepository(
                     is ItemsEvent -> existing(SessionKey(event.machineId, event.sessionId))?.let { entry ->
                         entry.ready.await()
                         synchronized(entries) { if (entry.subscribed) entry.subscriptionReady.complete(Unit) }
-                        val staleRetired = entry.lock.withLock {
-                            val retired = entry.retiredClearHistory
-                            if (retired != null && event.history == retired) {
-                                true
+                        val acceptedClear = entry.lock.withLock {
+                            if (!acceptsClearBoundaryLocked(entry, event.history, event.clearFloorSeq)) {
+                                false
                             } else {
                                 val floorChanged = adoptClearFloorLocked(
                                     entry,
                                     incomingHistory = event.history,
                                     incomingFloor = event.clearFloorSeq,
-                                    authoritativeReload = event.backlog && !event.fallback,
                                 )
                                 if (floorChanged && entry.continuity.asynchronous) publish(entry)
-                                false
+                                true
                             }
                         }
-                        if (staleRetired) return@let
+                        if (!acceptedClear) return@let
                         event.tailBranches?.let { branches ->
                             entry.lock.withLock {
                                 val changed = entry.tailBranches != branches
@@ -831,15 +845,12 @@ class HubChatRepository(
         }
         entry.ready.await()
         val accepted = entry.lock.withLock {
-            val currentFloor = entry.clearFloorSeq
-            if (currentFloor != null && clearFloorSeq < currentFloor) {
-                false
-            } else if (history == entry.retiredClearHistory) {
+            if (!acceptsClearBoundaryLocked(entry, history, clearFloorSeq)) {
                 false
             } else {
                 val previousHistory = entry.clearFloorHistory ?: entry.reducer.history
-                if (previousHistory != null && previousHistory != history) {
-                    entry.retiredClearHistory = previousHistory
+                if (!previousHistory.isNullOrEmpty() && previousHistory != history) {
+                    entry.retiredClearHistories.add(previousHistory)
                 }
                 entry.clearFloorSeq = clearFloorSeq
                 entry.clearFloorHistory = history
@@ -871,7 +882,6 @@ class HubChatRepository(
                     clearFloorSeq = clearFloorSeq,
                     clearFloorHistory = history,
                     updateClearFloor = true,
-                    authoritativeReload = true,
                 ),
             )
         } else {
@@ -915,23 +925,31 @@ class HubChatRepository(
                 val page = transport.items(session, listQuery(session, fetch.beforeSeq))
                 var reloadForNewClear = false
                 entry.lock.withLock {
-                    val activeFloor = entry.clearFloorSeq
-                    val clearFloorMoved = page.clearFloorSeq != null &&
-                        activeFloor != null &&
-                        page.clearFloorSeq != activeFloor &&
-                        (entry.retiredClearHistory == null || page.history != entry.retiredClearHistory)
-                    if (clearFloorMoved) {
-                        adoptClearFloorLocked(entry, page.history, page.clearFloorSeq, authoritativeReload = false)
-                        entry.continuity.accept(Input.OlderFailed)
-                        reloadForNewClear = true
-                    } else if (history != entry.reducer.history || page.history != null && history != null && page.history != history) {
+                    val pageFloor = page.clearFloorSeq
+                    val pageHistory = page.history
+                    if (!acceptsClearBoundaryLocked(entry, pageHistory, pageFloor)) {
                         entry.continuity.accept(Input.OlderFailed)
                     } else {
-                        if (page.clearFloorSeq != null && entry.clearFloorSeq == null) {
-                            adoptClearFloorLocked(entry, page.history, page.clearFloorSeq, authoritativeReload = false)
+                        val activeFloor = entry.clearFloorSeq
+                        val clearFloorMoved = pageFloor != null &&
+                            activeFloor != null &&
+                            (pageFloor > activeFloor || (entry.clearFloorHistory != null && pageHistory != null && pageHistory != entry.clearFloorHistory))
+                        if (clearFloorMoved) {
+                            adoptClearFloorLocked(entry, pageHistory, pageFloor)
+                            entry.continuity.accept(Input.OlderFailed)
+                            reloadForNewClear = true
+                        } else if (history != entry.reducer.history || pageHistory != null && history != null && pageHistory != history) {
+                            if (pageFloor != null && activeFloor == null && adoptClearFloorLocked(entry, pageHistory, pageFloor)) {
+                                reloadForNewClear = true
+                            }
+                            entry.continuity.accept(Input.OlderFailed)
+                        } else {
+                            if (pageFloor != null && activeFloor == null) {
+                                adoptClearFloorLocked(entry, pageHistory, pageFloor)
+                            }
+                            page.timelineEntries.forEach { entry.timelineEntries[it.id.raw] = it }
+                            entry.continuity.accept(Input.Older(page.items, page.hasMore))
                         }
-                        page.timelineEntries.forEach { entry.timelineEntries[it.id.raw] = it }
-                        entry.continuity.accept(Input.Older(page.items, page.hasMore))
                     }
                     publish(entry)
                 }
@@ -967,21 +985,34 @@ class HubChatRepository(
                 entry.lock.withLock { entry.state.update { it.copy(loadingOlder = true, error = null) } }
                 val page = transport.items(entry.key, listQuery(entry.key, action.beforeSeq))
                 currentCoroutineContext().ensureActive()
-                val clearFloorMoved = entry.lock.withLock {
-                    val activeFloor = entry.clearFloorSeq
-                    val moved = page.clearFloorSeq != null &&
-                        activeFloor != null &&
-                        page.clearFloorSeq != activeFloor &&
-                        (entry.retiredClearHistory == null || page.history != entry.retiredClearHistory)
-                    if (moved) {
-                        adoptClearFloorLocked(entry, page.history, page.clearFloorSeq, authoritativeReload = false)
-                        publish(entry)
-                    } else if (page.clearFloorSeq != null && activeFloor == null) {
-                        adoptClearFloorLocked(entry, page.history, page.clearFloorSeq, authoritativeReload = false)
+                val clearDisposition = entry.lock.withLock {
+                    val pageFloor = page.clearFloorSeq
+                    val pageHistory = page.history
+                    if (!acceptsClearBoundaryLocked(entry, pageHistory, pageFloor)) {
+                        return@withLock -1
                     }
-                    moved
+                    val activeFloor = entry.clearFloorSeq
+                    val moved = pageFloor != null &&
+                        activeFloor != null &&
+                        (pageFloor > activeFloor || (entry.clearFloorHistory != null && pageHistory != null && pageHistory != entry.clearFloorHistory))
+                    if (moved) {
+                        adoptClearFloorLocked(entry, pageHistory, pageFloor)
+                        publish(entry)
+                        1
+                    } else if (pageFloor != null && activeFloor == null) {
+                        val adopted = adoptClearFloorLocked(entry, pageHistory, pageFloor)
+                        if (adopted && pageHistory != null && history != null && pageHistory != history) {
+                            publish(entry)
+                            1
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
                 }
-                if (clearFloorMoved) {
+                if (clearDisposition < 0) return@withLock
+                if (clearDisposition > 0) {
                     dispatch(entry, listOf(Action.FetchLatest()))
                     return@withLock
                 }
@@ -1046,17 +1077,19 @@ class HubChatRepository(
                         return@withLock
                     }
                     val pageFloor = page.clearFloorSeq
-                    if (pageFloor != null && pageFloor != floor) {
-                        if (pageFloor > floor &&
-                            (entry.retiredClearHistory == null || page.history != entry.retiredClearHistory)
-                        ) {
-                            adoptClearFloorLocked(entry, page.history, pageFloor, authoritativeReload = false)
+                    val pageHistory = page.history
+                    if (!acceptsClearBoundaryLocked(entry, pageHistory, pageFloor)) {
+                        return@withLock
+                    }
+                    if (pageFloor != null && (pageFloor > floor || (expectedHistory != null && pageHistory != null && pageHistory != expectedHistory))) {
+                        if (adoptClearFloorLocked(entry, pageHistory, pageFloor)) {
                             reloadForNewClear = true
                             publish(entry)
                         }
                         return@withLock
                     }
-                    if (page.history != null && expectedHistory != null && page.history != expectedHistory) {
+                    if (pageFloor != floor) return@withLock
+                    if (pageHistory != null && expectedHistory != null && pageHistory != expectedHistory) {
                         return@withLock
                     }
                     entry.showingBeforeClear = true
@@ -1094,10 +1127,14 @@ class HubChatRepository(
 
     override suspend fun loadRange(session: SessionKey, fromSeq: Int, throughSeq: Int): List<Item> {
         require(fromSeq >= 0 && throughSeq >= fromSeq)
+        val includeBeforeClear = includeBeforeClearForRange(session, fromSeq)
         val out = mutableListOf<Item>()
         var from = fromSeq
         repeat(20) {
-            val page = transport.items(session, ItemsQuery(fromSeq = from, throughSeq = throughSeq))
+            val page = transport.items(
+                session,
+                ItemsQuery(fromSeq = from, throughSeq = throughSeq, includeBeforeClear = includeBeforeClear),
+            )
             out += page.items
             val last = page.items.lastOrNull()?.seq
             if (!page.more || last == null || last >= throughSeq) return out.distinctBy { it.id }
@@ -1108,14 +1145,26 @@ class HubChatRepository(
         return out.distinctBy { it.id }
     }
 
-    override suspend fun handoffRangePage(session: SessionKey, fromSeq: Int, throughSeq: Int, history: String?): ItemsResponse =
-        transport.items(session, ItemsQuery(fromSeq = fromSeq, throughSeq = throughSeq, history = history))
+    override suspend fun handoffRangePage(session: SessionKey, fromSeq: Int, throughSeq: Int, history: String?): ItemsResponse {
+        val includeBeforeClear = includeBeforeClearForRange(session, fromSeq)
+        return transport.items(
+            session,
+            ItemsQuery(
+                fromSeq = fromSeq,
+                throughSeq = throughSeq,
+                history = history,
+                includeBeforeClear = includeBeforeClear,
+            ),
+        )
+    }
 
     override suspend fun expandFold(session: SessionKey, fromSeq: Int, toSeq: Int): List<Item> {
         require(fromSeq >= 0 && toSeq >= fromSeq)
         val entry = existing(session) ?: return emptyList()
         entry.ready.await()
         if (entry.continuity.asynchronous) return expandFoldAsync(entry, fromSeq, toSeq)
+        val beforeClearTarget = entry.lock.withLock { beforeClearFoldTargetLocked(entry, fromSeq, toSeq) }
+        if (beforeClearTarget != null) return expandBeforeClearFold(entry, beforeClearTarget, fromSeq, toSeq)
         return entry.requests.withLock {
             val fold = entry.lock.withLock { entry.reducer.items.firstOrNull {
                 it.kind == "fold" && it.seq == fromSeq && it.fold?.throughSeq == toSeq
@@ -1145,9 +1194,15 @@ class HubChatRepository(
     }
 
     private suspend fun expandFoldAsync(entry: Entry, fromSeq: Int, toSeq: Int): List<Item> {
-        val fold = entry.lock.withLock { entry.reducer.items.firstOrNull {
-            it.kind == "fold" && it.seq == fromSeq && it.fold?.throughSeq == toSeq
-        } } ?: return emptyList()
+        val (beforeClearTarget, fold) = entry.lock.withLock {
+            val target = beforeClearFoldTargetLocked(entry, fromSeq, toSeq)
+            if (target != null) target to null
+            else null to entry.reducer.items.firstOrNull {
+                it.kind == "fold" && it.seq == fromSeq && it.fold?.throughSeq == toSeq
+            }
+        }
+        if (beforeClearTarget != null) return expandBeforeClearFold(entry, beforeClearTarget, fromSeq, toSeq)
+        if (fold == null) return emptyList()
         if (!synchronized(entry.activeFolds) { entry.activeFolds.add(fold.id) }) return emptyList()
         // Downloaded items by id, latest page wins: a changed fold's refetch replaces its discarded first page.
         val work = LinkedHashMap<String, Item>()
@@ -1485,7 +1540,6 @@ class HubChatRepository(
                             entry,
                             incomingHistory = meta.clearFloorHistory,
                             incomingFloor = meta.clearFloorSeq,
-                            authoritativeReload = meta.authoritativeReload,
                         )
                     ) {
                         clearFloorChanged = true
@@ -1710,8 +1764,7 @@ class HubChatRepository(
             replaceTimelineEntries = reloadOrLatest,
             clearFloorSeq = page.clearFloorSeq,
             clearFloorHistory = page.history,
-            updateClearFloor = !page.fallback && (reloadOrLatest || page.clearFloorSeq != null),
-            authoritativeReload = reloadOrLatest && !page.fallback,
+            updateClearFloor = !page.fallback && page.clearFloorSeq != null,
         )
         val result = acceptAsyncLocked(entry, input, null, handedOff, pageMeta = meta)
         PageApplication(true, result?.requests)
@@ -1749,9 +1802,10 @@ class HubChatRepository(
         initial: Boolean = false,
         allowWatchOnNotLoaded: Boolean = initial,
         silentOnError: Boolean = false,
+        staleClearRetries: Int = 0,
     ) {
         if (entry.continuity.asynchronous) {
-            latestAsync(entry, initial, allowWatchOnNotLoaded, silentOnError)
+            latestAsync(entry, initial, allowWatchOnNotLoaded, silentOnError, staleClearRetries)
             return
         }
         entry.requests.withLock {
@@ -1760,8 +1814,18 @@ class HubChatRepository(
                 val page = transport.items(entry.key, listQuery(entry.key))
                 var shouldPersist = false
                 entry.lock.withLock {
-                    if (page.history != null && page.history == entry.retiredClearHistory) {
-                        dispatch(entry, listOf(Action.FetchLatest()))
+                    if (!acceptsClearBoundaryLocked(entry, page.history, page.clearFloorSeq)) {
+                        if (staleClearRetries < MAX_STALE_CLEAR_RETRIES) {
+                            entry.scope.launch {
+                                latestPage(
+                                    entry,
+                                    initial = false,
+                                    allowWatchOnNotLoaded = false,
+                                    silentOnError = silentOnError,
+                                    staleClearRetries = staleClearRetries + 1,
+                                )
+                            }
+                        }
                         return@withLock
                     }
                     if (history != entry.reducer.history && page.history != entry.reducer.history) {
@@ -1784,7 +1848,7 @@ class HubChatRepository(
                         }
                         publish(entry, verified = false)
                     } else {
-                        adoptClearFloorLocked(entry, page.history, page.clearFloorSeq, authoritativeReload = true)
+                        adoptClearFloorLocked(entry, page.history, page.clearFloorSeq)
                         val previousHistory = entry.reducer.history
                         val replaceCache = initial && shouldReplaceRestoredCache(entry, page)
                         val result = if (initial && !replaceCache) entry.continuity.accept(Input.Latest(Batch(page.items, page.history,
@@ -1827,6 +1891,7 @@ class HubChatRepository(
         initial: Boolean = false,
         allowWatchOnNotLoaded: Boolean = initial,
         silentOnError: Boolean = false,
+        staleClearRetries: Int = 0,
     ): Boolean = entry.requests.withLock {
         var ownsTransfer = true
         var queued = false
@@ -1834,9 +1899,19 @@ class HubChatRepository(
             val stamp = fillStampAsync(entry)
             val page = transport.items(entry.key, listQuery(entry.key))
             currentCoroutineContext().ensureActive()
-            if (entry.lock.withLock { page.history != null && page.history == entry.retiredClearHistory }) {
-                dispatch(entry, listOf(Action.FetchLatest()))
-                ownsTransfer = false
+            if (entry.lock.withLock { !acceptsClearBoundaryLocked(entry, page.history, page.clearFloorSeq) }) {
+                if (staleClearRetries < MAX_STALE_CLEAR_RETRIES) {
+                    ownsTransfer = false
+                    entry.scope.launch {
+                        latestAsync(
+                            entry,
+                            initial = false,
+                            allowWatchOnNotLoaded = false,
+                            silentOnError = silentOnError,
+                            staleClearRetries = staleClearRetries + 1,
+                        )
+                    }
+                }
                 return@withLock false
             }
             if (page.fallback) {
@@ -2071,6 +2146,7 @@ class HubChatRepository(
         if (entry.continuity.asynchronous) { catchUpAsync(entry, first); return }
         entry.requests.withLock {
             var actions = first ?: entry.lock.withLock { entry.continuity.accept(Input.ContinueFill)!!.requests }
+            var staleClearRetries = 0
             try {
                 while (actions.isNotEmpty()) {
                     actions = when (val action = actions.single()) {
@@ -2078,14 +2154,18 @@ class HubChatRepository(
                             val history = entry.lock.withLock { entry.reducer.history }
                             val page = transport.items(entry.key, ItemsQuery(afterSeq = action.afterSeq))
                             entry.lock.withLock {
-                                if (page.history != null && page.history == entry.retiredClearHistory) {
-                                    return@withLock listOf(Action.FetchLatest())
+                                if (!acceptsClearBoundaryLocked(entry, page.history, page.clearFloorSeq)) {
+                                    return@withLock if (staleClearRetries++ < MAX_STALE_CLEAR_RETRIES) {
+                                        listOf(Action.FetchLatest())
+                                    } else {
+                                        emptyList()
+                                    }
                                 }
                                 if (history != entry.reducer.history && page.history != entry.reducer.history) {
                                     return@withLock listOf(Action.FetchLatest())
                                 }
                                 if (!page.fallback && page.clearFloorSeq != null) {
-                                    adoptClearFloorLocked(entry, page.history, page.clearFloorSeq, authoritativeReload = false)
+                                    adoptClearFloorLocked(entry, page.history, page.clearFloorSeq)
                                 }
                                 if (page.tailBranches.isNotEmpty() || (page.history != null && page.history != entry.tailBranchesHistory)) {
                                     entry.tailBranches = page.tailBranches
@@ -2125,8 +2205,12 @@ class HubChatRepository(
                             val history = entry.lock.withLock { entry.reducer.history }
                             val page = transport.items(entry.key, listQuery(entry.key))
                             entry.lock.withLock {
-                                if (page.history != null && page.history == entry.retiredClearHistory) {
-                                    return@withLock listOf(Action.FetchLatest())
+                                if (!acceptsClearBoundaryLocked(entry, page.history, page.clearFloorSeq)) {
+                                    return@withLock if (staleClearRetries++ < MAX_STALE_CLEAR_RETRIES) {
+                                        listOf(Action.FetchLatest())
+                                    } else {
+                                        emptyList()
+                                    }
                                 }
                                 if (history != entry.reducer.history && page.history != entry.reducer.history) {
                                     return@withLock listOf(Action.FetchLatest())
@@ -2143,7 +2227,7 @@ class HubChatRepository(
                                     publish(entry, verified = false)
                                     emptyList()
                                 } else {
-                                    adoptClearFloorLocked(entry, page.history, page.clearFloorSeq, authoritativeReload = true)
+                                    adoptClearFloorLocked(entry, page.history, page.clearFloorSeq)
                                     val previousHistory = entry.reducer.history
                                     val result = entry.continuity.accept(Input.Reload(page.items, page.history, page.toSeq,
                                         page.hasMore, committedToSeq = page.committedToSeq))!!
@@ -2181,6 +2265,7 @@ class HubChatRepository(
 
     private suspend fun catchUpAsync(entry: Entry, first: List<Action>? = null) = entry.requests.withLock {
         var ownsTransfer = first?.isNotEmpty() == true
+        var staleClearRetries = 0
         try {
             var actions = first ?: acceptAsync(entry, Input.ContinueFill)?.requests.orEmpty()
             while (actions.isNotEmpty()) {
@@ -2193,9 +2278,12 @@ class HubChatRepository(
                     else -> error("Unexpected catch-up action: $action")
                 }
                 currentCoroutineContext().ensureActive()
-                if (entry.lock.withLock { page.history != null && page.history == entry.retiredClearHistory }) {
-                    actions = listOf(Action.FetchLatest())
-                    continue
+                if (entry.lock.withLock { !acceptsClearBoundaryLocked(entry, page.history, page.clearFloorSeq) }) {
+                    if (staleClearRetries++ < MAX_STALE_CLEAR_RETRIES) {
+                        actions = listOf(Action.FetchLatest())
+                        continue
+                    }
+                    break
                 }
                 if (page.fallback) {
                     val effectiveHasMore = entry.lock.withLock { entry.reducer.hasMore != false || page.hasMore }
@@ -2421,45 +2509,161 @@ class HubChatRepository(
         }
     }
 
+    /** Holding [Entry.lock]: true when a range starting at [fromSeq] falls inside loaded pre-clear history. */
+    private fun includeBeforeClearForRangeLocked(entry: Entry, fromSeq: Int): Boolean {
+        val floor = entry.clearFloorSeq ?: return false
+        return entry.showingBeforeClear && fromSeq <= floor
+    }
+
+    private suspend fun includeBeforeClearForRange(session: SessionKey, fromSeq: Int): Boolean {
+        val entry = existing(session) ?: return false
+        entry.ready.await()
+        return entry.lock.withLock { includeBeforeClearForRangeLocked(entry, fromSeq) }
+    }
+
+    /** Holding [Entry.lock]: resolves a pre-clear ordinary fold or an inner fold inside a pre-clear background fold. */
+    private fun beforeClearFoldTargetLocked(entry: Entry, fromSeq: Int, toSeq: Int): BeforeClearFoldTarget? {
+        val floor = entry.clearFloorSeq ?: return null
+        if (!entry.showingBeforeClear || fromSeq > floor) return null
+        val expectedHistory = entry.clearFloorHistory ?: entry.reducer.history
+        val exact = entry.beforeClearItems.firstOrNull {
+            it.kind == "fold" && it.seq == fromSeq && it.fold?.throughSeq == toSeq
+        }
+        if (exact != null) {
+            return BeforeClearFoldTarget(
+                activeKey = exact.id,
+                replaceFoldId = exact.id,
+                floor = floor,
+                expectedHistory = expectedHistory,
+            )
+        }
+        val enclosingBackground = entry.beforeClearItems.firstOrNull { item ->
+            val fold = item.fold
+            item.kind == "fold" &&
+                fold?.scope == "background" &&
+                fromSeq >= item.seq &&
+                toSeq <= fold.throughSeq
+        } ?: return null
+        return BeforeClearFoldTarget(
+            activeKey = "before-clear:${enclosingBackground.id}:$fromSeq:$toSeq",
+            replaceFoldId = null,
+            floor = floor,
+            expectedHistory = expectedHistory,
+        )
+    }
+
+    /**
+     * Expands a pre-clear fold via `from_seq..through_seq&include_before_clear=1` in memory only, splicing direct
+     * pre-clear folds into [Entry.beforeClearItems] without touching continuity state or default disk cache.
+     */
+    private suspend fun expandBeforeClearFold(
+        entry: Entry,
+        target: BeforeClearFoldTarget,
+        fromSeq: Int,
+        toSeq: Int,
+    ): List<Item> {
+        if (!synchronized(entry.activeFolds) { entry.activeFolds.add(target.activeKey) }) return emptyList()
+        val work = LinkedHashMap<String, Item>()
+        try {
+            var from = fromSeq
+            var done = false
+            repeat(20) {
+                if (done) return@repeat
+                val page = transport.items(
+                    entry.key,
+                    ItemsQuery(fromSeq = from, throughSeq = toSeq, includeBeforeClear = true),
+                )
+                currentCoroutineContext().ensureActive()
+                check(
+                    page.items.none { it.kind == "fold" } &&
+                        if (page.more) page.items.lastOrNull()?.seq?.let { it >= from && it < toSeq } == true
+                        else work.isNotEmpty() || page.items.isNotEmpty(),
+                )
+                val stillValid = entry.lock.withLock {
+                    val currentHistory = entry.clearFloorHistory ?: entry.reducer.history
+                    val pageFloor = page.clearFloorSeq
+                    val pageHistory = page.history
+                    entry.showingBeforeClear &&
+                        entry.clearFloorSeq == target.floor &&
+                        (target.expectedHistory == null || currentHistory == null || currentHistory == target.expectedHistory) &&
+                        (pageHistory == null || target.expectedHistory == null || pageHistory == target.expectedHistory) &&
+                        (pageFloor == null || pageFloor == target.floor)
+                }
+                if (!stillValid) return emptyList()
+                page.items.forEach { work[it.id] = it }
+                if (!page.more) {
+                    done = true
+                } else {
+                    val last = page.items.last().seq
+                    from = last + 1
+                }
+            }
+            if (!done) return emptyList()
+            val unfolded = work.values.filter { it.seq <= target.floor }
+            if (unfolded.isEmpty()) return emptyList()
+            val applied = entry.lock.withLock {
+                val currentHistory = entry.clearFloorHistory ?: entry.reducer.history
+                if (!entry.showingBeforeClear ||
+                    entry.clearFloorSeq != target.floor ||
+                    (target.expectedHistory != null && currentHistory != null && currentHistory != target.expectedHistory)
+                ) {
+                    return@withLock false
+                }
+                if (target.replaceFoldId != null) {
+                    val withoutFold = entry.beforeClearItems.filterNot { it.id == target.replaceFoldId }
+                    entry.beforeClearItems = mergeBeforeClearItems(withoutFold, unfolded, target.floor)
+                    publish(entry)
+                }
+                true
+            }
+            return if (applied) unfolded else emptyList()
+        } finally {
+            synchronized(entry.activeFolds) { entry.activeFolds.remove(target.activeKey) }
+        }
+    }
+
+    /**
+     * Holding [Entry.lock]: enforces monotonic `clear_floor_seq` progression once a direction clear is active
+     * (matching iOS `ChatStore.acceptsClearBoundary`). Stale responses or pushes carrying a missing floor, a lower
+     * floor, or any retired history are rejected so out-of-order reads never roll back a committed clear or retire
+     * the current history.
+     */
+    private fun acceptsClearBoundaryLocked(
+        entry: Entry,
+        incomingHistory: String?,
+        incomingFloor: Int?,
+    ): Boolean {
+        if (incomingHistory != null && incomingHistory in entry.retiredClearHistories) return false
+        val activeFloor = entry.clearFloorSeq ?: return true
+        if (incomingFloor == null || incomingFloor < activeFloor) return false
+        if (incomingHistory.isNullOrEmpty()) return false
+        return true
+    }
+
     private fun adoptClearFloorLocked(
         entry: Entry,
         incomingHistory: String?,
         incomingFloor: Int?,
-        authoritativeReload: Boolean,
     ): Boolean {
-        if (incomingFloor != null && incomingFloor >= 0) {
-            val floorChanged = entry.clearFloorSeq != incomingFloor
-            val historyChanged = incomingHistory != null &&
-                entry.clearFloorHistory != null &&
-                entry.clearFloorHistory != incomingHistory
-            if (floorChanged || historyChanged) {
-                if (historyChanged) {
-                    entry.retiredClearHistory = entry.clearFloorHistory
-                }
-                entry.clearFloorSeq = incomingFloor
-                entry.clearFloorHistory = incomingHistory ?: entry.reducer.history
-                entry.showingBeforeClear = false
-                entry.beforeClearNextSeq = null
-                entry.beforeClearItems = emptyList()
-                return true
+        if (incomingFloor == null || incomingFloor < 0) return false
+        if (incomingHistory.isNullOrEmpty()) return false
+        if (!acceptsClearBoundaryLocked(entry, incomingHistory, incomingFloor)) return false
+        val floorChanged = entry.clearFloorSeq != incomingFloor
+        val historyChanged = entry.clearFloorHistory != null && entry.clearFloorHistory != incomingHistory
+        if (floorChanged || historyChanged) {
+            val previousHistory = entry.clearFloorHistory ?: entry.reducer.history
+            if (!previousHistory.isNullOrEmpty() && previousHistory != incomingHistory) {
+                entry.retiredClearHistories.add(previousHistory)
             }
-            if (entry.clearFloorHistory == null && incomingHistory != null) {
-                entry.clearFloorHistory = incomingHistory
-            }
-            return false
-        }
-        if (authoritativeReload &&
-            incomingFloor == null &&
-            entry.clearFloorSeq != null &&
-            incomingHistory != null &&
-            incomingHistory != entry.clearFloorHistory
-        ) {
-            entry.clearFloorSeq = null
-            entry.clearFloorHistory = null
+            entry.clearFloorSeq = incomingFloor
+            entry.clearFloorHistory = incomingHistory
             entry.showingBeforeClear = false
             entry.beforeClearNextSeq = null
             entry.beforeClearItems = emptyList()
             return true
+        }
+        if (entry.clearFloorHistory == null) {
+            entry.clearFloorHistory = incomingHistory
         }
         return false
     }
@@ -2490,6 +2694,8 @@ class HubChatRepository(
         /** The code of a read that would start the agent: one its engine let go, read only while watched (#8132). */
         private const val NOT_LOADED = "not_loaded"
         private const val NOT_FOUND = "not_found"
+        /** Bounds replacement fetches when a lagging source keeps answering with a stale clear-floor generation. */
+        private const val MAX_STALE_CLEAR_RETRIES = 2
         /**
          * How long an open whose first read was refused as not_loaded waits for the watch ([awaitWatch]): the web's read
          * time (`READ_TIMEOUT_MS`), past the hub's own limits for a backlog (10 s for the watch, then 30 s for the read),

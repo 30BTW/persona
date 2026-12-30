@@ -162,7 +162,31 @@ class ItemsQueryParametersTest {
         )
     }
 
-    @Test fun includeBeforeClearRequiresBeforeSeqAndRejectsLatestIncrementalOrRange() {
+    @Test fun includeBeforeClearEmitsParameterOnRangeAndBackgroundFoldReads() {
+        assertEquals(
+            listOf(
+                "lazy_images" to "1", "from_seq" to "10", "through_seq" to "30",
+                "include_before_clear" to "1",
+            ),
+            params(ItemsQuery(fromSeq = 10, throughSeq = 30, includeBeforeClear = true)),
+        )
+        assertEquals(
+            listOf(
+                "lazy_images" to "1", "from_seq" to "10", "through_seq" to "30",
+                "fold_work" to "1", "include_before_clear" to "1",
+            ),
+            params(ItemsQuery(fromSeq = 10, throughSeq = 30, foldWork = true, includeBeforeClear = true)),
+        )
+        assertEquals(
+            listOf(
+                "lazy_images" to "1", "from_seq" to "10", "through_seq" to "30",
+                "history" to "hist-2", "include_before_clear" to "1",
+            ),
+            params(ItemsQuery(fromSeq = 10, throughSeq = 30, history = "hist-2", includeBeforeClear = true)),
+        )
+    }
+
+    @Test fun includeBeforeClearRequiresBeforeSeqOrRangeAndRejectsLatestOrIncremental() {
         try {
             ItemsQuery(includeBeforeClear = true)
             throw AssertionError("expected require failure")
@@ -170,11 +194,6 @@ class ItemsQueryParametersTest {
         }
         try {
             ItemsQuery(afterSeq = 10, includeBeforeClear = true)
-            throw AssertionError("expected require failure")
-        } catch (_: IllegalArgumentException) {
-        }
-        try {
-            ItemsQuery(fromSeq = 1, throughSeq = 5, includeBeforeClear = true)
             throw AssertionError("expected require failure")
         } catch (_: IllegalArgumentException) {
         }

@@ -103,9 +103,9 @@ data class ItemsQuery(
      */
     val foldWork: Boolean = false,
     /**
-     * Explicitly page above a direction conversation's `clear_floor_seq` boundary (`include_before_clear=1`).
-     * Valid only on `before_seq` older-history paging reads; default latest reads keep it false so cleared chats stay
-     * scoped to the post-clear segment.
+     * Explicitly read above a direction conversation's `clear_floor_seq` boundary (`include_before_clear=1`).
+     * Valid on `before_seq` older-history paging reads and `from_seq..through_seq` range/fold reads; default latest
+     * and `after_seq` incremental reads keep it false so cleared chats stay scoped to the post-clear segment.
      */
     val includeBeforeClear: Boolean = false,
 ) {
@@ -120,7 +120,7 @@ data class ItemsQuery(
         require(foldClasses == null || (afterSeq == null && fromSeq == null))
         require(foldClasses == null || !foldBackground)
         require(!foldWork || fromSeq != null)
-        require(!includeBeforeClear || (beforeSeq != null && afterSeq == null && fromSeq == null))
+        require(!includeBeforeClear || ((beforeSeq != null || fromSeq != null) && afterSeq == null))
     }
 }
 
