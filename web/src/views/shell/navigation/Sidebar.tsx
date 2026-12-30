@@ -64,6 +64,7 @@ import { hasVisibleDirectionChildren, sidebarConversations, SidebarConversationR
 import { conversationPage } from "../../../lib/conversation-page";
 import { href, navigate, onLinkClick, routePath, showsSession, type Route } from "../../../lib/router";
 import { useScrollMemory } from "../../../lib/scroll-memory";
+import { credentialOwner } from "../../../lib/api";
 import { boundedCounts, retryFullAgentSessions, useAgentSessions, useFullAgentSessions } from "../../../lib/sessions";
 import type { FoldedCounts } from "../../../lib/folded-counts";
 import { heldAsWorking, rowCards } from "../../../lib/supervisor-held";
@@ -1546,6 +1547,13 @@ function HighlightsAgentsBlock({
   }, [locateReq, hiddenByFilter, hiddenByDir, locateCtx]);
   const [blockFolded, toggleBlock] = useFolded("agents", false, { all: false, holds: dimFilters.query.trim() !== "" || (Boolean(locateReq?.session) && !hiddenByFilter && !hiddenByDir) });
   const folded = foldable && blockFolded;
+  const [wasFolded, setWasFolded] = useState(folded);
+  const [closing, setClosing] = useState(false);
+  if (wasFolded !== folded) {
+    setWasFolded(folded);
+    setClosing(folded);
+  }
+  const settleClose = useCallback((open: boolean) => { if (!open) setClosing(false); }, []);
   const ordinaryGroupings = useGroupings();
   const groupings = availableGroupings ?? ordinaryGroupings;
   const groupsRef = useRef<HTMLDivElement>(null);
@@ -1555,7 +1563,7 @@ function HighlightsAgentsBlock({
   const rowStyle = useAgentRowStyle();
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null), block: foldable ? { folded, toggle: toggleBlock } : undefined });
   const listItems = [...(foldItem ? [foldItem] : []), ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: "highlights", onChoose: chooseGrouping } })];
-  const { mod, error, retry } = useHighlightsModule(!folded);
+  const { mod, error, retry } = useHighlightsModule(!folded || closing);
   const onViewAll = useCallback(() => { leaveHighlights(); hover(null); }, [hover]);
   const onUnsupported = useCallback(() => {
     markHighlightsUnsupported();
@@ -1589,7 +1597,7 @@ function HighlightsAgentsBlock({
           // menu for the separate Agents list
           <Menu anchor={listMenu.anchor} onClose={listMenu.close} align="right" items={listItems} />}
         <FoldScope.Provider value={AGENTS_FOLD}>
-          <Collapse open={!folded} sidebarFold unclipped>
+          <Collapse open={!folded} sidebarFold unclipped onSettled={settleClose}>
             <div inert={folded || undefined}>
               {selectionBar}
               {error ? (
@@ -2302,15 +2310,41 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const locatingThisAgent = Boolean(locateReq?.session) && !quickHidden;
   const [blockFolded, toggleBlock] = useFolded("agents", false, { all: false, holds: dimFilters.query.trim() !== "" || holdsConversation || locatingThisAgent });
   const folded = foldable && blockFolded;
+  // Keep the complete session list alive while the fold-close animation plays so Collapse does not
+  // swap the grouped tree for "Loading..." and the flat preview list mid-collapse.
+  const [wasFolded, setWasFolded] = useState(folded);
+  const [closingMask, setClosingMask] = useState(0);
+  if (wasFolded !== folded) {
+    setWasFolded(folded);
+    setClosingMask(folded ? 3 : 0);
+  }
+  const closing = closingMask !== 0;
+  const settleHeaderClose = useCallback((open: boolean) => { if (!open) setClosingMask((mask) => mask & ~1); }, []);
+  const settleBodyClose = useCallback((open: boolean) => { if (!open) setClosingMask((mask) => mask & ~2); }, []);
   const [opened, setOpened] = useState(false);
   const [savedFilter, setFilter] = useState(() => agentFilter(storedValue("persona.agentFilter")));
   const dimActive = hasActiveDimensionFilters(dimFilters);
   const filterMenu = useAgentFilterMenu();
   const filterOpen = Boolean(filterMenu.anchor);
   const defer = foldable && !opened && !catalogNow && !chatList && !dimActive && savedFilter === "all" && !filterOpen && !locatingThisAgent;
-  const full = useFullAgentSessions(!folded || !pagedTransport || filterOpen, defer);
+  const storeLoaded = useStore((s) => s.loaded);
+  const owner = credentialOwner();
+  const full = useFullAgentSessions(!folded || closing || !pagedTransport || filterOpen, defer);
   const { loaded, error: listError } = full;
-  const every = snapshot?.sessions ?? full.sessions;
+  // Retain the last loaded complete roster for the active session across fold/unfold so reopening
+  // after the full-list grace window draws the grouped tree immediately while the fresh read runs.
+  const lastLoadedRef = useRef<{ owner: string; sessions: Session[] } | null>(null);
+  if (!storeLoaded || hubUnreachable || listError || (lastLoadedRef.current && lastLoadedRef.current.owner !== owner)) {
+    lastLoadedRef.current = null;
+  }
+  if (loaded && !snapshot && storeLoaded && !hubUnreachable && !listError) {
+    lastLoadedRef.current = { owner, sessions: full.sessions };
+  }
+  const warmFull = !snapshot && !loaded && !listError && !hubUnreachable && storeLoaded && (!folded || closing) && lastLoadedRef.current?.owner === owner
+    ? lastLoadedRef.current.sessions
+    : null;
+  const hasFull = loaded || warmFull !== null;
+  const every = snapshot?.sessions ?? (loaded ? full.sessions : warmFull ?? full.sessions);
   const summaryAgents = useAgentSessions();
   const allLaunches = useStore((s) => s.launches);
   const launches = useMemo(() => Object.values(allLaunches).filter((launch) => launch.phase !== "ready"), [allLaunches]);
@@ -2534,7 +2568,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const pinnedChipSessions = useMemo(() => {
     const nowMs = Date.now();
     let base: Session[];
-    if (loaded || snapshot || !pagedTransport) {
+    if (hasFull || snapshot || !pagedTransport) {
       base = activeOnly ? live : sessions;
     } else {
       const preview = parts && dimActive ? parts.applyDimensionFilters(previewBase, dimFilters, evalCtx).sessions : previewBase;
@@ -2542,7 +2576,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     }
     return base.filter((s) => !snoozedKeySet.has(agentKey(s)) && !isSessionSnoozed(s, nowMs));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- snoozeClock refreshes expiry boundaries
-  }, [loaded, snapshot, pagedTransport, activeOnly, live, sessions, parts, dimActive, previewBase, dimFilters, evalCtx, currentMachines, snoozedKeySet, snoozeClock]);
+  }, [hasFull, snapshot, pagedTransport, activeOnly, live, sessions, parts, dimActive, previewBase, dimFilters, evalCtx, currentMachines, snoozedKeySet, snoozeClock]);
   // a pinned agent shows once, under "Pinned" (an offline one too, unless a filter or active-only look is on); the groups below are the rest
   const pinnedAgents = useMemo(
     () => pinnedSessions(filter !== "all" ? shown : activeOnly ? live : sessions, pins)
@@ -2574,7 +2608,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const todosPending = !chatList && shownGrouping === "todo" && !todosLoaded;
   // The first summary page can orient the owner while the complete baseline is read. By to-do still waits for its
   // grouping input; neutral rows never invent provisional groups or counts, and the complete tree replaces them at once.
-  const loadingPreview = !loaded && !todosPending && !chatList && !filtered && !hubUnreachable && !listError && previewListed.length > 0;
+  const loadingPreview = !hasFull && !todosPending && !chatList && !filtered && !hubUnreachable && !listError && previewListed.length > 0;
   // Keep showing progress until the grouping inputs and session list are ready. On an older hub the socket's rows
   // can already be shown while the first GET /sessions is still in flight (#2812).
   const listNote = snapshot ? null : hubUnreachable ? <p className="px-2 py-1 text-xs leading-normal text-ink-3">{t("sidebar.agents_offline")}</p>
@@ -2584,7 +2618,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         ? <ListError text={t("pageboundary.chunk_title")} action={t("pageboundary.reload")} onRetry={reloadPage} />
         : <ListError text={t("sidebar.agents_read_failed")} original={agentRepos.error.message} onRetry={agentRepos.retry} />
     )
-    : todosPending || todoTreePending || (shownGrouping === "repo" && !chatList && !agentRepos.mod) || chatRowsPending || (!loaded && every.length === 0) ? <ListLoading />
+    : todosPending || todoTreePending || (shownGrouping === "repo" && !chatList && !agentRepos.mod) || chatRowsPending || (!hasFull && every.length === 0) ? <ListLoading />
     : null;
   // Only inputs the tree reads rebuild it; unchanged nodes keep their objects so their rows' memo holds.
   const lastTodoTree = useRef<TodoTree | undefined>(undefined);
@@ -2826,8 +2860,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         {agentsPlacement.showDisplay && <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} placementId={NAV_SIDEBAR_AGENTS_DISPLAY} />}
         {add && !snapshot && agentsPlacement.showAdd && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} placementId={NAV_SIDEBAR_AGENTS_ADD} />}
       </div>
-      <Collapse open={!folded} sidebarFold>
-        <FilterBar selection={filter} counts={filterTotals} pending={pagedTransport && !loaded && !snapshot} onChoose={choose} />
+      <Collapse open={!folded} sidebarFold onSettled={settleHeaderClose}>
+        <FilterBar selection={filter} counts={filterTotals} pending={pagedTransport && !hasFull && !snapshot} onChoose={choose} />
         {tabbed && <MachineTabs machines={machineTree} all={machines} selection={tabMachine ? machineTab : ""} onChoose={chooseMachineTab} />}
       </Collapse>
       </div>
@@ -2837,7 +2871,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         <Menu anchor={listMenu.anchor} onClose={listMenu.close} align="right" items={listItems} />}
       <AgentFilterMenuHost menu={filterMenu} filters={dimFilters} onChange={setDimFilters} facets={facets} chatList={chatList} onToggleChatList={toggleChatList} />
       <FoldScope.Provider value={AGENTS_FOLD}>
-      <Collapse open={!folded} sidebarFold unclipped>
+      <Collapse open={!folded} sidebarFold unclipped onSettled={settleBodyClose}>
       <div inert={folded || undefined} className={snapshot && !loadingPreview ? "opacity-80" : undefined}>
       {selectionBar}
       {snapshot && !loadingPreview && <SnapshotNote at={snapshot.at} offline={hubUnreachable} />}
@@ -2846,7 +2880,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       {filter === "unread" && legacyAgentIntroducedUnread > 0 && <Suspense fallback={null}><AgentIntroducedUnreadControl count={legacyAgentIntroducedUnread} showing={showHiddenAgentIntroduced} onToggleShowing={() => setShowHiddenAgentIntroduced((v) => !v)} /></Suspense>}
       {/* "herdr is not running on <computer>" with "Start" (#1916): before a message to an agent there fails */}
       {/* a GitHub star, once this browser started enough Agents and nothing waits (#5761) */}
-      {!folded && <HerdrNotices />}
+      <HerdrNotices />
 
       {agentsPlacement.showMarkAllSeen && unreadShown.length > 0 && !snapshot && (
         <MarkAllSeenButton count={unreadShown.length} onClick={() => setConfirmSeen({ list: unreadShown, release: shown })} />

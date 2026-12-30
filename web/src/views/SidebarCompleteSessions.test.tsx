@@ -479,6 +479,91 @@ describe("the complete catalog on the main first screen", () => {
     expect(selection()).toBe(`${working} 2`);
     expect(host.textContent).not.toContain(i18n.t("sidebar.loading"));
   });
+
+  it("keeps the grouped Agents tree and counts during collapse, releases after close settles, and avoids preview flicker on expand", async () => {
+    history.replaceState(null, "", "/overview");
+    let pauseComplete: Promise<void> | undefined;
+    let resumeComplete: (() => void) | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input, "http://hub.example.com");
+      const q = url.searchParams;
+      const page = { remove: [], revision: "r1", total: 2 };
+      switch (url.pathname) {
+        case "/api/v1/sessions": {
+          if (q.has("counts")) return Response.json({ total: 2, state: { working: 2 }, machine: { computer: 2 }, group: {}, project: {}, revision: page.revision });
+          const complete = q.get("summary") === "0" && !q.has("session_id");
+          if (complete) reads.push(url.search);
+          if (q.has("since")) return Response.json({ ...page, sessions: [], has_more: false });
+          if (q.has("cursor")) {
+            if (complete) await pauseComplete;
+            return Response.json({ ...page, sessions: [tail], has_more: false });
+          }
+          return Response.json({ ...page, sessions: [summary], has_more: true, next_cursor: "next" });
+        }
+        case "/api/v1/agents/display-settings":
+          return Response.json(agentsDisplay);
+        case "/api/v1/managers":
+          return Response.json({ default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true, counts_view: true }] });
+        case "/api/v1/machines":
+          return Response.json({ machines: [{ id: "computer", name: "Computer", online: true }] });
+        case "/api/v1/pins":
+          return Response.json({ sessions: [], spaces: [] });
+        case "/api/v1/todos":
+          return Response.json({ todos: [] });
+        default:
+          return Response.json({});
+      }
+    }));
+    act(() => {
+      store.connect();
+      Socket.latest.onopen?.();
+    });
+    await hello();
+    await mountSidebar(overview);
+    expect(reads).toEqual([baseline, cursor]);
+    expect(host.textContent).toContain(tail.title);
+    expect(host.querySelector("[data-agents-preview]")).toBeNull();
+    const working = i18n.t("lib-state-labels.working");
+    const workingChip = () => [...host.querySelectorAll('[role="radio"]')]
+      .find((el) => el.getAttribute("aria-label")?.startsWith(working))?.getAttribute("aria-label");
+    expect(workingChip()).toBe(`${working} 2`);
+
+    const heading = () => [...host.querySelectorAll<HTMLButtonElement>("[data-sidebar-agents-controls] button")]
+      .find((button) => button.textContent?.trim() === "Agents")!;
+
+    // Collapse: while the fold-close animation runs, keep the grouped tree and filter counts intact
+    await act(async () => heading().click());
+    expect(heading().getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-agents-preview]")).toBeNull();
+    expect(host.textContent).not.toContain(i18n.t("sidebar.loading"));
+    expect(host.textContent).toContain(tail.title);
+    expect(workingChip()).toBe(`${working} 2`);
+
+    // Once Collapse settles closed and grace expires, the body unmounts and folded hints trigger no reads
+    await advance(450);
+    expect(host.textContent).not.toContain(tail.title);
+    await advance(1_500);
+    await act(async () => Socket.latest.push({ type: "sessions_list", revision: "r2" }));
+    await advance(3_500);
+    expect(reads).toEqual([baseline, cursor]);
+
+    // Expand after grace expiry: keep rendering the retained grouped tree while the fresh read runs
+    pauseComplete = new Promise<void>((resolve) => { resumeComplete = resolve; });
+    await act(async () => heading().click());
+    await flush();
+    expect(heading().getAttribute("aria-expanded")).toBe("true");
+    expect(reads).toEqual([baseline, cursor, baseline, cursor]);
+    expect(host.querySelector("[data-agents-preview]")).toBeNull();
+    expect(host.textContent).not.toContain(i18n.t("sidebar.loading"));
+    expect(host.textContent).toContain(tail.title);
+    expect(workingChip()).toBe(`${working} 2`);
+
+    await act(async () => resumeComplete!());
+    await flush();
+    expect(host.querySelector("[data-agents-preview]")).toBeNull();
+    expect(host.textContent).not.toContain(i18n.t("sidebar.loading"));
+    expect(host.textContent).toContain(tail.title);
+  });
 });
 
 /** The pinned chip starts hidden (#44011). The modules are loaded anew for each test, so place it on the ones in use. */

@@ -393,7 +393,7 @@ export function Kbd({ children }: { children: React.ReactNode }) {
  *  not every Agent (with 400 Agents its folded groups kept about 8,800 elements, laid out on every page switch). The
  *  groups in it then miss a "Collapse / Expand all" while it is folded; opened, it has them take the last one
  *  (`FoldMissed`, lib/fold-all.ts, #7440). */
-export function Collapse({ open, children, className = "", clipClassName = "", lazy: lazyProp, unclipped = false, sidebarFold = false }: { open: boolean; children: React.ReactNode; className?: string; clipClassName?: string; lazy?: boolean; /** Once open and still, the content isn't clipped: sticky headers inside it stick to the scroller, not to this box. */ unclipped?: boolean; /** Sidebar groups fold by clipping fully visible content, with the shared sidebar timing; lazy by default. */ sidebarFold?: boolean }) {
+export function Collapse({ open, children, className = "", clipClassName = "", lazy: lazyProp, unclipped = false, sidebarFold = false, onSettled }: { open: boolean; children: React.ReactNode; className?: string; clipClassName?: string; lazy?: boolean; /** Once open and still, the content isn't clipped: sticky headers inside it stick to the scroller, not to this box. */ unclipped?: boolean; /** Sidebar groups fold by clipping fully visible content, with the shared sidebar timing; lazy by default. */ sidebarFold?: boolean; /** Called once a fold transition settles (via transitionend or its fallback timer). */ onSettled?: (open: boolean) => void }) {
   const lazy = lazyProp ?? sidebarFold;
   const [moving, setMoving] = useState(false);
   const mounted = collapseMounted(lazy, open, moving && !open);
@@ -409,6 +409,13 @@ export function Collapse({ open, children, className = "", clipClassName = "", l
     if (open && lazy && !moving) setLaidOut(false);
   }
   const settle = () => setMoving(false);
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
+  const wasMoving = useRef(false);
+  useEffect(() => {
+    if (wasMoving.current && !moving) onSettledRef.current?.(open);
+    wasMoving.current = moving;
+  }, [moving, open]);
   useEffect(() => {
     if (!moving) return;
     const t = setTimeout(settle, 450); // transitionend may not come (hidden tab, interrupted, no change in height)
