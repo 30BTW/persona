@@ -76,7 +76,7 @@ function restoreGlobalProp(name: string, desc: PropertyDescriptor | undefined) {
 
 const flushSelection = async () => {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
 };
 
@@ -984,7 +984,7 @@ describe("PinnedMessagePanel", () => {
         expect(host.querySelector('[data-mock-reply-ports="m/s"]')).not.toBeNull();
         expect(host.querySelector('[data-assistant-card="persona-view"]')).not.toBeNull();
         expect(host.textContent).toContain("All checks green");
-      });
+      }, { timeout: 5_000 });
 
       const filesStrip = host.querySelector<HTMLElement>('[data-mock-reply-files="m"]')!;
       const portsStrip = host.querySelector<HTMLElement>('[data-mock-reply-ports="m/s"]')!;

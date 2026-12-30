@@ -59,7 +59,7 @@ function go(n: number) {
 function sweep() {
   clearTimeout(timer);
   timer = undefined;
-  if (moving || !slots.length || !isOverlayEntry(history.state, slots.at(-1)!.id)) return;
+  if (moving || !slots.length || typeof history === "undefined" || !isOverlayEntry(history.state, slots.at(-1)!.id)) return;
   let n = 0;
   while (n < slots.length && !slots[slots.length - 1 - n].close) n++;
   if (n) {
@@ -69,7 +69,7 @@ function sweep() {
 }
 
 function forget() {
-  removeEventListener("popstate", landed, true);
+  globalThis.removeEventListener?.("popstate", landed, true);
   clearTimeout(timer);
   slots = [];
   timer = undefined;
@@ -200,9 +200,9 @@ export function backPastOverlays(pages: number): void {
 
 /** Runs `then` once the next Back lands (its popstate: true), or after `ms` without one (false). */
 export function afterBack(then: (popped: boolean) => void, ms = BACK_MS): void {
-  const t = setTimeout(() => (removeEventListener("popstate", pop), then(false)), ms);
-  const pop = () => (clearTimeout(t), removeEventListener("popstate", pop), then(true));
-  addEventListener("popstate", pop);
+  const t = setTimeout(() => (globalThis.removeEventListener?.("popstate", pop), then(false)), ms);
+  const pop = () => (clearTimeout(t), globalThis.removeEventListener?.("popstate", pop), then(true));
+  globalThis.addEventListener?.("popstate", pop);
 }
 
 /** For the page's first load, before anything draws: a reload keeps overlay history entries without their UI (#5134,

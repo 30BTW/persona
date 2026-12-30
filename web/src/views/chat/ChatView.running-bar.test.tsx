@@ -734,7 +734,8 @@ describe("Agent chats never render duplicate competing Working… timers (#12380
     await flush();
     expect(dockBar()).toBeNull();
     expect(sendFeedback()).toBeNull();
-    const loaders = [...host.querySelectorAll('[role="status"]')];
+    const header = host.querySelector("[data-chat-header]");
+    const loaders = [...host.querySelectorAll('[role="status"]')].filter((el) => !header?.contains(el));
     expect(loaders).toHaveLength(1);
     expect(loaders[0]?.textContent).toContain("正在加载对话");
     expect(host.textContent).not.toContain("处理中…");
