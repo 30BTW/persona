@@ -3,7 +3,7 @@
 // Disabled or uninstalled modules/extensions are hidden across canvas previews, region lists, search, and
 // hidden/modified counters while preserving any historical placement overrides untouched for later re-enable.
 import { useMemo } from "react";
-import { moduleOn, useModuleStates } from "../../../core/module-host";
+import { moduleOnRuntimeId, useModuleStates } from "../../../core/module-host";
 import { useLoadedExtensionSlot } from "../../../lib/extension-slots";
 
 export type EntryAvailabilityPredicate = (entryId: string) => boolean;
@@ -38,7 +38,7 @@ export function isWorkbenchEntryAvailable(
 ): boolean {
   const moduleId = moduleIdFromPlacementId(entryId);
   if (moduleId !== null) {
-    return (ctx?.isModuleEnabled ?? moduleOn)(moduleId);
+    return (ctx?.isModuleEnabled ?? moduleOnRuntimeId)(moduleId);
   }
   const extensionId = extensionIdFromPlacementId(entryId);
   if (extensionId !== null) {
@@ -84,7 +84,7 @@ export function useWorkbenchEntryAvailability(manager?: string): {
       void moduleStatesKey;
       return (entryId: string) =>
         isWorkbenchEntryAvailable(entryId, {
-          isModuleEnabled: (id) => moduleOn(id, undefined, manager),
+          isModuleEnabled: (id) => moduleOnRuntimeId(id, undefined, manager),
           enabledExtensions,
         });
     },

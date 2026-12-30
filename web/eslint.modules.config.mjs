@@ -246,7 +246,7 @@ export function createBoundaryRule(policy) {
       if (feature && entry === "core/module-host" && !["modules/mail/test-register.ts", "modules/recording/test-register.ts"].includes(from)) {
         const readOnly = node.type === "TSImportType" || node.importKind === "type" || node.exportKind === "type" ||
           node.type === "ImportDeclaration" && node.specifiers.every(s => s.importKind === "type" ||
-            ["moduleOn", "hubServes", "useModuleStates"].includes(s.imported?.name));
+            ["moduleOn", "moduleOnRuntimeId", "hubServes", "useModuleStates", "defineModule"].includes(s.imported?.name));
         if (!readOnly) context.report({ node, message: "Modules declare contributions on their descriptor. Only the shell may register or load them." });
         return;
       }
@@ -265,7 +265,14 @@ export function createBoundaryRule(policy) {
         context.report({ node: source, message: "Global registrations belong to the shell." });
         return;
       }
-      const message = verdict(place, landing(abs, partial, incomplete)) ??
+      const target = landing(abs, partial, incomplete);
+      // The module host derives its ModuleId union from the manifest for types only (`import type` is erased, so the
+      // runtime graph and first-screen size are unchanged). Only this file may reach the list, and only type-only;
+      // the `no-restricted-imports` override below drops the list pattern for it, while this rule keeps value imports
+      // of the list (and every module file) refused.
+      const typeOnly = node.type === "TSImportType" || node.importKind === "type" || node.exportKind === "type";
+      if (place.kind === "core" && from === "core/module-host.ts" && target?.kind === "list" && typeOnly) return;
+      const message = verdict(place, target) ??
         shellVerdict(file, abs, partial, context.options[0] === "audit", page);
       if (message) context.report({ node: source, message });
     };
@@ -307,6 +314,16 @@ export default [
   { ...base, files: ["src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"], rules: { "persona-modules/boundary": "error" } },
   { ...base, files: ["src/**/*.ts", "src/**/*.tsx"], ignores: ["src/modules/**", "src/**/*.test.ts", "src/**/*.test.tsx"], rules: { "persona-modules/boundary": "error", ...forbid([INTO_A_MODULE], outside) } },
   { ...base, files: ["src/core/**/*.ts", "src/core/**/*.tsx"], rules: { "persona-modules/boundary": "error", ...forbid([INTO_A_MODULE, ...LIST], inCore) } },
+  // The host reads the manifest's ModuleId type with `import type` (see createBoundaryRule); value imports of the list
+  // and imports of module files stay forbidden by the boundary rule and the remaining import pattern.
+  {
+    ...base,
+    files: ["src/core/module-host.ts"],
+    rules: {
+      "persona-modules/boundary": "error",
+      "no-restricted-imports": ["error", { patterns: [{ regex: INTO_A_MODULE, message: inCore }] }],
+    },
+  },
   ...moduleNeeds().map(({ id, needs }) => {
     const allowed = [id, ...needs].join("|");
     const message = `module "${id}" may import only the modules its module.ts names in \`needs\`, and never the module list (docs/web/web.md "Modules").`;

@@ -20,7 +20,7 @@ import { NO_CURSOR, wsQuery } from "../lib/reconnect";
 import { wsAuthProtocols } from "../lib/ws-auth";
 import { screenShare } from "./screen-share/module";
 
-export const STANDALONE_MODULES: readonly ModuleDescriptor[] = [screenShare];
+export const STANDALONE_MODULES = [screenShare] satisfies readonly ModuleDescriptor[];
 
 /** How long a page of its own waits for the hub's hello before it takes the module as served (no hello yet: on). */
 export const HELLO_WAIT_MS = 2500;

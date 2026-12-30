@@ -11,9 +11,9 @@
 // records away from that page, the shell's live panel says so (`shell.live`).
 import { byLanguage, t, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
-import type { ModuleDescriptor } from "../../core/module-host";
+import { defineModule } from "../../core/module-host";
 
-export const recording: ModuleDescriptor = {
+export const recording = defineModule({
   id: "recording",
   feature: moduleFeature("recording"),
   defaultOff: true,
@@ -31,4 +31,4 @@ export const recording: ModuleDescriptor = {
       Page: page.MeetingsPage,
       shell: { "shell.live": live.LiveRecording },
     })),
-};
+});

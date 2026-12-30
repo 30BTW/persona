@@ -6,11 +6,11 @@
 // with stale caches, and on older hubs without "modules".
 import { byLanguage, t, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
-import type { ModuleDescriptor } from "../../core/module-host";
+import { defineModule } from "../../core/module-host";
 
 export const externalReviewFeature = moduleFeature("external-review");
 
-export const externalReview: ModuleDescriptor = {
+export const externalReview = defineModule({
   id: "external-review",
   feature: externalReviewFeature,
   defaultOff: true,
@@ -19,4 +19,4 @@ export const externalReview: ModuleDescriptor = {
   i18nNamespaces: ["external-review"],
   locales: byLanguage(import.meta.glob<CatalogModule>("../../i18n/locales/*/_meta.json", { query: "?catalog=module-external-review" })),
   load: () => Promise.resolve({}),
-};
+});

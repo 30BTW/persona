@@ -6,9 +6,9 @@
 // by leaving the flag out, every older hub keeps it on, and its integration detail can hide it in this browser. Off, the composer has no voice button and no call can start; typing and sending are unchanged.
 import { t, byLanguage, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
-import type { ModuleDescriptor } from "../../core/module-host";
+import { defineModule } from "../../core/module-host";
 
-export const voice: ModuleDescriptor = {
+export const voice = defineModule({
   id: "voice",
   feature: moduleFeature("voice"),
   title: () => t("settings-features.module_voice"),
@@ -22,4 +22,4 @@ export const voice: ModuleDescriptor = {
   i18nNamespaces: ["voice"],
   locales: byLanguage(import.meta.glob<CatalogModule>("../../i18n/locales/*/_meta.json", { query: "?catalog=module-voice" })),
   load: () => import("./chat/slots").then((m) => ({ chat: m.chat, shell: m.shell })),
-};
+});

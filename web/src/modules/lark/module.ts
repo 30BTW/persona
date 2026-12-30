@@ -3,9 +3,9 @@
 // navigation entries live in the default panel (`src/views/messages/`), independent of this optional module.
 import { byLanguage, t, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
-import type { ModuleDescriptor } from "../../core/module-host";
+import { defineModule } from "../../core/module-host";
 
-export const lark: ModuleDescriptor = {
+export const lark = defineModule({
   id: "lark",
   feature: moduleFeature("lark"),
   title: () => t("sidebar.module_lark"),
@@ -14,4 +14,4 @@ export const lark: ModuleDescriptor = {
   i18nNamespaces: ["lark-homeswitch"],
   locales: byLanguage(import.meta.glob<CatalogModule>("../../i18n/locales/*/_meta.json", { query: "?catalog=module-lark" })),
   load: () => import("./lark-code").then((m) => m.code),
-};
+});

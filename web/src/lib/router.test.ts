@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 // the feature modules (the health page is one: docs/web/web.md "Modules")
-import { MODULES } from "../modules";
+import { moduleListed } from "../modules";
 import { clearAtQuery } from "./chat-scroll-fsm";
 import { cardState, focusedCard, focusedCardKey } from "./card-focus";
 import { navigate, parse, routePath, showsSession, subscribeRoute, syncRouteAfterReplace } from "./router";
 // the health module, when this run has it (the core-only lane, #13932, runs with no module)
-const HEALTH = MODULES.some((m) => m.id === "health");
+const HEALTH = moduleListed("health");
 
 describe("showsSession", () => {
   it("knows an agent's chat by its own address and by its tab's (#3405)", () => {

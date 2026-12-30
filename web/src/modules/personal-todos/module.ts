@@ -1,8 +1,8 @@
 import { byLanguage, t, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
-import type { ModuleDescriptor } from "../../core/module-host";
+import { defineModule } from "../../core/module-host";
 
-export const personalTodos: ModuleDescriptor = {
+export const personalTodos = defineModule({
   id: "personal-todos",
   feature: moduleFeature("personal-todos"),
   title: () => t("sidebar.nav_personal_todos"),
@@ -12,4 +12,4 @@ export const personalTodos: ModuleDescriptor = {
   i18nNamespaces: ["personal-todos"],
   locales: byLanguage(import.meta.glob<CatalogModule>("../../i18n/locales/*/_meta.json", { query: "?catalog=module-personal-todos" })),
   load: () => import("./PersonalTodosPage").then((m) => ({ Page: m.PersonalTodosPage })),
-};
+});

@@ -4,9 +4,9 @@
 // zero chunks or module strings are fetched on startup or while disabled.
 import { byLanguage, t, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
-import type { ModuleDescriptor } from "../../core/module-host";
+import { defineModule } from "../../core/module-host";
 
-export const taskWorkspace: ModuleDescriptor = {
+export const taskWorkspace = defineModule({
   id: "task-workspace",
   feature: moduleFeature("task-workspace"),
   title: () => t("sidebar.module_task_workspace"),
@@ -24,4 +24,4 @@ export const taskWorkspace: ModuleDescriptor = {
   i18nNamespaces: ["task-workspace"],
   locales: byLanguage(import.meta.glob<CatalogModule>("../../i18n/locales/*/_meta.json", { query: "?catalog=module-task-workspace" })),
   load: () => import("./code").then((m) => m.code),
-};
+});

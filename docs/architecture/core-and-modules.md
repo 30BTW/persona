@@ -1089,6 +1089,16 @@ feature to a core-only install without changing Core code, write an extension in
    module is absent; test both.
 5. Run the archguard tests, the tagged builds and `scripts/test/test_module_schema.py`.
 
+### Removing or moving a module
+
+Before deleting a module or moving its server half to an installed extension, treat its id and flag as a contract every client depends on and complete these checks in the same change:
+
+1. **List what users can do on each client** (Web, iOS, Android, HarmonyOS; desktop when it carries the surface) and where each capability goes after the removal: a replacement entry, an extension-install flow, or the Core read-only archive. Routes, sidebar items, Settings rows, chat slots, card kinds, deep links and pushes are user-visible surfaces; deleting the module files alone leaves clients asking for an id nobody provides.
+2. **Check every client flag still has a sender.** `python3 scripts/test/test_module_flags.py` scans the Web manifest and its `moduleOn`/`moduleFeature` calls, the Android `HubModule` enum, HarmonyOS `HubModules.ts`, and Apple descriptors and `module.<id>` literals against `module.json` manifests, `server/internal/modules/all` registrations, `modapi.ExtensionModules`/`ExtensionAliases`/`ClientModules`, and host projections such as Health's claim authority. Removing a server registration must make it fail with the flag and every client location. A dependency kept only for older servers may stay only as an entry in `scripts/ci/module_flag_allowlist.json` with its reason and earliest removable release; stale entries (a sender exists again, or no client references the flag) fail, so the list only shrinks.
+3. **Let the Web manifest own the id type.** `moduleOn` accepts only ids derived from `web/src/modules/index.ts` (including `standalone.ts`); deleting a descriptor makes every static call still naming it fail `npm run typecheck`. Ids parsed from stored or runtime data (placement ids, slot owners) use `moduleOnRuntimeId`; never cast them to the id union.
+4. **Walk the main operations with a real marketplace package** when the feature moves to an extension: install the official signed package on a clean hub, verify the flag, routes, stored data and writes end to end, then verify the built-in-to-extension handoff and that existing data stays readable.
+5. **Prove any read-only replacement.** When an old entry becomes a read-only archive (as Health did), the change must include a test showing the new entry or extension completes the same write action the old entry provided; a read-only archive with no such proof is a regression, not a migration.
+
 ## Clients
 
 Each client documents its side in its own platform doc; these are pointers only. Across both Core and feature

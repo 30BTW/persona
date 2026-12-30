@@ -6,9 +6,9 @@
 // module flags without it, and can be hidden in this browser from its integration detail.
 import { byLanguage, t, type CatalogModule } from "../../i18n";
 import { moduleFeature } from "../../core/module-flags";
-import type { ModuleDescriptor } from "../../core/module-host";
+import { defineModule } from "../../core/module-host";
 
-export const executionPools: ModuleDescriptor = {
+export const executionPools = defineModule({
   id: "execution-pools",
   feature: moduleFeature("execution-pools"),
   title: () => t("settings-features.module_execution_pools"),
@@ -41,4 +41,4 @@ export const executionPools: ModuleDescriptor = {
   i18nNamespaces: ["execution-pools"],
   locales: byLanguage(import.meta.glob<CatalogModule>("../../i18n/locales/*/_meta.json", { query: "?catalog=module-execution-pools" })),
   load: () => import("./code").then((m) => m.code),
-};
+});

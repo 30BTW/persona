@@ -7,7 +7,7 @@ import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // the feature modules (the health page is one: docs/web/web.md "Modules")
-import { MODULES } from "../modules";
+import { moduleListed } from "../modules";
 // jsdom has no matchMedia (the sidebar's modules read it when they load) and no ResizeObserver (its highlight)
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -194,7 +194,7 @@ describe("the focus across a fold (web usability audit item 23)", () => {
 
 describe("localized page names in the drawer and desktop sidebar (#3579)", { timeout: 30_000 }, () => {
 // the health module, when this run has it (the core-only lane, #13932, runs with no module)
-  const HEALTH = MODULES.some((m) => m.id === "health");
+  const HEALTH = moduleListed("health");
   // without it the same pages less Health
   const withHealth = <T,>(xs: readonly T[]) => (HEALTH ? [...xs] : xs.filter((_, i) => i !== 2));
   const locales = [

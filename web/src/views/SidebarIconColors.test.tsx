@@ -20,7 +20,7 @@ vi.mock("../lib/extension-slots", async (original) => ({
   ...(await original<typeof import("../lib/extension-slots")>()),
   useExtensionSlot: (placement: string) => (placement === "nav_page" ? PLACES : []),
 }));
-import { MODULES } from "../modules";
+import { moduleListed } from "../modules";
 import { setSidebarCollapsed } from "../lib/layout";
 import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
 import { setPageShown } from "../lib/sidebar-pages";
@@ -29,7 +29,7 @@ import { reset } from "../lib/store";
 import { optInModules } from "../test/opt-in-modules";
 import { NavGrid, Sidebar, SidebarRail, useNavPages } from "./shell/navigation/Sidebar";
 // the health module, when this run has it (the core-only lane, #13932, runs with no module)
-const HEALTH = MODULES.some((m) => m.id === "health");
+const HEALTH = moduleListed("health");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

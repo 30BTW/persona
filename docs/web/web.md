@@ -3372,6 +3372,10 @@ leaves each file in its folder and opens the usual download card. CSV and TSV ke
 registers it. A descriptor the host refuses throws in development and tests, so it cannot land; in a production build
 it is logged and that module is left out (absent), so one bad module does not stop the app from starting. It is the only place module ids appear outside their own directories. `App.tsx` imports it first, so the
 modules are registered before any address is routed. Importing the list loads no module's code and none of its strings.
+The descriptors keep their literal `id` types, so `core/module-host.ts` derives the `ModuleId` union from the list with
+a type-only import (erased from the runtime graph and the first screen): `moduleOn` accepts only those ids, and
+removing a module makes every static call still naming it a type error. An id read from stored or runtime data (layout
+placement ids, execution-pools slot owners) goes through `moduleOnRuntimeId`, never a cast.
 
 **When a module is there.** A module is *on* when the hub serves it and this browser has not switched it off. The hub
 flag rule uses the names agreed on #13844 (`MODULES_FEATURE` and `moduleFeature` in `module-host.ts`). A module's
@@ -3464,7 +3468,8 @@ A core-only Web build has no browser visibility controls for modules.
 `persona-modules/boundary` rule resolves every relative import, export and `import()` (a template literal by its static
 start, refused when it could still reach `src/modules`) to where it lands. Together they keep files outside `src/modules` from importing a
 module's files (the list is the way in; tests may reach a module's files to test them), keep `src/core` from importing
-even the list, and keep a module from importing the list (`../`, `../../modules`, …) or another module its `module.ts` does not name in
+the list as a value (the host may `import type` it to derive the `ModuleId` union; the import is erased and loads no
+module code), and keep a module from importing the list (`../`, `../../modules`, …) or another module its `module.ts` does not name in
 `needs`. `web/src/core/module-boundary.lint.test.ts` holds the cases. Disables of
 those rules are counted by `scripts/ci/web_module_boundary_ratchet.py` (`scripts/ci/guards.sh`); the baseline,
 `scripts/ci/web_module_boundary_baseline.json`, started empty and can only shrink. `web/src/modules/module-names.test.ts`

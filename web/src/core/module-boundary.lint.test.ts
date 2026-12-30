@@ -62,6 +62,14 @@ describe("the module boundary", () => {
     expect(await problems("src/core/Example.ts", "export const f = (x: string) => import(`../lib/${x}`);")).toBe(0);
   });
 
+  it("lets only the module host read the list for types, never as a value", async () => {
+    const typeImport = 'import type { MODULES } from "../modules/index";\nexport type ModuleId = (typeof MODULES)[number]["id"];';
+    expect(await problems("src/core/module-host.ts", typeImport)).toBe(0);
+    expect(await problems("src/core/module-host.ts", 'export type ModuleId = import("../modules/index").MODULES[number]["id"];')).toBe(0);
+    expect(await problems("src/core/Example.ts", typeImport)).toBeGreaterThan(0);
+    expect(await problems("src/core/module-host.ts", 'import { MODULES } from "../modules/index";')).toBeGreaterThan(0);
+  });
+
   it("lets the rest of the app import the list, never a module's files", async () => {
     expect(await problems("src/App.tsx", 'import "./modules";')).toBe(0);
     expect(await problems("src/views/Example.ts", 'import "../modules/index";')).toBe(0);
@@ -82,6 +90,8 @@ describe("the Web shell boundary", () => {
     for (const code of [
       'import type { ModuleDescriptor, ShellLivePlace } from "../../core/module-host";',
       'import { moduleOn, useModuleStates } from "../../core/module-host";',
+      'import { moduleOnRuntimeId } from "../../core/module-host";',
+      'import { defineModule } from "../../core/module-host";',
       'import { useChatStageHost } from "../../core/ui-contracts";',
       'createPortal(<VoiceStage className="wide" />, host);',
       'createRoot(pip.document.body);',

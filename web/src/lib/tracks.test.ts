@@ -18,7 +18,7 @@ import { api, ApiError } from "./api";
 import { optInModules } from "../test/opt-in-modules";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
 import { readScopedExtensionTrust, setScopedExtensionTrust } from "./scoped-extension-trust";
-import { MODULES } from "../modules";
+import { moduleListed } from "../modules";
 import { sidebarActiveKey } from "./persona-nav";
 import { href, parse } from "./router";
 import {
@@ -44,7 +44,7 @@ import {
   type Track,
 } from "./tracks";
 // the health module, when this run has it (the core-only lane, #13932, runs with no module)
-const HEALTH = MODULES.some((m) => m.id === "health");
+const HEALTH = moduleListed("health");
 
 const track = (slug: string, over: Partial<Track> = {}): Track => ({
   slug,

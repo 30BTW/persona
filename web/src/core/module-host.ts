@@ -52,6 +52,10 @@ import type { Interaction, Item, Session } from "../lib/types";
 import type { TaskDetailsResponse, TaskSummary } from "../features/tasks/types";
 import { moduleSwitchedOff, subscribeModuleSwitches } from "./module-switch";
 import { readHubModules, rememberHubModules } from "./module-hub-storage";
+// The manifest is read for its types only: `import type` is erased, so the host pulls none of the module descriptors
+// (and their code) into its runtime graph or the first screen. The ESLint boundary allows this one type-only list
+// import; a value import of the list from core stays refused. The type is what moduleOn's ids are checked against.
+import type { MODULES } from "../modules/index";
 
 import { MODULES_FEATURE } from "./module-flags";
 
@@ -481,9 +485,10 @@ export interface ModuleCode {
 }
 
 /** A module's static descriptor: small, imported at start by the module list, naming what it contributes. */
-export interface ModuleDescriptor {
-  /** Lower-case, hyphenated (#13430 section 2): the directory under src/modules. */
-  id: string;
+export interface ModuleDescriptor<Id extends string = string> {
+  /** Lower-case, hyphenated (#13430 section 2): the directory under src/modules. The generic keeps the literal id
+   *  for the manifest's ModuleId derivation; plain uses default to string. */
+  id: Id;
   /** The hub feature flag that says the hub serves it, `moduleFeature(id)` (`module.<id>`); none for a module that
    *  does not depend on the hub. Off only on a hub that publishes module flags (MODULES_FEATURE) without this one. */
   feature?: string;
@@ -549,6 +554,15 @@ export interface ModuleDescriptor {
   locales?: CatalogLoaders;
   /** Its code: a dynamic import(), so it is its own chunk. */
   load: () => Promise<ModuleCode>;
+}
+
+/**
+ * Define a module descriptor while preserving its literal `id` in the type: the returned type is the full
+ * `ModuleDescriptor<Id>` (so optional fields stay visible on the manifest's union) and the manifest derives
+ * `ModuleId` from the ids without a hand-written second list. The identity function adds no runtime behaviour.
+ */
+export function defineModule<const Id extends string>(descriptor: ModuleDescriptor<Id>): ModuleDescriptor<Id> {
+  return descriptor;
 }
 
 /** Whether a module is there now: "on", or "off" (switched off here, or a hub that publishes module flags lacks its
@@ -749,10 +763,30 @@ export function moduleState(d: ModuleDescriptor, s: HubState = hubState(), manag
   return hubServes(d.feature, s, manager, d.defaultOff === true) ? "on" : "off";
 }
 
-export const moduleOn = (id: string, s?: HubState, manager?: string) => {
+/**
+ * The ids of the modules the Web build's manifest (`src/modules/index.ts`, including `standalone.ts`) registers.
+ * Derived from the descriptors' literal `id` fields rather than a second list: deleting a module from the manifest
+ * removes its id here, so a call still naming it fails type check instead of silently answering "off" for a module
+ * that no longer exists.
+ */
+export type ModuleId = (typeof MODULES)[number]["id"];
+
+/**
+ * Whether the registered module with `id` is on. The id is checked against the build's manifest: code that names a
+ * module the manifest no longer lists does not compile. For an id read from stored or runtime data (layout placement
+ * ids, pool slot owners), use {@link moduleOnRuntimeId}; never cast such a value to {@link ModuleId}.
+ */
+export const moduleOn = (id: ModuleId, s?: HubState, manager?: string): boolean => moduleOnRuntimeId(id, s, manager);
+
+/**
+ * `moduleOn` for ids that come from runtime or stored data rather than a literal in this build (the layout workbench's
+ * `module/<id>/…` placement ids, execution-pools slot owners). An unknown id is off, as before; the manifest-typed
+ * `moduleOn` remains the API for code that can name its module statically.
+ */
+export function moduleOnRuntimeId(id: string, s?: HubState, manager?: string): boolean {
   const d = registry.get(id);
   return d !== undefined && moduleState(d, s, manager) === "on";
-};
+}
 
 /** The enabled modules, for code outside React. */
 export function enabledModules(s?: HubState): ModuleDescriptor[] {

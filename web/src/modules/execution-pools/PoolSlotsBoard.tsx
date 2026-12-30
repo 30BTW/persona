@@ -1,7 +1,7 @@
 // Collapsible "Where pools are used" board for the execution-pools module: renders every registered binding slot and
 // lazy component panel as settings-style cards grouped by `PoolSlotGroup`, persisting folding state per browser.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { moduleOn, useModuleStates } from "../../core/module-host";
+import { moduleOnRuntimeId, useModuleStates } from "../../core/module-host";
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { cx } from "../../ui/atoms";
@@ -44,7 +44,7 @@ function writeFolding(f: Folding) {
   }
 }
 
-const present = (owner?: string) => !owner || moduleOn(owner);
+const present = (owner?: string) => !owner || moduleOnRuntimeId(owner);
 const EMPTY_PANEL_REFS: Record<string, readonly PoolSlotReference[] | undefined> = {};
 
 /** Registered slots and panels whose owner module is on, their ordered groups, and pool reference index. */
