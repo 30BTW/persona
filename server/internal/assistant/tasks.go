@@ -595,7 +595,7 @@ type tasksState struct {
 	overlapCache   map[string]planOverlapCache
 	overlapRefresh map[string]uint64
 	// admissionClaimsRecovered records that startup recovery has swept persisted stale admission-queue claims once.
-	admissionClaimsRecovered atomic.Bool
+	admissionClaimsRecovered taskapp.AdmissionRecovery
 }
 
 func newTasksState() tasksState {

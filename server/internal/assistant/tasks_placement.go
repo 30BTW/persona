@@ -923,7 +923,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if _, hasOp := params["op_id"]; !hasOp && t.TodoID != "" && t.startAttempt == nil {
 		if t.StartOpID == "" {
 			t.StartOpID = "op_" + randomHex(12)
-			if t.planID != "" {
+			if t.planID != "" && !t.ordinaryAdmissionClaim() {
 				pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 				if saveErr := s.patchPlanTask(pctx, t.planID, t.planIndex, func(pt *PlanTask) {
 					if pt.TodoID == t.TodoID && pt.StartOpID == "" {
@@ -1027,6 +1027,11 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		bindCtx := context.WithValue(carried.dispatch.Bind(budgetCtx), placementBindKey{}, p)
 		if req, ok := sharedelegation.ConsumeTaskDelegation(&shareDel, &s.humanSent.planGrants, t.planID, t.planIndex, t.TodoID, retry, t.reconnectReplay, s.supportsTodoCreationID(m)); ok {
 			bindCtx = devicewire.WithShareDelegation(bindCtx, req)
+		}
+		if t.ordinaryAdmissionClaim() && t.startAttempt == nil {
+			if err := s.recordAdmissionLaunch(ctx, t, m.ID); err != nil {
+				return &gatewayQueueStateError{cause: err}
+			}
 		}
 		if !t.usesPreparedWorkspace() {
 			if t.launchAttempted != nil {

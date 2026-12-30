@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -88,6 +89,11 @@ func installTestTrackKinds(s *Service) { s.trackKindsExt = testTrackKinds{} }
 // with a resourceDevs feeding crafted metrics. The admission cache is pinned so tests never depend on a setting read.
 func admissionHub(t *testing.T) (*Service, *fakeHub, *resourceDevs) {
 	t.Helper()
+	return admissionFixture(t, nil, []proto.Launcher{{Name: "work"}})
+}
+
+func admissionFixture(t *testing.T, st Store, launchers []proto.Launcher) (*Service, *fakeHub, *resourceDevs) {
+	t.Helper()
 	f := newFakeHub().withMachine()
 	f.devices = []Device{
 		{ID: "busy", Name: "Busy", Home: "/home/me", Online: true, Reachable: true},
@@ -97,8 +103,13 @@ func admissionHub(t *testing.T) (*Service, *fakeHub, *resourceDevs) {
 	// which is what makes a flexible reroute eligible.
 	f.sessions["busy"], f.sessions["idle"] = nil, nil
 	// The tasks name launcher "work": every machine must offer it for a reroute to be eligible (launcherOn).
-	f.launcherList = []proto.Launcher{{Name: "work"}}
-	s := newStorelessService(t, f)
+	f.launcherList = launchers
+	var s *Service
+	if st == nil {
+		s = newStorelessService(t, f)
+	} else {
+		s = newServiceOn(t, f, st)
+	}
 	d := &resourceDevs{fleetDevs: newFleetDevs(),
 		machines: map[string]*proto.Machine{}, samples: map[string]*proto.MetricSample{}, versions: map[string]*bool{}}
 	d.add("busy", "Busy")
@@ -2248,132 +2259,18 @@ func sendHandoffTest(t *testing.T, s *Service, f *fakeHub, self, origin, receivi
 // deterministically without Postgres while sharing todos, agents, decisions, and settings.
 type heldRestartStore struct {
 	*memStore
-	todoStore
-	mu        sync.Mutex
-	todos     map[string]db.TodoRow
-	agents    []db.TodoAgentRow
-	decisions []db.TodoDecisionRow
+	unusedTodoMethods
+	*platformtest.RestartTodos
+	mu    *sync.Mutex
+	todos map[string]db.TodoRow
 }
+
+type unusedTodoMethods struct{ todoStore }
 
 func newHeldRestartStore() *heldRestartStore {
-	return &heldRestartStore{
-		memStore: &memStore{}, todos: map[string]db.TodoRow{},
-	}
-}
-
-func (s *heldRestartStore) ListTodos(context.Context) ([]db.TodoRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]db.TodoRow, 0, len(s.todos))
-	for _, r := range s.todos {
-		out = append(out, r)
-	}
-	return out, nil
-}
-
-func (s *heldRestartStore) ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error) {
-	return nil, nil
-}
-
-func (s *heldRestartStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.agents), nil
-}
-
-func (s *heldRestartStore) ListTodoThreads(context.Context) (map[string]db.TodoThread, error) {
-	return map[string]db.TodoThread{}, nil
-}
-
-func (s *heldRestartStore) ListTodoSources(context.Context) (map[string]db.TodoSource, error) {
-	return map[string]db.TodoSource{}, nil
-}
-
-func (s *heldRestartStore) CreateTodo(_ context.Context, r db.TodoRow) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.todos[r.ID] = r
-	return nil
-}
-
-func (s *heldRestartStore) EditTodo(_ context.Context, id string, edit db.TodoEdit, updatedAt time.Time) (*db.TodoRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.todos[id]
-	if !ok {
-		return nil, nil
-	}
-	if edit.Title != nil {
-		r.Title = *edit.Title
-	}
-	if edit.DirectionID != nil {
-		r.DirectionID, r.DirectionStored = *edit.DirectionID, true
-	}
-	if edit.Notes != nil {
-		r.Notes = *edit.Notes
-	}
-	if edit.Done != nil {
-		if *edit.Done {
-			t := updatedAt
-			r.DoneAt = &t
-		} else {
-			r.DoneAt = nil
-		}
-	}
-	r.UpdatedAt = updatedAt
-	s.todos[id] = r
-	return &r, nil
-}
-
-func (s *heldRestartStore) DeleteTodo(_ context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.todos, id)
-	s.agents = slices.DeleteFunc(s.agents, func(a db.TodoAgentRow) bool { return a.TodoID == id })
-	return nil
-}
-
-func (s *heldRestartStore) LinkTodoAgentWithSource(_ context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, _ ...*db.TodoRun) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.agents = append(s.agents, db.TodoAgentRow{
-		TodoID: todoID, MachineID: machineID, SessionID: sessionID, LinkedAt: linkedAt, Title: title, Cwd: cwd, Agent: agent,
-		StartError: startError, Source: source, Via: via,
-	})
-	return nil, nil
-}
-
-func (s *heldRestartStore) UpdateTodoAgentSnapshot(_ context.Context, machineID, sessionID, title, startError string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.agents {
-		if s.agents[i].MachineID == machineID && s.agents[i].SessionID == sessionID {
-			if title != "" {
-				s.agents[i].Title = title
-			}
-			s.agents[i].StartError = startError
-		}
-	}
-	return nil
-}
-
-func (s *heldRestartStore) InsertTodoDecision(_ context.Context, r db.TodoDecisionRow) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.decisions = append(s.decisions, r)
-	return true, nil
-}
-
-func (s *heldRestartStore) ListTodoDecisions(_ context.Context, todoID string, _ bool) ([]db.TodoDecisionRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []db.TodoDecisionRow
-	for _, d := range s.decisions {
-		if d.TodoID == todoID {
-			out = append(out, d)
-		}
-	}
-	return out, nil
+	st := &heldRestartStore{memStore: &memStore{}, mu: new(sync.Mutex), todos: make(map[string]db.TodoRow)}
+	st.RestartTodos = platformtest.NewRestartTodos(st.mu, st.todos)
+	return st
 }
 
 // A to-do's pictures (#11084) use the existing image input ({id,mime,data}) and private media-read contract. The

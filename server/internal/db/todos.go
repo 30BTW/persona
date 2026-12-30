@@ -1192,20 +1192,40 @@ func (d *DB) FailTodoForPlanTask(ctx context.Context, id, startError string, at 
 		row, err = d.failTodoTx(ctx, tx, id, startError, at, &planTaskSettlement{planID: planID, index: index, attemptKey: attemptKey}, runs...)
 		return err
 	})
+	// A concurrent link won. Commit its queue cleanup before suppressing the failure.
+	if err == nil && row == nil {
+		return nil, ErrStartAttemptSuperseded
+	}
 	return row, err
+}
+
+type planClaimCheckKey struct{}
+
+type planClaimCheck struct {
+	matches func(json.RawMessage) bool
+	machine string
+	since   time.Time
+}
+
+// WithPlanClaimCheck adds a pure comparison against the locked plan task.
+// A retry can acquire a different queue claim within the same to-do run.
+func WithPlanClaimCheck(ctx context.Context, machine string, since time.Time, check func(json.RawMessage) bool) context.Context {
+	return context.WithValue(ctx, planClaimCheckKey{}, planClaimCheck{check, machine, since})
 }
 
 func checkPlanTaskSettlementTx(ctx context.Context, tx pgx.Tx, planID string, index int, todoID, attemptKey string, run *TodoRun) (bool, error) {
 	if planID == "" {
 		return false, nil
 	}
+	claim, _ := ctx.Value(planClaimCheckKey{}).(planClaimCheck)
+	check := claim.matches
 	var state string
 	var raw json.RawMessage
 	err := tx.QueryRow(ctx, `SELECT state, tasks->$2::integer FROM task_plans WHERE id = $1 FOR UPDATE`, planID, index).Scan(&state, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A missing plan supersedes only a keyed attempt (startAttemptSuperseded): an unkeyed start has no newer
 		// attempt that could settle its to-do, so its definite failure or its link must still land.
-		if attemptKey == "" {
+		if attemptKey == "" && check == nil {
 			return false, nil
 		}
 		return false, ErrStartAttemptSuperseded
@@ -1215,6 +1235,9 @@ func checkPlanTaskSettlementTx(ctx context.Context, tx pgx.Tx, planID string, in
 	}
 	if err := checkPlanTaskSettlementRaw(state, index, raw, todoID, attemptKey, run); err != nil {
 		return false, err
+	}
+	if check != nil && !check(raw) {
+		return false, ErrStartAttemptSuperseded
 	}
 	return true, nil
 }
@@ -1226,11 +1249,20 @@ func rebindPlanTaskRunTx(ctx context.Context, tx pgx.Tx, planID string, index in
 	if err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE task_plans
-		SET tasks = jsonb_set(tasks, ARRAY[$2::integer::text], (tasks->$2::integer) || jsonb_build_object('todo_run', $3::jsonb)),
-			updated_at = clock_timestamp()
-		WHERE id = $1 AND state = 'started' AND tasks->$2::integer->>'todo_id' = $4`,
-		planID, index, raw, todoID)
+	// Only the verified admission operation can retire its interruption markers.
+	var clear []string
+	if claim, ok := ctx.Value(planClaimCheckKey{}).(planClaimCheck); ok && claim.machine != "" {
+		clear = []string{"queue", "start_op_id", "dispatch_action_key", "error", "error_code", "error_args", "retry_with"}
+	}
+	tag, err := tx.Exec(ctx, `WITH updated AS (
+		SELECT id, jsonb_set(tasks, ARRAY[$2::integer::text],
+			((tasks->$2::integer) - COALESCE($5::text[], ARRAY[]::text[])) || jsonb_build_object('todo_run', $3::jsonb)) AS tasks
+		FROM task_plans WHERE id = $1 AND state = 'started' AND tasks->$2::integer->>'todo_id' = $4
+	)
+	UPDATE task_plans p SET tasks = updated.tasks,
+		has_queue = jsonb_path_exists(updated.tasks, '$[*].queue ? (@.type() == "object")'),
+		updated_at = clock_timestamp() FROM updated WHERE p.id = updated.id`,
+		planID, index, raw, todoID, clear)
 	if err != nil {
 		return err
 	}
@@ -1325,6 +1357,21 @@ func (d *DB) failTodoTx(ctx context.Context, tx pgx.Tx, id, startError string, a
 	if settlement != nil {
 		if _, err := checkPlanTaskSettlementTx(ctx, tx, settlement.planID, settlement.index, id, settlement.attemptKey, run); err != nil {
 			return nil, err
+		}
+		// The link transaction takes the same todo lock. A plan snapshot alone
+		// cannot distinguish a running launch from one awaiting its reply.
+		claim, _ := ctx.Value(planClaimCheckKey{}).(planClaimCheck)
+		if claim.machine != "" && edit.record.ExecutionState == "running" {
+			var linked bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM todo_agents
+				WHERE todo_id = $1 AND machine_id = $2 AND linked_at >= $3
+				AND released_at IS NULL AND dismissed_at IS NULL AND start_error = '')`,
+				id, claim.machine, claim.since.UTC().Truncate(time.Microsecond)).Scan(&linked); err != nil {
+				return nil, err
+			}
+			if linked {
+				return nil, rebindPlanTaskRunTx(ctx, tx, settlement.planID, settlement.index, id, edit.run())
+			}
 		}
 	}
 	if edit.completed() {

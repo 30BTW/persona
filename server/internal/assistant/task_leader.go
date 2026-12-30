@@ -78,9 +78,9 @@ func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string
 	} else {
 		mode.replacement = taskapp.NewReplacement(t.stopped)
 	}
-	if ls, ok := s.store().(planTaskSettlementStore); ok && t.planID != "" {
+	if ls, ok := s.store().(taskapp.PlanTaskSettlementStore); ok && t.planID != "" {
 		mode.storeLink = func(now time.Time) ([]string, error) {
-			return ls.LinkTodoAgentForPlanTask(ctx, t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone, now, t.planID, t.planIndex, t.startAttempt.KeyString(), t.run)
+			return ls.LinkTodoAgentForPlanTask(t.guardAdmission(ctx, !allowDone), t.TodoID, mid, sid, t.Title, t.Cwd, t.startedAgent, "", source, via, allowDone, now, t.planID, t.planIndex, t.startAttempt.KeyString(), t.run)
 		}
 	} else if t.planID != "" {
 		mode.beforeWrite = func() error {

@@ -550,7 +550,13 @@ func (d *DB) linkTodoRunTx(ctx context.Context, tx pgx.Tx, id, startError string
 	if creation && expected == nil && (edit.row.Legacy.ReopenedAt != nil || edit.record.RunEpoch > 1) {
 		return nil, ErrTodoRunChanged
 	}
-	if !edit.completed() && startError == "" {
+	// A legacy cancellation can restore an idle execution axis. A late
+	// session may attach for retirement but must not start another round.
+	cancelled, err := edit.row.cancelledFailedStart()
+	if err != nil {
+		return nil, err
+	}
+	if !edit.completed() && !cancelled && startError == "" {
 		var change TodoStateRecord
 		var recovered bool
 		legacy := edit.row.Legacy
@@ -560,17 +566,11 @@ func (d *DB) linkTodoRunTx(ctx context.Context, tx pgx.Tx, id, startError string
 			change.ExecutionState = "running"
 		case "start_failed":
 			if recoverStartFailed {
-				cancelled, err := edit.row.cancelledFailedStart()
-				if err != nil {
-					return nil, err
-				}
-				if !cancelled {
-					recovered = true
-					change.ExecutionState = "running"
-					cleared := TodoRow{SomedayUntil: legacy.SomedayUntil, SeenAt: legacy.SeenAt, ReopenedAt: legacy.ReopenedAt, AutoSeenUndone: legacy.AutoSeenUndone}
-					cleared.ClearStartFailure(linkedAt)
-					legacy = legacyTodo(&cleared)
-				}
+				recovered = true
+				change.ExecutionState = "running"
+				cleared := TodoRow{SomedayUntil: legacy.SomedayUntil, SeenAt: legacy.SeenAt, ReopenedAt: legacy.ReopenedAt, AutoSeenUndone: legacy.AutoSeenUndone}
+				cleared.ClearStartFailure(linkedAt)
+				legacy = legacyTodo(&cleared)
 			}
 		}
 		putOff := handedOver && legacy.SomedayUntil != nil
