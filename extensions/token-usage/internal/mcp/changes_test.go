@@ -25,8 +25,12 @@ func TestUsageChangesDiscovery(t *testing.T) {
 		}
 		schema := tool["inputSchema"].(map[string]any)
 		props := schema["properties"].(map[string]any)
-		if schema["additionalProperties"] != false || !reflect.DeepEqual(schema["required"], []any{"dim"}) || len(props) != 7 {
+		if schema["additionalProperties"] != false || !reflect.DeepEqual(schema["required"], []any{"dim"}) || len(props) != 8 {
 			t.Fatalf("incorrect scope: %v", schema)
+		}
+		end := props["end_date"].(map[string]any)
+		if end["type"] != "string" || end["format"] != "date" {
+			t.Errorf("end_date: %v", end)
 		}
 		for key, want := range map[string][]string{
 			"metric": {"tokens", "in", "out", "cache_write", "cache_read", "req"},
@@ -88,6 +92,67 @@ func TestUsageChangesThroughServeWithHistoricalHourlyData(t *testing.T) {
 	}
 }
 
+func TestUsageChangesOnPeakDate(t *testing.T) {
+	st := store.Open("")
+	start := time.Date(2026, time.November, 10, 0, 0, 0, 0, loc)
+	if _, err := st.Merge("desk", []store.Bucket{
+		{Minute: start.Add(-time.Hour).Unix(), Model: "alpha", Input: 800, Requests: 3},
+		{Minute: start.Add(-time.Minute).Unix(), Model: "beta", Input: 50, Requests: 2},
+		{Minute: start.Unix(), Model: "alpha", Input: 800, Requests: 4},
+		{Minute: start.Add(24*time.Hour - time.Minute).Unix(), Model: "beta", Input: 50, CacheRead: 400, Requests: 10},
+		{Minute: start.AddDate(0, 0, 1).Unix(), Model: "alpha", Input: 900, Requests: 7},
+	}, loc); err != nil {
+		t.Fatal(err)
+	}
+	peak := usageReply(t, st, `{"name":"usage_top","arguments":{"range":"7d","dim":"day","n":1}}`)
+	date := peak["top"].([]any)[0].(map[string]any)["name"].(string)
+	if date != "2026-11-10" {
+		t.Fatal(peak)
+	}
+	const startQuery = `{"name":"usage_changes","arguments":{"days":1,"end_date":"`
+	got := usageReply(t, st, startQuery+date+`","dim":"model"}}`)
+	prev, recent := got["previous"].(map[string]any), got["recent"].(map[string]any)
+	if prev["end_date"] != "2026-11-09" || recent["end_date"] != date || recent["recorded_days"] != 1.0 ||
+		recent["total"].(map[string]any)["token_count"] != 1250.0 || got["delta"].(map[string]any)["token_count"] != 400.0 {
+		t.Fatalf("wrong periods or totals: %v", got)
+	}
+	rows := got["increases"].(map[string]any)["top"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["name"] != "beta" || rows[0].(map[string]any)["metric_delta"] != 400.0 {
+		t.Fatalf("wrong contributor: %v", rows)
+	}
+	requests := usageReply(t, st, startQuery+date+`","dim":"machine","model":"beta","metric":"req"}}`)
+	row := requests["increases"].(map[string]any)["top"].([]any)[0].(map[string]any)
+	if row["name"] != "desk" || row["metric_delta"] != 8.0 {
+		t.Fatalf("wrong filtered request change: %v", row)
+	}
+}
+
+func TestUsageChangesHistoricalWindow(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Just before local midnight on a 25-hour Sunday. It is already Monday in UTC.
+	now := time.Date(2026, time.November, 2, 4, 59, 0, 0, time.UTC)
+	reads := 0
+	s := server{loc: zone, st: store.Open(""), now: func() time.Time { reads++; return now }}
+	result, err := s.run("usage_changes", json.RawMessage(`{"dim":"model","days":2,"end_date":"2026-03-08"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := result.(usage.ChangeReport)
+	if reads != 1 || r.Previous.StartDate != "2026-03-05" || r.Previous.EndDate != "2026-03-06" ||
+		r.Recent.StartDate != "2026-03-07" || r.Recent.EndDate != "2026-03-08" || r.Recent.RecordedDays != 0 {
+		t.Fatalf("wrong window across spring forward: %+v, clock reads %d", r, reads)
+	}
+	s.st = nil // Invalid dates must fail before reading history.
+	for _, date := range []string{"2026-11-01", "2026-11-02", "2026-02-29", "2026-1-01", ""} {
+		if _, err := s.run("usage_changes", json.RawMessage(`{"dim":"model","end_date":"`+date+`"}`)); err == nil {
+			t.Errorf("accepted end_date %q", date)
+		}
+	}
+}
+
 func TestUsageChangesRejectsInvalidScopeBeforeTakingASnapshot(t *testing.T) {
 	s := server{now: func() time.Time { t.Fatal("invalid argument reached the clock"); return nowAt() }}
 	for _, args := range []string{
@@ -98,6 +163,7 @@ func TestUsageChangesRejectsInvalidScopeBeforeTakingASnapshot(t *testing.T) {
 		`{"dim":"model","launcher":"  "}`, `{"dim":"launcher","model":""}`,
 		`{"dim":"machine","machine":"a\n"}`, `{"dim":"machine","machine":30}`,
 		`{"dim":"machine","Machine":"a"}`, `{"dim":"model","range":"today"}`,
+		`{"dim":"model","end_date":null}`, `{"dim":"model","end_date":12}`,
 	} {
 		if _, err := s.run("usage_changes", json.RawMessage(args)); err == nil {
 			t.Errorf("unexpected success: %s", args)

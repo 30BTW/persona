@@ -37,6 +37,20 @@ type usageSelection struct {
 	Filter map[string]*string `json:"filter"`
 }
 
+func reportingDate(raw string, loc *time.Location) (time.Time, error) {
+	date, err := time.Parse(time.DateOnly, raw)
+	if err != nil || date.Year() < 1 {
+		return time.Time{}, errors.New("provide a valid date in YYYY-MM-DD format")
+	}
+	// Local midnight can be missing. Even noon can normalize to a different
+	// date when a time zone skips a whole calendar day.
+	day := time.Date(date.Year(), date.Month(), date.Day(), 12, 0, 0, 0, loc)
+	if day.Format(time.DateOnly) != raw {
+		return time.Time{}, errors.New("date does not exist in the reporting time zone")
+	}
+	return day, nil
+}
+
 // readUsage takes one clock reading so a rollover cannot change the end date
 // between choosing the reporting window and reading the snapshot.
 func (s *server) readUsage(q usageSelection) (usage.Range, error) {
@@ -71,19 +85,14 @@ func (s *server) readUsage(q usageSelection) (usage.Range, error) {
 		if q.Date == nil {
 			return usage.Range{}, fmt.Errorf("range=date requires a date in YYYY-MM-DD format")
 		}
-		date, err := time.Parse(time.DateOnly, *q.Date)
-		if err != nil || date.Year() < 1 {
-			return usage.Range{}, fmt.Errorf("provide a valid date in YYYY-MM-DD format")
+		date, err := reportingDate(*q.Date, s.loc)
+		if err != nil {
+			return usage.Range{}, err
 		}
 		if *q.Date > end.Format(time.DateOnly) {
 			return usage.Range{}, fmt.Errorf("date cannot be in the future in the reporting time zone")
 		}
-		// Local midnight can be missing. Even noon can normalize to a different
-		// date when a time zone skips a whole calendar day.
-		end = time.Date(date.Year(), date.Month(), date.Day(), 12, 0, 0, 0, s.loc)
-		if end.Format(time.DateOnly) != *q.Date {
-			return usage.Range{}, fmt.Errorf("date does not exist in the reporting time zone")
-		}
+		end = date
 		days = 1
 	case yesterday:
 		// Yesterday can be 23 or 25 hours long. Anchor the local date at noon.

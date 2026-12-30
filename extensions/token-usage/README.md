@@ -148,6 +148,12 @@ The Assistant calls `usage_changes` with `{"dim":"model"}`. It compares yesterda
 before it with the preceding seven calendar dates in the reporting time zone. Today is still in progress,
 so its records are excluded. Both inclusive ranges appear in the answer.
 
+For “Which model accounted for the spike on November 10?”, use the date from
+the day ranking. For example, `{"dim":"model","days":1,"end_date":"2026-11-10"}`
+compares November 10 with November 9. The model with the largest total can have
+no increase at all. The optional `end_date` is the last date of the recent
+period and must be before today in the reporting time zone.
+
 - Choose `model`, `machine` or `launcher` for `dim`. Set `days` to 1–90 for each period.
 - The default metric is `tokens`. To investigate a specific component, choose `in`, `out`,
   `cache_read`, `cache_write` or `req`. Requests count separately from tokens.

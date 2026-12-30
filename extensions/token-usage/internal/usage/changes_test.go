@@ -25,6 +25,26 @@ func compareFixture(t *testing.T, st *store.State, q ChangeQuery) ChangeReport {
 	return got
 }
 
+func TestCompareThroughLastDayBeforeSkippedDate(t *testing.T) {
+	zone, err := time.LoadLocation("Pacific/Apia")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// December 30 did not exist here. Adding a local day to the 29th
+	// would give the wrong exclusive boundary for the stored date labels.
+	now := time.Date(2011, time.December, 31, 1, 0, 0, 0, zone)
+	q := ChangeQuery{Days: 1, Dim: "model", Metric: "tokens", N: 1,
+		Through: time.Date(2011, time.December, 29, 12, 0, 0, 0, zone)}
+	r, err := Compare(&store.State{}, now, zone, q)
+	if err != nil || r.Previous.EndDate != "2011-12-28" || r.Recent.EndDate != "2011-12-29" {
+		t.Fatalf("wrong calendar dates: %+v, %v", r, err)
+	}
+	q.Through = now
+	if _, err := Compare(&store.State{}, now, zone, q); err == nil {
+		t.Fatal("accepted a partial day")
+	}
+}
+
 func TestCompareRetainsBothSidesOfAnOffsettingChange(t *testing.T) {
 	st := &store.State{Days: []store.Day{
 		comparisonDay("2026-11-11", "a",

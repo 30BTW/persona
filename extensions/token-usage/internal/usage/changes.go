@@ -23,10 +23,11 @@ const (
 
 // ChangeQuery compares complete reporting dates.
 type ChangeQuery struct {
-	Days   int    `json:"days"`
-	Dim    string `json:"dim"`
-	Metric string `json:"metric"`
-	N      int    `json:"n"`
+	Days    int       `json:"days"`
+	Dim     string    `json:"dim"`
+	Metric  string    `json:"metric"`
+	N       int       `json:"n"`
+	Through time.Time `json:"-"` // Inclusive reporting date. Zero ends the comparison yesterday.
 	ExactFilter
 }
 
@@ -57,6 +58,14 @@ func (q ChangeQuery) Validate() error {
 		return errors.New("n must be between 1 and 20")
 	}
 	return q.ExactFilter.Validate()
+}
+
+// ValidateEnd checks the local date, even if today's records are still empty.
+func (q ChangeQuery) ValidateEnd(now time.Time, loc *time.Location) error {
+	if !q.Through.IsZero() && !dateOf(q.Through, loc).Before(dateOf(now, loc)) {
+		return errors.New("end_date must be before today in the reporting time zone")
+	}
+	return nil
 }
 
 func (q ExactFilter) Validate() error {
@@ -239,10 +248,10 @@ func (d *observationDate) observe(hourly bool) {
 	}
 }
 
-func changeDates(r *ChangeReport, today time.Time) map[string]*observationDate {
+func changeDates(r *ChangeReport, endExclusive time.Time) map[string]*observationDate {
 	dates := make(map[string]*observationDate, 2*r.Days)
 	for i, period := range []*ChangePeriod{&r.Previous, &r.Recent} {
-		start := today.AddDate(0, 0, (i-2)*r.Days)
+		start := endExclusive.AddDate(0, 0, (i-2)*r.Days)
 		period.StartDate = start.Format(time.DateOnly)
 		period.EndDate = start.AddDate(0, 0, r.Days-1).Format(time.DateOnly)
 		for j := 0; j < r.Days; j++ {
@@ -286,8 +295,16 @@ func Compare(st *store.State, now time.Time, loc *time.Location, q ChangeQuery) 
 	if err := q.Validate(); err != nil {
 		return ChangeReport{}, err
 	}
+	if err := q.ValidateEnd(now, loc); err != nil {
+		return ChangeReport{}, err
+	}
 	r := ChangeReport{ChangeQuery: q, TimeZone: loc.String()}
-	dates := changeDates(&r, dateOf(now, loc))
+	endExclusive := dateOf(now, loc)
+	if !q.Through.IsZero() {
+		// Advance the calendar label, not the local instant, even across a skipped date.
+		endExclusive = dateOf(q.Through, loc).AddDate(0, 0, 1)
+	}
+	dates := changeDates(&r, endExclusive)
 	groups := make(map[string]*pair)
 	for _, day := range st.Days {
 		date := dates[day.Date]
