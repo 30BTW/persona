@@ -1,8 +1,4 @@
 {
-  "Persona\/Views\/Chat\/ChatView.swift" : {
-    "animation" : 5,
-    "padding" : 1
-  },
   "Persona\/Views\/Chats\/AgentsSlotRows.swift" : {
     "padding" : 1
   },

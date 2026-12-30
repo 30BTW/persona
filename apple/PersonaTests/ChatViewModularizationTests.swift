@@ -16,6 +16,8 @@ struct ChatViewModularizationTests {
         "ChatHeaderBar.swift",
         "ChatNavigationLinks.swift",
         "ChatFooterStack.swift",
+        "ChatTranscriptScroll.swift",
+        "ChatWorkspacePanes.swift",
         "ChatModalPresenter.swift",
         "ChatLifecycleDriver.swift",
         "ChatChromeModifiers.swift",
@@ -41,7 +43,8 @@ struct ChatViewModularizationTests {
         #expect(chat.contains("let stage7 = applyChatSheetModals(stage6)"))
         #expect(chat.contains("let stage8 = applyChatModeConfirmAlert(stage7)"))
         #expect(chat.contains("return applyChatPageShell(stage9)"))
-        #expect(chat.contains("applyChatMessageSheets("))
+        let scroll = try Self.read("ChatTranscriptScroll.swift")
+        #expect(scroll.contains("applyChatMessageSheets("))
 
         let modals = try Self.read("ChatModalPresenter.swift")
         #expect(modals.contains("func applyChatSessionModals("))
@@ -163,5 +166,19 @@ struct ChatViewModularizationTests {
         #expect(footer.contains("private struct ChatAssistantTaskFooterView: View"))
         #expect(footer.contains("private struct ChatFooterPendingCardsView: View"))
         #expect(footer.contains("private struct ChatFooterComposerView: View"))
+    }
+
+    @Test func chatViewDelegatesTranscriptScrollAndWorkspacePanes() throws {
+        let scroll = try Self.read("ChatTranscriptScroll.swift")
+        let workspace = try Self.read("ChatWorkspacePanes.swift")
+        #expect(!workspace.contains("AnyView(") && !workspace.contains("-> AnyView"))
+        #expect(workspace.contains("func workspaceSplitPane() -> some View"))
+        #expect(workspace.contains("func gitWorkspacePane(inSplit: Bool = false) -> some View"))
+        #expect(workspace.contains("func fileWorkspacePane(inSplit: Bool = false) -> some View"))
+        #expect(workspace.contains("struct TerminalCover: View"))
+        #expect(scroll.contains("func chatRows("))
+        #expect(scroll.contains("func landEntry("))
+        #expect(scroll.contains("func handleScrollPhaseChange("))
+        #expect(scroll.contains("struct ChatSkeleton: View"))
     }
 }
