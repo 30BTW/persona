@@ -411,6 +411,14 @@ func (c *Client) Conversations(ctx context.Context, slug string) (string, []Conv
 	return out.MachineID, filtered, err
 }
 
+func scopedConversationsPath(slug string, limit int) string {
+	path := "/api/v1/assistant/tracks/" + url.PathEscape(slug) + "/conversations"
+	if limit > 0 {
+		path += "?limit=" + strconv.Itoa(limit)
+	}
+	return path
+}
+
 // SpaceConversations lists a space's open conversations, newest first, with how many it has before limit. A hub
 // without the scoped route (missingRoute) is asked through the older assistant listing, whose length is the total.
 func (c *Client) SpaceConversations(ctx context.Context, slug string, limit int) (string, int, []Conversation, error) {
@@ -419,11 +427,7 @@ func (c *Client) SpaceConversations(ctx context.Context, slug string, limit int)
 		Total         int            `json:"total"`
 		Conversations []Conversation `json:"conversations"`
 	}
-	path := "/api/v1/assistant/tracks/" + url.PathEscape(slug) + "/conversations"
-	if limit > 0 {
-		path += "?limit=" + strconv.Itoa(limit)
-	}
-	err := c.call(ctx, http.MethodGet, path, nil, &out)
+	err := c.call(ctx, http.MethodGet, scopedConversationsPath(slug, limit), nil, &out)
 	if !notASpace(err) && missingRoute(err) {
 		machine, list, err := c.Conversations(ctx, slug)
 		if err != nil {

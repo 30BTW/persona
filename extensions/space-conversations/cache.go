@@ -815,16 +815,16 @@ func (c *pageCache) setCountIfGenWithEpoch(slug string, total int, now time.Time
 	return true
 }
 
+func (c *pageCache) countFenceCurrentLocked(fence spaceReadFence) bool {
+	sig, tracked := c.trackState[fence.slug]
+	return fence.cacheable && fence.slug != "" && c.sessionEpoch == fence.epoch &&
+		c.countGen.current(fence.slug) == fence.countGen && tracked && sig == fence.sig
+}
+
 func (c *pageCache) setCountWithFence(fence spaceReadFence, total int, now time.Time) bool {
-	if !fence.cacheable || fence.slug == "" {
-		return false
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.sessionEpoch != fence.epoch || c.countGen.current(fence.slug) != fence.countGen {
-		return false
-	}
-	if sig, tracked := c.trackState[fence.slug]; !tracked || sig != fence.sig {
+	if !c.countFenceCurrentLocked(fence) {
 		return false
 	}
 	c.setCountLocked(fence.slug, total, now)

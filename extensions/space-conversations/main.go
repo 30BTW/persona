@@ -360,6 +360,8 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		return nil, err
 	}
 	switch r.Action {
+	case workspaceAction:
+		return a.openWorkspace(ctx, c, epoch, r)
 	case "home":
 		return &wire.ActionResult{Push: &wire.Push{UI: "home"}}, nil
 	case "new":
@@ -512,6 +514,9 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 				if !archived {
 					sel, toast = targetSlug, "空间已恢复"
 				}
+				if archived && r.Contribution == "space" && supportsPanel(r) {
+					return &wire.ActionResult{Push: &wire.Push{UI: "home", State: allValue}, Toast: toast}, nil
+				}
 				v, err := pageView(ctx, c, &a.cache, epoch, envOf(r), sel)
 				if err != nil {
 					return nil, err
@@ -588,6 +593,17 @@ func (a *App) handleEditPush(r *ext.UIRequest, explicitSlug string) (*wire.Actio
 func (a *App) handlePick(ctx context.Context, c *Client, epoch uint64, r *ext.UIRequest, sel string) (*wire.ActionResult, error) {
 	if sel == newValue {
 		return &wire.ActionResult{Push: &wire.Push{UI: "new"}}, nil
+	}
+	// The host pins the originating UI in the binding policy. Enter the same
+	// detail page after a selection as after creating or editing a space.
+	if supportsPanel(r) {
+		if validSlug(sel) && (r.Contribution == "home" || r.Contribution == "space" && sel != r.State) {
+			return pushPage("space", sel)
+		}
+		// Leaving the detail page also releases its hosted conversation.
+		if r.Contribution == "space" && sel == allValue {
+			return pushPage("home", allValue)
+		}
 	}
 	v, err := pageView(ctx, c, &a.cache, epoch, envOf(r), sel)
 	if err != nil {

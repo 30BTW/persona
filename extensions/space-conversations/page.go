@@ -66,11 +66,13 @@ var (
 // clock is the time relative times are written against; tests set it.
 var clock = time.Now
 
-// env is what a page needs from the request: the app's UI version (0: not said, the newest) and its time zone.
+// env is what a page needs from the request: the app's capabilities, language and time zone.
 type env struct {
-	ui  int
-	loc *time.Location
-	now time.Time
+	panel  bool
+	ui     int
+	locale string
+	loc    *time.Location
+	now    time.Time
 }
 
 func envOf(r *ext.UIRequest) env {
@@ -83,6 +85,8 @@ func envOf(r *ext.UIRequest) env {
 	e := env{loc: loc, now: clock()}
 	if r != nil {
 		e.ui = r.UIVersion
+		e.panel = r.Contribution == "space" && supportsPanel(r)
+		e.locale = r.Locale
 	}
 	return e
 }
@@ -362,6 +366,8 @@ func pageView(ctx context.Context, c *Client, cache *pageCache, epoch uint64, e 
 			}
 		}
 		launchers = fetchSelected(ctx, c, cache, epoch, selInfo, siblings, !selected.Archived)
+		e.panel = e.panel && selInfo.chatErr == nil && cache.workspaceCurrent(selFence) &&
+			uniqueWorkspace(tracks, sel, selected.Revision)
 	} else {
 		var batch []*spaceInfo
 		for i, t := range spaces {
@@ -508,6 +514,13 @@ func selectedSections(e env, info *spaceInfo, launchers TrackLaunchers, used int
 	slug := t.Slug
 	var sections []wire.Section
 	if !t.Archived {
+		if e.panel && ids.claim(workspaceAction) {
+			open := button(workspaceAction, workspaceMessagesFor(e.locale).open, map[string]string{
+				"slug": slug, "revision": strconv.FormatInt(t.Revision, 10),
+			})
+			sections = append(sections, wire.Section{Items: []wire.Component{open}})
+			used++
+		}
 		label := clipRunes(spaceTitle(t), startLabelMost)
 		startItems := []wire.Component{
 			{
