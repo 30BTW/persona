@@ -38,7 +38,7 @@ const (
 	ThumbTimeout   = 25 * time.Second // the hub waits 30
 	thumbCacheSize = 128
 	// Bump when processing changes so clients revalidate thumbnails drawn by an older node.
-	thumbProcessingVersion = "v2"
+	thumbProcessingVersion = "v3"
 )
 
 // thumbs keeps the last thumbnails drawn: a file list asks for the same ones each time it scrolls past them.
@@ -171,7 +171,7 @@ func svgThumb(path string, size int) (t *proto.FileThumb, err error) {
 	if err != nil {
 		return nil, err
 	}
-	icon, err := oksvg.ReadIconStream(bytes.NewReader(data), oksvg.IgnoreErrorMode)
+	icon, err := oksvg.ReadIconStream(bytes.NewReader(normalizeSVGSingleArgScale(data)), oksvg.IgnoreErrorMode)
 	if err != nil {
 		return nil, err
 	}
@@ -341,4 +341,450 @@ func resetToolBlock() {
 	tools.mu.Lock()
 	tools.blockedUntil = time.Time{}
 	tools.mu.Unlock()
+}
+
+// normalizeSVGSingleArgScale expands SVG single-argument scale(sx) transforms to scale(sx, sx)
+// before passing XML bytes to oksvg. Pinned oksvg v0.0.0-20221011165216-be6e8873101c passes
+// m1.Scale(sx, 0) for single-argument scale(), collapsing Y to zero instead of uniform scaling
+// required by SVG 1.1 / SVG 2.
+//
+// Only transform, gradientTransform, inline style transform declarations, and <style> rule
+// transform declarations are rewritten; comments, CDATA, processing instructions, DOCTYPE,
+// element text, and non-transform attributes are copied verbatim. Malformed XML degrades
+// gracefully without panicking and leaves unrecognized regions untouched.
+func normalizeSVGSingleArgScale(data []byte) []byte {
+	if !containsScaleFold(data) {
+		return data
+	}
+	var out []byte
+	copied := 0
+	replace := func(start, end int, rewritten string) {
+		if out == nil {
+			out = make([]byte, 0, len(data)+32)
+		}
+		out = append(out, data[copied:start]...)
+		out = append(out, rewritten...)
+		copied = end
+	}
+
+	inStyle := false
+	for i := 0; i < len(data); {
+		lt := bytes.IndexByte(data[i:], '<')
+		if lt < 0 {
+			if inStyle {
+				if rewritten, changed := normalizeCSSSingleArgScale(string(data[i:])); changed {
+					replace(i, len(data), rewritten)
+				}
+			}
+			break
+		}
+		if inStyle && lt > 0 {
+			if rewritten, changed := normalizeCSSSingleArgScale(string(data[i : i+lt])); changed {
+				replace(i, i+lt, rewritten)
+			}
+		}
+		i += lt
+		if i+1 >= len(data) {
+			break
+		}
+		switch {
+		case bytes.HasPrefix(data[i:], []byte("<!--")):
+			end := bytes.Index(data[i+4:], []byte("-->"))
+			if end < 0 {
+				i = len(data)
+				continue
+			}
+			i += 4 + end + 3
+		case bytes.HasPrefix(data[i:], []byte("<![CDATA[")):
+			end := bytes.Index(data[i+9:], []byte("]]>"))
+			if end < 0 {
+				i = len(data)
+				continue
+			}
+			i += 9 + end + 3
+		case data[i+1] == '?':
+			end := bytes.Index(data[i+2:], []byte("?>"))
+			if end < 0 {
+				i = len(data)
+				continue
+			}
+			i += 2 + end + 2
+		case data[i+1] == '!':
+			end := skipXMLDeclaration(data[i:])
+			if end < 0 {
+				i = len(data)
+				continue
+			}
+			i += end
+		case data[i+1] == '/':
+			end := bytes.IndexByte(data[i+2:], '>')
+			if end < 0 {
+				i = len(data)
+				continue
+			}
+			if inStyle && equalFoldASCII(xmlLocalName(bytes.TrimSpace(data[i+2:i+2+end])), "style") {
+				inStyle = false
+			}
+			i += 2 + end + 1
+		case isXMLNameStart(data[i+1]):
+			next, tagName, selfClosing := scanSVGStartTag(data, i, replace)
+			if !selfClosing && equalFoldASCII(xmlLocalName(tagName), "style") {
+				inStyle = true
+			}
+			i = next
+		default:
+			i++
+		}
+	}
+	if out == nil {
+		return data
+	}
+	return append(out, data[copied:]...)
+}
+
+func scanSVGStartTag(data []byte, start int, replace func(valStart, valEnd int, rewritten string)) (int, []byte, bool) {
+	i := start + 1
+	tagStart := i
+	for i < len(data) && !isXMLSpace(data[i]) && data[i] != '>' && data[i] != '/' {
+		i++
+	}
+	tagName := data[tagStart:i]
+	for i < len(data) {
+		for i < len(data) && isXMLSpace(data[i]) {
+			i++
+		}
+		if i >= len(data) {
+			return i, tagName, false
+		}
+		if data[i] == '>' {
+			return i + 1, tagName, false
+		}
+		if data[i] == '/' {
+			i++
+			if i < len(data) && data[i] == '>' {
+				return i + 1, tagName, true
+			}
+			continue
+		}
+		nameStart := i
+		for i < len(data) && !isXMLSpace(data[i]) && data[i] != '=' && data[i] != '>' && data[i] != '/' {
+			i++
+		}
+		name := data[nameStart:i]
+		if len(name) == 0 {
+			i++
+			continue
+		}
+		for i < len(data) && isXMLSpace(data[i]) {
+			i++
+		}
+		if i >= len(data) || data[i] != '=' {
+			continue
+		}
+		i++ // skip '='
+		for i < len(data) && isXMLSpace(data[i]) {
+			i++
+		}
+		if i >= len(data) {
+			return i, tagName, false
+		}
+		if data[i] == '"' || data[i] == '\'' {
+			quote := data[i]
+			i++
+			valStart := i
+			closeRel := bytes.IndexByte(data[i:], quote)
+			if closeRel < 0 {
+				return len(data), tagName, false
+			}
+			valEnd := i + closeRel
+			i = valEnd + 1
+			if equalFoldASCII(name, "transform") || equalFoldASCII(name, "gradienttransform") {
+				if rewritten, changed := normalizeTransformSingleArgScale(string(data[valStart:valEnd])); changed {
+					replace(valStart, valEnd, rewritten)
+				}
+			} else if equalFoldASCII(name, "style") {
+				if rewritten, changed := normalizeStyleSingleArgScale(string(data[valStart:valEnd])); changed {
+					replace(valStart, valEnd, rewritten)
+				}
+			}
+			continue
+		}
+		for i < len(data) && !isXMLSpace(data[i]) && data[i] != '>' && data[i] != '/' {
+			i++
+		}
+	}
+	return i, tagName, false
+}
+
+func skipXMLDeclaration(b []byte) int {
+	i := 2
+	subsetDepth := 0
+	var quote byte
+	for i < len(b) {
+		if quote != 0 {
+			if b[i] == quote {
+				quote = 0
+			}
+			i++
+			continue
+		}
+		if bytes.HasPrefix(b[i:], []byte("<!--")) {
+			end := bytes.Index(b[i+4:], []byte("-->"))
+			if end < 0 {
+				return -1
+			}
+			i += 4 + end + 3
+			continue
+		}
+		switch b[i] {
+		case '"', '\'':
+			quote = b[i]
+		case '[':
+			subsetDepth++
+		case ']':
+			if subsetDepth > 0 {
+				subsetDepth--
+			}
+		case '>':
+			if subsetDepth == 0 {
+				return i + 1
+			}
+		}
+		i++
+	}
+	return -1
+}
+
+func normalizeCSSSingleArgScale(css string) (string, bool) {
+	var b strings.Builder
+	copied := 0
+	changed := false
+	for i := 0; i < len(css); {
+		open := strings.IndexByte(css[i:], '{')
+		if open < 0 {
+			break
+		}
+		bodyStart := i + open + 1
+		close := strings.IndexByte(css[bodyStart:], '}')
+		if close < 0 {
+			break
+		}
+		bodyEnd := bodyStart + close
+		if rewritten, ok := normalizeStyleSingleArgScale(css[bodyStart:bodyEnd]); ok {
+			if !changed {
+				b.Grow(len(css) + 16)
+				changed = true
+			}
+			b.WriteString(css[copied:bodyStart])
+			b.WriteString(rewritten)
+			copied = bodyEnd
+		}
+		i = bodyEnd + 1
+	}
+	if !changed {
+		return css, false
+	}
+	b.WriteString(css[copied:])
+	return b.String(), true
+}
+
+func normalizeStyleSingleArgScale(v string) (string, bool) {
+	var b strings.Builder
+	copied := 0
+	changed := false
+	for start := 0; start < len(v); {
+		end := len(v)
+		if semi := strings.IndexByte(v[start:], ';'); semi >= 0 {
+			end = start + semi
+		}
+		decl := v[start:end]
+		if colon := strings.IndexByte(decl, ':'); colon >= 0 {
+			prop := strings.TrimSpace(decl[:colon])
+			if equalFoldASCIIString(prop, "transform") {
+				valStart := start + colon + 1
+				if rewritten, ok := normalizeTransformSingleArgScale(v[valStart:end]); ok {
+					if !changed {
+						b.Grow(len(v) + 16)
+						changed = true
+					}
+					b.WriteString(v[copied:valStart])
+					b.WriteString(rewritten)
+					copied = end
+				}
+			}
+		}
+		start = end + 1
+	}
+	if !changed {
+		return v, false
+	}
+	b.WriteString(v[copied:])
+	return b.String(), true
+}
+
+func normalizeTransformSingleArgScale(v string) (string, bool) {
+	var b strings.Builder
+	copied := 0
+	changed := false
+	for i := 0; i < len(v); {
+		if i+5 <= len(v) &&
+			(i == 0 || isTransformFuncDelimiter(v[i-1])) &&
+			equalFoldASCIIString(v[i:i+5], "scale") {
+			j := i + 5
+			for j < len(v) && isTransformSpace(v[j]) {
+				j++
+			}
+			if j < len(v) && v[j] == '(' {
+				openParen := j
+				closeRel := strings.IndexByte(v[openParen+1:], ')')
+				if closeRel >= 0 {
+					closeParen := openParen + 1 + closeRel
+					if num, ok := parseSingleSVGNumber(v[openParen+1 : closeParen]); ok {
+						norm := normalizeOKSVGNumber(num)
+						if !changed {
+							b.Grow(len(v) + 16)
+							changed = true
+						}
+						b.WriteString(v[copied : openParen+1])
+						b.WriteString(norm)
+						b.WriteString(", ")
+						b.WriteString(norm)
+						b.WriteByte(')')
+						copied = closeParen + 1
+					}
+					i = closeParen + 1
+					continue
+				}
+			}
+		}
+		i++
+	}
+	if !changed {
+		return v, false
+	}
+	b.WriteString(v[copied:])
+	return b.String(), true
+}
+
+// parseSingleSVGNumber returns the trimmed number token if s holds exactly one SVG number.
+func parseSingleSVGNumber(s string) (string, bool) {
+	start := 0
+	for start < len(s) && isTransformSpace(s[start]) {
+		start++
+	}
+	end := len(s)
+	for end > start && isTransformSpace(s[end-1]) {
+		end--
+	}
+	if start == end {
+		return "", false
+	}
+	num := s[start:end]
+	i := 0
+	if num[i] == '+' || num[i] == '-' {
+		i++
+	}
+	digitsBeforeDot := 0
+	for i < len(num) && num[i] >= '0' && num[i] <= '9' {
+		i++
+		digitsBeforeDot++
+	}
+	digitsAfterDot := 0
+	if i < len(num) && num[i] == '.' {
+		i++
+		for i < len(num) && num[i] >= '0' && num[i] <= '9' {
+			i++
+			digitsAfterDot++
+		}
+	}
+	if digitsBeforeDot == 0 && digitsAfterDot == 0 {
+		return "", false
+	}
+	if i < len(num) && (num[i] == 'e' || num[i] == 'E') {
+		i++
+		if i < len(num) && (num[i] == '+' || num[i] == '-') {
+			i++
+		}
+		expDigits := 0
+		for i < len(num) && num[i] >= '0' && num[i] <= '9' {
+			i++
+			expDigits++
+		}
+		if expDigits == 0 {
+			return "", false
+		}
+	}
+	if i != len(num) {
+		return "", false
+	}
+	return num, true
+}
+
+// normalizeOKSVGNumber rewrites valid SVG number syntax that pinned oksvg's GetPoints cannot
+// parse as one number (leading '+', uppercase 'E', and explicit 'e+' exponents).
+func normalizeOKSVGNumber(num string) string {
+	num = strings.TrimPrefix(num, "+")
+	num = strings.ReplaceAll(num, "E", "e")
+	num = strings.ReplaceAll(num, "e+", "e")
+	return num
+}
+
+func containsScaleFold(data []byte) bool {
+	for i := 0; i+5 <= len(data); i++ {
+		if (data[i]|0x20) == 's' &&
+			(data[i+1]|0x20) == 'c' &&
+			(data[i+2]|0x20) == 'a' &&
+			(data[i+3]|0x20) == 'l' &&
+			(data[i+4]|0x20) == 'e' {
+			return true
+		}
+	}
+	return false
+}
+
+func equalFoldASCII(b []byte, lower string) bool {
+	if len(b) != len(lower) {
+		return false
+	}
+	for i := range lower {
+		if (b[i] | 0x20) != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func equalFoldASCIIString(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := range lower {
+		if (s[i] | 0x20) != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func xmlLocalName(b []byte) []byte {
+	if i := bytes.LastIndexByte(b, ':'); i >= 0 {
+		return b[i+1:]
+	}
+	return b
+}
+
+func isXMLNameStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == ':' || b >= 0x80
+}
+
+func isXMLSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func isTransformFuncDelimiter(c byte) bool {
+	return isTransformSpace(c) || c == ',' || c == ')'
+}
+
+func isTransformSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'
 }
