@@ -215,6 +215,65 @@ func TestPackageChangeDrainWaitLogAndLimit(t *testing.T) {
 	}
 }
 
+func TestSupervisorWatchPackageAndProxyEvaluate(t *testing.T) {
+	var buf bytes.Buffer
+	logger := log.New(&buf, "", 0)
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	w := NewSupervisorWatch(WatchHooks{Now: func() time.Time { return now }, WaitLogEvery: time.Minute})
+	bin := Binary{Path: "/bin/agy"}
+	oldHash, newHash := "1bf1e21872fa0000", "15e4c12a173e9999"
+
+	// Same hash: no restart, not draining.
+	if r, d := w.Probe(logger, bin, bin, "p1", "p1", oldHash, oldHash, 2*time.Minute, func() bool { return true }, func() bool { return false }, nil, nil); r || d {
+		t.Fatalf("matching hash = (%v, %v), want (false, false)", r, d)
+	}
+
+	// Busy mismatch enters draining and emits first wait log; samePeer=false never advances drain.
+	if r, d := w.Probe(logger, bin, bin, "p1", "p1", oldHash, newHash, 2*time.Minute, func() bool { return false }, func() bool { return false }, nil, nil); r || d {
+		t.Fatalf("samePeer=false = (%v, %v), want (false, false)", r, d)
+	}
+	if r, d := w.Probe(logger, bin, bin, "p1", "p1", oldHash, newHash, 2*time.Minute, func() bool { return true }, func() bool { return false }, nil, nil); r || !d || !w.PackageDraining() {
+		t.Fatalf("first busy probe = (%v, %v, draining=%v), want (false, true, true)", r, d, w.PackageDraining())
+	}
+
+	// Idle wakeup via EvaluatePackage restarts immediately and logs drained duration.
+	now = now.Add(45 * time.Second)
+	if r, d := w.EvaluatePackage(logger, oldHash, newHash, 2*time.Minute, func() bool { return true }, func() bool { return true }, nil); !r || d || w.PackageDraining() {
+		t.Fatalf("idle wakeup = (%v, %v, draining=%v), want (true, false, false)", r, d, w.PackageDraining())
+	}
+	if !strings.Contains(buf.String(), "after draining 45s; restarting") {
+		t.Fatalf("missing drained restart log:\n%s", buf.String())
+	}
+
+	// Continuous busy reaching drainMax invokes suspendCalls and restarts.
+	buf.Reset()
+	var suspended bool
+	if r, d := w.Probe(logger, bin, bin, "p1", "p1", oldHash, newHash, 2*time.Minute, func() bool { return true }, func() bool { return false }, nil, func() { suspended = true }); r || !d {
+		t.Fatalf("second drain start = (%v, %v), want (false, true)", r, d)
+	}
+	now = now.Add(2 * time.Minute)
+	if r, d := w.Probe(logger, bin, bin, "p1", "p1", oldHash, newHash, 2*time.Minute, func() bool { return true }, func() bool { return false }, nil, func() { suspended = true }); !r || d || !suspended {
+		t.Fatalf("drain limit = (restart=%v, draining=%v, suspended=%v), want (true, false, true)", r, d, suspended)
+	}
+	if !strings.Contains(buf.String(), "drain limit (2m0s) reached after 2m0s") {
+		t.Fatalf("missing drain-limit log:\n%s", buf.String())
+	}
+
+	// Proxy change logs wait once while busy and restarts when idle.
+	buf.Reset()
+	for range 3 {
+		if r, _ := w.Probe(logger, bin, bin, "p1", "p2", oldHash, oldHash, 2*time.Minute, func() bool { return true }, func() bool { return false }, nil, nil); r {
+			t.Fatal("proxy change restarted while busy")
+		}
+	}
+	if n := strings.Count(buf.String(), "system proxy changed; restarting once"); n != 1 {
+		t.Fatalf("proxy wait log count = %d, want 1:\n%s", n, buf.String())
+	}
+	if r, _ := w.Probe(logger, bin, bin, "p1", "p2", oldHash, oldHash, 2*time.Minute, func() bool { return true }, func() bool { return true }, nil, nil); !r {
+		t.Fatal("proxy change did not restart when idle")
+	}
+}
+
 func TestChangeLogWaitNilSafe(t *testing.T) {
 	bin := Binary{Path: "/usr/local/bin/agy"}
 	var nilChange *Change

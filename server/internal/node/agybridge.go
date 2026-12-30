@@ -37,15 +37,12 @@ const (
 )
 
 var (
-	agyBridgeRestartMin   = time.Second
-	agyBridgeRestartMax   = time.Minute
-	agyBridgeProbeEvery   = 30 * time.Second
-	agyBridgeSteady       = 5 * time.Minute
-	agyBridgeStopWait     = 3 * time.Second
-	agyBridgeDrainMax     = 2 * time.Minute
-	agyBridgeWaitLogEvery = time.Minute
-	agyBridgeNow          = time.Now
-	agyBridgeOnProbe      func()
+	agyBridgeRestartMin = time.Second
+	agyBridgeRestartMax = time.Minute
+	agyBridgeProbeEvery = 30 * time.Second
+	agyBridgeSteady     = 5 * time.Minute
+	agyBridgeStopWait   = 3 * time.Second
+	agyBridgeDrainMax   = 2 * time.Minute
 )
 
 var agyInstanceSeq atomic.Uint64
@@ -56,6 +53,7 @@ type agyBridge struct {
 	lifecycleMu sync.Mutex
 	disabled    atomic.Bool // fixed at cancellation, before the parent can also end
 	pkgDraining atomic.Bool // true while an adopted companion with an outdated package is draining to restart
+	watchHooks  agy.WatchHooks
 	mu          sync.Mutex
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -573,17 +571,16 @@ func (rh *RuntimeHost) clearAgyCompanion(instance string) {
 // external agy runtime, a new agy, a new proxy, or a companion package this node no longer carries) or when the
 // bridge stops without a successor.
 func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanion, wake <-chan struct{}) (bool, error) {
-	instance := c.instance
-	dataDir := rh.dataDir
-	rh.agy().mu.Lock()
-	if rh.agy().instance != instance {
-		rh.agy().hello = companionHello{}
+	instance, dataDir, b := c.instance, rh.dataDir, rh.agy()
+	b.mu.Lock()
+	if b.instance != instance {
+		b.hello = companionHello{}
 	}
-	rh.agy().instance, rh.agy().pid, rh.agy().bin, rh.agy().expected = instance, c.pid(), c.binPath(), ""
-	stopHelloWait := rh.agy().hello.watch(ctx, rh, c.runner.Done())
-	rh.agy().mu.Unlock()
+	b.instance, b.pid, b.bin, b.expected = instance, c.pid(), c.binPath(), ""
+	stopHelloWait := b.hello.watch(ctx, rh, c.runner.Done())
+	b.mu.Unlock()
 	defer rh.clearAgyCompanion(instance)
-	defer rh.agy().pkgDraining.Store(false)
+	defer b.pkgDraining.Store(false)
 	defer stopHelloWait()
 	c.supervise(dataDir, rh.dialPath())
 	stale := agy.NewSocketWatch(c.currentSocket(), rh.dialPath(), c.pipeDiscovery, rh.usesPipeDiscovery())
@@ -620,9 +617,7 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 	}
 	probe := time.NewTicker(agyBridgeProbeEvery)
 	defer probe.Stop()
-	var change agyChange
-	var proxyChange agyProxyChange
-	var pkgChange agyPackageChange
+	watch := agy.NewSupervisorWatch(b.watchHooks)
 	// idleRestart restarts the companion once no turn is at work on it and no call waits on it: admissions are
 	// suspended while it checks again, so no turn racing in is cut.
 	samePeer := func(peer *runtimeConn) bool {
@@ -646,53 +641,6 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 		}
 		return true
 	}
-	tryPackageUpgrade := func(builtin *runtimeConn) bool {
-		hash := builtinAgyPackageHash()
-		if c.pkgHash == "" || hash == "" || c.pkgHash == hash {
-			if pkgChange.Draining() {
-				pkgChange.Reset()
-				rh.agy().pkgDraining.Store(false)
-			}
-			return false
-		}
-		if c.slotAdopted && !builtin.listedSessions() {
-			return false
-		}
-		if !samePeer(builtin) {
-			return false
-		}
-		now := agyBridgeNow()
-		if idleRestart(builtin) {
-			waited := pkgChange.Waited(now)
-			wasDraining := pkgChange.Draining()
-			pkgChange.Reset()
-			rh.agy().pkgDraining.Store(false)
-			if wasDraining {
-				rh.logger.Printf("agy runtime: companion package %.12s replaced by %.12s after draining %s; restarting", c.pkgHash, hash, waited.Round(time.Millisecond))
-			} else {
-				rh.logger.Printf("agy runtime: companion package %.12s replaced by %.12s; restarting", c.pkgHash, hash)
-			}
-			stopChild()
-			return true
-		}
-		if !samePeer(builtin) {
-			return false
-		}
-		waited := pkgChange.ObserveBusy(c.pkgHash, hash, now)
-		if pkgChange.LimitReached(now, agyBridgeDrainMax) {
-			pkgChange.Reset()
-			rh.agy().pkgDraining.Store(false)
-			if builtin != nil && builtin.peer != nil {
-				builtin.peer.SuspendCalls()
-			}
-			rh.logger.Printf("agy runtime: companion package %.12s replaced by %.12s; drain limit (%s) reached after %s while sessions remain active; restarting", c.pkgHash, hash, agyBridgeDrainMax.Round(time.Millisecond), waited.Round(time.Millisecond))
-			stopChild()
-			return true
-		}
-		rh.agy().pkgDraining.Store(true)
-		pkgChange.LogWait(rh.logger, now, agyBridgeDrainMax, agyBridgeWaitLogEvery)
-		return false
-	}
 	for {
 		if builtin, external := rh.agyPeers(instance); external {
 			rh.logger.Printf("agy runtime: yielding to external agy runtime")
@@ -711,10 +659,15 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 			retireRunnerRecord(dataDir, c.runner.Conv()) // it ended here: nothing left for a next node to take over
 			return false, err
 		case <-wake:
-			if pkgChange.Draining() {
+			if watch.PackageDraining() {
 				builtin, external := rh.agyPeers(instance)
-				if !external && (builtin == nil || !builtin.quarantined()) && tryPackageUpgrade(builtin) {
-					return true, nil
+				if !external && (builtin == nil || !builtin.quarantined()) && (!c.slotAdopted || builtin.listedSessions()) {
+					restart, draining := watch.EvaluatePackage(rh.logger, c.pkgHash, builtinAgyPackageHash(), agyBridgeDrainMax, func() bool { return samePeer(builtin) }, func() bool { return idleRestart(builtin) }, builtin.suspendCalls)
+					b.pkgDraining.Store(draining)
+					if restart {
+						stopChild()
+						return true, nil
+					}
 				}
 			}
 		case <-stale.Timer():
@@ -728,69 +681,36 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 			stopChild()
 			return true, nil
 		case <-probe.C:
-			if agyBridgeOnProbe != nil {
-				agyBridgeOnProbe()
-			}
+			watch.NoteProbe()
 			builtin, _ := rh.agyPeers(instance)
 			if c.slotAdopted && !builtin.listedSessions() {
 				continue
 			}
-			now := statAgy(findAgyExecutable())
-			if change.See(bin, now) {
-				if !samePeer(builtin) {
-					continue
+			liveCutover := func(now agyBinary) bool {
+				if builtin == nil || !builtin.agyBusy() || now.Path == "" || !builtin.supportsBinaryUpdate() {
+					return false
 				}
-				if builtin != nil && builtin.agyBusy() {
-					if now.Path != "" && builtin.supportsBinaryUpdate() {
-						cutCtx, cutCancel := context.WithTimeout(ctx, 5*time.Second)
-						err := builtin.peer.Call(cutCtx, "runtime.binary_update", map[string]any{"path": now.Path}, nil)
-						cutCancel()
-						if err == nil {
-							rh.logger.Printf("agy runtime: %s; switched companion live to new binary while active sessions finish", change.Describe(bin))
-							bin = now
-							change = agyChange{}
-							c.updateBin(now)
-							rh.agy().mu.Lock()
-							if rh.agy().instance == instance {
-								rh.agy().bin = now.Path
-							}
-							rh.agy().mu.Unlock()
-							continue
-						}
-						rh.logger.Printf("agy runtime: live binary cutover failed (%v); restarting once idle", err)
-					}
+				cutCtx, cutCancel := context.WithTimeout(ctx, 5*time.Second)
+				err := builtin.peer.Call(cutCtx, "runtime.binary_update", map[string]any{"path": now.Path}, nil)
+				cutCancel()
+				if err != nil {
+					rh.logger.Printf("agy runtime: live binary cutover failed (%v); restarting once idle", err)
+					return false
 				}
-				if !idleRestart(builtin) {
-					if change.DrainSince.IsZero() {
-						change.DrainSince = time.Now()
-					}
-					if samePeer(builtin) && agyBridgeDrainMax > 0 && time.Since(change.DrainSince) >= agyBridgeDrainMax {
-						rh.logger.Printf("agy runtime: %s; drain limit (%s) reached while sessions remain active; restarting", change.Describe(bin), agyBridgeDrainMax)
-						stopChild()
-						return true, nil
-					}
-					change.LogWait(rh.logger, bin)
-					continue
+				rh.logger.Printf("agy runtime: %s; switched companion live to new binary while active sessions finish", watch.BinaryDescribe(bin))
+				bin = now
+				c.updateBin(now)
+				b.mu.Lock()
+				if b.instance == instance {
+					b.bin = now.Path
 				}
-				rh.logger.Printf("agy runtime: %s; restarting", change.Describe(bin))
-				stopChild()
-				return true, nil
+				b.mu.Unlock()
+				return true
 			}
-			if proxyChange.See(proxySig, agyProxySignature(ctx)) {
-				if !samePeer(builtin) {
-					continue
-				}
-				if !idleRestart(builtin) {
-					if samePeer(builtin) {
-						proxyChange.LogWait(rh.logger)
-					}
-					continue
-				}
-				rh.logger.Printf("agy runtime: system proxy changed; restarting")
+			restart, draining := watch.Probe(rh.logger, bin, statAgy(findAgyExecutable()), proxySig, agyProxySignature(ctx), c.pkgHash, builtinAgyPackageHash(), agyBridgeDrainMax, func() bool { return samePeer(builtin) }, func() bool { return idleRestart(builtin) }, liveCutover, builtin.suspendCalls)
+			b.pkgDraining.Store(draining)
+			if restart {
 				stopChild()
-				return true, nil
-			}
-			if tryPackageUpgrade(builtin) {
 				return true, nil
 			}
 		case <-ctx.Done():
@@ -823,34 +743,17 @@ type agyBinary = agy.Binary
 
 func statAgy(path string) agyBinary { return agy.StatBinary(path) }
 
-// agyChange follows what the probes find in place of the companion's agy.
-type agyChange = agy.Change
-
-// agyPackageChange follows a built-in companion package mismatch while waiting to drain.
-type agyPackageChange = agy.PackageChange
-
-// maybeWakeAgyPackageDrain wakes the bridge supervisor immediately when a
-// draining built-in companion reports no working sessions, avoiding a full
-// probe interval where new work could arrive before replacement. Steady state
-// (no active package drain) performs only an atomic load.
+// maybeWakeAgyPackageDrain wakes the bridge supervisor when a draining built-in
+// companion turns idle; steady state performs only an atomic load.
 func (rh *RuntimeHost) maybeWakeAgyPackageDrain(h *runtimeConn) {
-	if rh == nil || h == nil || !rh.agy().pkgDraining.Load() {
+	if rh == nil || h == nil || !rh.agy().pkgDraining.Load() || h.isDaemon() {
 		return
 	}
-	if h.isDaemon() {
-		return
+	if inst := rh.builtinAgyInstance(); inst != "" {
+		if builtin, _ := rh.agyPeers(inst); builtin == h && !h.agyWorking() {
+			rh.wakeAgyBridge()
+		}
 	}
-	inst := rh.builtinAgyInstance()
-	if inst == "" {
-		return
-	}
-	if builtin, _ := rh.agyPeers(inst); builtin != h {
-		return
-	}
-	if h.agyWorking() {
-		return
-	}
-	rh.wakeAgyBridge()
 }
 
 // builtinAgyPackageHash returns the hash of the node's built-in persona-antigravity-runtime package, or "" when none is loaded.
@@ -1038,6 +941,12 @@ func (h *runtimeConn) waitAgyIdle(ctx context.Context) {
 // agyBusy: the companion has a session at work, or the node waits on a call to it (a start, a check), without waiting.
 func (h *runtimeConn) agyBusy() bool {
 	return h.peer.Pending() > 0 || h.agyWorking()
+}
+
+func (h *runtimeConn) suspendCalls() {
+	if h != nil && h.peer != nil {
+		h.peer.SuspendCalls()
+	}
 }
 
 // agyWorking: one of the companion's sessions has a turn in flight, or its turn ended while finite background work it

@@ -98,6 +98,39 @@ func (c *changeWatch) LogWait(logger *log.Logger, bin Binary) {
 	}
 }
 
+// Evaluate checks one binary probe against bin, trying live cutover when
+// busy, falling back to an idle restart, and bounding continuous busy drains
+// by drainMax.
+func (c *changeWatch) Evaluate(logger *log.Logger, bin, now Binary, nowTime time.Time, drainMax time.Duration, samePeer, tryIdle func() bool, tryLive func(Binary) bool) (restart, handled bool) {
+	if !c.See(bin, now) {
+		return false, false
+	}
+	if !samePeer() {
+		return false, true
+	}
+	if tryLive != nil && tryLive(now) {
+		*c = changeWatch{}
+		return false, true
+	}
+	if !tryIdle() {
+		if c.DrainSince.IsZero() {
+			c.DrainSince = nowTime
+		}
+		if samePeer() && drainMax > 0 && nowTime.Sub(c.DrainSince) >= drainMax {
+			if logger != nil {
+				logger.Printf("agy runtime: %s; drain limit (%s) reached while sessions remain active; restarting", c.Describe(bin), drainMax)
+			}
+			return true, true
+		}
+		c.LogWait(logger, bin)
+		return false, true
+	}
+	if logger != nil {
+		logger.Printf("agy runtime: %s; restarting", c.Describe(bin))
+	}
+	return true, true
+}
+
 // ProxyChange confirms a changed signature on two consecutive probes, including
 // removal of a proxy.
 type ProxyChange = proxyChangeWatch
@@ -132,6 +165,31 @@ func (c *proxyChangeWatch) LogWait(logger *log.Logger) {
 		logger.Printf("agy runtime: system proxy changed; restarting once no agy session is working or running background work")
 	}
 }
+
+// Evaluate checks one proxy signature probe, authorizing an idle restart or
+// logging once while waiting for active sessions.
+func (c *proxyChangeWatch) Evaluate(logger *log.Logger, initial, now string, samePeer, tryIdle func() bool) (restart, handled bool) {
+	if !c.See(initial, now) {
+		return false, false
+	}
+	if !samePeer() {
+		return false, true
+	}
+	if !tryIdle() {
+		if samePeer() {
+			c.LogWait(logger)
+		}
+		return false, true
+	}
+	if logger != nil {
+		logger.Printf("agy runtime: system proxy changed; restarting")
+	}
+	return true, true
+}
+
+// DefaultPackageWaitLogInterval bounds how often package-drain wait logs emit
+// while the companion stays busy.
+const DefaultPackageWaitLogInterval = time.Minute
 
 // PackageChange tracks a built-in companion package hash mismatch while the
 // supervisor waits for active sessions to drain before replacing the companion.
@@ -243,6 +301,123 @@ func (c *packageChangeWatch) LogWait(logger *log.Logger, now time.Time, drainMax
 		}
 	}
 	return true
+}
+
+// Evaluate runs one built-in package-upgrade check against the running and
+// target package hashes, handling idle cutover, rate-limited wait logging, and
+// bounded drain-limit cutover.
+func (c *packageChangeWatch) Evaluate(logger *log.Logger, runningHash, targetHash string, now time.Time, drainMax, logEvery time.Duration, samePeer, tryIdle func() bool, suspendCalls func()) (restart, draining bool) {
+	if runningHash == "" || targetHash == "" || runningHash == targetHash {
+		c.Reset()
+		return false, false
+	}
+	if !samePeer() {
+		return false, c.Draining()
+	}
+	if tryIdle() {
+		waited := c.Waited(now)
+		wasDraining := c.Draining()
+		c.Reset()
+		if logger != nil {
+			if wasDraining {
+				logger.Printf("agy runtime: companion package %.12s replaced by %.12s after draining %s; restarting", runningHash, targetHash, waited.Round(time.Millisecond))
+			} else {
+				logger.Printf("agy runtime: companion package %.12s replaced by %.12s; restarting", runningHash, targetHash)
+			}
+		}
+		return true, false
+	}
+	if !samePeer() {
+		return false, c.Draining()
+	}
+	waited := c.ObserveBusy(runningHash, targetHash, now)
+	if c.LimitReached(now, drainMax) {
+		c.Reset()
+		if suspendCalls != nil {
+			suspendCalls()
+		}
+		if logger != nil {
+			logger.Printf("agy runtime: companion package %.12s replaced by %.12s; drain limit (%s) reached after %s while sessions remain active; restarting", runningHash, targetHash, drainMax.Round(time.Millisecond), waited.Round(time.Millisecond))
+		}
+		return true, false
+	}
+	c.LogWait(logger, now, drainMax, logEvery)
+	return false, true
+}
+
+// WatchHooks carries optional deterministic clock, probe, and wait-log
+// interval hooks for testing SupervisorWatch without package globals.
+type WatchHooks = watchHooks
+
+type watchHooks struct {
+	Now          func() time.Time
+	OnProbe      func()
+	WaitLogEvery time.Duration
+}
+
+// SupervisorWatch coordinates the binary, proxy, and built-in package watchers
+// for one supervised Antigravity companion.
+type SupervisorWatch = supervisorWatch
+
+type supervisorWatch struct {
+	binary changeWatch
+	proxy  proxyChangeWatch
+	pkg    packageChangeWatch
+	hooks  watchHooks
+}
+
+// NewSupervisorWatch builds a SupervisorWatch with optional clock, probe, and
+// wait-log interval hooks (zero values default to time.Now and DefaultPackageWaitLogInterval).
+func NewSupervisorWatch(hooks WatchHooks) SupervisorWatch {
+	return supervisorWatch{hooks: hooks}
+}
+
+// NoteProbe invokes the optional probe hook when configured.
+func (w *supervisorWatch) NoteProbe() {
+	if w != nil && w.hooks.OnProbe != nil {
+		w.hooks.OnProbe()
+	}
+}
+
+func (w *supervisorWatch) nowTime() time.Time {
+	if w != nil && w.hooks.Now != nil {
+		return w.hooks.Now()
+	}
+	return time.Now()
+}
+
+func (w *supervisorWatch) waitLogInterval() time.Duration {
+	if w != nil && w.hooks.WaitLogEvery > 0 {
+		return w.hooks.WaitLogEvery
+	}
+	return DefaultPackageWaitLogInterval
+}
+
+// PackageDraining reports whether a package upgrade is currently draining.
+func (w *supervisorWatch) PackageDraining() bool {
+	return w != nil && w.pkg.Draining()
+}
+
+// EvaluatePackage runs only the package-upgrade check (used on idle wakeups).
+func (w *supervisorWatch) EvaluatePackage(logger *log.Logger, runningHash, targetHash string, drainMax time.Duration, samePeer, tryIdle func() bool, suspendCalls func()) (restart, draining bool) {
+	return w.pkg.Evaluate(logger, runningHash, targetHash, w.nowTime(), drainMax, w.waitLogInterval(), samePeer, tryIdle, suspendCalls)
+}
+
+// Probe evaluates binary, proxy, and built-in package changes in priority order.
+func (w *supervisorWatch) Probe(logger *log.Logger, bin, nowBin Binary, proxyInit, proxyNow, runningHash, targetHash string, drainMax time.Duration, samePeer, tryIdle func() bool, tryLive func(Binary) bool, suspendCalls func()) (restart, pkgDraining bool) {
+	now := w.nowTime()
+	if r, handled := w.binary.Evaluate(logger, bin, nowBin, now, drainMax, samePeer, tryIdle, tryLive); handled {
+		return r, w.pkg.Draining()
+	}
+	if r, handled := w.proxy.Evaluate(logger, proxyInit, proxyNow, samePeer, tryIdle); handled {
+		return r, w.pkg.Draining()
+	}
+	return w.pkg.Evaluate(logger, runningHash, targetHash, now, drainMax, w.waitLogInterval(), samePeer, tryIdle, suspendCalls)
+}
+
+// BinaryDescribe returns the active binary-change description for logging live cutover.
+func (w *supervisorWatch) BinaryDescribe(bin Binary) string {
+	return w.binary.Describe(bin)
 }
 
 func shortPackageHash(hash string) string {

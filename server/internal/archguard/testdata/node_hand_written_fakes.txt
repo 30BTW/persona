@@ -7,7 +7,7 @@ agy_desktop_mcp_test.go 2
 agy_launcher_runtime_test.go 9
 agy_profiles_test.go 2
 agy_remote_cli_test.go 3
-agybridge_test.go 4
+agybridge_test.go 2
 agydesktopbridge_test.go 1
 agyhooks_test.go 1
 archive_test.go 1
