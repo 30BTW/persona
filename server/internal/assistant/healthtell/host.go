@@ -57,11 +57,16 @@ type Component struct {
 	// waiters stop as soon as their context ends, unlike a blocking Mutex.Lock.
 	mainChatLock   chan struct{}
 	trainingChatMu sync.Mutex // KeepTrainingChat's read and write of the training chat, one at a time
+
+	// turns binds the tells a running node turn took, from its start report, so its
+	// end report can write their execution facts once. Keyed per process and turn.
+	turnMu sync.Mutex
+	turns  map[nodeTurnKey]turnExecutions
 }
 
 // New is Tell Health on h with any explicit collaborator options.
 func New(h Host, opts ...Option) *Component {
-	c := &Component{host: h, mainChatLock: make(chan struct{}, 1)}
+	c := &Component{host: h, mainChatLock: make(chan struct{}, 1), turns: map[nodeTurnKey]turnExecutions{}}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(c)

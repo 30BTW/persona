@@ -32,9 +32,23 @@ type fakeHost struct {
 	starts   []assistantwire.StartParams
 	spoke    []assistantwire.SessionRef
 	reported []string
+	logCh    chan string // optional signal for each Logf, for deterministic async waits
 }
 
 var _ Host = (*fakeHost)(nil)
+
+// Logf records the line and signals logCh when one is set, so tests can wait for
+// asynchronous work to finish without sleeping.
+func (h *fakeHost) Logf(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	h.FakeBase.Logf(format, args...)
+	if h.logCh != nil {
+		select {
+		case h.logCh <- line:
+		default:
+		}
+	}
+}
 
 func newFake(t *testing.T) (*Component, *fakeHost, *tellStore) {
 	h := &fakeHost{FakeBase: platformtest.NewBase(t), machine: "mac", open: map[string]bool{}}

@@ -143,7 +143,7 @@ func (c *Component) startChat(ctx context.Context, receipts sendReceipts, text, 
 	}
 	ctx = context.WithoutCancel(ctx)
 	sess, err := c.host.StartUserSignedIn(ctx, assistantwire.StartParams{Text: text, Space: identity.SpaceHealth,
-		MachineID: target.MachineID, Origin: conversationhistory.OriginUser})
+		MachineID: target.MachineID, Origin: conversationhistory.OriginUser, ClientMsgID: key})
 	if err == nil {
 		ref := assistantwire.SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}
 		keep(ctx, ref)

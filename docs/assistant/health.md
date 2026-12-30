@@ -291,6 +291,10 @@ out the manager records the sentence's key and its chat in its send ledger, so a
 a restart never sends a sentence twice. When it cannot tell whether a sentence went out, it is only looked up again.
 Only a definite refusal, including a deleted chat, permits a new Health chat.
 
+Delivery is not execution. When the node reports the turn that ran the sentence ended, the manager sends the extension
+its execution receipt (the turn and conversation); a sentence that was only accepted stays delivered. Repeated receipts
+are idempotent and never move a received sentence to executed.
+
 The day uses the owner's time zone. Sentences use receipt time; reports use workout start time. A workout begun
 at 23:30 and reported at 00:40 continues the previous day's chat unless a sentence after midnight has already opened
 the new day's chat. A sentence received at 00:10 starts the new day; if it has done so, the late previous-day report
