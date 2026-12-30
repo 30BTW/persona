@@ -48,7 +48,7 @@ function fakeHost(o: { extensions?: Record<string, { name: string; enabled: bool
     words: {
       phoneNav: "Phone navigation", phoneNavMode: (m) => m, sidebarIcons: "Sidebar icons", sidebarIconsMode: (m) => m,
       look: (name) => "Look " + name, lookMode: (_name, mode) => mode,
-      module: (t) => "Module " + t, on: "on", off: "off", startPage: "Start page", startDefault: "main",
+      module: (t) => "Module " + t, on: "on", off: "off", startPage: "Start page", startDefault: "New chat", startMain: "Main chat",
       sidebarPages: "Sidebar pages", pagesDefault: "default", pagesUnderMore: (n) => `${n} under More`, pagesCustom: "custom",
       extensionMissing: "not installed", extensionEnabled: "switched", extensionConfig: (k) => "config " + k,
       settingsUnsupportedHub: "old hub", settingStatus: (s) => "status " + s,
@@ -257,6 +257,24 @@ describe("templates: plan and apply", () => {
     const secondApply = await applyTemplate(tpl, host);
     expect(secondApply[0].status).toBe("unchanged");
     expect(state.writes).toBe(writesBefore);
+  });
+
+  it("treats '' and 'persona-new' as equivalent New chat defaults and labels 'persona' as Main chat", async () => {
+    const { host, state } = fakeHost();
+    state.start = "persona-new";
+    const sameAsDefault = await planTemplate({ persona_template: 1, id: "s1", name: "S1", navigation: { start: "" } }, host);
+    expect(sameAsDefault).toEqual([{ part: "navigation", label: "Start page", detail: "New chat → New chat", status: "unchanged" }]);
+
+    const toMain = await planTemplate({ persona_template: 1, id: "s2", name: "S2", navigation: { start: "persona" } }, host);
+    expect(toMain).toEqual([{ part: "navigation", label: "Start page", detail: "New chat → Main chat", status: "change" }]);
+
+    const appliedMain = await applyTemplate({ persona_template: 1, id: "s2", name: "S2", navigation: { start: "persona" } }, host);
+    expect(appliedMain).toEqual([{ part: "navigation", label: "Start page", detail: "New chat → Main chat", status: "applied" }]);
+    expect(state.start).toBe("persona");
+
+    const backToNew = await applyTemplate({ persona_template: 1, id: "s3", name: "S3", navigation: { start: "persona-new" } }, host);
+    expect(backToNew).toEqual([{ part: "navigation", label: "Start page", detail: "Main chat → New chat", status: "applied" }]);
+    expect(state.start).toBe("");
   });
 
   it("reports a failing part and goes on with the rest", async () => {

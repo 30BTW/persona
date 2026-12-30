@@ -150,12 +150,12 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("opening on a page that is not there", () => {
-  it("gives way to the main chat once the hub lists the extension pages without it", async () => {
+  it("gives way to New chat once the hub lists the extension pages without it", async () => {
     places = [otherPlace];
     const { hello } = await open(TODAY, "sidebar");
     expect(location.pathname).toBe("/extension/example-today/today");
     await hello();
-    expect(location.pathname).toBe("/");
+    expect(location.pathname).toBe("/persona/new");
     // the choice stays: the next opening tries it again
     expect(localStorage.getItem("persona.startPage")).toBe(TODAY);
   });
@@ -169,7 +169,7 @@ describe("opening on a page that is not there", () => {
   it("gives way on a hub with no extension pages at all", async () => {
     const { hello } = await open(TODAY, "sidebar", []);
     await hello();
-    expect(location.pathname).toBe("/");
+    expect(location.pathname).toBe("/persona/new");
   });
 
   it("leaves the user where they went before the hub answered", async () => {
@@ -189,13 +189,40 @@ describe("opening on a page that is not there", () => {
     expect(location.pathname).toBe("/starred");
     resolve(status);
     await flush();
-    expect(location.pathname).toBe(status === 404 ? "/" : "/starred");
+    expect(location.pathname).toBe(status === 404 ? "/persona/new" : "/starred");
     expect(localStorage.getItem("persona.startPage")).toBe("starred");
   });
 
   it("gives way when the hub does not advertise Starred", async () => {
     const { hello } = await open("starred", "sidebar", []);
     await hello();
+    expect(location.pathname).toBe("/persona/new");
+  });
+
+  it("keeps built-in New chat (default or explicit) and Main chat without treating them as gone", async () => {
+    const def = await open(undefined, "sidebar");
+    expect(location.pathname).toBe("/persona/new");
+    await def.hello();
+    expect(location.pathname).toBe("/persona/new");
+    unmount();
+
+    vi.resetModules();
+    localStorage.clear();
+    localStorage.setItem("persona.token", "test-token");
+    history.replaceState(null, "", "/");
+    const explicitNew = await open("persona-new", "sidebar");
+    expect(location.pathname).toBe("/persona/new");
+    await explicitNew.hello();
+    expect(location.pathname).toBe("/persona/new");
+    unmount();
+
+    vi.resetModules();
+    localStorage.clear();
+    localStorage.setItem("persona.token", "test-token");
+    history.replaceState(null, "", "/");
+    const mainChat = await open("persona", "sidebar");
+    expect(location.pathname).toBe("/");
+    await mainChat.hello();
     expect(location.pathname).toBe("/");
   });
 
@@ -218,10 +245,10 @@ describe("opening on a page that is not there", () => {
     await hello();
     // While work's slot read is still in flight, stay on the extension start page.
     expect(location.pathname).toBe("/extension/example-today/today");
-    // Once work answers without Today (even though default assistant has it), fall back to main chat.
+    // Once work answers without Today (even though default assistant has it), fall back to New chat.
     releaseWork([otherPlace]);
     await flush();
-    expect(location.pathname).toBe("/");
+    expect(location.pathname).toBe("/persona/new");
   });
 
   it("stays on an extension start page when the selected assistant has it even if default does not", async () => {
@@ -240,16 +267,37 @@ describe("Settings › General › Start page", () => {
   const select = () => host.querySelector<HTMLSelectElement>("select")!;
   const options = () => [...select().options].map((o) => ({ value: o.value, text: o.textContent, disabled: o.disabled }));
 
-  it("offers the main chat first and selected by default, then the sidebar's pages, extensions' too", async () => {
+  it("offers New chat first (selected by default), then Main chat, then the sidebar's pages, extensions' too", async () => {
     const { hello } = await open(undefined, "settings");
     await hello();
     expect(select().value).toBe("");
     const list = options();
-    expect(list[0]).toEqual({ value: "", text: "主对话", disabled: false });
+    expect(list[0]).toEqual({ value: "", text: "新对话", disabled: false });
+    expect(list[1]).toEqual({ value: "persona", text: "主对话", disabled: false });
     expect(list.map((o) => o.value)).toContain("home");
     expect(list.map((o) => o.value)).not.toContain("settings");
     expect(list.find((o) => o.value === TODAY)?.text).toBe("Today · Example Today");
     expect(host.textContent).toContain("将在你的所有设备间同步。");
+  });
+
+  it("normalizes saved 'persona-new' to '' (New chat) and allows choosing Main chat ('persona') without reporting unavailable", async () => {
+    navigation = { start: "persona-new" };
+    const { hello, act, page } = await open("persona-new", "settings");
+    await hello();
+    expect(select().value).toBe("");
+    expect(options().some((o) => o.disabled)).toBe(false);
+    expect(host.textContent).not.toContain("当前不可用的页面");
+
+    act(() => {
+      select().value = "persona";
+      select().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(puts).toEqual([{ start: "persona" }]);
+    expect(page.startPage()).toBe("persona");
+    expect(select().value).toBe("persona");
+    expect(options().some((o) => o.disabled)).toBe(false);
+    expect(host.textContent).not.toContain("当前不可用的页面");
   });
 
   it("saves a choice to the hub", async () => {
@@ -286,7 +334,7 @@ describe("Settings › General › Start page", () => {
     await hello();
     expect(select().value).toBe("p:gone/page");
     expect(options().at(-1)).toEqual({ value: "p:gone/page", text: "当前不可用的页面", disabled: true });
-    expect(host.textContent).toContain("你选择的页面当前不可用，在其恢复前，Persona 将默认打开主对话。");
+    expect(host.textContent).toContain("你选择的页面当前不可用，在其恢复前，Persona 将默认打开新对话。");
   });
 
   it("says the choice stays in this browser on a hub without the route", async () => {

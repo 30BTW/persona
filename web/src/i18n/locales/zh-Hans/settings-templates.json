@@ -42,7 +42,7 @@
   "on": "开",
   "off": "关",
   "item_start_page": "起始页",
-  "start_default": "主对话",
+  "start_default": "新对话",
   "item_sidebar_pages": "侧栏页面",
   "pages_default": "默认",
   "pages_under_more_other": "{count} 个页面收进“更多”",

@@ -683,6 +683,41 @@ describe("Settings v2 GeneralPage", () => {
     expect(dialog!.querySelector("[data-template-items]")?.textContent).toContain("Phone navigation");
   });
 
+  it("offers New chat first (default) and Main chat second in Start & Main Chat, and normalizes 'persona-new'", async () => {
+    keepStartPage("persona-new");
+    try {
+      history.replaceState(null, "", "/settings?tab=general");
+      await act(async () => {
+        root.render(
+          <Suspense fallback={null}>
+            <SettingsV2Shell onToggleSidebar={() => {}} />
+          </Suspense>,
+        );
+      });
+      await flush();
+      await revealGroup("start-page");
+
+      const row = host.querySelector<HTMLElement>('[data-settings-row="open-on"]')!;
+      const select = row.querySelector<HTMLButtonElement>("[data-settings-select]")!;
+      expect(select.dataset.value).toBe("");
+      expect(select.textContent).toContain("New chat");
+      await act(async () => select.click());
+      const options = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+      expect(options[0]!.textContent?.trim()).toBe("New chat");
+      expect(options[1]!.textContent?.trim()).toBe("Main chat");
+      expect(options.some((o) => o.disabled)).toBe(false);
+
+      // Selecting Main chat saves explicit "persona" and stays available (not gone).
+      await act(async () => options[1]!.click());
+      await flush();
+      expect(select.dataset.value).toBe("persona");
+      expect(select.textContent).toContain("Main chat");
+      expect(row.textContent).not.toContain("isn't available");
+    } finally {
+      keepStartPage("");
+    }
+  });
+
   it("resolves legacy saved 'health' start page to standalone p:health/home in Settings v2 Start & Main Chat", async () => {
     setRosterDefault("assistant");
     Object.assign(getState(), { conn: "online", features: ["extensions", "extension_ui_slots"] });

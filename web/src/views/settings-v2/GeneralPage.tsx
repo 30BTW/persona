@@ -21,7 +21,7 @@ import { ordered, useSidebarPrefs } from "../../lib/sidebar-pages";
 import { showTurnedOnPage } from "../../lib/sidebar-page-more";
 import { setStarredEnabled, useStarredSetting } from "../../lib/starred-summary";
 import { startPageGone, useExtensionPagesKnown } from "../../lib/start-page";
-import { resolveStartPageKey, useStartPage, useStartPageSynced } from "../../lib/start-page-choice";
+import { isBuiltInStartPage, MAIN_CHAT_START_KEY, resolveStartPageKey, useStartPage, useStartPageSynced } from "../../lib/start-page-choice";
 import { useLarkOn, useStore } from "../../lib/store";
 import {
   LANGUAGES,
@@ -437,7 +437,7 @@ function StartAndChatCard() {
     .filter((k) => k !== "settings")
     .map((k) => byKey.get(k)!);
   const resolvedStartKey = resolveStartPageKey(startKey, (k) => byKey.has(k));
-  const listed = !resolvedStartKey || byKey.has(resolvedStartKey);
+  const listed = isBuiltInStartPage(resolvedStartKey) || byKey.has(resolvedStartKey);
   const gone =
     !listed &&
     online &&
@@ -477,7 +477,8 @@ function StartAndChatCard() {
         <SettingsSelect
           value={resolvedStartKey}
           options={[
-            { value: "", label: t("settings.start_page_main") },
+            { value: "", label: t("settings.start_page_new_chat") },
+            { value: MAIN_CHAT_START_KEY, label: t("settings.start_page_main") },
             ...pages.map((p) => ({ value: p.k, label: pageName(p) })),
             ...(!listed
               ? [

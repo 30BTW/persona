@@ -1,10 +1,10 @@
-// Where the app opens (#9071, docs/web/web.md "Start page"): Persona's main chat, unless the user chose another page in
-// Settings › General › Start page. It also carries the sidebar's arrangement and Overview's (#9745, #10905) to and from the hub (below). The hub keeps the choice (GET / PUT /api/v1/navigation, its default manager's): a
+// Where the app opens (#9071, #50254, docs/web/web.md "Start page"): New chat (`/persona/new`), unless the user chose
+// Main chat (`persona`) or another page in Settings › General › Start page. It also carries the sidebar's arrangement and Overview's (#9745, #10905) to and from the hub (below). The hub keeps the choice (GET / PUT /api/v1/navigation, its default manager's): a
 // hub has one owner, so every device of theirs follows. This browser keeps a copy, so an opening decides before the
 // first paint without waiting for the hub, and keeps the choice itself where the hub has no such route (404). Only an
 // opening at the root address goes there (a new tab, the installed app, the hub's address typed): a reload, Back /
 // Forward, a link to a page and the sidebar's Persona row are left alone. A page that is not there (its extension
-// removed or turned off, Messages or the workflow board switched off) opens the main chat instead; the choice stays,
+// removed or turned off, Messages or the workflow board switched off) opens New chat instead; the choice stays,
 // and Settings says so.
 import { useEffect } from "react";
 import { api, ApiError } from "./api";
@@ -30,11 +30,11 @@ let current = "";
 try {
   current = savedStartPage();
 } catch {
-  // storage off: the main chat
+  // storage off: default start page (New chat)
 }
 
-/** The choice as this browser has it: "" for the main chat, else a page's key as the sidebar names it (lib/persona-nav.ts,
- *  `p:<extension>/<page>` for an extension's). */
+/** The choice as this browser has it: "" (or "persona-new") for New chat, "persona" for the main chat, else a page's
+ *  key as the sidebar names it (lib/persona-nav.ts, `p:<extension>/<page>` for an extension's). */
 export const startPage = () => current;
 
 /** Keeps `key` here: the hub's answer or push, or the choice itself where the hub can't keep it. */
@@ -64,8 +64,11 @@ export function noteStartPageSynced(e?: unknown) {
 export const LEGACY_HEALTH_START_KEY = "health";
 export const HEALTH_EXTENSION_START_KEY = "p:health/home";
 
-/** The route a page's key opens; null for the main chat and for a key this version does not know. */
+/** The route a page's key opens; New chat for "" / "persona-new", null for the main chat ("persona") and for a key this
+ *  version does not know. */
 export function startRoute(key: string): Route | null {
+  if (!key || key === "persona-new") return { name: "persona-new" };
+  if (key === "persona") return null;
   if (key.startsWith("p:")) {
     const at = key.indexOf("/");
     return at > 2 && at < key.length - 1 ? { name: "extension", extension: key.slice(2, at), ui: key.slice(at + 1) } : null;
@@ -89,13 +92,13 @@ export function openStartPage() {
   const entry = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
   if (entry && entry.type !== "navigate") return; // a reload or Back / Forward stays on the page it was on
   navigate(to, true);
-  opened = { key: current, path: location.pathname };
+  opened = !current || current === "persona-new" ? null : { key: current, path: location.pathname };
 }
 
 /** Whether the start page `key` is gone, `listed` saying whether the sidebar lists it now: undefined while that can't be
- *  told from the extension list, workflow board setting, or Starred index. */
+ *  told from the extension list, workflow board setting, or Starred index. Built-in New chat and Main chat are never gone. */
 export function startPageGone(key: string, listed: boolean, known: { extensions: boolean; board: boolean; starred: boolean; published?: boolean }): boolean | undefined {
-  if (listed) return false;
+  if (listed || !key || key === "persona-new" || key === "persona") return false;
   if (key === "starred") return known.starred || undefined;
   if (key === "published") return (known.published ?? true) || undefined;
   return (key.startsWith("p:") || key === LEGACY_HEALTH_START_KEY ? known.extensions : key !== "workspace-board" || known.board) ? true : undefined;
@@ -113,7 +116,7 @@ export function useExtensionPagesKnown(manager?: string): boolean {
 }
 
 /** In the sidebar's pages (useNavPages, always drawn): once it can be told whether the page this load opened on is there,
- *  one that is not opens the main chat in its place, unless the user has gone elsewhere since. */
+ *  one that is not opens New chat (the default start page) in its place, unless the user has gone elsewhere since. */
 export function useStartPageCheck(listed: (key: string) => boolean, boardKnown: boolean, starredKnown: boolean, manager?: string, publishedKnown = true) {
   const online = useStore((s) => s.conn === "online");
   const slots = useStore((s) => hasSlots(s.features));
@@ -122,7 +125,7 @@ export function useStartPageCheck(listed: (key: string) => boolean, boardKnown: 
     if (!online || !opened) return;
     const gone = startPageGone(opened.key, listed(opened.key), { extensions: extensionsLoaded || !slots, board: boardKnown, starred: starredKnown, published: publishedKnown });
     if (gone === undefined) return;
-    if (gone && location.pathname === opened.path) navigate({ name: "persona" }, true);
+    if (gone && location.pathname === opened.path) navigate({ name: "persona-new" }, true);
     opened = null;
   });
 }

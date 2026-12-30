@@ -107,18 +107,18 @@ try {
     check("a new tab opens on the page kept in this browser", new URL(tab.url()).pathname === "/inbox", tab.url());
     await context.close();
   } else {
-    // a fresh hub: nothing chosen
+    // a fresh hub: nothing chosen (defaults to New chat)
     const laptop = await device({ width: 1440, height: 900 });
     await putHubStart(laptop.p, "");
     const first = await openRoot(laptop.context);
-    check("the default is the main chat", new URL(first.url()).pathname === "/", first.url());
+    check("the default is New chat", new URL(first.url()).pathname === "/persona/new", first.url());
     await first.close();
 
     const group = await showSetting(laptop.p, 1440);
     const select = group.locator("select");
-    check("Open on shows the main chat by default", (await select.inputValue()) === "", await select.inputValue());
+    check("Open on shows New chat by default", (await select.inputValue()) === "", await select.inputValue());
     const options = await select.locator("option").allTextContents();
-    check("Open on lists Overview and the extension's Today", options[0] === "Main chat" && options.includes("Overview") && options.includes("Today · Example Today"), options);
+    check("Open on lists New chat, Main chat, Overview and the extension's Today", options[0] === "New chat" && options[1] === "Main chat" && options.includes("Overview") && options.includes("Today · Example Today"), options);
     const saved = laptop.p.waitForResponse((r) => r.url().endsWith("/api/v1/navigation") && r.request().method() === "PUT");
     await select.selectOption(TODAY);
     check("choosing Today saves it to the hub", (await saved).status() === 200 && (await hubStart(laptop.p)) === TODAY, await hubStart(laptop.p));
@@ -134,27 +134,27 @@ try {
     await today.waitForLoadState("networkidle");
     check("the Persona row and a reload stay on the main chat", new URL(today.url()).pathname === "/", today.url());
 
-    // another device: its first opening is the main chat; it reads the hub's choice and opens on Today from then on
+    // another device: its first opening is New chat; it reads the hub's choice and opens on Today from then on
     const phone = await device({ width: 390, height: 844 });
-    check("another device opens on the main chat the first time", new URL(phone.p.url()).pathname === "/", phone.p.url());
+    check("another device opens on New chat the first time", new URL(phone.p.url()).pathname === "/persona/new", phone.p.url());
     await phone.p.waitForFunction((k) => localStorage.getItem("persona.startPage") === k, TODAY, { timeout: 20_000 });
     const phoneToday = await openRoot(phone.context);
     check("another device opens on Today from its next opening", new URL(phoneToday.url()).pathname === TODAY_PATH, phoneToday.url());
     await phone.context.close();
 
-    // the hub no longer lists Today: the opening gives way to the main chat, the choice stays, the setting says why
+    // the hub no longer lists Today: the opening gives way to New chat, the choice stays, the setting says why
     const gone = await device({ width: 1440, height: 900, hideToday: true });
     await gone.p.waitForFunction((k) => localStorage.getItem("persona.startPage") === k, TODAY, { timeout: 20_000 });
     const fallback = await gone.context.newPage();
     await fallback.goto(`${root}/`);
     // the app opens on Today from this browser's copy, then the hub's list leaves it out
-    await fallback.waitForFunction((t) => (window.__replaced ?? []).includes(t) && location.pathname === "/", TODAY_PATH, { timeout: 20_000 });
+    await fallback.waitForFunction((t) => (window.__replaced ?? []).includes(t) && location.pathname === "/persona/new", TODAY_PATH, { timeout: 20_000 });
     const replaced = await fallback.evaluate(() => window.__replaced ?? []);
-    check("a Today the hub no longer lists opens, then gives way to the main chat", new URL(fallback.url()).pathname === "/" && replaced.indexOf(TODAY_PATH) >= 0 && replaced.lastIndexOf("/") > replaced.indexOf(TODAY_PATH), { url: fallback.url(), replaced });
+    check("a Today the hub no longer lists opens, then gives way to New chat", new URL(fallback.url()).pathname === "/persona/new" && replaced.indexOf(TODAY_PATH) >= 0 && replaced.lastIndexOf("/persona/new") > replaced.indexOf(TODAY_PATH), { url: fallback.url(), replaced });
     check("the choice stays", (await hubStart(fallback)) === TODAY && (await fallback.evaluate(() => localStorage.getItem("persona.startPage"))) === TODAY);
     const goneGroup = await showSetting(fallback, 1440);
     const line = await goneGroup.textContent();
-    check("the setting says the page isn't available and the app opens on the main chat", line.includes("isn't available now, so Persona opens on the main chat"), line);
+    check("the setting says the page isn't available and the app opens on New chat", line.includes("isn't available now, so Persona opens on New chat"), line);
     await fallback.screenshot({ path: join(shots, "setting-unavailable-light-1440.png") });
     await gone.context.close();
 

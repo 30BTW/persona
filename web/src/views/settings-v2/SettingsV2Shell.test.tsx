@@ -700,7 +700,8 @@ describe("Settings v2 shell behavior", () => {
     ["persona.assistantTokenSpeed", "0", "true", "appearance"],
     ["persona.settings.scroll-mode", "true", "1", "appearance"],
     ["persona.language", "system", "future-locale", "general"],
-    ["persona.startPage", "", "p:example/removed", "general"],
+    ["persona.startPage", "", "persona", "general"],
+    ["persona.startPage", "persona-new", "p:example/removed", "general"],
     ["persona.shortcuts", "", '{"jump":"Mod+Shift+O"}', "shortcuts"],
   ])("recognizes existing %s choices without rewriting them", (key, unchanged, saved, category) => {
     localStorage.setItem(key, unchanged);

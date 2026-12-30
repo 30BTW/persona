@@ -93,6 +93,7 @@ export function templateHost(): TemplateHost {
       off: tt("off"),
       startPage: tt("item_start_page"),
       startDefault: tt("start_default"),
+      startMain: t("settings.start_page_main"),
       sidebarPages: tt("item_sidebar_pages"),
       pagesDefault: tt("pages_default"),
       pagesUnderMore: (n) => tt("pages_under_more", { count: n }),

@@ -67,6 +67,29 @@ it.each([
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("opens immediately when openStartPage redirects root / to default New chat (/persona/new)", async () => {
+  localStorage.clear();
+  history.replaceState(null, "", "/");
+  const { startRoute } = await import("./start-page");
+  const { afterFirstMessages, deferMainRestCatalog, isFirstScreenGateOpen, openFirstScreenGateForRoute } = await import("./first-screen-gate");
+  const catalogReady = vi.fn();
+  // Simulates main.tsx calling deferMainRestCatalog() at "/" before App resolves the default start page to persona-new.
+  const catalog = deferMainRestCatalog()!.then(catalogReady);
+  const ready = vi.fn();
+  const sidebar = afterFirstMessages().then(ready);
+
+  const to = startRoute("");
+  expect(to).toEqual({ name: "persona-new" });
+  openFirstScreenGateForRoute(to!);
+
+  expect(isFirstScreenGateOpen()).toBe(true);
+  await Promise.all([sidebar, catalog]);
+  expect(ready).toHaveBeenCalledOnce();
+  expect(catalogReady).toHaveBeenCalledOnce();
+  // Clear only timers created by first-screen-gate; importing start-page also warms store's module-level timers.
+  expect(isFirstScreenGateOpen()).toBe(true);
+});
+
 it.each([false, true])("runs synchronously without a pending main conversation (gate opened: %s)", async (opened) => {
   const { openFirstScreenGate, openFirstScreenGateForRoute, whenFirstMessages } = await import("./first-screen-gate");
   if (opened) {

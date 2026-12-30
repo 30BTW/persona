@@ -282,7 +282,7 @@ export function useNavPages(readInboxBadge = true) {
   const enabledBuiltInPages = projectLegacyHealthEnabled(pageKeys, rawEnabledPages) ?? rawEnabledPages;
   const { sections, more, keys: order } = arrangeSections(all, prefs, hiddenNavPages, enabledBuiltInPages, legacySidebar);
   const pages = sections.flatMap((s) => s.pages);
-  // the start page this load opened on, if it is not there after all, gives way to the main chat (lib/start-page.ts);
+  // the start page this load opened on, if it is not there after all, gives way to New chat (lib/start-page.ts);
   // To-dos split opens Tasks (lib/todos-split.ts)
   const starredKnown = stars !== undefined;
   useStartPageCheck((k) => all.some((p) => p.k === k) || (k === "health" && all.some((p) => p.k === "p:health/home")) || (split && k === "todos"), board !== null, starredKnown, slotManager, artifactsEnabled !== null);

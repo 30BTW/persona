@@ -43,7 +43,7 @@
   "on": "On",
   "off": "Off",
   "item_start_page": "Start page",
-  "start_default": "Main chat",
+  "start_default": "New chat",
   "item_sidebar_pages": "Sidebar pages",
   "pages_default": "Default",
   "pages_under_more_one": "{count} page under More",

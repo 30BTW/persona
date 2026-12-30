@@ -121,20 +121,34 @@ beforeAll(async () => {
 });
 
 describe("startRoute", () => {
-  it("knows the sidebar's pages and an extension's, and nothing else", async () => {
+  it("knows New chat, Main chat, the sidebar's pages and an extension's, and nothing else", async () => {
     const { startRoute } = await load();
-    expect(startRoute("")).toBeNull();
+    expect(startRoute("")).toEqual({ name: "persona-new" });
+    expect(startRoute("persona-new")).toEqual({ name: "persona-new" });
+    expect(startRoute("persona")).toBeNull();
     expect(startRoute("home")).toEqual({ name: "home" });
     expect(startRoute("inbox")).toEqual({ name: "inbox" });
     expect(startRoute("workspace-board")).toEqual({ name: "workspace-board" });
     expect(startRoute(TODAY)).toEqual({ name: "extension", extension: "example-today", ui: "today" });
-    for (const k of ["settings", "persona", "unknown", "p:", "p:/today", "p:example-today/", "p:example-today"]) expect(startRoute(k)).toBeNull();
+    for (const k of ["settings", "unknown", "p:", "p:/today", "p:example-today/", "p:example-today"]) expect(startRoute(k)).toBeNull();
   });
 });
 
 describe("opening the app", () => {
-  it("opens on the main chat when nothing was chosen", async () => {
+  it("opens on New chat by default when nothing was chosen or persona-new is saved", async () => {
     const { openStartPage } = await load();
+    openStartPage();
+    expect(location.pathname).toBe("/persona/new");
+
+    vi.resetModules();
+    history.replaceState(null, "", "/");
+    const explicit = await load("persona-new");
+    explicit.openStartPage();
+    expect(location.pathname).toBe("/persona/new");
+  });
+
+  it("stays on the main chat when Main chat (persona) is chosen", async () => {
+    const { openStartPage } = await load("persona");
     openStartPage();
     expect(location.pathname).toBe("/");
   });
@@ -152,17 +166,17 @@ describe("opening the app", () => {
   });
 
   it("leaves a reload, Back / Forward, another page's address and a query where they are", async () => {
-    const { openStartPage } = await load(TODAY);
+    const { openStartPage } = await load();
     for (const type of ["reload", "back_forward"]) {
       vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type } as PerformanceNavigationTiming]);
       openStartPage();
       expect(location.pathname).toBe("/");
     }
     vi.restoreAllMocks();
-    for (const at of ["/inbox", "/persona", "/?machine=x"]) {
+    for (const at of ["/inbox", "/persona", "/persona/chat-1", "/?machine=x", "/#section"]) {
       history.replaceState(null, "", at);
       openStartPage();
-      expect(location.pathname + location.search).toBe(at);
+      expect(location.pathname + location.search + location.hash).toBe(at);
     }
   });
 
@@ -174,10 +188,13 @@ describe("opening the app", () => {
 });
 
 describe("startPageGone", () => {
-  it("says gone only once it can be told", async () => {
+  it("never marks built-in New chat or Main chat as gone, and says gone only once it can be told", async () => {
     const { startPageGone } = await load();
     const none = { extensions: false, board: false, starred: false };
     const all = { extensions: true, board: true, starred: true };
+    expect(startPageGone("", false, all)).toBe(false);
+    expect(startPageGone("persona-new", false, all)).toBe(false);
+    expect(startPageGone("persona", false, all)).toBe(false);
     expect(startPageGone(TODAY, true, none)).toBe(false);
     expect(startPageGone(TODAY, false, none)).toBeUndefined();
     expect(startPageGone(TODAY, false, all)).toBe(true);
@@ -252,7 +269,7 @@ describe("the hub's choice", () => {
     store.disconnect();
   });
 
-  it("an empty start is the main chat chosen: it wins over this browser's older copy", async () => {
+  it("an empty start is New chat (default) chosen: it wins over this browser's older copy", async () => {
     hub = { start: "" };
     const { hello, startPage } = await load(TODAY);
     await hello();
@@ -275,18 +292,19 @@ describe("the hub's choice", () => {
     await saveStartPage(TODAY);
     expect(puts).toEqual([{ start: TODAY }]);
     laptop.store.disconnect();
-    // the phone: another browser, nothing kept yet; its first opening is the main chat, and it reads the hub's choice
+    // the phone: another browser, nothing kept yet; its first opening is New chat, and it reads the hub's choice
     vi.resetModules();
     localStorage.clear();
     localStorage.setItem("persona.token", "test-token");
     const phone = await load();
     phone.openStartPage();
-    expect(location.pathname).toBe("/");
+    expect(location.pathname).toBe("/persona/new");
     await phone.hello();
     expect(phone.startPage()).toBe(TODAY);
     phone.store.disconnect();
     // its next opening
     vi.resetModules();
+    history.replaceState(null, "", "/");
     const next = await load();
     next.openStartPage();
     expect(location.pathname).toBe("/extension/example-today/today");
@@ -616,9 +634,11 @@ describe("a hub without the route", () => {
     expect(startPage()).toBe("inbox");
   });
 
-  it("maps legacy saved 'health' start page to standalone p:health/home and waits for extension places", async () => {
+  it("normalizes 'persona-new' to '' and maps legacy saved 'health' start page to standalone p:health/home", async () => {
     const { startRoute, startPageGone } = await import("./start-page");
     const { resolveStartPageKey } = await import("./start-page-choice");
+    expect(resolveStartPageKey("persona-new", () => false)).toBe("");
+    expect(resolveStartPageKey("persona", () => false)).toBe("persona");
     expect(startRoute("health")).toEqual({ name: "extension", extension: "health", ui: "home" });
     expect(resolveStartPageKey("health", (k) => k === "p:health/home")).toBe("p:health/home");
     expect(resolveStartPageKey("health", () => false)).toBe("health");

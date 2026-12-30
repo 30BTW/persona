@@ -291,6 +291,7 @@ export interface TemplateWords {
   off: string;
   startPage: string;
   startDefault: string;
+  startMain?: string;
   sidebarPages: string;
   pagesDefault: string;
   pagesUnderMore: (n: number) => string;
@@ -375,8 +376,19 @@ async function run(t: PersonaTemplate, host: TemplateHost, dry: boolean): Promis
 
   const n = t.navigation;
   if (n?.start !== undefined) {
-    const now = host.startPage();
-    await attempt({ part: "navigation", label: w.startPage, detail: arrow(now || w.startDefault, n.start || w.startDefault) }, now !== n.start, () => host.saveStartPage(n.start!));
+    const normalizeStart = (key: string) => (key === "persona-new" ? "" : key);
+    const startLabel = (key: string) => {
+      if (!key) return w.startDefault;
+      if (key === "persona" && w.startMain) return w.startMain;
+      return key;
+    };
+    const now = normalizeStart(host.startPage());
+    const target = normalizeStart(n.start);
+    await attempt(
+      { part: "navigation", label: w.startPage, detail: arrow(startLabel(now), startLabel(target)) },
+      now !== target,
+      () => host.saveStartPage(target),
+    );
   }
   if (n?.pages !== undefined) {
     const now = host.sidebarPrefs();

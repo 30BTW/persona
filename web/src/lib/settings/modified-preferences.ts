@@ -3,6 +3,7 @@ import { assistantTokenSpeedShown } from "../assistant-token-speed";
 import { composerQuotaWindow, DEFAULT_COMPOSER_QUOTA_WINDOW } from "../composer-quota-window";
 import { savedShortcutPrefs } from "../shortcuts";
 import { savedStartPage } from "../start-page";
+import { isBuiltInStartPage, MAIN_CHAT_START_KEY } from "../start-page-choice";
 import {
   ACCENT_KEY, DEFAULT_ACCENT, DEFAULT_SURFACE_STYLE, DEFAULT_TEXT_SIZE, DEFAULT_THEME, DEFAULT_UI_PRESET,
   savedAppearanceChoice, SURFACE_STYLE_KEY, TEXT_SIZE_KEY, THEME_KEY, UI_PRESET_KEY,
@@ -26,7 +27,9 @@ export function hasModifiedAppearancePreferences(): boolean {
 }
 
 export function hasModifiedGeneralPreferences(): boolean {
-  return hasOverride(savedLanguagePreference(), DEFAULT_LANGUAGE_PREFERENCE) || !!savedStartPage();
+  const start = savedStartPage();
+  const startModified = Boolean(start) && (!isBuiltInStartPage(start) || start === MAIN_CHAT_START_KEY);
+  return hasOverride(savedLanguagePreference(), DEFAULT_LANGUAGE_PREFERENCE) || startModified;
 }
 
 export function hasModifiedShortcuts(): boolean {
