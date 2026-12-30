@@ -2834,7 +2834,9 @@ brotli splits its blocks elsewhere: compare more than one build before you trim 
 ## One static use keeps a whole card on the first screen (#50577)
 
 Every hand-off card in the chat loaded on demand except one rare line that used the same component directly, so 16 KB of
-source and its words came with each cold start. When the first screen is over its budget, look for such an edge before
+source and its words came with each cold start. Words do not follow their code: their entries move to
+`early-namespaces.json` by hand, and the build's log names those the first screen no longer reads (#50622). When the
+first screen is over its budget, look for such an edge before
 you split small helpers: moving a few hundred bytes of code measured anywhere from -50 to +100 B, as brotli cuts its
 blocks elsewhere, and words weigh most in Japanese. The UI governance counts a control that moves to a lazy file as new,
 so the frame with the button stayed where it was and what it says moved.
