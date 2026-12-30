@@ -486,6 +486,51 @@ class HttpAssistantManagement private constructor(
             client = compactHttp,
         )
     }
+    override suspend fun clearDirection(session: SessionKey, request: DirectionClearRequest): DirectionClearAnswer {
+        require(
+            session.sessionId.isNotBlank() &&
+                request.machineId.isNotBlank() &&
+                request.operationId.isNotBlank() &&
+                request.expectedEpoch >= 1,
+        )
+        checkScope()
+        val url = base.newBuilder().apply {
+            listOf("api", "v1", "assistant", "conversations", session.sessionId, "clear").forEach(::addPathSegment)
+            pinnedManager?.let { setQueryParameter(ManagerQuery, it) }
+        }.build().withRequestManager()
+        val payload = buildJsonObject {
+            put("machine_id", request.machineId)
+            put("operation_id", request.operationId)
+            put("expected_epoch", request.expectedEpoch)
+            request.confirmationToken?.takeIf(String::isNotBlank)?.let { put("confirmation_token", it) }
+        }.toString().toRequestBody("application/json".toMediaType())
+        val httpRequest = Request.Builder().url(url).header("Authorization", "Bearer $token")
+            .apply { pinnedManager?.takeIf(String::isNotBlank)?.let { header(ManagerHeader, it) } }
+            .post(payload).build()
+        return compactHttp.newCall(httpRequest).awaitResponse().use { response ->
+            checkScope()
+            if (response.isSuccessful) {
+                val text = response.body?.string().orEmpty()
+                if (text.isBlank()) {
+                    throw HubFailure(HubError.Protocol, "Empty direction clear response", status = response.code, retryable = false)
+                }
+                val receipt = try {
+                    JsonCodec.decodeFromString<DirectionClearReceipt>(text)
+                } catch (error: SerializationException) {
+                    throw HubFailure(HubError.Protocol, "Invalid direction clear response", status = response.code, retryable = false, cause = error)
+                }
+                DirectionClearAnswer.Receipt(response.code, receipt)
+            } else if (response.code == 409) {
+                val failure = HubFailure.from(response)
+                val refusal = failure.body?.takeIf(String::isNotBlank)?.let { raw ->
+                    runCatching { JsonCodec.decodeFromString<DirectionClearRefusal>(raw) }.getOrNull()
+                }
+                if (refusal != null && refusal.code.isNotBlank()) DirectionClearAnswer.Refused(refusal) else throw failure
+            } else {
+                throw HubFailure.from(response)
+            }
+        }
+    }
     override suspend fun archiveConversation(session: SessionKey) {
         require(session.sessionId.isNotBlank())
         assistant("POST", "conversations", session.sessionId, "archive", body = buildJsonObject { })

@@ -13,6 +13,11 @@ import persona.core.contracts.api.ConversationSwitchState
 import persona.core.contracts.api.ConversationTagFilters
 import persona.core.contracts.api.AssistantSkills
 import persona.core.contracts.api.DefaultRepositoryProviders
+import persona.core.contracts.api.DirectionClearAnswer
+import persona.core.contracts.api.DirectionClearReceipt
+import persona.core.contracts.api.DirectionClearRefusal
+import persona.core.contracts.api.DirectionClearRequest
+import persona.core.contracts.api.DirectionClearTurn
 import persona.core.contracts.api.DirectionNotesConflictException
 import persona.core.contracts.api.GovernanceUnsupportedException
 import persona.core.contracts.api.MemoryEdit
@@ -1128,6 +1133,100 @@ class AssistantManagementTest {
             assertTrue(runCatching { api.conversationProject(encodedSession) }.exceptionOrNull() is CancellationException)
             assertTrue(runCatching { api.setConversationProject(encodedSession, "release") }.exceptionOrNull() is CancellationException)
             assertEquals(11, server.requestCount)
+        }
+    }
+
+    @Test fun directionClearEncodesWireContractAndDecodesReceiptsAndRefusals() = runBlocking {
+        MockWebServer().use { server ->
+            var current = true
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()) { current }.forManager("work")
+            val session = SessionKey("mac-1", "dir/1 c")
+
+            // GET /segments decodes direction_clear alongside epoch.
+            server.enqueue(MockResponse().setBody("""{"enabled":true,"epoch":4,"supervision_required":false,"direction_clear":true}"""))
+            val state = api.conversationSwitchState(session)
+            assertEquals(ConversationSwitchState(enabled = true, epoch = 4, supervisionRequired = false, directionClear = true), state)
+            val segReq = server.takeRequest()
+            assertEquals("/api/v1/assistant/conversations/dir%2F1%20c/segments", segReq.requestUrl?.encodedPath)
+            assertEquals("mac-1", segReq.requestUrl?.queryParameter("machine_id"))
+            assertEquals("work", segReq.requestUrl?.queryParameter(ManagerQuery))
+
+            // 200 accepted receipt omits confirmation_token when null.
+            server.enqueue(MockResponse().setResponseCode(200).setBody(
+                """{"operation_id":"op-1","epoch":5,"phase":"accepted","history":"hist-2","clear_floor_seq":12,"clear_floor_at":"2026-12-30T10:00:00Z"}""",
+            ))
+            val accepted = api.clearDirection(session, DirectionClearRequest(machineId = "mac-1", operationId = "op-1", expectedEpoch = 4))
+            assertEquals(
+                DirectionClearAnswer.Receipt(
+                    200,
+                    DirectionClearReceipt(
+                        operationId = "op-1",
+                        epoch = 5,
+                        phase = "accepted",
+                        history = "hist-2",
+                        clearFloorAt = "2026-12-30T10:00:00Z",
+                        clearFloorSeq = 12,
+                    ),
+                ),
+                accepted,
+            )
+            val req200 = server.takeRequest()
+            assertEquals("POST", req200.method)
+            assertEquals("/api/v1/assistant/conversations/dir%2F1%20c/clear", req200.requestUrl?.encodedPath)
+            assertEquals("work", req200.requestUrl?.queryParameter(ManagerQuery))
+            assertEquals("work", req200.getHeader(ManagerHeader))
+            val body200 = JsonCodec.parseToJsonElement(req200.body.readUtf8()).jsonObject
+            assertEquals("mac-1", body200.getValue("machine_id").jsonPrimitive.content)
+            assertEquals("op-1", body200.getValue("operation_id").jsonPrimitive.content)
+            assertEquals(4L, body200.getValue("expected_epoch").jsonPrimitive.long)
+            assertFalse(body200.containsKey("confirmation_token"))
+
+            // 202 in-progress receipt.
+            server.enqueue(MockResponse().setResponseCode(202).setBody("""{"operation_id":"op-2","epoch":4,"phase":"preparing"}"""))
+            val inProgress = api.clearDirection(
+                session,
+                DirectionClearRequest(machineId = "mac-1", operationId = "op-2", expectedEpoch = 4, confirmationToken = "tok-1"),
+            )
+            assertEquals(DirectionClearAnswer.Receipt(202, DirectionClearReceipt(operationId = "op-2", epoch = 4, phase = "preparing")), inProgress)
+            val body202 = JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            assertEquals("tok-1", body202.getValue("confirmation_token").jsonPrimitive.content)
+
+            // 409 confirmation_required refusal preserves state and confirmation_token.
+            server.enqueue(MockResponse().setResponseCode(409).setBody(
+                """{"operation_id":"op-3","epoch":4,"code":"segment_confirmation_required","message":"Active turn must be confirmed","confirmation_token":"tok-abc","state":{"status":"working","turn_id":"turn-1234567890ab","expires_at":"2026-12-30T10:05:00Z"}}""",
+            ))
+            val refused = api.clearDirection(session, DirectionClearRequest(machineId = "mac-1", operationId = "op-3", expectedEpoch = 4))
+            assertEquals(
+                DirectionClearAnswer.Refused(
+                    DirectionClearRefusal(
+                        operationId = "op-3",
+                        epoch = 4,
+                        code = "segment_confirmation_required",
+                        message = "Active turn must be confirmed",
+                        state = DirectionClearTurn(status = "working", turnId = "turn-1234567890ab", expiresAt = "2026-12-30T10:05:00Z"),
+                        confirmationToken = "tok-abc",
+                    ),
+                ),
+                refused,
+            )
+            server.takeRequest()
+
+            // 503 throws HubFailure.
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"hub restarting"}"""))
+            val failure = runCatching {
+                api.clearDirection(session, DirectionClearRequest(machineId = "mac-1", operationId = "op-4", expectedEpoch = 4))
+            }.exceptionOrNull() as HubFailure
+            assertEquals(503, failure.status)
+            server.takeRequest()
+
+            // Stale pairing guard stops requests before sending.
+            current = false
+            assertTrue(
+                runCatching {
+                    api.clearDirection(session, DirectionClearRequest(machineId = "mac-1", operationId = "op-5", expectedEpoch = 4))
+                }.exceptionOrNull() is CancellationException,
+            )
+            assertEquals(5, server.requestCount)
         }
     }
 }

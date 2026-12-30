@@ -222,6 +222,8 @@ private class RoutedAssistantManagement(
     override suspend fun conversationSwitchState(session: SessionKey) = api().conversationSwitchState(session)
     override suspend fun submitConversationSwitch(session: SessionKey, request: ConversationSwitchRequest) =
         api().submitConversationSwitch(session, request)
+    override suspend fun clearDirection(session: SessionKey, request: DirectionClearRequest) =
+        api().clearDirection(session, request)
     override suspend fun endConversation(session: SessionKey) = api().endConversation(session)
     override suspend fun compactConversation(session: SessionKey) = api().compactConversation(session)
     override suspend fun deliverQuietRelays(session: SessionKey) = api().deliverQuietRelays(session)

@@ -37,5 +37,5 @@ internal fun mainClearNeedsConfirmation(hostRisk: Boolean, stagedAttachments: Bo
     hostRisk || stagedAttachments
 
 /** A draft that is the `/clear` command alone (web `isClearCommand`): the word, nothing attached; anything more is a message. */
-internal fun isMainClearCommand(text: String, attachments: Int, extraContent: Boolean): Boolean =
-    attachments == 0 && !extraContent && text.trim().equals(SlashCommand.CLEAR, ignoreCase = true)
+internal fun isMainClearCommand(text: String, attachments: Int, extraContent: Boolean, skills: Int = 0): Boolean =
+    attachments == 0 && skills == 0 && !extraContent && text.trim().equals(SlashCommand.CLEAR, ignoreCase = true)

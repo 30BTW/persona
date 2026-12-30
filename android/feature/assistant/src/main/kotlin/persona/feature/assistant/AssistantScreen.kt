@@ -472,6 +472,7 @@ private class AssistantPageContext(
     val faceState: PersonaState,
     val navigationActions: AssistantNavigationActions,
     val mainChatClear: persona.feature.chat.MainChatClear,
+    val directionClear: persona.feature.chat.DirectionClearController,
     val mutations: AssistantConversationMutations,
     val needsRoom: NeedsRoom,
     val focusTarget: State<ChatComposerState>,
@@ -1055,6 +1056,15 @@ private fun AssistantScreenContent(inputs: AssistantScreenInputs) {
         defaultManager = managerRoster?.defaultId,
         hubScope = managerChoice.hubId.orEmpty(),
     )
+    val directionClear = persona.feature.chat.assistantDirectionClearController(
+        session = active, api = pageManagement,
+        eligible = isDirectionClearEligible(active, pageManagement, inputs.demo, managers.offline, hubFeatures, snapshot,
+            conversationPreparation.groups, view.archived.value, activeConversationRow),
+        scopeKey = "${managerChoice.hubId.orEmpty()}|${managerChoice.shown}|${managerChoice.generation}",
+        onCleared = { assistantAttempt { inputs.repository.refresh() } },
+        onRefresh = { assistantAttempt { inputs.repository.refresh() } },
+        onSuccessNotice = { assistantSay(feedback, toast, it) },
+    )
     val ctx = AssistantPageContext(
         inputs = inputs, view = view, flags = flags, composerState = composerState,
         firstMessageFlight = firstMessageFlight, managerChoice = managerChoice, snapshot = snapshot,
@@ -1070,6 +1080,7 @@ private fun AssistantScreenContent(inputs: AssistantScreenInputs) {
         mainConversation = mainConversation, conversationPreparation = conversationPreparation,
         groupController = if (pageManagement != null && !inputs.demo) groupController else null,
         faceState = faceState, navigationActions = navigationActions, mainChatClear = mainChatClear,
+        directionClear = directionClear,
         mutations = mutations, needsRoom = needsRoom, focusTarget = focusTarget, latestMain = latestMain,
         latestPreviewedSnapshot = latestPreviewedSnapshot, latestWords = latestWords,
         latestMainMessages = latestMainMessages,
@@ -1945,6 +1956,8 @@ private fun AssistantMainBodyContent(
                         persona.feature.chat.LocalNewMainChat provides
                             (if (ctx.onMain && ctx.mainActions.newMain) ({ ctx.mainConversation.newMainOpen = true }) else null),
                         persona.feature.chat.LocalMainChatClear provides (if (ctx.onMain && ctx.mainActions.clear) ctx.mainChatClear else null),
+                        persona.feature.chat.LocalDirectionClearController provides ctx.directionClear,
+                        persona.feature.chat.LocalDirectionChatClear provides (if (ctx.directionClear.eligible) ctx.directionClear.composerBridge else null),
                         persona.feature.chat.LocalMainChatGuidance provides ctx.readinessPreparation.guidance,
                         persona.feature.chat.LocalMainChatBlocked provides (ctx.readinessPreparation.blocking != null),
                         persona.feature.chat.LocalComposerFocusAsk provides ctx.focusAsk,
@@ -2151,7 +2164,7 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
             onCopyId = { ctx.copyId(it) },
             onCopyDiagnostics = { ctx.copyDiagnostics(it) },
             onCompact = { ctx.compactConversation() },
-            onClear = { ctx.clearMain() },
+            onClear = { if (ctx.onMain) ctx.clearMain() else ctx.directionClear.requestClear() },
             onNotice = { ctx.say(it) },
             onConnectionDetails = openConnectionDetails,
             canDelete = canDeleteActive,
@@ -2163,6 +2176,8 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
             shareEnabled = shareEnabled,
             onDeveloper = { flags.developerMenu.value = true },
             extraActions = phoneRowActions + listOf(HeaderAction.NewChat, HeaderAction.Topics).filter(headerActions::inMore).map(headerActions.actions::getValue),
+            directionClearOffered = ctx.directionClear.offered,
+            directionClearBusy = ctx.directionClear.busy,
         )
     }
     if (flags.developerMenu.value) {
@@ -2225,6 +2240,7 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
     }
     AssistantPageDialogs(
         mainConversation = ctx.mainConversation,
+        directionClear = ctx.directionClear,
         locale = ctx.locale,
         onNewMain = { ctx.newMain() },
         mainClearAsk = flags.mainClearAsk.value,
@@ -2387,9 +2403,33 @@ private fun AssistantActiveState(active: SessionKey?) = rememberUpdatedState(act
 @Composable
 private fun AssistantMainState(main: SessionKey?) = rememberUpdatedState(main)
 
+private fun isDirectionClearEligible(
+    active: SessionKey?,
+    pageManagement: AssistantManagement?,
+    demo: Boolean,
+    offline: String?,
+    hubFeatures: Set<String>,
+    snapshot: AssistantSnapshot,
+    groups: ConversationGroups,
+    archived: Set<SessionKey>,
+    row: Session?,
+): Boolean = active != null &&
+    pageManagement != null &&
+    !demo &&
+    offline == null &&
+    persona.feature.chat.DirectionClearFeature in hubFeatures &&
+    active != snapshot.mainSession &&
+    active.sessionId != snapshot.backgroundSupervisor &&
+    active.sessionId in groups.leaderIds &&
+    active.sessionId !in groups.externalDirections &&
+    active !in archived &&
+    row?.archived != true &&
+    row?.unlisted != true
+
 @Composable
 private fun AssistantPageDialogs(
     mainConversation: MainConversationController,
+    directionClear: persona.feature.chat.DirectionClearController,
     locale: java.util.Locale,
     onNewMain: () -> Unit,
     mainClearAsk: (() -> Unit)?,
@@ -2442,6 +2482,7 @@ private fun AssistantPageDialogs(
             confirmEnabled = !mainConversation.clearBusy,
         )
     }
+    persona.feature.chat.DirectionClearConfirmDialog(directionClear)
     ending?.let { session ->
         JDialog(onDismiss = { if (!endingBusy) onEndingDismiss() }, title = stringResource(R.string.assistant_end_title),
             text = stringResource(R.string.assistant_end_text, session.conversationTitle(words)),

@@ -91,6 +91,8 @@ private class SelectedGroupAssistantSettings(
     override suspend fun unpinConversation(session: SessionKey) = api().unpinConversation(session)
     override suspend fun endDirectionAndPin(session: SessionKey) = api().endDirectionAndPin(session)
     override suspend fun fileSessionToDirection(session: SessionKey, direction: String?) = api().fileSessionToDirection(session, direction)
+    override suspend fun conversationSwitchState(session: SessionKey) = api().conversationSwitchState(session)
+    override suspend fun clearDirection(session: SessionKey, request: DirectionClearRequest) = api().clearDirection(session, request)
     override suspend fun conversationProject(session: SessionKey) = api().conversationProject(session)
     override suspend fun setConversationProject(session: SessionKey, project: String) = api().setConversationProject(session, project)
     override suspend fun saveConversationGroups(

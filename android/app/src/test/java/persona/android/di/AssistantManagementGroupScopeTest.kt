@@ -78,6 +78,20 @@ class AssistantManagementGroupScopeTest {
         override suspend fun submitConversationSwitch(session: SessionKey, request: ConversationSwitchRequest) {
             calls += "$manager switch ${session.machineId}/${session.sessionId} ${request.sourceMachineId}->${request.machineId} ${request.launcher}"
         }
+        override suspend fun clearDirection(session: SessionKey, request: DirectionClearRequest): DirectionClearAnswer {
+            calls += "$manager clearDir ${session.machineId}/${session.sessionId} req=${request.machineId} op=${request.operationId} epoch=${request.expectedEpoch} tok=${request.confirmationToken}"
+            return DirectionClearAnswer.Receipt(
+                200,
+                DirectionClearReceipt(
+                    operationId = request.operationId,
+                    epoch = request.expectedEpoch + 1,
+                    phase = "accepted",
+                    history = "hist-next",
+                    clearFloorAt = "2026-12-30T10:00:00Z",
+                    clearFloorSeq = 0,
+                ),
+            )
+        }
         override suspend fun capabilityUsage(window: CapabilityWindow, scene: CapabilityScene): CapabilityUsage {
             calls += "$manager capUsage ${window.wire} ${scene.wire}"
             return CapabilityUsage(window = window, scene = scene, loadingScene = scene)
@@ -355,6 +369,28 @@ class AssistantManagementGroupScopeTest {
             for (method in expected) {
                 assertTrue("$wrapperName must forward $method", clazz.declaredMethods.any { it.name == method })
             }
+        }
+    }
+
+    @Test fun clearDirectionTranslatesGroupMachineAndForwardsThroughWrappers() = runBlocking {
+        val calls = mutableListOf<String>()
+        val work = Management(calls).inGroup(GroupNames("g0a1b2c3d")).forManager("work")
+        val target = SessionKey("pro~g0a1b2c3d", "dir-1")
+        val answer = work.clearDirection(
+            target,
+            DirectionClearRequest(
+                machineId = "pro~g0a1b2c3d",
+                operationId = "op-1",
+                expectedEpoch = 7,
+                confirmationToken = "tok-9",
+            ),
+        )
+        assertTrue(answer is DirectionClearAnswer.Receipt)
+        assertEquals(listOf("work clearDir pro/dir-1 req=pro op=op-1 epoch=7 tok=tok-9"), calls)
+
+        for (wrapperName in listOf("persona.android.di.RoutedAssistantManagement", "persona.android.di.SelectedGroupAssistantSettings")) {
+            val clazz = Class.forName(wrapperName)
+            assertTrue("$wrapperName must forward clearDirection", clazz.declaredMethods.any { it.name == "clearDirection" })
         }
     }
 }

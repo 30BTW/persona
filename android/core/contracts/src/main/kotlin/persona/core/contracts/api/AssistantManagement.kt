@@ -93,6 +93,13 @@ interface AssistantManagement {
      */
     suspend fun submitConversationSwitch(session: SessionKey, request: ConversationSwitchRequest): Unit =
         throw UnsupportedOperationException("Conversation switch unavailable")
+    /**
+     * Clears a direction conversation's context in place (`POST /api/v1/assistant/conversations/{id}/clear`,
+     * hub feature `assistant_direction_clear`). Returns [DirectionClearAnswer.Receipt] on 200/202 and
+     * [DirectionClearAnswer.Refused] on 409 refusals (including two-step `segment_confirmation_required`).
+     */
+    suspend fun clearDirection(session: SessionKey, request: DirectionClearRequest): DirectionClearAnswer =
+        throw UnsupportedOperationException("Direction clear unavailable")
     suspend fun endConversation(session: SessionKey)
     /**
      * Compacts an assistant conversation's context now (POST /api/v1/assistant/conversations/{id}/compact, hub feature
@@ -987,7 +994,62 @@ data class ConversationSwitchState(
     val enabled: Boolean = false,
     val epoch: Long = 0,
     @SerialName("supervision_required") val supervisionRequired: Boolean = false,
+    @SerialName("direction_clear") val directionClear: Boolean = false,
 )
+
+/**
+ * Turn-scoped direction clear request (`POST /api/v1/assistant/conversations/{id}/clear`,
+ * hub feature `assistant_direction_clear`). Preserved across retries after an uncertain transport failure so the
+ * hub handles replays idempotently.
+ */
+@Serializable
+data class DirectionClearRequest(
+    @SerialName("machine_id") val machineId: String,
+    @SerialName("operation_id") val operationId: String,
+    @SerialName("expected_epoch") val expectedEpoch: Long,
+    @SerialName("confirmation_token") val confirmationToken: String? = null,
+)
+
+/** Current physical turn state reported by the node in a direction clear refusal. */
+@Serializable
+data class DirectionClearTurn(
+    val status: String = "",
+    @SerialName("turn_id") val turnId: String = "",
+    @SerialName("expires_at") val expiresAt: String = "",
+    val reason: String = "",
+)
+
+/** Receipt from `POST /api/v1/assistant/conversations/{id}/clear` (HTTP 200 accepted or HTTP 202 in progress). */
+@Serializable
+data class DirectionClearReceipt(
+    @SerialName("operation_id") val operationId: String = "",
+    val epoch: Long = 0,
+    val phase: String = "",
+    val history: String = "",
+    @SerialName("clear_floor_at") val clearFloorAt: String = "",
+    @SerialName("clear_floor_seq") val clearFloorSeq: Int? = null,
+)
+
+/** Refusal payload from `POST /api/v1/assistant/conversations/{id}/clear` (HTTP 409). */
+@Serializable
+data class DirectionClearRefusal(
+    @SerialName("operation_id") val operationId: String = "",
+    val epoch: Long = 0,
+    val code: String = "",
+    val message: String = "",
+    val error: String = "",
+    val state: DirectionClearTurn? = null,
+    @SerialName("confirmation_token") val confirmationToken: String = "",
+) {
+    /** Hub-authored message text, preferring `message` over fallback `error`. */
+    val displayMessage: String get() = message.trim().ifEmpty { error.trim() }
+}
+
+/** Structured outcome of `POST /api/v1/assistant/conversations/{id}/clear`. */
+sealed interface DirectionClearAnswer {
+    data class Receipt(val status: Int, val receipt: DirectionClearReceipt) : DirectionClearAnswer
+    data class Refused(val refusal: DirectionClearRefusal) : DirectionClearAnswer
+}
 
 /**
  * Explicit logical-conversation switch request (`POST /api/v1/assistant/conversations/{id}/switch`,

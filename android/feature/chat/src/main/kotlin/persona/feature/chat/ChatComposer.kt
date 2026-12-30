@@ -405,11 +405,10 @@ fun ChatComposer(
     }
     LaunchedEffect(state, state.focusRequest) { if (state.focusRequest > 0) focusRequester.requestFocus() }
     // A read-only session (enabled = false) offers nothing to type with: no +, no mic, no "/" list, no send.
-    // The main conversation's /clear (#5100, guarded by #18013): offered while it works too; risky clears ask first.
     val mainClear = LocalMainChatClear.current?.takeIf { enabled }
+    val directionClear = LocalDirectionChatClear.current?.takeIf { enabled && mainClear == null }
     SideEffect { mainClear?.stagedAttachments = state.attachments.isNotEmpty() }
-    // Both the "/" list and the + sheet offer only what an Assistant conversation runs, never an Agent's quick messages.
-    val useMainCommands = assistantChat || mainClear != null
+    val useMainCommands = assistantChat || mainClear != null || directionClear != null
     val slashDraft = state.value.text.takeIf { enabled && !state.hasPickedSavedPrompt }.orEmpty()
     val draftOwner = LocalSavedPromptDraftOwner.current
     val promptSource = LocalSavedPromptPlacements.current?.takeIf { draftOwner != null && it.owner == draftOwner }
@@ -425,7 +424,7 @@ fun ChatComposer(
         .filter { promptLayout?.choice(it.id) != persona.core.contracts.generated.UIPlacementVisibility.Hidden }
     val suggestions = if (useMainCommands) {
         SlashCommand.mainSuggestions(slashDraft, clear = mainClear != null, resources = resources,
-            permissions = onPermissions != null)
+            permissions = onPermissions != null, directionClear = directionClear?.offered == true)
     } else {
         SlashCommand.suggestions(slashDraft, canClear && !working, resources, model = onModel != null, loop = loop,
             permissions = onPermissions != null, keepExact = saved.isNotEmpty(),
@@ -479,7 +478,7 @@ fun ChatComposer(
     val extensionPrompts = if (enabled) LocalExtensionPrompts.current else emptyList()
     val quick = ExtensionPromptText.matching(extensionPrompts, slashDraft)
     val savedSection = stringResource(R.string.chat_slash_saved_prompts)
-    val slashItems = suggestions.map { ComposerSuggestion(it.word, it.detail, destructive = it.clear && mainClear == null) } +
+    val slashItems = suggestions.map { ComposerSuggestion(it.word, it.detail, destructive = it.clear && mainClear == null && directionClear == null) } +
         saved.map { ComposerSuggestion("/${it.name}", it.text.lineSequence().first(), key = "saved:${it.id}",
             flexible = true, section = savedSection) } +
         quick.map { ComposerSuggestion(it.title, it.extensionName, key = "extension:${it.extension}/${it.id}", flexible = true) } +
@@ -495,18 +494,15 @@ fun ChatComposer(
             onFailed = { state.value = TextFieldValue(SlashCommand.CLEAR, TextRange(SlashCommand.CLEAR.length)) },
         )
     }
-    // /clear sent alone in the main conversation clears it instead of going to Persona (web `isClearCommand`);
-    // /permissions typed out opens the mode picker (shared with LargeWindowComposer's hardware send path).
     fun send() {
         if (dictate?.active == true) return
-        dispatchComposerSend(state, extraContent, mainClear, onPermissions, onWorkflows, onSend)
+        dispatchComposerSend(state, extraContent, mainClear, onPermissions, onWorkflows, directionClear, onSend)
     }
-    // Picking a quick message puts its words in the box to send; /clear empties the box and asks first (the main
-    // conversation's clears at once).
     fun pick(command: SlashCommand) {
         state.beginEdit()
         when {
             command.clear && mainClear != null -> clearMain(mainClear)
+            command.clear && directionClear != null -> clearDirectionDraft(state, directionClear)
             command.clear -> { state.value = TextFieldValue(); confirmClear = true }
             command.model -> { state.value = TextFieldValue(); onModel?.invoke() }
             command.permissions -> { state.value = TextFieldValue(); onPermissions?.invoke() }
@@ -860,9 +856,19 @@ internal fun isPermissionsCommand(state: ChatComposerState, extraContent: Boolea
 private fun canOpenWorkflows(state: ChatComposerState, extraContent: Boolean): Boolean =
     !state.hasPickedSavedPrompt && state.attachments.isEmpty() && state.skills.isEmpty() && !extraContent
 
+private fun clearDirectionDraft(state: ChatComposerState, clear: DirectionChatClear) {
+    clear.request(
+        onStart = {
+            state.beginEdit()
+            state.value = TextFieldValue()
+        },
+        onFailed = { state.value = TextFieldValue(SlashCommand.CLEAR, TextRange(SlashCommand.CLEAR.length)) },
+    )
+}
+
 /**
  * Shared send dispatcher for both touch/IME send (`ChatComposer`) and hardware keyboard send (`LargeWindowComposer`):
- * intercepts `/clear` in the main conversation and bare `/permissions` or `/workflows` queries.
+ * intercepts `/clear` in the main conversation and direction conversations, plus bare `/permissions` or `/workflows`.
  */
 internal fun dispatchComposerSend(
     state: ChatComposerState,
@@ -870,10 +876,13 @@ internal fun dispatchComposerSend(
     mainClear: MainChatClear?,
     onPermissions: (() -> Unit)?,
     onWorkflows: (() -> Unit)? = null,
+    directionClear: DirectionChatClear? = null,
     onSend: () -> Unit,
 ) {
+    val bareClear = !state.hasPickedSavedPrompt &&
+        isMainClearCommand(state.value.text, state.attachments.size, extraContent, state.skills.size)
     when {
-        mainClear != null && !state.hasPickedSavedPrompt && isMainClearCommand(state.value.text, state.attachments.size, extraContent) ->
+        mainClear != null && bareClear ->
             mainClear.request(
                 onStart = {
                     state.beginEdit()
@@ -881,6 +890,8 @@ internal fun dispatchComposerSend(
                 },
                 onFailed = { state.value = TextFieldValue(SlashCommand.CLEAR, TextRange(SlashCommand.CLEAR.length)) },
             )
+        directionClear != null && directionClear.interceptsSend && bareClear ->
+            clearDirectionDraft(state, directionClear)
         isPermissionsCommand(state, extraContent, onPermissions) -> {
             state.beginEdit()
             state.value = TextFieldValue()
