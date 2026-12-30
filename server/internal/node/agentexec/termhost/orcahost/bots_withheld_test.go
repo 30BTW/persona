@@ -1,7 +1,9 @@
 package orcahost_test
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcaisotest"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // blockingNode is a node around the bridge whose folder rules can block what works in a folder.
@@ -21,6 +24,11 @@ type blockingNode struct {
 }
 
 func (n *blockingNode) ask(method string, req, out any) error {
+	n.t.Helper()
+	return n.askIn(n.t.Context(), method, req, out)
+}
+
+func (n *blockingNode) askIn(ctx context.Context, method string, req, out any) error {
 	n.t.Helper()
 	raw, _ := json.Marshal(req)
 	rows, _ := n.list()
@@ -38,7 +46,7 @@ func (n *blockingNode) ask(method string, req, out any) error {
 			}
 			return ""
 		}, func() bool { return n.blocked != "" })
-	got, err := n.bots.Handle(n.t.Context(), method, raw, func() *orcahost.Runtime { return &orcart.Client{MetaPath: n.o.Fake.MetaPath} }, sessions, nil, n.list, pushed, blocks)
+	got, err := n.bots.Handle(ctx, method, raw, func() *orcahost.Runtime { return &orcart.Client{MetaPath: n.o.Fake.MetaPath} }, sessions, nil, n.list, pushed, blocks)
 	if err != nil {
 		return err
 	}
@@ -51,17 +59,38 @@ func startBlockingNode(t *testing.T) (n *blockingNode, folder string) {
 	h, o := startBotsBridge(t, nil)
 	n = &blockingNode{nodeOfBridge: &nodeOfBridge{t: t, h: h, o: o, bots: new(orcahost.NodeBots)}, kept: map[string]bool{}}
 	t.Cleanup(n.bots.Runs(h.bridge))
+	waitUntil(t, "the bot's run told as its own", func() bool {
+		rows, _ := n.list()
+		return slices.ContainsFunc(rows, func(s proto.Session) bool { return s.SessionID == orcaisotest.BotRunUUID && s.ParentAgentID() != "" })
+	})
 	row, _ := h.row(orcaisotest.BotHomeUUID)
 	return n, row.Cwd
 }
 
 func (n *blockingNode) helper() proto.OrcaBot {
 	n.t.Helper()
+	bot, ok := n.told(proto.OrcaBotRosterRequest{Bound: []proto.OrcaRef{}})
+	if !ok {
+		n.t.Fatal("the bot is not told of")
+	}
+	return bot
+}
+
+// told is the bot as the roster has it that req asks for.
+func (n *blockingNode) told(req any) (bot proto.OrcaBot, ok bool) {
+	n.t.Helper()
 	var roster proto.OrcaBotRoster
-	if err := n.ask("agentbot.roster", struct{}{}, &roster); err != nil || !roster.Chats {
+	if err := n.ask("agentbot.roster", req, &roster); err != nil || !roster.Chats {
 		n.t.Fatalf("roster %+v %v", roster, err)
 	}
-	return roster.Bots[slices.IndexFunc(roster.Bots, func(b proto.OrcaBot) bool { return b.BotID == orcaisotest.BotID })]
+	if _, current := req.(proto.OrcaBotRosterRequest); roster.Bound != current {
+		n.t.Errorf("asked with %+v the node says it went by it: %t", req, roster.Bound)
+	}
+	i := slices.IndexFunc(roster.Bots, func(b proto.OrcaBot) bool { return b.BotID == orcaisotest.BotID })
+	if i < 0 {
+		return proto.OrcaBot{}, false
+	}
+	return roster.Bots[i], true
 }
 
 // The roster of a computer that blocks a bot's folder has the bot, how much waits and what it is doing, and nothing its chats
@@ -96,6 +125,67 @@ func TestNodeTellsNothingOfABlockedBotsChats(t *testing.T) {
 	same("its Home Chat is never kept out")
 	n.kept, n.blocked = map[string]bool{}, ""
 	same("lifted")
+}
+
+// Which Home Chat a blocked bot has is told to the manager that names it, and to no other; what its chats say to none. An older
+// manager names a chat when it reads it by its id. Until it has, or had the time to, it hears nothing of the bot, and that goes
+// for each start of a manager anew.
+func TestNodeNamesABlockedHomeChatToWhoBindsIt(t *testing.T) {
+	n, folder := startBlockingNode(t)
+	before := n.helper()
+	n.blocked = folder
+	for _, tc := range []struct {
+		bound []proto.OrcaRef
+		want  proto.OrcaRef
+	}{{[]proto.OrcaRef{}, proto.OrcaHomeWithheld}, {[]proto.OrcaRef{"another", orcaisotest.BotRun}, proto.OrcaHomeWithheld}, {[]proto.OrcaRef{"another", orcaisotest.BotHome}, orcaisotest.BotHome}} {
+		got, ok := n.told(proto.OrcaBotRosterRequest{Bound: tc.bound})
+		if !ok || got.HomeSessionID != tc.want || got.LastSaid != "" || got.Ask != "" || got.HomeTitle != "" || got.SessionID != "" || got.NeedsYou != before.NeedsYou {
+			t.Errorf("bound %v: told %t %+v, want its Home Chat as %q", tc.bound, ok, got, tc.want)
+		}
+	}
+	older := func(what string, want bool) {
+		t.Helper()
+		if got, ok := n.told(struct{}{}); ok != want || ok && (got.HomeSessionID != orcaisotest.BotHome || got.LastSaid != "" || got.SessionID != "") {
+			t.Errorf("an older manager, %s: told %t %+v", what, ok, got)
+		}
+	}
+	older("just started", false)
+	var page agents.BotPage
+	if err := n.ask("agentbot.describe", agents.BotHistoryRequest{BotID: orcaisotest.BotID, Limit: 1}, &page); err != nil || page.SessionID != orcaisotest.BotHome {
+		t.Fatalf("the bot described %+v %v", page, err)
+	}
+	if err := n.ask("agentbot.send", agents.BotSendRequest{BotID: orcaisotest.BotID, SessionID: page.SessionID, OperationID: "op-1"}, &page); err == nil {
+		t.Fatal("a send without a text")
+	}
+	older("which had the id from this node", false)
+	if err := n.ask("agentbot.describe", agents.BotHistoryRequest{SessionID: orcaisotest.BotHome, Limit: 1}, &page); err != nil {
+		t.Fatal(err)
+	}
+	older("which has read the chat", true)
+	n.blocked = ""
+	if got, ok := n.told(struct{}{}); !ok || got.LastSaid != before.LastSaid || got.HomeSessionID != before.HomeSessionID {
+		t.Errorf("lifted: %+v", got)
+	}
+	n.blocked = folder
+
+	near, far := net.Pipe() // the next manager to start says a higher epoch with its calls
+	manager, node := rpc.New("m", near), rpc.New("n", far)
+	manager.CallEpoch, node.AcceptEpoch = func() int64 { return 7 }, true
+	node.OnRequest = func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+		var out proto.OrcaBotRoster
+		err := n.askIn(ctx, method, raw, &out)
+		return out, err
+	}
+	go func() { _ = manager.Serve(t.Context(), near) }()
+	go func() { _ = node.Serve(t.Context(), far) }()
+	defer near.Close()
+	var roster proto.OrcaBotRoster
+	if err := manager.Call(t.Context(), "agentbot.roster", struct{}{}, &roster); err != nil || len(roster.Bots) == 0 && !roster.Running {
+		t.Fatalf("roster %+v %v", roster, err)
+	}
+	if slices.ContainsFunc(roster.Bots, func(b proto.OrcaBot) bool { return b.BotID == orcaisotest.BotID }) {
+		t.Errorf("the next manager to start is told what the last one named: %+v", roster.Bots)
+	}
 }
 
 // A list of a blocked bot's chats is empty, and still says that one can be started. What is read for a start names the chats

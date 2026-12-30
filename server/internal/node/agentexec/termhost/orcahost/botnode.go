@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcawire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // NodeBots answers a node's agentbot calls and remembers between them what BotRoster and BotChats do, over whichever
@@ -16,6 +17,7 @@ import (
 type NodeBots struct {
 	roster BotRoster
 	chats  BotChats
+	binds  managerBinds
 	bridge atomic.Pointer[Bridge]
 }
 
@@ -30,11 +32,12 @@ func (n *NodeBots) Runs(b *Bridge) (ended func()) {
 // them anew and is done when they were. blocked is asked once the answer is there, of what a list would say.
 func (n *NodeBots) Handle(ctx context.Context, method string, raw json.RawMessage, client func() *Runtime, chats map[string]string,
 	kept []orcawire.BotQuestion, published func() ([]proto.Session, time.Time), push func() <-chan struct{}, blocked BlocksChat) (any, error) {
+	bound := n.binds.asked(rpc.CallerEpoch(ctx), raw, time.Now())
 	answer, err := n.answer(ctx, method, raw, client, chats, kept, published, push)
 	if err != nil {
 		return nil, err
 	}
-	return n.withoutBlocked(method, raw, answer, chats, blocked), nil
+	return n.withoutBlocked(method, raw, answer, chats, blocked, bound), nil
 }
 
 func (n *NodeBots) answer(ctx context.Context, method string, raw json.RawMessage, client func() *Runtime, chats map[string]string,

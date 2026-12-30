@@ -17,17 +17,24 @@ import (
 type OrcaRef string
 
 // OrcaHomeWithheld is the HomeSessionID of a bot that has a Home Chat open in a blocked Agent folder: it has one, and not
-// which.
+// which. A manager that has named the chat itself is told that it is that one (OrcaBotRosterRequest).
 const OrcaHomeWithheld OrcaRef = "withheld"
+
+// OrcaBotRosterRequest is what agentbot.roster takes. Bound are the Orca sessions that endpoints in manager.json bind on the
+// computer, an empty list for none. An older manager leaves it out.
+type OrcaBotRosterRequest struct {
+	Bound []OrcaRef `json:"bound"`
+}
 
 // OrcaBotRoster is what agentbot.roster answers: the bots of the computer's Orca. Running is false when Orca is not
 // running there (no bots then, and nothing failed). Chats says that the node answers agentbot.chats, agentbot.chat.open
-// and agentbot.chat.start now: it lists Orca's chats as sessions, so there is somewhere to go to. An older node leaves
-// it out.
+// and agentbot.chat.start now: it lists Orca's chats as sessions, so there is somewhere to go to. Bound says that the node
+// went by the request's: a Home Chat it withholds is none of those. An older node leaves both out.
 type OrcaBotRoster struct {
 	Running bool      `json:"running"`
 	Bots    []OrcaBot `json:"bots"`
 	Chats   bool      `json:"chats,omitempty"`
+	Bound   bool      `json:"bound,omitempty"`
 }
 
 // OrcaBot is one bot. BotID is Orca's id for it, the same for the bot's whole life (a new Home Chat keeps it).

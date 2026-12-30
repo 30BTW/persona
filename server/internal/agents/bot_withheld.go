@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -79,7 +78,7 @@ func (h *HeldBots) withoutBlocked(machine string, b proto.OrcaBot, last string) 
 }
 
 // Withhold takes out of roster, just read of machine, what the rules keep out. Which Home Chat a bot has stays, for the
-// manager alone: an endpoint registered by hand may bind it (BotsByHand).
+// manager alone: an endpoint registered by hand may bind it (BoundByHand).
 func (h *HeldBots) Withhold(machine string, roster *proto.OrcaBotRoster) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -98,32 +97,35 @@ func (s *BotSource) keepsOut(session wireids.SessionID) bool {
 	return s.blocks(s.reg.MachineID, session.String(), row.folder)
 }
 
-// BotsByHand tells the bots that an endpoint in manager.json binds from those the manager has to find. The zero value is
-// ready.
-type BotsByHand struct {
-	mu        sync.Mutex
-	bySession map[heldBotRef]string // the endpoint that binds the bot's Home Chat, as last known
+// BoundChats are the Orca sessions that endpoints bind on machine, for its node to go by (proto.OrcaBotRosterRequest).
+func BoundChats(endpoints []BotRegistration, machine string) []proto.OrcaRef {
+	bound := []proto.OrcaRef{} // null would be an older manager's
+	for _, e := range endpoints {
+		if e.MachineID == machine && e.SessionID != "" {
+			bound = append(bound, proto.OrcaRef(e.SessionID))
+		}
+	}
+	return bound
 }
 
-// Of is the id of the endpoint that binds b on machine, by its bot or by its Home Chat's session, and "" for none. While
-// that session is withheld it is the one that bound it before.
-func (r *BotsByHand) Of(endpoints []BotRegistration, machine string, b proto.OrcaBot) (id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	ref, withheld := heldBotRef{machine, b.BotID}, b.HomeSessionID == proto.OrcaHomeWithheld
-	last := r.bySession[ref]
+// BoundByHand is the id of the endpoint that binds b on machine, by its bot or by its Home Chat's session, and "" for none.
+func BoundByHand(endpoints []BotRegistration, machine string, b proto.OrcaBot) (id string) {
 	for _, e := range endpoints {
-		byBot := e.BotID != "" && e.BotID == string(b.BotID)
-		bySession := e.SessionID != "" && (e.SessionID == string(b.HomeSessionID) || withheld && e.ID == last)
-		if e.MachineID == machine && (byBot || bySession) {
+		if e.MachineID == machine && (e.BotID != "" && e.BotID == string(b.BotID) || e.SessionID != "" && e.SessionID == string(b.HomeSessionID)) {
 			id = e.ID
 		}
 	}
-	if !withheld {
-		if r.bySession == nil {
-			r.bySession = map[heldBotRef]string{}
-		}
-		r.bySession[ref] = id
-	}
 	return id
+}
+
+// LeaveOutUnsure takes out of roster, just read of machine, the bots that an endpoint may bind while nobody can tell: a node
+// that does not go by BoundChats says of none whose Home Chat it withholds whether it is one of them. Listed, such a bot
+// could be there twice, and what is sent to it go the wrong way.
+func LeaveOutUnsure(endpoints []BotRegistration, machine string, roster *proto.OrcaBotRoster) {
+	if roster.Bound || len(BoundChats(endpoints, machine)) == 0 {
+		return
+	}
+	roster.Bots = slices.DeleteFunc(roster.Bots, func(b proto.OrcaBot) bool {
+		return b.HomeSessionID == proto.OrcaHomeWithheld && BoundByHand(endpoints, machine, b) == ""
+	})
 }

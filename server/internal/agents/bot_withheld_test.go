@@ -218,31 +218,59 @@ func TestBotSaysWhatAPageIsFor(t *testing.T) {
 	}
 }
 
-// An endpoint registered by hand is its bot's also while the session it binds is withheld, so that the bot gets no second
-// row; a bot that has another Home Chat by then is told apart as soon as that is known.
-func TestBotsByHandWhileTheHomeChatIsWithheld(t *testing.T) {
-	var byHand BotsByHand
-	endpoints := []BotRegistration{{ID: "chat", MachineID: "studio", SessionID: "orca-home"}, {ID: "mine", MachineID: "studio", BotID: "b"}}
-	of := func(machine string, bot, home proto.OrcaRef) string {
-		return byHand.Of(endpoints, machine, proto.OrcaBot{BotID: bot, HomeSessionID: home})
-	}
-	for _, step := range []struct {
+// An endpoint binds the bot on its own computer whose Home Chat it names, or which it names itself, and no other, while what is
+// withheld is told apart. A node is told of its own computer's chats alone.
+func TestBoundByHand(t *testing.T) {
+	endpoints := []BotRegistration{{ID: "chat", MachineID: "studio", SessionID: "orca-home"}, {ID: "mine", MachineID: "studio", BotID: "b"}, {ID: "away", MachineID: "laptop", SessionID: "orca-away"}}
+	for _, tc := range []struct {
 		what, machine string
 		bot, home     proto.OrcaRef
 		want          string
 	}{
-		{"never read before", "studio", "a", proto.OrcaHomeWithheld, ""},
 		{"by its session", "studio", "a", "orca-home", "chat"},
-		{"that is withheld", "studio", "a", proto.OrcaHomeWithheld, "chat"},
-		{"another bot's is", "studio", "c", proto.OrcaHomeWithheld, ""},
-		{"another computer's is", "laptop", "a", proto.OrcaHomeWithheld, ""},
 		{"another Home Chat", "studio", "a", "orca-new", ""},
-		{"that is withheld too", "studio", "a", proto.OrcaHomeWithheld, ""},
+		{"one that is withheld", "studio", "a", proto.OrcaHomeWithheld, ""},
+		{"no Home Chat", "studio", "a", "", ""},
 		{"by its bot", "studio", "b", proto.OrcaHomeWithheld, "mine"},
-		{"without a Home Chat", "studio", "a", "", ""},
+		{"the same ids on another computer", "laptop", "a", "orca-home", ""},
+		{"the same bot on another computer", "laptop", "b", "", ""},
 	} {
-		if got := of(step.machine, step.bot, step.home); got != step.want {
-			t.Errorf("%s: %q, want %q", step.what, got, step.want)
+		if got := BoundByHand(endpoints, tc.machine, proto.OrcaBot{BotID: tc.bot, HomeSessionID: tc.home}); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.what, got, tc.want)
+		}
+	}
+	for machine, want := range map[string]string{"studio": `{"bound":["orca-home"]}`, "laptop": `{"bound":["orca-away"]}`, "new": `{"bound":[]}`} {
+		if got := string(mustJSON(t, proto.OrcaBotRosterRequest{Bound: BoundChats(endpoints, machine)})); got != want {
+			t.Errorf("%s is told %s, want %s", machine, got, want)
+		}
+	}
+}
+
+// A bot whose Home Chat is withheld is left out only while it may be the one an endpoint binds: not when its node went by what is
+// bound, when nothing is bound there by a session, or when an endpoint binds it as a bot.
+func TestLeaveOutUnsure(t *testing.T) {
+	bots := []proto.OrcaBot{{BotID: "a", HomeSessionID: proto.OrcaHomeWithheld}, {BotID: "b", HomeSessionID: proto.OrcaHomeWithheld}, {BotID: "c", HomeSessionID: "orca-c"}, {BotID: "d"}}
+	chat, bot := BotRegistration{ID: "chat", MachineID: "studio", SessionID: "orca-home"}, BotRegistration{ID: "mine", MachineID: "studio", BotID: "b"}
+	for _, tc := range []struct {
+		what      string
+		endpoints []BotRegistration
+		machine   string
+		bound     bool
+		want      string
+	}{
+		{"nobody can tell", []BotRegistration{chat, bot}, "studio", false, "bcd"},
+		{"the node went by it", []BotRegistration{chat, bot}, "studio", true, "abcd"},
+		{"no session is bound", []BotRegistration{bot}, "studio", false, "abcd"},
+		{"none is on that computer", []BotRegistration{chat, bot}, "laptop", false, "abcd"},
+	} {
+		roster := proto.OrcaBotRoster{Bots: slices.Clone(bots), Bound: tc.bound}
+		LeaveOutUnsure(tc.endpoints, tc.machine, &roster)
+		got := ""
+		for _, b := range roster.Bots {
+			got += string(b.BotID)
+		}
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.what, got, tc.want)
 		}
 	}
 }

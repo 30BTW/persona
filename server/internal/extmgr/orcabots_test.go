@@ -3,6 +3,7 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +19,8 @@ type orcaBotsPeer struct {
 	nodeCaller
 	mu     sync.Mutex
 	roster proto.OrcaBotRoster
-	fail   bool // agentbot.roster fails (the computer does not answer)
+	fail   bool   // agentbot.roster fails (the computer does not answer)
+	blocks string // the bots' folder is blocked, and its node tells no Home Chat: "but" those the manager binds, or "all"
 	calls  []string
 	sends  []agents.BotSendRequest
 }
@@ -36,7 +38,12 @@ func (p *orcaBotsPeer) Call(_ context.Context, method string, params, out any) e
 		if p.fail {
 			return &rpc.Error{Code: "unavailable", Message: "bots are unavailable"}
 		}
-		res = p.roster
+		roster, bound := p.roster, params.(proto.OrcaBotRosterRequest).Bound
+		if roster.Bound = p.blocks == "but"; p.blocks == "all" || roster.Bound && !slices.Contains(bound, roster.Bots[0].HomeSessionID) {
+			roster.Bots = slices.Clone(roster.Bots)
+			roster.Bots[0].HomeSessionID = proto.OrcaHomeWithheld
+		}
+		res = roster
 	case "agentbot.items":
 		res = proto.OrcaBotItems{BotID: "bot-1", Name: "Helper", Items: []proto.OrcaBotItem{{ItemID: "item-1", Number: 1,
 			Title: "Find latency wins", Status: proto.OrcaItemNeedsYou, ChatTitle: "Home", Question: &proto.OrcaItemQuestion{
@@ -45,7 +52,7 @@ func (p *orcaBotsPeer) Call(_ context.Context, method string, params, out any) e
 	case "agentbot.describe", "agentbot.history":
 		var req agents.BotHistoryRequest
 		_ = json.Unmarshal(raw, &req)
-		if req.BotID != "bot-1" {
+		if req.BotID != "bot-1" && req.SessionID != "chat-home" {
 			return &rpc.Error{Code: "not_found", Message: "bot is not on this computer"}
 		}
 		res = agents.BotPage{CanSend: true, SessionID: "chat-home", Messages: []agents.Message{
@@ -126,23 +133,28 @@ func TestOrcaBotDiscoveryKeepsOneSourcePerBot(t *testing.T) {
 	}
 }
 
-// An endpoint registered by hand keeps its bot: no second source for the same Home Chat or the same bot. A node that
-// does not announce the calls is never asked, and discovery "off" finds nothing.
+// An endpoint registered by hand keeps its bot: no second source for the same Home Chat or the same bot, and a message goes
+// through it, also when the manager starts while the bot's folder is blocked. A bot of which its node does not say whether it is
+// that one is left out. A node that does not announce the calls is never asked, and discovery "off" finds nothing.
 func TestOrcaBotDiscoveryKeepsHandRegistrationsAndOlderNodes(t *testing.T) {
 	ctx := context.Background()
-	for _, tc := range []struct {
-		name string
-		reg  agents.BotRegistration
-	}{
-		{"by session", agents.BotRegistration{ID: "helper", Provider: "orca", Title: "Helper", MachineID: "machine-b", SessionID: "chat-home"}},
-		{"by bot", agents.BotRegistration{ID: "helper", Provider: "orca", Title: "Helper", MachineID: "machine-b", BotID: "bot-1"}},
-	} {
-		h, _ := orcaBotsManager(t, true)
-		h.cfg.Bots.Endpoints = []agents.BotRegistration{tc.reg}
-		h.initAgents()
-		h.discoverOrcaBots(ctx)
-		if h.agents.Get("bot_helper") == nil || len(h.orcaBots.found) != 0 {
-			t.Fatalf("%s: hand registration %v, found %v", tc.name, h.agents.Get("bot_helper") != nil, h.orcaBots.found)
+	for _, reg := range []agents.BotRegistration{{SessionID: "chat-home"}, {BotID: "bot-1"}} {
+		for _, blocks := range []string{"", "but", "all"} {
+			h, peer := orcaBotsManager(t, true)
+			peer.blocks, reg.ID, reg.Provider, reg.Title, reg.MachineID = blocks, "helper", "orca", "Helper", "machine-b"
+			h.cfg.Bots.Endpoints = []agents.BotRegistration{reg}
+			h.initAgents()
+			h.discoverOrcaBots(ctx)
+			var list struct{ Bots []orcaBotRow }
+			callBotTool(t, h, orcaBotListTool, `{}`, &list)
+			if left := blocks == "all" && reg.BotID == ""; h.agents.Get("bot_helper") == nil || len(h.orcaBots.found) != 0 || left != (len(list.Bots) == 0) {
+				t.Errorf("%+v, blocked %q: found %v, listed %+v", reg, blocks, h.orcaBots.found, list)
+			} else if !left {
+				callBotTool(t, h, orcaBotSendTool, `{"bot":"Helper","text":"Hi"}`, new(any))
+				if list.Bots[0].Session != "bot_helper:endpoint" || len(peer.sends) != 1 || peer.sends[0].SessionID != "chat-home" || len(h.orcaBots.found) != 0 {
+					t.Errorf("%+v, blocked %q: listed %+v, sent %+v", reg, blocks, list, peer.sends)
+				}
+			}
 		}
 	}
 
@@ -153,22 +165,25 @@ func TestOrcaBotDiscoveryKeepsHandRegistrationsAndOlderNodes(t *testing.T) {
 		t.Fatalf("an older node was asked: %v", peer.calls)
 	}
 
-	h, peer = orcaBotsManager(t, true)
+	h, _ = orcaBotsManager(t, true)
 	h.cfg.Bots.Discovery = "off"
 	h.initAgents()
 	runCtx, cancel := context.WithCancel(ctx)
 	cancel()
 	h.orcaBotsLoop(runCtx) // returns at once: off
-	if _, err := h.toolOrcaBotList(ctx, ""); err != nil {
-		t.Fatal(err)
+	callBotTool(t, h, orcaBotListTool, `{}`, new(any))
+	if len(h.orcaBots.found) != 0 || len(h.orcaBotTools()) != 0 {
+		t.Fatalf("discovery off still found %v and lists %v", h.orcaBots.found, h.orcaBotTools())
 	}
-	if len(h.orcaBots.found) != 0 {
-		t.Fatalf("discovery off still found %v", h.orcaBots.found)
+}
+
+// callBotTool runs one of the tools for the assistant and reads its answer into out.
+func callBotTool(t *testing.T, h *Manager, name, args string, out any) {
+	t.Helper()
+	res, ok := h.CallTool(t.Context(), "machine-a", "conv-1", name, json.RawMessage(args), true)
+	if !ok || res.IsError || json.Unmarshal([]byte(res.Content[0].Text), out) != nil {
+		t.Fatalf("%s %s: %+v", name, args, res)
 	}
-	if len(h.orcaBotTools()) != 0 {
-		t.Fatal("the bot tools are listed with discovery off")
-	}
-	_ = peer
 }
 
 // The assistant's tools: listed only once a bot was found; orca_bot_list and orca_bot_read read the computer's bots,
@@ -212,15 +227,9 @@ func TestOrcaBotToolsListReadAndSend(t *testing.T) {
 		}
 	}
 
-	res, ok := h.CallTool(ctx, "machine-a", "conv-1", orcaBotListTool, json.RawMessage(`{}`), true)
-	if !ok || res.IsError {
-		t.Fatalf("list %+v", res)
-	}
-	var list struct {
-		Bots []orcaBotRow `json:"bots"`
-	}
-	if err := json.Unmarshal([]byte(res.Content[0].Text), &list); err != nil || len(list.Bots) != 1 {
-		t.Fatalf("list %s %v", res.Content[0].Text, err)
+	var list struct{ Bots []orcaBotRow }
+	if callBotTool(t, h, orcaBotListTool, `{}`, &list); len(list.Bots) != 1 {
+		t.Fatalf("list %+v", list)
 	}
 	b := list.Bots[0]
 	if b.Machine != "machine-b" || b.Bot != "bot-1" || b.Name != "Helper" || b.NeedsYou != 1 || b.HomeChat != "Home" ||
@@ -228,17 +237,11 @@ func TestOrcaBotToolsListReadAndSend(t *testing.T) {
 		t.Fatalf("row %+v", b)
 	}
 
-	res, ok = h.CallTool(ctx, "machine-a", "conv-1", orcaBotReadTool, json.RawMessage(`{"bot":"helper","messages":5}`), true)
-	if !ok || res.IsError {
-		t.Fatalf("read %+v", res)
-	}
 	var read struct {
-		Items    []orcaItemRow    `json:"items"`
-		Messages []orcaMessageRow `json:"messages"`
+		Items    []orcaItemRow
+		Messages []orcaMessageRow
 	}
-	if err := json.Unmarshal([]byte(res.Content[0].Text), &read); err != nil {
-		t.Fatal(err)
-	}
+	callBotTool(t, h, orcaBotReadTool, `{"bot":"helper","messages":5}`, &read)
 	if len(read.Items) != 1 || read.Items[0].Status != proto.OrcaItemNeedsYou || len(read.Items[0].Decisions) != 1 ||
 		!strings.Contains(read.Items[0].Question, "Which first?") {
 		t.Fatalf("items %+v", read.Items)
@@ -250,19 +253,16 @@ func TestOrcaBotToolsListReadAndSend(t *testing.T) {
 		t.Fatal("a read sent something")
 	}
 
-	res, ok = h.CallTool(ctx, "machine-a", "conv-1", orcaBotSendTool, json.RawMessage(`{"bot":"Helper","text":"Reply with one word."}`), true)
-	if !ok || res.IsError {
-		t.Fatalf("send %+v", res)
-	}
-	if !strings.Contains(res.Content[0].Text, `"accepted":true`) || !strings.Contains(res.Content[0].Text, "orca_bot_read") {
-		t.Fatalf("send answer %s", res.Content[0].Text)
+	sent := map[string]any{}
+	if callBotTool(t, h, orcaBotSendTool, `{"bot":"Helper","text":"Reply with one word."}`, &sent); sent["accepted"] != true || !strings.Contains(sent["next"].(string), "orca_bot_read") {
+		t.Fatalf("send answer %+v", sent)
 	}
 	if len(peer.sends) != 1 || peer.sends[0].BotID != "bot-1" || peer.sends[0].SessionID != "chat-home" ||
 		peer.sends[0].Text != "Reply with one word." || peer.sends[0].OperationID == "" {
 		t.Fatalf("sends %+v", peer.sends)
 	}
 
-	res, _ = h.CallTool(ctx, "machine-a", "conv-1", orcaBotSendTool, json.RawMessage(`{"bot":"nobody","text":"hi"}`), true)
+	res, _ := h.CallTool(ctx, "machine-a", "conv-1", orcaBotSendTool, json.RawMessage(`{"bot":"nobody","text":"hi"}`), true)
 	if !res.IsError || len(peer.sends) != 1 {
 		t.Fatalf("a send to an unknown bot: %+v", res)
 	}
