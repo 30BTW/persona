@@ -41,6 +41,12 @@ enum PersonaInputMain {
             print("post_event: \(granted ? "granted" : "missing")")
             return granted ? 0 : 1
         case "--socket":
+            #if os(macOS)
+            if argv.contains("--control") {
+                guard argv.count == 5, argv[2] == "--token" else { return usage() }
+                return ControlServer.run(socket: argv[1], token: argv[3])
+            }
+            #endif
             if argv.count == 5, argv[2] == "--token", argv[4] == "--phone-screen" {
                 PhoneScreenServer.run(socket: argv[1], token: argv[3])
             }
@@ -73,7 +79,7 @@ enum PersonaInputMain {
     }
 
     private static func usage() -> Int32 {
-        warn("usage: PersonaInput --preflight | --request-permission | --socket <path> --token <token> [--phone-screen]")
+        warn("usage: PersonaInput --preflight | --request-permission | --socket <path> --token <token> [--phone-screen|--control]")
         return 2
     }
 

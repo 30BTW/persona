@@ -214,6 +214,25 @@ func TestComputerInspectCapabilityAnnouncedAndOptional(t *testing.T) {
 	}
 }
 
+// The first-party persona_native control capabilities are optional, additive and never required: an old node omits
+// them and the hub keeps the cua/lcu path.
+func TestPersonaControlCapabilitiesAnnouncedAndOptional(t *testing.T) {
+	want := []string{
+		PersonaControlV1, PersonaControlTreeV1, PersonaHIDArbiterV1,
+	}
+	for _, c := range want {
+		if !slices.Contains(Announced, c) {
+			t.Fatalf("Announced lacks %q", c)
+		}
+		if slices.Contains(Required, c) {
+			t.Fatalf("%q must be optional, never in Required", c)
+		}
+	}
+	if Version != 2 || MinVersion != 1 {
+		t.Fatalf("protocol version must stay 2 with min 1 for additive capabilities, got %d/%d", Version, MinVersion)
+	}
+}
+
 func TestFallsBackToLegacyCallAndRetireCancel(t *testing.T) {
 	for _, m := range []string{StopIfIdle, RetireGuarded, SessionClose, SessionArchiveGuarded} {
 		if !SupportsRetireCancel(m) {
@@ -271,5 +290,40 @@ func TestNodeUpdateGzipCapabilityAnnouncedAndOptional(t *testing.T) {
 	}
 	if slices.Contains(Required, NodeUpdateGzip) {
 		t.Fatalf("%q must be optional, never in Required", NodeUpdateGzip)
+	}
+}
+
+func TestResolveComputerCallBackend(t *testing.T) {
+	const native = PersonaControlBackend
+	tests := []struct {
+		name            string
+		configured      string
+		tool            string
+		controlCapable  bool
+		detectedBackend string
+		want            string
+	}{
+		{name: "native tree capable", configured: native, tool: "tree", controlCapable: true, want: native},
+		{name: "native tree incapable", configured: native, tool: "tree", controlCapable: false, want: "cua"},
+		{name: "native run_steps", configured: native, tool: "run_steps", controlCapable: true, want: "cua"},
+		{name: "native run_script", configured: native, tool: "run_script", controlCapable: true, want: "cua"},
+		{name: "native window state", configured: native, tool: "get_window_state", controlCapable: true, want: "cua"},
+		{name: "native list_windows", configured: native, tool: "list_windows", controlCapable: true, want: "cua"},
+		{name: "native list_apps", configured: native, tool: "list_apps", controlCapable: true, want: "cua"},
+		{name: "native generic caller empty tool", configured: native, tool: "", controlCapable: true, want: "cua"},
+		{name: "lcu", configured: "lcu", tool: "run_steps", want: "lcu"},
+		{name: "auto detects lcu", configured: "auto", tool: "run_steps", detectedBackend: "lcu", want: "lcu"},
+		{name: "auto without lcu", configured: "auto", tool: "tree", detectedBackend: "", want: "auto"},
+		{name: "cua", configured: "cua", tool: "run_steps", want: "cua"},
+		{name: "empty configured", configured: "", tool: "tree", want: "cua"},
+		{name: "unknown configured falls back cua", configured: "future", tool: "tree", want: "cua"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ResolveComputerCallBackend(tc.configured, tc.tool, tc.controlCapable, tc.detectedBackend); got != tc.want {
+				t.Fatalf("ResolveComputerCallBackend(%q, %q, %v, %q) = %q, want %q",
+					tc.configured, tc.tool, tc.controlCapable, tc.detectedBackend, got, tc.want)
+			}
+		})
 	}
 }

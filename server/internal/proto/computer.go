@@ -55,6 +55,161 @@ type Computer struct {
 	// (#9314, docs/extensions/computer-use.md "Phone Screen"). Absent from an old node or helper: the app offers no Phone
 	// Screen mode.
 	PhoneScreen *PhoneScreen `json:"phone_screen,omitempty"`
+	// PersonaControl: the first-party native control kernel (persona_native backend), when this node can serve it.
+	// Absent from an old node or one whose Persona Input helper does not speak control_protocol_version 1; the hub then
+	// keeps the cua/lcu path. Optional and additive, so old clients ignore it.
+	PersonaControl *PersonaControlStatus `json:"persona_control,omitempty"`
+}
+
+// PersonaControlStatus is the first-party persona_native control backend's capability and arbiter state. It is
+// produced by the node and is always optional: an older node omits it and the hub falls back to cua/lcu.
+type PersonaControlStatus struct {
+	// Available: the installed Persona Input helper speaks control_protocol_version 1 and has the permissions it needs.
+	Available bool `json:"available,omitempty"`
+	// Backend is always "persona_native" for this status.
+	Backend string `json:"backend,omitempty"`
+	// ProtocolVersion is the control protocol version (1 for the first versioned contract).
+	ProtocolVersion int `json:"protocol_version,omitempty"`
+	// Accessibility: granted | missing | unknown for the Persona Input helper's AX/HID permission.
+	Accessibility string `json:"accessibility,omitempty"`
+	// Arbiter is the current single-writer state: idle | leased | human | stopped.
+	Arbiter string `json:"arbiter,omitempty"`
+	// LeaseEpoch: the monotonic writer lease epoch; 0 means no Agent owns the input.
+	LeaseEpoch int64 `json:"lease_epoch,omitempty"`
+	// HumanEpoch: the monotonic physical-input epoch; every human event invalidates older Agent epochs.
+	HumanEpoch int64 `json:"human_epoch,omitempty"`
+	// TreeRevision: the last semantic-tree revision the kernel read.
+	TreeRevision int64 `json:"tree_revision,omitempty"`
+	// ApprovalRevision: the per-App approval revision the current lease was granted against.
+	ApprovalRevision int64 `json:"approval_revision,omitempty"`
+	// ProtectedApp says the frontmost/target app is protected and can never receive a write lease.
+	ProtectedApp bool `json:"protected_app,omitempty"`
+	// DiffSupported reports whether the helper can return an observation image for the frame tracker. PR1
+	// Persona Input carries no screen frames; the hub must not claim dirty-rect diffs for this backend.
+	DiffSupported bool `json:"diff_supported,omitempty"`
+	// LastError is a short, non-secret reason the last control op was refused.
+	LastError string `json:"last_error,omitempty"`
+}
+
+// PersonaControlRequest is one first-party control operation sent through computer.call on the persona_native
+// backend. Every field is optional except Op; the node validates target app/pid/window, tree_revision, lease epoch and
+// approval revision before acting. Unknown fields are ignored by old nodes, which answer "unknown method" and let the
+// hub fall back to cua/lcu.
+type PersonaControlRequest struct {
+	Session string `json:"session,omitempty"`
+	// Op: status | open_lease | tree | act | batch | preempt | release | close.
+	Op       string `json:"op"`
+	App      string `json:"app,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	WindowID int    `json:"window_id,omitempty"`
+	// TreeRevision must match the kernel's current tree for refs to resolve.
+	TreeRevision int64 `json:"tree_revision,omitempty"`
+	// ApprovalRevision is the per-App approval revision this batch was authorized under.
+	ApprovalRevision int64 `json:"approval_revision,omitempty"`
+	// LeaseEpoch identifies the lease the action belongs to; a stale epoch is rejected after preemption/reconnect.
+	LeaseEpoch int64 `json:"lease_epoch,omitempty"`
+	// MinEpoch is the lower bound of the epoch the node expects the helper to assign on (re)open. It lets a
+	// restarted helper (whose counter starts at 1) align to the node's monotonic epoch instead of reusing old ones.
+	// Ignored by older helpers; additive and optional.
+	MinEpoch int64 `json:"min_epoch,omitempty"`
+	// HumanEpoch is the last human epoch the caller observed; the node rejects calls newer than its own view only when
+	// the caller's epoch is stale relative to a preemption.
+	HumanEpoch int64                  `json:"human_epoch,omitempty"`
+	Ref        string                 `json:"ref,omitempty"`
+	Action     *PersonaControlAction  `json:"action,omitempty"`
+	Actions    []PersonaControlAction `json:"actions,omitempty"`
+	// WaitMS bounds how long a batch waits for a state change/assertion; 0 uses the kernel default.
+	WaitMS int `json:"wait_ms,omitempty"`
+	// Diff asks the kernel to run the same frame-tracker dirty-rect pipeline as computer.call on the optional
+	// observation screenshot returned by the helper.
+	Diff bool `json:"diff,omitempty"`
+	// Reason is a non-secret human-readable reason for preempt/release, used in logs only.
+	Reason string `json:"reason,omitempty"`
+}
+
+// PersonaControlAction is one typed batch primitive. The DSL is deliberately narrow: no arbitrary script runtime in
+// PR1; each op maps directly to a Persona Input HID/AX primitive. Text values are never logged; secrets arrive through
+// the existing zero-plaintext fill ticket (ComputerSecretFill) rather than this field.
+type PersonaControlAction struct {
+	// Op: click | double_click | right_click | fill | press | scroll | focus | wait.
+	Op string `json:"op"`
+	// Ref is a stable element reference from the semantic tree; empty means coordinates/global key.
+	Ref string `json:"ref,omitempty"`
+	X   int    `json:"x,omitempty"`
+	Y   int    `json:"y,omitempty"`
+	// Text is for fill; callers must not put approved secrets here (use the fill ticket).
+	Text string `json:"text,omitempty"`
+	// Key is a named key (e.g. "return", "tab", "escape", "cmd+c").
+	Key string `json:"key,omitempty"`
+	// Button: left | right | middle.
+	Button string `json:"button,omitempty"`
+	// Modifiers held for the action: cmd | option | shift | ctrl.
+	Modifiers []string `json:"modifiers,omitempty"`
+	// Direction for scroll: up | down | left | right.
+	Direction string `json:"direction,omitempty"`
+	// Amount is scroll amount in points/notches.
+	Amount int `json:"amount,omitempty"`
+}
+
+// PersonaControlElement is one interactive node in the compact semantic tree. Secure fields (passwords, secret boxes)
+// carry no value and are flagged Secure; the kernel never includes their contents.
+type PersonaControlElement struct {
+	Ref        string   `json:"ref"`
+	Role       string   `json:"role"`
+	Title      string   `json:"title,omitempty"`
+	Identifier string   `json:"identifier,omitempty"`
+	Help       string   `json:"help,omitempty"`
+	Enabled    bool     `json:"enabled,omitempty"`
+	Focused    bool     `json:"focused,omitempty"`
+	Secure     bool     `json:"secure,omitempty"`
+	X          int      `json:"x,omitempty"`
+	Y          int      `json:"y,omitempty"`
+	Width      int      `json:"width,omitempty"`
+	Height     int      `json:"height,omitempty"`
+	Children   []string `json:"children,omitempty"`
+}
+
+// PersonaControlTree is the trimmed interactive semantic tree for one target window plus a revision and stable refs.
+// Removed/Changed carry refs the model had in the previous revision, enabling dirty-diff updates without resending
+// the whole tree.
+type PersonaControlTree struct {
+	App      string                  `json:"app,omitempty"`
+	PID      int                     `json:"pid,omitempty"`
+	WindowID int                     `json:"window_id,omitempty"`
+	Revision int64                   `json:"revision"`
+	RootRef  string                  `json:"root_ref,omitempty"`
+	Elements []PersonaControlElement `json:"elements,omitempty"`
+	Removed  []string                `json:"removed,omitempty"`
+	Changed  []string                `json:"changed,omitempty"`
+}
+
+// PersonaControlResult is the node's answer to one control op. Rejected carries a stable Code and a non-secret reason;
+// the caller must not replay a rejected batch automatically.
+type PersonaControlResult struct {
+	OK     bool                  `json:"ok"`
+	Op     string                `json:"op,omitempty"`
+	Code   string                `json:"code,omitempty"`
+	Reason string                `json:"reason,omitempty"`
+	Tree   *PersonaControlTree   `json:"tree,omitempty"`
+	Status *PersonaControlStatus `json:"status,omitempty"`
+	// Epoch fields echo the kernel's authoritative state after the op.
+	LeaseEpoch       int64 `json:"lease_epoch,omitempty"`
+	HumanEpoch       int64 `json:"human_epoch,omitempty"`
+	ApprovalRevision int64 `json:"approval_revision,omitempty"`
+	TreeRevision     int64 `json:"tree_revision,omitempty"`
+	// Accepted is the number of batch primitives executed before any refusal.
+	Accepted int `json:"accepted,omitempty"`
+	// SafeReleased lists keys/buttons the arbiter force-released after preempt/close/crash.
+	ReleasedModifiers []string `json:"released_modifiers,omitempty"`
+	ReleasedButtons   []string `json:"released_buttons,omitempty"`
+	SafeReleased      bool     `json:"safe_released,omitempty"`
+	QueueDepth        int      `json:"queue_depth,omitempty"`
+	// Optional observation frame processed through the same screenshot_diff tracker as computer.call.
+	Image      *Image     `json:"image,omitempty"`
+	Unchanged  bool       `json:"unchanged,omitempty"`
+	DirtyRect  *ImageRect `json:"dirty_rect,omitempty"`
+	FullWidth  int        `json:"full_width,omitempty"`
+	FullHeight int        `json:"full_height,omitempty"`
 }
 
 // PhoneScreen is what a Mac can do for the live screen's Phone Screen mode (#9314): Version, the node's screen.phone

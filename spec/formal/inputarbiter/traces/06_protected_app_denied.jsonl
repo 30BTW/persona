@@ -1,0 +1,1 @@
+{"scenario":"06_protected_app_denied","seq":0,"actions":["AcquireDeniedProtected"],"state":{"owner":"","leaseEpoch":0,"closedEpoch":0,"humanEpoch":0,"approvalRevision":0,"treeRevision":0,"protected":true,"stopped":false,"queueDepth":0,"queueCanceled":false,"heldModifiers":[],"heldButtons":[],"physicalModifiers":[],"physicalButtons":[]}}

@@ -93,6 +93,29 @@ func FallsBackToLegacyCall(method string) bool {
 	return method == SessionClose
 }
 
+// ResolveComputerCallBackend chooses the computer.call backend for one tool. PR1's first-party persona_native
+// kernel serves only the semantic tree read (tool "tree"); computer_run (run_steps/run_script) and the legacy
+// inspection tools stay on cua/lcu, because the node's native dispatcher answers them with invalid_request.
+// controlCapable is the node's control-capability plus helper-availability gate; detectedBackend is the backend
+// reported by the node's last computer.status for "auto" resolution. The function is pure and imports nothing so
+// the hub manager and the node contract share one selection rule.
+func ResolveComputerCallBackend(configured, tool string, controlCapable bool, detectedBackend string) string {
+	if configured == PersonaControlBackend && tool == "tree" && controlCapable {
+		return PersonaControlBackend
+	}
+	switch configured {
+	case "lcu":
+		return "lcu"
+	case "auto":
+		if detectedBackend == "lcu" {
+			return "lcu"
+		}
+		return "auto"
+	default:
+		return "cua"
+	}
+}
+
 // ExternalLauncherInventory is optional source-scoped discovery from a trusted node-local adapter registration.
 // It is announced dynamically only while that registration is enabled, never as execution authority.
 const ExternalLauncherInventory = "external_launcher_inventory_v1"
@@ -225,6 +248,15 @@ const (
 	// visual diff / ROI zoom crop; computer.call also accepts optional diff and zoom_region. Older nodes omit the
 	// capability and fall back to multi-hop computer.call.
 	ComputerInspect = "computer_inspect_v1"
+	// PersonaControlV1: the first-party persona_native control backend is reachable: versioned control protocol,
+	// leases and typed batch actions on Persona Input. Optional; old nodes omit it and the hub keeps cua/lcu.
+	PersonaControlV1 = "persona_control_v1"
+	// PersonaControlTreeV1: the node serves the trimmed AX semantic tree with stable refs and tree revisions/diffs.
+	PersonaControlTreeV1 = "persona_control_tree_v1"
+	// PersonaHIDArbiterV1: the node enforces the single-writer HID lease, human-input preemption and safe release.
+	PersonaHIDArbiterV1 = "persona_hid_arbiter_v1"
+	// PersonaControlBackend is the computer.call backend value for the first-party persona_native control kernel.
+	PersonaControlBackend = "persona_native"
 	// Clipboard: clipboard.get / clipboard.set and node.info's clipboard (docs/operations/clipboard.md).
 	Clipboard = "clipboard"
 	// LauncherSwitch: session.modes takes launcher, a switch of a running Claude Code Agent to another launcher that
@@ -533,7 +565,7 @@ const MarkdownCloseout = "closeout.markdown.v1"
 const BoundaryConstraints = "boundary_constraints_v1"
 
 // Announced is what a node built from this code announces.
-var Announced = []string{MarkdownCloseout, BoundaryConstraints, TaskWorkspace, ScratchWorkspace, SpaceWorkspace, TaskInstructions, SourcePermissions, OwnerControls, SessionSkills, ShareProjection, ShareProjectionAgy, CreationReceipt, TodoCreationID, PersonaContracts, ManagerUpdateInventory, MCPWait, InTurnHook, Sessions, SessionExists, SessionsSearch, SessionEchoStatus, SessionImagePreview, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantStyleInstructions, AssistantSegmentClear, AssistantServiceTier, SessionStartSpeed, SessionStartServiceTier, SessionStartModelAliases, TaskExecution, TaskInput, NodeUpdate, Engines, MachineUID, HerdrServer, PluginNodeCall, Ultracode, ModelQueue, HealthSpaces, Preview, SecretRun, SecretRunEnv, Clipboard, SecretEnv, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, LauncherSwitchNow, LauncherSwitchIdle, SessionClear, PaneCwd, NodeUpdateIdle, NodeUpdateDrain, NodeUpdateGzip, NativeIdle, PaneNewSpace, MachineDiagnose, MachineStorageUsage, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, HerdrSessionsBlocked, PersonaStartedSessionsOnly, NodeLanes, GoalSync, ResumeOutsideHealth, DenyDirs, StartOpID, StartIdempotency, StartSessionID, VisitorIsolation, VisitorCodex, VisitorPiStart, VisitorBinding, VisitorGivenID, VisitorOpencode, OrcaBots, NodeInstance, BrowserSiteAllowlist, NetTunnel, BrowserSecretFill, SecretEnvLaunchers, LocalLaunchers, ComputerSecretFill, ComputerInspect, OwnerLines, DeliveryEvidence, MachinesExec, TelemetryRelay, TelemetryRelayOnDemand, StopLossSync, StopLossFallbackSeq}
+var Announced = []string{MarkdownCloseout, BoundaryConstraints, TaskWorkspace, ScratchWorkspace, SpaceWorkspace, TaskInstructions, SourcePermissions, OwnerControls, SessionSkills, ShareProjection, ShareProjectionAgy, CreationReceipt, TodoCreationID, PersonaContracts, ManagerUpdateInventory, MCPWait, InTurnHook, Sessions, SessionExists, SessionsSearch, SessionEchoStatus, SessionImagePreview, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantStyleInstructions, AssistantSegmentClear, AssistantServiceTier, SessionStartSpeed, SessionStartServiceTier, SessionStartModelAliases, TaskExecution, TaskInput, NodeUpdate, Engines, MachineUID, HerdrServer, PluginNodeCall, Ultracode, ModelQueue, HealthSpaces, Preview, SecretRun, SecretRunEnv, Clipboard, SecretEnv, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, LauncherSwitchNow, LauncherSwitchIdle, SessionClear, PaneCwd, NodeUpdateIdle, NodeUpdateDrain, NodeUpdateGzip, NativeIdle, PaneNewSpace, MachineDiagnose, MachineStorageUsage, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, HerdrSessionsBlocked, PersonaStartedSessionsOnly, NodeLanes, GoalSync, ResumeOutsideHealth, DenyDirs, StartOpID, StartIdempotency, StartSessionID, VisitorIsolation, VisitorCodex, VisitorPiStart, VisitorBinding, VisitorGivenID, VisitorOpencode, OrcaBots, NodeInstance, BrowserSiteAllowlist, NetTunnel, BrowserSecretFill, SecretEnvLaunchers, LocalLaunchers, ComputerSecretFill, ComputerInspect, OwnerLines, DeliveryEvidence, MachinesExec, TelemetryRelay, TelemetryRelayOnDemand, StopLossSync, StopLossFallbackSeq, PersonaControlV1, PersonaControlTreeV1, PersonaHIDArbiterV1}
 
 // TelemetryRelay: the node answers telemetry.spans (proto.MethodTelemetrySpans) with the spans it kept for its manager,
 // and a call keeps it keeping them for a minute (docs/protocol/protocol.md "Spans a node relays"). A manager that

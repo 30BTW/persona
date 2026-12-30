@@ -32,6 +32,7 @@ func wireCua() {
 	cuaWiringOnce.Do(func() {
 		nodecua.SetHost(computerport.CuaHost())
 		nodecua.SetFillTaker(computerport.TakeFill)
+		nodecua.SetControlDialer(computerport.ControlHost())
 	})
 }
 

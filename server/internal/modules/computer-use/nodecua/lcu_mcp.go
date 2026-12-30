@@ -84,6 +84,9 @@ func defaultLCUSession(ask lcuElicit) *lcuSession {
 // the Cua Driver path. The LCU branch invokes the node-supplied lcu caller so its confirmations reach the current hub.
 func Call(ctx context.Context, params json.RawMessage, lcu LCUCaller) (*proto.ComputerResult, error) {
 	backend := computerBackend(params)
+	if backend == personaNativeBackend {
+		return NativeCall(ctx, params)
+	}
 	if useLCU(backend) {
 		if lcu == nil {
 			return nil, errors.New("LCU 还没连上 hub，确认卡片发不出去")

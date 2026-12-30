@@ -172,6 +172,20 @@ read wins over that older response. Keep this compatibility path while older man
 
 The baseline `/api/v1/…` entry points, ordinary WebSocket `type` values and node/manager RPC methods are not renamed wholesale because of the product-name switch; new business capabilities still follow their own negotiation rules. The protocol version was not raised by this compatibility layer. Native identities such as registered Bundle IDs and system controls/Intents are recorded by the previous tracker's #6152 and the previous tracker's #6192; this checklist does not substitute server tests for their system-upgrade evidence.
 
+### First-party native control kernel (`persona_native`, PR1)
+
+The first-party `Persona Input` control protocol is additive. The node protocol stays `Version = 2`, `MinVersion = 1`; the control contract is negotiated only through optional capabilities and optional status fields. The legacy pixel-scroll records (type 200) and the Phone Screen AX socket keep their existing bytes and Bundle ID/TCC identity; the new kernel uses a separate `--control` connection on the same private 0600 socket plus one-time token model.
+
+| Identifier | Old node | New node / hub behavior |
+| --- | --- | --- |
+| `persona_control_v1` | absent | Build-level capability announced by nodes that include the control kernel (same static negotiation style as `computer_inspect_v1`). The hub does not select `persona_native` from the cap alone: it additionally requires the latest `computer.status` to report `persona_control.available = true`. In PR1 `available` reflects static node composition/assembly of the control dialer, not a continuously verified live handshake; actual helper readiness is enforced per call (response correlation, `ok` refusal, transport failure and epoch reconnect). A missing assembly leaves `available` false and the hub keeps `cua`/`lcu`. |
+| `persona_control_tree_v1` | absent | Available helper serves the trimmed AX semantic tree with stable refs, content `tree_revision` and added/removed/changed diffs. The hub routes `computer_state` to this tree and falls back to `computer.inspect` / legacy multi-hop reads on `unknown method` or a missing cap. |
+| `persona_hid_arbiter_v1` | absent | Node enforces the single-writer lease, human-input preemption and safe key/button release when the helper is ready. Without the cap (or availability), the hub keeps external-driver backends and does not assume the 50 ms guarantee. |
+| `computer.persona_control` status (`proto.Computer.persona_control`) | field omitted | Included when asked with backend `persona_native`; carries arbiter epochs/revision, `available` (assembly-level gate, see above), the cached hello-reported `accessibility` (`granted`/`missing`, populated after the helper hello) and `diff_supported` (false in PR1 because Persona Input returns no frames; the video helper supplies frame diffs later). Old clients ignore the optional field. |
+| `computer.call` backend `persona_native` | `unknown method` / old tool set | Sent only when caps and `available` both hold; if an announcing node still answers `unknown method`, the hub retries `cua` once and treats the node as capability-missing. Old nodes never receive the value because the gate fails first. `open_lease` also carries optional `min_epoch`, ignored by older helpers, so a restarted helper realigns its epoch counter to the node's monotonic epoch. |
+
+The control request/result fields (`proto.PersonaControlRequest`, `PersonaControlResult`) are all optional additions inside the existing `computer.call` JSON envelope; no existing field is renamed or removed. The helper result echoes the envelope `id` and `type=result`, so a node correlates every reply. Protected-app checks and the per-App approval gate remain hub-authoritative and are re-enforced on the node; approved secrets continue through the existing one-time fill ticket (with app/ref/count validation) and are never placed in model JSON or trace state.
+
 ### Local launchers (#4406)
 
 A managed launcher with `local: true` is the computer's own CLI: no gateway, no key (`docs/integrations/launchers.md` "This computer's CLI").
