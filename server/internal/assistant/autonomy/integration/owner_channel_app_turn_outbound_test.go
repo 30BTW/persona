@@ -231,7 +231,7 @@ func TestOwnerChannelAppTurnOutboundUserConfirm(t *testing.T) {
 			opening := p.Items[0]
 			subRes := proto.Item{
 				ID: "line2#0", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_sub_1",
-				Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-1", ToolUseID: "toolu_sub_1", Status: "completed"},
+				Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-1", ToolUseID: "toolu_sub_1", Status: "completed", SyncResult: true},
 				Text: "subagent summary",
 			}
 			p.Items = append(p.Items, subRes)
@@ -592,6 +592,30 @@ func TestOwnerChannelAppTurnOutboundUserConfirm(t *testing.T) {
 			}
 			hub.mu.Unlock()
 		}, "Capped old node send", "Capped old node send", true)
+
+		// 3p4. Queued background subagent report rewritten as a non-wake user tool_result (SyncResult=false)
+		// fails closed to an owner approval card.
+		assertExtAndMsgAsk(t, "queued_background_subagent_report_fails_closed", "lark-owner", func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {
+			noteOwnerAppTurn(t, svc, hub, "lark-owner", "app-queued-bg-subagent", "Send report")
+			hub.mu.Lock()
+			prev := hub.sessionItems
+			hub.sessionItems = func(device, sid string) (proto.TurnOriginPage, error) {
+				p, err := prev(device, sid)
+				if err != nil || sid != "lark-owner" || len(p.Items) == 0 {
+					return p, err
+				}
+				opening := p.Items[0]
+				bgReport := proto.Item{
+					ID: "line2#0", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_bg_review",
+					Task: &proto.TaskNote{Kind: "agent", TaskID: "agent-review", ToolUseID: "toolu_bg_review", Status: "completed", Detail: "background findings"},
+					Text: "background findings",
+				}
+				p.Items = append(p.Items, bgReport)
+				p.TurnOrigin = &proto.TurnOrigin{Complete: true, AllRoleProvenance: true, Opening: &opening, UserItems: []proto.Item{opening, bgReport}}
+				return p, nil
+			}
+			hub.mu.Unlock()
+		}, "Queued background subagent send", "Queued background subagent send", true)
 
 		// 3q. Live unattended scheduled round active before the transcript read fails closed.
 		assertExtAndMsgAsk(t, "live_unattended_scheduled_round", "lark-owner", func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {

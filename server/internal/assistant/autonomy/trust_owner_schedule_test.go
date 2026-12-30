@@ -286,12 +286,17 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 	userBlank := proto.Item{ID: "line11#0", Role: "user", Kind: proto.KindText, ClientMsgID: "c1", Text: "   "}
 	subagentToolResult := proto.Item{
 		ID: "line12#0", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_sub_1",
-		Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-1", ToolUseID: "toolu_sub_1", Status: "completed"},
+		Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-1", ToolUseID: "toolu_sub_1", Status: "completed", SyncResult: true},
 		Text: "subagent summary",
+	}
+	queuedBackgroundSubagentReport := proto.Item{
+		ID: "line12#1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_bg_1",
+		Task: &proto.TaskNote{Kind: "agent", TaskID: "bg-1", ToolUseID: "toolu_bg_1", Status: "completed", Detail: "queued report"},
+		Text: "queued background subagent report",
 	}
 	subagentWakeToolResult := proto.Item{
 		ID: "line13#0", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_sub_2", Wake: true,
-		Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-2", ToolUseID: "toolu_sub_2", Status: "completed"},
+		Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-2", ToolUseID: "toolu_sub_2", Status: "completed", SyncResult: true},
 		Text: "background subagent wake",
 	}
 
@@ -308,6 +313,11 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 			Items:      []proto.Item{u1, subagentToolResult},
 			TurnOrigin: &proto.TurnOrigin{Complete: true, AllRoleProvenance: true, Opening: &u1, UserItems: []proto.Item{u1}},
 		}, 10, true, 1},
+		{"queued_background_subagent_report_without_sync_result_denied", proto.TurnOriginPage{Items: []proto.Item{u1, queuedBackgroundSubagentReport}}, 10, false, 0},
+		{"queued_background_subagent_report_in_turn_origin_denied", proto.TurnOriginPage{
+			Items:      []proto.Item{u1, queuedBackgroundSubagentReport},
+			TurnOrigin: &proto.TurnOrigin{Complete: true, AllRoleProvenance: true, Opening: &u1, UserItems: []proto.Item{u1, queuedBackgroundSubagentReport}},
+		}, 10, false, 0},
 		{"wake_subagent_tool_result_denied", proto.TurnOriginPage{Items: []proto.Item{u1, subagentWakeToolResult}}, 10, false, 0},
 		{"empty_items_denied", proto.TurnOriginPage{}, 10, false, 0},
 		{"partial_denied", proto.TurnOriginPage{Items: []proto.Item{u1}, Partial: true}, 10, false, 0},
@@ -402,7 +412,7 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 		userItemCount := rapid.IntRange(0, 2).Draw(rt, "userItemCount")
 		hasSubagentResult := rapid.Bool().Draw(rt, "hasSubagentResult")
 		injectProvenance := rapid.SampledFrom([]string{
-			"none", "wake", "task", "source", "injected", "from", "hub_id", "ci_id",
+			"none", "wake", "task", "bg_subagent_report", "source", "injected", "from", "hub_id", "ci_id",
 		}).Draw(rt, "injectProvenance")
 		extraRole := rapid.SampledFrom([]string{"user", "system", "assistant", ""}).Draw(rt, "extraRole")
 
@@ -417,6 +427,8 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 			case "task":
 				it.Task = &proto.TaskNote{Kind: "task", Title: "bg"}
 				return it, true
+			case "bg_subagent_report":
+				return queuedBackgroundSubagentReport, true
 			case "source":
 				it.Source = &proto.MessageSource{Kind: proto.SourceScheduledTask}
 				return it, true

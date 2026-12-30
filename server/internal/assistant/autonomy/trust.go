@@ -197,10 +197,11 @@ func itemHasNonOwnerProvenance(it proto.Item) bool {
 		return true
 	}
 	if it.Task != nil {
-		// Ordinary synchronous subagent completions are emitted as user tool_result items bound to a
-		// ToolUseID started in this turn; keep them allowed while still rejecting any task notice or
-		// non-tool-result/non-user task item.
-		if !(it.Role == "user" && it.Kind == proto.KindToolResult && it.ToolUseID != "") {
+		// Only verified synchronous foreground subagent tool_results (Task.SyncResult == true, set solely by
+		// transcript.Meta.agentResult for non-async completions) are allowed. Async launch receipts, queued
+		// background-agent peer/notification deliveries (agentPeer/agentNotification), non-tool-result task
+		// notices, and older-node items without SyncResult all fail closed.
+		if !(it.Role == "user" && it.Kind == proto.KindToolResult && it.ToolUseID != "" && it.Task.SyncResult) {
 			return true
 		}
 	}
@@ -224,9 +225,9 @@ func itemHasNonOwnerProvenance(it proto.Item) bool {
 // from a latest turns=1 session.items response. It fails closed (returns nil, false) on partial/fallback
 // pages, incomplete or inconsistent TurnOrigin summaries, empty item lists, capped pages without a complete
 // TurnOrigin carrying AllRoleProvenance, non-interactive openings, or any item in the turn (regardless of Role)
-// carrying Wake, non-tool-result Task notice, Source, Injected, From, prompts.ItemSource, or hub-dispatched
-// ClientMsgID provenance. Ordinary synchronous subagent tool_result items (Role=="user", Kind==KindToolResult,
-// ToolUseID!="", Wake==false, no Source/Injected/From) remain allowed.
+// carrying Wake, Source, Injected, From, prompts.ItemSource, hub-dispatched ClientMsgID, or Task provenance
+// other than a verified synchronous foreground subagent tool_result (Role=="user", Kind==KindToolResult,
+// ToolUseID!="", Task.SyncResult==true, Wake==false, no Source/Injected/From).
 func TurnOriginPageHumanItems(page proto.TurnOriginPage, maxItems int) ([]proto.Item, bool) {
 	if page.Partial || page.Fallback || len(page.Items) == 0 {
 		return nil, false
