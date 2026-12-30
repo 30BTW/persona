@@ -515,13 +515,14 @@ func runLostReplyQuietCarryScenarios(t *testing.T, newBackend func(t *testing.T)
 				}
 				readsBefore := hub.itemsReadCount("conv-1")
 				sendsBefore := hub.assistantSendCount("conv-1")
+				itemsBefore := len(hub.transcriptItems("conv-1"))
 				clock.Advance(target.Sub(now))
 				svc.SessionsChanged(ctx, assistant.DeviceSessions{MachineID: "server", Sessions: sessions})
 				waitUntilDeadline(t, 2*time.Second, func() bool {
 					return hub.itemsReadCount("conv-1") > readsBefore ||
 						hub.assistantSendCount("conv-1") > sendsBefore ||
 						queuedCountFor(t, st, "conv-1") < queueLen ||
-						len(hub.transcriptItems("conv-1")) > 0
+						len(hub.transcriptItems("conv-1")) > itemsBefore
 				}, "relay step made no progress after advancing LookAfter "+target.Format(time.RFC3339))
 			}
 			assertQuietCarryFinal(t, hub)
