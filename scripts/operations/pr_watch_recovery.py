@@ -1,8 +1,10 @@
 """Bounded recovery of watcher-owned worktrees and Git fetch debris."""
 import json
+import math
 import os
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -16,23 +18,122 @@ def owned_root(state_file):
     return Path(state_file).resolve().parent / "worktrees"
 
 
+def _resolve_or_none(path):
+    try:
+        return Path(path).resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 def owned_path(state_file, path):
     """Only a real direct child of the watcher's private directory is removable."""
-    root = owned_root(state_file)
-    candidate = Path(path)
-    resolved = candidate.resolve(strict=False)
+    try:
+        root = owned_root(state_file)
+        candidate = Path(path)
+        resolved = candidate.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise WatchError("refusing to clean a path outside watcher-owned worktrees") from exc
     if candidate.is_symlink() or candidate.parent != root or resolved.parent != root or resolved == root:
         raise WatchError("refusing to clean a path outside watcher-owned worktrees")
     return resolved
 
 
 def atomic_leases(state_file, data):
-    """Store private lease state with the same atomic replacement as PR evidence."""
+    """Store private lease state with atomic temp-file creation and replacement."""
     path = Path(state_file)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.chmod(temporary, 0o600)
-    temporary.replace(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    handle = None
+    try:
+        os.fchmod(fd, 0o600)
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+        fd = None
+        handle.write(payload)
+        handle.flush()
+        os.fsync(handle.fileno())
+        handle.close()
+        handle = None
+        os.replace(tmp_path, path)
+    except BaseException:
+        if handle is not None:
+            try:
+                handle.close()
+            except OSError:
+                pass
+        elif fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _lease_expired(lease, now, older_than):
+    """Return True only when a lease record has a finite, non-boolean expired heartbeat."""
+    if not isinstance(lease, dict):
+        return False
+    heartbeat = lease.get("heartbeat", 0)
+    if isinstance(heartbeat, bool):
+        return False
+    try:
+        value = float(heartbeat)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not math.isfinite(value):
+        return False
+    return now - value >= older_than
+
+
+def _index_leases(state_file, leases):
+    """Index leases by canonical owned path while preserving traversal aliases as protection."""
+    root = owned_root(state_file)
+    raw_keys = {}
+    records = {}
+    protected_aliases = set()
+    for raw_key, lease in leases.items():
+        if not isinstance(raw_key, str):
+            continue
+        try:
+            canonical = owned_path(state_file, raw_key)
+        except WatchError:
+            resolved = _resolve_or_none(raw_key)
+            if resolved is not None and resolved.parent == root and resolved != root:
+                protected_aliases.add(resolved)
+            continue
+        raw_keys.setdefault(canonical, []).append(raw_key)
+        records.setdefault(canonical, []).append(lease)
+    return raw_keys, records, protected_aliases
+
+
+def _path_blocked(path, records, protected_aliases, keep, now, older_than, repo):
+    is_orphan_companion = path.name.endswith("-base-check")
+    companion = None if is_orphan_companion else Path(str(path) + "-base-check")
+    parent_worktree = Path(str(path)[:-len("-base-check")]) if is_orphan_companion else None
+    if (path in keep or (companion is not None and companion in keep)
+            or (parent_worktree is not None and parent_worktree in keep)):
+        return True
+    if (path in protected_aliases or (companion is not None and companion in protected_aliases)
+            or (parent_worktree is not None and parent_worktree in protected_aliases)):
+        return True
+    main_records = records.get(path)
+    if not main_records:
+        return True
+    companion_records = () if companion is None else records.get(companion, ())
+    for item in (*main_records, *companion_records):
+        if not isinstance(item, dict) or item.get("active") or not _lease_expired(item, now, older_than):
+            return True
+    if repo is not None:
+        if any(item.get("repository") != repo for item in main_records):
+            return True
+        if any(item.get("repository") not in (None, repo) for item in companion_records):
+            return True
+    return False
 
 
 def reclaim_worktrees(checkout, state_file, protected=(), older_than=86400, state=None, repo=None):
@@ -41,29 +142,26 @@ def reclaim_worktrees(checkout, state_file, protected=(), older_than=86400, stat
         state.lock.acquire()
     try:
         current = state.data if state is not None else json.loads(Path(state_file).read_text(encoding="utf-8"))
+        if not isinstance(current, dict):
+            return 0
         leases = current.get("worktree_leases", {})
-        keep = {Path(path).resolve(strict=False) for path in protected}
+        if not isinstance(leases, dict):
+            return 0
+        keep = set()
+        for path in protected:
+            resolved = _resolve_or_none(path)
+            if resolved is not None:
+                keep.add(resolved)
+        raw_keys, records, protected_aliases = _index_leases(state_file, leases)
+        now = time.time()
         candidates = []
-        for name, lease in leases.items():
-            is_orphan_companion = name.endswith("-base-check")
-            if is_orphan_companion and name[:-len("-base-check")] in leases:
-                continue
-            try:
-                path = owned_path(state_file, name)
-                companion = None if is_orphan_companion else Path(str(path) + "-base-check")
-                companion_lease = None if companion is None else leases.get(str(companion))
-                parent_worktree = Path(str(path)[:-len("-base-check")]) if is_orphan_companion else None
-                age_leases = (lease,) if companion_lease is None else (lease, companion_lease)
-                expired = all(time.time() - float(item.get("heartbeat", 0)) >= older_than
-                              for item in age_leases)
-            except (WatchError, TypeError, ValueError, OSError):
-                continue
-            if (path in keep or (companion is not None and companion in keep)
-                    or (parent_worktree is not None and parent_worktree in keep)
-                    or lease.get("active")
-                    or companion_lease is not None and companion_lease.get("active")
-                    or repo is not None and (lease.get("repository") != repo or companion_lease is not None and companion_lease.get("repository") not in (None, repo))
-                    or not expired):
+        for path in list(records):
+            is_orphan_companion = path.name.endswith("-base-check")
+            if is_orphan_companion:
+                parent_worktree = Path(str(path)[:-len("-base-check")])
+                if parent_worktree in records or parent_worktree in protected_aliases:
+                    continue
+            if _path_blocked(path, records, protected_aliases, keep, now, older_than, repo):
                 continue
             candidates.append(path)
         if not candidates:
@@ -72,21 +170,11 @@ def reclaim_worktrees(checkout, state_file, protected=(), older_than=86400, stat
         for path in candidates:
             is_orphan_companion = path.name.endswith("-base-check")
             companion = None if is_orphan_companion else Path(str(path) + "-base-check")
-            parent_worktree = Path(str(path)[:-len("-base-check")]) if is_orphan_companion else None
-            lease = leases.get(str(path), {})
-            companion_lease = None if companion is None else leases.get(str(companion))
-            try:
-                age_leases = (lease,) if companion_lease is None else (lease, companion_lease)
-                expired = all(time.time() - float(item.get("heartbeat", 0)) >= older_than
-                              for item in age_leases)
-            except (TypeError, ValueError, OSError):
-                continue
-            if (path in keep or (companion is not None and companion in keep)
-                    or (parent_worktree is not None and parent_worktree in keep)
-                    or lease.get("active")
-                    or companion_lease is not None and companion_lease.get("active")
-                    or repo is not None and (lease.get("repository") != repo or companion_lease is not None and companion_lease.get("repository") not in (None, repo))
-                    or not expired):
+            if is_orphan_companion:
+                parent_worktree = Path(str(path)[:-len("-base-check")])
+                if parent_worktree in records or parent_worktree in protected_aliases:
+                    continue
+            if _path_blocked(path, records, protected_aliases, keep, time.time(), older_than, repo):
                 continue
             try:
                 existed = path.exists() or (companion is not None and companion.exists())
@@ -95,9 +183,13 @@ def reclaim_worktrees(checkout, state_file, protected=(), older_than=86400, stat
                 if path.exists():
                     remove_worktree(checkout, state_file, path)
                 if not path.exists() and (companion is None or not companion.exists()):
-                    leases.pop(str(path), None)
+                    for key in raw_keys.pop(path, ()):
+                        leases.pop(key, None)
+                    records.pop(path, None)
                     if companion is not None:
-                        leases.pop(str(companion), None)
+                        for key in raw_keys.pop(companion, ()):
+                            leases.pop(key, None)
+                        records.pop(companion, None)
                     if existed:
                         removed += 1
                     try:
@@ -129,7 +221,7 @@ def _gitdir_target(admin_dir):
     target = Path(raw)
     if not target.is_absolute():
         target = admin_dir / target
-    return target.resolve(strict=False)
+    return _resolve_or_none(target)
 
 
 def registration_path(checkout, candidate):
@@ -142,37 +234,50 @@ def registration_path(checkout, candidate):
     marker = candidate / ".git"
     if marker.is_symlink():
         raise WatchError("worktree registration does not match the owned checkout")
+    if marker.is_dir():
+        raise WatchError("refusing to remove a standalone Git repository")
     if marker.is_file():
         try:
             lines = marker.read_text(encoding="utf-8").splitlines()
-        except UnicodeDecodeError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise WatchError("worktree registration does not match the owned checkout") from exc
-        first = lines[0].strip() if lines else ""
-        if first.startswith("gitdir: "):
-            raw_ref = first[len("gitdir: "):].strip()
-            if not raw_ref:
-                raise WatchError("worktree registration does not match the owned checkout")
-            referenced = Path(raw_ref)
-            if not referenced.is_absolute():
-                referenced = candidate / referenced
+        if not lines or not lines[0].strip().startswith("gitdir:") or any(line.strip() for line in lines[1:]):
+            raise WatchError("worktree registration does not match the owned checkout")
+        raw_ref = lines[0].strip()[len("gitdir:"):].strip()
+        if not raw_ref:
+            raise WatchError("worktree registration does not match the owned checkout")
+        referenced = Path(raw_ref)
+        if not referenced.is_absolute():
+            referenced = candidate / referenced
+        try:
             resolved_ref = referenced.resolve(strict=False)
-            if resolved_ref.parent != worktrees_dir:
-                raise WatchError("worktree registration does not match the owned checkout")
-            if not resolved_ref.exists():
-                return None
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise WatchError("worktree registration does not match the owned checkout") from exc
+        if referenced.is_symlink() or resolved_ref.is_symlink() or resolved_ref.parent != worktrees_dir:
+            raise WatchError("worktree registration does not match the owned checkout")
+        if resolved_ref.exists():
             target = _gitdir_target(resolved_ref)
             if target is not None and target != expected_marker:
                 raise WatchError("worktree registration does not match the owned checkout")
             return resolved_ref
 
-    if worktrees_dir.is_dir() and not worktrees_dir.is_symlink():
+    if worktrees_dir.is_symlink():
+        raise WatchError("worktree registration does not match the owned checkout")
+    if worktrees_dir.is_dir():
+        matched = None
         for entry in sorted(worktrees_dir.iterdir()):
-            if not entry.is_dir() or entry.is_symlink():
+            if entry.is_symlink():
+                raise WatchError("worktree registration does not match the owned checkout")
+            if not entry.is_dir():
                 continue
-            if _gitdir_target(entry) == expected_marker:
-                return entry.resolve(strict=False)
+            if matched is None and _gitdir_target(entry) == expected_marker:
+                matched = entry.resolve(strict=False)
+        if matched is not None:
+            return matched
 
     destination = worktrees_dir / candidate.name
+    if destination.is_symlink():
+        raise WatchError("worktree registration does not match the owned checkout")
     if not destination.exists():
         return None
     target = _gitdir_target(destination)
@@ -221,15 +326,31 @@ def recover_object_debris(checkout):
     if common.name != ".git" or not common.is_dir() or common.is_symlink():
         raise WatchError("refusing to repair objects outside the trusted Git common directory")
     objects = common / "objects"
+    if objects.is_symlink():
+        raise WatchError("refusing to repair symlinked Git objects directory")
+    if not objects.is_dir():
+        return 0
     removed = 0
-    for directory in objects.iterdir() if objects.is_dir() else ():
-        if not re.fullmatch(r"[0-9a-f]{2}", directory.name) or not directory.is_dir() or directory.is_symlink():
+    try:
+        entries = list(objects.iterdir())
+    except FileNotFoundError:
+        return 0
+    for directory in entries:
+        if not re.fullmatch(r"[0-9a-f]{2}", directory.name) or directory.is_symlink() or not directory.is_dir():
             continue
-        for item in directory.iterdir():
-            if (re.fullmatch(r"[0-9a-f]{38}", item.name) and item.is_file()
-                    and not item.is_symlink() and item.stat().st_size == 0):
-                item.unlink()
-                removed += 1
+        try:
+            items = list(directory.iterdir())
+        except FileNotFoundError:
+            continue
+        for item in items:
+            if not re.fullmatch(r"[0-9a-f]{38}", item.name) or item.is_symlink():
+                continue
+            try:
+                if item.is_file() and item.stat().st_size == 0:
+                    item.unlink()
+                    removed += 1
+            except FileNotFoundError:
+                continue
     pack = objects / "pack"
     # Temporary pack files can belong to long-running index-pack operations;
     # age alone is not proof of abandonment and never authorizes deletion.

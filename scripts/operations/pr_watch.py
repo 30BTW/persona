@@ -1376,6 +1376,8 @@ class Watcher:
         path = pr_watch_recovery.owned_path(self.config["state"], path)
         with self.state.lock:
             leases = self.state.data.setdefault("worktree_leases", {})
+            if not isinstance(leases, dict):
+                raise WatchError("worktree_leases state must be a mapping")
             leases[str(path)] = {"repository": repo, "number": number, "head": head,
                                  "created_at": int(time.time()), "heartbeat": time.time(),
                                  "active": True}
@@ -1386,13 +1388,15 @@ class Watcher:
     def release_worktree(self, path):
         path = pr_watch_recovery.owned_path(self.config["state"], path)
         with self.state.lock:
-            leases = self.state.data.setdefault("worktree_leases", {})
+            leases = self.state.data.get("worktree_leases")
+            if not isinstance(leases, dict):
+                return
             lease = leases.get(str(path))
-            if lease:
+            if isinstance(lease, dict):
                 lease["active"] = False
                 lease["released_at"] = time.time()
                 alias = leases.get(str(path) + "-base-check")
-                if alias:
+                if isinstance(alias, dict):
                     alias["active"] = False
                     alias["released_at"] = lease["released_at"]
                 if not path.exists():
@@ -1403,9 +1407,12 @@ class Watcher:
 
     def active_worktrees(self):
         with self.state.lock:
+            leases = self.state.data.get("worktree_leases", {})
+            if not isinstance(leases, dict):
+                return []
             now = time.time()
-            return [path for path, lease in self.state.data.get("worktree_leases", {}).items()
-                    if lease.get("active") or now - float(lease.get("heartbeat", 0)) < 86400]
+            return [path for path, lease in leases.items()
+                    if isinstance(lease, dict) and (lease.get("active") or not pr_watch_recovery._lease_expired(lease, now, 86400))]
 
     def recover_infrastructure(self, repo, worktree, error):
         with self.git_lock:
