@@ -287,18 +287,15 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 	}
 	h := &s.handovers
 	r := &s.relays
-	// The refcount hold blocks new-drain selection and held-relay prune; lazy init covers a failed relay read. The drain owns the head.
-	r.mu.Lock()
-	relayReady := s.relayLocked(ctx)
 	// The head being sent: its card, and the stay it is bound to. The zero stay is no card's.
 	var deferHeadMsg relayMsg
 	var deferCard string
 	var deferStay cardbook.Stay
 	deferred := false
 	var cardIDs []string
-	if relayReady {
-		r.replacingRefs().AddLocked(old)
-		for _, m := range r.st.Queue[old] {
+	// The refcount hold blocks new-drain selection and held-relay prune; lazy init covers a failed relay read. The drain owns the head.
+	relayReady := s.delivery().Vacate(ctx, old, r.replacingRefs(), func(queue []relayMsg, sending bool) {
+		for _, m := range queue {
 			if m.Tool == superviseTool && m.Signals != "" && isRelayHeadPinned(m) {
 				signals, _ := decodeDigestSignals(m.Signals)
 				lost = supervisequeue.Excluding(lost, signals, signalIdentity)
@@ -308,8 +305,8 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 			}
 		}
 		// Sample EVERY draining head, ordinary card=="" relays included: the same instance is deferred so the in-flight send is not double-migrated. Cards pin CreatedAt for occurrence matching.
-		if r.sending.Sending(old) && len(r.st.Queue[old]) > 0 {
-			head := r.st.Queue[old][0]
+		if sending && len(queue) > 0 {
+			head := queue[0]
 			if head.Card != "" && head.CardCreatedAt.IsZero() {
 				// the relay lock, then the cards': the order drainHeldRelays already uses
 				if v, ok := s.fleet.cards.View(head.Card); ok {
@@ -318,8 +315,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 			}
 			deferred, deferHeadMsg, deferCard, deferStay = true, head, head.Card, head.stay()
 		}
-	}
-	r.mu.Unlock()
+	})
 	if relayReady {
 		persistLost := lost // write allowed signals before clearing; failure keeps the old queue
 		if opts.allow != nil {
@@ -330,9 +326,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 				mergePendingSignalNewer(pending, g)
 			}
 		}) {
-			r.mu.Lock()
-			r.replacingRefs().ReleaseLocked(old)
-			r.mu.Unlock()
+			r.replacingRefs().Release(old)
 			if len(lost) > 0 {
 				_ = s.forgetSupervision(ctx, lost, web)
 			}
@@ -353,30 +347,29 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 			if goneDestResolvedHook != nil {
 				goneDestResolvedHook()
 			}
-			h.Mu.Lock() // before the relay lock (handoverBook): hand-overs change before the queue saves
-			r.mu.Lock()
-			curGen := s.fleet.cards.Ownership()
-			if curGen != gen && attempt < bgLostMigrateAttempts-1 {
-				r.mu.Unlock()
-				h.Mu.Unlock()
-				continue
-			}
-			if curGen != gen { // bounded retries exhausted: never trust the stale resolution, force Main
-				dests = map[string]goneDest{}
-				for _, c := range cardIDs {
-					d := goneDest{to: to, machine: mainMachine}
-					if ix, ok := s.pendingIx(c); ok && ix.SessionID == to {
-						d = goneDest{blocked: true}
-					}
-					dests[c] = d
-				}
-			}
+			var curGen uint64
 			keepOld := to == "" // no destination: ordinary relays wait for later reconciliation (#5732)
-			// Defer only the SAME instance still owned by the drain: a retryable end clears draining and requeues with same At, or a newer occurrence changes At/CreatedAt; migrate/repoint instead.
-			deferHead := false
-			if len(r.st.Queue[old]) > 0 {
-				oldQ := r.st.Queue[old]
-				if deferred && r.sending.Sending(old) {
+			h.Mu.Lock()         // before the relay lock (handoverBook): hand-overs change before the queue saves
+			settled := s.delivery().Clear(old, func() bool {
+				curGen = s.fleet.cards.Ownership()
+				if curGen != gen && attempt < bgLostMigrateAttempts-1 {
+					return false
+				}
+				if curGen != gen { // bounded retries exhausted: never trust the stale resolution, force Main
+					dests = map[string]goneDest{}
+					for _, c := range cardIDs {
+						d := goneDest{to: to, machine: mainMachine}
+						if ix, ok := s.pendingIx(c); ok && ix.SessionID == to {
+							d = goneDest{blocked: true}
+						}
+						dests[c] = d
+					}
+				}
+				return true
+			}, func(oldQ []relayMsg, sending bool) (stays []relayMsg, goes []relay.Moved[relayMsg]) {
+				// Defer only the SAME instance still owned by the drain: a retryable end clears draining and requeues with same At, or a newer occurrence changes At/CreatedAt; migrate/repoint instead.
+				deferHead := false
+				if deferred && sending {
 					head := oldQ[0]
 					deferHead = head.Card == deferCard && head.At.Equal(deferHeadMsg.At) && head.CardRouted == deferHeadMsg.CardRouted
 				}
@@ -449,7 +442,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 							msg.clearAttemptState()
 						}
 						moved++
-						r.st.Queue[d.to] = append(r.st.Queue[d.to], msg)
+						goes = append(goes, relay.MovedTo(d.to, msg))
 						if d.to != to {
 							extraDrain[d.to] = d.machine
 						}
@@ -458,7 +451,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 					stay = append(stay, ordinaryKept...)
 					stay = append(stay, keptOld...)
 					if deferHead {
-						r.st.Queue[old] = append([]relayMsg{oldQ[0]}, stay...) // active drain retires or fallback-replaces it
+						stays = append([]relayMsg{oldQ[0]}, stay...) // active drain retires or fallback-replaces it
 						if hd := goneDestEffective(old, to, mainMachine, dests[deferCard]); hd.blocked {
 							if s.fleet.cards.StaysWith(old, oldQ[0].stay()) {
 								blockedClose[deferCard] = oldQ[0].CardCreatedAt.UTC()
@@ -466,10 +459,8 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 						}
 					} else if len(stay) > 0 {
 						// Conservative no-loss retention: failed moves and (cardsOnly) ordinary relays stay old.
-						r.st.Queue[old] = stay
-						keepOld = true
+						stays, keepOld = stay, true
 					} else {
-						delete(r.st.Queue, old)
 						// Sync excluded the sampled occurrence; if it no longer defers, repoint here with the move. A re-resolved supervised target (lead1) replaces Main. No-op for a zero descriptor.
 						headD := goneDestEffective(old, to, mainMachine, dests[deferCard])
 						if !headD.blocked {
@@ -482,26 +473,23 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 					}
 				} else {
 					keepOld = len(retained) > 0 || deferHead
-					if keepOld {
-						if deferHead {
-							r.st.Queue[old] = append([]relayMsg{oldQ[0]}, retained...)
-						} else {
-							r.st.Queue[old] = retained
-						}
-					} else {
-						delete(r.st.Queue, old)
+					if stays = retained; deferHead {
+						stays = append([]relayMsg{oldQ[0]}, retained...)
 					}
 				}
-				s.saveRelayBestEffortLocked()
-			}
-			// Work moved => delete the whole key (retirement+migration); source stays => drop only this ref, keeping a retirement count.
-			if keepOld {
-				r.replacingRefs().ReleaseLocked(old)
-			} else {
-				r.replacingRefs().ClearLocked(old)
-			}
-			r.mu.Unlock()
+				return stays, goes
+			}, func() {
+				// Work moved => delete the whole key (retirement+migration); source stays => drop only this ref, keeping a retirement count.
+				if keepOld {
+					r.replacingRefs().ReleaseLocked(old)
+				} else {
+					r.replacingRefs().ClearLocked(old)
+				}
+			})
 			h.Mu.Unlock()
+			if !settled {
+				continue
+			}
 			// A card whose only independent reviewer is its own session is fail-closed: close it unanswered rather than
 			// self-approve. Done off the relay/handover locks. Pin the close to the blocked occurrence: a same-ID
 			// newer occurrence must survive.

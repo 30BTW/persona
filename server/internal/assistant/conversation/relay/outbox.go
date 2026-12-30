@@ -13,15 +13,16 @@ import (
 //
 // The feature decides which entries still hold, how two become one and what may be taken back. An operation never lets it
 // change a message that is being sent, or one that may have arrived.
-type Outbox[M, R any] struct {
+type Outbox[M comparable, R any] struct {
 	mu     sync.Locker
 	queues Queues[M]
+	tries  *Attempts[M]
 	record Record[R]
 }
 
-// NewOutbox is the outbox of the feature that keeps record, in the state mu locks.
-func NewOutbox[M, R any](mu sync.Locker, queues Queues[M], record Record[R]) Outbox[M, R] {
-	return Outbox[M, R]{mu: mu, queues: queues, record: record}
+// NewOutbox is the outbox of the feature that keeps record, in the state mu locks with tries.
+func NewOutbox[M comparable, R any](mu sync.Locker, queues Queues[M], tries *Attempts[M], record Record[R]) Outbox[M, R] {
+	return Outbox[M, R]{mu: mu, queues: queues, tries: tries, record: record}
 }
 
 // Record lends the feature's saved record to an operation that needs it directly (EnqueueNoted).
@@ -29,10 +30,10 @@ func (o Outbox[M, R]) Record() Record[R] { return o.record }
 
 // Queues is every receiver's queue in the saved relay state. A receiver with nothing waiting has none.
 type Queues[M any] interface {
-	// Load reads the state unless it is in memory, and reports whether it is now.
+	// Load reads the state unless it is in memory, and reports whether it is now. Loaded reports only whether it is.
 	Load(ctx context.Context) bool
-	All() map[string][]M
-	SetAll(queues map[string][]M)
+	Loaded() bool
+	Lines() *Lines[M]
 	// Sending reports whether the first message of to's queue is being sent; Held also whether the queue is being moved
 	// to another receiver.
 	Sending(to string) bool
@@ -44,19 +45,22 @@ type Queues[M any] interface {
 	Save() error
 	// SaveWithin is Save for a caller that may give up: then nothing is written.
 	SaveWithin(ctx context.Context) error
-	// SaveSoon saves the state, and tries again later when that fails.
-	SaveSoon()
+	// SaveSoon saves the state, and tries again later when that fails, which it returns.
+	SaveSoon() error
 	// Left hears that messages left to's queue unsent: what is remembered of their tries goes, and of to's when it is empty.
 	Left(to string, gone ...M)
 }
 
-// locked runs do under the lock once the state is in memory.
+// locked runs do under the lock once the state is in memory. What is stuck and waits no more is forgotten before it, as another
+// writer may have taken it out, and after it.
 func (o Outbox[M, R]) locked(ctx context.Context, do func() error) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if !o.queues.Load(ctx) {
 		return ErrUnreadable
 	}
+	o.tries.forgetGone(o.queues.Lines())
+	defer func() { o.tries.forgetGone(o.queues.Lines()) }()
 	return do()
 }
 
@@ -65,17 +69,17 @@ func (o Outbox[M, R]) install(queues map[string][]M, entries map[string]R) {
 	if len(entries) == 0 {
 		entries = nil
 	}
-	o.queues.SetAll(queues)
+	setAll(o.queues, queues)
 	o.record.SetEntries(entries)
 }
 
 // exchange has queues and entries saved together by save. When that fails both are as before.
 func (o Outbox[M, R]) exchange(queues map[string][]M, entries map[string]R, save func() error) error {
-	queuesBefore, entriesBefore := o.queues.All(), o.record.Entries()
+	queuesBefore, entriesBefore := all(o.queues), o.record.Entries()
 	o.install(queues, entries)
 	err := save()
 	if err != nil {
-		o.queues.SetAll(queuesBefore)
+		setAll(o.queues, queuesBefore)
 		o.record.SetEntries(entriesBefore)
 	}
 	return err
@@ -91,7 +95,7 @@ func (o Outbox[M, R]) entries() map[string]R {
 
 // Read shows look the queues and the entries, and reports whether they could be read. look changes and keeps nothing.
 func (o Outbox[M, R]) Read(ctx context.Context, look func(queues map[string][]M, entries map[string]R)) bool {
-	return o.locked(ctx, func() error { look(o.queues.All(), o.record.Entries()); return nil }) == nil
+	return o.locked(ctx, func() error { look(shown(all(o.queues)), o.record.Entries()); return nil }) == nil
 }
 
 // Register saves what change makes of the entries, which reports whether it changed any. When the save fails they are as
@@ -106,7 +110,7 @@ func (o Outbox[M, R]) Commit(ctx context.Context, change func(map[string]R), pub
 	return o.locked(ctx, func() error {
 		entries := o.entries()
 		change(entries)
-		if err := o.exchange(o.queues.All(), entries, o.queues.Save); err != nil {
+		if err := o.exchange(all(o.queues), entries, o.queues.Save); err != nil {
 			return err
 		}
 		if publish != nil {
@@ -130,14 +134,16 @@ func (o Outbox[M, R]) within(ctx context.Context, apply func() error) error {
 		if !o.queues.Load(ctx) {
 			return ErrUnreadable
 		}
+		o.tries.forgetGone(o.queues.Lines())
 		return apply()
 	}
 	return o.locked(ctx, apply)
 }
 
+// ReadWithin is Read for a caller that rather comes back than waits for the lock.
 func (o Outbox[M, R]) ReadWithin(ctx context.Context, look func(map[string][]M, map[string]R)) bool {
 	return o.within(ctx, func() error {
-		look(o.queues.All(), o.record.Entries())
+		look(shown(all(o.queues)), o.record.Entries())
 		return nil
 	}) == nil
 }
@@ -159,7 +165,7 @@ func (o Outbox[M, R]) register(change func(map[string]R) bool, save func() error
 	if !change(entries) {
 		return nil
 	}
-	return o.exchange(o.queues.All(), entries, save)
+	return o.exchange(all(o.queues), entries, save)
 }
 
 // Settle is Register for what need not be said any more, or was said: the change holds in this process also when the save
@@ -169,12 +175,13 @@ func (o Outbox[M, R]) Settle(ctx context.Context, change func(entries map[string
 }
 
 // Restore puts the entries in order after a restart: settle takes off those a queue already holds, and reports whether it
-// changed any. It returns false when the state cannot be read. The change holds as with Settle.
+// changed any. It returns false when the state cannot be read. The change holds as with Settle. The queues are copies: a
+// message that waits is changed by Delivery.Amend.
 func (o Outbox[M, R]) Restore(ctx context.Context, settle func(queues map[string][]M, entries map[string]R) bool) bool {
 	return o.locked(ctx, func() error {
 		entries := o.entries()
-		changed := settle(o.queues.All(), entries)
-		o.install(o.queues.All(), entries)
+		changed := settle(shown(all(o.queues)), entries)
+		o.install(all(o.queues), entries)
 		if changed {
 			o.queues.SaveSoon()
 		}
@@ -201,7 +208,7 @@ type Withdrawal[M, R any] interface {
 // sweep goes through the queue of each receiver in to with w, and returns the queues with what stays, the receivers left
 // with none, and whether anything changed. fixed messages stay, and strike marks them.
 func (o Outbox[M, R]) sweep(to []string, w Taking[M, R], fixed func(to string, at int, msg M) bool, strike func(to string, msg M) (M, bool)) (queues map[string][]M, emptied []string, changed bool) {
-	queues = maps.Clone(o.queues.All())
+	queues = maps.Clone(all(o.queues))
 	for _, id := range to {
 		var stay []M
 		for i, msg := range queues[id] {
@@ -248,7 +255,7 @@ func (o Outbox[M, R]) Withdraw(ctx context.Context, to string, w Withdrawal[M, R
 // says that an earlier one is not.
 func (o Outbox[M, R]) WithdrawAll(ctx context.Context, w Withdrawal[M, R], owed *bool, revoke ...func() bool) {
 	_ = o.locked(ctx, func() error {
-		changed := o.withdraw(slices.Collect(maps.Keys(o.queues.All())), w)
+		changed := o.withdraw(slices.Collect(maps.Keys(all(o.queues))), w)
 		for _, retire := range revoke {
 			changed = retire() || changed
 		}
@@ -263,7 +270,7 @@ func (o Outbox[M, R]) WithdrawAll(ctx context.Context, w Withdrawal[M, R], owed 
 // save. A message that was tried stays as it is. It returns the entries as saved; when the save fails nothing changed.
 func (o Outbox[M, R]) Reassign(ctx context.Context, w Taking[M, R]) (saved map[string]R, err error) {
 	err = o.locked(ctx, func() error {
-		queues, emptied, _ := o.sweep(slices.Collect(maps.Keys(o.queues.All())), w, func(_ string, _ int, msg M) bool { return o.queues.Tried(msg) },
+		queues, emptied, _ := o.sweep(slices.Collect(maps.Keys(all(o.queues))), w, func(_ string, _ int, msg M) bool { return o.queues.Tried(msg) },
 			func(_ string, msg M) (M, bool) { return msg, false })
 		entries := o.entries()
 		w.Enter(entries)
@@ -282,7 +289,7 @@ func (o Outbox[M, R]) Reassign(ctx context.Context, w Taking[M, R]) (saved map[s
 // WithRecord stages an additional record in the same save as an outbox
 // change. The stage sees the final revision, including filtered moves.
 // On failure exchange restores the original queue and primary record.
-func WithRecord[M, R, T any](o Outbox[M, R], record Record[T], stage func(map[string]T)) Outbox[M, R] {
+func WithRecord[M comparable, R, T any](o Outbox[M, R], record Record[T], stage func(map[string]T)) Outbox[M, R] {
 	o.queues = notedQueues[M, T]{queueOps: o.queues, record: record, stage: stage}
 	return o
 }

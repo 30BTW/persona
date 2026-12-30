@@ -20,9 +20,17 @@ type chat struct {
 	heard                                        []string
 }
 
+// spoil writes over a queue a feature was shown: it was a copy, or the case it happens in fails.
+func spoil(queue []note) {
+	for i := range queue {
+		queue[i] = note{id: "spoilt"}
+	}
+}
+
 func (c *chat) To() string       { return c.to }
 func (c *chat) ID(n note) string { return n.id }
 func (c *chat) Line(queue []note, now time.Time) (line []Candidate) {
+	defer spoil(queue)
 	for _, n := range queue {
 		line = append(line, NewCandidate(n.id, n.tier, start).Hold(n.due.Sub(now)).Gate(c.gate).AtOnce(n.struck))
 	}
@@ -32,23 +40,28 @@ func (c *chat) Projected() bool       { return c.projected }
 func (c *chat) Back() bool            { c.heard = append(c.heard, "back?"); return c.back }
 func (c *chat) Working() (bool, bool) { return c.turn, c.beside }
 func (c *chat) InTurn(queue []note, now time.Time) (bool, time.Duration) {
+	defer spoil(queue)
 	return len(queue) > 1, max(0, queue[0].due.Sub(now))
 }
-func (c *chat) Open([]note) (time.Duration, bool) { return c.open, c.open == 0 }
-func (c *chat) Renew(queue []note, _ time.Time) {
-	for i := range queue {
-		queue[i].unsure = false
-	}
+func (c *chat) Open(queue []note) (time.Duration, bool) {
+	spoil(queue)
+	return c.open, c.open == 0
 }
-func (c *chat) Closed(time.Duration) bool { return c.closed }
-func (c *chat) Admit(_ []note, at int, _ time.Time) (int, time.Duration, bool) {
+func (c *chat) Renewed(n note, _ time.Time) note { n.unsure = false; return n }
+func (c *chat) Closed(time.Duration) bool        { return c.closed }
+func (c *chat) Admit(queue []note, at int, _ time.Time) (int, time.Duration, bool) {
+	spoil(queue)
 	if c.other > 0 {
 		at = c.other - 1
 	}
 	return at, time.Minute, !c.stops
 }
-func (c *chat) Goes()                                               { c.heard = append(c.heard, "goes") }
-func (c *chat) Took(queue []note) bool                              { c.heard = append(c.heard, "took of "+ids(queue)); return true }
+func (c *chat) Goes() { c.heard = append(c.heard, "goes") }
+func (c *chat) Took(queue []note) bool {
+	c.heard = append(c.heard, "took of "+ids(queue))
+	spoil(queue)
+	return true
+}
 func (c *chat) Retired(time.Time)                                   { c.heard = append(c.heard, "retired") }
 func (c *chat) Again(wait time.Duration)                            { c.heard = append(c.heard, fmt.Sprint("again ", wait)) }
 func (c *chat) Paced(_ time.Time, wait time.Duration) time.Duration { return max(wait, c.paced) }
@@ -86,18 +99,20 @@ func TestRound(t *testing.T) {
 		"is being sent": {before: func(s *sends) { s.sending["a"] = true }},
 		"waits for the last turn": {before: func(s *sends) {
 			s.going.Settling("a", start, gap)
-			Begin(&s.going, "a", two().queues["a"], 0)
+			Begin(&s.going, "a", two().queues["a"].queue, 0)
 			s.going.TurnEnded("a", true, start, gap)
 			s.going.Release("a")
 		}, want: Turn{wait: gap}},
-		"in a turn":                    {chat: chat{turn: true}, want: Turn{inTurn: true}},
-		"takes nothing":                {chat: chat{open: time.Second}, want: Turn{wait: time.Second}},
-		"closed":                       {chat: chat{closed: true}, want: Turn{closed: true}},
-		"all held by the receiver":     {chat: chat{gate: time.Hour}, want: Turn{wait: time.Hour}},
-		"not admitted":                 {chat: chat{stops: true}, want: Turn{wait: time.Minute}},
-		"another one goes instead":     {chat: chat{other: 2}, want: Turn{due: true}, head: "two"},
-		"the failed one is passed":     {before: func(s *sends) { s.tries.HeadMissed("a", "one", two().queues["a"][0], start.Add(-gap), false, false) }, want: Turn{due: true}, head: "two"},
-		"and not tried twice in a gap": {before: func(s *sends) { s.tries.HeadMissed("a", "one", two().queues["a"][0], start, false, false) }, chat: chat{other: 1}, want: Turn{wait: gap}},
+		"in a turn":                {chat: chat{turn: true}, want: Turn{inTurn: true}},
+		"takes nothing":            {chat: chat{open: time.Second}, want: Turn{wait: time.Second}},
+		"closed":                   {chat: chat{closed: true}, want: Turn{closed: true}},
+		"all held by the receiver": {chat: chat{gate: time.Hour}, want: Turn{wait: time.Hour}},
+		"not admitted":             {chat: chat{stops: true}, want: Turn{wait: time.Minute}},
+		"another one goes instead": {chat: chat{other: 2}, want: Turn{due: true}, head: "two"},
+		"the failed one is passed": {before: func(s *sends) {
+			s.tries.HeadMissed("a", "one", two().queues["a"].queue[0], start.Add(-gap), false, false)
+		}, want: Turn{due: true}, head: "two"},
+		"and not tried twice in a gap": {before: func(s *sends) { s.tries.HeadMissed("a", "one", two().queues["a"].queue[0], start, false, false) }, chat: chat{other: 1}, want: Turn{wait: gap}},
 		"refuses until work ends":      {before: func(s *sends) { s.tries.HeadMissed("a", "one", note{}, start, true, false) }, want: Turn{wait: gap}},
 		"still works":                  {before: func(s *sends) { s.tries.HeadMissed("a", "one", note{}, start, true, false) }, chat: chat{beside: true}},
 		"that work has ended":          {before: func(s *sends) { s.tries.HeadMissed("a", "one", note{}, start, true, true) }, want: Turn{due: true}, head: "one"},
@@ -123,11 +138,13 @@ func TestRound(t *testing.T) {
 				t.Fatalf("%+v, want %+v", got, tc.want)
 			}
 			if tc.want.due {
-				if head := s.now.queues["a"][0].id; head != tc.head || !s.going.Sending("a") || !strings.HasSuffix(strings.Join(c.heard, " "), "goes") {
+				if head := s.now.queues["a"].queue[0].id; head != tc.head || !s.going.Sending("a") || !strings.HasSuffix(strings.Join(c.heard, " "), "goes") {
 					t.Fatalf("%s goes in, want %s; heard %q", head, tc.head, c.heard)
 				}
 			} else if s.going.Sending("a") {
 				t.Fatal("holds a head that does not go")
+			} else if got, want := ids(s.now.queues["a"].queue), ids(two().queues["a"].queue); got != want {
+				t.Fatalf("%s wait, want %s", got, want)
 			}
 		})
 	}
@@ -140,8 +157,10 @@ func TestRound(t *testing.T) {
 func TestHead(t *testing.T) {
 	s, c := newSends(two()), &chat{to: "a"}
 	s.round(c)
-	s.now.queues["a"][0].says = "changed since"
-	if head, ok := s.out().Head("a", func(head note, queues map[string][]note) { c.heard = append(c.heard, head.says, ids(queues["a"])) }); !ok || head.says != "changed since" {
+	s.now.queues["a"].queue[0].says = "changed since"
+	if head, ok := s.out().Head("a", func(head note, queues map[string][]note) {
+		c.heard = append(c.heard, head.says, ids(queues["a"]))
+	}); !ok || head.says != "changed since" {
 		t.Fatalf("%+v, %v", head, ok)
 	}
 	delete(s.now.queues, "a")
@@ -152,7 +171,7 @@ func TestHead(t *testing.T) {
 
 // What is remembered, what stays, and when it is looked at again, by what came of the try.
 func TestSettle(t *testing.T) {
-	one := two().queues["a"][0]
+	one := two().queues["a"].queue[0]
 	noted := one
 	noted.tried = true
 	for name, tc := range map[string]struct {
@@ -196,7 +215,7 @@ func TestSettle(t *testing.T) {
 			if s.now.String() != tc.queue || s.going.Sending("a") {
 				t.Errorf("queue %q, sending %v", s.now, s.going.Sending("a"))
 			}
-			first := s.now.queues["a"][0]
+			first := s.now.queues["a"].queue[0]
 			if wait := s.tries.wait("a", "one", one, start, 0, gap); wait != tc.wait || s.tries.isPassed("a", noted) != tc.passed {
 				t.Errorf("waits %v, passed over %v", wait, s.tries.isPassed("a", noted))
 			}
@@ -210,8 +229,49 @@ func TestSettle(t *testing.T) {
 	}
 }
 
+// A message that was told of or delivered, and whose removal is not saved, is known by that until it left. One that was to
+// leave without a word is not, nor one that is in the queue no more.
+func TestStuck(t *testing.T) {
+	one := two().queues["a"].queue[0]
+	s, c := newSends(two()), &chat{to: "a"}
+	leaves := Tried(one, one).Leaves()
+	for _, tc := range []struct {
+		name, fault string
+		o           Outcome[note]
+		want        bool
+	}{
+		{"stays", refused, Tried(one, one), false},
+		{"leaves without a word", refused, leaves, false},
+		{"delivered", refused, leaves.Accepted().Told(), true},
+		{"leaves without a word after that", refused, leaves, true},
+		{"stays after that", "", Tried(one, one), true},
+		{"left", "", leaves.Told(), false},
+	} {
+		s.round(c)
+		s.fault = tc.fault
+		if s.settle(c, tc.o); s.out().Stuck("a", "one") != tc.want || s.out().Stuck("a", "two") || s.out().Stuck("b", "one") {
+			t.Fatalf("%s: %v", tc.name, s.tries.stuck)
+		}
+		s.fault = ""
+		s.out().Woken(context.Background(), "a")
+	}
+	s, c = newSends(two()), &chat{to: "a"}
+	s.round(c)
+	s.now.queues.set("a", s.now.queues["a"].queue[1:]) // somebody took it out while it was on its way
+	if s.settle(c, leaves.Told()); s.out().Stuck("a", "one") {
+		t.Fatal("remembers a message that is not in the queue")
+	}
+	setIn(&s.tries.stuck, "a", "one", c.ID)
+	if s.tries.Cleared("a", false); !s.out().Stuck("a", "one") {
+		t.Fatal("forgot it while the queue has messages")
+	}
+	if s.tries.Cleared("a", true); s.out().Stuck("a", "one") {
+		t.Fatal("remembers it of an empty queue")
+	}
+}
+
 func TestSettleAfterwards(t *testing.T) {
-	one := two().queues["a"][0]
+	one := two().queues["a"].queue[0]
 	s, c := newSends(two()), &chat{to: "a"}
 	s.round(c)
 	s.settle(c, Tried(one, one).Failed(time.Hour).OriginRefused().Projected(true).UntilWorkEnds(true))
@@ -219,7 +279,7 @@ func TestSettleAfterwards(t *testing.T) {
 		t.Fatal("forgot what the receiver waits for")
 	}
 	s.tries.Woken("a")
-	Begin(&s.going, "a", s.now.queues["a"], 0)
+	Begin(&s.going, "a", s.now.queues["a"].queue, 0)
 	if got, _ := s.settle(c, Tried(one, one).Failed(0).OriginRefused()); got.LookAgain() || s.tries.backoff["a"]["one"] != 0 {
 		t.Fatalf("%+v: looks at the origin twice, or waits longer than the last failure says", got)
 	}
@@ -227,7 +287,7 @@ func TestSettleAfterwards(t *testing.T) {
 	// The head was changed while it was on its way: the other one stays, and is looked at again.
 	s, c = newSends(two()), &chat{to: "a"}
 	s.round(c)
-	s.now.queues["a"][0].says = "changed"
+	s.now.queues["a"].queue[0].says = "changed"
 	if got, _ := s.settle(c, Tried(one, one).Accepted().Leaves()); got.Left() || !got.Moved() || got.Absent() || c.heard[len(c.heard)-1] != "again 2s" {
 		t.Fatalf("%+v, heard %q", got, c.heard)
 	}
@@ -293,10 +353,10 @@ func (w sweep) Swept(queues map[string][]note)  { delete(queues, "swept") }
 
 func TestSweep(t *testing.T) {
 	late := start.Add(time.Hour)
-	disk := &mail{queues: map[string][]note{
+	disk := &mail{queues: filled(map[string][]note{
 		"a": {{id: "stays"}, {id: "drop"}, {id: "move"}}, "b": {{id: "drop"}}, "c": {{id: "there"}, {id: "drop"}}, "d": {{id: "drop"}},
 		"e": {{id: "later", due: late}}, "f": {{id: "later", due: late}},
-	}}
+	})}
 	s := newSends(disk)
 	s.sending["c"], s.held["d"] = true, true
 	due, changed, ok := s.out().Sweep(context.Background(), start, sweep{gone: "drop", moves: "move", overdue: "f"})

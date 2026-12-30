@@ -314,7 +314,7 @@ func seedChainCard(t *testing.T, s *Service, id, session, parent string, heldAt 
 	msg.CardRouted = true
 	s.relays.mu.Lock()
 	s.relayLocked(t.Context())
-	s.relays.st.Queue = map[string][]relayMsg{parent: {msg}}
+	s.relays.st.Queue = queuesIn(map[string][]relayMsg{parent: {msg}})
 	s.relays.mu.Unlock()
 	s.a2aInTurn.Hold(parent, "card:"+ix.ID, time.Now(), inTurnNote{Card: ix.ID, At: msg.At, Text: text, Relayed: true})
 	return ix

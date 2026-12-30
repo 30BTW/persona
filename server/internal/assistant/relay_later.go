@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -73,9 +74,9 @@ func (s *Service) relayLaterWriteCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(s.runCtx()), relayWriteTimeout)
 }
 
-func encodeRelayLaterRow(to string, msg relayMsg, legacyKey string) (db.RelayLaterRow, error) {
+func encodeRelayLaterRow(to string, msg relayMsg) (db.RelayLaterRow, error) {
 	return keptwatch.EncodeLaterRow(msg.LaterID, to, msg.Tool, msg.OnceID, msg.DeferredWake,
-		msg.QueuedAt, msg.LookBy, msg.LookByTold, legacyKey, msg)
+		msg.QueuedAt, msg.LookBy, msg.LookByTold, msg)
 }
 
 func decodeRelayLaterRow(r db.RelayLaterRow) (relayMsg, error) {
@@ -100,41 +101,15 @@ func relayMsgWakeSender(m relayMsg) string {
 	return ""
 }
 
-func importLegacyRelayLater(ctx context.Context, s *Service, ls keptwatch.LaterStore, legacyLater map[string][]relayMsg, legacySends map[string]relayLaterSend, curLater map[string][]relayMsg, curSends map[string]relayLaterSend) (map[string][]relayMsg, map[string]relayLaterSend, error) {
-	return keptwatch.ImportLegacy(ctx, ls, legacyLater, legacySends, curLater, curSends,
-		relayMsgLaterID, decodeRelayLaterRow, encodeRelayLaterRow, relayLaterSendAt, ownerLaterKeep, relayLaterKeep, s.observeStoreWriteErr, s.logf)
-}
-
-// loadRelayLaterLocked hydrates Later and LaterSends from the dedicated tables when supported, and performs a lossless,
-// idempotent online migration of any legacy Later/LaterSends still stored inside settings['assistant.relay'].
-func (s *Service) loadRelayLaterLocked(ctx context.Context, rs *relayState, rev *int64) bool {
+// loadRelayLater reads Later and LaterSends from their own tables, for a store that has them. What the relay setting itself has
+// of them is from before v0.10.1, and long out of date.
+func (s *Service) loadRelayLater(ctx context.Context, rs *relayState) (ok bool) {
 	ls := s.relayLaterStore()
 	if ls == nil {
 		return true
 	}
-	casLater, casSends := map[string][]relayMsg(nil), map[string]relayLaterSend(nil)
-	later, sends, ok := keptwatch.LoadAndMigrate(ctx, ls, rs.Later, rs.LaterSends,
-		decodeRelayLaterRow, encodeRelayLaterRow, relayLaterSendAt, ownerLaterKeep, relayLaterKeep,
-		func(cctx context.Context) (map[string][]relayMsg, map[string]relayLaterSend, error) {
-			s.relays.rev = *rev
-			s.relays.persisted = cloneRelayState(*rs)
-			clean := *rs
-			clean.Later, clean.LaterSends = nil, nil
-			committed, err := s.commitRelayLocked(cctx, clean)
-			if err != nil {
-				return nil, nil, err
-			}
-			casLater, casSends = keptwatch.MergeLoadedLater(casLater, casSends, committed.Later, committed.LaterSends, relayMsgLaterID)
-			committed.Later, committed.LaterSends = nil, nil
-			*rs = committed
-			*rev = s.relays.rev
-			return nil, nil, nil
-		}, s.observeStoreWriteErr, s.logf)
-	if !ok {
-		return false
-	}
-	rs.Later, rs.LaterSends = keptwatch.MergeLoadedLater(later, sends, casLater, casSends, relayMsgLaterID)
-	return true
+	rs.Later, rs.LaterSends, ok = keptwatch.Load[relayMsg, relayLaterSend](ctx, ls, decodeRelayLaterRow, s.logf)
+	return ok
 }
 
 func (s *Service) deleteRelayLaterBestEffortLocked(ls keptwatch.LaterStore, ids []int64, keys []string, saveKeptNotes bool) {
@@ -248,7 +223,7 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 		return len(next), time.Time{}, false, errRelayLaterQueueFull
 	}
 	if ls != nil {
-		row, err := encodeRelayLaterRow(to, msg, "")
+		row, err := encodeRelayLaterRow(to, msg)
 		if err != nil {
 			b.loaded = false
 			return 0, time.Time{}, false, errRelayLaterUnavailable
@@ -854,7 +829,7 @@ func (s *Service) sweepKeptRelays(ctx context.Context, now time.Time) {
 				m.LookByTold = true
 				due = append(due, keptwatch.NewNote(keptwatch.Unread, to, m.From, m.FromTitle, m.At, m.LookBy, "", m.Text))
 				if ls != nil && m.LaterID > 0 {
-					if row, err := encodeRelayLaterRow(to, *m, ""); err == nil {
+					if row, err := encodeRelayLaterRow(to, *m); err == nil {
 						updatedRows = append(updatedRows, row)
 					}
 				}
@@ -938,7 +913,7 @@ func (s *Service) handoffsPending(ctx context.Context) []handoffstats.Pending {
 	if !s.relayLocked(ctx) {
 		return out
 	}
-	for kind, queues := range map[string]map[string][]relayMsg{handoffstats.Send: s.relays.st.Queue, handoffstats.Kept: s.relays.st.Later} {
+	for kind, queues := range map[string]map[string][]relayMsg{handoffstats.Send: maps.Collect(s.relays.st.Queue.Each()), handoffstats.Kept: s.relays.st.Later} {
 		for _, q := range queues {
 			for _, m := range q {
 				if m.conversationSend() && (kind != handoffstats.Kept || !m.NoWake) {

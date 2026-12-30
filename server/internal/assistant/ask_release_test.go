@@ -292,7 +292,7 @@ func TestALetGoQuestionsCardOutlivesItsTurnOnTheQueue(t *testing.T) {
 		if !next.relayLocked(context.Background()) {
 			return false
 		}
-		for _, m := range b.st.Queue["s1"] {
+		for _, m := range queueIn(b.st.Queue, "s1") {
 			if m.Tool == askAnswerTool && strings.Contains(m.Text, "Push it to beta? → Yes") {
 				return true
 			}

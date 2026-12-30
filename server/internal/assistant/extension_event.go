@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/bgjob"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/directionwake/daemonalert"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
@@ -269,16 +270,33 @@ func (s *Service) queueObservedEvent(machine, to string, msg relayMsg, directFai
 	book := &s.extEvents
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	b := &s.relays
-	b.mu.Lock()
-	if !s.relayLocked(context.Background()) {
-		b.mu.Unlock()
+	p := &placingEvent{s: s, machine: machine, to: to, msg: msg, opts: opts, directFailed: directFailed, directErr: directErr, background: background}
+	if err := s.delivery().Place(context.Background(), to, p); errors.Is(err, relay.ErrUnreadable) {
 		return "", false, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: opts.method + ": the relay queue could not be read, try again"}
+	} else if err != nil {
+		return "", false, err
 	}
+	if p.delivery == assistantwire.EventQueued {
+		go s.releaseHeldAsks(to)
+	}
+	return p.delivery, p.drain, nil
+}
 
-	var queuedCopy relayMsg
-	q := b.st.Queue[to]
-	sending := b.sending.Sending(to)
+// placingEvent is an observed event on its way into conversation to's queue (relay.Placing).
+type placingEvent struct {
+	s                        *Service
+	machine, to              string
+	msg                      relayMsg
+	opts                     observedEventOptions
+	directFailed, background bool
+	directErr                error
+	delivery                 string
+	drain                    bool
+}
+
+func (p *placingEvent) Same(a, b relayMsg) bool { return sameRelayValue(a, b) }
+func (p *placingEvent) Place(q []relayMsg, sending bool) (relayMsg, int, error) {
+	msg, opts := p.msg, p.opts
 	entries := make([]assistantwire.DaemonAlertQueueEntry, 0, len(q))
 	for i := range q {
 		if q[i].Tool != msg.Tool || (opts.countFrom != "" && q[i].From != opts.countFrom) {
@@ -291,48 +309,32 @@ func (s *Service) queueObservedEvent(machine, to string, msg relayMsg, directFai
 	}
 	decision := daemonalert.EvaluateQueue(entries, msg.From, msg.Key, opts.queueMost, opts.replace)
 	if decision.ReplaceIndex >= 0 {
-		msg = msg.queuedAs(q[decision.ReplaceIndex])
-		q[decision.ReplaceIndex] = msg
-		s.saveRelayBestEffortLocked()
-		queuedCopy = q[decision.ReplaceIndex]
-		delivery = assistantwire.EventReplaced
-	} else if decision.Full {
-		b.mu.Unlock()
-		return "", false, &rpc.Error{
+		p.delivery = assistantwire.EventReplaced
+		return msg.queuedAs(q[decision.ReplaceIndex]), decision.ReplaceIndex, nil
+	}
+	if decision.Full {
+		return msg, -1, &rpc.Error{
 			Code:    assistantwire.CodeQueueFull,
-			Message: daemonalert.QueueFullMessage(opts.method, msg.From, to, opts.countFrom, opts.targeted, opts.queueMost),
+			Message: daemonalert.QueueFullMessage(opts.method, msg.From, p.to, opts.countFrom, opts.targeted, opts.queueMost),
 		}
+	}
+	p.delivery = assistantwire.EventQueued
+	msg.QueuedAt, msg.Depth = time.Now().UTC(), len(q)+1
+	return msg, -1, nil
+}
+func (p *placingEvent) Placed(queued relayMsg, first, sending bool) {
+	if !p.directFailed || !first {
+		p.drain = !p.directFailed || !sending
+		return
+	}
+	b, wait := &p.s.relays, relayRetryGap
+	if relayInDoubt(p.directErr) || p.directErr == errRelayQueued {
+		wait = relayLookGap
+		b.tries.Woken(p.to)
 	} else {
-		msg.QueuedAt, msg.Depth = time.Now().UTC(), len(q)+1
-		b.st.Queue[to] = append(q, msg)
-		s.saveRelayBestEffortLocked()
-		queuedCopy = msg
-		delivery = assistantwire.EventQueued
+		b.tries.HeadMissed(p.to, relayMsgID(p.to, queued), queued, time.Now(), roleChangeBusy(p.directErr), p.background)
 	}
-
-	if directFailed {
-		q := b.st.Queue[to]
-		if !b.sending.Sending(to) && len(q) > 0 && sameRelayValue(q[0], queuedCopy) {
-			wait := relayRetryGap
-			if relayInDoubt(directErr) || directErr == errRelayQueued {
-				wait = relayLookGap
-				b.tries.Woken(to)
-			} else {
-				b.tries.HeadMissed(to, relayMsgID(to, queuedCopy), queuedCopy, time.Now(), roleChangeBusy(directErr), background)
-			}
-			s.drainAfterLocked(machine, to, wait)
-		} else {
-			shouldDrain = !b.sending.Sending(to)
-		}
-	} else {
-		shouldDrain = true
-	}
-	b.mu.Unlock()
-
-	if delivery == assistantwire.EventQueued {
-		go s.releaseHeldAsks(to)
-	}
-	return delivery, shouldDrain, nil
+	p.s.drainAfterLocked(p.machine, p.to, wait)
 }
 
 // queuedEvents is how many events of extension id wait in conversation to's queue.
@@ -344,7 +346,7 @@ func (s *Service) queuedEvents(to, id string) int {
 		return 0
 	}
 	n := 0
-	for _, m := range b.st.Queue[to] {
+	for _, m := range b.st.Queue.Of(to) {
 		if m.Tool == extensionEventTool && m.From == id {
 			n++
 		}

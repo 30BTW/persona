@@ -423,7 +423,7 @@ func (o *handoverOrderStore) putSetting(ctx context.Context, key string, v any) 
 	o.mu.Lock()
 	id := o.id
 	o.mu.Unlock()
-	if rs, ok := v.(relayState); ok && id != "" && !slices.ContainsFunc(rs.Queue["lead1"], func(m relayMsg) bool { return m.Handover == id }) {
+	if rs, ok := v.(relayState); ok && id != "" && !slices.ContainsFunc(queueIn(rs.Queue, "lead1"), func(m relayMsg) bool { return m.Handover == id }) {
 		var m map[string]relayfold.Handover
 		if _, err := o.memStore.Setting(ctx, relayfold.HandoversKey, &m); err != nil {
 			return err

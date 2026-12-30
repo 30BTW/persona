@@ -110,7 +110,7 @@ func (h *chatReplyHarness) queued(id string) []relayMsg {
 	b := &h.s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.Clone(b.st.Queue[id])
+	return slices.Clone(queueIn(b.st.Queue, id))
 }
 
 // #10777: someone answers in a chat a conversation wrote into as the user: the conversation gets their messages once,

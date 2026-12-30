@@ -1158,6 +1158,7 @@ func (f *fakeHub) listSession(machine string, ids ...string) {
 
 func init() { hookPromptSyncWait = 2 * time.Second } // a hook whose prompt never reaches a fake transcript waits this long
 
+func (f *fakeHub) setKnown(id string) { f.mu.Lock(); defer f.mu.Unlock(); f.known[id] = true }
 func (f *fakeHub) setItems(items ...proto.Item) {
 	f.mu.Lock()
 	f.items = items

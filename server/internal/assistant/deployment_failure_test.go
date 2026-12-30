@@ -34,7 +34,7 @@ func TestDeploymentFailureWakesRegisteredSupervisorAndDeduplicates(t *testing.T)
 		t.Fatalf("reply=%v handled=%v err=%v", reply, handled, err)
 	}
 	s.relays.mu.Lock()
-	q := append([]relayMsg(nil), s.relays.st.Queue["conv1"]...)
+	q := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv1")...)
 	s.relays.mu.Unlock()
 	if len(q) != 1 {
 		t.Fatalf("queued=%d", len(q))
@@ -64,7 +64,7 @@ func TestDeploymentFailureWakesRegisteredSupervisorAndDeduplicates(t *testing.T)
 	}
 	s.relays.mu.Lock()
 	defer s.relays.mu.Unlock()
-	q = s.relays.st.Queue["conv1"]
+	q = queueIn(s.relays.st.Queue, "conv1")
 	if len(q) != 2 || q[0].OnceID == q[1].OnceID {
 		t.Fatalf("new occurrence not independently deliverable: %+v", q)
 	}
@@ -136,10 +136,10 @@ func TestDeploymentFailureStartsSupervisorTurnThroughExistingRelay(t *testing.T)
 func TestDeploymentFailureCASMergeKeepsFingerprintWithWake(t *testing.T) {
 	at := time.Now().UTC()
 	base := relayState{}
-	target := relayState{DeploymentFailures: map[string]time.Time{"failure": at}, Queue: map[string][]relayMsg{"supervisor": {{OnceID: "deployment-failure", At: at}}}}
-	fresh := relayState{DeploymentFailures: map[string]time.Time{"other": at}, Queue: map[string][]relayMsg{"other": {{OnceID: "other", At: at}}}}
+	target := relayState{DeploymentFailures: map[string]time.Time{"failure": at}, Queue: queuesIn(map[string][]relayMsg{"supervisor": {{OnceID: "deployment-failure", At: at}}})}
+	fresh := relayState{DeploymentFailures: map[string]time.Time{"other": at}, Queue: queuesIn(map[string][]relayMsg{"other": {{OnceID: "other", At: at}}})}
 	merged := mergeRelayStateDelta(base, target, fresh, nil)
-	if len(merged.DeploymentFailures) != 2 || len(merged.Queue["supervisor"]) != 1 || len(merged.Queue["other"]) != 1 {
+	if len(merged.DeploymentFailures) != 2 || len(queueIn(merged.Queue, "supervisor")) != 1 || len(queueIn(merged.Queue, "other")) != 1 {
 		t.Fatalf("lost concurrent admission: %+v", merged)
 	}
 }

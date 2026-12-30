@@ -208,7 +208,7 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	}
 	s.relays.mu.Lock()
 	s.relayLocked(context.Background())
-	s.relays.st.Queue = map[string][]relayMsg{"research": queue}
+	s.relays.st.Queue = queuesIn(map[string][]relayMsg{"research": queue})
 	s.relays.mu.Unlock()
 	s.fleet.list.FillStateMarks("server", []proto.Session{{SessionID: "research", State: proto.StateWorking}}, time.Now(), fleetstate.FillPublish(), s.logf)
 	if s.askTick(time.Now()); chainCardAt(s, cards[0]) != "research" {
@@ -224,7 +224,7 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 		t.Fatalf("the cards were shown twice: %+v", again.Content)
 	}
 	s.relays.mu.Lock()
-	left := len(s.relays.st.Queue["research"])
+	left := len(queueIn(s.relays.st.Queue, "research"))
 	s.relays.mu.Unlock()
 	failSupervisionIf(t, left != 0, "%d card relays still queued after the tool call showed them", left)
 	if s.askTick(time.Now().Add(askHoldFor + time.Minute)); chainCardAt(s, cards[0]) != "lead" {

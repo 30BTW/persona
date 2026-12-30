@@ -14,16 +14,17 @@ import (
 //
 // Receivers are named by conversation and messages by the ID they keep through every try.
 type Attempts[M comparable] struct {
-	doubted   map[string]time.Time                // by message: when the first try nobody knows the end of began
-	failed    map[string]time.Time                // by receiver: when it last did not take a message
-	msgFailed map[string]map[string]time.Time     // by receiver and message: so that a queue in which every message failed waits, and one that never failed does not (#17592, #10194)
-	backoff   map[string]map[string]time.Duration // by receiver and message: a wait longer than the usual gap
-	origins   map[string]map[string]bool          // by receiver and message: its origin was looked at again once
-	finals    map[string]int                      // by message: errors in a row that no retry mends
-	gone      map[string]int                      // by message: how often its receiver, which was only projected, was said to be gone
-	projected map[string]bool                     // by receiver: a try failed while it was only projected
-	passed    map[string]M                        // by receiver: the message that could not go in at the last try
-	working   map[string]bool                     // by receiver: it refused until its old process's work ends; true once a list showed that work
+	doubted   map[string]time.Time                 // by message: when the first try nobody knows the end of began
+	failed    map[string]time.Time                 // by receiver: when it last did not take a message
+	msgFailed map[string]map[string]time.Time      // by receiver and message: so that a queue in which every message failed waits, and one that never failed does not (#17592, #10194)
+	backoff   map[string]map[string]time.Duration  // by receiver and message: a wait longer than the usual gap
+	origins   map[string]map[string]bool           // by receiver and message: its origin was looked at again once
+	finals    map[string]int                       // by message: errors in a row that no retry mends
+	gone      map[string]int                       // by message: how often its receiver, which was only projected, was said to be gone
+	projected map[string]bool                      // by receiver: a try failed while it was only projected
+	passed    map[string]M                         // by receiver: the message that could not go in at the last try
+	working   map[string]bool                      // by receiver: it refused until its old process's work ends; true once a list showed that work
+	stuck     map[string]map[string]func(M) string // by receiver and message: it was told or delivered, and could not leave as that was not saved; the value is what tells the ID of a queued message. The next process does not hear of it
 }
 
 func set[K comparable, V any](m *map[K]V, key K, v V) {
@@ -192,6 +193,7 @@ func (a *Attempts[M]) Cleared(to string, empty bool) {
 	a.retryNow(to)
 	if empty {
 		delete(a.origins, to)
+		delete(a.stuck, to)
 	}
 }
 
@@ -203,9 +205,21 @@ func (a *Attempts[M]) left(to, id string, empty bool) {
 	dropIn(a.msgFailed, to, id)
 	dropIn(a.backoff, to, id)
 	dropIn(a.origins, to, id)
+	dropIn(a.stuck, to, id)
 	if empty {
 		delete(a.msgFailed, to)
 		delete(a.backoff, to)
+	}
+}
+
+// forgetGone forgets the stuck messages that wait no more, whoever took them out: one that comes back under its ID is news.
+func (a *Attempts[M]) forgetGone(lines *Lines[M]) {
+	for to, marked := range a.stuck {
+		for id, of := range marked {
+			if !hasID(lines.of(to), id, of) {
+				dropIn(a.stuck, to, id)
+			}
+		}
 	}
 }
 

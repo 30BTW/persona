@@ -296,8 +296,8 @@ func TestDirectSupervisionSendRestartRecoversThroughDurableQueue(t *testing.T) {
 			persisted.LookAfter = persisted.LookAfter.Add(-restartDelay)
 			var savedState relayState
 			ok, readErr := store.Setting(ctx, relayKey, &savedState)
-			failSupervisionIf(t, !ok || readErr != nil || len(savedState.Queue["conv2"]) != 1, "load relay state before restart: ok=%v err=%v state=%+v", ok, readErr, savedState)
-			savedState.Queue["conv2"][0] = persisted
+			failSupervisionIf(t, !ok || readErr != nil || len(queueIn(savedState.Queue, "conv2")) != 1, "load relay state before restart: ok=%v err=%v state=%+v", ok, readErr, savedState)
+			queueIn(savedState.Queue, "conv2")[0] = persisted
 			requireSupervisionOK(t, store.PutSetting(ctx, relayKey, savedState))
 
 			restarted, node := newQuietServiceOn(t, store)
@@ -326,7 +326,7 @@ func TestDirectSupervisionSendRestartRecoversThroughDurableQueue(t *testing.T) {
 				}
 				restarted.relays.mu.Lock()
 				defer restarted.relays.mu.Unlock()
-				q := restarted.relays.st.Queue["conv2"]
+				q := queueIn(restarted.relays.st.Queue, "conv2")
 				return len(q) == 1 && q[0].Looks == 2 && !restarted.relays.sending.Sending("conv2")
 			})
 			stopRelayTimer(restarted, "conv2")

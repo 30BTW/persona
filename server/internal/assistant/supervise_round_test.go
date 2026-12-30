@@ -309,7 +309,10 @@ func TestBackgroundRoundDelivery(t *testing.T) {
 						cut := snapshot.cut.Load()
 						failSupervisionIf(t, cut == nil, "missing pre-retirement snapshot")
 						again := newServiceOn(t, f, cut)
-						checkSupervisionQueue(t, again, bg, 1)
+						cut.FailPuts(errors.New("removal write failed"))
+						drainRelayTest(t, again, row)
+						failSupervisionIf(t, again.queuedFor(bg) != 1 || !again.delivery().Stuck(bg, relayMsgID(bg, savedRelay(t, cut, bg))), "delivered, removal not saved: queued=%d, want it kept as delivered", again.queuedFor(bg))
+						cut.FailPuts(nil)
 						drainRelayTest(t, again, row)
 						checkSupervisionQueue(t, again, bg, 0)
 						checkLeases(t, again, bg, 0, 0)
@@ -443,7 +446,7 @@ func (st *roundFault) PutSetting(ctx context.Context, key string, value any) err
 	if key == relayKey {
 		var state relayState
 		if json.Unmarshal(mustJSON(value), &state) == nil {
-			q := state.Queue["bg1"]
+			q := queueIn(state.Queue, "bg1")
 			if st.mode == "fork-retire-gap" && len(q) == 0 {
 				st.cut.CompareAndSwap(nil, memStoreOf(st.RawPrefix("")))
 			}
@@ -480,8 +483,8 @@ func (st *roundFault) PutSetting(ctx context.Context, key string, value any) err
 	if key == supervisionHoldsKey && strings.Contains(string(mustJSON(value)), `"queued":`) && st.failed.CompareAndSwap(false, true) {
 		data, _ := st.Raw(relayKey)
 		var state relayState
-		if json.Unmarshal(data, &state) == nil && len(state.Queue["bg1"]) == 1 {
-			st.queued.Store(state.Queue["bg1"][0].DeliveryQueued)
+		if json.Unmarshal(data, &state) == nil && len(queueIn(state.Queue, "bg1")) == 1 {
+			st.queued.Store(queueIn(state.Queue, "bg1")[0].DeliveryQueued)
 		}
 		return errors.New("confirmation write failed")
 	}
@@ -1396,7 +1399,7 @@ func TestBackgroundQueuedWakeAfterManagerRestart(t *testing.T) {
 	failSupervisionIf(t, s.queuedFor(bg) != 1, "not queued")
 	r := &s.relays
 	r.mu.Lock()
-	queued := r.st.Queue[bg][0].Text
+	queued := queueIn(r.st.Queue, bg)[0].Text
 	r.mu.Unlock()
 	settleService(t, s)
 

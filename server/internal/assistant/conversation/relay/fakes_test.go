@@ -50,7 +50,8 @@ type manager struct {
 	fault        map[string]string // by write: save, delete, update, release
 	stopped      bool
 	loaded       bool
-	queue, quiet []note
+	queue        Lines[note] // of the one receiver there is
+	quiet        []note
 	busy, unread bool
 	reserved     bool
 	writes       []string
@@ -70,16 +71,17 @@ func (m *manager) Load(context.Context) bool {
 		panic("read without the lock")
 	}
 	if !m.loaded && !m.unread {
-		m.queue, m.quiet, m.loaded = slices.Clone(m.disk.queue), slices.Clone(m.disk.quiet), true
+		m.quiet, m.loaded = slices.Clone(m.disk.quiet), true
+		m.queue.put("", slices.Clone(m.disk.queue))
 	}
 	return m.loaded
 }
 func (m *manager) DropExpired()              {}
 func (m *manager) Same(queued, n note) bool  { return queued.id == n.id }
 func (m *manager) Queued(n note, _ int) note { return n }
-func (m *manager) Queue() []note             { return m.queue }
+func (m *manager) Lines() *Lines[note]       { return &m.queue }
+func (m *manager) To() string                { return "" }
 func (m *manager) Quiet() []note             { return m.quiet }
-func (m *manager) SetQueue(q []note)         { m.queue = q }
 func (m *manager) SetQuiet(q []note)         { m.quiet = q }
 func (m *manager) Tier(n note) int           { return n.tier }
 func (m *manager) Tried(n note) bool         { return n.tried || n.unsure || n.struck }
@@ -111,7 +113,7 @@ func (m *manager) write(name string, store func()) error {
 
 func (m *manager) Save() error {
 	return m.write("save", func() {
-		m.disk.queue = slices.Clone(m.queue)
+		m.disk.queue = slices.Clone(m.queue.of(""))
 		if !m.disk.own {
 			m.disk.quiet = slices.Clone(m.quiet)
 		}
@@ -138,7 +140,7 @@ func (m *manager) UpdateRows(quiet []note) bool {
 
 func (m *manager) SaveReleased(_ context.Context, quiet []note) error {
 	return m.write("release", func() {
-		m.disk.queue = slices.Clone(m.queue)
+		m.disk.queue = slices.Clone(m.queue.of(""))
 		m.disk.quiet = slices.DeleteFunc(slices.Clone(m.disk.quiet), func(n note) bool { return slices.Contains(quiet, n) })
 	})
 }

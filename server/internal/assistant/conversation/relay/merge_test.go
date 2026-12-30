@@ -1,4 +1,4 @@
-package supervisequeue
+package relay
 
 import (
 	"slices"
@@ -40,8 +40,8 @@ func TestMergeQueueSliceDoesNotRestoreSupersededContent(t *testing.T) {
 	attempt.triedAt = time.Unix(100, 0)
 	current := old
 	current.text = "new report"
-	got := MergeQueueSlice([]testQueueEntry{old}, []testQueueEntry{attempt}, []testQueueEntry{current},
-		testEntryKey, testEntryEqual, testEntrySameContent, testEntryPinned, true, testEntryTier, true)
+	got := mergeQueue([]testQueueEntry{old}, []testQueueEntry{attempt}, []testQueueEntry{current},
+		testEntryKey, testEntryEqual, testEntrySameContent, testEntryPinned, true, testEntryTier)
 	if !slices.Equal(got, []testQueueEntry{current}) {
 		t.Fatalf("recording an attempt for old text replaced current queue content: %+v", got)
 	}
@@ -148,10 +148,9 @@ func TestMergeQueueSlicePreservesPriorityFIFOAndNoLoss(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := MergeQueueSlice(
+			got := mergeQueue(
 				tc.base, tc.target, tc.fresh,
-				testEntryKey, testEntryEqual, testEntrySameContent, testEntryPinned, tc.pinTargetHead, testEntryTier, true,
-			)
+				testEntryKey, testEntryEqual, testEntrySameContent, testEntryPinned, tc.pinTargetHead, testEntryTier)
 			if ids := entryIDs(got); !slices.Equal(ids, tc.want) {
 				t.Fatalf("merged = %v, want %v", ids, tc.want)
 			}

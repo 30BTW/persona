@@ -39,7 +39,7 @@ func (b *relayBook) ownerNoticeTextFiltered(sessionID string, now time.Time, exc
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var quotes inturn.Quotes
-	for _, m := range b.st.Queue[sessionID] {
+	for _, m := range b.st.Queue.Of(sessionID) {
 		if m.Quote == nil || exclude != nil && exclude(m) {
 			continue
 		}

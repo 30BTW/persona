@@ -32,7 +32,7 @@ func queuedUnwritten(s *Service, to string, msg relayMsg) {
 		return
 	}
 	msg.QueuedAt = time.Now().UTC()
-	b.st.Queue[to] = append(b.st.Queue[to], msg)
+	setQueueIn(&b.st.Queue, to, append(queueIn(b.st.Queue, to), msg))
 	s.saveRelayLocked()
 }
 

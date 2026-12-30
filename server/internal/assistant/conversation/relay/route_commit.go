@@ -25,16 +25,16 @@ func CommitRoute[M any](ctx context.Context, mu sync.Locker, queues Queues[M], c
 	if !queues.Load(ctx) {
 		return false, ErrUnreadable
 	}
-	to, msg, commit := choose(queues.All())
+	to, msg, commit := choose(shown(all(queues)))
 	if !commit {
 		return false, nil
 	}
-	before := queues.All()
+	before := all(queues)
 	next := maps.Clone(before)
 	next[to] = append(slices.Clone(next[to]), msg)
-	queues.SetAll(next)
+	setAll(queues, next)
 	if err := queues.Save(); err != nil {
-		queues.SetAll(before)
+		setAll(queues, before)
 		if restore != nil {
 			restore()
 		}
@@ -46,19 +46,21 @@ func CommitRoute[M any](ctx context.Context, mu sync.Locker, queues Queues[M], c
 // Drop removes every message match selects from one receiver's queue and saves the queue best effort: the removal
 // holds in this process when the save fails and is saved later. Unlike Outbox.Withdraw it does not mark a message that
 // is being sent; a feature that drops a head the sender already read rechecks that head under the lock before sending.
-func Drop[M any](ctx context.Context, mu sync.Locker, queues Queues[M], to string, match func(M) bool) {
+func Drop[M comparable](ctx context.Context, mu sync.Locker, queues Queues[M], tries *Attempts[M], to string, match func(M) bool) {
 	mu.Lock()
 	defer mu.Unlock()
 	if !queues.Load(ctx) {
 		return
 	}
-	all := queues.All()
+	tries.forgetGone(queues.Lines()) // what another writer took out, also when match selects nothing
+	all := all(queues)
 	kept := slices.DeleteFunc(slices.Clone(all[to]), match)
 	if len(kept) == len(all[to]) {
 		return
 	}
 	next := maps.Clone(all)
 	Put(&next, to, kept)
-	queues.SetAll(next)
+	setAll(queues, next)
+	tries.forgetGone(queues.Lines())
 	queues.SaveSoon()
 }

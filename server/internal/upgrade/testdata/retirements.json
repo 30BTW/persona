@@ -2183,6 +2183,28 @@
       ],
       "state": "removed",
       "removed_in": "v0.30.0"
+    },
+    {
+      "id": "assistant.legacy-quiet-relay-import",
+      "kind": "storage",
+      "requires": {"evidence": ["historical-versions", "external-consumers"]},
+      "providers": [
+        {"file": "server/internal/assistant/keptwatch/store.go", "match": "symbol", "value": "ImportLegacy", "count": 1},
+        {"file": "server/internal/assistant/keptwatch/store.go", "match": "symbol", "value": "LoadAndMigrate", "count": 1},
+        {"file": "server/internal/assistant/relay_later.go", "match": "symbol", "value": "importLegacyRelayLater", "count": 1},
+        {"file": "server/internal/db/assistant_relay_later.go", "match": "symbol", "value": "ImportLegacyRelayLater", "count": 1}
+      ],
+      "consumers": [
+        {"match": "symbol", "value": "ImportLegacyRelayLater"},
+        {"match": "symbol", "value": "importLegacyRelayLater"},
+        {"match": "symbol", "value": "LoadAndMigrate"}
+      ],
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.10.1"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/pull/50043"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.31.0"
     }
   ]
 }

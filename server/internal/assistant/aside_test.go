@@ -205,7 +205,7 @@ func TestAsideCanWakeSource(t *testing.T) {
 				t.Fatalf("side send: %+v", res)
 			}
 			s.relays.mu.Lock()
-			q := append([]relayMsg(nil), s.relays.st.Queue["main1"]...)
+			q := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "main1")...)
 			s.relays.mu.Unlock()
 			if len(q) != 1 || q[0].From != "side1" || q[0].Text != "please take over" {
 				t.Fatalf("source queue = %+v", q)

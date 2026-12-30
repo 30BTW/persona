@@ -19,7 +19,7 @@ import (
 // every message goes on the route the settings give it, as conversation_send does.
 func routedChain(t *testing.T) (*Service, func(from, to string) (int, error)) {
 	t.Helper()
-	s := newTestService(t, newFakeHub())
+	s, f := newQuietService(t)
 	leaders := []string{}
 	for _, n := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"} {
 		leaders = append(leaders, "lead-"+n)
@@ -32,8 +32,8 @@ func routedChain(t *testing.T) (*Service, func(from, to string) (int, error)) {
 	}
 	send := func(from, to string) (int, error) {
 		hop, answer, err := s.relayAllowedOn(route(from), from, to, time.Now())
-		if err == nil {
-			s.relayDelivered(context.Background(), to, relayMsg{From: from, Tool: "conversation_send", Hop: hop, Answer: answer, At: time.Now().UTC()})
+		if f.setKnown(to); err == nil {
+			err = s.deliverRelay(context.Background(), "server", to, relayMsg{From: from, Tool: "conversation_send", Hop: hop, Answer: answer, At: time.Now().UTC()})
 		}
 		return hop, err
 	}

@@ -53,7 +53,7 @@ func TestExpiredQuestionCompleteAnswerCommitsOrRemainsRetryableWithoutSending(t 
 			if _, err := database.Setting(context.Background(), relayKey, &relays); err != nil {
 				t.Fatal(err)
 			}
-			if len(relays.Queue["c1x1x1"]) != 0 || len(e.told("c1x1x1")) != 0 || e.get(todo.ID).DoneAt != nil {
+			if len(queueIn(relays.Queue, "c1x1x1")) != 0 || len(e.told("c1x1x1")) != 0 || e.get(todo.ID).DoneAt != nil {
 				t.Error("a rejected answer must neither queue/send a message nor close the question")
 			}
 			if rec := askRecord(t, database, ix.ID); rec.Resolution != nil && len(rec.Resolution.Answers) != 0 {
@@ -190,7 +190,7 @@ func TestExpiredQuestionLostCommitReplySurvivesConcurrentDrain(t *testing.T) {
 	if _, err := database.Setting(ctx, relayKey, &persisted); err != nil {
 		t.Fatal(err)
 	}
-	if earlier, answer := persisted.Queue["m1"], persisted.Queue["c1x1x1"]; len(earlier) != 0 || len(answer) != 1 || answer[0].From != todo.ID {
+	if earlier, answer := queueIn(persisted.Queue, "m1"), queueIn(persisted.Queue, "c1x1x1"); len(earlier) != 0 || len(answer) != 1 || answer[0].From != todo.ID {
 		t.Fatalf("the earlier drain must remove its message and preserve the committed answer: earlier=%d answer=%+v", len(earlier), answer)
 	}
 	if code := answerExpiredQuestion(e, todo.ID, ix.CreatedAt, answer); code != 409 {

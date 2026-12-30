@@ -574,7 +574,7 @@ func TestQueuedDoneNoticeSurvivesAnsweredCard(t *testing.T) {
 	waitFor(t, "the done notice to take its place", func() bool {
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
-		q := s.relays.st.Queue["lark1"]
+		q := queueIn(s.relays.st.Queue, "lark1")
 		return len(q) == 1 && q[0].State == "done"
 	})
 	s.InteractionResolved(ctx, InteractionResolved{Interaction: ix,

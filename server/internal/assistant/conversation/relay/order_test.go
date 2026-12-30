@@ -8,24 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 )
 
-type testQueueEntry struct {
-	id       string
-	tool     string
-	priority string
-	text     string
-	triedAt  time.Time
-}
-
-func testEntryTier(m testQueueEntry) int { return relaypriority.QueueTier(m.tool, m.priority) }
-
-func entryIDs(list []testQueueEntry) []string {
-	out := make([]string, len(list))
-	for i, m := range list {
-		out[i] = m.id
-	}
-	return out
-}
-
 func TestInsertPreemptsBacklog(t *testing.T) {
 	note1 := testQueueEntry{id: "note-1", tool: "notice", text: "routine check 1"}
 	note2 := testQueueEntry{id: "note-2", tool: "notice", text: "routine check 2"}

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -289,23 +288,21 @@ func (s *Service) confirmSupervisionRelay(ctx context.Context, machine, to strin
 	return false, s.advanceRelayLookFor(target.caller.MachineID, to, msg)
 }
 
+// recordQueuedDoubt reports whether the message is still queued and what is noted on it is saved.
 func (s *Service) recordQueuedDoubt(to string, msg *relayMsg) (saved bool) {
-	b := &s.relays
-	b.mu.Lock()
+	// Keep the doubt with the durable queue head too. A restart loses the tries, and a confirmation may rewrite
+	// the head's signals while this send is in flight; neither may turn a late-visible original into a replay (#5732).
 	id := relayMsgID(to, *msg)
-	triedAt := b.tries.NoteDoubt(id, cmp.Or(msg.DoubtedAt, msg.TriedAt))
-	if msg.holdsSupervisionTurn() {
-		msg.DoubtedAt = triedAt
-		// Keep the doubt with the durable queue head too. A restart loses b.tries, and a confirmation may rewrite
-		// the head's signals while this send is in flight; neither may turn a late-visible original into a replay (#5732).
-		q := b.st.Queue[to]
-		if i := slices.IndexFunc(q, func(m relayMsg) bool { return relayMsgID(to, m) == id }); i >= 0 {
-			supervisequeue.SaveCheck((*relayMessage)(&q[i]), (*relayMessage)(msg))
-			saved = s.saveRelayBestEffortLocked() == nil
+	return s.delivery().DoubtQueued(to, id, cmp.Or(msg.DoubtedAt, msg.TriedAt), func(m relayMsg) string { return relayMsgID(to, m) }, func(since time.Time) func(relayMsg) relayMsg {
+		if !msg.holdsSupervisionTurn() {
+			return nil
 		}
-	}
-	b.mu.Unlock()
-	return saved
+		msg.DoubtedAt = since
+		return func(m relayMsg) relayMsg {
+			supervisequeue.SaveCheck((*relayMessage)(&m), (*relayMessage)(msg))
+			return m
+		}
+	})
 }
 
 // tryDirectRelay carries an immediate try's start into the queue if the send ends in doubt.
@@ -393,24 +390,8 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 	msg.ScanFrom, msg.ScanThrough, msg.ReadFailures = 0, 0, 0
 
 	// The draining head is reserved for this try. A manager stopped during the send must find the mark on restart.
-	b := &s.relays
-	b.mu.Lock()
-	q := b.st.Queue[to]
-	if !b.loaded || len(q) == 0 || !sameRelayValue(q[0], queued) {
-		// A reload can invalidate the selection before the attempt is saved. Let the next drain pick again.
-		b.mu.Unlock()
-		return queued, relayRetryGap, nil
-	}
-	q[0] = msg
-	err := s.saveRelayLocked()
-	if err != nil {
-		q[0] = queued
-	}
-	current := b.st.Queue[to]
-	owned := len(current) > 0 && sameRelayValue(current[0], msg)
-	b.mu.Unlock()
-	if err != nil || !owned {
-		return queued, relayRetryGap, err // CAS may have saved a newer head, not this attempt
+	if noted, err := s.delivery().Attempt(to, queued, msg, sameRelayValue); err != nil || !noted {
+		return queued, relayRetryGap, err // the head changed before or in that save: let the next drain pick again
 	}
 	*head = msg
 	if held, err := s.holdMainBackground(ctx, to, msg); held {

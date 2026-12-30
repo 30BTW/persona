@@ -335,14 +335,14 @@ func TestAvailabilityQueueWait(t *testing.T) {
 	if n := s.queueRelay("receiver", relayMsg{Tool: superviseTool, Text: "Synthetic supervision."}); n != 2 {
 		t.Fatalf("queued %d", n)
 	}
-	queued := s.relays.st.Queue["receiver"][1]
+	queued := queueIn(s.relays.st.Queue, "receiver")[1]
 	if queued.Depth != 2 || queued.QueuedAt.IsZero() {
 		t.Fatalf("queued %+v", queued)
 	}
 	if !s.replaceQueuedSupervise("receiver", relayMsg{Tool: superviseTool, Text: "A later one."}) {
 		t.Fatal("not replaced")
 	}
-	if got := s.relays.st.Queue["receiver"][1]; got.Text != "A later one." || !got.QueuedAt.Equal(queued.QueuedAt) || got.Depth != 2 {
+	if got := queueIn(s.relays.st.Queue, "receiver")[1]; got.Text != "A later one." || !got.QueuedAt.Equal(queued.QueuedAt) || got.Depth != 2 {
 		t.Fatalf("the replacement lost when the first was queued: %+v", got)
 	}
 	now := s.availabilityQueued(t.Context(), time.Now())

@@ -400,10 +400,10 @@ func TestConcurrentRelayWritersPreserveIndependentQueues(t *testing.T) {
 	if ok, err := st.Setting(t.Context(), relayKey, &stored); err != nil || !ok {
 		t.Fatalf("read stored relay: ok=%v err=%v", ok, err)
 	}
-	if len(stored.Queue["conv-1"]) != 1 || stored.Queue["conv-1"][0].Text != "msg-1" {
+	if len(queueIn(stored.Queue, "conv-1")) != 1 || queueIn(stored.Queue, "conv-1")[0].Text != "msg-1" {
 		t.Fatalf("writer 1 relay queue for conv-1 was clobbered: %+v", stored.Queue)
 	}
-	if len(stored.Queue["conv-2"]) != 1 || stored.Queue["conv-2"][0].Text != "msg-2" {
+	if len(queueIn(stored.Queue, "conv-2")) != 1 || queueIn(stored.Queue, "conv-2")[0].Text != "msg-2" {
 		t.Fatalf("writer 2 relay queue for conv-2 was lost: %+v", stored.Queue)
 	}
 }
@@ -425,7 +425,7 @@ func TestConcurrentRelayWritersSameConversationPreserveBothMessages(t *testing.T
 	if ok, err := st.Setting(t.Context(), relayKey, &stored); err != nil || !ok {
 		t.Fatalf("read stored relay: ok=%v err=%v", ok, err)
 	}
-	q := stored.Queue["conv-shared"]
+	q := queueIn(stored.Queue, "conv-shared")
 	if len(q) != 2 {
 		t.Fatalf("expected both messages queued to conv-shared, got %+v", q)
 	}
@@ -700,7 +700,7 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 	if _, err := base.Setting(t.Context(), relayKey, &storedRelay); err != nil {
 		t.Fatal(err)
 	}
-	if len(storedRelay.Queue["conv-stale"]) != 0 {
+	if len(queueIn(storedRelay.Queue, "conv-stale")) != 0 {
 		t.Fatalf("stale manager 1 relay write leaked into store: %+v", storedRelay.Queue)
 	}
 
@@ -809,7 +809,7 @@ func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
 		t.Fatalf("expected scheduled run outcome persisted before shutdown returned: ok=%v err=%v runs=%+v", ok, err, storedRuns)
 	}
 	var storedRelay relayState
-	if ok, err := h.st.Setting(t.Context(), relayKey, &storedRelay); err != nil || !ok || len(storedRelay.Queue["conv-relay"]) != 0 {
+	if ok, err := h.st.Setting(t.Context(), relayKey, &storedRelay); err != nil || !ok || len(queueIn(storedRelay.Queue, "conv-relay")) != 0 {
 		t.Fatalf("expected relay queue drained and persisted before shutdown returned: ok=%v err=%v queue=%+v", ok, err, storedRelay.Queue)
 	}
 }

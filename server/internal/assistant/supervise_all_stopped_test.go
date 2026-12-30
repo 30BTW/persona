@@ -618,7 +618,7 @@ func TestAllStoppedBackoff(t *testing.T) {
 					p := state.SupervisePending[id]
 					switch scenario {
 					case "sibling-slow":
-						if len(state.Queue[bg]) > 0 || p.hold.Pending(until) {
+						if len(queueIn(state.Queue, bg)) > 0 || p.hold.Pending(until) {
 							if faults.Add(1) == 3 {
 								close(entered)
 								<-finish
@@ -626,7 +626,7 @@ func TestAllStoppedBackoff(t *testing.T) {
 							return errors.New("slow checkpoint")
 						}
 					case "busy", "sibling":
-						if len(state.Queue[bg]) > 0 || scenario == "sibling" && p.hold.Pending(until) {
+						if len(queueIn(state.Queue, bg)) > 0 || scenario == "sibling" && p.hold.Pending(until) {
 							faults.Add(1)
 							return errors.New("outbox write")
 						}
@@ -845,9 +845,9 @@ func TestAllStoppedBackoff(t *testing.T) {
 					// Commit the mixed-head split before the delayed callback takes dedupMu.
 					report := superviseSignal{Kind: sigReport, Todo: task.ID, Key: "access", Detail: "waiting for access", To: bg}
 					s.relays.mu.Lock()
-					head := s.relays.st.Queue[bg][0]
+					head := queueIn(s.relays.st.Queue, bg)[0]
 					head.Signals = encodeDigestSignals([]superviseSignal{old, report})
-					s.relays.st.Queue[bg][0] = head
+					queueIn(s.relays.st.Queue, bg)[0] = head
 					requireSupervisionOK(t, s.saveRelayLocked())
 					s.relays.mu.Unlock()
 					left := head
@@ -2281,7 +2281,7 @@ func TestAllStoppedJournal(t *testing.T) {
 			}
 			replace := func() {
 				s.relays.mu.Lock()
-				s.relays.st.Queue[to][0] = head
+				queueIn(s.relays.st.Queue, to)[0] = head
 				err := s.saveRelayLocked()
 				s.relays.mu.Unlock()
 				requireSupervisionOK(t, err)

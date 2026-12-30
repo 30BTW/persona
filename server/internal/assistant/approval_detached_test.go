@@ -1533,8 +1533,8 @@ func TestInlineDetachedContinuationRetiresQueuedResult(t *testing.T) {
 			t.Fatalf("the completed turn received %d extraneous approval result(s)", sends)
 		}
 		var saved relayState
-		if _, err := ft.st.Setting(t.Context(), relayKey, &saved); err != nil || len(saved.Queue[ix.SessionID]) != 0 {
-			t.Fatalf("persisted queue after inline retry = %+v, %v", saved.Queue[ix.SessionID], err)
+		if _, err := ft.st.Setting(t.Context(), relayKey, &saved); err != nil || len(queueIn(saved.Queue, ix.SessionID)) != 0 {
+			t.Fatalf("persisted queue after inline retry = %+v, %v", queueIn(saved.Queue, ix.SessionID), err)
 		}
 	})
 }
@@ -1614,13 +1614,13 @@ func TestQueuedLegacyContinuationKeepsItsSentIdentity(t *testing.T) {
 	msg := relayMsg{From: approvalResultFrom + id, Tool: askAnswerTool,
 		Text: "Retry the same tool now", At: at, Continuation: true}
 	want := legacyRelayMsgID("s1", msg)
-	if err := ft.st.PutSetting(t.Context(), relayKey, relayState{Queue: map[string][]relayMsg{"s1": {msg}}}); err != nil {
+	if err := ft.st.PutSetting(t.Context(), relayKey, relayState{Queue: queuesIn(map[string][]relayMsg{"s1": {msg}})}); err != nil {
 		t.Fatal(err)
 	}
 	ft.s.relays.mu.Lock()
 	ft.s.relays.loaded = false
 	loaded := ft.s.relayLocked(t.Context())
-	queued := ft.s.relays.st.Queue["s1"]
+	queued := queueIn(ft.s.relays.st.Queue, "s1")
 	ft.s.relays.mu.Unlock()
 	if !loaded || len(queued) != 1 || relayMsgID("s1", queued[0]) != want {
 		t.Fatalf("loaded legacy queue = %v, %+v, want one result with identity %q", loaded, queued, want)

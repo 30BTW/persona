@@ -284,31 +284,6 @@ func ReplaceTimer(timers *map[string]*time.Timer, id string, delay time.Duration
 	})
 }
 
-// DropQueuedMatching removes entries matching match from every queue in queues (skipping an actively draining
-// queue head) and reports whether any entry was removed.
-func DropQueuedMatching[T any](queues map[string][]T, draining map[string]bool, match func(T) bool) bool {
-	changed := false
-	for to, q := range queues {
-		kept := make([]T, 0, len(q))
-		for i, m := range q {
-			if match(m) && !(i == 0 && draining[to]) {
-				continue
-			}
-			kept = append(kept, m)
-		}
-		if len(kept) == len(q) {
-			continue
-		}
-		changed = true
-		if len(kept) == 0 {
-			delete(queues, to)
-		} else {
-			queues[to] = kept
-		}
-	}
-	return changed
-}
-
 // CountActiveItems returns the number of elements in items for which active returns true.
 func CountActiveItems[T any](items []T, active func(T) bool) int {
 	n := 0

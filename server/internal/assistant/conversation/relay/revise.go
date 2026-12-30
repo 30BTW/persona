@@ -22,7 +22,7 @@ type Replacement[M, R any] interface {
 func (o Outbox[M, R]) Replace(ctx context.Context, to string, r Replacement[M, R]) bool {
 	replaced := false
 	_ = o.locked(ctx, func() error {
-		queue := o.queues.All()[to]
+		queue := o.queues.Lines().of(to)
 		if slices.ContainsFunc(queue, r.Blocked) {
 			return nil
 		}
@@ -34,7 +34,7 @@ func (o Outbox[M, R]) Replace(ctx context.Context, to string, r Replacement[M, R
 			if !ok {
 				continue
 			}
-			queues, entries := maps.Clone(o.queues.All()), o.entries()
+			queues, entries := maps.Clone(all(o.queues)), o.entries()
 			queues[to] = slices.Clone(queue)
 			queues[to][i] = next
 			r.Enter(entries)
@@ -70,12 +70,12 @@ func (o Outbox[M, R]) Revise(ctx context.Context, to string, sender bool, r Revi
 		if !sender && o.queues.Held(to) {
 			return errStale
 		}
-		all := o.queues.All()
-		rest, at, ok := r.Find(all[to])
+		all := all(o.queues)
+		rest, at, ok := r.Find(slices.Clone(all[to]))
 		if !ok {
 			return errStale
 		}
-		moved, ok := r.Moved(all, o.record.Entries())
+		moved, ok := r.Moved(shown(all), o.record.Entries())
 		if !ok {
 			return errStale
 		}
@@ -111,7 +111,7 @@ func (o Outbox[M, R]) Move(ctx context.Context, from, to string, take func(msg M
 			return nil
 		}
 		var stay, leave []M
-		for _, msg := range o.queues.All()[from] {
+		for _, msg := range o.queues.Lines().of(from) {
 			if !o.queues.Tried(msg) {
 				if next, ok := take(msg); ok {
 					leave = append(leave, next)
@@ -123,7 +123,7 @@ func (o Outbox[M, R]) Move(ctx context.Context, from, to string, take func(msg M
 		if len(leave) == 0 {
 			return nil
 		}
-		queues := maps.Clone(o.queues.All())
+		queues := maps.Clone(all(o.queues))
 		Put(&queues, from, stay)
 		queues[to] = append(slices.Clone(queues[to]), leave...)
 		err := o.exchange(queues, o.record.Entries(), func() error { return o.queues.SaveWithin(ctx) })

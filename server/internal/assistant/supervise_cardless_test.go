@@ -692,7 +692,7 @@ func drainMainRelays(t *testing.T, s *Service) {
 	waitFor(t, "the main conversation's relay queue to go out", func() bool {
 		b := &s.relays
 		b.mu.Lock()
-		queued := len(b.st.Queue["conv1"])
+		queued := len(queueIn(b.st.Queue, "conv1"))
 		draining := b.sending.Sending("conv1")
 		b.mu.Unlock()
 		if queued == 0 && !draining {

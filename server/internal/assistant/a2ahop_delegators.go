@@ -803,7 +803,7 @@ func newA2AHopPorts(s *Service) assembly.A2AHopPorts {
 			b := &s.relays
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			for _, m := range b.st.Queue[id] {
+			for _, m := range b.st.Queue.Of(id) {
 				c := toHopConv(m)
 				if pred(c) {
 					return c, true

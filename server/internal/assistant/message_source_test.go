@@ -45,7 +45,7 @@ func TestMessageSourcesRelayQueueRestart(t *testing.T) {
 	if n := restarted.queuedFor("receiver"); n != 1 {
 		t.Fatalf("restored queue %d", n)
 	}
-	restored := restarted.relays.st.Queue["receiver"][0]
+	restored := queueIn(restarted.relays.st.Queue, "receiver")[0]
 	if restored.From != msg.From || restored.FromTitle != msg.FromTitle {
 		t.Fatalf("lost queued identity/title: %+v", restored)
 	}

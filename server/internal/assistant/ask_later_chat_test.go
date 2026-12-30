@@ -371,7 +371,7 @@ func TestAskUserNoWaitAnswerIsNotHeldForTheOwnersPresence(t *testing.T) {
 	if own.rank() != relayRankAnswer || b.holdLocked("c1x1x1", own, now, false) != 0 {
 		t.Fatalf("the owner's answer: rank %d, held %s", own.rank(), b.holdLocked("c1x1x1", own, now, false))
 	}
-	for _, m := range b.st.Queue["c1x1x1"] {
+	for _, m := range queueIn(b.st.Queue, "c1x1x1") {
 		if m.Owner || b.holdLocked("c1x1x1", m, now, false) == 0 {
 			t.Fatalf("a message of the system is not held: %+v", m)
 		}

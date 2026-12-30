@@ -1,185 +1,181 @@
 # Who still touches the relay's saved state and its lock in the assistant root package (TestRelayStateAccess), by function
-# and field of relayState and relayBook. They move to assistant/conversation/relay as operations (#43445); the accesses
-# listed here only get fewer. After a move: RELAY_ACCESS_UPDATE=1 go test ./internal/archguard -run TestRelayStateAccess
+# and field of relayState and relayBook. None of them can put a message in a queue, take one out or change one: a queue is a
+# relay.Lines, and only assistant/conversation/relay writes its messages, but for the load, which mends what it read (a
+# delete of a whole queue would still compile, and needs a line here). They move there or to their own owner (#43445), and
+# the accesses listed here only get fewer.
+# After a move: RELAY_ACCESS_UPDATE=1 go test ./internal/archguard -run TestRelayStateAccess
 #
-# relayReceiver, relayStock, relayQueues and relayRecord lend the state to that package until it moves there. What is left of
-# supervision: relayLocked, normalizeRelayStateMaps and mergeRelayStateDelta go with the state; sentRelay is what leaves the
-# record in the save that takes a sent message out of its queue (relay.Leaving).
-#
-# cardWakeOutbox and superviseOutbox lend their feature's record field (CardWakes, SupervisePending) to relay.Outbox; the
-# card route commits take the cards' lock under the relay lock, and a failed save puts back only the card it looked at.
+# Each line says after "#" which step takes it away, and why it is still here:
+#   state: the state, its lock, its load and its save move into conversation/relay, last; the adapters that lend them go then
+#   views: a question about what waits becomes a query of conversation/relay, asked without the lock
+#   limits: hops, the hourly windows and the A2A round trips get one owner beside a2ahop
+#   quiet: the quiet messages and what is reserved of them move into keptwatch
+#   presence: when the owner spoke, their running turns and the hand-over holds get one owner
+#   held: a receiver that is offline, refuses or lacks its setup is one state of supervisequeue's HeldQueues
+#   supervision: supervision keeps its own pending signals and what it delivered
+#   records: a feature keeps its own record (card wakes, deployment failures, conversations opened, fan-out)
+#   process: what a manager holds only while it runs (work in flight, timers, clock, hand-over to the next one)
 
-(*Service).RunConversationPatrol: patrol
-(*Service).admitDeploymentWake: DeploymentFailures mu st
-(*Service).admitRelay: mu
-(*Service).askTick: setup
-(*Service).availabilityQueued: Queue mu st
-(*Service).backgroundLostWithOpts: Queue mu sending st
-(*Service).behindHeld: mu st
-(*Service).call: refusals
-(*Service).cardWakeOutbox: CardWakes
-(*Service).chatReplyGoing: Queue mu sending st
-(*Service).commitExpiredQuestionAnswer: Queue loaded mu persisted rev rows st
-(*Service).commitRelayLocked: Later LaterSends persisted sending
-(*Service).commitRelayWithLocked: Later LaterSends persisted rev rows st
-(*Service).conversationExecutionViewWith: Queue loaded mu patrol sending st
-(*Service).daemonAlertNode: daemonAlerts
-(*Service).deliverKeptRelays: mu
-(*Service).deliverPicked: mu
-(*Service).delivery: mu sending tries
-(*Service).drainAfter: mu
-(*Service).drainAfterLocked: holdCallbacks holds mu
-(*Service).drainHeldRelays: Spoke mu ownerTurns st
-(*Service).drainRelays: Queue SetupNotified mu refusals setup st
-(*Service).dropQueuedChatReplies: Queue mu sending st
-(*Service).dropQueuedNeeds: Queue mu sending st
-(*Service).enqueueCardRelayLive: mu
-(*Service).ensureFanoutLoaded: loaded mu
-(*Service).escalateStaleSupervisorRelays: tries
-(*Service).fallbackGoneCardReviewerCurrentOutcome: mu
-(*Service).finishCardWake: mu
-(*Service).flushRelayLocked: loaded mu persisted rows st
-(*Service).forgetOwnerRelayLater: laterTrack mu
-(*Service).forgetUnusedOwnerRelayLater: LaterSends laterTrack loaded mu st
-(*Service).handedOver: Handed mu st
-(*Service).handoffsPending: Later Queue mu st
-(*Service).hasDeferredWakeLater: Later mu st
-(*Service).hasNonPreemptibleQueuedRelay: Queue mu sending st
-(*Service).holdForHandover: Handed mu st
-(*Service).isExternalQuietDuplicate: Later laterTrack mu st
-(*Service).keepRelayLaterWithStatus: ConsumedConclusions Later laterTrack loaded mu st
-(*Service).legacyBackgroundTold: LegacyBackground
-(*Service).loadRelayLaterLocked: Later LaterSends persisted rev
-(*Service).logicalHistory: mu ownerTurns
-(*Service).mergeChatReply: Queue mu sending st
-(*Service).noteConsumedLocked: laterTrack
-(*Service).noteHandedOver: Handed mu st
-(*Service).noteKeptLocked: KeptNotes st
-(*Service).ownerRelayLaterFor: Later LaterSends laterTrack mu st
-(*Service).ownerRoundsSeen: mu
-(*Service).ownersPresent: Spoke mu ownerTurns st
-(*Service).promoteFanoutWake: mu
-(*Service).pruneRelayLaterAllLocked: ConsumedConclusions Later LaterSends st
-(*Service).pruneRelayLaterConvLocked: ConsumedConclusions Later st
-(*Service).queueLeads: Queue mu st
-(*Service).queueObservedEvent: Queue mu sending st tries
-(*Service).queueRelaySaved: mu
-(*Service).queuedEvents: Queue mu st
-(*Service).queuedFor: Queue mu st
-(*Service).queuedRelaysWith: Later Queue mu st
-(*Service).recheckQueuedDigestAtDetailed: deliveredSupervise tries
-(*Service).recheckSetupBlockedSupervision: mu setup
-(*Service).recordFailedLocked: Queue st
-(*Service).recordQueuedDoubt: Queue mu st tries
-(*Service).recoverCardWakes: cardWakeActions
-(*Service).refusalCloses: refusals
-(*Service).refusalClosesRow: refusals
-(*Service).relayAdmit: mu
-(*Service).relayAdmitLocked: Hops Queue quoted sent st
-(*Service).relayChainCard: setup
-(*Service).relayDeliveredWithLater: Hops Queue daemonAlerts mu st
-(*Service).relayHandoverMarks: Queue mu st
-(*Service).relayHasUnresolvedSupervision: Queue mu st tries
-(*Service).relayLaterOwnerOutcome: laterTrack mu
-(*Service).relayLaterSendFor: Later LaterSends mu st
-(*Service).relayLocked: Fanout Later LaterSends LegacyBackground Queue drainHolds holds loaded ownerTurns persisted quoted replacing retry rev roundsFrom rows sent st woke
-(*Service).relayRefund: mu sent
-(*Service).relayRefused: setup
-(*Service).relayReplacing: mu
-(*Service).relayWaitingFor: Later Queue mu st
-(*Service).relayWaitsWith: Queue mu st
-(*Service).releaseStaleQueuedOwnerTurn: mu ownerTurns
-(*Service).replaceQueuedNotice: Queue mu sending st
-(*Service).reportRelayRefused: mu setup
-(*Service).reserveBackgroundRetirement: mu
-(*Service).resumeSetupRelays: Queue loaded mu sending setup st
-(*Service).resumeUpdates: refusals
-(*Service).retireInlineApprovalResult: mu
-(*Service).saveRelayLaterSendLocked: LaterSends loaded st
-(*Service).scheduleQueuedRetry: mu tries
-(*Service).scheduleRelayRetryLocked: loaded mu retry
-(*Service).scheduledWake: Hops mu st woke
-(*Service).sendRelay: setup
-(*Service).settleRelayLaterCarry: Later LaterSends laterTrack mu st
-(*Service).settleRelayLaterLocked: Later LaterSends loaded st
-(*Service).settleRelayLaterMarked: laterTrack mu
-(*Service).settleWithConclusionEvidenceLocked: ConsumedConclusions loaded st
-(*Service).signalAsk: setup
-(*Service).snapshotWith: Queue SetupNotified mu st
-(*Service).spawnPinAfterTurn: Spawned mu st
-(*Service).spawnReported: Spawned mu st
-(*Service).spawnedTurnSettled: Spawned mu st
-(*Service).stuckWakeDelivery: ownerTurns
-(*Service).superviseOutbox: SupervisePending
-(*Service).sweepKeptRelays: KeptNotes Later loaded mu st
-(*Service).sweepRelayQueueAlerts: Queue mu sending st
-(*Service).tellRefusal: SetupNotified mu st
-(*Service).toolConversationNew: Hops Spawned mu st
-(*Service).toolConversationSend: mu tries
-(*Service).tryQueuedRelayText: Queue loaded mu st
-(*Service).userSpoke: Handed Hops mu roundsFrom st tries
-(*Service).writeRelayLocked: CardWakes Fanout Hops Queue Spawned Spoke loaded retry st
-(*digestRevision).Find: tries
-(*digestRevision).Moved: deliveredSupervise
-(*quietRelease).Record: ConsumedConclusions st
-(*quietRelease).Withdraw: ConsumedConclusions st
-(*quietWake).Admit: Hops sent st
-(*quietWake).Withdraw: Hops sent st
-(*relayBook).a2aTurnsLocked: a2aSent roundsFrom sent
-(*relayBook).clearRetryLocked: Queue holds offline st tries
-(*relayBook).clock: now
-(*relayBook).drainHoldRefs: drainHolds mu
-(*relayBook).endInflight: inflight inflightCount
-(*relayBook).heldLocked: st
-(*relayBook).holdLocked: Spoke ownerTurns st
-(*relayBook).holdsLocked: SetupNotified offline setup
-(*relayBook).hopLocked: Hops st
-(*relayBook).mergeDelta: sending
-(*relayBook).ownerNoticeTextFiltered: Queue mu ownerNoticeAnnounced st
-(*relayBook).ownerRoundsSeenLocked: ownerTurns sending
-(*relayBook).ownerSpokeLocked: Spoke ownerTurns st
-(*relayBook).replacingLocked: drainHolds replacing
-(*relayBook).replacingRefs: mu replacing
-(*relayBook).sentByLocked: tries
-(*relayBook).startInflight: inflight inflightCount
-(*relayBook).timings: timingOverride
-(*relayBook).turnsLocked: roundsFrom sent
-(*relaySend).Retired: deliveredSupervise
-(*relayStock).Admit: Fanout Later LaterSends loaded mu persisted retry rows sending st
-(*relayStock).Keep: st
-(*relayStock).QueueIn: Queue
-(*relayStock).Retire: loaded mu persisted rows st
-(*relayStock).SetQueueIn: Queue
-(*relayStock).paced: Queue
-(*relayStock).whole: Fanout persisted
-(*sentRelay).Settle: SupervisePending
-(conversationPatrolSource).ListPatrolSnapshots: Queue mu ownerTurns sending st tries
-(relayEntry).Admitted: SupervisePending
-(relayEntry).Join: tries
-(relayEntry).Message: tries
-(relayLine).candidate: offline setup
-(relayQueues).All: Queue st
-(relayQueues).Left: tries
-(relayQueues).SaveWithin: st
-(relayQueues).Sending: sending
-(relayQueues).SetAll: Queue st
-(relayReceiver).Busy: laterTrack
-(relayReceiver).Queue: Queue st
-(relayReceiver).Quiet: Later st
-(relayReceiver).Reload: loaded
-(relayReceiver).Reserved: LaterSends st
-(relayReceiver).SaveReleased: Later LaterSends persisted rev rows st
-(relayReceiver).Sending: sending
-(relayReceiver).SetQueue: Queue st
-(relayReceiver).SetQuiet: Later st
-(relayRow).Back: offline
-(relaySweep).Overdue: ownerTurns
-(relaySweep).Swept: Spoke st
-(supersedingDigest).Blocked: tries
-New: now
-drainServiceWork: holds inflight inflightCount mu
-mergeRelayStateDelta: CardWakes ConsumedConclusions DeploymentFailures Fanout Handed Hops KeptNotes Later LaterSends LegacyBackground Queue SetupNotified Spawned Spoke SupervisePending
-newA2AHopPorts: Hops Queue a2aSent external mu ownerTurns roundsFrom st
-normalizeRelayStateMaps: Hops LegacyBackground Queue Spawned SupervisePending
-registerHandoverParticipants: a2aSent mu ownerNoticeAnnounced ownerTurns quoted roundsFrom sent tries woke
-relayOutbox: mu st
+(*Service).RunConversationPatrol: patrol # process: the one patrol of a manager
+(*Service).admitDeploymentWake: DeploymentFailures mu st # records: lends the deployment failures to relay.EnqueueNoted
+(*Service).admitRelay: mu # state: holds the lock for relayAdmitLocked and the enqueue
+(*Service).askTick: setup # held: which receivers take no message, to move a card on
+(*Service).availabilityQueued: Queue mu st # views: which conversations have system messages waiting
+(*Service).behindHeld: mu st # held: what a sender is told of a hold
+(*Service).call: refusals # held: one turn may go after the owner resumed
+(*Service).cardWakeOutbox: CardWakes # records: lends the card wakes to relay.Outbox
+(*Service).commitExpiredQuestionAnswer: Queue loaded mu persisted rev rows st # state: saves the to-do ledger and the queue in one transaction; the queue's part is relay.Commit
+(*Service).commitRelayLocked: Later LaterSends persisted sending # state: the save of the whole state
+(*Service).commitRelayWithLocked: Later LaterSends persisted rev rows st # state: the save of the whole state, tried again on a newer revision
+(*Service).conversationExecutionViewWith: Queue loaded mu patrol sending st # views: what waits, for the conversation's view
+(*Service).daemonAlertNode: daemonAlerts # records: how often a computer's alert may be sent
+(*Service).deliverKeptRelays: mu # state: holds the lock for relay.Receiver.Release
+(*Service).deliverPicked: mu # state: holds the lock while it judges the picked message
+(*Service).delivery: mu sending tries # state: lends the lock, the sending marks and the tries to relay.Delivery
+(*Service).drainAfter: mu # presence: holds the lock to set the timer of a hold
+(*Service).drainAfterLocked: holdCallbacks holds mu # presence: the timer that ends a hold
+(*Service).drainHeldRelays: Spoke mu ownerTurns st # presence: finds the holds whose timer was lost
+(*Service).drainRelays: refusals # held: lends the refusals the owner resumed to HeldQueues.Listed
+(*Service).enqueueCardRelayLive: mu # state: the card's route and its message are one save under the to-do and relay locks
+(*Service).ensureFanoutLoaded: loaded mu # records: reads the fan-out windows after a start
+(*Service).escalateStaleSupervisorRelays: holdCallbacks tries # supervision: which supervision messages wait too long, and since when their receiver is at its usage limit
+(*Service).fallbackGoneCardReviewerCurrentOutcome: mu # state: the card's route and its message are one save under the to-do and relay locks
+(*Service).finishCardWake: mu # state: holds the lock for the outbox of card wakes
+(*Service).flushRelayLocked: loaded mu persisted rows st # state: the save of rows
+(*Service).forgetOwnerRelayLater: laterTrack mu # quiet: the quiet messages an owner's send carries
+(*Service).forgetUnusedOwnerRelayLater: LaterSends laterTrack loaded mu st # quiet: the quiet messages an owner's send carries
+(*Service).handedOver: Handed mu st # presence: whether the owner's words were handed over
+(*Service).handoffsPending: Later Queue mu st # views: the hand-overs that wait, for the statistics
+(*Service).hasDeferredWakeLater: Later mu st # quiet: whether a deferred wake is still unread
+(*Service).hasNonPreemptibleQueuedRelay: Queue mu sending st # views: whether a waiting message keeps a turn from being interrupted
+(*Service).holdForHandover: Handed mu st # presence: holds a message behind a hand-over
+(*Service).isExternalQuietDuplicate: Later laterTrack mu st # quiet: whether an outside note is kept already
+(*Service).keepRelayLaterWithStatus: ConsumedConclusions Later laterTrack loaded mu st # quiet: keeps a quiet message
+(*Service).legacyBackgroundTold: LegacyBackground # supervision: lends the record of old background notices to relay.Outbox
+(*Service).loadRelayLater: Later LaterSends # quiet: reads the quiet rows into the state
+(*Service).logicalHistory: mu ownerTurns # presence: an owner's turn ends when its input is found in the history
+(*Service).noteConsumedLocked: laterTrack # quiet: remembers what was taken, so that it is not kept again
+(*Service).noteHandedOver: Handed mu st # presence: notes a hand-over
+(*Service).noteKeptLocked: KeptNotes st # quiet: the note about quiet messages that ran out
+(*Service).ownerRelayLaterFor: Later LaterSends laterTrack mu st # quiet: reserves quiet messages for an owner's send
+(*Service).ownerRoundsSeen: mu # presence: holds the lock for ownerRoundsSeenLocked
+(*Service).ownersPresent: Spoke mu ownerTurns st # presence: where the owner is present now
+(*Service).promoteFanoutWake: mu # state: holds the lock for relay.Receiver.Wake
+(*Service).pruneRelayLaterAllLocked: ConsumedConclusions Later LaterSends st # quiet: drops quiet messages past their time
+(*Service).pruneRelayLaterConvLocked: ConsumedConclusions Later st # quiet: drops quiet messages past their time
+(*Service).queueLeads: Queue mu st # views: which waiting hand-overs are for a lead
+(*Service).queueRelaySaved: mu # state: holds the lock for the enqueue and its save
+(*Service).queuedEvents: Queue mu st # views: how many events of an extension wait
+(*Service).queuedFor: Queue mu st # views: how many messages wait
+(*Service).queuedRelaysWith: Later Queue mu st # views: what waits, for the conversation list
+(*Service).recheckQueuedDigestAtDetailed: deliveredSupervise tries # supervision: which signals of a waiting digest still hold
+(*Service).recheckSetupBlockedSupervision: mu setup # held: which receivers lack their setup
+(*Service).recordFailedLocked: Queue st # held: paces what waits for a receiver that did not take it
+(*Service).recoverCardWakes: cardWakeActions # records: one recovery of a card's wake at a time
+(*Service).refusalCloses: refusals # held: whether a refusal closes a conversation
+(*Service).refusalClosesRow: refusals # held: whether a refusal closes a conversation
+(*Service).relayAdmit: mu # limits: holds the lock while it counts a message
+(*Service).relayAdmitLocked: Hops Queue quoted sent st # limits: counts a message against the hop and hourly limits
+(*Service).relayChainCard: setup # held: skips a receiver that takes no message
+(*Service).relayDeliveredWithLater: Hops Queue daemonAlerts mu st # limits: the hop of the receiver once a message went in
+(*Service).relayHandoverMarks: Queue mu st # views: when the replies that name a hand-over were queued
+(*Service).relayHasUnresolvedSupervision: Queue mu st tries # views: whether a supervision message waits unanswered
+(*Service).relayLaterOwnerOutcome: laterTrack mu # quiet: how an owner's send with quiet messages ended
+(*Service).relayLaterSendFor: Later LaterSends mu st # quiet: reserves quiet messages for a send
+(*Service).relayLocked: Fanout Later LaterSends LegacyBackground Queue drainHolds holds loaded ownerTurns persisted quoted replacing retry rev roundsFrom rows sent st woke # state: the load
+(*Service).relayRefund: mu sent # limits: gives a counted place back
+(*Service).relayRefused: setup # held: notes a receiver that refuses
+(*Service).relayReplacing: mu # supervision: whether a background supervisor is being replaced
+(*Service).relayWaitingFor: Later Queue mu st # views: whether anything waits
+(*Service).relayWaitsWith: Queue mu st # views: whether a message sent now would have to wait
+(*Service).releaseStaleQueuedOwnerTurn: mu ownerTurns # presence: ends an owner's turn that never started
+(*Service).reportRelayRefused: mu setup # held: when the owner is told of a refusal again
+(*Service).reserveBackgroundRetirement: mu # supervision: reserves a background supervisor that is being replaced
+(*Service).resumeUpdates: refusals # held: the owner resumes after a refusal
+(*Service).retireInlineApprovalResult: mu tries # state: the grant book's lock is held around the relay's
+(*Service).saveRelayLaterSendLocked: LaterSends loaded st # quiet: saves a reservation
+(*Service).scheduleQueuedRetry: mu tries # held: the timer after a receiver was missed
+(*Service).scheduleRelayRetryLocked: loaded mu retry # state: the later save after a failed one
+(*Service).scheduledWake: Hops mu st woke # limits: a scheduled run starts a new chain of hops
+(*Service).sendRelay: setup # held: a receiver that took a message is reachable
+(*Service).settleRelayLaterCarry: Later LaterSends laterTrack mu st # quiet: takes the carried quiet messages out
+(*Service).settleRelayLaterLocked: Later LaterSends loaded st # quiet: takes the carried quiet messages out
+(*Service).settleRelayLaterMarked: laterTrack mu # quiet: takes the carried quiet messages out
+(*Service).settleWithConclusionEvidenceLocked: ConsumedConclusions loaded st # quiet: saves which run conclusions were read
+(*Service).signalAsk: setup # held: skips a receiver that takes no message
+(*Service).snapshotWith: Queue SetupNotified mu st # views: how much waits behind a refusal, for the snapshot
+(*Service).spawnPinAfterTurn: Spawned mu st # records: the pin an opened conversation asked for
+(*Service).spawnReported: Spawned mu st # records: an opened conversation reported back
+(*Service).spawnedTurnSettled: Spawned mu st # records: an opened conversation ended
+(*Service).stuckWakeDelivery: ownerTurns # presence: whether the owner's turn explains the wait
+(*Service).superviseOutbox: SupervisePending # supervision: lends the pending signals to relay.Outbox
+(*Service).sweepKeptRelays: KeptNotes Later loaded mu st # quiet: drops what ran out and tells of it
+(*Service).tellRefusal: SetupNotified mu st # held: notes that the owner was told of a refusal
+(*Service).toolConversationNew: Hops Spawned mu st # records: the conversation just opened, with its first hop
+(*Service).toolConversationSend: mu tries # state: marks a direct send that failed as tried
+(*Service).userSpoke: Handed Hops mu roundsFrom st tries # limits: the owner starts a new chain of hops
+(*Service).writeRelayLocked: CardWakes Fanout Hops Queue Spawned Spoke loaded retry st # state: the save, and what is too old to save
+(*digestRevision).Find: tries # supervision: whether a waiting digest may be changed
+(*digestRevision).Moved: deliveredSupervise # supervision: whether a signal went out in another message
+(*placingEvent).Placed: tries # state: clears the tries of an event another one replaced
+(*quietRelease).Record: ConsumedConclusions st # quiet: notes the run conclusions a release hands over
+(*quietRelease).Withdraw: ConsumedConclusions st # quiet: puts that note back when the save failed
+(*quietWake).Admit: Hops sent st # limits: counts a wake against the limits, with what to put back
+(*quietWake).Withdraw: Hops sent st # limits: puts the counts back when the save failed
+(*relayBook).a2aTurnsLocked: a2aSent roundsFrom sent # limits: counts A2A round trips
+(*relayBook).clearRetryLocked: Queue holds offline st tries # presence: stops a conversation's timer, with its tries
+(*relayBook).clock: now # process: the clock tests set
+(*relayBook).drainHoldRefs: drainHolds mu # supervision: lends the reservations of a replacement
+(*relayBook).endInflight: inflight inflightCount # process: work a stop waits for
+(*relayBook).heldLocked: st # held: lends the held state
+(*relayBook).holdLocked: Spoke ownerTurns st # presence: how long the owner's presence holds a message
+(*relayBook).holdsLocked: SetupNotified offline setup # held: lends the held state
+(*relayBook).hopLocked: Hops st # limits: the hop a message would be
+(*relayBook).mergeDelta: sending # state: lends the sending marks to the merge
+(*relayBook).ownerNoticeTextFiltered: Queue mu ownerNoticeAnnounced st # views: which waiting messages the owner's notice names
+(*relayBook).ownerRoundsSeenLocked: ownerTurns sending # presence: ends the owner's turns a session list shows as over
+(*relayBook).ownerSpokeLocked: Spoke ownerTurns st # presence: notes that the owner spoke
+(*relayBook).replacingLocked: drainHolds replacing # supervision: whether a background supervisor is being replaced
+(*relayBook).replacingRefs: mu replacing # supervision: lends the reservations of a replacement
+(*relayBook).sentByLocked: tries # supervision: who may still have sent a message, for its pace
+(*relayBook).startInflight: inflight inflightCount # process: work a stop waits for
+(*relayBook).timings: timingOverride # process: the times tests set
+(*relayBook).turnsLocked: roundsFrom sent # limits: counts round trips
+(*relayResume).Any: setup # held: whether a receiver lacks its setup
+(*relaySend).Retired: deliveredSupervise # supervision: notes the signals that were delivered
+(*relayStock).Admit: Fanout Later LaterSends loaded mu persisted retry rows sending st # state: the save of one conversation's row
+(*relayStock).Keep: st # state: the save of the whole state
+(*relayStock).LinesIn: Queue # state: lends the queues of a candidate state
+(*relayStock).Retire: loaded mu persisted rows st # state: the save that takes a sent message out
+(*relayStock).paced: Queue # held: paces a message as the ones before it left
+(*relayStock).whole: Fanout persisted # records: saves the fan-out windows with the state
+(*sentRelay).Settle: SupervisePending # supervision: the pending signals leave in the save that takes their message out
+(conversationPatrolSource).ListPatrolSnapshots: Queue mu ownerTurns sending st tries # views: a copy of what waits, for the patrol
+(relayEntry).Admitted: SupervisePending # supervision: the pending signals leave in the save that queues their message
+(relayEntry).Join: tries # state: asks whether the waiting message is in doubt
+(relayEntry).Message: tries # state: carries the doubt of a direct send into the queue
+(relayLine).candidate: offline setup # held: how long the held state keeps a queue waiting
+(relayQueues).Left: Queue st tries # state: lends the tries
+(relayQueues).Lines: Queue st # state: lends the queues
+(relayQueues).Loaded: loaded # state: lends whether the state is loaded
+(relayQueues).SaveWithin: st # state: lends the save
+(relayQueues).Sending: sending # state: lends the sending marks
+(relayReceiver).Busy: laterTrack # quiet: whether an owner's send carries quiet messages now
+(relayReceiver).Lines: Queue st # state: lends the queues
+(relayReceiver).Quiet: Later st # quiet: lends the quiet messages to relay.Receiver
+(relayReceiver).Reload: loaded # state: lends the reload after an uncertain save
+(relayReceiver).Reserved: LaterSends st # quiet: lends the reservations to relay.Receiver
+(relayReceiver).SaveReleased: Later LaterSends persisted rev rows st # state: the transaction of queue, quiet rows and wakes
+(relayReceiver).Sending: sending # state: lends the sending marks
+(relayReceiver).SetQuiet: Later st # quiet: lends the quiet messages to relay.Receiver
+(relayRow).Back: offline # held: a receiver is online again
+(relaySweep).Overdue: ownerTurns # presence: whether the owner's turn is still running
+(relaySweep).Swept: Spoke st # presence: forgets presence that is over
+(supersedingDigest).Blocked: tries # supervision: whether an older digest still owns the outcome
+New: now # process: the clock tests set
+drainServiceWork: holds inflight inflightCount mu # process: stops the timers and waits for work in flight
+mergeRelayStateDelta: CardWakes ConsumedConclusions DeploymentFailures Fanout Handed Hops KeptNotes Later LaterSends LegacyBackground Queue SetupNotified Spawned Spoke SupervisePending # state: joins a state with the one another manager saved
+newA2AHopPorts: Hops Queue a2aSent external mu ownerTurns roundsFrom st # limits: answers a2ahop's questions about hops, windows and turns
+normalizeRelayStateMaps: Hops LegacyBackground Queue Spawned SupervisePending # state: makes the maps of a state just loaded
+registerHandoverParticipants: a2aSent mu ownerNoticeAnnounced ownerTurns quoted roundsFrom sent tries woke # process: hands the windows, turns and tries to the next manager
+relayOutbox: mu st tries # state: lends the state and its lock to relay.Outbox

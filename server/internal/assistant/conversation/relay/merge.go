@@ -1,15 +1,45 @@
-package supervisequeue
+package relay
 
 import (
 	"cmp"
 	"slices"
 )
 
-// MergeQueueMapDelta rebuilds only the queues changed by the local writer.
-func MergeQueueMapDelta[M any](base, target, fresh map[string][]M, clone func([]M) []M, equal func([]M, []M) bool, merge func(string, []M, []M, []M) []M) map[string][]M {
+// Merging is how two writers' changes of the same message are told apart, and in which order messages wait.
+type Merging[M any] interface {
+	// Key is what msg keeps through every change while it waits for to.
+	Key(to string, msg M) string
+	Clone(queue []M) []M
+	// Equal and EqualAll compare all of a message, and of a queue. Same leaves out what was noted on it since.
+	Equal(a, b M) bool
+	EqualAll(a, b []M) bool
+	Same(a, b M) bool
+	Tried(msg M) bool
+	Tier(msg M) int
+}
+
+// MergeLines makes the changes from base to target on fresh, which another writer stored meanwhile. sending has the
+// receivers whose head in target is on its way: that stays the first.
+func MergeLines[M any](base, target, fresh Lines[M], how Merging[M], sending map[string]bool) Lines[M] {
+	var out Lines[M]
+	out.store(mergeQueues(base.queuesOf(), target.queuesOf(), fresh.queuesOf(), how, func(to string, a, b, c []M) []M {
+		return mergeQueue(a, b, c, func(m M) string { return how.Key(to, m) }, how.Equal, how.Same, how.Tried, sending[to], how.Tier)
+	}))
+	return out
+}
+
+// MergeQuiet is MergeLines for quiet messages, which keep the order they came in.
+func MergeQuiet[M any](base, target, fresh map[string][]M, how Merging[M]) map[string][]M {
+	return mergeQueues(base, target, fresh, how, func(to string, a, b, c []M) []M {
+		return mergeQueue(a, b, c, func(m M) string { return how.Key(to, m) }, how.Equal, how.Same, nil, false, nil)
+	})
+}
+
+// mergeQueues rebuilds only the queues changed by the local writer.
+func mergeQueues[M any](base, target, fresh map[string][]M, how Merging[M], merge func(to string, base, target, fresh []M) []M) map[string][]M {
 	out := make(map[string][]M, len(fresh))
 	for k, v := range fresh {
-		out[k] = clone(v)
+		out[k] = how.Clone(v)
 	}
 	apply := func(k string, before, after []M) {
 		if q := merge(k, before, after, out[k]); len(q) != 0 {
@@ -19,7 +49,7 @@ func MergeQueueMapDelta[M any](base, target, fresh map[string][]M, clone func([]
 		}
 	}
 	for k, before := range base {
-		if after := target[k]; !equal(before, after) {
+		if after := target[k]; !how.EqualAll(slices.Clone(before), slices.Clone(after)) {
 			apply(k, before, after)
 		}
 	}
@@ -31,11 +61,11 @@ func MergeQueueMapDelta[M any](base, target, fresh map[string][]M, clone func([]
 	return out
 }
 
-// MergeQueueSlice replays per-message additions, updates, and removals from (base -> target) onto fresh,
+// mergeQueue replays per-message additions, updates, and removals from (base -> target) onto fresh,
 // preserving priority tier ordering (lower tier first), FIFO order within each tier, and any pinned
 // in-flight head at index 0. pinTargetHead reserves target[0] for an active drain whose attempt fields
-// have not been persisted yet.
-func MergeQueueSlice[M any](
+// have not been persisted yet. Without isHeadPinned and tierOf the order is the one the messages came in.
+func mergeQueue[M any](
 	base, target, fresh []M,
 	keyOf func(M) string,
 	equal func(a, b M) bool,
@@ -43,11 +73,7 @@ func MergeQueueSlice[M any](
 	isHeadPinned func(M) bool,
 	pinTargetHead bool,
 	tierOf func(M) int,
-	prioritized bool,
 ) []M {
-	if !prioritized {
-		isHeadPinned, tierOf = nil, nil // quiet carry order is not drain order
-	}
 	baseIdx := make(map[string]M, len(base))
 	for _, m := range base {
 		baseIdx[keyOf(m)] = m

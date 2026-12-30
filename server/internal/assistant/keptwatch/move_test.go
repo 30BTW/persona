@@ -74,7 +74,7 @@ func TestAnyCarriedAndTheRowsOfKeptMessages(t *testing.T) {
 	if AnyCarried(map[string][]moved{"k": {{id: 9}}}, items, quiet, same) || !AnyCarried(map[string][]moved{"j": nil, "k": {{id: 9}, {id: 3}}}, items, quiet, same) {
 		t.Error("a carry is not told by its items")
 	}
-	rows := EncodeKept("conv", quiet, func(m moved) int64 { return m.id }, func(conv string, m moved, _ string) (db.RelayLaterRow, error) {
+	rows := EncodeKept("conv", quiet, func(m moved) int64 { return m.id }, func(conv string, m moved) (db.RelayLaterRow, error) {
 		if m.text == "bad" {
 			return db.RelayLaterRow{}, errors.New("cannot be written")
 		}

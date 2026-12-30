@@ -310,15 +310,15 @@ func TestAgentTransferInDoubtCardKeepsRelayIdentityAndMovesPendingQuestion(t *te
 	e.raise(askQuestion("in-doubt", "worker-1"))
 	waitFor(t, "queued question", func() bool { return e.s.queuedFor("conv1") == 1 })
 	e.s.relays.mu.Lock()
-	original := e.s.relays.st.Queue["conv1"][0]
+	original := queueIn(e.s.relays.st.Queue, "conv1")[0]
 	original.TriedAt = time.Now().UTC()
-	e.s.relays.st.Queue["conv1"][0] = original
+	queueIn(e.s.relays.st.Queue, "conv1")[0] = original
 	e.s.relays.mu.Unlock()
 	transferPlannedTask(t, e.s, e.f, todoNow(e.s, e.todo.ID), "lead1")
 	e.noticeWith("lead1", "interaction_id=in-doubt")
 	e.settle()
 	e.s.relays.mu.Lock()
-	queue := slices.Clone(e.s.relays.st.Queue["conv1"])
+	queue := slices.Clone(queueIn(e.s.relays.st.Queue, "conv1"))
 	e.s.relays.mu.Unlock()
 	failSupervisionIf(t, len(queue) != 1 || queue[0] != original, "transfer changed an uncertain relay's identity")
 	if _, stale, keep := e.s.recheckQueuedDigest(t.Context(), "conv1", original); !stale || keep {

@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -247,11 +247,6 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		defer s.todos.writing.Unlock()
 		s.askTodos.Lock()
 		defer s.askTodos.Unlock()
-		s.relays.mu.Lock()
-		defer s.relays.mu.Unlock()
-		if !s.relayLocked(ctx) {
-			return acceptance.ErrStore
-		}
 		records := slices.Clone(s.askTodos.List())
 		i := slices.IndexFunc(records, func(r askTodo) bool { return r.TodoID == a.TodoID })
 		if i < 0 {
@@ -259,41 +254,47 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		}
 		records[i].AnsweredAt, records[i].ClaimedAt = now, time.Time{}
 		records[i].ClaimedRun = nil
-		relay := s.relays.st
-		relay.Queue = maps.Clone(relay.Queue)
-		msg.Depth = len(relay.Queue[to]) + 1
-		relay.Queue[to] = append(slices.Clone(relay.Queue[to]), msg)
-		values, err := s.relays.rows.Values(relayKey, relay)
-		if err != nil {
-			return errors.Join(acceptance.ErrStore, err)
-		}
-		values[askTodosKey] = records
-		row, added, err := st.CommitTodoAnswer(commitCtx, string(a.TodoID), decisions, values, now)
-		if err != nil {
-			s.observeStoreWriteErr(err)
-			// A commit whose reply was lost may already be durable. Force subsequent readers to reload;
-			// the deferred claim release also rereads before writing anything.
-			s.relays.loaded = false
-			s.todos.mu.Lock()
-			s.todos.loaded = false
-			s.todos.unlockMutated()
-			return errors.Join(acceptance.ErrStore, err)
-		}
-		if needsSave {
-			if saveErr := s.tasks.replyImages.Save(ctx, s.store(), string(a.TodoID), askKey, pendingImgs); saveErr != nil {
-				return errors.Join(acceptance.ErrStore, saveErr)
+		err := relay.Commit(ctx, relay.NewReceiver(&s.relays.mu, relayReceiver{s: s, to: to, now: now}), to, func(depth int) relayMsg {
+			msg.Depth = depth
+			return msg
+		}, func(with relay.Lines[relayMsg]) error {
+			next := s.relays.st
+			next.Queue = with
+			values, err := s.relays.rows.Values(relayKey, next)
+			if err != nil {
+				return errors.Join(acceptance.ErrStore, err)
 			}
+			values[askTodosKey] = records
+			row, added, err := st.CommitTodoAnswer(commitCtx, string(a.TodoID), decisions, values, now)
+			if err != nil {
+				s.observeStoreWriteErr(err)
+				// A commit whose reply was lost may already be durable. Force subsequent readers to reload;
+				// the deferred claim release also rereads before writing anything.
+				s.relays.loaded = false
+				s.todos.mu.Lock()
+				s.todos.loaded = false
+				s.todos.unlockMutated()
+				return errors.Join(acceptance.ErrStore, err)
+			}
+			if needsSave {
+				if saveErr := s.tasks.replyImages.Save(ctx, s.store(), string(a.TodoID), askKey, pendingImgs); saveErr != nil {
+					return errors.Join(acceptance.ErrStore, saveErr)
+				}
+			}
+			s.askTodos.SetList(records)
+			s.relays.persisted = cloneRelayState(next)
+			s.relays.rows.Invalidate()
+			s.relays.rev++
+			inserted = added
+			if row != nil {
+				_, doneKeys, _ = s.setTodoRow(string(a.TodoID), *row, nil)
+			}
+			return nil
+		})
+		if errors.Is(err, relay.ErrUnreadable) {
+			return acceptance.ErrStore
 		}
-		s.askTodos.SetList(records)
-		s.relays.st = relay
-		s.relays.persisted = cloneRelayState(relay)
-		s.relays.rows.Invalidate()
-		s.relays.rev++
-		inserted = added
-		if row != nil {
-			_, doneKeys, _ = s.setTodoRow(string(a.TodoID), *row, nil)
-		}
-		return nil
+		return err
 	}()
 	if err != nil {
 		return err

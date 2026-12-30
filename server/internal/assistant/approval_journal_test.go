@@ -259,8 +259,8 @@ func TestApprovalResultJournalKeepsTransientFailureForRetry(t *testing.T) {
 	}
 	ft.s.relays.mu.Lock()
 	defer ft.s.relays.mu.Unlock()
-	if !ft.s.relayLocked(context.Background()) || len(ft.s.relays.st.Queue["s1"]) != 1 {
-		t.Fatalf("transient result was not preserved for delivery: %+v", ft.s.relays.st.Queue["s1"])
+	if !ft.s.relayLocked(context.Background()) || len(queueIn(ft.s.relays.st.Queue, "s1")) != 1 {
+		t.Fatalf("transient result was not preserved for delivery: %+v", queueIn(ft.s.relays.st.Queue, "s1"))
 	}
 }
 

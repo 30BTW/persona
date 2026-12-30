@@ -82,10 +82,10 @@ func AnyCarried[S, M any](sends map[string]S, itemsOf func(S) []M, quiet []M, sa
 }
 
 // EncodeKept is the rows of quiet, kept for conv. A message without a row of its own, or that cannot be written, has none.
-func EncodeKept[M any](conv string, quiet []M, idOf func(M) int64, encode func(conv string, m M, legacyKey string) (db.RelayLaterRow, error)) []db.RelayLaterRow {
+func EncodeKept[M any](conv string, quiet []M, idOf func(M) int64, encode func(conv string, m M) (db.RelayLaterRow, error)) []db.RelayLaterRow {
 	var rows []db.RelayLaterRow
 	for _, m := range quiet {
-		if row, err := encode(conv, m, ""); err == nil && idOf(m) > 0 {
+		if row, err := encode(conv, m); err == nil && idOf(m) > 0 {
 			rows = append(rows, row)
 		}
 	}

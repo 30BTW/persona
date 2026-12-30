@@ -59,7 +59,7 @@ func (r Receiver[M]) Wake(ctx context.Context, w Waking[M], now time.Time) Woken
 }
 
 func wake[M any](b Book[M], w Waking[M], now time.Time) Woken {
-	queue, quiet := b.Queue(), b.Quiet()
+	queue, quiet := queueOf(b), b.Quiet()
 	due, rest, next := w.Due(quiet)
 	if len(due) == 0 {
 		return Woken{next: next}
@@ -83,12 +83,12 @@ func wake[M any](b Book[M], w Waking[M], now time.Time) Woken {
 		refuse(b, w, quiet, err)
 		return Woken{refused: err}
 	}
-	b.SetQueue(append(slices.Clone(queue), admitted))
+	setQueue(b, append(slices.Clone(queue), admitted))
 	if !b.OwnRows() {
 		b.SetQuiet(rest)
 	}
 	if b.Save() != nil {
-		b.SetQueue(queue)
+		setQueue(b, queue)
 		b.SetQuiet(quiet)
 		w.Withdraw()
 		w.ReturnSlot()

@@ -204,7 +204,13 @@ func (c *cutTask) works(s *assistant.Service) {
 func (c *cutTask) finishes(s *assistant.Service, turn, answer string) {
 	at := time.Now().UTC().Add(time.Second)
 	c.hub.setItems(cutAgentID, closedCodexItems(at, turn, answer)...)
+	c.rests(s, at)
+}
+
+// rests ends the agent's turn. s is told, as it is of the start: these devices show it no list, and the sweep comes late.
+func (c *cutTask) rests(s *assistant.Service, at time.Time) {
 	c.agent(s, proto.StatusIdle, at, c.rest.Rev+1)
+	s.TurnEnded(c.t.Context(), assistant.SessionRef{MachineID: "box", SessionID: cutAgentID})
 }
 
 // next starts the manager after the one that ended, and runs it until stop.
@@ -601,7 +607,7 @@ func TestVerdictFollowedAfterFailedWrites(t *testing.T) {
 // staleStart: s hears late of a start whose turn is the one that was judged already, and no turn follows it.
 func (c *cutTask) staleStart(s *assistant.Service) {
 	c.works(s)
-	c.agent(s, proto.StatusIdle, time.Now().UTC().Add(time.Second), c.rest.Rev+1)
+	c.rests(s, time.Now().UTC().Add(time.Second))
 }
 
 // TestVerdictPutBackIsOwedAgain: a stale start takes the wait for review off the task, and the verdict is put back. When

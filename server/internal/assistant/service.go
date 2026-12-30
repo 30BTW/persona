@@ -1914,7 +1914,7 @@ func (s *Service) snapshotWith(ctx context.Context, pre settings.ProfileSnapshot
 		v.Undelivered = append(v.Undelivered, q...) // a logical conversation's input that has not gone in (logical_undelivered.go)
 	}
 	s.relays.mu.Lock()
-	waiting := safetyrefusal.Waiting(s.relays.st.SetupNotified, func(id string) int { return len(s.relays.st.Queue[id]) })
+	waiting := safetyrefusal.Waiting(s.relays.st.SetupNotified, func(id string) int { return s.relays.st.Queue.Waiting(id) })
 	s.relays.mu.Unlock()
 	for id, n := range waiting {
 		hosted(id).UpdatesPausedCount = n

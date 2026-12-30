@@ -3,7 +3,6 @@ package keptwatch
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,24 +33,21 @@ type testSend struct {
 
 // memLaterStore implements LaterStore in memory with exact per-operation write telemetry.
 type memLaterStore struct {
-	mu       sync.Mutex
-	nextID   int64
-	items    map[int64]db.RelayLaterRow
-	byLegacy map[string]int64
-	sends    map[string]db.RelayLaterSendRow
+	mu     sync.Mutex
+	nextID int64
+	items  map[int64]db.RelayLaterRow
+	sends  map[string]db.RelayLaterSendRow
 
 	failLoad   error
 	failAppend error
 	failSend   error
 	failSettle error
-	failImport error
 	failUpdate error
 	failDelete error
 
 	appendCalls int
 	sendCalls   int
 	settleCalls int
-	importCalls int
 	updateCalls int
 	deleteCalls int
 
@@ -62,9 +58,8 @@ type memLaterStore struct {
 
 func newMemLaterStore() *memLaterStore {
 	return &memLaterStore{
-		items:    map[int64]db.RelayLaterRow{},
-		byLegacy: map[string]int64{},
-		sends:    map[string]db.RelayLaterSendRow{},
+		items: map[int64]db.RelayLaterRow{},
+		sends: map[string]db.RelayLaterSendRow{},
 	}
 }
 
@@ -111,9 +106,6 @@ func (m *memLaterStore) AppendRelayLater(_ context.Context, row db.RelayLaterRow
 	for _, id := range evictIDs {
 		if cur, ok := m.items[id]; ok && cur.ConversationID == row.ConversationID {
 			delete(m.items, id)
-			if cur.LegacyKey != "" {
-				delete(m.byLegacy, cur.LegacyKey)
-			}
 		}
 	}
 	m.nextID++
@@ -151,9 +143,6 @@ func (m *memLaterStore) SettleRelayLater(_ context.Context, conversationID strin
 	for _, id := range deleteItemIDs {
 		if cur, ok := m.items[id]; ok && cur.ConversationID == conversationID {
 			delete(m.items, id)
-			if cur.LegacyKey != "" {
-				delete(m.byLegacy, cur.LegacyKey)
-			}
 		}
 	}
 	if dropCarryKey != "" {
@@ -198,58 +187,13 @@ func (m *memLaterStore) DeleteRelayLaterItems(_ context.Context, deleteItemIDs [
 		return m.failDelete
 	}
 	for _, id := range deleteItemIDs {
-		if cur, ok := m.items[id]; ok {
-			delete(m.items, id)
-			if cur.LegacyKey != "" {
-				delete(m.byLegacy, cur.LegacyKey)
-			}
-		}
+		delete(m.items, id)
 	}
 	for _, key := range dropCarryKeys {
 		delete(m.sends, key)
 	}
 	m.deleteCalls++
 	return nil
-}
-
-func (m *memLaterStore) ImportLegacyRelayLater(_ context.Context, items []db.RelayLaterRow, sends []db.RelayLaterSendRow) ([]db.RelayLaterRow, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.failImport != nil {
-		return nil, m.failImport
-	}
-	out := make([]db.RelayLaterRow, 0, len(items))
-	bytes := 0
-	for _, r := range items {
-		if r.LegacyKey != "" {
-			if existingID, ok := m.byLegacy[r.LegacyKey]; ok {
-				r.ID = existingID
-				out = append(out, r)
-				continue
-			}
-		}
-		m.nextID++
-		r.ID = m.nextID
-		r.Payload = slices.Clone(r.Payload)
-		m.items[r.ID] = r
-		if r.LegacyKey != "" {
-			m.byLegacy[r.LegacyKey] = r.ID
-		}
-		bytes += len(r.Payload)
-		out = append(out, r)
-	}
-	for _, s := range sends {
-		if _, exists := m.sends[s.CarryKey]; exists {
-			continue
-		}
-		s.Payload = slices.Clone(s.Payload)
-		m.sends[s.CarryKey] = s
-		bytes += len(s.Payload)
-	}
-	m.importCalls++
-	m.lastWriteBytes = bytes
-	m.totalWriteBytes += bytes
-	return out, nil
 }
 
 func decodeTestItem(r db.RelayLaterRow) (testItem, error) {
@@ -261,202 +205,46 @@ func decodeTestItem(r db.RelayLaterRow) (testItem, error) {
 	return m, nil
 }
 
-func encodeTestItem(conv string, m testItem, legacyKey string) (db.RelayLaterRow, error) {
-	return EncodeLaterRow(m.ID, conv, m.Tool, m.OnceID, m.DeferredWake, m.QueuedAt, m.LookBy, m.LookByTold, legacyKey, m)
+func encodeTestItem(conv string, m testItem) (db.RelayLaterRow, error) {
+	return EncodeLaterRow(m.ID, conv, m.Tool, m.OnceID, m.DeferredWake, m.QueuedAt, m.LookBy, m.LookByTold, m)
 }
 
-func TestLoadAndMigrateLosslessIdempotentAndCrashSafe(t *testing.T) {
-	ctx := context.Background()
-	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-
-	t.Run("empty_db_no_side_effects", func(t *testing.T) {
-		ms := newMemLaterStore()
-		cleared := 0
-		later, sends, ok := LoadAndMigrate(ctx, ms, nil, nil,
-			decodeTestItem, encodeTestItem, func(s testSend) time.Time { return s.At },
-			24*time.Hour, 7*24*time.Hour,
-			func(context.Context) (map[string][]testItem, map[string]testSend, error) {
-				cleared++
-				return nil, nil, nil
-			}, nil, nil)
-		if !ok || len(later) != 0 || len(sends) != 0 || ms.importCalls != 0 || cleared != 0 {
-			t.Fatalf("empty load had side effects: ok=%v later=%d sends=%d imports=%d cleared=%d",
-				ok, len(later), len(sends), ms.importCalls, cleared)
-		}
-	})
-
-	t.Run("crash_after_import_before_settings_clear_is_idempotent", func(t *testing.T) {
-		ms := newMemLaterStore()
-		legacyLater := map[string][]testItem{
-			"conv1": {
-				{From: "lead", Tool: "conversation_send", Text: "first", QueuedAt: now},
-				{From: "external:cli", Tool: "external_quiet_note", OnceID: "ext-1", Text: "second", QueuedAt: now.Add(time.Minute)},
-			},
-			"conv2": {
-				{From: "lead", Tool: "conversation_send", Text: "other", QueuedAt: now, DeferredWake: true},
-			},
-		}
-		legacySends := map[string]testSend{
-			CarryKey("conv1", "once-1"):            {At: now, Text: strings.Repeat("x", 4096)},
-			CarryKey("conv2", OwnerOnce("msg-99")): {At: now, Text: "owner carry"},
-		}
-
-		// Attempt 1: ImportLegacyRelayLater commits, then clearing settings fails.
-		_, _, ok := LoadAndMigrate(ctx, ms, legacyLater, legacySends,
-			decodeTestItem, encodeTestItem, func(s testSend) time.Time { return s.At },
-			24*time.Hour, 7*24*time.Hour,
-			func(context.Context) (map[string][]testItem, map[string]testSend, error) {
-				return nil, nil, errors.New("simulated crash before settings clear")
-			}, nil, nil)
-		if ok {
-			t.Fatal("expected first load to fail closed when clearing legacy settings fails")
-		}
-		if len(ms.items) != 3 || len(ms.sends) != 2 {
-			t.Fatalf("expected imported rows preserved before retry: items=%d sends=%d", len(ms.items), len(ms.sends))
-		}
-
-		// Attempt 2: Retry imports idempotently (zero duplicates) and clears legacy settings cleanly.
-		cleared := 0
-		later, sends, ok := LoadAndMigrate(ctx, ms, legacyLater, legacySends,
-			decodeTestItem, encodeTestItem, func(s testSend) time.Time { return s.At },
-			24*time.Hour, 7*24*time.Hour,
-			func(context.Context) (map[string][]testItem, map[string]testSend, error) {
-				cleared++
-				return nil, nil, nil
-			}, nil, nil)
-		if !ok || cleared != 1 {
-			t.Fatalf("retry migration failed: ok=%v cleared=%d", ok, cleared)
-		}
-		if len(ms.items) != 3 || len(ms.sends) != 2 {
-			t.Fatalf("duplicate rows created on retry: items=%d sends=%d", len(ms.items), len(ms.sends))
-		}
-		if len(later["conv1"]) != 2 || later["conv1"][0].Text != "first" || later["conv1"][1].Text != "second" {
-			t.Fatalf("conv1 order/content not preserved: %+v", later["conv1"])
-		}
-		if len(later["conv2"]) != 1 || !later["conv2"][0].DeferredWake {
-			t.Fatalf("conv2 deferred wake not preserved: %+v", later["conv2"])
-		}
-		if len(sends) != 2 || len(sends[CarryKey("conv1", "once-1")].Text) != 4096 {
-			t.Fatalf("legacy sends not preserved: %+v", sends)
-		}
-		if !ms.sends[CarryKey("conv2", OwnerOnce("msg-99"))].OwnerScoped {
-			t.Fatal("owner-scoped carry key lost OwnerScoped metadata during migration")
-		}
-
-		// Attempt 3: Reloading after settings cleared performs zero imports or settings clears.
-		importsBefore := ms.importCalls
-		later2, sends2, ok := LoadAndMigrate(ctx, ms, nil, nil,
-			decodeTestItem, encodeTestItem, func(s testSend) time.Time { return s.At },
-			24*time.Hour, 7*24*time.Hour,
-			func(context.Context) (map[string][]testItem, map[string]testSend, error) {
-				cleared++
-				return nil, nil, nil
-			}, nil, nil)
-		if !ok || ms.importCalls != importsBefore || cleared != 1 {
-			t.Fatalf("post-migration reload wrote unnecessarily: ok=%v imports=%d->%d cleared=%d",
-				ok, importsBefore, ms.importCalls, cleared)
-		}
-		if len(later2["conv1"]) != 2 || len(sends2) != 2 {
-			t.Fatalf("post-migration reload lost data: later=%+v sends=%d", later2, len(sends2))
-		}
-	})
-
-	t.Run("concurrent_legacy_arrival_during_clear_is_also_migrated", func(t *testing.T) {
-		ms := newMemLaterStore()
-		legacyLater := map[string][]testItem{
-			"conv1": {{From: "lead", Tool: "conversation_send", Text: "v1", QueuedAt: now}},
-		}
-		rounds := 0
-		later, _, ok := LoadAndMigrate(ctx, ms, legacyLater, nil,
-			decodeTestItem, encodeTestItem, func(s testSend) time.Time { return s.At },
-			24*time.Hour, 7*24*time.Hour,
-			func(context.Context) (map[string][]testItem, map[string]testSend, error) {
-				rounds++
-				if rounds == 1 {
-					return map[string][]testItem{
-						"conv2": {{From: "lead", Tool: "conversation_send", Text: "concurrent-old-writer", QueuedAt: now}},
-					}, nil, nil
-				}
-				return nil, nil, nil
-			}, nil, nil)
-		if !ok || rounds != 2 {
-			t.Fatalf("expected 2 migration rounds for concurrent arrival: ok=%v rounds=%d", ok, rounds)
-		}
-		if len(later["conv1"]) != 1 || len(later["conv2"]) != 1 || later["conv2"][0].Text != "concurrent-old-writer" {
-			t.Fatalf("concurrent arrival lost: %+v", later)
-		}
-	})
-}
-
-func TestImportLegacyAndMergeLoadedLater(t *testing.T) {
-	ctx := context.Background()
-	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
-	idOf := func(m testItem) int64 { return m.ID }
-	sendAt := func(s testSend) time.Time { return s.At }
-
+func TestLoad(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	ms := newMemLaterStore()
-	seedRow, err := encodeTestItem("conv1", testItem{From: "lead", Tool: "conversation_send", Text: "already-in-table", QueuedAt: now}, "")
+	load := func() (map[string][]testItem, map[string]testSend, bool) {
+		return Load[testItem, testSend](ctx, ms, decodeTestItem, t.Logf)
+	}
+	if later, sends, ok := load(); !ok || later != nil || sends != nil {
+		t.Fatalf("empty tables: %v, %v, %v", later, sends, ok)
+	}
+	for _, text := range []string{"first", "second"} {
+		row, err := encodeTestItem("conv1", testItem{From: "lead", Text: text, QueuedAt: now, DeferredWake: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ms.AppendRelayLater(ctx, row, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := CarryKey("conv1", OwnerOnce("msg-99"))
+	row, err := EncodeSendWithTTL(key, testSend{At: now, Text: "carry"}, now, 24*time.Hour, 7*24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedID, err := ms.AppendRelayLater(ctx, seedRow, nil)
-	if err != nil {
+	if err := ms.PutRelayLaterSend(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	curLater := map[string][]testItem{
-		"conv1": {{ID: seedID, From: "lead", Tool: "conversation_send", Text: "already-in-table", QueuedAt: now}},
+	later, sends, ok := load()
+	if q := later["conv1"]; !ok || len(q) != 2 || q[0].Text != "first" || q[1].Text != "second" || q[0].ID <= 0 || !q[1].DeferredWake || sends[key].Text != "carry" {
+		t.Fatalf("%+v, %+v, %v", later, sends, ok)
 	}
-	curSends := map[string]testSend{
-		CarryKey("conv1", "existing"): {At: now, Text: "keep-existing"},
+	for id, item := range ms.items {
+		item.Payload = []byte("{")
+		ms.items[id] = item
 	}
-	legacyLater := map[string][]testItem{
-		"conv1": {{From: "lead", Tool: "conversation_send", Text: "from-old-manager", QueuedAt: now}},
-		"conv2": {{From: "lead", Tool: "conversation_send", Text: "other-conv", QueuedAt: now}},
-	}
-	legacySends := map[string]testSend{
-		CarryKey("conv1", "existing"): {At: now.Add(time.Minute), Text: "must-not-overwrite"},
-		CarryKey("conv2", "old-once"): {At: now, Text: "from-old-send"},
-	}
-
-	// 1. Fail-closed on importer write error without mutating input maps.
-	ms.failImport = errors.New("db write error")
-	if _, _, err := ImportLegacy(ctx, ms, legacyLater, legacySends, curLater, curSends,
-		idOf, decodeTestItem, encodeTestItem, sendAt, 24*time.Hour, 7*24*time.Hour, nil, nil); err == nil {
-		t.Fatal("expected ImportLegacy to fail closed on store error")
-	}
-	if len(curLater["conv1"]) != 1 || len(curSends) != 1 {
-		t.Fatalf("failed ImportLegacy mutated inputs: later=%+v sends=%+v", curLater, curSends)
-	}
-	ms.failImport = nil
-
-	// 2. Successful import assigns positive row IDs, preserves existing entries, and does not mutate caller maps.
-	mergedLater, mergedSends, err := ImportLegacy(ctx, ms, legacyLater, legacySends, curLater, curSends,
-		idOf, decodeTestItem, encodeTestItem, sendAt, 24*time.Hour, 7*24*time.Hour, nil, nil)
-	if err != nil {
-		t.Fatalf("ImportLegacy: %v", err)
-	}
-	if len(curLater["conv1"]) != 1 || len(curSends) != 1 {
-		t.Fatalf("ImportLegacy mutated caller input maps: later=%+v sends=%+v", curLater, curSends)
-	}
-	if len(mergedLater["conv1"]) != 2 || mergedLater["conv1"][0].ID != seedID || mergedLater["conv1"][1].ID <= 0 {
-		t.Fatalf("conv1 merge missing positive ID: %+v", mergedLater["conv1"])
-	}
-	if len(mergedLater["conv2"]) != 1 || mergedLater["conv2"][0].ID <= 0 {
-		t.Fatalf("conv2 merge missing positive ID: %+v", mergedLater["conv2"])
-	}
-	if mergedSends[CarryKey("conv1", "existing")].Text != "keep-existing" || mergedSends[CarryKey("conv2", "old-once")].Text != "from-old-send" {
-		t.Fatalf("sends merge mismatch: %+v", mergedSends)
-	}
-
-	// 3. Re-importing the same legacy payload is idempotent and deduplicates by row ID.
-	reMergedLater, reMergedSends, err := ImportLegacy(ctx, ms, legacyLater, legacySends, mergedLater, mergedSends,
-		idOf, decodeTestItem, encodeTestItem, sendAt, 24*time.Hour, 7*24*time.Hour, nil, nil)
-	if err != nil {
-		t.Fatalf("re-ImportLegacy: %v", err)
-	}
-	if len(reMergedLater["conv1"]) != 2 || len(reMergedLater["conv2"]) != 1 || len(reMergedSends) != 2 || len(ms.items) != 3 {
-		t.Fatalf("re-import duplicated entries: conv1=%d conv2=%d sends=%d dbItems=%d",
-			len(reMergedLater["conv1"]), len(reMergedLater["conv2"]), len(reMergedSends), len(ms.items))
+	if _, _, ok := load(); ok {
+		t.Fatal("a row nobody can read is no reason to go on without it")
 	}
 }
 
@@ -571,7 +359,7 @@ func TestMemLaterStoreConcurrentRaceAndIsolation(t *testing.T) {
 			carryKey := CarryKey(conv, OwnerOnce(fmt.Sprintf("msg-%d", idx)))
 			for j := range 20 {
 				row, err := EncodeLaterRow(0, conv, "external_quiet_note", fmt.Sprintf("k-%d-%d", idx, j),
-					false, now, time.Time{}, false, "", testItem{Text: "note"})
+					false, now, time.Time{}, false, testItem{Text: "note"})
 				if err != nil {
 					t.Errorf("encode later: %v", err)
 					return

@@ -188,7 +188,7 @@ type quietRelease struct {
 }
 
 func (r *quietRelease) Message(quiet []relayMsg) relayMsg {
-	return relayMsg{Tool: keptwatch.Tool, FromTitle: "Persona", Text: buildRelayLaterSend(quiet, r.loc, r.language).Text, At: r.now, QueuedAt: r.now, Owner: true, Depth: len(r.Queue()) + 1}
+	return relayMsg{Tool: keptwatch.Tool, FromTitle: "Persona", Text: buildRelayLaterSend(quiet, r.loc, r.language).Text, At: r.now, QueuedAt: r.now, Owner: true, Depth: len(r.Lines().Of(r.to)) + 1}
 }
 func (r *quietRelease) Record(quiet []relayMsg) {
 	st := &r.s.relays.st

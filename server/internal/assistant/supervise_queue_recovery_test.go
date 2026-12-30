@@ -63,11 +63,11 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 	// Simulate an unconfirmed send whose original transcript entry is no longer visible (e.g. pushed past turns:3)
 	// and one of its tasks has closed since the send, so recheckQueuedDigest hits triedMismatch.
 	s.relays.mu.Lock()
-	head := s.relays.st.Queue["conv1"][0]
+	head := queueIn(s.relays.st.Queue, "conv1")[0]
 	head.TriedAt = time.Now().Add(-5 * time.Minute).UTC()
 	head.DoubtedAt = head.TriedAt
 	head.Looks = relayLookLimit - 1
-	s.relays.st.Queue["conv1"][0] = head
+	queueIn(s.relays.st.Queue, "conv1")[0] = head
 	if err := s.saveRelayLocked(); err != nil {
 		s.relays.mu.Unlock()
 		t.Fatal(err)
@@ -455,7 +455,7 @@ func TestBusyMainChatDeliversNonDecisionSupervisionInTurnGap(t *testing.T) {
 
 	// Age QueuedAt past relaySupervisionMax while owner's turn is still running: must still wait for the owner's turn.
 	s.relays.mu.Lock()
-	s.relays.st.Queue["conv1"][0].QueuedAt = time.Now().Add(-time.Second).UTC()
+	queueIn(s.relays.st.Queue, "conv1")[0].QueuedAt = time.Now().Add(-time.Second).UTC()
 	s.relays.mu.Unlock()
 	listRows(s, "server", []proto.Session{session(proto.StatusWorking)})
 	waitFor(t, "owner turn seen working", func() bool {
@@ -494,14 +494,14 @@ func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
 	// Simulate a 23-hour-old persisted DeliveryQueued head whose task has since closed before a hub restart.
 	staleAt := time.Now().Add(-23 * time.Hour).UTC()
 	s.relays.mu.Lock()
-	head := s.relays.st.Queue["conv2"][0]
+	head := queueIn(s.relays.st.Queue, "conv2")[0]
 	head.TriedAt = staleAt
 	head.DoubtedAt = staleAt
 	head.LookAfter = time.Now().Add(-time.Second).UTC()
 	head.DeliveryQueued = true
 	head.Looks = 0
 	head.ConfirmFails = 0
-	s.relays.st.Queue["conv2"][0] = head
+	queueIn(s.relays.st.Queue, "conv2")[0] = head
 	if err := s.saveRelayLocked(); err != nil {
 		s.relays.mu.Unlock()
 		t.Fatal(err)
@@ -587,7 +587,7 @@ func TestDeliveryQueuedPushedPastThreeTurnWindowUnsticks(t *testing.T) {
 		{6 * time.Minute, 55 * time.Second},
 	} {
 		s.relays.mu.Lock()
-		q := s.relays.st.Queue["conv2"]
+		q := queueIn(s.relays.st.Queue, "conv2")
 		q[0].TriedAt = time.Now().Add(-tc.age).UTC()
 		q[0].DoubtedAt = q[0].TriedAt
 		q[0].LookAfter = time.Now().Add(-time.Second).UTC()
@@ -742,8 +742,8 @@ func TestDeliveryQueuedNonSupervisionExpiresAndRetries(t *testing.T) {
 	// Past the wait limit: clears DeliveryQueued, exhausts relayLookLimit, retries once, and leaves the queue.
 	s.relays.mu.Lock()
 	expired := time.Now().Add(-(relayDeliveryQueuedMaxWait + time.Minute)).UTC()
-	s.relays.st.Queue["conv1"][0].TriedAt = expired
-	s.relays.st.Queue["conv1"][0].LookAfter = time.Now().Add(-time.Second).UTC()
+	queueIn(s.relays.st.Queue, "conv1")[0].TriedAt = expired
+	queueIn(s.relays.st.Queue, "conv1")[0].LookAfter = time.Now().Add(-time.Second).UTC()
 	s.relays.mu.Unlock()
 
 	drainRelayTest(t, s, idle)
@@ -782,9 +782,9 @@ func checkParkedRelay(t *testing.T, msg relayMsg, queued bool, looks int) {
 func expireQueuedSupervision(s *Service, to string) {
 	s.relays.mu.Lock()
 	expired := time.Now().Add(-(relayDeliveryQueuedMaxWait + time.Minute)).UTC()
-	s.relays.st.Queue[to][0].TriedAt = expired
-	s.relays.st.Queue[to][0].DoubtedAt = expired
-	s.relays.st.Queue[to][0].LookAfter = time.Now().Add(-time.Second).UTC()
+	queueIn(s.relays.st.Queue, to)[0].TriedAt = expired
+	queueIn(s.relays.st.Queue, to)[0].DoubtedAt = expired
+	queueIn(s.relays.st.Queue, to)[0].LookAfter = time.Now().Add(-time.Second).UTC()
 	s.relays.mu.Unlock()
 }
 

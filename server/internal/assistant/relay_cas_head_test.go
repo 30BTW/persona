@@ -85,7 +85,7 @@ func TestRelayCASQuotedHeadRetiresAndTenMessageReplay(t *testing.T) {
 		if ok, err := st.Setting(t.Context(), relayKey, &durable); !ok || err != nil {
 			t.Fatalf("reload: %v %v", ok, err)
 		}
-		if got := len(durable.Queue["conv1"]); got != remaining {
+		if got := len(queueIn(durable.Queue, "conv1")); got != remaining {
 			t.Fatalf("durable queued=%d want %d", got, remaining)
 		}
 	}
@@ -120,7 +120,7 @@ func TestRelayCASRetirementSaveFailureRecoversWithoutResend(t *testing.T) {
 		t.Run(fmt.Sprint(lostReply), func(t *testing.T) {
 			st, failRemoval := newCASTestStore(), false
 			st.compare = func(_ context.Context, key string, rev int64, v any) error {
-				if key == relayKey && failRemoval && len(v.(relayState).Queue["conv1"]) == 0 {
+				if key == relayKey && failRemoval && len(queueIn(v.(relayState).Queue, "conv1")) == 0 {
 					if lostReply {
 						_, _, _ = st.compareSettingRevisionWithLease(nil, key, rev, v)
 					}
@@ -136,7 +136,7 @@ func TestRelayCASRetirementSaveFailureRecoversWithoutResend(t *testing.T) {
 			s.relays.mu.Lock()
 			queued := s.relayLocked(t.Context())
 			if queued {
-				s.relays.st.Queue["conv1"] = []relayMsg{{From: "source", Tool: "conversation_send", Text: "synthetic report", At: time.Now().UTC(), Quote: &relayRequest{}, QueuedAt: time.Now().UTC(), Depth: 1}}
+				setQueueIn(&s.relays.st.Queue, "conv1", []relayMsg{{From: "source", Tool: "conversation_send", Text: "synthetic report", At: time.Now().UTC(), Quote: &relayRequest{}, QueuedAt: time.Now().UTC(), Depth: 1}})
 				queued = s.saveRelayLocked() == nil
 			}
 			s.relays.mu.Unlock()
@@ -147,7 +147,7 @@ func TestRelayCASRetirementSaveFailureRecoversWithoutResend(t *testing.T) {
 			drainRelayTest(t, s, idle)
 			stopRelayTimer(s, "conv1")
 			s.relays.mu.Lock()
-			invalidated, retained := !s.relays.loaded, len(s.relays.st.Queue["conv1"])
+			invalidated, retained := !s.relays.loaded, len(queueIn(s.relays.st.Queue, "conv1"))
 			s.relays.mu.Unlock()
 			failSupervisionIf(t, !invalidated || retained != 1, "uncertain removal announced success or kept a valid cache")
 			var durable relayState
@@ -156,8 +156,8 @@ func TestRelayCASRetirementSaveFailureRecoversWithoutResend(t *testing.T) {
 			if lostReply {
 				want = 0
 			}
-			if len(durable.Queue["conv1"]) != want {
-				t.Fatalf("failed removal durable queue=%d want %d", len(durable.Queue["conv1"]), want)
+			if len(queueIn(durable.Queue, "conv1")) != want {
+				t.Fatalf("failed removal durable queue=%d want %d", len(queueIn(durable.Queue, "conv1")), want)
 			}
 			failRemoval = false
 			drainRelayTest(t, s, idle)
@@ -180,7 +180,7 @@ func TestRelayCASChangedHeadBacksOff(t *testing.T) {
 			prev(f, p)
 		}
 		s.relays.mu.Lock()
-		s.relays.st.Queue["conv1"][0].Quote.Text = "replacement"
+		queueIn(s.relays.st.Queue, "conv1")[0].Quote.Text = "replacement"
 		if err := s.saveRelayLocked(); err != nil {
 			panic(err)
 		}
@@ -192,7 +192,7 @@ func TestRelayCASChangedHeadBacksOff(t *testing.T) {
 	s.relays.mu.Lock()
 
 	timer := s.relays.holds["conv1"]
-	replacement := cloneViaJSON(s.relays.st.Queue["conv1"])
+	replacement := cloneViaJSON(queueIn(s.relays.st.Queue, "conv1"))
 	s.relays.mu.Unlock()
 	failSupervisionIf(t, len(replacement) != 1 || replacement[0].Quote.Text != "replacement", "replacement head lost")
 	failSupervisionIf(t, timer == nil, "replacement retry has no backoff")
@@ -239,10 +239,10 @@ func TestRelayCASConfirmationFailureRetainsHead(t *testing.T) {
 	stopRelayTimer(s, "conv1")
 	var durable relayState
 	_, _ = st.Setting(t.Context(), relayKey, &durable)
-	failSupervisionIf(t, len(durable.Queue["conv1"]) != 1 || s.queuedFor("conv1") != 1, "failed confirmation deleted head")
+	failSupervisionIf(t, len(queueIn(durable.Queue, "conv1")) != 1 || s.queuedFor("conv1") != 1, "failed confirmation deleted head")
 	failReceipt = false
 	s.relays.mu.Lock()
-	s.relays.st.Queue["conv1"][0].LookAfter = time.Time{}
+	queueIn(s.relays.st.Queue, "conv1")[0].LookAfter = time.Time{}
 	s.relays.mu.Unlock()
 	drainRelayTest(t, s, idle)
 	failSupervisionIf(t, s.queuedFor("conv1") != 0 || len(triesOf(f, tries)) != 1, "confirmation recovery lost or resent message")
@@ -253,14 +253,14 @@ func TestRelayCASConfirmationFailureRetainsHead(t *testing.T) {
 func TestRelayCASConflictPreservesChangedGeneration(t *testing.T) {
 	st, replaceOnRemoval := newCASTestStore(), false
 	st.compare = func(ctx context.Context, key string, _ int64, v any) error {
-		if key == relayKey && replaceOnRemoval && len(v.(relayState).Queue["conv1"]) == 0 {
+		if key == relayKey && replaceOnRemoval && len(queueIn(v.(relayState).Queue, "conv1")) == 0 {
 			replaceOnRemoval = false
 			var fresh relayState
 			freshRev, _, err := st.SettingWithRevision(ctx, key, &fresh)
 			if err != nil {
 				return err
 			}
-			fresh.Queue["conv1"][0].Quote.Text = "changed by competing writer"
+			queueIn(fresh.Queue, "conv1")[0].Quote.Text = "changed by competing writer"
 			_, _, err = st.compareSettingRevisionWithLease(nil, key, freshRev, fresh)
 			return err
 		}
@@ -275,7 +275,7 @@ func TestRelayCASConflictPreservesChangedGeneration(t *testing.T) {
 	stopRelayTimer(s, "conv1")
 	var durable relayState
 	_, _ = st.Setting(t.Context(), relayKey, &durable)
-	failSupervisionIf(t, len(durable.Queue["conv1"]) != 1 || durable.Queue["conv1"][0].Quote.Text != "changed by competing writer", "CAS replay removed a new content generation")
+	failSupervisionIf(t, len(queueIn(durable.Queue, "conv1")) != 1 || queueIn(durable.Queue, "conv1")[0].Quote.Text != "changed by competing writer", "CAS replay removed a new content generation")
 	failSupervisionIf(t, len(triesOf(f, tries)) != 1, "replacement spun immediately")
 }
 
@@ -308,7 +308,7 @@ func TestRelayCASPreemptedTenMessageReplay(t *testing.T) {
 			inserted = true
 			s.relays.mu.Lock()
 			supervision := relayMsg{From: superviseTool, Tool: superviseTool, Text: "synthetic withdrawn review", At: time.Now().UTC(), Withdrawn: true}
-			s.relays.st.Queue["conv1"] = append([]relayMsg{supervision}, s.relays.st.Queue["conv1"]...)
+			setQueueIn(&s.relays.st.Queue, "conv1", append([]relayMsg{supervision}, queueIn(s.relays.st.Queue, "conv1")...))
 			if err := s.saveRelayLocked(); err != nil {
 				panic(err)
 			}
@@ -323,8 +323,8 @@ func TestRelayCASPreemptedTenMessageReplay(t *testing.T) {
 	}
 	var durable relayState
 	_, _ = st.Setting(t.Context(), relayKey, &durable)
-	if len(durable.Queue["conv1"]) != 0 {
-		t.Fatalf("ten-message replay stuck: %d", len(durable.Queue["conv1"]))
+	if len(queueIn(durable.Queue, "conv1")) != 0 {
+		t.Fatalf("ten-message replay stuck: %d", len(queueIn(durable.Queue, "conv1")))
 	}
 	ids := triesOf(f, tries)
 	failSupervisionIf(t, len(ids) != 9, "expected 9 unique sends and stale supervision retirement, got %d", len(ids))

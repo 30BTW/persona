@@ -429,7 +429,6 @@ type memLaterRelayStore struct {
 	nextID      int64
 	laterRows   map[int64]db.RelayLaterRow
 	laterSends  map[string]db.RelayLaterSendRow
-	importCalls atomic.Int64
 	settleCalls atomic.Int64
 }
 
@@ -513,25 +512,6 @@ func (s *memLaterRelayStore) DeleteRelayLaterItems(_ context.Context, deleteItem
 		delete(s.laterSends, k)
 	}
 	return nil
-}
-
-func (s *memLaterRelayStore) ImportLegacyRelayLater(_ context.Context, items []db.RelayLaterRow, sends []db.RelayLaterSendRow) ([]db.RelayLaterRow, error) {
-	s.importCalls.Add(1)
-	s.lmu.Lock()
-	defer s.lmu.Unlock()
-	out := make([]db.RelayLaterRow, 0, len(items))
-	for _, r := range items {
-		s.nextID++
-		r.ID = s.nextID
-		r.Payload = slices.Clone(r.Payload)
-		s.laterRows[r.ID] = r
-		out = append(out, r)
-	}
-	for _, r := range sends {
-		r.Payload = slices.Clone(r.Payload)
-		s.laterSends[r.CarryKey] = r
-	}
-	return out, nil
 }
 
 var _ keptwatch.LaterStore = (*memLaterRelayStore)(nil)
@@ -657,9 +637,6 @@ func TestServiceSuperviseHeadWithDedicatedLaterStoreAndKeptNotes(t *testing.T) {
 
 			// Warm up migration to per-conversation rows.
 			spoke(svc, "warm")
-			if st.importCalls.Load() != 0 {
-				t.Fatalf("unexpected legacy import during warmup: %d", st.importCalls.Load())
-			}
 
 			if injectConflict {
 				var fired atomic.Bool
@@ -805,9 +782,6 @@ func TestServiceSuperviseHeadWithDedicatedLaterStoreAndKeptNotes(t *testing.T) {
 			})
 			t.Cleanup(svc2.Close)
 			spoke(svc2, "reload-check")
-			if st.importCalls.Load() != 0 {
-				t.Fatalf("reloading head re-triggered legacy import: %d", st.importCalls.Load())
-			}
 		})
 	}
 }

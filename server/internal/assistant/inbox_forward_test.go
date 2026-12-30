@@ -479,7 +479,7 @@ func hasFallbackDelivery(s *Service, f *fakeHub, convID, itemID string) bool {
 	f.mu.Unlock()
 	s.relays.mu.Lock()
 	defer s.relays.mu.Unlock()
-	for _, msg := range s.relays.st.Queue[convID] {
+	for _, msg := range queueIn(s.relays.st.Queue, convID) {
 		if strings.Contains(msg.Text, itemID) && strings.Contains(msg.Text, "Inbox auto-forward fallback") {
 			return true
 		}

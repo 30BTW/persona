@@ -112,10 +112,10 @@ func TestQueuedWakeDrainKeepOrTriedDoesNotRestore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _, idle, _ := queuedIdleWakeFixture(t)
 			s.relays.mu.Lock()
-			queued := s.relays.st.Queue["conv1"][0]
+			queued := queueIn(s.relays.st.Queue, "conv1")[0]
 			if tc.tried {
 				queued.TriedAt = time.Now().Add(-time.Second)
-				s.relays.st.Queue["conv1"][0] = queued
+				queueIn(s.relays.st.Queue, "conv1")[0] = queued
 			} else {
 				queued.Text += " stale copy"
 			}
@@ -158,7 +158,7 @@ func TestQueuedWakeDrainPersistsDeferredIdleBeforeRestore(t *testing.T) {
 		if _, err := st.Setting(ctx, relayKey, &state); err != nil {
 			return false
 		}
-		return len(state.Queue["conv1"]) == 0
+		return len(queueIn(state.Queue, "conv1")) == 0
 	})
 	persisted := storedSupervisePending(t, s)
 	restoredIdle := persisted[idle.id()]

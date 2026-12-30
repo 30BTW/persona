@@ -149,34 +149,6 @@ func TestRelayLaterPostgresCRUDMigrationAndWriterLease(t *testing.T) {
 		t.Fatalf("conv2 after update = %+v, err=%v", conv2Rows, err)
 	}
 
-	// Idempotent legacy import: calling twice yields the same row ID and zero duplicates.
-	legacyItems := []RelayLaterRow{{
-		ConversationID: "conv3",
-		Tool:           "conversation_send",
-		QueuedAt:       now,
-		LegacyKey:      "legacy-digest-1",
-		Payload:        json.RawMessage(`{"from":"lead","tool":"conversation_send","text":"migrated"}`),
-	}}
-	legacySends := []RelayLaterSendRow{{
-		CarryKey:       `["conv3","once-legacy"]`,
-		ConversationID: "conv3",
-		ReservedAt:     now,
-		ExpiresAt:      now.Add(7 * 24 * time.Hour),
-		Payload:        json.RawMessage(`{"at":"2026-12-04T00:00:00Z"}`),
-	}}
-	firstImport, err := d.ImportLegacyRelayLater(ctx, legacyItems, legacySends)
-	if err != nil || len(firstImport) != 1 || firstImport[0].ID <= 0 {
-		t.Fatalf("first legacy import: %+v, err=%v", firstImport, err)
-	}
-	secondImport, err := d.ImportLegacyRelayLater(ctx, legacyItems, legacySends)
-	if err != nil || len(secondImport) != 1 || secondImport[0].ID != firstImport[0].ID {
-		t.Fatalf("second legacy import not idempotent: first=%+v second=%+v err=%v", firstImport, secondImport, err)
-	}
-	conv3Rows, err := d.RelayLaterByConversation(ctx, "conv3")
-	if err != nil || len(conv3Rows) != 1 {
-		t.Fatalf("conv3 rows after repeat import = %+v, err=%v", conv3Rows, err)
-	}
-
 	// Writer lease fencing: a superseded epoch must fail closed with ErrWriterLeaseLost.
 	leaseA, err := d.AcquireManagerWriterLease(ctx, "holder-a", 10*time.Second)
 	if err != nil || leaseA == nil {

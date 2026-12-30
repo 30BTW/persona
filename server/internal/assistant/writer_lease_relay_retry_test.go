@@ -39,9 +39,9 @@ func queueBestEffort(s *Service, to, text string) {
 	s.relays.mu.Lock()
 	defer s.relays.mu.Unlock()
 	if s.relays.st.Queue == nil {
-		s.relays.st.Queue = map[string][]relayMsg{}
+		s.relays.st.Queue = queuesIn(map[string][]relayMsg{})
 	}
-	s.relays.st.Queue[to] = append(s.relays.st.Queue[to], relayMsg{From: "src", Tool: "conversation_send", Text: text, At: time.Now().UTC()})
+	setQueueIn(&s.relays.st.Queue, to, append(queueIn(s.relays.st.Queue, to), relayMsg{From: "src", Tool: "conversation_send", Text: text, At: time.Now().UTC()}))
 	s.saveRelayBestEffortLocked()
 }
 
@@ -51,7 +51,7 @@ func storedRelayQueue(t *testing.T, st *casTestStore, to string) []relayMsg {
 	if _, err := st.Setting(context.Background(), relayKey, &stored); err != nil {
 		t.Fatal(err)
 	}
-	return stored.Queue[to]
+	return queueIn(stored.Queue, to)
 }
 
 // A best-effort relay save the lease fence refused (the manager slept past its writer lease) committed nothing. Once

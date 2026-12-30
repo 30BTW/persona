@@ -585,7 +585,7 @@ func setBg1Draining(t testing.TB, e *routeEnv, head relayMsg, extra ...relayMsg)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	failSupervisionIf(t, !e.s.relayLocked(context.Background()), "relay book did not load")
-	b.st.Queue["bg1"] = append([]relayMsg{head}, extra...)
+	setQueueIn(&b.st.Queue, "bg1", append([]relayMsg{head}, extra...))
 	markSending(b, "bg1")
 	t.Cleanup(func() { b.mu.Lock(); defer b.mu.Unlock(); b.sending.Release("bg1") })
 }
@@ -631,7 +631,7 @@ func TestBackgroundLostGoneRouteCoordination(t *testing.T) {
 					b.mu.Unlock()
 					t.Fatal("relay book did not load")
 				}
-				b.st.Queue["bg1"] = []relayMsg{head}
+				setQueueIn(&b.st.Queue, "bg1", []relayMsg{head})
 				b.mu.Unlock()
 			}
 			e.s.backgroundLost(context.Background(), "bg1", "conv1", e.s.webBase(context.Background()))
@@ -851,7 +851,7 @@ func TestBackgroundLostSameCardIDDifferentOccurrence(t *testing.T) {
 	newHead := head
 	newHead.At, newHead.CardRouted, newHead.CardCreatedAt = newAt, true, ix.CreatedAt.Add(time.Hour)
 	e.s.relays.mu.Lock()
-	e.s.relays.st.Queue["bg1"][0] = newHead
+	queueIn(e.s.relays.st.Queue, "bg1")[0] = newHead
 	e.s.relays.mu.Unlock()
 	gate.open()
 	<-done
@@ -1108,7 +1108,7 @@ func queueRelayTo(e *routeEnv, to string, msgs ...relayMsg) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_ = e.s.relayLocked(context.Background())
-	b.st.Queue[to] = append(b.st.Queue[to], msgs...)
+	setQueueIn(&b.st.Queue, to, append(queueIn(b.st.Queue, to), msgs...))
 }
 
 // quietMigrationEnv builds a bound bg1 card whose final session list omits bg1, so no async Idle drain races the

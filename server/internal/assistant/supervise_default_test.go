@@ -425,7 +425,7 @@ func TestDropMixedDigestKeepsNewerDurableSignal(t *testing.T) {
 }
 
 func relayHasSignal(state relayState, g superviseSignal) bool {
-	for _, queue := range state.Queue {
+	for _, queue := range state.Queue.Each() {
 		for _, msg := range queue {
 			signals, structured := decodeDigestSignals(msg.Signals)
 			if !structured {

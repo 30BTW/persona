@@ -267,7 +267,7 @@ func TestQueuedDigestPersistsAcrossServiceRestart(t *testing.T) {
 	var saved relayState
 	_, writeErr := database.Setting(ctx, relayKey, &saved)
 	requireSupervisionOK(t, writeErr)
-	failSupervisionIf(t, len(saved.Queue["conv1"]) != 0, "obsolete queue still on disk")
+	failSupervisionIf(t, len(queueIn(saved.Queue, "conv1")) != 0, "obsolete queue still on disk")
 }
 
 func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
@@ -275,10 +275,10 @@ func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			s, f, tasks := queuedDigestFixture(t, "Accepted example", "Actionable example")
 			s.relays.mu.Lock()
-			msg := s.relays.st.Queue["conv1"][0]
+			msg := queueIn(s.relays.st.Queue, "conv1")[0]
 			msg.TriedAt = time.Now().Add(-time.Second)
 			msg.Looks = relayLookLimit - 1
-			s.relays.st.Queue["conv1"][0] = msg
+			queueIn(s.relays.st.Queue, "conv1")[0] = msg
 			s.relays.mu.Unlock()
 			if landed {
 				f.setItems(append(f.items, proto.Item{Role: "user", Kind: proto.KindText, Text: msg.Text, TS: time.Now()})...)
@@ -291,7 +291,7 @@ func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
 			} else {
 				s.relays.mu.Lock()
 				defer s.relays.mu.Unlock()
-				q := s.relays.st.Queue["conv1"]
+				q := queueIn(s.relays.st.Queue, "conv1")
 				failSupervisionIf(t, len(q) != 1 || q[0].Looks != relayLookLimit || q[0].LookAfter.IsZero(), "want an uncertain payload after the final check, got %+v", q)
 				got := q[0]
 				got.Looks, got.LookAfter = msg.Looks, msg.LookAfter
@@ -321,7 +321,7 @@ func TestLegacyQueuedDigestDoesNotHoldRelayWhileWaitingForSupervise(t *testing.T
 	s.supervise.queued = map[string][]superviseSignal{"conv1": {legacy}}
 	s.supervise.mu.Unlock()
 	s.relays.mu.Lock()
-	s.relays.st.Queue = map[string][]relayMsg{"conv1": {{Tool: superviseTool, Text: "legacy digest"}}}
+	s.relays.st.Queue = queuesIn(map[string][]relayMsg{"conv1": {{Tool: superviseTool, Text: "legacy digest"}}})
 	s.relays.loaded = true
 	s.relays.mu.Unlock()
 
@@ -356,7 +356,7 @@ func TestLegacyQueuedDigestDoesNotHoldRelayWhileWaitingForSupervise(t *testing.T
 func TestQueuedDigestRefreshKeepsPersistedDeliveryID(t *testing.T) {
 	s, f, tasks := queuedDigestFixture(t, "Accepted example", "Actionable example")
 	s.relays.mu.Lock()
-	original := s.relays.st.Queue["conv1"][0]
+	original := queueIn(s.relays.st.Queue, "conv1")[0]
 	s.relays.mu.Unlock()
 	closeTodo(t, s, tasks[0].ID)
 	tries := relayTries(f, "conv1")
@@ -368,7 +368,7 @@ func TestQueuedDigestRefreshKeepsPersistedDeliveryID(t *testing.T) {
 	raw, err := json.Marshal(s.relays.st)
 	requireSupervisionOK(t, err)
 	requireSupervisionOK(t, json.Unmarshal(raw, &s.relays.st))
-	refreshed := s.relays.st.Queue["conv1"][0]
+	refreshed := queueIn(s.relays.st.Queue, "conv1")[0]
 	s.relays.mu.Unlock()
 	failSupervisionIf(t, refreshed.Text == original.Text || relayMsgID("conv1", refreshed) != relayMsgID("conv1", original), "refresh changed the persisted once-only delivery identity")
 	deliveryIDs := triesOf(f, tries)

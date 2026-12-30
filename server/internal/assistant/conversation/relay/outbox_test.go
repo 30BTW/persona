@@ -37,10 +37,10 @@ func (w *takeBack) Enter(entries map[string]string) bool {
 }
 
 func full() *mail {
-	return &mail{queues: map[string][]note{
+	return &mail{queues: filled(map[string][]note{
 		"a": {{id: "going", says: "x"}, {id: "doubt", says: "x", unsure: true}, {id: "waits", says: "x"}, {id: "other", says: "y"}},
 		"b": {{id: "alone", says: "x"}},
-	}, entries: map[string]string{"x": "1", "y": "2"}}
+	}), entries: map[string]string{"x": "1", "y": "2"}}
 }
 
 const (
@@ -159,6 +159,75 @@ func TestRestoreSeesTheQueues(t *testing.T) {
 	}
 }
 
+// aside is a second record that is saved with the outbox.
+type aside map[string]map[string]int
+
+func (a aside) Entries() map[string]int     { return a["book"] }
+func (a aside) SetEntries(e map[string]int) { a["book"] = e }
+
+// The queues, the entries and a second record go together: when the save fails all three are as before, whichever operation
+// it was, and nobody hears of the entries. Every revocation runs, also after one that found something.
+func TestRecordsGoTogether(t *testing.T) {
+	ctx := context.Background()
+	for name, do := range map[string]func(o Outbox[note, string]) error{
+		"Commit": func(o Outbox[note, string]) error {
+			var heard map[string]string
+			err := o.Commit(ctx, func(e map[string]string) { delete(e, "x") }, func(e map[string]string) { heard = maps.Clone(e) })
+			if (err == nil) != (heard != nil) || err == nil && len(heard) != 1 {
+				t.Errorf("Commit: %v, and the entries were published as %v", err, heard)
+			}
+			return err
+		},
+		"RegisterWithin": func(o Outbox[note, string]) error {
+			return o.RegisterWithin(ctx, func(e map[string]string) bool { delete(e, "x"); return true })
+		},
+		"Reassign": func(o Outbox[note, string]) error {
+			_, err := o.Reassign(ctx, &takeBack{words: []string{"x"}})
+			return err
+		},
+	} {
+		for _, fault := range []string{"", refused} {
+			p, book := newPost(full()), aside{"book": {"old": 1}}
+			p.fault = fault
+			err := do(WithRecord(p.outbox(), book, func(e map[string]int) { e["new"] = 2 }))
+			if (err == nil) != (fault == "") || (len(book["book"]) == 2) != (fault == "") || book["book"]["old"] != 1 {
+				t.Errorf("%s, save %q: %v, the second record is %v", name, fault, err, book["book"])
+			}
+			if fault != "" {
+				p.want(t, asFull, asFull)
+			} else if _, left := p.disk.entries["x"]; left {
+				t.Errorf("%s: %q was not saved", name, p.disk)
+			}
+		}
+	}
+	p, owed, asked := newPost(full()), false, 0
+	found := func() bool { asked++; return true }
+	p.outbox().WithdrawAll(ctx, &takeBack{words: []string{"x"}}, &owed, found, found)
+	p.outbox().WithdrawAll(ctx, &takeBack{}, &owed, func() bool { asked++; return false }, found)
+	if asked != 4 || p.saves != 2 {
+		t.Errorf("%d of 4 revocations ran, %d saves; want 2", asked, p.saves)
+	}
+	if p.outbox().WithdrawAll(ctx, &takeBack{}, &owed, func() bool { return false }); p.saves != 2 {
+		t.Error("saved though nothing was revoked")
+	}
+}
+
+// What an operation shows of the queues is the caller's own.
+func TestShownQueuesAreCopies(t *testing.T) {
+	ctx, p := context.Background(), newPost(full())
+	spoilAll := func(queues map[string][]note, _ map[string]string) {
+		for to, queue := range queues {
+			spoil(queue)
+			delete(queues, to)
+		}
+	}
+	if !p.outbox().Read(ctx, spoilAll) || !p.outbox().ReadWithin(ctx, spoilAll) ||
+		!p.outbox().Restore(ctx, func(q map[string][]note, e map[string]string) bool { spoilAll(q, e); return false }) {
+		t.Fatal("not read")
+	}
+	p.want(t, asFull, asFull)
+}
+
 // supersedes takes the place of a message that says x, unless one of the queue is still open.
 type supersedes struct{ open string }
 
@@ -189,11 +258,11 @@ func TestReplace(t *testing.T) {
 	if replace(p, "other") || p.saves != 0 {
 		t.Error("replaced one beside a message that is still open")
 	}
-	p = newPost(&mail{queues: map[string][]note{"a": {{id: "sent", says: "x", tried: true}}}})
+	p = newPost(&mail{queues: filled(map[string][]note{"a": {{id: "sent", says: "x", tried: true}}})})
 	if replace(p, "") {
 		t.Error("replaced a message that was tried")
 	}
-	p = newPost(&mail{queues: map[string][]note{"a": {{id: "sent", says: "x"}}}})
+	p = newPost(&mail{queues: filled(map[string][]note{"a": {{id: "sent", says: "x"}}})})
 	p.sending["a"] = true
 	if replace(p, "") {
 		t.Error("replaced the message being sent")
@@ -247,7 +316,7 @@ func TestRevise(t *testing.T) {
 		}
 	}
 	p := newPost(full())
-	if !p.outbox().Revise(context.Background(), "b", false, revised{id: "alone"}) || p.disk.queues["b"] != nil || !slices.Equal(p.left, []string{"b:alone"}) {
+	if !p.outbox().Revise(context.Background(), "b", false, revised{id: "alone"}) || p.disk.queues["b"].queue != nil || !slices.Equal(p.left, []string{"b:alone"}) {
 		t.Errorf("the last message gone: %q, left %v", p.disk, p.left)
 	}
 	refuses := func(name string, p *post, ctx context.Context, sender bool, r revised) {
@@ -339,7 +408,7 @@ func TestReassign(t *testing.T) {
 // arrived is never changed but for the mark that it is not to be sent again.
 func TestRapidNothingIsLostAndNothingSentIsChanged(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		p := newPost(&mail{queues: map[string][]note{}, entries: map[string]string{}})
+		p := newPost(&mail{queues: filled(map[string][]note{}), entries: map[string]string{}})
 		owned := map[string]bool{} // registered, and saved
 		next, owed := 0, false
 		ctx := context.Background()
@@ -349,7 +418,7 @@ func TestRapidNothingIsLostAndNothingSentIsChanged(t *testing.T) {
 				return true
 			}
 			for _, queue := range p.disk.queues {
-				for _, n := range queue {
+				for _, n := range queue.queue {
 					if slices.Contains(strings.Fields(n.says), word) {
 						return true
 					}
@@ -366,7 +435,7 @@ func TestRapidNothingIsLostAndNothingSentIsChanged(t *testing.T) {
 			}
 			fixed := map[string]note{}
 			for to, queue := range p.now.queues {
-				for i, n := range queue {
+				for i, n := range queue.queue {
 					if i == 0 && p.sending[to] || p.Unsure(n) {
 						fixed[to+n.id] = n
 					}
@@ -389,10 +458,10 @@ func TestRapidNothingIsLostAndNothingSentIsChanged(t *testing.T) {
 					_, _ = enqueue(p, to, n, true)
 				}
 			case "send":
-				p.sending[to] = !p.sending[to] && len(p.now.queues[to]) > 0
-				if queue := p.now.queues[to]; !p.sending[to] && len(queue) > 0 && !p.Tried(queue[0]) {
-					p.now.queues[to] = slices.Clone(queue)
-					p.now.queues[to][0].tried, p.now.queues[to][0].unsure = true, true
+				p.sending[to] = !p.sending[to] && len(p.now.queues[to].queue) > 0
+				if queue := p.now.queues[to].queue; !p.sending[to] && len(queue) > 0 && !p.Tried(queue[0]) {
+					p.now.queues[to] = Line[note]{slices.Clone(queue)}
+					p.now.queues[to].queue[0].tried, p.now.queues[to].queue[0].unsure = true, true
 				}
 				p.fault = ""
 				fixed = nil
@@ -407,13 +476,13 @@ func TestRapidNothingIsLostAndNothingSentIsChanged(t *testing.T) {
 			case "move":
 				_, _ = p.outbox().Move(ctx, to, "a", func(n note) (note, bool) { return n, to != "a" })
 			case "revise":
-				if queue := p.now.queues[to]; len(queue) > 0 && !p.Tried(queue[0]) {
+				if queue := p.now.queues[to].queue; len(queue) > 0 && !p.Tried(queue[0]) {
 					p.outbox().Revise(ctx, to, false, revised{id: queue[0].id, keep: queue[0].says})
 				}
 			}
 			p.fault = ""
 			for to, queue := range p.now.queues {
-				for _, n := range queue {
+				for _, n := range queue.queue {
 					was, ok := fixed[to+n.id]
 					if n.struck = was.struck; ok && n != was {
 						t.Fatalf("%+v became %+v", was, n)

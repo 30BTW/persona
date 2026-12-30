@@ -25,10 +25,10 @@ type Leaving[M, S any] interface {
 
 // Shelf is one receiver's queue, and how the state is stored when a message leaves it.
 type Shelf[M, S any] interface {
-	// Queue is the queue in memory, QueueIn the one in st.
-	Queue() []M
-	QueueIn(st S) []M
-	SetQueueIn(st S, queue []M)
+	// Lines are the queues in memory, LinesIn those in st.
+	Lines() *Lines[M]
+	To() string
+	LinesIn(st S) *Lines[M]
 	// Retire saves change, which reports whether it changed anything. whole runs first when the state is saved as one. When
 	// the save fails the state is as before, and read again before its next use.
 	Retire(change func(st S) bool, whole func()) (changed bool, err error)
@@ -41,7 +41,7 @@ type Shelf[M, S any] interface {
 // what was remembered of its tries. requeued: it was taken out, but the queue as saved holds it again. The caller holds the lock.
 func Retire[M comparable, S any](to string, sent M, shelf Shelf[M, S], from Leaving[M, S], tries *Attempts[M], sending *Occupancy) (left, requeued bool, err error) {
 	taken, err := shelf.Retire(func(st S) bool {
-		queue := shelf.QueueIn(st)
+		queue := shelf.LinesIn(st).of(to)
 		if len(queue) == 0 {
 			return false
 		}
@@ -51,14 +51,14 @@ func Retire[M comparable, S any](to string, sent M, shelf Shelf[M, S], from Leav
 		}
 		from.Settle(st, rest)
 		queue = slices.Clone(queue[1:])
-		shelf.SetQueueIn(st, queue)
-		from.Left(st, queue)
+		shelf.LinesIn(st).put(to, queue)
+		from.Left(st, slices.Clone(queue))
 		return true
 	}, func() { sending.Release(to) })
 	if err != nil || !taken {
 		return false, false, err
 	}
-	id, queue := from.ID(sent), shelf.Queue()
+	id, queue := from.ID(sent), queueOf(shelf)
 	if hasID(queue, id, from.ID) {
 		return false, true, nil
 	}
@@ -80,7 +80,7 @@ func Note[M any](queue []M, was, now M, same func(a, b M) bool) bool {
 // this process also when the save fails, which is saved later.
 func (d Delivery[M, S]) Take(ctx context.Context, to string, pick func(M) bool) []M {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock()
 	before, taken, next := d.pick(ctx, to, false, pick)
 	if len(taken) > 0 {
 		install(d.queues, before, to, next)
@@ -93,14 +93,14 @@ func (d Delivery[M, S]) Take(ctx context.Context, to string, pick func(M) bool) 
 // goes while the head is being sent: together they would overtake it.
 func (d Delivery[M, S]) TakeSaved(ctx context.Context, to string, pick func(M) bool) []M {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock()
 	before, taken, next := d.pick(ctx, to, true, pick)
 	if len(taken) == 0 {
 		return nil
 	}
 	install(d.queues, before, to, next)
 	if d.queues.Save() != nil {
-		d.queues.SetAll(before)
+		setAll(d.queues, before)
 		return nil
 	}
 	return taken
@@ -115,10 +115,10 @@ func (d Delivery[M, S]) Look(ctx context.Context, to string, pick func(M) bool) 
 }
 
 func (d Delivery[M, S]) pick(ctx context.Context, to string, together bool, pick func(M) bool) (queues map[string][]M, taken, kept []M) {
-	if !d.queues.Load(ctx) {
+	if !d.load(ctx) {
 		return nil, nil, nil
 	}
-	queues = d.queues.All()
+	queues = all(d.queues)
 	sending := d.queues.Sending(to)
 	if sending && together {
 		return queues, nil, nil
@@ -136,7 +136,7 @@ func (d Delivery[M, S]) pick(ctx context.Context, to string, together bool, pick
 func install[M any](to Queues[M], queues map[string][]M, receiver string, queue []M) {
 	next := maps.Clone(queues)
 	Put(&next, receiver, queue)
-	to.SetAll(next)
+	setAll(to, next)
 }
 
 // PutBack puts messages that Take took, and nobody told, behind to's queue, and reports whether it added any: not one that
@@ -144,7 +144,7 @@ func install[M any](to Queues[M], queues map[string][]M, receiver string, queue 
 func (d Delivery[M, S]) PutBack(ctx context.Context, to string, msgs []M, same func(a, b M) bool) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.queues.Load(ctx) {
+	if !d.load(ctx) {
 		return false
 	}
 	added := appendNew(d.queues, to, msgs, same)
@@ -155,7 +155,7 @@ func (d Delivery[M, S]) PutBack(ctx context.Context, to string, msgs []M, same f
 }
 
 func appendNew[M any](queues Queues[M], to string, msgs []M, same func(a, b M) bool) (added bool) {
-	next := maps.Clone(queues.All())
+	next := maps.Clone(all(queues))
 	queue := slices.Clip(next[to])
 	for _, msg := range msgs {
 		if !slices.ContainsFunc(queue, func(m M) bool { return same(m, msg) }) {
@@ -164,7 +164,7 @@ func appendNew[M any](queues Queues[M], to string, msgs []M, same func(a, b M) b
 	}
 	if added {
 		Put(&next, to, queue)
-		queues.SetAll(next)
+		setAll(queues, next)
 	}
 	return added
 }
@@ -172,8 +172,8 @@ func appendNew[M any](queues Queues[M], to string, msgs []M, same func(a, b M) b
 // sift goes through every queue that is not held and takes out the messages stays does not keep. One that waits for another
 // receiver now is returned under that receiver. changed: something was taken out.
 func sift[M any](queues Queues[M], stays func(to string, msg M) (other string, ok bool)) (moved map[string][]M, changed bool) {
-	next := maps.Clone(queues.All())
-	for to, queue := range queues.All() {
+	next := maps.Clone(all(queues))
+	for to, queue := range all(queues) {
 		if queues.Held(to) {
 			continue
 		}
@@ -193,7 +193,7 @@ func sift[M any](queues Queues[M], stays func(to string, msg M) (other string, o
 		}
 	}
 	if changed {
-		queues.SetAll(next)
+		setAll(queues, next)
 	}
 	return moved, changed
 }

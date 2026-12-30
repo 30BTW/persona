@@ -381,8 +381,8 @@ func TestDigestRetriesAdvanceIdleRelaysAcrossTurns(t *testing.T) {
 			// All three have already waited: newly generated automatic traffic
 			// must not consume the idle boundaries ahead of the original batch.
 			s.relays.mu.Lock()
-			for i := range s.relays.st.Queue["conv1"] {
-				s.relays.st.Queue["conv1"][i].QueuedAt = time.Now().Add(-6 * time.Minute)
+			for i := range queueIn(s.relays.st.Queue, "conv1") {
+				queueIn(s.relays.st.Queue, "conv1")[i].QueuedAt = time.Now().Add(-6 * time.Minute)
 			}
 			s.relays.mu.Unlock()
 			countOriginal := func() int {

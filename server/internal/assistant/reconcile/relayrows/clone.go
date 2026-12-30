@@ -35,6 +35,7 @@ var (
 	layoutCache    sync.Map // reflect.Type -> *typeLayout
 	cloneMetaCache sync.Map // reflect.Type -> cloneMeta
 	timeType       = reflect.TypeFor[time.Time]()
+	clonerType     = reflect.TypeFor[cloner]()
 )
 
 func layoutOf(t reflect.Type) *typeLayout {
@@ -89,9 +90,17 @@ func cloneMetaOf(t reflect.Type) cloneMeta {
 	return actual.(cloneMeta)
 }
 
+// cloner is a value whose content nobody else can reach. deep copies any value.
+type cloner interface{ CloneWith(deep func(any) any) any }
+
+func deepClone(in any) any { return deepCloneValue(reflect.ValueOf(in)).Interface() }
+
 func computeCloneMeta(t reflect.Type, seen map[reflect.Type]bool) cloneMeta {
 	if t == timeType {
 		return cloneMeta{}
+	}
+	if t.Implements(clonerType) {
+		return cloneMeta{hasRef: true}
 	}
 	if seen[t] {
 		return cloneMeta{hasRef: true}
@@ -142,6 +151,9 @@ func deepCloneValue(v reflect.Value) reflect.Value {
 	}
 	if meta.jsonFallback {
 		return cloneValueViaJSON(v)
+	}
+	if t.Implements(clonerType) {
+		return reflect.ValueOf(v.Interface().(cloner).CloneWith(deepClone))
 	}
 	switch t.Kind() {
 	case reflect.Pointer:

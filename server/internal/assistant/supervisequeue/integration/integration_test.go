@@ -355,24 +355,6 @@ func (s *backlogLaterStore) DeleteRelayLaterItems(_ context.Context, deleteItemI
 	return nil
 }
 
-func (s *backlogLaterStore) ImportLegacyRelayLater(_ context.Context, items []db.RelayLaterRow, sends []db.RelayLaterSendRow) ([]db.RelayLaterRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]db.RelayLaterRow, 0, len(items))
-	for _, row := range items {
-		s.nextLaterID++
-		row.ID = s.nextLaterID
-		row.Payload = slices.Clone(row.Payload)
-		s.laterItems[row.ID] = row
-		out = append(out, row)
-	}
-	for _, row := range sends {
-		row.Payload = slices.Clone(row.Payload)
-		s.laterSends[row.CarryKey] = row
-	}
-	return out, nil
-}
-
 var _ keptwatch.LaterStore = (*backlogLaterStore)(nil)
 
 type recordedSend struct {

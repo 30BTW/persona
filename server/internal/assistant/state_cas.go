@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -28,7 +29,9 @@ func cloneRelayState(in relayState) relayState {
 }
 
 func normalizeRelayStateMaps(rs *relayState) {
-	writerlease.EnsureMap(&rs.Queue)
+	if rs.Queue == nil {
+		rs.Queue = relay.Lines[relayMsg]{}
+	}
 	writerlease.EnsureMap(&rs.Hops)
 	writerlease.EnsureMap(&rs.Spawned)
 	writerlease.EnsureMap(&rs.LegacyBackground)
@@ -43,22 +46,18 @@ func isRelayHeadPinned(m relayMsg) bool {
 	return !m.TriedAt.IsZero() || !m.DoubtedAt.IsZero() || m.Withdrawn
 }
 
-// mergeRelayQueueSlice replays per-message additions, updates, and removals from (base -> target) onto fresh.
-// targetHeadDraining preserves the selected in-flight head even before its first attempt timestamp is persisted.
-func mergeRelayQueueSlice(conv string, base, target, fresh []relayMsg, targetHeadDraining, prioritized bool) []relayMsg {
-	keyOf := func(m relayMsg) string {
-		if id := relayMsgID(conv, m); id != "" {
-			return id
-		}
-		return string(marshalCanonicalJSON(m))
-	}
-	return supervisequeue.MergeQueueSlice(base, target, fresh, keyOf, sameRelayValue, sameRelayHeadContent, isRelayHeadPinned, targetHeadDraining, relayQueueTier, prioritized)
+// relayMerging tells the changes of two writers to the queued messages apart (relay.Merging).
+type relayMerging struct{}
+
+func (relayMerging) Key(conv string, m relayMsg) string {
+	return cmp.Or(relayMsgID(conv, m), string(marshalCanonicalJSON(m)))
 }
-func mergeRelayQueueMapDelta(base, target, fresh map[string][]relayMsg, draining map[string]bool, prioritized bool) map[string][]relayMsg {
-	return supervisequeue.MergeQueueMapDelta(base, target, fresh, relayrows.CloneState[[]relayMsg], func(a, b []relayMsg) bool { return settingJSONEqual(a, b) }, func(id string, a, b, c []relayMsg) []relayMsg {
-		return mergeRelayQueueSlice(id, a, b, c, draining[id], prioritized)
-	})
-}
+func (relayMerging) Clone(q []relayMsg) []relayMsg { return relayrows.CloneState(q) }
+func (relayMerging) Equal(a, b relayMsg) bool      { return sameRelayValue(a, b) }
+func (relayMerging) EqualAll(a, b []relayMsg) bool { return settingJSONEqual(a, b) }
+func (relayMerging) Same(a, b relayMsg) bool       { return sameRelayHeadContent(a, b) }
+func (relayMerging) Tried(m relayMsg) bool         { return isRelayHeadPinned(m) }
+func (relayMerging) Tier(m relayMsg) int           { return relayQueueTier(m) }
 func mergeFanoutDelta(base, target, fresh map[string]map[string]time.Time) map[string]map[string]time.Time {
 	return reconcile.MergeFanoutDelta(base, target, fresh, func(a, b time.Time) bool { return a.Equal(b) })
 }
@@ -69,13 +68,13 @@ func mergeRelayStateDelta(base, target, fresh relayState, draining map[string]bo
 	out := relayState{
 		DeploymentFailures:  mergeMapDelta(base.DeploymentFailures, target.DeploymentFailures, fresh.DeploymentFailures),
 		CardWakes:           mergeMapDelta(base.CardWakes, target.CardWakes, fresh.CardWakes),
-		Queue:               mergeRelayQueueMapDelta(base.Queue, target.Queue, fresh.Queue, draining, true),
+		Queue:               relay.MergeLines(base.Queue, target.Queue, fresh.Queue, relayMerging{}, draining),
 		Hops:                mergeMapDelta(base.Hops, target.Hops, fresh.Hops),
 		SupervisePending:    mergeMapDelta(base.SupervisePending, target.SupervisePending, fresh.SupervisePending),
 		LegacyBackground:    mergeMapDelta(base.LegacyBackground, target.LegacyBackground, fresh.LegacyBackground),
 		Spawned:             mergeMapDelta(base.Spawned, target.Spawned, fresh.Spawned),
 		Spoke:               mergeMapDelta(base.Spoke, target.Spoke, fresh.Spoke),
-		Later:               mergeRelayQueueMapDelta(base.Later, target.Later, fresh.Later, nil, false),
+		Later:               relay.MergeQuiet(base.Later, target.Later, fresh.Later, relayMerging{}),
 		LaterSends:          mergeMapDelta(base.LaterSends, target.LaterSends, fresh.LaterSends),
 		Handed:              mergeMapDelta(base.Handed, target.Handed, fresh.Handed),
 		Fanout:              mergeFanoutDelta(base.Fanout, target.Fanout, fresh.Fanout),
@@ -160,12 +159,6 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 		normalizeRelayStateMaps(&fresh)
 		fresh = relayrows.KeepInFlight(&b.rows, fresh, b.st, b.mergeDelta)
 		if ls != nil {
-			if len(fresh.Later) > 0 || len(fresh.LaterSends) > 0 {
-				var err error
-				if savedLater, savedLaterSends, err = importLegacyRelayLater(ctx, s, ls, fresh.Later, fresh.LaterSends, savedLater, savedLaterSends); err != nil {
-					return relayState{}, err
-				}
-			}
 			fresh.Later, fresh.LaterSends = nil, nil
 		}
 		next := onConflict(fresh)
@@ -246,13 +239,12 @@ type relayStock struct {
 	bound      *db.ManagerWriterLease
 }
 
-func (r *relayStock) QueueIn(st *relayState) []relayMsg           { return st.Queue[r.to] }
-func (r *relayStock) SetQueueIn(st *relayState, queue []relayMsg) { relay.Put(&st.Queue, r.to, queue) }
+func (r *relayStock) LinesIn(st *relayState) *relay.Lines[relayMsg] { return &st.Queue }
 
 func (r *relayStock) paced(change func(*relayState)) func(*relayState) {
 	return func(st *relayState) {
 		b := &r.s.relays
-		supervisequeue.Left(b.holdsLocked(st), r.to, st.Queue[r.to], b.sentByLocked(r.to), false) // however the earlier ones left
+		supervisequeue.Left(b.holdsLocked(st), r.to, st.Queue.Of(r.to), b.sentByLocked(r.to), false) // however the earlier ones left
 		change(st)
 	}
 }

@@ -91,14 +91,14 @@ func TestAgyUnlinkedRelayUsesFinalRecipientAndCurrentInventory(t *testing.T) {
 				t.Fatalf("queue depth %d", n)
 			}
 			s.relays.mu.Lock()
-			head := s.relays.st.Queue["conv1"][0]
+			head := queueIn(s.relays.st.Queue, "conv1")[0]
 			s.relays.mu.Unlock()
 			_, stale, keep := s.recheckQueuedDigest(ctx, "conv1", head)
 			if !stale || keep {
 				t.Fatal("the queued signal did not move away from its previous recipient")
 			}
 			s.relays.mu.Lock()
-			moved := s.relays.st.Queue["health-lead"]
+			moved := queueIn(s.relays.st.Queue, "health-lead")
 			s.relays.mu.Unlock()
 			if len(moved) != 1 || strings.Contains(moved[0].Text+moved[0].Signals, candidate.SessionID) {
 				t.Fatalf("unexpected retargeted queue: %+v", moved)

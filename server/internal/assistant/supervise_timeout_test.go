@@ -42,10 +42,10 @@ func ageQueuedSideDigest(t *testing.T, s *Service, age time.Duration) {
 	t.Helper()
 	s.relays.mu.Lock()
 	defer s.relays.mu.Unlock()
-	q := s.relays.st.Queue["conv2"]
+	q := queueIn(s.relays.st.Queue, "conv2")
 	failSupervisionIf(t, len(q) != 1, "side queue has %d messages", len(q))
 	q[0].QueuedAt = time.Now().Add(-age).UTC()
-	s.relays.st.Queue["conv2"] = q
+	setQueueIn(&s.relays.st.Queue, "conv2", q)
 	requireSupervisionOK(t, s.saveRelayLocked())
 }
 
@@ -118,14 +118,14 @@ func TestSupervisorTimeoutLeavesUnresolvedDeliveries(t *testing.T) {
 			s, f, _ := queuedSideOrphan(t)
 			ageQueuedSideDigest(t, s, 31*time.Minute)
 			s.relays.mu.Lock()
-			tc.mutate(&s.relays.st.Queue["conv2"][0])
-			before, err := s.relays.st.Queue["conv2"][0], s.saveRelayLocked()
+			tc.mutate(&queueIn(s.relays.st.Queue, "conv2")[0])
+			before, err := queueIn(s.relays.st.Queue, "conv2")[0], s.saveRelayLocked()
 			s.relays.mu.Unlock()
 			requireSupervisionOK(t, err)
 			f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 			s.drainHeldRelays(context.Background(), time.Now())
 			s.relays.mu.Lock()
-			queue := s.relays.st.Queue["conv2"]
+			queue := queueIn(s.relays.st.Queue, "conv2")
 			unchanged := len(queue) == 1 && queue[0] == before
 			s.relays.mu.Unlock()
 			failSupervisionIf(t, !unchanged || s.queuedFor("conv1") != 0 || len(f.notices()) != 0, "unresolved delivery rerouted")
@@ -139,8 +139,8 @@ func TestSupervisorTimeoutMovesOnlyAgedStructuredMessage(t *testing.T) {
 	fresh := []superviseSignal{{Todo: onlyTodo(s).ID, Kind: sigInterrupted, Key: "fresh", Detail: "fresh interruption", At: time.Now()}}
 	requireSupervisionOK(t, supervisionEditError(s.queueRelayDurable("conv2", relayMsg{From: "supervise", Tool: superviseTool, Text: "fresh", Signals: encodeDigestSignals(fresh), At: time.Now()})))
 	s.relays.mu.Lock()
-	prefix := relayMsg{From: "owner", Tool: askAnswerTool, Text: "keep this answer", At: time.Now().UTC().Round(0), QueuedAt: time.Now().UTC().Round(0), Owner: true}
-	s.relays.st.Queue["conv2"] = append([]relayMsg{prefix}, s.relays.st.Queue["conv2"]...)
+	prefix := relayMsg{From: "owner", Tool: askAnswerTool, Text: "keep this answer", At: time.Now().UTC().Round(0), QueuedAt: time.Now().UTC().Round(0), Owner: true} // as stored: UTC with no monotonic reading, as JSON decodes it
+	setQueueIn(&s.relays.st.Queue, "conv2", append([]relayMsg{prefix}, queueIn(s.relays.st.Queue, "conv2")...))
 	err := s.saveRelayLocked()
 	s.relays.mu.Unlock()
 	requireSupervisionOK(t, err)
@@ -150,7 +150,7 @@ func TestSupervisorTimeoutMovesOnlyAgedStructuredMessage(t *testing.T) {
 		drainQueuedDigest(t, s, f)
 	}
 	s.relays.mu.Lock()
-	side := append([]relayMsg(nil), s.relays.st.Queue["conv2"]...)
+	side := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv2")...)
 	s.relays.mu.Unlock()
 	failSupervisionIf(t, len(side) != 2 || side[0] != prefix || side[1].Text != "fresh", "unrelated queue entries changed: %+v", side)
 	got := strings.Join(f.notices(), "\n")
@@ -161,7 +161,7 @@ func TestSupervisorTimeoutLeavesInformationalSignalsWithSupervisor(t *testing.T)
 	s, f, todo := queuedSideOrphan(t)
 	ageQueuedSideDigest(t, s, 31*time.Minute)
 	s.relays.mu.Lock()
-	msg := &s.relays.st.Queue["conv2"][0]
+	msg := &queueIn(s.relays.st.Queue, "conv2")[0]
 	signals, _ := decodeDigestSignals(msg.Signals)
 	msg.Signals = encodeDigestSignals(append(signals, superviseSignal{Todo: todo.ID, Kind: sigReport, Key: "progress", Report: upReportProgress, Detail: "informational progress", At: time.Now()}))
 	err := s.saveRelayLocked()
@@ -174,7 +174,7 @@ func TestSupervisorTimeoutLeavesInformationalSignalsWithSupervisor(t *testing.T)
 	}
 	failSupervisionIf(t, s.queuedFor("conv2") != 1, "informational signal left supervisor")
 	s.relays.mu.Lock()
-	kept, _ := decodeDigestSignals(s.relays.st.Queue["conv2"][0].Signals)
+	kept, _ := decodeDigestSignals(queueIn(s.relays.st.Queue, "conv2")[0].Signals)
 	s.relays.mu.Unlock()
 	got := strings.Join(f.notices(), "\n")
 	failSupervisionIf(t, len(kept) != 1 || kept[0].Kind != sigReport || kept[0].Report != upReportProgress || !strings.Contains(got, "signal=decide") || strings.Contains(got, "informational progress"), "remaining=%+v got=%q", kept, got)
@@ -194,8 +194,8 @@ func TestSupervisorTimeoutEscalationSurvivesRestartExactlyOnce(t *testing.T) {
 	failSupervisionIf(t, s.queuedFor("conv2") != 0 || s.queuedFor("conv1") != 1 || len(f.notices()) != 0, "move was not held for restart")
 	var saved relayState
 	requireSupervisionOK(t, supervisionEditError(database.Setting(ctx, relayKey, &saved)))
-	failSupervisionIf(t, len(saved.Queue["conv2"]) != 0 || len(saved.Queue["conv1"]) != 1, "durable queues after move: %+v", saved.Queue)
-	signals, structured := decodeDigestSignals(saved.Queue["conv1"][0].Signals)
+	failSupervisionIf(t, len(queueIn(saved.Queue, "conv2")) != 0 || len(queueIn(saved.Queue, "conv1")) != 1, "durable queues after move: %+v", saved.Queue)
+	signals, structured := decodeDigestSignals(queueIn(saved.Queue, "conv1")[0].Signals)
 	failSupervisionIf(t, !structured || len(signals) != 1 || signals[0].Kind != sigDecide || !signals[0].Unreachable || signals[0].Recipient != "conv2", "persisted escalation = %+v", signals)
 	again, hub := newQuietServiceOn(t, database)
 	again.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
@@ -205,7 +205,7 @@ func TestSupervisorTimeoutEscalationSurvivesRestartExactlyOnce(t *testing.T) {
 	failSupervisionIf(t, again.queuedFor("conv2") != 0 || again.queuedFor("conv1") != 0, "delivered escalation remains queued")
 	saved = relayState{} // an omitted empty queue must not leave the previous decode's map in this struct
 	requireSupervisionOK(t, supervisionEditError(database.Setting(ctx, relayKey, &saved)))
-	failSupervisionIf(t, len(saved.Queue["conv2"]) != 0 || len(saved.Queue["conv1"]) != 0, "delivered escalation persisted: %+v", saved.Queue)
+	failSupervisionIf(t, len(queueIn(saved.Queue, "conv2")) != 0 || len(queueIn(saved.Queue, "conv1")) != 0, "delivered escalation persisted: %+v", saved.Queue)
 }
 
 func TestSupervisorTimeoutKeepsSourceWhenCheckpointFails(t *testing.T) {
@@ -241,7 +241,7 @@ func TestUsageLimitHeldEscalationPrivacyAndFailedStart(t *testing.T) {
 			privateSpace(s, "priv-dir")
 			now, sigKind, sigKey, reset := time.Now(), sigOrphaned, "worker-gone", time.Now().Add(2*time.Hour)
 			s.relays.mu.Lock()
-			msg := &s.relays.st.Queue["conv2"][0]
+			msg := &queueIn(s.relays.st.Queue, "conv2")[0]
 			sigs, _ := decodeDigestSignals(msg.Signals)
 			if tc.failStart {
 				sigKind, sigKey, sigs = sigFailed, "secret-start-boom", []superviseSignal{{Todo: todo.ID, Kind: sigFailed, Key: "secret-start-boom", Detail: "secret-start-boom", To: "conv2", At: now}}
@@ -264,7 +264,7 @@ func TestUsageLimitHeldEscalationPrivacyAndFailedStart(t *testing.T) {
 			}
 			s.drainHeldRelays(context.Background(), now)
 			s.relays.mu.Lock()
-			esc, kept := append([]relayMsg(nil), s.relays.st.Queue["conv1"]...), append([]relayMsg(nil), s.relays.st.Queue["conv2"]...)
+			esc, kept := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv1")...), append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv2")...)
 			s.relays.mu.Unlock()
 			if tc.noTodo || tc.freshDec {
 				failSupervisionIf(t, len(esc) != 0 || len(kept) != 1, "should stay queued: esc=%d kept=%d", len(esc), len(kept))

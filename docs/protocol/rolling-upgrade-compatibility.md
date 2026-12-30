@@ -1424,12 +1424,13 @@ main chat. The success reply carries an optional `still_running` (`TodoStillRunn
 
 ## Dedicated relay-later tables (`assistant_relay_later`, `assistant_relay_later_sends`, #22979)
 
-Quiet relay queues (`Later`) and carry reservations (`LaterSends`) move out of the monolithic `settings` row (`assistant.relay`) into two additive manager tables (`assistant_relay_later` and `assistant_relay_later_sends`). The migration is expand-only and requires no client or wire change.
+Quiet relay queues (`Later`) and carry reservations (`LaterSends`) move out of the monolithic `settings` row (`assistant.relay`) into two additive manager tables (`assistant_relay_later` and `assistant_relay_later_sends`). It required no client or wire change.
 
 | Pair | Behavior |
 | --- | --- |
-| New manager upgrading an existing database | On first relay state load, any unconsumed `later` and `later_sends` entries still present in `settings['assistant.relay']` are imported idempotently (`ON CONFLICT DO NOTHING`) into the new tables before those legacy keys are cleared from `settings['assistant.relay']`. Empty or already-migrated databases perform no migration writes. |
-| Older manager reading a database after upgrade | `settings['assistant.relay']` remains a valid JSON object without `later` or `later_sends`; if an older manager briefly runs and writes new legacy entries back into `settings['assistant.relay']`, the next start of a newer manager re-imports them without loss. |
+| New manager, database last used by v0.10.1 or newer | Quiet messages are read from the two tables. What the setting itself still has under `later` or `later_sends` is not read, and is gone after the next save of the setting. |
+| New manager, database last used by a build from before the tables | The import of quiet messages from the setting is gone. No numbered release from before v0.10.1 had quiet messages; a development or preview build could have them only in the setting, for 7 days at most. Start any release from v0.10.1 on once before this one to keep them. |
+| Older manager from v0.10.1 on, reading a database after upgrade | It uses the same two tables. Their columns are unchanged. `legacy_key`, by which the import knew what it had written, is only not filled any more. |
 
 ## Conversation tray (`assistant_tray`, #25810)
 

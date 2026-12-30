@@ -21,7 +21,6 @@ type RelayLaterRow struct {
 	QueuedAt       time.Time
 	LookBy         time.Time
 	LookByTold     bool
-	LegacyKey      string
 	Payload        json.RawMessage
 }
 
@@ -37,7 +36,7 @@ type RelayLaterSendRow struct {
 }
 
 const (
-	relayLaterColumns     = `id, conversation_id, tool, once_id, deferred_wake, queued_at, look_by, look_by_told, COALESCE(legacy_key, ''), payload`
+	relayLaterColumns     = `id, conversation_id, tool, once_id, deferred_wake, queued_at, look_by, look_by_told, payload`
 	relayLaterSendColumns = `carry_key, conversation_id, owner_scoped, reserved_at, expires_at, payload`
 )
 
@@ -84,7 +83,7 @@ func scanRelayLaterRow(row pgx.Row) (RelayLaterRow, error) {
 	var r RelayLaterRow
 	var lookBy *time.Time
 	err := row.Scan(&r.ID, &r.ConversationID, &r.Tool, &r.OnceID, &r.DeferredWake,
-		&r.QueuedAt, &lookBy, &r.LookByTold, &r.LegacyKey, &r.Payload)
+		&r.QueuedAt, &lookBy, &r.LookByTold, &r.Payload)
 	if err != nil {
 		return RelayLaterRow{}, err
 	}
@@ -329,62 +328,4 @@ func (d *DB) DeleteRelayLaterItems(ctx context.Context, deleteItemIDs []int64, d
 		}
 		return nil
 	})
-}
-
-// ImportLegacyRelayLater idempotently imports legacy quiet relays and carry reservations from settings['assistant.relay']
-// into the dedicated tables, returning the imported rows with their assigned IDs. Repeating the call after a crash before
-// settings cleanup inserts no duplicates.
-func (d *DB) ImportLegacyRelayLater(ctx context.Context, items []RelayLaterRow, sends []RelayLaterSendRow) ([]RelayLaterRow, error) {
-	if len(items) == 0 && len(sends) == 0 {
-		return nil, nil
-	}
-	for _, r := range items {
-		if err := validateRelayLaterRow(r); err != nil {
-			return nil, err
-		}
-	}
-	for _, r := range sends {
-		if err := validateRelayLaterSendRow(r); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]RelayLaterRow, 0, len(items))
-	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := d.checkRelayLaterLeaseTx(ctx, tx); err != nil {
-			return err
-		}
-		for _, r := range items {
-			var id int64
-			err := tx.QueryRow(ctx, `INSERT INTO assistant_relay_later
-				(conversation_id, tool, once_id, deferred_wake, queued_at, look_by, look_by_told, legacy_key, payload)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
-				ON CONFLICT (legacy_key) WHERE legacy_key IS NOT NULL DO NOTHING
-				RETURNING id`,
-				r.ConversationID, r.Tool, r.OnceID, r.DeferredWake,
-				r.QueuedAt.UTC(), nullableTime(r.LookBy), r.LookByTold, nullableString(r.LegacyKey), r.Payload).Scan(&id)
-			if errors.Is(err, pgx.ErrNoRows) && r.LegacyKey != "" {
-				err = tx.QueryRow(ctx, `SELECT id FROM assistant_relay_later WHERE legacy_key = $1`, r.LegacyKey).Scan(&id)
-			}
-			if err != nil {
-				return err
-			}
-			r.ID = id
-			out = append(out, r)
-		}
-		for _, r := range sends {
-			if _, err := tx.Exec(ctx, `INSERT INTO assistant_relay_later_sends
-				(carry_key, conversation_id, owner_scoped, reserved_at, expires_at, payload)
-				VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-				ON CONFLICT (carry_key) DO NOTHING`,
-				r.CarryKey, r.ConversationID, r.OwnerScoped,
-				r.ReservedAt.UTC(), r.ExpiresAt.UTC(), r.Payload); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }

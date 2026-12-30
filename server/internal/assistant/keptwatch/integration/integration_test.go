@@ -30,17 +30,15 @@ type instrumentedLaterStore struct {
 	settings map[string][]byte
 	revs     map[string]int64
 
-	nextID   int64
-	items    map[int64]db.RelayLaterRow
-	byLegacy map[string]int64
-	sends    map[string]db.RelayLaterSendRow
+	nextID int64
+	items  map[int64]db.RelayLaterRow
+	sends  map[string]db.RelayLaterSendRow
 
 	failSettingKey map[string]error
 	failLoadLater  error
 	failAppend     error
 	failPutSend    error
 	failSettle     error
-	failImport     error
 	beforeCompare  func(s *instrumentedLaterStore, key string, expectedRev int64)
 
 	relaySettingWrites int
@@ -52,7 +50,6 @@ type instrumentedLaterStore struct {
 	putSendLastBytes   int
 	settleCalls        int
 	settleTouched      []string
-	importCalls        int
 }
 
 func newInstrumentedLaterStore() *instrumentedLaterStore {
@@ -60,7 +57,6 @@ func newInstrumentedLaterStore() *instrumentedLaterStore {
 		settings:       map[string][]byte{},
 		revs:           map[string]int64{},
 		items:          map[int64]db.RelayLaterRow{},
-		byLegacy:       map[string]int64{},
 		sends:          map[string]db.RelayLaterSendRow{},
 		failSettingKey: map[string]error{},
 	}
@@ -207,9 +203,6 @@ func (s *instrumentedLaterStore) AppendRelayLater(_ context.Context, row db.Rela
 	for _, id := range evictIDs {
 		if cur, ok := s.items[id]; ok && cur.ConversationID == row.ConversationID {
 			delete(s.items, id)
-			if cur.LegacyKey != "" {
-				delete(s.byLegacy, cur.LegacyKey)
-			}
 		}
 	}
 	s.nextID++
@@ -244,9 +237,6 @@ func (s *instrumentedLaterStore) SettleRelayLater(_ context.Context, conversatio
 	for _, id := range deleteItemIDs {
 		if cur, ok := s.items[id]; ok && cur.ConversationID == conversationID {
 			delete(s.items, id)
-			if cur.LegacyKey != "" {
-				delete(s.byLegacy, cur.LegacyKey)
-			}
 		}
 	}
 	if dropCarryKey != "" {
@@ -276,52 +266,12 @@ func (s *instrumentedLaterStore) DeleteRelayLaterItems(_ context.Context, delete
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range deleteItemIDs {
-		if cur, ok := s.items[id]; ok {
-			delete(s.items, id)
-			if cur.LegacyKey != "" {
-				delete(s.byLegacy, cur.LegacyKey)
-			}
-		}
+		delete(s.items, id)
 	}
 	for _, key := range dropCarryKeys {
 		delete(s.sends, key)
 	}
 	return nil
-}
-
-func (s *instrumentedLaterStore) ImportLegacyRelayLater(_ context.Context, items []db.RelayLaterRow, sends []db.RelayLaterSendRow) ([]db.RelayLaterRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.failImport != nil {
-		return nil, s.failImport
-	}
-	out := make([]db.RelayLaterRow, 0, len(items))
-	for _, r := range items {
-		if r.LegacyKey != "" {
-			if id, ok := s.byLegacy[r.LegacyKey]; ok {
-				r.ID = id
-				out = append(out, r)
-				continue
-			}
-		}
-		s.nextID++
-		r.ID = s.nextID
-		r.Payload = slices.Clone(r.Payload)
-		s.items[r.ID] = r
-		if r.LegacyKey != "" {
-			s.byLegacy[r.LegacyKey] = r.ID
-		}
-		out = append(out, r)
-	}
-	for _, sr := range sends {
-		if _, exists := s.sends[sr.CarryKey]; exists {
-			continue
-		}
-		sr.Payload = slices.Clone(sr.Payload)
-		s.sends[sr.CarryKey] = sr
-	}
-	s.importCalls++
-	return out, nil
 }
 
 func (s *instrumentedLaterStore) seedRawSetting(key string, raw []byte) {
@@ -453,52 +403,48 @@ func postQuiet(svc *assistant.Service, id, body string) *httptest.ResponseRecord
 	return postQuietAs(svc, id, "", body)
 }
 
-func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T) {
+func TestServiceRelayLaterWriteAmplification(t *testing.T) {
 	ctx := context.Background()
 	st := newInstrumentedLaterStore()
 	now := time.Now().UTC()
 
-	// Seed a realistic ~1.5 MB legacy settings['assistant.relay'] JSON row containing:
-	// - 1 active unrelated queue entry (must remain intact in settings['assistant.relay'])
-	// - 10 conversations in legacy `later`
-	// - 400 manager once_id carry reservations in legacy `later_sends` (~3.8 KB each)
-	legacyLater := map[string][]map[string]any{}
+	// 1.5 MB of quiet state in its own tables: a note for each of 10 conversations, and 400 carry reservations. The setting has
+	// one queued message, and what a manager from before those tables left there of quiet ones.
 	for i := range 10 {
 		conv := fmt.Sprintf("conv-%d", i)
-		legacyLater[conv] = []map[string]any{
-			{
-				"from":       "lead-0",
-				"from_title": "Release Lead",
-				"tool":       "conversation_send",
-				"text":       fmt.Sprintf("Migrated quiet note for %s", conv),
-				"at":         now.Add(-time.Hour),
-				"queued_at":  now.Add(-time.Hour),
-			},
+		row, err := keptwatch.EncodeLaterRow(0, conv, "conversation_send", "", false, now.Add(-time.Hour), time.Time{}, false, map[string]any{
+			"from": "lead-0", "from_title": "Release Lead", "tool": "conversation_send", "text": "Quiet note for " + conv, "at": now.Add(-time.Hour), "queued_at": now.Add(-time.Hour),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AppendRelayLater(ctx, row, nil); err != nil {
+			t.Fatal(err)
 		}
 	}
-	legacySends := map[string]map[string]any{}
 	bigContext := strings.Repeat("quiet relay history entry; ", 140) // ~3.8 KB
 	for i := range 400 {
 		key := keptwatch.CarryKey(fmt.Sprintf("conv-%d", i%10), fmt.Sprintf("mgr-once-%04d", i))
-		legacySends[key] = map[string]any{
-			"at":   now.Add(-2 * time.Hour),
-			"text": bigContext,
+		row, err := keptwatch.EncodeSendWithTTL(key, map[string]any{"at": now.Add(-2 * time.Hour), "text": bigContext}, now.Add(-2*time.Hour), 24*time.Hour, 7*24*time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutRelayLaterSend(ctx, row); err != nil {
+			t.Fatal(err)
 		}
 	}
-	legacyBlob, err := json.Marshal(map[string]any{
+	st.putSendCalls = 0
+	old, err := json.Marshal(map[string]any{
 		"queue": map[string][]map[string]any{
 			"conv-0": {{"from": "lead-0", "tool": "conversation_send", "text": "active queue item", "at": now}},
 		},
-		"later":       legacyLater,
-		"later_sends": legacySends,
+		"later":       map[string][]map[string]any{"conv-1": {{"from": "lead-0", "tool": "conversation_send", "text": "From before the tables", "at": now}}},
+		"later_sends": map[string]map[string]any{keptwatch.CarryKey("conv-1", "old"): {"at": now, "text": "old"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(legacyBlob) < 1_500_000 {
-		t.Fatalf("expected ~1.5MB legacy blob, got %d bytes", len(legacyBlob))
-	}
-	st.seedRawSetting(testRelaySettingKey, legacyBlob)
+	st.seedRawSetting(testRelaySettingKey, old)
 
 	sessions := []proto.Session{
 		{SessionID: "lead-0", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Release Lead"},
@@ -516,39 +462,18 @@ func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T
 	svc, hub := newTestService(st, sessions...)
 
 	// Enqueue one ~300B quiet message into conv-target via the external quiet-messages API (#22494).
-	// This triggers the one-time online migration on load and then appends only the single target row.
+	// It appends only the single target row.
 	rec := postQuiet(svc, "conv-target", `{"text":"Small quiet bookkeeping update.","from_title":"CI","idempotency_key":"k-1"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("post quiet-messages: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	shrunkRaw := st.relaySettingRaw()
-	t.Logf("settings['assistant.relay'] size: legacy=%d B -> post-migration=%d B (%.1fx smaller)",
-		len(legacyBlob), len(shrunkRaw), float64(len(legacyBlob))/float64(len(shrunkRaw)))
-	if len(shrunkRaw) > 1024 {
-		t.Fatalf("settings['assistant.relay'] did not shrink after migration: %d B", len(shrunkRaw))
-	}
-	var afterSettings map[string]any
-	if err := json.Unmarshal(shrunkRaw, &afterSettings); err != nil {
-		t.Fatal(err)
-	}
-	if _, hasLater := afterSettings["later"]; hasLater {
-		t.Fatal("legacy `later` field still present in settings['assistant.relay']")
-	}
-	if _, hasLaterSends := afterSettings["later_sends"]; hasLaterSends {
-		t.Fatal("legacy `later_sends` field still present in settings['assistant.relay']")
-	}
-	if _, hasQueue := afterSettings["queue"]; !hasQueue {
-		t.Fatal("unrelated `queue` state lost from settings['assistant.relay'] during migration")
-	}
-
-	// Verify all 10 migrated conversations + 400 legacy carry reservations + 1 new item are in dedicated tables.
 	st.mu.Lock()
 	totalItems, totalSends := len(st.items), len(st.sends)
-	writesAfterMigration := st.relaySettingWrites
+	settingWrites := st.relaySettingWrites
 	st.mu.Unlock()
 	if totalItems != 11 || totalSends != 400 {
-		t.Fatalf("migrated state counts: items=%d (want 11), sends=%d (want 400)", totalItems, totalSends)
+		t.Fatalf("items=%d (want 11), sends=%d (want 400)", totalItems, totalSends)
 	}
 
 	// Now enqueue another quiet message via conversation_send(wake: false) on conv-target:
@@ -563,7 +488,7 @@ func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T
 		t.Fatalf("conversation_send(wake:false) failed: %+v", res)
 	}
 	st.mu.Lock()
-	settingsDelta := st.relaySettingWrites - writesAfterMigration
+	settingsDelta := st.relaySettingWrites - settingWrites
 	lastAppendBytes := st.appendLastBytes
 	lastAppendConv := st.appendTouched[len(st.appendTouched)-1]
 	st.mu.Unlock()
@@ -573,7 +498,6 @@ func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T
 	if lastAppendBytes >= 1024 || lastAppendConv != "conv-target" {
 		t.Fatalf("append write amplification or scope leak: bytes=%d conv=%q", lastAppendBytes, lastAppendConv)
 	}
-	t.Logf("single quiet enqueue: settings writes=0, table row write=%d B (vs %d B legacy blob)", lastAppendBytes, len(legacyBlob))
 
 	// A waking conversation_send carries both quiet messages for conv-target in FIFO order, saves only one small
 	// carry reservation row in assistant_relay_later_sends, and deletes only conv-target's consumed rows on delivery.
@@ -603,7 +527,6 @@ func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T
 	putSendCalls := st.putSendCalls
 	putSendBytes := st.putSendLastBytes
 	settleConv := st.settleTouched[len(st.settleTouched)-1]
-	importsBeforeRestart := st.importCalls
 	st.mu.Unlock()
 	if putSendCalls != 1 || putSendBytes >= 4096 || settleConv != "conv-target" {
 		t.Fatalf("carry/settle unexpected stats: putSendCalls=%d putSendBytes=%d settleConv=%q", putSendCalls, putSendBytes, settleConv)
@@ -611,19 +534,19 @@ func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T
 	// Verify settings['assistant.relay'] stayed tiny (< 1 KB) with zero later/later_sends fields even after wake delivery.
 	afterWakeRaw := st.relaySettingRaw()
 	if len(afterWakeRaw) > 1024 || strings.Contains(string(afterWakeRaw), `"later"`) || strings.Contains(string(afterWakeRaw), `"later_sends"`) {
-		t.Fatalf("settings['assistant.relay'] regrew or re-added legacy fields (%d B): %s", len(afterWakeRaw), string(afterWakeRaw))
+		t.Fatalf("settings['assistant.relay'] keeps quiet messages (%d B): %s", len(afterWakeRaw), string(afterWakeRaw))
 	}
 	if left := st.itemsForConv("conv-target"); len(left) != 0 {
 		t.Fatalf("conv-target items not cleared after delivery: %+v", left)
 	}
-	// Unrelated migrated conversations must remain completely untouched.
+	// Unrelated conversations must remain completely untouched.
 	for i := range 10 {
 		if rows := st.itemsForConv(fmt.Sprintf("conv-%d", i)); len(rows) != 1 {
 			t.Fatalf("unrelated conv-%d disturbed: len=%d", i, len(rows))
 		}
 	}
 
-	// Restart a brand-new Service on the same store: zero re-migration, and migrated conv-1 (whose Queue is empty;
+	// Restart a brand-new Service on the same store: conv-1 (whose Queue is empty;
 	// conv-0 intentionally retains its seeded Queue item) drains cleanly!
 	restarted, hub2 := newTestService(st, sessions...)
 	wake1 := restarted.Tool(ctx, assistant.ToolCall{
@@ -635,17 +558,11 @@ func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T
 	if wake1.IsError {
 		t.Fatalf("restarted waking send(conv-1): %+v", wake1)
 	}
-	if text1 := hub2.lastSent("conv-1"); !strings.Contains(text1, "Migrated quiet note for conv-1") {
-		t.Fatalf("migrated quiet note missing after restart: %q", text1)
+	if text1 := hub2.lastSent("conv-1"); !strings.Contains(text1, "Quiet note for conv-1") || strings.Contains(text1, "From before the tables") {
+		t.Fatalf("after a restart conv-1 was given %q", text1)
 	}
 	if left := st.itemsForConv("conv-1"); len(left) != 0 {
-		t.Fatalf("migrated conv-1 not cleared after restart delivery: %+v", left)
-	}
-	st.mu.Lock()
-	importsAfterRestart := st.importCalls
-	st.mu.Unlock()
-	if importsAfterRestart != importsBeforeRestart {
-		t.Fatalf("restart triggered unnecessary re-migration: imports=%d->%d", importsBeforeRestart, importsAfterRestart)
+		t.Fatalf("conv-1 not cleared after restart delivery: %+v", left)
 	}
 }
 
@@ -811,305 +728,6 @@ func TestServiceRelayLaterConcurrentEnqueueAndDrainRace(t *testing.T) {
 		if rows := st.itemsForConv(conv); len(rows) != 10 {
 			t.Fatalf("%s expected 10 rows, got %d", conv, len(rows))
 		}
-	}
-}
-
-func TestServiceRelayLaterRollingUpgradeCASConflict(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now().UTC()
-	st := newInstrumentedLaterStore()
-	sessions := []proto.Session{
-		{SessionID: "lead-0", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Release Lead"},
-		{SessionID: "lead-1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Ops Lead"},
-		{SessionID: "conv-new", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "New Conv"},
-		{SessionID: "conv-legacy", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Legacy Conv"},
-		{SessionID: "conv-other", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Other Conv"},
-	}
-	svc, hub := newTestService(st, sessions...)
-
-	// Seed one quiet item on conv-new in the dedicated table and establish a clean settings['assistant.relay'] revision.
-	if rec := postQuiet(svc, "conv-new", `{"text":"New-manager quiet note","idempotency_key":"new-k1"}`); rec.Code != http.StatusAccepted {
-		t.Fatalf("seed quiet note: %d %s", rec.Code, rec.Body.String())
-	}
-	if res := svc.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-1", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-other","text":"Establish rev 1","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("initial wake send: %+v", res)
-	}
-
-	// 1. Simulate an older manager writing legacy `later` + `later_sends` back into settings['assistant.relay']
-	// during a rolling upgrade, bumping the revision to force a CAS conflict on the new manager's next save.
-	legacyCarryKey := keptwatch.CarryKey("conv-legacy", "legacy-once-1")
-	oldManagerBlob, err := json.Marshal(map[string]any{
-		"spoke": map[string]time.Time{"conv-spoke-only": now.Add(-5 * time.Minute)},
-		"later": map[string][]map[string]any{
-			"conv-legacy": {
-				{"from": "lead-0", "from_title": "Release Lead", "tool": "conversation_send", "text": "Legacy quiet note 1", "at": now.Add(-2 * time.Minute), "queued_at": now.Add(-2 * time.Minute)},
-				{"from": "lead-0", "from_title": "Release Lead", "tool": "conversation_send", "text": "Legacy quiet note 2", "at": now.Add(-time.Minute), "queued_at": now.Add(-time.Minute)},
-			},
-			"conv-new": {
-				{"from": "lead-0", "from_title": "Release Lead", "tool": "conversation_send", "text": "Legacy quiet note on conv-new", "at": now.Add(-time.Minute), "queued_at": now.Add(-time.Minute)},
-			},
-		},
-		"later_sends": map[string]map[string]any{
-			legacyCarryKey: {"at": now.Add(-time.Minute), "text": "Legacy carry reservation"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.seedRawSetting(testRelaySettingKey, oldManagerBlob)
-
-	// Trigger a non-later commitRelayLocked on svc -> hits CAS conflict against the older manager's write.
-	if res := svc.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-1", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-other","text":"Trigger rolling-upgrade CAS conflict","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("CAS conflict send: %+v", res)
-	}
-
-	// Verify (1): all legacy items were imported into assistant_relay_later with positive IDs, carry reservation into
-	// assistant_relay_later_sends, and settings['assistant.relay'] contains zero `later`/`later_sends` keys.
-	st.mu.Lock()
-	importsAfterConflict := st.importCalls
-	_, hasLegacyCarry := st.sends[legacyCarryKey]
-	st.mu.Unlock()
-	if importsAfterConflict != 1 {
-		t.Fatalf("expected 1 legacy import on CAS conflict, got %d", importsAfterConflict)
-	}
-	if !hasLegacyCarry {
-		t.Fatal("legacy carry reservation missing from assistant_relay_later_sends after CAS conflict")
-	}
-	legacyRows := st.itemsForConv("conv-legacy")
-	newRows := st.itemsForConv("conv-new")
-	if len(legacyRows) != 2 || legacyRows[0].ID <= 0 || legacyRows[1].ID <= 0 {
-		t.Fatalf("conv-legacy rows not imported with positive IDs: %+v", legacyRows)
-	}
-	if len(newRows) != 2 || newRows[0].ID <= 0 || newRows[1].ID <= 0 {
-		t.Fatalf("conv-new rows not merged with positive IDs: %+v", newRows)
-	}
-	rawAfterConflict := st.relaySettingRaw()
-	if len(rawAfterConflict) > 1024 || strings.Contains(string(rawAfterConflict), `"later"`) || strings.Contains(string(rawAfterConflict), `"later_sends"`) {
-		t.Fatalf("settings['assistant.relay'] retained legacy later keys (%d B): %s", len(rawAfterConflict), string(rawAfterConflict))
-	}
-	if !strings.Contains(string(rawAfterConflict), `"spoke"`) {
-		t.Fatalf("non-later concurrent update from fresh was lost during CAS merge: %s", string(rawAfterConflict))
-	}
-
-	// Verify (2): a subsequent conflict-free save does not wipe the imported items, and draining conv-new on the live
-	// service carries both the native and imported items and deletes BOTH rows by their positive laterIDs.
-	if res := svc.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-1", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-other","text":"Subsequent conflict-free save","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("conflict-free save: %+v", res)
-	}
-	if len(st.itemsForConv("conv-legacy")) != 2 || len(st.itemsForConv("conv-new")) != 2 {
-		t.Fatalf("conflict-free save disturbed dedicated table rows: legacy=%d new=%d",
-			len(st.itemsForConv("conv-legacy")), len(st.itemsForConv("conv-new")))
-	}
-	if res := svc.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-0", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-new","text":"Drain conv-new live","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("live drain conv-new: %+v", res)
-	}
-	sentNew := hub.lastSent("conv-new")
-	if !strings.Contains(sentNew, "New-manager quiet note") || !strings.Contains(sentNew, "Legacy quiet note on conv-new") {
-		t.Fatalf("live drain missed imported legacy item on conv-new:\n%s", sentNew)
-	}
-	if left := st.itemsForConv("conv-new"); len(left) != 0 {
-		t.Fatalf("live drain leaked conv-new rows (missing laterID on imported item?): %+v", left)
-	}
-
-	// Restart a fresh Service: zero re-imports, and conv-legacy drains both imported items in FIFO order without loss.
-	restarted, hub2 := newTestService(st, sessions...)
-	if res := restarted.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-0", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-legacy","text":"Drain after restart","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("post-restart drain conv-legacy: %+v", res)
-	}
-	sentLegacy := hub2.lastSent("conv-legacy")
-	if !strings.Contains(sentLegacy, "Legacy quiet note 1") || !strings.Contains(sentLegacy, "Legacy quiet note 2") ||
-		strings.Index(sentLegacy, "Legacy quiet note 1") > strings.Index(sentLegacy, "Legacy quiet note 2") {
-		t.Fatalf("post-restart drain lost or reordered legacy items:\n%s", sentLegacy)
-	}
-	if left := st.itemsForConv("conv-legacy"); len(left) != 0 {
-		t.Fatalf("conv-legacy rows not cleared after restart drain: %+v", left)
-	}
-	st.mu.Lock()
-	importsAfterRestart := st.importCalls
-	_, carryStillPresent := st.sends[legacyCarryKey]
-	st.mu.Unlock()
-	if importsAfterRestart != importsAfterConflict {
-		t.Fatalf("restart re-imported unnecessarily: %d -> %d", importsAfterConflict, importsAfterRestart)
-	}
-	if !carryStillPresent {
-		t.Fatal("legacy carry reservation lost across restart")
-	}
-
-	// Verify (3): fail-closed on importer error during CAS conflict — settings['assistant.relay'] keeps the legacy
-	// payload intact and b.rev is not advanced, so once the DB recovers the next save imports cleanly without loss.
-	failCarryKey := keptwatch.CarryKey("conv-legacy", "fail-closed-once")
-	failClosedBlob, err := json.Marshal(map[string]any{
-		"later": map[string][]map[string]any{
-			"conv-legacy": {
-				{"from": "lead-0", "from_title": "Release Lead", "tool": "conversation_send", "text": "Must survive import error", "at": now, "queued_at": now},
-			},
-		},
-		"later_sends": map[string]map[string]any{
-			failCarryKey: {"at": now, "text": "Fail-closed carry"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.seedRawSetting(testRelaySettingKey, failClosedBlob)
-	st.mu.Lock()
-	st.failImport = errors.New("transient postgres write failure")
-	st.mu.Unlock()
-	// Best-effort save in conversation_send(wake:true) will fail commitRelayLocked without wiping settings or bumping rev.
-	_ = restarted.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-1", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-other","text":"During import outage","wake":true}`),
-	})
-	rawDuringOutage := st.relaySettingRaw()
-	if !strings.Contains(string(rawDuringOutage), "Must survive import error") {
-		t.Fatalf("importer failure wiped legacy entries from settings['assistant.relay']: %s", string(rawDuringOutage))
-	}
-	st.mu.Lock()
-	st.failImport = nil
-	st.mu.Unlock()
-	if res := restarted.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-1", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-other","text":"After import recovery","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("recovery send: %+v", res)
-	}
-	if rows := st.itemsForConv("conv-legacy"); len(rows) != 1 || rows[0].ID <= 0 {
-		t.Fatalf("legacy item not imported after recovery: %+v", rows)
-	}
-	if rawRecovered := st.relaySettingRaw(); strings.Contains(string(rawRecovered), `"later"`) || strings.Contains(string(rawRecovered), `"later_sends"`) {
-		t.Fatalf("settings['assistant.relay'] not cleaned after recovery: %s", string(rawRecovered))
-	}
-	restarted2, hub3 := newTestService(st, sessions...)
-	if res := restarted2.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-0", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-legacy","text":"Drain recovered item","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("drain recovered item: %+v", res)
-	}
-	if !strings.Contains(hub3.lastSent("conv-legacy"), "Must survive import error") {
-		t.Fatalf("recovered legacy item missing after restart: %q", hub3.lastSent("conv-legacy"))
-	}
-
-	// Verify (4): steady-state CAS conflict with NO legacy later/later_sends triggers zero imports, zero table writes,
-	// and keeps subsequent quiet enqueues at zero settings write amplification.
-	st.mu.Lock()
-	importsBeforeSteady := st.importCalls
-	appendsBeforeSteady := st.appendCalls
-	st.mu.Unlock()
-	steadyBlob, err := json.Marshal(map[string]any{
-		"spoke": map[string]time.Time{"conv-spoke-steady": now},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.seedRawSetting(testRelaySettingKey, steadyBlob)
-	if res := restarted2.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-1", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-other","text":"Steady-state CAS conflict","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("steady-state CAS conflict send: %+v", res)
-	}
-	st.mu.Lock()
-	importsAfterSteady := st.importCalls
-	appendsAfterSteady := st.appendCalls
-	writesBeforeQuiet := st.relaySettingWrites
-	st.mu.Unlock()
-	if importsAfterSteady != importsBeforeSteady || appendsAfterSteady != appendsBeforeSteady {
-		t.Fatalf("steady-state conflict caused unexpected table writes: imports %d->%d appends %d->%d",
-			importsBeforeSteady, importsAfterSteady, appendsBeforeSteady, appendsAfterSteady)
-	}
-	if rec := postQuiet(restarted2, "conv-other", `{"text":"Small steady quiet note","idempotency_key":"steady-k1"}`); rec.Code != http.StatusAccepted {
-		t.Fatalf("steady quiet post: %d %s", rec.Code, rec.Body.String())
-	}
-	st.mu.Lock()
-	writesAfterQuiet := st.relaySettingWrites
-	lastAppendBytes := st.appendLastBytes
-	st.mu.Unlock()
-	if writesAfterQuiet != writesBeforeQuiet || lastAppendBytes >= 1024 {
-		t.Fatalf("write amplification regressed after CAS conflict: settingsWrites %d->%d appendBytes=%d",
-			writesBeforeQuiet, writesAfterQuiet, lastAppendBytes)
-	}
-}
-
-func TestServiceRelayLaterStartupMigrationCASConflict(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now().UTC()
-	st := newInstrumentedLaterStore()
-	sessions := []proto.Session{
-		{SessionID: "lead-0", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Release Lead"},
-		{SessionID: "conv-legacy", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Legacy Conv"},
-	}
-	v1Item := map[string]any{
-		"from": "lead-0", "from_title": "Release Lead", "tool": "conversation_send",
-		"text": "Startup legacy v1", "at": now.Add(-2 * time.Minute), "queued_at": now.Add(-2 * time.Minute),
-	}
-	v2Item := map[string]any{
-		"from": "lead-0", "from_title": "Release Lead", "tool": "conversation_send",
-		"text": "Concurrent legacy v2 during startup clear", "at": now.Add(-time.Minute), "queued_at": now.Add(-time.Minute),
-	}
-	initialBlob, err := json.Marshal(map[string]any{
-		"later": map[string][]map[string]any{"conv-legacy": {v1Item}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.seedRawSetting(testRelaySettingKey, initialBlob)
-
-	concurrentCarry := keptwatch.CarryKey("conv-legacy", "startup-once-2")
-	concurrentBlob, err := json.Marshal(map[string]any{
-		"later":       map[string][]map[string]any{"conv-legacy": {v1Item, v2Item}},
-		"later_sends": map[string]map[string]any{concurrentCarry: {"at": now, "text": "Startup concurrent carry"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Inject a concurrent old-manager write right before the first CompareSettingRevision clears legacy settings.
-	injected := false
-	st.beforeCompare = func(store *instrumentedLaterStore, key string, _ int64) {
-		if key != testRelaySettingKey || injected {
-			return
-		}
-		injected = true
-		store.seedRawSetting(testRelaySettingKey, concurrentBlob)
-	}
-
-	svc, hub := newTestService(st, sessions...)
-	if res := svc.Tool(ctx, assistant.ToolCall{
-		MachineID: "server", SessionID: "lead-0", Name: "conversation_send",
-		Arguments: json.RawMessage(`{"id":"conv-legacy","text":"Drain after startup CAS conflict","wake":true}`),
-	}); res.IsError {
-		t.Fatalf("drain after startup CAS conflict: %+v", res)
-	}
-	sent := hub.lastSent("conv-legacy")
-	if strings.Count(sent, "Startup legacy v1") != 1 || strings.Count(sent, "Concurrent legacy v2 during startup clear") != 1 {
-		t.Fatalf("startup CAS conflict lost or duplicated items:\n%s", sent)
-	}
-	if left := st.itemsForConv("conv-legacy"); len(left) != 0 {
-		t.Fatalf("startup CAS conflict leaked rows after drain: %+v", left)
-	}
-	st.mu.Lock()
-	_, hasCarry := st.sends[concurrentCarry]
-	st.mu.Unlock()
-	if !hasCarry {
-		t.Fatal("concurrent carry reservation during startup clear was lost")
-	}
-	if raw := st.relaySettingRaw(); strings.Contains(string(raw), `"later"`) || strings.Contains(string(raw), `"later_sends"`) {
-		t.Fatalf("settings['assistant.relay'] not clean after startup CAS conflict: %s", string(raw))
 	}
 }
 

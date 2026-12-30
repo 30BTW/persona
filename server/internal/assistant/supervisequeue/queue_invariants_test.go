@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -24,8 +25,8 @@ type relayCandidate struct {
 	queuedSince              time.Time
 }
 
-// relayLine is the queue a relay.Delivery picks from, by index. A message of an urgent rank is an ordinary one while urgent
-// relays are off, as RelayRankInWith has it.
+// relayLine is the queue a relay.Delivery picks from, by index. A message of an urgent rank has the one RelayRankInWith gives
+// it, with urgent relays on or off.
 type relayLine struct {
 	items  []relayCandidate
 	urgent bool
@@ -41,8 +42,11 @@ func (l relayLine) Line(queue []int, _ time.Time) (line []relay.Candidate) {
 }
 func (l relayLine) candidate(i int) relay.Candidate {
 	c := l.items[i]
-	if !l.urgent && (c.rank == RankUrgentP0 || c.rank == RankUrgent) {
-		c.rank = RankOther
+	for priority, rank := range map[string]int{relaypriority.P0: RankUrgentP0, relaypriority.Urgent: RankUrgent} {
+		if c.rank == rank {
+			c.rank = RelayRankInWith("conversation_send", "ask_answer", "notice", "", false, false, priority, l.urgent)
+			break
+		}
 	}
 	return relay.NewCandidate(strconv.Itoa(i), c.rank, c.queuedSince).Hold(c.hold).Owner(c.owner).Awaited(c.rank <= RankDecision).Urgent(l.urgent && c.urgentConv)
 }

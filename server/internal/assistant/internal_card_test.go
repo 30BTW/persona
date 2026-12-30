@@ -290,7 +290,7 @@ func storedInternalQuestionWake(t *testing.T, store *fleetMem, id string) (relay
 	if found, err := store.Setting(t.Context(), relayKey, &state); err != nil || !found {
 		t.Fatalf("read persisted relay queue: found=%t, err=%v", found, err)
 	}
-	for _, msg := range state.Queue["lead1"] {
+	for _, msg := range queueIn(state.Queue, "lead1") {
 		if msg.Card == id {
 			return msg, true
 		}

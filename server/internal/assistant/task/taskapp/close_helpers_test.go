@@ -216,13 +216,6 @@ func TestQuietTimerAndQueueHelpers(t *testing.T) {
 		t.Fatalf("DrainPendingMap = (drained=%v, pending=%v, timers=%d, dones=%d)", drained, pending, len(timers), dones)
 	}
 
-	queues := map[string][]string{"c1": {"keep", "drop"}, "c2": {"drop"}}
-	if !DropQueuedMatching(queues, map[string]bool{"c2": true}, func(s string) bool { return s == "drop" }) {
-		t.Fatal("expected DropQueuedMatching to report change")
-	}
-	if len(queues["c1"]) != 1 || queues["c1"][0] != "keep" || len(queues["c2"]) != 1 {
-		t.Fatalf("DropQueuedMatching queues = %v, want c1=[keep] and draining head c2=[drop]", queues)
-	}
 	if got := CountActiveItems([]int{1, 2, 3, 4}, func(v int) bool { return v%2 == 0 }); got != 2 {
 		t.Fatalf("CountActiveItems = %d, want 2", got)
 	}

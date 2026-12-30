@@ -290,9 +290,9 @@ func TestMachineFallbackWakesOnlyAcceptedItems(t *testing.T) {
 	b.mu.Lock()
 	r.s.relayLocked(ctx)
 	for _, item := range batch.Items {
-		b.st.Queue[item.ConversationID] = []relayMsg{{Text: "pending"}}
+		setQueueIn(&b.st.Queue, item.ConversationID, []relayMsg{{Text: "pending"}})
 	}
-	b.st.Queue["neighbor"] = []relayMsg{{Text: "waiting", Due: time.Now().Add(time.Hour)}}
+	setQueueIn(&b.st.Queue, "neighbor", []relayMsg{{Text: "waiting", Due: time.Now().Add(time.Hour)}})
 	b.tries.Restore(db.DeliveryTries{Wait: map[string]bool{"neighbor": true}, Failed: map[string]time.Time{"neighbor": time.Now(), "accepted": time.Now(), "refused": time.Now()}}, time.Time{}, 9, 9)
 	b.mu.Unlock()
 	state := convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{batch}}

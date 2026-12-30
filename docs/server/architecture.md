@@ -2109,10 +2109,13 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   the queue is saved first and the rows are deleted after it, so a stop in between repeats a message and never loses
   one, and the wake done again finds the message queued and only deletes the rows. `Receiver.Release` moves all of them
   when the owner asks: queue, rows and wakes in one transaction. Which messages are due and how several become one is
-  `keptwatch`'s (`move.go`). The state and its lock are still the root's; `relayReceiver` in
+  `keptwatch`'s (`move.go`). A queue is a `relay.Lines`: only the package can put a message in, take one out or change one,
+  and everyone else reads copies; the load may mend what it just read (`Mended`). After a removal that could not be saved the head still waits, so the next look is at the
+  time its attempt was given, not at once; what came of it is told once, at the first of these tries that has
+  something to tell, and not after one that delivered it. The state and its lock still lie in the root; `relayReceiver` in
   `conversation_fanout.go`, `relayStock` in `state_cas.go` and `relayQueues` in `supervise_signals.go` lend them to the
-  package, and move with them last. Archguard's `TestRelayStateAccess` lists every root function
-  that touches them, by field and by type, so that an alias counts too.
+  package, and move with them last. Archguard's `TestRelayStateAccess` lists every root function that touches them, by
+  field and by type, so that an alias counts too, with the step that takes it away.
 - **The idle fresh_segment rotation** is `assistant/autofresh` (#7891): the minute loop over the main conversation and
   the direction leaders the policy names, the fences a conversation passes before it rotates (idle long enough, no
   turn, card, queued input, compaction or switch), the probe of its active segment's compactions and items, the

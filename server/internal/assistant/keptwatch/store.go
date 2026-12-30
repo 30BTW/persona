@@ -2,12 +2,8 @@ package keptwatch
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +35,6 @@ type LaterStore interface {
 	SettleRelayLater(ctx context.Context, conversationID string, deleteItemIDs []int64, dropCarryKey string) error
 	UpdateRelayLaterItems(ctx context.Context, updates []db.RelayLaterRow) error
 	DeleteRelayLaterItems(ctx context.Context, deleteItemIDs []int64, dropCarryKeys []string) error
-	ImportLegacyRelayLater(ctx context.Context, items []db.RelayLaterRow, sends []db.RelayLaterSendRow) ([]db.RelayLaterRow, error)
 }
 
 // CarryConversation extracts the target conversation ID from a CarryKey (["<to>","<once>"]).
@@ -51,20 +46,8 @@ func CarryConversation(carryKey string) string {
 	return carryKey
 }
 
-// LegacyItemKey derives a deterministic unique key for an item migrated out of the legacy
-// settings['assistant.relay'] JSON blob so interrupted migrations retry idempotently.
-func LegacyItemKey(conversationID string, index int, payload []byte) string {
-	h := sha256.New()
-	_, _ = h.Write([]byte(conversationID))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(strconv.Itoa(index)))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write(payload)
-	return "legacy:" + hex.EncodeToString(h.Sum(nil))
-}
-
 // EncodeLaterRow marshals msg into a db.RelayLaterRow targeting conversationID.
-func EncodeLaterRow(id int64, conversationID, tool, onceID string, deferredWake bool, queuedAt, lookBy time.Time, lookByTold bool, legacyKey string, msg any) (db.RelayLaterRow, error) {
+func EncodeLaterRow(id int64, conversationID, tool, onceID string, deferredWake bool, queuedAt, lookBy time.Time, lookByTold bool, msg any) (db.RelayLaterRow, error) {
 	raw, err := json.Marshal(msg)
 	if err != nil {
 		return db.RelayLaterRow{}, err
@@ -78,7 +61,6 @@ func EncodeLaterRow(id int64, conversationID, tool, onceID string, deferredWake 
 		QueuedAt:       queuedAt.UTC(),
 		LookBy:         lookBy.UTC(),
 		LookByTold:     lookByTold,
-		LegacyKey:      legacyKey,
 		Payload:        raw,
 	}, nil
 }
@@ -112,256 +94,36 @@ func EncodeSendWithTTL[S any](carryKey string, send S, reservedAt time.Time, own
 	return EncodeLaterSendRow(carryKey, at, at.Add(keep), send)
 }
 
-// MergeLoadedLater merges already-imported items (deduplicated by positive row ID) and carry reservations
-// (preserving existing keys) from extraLater/extraSends into laterMap/sendsMap without mutating the input maps.
-func MergeLoadedLater[M any, S any](
-	laterMap map[string][]M,
-	sendsMap map[string]S,
-	extraLater map[string][]M,
-	extraSends map[string]S,
-	idOf func(M) int64,
-) (map[string][]M, map[string]S) {
-	if len(extraLater) == 0 && len(extraSends) == 0 {
-		return laterMap, sendsMap
-	}
-	outLater := make(map[string][]M, len(laterMap)+len(extraLater))
-	seenIDs := make(map[int64]bool)
-	for conv, q := range laterMap {
-		outLater[conv] = slices.Clone(q)
-		for _, m := range q {
-			if id := idOf(m); id > 0 {
-				seenIDs[id] = true
-			}
-		}
-	}
-	for _, conv := range slices.Sorted(maps.Keys(extraLater)) {
-		for _, m := range extraLater[conv] {
-			id := idOf(m)
-			if id > 0 && seenIDs[id] {
-				continue
-			}
-			outLater[conv] = append(outLater[conv], m)
-			if id > 0 {
-				seenIDs[id] = true
-			}
-		}
-	}
-	if len(outLater) == 0 {
-		outLater = nil
-	}
-	var outSends map[string]S
-	if len(sendsMap) > 0 || len(extraSends) > 0 {
-		outSends = make(map[string]S, len(sendsMap)+len(extraSends))
-		maps.Copy(outSends, sendsMap)
-		for k, v := range extraSends {
-			if _, exists := outSends[k]; !exists {
-				outSends[k] = v
-			}
-		}
-	}
-	return outLater, outSends
-}
-
-func importLegacyRows[M any, S any](
-	ctx context.Context,
-	ls LaterStore,
-	legacyLater map[string][]M,
-	legacySends map[string]S,
-	encodeItem func(conv string, msg M, legacyKey string) (db.RelayLaterRow, error),
-	sendAt func(S) time.Time,
-	ownerKeep, managerKeep time.Duration,
-	onWriteErr func(error),
-	logf func(string, ...any),
-) ([]db.RelayLaterRow, int, int, error) {
-	var items []db.RelayLaterRow
-	for _, conv := range slices.Sorted(maps.Keys(legacyLater)) {
-		for idx, m := range legacyLater[conv] {
-			raw, err := json.Marshal(m)
-			if err != nil {
-				if logf != nil {
-					logf("encode legacy relay later: %v", err)
-				}
-				return nil, 0, 0, err
-			}
-			row, err := encodeItem(conv, m, LegacyItemKey(conv, idx, raw))
-			if err != nil {
-				if logf != nil {
-					logf("encode legacy relay later row: %v", err)
-				}
-				return nil, 0, 0, err
-			}
-			items = append(items, row)
-		}
-	}
-	var sends []db.RelayLaterSendRow
-	for _, key := range slices.Sorted(maps.Keys(legacySends)) {
-		row, err := EncodeSendWithTTL(key, legacySends[key], sendAt(legacySends[key]), ownerKeep, managerKeep)
-		if err != nil {
-			if logf != nil {
-				logf("encode legacy relay later send: %v", err)
-			}
-			return nil, 0, 0, err
-		}
-		sends = append(sends, row)
-	}
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), WriteTimeout)
-	imported, err := ls.ImportLegacyRelayLater(wctx, items, sends)
-	cancel()
-	if err != nil {
-		if onWriteErr != nil {
-			onWriteErr(err)
-		}
-		if logf != nil {
-			logf("migrate legacy relay later: %v", err)
-		}
-		return nil, 0, 0, err
-	}
-	return imported, len(items), len(sends), nil
-}
-
-// ImportLegacy idempotently imports legacy Later and LaterSends entries into ls and merges any newly imported rows
-// (deduplicated by row ID and carry key) into laterMap and sendsMap without mutating the input maps.
-// Fails closed by returning an error if encoding, persisting, or decoding fails.
-func ImportLegacy[M any, S any](
-	ctx context.Context,
-	ls LaterStore,
-	legacyLater map[string][]M,
-	legacySends map[string]S,
-	laterMap map[string][]M,
-	sendsMap map[string]S,
-	idOf func(M) int64,
-	decodeItem func(db.RelayLaterRow) (M, error),
-	encodeItem func(conv string, msg M, legacyKey string) (db.RelayLaterRow, error),
-	sendAt func(S) time.Time,
-	ownerKeep, managerKeep time.Duration,
-	onWriteErr func(error),
-	logf func(string, ...any),
-) (map[string][]M, map[string]S, error) {
-	if len(legacyLater) == 0 && len(legacySends) == 0 {
-		return laterMap, sendsMap, nil
-	}
-	imported, itemCount, sendCount, err := importLegacyRows(ctx, ls, legacyLater, legacySends,
-		encodeItem, sendAt, ownerKeep, managerKeep, onWriteErr, logf)
-	if err != nil {
-		return nil, nil, err
-	}
-	extraLater := make(map[string][]M)
-	for _, r := range imported {
-		m, err := decodeItem(r)
-		if err != nil {
-			if logf != nil {
-				logf("decode migrated relay later %d: %v", r.ID, err)
-			}
-			return nil, nil, err
-		}
-		extraLater[r.ConversationID] = append(extraLater[r.ConversationID], m)
-	}
-	outLater, outSends := MergeLoadedLater(laterMap, sendsMap, extraLater, legacySends, idOf)
-	if logf != nil {
-		logf("migrated %d quiet relay(s) and %d carry reservation(s) out of assistant.relay", itemCount, sendCount)
-	}
-	return outLater, outSends, nil
-}
-
-// LoadAndMigrate hydrates quiet relays and carry reservations from ls and performs an idempotent, crash-safe online
-// migration of any legacy entries still stored in settings['assistant.relay'].
-//
-// clearSettings persists the cleared settings row and returns any concurrent legacy entries that appeared during a CAS
-// conflict (empty maps when settings is completely clean).
-func LoadAndMigrate[M any, S any](
-	ctx context.Context,
-	ls LaterStore,
-	legacyLater map[string][]M,
-	legacySends map[string]S,
-	decodeItem func(db.RelayLaterRow) (M, error),
-	encodeItem func(conv string, msg M, legacyKey string) (db.RelayLaterRow, error),
-	sendAt func(S) time.Time,
-	ownerKeep, managerKeep time.Duration,
-	clearSettings func(context.Context) (map[string][]M, map[string]S, error),
-	onWriteErr func(error),
-	logf func(string, ...any),
-) (map[string][]M, map[string]S, bool) {
+// Load reads quiet relays and carry reservations from ls. It returns false when it could not.
+func Load[M any, S any](ctx context.Context, ls LaterStore, decodeItem func(db.RelayLaterRow) (M, error), logf func(string, ...any)) (later map[string][]M, sends map[string]S, ok bool) {
 	laterRows, sendRows, err := ls.LoadRelayLater(ctx)
 	if err != nil {
-		if logf != nil {
-			logf("load conversation relay later: %v", err)
-		}
+		logf("load conversation relay later: %v", err)
 		return nil, nil, false
 	}
-	laterMap := make(map[string][]M)
-	seenIDs := make(map[int64]bool, len(laterRows))
 	for _, r := range laterRows {
 		m, err := decodeItem(r)
 		if err != nil {
-			if logf != nil {
-				logf("decode relay later row %d: %v", r.ID, err)
-			}
+			logf("decode relay later row %d: %v", r.ID, err)
 			return nil, nil, false
 		}
-		laterMap[r.ConversationID] = append(laterMap[r.ConversationID], m)
-		seenIDs[r.ID] = true
+		if later == nil {
+			later = map[string][]M{}
+		}
+		later[r.ConversationID] = append(later[r.ConversationID], m)
 	}
-	sendsMap := make(map[string]S, len(sendRows))
 	for _, r := range sendRows {
 		var c S
 		if err := json.Unmarshal(r.Payload, &c); err != nil {
-			if logf != nil {
-				logf("decode relay later send %s: %v", r.CarryKey, err)
-			}
+			logf("decode relay later send %s: %v", r.CarryKey, err)
 			return nil, nil, false
 		}
-		sendsMap[r.CarryKey] = c
+		if sends == nil {
+			sends = map[string]S{}
+		}
+		sends[r.CarryKey] = c
 	}
-	curLater, curSends := legacyLater, legacySends
-	for range 4 {
-		if len(curLater) == 0 && len(curSends) == 0 {
-			break
-		}
-		imported, itemCount, sendCount, err := importLegacyRows(ctx, ls, curLater, curSends,
-			encodeItem, sendAt, ownerKeep, managerKeep, onWriteErr, logf)
-		if err != nil {
-			return nil, nil, false
-		}
-		for _, r := range imported {
-			if seenIDs[r.ID] {
-				continue
-			}
-			m, err := decodeItem(r)
-			if err != nil {
-				if logf != nil {
-					logf("decode migrated relay later %d: %v", r.ID, err)
-				}
-				return nil, nil, false
-			}
-			laterMap[r.ConversationID] = append(laterMap[r.ConversationID], m)
-			seenIDs[r.ID] = true
-		}
-		for k, v := range curSends {
-			if _, exists := sendsMap[k]; !exists {
-				sendsMap[k] = v
-			}
-		}
-		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), WriteTimeout)
-		nextLater, nextSends, err := clearSettings(cctx)
-		ccancel()
-		if err != nil {
-			if logf != nil {
-				logf("clear legacy relay later from settings: %v", err)
-			}
-			return nil, nil, false
-		}
-		if logf != nil {
-			logf("migrated %d quiet relay(s) and %d carry reservation(s) out of assistant.relay", itemCount, sendCount)
-		}
-		curLater, curSends = nextLater, nextSends
-	}
-	if len(laterMap) == 0 {
-		laterMap = nil
-	}
-	if len(sendsMap) == 0 {
-		sendsMap = nil
-	}
-	return laterMap, sendsMap, true
+	return later, sends, true
 }
 
 // ApplyQuota appends msg into a cloned conversation queue while enforcing maxTotal and external sub-quota maxExternal.

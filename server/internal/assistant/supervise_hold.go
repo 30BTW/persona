@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -201,12 +200,11 @@ func (s *Service) forgetSupervisionHead(base, id string) {
 
 // The queue read owns only the relay lock. A failed read leaves recovery pending.
 func (s *Service) supervisionHead(ctx context.Context, base, id string, h supervisionHold) (present, known bool) {
-	known = s.superviseOutbox().Restore(ctx, func(q map[string][]relayMsg, _ map[string]superviseSignal) bool {
-		i := slices.IndexFunc(q[base], func(m relayMsg) bool { return relayMsgID(base, m) == id })
-		present = i >= 0
-		return present && supervisequeue.RestoreAcceptance(h.receipt, h.At, (*relayMessage)(&q[base][i]), s.relays.clock(), relayDeliveryQueuedMaxWait)
+	return s.delivery().Amend(ctx, base, func(_ int, m relayMsg) (_ relayMsg, found, changed bool) {
+		found = relayMsgID(base, m) == id
+		changed = found && supervisequeue.RestoreAcceptance(h.receipt, h.At, (*relayMessage)(&m), s.relays.clock(), relayDeliveryQueuedMaxWait)
+		return m, found, changed
 	})
-	return
 }
 
 // stallRefsOf extracts the stalled and no_progress signal stretches carried by a supervision relay message.

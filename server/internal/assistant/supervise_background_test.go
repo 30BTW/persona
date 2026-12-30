@@ -326,7 +326,7 @@ func checkQueuedOrigin(t *testing.T, s *Service) {
 	t.Helper()
 	s.relays.mu.Lock()
 	defer s.relays.mu.Unlock()
-	queued, ok := decodeDigestSignals(s.relays.st.Queue["bg1"][0].Signals)
+	queued, ok := decodeDigestSignals(queueIn(s.relays.st.Queue, "bg1")[0].Signals)
 	failSupervisionIf(t, !ok || len(queued) != 1 || !queued[0].OriginOnly, "missing Origin route: %+v", queued)
 }
 
@@ -988,7 +988,7 @@ func TestOwnerPresenceAndMainSupervisionQueue(t *testing.T) {
 	waitFor(t, "the first held message once the owner is quiet", func() bool { return f.sentTo("conv1") == 2 && s.queuedFor("conv1") == 1 })
 	b := &s.relays
 	b.mu.Lock()
-	left := slices.Clone(b.st.Queue["conv1"])
+	left := slices.Clone(queueIn(b.st.Queue, "conv1"))
 	b.mu.Unlock()
 	failSupervisionIf(t, len(left) != 1 || left[0].Tool != "conversation_send", "the message that waits on a decision did not go first; still queued: %+v", left)
 }

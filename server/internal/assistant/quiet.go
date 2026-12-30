@@ -260,22 +260,13 @@ func renderNotice(n *quietNotice, reporting bool, retryWith string) string {
 // replaceQueuedNotice: a quiet notice about the same task still waits in the queue: msg takes its place (true).
 // Agent report relays have no quiet-notice state and stay separate, so a later quiet notice cannot erase one.
 func (s *Service) replaceQueuedNotice(to string, msg relayMsg) bool {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return false
-	}
-	q := b.st.Queue[to]
-	for i := range q {
+	return s.delivery().Rewrite(context.Background(), to, func(q relayMsg) (_ relayMsg, found, changed bool) {
 		// An attempted notice may already be in the receiving conversation or its queue.
-		if q[i].Tool == noticeTool && q[i].State != "" && q[i].From == msg.From && q[i].TriedAt.IsZero() && (i > 0 || !b.sending.Sending(to)) {
-			q[i] = msg.replacing(q[i], time.Now()) // it waited since then (relay_drain.go)
-			s.saveRelayBestEffortLocked()
-			return true
+		if q.Tool != noticeTool || q.State == "" || q.From != msg.From || !q.TriedAt.IsZero() {
+			return q, false, false
 		}
-	}
-	return false
+		return msg.replacing(q, time.Now()), true, true // it waited since then (relay_drain.go)
+	})
 }
 
 // dropQueuedNeeds forgets a task's waiting notice once its card was dealt with: the notice still in its
@@ -292,19 +283,10 @@ func (s *Service) dropQueuedNeeds(todoID string) bool {
 	}
 	book.mu.Unlock()
 
-	r := &s.relays
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return removed
-	}
-	changed := taskapp.DropQueuedMatching(r.st.Queue, r.sending.All(), func(m relayMsg) bool {
+	dropped, _ := s.delivery().Discard(context.Background(), func(_ string, m relayMsg) bool {
 		return m.Tool == noticeTool && m.State == "needs" && m.From == todoID
 	})
-	if changed {
-		s.saveRelayBestEffortLocked()
-	}
-	return removed || changed
+	return removed || dropped
 }
 
 // prepareAgentTask records an assistant agent_start before the node is called (#5732, #13657). The calling conversation

@@ -29,6 +29,22 @@ func (d Delivery[M, S]) Every(gap time.Duration) Delivery[M, S] { d.gap = gap; r
 // Within has a message that waited for most go in before any newer one but the owner's, or one somebody waits for.
 func (d Delivery[M, S]) Within(most time.Duration) Delivery[M, S] { d.max = most; return d }
 
+// load is Queues.Load, and takes in what another writer took out (Attempts.forgetGone).
+func (d Delivery[M, S]) load(ctx context.Context) bool {
+	if !d.queues.Load(ctx) {
+		return false
+	}
+	d.tries.forgetGone(d.queues.Lines())
+	return true
+}
+
+// unlock ends an operation that can take a message out. The queues are by now as they stay: a save that failed has put back
+// what it is to put back.
+func (d Delivery[M, S]) unlock() {
+	d.tries.forgetGone(d.queues.Lines())
+	d.mu.Unlock()
+}
+
 // Waiting is what a feature knows of the messages that wait for one receiver.
 type Waiting[M any] interface {
 	To() string
@@ -40,7 +56,7 @@ type Waiting[M any] interface {
 
 // Next is the message of queue that goes in next (Pick). The caller holds the lock.
 func (d Delivery[M, S]) Next(w Waiting[M], queue []M, now time.Time) (at int, wait time.Duration) {
-	line := w.Line(queue, now)
+	line := w.Line(slices.Clone(queue), now)
 	for i, msg := range queue {
 		c := line[i]
 		if c.passed = d.tries.isPassed(w.To(), msg); !c.atOnce {
@@ -65,8 +81,8 @@ type Row[M any] interface {
 	// Open reports whether a receiver that is in no turn takes messages, and if not how long until it is asked again, 0: a
 	// list tells.
 	Open(queue []M) (wait time.Duration, ok bool)
-	// Renew brings queue up to date, in place, before one of it is picked.
-	Renew(queue []M, now time.Time)
+	// Renewed is msg brought up to date, before one of the queue is picked.
+	Renewed(msg M, now time.Time) M
 	// Closed reports whether the receiver takes nothing until somebody opens it; wait is what the pick came to.
 	Closed(wait time.Duration) bool
 	// Admit is the message that goes in when the one at at was picked, or how long until one does.
@@ -93,7 +109,7 @@ func (t Turn) Wait() time.Duration { return t.wait }
 func (d Delivery[M, S]) Round(ctx context.Context, seen func(now time.Time), rows []Row[M]) []Turn {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.queues.Load(ctx) || len(d.queues.All()) == 0 {
+	if !d.load(ctx) || len(*d.queues.Lines()) == 0 {
 		return nil
 	}
 	now := d.clock()
@@ -107,7 +123,7 @@ func (d Delivery[M, S]) Round(ctx context.Context, seen func(now time.Time), row
 
 func (d Delivery[M, S]) turn(row Row[M], now time.Time) Turn {
 	to := row.To()
-	queue := d.queues.All()[to]
+	queue := d.queues.Lines().of(to)
 	if len(queue) == 0 || d.queues.Held(to) {
 		return Turn{}
 	}
@@ -122,14 +138,16 @@ func (d Delivery[M, S]) turn(row Row[M], now time.Time) Turn {
 		return Turn{} // not a poll: the first list without its old process's work is when to try again
 	}
 	if turn {
-		ready, due := row.InTurn(queue, now)
+		ready, due := row.InTurn(slices.Clone(queue), now)
 		return Turn{inTurn: ready, wait: due}
 	}
-	if wait, ok := row.Open(queue); !ok {
+	if wait, ok := row.Open(slices.Clone(queue)); !ok {
 		return Turn{wait: wait}
 	}
 	refuses := d.tries.workEnded(to)
-	row.Renew(queue, now)
+	for i, msg := range queue {
+		queue[i] = row.Renewed(msg, now)
+	}
 	at, wait := d.Next(row, queue, now)
 	if row.Closed(wait) {
 		return Turn{closed: true} // no timer: the list that shows it open sends it
@@ -137,7 +155,7 @@ func (d Delivery[M, S]) turn(row Row[M], now time.Time) Turn {
 	if at < 0 {
 		return Turn{wait: wait}
 	}
-	at, wait, ok := row.Admit(queue, at, now)
+	at, wait, ok := row.Admit(slices.Clone(queue), at, now)
 	if !ok {
 		return Turn{wait: wait}
 	}
@@ -157,13 +175,13 @@ func (d Delivery[M, S]) turn(row Row[M], now time.Time) Turn {
 func (d Delivery[M, S]) Head(to string, look func(head M, queues map[string][]M)) (M, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	queue := d.queues.All()[to]
+	queue := d.queues.Lines().of(to)
 	if len(queue) == 0 {
 		d.sending.GiveUp(to, d.clock())
 		var none M
 		return none, false
 	}
-	look(queue[0], d.queues.All())
+	look(queue[0], shown(all(d.queues)))
 	return queue[0], true
 }
 
@@ -193,6 +211,16 @@ func (d Delivery[M, S]) Gone(id string, most int) bool {
 	return d.tries.gone[id] < most
 }
 
+// Stuck reports whether an earlier try of message id was told of or delivered it (Outcome.Told), and it is still in to's queue
+// because its removal was not saved. One that was to leave without a word is not stuck: what comes of it next is news. So is
+// one that left another way and waits again under its ID. When another writer took it out, that is seen the next time a
+// Delivery or an Outbox reads the queues; a Receiver that puts it back before that finds it stuck still.
+func (d Delivery[M, S]) Stuck(to, id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tries.stuck[to][id] != nil
+}
+
 // NoteDoubt, Doubted and Settled are those of Attempts for a sender, which does not hold the lock.
 func (d Delivery[M, S]) NoteDoubt(id string, tried time.Time) time.Time {
 	d.mu.Lock()
@@ -214,7 +242,7 @@ func (d Delivery[M, S]) Settled(id string) {
 func (d Delivery[M, S]) Woken(ctx context.Context, to string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.queues.Load(ctx) || len(d.queues.All()[to]) == 0 {
+	if !d.load(ctx) || len(d.queues.Lines().of(to)) == 0 {
 		return false
 	}
 	d.tries.Woken(to)
@@ -225,7 +253,7 @@ func (d Delivery[M, S]) Woken(ctx context.Context, to string) bool {
 func (d Delivery[M, S]) TurnSettling(to string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.queues.All()[to]) != 0 {
+	if len(d.queues.Lines().of(to)) != 0 {
 		d.sending.Settling(to, d.clock(), d.gap)
 	}
 }
@@ -245,12 +273,12 @@ type Sweeping[M any] interface {
 // were taken out or moved, which is saved soon, and false when the state could not be read.
 func (d Delivery[M, S]) Sweep(ctx context.Context, now time.Time, s Sweeping[M]) (due []string, changed, ok bool) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if !d.queues.Load(ctx) {
+	defer d.unlock()
+	if !d.load(ctx) {
 		return nil, false, false
 	}
 	moved, changed := sift(d.queues, s.Stays)
-	for to, queue := range d.queues.All() {
+	for to, queue := range all(d.queues) {
 		if d.queues.Held(to) {
 			continue
 		}
@@ -262,7 +290,7 @@ func (d Delivery[M, S]) Sweep(ctx context.Context, now time.Time, s Sweeping[M])
 		w := s.Waiting(to)
 		appendNew(d.queues, to, msgs, func(a, b M) bool { return w.ID(a) == w.ID(b) })
 	}
-	s.Swept(d.queues.All())
+	s.Swept(shown(all(d.queues)))
 	if changed {
 		d.queues.SaveSoon()
 	}

@@ -645,7 +645,7 @@ func TestRefusedChatReplyPushesOncePerConversation(t *testing.T) {
 	dueNow := func() {
 		b := &h.s.relays
 		b.mu.Lock()
-		if q := b.st.Queue["conv-a"]; len(q) == 1 {
+		if q := queueIn(b.st.Queue, "conv-a"); len(q) == 1 {
 			q[0].Due = time.Time{}
 		}
 		b.mu.Unlock()

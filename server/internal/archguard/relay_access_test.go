@@ -16,8 +16,8 @@ import (
 
 // The relay's saved state and its lock are moving to assistant/conversation/relay one operation at a time (#43445). Until
 // they are there, testdata/relay_access.txt lists each function of the assistant root package that touches them, with the
-// fields it touches. The list is exact, and the accesses on it only get fewer: a new writer of the relay's state is an
-// operation in that package.
+// fields it touches, the step that takes it away and why it is still there. The list is exact, and the accesses on it only
+// get fewer: a new writer of the relay's state is an operation in that package.
 //
 // An access is a use of a field of relayState or relayBook as the type checker sees it, never a spelling: the code nearly
 // always goes through a local (b := &s.relays, b, r := &s.supervise, &s.relays), a parameter (rs *relayState) or a
@@ -144,12 +144,13 @@ func TestRelayStateAccess(t *testing.T) {
 	text := readTestdata(t, relayAccessList)
 	allowed, problems := parseAccessList(relayAccessList, text)
 	if os.Getenv(relayAccessUpdate) != "" && len(problems) == 0 {
-		head, _, _ := strings.Cut(text, "\n\n")
-		allowed = slices.DeleteFunc(allowed, func(access string) bool { return !slices.Contains(now, access) })
-		if err := os.WriteFile(filepath.Join("testdata", relayAccessList), []byte(head+"\n\n"+formatRelayAccess(allowed)), 0o644); err != nil {
+		text = pruneAccessList(text, now)
+		if err := os.WriteFile(filepath.Join("testdata", relayAccessList), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		allowed, _ = parseAccessList(relayAccessList, text)
 	}
+	problems = append(problems, accessesWithoutStep(relayAccessList, text)...)
 	var base []string
 	if text, ok := testdataAtBase(t, domainMergeBase(t), relayAccessList); ok {
 		base, _ = parseAccessList(relayAccessList, text)
@@ -158,6 +159,50 @@ func TestRelayStateAccess(t *testing.T) {
 		t.Error(guardDiagnostic(t.Name(), failure+". WHY "+relayAccessWhy, "make it an operation of server/internal/assistant/conversation/relay"))
 	}
 	t.Logf("%d functions touch the relay's state, %d accesses", strings.Count(formatRelayAccess(now), "\n"), len(now))
+}
+
+// pruneAccessList takes the accesses that are not in now off the list in text and leaves its comments as they are.
+func pruneAccessList(text string, now []string) string {
+	var kept []string
+	for line := range strings.SplitSeq(text, "\n") {
+		function, fields, ok := strings.Cut(listLine(line), ": ")
+		if !ok {
+			kept = append(kept, line)
+			continue
+		}
+		left := slices.DeleteFunc(strings.Fields(fields), func(field string) bool { return !slices.Contains(now, function+" "+field) })
+		if len(left) == 0 {
+			continue
+		}
+		line, why, commented := strings.Cut(line, " # ")
+		line = function + ": " + strings.Join(left, " ")
+		if commented {
+			line += " # " + why
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// accessesWithoutStep names the functions of the list in text that do not say "# <step>: <why>", with a step the head of the
+// list explains ("#   <step>: ...").
+func accessesWithoutStep(name, text string) (problems []string) {
+	steps := map[string]bool{}
+	for n, line := range strings.Split(text, "\n") {
+		if step, ok := strings.CutPrefix(line, "#   "); ok {
+			step, _, _ = strings.Cut(step, ":")
+			steps[step] = true
+			continue
+		}
+		if listLine(line) == "" {
+			continue
+		}
+		_, comment, _ := strings.Cut(line, " # ")
+		if step, why, _ := strings.Cut(comment, ": "); !steps[step] || why == "" {
+			problems = append(problems, fmt.Sprintf("testdata/%s:%d: want \"# <step>: <why>\" with a step the head of the list explains", name, n+1))
+		}
+	}
+	return problems
 }
 
 // formatRelayAccess writes accesses as the list has them, a line for each function.
@@ -256,5 +301,15 @@ func TestRelayAccessListOnlyShrinks(t *testing.T) {
 	}
 	if _, problems := parseAccessList(relayAccessList, "f Queue"); len(problems) != 1 {
 		t.Errorf("problems = %q", problems)
+	}
+	const steps = "# Head\n#   state: goes last\n\nf: Queue mu # state: saves\ng: mu # state: loads\n"
+	if got, want := pruneAccessList(steps, []string{"f mu"}), "# Head\n#   state: goes last\n\nf: mu # state: saves\n"; got != want {
+		t.Errorf("pruned: %q, want %q", got, want)
+	}
+	if problems := accessesWithoutStep(relayAccessList, steps); len(problems) > 0 {
+		t.Errorf("problems = %q", problems)
+	}
+	if problems := accessesWithoutStep(relayAccessList, steps+"h: mu\ni: mu # state\nj: mu # later: loads\n"); len(problems) != 3 {
+		t.Errorf("problems = %q, want one for each of h, i and j", problems)
 	}
 }

@@ -1130,7 +1130,7 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 			t.Fatalf("expected 1 drift check call when queuing digest, got %d", model.callCount())
 		}
 		s.relays.mu.Lock()
-		q := append([]relayMsg(nil), s.relays.st.Queue["lead1"]...)
+		q := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "lead1")...)
 		s.relays.mu.Unlock()
 		if len(q) != 1 || !strings.Contains(q[0].Text, "[Drift Check]") {
 			t.Fatalf("expected 1 queued relay with [Drift Check], got len=%d", len(q))
@@ -1145,7 +1145,7 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 		triedMsg := queuedMsg
 		triedMsg.TriedAt = time.Now().UTC()
 		s.relays.mu.Lock()
-		s.relays.st.Queue["lead1"][0] = triedMsg
+		queueIn(s.relays.st.Queue, "lead1")[0] = triedMsg
 		s.relays.mu.Unlock()
 
 		// Switch policy off model_led — tried message must STILL keep exact byte-identical text!

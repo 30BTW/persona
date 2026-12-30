@@ -101,7 +101,7 @@ func TestReportingReportSourceUsesOwnerLanguage(t *testing.T) {
 				b := &s.relays
 				b.mu.Lock()
 				defer b.mu.Unlock()
-				return append([]relayMsg(nil), b.st.Queue["lark1"]...)
+				return append([]relayMsg(nil), queueIn(b.st.Queue, "lark1")...)
 			}
 			waitFor(t, "the localized queued report", func() bool { return len(queued()) == 1 })
 			if got := queued()[0].FromTitle; got != tt.title {
@@ -181,7 +181,7 @@ func TestReportFromAReportingTodoSurvivesLaterQuietNotice(t *testing.T) {
 		b := &s.relays
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		return append([]relayMsg(nil), b.st.Queue["lark1"]...)
+		return append([]relayMsg(nil), queueIn(b.st.Queue, "lark1")...)
 	}
 	waitFor(t, "the queued reporting report", func() bool { return len(queued()) == 1 })
 	agentTurn(s, f, proto.StatusDone, "MR 提好了", 0)

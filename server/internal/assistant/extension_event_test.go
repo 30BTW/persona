@@ -44,7 +44,7 @@ func queueOf(s *Service, to string) []relayMsg {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.relayLocked(context.Background())
-	return append([]relayMsg(nil), b.st.Queue[to]...)
+	return append([]relayMsg(nil), queueIn(b.st.Queue, to)...)
 }
 
 func TestExtensionEventGoesIntoTheIdleMainConversation(t *testing.T) {
@@ -843,7 +843,7 @@ func TestExtensionEventRefusedForGoodDoesNotClogTheQueue(t *testing.T) {
 // ordinary and supervision relays go in at the same boundary, and rate-limit Due still applies.
 func TestExtensionEventHoldLockedWaitsForOwnerTurnNotPresenceWindow(t *testing.T) {
 	presenceTimes(t, 2*time.Minute, 5*time.Minute)
-	b := &relayBook{st: relayState{Queue: map[string][]relayMsg{}}}
+	b := &relayBook{st: relayState{Queue: queuesIn(map[string][]relayMsg{})}}
 	bindRelayTimings(t, b)
 	now := time.Now()
 	b.ownerSpokeLocked("conv1", now.Add(-30*time.Second))

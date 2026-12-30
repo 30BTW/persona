@@ -344,10 +344,10 @@ func (r relayReceiver) ID(m relayMsg) string          { return relayMsgID(r.to, 
 func (r relayReceiver) Same(queued, m relayMsg) bool {
 	return r.ID(queued) == r.ID(m) || sameLegacyContinuationRelay(queued, m)
 }
-func (r relayReceiver) Queue() []relayMsg         { return r.s.relays.st.Queue[r.to] }
-func (r relayReceiver) Quiet() []relayMsg         { return r.s.relays.st.Later[r.to] }
-func (r relayReceiver) SetQueue(queue []relayMsg) { relay.Put(&r.s.relays.st.Queue, r.to, queue) }
-func (r relayReceiver) SetQuiet(quiet []relayMsg) { relay.Put(&r.s.relays.st.Later, r.to, quiet) }
+func (r relayReceiver) Lines() *relay.Lines[relayMsg] { return &r.s.relays.st.Queue }
+func (r relayReceiver) To() string                    { return r.to }
+func (r relayReceiver) Quiet() []relayMsg             { return r.s.relays.st.Later[r.to] }
+func (r relayReceiver) SetQuiet(quiet []relayMsg)     { relay.Put(&r.s.relays.st.Later, r.to, quiet) }
 func (r relayReceiver) Queued(m relayMsg, depth int) relayMsg {
 	m.QueuedAt, m.Depth = r.now, depth
 	return m
@@ -413,8 +413,8 @@ func (w *quietWake) Admit(m relayMsg) (relayMsg, error) {
 	if err != nil {
 		return relayMsg{}, err
 	}
-	supervisequeue.Left(b.holdsLocked(&b.st), w.to, w.Queue(), b.sentByLocked(w.to), false)
-	m.Hop, m.Answer, m.Due, m.QueuedAt, m.Depth = adm.hop, adm.answer, adm.due.UTC(), w.now, len(w.Queue())+1
+	supervisequeue.Left(b.holdsLocked(&b.st), w.to, w.Lines().Of(w.to), b.sentByLocked(w.to), false)
+	m.Hop, m.Answer, m.Due, m.QueuedAt, m.Depth = adm.hop, adm.answer, adm.due.UTC(), w.now, w.Lines().Waiting(w.to)+1
 	return m, nil
 }
 func (w *quietWake) Withdraw() {

@@ -25,11 +25,11 @@ func TestInternalRelaysStayOutOfTheComposerQueue(t *testing.T) {
 	}
 	b := &s.relays
 	b.mu.Lock()
-	b.st.Queue["conv1"] = []relayMsg{
+	setQueueIn(&b.st.Queue, "conv1", []relayMsg{
 		{From: "agent_question", FromTitle: "agent_question", Tool: "agent_question", Text: "internal routing note", At: at, Internal: true},
 		{From: superviseTool, FromTitle: "督办", Tool: superviseTool, Text: "queued supervision", At: at},
 		{From: "conv2", FromTitle: "Lead", Tool: "conversation_send", Text: "visible queue note", At: at},
-	}
+	})
 	b.mu.Unlock()
 	queue, ok := s.queuedRelays()
 	lines := queue["conv1"]
@@ -42,7 +42,7 @@ func TestInternalRelaysStayOutOfTheComposerQueue(t *testing.T) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.st.Later["conv1"]) != 3 || len(b.st.Queue["conv1"]) != 3 {
-		t.Fatalf("internal/supervision relays dropped from delivery state: later=%d queue=%d", len(b.st.Later["conv1"]), len(b.st.Queue["conv1"]))
+	if len(b.st.Later["conv1"]) != 3 || len(queueIn(b.st.Queue, "conv1")) != 3 {
+		t.Fatalf("internal/supervision relays dropped from delivery state: later=%d queue=%d", len(b.st.Later["conv1"]), len(queueIn(b.st.Queue, "conv1")))
 	}
 }

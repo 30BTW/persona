@@ -27,10 +27,11 @@ type Book[M any] interface {
 	DropExpired()
 	// Same reports whether queued is msg, by what a message keeps through every try and restart.
 	Same(queued, msg M) bool
-	// Queue is what waits to be sent to the receiver, Quiet what is kept for it without waking it.
-	Queue() []M
+	// Lines are the queues of all receivers, with what waits to be sent To this one. Quiet is what is kept for it without
+	// waking it.
+	Lines() *Lines[M]
+	To() string
 	Quiet() []M
-	SetQueue(queue []M)
 	SetQuiet(quiet []M)
 	// Queued is msg as it waits as the depth-th message of the queue, from now on.
 	Queued(msg M, depth int) M
@@ -57,7 +58,7 @@ type Book[M any] interface {
 }
 
 func holds[M any](b Book[M], msg M) bool {
-	return slices.ContainsFunc(b.Queue(), func(queued M) bool { return b.Same(queued, msg) })
+	return slices.ContainsFunc(queueOf(b), func(queued M) bool { return b.Same(queued, msg) })
 }
 
 // Put sets the list of key in lists. An empty list leaves no entry.

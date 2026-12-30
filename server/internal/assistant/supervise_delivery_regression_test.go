@@ -255,13 +255,13 @@ func TestReportingAssociationNoticeRecheckedBeforeDrain(t *testing.T) {
 				g := superviseSignal{Todo: task.ID, Kind: sigReport, Report: upReportBlocked, Key: "association-rejected", At: time.Now(), DeliveryAssociationPR: artifactPR, Detail: "Association repair required"}
 				failSupervisionIf(t, !s.deliverReportingReport(t.Context(), task, g), "reporting route not used")
 				s.relays.mu.Lock()
-				queue := append([]relayMsg(nil), s.relays.st.Queue[task.Origin]...)
+				queue := append([]relayMsg(nil), queueIn(s.relays.st.Queue, task.Origin)...)
 				s.relays.mu.Unlock()
 				failSupervisionIf(t, len(queue) != 1 || queue[0].Signals == "", "reporting queue lost association condition")
 				// A restored queue entry retains its uncertain attempt identity. Once transcript reconciliation is
 				// exhausted, an unresolved condition must still retry under that identity; a resolved one must leave.
 				s.relays.mu.Lock()
-				msg := s.relays.st.Queue[task.Origin][0]
+				msg := queueIn(s.relays.st.Queue, task.Origin)[0]
 				msg.OnceID = relayMsgID(task.Origin, msg)
 				if attempt == "tried" || attempt == "tried and doubted" {
 					msg.TriedAt = time.Now().Add(-time.Minute)
@@ -270,7 +270,7 @@ func TestReportingAssociationNoticeRecheckedBeforeDrain(t *testing.T) {
 					msg.DoubtedAt = time.Now().Add(-time.Minute)
 				}
 				msg.Looks = relayLookLimit
-				s.relays.st.Queue[task.Origin][0] = msg
+				queueIn(s.relays.st.Queue, task.Origin)[0] = msg
 				s.relays.mu.Unlock()
 				if bound {
 					s.todos.mu.Lock()

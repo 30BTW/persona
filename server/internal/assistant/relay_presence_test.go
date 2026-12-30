@@ -189,7 +189,7 @@ func TestAMessageThatCannotGoDoesNotBlockTheQueue(t *testing.T) {
 	waitFor(t, "the failed delivery", func() bool {
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
-		return slices.ContainsFunc(s.relays.st.Queue["conv1"], func(m relayMsg) bool {
+		return slices.ContainsFunc(queueIn(s.relays.st.Queue, "conv1"), func(m relayMsg) bool {
 			return m.Text == "decision-1" && !relayFacts(s).MsgFail["conv1"][relayMsgID("conv1", m)].IsZero()
 		})
 	})
@@ -335,7 +335,7 @@ func TestPresenceHoldsOnlyTheConversationSpokenIn(t *testing.T) {
 // Every rank waits for an active owner turn and is eligible immediately after it ends.
 func TestRelayHoldEndsWithOwnerTurn(t *testing.T) {
 	presenceTimes(t, 2*time.Minute, 5*time.Minute)
-	b := &relayBook{st: relayState{Queue: map[string][]relayMsg{}}}
+	b := &relayBook{st: relayState{Queue: queuesIn(map[string][]relayMsg{})}}
 	bindRelayTimings(t, b)
 	now := time.Now()
 	b.ownerSpokeLocked("conv1", now.Add(-30*time.Second))
@@ -383,18 +383,18 @@ func TestRelayHoldEndsWithOwnerTurn(t *testing.T) {
 		t.Fatalf("a conversation the owner did not speak in is held %s", got)
 	}
 	// The pick skips what is held and says how long until the first may go.
-	b.st.Queue["conv1"] = []relayMsg{
+	setQueueIn(&b.st.Queue, "conv1", []relayMsg{
 		{Tool: "conversation_send", Text: "other", At: now},
 		{Tool: superviseTool, Urgent: true, Text: "soon", At: now.Add(-4 * time.Minute)},
-	}
+	})
 	if i, wait := pickNext(b, "conv1", now); i != 1 || wait != 0 {
 		t.Fatalf("pick %d, wait %s", i, wait)
 	}
 	if i, wait := pickNext(b, "conv1", now.Add(time.Minute)); i != 1 || wait != 0 {
 		t.Fatalf("after the decision's hold: pick %d, wait %s", i, wait)
 	}
-	relay.Begin(&b.sending, "conv1", b.st.Queue["conv1"], 1)
-	if q := b.st.Queue["conv1"]; q[0].Text != "soon" || q[1].Text != "other" {
+	relay.Begin(&b.sending, "conv1", queueIn(b.st.Queue, "conv1"), 1)
+	if q := queueIn(b.st.Queue, "conv1"); q[0].Text != "soon" || q[1].Text != "other" {
 		t.Fatalf("the picked message is not at the head: %+v", q)
 	}
 }
@@ -419,8 +419,8 @@ func TestDecisionGoesInWhileTheOwnerKeepsTalking(t *testing.T) {
 	// Move the queued messages past the old 150 ms decision cap, without a wall-clock sleep. The owner's round must
 	// hold both until its own round is seen over.
 	s.relays.mu.Lock()
-	for i := range s.relays.st.Queue["conv1"] {
-		m := &s.relays.st.Queue["conv1"][i]
+	for i := range queueIn(s.relays.st.Queue, "conv1") {
+		m := &queueIn(s.relays.st.Queue, "conv1")[i]
 		m.At = m.At.Add(-time.Second)
 		m.QueuedAt = m.QueuedAt.Add(-time.Second)
 	}
@@ -456,8 +456,8 @@ func TestReplacedQueuedMessageKeepsItsWait(t *testing.T) {
 	s.queueRelay("conv1", relayMsg{From: "t1", Tool: noticeTool, State: "needs", Text: "needs"})
 	s.queueRelay("conv1", relayMsg{From: "t2", Tool: noticeTool, State: "done", Text: "done"})
 	s.relays.mu.Lock()
-	for i := range s.relays.st.Queue["conv1"] {
-		s.relays.st.Queue["conv1"][i].QueuedAt = first // they queued 4 minutes ago
+	for i := range queueIn(s.relays.st.Queue, "conv1") {
+		queueIn(s.relays.st.Queue, "conv1")[i].QueuedAt = first // they queued 4 minutes ago
 	}
 	s.relays.mu.Unlock()
 	before := time.Now()
@@ -473,7 +473,7 @@ func TestReplacedQueuedMessageKeepsItsWait(t *testing.T) {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	q := b.st.Queue["conv1"]
+	q := queueIn(b.st.Queue, "conv1")
 	if len(q) != 3 || q[0].Text != "both" || !q[0].Urgent || q[1].Text != "failed" || q[2].Text != "now needs" {
 		t.Fatalf("queue: %+v", q)
 	}
@@ -518,11 +518,11 @@ func TestUnresolvedSupervisionHeadBlocksLaterReplacement(t *testing.T) {
 			}
 			s.queueRelay("conv1", head)
 			s.queueRelay("conv1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "later"})
-			before := append([]relayMsg(nil), s.relays.st.Queue["conv1"]...)
+			before := append([]relayMsg(nil), queueIn(s.relays.st.Queue, "conv1")...)
 			if s.replaceQueuedSupervise("conv1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "merged replacement"}) {
 				t.Fatal("a later message was replaced while the original send's outcome stayed unresolved")
 			}
-			got := s.relays.st.Queue["conv1"]
+			got := queueIn(s.relays.st.Queue, "conv1")
 			if len(got) != len(before) || got[0] != before[0] || got[1] != before[1] {
 				t.Fatalf("queue changed while the original send's outcome stayed unresolved: %+v", got)
 			}
@@ -580,7 +580,7 @@ func TestQueueWaitOfReRankedMessages(t *testing.T) {
 			now := time.Now().UTC()
 			s.relays.mu.Lock()
 			for i, ago := range tc.ages {
-				s.relays.st.Queue["conv1"][i].QueuedAt = now.Add(-ago)
+				queueIn(s.relays.st.Queue, "conv1")[i].QueuedAt = now.Add(-ago)
 			}
 			s.relays.mu.Unlock()
 			idle := []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}}
@@ -638,7 +638,7 @@ func TestRelayStateReadsAcrossVersions(t *testing.T) {
 	if err := json.Unmarshal([]byte(old), &rs); err != nil {
 		t.Fatal(err)
 	}
-	if q := rs.Queue["conv1"]; len(q) != 1 || q[0].Text != "hi" || q[0].Urgent || rs.Spoke != nil {
+	if q := queueIn(rs.Queue, "conv1"); len(q) != 1 || q[0].Text != "hi" || q[0].Urgent || rs.Spoke != nil {
 		t.Fatalf("read: %+v", rs)
 	}
 	out, err := json.Marshal(rs)
@@ -650,8 +650,8 @@ func TestRelayStateReadsAcrossVersions(t *testing.T) {
 			t.Fatalf("new fields written for a queue that has none: %s", out)
 		}
 	}
-	rs.Queue["conv1"][0].Urgent = true
-	rs.Queue["conv1"][0].Handover, rs.Queue["conv1"][0].Answers = "handover_2", "handover_1"
+	queueIn(rs.Queue, "conv1")[0].Urgent = true
+	queueIn(rs.Queue, "conv1")[0].Handover, queueIn(rs.Queue, "conv1")[0].Answers = "handover_2", "handover_1"
 	rs.Spoke = map[string]time.Time{"conv1": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	out, err = json.Marshal(rs)
 	if err != nil {
@@ -675,13 +675,13 @@ func TestRelayStateReadsAcrossVersions(t *testing.T) {
 	if err := json.Unmarshal(out, &back); err != nil {
 		t.Fatal(err)
 	}
-	if m := back.Queue["conv1"][0]; m.Handover != "handover_2" || m.Answers != "handover_1" || m != rs.Queue["conv1"][0] {
+	if m := queueIn(back.Queue, "conv1")[0]; m.Handover != "handover_2" || m.Answers != "handover_1" || m != queueIn(rs.Queue, "conv1")[0] {
 		t.Fatalf("read back: %+v", m)
 	}
 }
 
 func pickNext(b *relayBook, to string, now time.Time) (int, time.Duration) {
-	return relay.NewDelivery[relayMsg, *relayState](nil, nil, &b.tries, &b.sending, nil).Every(relayRetryGap).Within(relayRankMaxWait).Next(relayLine{book: b, to: to}, b.st.Queue[to], now)
+	return relay.NewDelivery[relayMsg, *relayState](nil, nil, &b.tries, &b.sending, nil).Every(relayRetryGap).Within(relayRankMaxWait).Next(relayLine{book: b, to: to}, queueIn(b.st.Queue, to), now)
 }
 
 // New high-priority automatic messages must not consume every idle boundary
@@ -689,11 +689,11 @@ func pickNext(b *relayBook, to string, now time.Time) (int, time.Duration) {
 func TestRelayRankAgingPreventsAutomaticMessageStarvation(t *testing.T) {
 	now := time.Now().UTC()
 	old := relayMsg{Tool: "conversation_send", At: now, QueuedAt: now}
-	b := relayBook{st: relayState{Queue: map[string][]relayMsg{}}}
+	b := relayBook{st: relayState{Queue: queuesIn(map[string][]relayMsg{})}}
 	for minute := range 8 {
 		at := now.Add(time.Duration(minute) * time.Minute)
 		urgent := relayMsg{Tool: noticeTool, State: "done", At: at, QueuedAt: at}
-		b.st.Queue["conv1"] = []relayMsg{urgent, old}
+		setQueueIn(&b.st.Queue, "conv1", []relayMsg{urgent, old})
 		want := 0
 		if minute >= 5 {
 			want = 1
@@ -703,28 +703,28 @@ func TestRelayRankAgingPreventsAutomaticMessageStarvation(t *testing.T) {
 		}
 	}
 	owner := relayMsg{Tool: askAnswerTool, Owner: true, At: now.Add(8 * time.Minute)}
-	b.st.Queue["conv1"] = []relayMsg{old, owner}
+	setQueueIn(&b.st.Queue, "conv1", []relayMsg{old, owner})
 	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 1 {
 		t.Fatalf("automatic message overtook the owner's answer: picked %d", got)
 	}
-	b.st.Queue["conv1"] = []relayMsg{{Tool: noticeTool, State: "done", At: now.Add(8 * time.Minute)}, old}
+	setQueueIn(&b.st.Queue, "conv1", []relayMsg{{Tool: noticeTool, State: "done", At: now.Add(8 * time.Minute)}, old})
 	b.tries.HeadMissed("conv1", relayMsgID("conv1", old), old, now.Add(-time.Hour), false, false)
 	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 1 {
 		t.Fatalf("previous failure starved aged eligible message: picked %d", got)
 	}
 	old.Due = now.Add(time.Hour)
-	b.st.Queue["conv1"][1] = old
+	queueIn(b.st.Queue, "conv1")[1] = old
 	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 0 {
 		t.Fatalf("aging bypassed future Due: picked %d", got)
 	}
 	old.Due = time.Time{}
 	old.LookAfter = now.Add(time.Hour)
-	b.st.Queue["conv1"][1] = old
+	queueIn(b.st.Queue, "conv1")[1] = old
 	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 0 {
 		t.Fatalf("aging bypassed delivery reconciliation: picked %d", got)
 	}
 	old.LookAfter = time.Time{}
-	b.st.Queue["conv1"][1] = old
+	queueIn(b.st.Queue, "conv1")[1] = old
 	b.tries.Missed("conv1", relayMsgID("conv1", old), now.Add(8*time.Minute))
 	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 0 {
 		t.Fatalf("aging bypassed failure backoff: picked %d", got)
@@ -815,7 +815,7 @@ func TestRelayQueueTimeoutAlertOnce(t *testing.T) {
 	t0 := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
 	s.queueRelay("conv2", relayMsg{From: "conv1", FromTitle: "Main", Tool: "conversation_send", Text: "check deploy status", At: t0})
 	s.relays.mu.Lock()
-	s.relays.st.Queue["conv2"][0].QueuedAt = t0
+	queueIn(s.relays.st.Queue, "conv2")[0].QueuedAt = t0
 	s.relays.mu.Unlock()
 	s.drainHeldRelays(ctx, t0.Add(30*time.Minute))
 	if f.sentTo("conv1") != 0 {

@@ -205,7 +205,7 @@ func (m *relayCarryModel) EnqueueQuiet(t *rapid.T) {
 	if full {
 		return
 	}
-	row, err := encodeTestItem(conv, item, "")
+	row, err := encodeTestItem(conv, item)
 	if err != nil {
 		t.Fatalf("encodeTestItem: %v", err)
 	}

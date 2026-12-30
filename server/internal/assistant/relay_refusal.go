@@ -158,9 +158,13 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 		return false, nil
 	case msg.Tool == chatReplyTool:
 		// The chat's later batches wait the gap as after one that went in, and the owner is pushed once for this
-		if !s.chatReplyRefused(to, msg) {
-			what = "it leaves the queue; the owner was told of an earlier chat reply"
-			return false, nil
+		s.chatReplyRefused(to, msg)
+		return false, func(ctx context.Context) {
+			if s.chatReplyRefusalDue(to) {
+				push(ctx)
+			} else {
+				s.logf("relay chat_reply to %s: the owner was told of an earlier chat reply", short(to))
+			}
 		}
 	}
 	// Persona's own notices: a quiet task's other notices, a task's end, a spawned conversation's notice, a chat's

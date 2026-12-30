@@ -371,7 +371,7 @@ func checkAgentAnswer(t *testing.T, code string, approval bool, want int) {
 		msg.From, msg.Owner = approvalResultFrom+"watch", false
 		msg.ApprovalResultMarker = prompts.ApprovalResultMarker("watch", "approved", "approval", "park_watch")
 	}
-	requireSupervisionOK(t, st.PutSetting(t.Context(), relayKey, relayState{Queue: map[string][]relayMsg{c.SessionID: {msg}}}))
+	requireSupervisionOK(t, st.PutSetting(t.Context(), relayKey, relayState{Queue: queuesIn(map[string][]relayMsg{c.SessionID: {msg}})}))
 	s, f, todo := newSupervisedServiceOn(t, st)
 	f.setSessions(c.MachineID, c)
 	f.beforeNodeCall(DeviceAssistantSend, refuseAssistantAnswer)
@@ -395,5 +395,5 @@ func checkAgentAnswer(t *testing.T, code string, approval bool, want int) {
 	var saved relayState
 	_, err := st.Setting(t.Context(), relayKey, &saved)
 	requireSupervisionOK(t, err)
-	failSupervisionIf(t, len(saved.Queue[c.SessionID]) != 0, "answer survived retirement")
+	failSupervisionIf(t, len(queueIn(saved.Queue, c.SessionID)) != 0, "answer survived retirement")
 }

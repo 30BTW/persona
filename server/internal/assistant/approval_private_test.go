@@ -75,10 +75,10 @@ func TestPrivateApprovalQueuedResultRenewsJustMeAfterRestart(t *testing.T) {
 	waitFor(t, "Private approval result in the durable queue", func() bool {
 		ft.s.relays.mu.Lock()
 		defer ft.s.relays.mu.Unlock()
-		if !ft.s.relayLocked(context.Background()) || len(ft.s.relays.st.Queue["s1"]) != 1 {
+		if !ft.s.relayLocked(context.Background()) || len(queueIn(ft.s.relays.st.Queue, "s1")) != 1 {
 			return false
 		}
-		queued = ft.s.relays.st.Queue["s1"][0]
+		queued = queueIn(ft.s.relays.st.Queue, "s1")[0]
 		return true
 	})
 	if !queued.Private {

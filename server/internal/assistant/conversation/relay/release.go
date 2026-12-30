@@ -43,14 +43,14 @@ func release[M any](ctx context.Context, b Book[M], r Releasing[M]) ([]M, error)
 	if b.Busy() {
 		return nil, ErrInFlight
 	}
-	queue, quiet := b.Queue(), b.Quiet()
+	queue, quiet := queueOf(b), b.Quiet()
 	if len(quiet) == 0 {
 		return nil, nil
 	}
 	if b.Reserved(quiet) {
 		return nil, ErrReserved
 	}
-	b.SetQueue(append(slices.Clone(queue), r.Message(quiet)))
+	setQueue(b, append(slices.Clone(queue), r.Message(quiet)))
 	b.SetQuiet(nil)
 	r.Record(quiet)
 	var err error
@@ -60,7 +60,7 @@ func release[M any](ctx context.Context, b Book[M], r Releasing[M]) ([]M, error)
 		err = b.Save()
 	}
 	if err != nil {
-		b.SetQueue(queue)
+		setQueue(b, queue)
 		b.SetQuiet(quiet)
 		r.Withdraw()
 		b.Reload()

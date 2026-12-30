@@ -260,7 +260,7 @@ func TestSupervisionBatchImmediateRescreensReleasedIdleWake(t *testing.T) {
 			t.Fatalf("queue synthetic supervision: n=%d err=%v", n, err)
 		}
 		s.relays.mu.Lock()
-		queued := s.relays.st.Queue["conv1"][0]
+		queued := queueIn(s.relays.st.Queue, "conv1")[0]
 		s.relays.mu.Unlock()
 		s.supervise.mu.Lock()
 		s.supervise.init()

@@ -10,14 +10,16 @@ import (
 
 // mail is the saved state of every receiver: its queue, and what the feature still has to say, by key.
 type mail struct {
-	queues  map[string][]note
+	queues  Lines[note]
 	entries map[string]string
 }
 
+func filled[M any](queues map[string][]M) (l Lines[M]) { l.store(queues); return l }
+
 func (m mail) clone() mail {
-	out := mail{queues: map[string][]note{}, entries: maps.Clone(m.entries)}
+	out := mail{queues: Lines[note]{}, entries: maps.Clone(m.entries)}
 	for to, queue := range m.queues {
-		out.queues[to] = slices.Clone(queue)
+		out.queues[to] = Line[note]{slices.Clone(queue.queue)}
 	}
 	return out
 }
@@ -25,7 +27,7 @@ func (m mail) clone() mail {
 func (m mail) String() string {
 	var out []string
 	for _, to := range slices.Sorted(maps.Keys(m.queues)) {
-		for _, n := range m.queues[to] {
+		for _, n := range m.queues[to].queue {
 			line := to + ":" + n.id + "(" + n.says + ")"
 			if n.struck {
 				line += "!"
@@ -78,8 +80,8 @@ func (p *post) Load(context.Context) bool {
 	}
 	return p.loaded
 }
-func (p *post) All() map[string][]note         { return p.now.queues }
-func (p *post) SetAll(q map[string][]note)     { p.now.queues = q }
+func (p *post) Loaded() bool                   { return p.loaded }
+func (p *post) Lines() *Lines[note]            { return &p.now.queues }
 func (p *post) Entries() map[string]string     { return p.now.entries }
 func (p *post) SetEntries(e map[string]string) { p.now.entries = e }
 func (p *post) Sending(to string) bool         { return p.sending[to] || p.going != nil && p.going.Sending(to) }
@@ -113,13 +115,17 @@ func (p *post) SaveWithin(ctx context.Context) error {
 	}
 	return p.Save()
 }
-func (p *post) SaveSoon() {
-	if p.Save() != nil {
+func (p *post) SaveSoon() error {
+	err := p.Save()
+	if err != nil {
 		p.later++
 	}
+	return err
 }
 
-func (p *post) outbox() Outbox[note, string] { return NewOutbox(p, Queues[note](p), Record[string](p)) }
+func (p *post) outbox() Outbox[note, string] {
+	return NewOutbox(p, Queues[note](p), &Attempts[note]{}, Record[string](p))
+}
 
 // box is one receiver of post, as Book and Stock.
 type box struct {
@@ -129,12 +135,11 @@ type box struct {
 }
 
 func (b box) Load(ctx context.Context) bool    { return b.p.Load(ctx) }
-func (b box) Queue() []note                    { return b.p.now.queues[b.to] }
-func (b box) SetQueue(q []note)                { Put(&b.p.now.queues, b.to, q) }
+func (b box) Lines() *Lines[note]              { return b.p.Lines() }
+func (b box) To() string                       { return b.to }
 func (b box) Sending() bool                    { return b.p.sending[b.to] }
 func (b box) Save() error                      { return b.p.Save() }
-func (b box) QueueIn(st *mail) []note          { return st.queues[b.to] }
-func (b box) SetQueueIn(st *mail, q []note)    { Put(&st.queues, b.to, q) }
+func (b box) LinesIn(st *mail) *Lines[note]    { return &st.queues }
 func (b box) Keep(change func(*mail), _ error) { change(&b.p.now); b.p.later++ }
 
 // Admit makes change on a copy first, as a store does that another writer may have been faster in.
@@ -160,6 +165,7 @@ type arriving note
 
 func (a arriving) Message() note { return note(a) }
 func (a arriving) Join(queue []note, n note, sending bool) (int, note, bool) {
+	defer spoil(queue)
 	for i, waits := range queue {
 		if (i > 0 || !sending) && !waits.tried && a.says != "" && waits.says == a.says {
 			waits.id += "+" + n.id
@@ -169,6 +175,7 @@ func (a arriving) Join(queue []note, n note, sending bool) (int, note, bool) {
 	return 0, n, false
 }
 func (a arriving) Apart(queue []note, n note) note {
+	defer spoil(queue)
 	if slices.ContainsFunc(queue, func(q note) bool { return q.id == n.id }) {
 		n.id += "'"
 	}

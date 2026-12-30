@@ -172,7 +172,7 @@ func TestWorkAnswerDeliveryFailureNotifiesSupervisor(t *testing.T) {
 	}
 	ft.s.relays.mu.Lock()
 	defer ft.s.relays.mu.Unlock()
-	messages := ft.s.relays.st.Queue["supervisor"]
+	messages := queueIn(ft.s.relays.st.Queue, "supervisor")
 	if len(messages) != 1 || !strings.Contains(messages[0].Text, ix.ID) || !messages[0].Internal || messages[0].Owner {
 		t.Fatalf("missing failure notice: %+v", messages)
 	}

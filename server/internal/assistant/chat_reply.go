@@ -75,7 +75,7 @@ type chatReplyBook struct {
 	running sync.Mutex // one round's batches at a time
 	mu      sync.Mutex
 	told    map[string]*chatTold // by chatReplyKey
-	// refused: by conversation, when the owner was pushed that it refused a chat_reply for good (chatReplyRefused); one
+	// refused: by conversation, when the owner was pushed that it refused a chat_reply for good (chatReplyRefusalDue); one
 	// push until a chat_reply goes into it again or chatReplyWindow is over. In memory: a restart may push once more.
 	refused        map[string]time.Time
 	meta           map[string]chatReplyMeta // by feed ID
@@ -147,33 +147,9 @@ type chatSentStore interface {
 // dropQueuedChatReplies removes matching chat_reply messages still waiting in relay queues: every one for an empty
 // feed, else only that chat's (with before, only those tied to sends at or before it). One draining at a queue's head is dropped by the drain via chatReplyStale.
 func (s *Service) dropQueuedChatReplies(ctx context.Context, feed string, before time.Time) {
-	b := &s.relays
-	b.mu.Lock()
-	if !s.relayLocked(ctx) {
-		b.mu.Unlock()
-		return
-	}
-	changed := false
-	for to, q := range b.st.Queue {
-		kept := q[:0:0]
-		for i, m := range q {
-			if m.Tool == chatReplyTool && !(i == 0 && b.sending.Sending(to)) && chatReplyMatchesDrop(m, feed, before) {
-				changed = true
-				continue
-			}
-			kept = append(kept, m)
-		}
-		if len(kept) == 0 {
-			delete(b.st.Queue, to)
-		} else {
-			b.st.Queue[to] = kept
-		}
-	}
-	if changed {
-		s.saveRelayBestEffortLocked()
-	}
-	b.mu.Unlock()
-	if changed {
+	if dropped, _ := s.delivery().Discard(ctx, func(_ string, m relayMsg) bool {
+		return m.Tool == chatReplyTool && chatReplyMatchesDrop(m, feed, before)
+	}); dropped {
 		s.publish(ctx)
 	}
 }
@@ -864,17 +840,10 @@ func (s *Service) tellChatBatch(ctx context.Context, to string, sent time.Time, 
 // mergeChatReply puts c into the chat_reply about that chat still queued for conversation to and says whether there was
 // one. batch is every message of c's batch: when it has all of the queued one's, its text replaces theirs, else they are joined.
 func (s *Service) mergeChatReply(to string, c *chatReply, batch []string, loc *time.Location, lang string, now time.Time) bool {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return false
-	}
-	q := b.st.Queue[to]
-	for i := range q {
-		old := q[i].Chat
-		if q[i].Tool != chatReplyTool || old == nil || old.Thread != c.Thread || i == 0 && b.sending.Sending(to) {
-			continue
+	return s.delivery().Rewrite(context.Background(), to, func(queued relayMsg) (_ relayMsg, found, changed bool) {
+		old := queued.Chat
+		if queued.Tool != chatReplyTool || old == nil || old.Thread != c.Thread {
+			return queued, false, false
 		}
 		m := *c
 		m.IDs = slices.Clone(old.IDs)
@@ -884,7 +853,7 @@ func (s *Service) mergeChatReply(to string, c *chatReply, batch []string, loc *t
 			}
 		}
 		if len(m.IDs) == len(old.IDs) {
-			return true // all of them wait in it already (queued before a restart)
+			return queued, true, false // all of them wait in it already (queued before a restart)
 		}
 		if old.Sent.After(m.Sent) {
 			m.Sent = old.Sent
@@ -896,22 +865,16 @@ func (s *Service) mergeChatReply(to string, c *chatReply, batch []string, loc *t
 		}
 		m.Earlier = earlier
 		msg := chatReplyMsg(&m, loc, lang, now)
-		msg.Due = q[i].Due // the gap it waits for stays
-		q[i] = msg.replacing(q[i], now)
-		s.saveRelayBestEffortLocked()
-		return true
-	}
-	return false
+		msg.Due = queued.Due // the gap it waits for stays
+		return msg.replacing(queued, now), true, true
+	})
 }
 
 // chatReplyGoing: the chat_reply about thread is going into conversation to right now (the head of its draining
 // queue); one that comes meanwhile waits its gap from now.
 func (s *Service) chatReplyGoing(to, thread string) bool {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	q := b.st.Queue[to]
-	return len(q) > 0 && b.sending.Sending(to) && q[0].Tool == chatReplyTool && q[0].Chat != nil && q[0].Chat.Thread == thread
+	m, ok := s.delivery().Going(to)
+	return ok && m.Tool == chatReplyTool && m.Chat != nil && m.Chat.Thread == thread
 }
 
 // chatReplyDelivered: a chat_reply went into conversation to; the next one about that chat waits chatReplyGap. Its
@@ -926,14 +889,21 @@ func (s *Service) chatReplyDelivered(to string, msg relayMsg) {
 
 // chatReplyRefused: conversation to refused chat_reply msg for good (relayRefused). It counts as gone for the gap, so
 // the chat's next batch waits chatReplyGap and what comes meanwhile merges into that one, not a try and a refusal per
-// batch; its messages count as told. True when the owner is to be pushed: the first such refusal by to since a
-// chat_reply last went into it, within chatReplyWindow.
-func (s *Service) chatReplyRefused(to string, msg relayMsg) bool {
+// batch; its messages count as told.
+func (s *Service) chatReplyRefused(to string, msg relayMsg) {
+	b := &s.chatReplies
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.wentLocked(to, msg, time.Now())
+}
+
+// chatReplyRefusalDue reports whether the owner is to be pushed now that to refused a chat_reply, and notes it: the first
+// such push since a chat_reply last went into to, within chatReplyWindow.
+func (s *Service) chatReplyRefusalDue(to string) bool {
 	b := &s.chatReplies
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
-	b.wentLocked(to, msg, now)
 	if at, pushed := b.refused[to]; pushed && now.Sub(at) <= chatReplyWindow {
 		return false
 	}

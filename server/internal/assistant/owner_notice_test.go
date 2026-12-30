@@ -22,9 +22,9 @@ func seedRelayQueue(t *testing.T, s *Service, sid string, msgs ...relayMsg) {
 	s.relays.mu.Lock()
 	defer s.relays.mu.Unlock()
 	if s.relays.st.Queue == nil {
-		s.relays.st.Queue = map[string][]relayMsg{}
+		s.relays.st.Queue = queuesIn(map[string][]relayMsg{})
 	}
-	s.relays.st.Queue[sid] = append(s.relays.st.Queue[sid], msgs...)
+	setQueueIn(&s.relays.st.Queue, sid, append(queueIn(s.relays.st.Queue, sid), msgs...))
 }
 
 func TestOwnerWaitingNoticeVerifiedQuotesOnly(t *testing.T) {

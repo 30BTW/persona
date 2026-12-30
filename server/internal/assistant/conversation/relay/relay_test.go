@@ -23,8 +23,8 @@ func TestWakeMovesWhatIsDue(t *testing.T) {
 		if want := map[bool][]string{false: {"save"}, true: {"save", "delete"}}[d.own]; !slices.Equal(m.writes, want) {
 			t.Fatalf("writes = %q, want %q", m.writes, want)
 		}
-		if s.slots != 1 || s.admitted != 1 || ids(m.queue) != "ahead a+b" || ids(m.quiet) != "tomorrow" {
-			t.Fatalf("holds %d slots and %d admissions, queue %q, quiet %q", s.slots, s.admitted, ids(m.queue), ids(m.quiet))
+		if s.slots != 1 || s.admitted != 1 || ids(m.queue.of("")) != "ahead a+b" || ids(m.quiet) != "tomorrow" {
+			t.Fatalf("holds %d slots and %d admissions, queue %q, quiet %q", s.slots, s.admitted, ids(m.queue.of("")), ids(m.quiet))
 		}
 	})
 }
@@ -50,8 +50,8 @@ func TestWakeAfterAFailedWrite(t *testing.T) {
 						}
 						m.wake(&sender{now: start})
 						d.want(t, "ahead a+b", "tomorrow")
-						if ids(m.queue) != "ahead a+b" || ids(m.quiet) != "tomorrow" {
-							t.Fatalf("in memory: queue %q, quiet %q", ids(m.queue), ids(m.quiet))
+						if ids(m.queue.of("")) != "ahead a+b" || ids(m.quiet) != "tomorrow" {
+							t.Fatalf("in memory: queue %q, quiet %q", ids(m.queue.of("")), ids(m.quiet))
 						}
 					})
 				})
@@ -151,8 +151,8 @@ func TestReleaseAfterAFailedWrite(t *testing.T) {
 				if taken, err := m.release(s); err == nil || taken != nil || s.recorded != "" || s.told != "" || m.loaded {
 					t.Fatalf("release = %q, %v; recorded %q, told %q, in memory %v", ids(taken), err, s.recorded, s.told, m.loaded)
 				}
-				if ids(m.queue) != "ahead" || ids(m.quiet) != "a b tomorrow" {
-					t.Fatalf("in memory: queue %q, quiet %q", ids(m.queue), ids(m.quiet))
+				if ids(m.queue.of("")) != "ahead" || ids(m.quiet) != "a b tomorrow" {
+					t.Fatalf("in memory: queue %q, quiet %q", ids(m.queue.of("")), ids(m.quiet))
 				}
 				if fault == refused || fault == gone {
 					d.want(t, "ahead", "a b tomorrow")
