@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	briefEstimateLearned = "learned"
+	briefEstimateLearned = briefs.EstimateLearned
 	estimateHistoryAge   = 90 * 24 * time.Hour
 	estimateHistoryLimit = 256
 	estimateRepairLimit  = 32

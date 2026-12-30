@@ -942,7 +942,8 @@ reuse that acceptance. Canceled, unstarted, placement-changed and older rounds w
 The next comparable plan checks up to 32 recent rounds whose review was accepted while the sample write was
 interrupted, and recovers them from the durable admission, completion and acceptance. It skips expired and
 reopened work. Estimates and their evidence are fixed on the plan. A continuation of an automatic brief inherits its current
-estimate unless given an override. The learned minutes run the same one-shot review clock.
+estimate unless given an override. Automatic estimates stay silent at 1× (#21126) and wake once only at their bounded
+overrun checkpoint (below).
 
 **Lineage.** Same-card continuation and explicit adoption are different operations (#5732, F31):
 
@@ -977,13 +978,19 @@ most 40 scope changes per brief. The response distinguishes the original brief, 
 criteria, and reports the new revision.
 
 **The estimate review clock.** Every automatic dispatch appends a `dispatch` event to the brief's log with its plan,
-round id, estimate and source. At `estimate_clock_at + expect_minutes_now`, the supervisor gets one `estimate_due`
-review cue through the existing supervision digest (urgent spacing, and the usual queue when the supervisor is busy).
+round id, estimate and source, and exposes passive `estimate_due_at = estimate_clock_at + expect_minutes_now`.
+Explicit `expect_minutes` overrides (`override`) raise one `estimate_due` review cue at 1× (`estimate_due_at`).
+Automatic estimates (`learned` and `system_default`) do not wake at 1× (#21126) so short 4–5 minute learned tasks stay
+quiet; instead, they raise one bounded overrun checkpoint via `estimate_due` at
+`estimate_clock_at + min(max(expect_minutes_now × 3, 2 h), 24 h)` (`EstimateCheckpointAt`, #50032), closing the
+multi-hour blind spot before the 24-hour `overdue` floor.
+The cue goes through the existing supervision digest (urgent spacing, and the usual queue when the supervisor is busy).
 It is a request to inspect progress and acceptance criteria, not an overdue judgment. A new dispatch or an actual
-`expect_minutes` change starts a new estimate clock; a criteria-only `task_scope` does not re-arm it. The `estimate_due`
+`expect_minutes` change starts a new estimate clock (and `task_scope` with `expect_minutes` turns it into an explicit
+`override`); a criteria-only `task_scope` does not re-arm it. The `estimate_due`
 event is written only after direct delivery or durable queue admission, including all three leader-delivery paths, so
 a restart before delivery re-derives the cue and a restart after it does not repeat. A done report, pending review,
-owner decision, parked task, closed task or superseded leg suppresses it; a queued old revision is dropped.
+owner decision, `user_check`, parked task, closed task or superseded leg suppresses it; a queued old revision is dropped.
 
 **The clock.** A brief runs to `max(expect_minutes × 3, 24 h)` from when the work was handed out (of the brief, not of
 the latest take-over), or from its latest scope change. Past that with no end (not done, not waiting for review, not

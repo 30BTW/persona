@@ -51,6 +51,7 @@ const (
 const (
 	DefaultEstimateMinutes = 60
 	EstimateSystemDefault  = "system_default"
+	EstimateLearned        = "learned"
 	EstimateOverride       = "override"
 )
 
@@ -247,6 +248,65 @@ type Entry struct {
 
 // ClockMin is the least time a brief's clock runs, whatever its task should take.
 const ClockMin = 24 * time.Hour
+
+// AutomaticOverrunMin is the minimum elapsed time before an automatic estimate (learned or system_default) raises its
+// one-shot overrun checkpoint via estimate_due. It preserves the #21126 low-noise invariant for short 4-5 minute
+// learned estimates while closing the multi-hour to 24-hour blind spot on runaway active tasks.
+const AutomaticOverrunMin = 2 * time.Hour
+
+// AutomaticOverrunFactor multiplies an automatic estimate to compute its overrun checkpoint before clamping into
+// [AutomaticOverrunMin, ClockMin].
+const AutomaticOverrunFactor = 3
+
+// EstimateCheckpointAt returns when the current estimate revision should wake its supervisor on estimate_due, or zero
+// when this brief has no active estimate checkpoint.
+//
+// Explicit overrides (EstimateOverride) wake once at EstimateDueAt (1x ExpectNow).
+// Automatic estimates (EstimateLearned / EstimateSystemDefault) do not wake at 1x (#21126); they wake once only after
+// an overrun checkpoint at EstimateClockAt + clamp(ExpectNow * AutomaticOverrunFactor, AutomaticOverrunMin, ClockMin).
+func (b TaskBrief) EstimateCheckpointAt() time.Time {
+	if b.EstimateClockAt.IsZero() || b.ExpectNow <= 0 {
+		return time.Time{}
+	}
+	switch b.EstimateSourceNow {
+	case EstimateOverride:
+		return b.EstimateDueAt
+	case EstimateLearned, EstimateSystemDefault:
+		delay := ClockMin
+		if maxUnclamped := int(ClockMin/time.Minute) / AutomaticOverrunFactor; b.ExpectNow < maxUnclamped {
+			delay = max(time.Duration(b.ExpectNow)*AutomaticOverrunFactor*time.Minute, AutomaticOverrunMin)
+		}
+		return b.EstimateClockAt.Add(delay)
+	default:
+		return time.Time{}
+	}
+}
+
+// EstimateDueKey names one estimate revision (brief id + estimate clock timestamp), or "" when none is active.
+func (b TaskBrief) EstimateDueKey() string {
+	if b.EstimateClockAt.IsZero() {
+		return ""
+	}
+	return b.ID + "@" + b.EstimateClockAt.UTC().Format(time.RFC3339Nano)
+}
+
+// EstimateDueAtNow reports whether b has an active estimate checkpoint due at now, returning its key and elapsed minutes.
+func (b TaskBrief) EstimateDueAtNow(now time.Time) (key string, elapsedMinutes int, due bool) {
+	at := b.EstimateCheckpointAt()
+	if at.IsZero() || now.Before(at) {
+		return "", 0, false
+	}
+	key = b.EstimateDueKey()
+	if key == "" {
+		return "", 0, false
+	}
+	return key, int(now.Sub(b.EstimateClockAt).Minutes()), true
+}
+
+// EstimateCheckpointEligible reports whether key still matches an eligible, unanswered estimate checkpoint on b.
+func (b TaskBrief) EstimateCheckpointEligible(key string, queuedCopy bool) bool {
+	return !b.EstimateCheckpointAt().IsZero() && (b.EstimateDueToldAt == nil || queuedCopy) && key != "" && key == b.EstimateDueKey()
+}
 
 // AutomaticEstimate resolves one task_plan task's estimate while preserving its source across plan serialization.
 // Clearing an override restores the default; changing the default's value makes it an explicit override.
