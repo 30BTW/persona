@@ -1426,14 +1426,21 @@ func (in *taintShellInspector) stripCommandWrappers(words []shellWord, scope *sh
 				}
 				continue
 			}
-			if prog == "env" {
-				if k, _, ok := strings.Cut(w, "="); ok && syntax.ValidName(k) {
-					scope.assignWord(k, words[i].cutPrefix(k+"="), false)
-					i++
-					continue
-				}
-			}
 			break
+		}
+		if prog == "env" {
+			// Environment names need not be shell identifiers. Consume every
+			// assignment operand, but track only names the shell can expand.
+			for i < len(words) {
+				name, _, ok := strings.Cut(words[i].text, "=")
+				if !ok {
+					break
+				}
+				if syntax.ValidName(name) {
+					scope.assignWord(name, words[i].cutPrefix(name+"="), false)
+				}
+				i++
+			}
 		}
 		if prog == "timeout" && i < len(words) {
 			i++

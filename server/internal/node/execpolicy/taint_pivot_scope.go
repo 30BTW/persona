@@ -95,6 +95,10 @@ func (f shellDirFrame) value(name string) (shellWordVariant, bool) {
 	if v, ok := f.binding(name); ok {
 		return v, !v.dynamic
 	}
+	return f.implicitDirectoryValue(name)
+}
+
+func (f shellDirFrame) implicitDirectoryValue(name string) (shellWordVariant, bool) {
 	switch name {
 	case "PWD":
 		return dirValue(f.cwd), true
@@ -121,9 +125,9 @@ func (f *shellDirFrame) updateBinding(name string, v shellWordVariant, store boo
 		b = *f.bindings
 	}
 	if store && (len(v.text) > maxTaintVarBytes || (!existed && len(b.values) >= maxTaintVars) || b.totalBytes-len(prev.text)+len(v.text) > maxTaintTotalVarBytes) {
-		// Reserve an empty marker for an unknown directory override. Dropping it
-		// would expose the (different) implicit directory value instead.
-		v = shellWordVariant{unknownDir: true}
+		// Reserve an empty marker for an unset or unknown directory override.
+		// Dropping it would expose the (different) implicit directory value.
+		v = shellWordVariant{dynamic: v.dynamic, unknownDir: !v.dynamic}
 		store = isDirectoryBinding(name)
 	}
 	if !store && !existed {
@@ -210,15 +214,20 @@ func (s *shellVarScope) restoreTemporaryBindings(names []string, parent *shellVa
 				if keepDirectoryUpdates && isDirectoryBinding(name) && f.dirChanged {
 					continue
 				}
-				v, has := before.value(name)
-				if current, ok := f.value(name); current == v && ok == has {
+				// Restore the stored state, including an explicit unset marker.
+				if v, ok := before.binding(name); ok {
+					f.updateBinding(name, v, true)
 					continue
 				}
-				if has {
-					f.updateBinding(name, v, true)
-				} else {
-					f.clearBinding(name)
+				// A directory change can leave the restored shell variable
+				// different from the new implicit value.
+				if v, ok := before.implicitDirectoryValue(name); ok {
+					if current, known := f.implicitDirectoryValue(name); !known || current != v {
+						f.updateBinding(name, v, true)
+						continue
+					}
 				}
+				f.clearBinding(name)
 			}
 		}
 		f.dirChanged = false
@@ -246,7 +255,12 @@ func (s *shellVarScope) decodeForFrame(w *syntax.Word, f shellDirFrame, alternat
 				}
 			}
 		}
-		if !ok || expanded+len(value.text) > maxTaintVarBytes {
+		if !ok {
+			// A stored unset marker expands to empty when nounset is off.
+			// With nounset on, the shell does not reach the command.
+			return "", value.dynamic
+		}
+		if expanded+len(value.text) > maxTaintVarBytes {
 			return "", false
 		}
 		v.unknownDir = v.unknownDir || value.unknownDir
