@@ -355,7 +355,7 @@ export function searchPaletteSettings(
   const assistantFeatures =
     ctx.assistantFeatures !== undefined
       ? ctx.assistantFeatures
-      : (shownAssistant?.features ?? ctx.assistant?.features ?? null);
+      : (shownAssistant?.features ?? null);
   const hasDirectionDecisionsWait =
     ctx.hasDirectionDecisionsWait !== undefined
       ? ctx.hasDirectionDecisionsWait

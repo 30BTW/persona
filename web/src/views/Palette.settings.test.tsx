@@ -498,6 +498,39 @@ describe("Cmd+K Palette settings search & VS Code-style quick toggles", () => {
       const ownedSafetyRow = await waitForEl<HTMLButtonElement>('[data-setting-anchor="approval-inline-preview"]');
       await act(async () => ownedSafetyRow.click());
       expect(onNavigateSetting).toHaveBeenCalledWith("/settings?tab=safety&manager=assistant-b#approval-inline-preview");
+
+      // Case 3: linked ?manager=assistant-b must not reuse assistant-a's settled Labs feature placements
+      onNavigateSetting.mockClear();
+      history.replaceState(null, "", "/settings?tab=agents&manager=assistant-b");
+      const assistantAWithAdvanced: AssistantInfo = {
+        ...ASSISTANT,
+        manager: "assistant-a",
+        features: [
+          {
+            id: "agents_highlights",
+            stage: "stable",
+            effective: true,
+            source: "channel",
+            display_placement: "advanced",
+            settings_target: "agents.highlights",
+          },
+        ],
+      };
+      await mount(makeProps({
+        route: { name: "settings" },
+        manager: "assistant-a",
+        assistant: assistantAWithAdvanced,
+        query: t("settings-labs.agents_highlights_title"),
+        onNavigateSetting,
+      }));
+      expect(document.querySelector('[data-setting-anchor="highlights"]')).toBeNull();
+      const labsRow = await waitForEl<HTMLButtonElement>(
+        '[data-setting-anchor="configuration-assistant-agents-highlights-agents_highlights"]',
+      );
+      await act(async () => labsRow.click());
+      expect(onNavigateSetting).toHaveBeenCalledWith(
+        "/settings?tab=labs#configuration-assistant-agents-highlights-agents_highlights",
+      );
     } finally {
       history.replaceState(null, "", priorUrl);
     }

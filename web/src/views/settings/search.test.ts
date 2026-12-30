@@ -552,6 +552,7 @@ describe("the settings search's index", () => {
       ["settings-assistantsettings.approval_inline_preview_max_chars", "safety", "approval-inline-preview"],
       ["settings-repositories.mirror_defaults_mode", "repositories", "repository-mirror-default-mode"],
       ["settings-repositories.mirror_defaults_interval", "repositories", "repository-mirror-defaults"],
+      ["settings-v2.cli_write_boundary_title", "skills", "cli-write-boundary"],
       ["settings-assistantsettings.migration_entry", "assistant", "runs-on"],
       ["settings-knowledgetopics.open_map", "knowledge", "knowledge-map"],
       ["settings-v2.devices_local_appearance", "devices", "device-local-appearance"],

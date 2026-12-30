@@ -54,7 +54,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "standing-memory", "direction-notes", "task-lessons",
   ]],
   ["persona", { category: "repositories" }, ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode"]],
-  ["persona", { category: "skills" }, ["skills"]],
+  ["persona", { category: "skills" }, ["skills", "cli-write-boundary"]],
   ["persona", { category: "assistant" }, ["runs-on", "runs-on-machine", "runs-on-cwd"]],
   ["avatar", { category: "assistant" }, ["avatar"]],
   ["hub", { category: "hub" }, [
