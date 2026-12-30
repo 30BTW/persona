@@ -65,6 +65,9 @@ func TestManifestDeclarativeAndSDKSchema(t *testing.T) {
 	if m.ID != "catbus" {
 		t.Errorf("id = %q, want %q", m.ID, "catbus")
 	}
+	if m.Version != "0.1.1" {
+		t.Errorf("version = %q, want %q", m.Version, "0.1.1")
+	}
 	if m.Icon != "assets/icon.png" {
 		t.Errorf("icon = %q, want %q", m.Icon, "assets/icon.png")
 	}
@@ -182,6 +185,34 @@ func TestSkillMarkdownContractLinksAndGuardrails(t *testing.T) {
 		if err != nil || info.IsDir() {
 			t.Errorf("SKILL.md references missing relative doc %q (resolved %q)", rel, target)
 		}
+	}
+
+	// Regression checks for PR #50535 review findings.
+	xhsRaw, err := os.ReadFile(filepath.Join(skillDir, "platforms", "xhs.md"))
+	if err != nil {
+		t.Fatalf("read platforms/xhs.md: %v", err)
+	}
+	if strings.Contains(string(xhsRaw), "向用户要 6 位验证码") || strings.Contains(string(xhsRaw), "从 stdin 写入一行") {
+		t.Errorf("platforms/xhs.md must not instruct agents to collect SMS OTPs or pipe them to stdin")
+	}
+
+	cmdRaw, err := os.ReadFile(filepath.Join(skillDir, "reference", "commands.md"))
+	if err != nil {
+		t.Fatalf("read reference/commands.md: %v", err)
+	}
+	if strings.Contains(string(cmdRaw), "AGENTS.md") {
+		t.Errorf("reference/commands.md must not reference unshipped AGENTS.md")
+	}
+
+	railRaw, err := os.ReadFile(filepath.Join(skillDir, "platforms", "12306.md"))
+	if err != nil {
+		t.Fatalf("read platforms/12306.md: %v", err)
+	}
+	if strings.Contains(string(railRaw), "2026-10-10") {
+		t.Errorf("platforms/12306.md must not hard-code past date 2026-10-10")
+	}
+	if !strings.Contains(string(railRaw), "<YYYY-MM-DD>") {
+		t.Errorf("platforms/12306.md should use <YYYY-MM-DD> date placeholders in examples")
 	}
 
 	readmeRaw, err := os.ReadFile("README.md")

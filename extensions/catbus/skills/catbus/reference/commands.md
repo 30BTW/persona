@@ -1,6 +1,6 @@
 # catbus 命令速查
 
-从 AGENTS.md 4.5（通用词表）、4.8（参数）、4.9（选项）提炼。**某个平台实际支持哪些命令、哪些筛选取值，以 `catbus platforms <platform>` 和 `catbus <platform> <resource> <action> --help` 为准**；本表列的是规范里的全集，很多命令在具体平台上是规划中（`NOT_IMPLEMENTED`）或不存在（`UNSUPPORTED`）。
+本速查汇总 catbus 的通用词表、参数、选项与常用返回结构。**某个平台实际支持哪些命令、哪些筛选取值，以 `catbus platforms <platform>` 和 `catbus <platform> <resource> <action> --help` 为准**；本表列的是规范里的全集，部分命令在具体平台上是规划中（`NOT_IMPLEMENTED`）或不存在（`UNSUPPORTED`）。
 
 ```
 catbus <platform> <resource> <action> [参数...] [选项...]
@@ -191,7 +191,7 @@ catbus <platform> <resource> <action> [参数...] [选项...]
 
 ## 平台扩展
 
-只在个别平台存在的命令（完整说明见 AGENTS.md 4.7）：
+只在个别平台存在的命令（各平台细节见对应 `platforms/<id>.md` 及 `catbus platforms <platform>`）：
 
 | 平台 | 命令 |
 |---|---|
@@ -219,4 +219,4 @@ catbus <platform> <resource> <action> [参数...] [选项...]
 | Conversation | `id peer:UserRef unread last_message updated_at` |
 | Message | `id conversation_id from:UserRef type text media:Media[] created_at` |
 
-完整的类型与枚举值见 AGENTS.md 6.2、6.3。
+完整字段与最新枚举取值可通过 `catbus <platform> <resource> <action> --help` 或上游仓库文档（`https://github.com/cv-cat/catbus`）查询。

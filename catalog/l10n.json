@@ -3197,27 +3197,29 @@
   },
   "catbus": {
     "en": {
-      "name": "catbus Multi-Platform CLI",
-      "description": "Declarative skill for catbus-cli (https://github.com/cv-cat/catbus): lets the assistant and connected agents read or operate RedNote (Xiaohongshu), Douyin, TikTok, Bilibili, Kuaishou, Weibo, Xianyu, Taobao, JD, X, YouTube, 12306, Maoyan, Jimeng, M-Team, and Discord with unified commands and JSON. Users install and sign in locally (credentials in ~/.catbus/ are never read); writes require explicit per-action confirmation. Most platforms use unofficial web protocols.",
+      "name": "catbus: Drive Any Platform",
+      "description": "Drive any platform from Persona or your agents with one CLI and unified JSON. Search, read, download, publish, comment, react, message, watch live chats, check tickets, and more across RedNote, Douyin, TikTok, Bilibili, Kuaishou, Weibo, Xianyu, Taobao, JD, X, YouTube, 12306, Maoyan, Jimeng, M-Team, Discord, and more as new platforms land. Install catbus-cli (https://github.com/cv-cat/catbus) and sign in locally (~/.catbus/ is never read); destructive CLI commands emit CONFIRM_REQUIRED unless -y is passed; most platforms use unofficial web protocols.",
       "tags": [
         "CLI",
+        "Every Platform",
         "RedNote",
         "Bilibili",
         "Douyin",
-        "12306",
-        "Social Media"
+        "Search",
+        "Publish"
       ]
     },
     "ja": {
-      "name": "catbus マルチプラットフォーム CLI",
-      "description": "catbus-cli（https://github.com/cv-cat/catbus）向けの宣言的スキル拡張です。端末に catbus-cli を導入すると、Persona アシスタントや接続済み Agent が統一コマンドと JSON 出力で小紅書（RedNote）、Douyin、TikTok、Bilibili、快手、Weibo、閑魚、淘宝、京東、X、YouTube、12306 鉄道、猫眼、即夢、M-Team、Discord の 16 プラットフォームを読み取り・操作できます。ログインはユーザー自身の端末で行い（Persona は ~/.catbus/ の認証情報を読みません）、投稿・コメント・DM・削除などの書き込み操作は毎回明示的な確認が必要です。多くは非公式 Web プロトコルを使うためリスク制御の対象になり得ます。",
+      "name": "catbus：あらゆるプラットフォームを操作",
+      "description": "1 つの CLI と統一 JSON であらゆるプラットフォームを操作。小紅書・Douyin・TikTok・Bilibili・快手・Weibo・閑魚・淘宝・京東・X・YouTube・12306・猫眼・即夢・M-Team・Discord などで、検索・閲覧・ダウンロード・投稿・コメント・いいね・DM・ライブ監視・チケット照会などを一貫して実行できます（対応プラットフォームは随時拡大）。端末に catbus-cli（https://github.com/cv-cat/catbus）を導入しローカル端末でログインして利用します（~/.catbus/ は読みません）。破壊的操作は CLI が CONFIRM_REQUIRED を返します。",
       "tags": [
         "CLI",
+        "全プラットフォーム",
         "小紅書",
         "Bilibili",
         "Douyin",
-        "12306",
-        "SNS"
+        "検索",
+        "投稿"
       ]
     }
   }
