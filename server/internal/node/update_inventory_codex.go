@@ -23,7 +23,7 @@ func (c *codexRemote) observeUpdateThreads(ctx context.Context) (doctor.UpdateCo
 	if !ready || c.spec.ID == "" || c.generation == "" {
 		return out, fmt.Errorf("app-server source identity is not ready")
 	}
-	ids, err := nodekit.LoadedForUpdate(ctx, c.wire.call)
+	ids, err := nodekit.LoadedForUpdate(ctx, c.wire.Call)
 	if err != nil {
 		return out, fmt.Errorf("read complete loaded thread inventory: %w", err)
 	}
@@ -35,7 +35,7 @@ func (c *codexRemote) observeUpdateThreads(ctx context.Context) (doctor.UpdateCo
 		var response struct {
 			Thread remoteThreadData `json:"thread"`
 		}
-		if err := c.wire.call(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": true}, &response); err != nil {
+		if err := c.wire.Call(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": true}, &response); err != nil {
 			return out, fmt.Errorf("loaded thread activity unavailable: %w", err)
 		}
 		d := response.Thread
@@ -49,7 +49,7 @@ func (c *codexRemote) observeUpdateThreads(ctx context.Context) (doctor.UpdateCo
 		status := doctor.ClassifyCodexThreadStatus(d.Status.Type, d.Status.ActiveFlags, turnStatuses)
 		// Keep activity and identity only. Conversation previews, prompts, titles
 		// and transcript paths do not belong in an update receipt.
-		background, revision, err := nodekit.UpdateBackground(ctx, c.wire.call, id)
+		background, revision, err := nodekit.UpdateBackground(ctx, c.wire.Call, id)
 		if err != nil {
 			return out, err
 		}
@@ -62,7 +62,7 @@ func (c *codexRemote) observeUpdateThreads(ctx context.Context) (doctor.UpdateCo
 			BackgroundRevision:  revision,
 		})
 	}
-	finalIDs, err := nodekit.LoadedForUpdate(ctx, c.wire.call)
+	finalIDs, err := nodekit.LoadedForUpdate(ctx, c.wire.Call)
 	if err != nil {
 		return out, fmt.Errorf("recheck loaded thread inventory: %w", err)
 	}

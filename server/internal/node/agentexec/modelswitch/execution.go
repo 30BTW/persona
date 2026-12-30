@@ -126,6 +126,9 @@ type execution struct {
 	// Interject: a message this one carries, sent while the conversation answers, moves its foreground work to the
 	// background (assistant_interject.go). Per message, never part of the fingerprint.
 	Interject bool `json:"-"`
+	// Supervision: the turn is the manager's supervision delivery identity (message_source "supervision"); protects
+	// recovery and cancellation. Per message, never part of the fingerprint.
+	Supervision bool `json:"-"`
 	// Interactive: run a Claude conversation as interactive Claude Code instead of claude -p (assistant_tui.go), the
 	// assistant's claude_interactive setting. Part of the fingerprint, so a change resumes an idle conversation in a
 	// new process; omitted when off, so fingerprints from before it stay the same.

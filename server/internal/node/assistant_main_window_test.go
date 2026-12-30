@@ -10,8 +10,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// reportsWindow has a turn of p end with Claude Code reporting window for the model.
+func reportsWindow(p *nodeassistant.Process, window int) {
+	p.ResultRead(agentexec.TurnResult{}, nil, map[string]assistant.ModelUsage{"m": {ContextWindow: window}})
+}
 
 // The manager's window caps managed launches and unmanaged native Claude launches (#7314), including when the launcher
 // declares none. The idle threshold follows the smaller window even when Claude reports 1M. A zero manager window
@@ -57,11 +65,9 @@ func TestAssistantMainCompactWindow(t *testing.T) {
 			if got := strings.Join(c.env(), " "); got != tt.env || c.codexLimit() != tt.codex || c.idle() != tt.idle {
 				t.Fatalf("policy %+v: env %q codex %d idle %d, want %q %d %d", c, got, c.codexLimit(), c.idle(), tt.env, tt.codex, tt.idle)
 			}
-			p := &assistantProc{compactIdleAt: c.idle(), declaredWindow: c.declared()}
-			p.mu.Lock()
-			p.followWindow(1_000_000) // what Claude Code reports for a 1M model at the end of a turn
-			at := p.compactIdleAt
-			p.mu.Unlock()
+			p := testProc(agentexec.ProcessStart{CompactIdleAt: c.idle(), DeclaredWindow: c.declared()})
+			reportsWindow(p, 1_000_000) // what Claude Code reports for a 1M model at the end of a turn
+			at := nowOf(p).CompactIdleAt
 			if at != tt.at {
 				t.Fatalf("idle threshold after the reported window: %d, want %d", at, tt.at)
 			}
@@ -100,8 +106,8 @@ func TestAssistantMainCompactWindowStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := f.proc(id)
-	if env := first.cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || envValue(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS") != "1000000" || first.compactIdleAt != 300_000 {
-		t.Fatalf("main start: %v, idle %d", env, first.compactIdleAt)
+	if env := nowOf(first).Cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || envValue(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS") != "1000000" || nowOf(first).CompactIdleAt != 300_000 {
+		t.Fatalf("main start: %v, idle %d", env, nowOf(first).CompactIdleAt)
 	}
 	if st, _ := f.n.state.get(id); !st.IsMain || st.MainCompactWindow != 400_000 {
 		t.Fatalf("recorded %+v", st)
@@ -118,8 +124,8 @@ func TestAssistantMainCompactWindowStart(t *testing.T) {
 	if _, err := f.n.assistantSend(ctx, id, "", "gw", "off", nil, "", "", execution); err != nil {
 		t.Fatal(err)
 	}
-	if p := f.proc(id); p == first || p.compactIdleAt != 750_000 {
-		t.Fatalf("window 0: same process %v, idle %d", p == first, p.compactIdleAt)
+	if p := f.proc(id); p == first || nowOf(p).CompactIdleAt != 750_000 {
+		t.Fatalf("window 0: same process %v, idle %d", p == first, nowOf(p).CompactIdleAt)
 	}
 	if st, _ := f.n.state.get(id); st.MainCompactWindow != 0 {
 		t.Fatalf("recorded window %d", st.MainCompactWindow)
@@ -148,8 +154,8 @@ func TestAssistantMainCompactWindowRPC(t *testing.T) {
 	}
 	id := send("assistant.send", map[string]any{"launcher": "gw", "cwd": t.TempDir(), "main_compact_window": 400_000})
 	first := f.proc(id)
-	if env := first.cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || first.compactIdleAt != 300_000 {
-		t.Fatalf("assistant.send: %v, idle %d", env, first.compactIdleAt)
+	if env := nowOf(first).Cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || nowOf(first).CompactIdleAt != 300_000 {
+		t.Fatalf("assistant.send: %v, idle %d", env, nowOf(first).CompactIdleAt)
 	}
 	f.idle(t, id)
 	send("session.send", map[string]any{"session_id": id, "launcher": "gw", "main_compact_window": 400_000})
@@ -158,8 +164,8 @@ func TestAssistantMainCompactWindowRPC(t *testing.T) {
 	}
 	f.idle(t, id)
 	send("session.send", map[string]any{"session_id": id, "launcher": "gw"})
-	if p := f.proc(id); p == first || p.compactIdleAt != 750_000 {
-		t.Fatalf("session.send without a window: same process %v, idle %d", p == first, p.compactIdleAt)
+	if p := f.proc(id); p == first || nowOf(p).CompactIdleAt != 750_000 {
+		t.Fatalf("session.send without a window: same process %v, idle %d", p == first, nowOf(p).CompactIdleAt)
 	}
 
 	shell := send("assistant.send", map[string]any{"launcher": "claude", "cwd": t.TempDir()})
@@ -167,8 +173,8 @@ func TestAssistantMainCompactWindowRPC(t *testing.T) {
 	plain := f.proc(shell)
 	send("session.send", map[string]any{"session_id": shell, "launcher": "claude", "main_compact_window": 400_000})
 	capped := f.proc(shell)
-	if capped == plain || envValue(capped.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || capped.compactIdleAt != 300_000 {
-		t.Fatalf("plain claude with window: same=%v env=%v idle=%d", capped == plain, capped.cmd.Env, capped.compactIdleAt)
+	if capped == plain || envValue(nowOf(capped).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || nowOf(capped).CompactIdleAt != 300_000 {
+		t.Fatalf("plain claude with window: same=%v env=%v idle=%d", capped == plain, nowOf(capped).Cmd.Env, nowOf(capped).CompactIdleAt)
 	}
 	if st, _ := f.n.state.get(shell); !st.IsMain || st.MainCompactWindow != 400_000 {
 		t.Fatalf("recorded %+v", st)
@@ -199,14 +205,14 @@ func TestAssistantMainCompactWindowWarmSpare(t *testing.T) {
 				t.Fatal(err)
 			}
 			n.mu.Lock()
-			spare := n.spare
+			spare := n.processes.Spare()
 			n.mu.Unlock()
-			if spare == nil || !spare.model.IsMain || spare.model.MainCompactWindow != tt.want {
+			if spare == nil || !nowOf(spare).Model.IsMain || nowOf(spare).Model.MainCompactWindow != tt.want {
 				t.Fatalf("spare %+v, want window %d", spare, tt.want)
 			}
-			t.Cleanup(spare.stop)
+			t.Cleanup(spare.Stop)
 			// What assistantSend runs a new main conversation's first message with.
-			start := modelExecution{IsMain: true, MainCompactWindow: n.mainWindowOn(tt.launcher, 400_000), ConfigDir: spare.model.ConfigDir}
+			start := modelExecution{IsMain: true, MainCompactWindow: n.mainWindowOn(tt.launcher, 400_000), ConfigDir: nowOf(spare).Model.ConfigDir}
 			if n.adoptSpare(cwd, tt.launcher, start) != spare {
 				t.Fatal("the main conversation's start did not adopt the spare warmed for it")
 			}

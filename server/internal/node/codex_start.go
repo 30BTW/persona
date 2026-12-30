@@ -477,7 +477,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 					previous := prepared.server.spec
 					prepared.server = n.readyStartRemote(previous.Home, previous.Endpoint)
 				}
-				if prepared.server == nil || codexstart.HasTurn(prepared.raw, prepared.server.wire.call) || !review.Ready(ctx) {
+				if prepared.server == nil || codexstart.HasTurn(prepared.raw, prepared.server.wire.Call) || !review.Ready(ctx) {
 					return nil, startreceipt.UnknownOutcome()
 				}
 			}

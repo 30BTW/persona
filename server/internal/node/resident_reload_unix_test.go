@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/link"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"golang.org/x/sys/unix"
 )
@@ -156,12 +157,11 @@ func TestResidentReloadReapsIdleProcessesBeforeTransportEnds(t *testing.T) {
 	shortenKeeperStop(t, 200*time.Millisecond, time.Second)
 	n := assistantNode(t)
 	stubborn, polite, spare := connectionEndProcs(t, n)
-	for _, proc := range []*assistantProc{stubborn, polite, spare} {
-		proc.mu.Lock()
-		proc.busy, proc.compacting, proc.tasks = false, false, nil
-		proc.mu.Unlock()
-		liveAssistants.Store(proc, struct{}{})
-		t.Cleanup(func() { liveAssistants.Delete(proc) })
+	for _, proc := range []*nodeassistant.Process{stubborn, polite, spare} {
+		proc.ReleaseTurn()
+		proc.CompactionNotSent()
+		proc.Lives()
+		t.Cleanup(func() { proc.Gone() })
 	}
 	transport, err := OpenResidentTransport(t.Context(), DefaultLocalConfig())
 	if err != nil {

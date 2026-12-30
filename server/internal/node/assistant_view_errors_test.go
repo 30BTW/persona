@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,13 +26,12 @@ func (failingStdin) Close() error              { return nil }
 func viewErrorsClaude(t *testing.T, n *Node, stdin interface {
 	Write([]byte) (int, error)
 	Close() error
-}) *assistantProc {
-	p := &assistantProc{id: testThread, agent: "claude", launcher: "claude", cwd: t.TempDir(), stdin: stdin, cmd: &exec.Cmd{}, exited: make(chan struct{}), born: time.Now(),
-		lastActive: time.Now(), canBypass: true, mode: proto.ModeBypass, fingerprint: n.executionFingerprint("claude", modelExecution{})}
+}, started ...func(*procNow)) *nodeassistant.Process {
+	p := procNow{ProcessStart: agentexec.ProcessStart{ID: testThread, Agent: "claude", Launcher: "claude", Cwd: t.TempDir(), Stdin: stdin, Cmd: &exec.Cmd{}, Born: time.Now(), LastActive: time.Now(), CanBypass: true, Mode: proto.ModeBypass, Fingerprint: n.executionFingerprint("claude", modelExecution{})}}.proc(started...)
 	n.mu.Lock()
 	n.processes.Register(testThread, "", p)
 	n.mu.Unlock()
-	n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.cwd, StartedAt: time.Now().UTC()})
+	n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC()})
 	return p
 }
 
@@ -44,7 +45,7 @@ func TestViewErrorsGoWithAClaudeMessageAndAreAckedAfterIt(t *testing.T) {
 
 	// A message that does not go out acks nothing: the errors wait for the next one.
 	p := viewErrorsClaude(t, n, failingStdin{})
-	if _, err := n.assistantSend(context.Background(), testThread, p.cwd, "claude", "hello", nil, "", ""); err == nil {
+	if _, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, "claude", "hello", nil, "", ""); err == nil {
 		t.Fatal("a failed write answered ok")
 	}
 	if fh.ackCount() != 0 {
@@ -53,7 +54,7 @@ func TestViewErrorsGoWithAClaudeMessageAndAreAckedAfterIt(t *testing.T) {
 
 	in := &stdinBuf{}
 	p = viewErrorsClaude(t, n, in)
-	if _, err := n.assistantSend(context.Background(), testThread, p.cwd, "claude", "hello", nil, "", ""); err != nil {
+	if _, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, "claude", "hello", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	var msg struct {
@@ -96,11 +97,12 @@ func TestViewErrorsGoWithACodexTurnAndAreAckedAfterIt(t *testing.T) {
 		probeCache.Unlock()
 	})
 	cwd := t.TempDir()
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.launcher = launcher
-	p.fingerprint = n.executionFingerprint(launcher, modelExecution{})
+	p, c, f := newFakeCodex(t, n, cwd, func(v *procNow) {
+		v.Launcher = launcher
+		v.Fingerprint = n.executionFingerprint(launcher, modelExecution{})
+	})
 	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
-	if err := c.start(context.Background(), "", cwd, false); err != nil {
+	if err := n.openAssistantCodex(context.Background(), c, "", cwd, false); err != nil {
 		t.Fatal(err)
 	}
 	n.mu.Lock()

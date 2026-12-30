@@ -4,16 +4,64 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/procinfo"
-	"github.com/nwverse/persona/server/internal/sessionhost/handover/handovertest"
 )
+
+func legacyStartMarkForMCPTest(t *testing.T, canonical string) string {
+	t.Helper()
+	switch {
+	case strings.HasPrefix(canonical, "linux:"):
+		return "ticks:" + strings.TrimPrefix(canonical, "linux:")
+	case strings.HasPrefix(canonical, "darwin:"):
+		secStr, usecStr, ok := strings.Cut(strings.TrimPrefix(canonical, "darwin:"), ".")
+		if !ok {
+			t.Fatalf("unexpected darwin mark %q", canonical)
+		}
+		sec, err1 := strconv.ParseInt(secStr, 10, 64)
+		usec, err2 := strconv.ParseInt(usecStr, 10, 64)
+		if err1 != nil || err2 != nil {
+			t.Fatalf("parse darwin mark %q: %v %v", canonical, err1, err2)
+		}
+		return "usec:" + strconv.FormatInt(sec*1_000_000+usec, 10)
+	default:
+		t.Skipf("no legacy start mark mapping for %q on %s", canonical, runtime.GOOS)
+		return ""
+	}
+}
+
+func rewriteRunnerChildStartTime(t *testing.T, dir, conv, childStart string) {
+	t.Helper()
+	path := filepath.Join(dir, "run", "runners", conv+".json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m runnerproto.Metadata
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.ChildStartTime = childStart
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // An adopted runner-hosted Claude conversation must preserve the same canonical
 // procinfo.StartMark pidStart as a freshly spawned process so localAssistantRoots
@@ -39,17 +87,17 @@ func TestAdoptedRunnerPreservesMCPAssistantIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.runner == nil {
+	if p.RunnerProc() == nil {
 		t.Fatal("not runner-hosted")
 	}
 	a.n.mu.Lock()
 	a.n.processes.Register(id, "", p)
 	a.n.mu.Unlock()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
 
-	meta := p.runner.meta
+	meta := p.RunnerProc().Meta()
 	wantStart := procinfo.StartMark(meta.ChildPID)
 	if wantStart == "" {
 		t.Fatalf("procinfo.StartMark(%d) is empty for live child", meta.ChildPID)
@@ -68,15 +116,15 @@ func TestAdoptedRunnerPreservesMCPAssistantIdentity(t *testing.T) {
 	adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
 	b.n.installRunnerAdoptions()
 	adopted := b.n.keeper().adopt(b.n)
-	if len(adopted) != 1 || adopted[0].id != id {
+	if len(adopted) != 1 || adopted[0].ID() != id {
 		t.Fatalf("adopted = %v, want [%s]", adopted, id)
 	}
 	q := adopted[0]
-	if q.cmd == nil || q.cmd.Process == nil || q.cmd.Process.Pid != meta.ChildPID {
-		t.Fatalf("adopted process = %+v, want pid %d", q.cmd, meta.ChildPID)
+	if nowOf(q).Cmd == nil || nowOf(q).Cmd.Process == nil || nowOf(q).Cmd.Process.Pid != meta.ChildPID {
+		t.Fatalf("adopted process = %+v, want pid %d", nowOf(q).Cmd, meta.ChildPID)
 	}
-	if q.pidStart != wantStart {
-		t.Fatalf("adopted pidStart = %q, want %q", q.pidStart, wantStart)
+	if q.StartedWith().PIDStart != wantStart {
+		t.Fatalf("adopted pidStart = %q, want %q", q.StartedWith().PIDStart, wantStart)
 	}
 	if roots := b.n.localAssistantRoots(); roots[meta.ChildPID] != id {
 		t.Fatalf("post-handover localAssistantRoots = %v, want pid %d -> %s", roots, meta.ChildPID, id)
@@ -111,9 +159,9 @@ func TestAdoptedRunnerPreservesMCPAssistantIdentity(t *testing.T) {
 		}
 	})
 
-	q.stop()
+	q.Stop()
 	select {
-	case <-q.exited:
+	case <-q.Exited():
 	case <-ctx.Done():
 		t.Fatal("adopted conversation did not stop")
 	}
@@ -150,12 +198,12 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 	a.n.mu.Lock()
 	a.n.processes.Register(id, "", p)
 	a.n.mu.Unlock()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
-	meta := p.runner.meta
+	meta := p.RunnerProc().Meta()
 	wantStart := procinfo.StartMark(meta.ChildPID)
-	legacyChildStart := handovertest.LegacyStartMarkForMCPTest(t, wantStart)
+	legacyChildStart := legacyStartMarkForMCPTest(t, wantStart)
 	wrongLegacyStart := legacyChildStart + "0"
 
 	exitHot(t, a, "")
@@ -172,7 +220,7 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 		return parentPID(pid)
 	}
 
-	var lastQ *assistantProc
+	var lastQ *nodeassistant.Process
 	for _, tc := range []struct {
 		name           string
 		childStartTime string
@@ -213,22 +261,22 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 			if err := os.WriteFile(runnerRecordPath(dir, id), recBytes, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			handovertest.RewriteRunnerChildStartTime(t, dir, id, tc.childStartTime)
+			rewriteRunnerChildStartTime(t, dir, id, tc.childStartTime)
 
 			bf := residentFixture(t, dir, "v2")
 			adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
 			bf.n.installRunnerAdoptions()
 			adopted := bf.n.keeper().adopt(bf.n)
-			if len(adopted) != 1 || adopted[0].id != id {
+			if len(adopted) != 1 || adopted[0].ID() != id {
 				t.Fatalf("adopted = %v, want [%s]", adopted, id)
 			}
 			q := adopted[0]
 			lastQ = q
-			if tc.wantPIDStart != "" && q.pidStart != tc.wantPIDStart {
-				t.Fatalf("pidStart = %q, want %q", q.pidStart, tc.wantPIDStart)
+			if tc.wantPIDStart != "" && q.StartedWith().PIDStart != tc.wantPIDStart {
+				t.Fatalf("pidStart = %q, want %q", q.StartedWith().PIDStart, tc.wantPIDStart)
 			}
-			if tc.childStartTime == "" && q.cmd != nil && q.cmd.Process != nil {
-				t.Fatalf("unmarked adopted process unexpectedly kept cmd.Process: %+v", q.cmd.Process)
+			if tc.childStartTime == "" && nowOf(q).Cmd != nil && nowOf(q).Cmd.Process != nil {
+				t.Fatalf("unmarked adopted process unexpectedly kept cmd.Process: %+v", nowOf(q).Cmd.Process)
 			}
 
 			roots := bf.n.localAssistantRoots()
@@ -259,7 +307,7 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 		if err := os.WriteFile(runnerRecordPath(dir, id), recBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		handovertest.RewriteRunnerChildStartTime(t, dir, id, wantStart)
+		rewriteRunnerChildStartTime(t, dir, id, wantStart)
 		cf := residentFixture(t, dir, "v2")
 		adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
 		cf.n.installRunnerAdoptions()
@@ -269,9 +317,9 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 		}
 		lastQ = adopted[0]
 	}
-	lastQ.stop()
+	lastQ.Stop()
 	select {
-	case <-lastQ.exited:
+	case <-lastQ.Exited():
 	case <-ctx.Done():
 		t.Fatal("cleanup runner did not stop")
 	}

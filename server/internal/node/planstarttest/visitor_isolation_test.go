@@ -2115,7 +2115,7 @@ func TestVisitorAnswerUnderOwnerAgySessionLeavesItRunning(t *testing.T) {
 	}
 }
 
-// Nit 2: visitor Codex assistant conversations set assistantProc.visitor at spawn time so they are exempt
+// Nit 2: visitor Codex assistant conversations are marked a visitor's at spawn time so they are exempt
 // from #38658's Space decisions_query requirement, while owner Space conversations on Codex stay refused.
 func TestVisitorCodexSpaceToolsExemption(t *testing.T) {
 	for _, visitor := range []bool{false, true} {

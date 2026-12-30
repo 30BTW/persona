@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -35,15 +36,15 @@ const codexAppModelsTTL = 10 * time.Minute
 var codexAppModelLists = struct {
 	sync.Mutex
 	at     map[string]time.Time
-	got    map[string]map[string]codexModelEfforts // home → model → its efforts
-	failed map[string]string                       // home → the failure last logged, not logged again on each retry (#9845)
+	got    map[string]map[string]agentexec.CodexModelEfforts // home → model → its efforts
+	failed map[string]string                                 // home → the failure last logged, not logged again on each retry (#9845)
 	flight singleflight.Group
-}{at: map[string]time.Time{}, got: map[string]map[string]codexModelEfforts{}, failed: map[string]string{}}
+}{at: map[string]time.Time{}, got: map[string]map[string]agentexec.CodexModelEfforts{}, failed: map[string]string{}}
 
 // readCodexAppModels asks the codex the App bundles (codexAppCLI) for the models it lists for home, hidden ones too (a
 // chat may run one), falling back to <home>/models_cache.json when the CLI is unavailable or empty. A variable: tests
 // answer their own.
-var readCodexAppModels = func(ctx context.Context, home string) (map[string]codexModelEfforts, error) {
+var readCodexAppModels = func(ctx context.Context, home string) (map[string]agentexec.CodexModelEfforts, error) {
 	cli, err := codexAppCLI()
 	if err == nil {
 		if s, startErr := startCodexStdio(ctx, cli, home, os.TempDir()); startErr == nil {
@@ -63,7 +64,7 @@ var readCodexAppModels = func(ctx context.Context, home string) (map[string]code
 	return nil, err
 }
 
-func (n *Node) codexAppModelMeta(home, model string) (codexModelEfforts, bool) {
+func (n *Node) codexAppModelMeta(home, model string) (agentexec.CodexModelEfforts, bool) {
 	codexAppModelLists.Lock()
 	at, ok := codexAppModelLists.at[home]
 	models := codexAppModelLists.got[home]
@@ -95,7 +96,7 @@ func (n *Node) codexAppModelMeta(home, model string) (codexModelEfforts, bool) {
 		})
 	}
 	if model == "" {
-		return codexModelEfforts{}, false
+		return agentexec.CodexModelEfforts{}, false
 	}
 	e, found := models[model]
 	return e, found
@@ -107,7 +108,7 @@ func (n *Node) codexAppModelMeta(home, model string) (codexModelEfforts, bool) {
 // rows are listed again once it comes.
 func (n *Node) codexAppEfforts(home, model string) []string {
 	if e, found := n.codexAppModelMeta(home, model); found {
-		return e.levels
+		return e.Levels
 	}
 	return codexEffortLevels
 }

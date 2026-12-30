@@ -5,6 +5,8 @@ package node
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 // A Codex thread spawned by a headless assistant may work in its parent's Space directory and must remain listed so
@@ -27,7 +29,7 @@ func TestAssistantCodexParentRecognizesAHeadlessProcess(t *testing.T) {
 		t.Fatal("an unknown parent was recognized")
 	}
 	n.mu.Lock()
-	n.processes.Register(parent, "", &assistantProc{id: parent})
+	n.processes.Register(parent, "", testProc(agentexec.ProcessStart{ID: parent}))
 	n.mu.Unlock()
 	if !n.assistantCodexParent("/home/example/.codex", parent, nil) {
 		t.Fatal("the headless assistant parent was not recognized")

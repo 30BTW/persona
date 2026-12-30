@@ -113,7 +113,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			n.mu.Lock()
 			defer n.mu.Unlock()
 			p := n.processes.Session(id)
-			return p != nil && p.agent == "claude" && !p.guest && p.origin != originInbox && p.attributable()
+			return p != nil && p.StartedWith().Agent == "claude" && !p.StartedWith().Guest && p.Origin() != originInbox && p.Attributable()
 		}
 		return n.handleHookWithResult(ctx, req, owns, func(id, tool string, out any) any {
 			out, postWrite = n.receipts.Attach(ctx, id, tool, out, owns, n.peer.Call)
@@ -230,7 +230,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 					resp = refused
 					break
 				}
-				if !p.guestLaunchDone.CompareAndSwap(false, true) {
+				if !p.TakeGuestLaunch() {
 					resp = map[string]any{"error": asideScriptRefusal}
 					break
 				}

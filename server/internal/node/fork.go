@@ -559,13 +559,5 @@ func copyTranscriptUntil(src, dst, oldID, newID, uuid, title string, snapshot os
 const forkResumeReasonMax = 600
 
 func (n *Node) assistantBusy(id string) bool {
-	n.mu.Lock()
-	p := n.processes.Session(id)
-	n.mu.Unlock()
-	if p == nil || !p.alive() {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.busy
+	return n.Assistants().Status(id).Busy
 }

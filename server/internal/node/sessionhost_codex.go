@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -13,7 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
@@ -35,10 +36,10 @@ import (
 //   - The node that takes the session over numbers its requests above every id the earlier one used, so a late answer
 //     to one of those is never taken for an answer to a new one, and asks each unanswered approval again under the same
 //     interaction id and its original expiry (resumeCodexAsk): the hub keeps one card, and a disconnect never answers it.
-//   - Inputs go on numbered above what the runner already wrote (runnerInputs, keyed by the runner name), so nothing
+//   - Inputs go on numbered above what the runner already wrote (Runner.ContinueInputs, keyed by the runner name), so nothing
 //     the handover replays reaches the app-server twice.
 
-// Runtime name of a runner-hosted Codex app-server conversation (runnerProcess.runtime, the runner's metadata).
+// Runtime name of a runner-hosted Codex app-server conversation (Runner.Runtime, the runner's metadata).
 const runnerRuntimeCodex = "codex"
 
 // codexHandoverVersion is the version of codexHandover; a node refuses adapter state of a version it does not know.
@@ -98,7 +99,7 @@ type codexHandover struct {
 	SendNowDoubt *codexHandoverSendNowDoubt `json:"send_now_doubt,omitempty"`
 }
 
-// codexProtocolLedger keeps what codexConn itself does not: the app-server's own requests the node has not answered.
+// codexProtocolLedger keeps what the connection itself does not: the app-server's own requests the node has not answered.
 type codexProtocolLedger struct {
 	codexask.Ledger[codexPendingAsk]
 }
@@ -106,102 +107,65 @@ type codexProtocolLedger struct {
 func (l *codexProtocolLedger) asked(a codexPendingAsk)    { l.Asked(string(a.ID), a.Params, a) }
 func (l *codexProtocolLedger) pending() []codexPendingAsk { return l.Pending() }
 
-// codexLedgers is the ledger of each codexConn that has one (trackCodexProtocol), until its process ended or was
-// handed over.
-var codexLedgers sync.Map // *codexConn -> *codexProtocolLedger
+// codexLedgers is the ledger of each nodeassistant.CodexConn that has one (newCodexConn), until its process ended or was handed over.
+var codexLedgers sync.Map // *nodeassistant.CodexConn -> *codexProtocolLedger
 
-// trackCodexProtocol keeps c's ledger: requests of the app-server's own are noted as they are read, before they are
-// served, and settled once their answer was written. Everything else is dispatched as codexConn.receive does.
-func trackCodexProtocol(c *codexConn) *codexProtocolLedger {
+// newCodexConn connects p to its app-server and keeps the protocol ledger: requests of the app-server's own are
+// noted before they are served, stale frames are skipped, and an answer written settles the request.
+func (n *Node) newCodexConn(p *nodeassistant.Process, link agentexec.CodexLink, nameGates func(id string)) (*nodeassistant.CodexConn, *codexProtocolLedger) {
 	l := &codexProtocolLedger{}
-	codexLedgers.Store(c, l)
-	c.writeMessage = func(b []byte) error {
+	writeFrame := func(b []byte) error {
 		if l.Stale(b) {
 			return nil
 		}
-		if err := c.p.write(b); err != nil {
+		if err := p.Write(b); err != nil {
 			return err
 		}
 		l.Wrote(b)
 		return nil
 	}
-	c.onMessage = func(m codexMessage) {
+	c := nodeassistant.NewCodexConn(p, link, nameGates, writeFrame, func(c *nodeassistant.CodexConn, m agentexec.CodexMessage) {
 		switch {
 		case m.Method != "" && len(m.ID) > 0:
-			l.asked(codexPendingAsk{ID: m.ID, Method: m.Method, Params: m.Params, ExpiresAt: time.Now().Add(nodeclient.HookTimeout).UTC()})
-			c.serve(m)
+			l.asked(codexPendingAsk{ID: json.RawMessage(m.ID), Method: m.Method, Params: json.RawMessage(m.Params), ExpiresAt: time.Now().Add(nodeclient.HookTimeout).UTC()})
+			n.handleCodex(c, m)
 		case m.Method != "":
 			if m.Method == "turn/completed" {
-				c.dropTurnAsks(l, m.Params)
+				c.DropAsks(l.TurnCompleted(json.RawMessage(m.Params)))
 			}
-			c.notification(m.Method, m.Params)
+			n.handleCodex(c, m)
 		}
-	}
-	return l
-}
-
-// dropTurnAsks withdraws the questions of the turn a turn/completed notification ends, a subagent's thread included.
-func (c *codexConn) dropTurnAsks(l *codexProtocolLedger, params json.RawMessage) {
-	ids := l.TurnCompleted(params)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, id := range ids {
-		if cancel := c.asks[id]; cancel != nil {
-			cancel()
-		}
-	}
+	})
+	codexLedgers.Store(c, l)
+	return c, l
 }
 
 // forgetCodexLedger drops c's ledger once its process ended.
-func forgetCodexLedger(c *codexConn) { codexLedgers.Delete(c) }
+func forgetCodexLedger(c *nodeassistant.CodexConn) { codexLedgers.Delete(c) }
 
-func codexLedgerOf(c *codexConn) *codexProtocolLedger {
+func codexLedgerOf(c *nodeassistant.CodexConn) *codexProtocolLedger {
 	if l, ok := codexLedgers.Load(c); ok {
 		return l.(*codexProtocolLedger)
 	}
 	return nil
 }
 
-// resumeCodexAsk asks an approval or question the earlier node process had not answered again, as codexConn.serve does,
+// resumeCodexAsk asks an approval or question the earlier node process had not answered again, as nodeassistant.CodexConn.serve does,
 // but waiting no longer than its original expiry: the interaction id is derived from the request, so the hub sees the
 // same card, and one that expired during the handover is answered the way an expired wait is. It asks only after
 // replayed returns: the output since the saved state can hold the end of the request's turn.
-func (c *codexConn) resumeCodexAsk(l *codexProtocolLedger, a codexPendingAsk, replayed func(context.Context)) {
+func (n *Node) resumeCodexAsk(c *nodeassistant.CodexConn, l *codexProtocolLedger, a codexPendingAsk, replayed func(context.Context)) {
 	l.asked(a)
 	ctx, cancel := context.WithDeadline(context.Background(), a.ExpiresAt)
-	key := string(a.ID)
-	c.mu.Lock()
-	if c.refuseAsks {
-		c.mu.Unlock()
-		c.replyError(a.ID, -32000, "codex app-server is stopping")
-		cancel()
-		return
-	}
-	c.asks[key] = cancel
-	c.mu.Unlock()
-	go func() {
-		defer func() {
-			c.mu.Lock()
-			delete(c.asks, key)
-			c.mu.Unlock()
-			cancel()
-		}()
+	c.Serve(ctx, cancel, agentexec.CodexMessage{ID: agentexec.CodexRequestID(a.ID), Method: a.Method, Params: agentexec.CodexPayload(a.Params)}, func(ctx context.Context) bool {
 		replayed(ctx)
-		if !l.Open(key) {
-			return
-		}
-		result, err := c.decide(ctx, a.Method, a.Params)
-		if err != nil {
-			c.replyError(a.ID, -32601, err.Error())
-			return
-		}
-		c.reply(a.ID, result)
-	}()
+		return l.Open(string(a.ID))
+	}, n.codexDecider(c))
 }
 
 // prepareCodexRunner starts the runner an app-server conversation runs in, named by its process key, with a gate
 // forwarder: the app-server reaches the gate proxy through the runner, so its addresses survive this node process.
-func (n *Node) prepareCodexRunner(key, id, agent string) (*runnerProcess, error) {
+func (n *Node) prepareCodexRunner(key, id, agent string) (*nodeassistant.Runner, error) {
 	slot := key
 	if id != "" {
 		slot = appServerRunnerSlot(n.dir, id)
@@ -210,7 +174,7 @@ func (n *Node) prepareCodexRunner(key, id, agent string) (*runnerProcess, error)
 	if err != nil {
 		return nil, err
 	}
-	process.runtime = agent
+	process.Hosts(agent)
 	return process, nil
 }
 
@@ -220,16 +184,13 @@ func appServerRunnerSlot(dataDir, session string) string { return dataDir + "\x0
 // codexRunnerRetire is the retire hook of a runner-hosted app-server conversation: the periodic handover record of a
 // runner-hosted conversation is written under its session id (recordRunners), which the conversation only gets once
 // its thread exists, so the record removed is the one of the session id the process has when its runner ends.
-func codexRunnerRetire(dataDir string, proc *atomic.Pointer[assistantProc]) func() {
+func codexRunnerRetire(dataDir string, proc *atomic.Pointer[nodeassistant.Process]) func() {
 	return func() {
 		p := proc.Load()
 		if p == nil {
 			return
 		}
-		p.mu.Lock()
-		id := p.id
-		p.mu.Unlock()
-		if id != "" {
+		if id, _, _, _ := p.StartedAs(); id != "" {
 			retireRunnerRecord(dataDir, id)
 		}
 	}
@@ -268,47 +229,42 @@ var _ runnerRuntime = codexRunner{}
 
 // spawn starts a conversation's app-server: in a runner with runner hosting on, as the node's child otherwise
 // (spawnAssistantAppServer). mode is the thread's starting permission mode ("" for the conversation's own).
-func (r codexRunner) spawn(n *Node, id, cwd, launcher string, resume, spare bool, mode string, options ...modelExecution) (*assistantProc, error) {
+func (r codexRunner) spawn(n *Node, id, cwd, launcher string, resume, spare bool, mode string, options ...modelExecution) (*nodeassistant.Process, error) {
 	return n.spawnAssistantAppServer(r.agent, id, cwd, launcher, resume, spare, mode, options...)
 }
 
-func (r codexRunner) handOff(_ string, p *assistantProc, cursor uint64, gp runnerLeases) ([]byte, error) {
+func (r codexRunner) handOff(_ string, p *nodeassistant.Process, cursor uint64, gp runnerLeases) ([]byte, error) {
 	return r.checkpoint(p, cursor, gp, true)
 }
 
-func (r codexRunner) checkpoint(p *assistantProc, cursor uint64, gp runnerLeases, detach bool) ([]byte, error) {
-	c := p.cx
-	if c == nil || p.runner == nil {
+func (r codexRunner) checkpoint(p *nodeassistant.Process, cursor uint64, gp runnerLeases, detach bool) ([]byte, error) {
+	c := p.Codex()
+	if c == nil || !p.Hosted() {
 		return nil, errors.New("not an app-server conversation")
 	}
-	if p.agent != r.agent {
-		return nil, fmt.Errorf("a %s conversation in a %s runner", p.agent, r.agent)
+	if p.StartedWith().Agent != r.agent {
+		return nil, fmt.Errorf("a %s conversation in a %s runner", p.StartedWith().Agent, r.agent)
 	}
-	h := codexHandover{Version: codexHandoverVersion, Agent: r.agent, Proc: p.snapshot(cursor, gp), Key: c.key, VisitorID: c.visitorID, MemDir: c.memDir,
-		ResumeHome: c.resumeSource.home, ResumeThread: c.resumeSource.thread, ResumePath: c.resumeSource.path}
+	h := codexHandover{Version: codexHandoverVersion, Agent: r.agent, Proc: recordOf(p, cursor, gp)}
 	if h.Proc.Conv == "" {
 		return nil, errors.New("the conversation has no session id yet")
 	}
 	if l := codexLedgerOf(c); l != nil {
 		h.Asks = l.pending()
 	}
-	c.mu.Lock()
-	h.ThreadID, h.TurnID, h.EndedTurnID = c.threadID, c.turnID, c.endedTurnID
-	h.NextID = c.nextID
-	h.Pending = slices.Sorted(maps.Keys(c.pending))
-	h.Files = maps.Clone(c.files)
-	h.SpeedModel, h.ServiceTier, h.RefuseAsks = c.speedModel, c.serviceTier, c.refuseAsks
-	if doubt := c.sendNowDoubt; doubt != nil && doubt.submissionID != "" {
-		h.SendNowDoubt = &codexHandoverSendNowDoubt{SubmissionID: doubt.submissionID, ClientMsgID: doubt.clientMsgID}
+	link, pending := c.Stands()
+	h.Key, h.VisitorID, h.MemDir = link.Key, string(link.VisitorID), link.MemDir
+	h.ResumeHome, h.ResumeThread, h.ResumePath = link.ResumeHome, link.ResumeThread, link.ResumePath
+	h.ThreadID, h.TurnID, h.EndedTurnID, h.NextID, h.Pending = link.Thread, link.Turn, link.EndedTurn, link.NextID, pending
+	h.Files, h.SpeedModel, h.ServiceTier, h.RefuseAsks = link.Files, link.SpeedModel, link.ServiceTier, link.RefuseAsks
+	if link.SendNowSubmission != "" {
+		h.SendNowDoubt = &codexHandoverSendNowDoubt{SubmissionID: link.SendNowSubmission, ClientMsgID: link.SendNowMessage}
 	}
-	c.mu.Unlock()
-	p.mu.Lock()
-	h.Interrupted = p.turnInterrupted
-	p.mu.Unlock()
+	h.Interrupted = p.LastState().Interrupted
 	if h.ThreadID == "" {
 		return nil, errors.New("the conversation has no thread yet")
 	}
-	if o := p.owner.Load(); o != nil {
+	if o := ownerOf(p, nil); o != nil {
 		o.mu.Lock()
 		h.ThreadPath = o.paths[h.Proc.Conv]
 		o.mu.Unlock()
@@ -323,7 +279,7 @@ func (r codexRunner) checkpoint(p *assistantProc, cursor uint64, gp runnerLeases
 // restore listens on the runner's gate socket again at the same path, restores its gate addresses, and rebuilds the
 // conversation's process and its app-server connection around the attached runner from the adapter state, then asks
 // the approvals the earlier process had not answered again.
-func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*assistantProc, error) {
+func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*nodeassistant.Process, error) {
 	var h codexHandover
 	if err := json.Unmarshal(entry.AdapterBlob, &h); err != nil {
 		return nil, fmt.Errorf("adapter state: %w", err)
@@ -339,73 +295,53 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 		return nil, errors.New("adapter state names no conversation")
 	}
 	name, rec, id := string(entry.Conv), h.Proc, h.Proc.Conv
-	runner := &runnerProcess{conv: name, runtime: entry.Runtime}
-	if err := runnerSlots.acquireRunnerSlot(ctx, appServerRunnerSlot(n.dir, id), runner); err != nil {
+	runner := nodeassistant.NewRunner(name, entry.Runtime, nil)
+	if err := runner.Claim(ctx, appServerRunnerSlot(n.dir, id)); err != nil {
 		return nil, err
 	}
-	release := func() { runnerSlots.release(runner) }
-	cleanup := release
 	releaseGates := func() {}
 	if rec.Gate {
 		if err := noderunner.ReleaseGate(ctx, n.dir, name); err != nil {
-			release()
+			runner.Release()
 			return nil, fmt.Errorf("gate socket: %w", err)
 		}
 		_, closeGate, err := n.runnerGateSocket(name)
 		if err != nil {
-			release()
+			runner.Release()
 			return nil, fmt.Errorf("gate socket: %w", err)
 		}
-		cleanup = func() { closeGate(); release() }
+		runner.OnCleanup(closeGate)
 		if len(rec.Leases) > 0 {
 			if releaseGates, err = n.gates().restoreLeases(id, rec.Leases); err != nil {
-				cleanup()
+				runner.Release()
 				return nil, fmt.Errorf("gate addresses: %w", err)
 			}
 		}
 	}
 	client, meta := s.client, s.meta
 	// Inputs go on numbered above what the runner already wrote to the app-server, whichever node wrote them.
-	runnerInputs.Restore(entry.Conv, max(entry.InSeq, client.InSeq()))
-	var proc atomic.Pointer[assistantProc]
-	runner.cleanup = cleanup
-	runner.retire = codexRunnerRetire(n.dir, &proc)
-	if rec.Gate {
-		runner.ends.GateBase = "adopted" // the forwarder lives in the runner; only "has a gate" matters here
-	}
+	runner.ContinueInputs(max(entry.InSeq, client.InSeq()))
+	var proc atomic.Pointer[nodeassistant.Process]
+	runner.OnRetire(codexRunnerRetire(n.dir, &proc))
+	runner.Reaches(rec.endpoints())
 	cmd := &exec.Cmd{Dir: rec.Cwd}
 	if meta.ChildPID > 1 && (meta.ChildStartTime != "" || procStartMark(os.Getpid()) == "") {
 		cmd.Process, _ = os.FindProcess(meta.ChildPID)
 	}
 	rec.Model.SupervisionRole = rec.SupervisionRole
-	p := &assistantProc{runner: runner, id: id, agent: r.agent, launcher: rec.Launcher, cwd: rec.Cwd, cmd: cmd, stdin: runner,
-		exited: make(chan struct{}), cleaned: make(chan struct{}), exitDone: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive, parentTextAt: rec.ParentTextAt,
-		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
-		catalogDigest: rec.CatalogDigest, codexRoutine: rec.CodexRoutine, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet},
-		writeLaunchPolicy: rec.WritePolicy,
-		guest:             rec.Guest, visitor: rec.Visitor, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint,
-		busy: rec.Busy, finalMessage: rec.FinalMessage, context: rec.Context, tasks: slices.Clone(rec.Tasks), tasksObserved: rec.TasksObserved,
-		turnInterrupted: h.Interrupted, pidStart: meta.ChildStartTime}
-	if p.born.IsZero() {
-		p.born = time.Now()
-	}
-	p.partial.WriteString(rec.Partial)
+	run := rec.run()
+	run.Interrupted = h.Interrupted
+	p := nodeassistant.NewProcess(rec.start(r.agent, rec.Visitor, cmd, runner, meta.ChildStartTime), run, rec.Model.Execution, nil)
+	p.WatchedOn(runner, nil, true)
 	proc.Store(p)
-	files := h.Files
-	if files == nil {
-		files = map[string][]string{}
+	link := agentexec.CodexLink{Key: h.Key, VisitorID: agentexec.VisitorID(h.VisitorID), MemDir: h.MemDir, ResumeHome: h.ResumeHome, ResumeThread: h.ResumeThread, ResumePath: h.ResumePath,
+		Thread: h.ThreadID, Turn: h.TurnID, EndedTurn: h.EndedTurnID, NextID: max(h.NextID, slices.Max(append([]int64{0}, h.Pending...))), Files: h.Files,
+		SpeedModel: h.SpeedModel, ServiceTier: h.ServiceTier, RefuseAsks: h.RefuseAsks}
+	if h.SendNowDoubt != nil {
+		link.SendNowSubmission, link.SendNowMessage = h.SendNowDoubt.SubmissionID, h.SendNowDoubt.ClientMsgID
 	}
-	var sendNowDoubt *codexSendNowDoubt
-	if h.SendNowDoubt != nil && h.SendNowDoubt.SubmissionID != "" {
-		sendNowDoubt = &codexSendNowDoubt{submissionID: h.SendNowDoubt.SubmissionID, clientMsgID: h.SendNowDoubt.ClientMsgID}
-	}
-	c := &codexConn{n: n, p: p, key: h.Key, visitorID: h.VisitorID, memDir: h.MemDir, pending: map[int64]chan codexReply{}, asks: map[string]context.CancelFunc{},
-		files: files, resumeSource: codexSource{home: h.ResumeHome, thread: h.ResumeThread, path: h.ResumePath},
-		nextID: max(h.NextID, slices.Max(append([]int64{0}, h.Pending...))), threadID: h.ThreadID, turnID: h.TurnID, endedTurnID: h.EndedTurnID,
-		speedModel: h.SpeedModel, serviceTier: h.ServiceTier, refuseAsks: h.RefuseAsks, sendNowDoubt: sendNowDoubt}
-	p.cx = c
-	ledger := trackCodexProtocol(c)
-	runner.attach(client, meta, entry.OutSeq)
+	c, ledger := n.newCodexConn(p, link, nil)
+	runner.Attach(client, meta, entry.OutSeq)
 	if h.ThreadPath != "" {
 		n.mu.Lock()
 		n.paths[id] = h.ThreadPath
@@ -417,20 +353,20 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 	}
 	// Prepare can stop an unregistered process as soon as it is visible.
 	n.publishSession(p)
-	liveAssistants.Store(p, struct{}{})
+	p.Lives()
 	for _, a := range h.Asks { // before anything is read: the end of their turn must find them
 		if h.EndedTurnID == "" || codexask.AskTurn(a.Params) != h.EndedTurnID {
-			c.resumeCodexAsk(ledger, a, func(ctx context.Context) { runner.streams.AwaitApplied(ctx, client.OutSeq(), runnerHandoverWithin) })
+			n.resumeCodexAsk(c, ledger, a, func(ctx context.Context) { runner.AwaitApplied(ctx, client.OutSeq(), runnerHandoverWithin) })
 		}
 	}
-	go n.watchCodexStderr(p, r.agent, h.Key, runner.stderr)
-	go c.read(runner.stdout)
-	go n.watchCodexExit(p, c, h.Key, runner.wait, releaseGates)
+	go n.watchCodexStderr(p, r.agent, h.Key, runner.Stderr())
+	go n.readCodex(c, runner.Stdout())
+	go n.watchCodexExit(p, c, h.Key, runner.Wait, releaseGates)
 	if len(h.Pending) > 0 {
 		n.logf("runner conv=%s: %d app-server request(s) of the earlier node unanswered: their late answers are dropped", short(id), len(h.Pending))
 	}
 	if r.agent == runnerRuntimeCodex {
-		go c.loadSpeedModels(context.Background())
+		go n.loadCodexModels(context.Background(), c)
 	}
 	return p, nil
 }

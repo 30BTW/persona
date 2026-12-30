@@ -13,6 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,8 +24,7 @@ func TestFakeCodexRequestWakesOnItsReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := codexTestNode(t)
 		fh := withFakeHub(t, n)
-		p, c, f := newFakeCodex(t, n, t.TempDir())
-		p.id, c.threadID = testThread, testThread
+		p, _, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 		n.noteModes(testThread, "default", "")
 		entered, release := make(chan struct{}), make(chan struct{})
 		var once sync.Once
@@ -39,7 +40,7 @@ func TestFakeCodexRequestWakesOnItsReply(t *testing.T) {
 		began := time.Now()
 		go func() {
 			done <- f.request(1, "item/fileChange/requestApproval", map[string]any{
-				"threadId": testThread, "itemId": "fixture-approval", "grantRoot": p.cwd,
+				"threadId": testThread, "itemId": "fixture-approval", "grantRoot": p.StartedWith().Cwd,
 			})
 		}()
 		<-entered
@@ -57,12 +58,11 @@ func TestFakeCodexRequestWakesOnItsReply(t *testing.T) {
 
 // Keep an approval outstanding over the real node/hub pipes so cancellation and
 // unrelated responses are tested while a request is actually being processed.
-func heldCodexApproval(t *testing.T) (*fakeAppServer, *codexConn, *assistantProc, <-chan struct{}, func()) {
+func heldCodexApproval(t *testing.T) (*fakeAppServer, *nodeassistant.CodexConn, *nodeassistant.Process, <-chan struct{}, func()) {
 	t.Helper()
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
-	p, c, f := newFakeCodex(t, n, t.TempDir())
-	p.id, c.threadID = testThread, testThread
+	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.noteModes(testThread, "default", "")
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -77,8 +77,8 @@ func heldCodexApproval(t *testing.T) (*fakeAppServer, *codexConn, *assistantProc
 	return f, c, p, entered, finish
 }
 
-func fixtureApprovalParams(p *assistantProc) map[string]any {
-	return map[string]any{"threadId": testThread, "itemId": "held-approval", "grantRoot": p.cwd}
+func fixtureApprovalParams(p *nodeassistant.Process) map[string]any {
+	return map[string]any{"threadId": testThread, "itemId": "held-approval", "grantRoot": p.StartedWith().Cwd}
 }
 
 func requireNoFixtureWaiters(t *testing.T, f *fakeAppServer) {
@@ -102,7 +102,7 @@ func TestFakeCodexReplyMatchesItsRequest(t *testing.T) {
 			done <- err
 		}()
 		<-entered
-		c.reply(json.RawMessage("2"), map[string]any{"decision": "decline"})
+		c.Reply(json.RawMessage("2"), map[string]any{"decision": "decline"})
 		synctest.Wait()
 		select {
 		case err := <-done:
@@ -118,7 +118,7 @@ func TestFakeCodexReplyMatchesItsRequest(t *testing.T) {
 		}
 		requireNoFixtureWaiters(t, f)
 		// A duplicate/late response must not block the reader or poison a later request.
-		c.reply(json.RawMessage("1"), map[string]any{"decision": "decline"})
+		c.Reply(json.RawMessage("1"), map[string]any{"decision": "decline"})
 		r, err := f.requestReply(t.Context(), 3, "fixture/unsupported", nil)
 		if err != nil || r.Error == nil || r.Error.Code != -32601 || !strings.Contains(r.Error.Message, "fixture/unsupported") {
 			t.Fatalf("JSON-RPC error was lost: reply=%+v error=%v", r, err)
@@ -178,7 +178,7 @@ func TestFakeCodexRequestTransportFailures(t *testing.T) {
 				done <- err
 			}()
 			<-entered
-			_ = p.stdin.Close()
+			_ = nowOf(p).Stdin.Close()
 			if err := <-done; !errors.Is(err, io.EOF) {
 				t.Fatalf("closed response pipe: %v", err)
 			}

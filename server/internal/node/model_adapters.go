@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/traex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/omp"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -84,7 +85,7 @@ func (s catalogShell) ErrorDetail(parts ...string) string {
 	if len(nonEmpty) == 0 {
 		return ""
 	}
-	return textfmt.LauncherErrorSummary(redactSecrets(strings.Join(nonEmpty, "\n")), 200)
+	return textfmt.LauncherErrorSummary(nodekit.RedactSecrets(strings.Join(nonEmpty, "\n")), 200)
 }
 
 func (s catalogShell) Command(ctx context.Context, c agentexec.CatalogCommand) (*exec.Cmd, error) {

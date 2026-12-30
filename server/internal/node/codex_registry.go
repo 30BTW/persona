@@ -1565,7 +1565,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 		}
 		observation.apply(&s, m)
 		if c, t, err := n.codexOwner(id); err == nil {
-			t.checklist.apply(&s, m.codexPlanAt)
+			t.checklist.Apply(&s, m.codexPlanAt)
 			elsewhere = true
 			s.SourceKind, s.SourceInstanceID, s.Status, s.Attached = "codex_app_server", c.spec.ID, t.status, t.joined
 			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = ownerQueueControls(c, t)

@@ -17,10 +17,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit/tuisubmittest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestTUIQueuedOwnerMessagesSurviveReplacement(t *testing.T) {
@@ -37,7 +40,7 @@ func TestTUIQueuedOwnerMessagesSurviveReplacement(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n := &Node{state: &stateFile{Sessions: map[string]sessionState{sidA: st}}}
 			tuisubmittest.CheckReplacement(t, func(ctx context.Context, owner, text string) string {
-				return n.tuiOwnerInput(context.WithValue(ctx, tuiOwnerInputKey{}, owner), &assistantProc{id: sidA}, text)
+				return n.tuiOwnerInput(context.WithValue(ctx, tuiOwnerInputKey{}, owner), testProc(agentexec.ProcessStart{ID: sidA}), text)
 			}, func(ctx context.Context, path string, j *tuisubmit.InputJournal, pane tuisubmit.InputPane, replay [][]byte, lines <-chan []byte, typeText func(string) error) {
 				b := &tuiBridge{dir: t.TempDir(), path: path, inputJournal: j, inputPane: pane, replayInputs: replay,
 					typeText: func(_ context.Context, text string) error { return typeText(text) }}
@@ -64,19 +67,13 @@ func TestTUIQueuedOwnerMessagesSurviveReplacement(t *testing.T) {
 		if _, err := n.handleMethod(t.Context(), method, raw); err != nil {
 			t.Fatal(err)
 		}
-		p := n.localSessionProc(id)
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.written[len(p.written)-1].recoverID
+		held := unanswered(n.localSessionProc(id))
+		return string(held[len(held)-1].RecoverID)
 	})
 	// A supervision round's print-mode process replays nothing, so what waits is looked at when it ends.
-	id, err := n.assistantSend(t.Context(), "", t.TempDir(), "claude", "hello", nil, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := n.localSessionProc(id)
-	func() { p.mu.Lock(); defer p.mu.Unlock(); p.round = true }()
-	tuisubmittest.CheckLookedAt(t, n.tuiInputPath(id), p.stop)
+	n, _, _ = roundTestNode(t, roundStarted("2.1.322", 1), false)
+	p := roundThenIdle(t, n)
+	tuisubmittest.CheckLookedAt(t, n.tuiInputPath(p.ID()), p.Stop)
 }
 
 func TestTUIOwnerInputsAcrossStopExitAndFallback(t *testing.T) {
@@ -107,35 +104,34 @@ func TestTUIOwnerInputsAcrossStopExitAndFallback(t *testing.T) {
 	t.Run("print mode", func(t *testing.T) {
 		n, s, _ := setup(t)
 		s.CheckPassed(func() {
-			n.passTUIInputs(context.WithValue(t.Context(), tuiOwnerInputKey{}, "newer"), &assistantProc{id: sidA})
+			n.passTUIInputs(context.WithValue(t.Context(), tuiOwnerInputKey{}, "newer"), testProc(agentexec.ProcessStart{ID: sidA}))
 		})
 	})
 	t.Run("accepted before the send is answered, not after it was given up on", func(t *testing.T) {
 		n, s, submit := setup(t)
-		p := &assistantProc{id: sidA, agent: "claude", inputJournal: n.tuiInputPath(sidA)}
-		s.CheckNodeWrites(&p.stdin, func(id string, content ...map[string]any) error {
-			return p.writeInput(assistantInput{recoverID: id, content: content})
+		in := &struct{ io.WriteCloser }{} // the session gives every message a sink of its own
+		p := testProc(agentexec.ProcessStart{ID: sidA, Agent: "claude", Stdin: in, InputJournal: n.tuiInputPath(sidA)})
+		s.CheckNodeWrites(&in.WriteCloser, func(id string, content ...map[string]any) error {
+			return p.WriteInput(agentexec.ProcessInput{RecoverID: wireids.ClientMsgID(id), Content: contentOf(content)})
 		}, func() { _ = n.assistantInterrupt(sidA) }, submit)
 	})
 }
 
 // Mode and effort are fixed at start; a fallen-back process accepts control requests again.
 func TestTUIProcessRestartsForModeAndEffort(t *testing.T) {
-	p := &assistantProc{agent: "claude", tui: true, mode: "bypassPermissions", effort: "high", canBypass: true}
-	if p.needsRestartFor("bypassPermissions") || p.needsRestartFor("") {
+	p := testProc(agentexec.ProcessStart{Agent: "claude", TUI: true, Mode: "bypassPermissions", Effort: "high", CanBypass: true})
+	if p.NeedsRestartFor("bypassPermissions") || p.NeedsRestartFor("") {
 		t.Fatal("the mode it started in restarts it")
 	}
-	if !p.needsRestartFor("acceptEdits") {
+	if !p.NeedsRestartFor("acceptEdits") {
 		t.Fatal("another mode does not restart it")
 	}
-	p.mu.Lock()
-	same, other := p.effortNeedsRestartLocked("high"), p.effortNeedsRestartLocked("low")
-	p.mu.Unlock()
+	same, other := p.EditNeedsRestart("", "high"), p.EditNeedsRestart("", "low")
 	if same || !other {
 		t.Fatalf("effort restart: same %v other %v", same, other)
 	}
-	p.tuiNote = "tmux is not installed on this computer"
-	if p.needsRestartFor("acceptEdits") {
+	p = startedLike(p, func(v *procNow) { v.TUINote = "tmux is not installed on this computer" })
+	if p.NeedsRestartFor("acceptEdits") {
 		t.Fatal("a fallen-back process restarts for a mode claude -p sets by control request")
 	}
 }
@@ -186,9 +182,9 @@ func TestInteractiveStartGoesThroughTheBridgeAndItsFallbackIsVisible(t *testing.
 	var exec proto.AssistantExecution
 	waitFor(t, "the print-mode execution report", func() bool {
 		exec = n.assistantExecution(context.Background(), id)
-		return exec.Mode == executionModePrint
+		return exec.Mode == nodeassistant.ExecutionModePrint
 	})
-	if exec.Mode != executionModePrint || !strings.Contains(exec.ModeNote, "tmux is not installed") {
+	if exec.Mode != nodeassistant.ExecutionModePrint || !strings.Contains(exec.ModeNote, "tmux is not installed") {
 		t.Fatalf("the fallback is not in the execution report: %+v", exec)
 	}
 	if reason, cooling := tuiCooldown.Reason(time.Now()); !cooling || !strings.Contains(reason, "tmux") {
@@ -267,8 +263,7 @@ func TestUndeliveredMessagesFailTheirTurn(t *testing.T) {
 // The bridge gives back a message it has not started typing, by its delivery ID.
 func TestInteractiveQueueWithdrawsOneMessageByID(t *testing.T) {
 	tuisubmittest.CheckWithdraw(t, func(t *testing.T, b *tuisubmittest.WithdrawBridge) tuisubmittest.WithdrawNode {
-		n, p, _ := queueTestProc(t)
-		p.tui, p.inputJournal, p.stdin = true, b.Journal, b
+		n, p, _ := queueTestProcAs(t, func(s *procNow) { s.TUI, s.InputJournal, s.Stdin = true, b.Journal, b })
 		b.Control = func(line []byte) bool {
 			return (&tuiBridge{out: b.Out, waiting: b.Waiting}).control(t.Context(), line, true)
 		}
@@ -276,11 +271,11 @@ func TestInteractiveQueueWithdrawsOneMessageByID(t *testing.T) {
 			Read: func(printed io.Reader) { n.readAssistant(p, printed) },
 			Row:  func() proto.Session { return n.assistantSessions()[0] },
 			Write: func(id, text string, midTurn bool, images ...proto.Image) error {
-				n.echoes.recs = map[string][]*echoRecord{p.id: append(n.echoes.recs[p.id], &echoRecord{ClientMsgID: id})}
-				return p.writeInput(assistantInput{text: text, recoverID: id, midTurn: midTurn, images: images, content: []map[string]any{{"type": "text", "text": text}}})
+				n.echoes.recs = map[string][]*echoRecord{p.ID(): append(n.echoes.recs[p.ID()], &echoRecord{ClientMsgID: id})}
+				return p.WriteInput(agentexec.ProcessInput{Text: text, RecoverID: wireids.ClientMsgID(id), MidTurn: midTurn, Images: images, Content: contentOf([]map[string]any{{"type": "text", "text": text}})})
 			},
 			Call: func(method string, params map[string]any) (proto.QueueEdit, string, error) {
-				params["session_id"] = p.id
+				params["session_id"] = p.ID()
 				raw, _ := json.Marshal(params)
 				out, err := n.handleMethod(t.Context(), method, raw)
 				edit, _ := out.(proto.QueueEdit)
@@ -488,7 +483,7 @@ func TestInteractiveClaudeCodeDescendsFromTheBridge(t *testing.T) {
 	}
 	n := codexTestNode(t)
 	n.mu.Lock()
-	n.processes.Register("main-chat", "", &assistantProc{id: "main-chat", cmd: &exec.Cmd{Process: self}})
+	n.processes.Register("main-chat", "", testProc(agentexec.ProcessStart{ID: "main-chat", Cmd: &exec.Cmd{Process: self}}))
 	n.mu.Unlock()
 	for _, path := range []string{os.Getenv("PATH"), slow + string(os.PathListSeparator) + os.Getenv("PATH")} {
 		t.Setenv("PATH", path)
@@ -607,10 +602,15 @@ func checkStopBeforeWrite(t *testing.T, cooldown bool) {
 	defer n.stopAssistant(id)
 	tuisubmittest.CheckStopBeforeWrite(t, id, n.tuiInputPath(id), dest, cooldown, func() int64 { // the stand-in tracks no input: from here on its bridge would
 		p, path := n.localSessionProc(id), n.tuiInputPath(id)
-		func() { p.mu.Lock(); defer p.mu.Unlock(); p.inputJournal = path }()
+		if p.StartedWith().InputJournal != path {
+			t.Errorf("the bridge of an interactive start tracks %q, want %q", p.StartedWith().InputJournal, path)
+		}
 		at, _ := n.state.stopped(id, proto.StopUser)
 		return at
 	}, func(method string, raw []byte) error {
+		if method == "session.send" && !cooldown {
+			resetTUICooldown(t) // the stand-in of the message before fell back: this one is asked to run interactively too
+		}
 		_, err := n.handleMethod(t.Context(), method, raw)
 		if method == "session.interrupt" {
 			resetTUICooldown(t)
@@ -632,7 +632,7 @@ func checkStopBeforeWrite(t *testing.T, cooldown bool) {
 		if p == nil {
 			return os.ErrProcessDone
 		}
-		in := func() assistantInput { p.mu.Lock(); defer p.mu.Unlock(); return p.written[len(p.written)-1] }()
-		return (&assistantProc{inputJournal: n.tuiInputPath(id), stdin: w}).writeInput(in)
+		held := unanswered(p)
+		return (testProc(agentexec.ProcessStart{InputJournal: n.tuiInputPath(id), Stdin: w})).WriteInput(held[len(held)-1])
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -54,13 +55,14 @@ func TestGuestDeleteWaitsForTheRoomsProcess(t *testing.T) {
 		_ = osproc.StopGroup(cmd.Process.Pid, true)
 		t.Fatal(err)
 	}
-	p := &assistantProc{id: room, agent: "claude", cmd: cmd, stdin: stdin, exited: make(chan struct{}), born: time.Now()}
-	go func() { _ = cmd.Wait(); close(p.exited) }()
+	p := testProc(agentexec.ProcessStart{ID: agentexec.SessionID(room), Agent: "claude", Cmd: cmd, Stdin: stdin, Born: time.Now()})
+	exitWatched(p)
+	go func() { _ = cmd.Wait(); exits(p) }()
 	t.Cleanup(func() {
-		if p.alive() {
+		if p.Alive() {
 			_ = osproc.StopGroup(cmd.Process.Pid, true)
 		}
-		<-p.exited
+		<-p.Exited()
 	})
 	n.mu.Lock()
 	n.processes.Register(room, "", p)
@@ -70,7 +72,7 @@ func TestGuestDeleteWaitsForTheRoomsProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	default:
 		t.Fatal("the delete returned while the room's process still ran")
 	}

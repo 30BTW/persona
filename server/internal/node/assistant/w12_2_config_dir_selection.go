@@ -1,8 +1,3 @@
-// Wave 12-2 config-dir resolution core. The node root owns Node state, process
-// locks, managed launchers and transcripts; ProfileDeps exposes exactly the
-// operations the resolution walks, and the root adapter implements it. The
-// rich assistantProc/modelExecution types stay in the node root; only the
-// narrow ProfileProcess surface crosses.
 package assistant
 
 import (
@@ -17,21 +12,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// ProfileProcess is the live conversation process the resolution reads under
-// its own mutex. The node adapter wraps *assistantProc.
-type ProfileProcess interface {
-	Lock()
-	Unlock()
-	Agent() string
-	Alive() bool
-	Launcher() string
-	ConfigDir() string
-	WorkingLocked() bool
-	ReleaseCompaction() bool
-}
-
 // ProfileDeps is the node state and helper surface config-dir resolution
-// reads and mutates.
+// reads and mutates: managed launchers, transcripts and the node lock.
 type ProfileDeps interface {
 	Home() string
 	Dir() string
@@ -47,7 +29,7 @@ type ProfileDeps interface {
 	StateConfigDir(id string) string
 	NodeLock()
 	NodeUnlock()
-	SessionProcess(id string) ProfileProcess
+	SessionProcess(id string) *Process
 	HasRunningSubagent(id string) bool
 	TranscriptPath(id string) string
 	AssistantConfigPath(selected string) string
@@ -124,14 +106,14 @@ func AssistantProfileSelection(d ProfileDeps, ctx context.Context, id, launcher,
 		d.NodeUnlock()
 		running := false
 		if p != nil {
-			subagentBusy := p.Agent() == "claude" && p.Alive() && d.HasRunningSubagent(id)
-			p.Lock()
+			subagentBusy := p.start.Agent == "claude" && p.Alive() && d.HasRunningSubagent(id)
+			p.mu.Lock()
 			if selected == "" {
-				selected = p.ConfigDir()
+				selected = p.model.ConfigDir
 			}
-			running = p.Alive() && p.Launcher() == launcher && SameAssistantProfile(p.ConfigDir(), selected, d.SameScopePath)
-			held = nodekit.AssistantProfileHeld(running, p.Alive(), p.WorkingLocked(), p.ReleaseCompaction(), subagentBusy)
-			p.Unlock()
+			running = p.Alive() && p.start.Launcher == launcher && SameAssistantProfile(p.model.ConfigDir, selected, d.SameScopePath)
+			held = nodekit.AssistantProfileHeld(running, p.Alive(), p.workingLocked(), p.releaseCompaction, subagentBusy)
+			p.mu.Unlock()
 		}
 		// When one id has several copies, the newest is the conversation (transcriptPath).
 		// A recorded profile holding no copy (a launcher switch) would make Claude answer
@@ -344,12 +326,12 @@ func AssistantAuthProfile(d ProfileDeps, ctx context.Context, launcher, conversa
 		d.NodeUnlock()
 		running := false
 		if p != nil {
-			p.Lock()
+			p.mu.Lock()
 			if selected == "" {
-				selected = p.ConfigDir()
+				selected = p.model.ConfigDir
 			}
-			running = p.Alive() && p.Launcher() == launcher && SameAssistantProfile(p.ConfigDir(), selected, d.SameScopePath)
-			p.Unlock()
+			running = p.Alive() && p.start.Launcher == launcher && SameAssistantProfile(p.model.ConfigDir, selected, d.SameScopePath)
+			p.mu.Unlock()
 		}
 		if path := d.TranscriptPath(conversation); path != "" && d.IsClaudeTranscript(path, conversation) {
 			project := filepath.Dir(path)

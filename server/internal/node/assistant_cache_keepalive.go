@@ -4,124 +4,75 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/cachewarm"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/proto"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
-type assistantCacheEntry struct {
-	proxy     assistantCacheProxy
-	launcher  string
-	execution modelExecution
-	stamp     string
-	checking  bool
-}
-type assistantCachePool struct {
-	mu      sync.Mutex
-	entries map[string]*assistantCacheEntry
-	breaker nodeassistant.CacheWarmBreaker
-}
-
-func (n *Node) cacheWarmPool() *assistantCachePool {
+func (n *Node) cacheWarmPool() *nodeassistant.WarmPool {
 	if k := n.keeper(); k != nil {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		if k.cacheWarm == nil {
-			k.cacheWarm = &assistantCachePool{entries: map[string]*assistantCacheEntry{}}
+			k.cacheWarm = nodeassistant.NewWarmPool()
 		}
 		return k.cacheWarm
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.assistantState.cacheWarm == nil {
-		n.assistantState.cacheWarm = &assistantCachePool{entries: map[string]*assistantCacheEntry{}}
+		n.assistantState.cacheWarm = nodeassistant.NewWarmPool()
 	}
 	return n.assistantState.cacheWarm
 }
-func (b *assistantCachePool) put(id string, p assistantCacheProxy, launcher string, e modelExecution, stamp string) {
-	b.mu.Lock()
-	old := b.entries[id]
-	if b.breaker.Disabled() {
-		p.Forget()
-	}
-	b.entries[id] = &assistantCacheEntry{proxy: p, launcher: launcher, execution: e, stamp: stamp}
-	b.mu.Unlock()
-	if old != nil {
-		old.proxy.Close()
-	}
-}
-func (b *assistantCachePool) close() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for id, e := range b.entries {
-		e.proxy.Close()
-		delete(b.entries, id)
-	}
-	b.breaker.Clear()
-}
-
-func (b *assistantCachePool) setCacheWarmEnabled(enabled bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.breaker.SetEnabled(enabled) {
-		for _, entry := range b.entries {
-			entry.proxy.Forget()
-		}
-	}
-}
-
 func (n *Node) cacheWarmLauncherStamp(launcher string) string {
 	shell, _ := shellStamp(n.home, launcher)
 	return n.executionFingerprint(launcher, modelExecution{}) + shell
 }
 
 func (n *Node) forgetCacheWarm(id string) {
-	if id == "" {
-		return
-	}
-	b := n.cacheWarmPool()
-	b.mu.Lock()
-	e := b.entries[id]
-	b.mu.Unlock()
-	if e != nil {
-		e.proxy.Forget()
+	if id != "" {
+		n.cacheWarmPool().Forget(id)
 	}
 }
 func (n *Node) inputCacheWarm(id string) {
-	if id == "" {
-		return
+	if id != "" {
+		n.cacheWarmPool().Input(id)
 	}
-	b := n.cacheWarmPool()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if e := b.entries[id]; e != nil && !b.breaker.Disabled() {
-		e.proxy.Input()
-	}
-}
-
-func (p *assistantProc) cacheWarmTripped() bool {
-	return p != nil && p.cacheProxy != nil && p.cacheProxy.Tripped()
 }
 
 // recycleTrippedCacheWarm runs under assistantLife. The result reader starts it separately so an in-flight send
 // can finish waiting for controls or compaction without waiting on the reader.
-func (n *Node) recycleTrippedCacheWarm(p *assistantProc) bool {
-	return nodeassistant.RecycleTrippedCacheWarm(w122Deps{n: n}, p)
+func (n *Node) recycleTrippedCacheWarm(p *nodeassistant.Process) bool {
+	id, subagent := p.ID(), n.subagentUnder(p)
+	n.mu.Lock()
+	if n.processes.Session(id) != p {
+		n.mu.Unlock()
+		return true
+	}
+	now, failure, kind := p.RecyclesNow(subagent)
+	n.mu.Unlock()
+	if !now {
+		return false
+	}
+	if failure != "" {
+		// Preserve a result without a transcript entry before an immediate send can register the replacement.
+		n.rememberAssistantExitError(id, failure, kind, p)
+	}
+	return stopAndWait([]*nodeassistant.Process{p}) == 0
 }
 
-func (n *Node) recycleSendCacheWarm(ctx context.Context, p, recoveryProc *assistantProc, recoveryRevision uint64) error {
+func (n *Node) recycleSendCacheWarm(ctx context.Context, p, recoveryProc *nodeassistant.Process, recoveryRevision uint64) error {
 	if p == recoveryProc {
 		if !n.detachAssistantForRestart(p, &recoveryRevision, true) {
 			return errAssistantRecoveryTasks
 		}
-		if stopAndWait([]*assistantProc{p}) == 0 {
+		if stopAndWait([]*nodeassistant.Process{p}) == 0 {
 			return nil
 		}
 	} else if n.recycleTrippedCacheWarm(p) {
@@ -140,13 +91,13 @@ func (n *Node) startCacheWarm(id, launcher string, c assistantCompaction, e mode
 }
 
 func (n *Node) startCacheWarmWith(id, launcher, cwd, settings, configPath string, c assistantCompaction, e modelExecution, excluded bool) (*cachewarm.Proxy, string, string) {
-	resources, route, stamp, ok := nodeassistant.CacheWarmResources(w122Deps{n: n, exec: e}, id, launcher, cwd, settings, configPath, w122CompactionView(c), e.Execution, excluded)
+	resources, route, stamp, ok := n.cacheWarmResources(id, launcher, cwd, settings, configPath, c, e, excluded)
 	if !ok {
 		return nil, "", ""
 	}
-	b := n.cacheWarmPool()
+	breaker := n.cacheWarmPool().Breaker()
 	var adapter cachewarm.ProviderAdapter = cachewarm.AnthropicAdapter{}
-	if h := n.assistantRuntime(launcher); h != nil && h.agent() == agyAgent {
+	if n.agyWarmRuntime(launcher) != nil {
 		adapter = cachewarm.CloudCodeAdapter{}
 	}
 	p, err := cachewarm.NewWithProxy(id, resources.CacheUpstream, nodeassistant.CacheWarmProxyFunc(resources.ProxyEnv), n.logf, adapter)
@@ -154,7 +105,7 @@ func (n *Node) startCacheWarmWith(id, launcher, cwd, settings, configPath string
 		return nil, "", ""
 	}
 	p.SetTripHandler(func() {
-		if b.breaker.Trip(route, stamp) {
+		if breaker.Trip(route, stamp) {
 			n.logf("cache_proxy launcher=%s circuit=tripped cooldown=%s", launcher, nodeassistant.CacheWarmCooldown)
 		}
 	})
@@ -164,7 +115,36 @@ func (n *Node) startCacheWarmWith(id, launcher, cwd, settings, configPath string
 
 // cacheWarmResources gives local and hosted starts identical scope, breaker checks, and precedence.
 func (n *Node) cacheWarmResources(id, launcher, cwd, settings, configPath string, c assistantCompaction, e modelExecution, excluded bool) (runnerproto.Resources, nodeassistant.WarmRoute, string, bool) {
-	return nodeassistant.CacheWarmResources(w122Deps{n: n, exec: e}, id, launcher, cwd, settings, configPath, w122CompactionView(c), e.Execution, excluded)
+	var none nodeassistant.WarmRoute
+	if h := n.agyWarmRuntime(launcher); h != nil {
+		return n.agyCacheWarmResources(h, launcher, c, e, excluded)
+	}
+	if e.CacheKeepalive == nil || !e.CacheKeepalive.Valid() {
+		return runnerproto.Resources{}, none, "", false
+	}
+	b := n.cacheWarmPool()
+	b.SetEnabled(e.CacheKeepalive.Enabled)
+	if !e.CacheKeepalive.Enabled || excluded || e.Strict || proto.IsExternalLauncher(launcher) || !c.endpointKnown {
+		return runnerproto.Resources{}, none, "", false
+	}
+	// A disconnected managed runtime can fall back to an unknown shell probe in assistantAgent. Its catalog identity
+	// still rules it out for Claude replay. A local launcher's program keeps its own cache: Persona puts nothing
+	// between it and its gateway.
+	if managed, ok := n.managedCatalog(launcher); ok && (managed.AgentType() != "claude" || managed.Local) {
+		return runnerproto.Resources{}, none, "", false
+	}
+	route := nodeassistant.NewWarmRoute(launcher, cmp.Or(c.endpoint, "https://"+proto.AnthropicAPIHost))
+	stamp := n.cacheWarmLauncherStamp(launcher)
+	if b.Breaker().Bypassed(route, stamp) {
+		n.logf("cache_proxy launcher=%s circuit=bypassed (starting without cache warming)", launcher)
+		return runnerproto.Resources{}, none, "", false
+	}
+	agent, err := n.assistantAgent(context.Background(), launcher)
+	if err != nil || agent != "claude" {
+		return runnerproto.Resources{}, none, "", false
+	}
+	return runnerproto.Resources{CachePolicy: e.CacheKeepalive, CacheUpstream: route.Upstream(),
+		ProxyEnv: n.claudeEffectiveProxyEnv(launcher, cwd, settings, configPath, c)}, route, stamp, true
 }
 
 // claudeEffectiveProxyEnv resolves the effective proxy environment (both spellings of
@@ -235,7 +215,34 @@ func applyCacheProxyNoProxy(argv, env, clear []string, noProxyMerge map[string]s
 // Refresh checks are bounded, once per entry at a time. The reaper itself never
 // waits on a model service. A missing role/policy or changed execution discards it.
 func (n *Node) sweepCacheWarm(ctx context.Context, now time.Time) {
-	nodeassistant.SweepCacheWarm(w122Deps{n: n}, ctx, now)
+	for _, c := range n.cacheWarmPool().Checks() {
+		go func() {
+			defer c.Done()
+			n.checkCacheWarm(ctx, c, now)
+		}()
+	}
+}
+
+func (n *Node) checkCacheWarm(ctx context.Context, c nodeassistant.WarmCheck, now time.Time) {
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	id := c.ID()
+	launcher, current, known := n.assistantModelDecision(check, id)
+	if !known || n.isVisitorSession(id) || n.isRouterSession(id) ||
+		!c.Serves(launcher, n.executionFingerprint(c.Launcher(), modelExecution{}), current.Execution) {
+		c.Forget()
+		return
+	}
+	idle := !runtimeSessionID(id)
+	if h, _, ok := n.runtimes.belongs(id); ok && h != nil {
+		status := n.runtimeStatus(h, id)
+		idle = (status == proto.StatusIdle || status == proto.StatusDone) && n.runtimes.activeCompaction(id) == nil
+	}
+	if p := n.localSessionProc(id); p != nil {
+		subagent := p.Alive() && n.subagentUnder(p)
+		idle = !p.Working() && !subagent
+	}
+	c.Tick(ctx, now, current.CacheKeepalive, idle)
 }
 
 // ---- W12-2 adapters merged from assistant_w12_2_keepalive_forward.go ----
@@ -275,18 +282,8 @@ func (w122CacheSettingsPort) MergeNoProxy(a, b string) string {
 	return mergeNoProxy(a, b)
 }
 
-// Wave 12-2 root adapters for the cache-warm keepalive cluster moved into
-// internal/node/assistant. w122Deps implements the subpackage ports over the
-// root Node; the concrete assistantProc accessors live in
-// assistant_w12_2_reap_forward.go.
-
-type w122Deps struct {
-	n *Node
-	// exec is the full root execution for calls that must write it back to a
-	// root pool entry or a start (the embedded modelswitch.Execution alone
-	// would drop node-only fields).
-	exec modelExecution
-}
+// w122Deps gives the resolution of a start's proxy environment the node's launchers and settings files.
+type w122Deps struct{ n *Node }
 
 // ---- proxy environment ----
 
@@ -344,218 +341,6 @@ func (d w122Deps) ClaudeEnvLayers(probe nodeassistant.ProbeView, ownSettings, pr
 }
 
 func (d w122Deps) ProxyEnvKeys() []string { return nodeassistant.ProxyEnvKeys() }
-
-// ---- cache-warm pool ----
-
-type w122WarmEntry struct{ e *assistantCacheEntry }
-
-func (x w122WarmEntry) Launcher() string                 { return x.e.launcher }
-func (x w122WarmEntry) Stamp() string                    { return x.e.stamp }
-func (x w122WarmEntry) Execution() modelswitch.Execution { return x.e.execution.Execution }
-func (x w122WarmEntry) Proxy() nodeassistant.WarmProxy   { return x.e.proxy }
-func (x w122WarmEntry) Checking() bool                   { return x.e.checking }
-func (x w122WarmEntry) SetChecking(v bool)               { x.e.checking = v }
-
-type w122WarmStore struct{ b *assistantCachePool }
-
-func (s w122WarmStore) Lock()   { s.b.mu.Lock() }
-func (s w122WarmStore) Unlock() { s.b.mu.Unlock() }
-func (s w122WarmStore) Now() time.Time {
-	return s.b.breaker.Now()
-}
-func (s w122WarmStore) PruneBreakers(now time.Time) { s.b.breaker.Prune(now) }
-
-func (s w122WarmStore) Entries() map[string]nodeassistant.WarmEntry {
-	out := make(map[string]nodeassistant.WarmEntry, len(s.b.entries))
-	for id, e := range s.b.entries {
-		out[id] = w122WarmEntry{e: e}
-	}
-	return out
-}
-
-func (s w122WarmStore) Entry(id string) nodeassistant.WarmEntry {
-	s.b.mu.Lock()
-	e := s.b.entries[id]
-	s.b.mu.Unlock()
-	if e == nil {
-		return nil
-	}
-	return w122WarmEntry{e: e}
-}
-
-func (s w122WarmStore) FinishCheck(id string, e nodeassistant.WarmEntry) {
-	we, ok := e.(w122WarmEntry)
-	if !ok {
-		return
-	}
-	s.b.mu.Lock()
-	defer s.b.mu.Unlock()
-	we.e.checking = false
-	if s.b.entries[id] == we.e && we.e.proxy.Discarded() {
-		delete(s.b.entries, id)
-		we.e.proxy.Close()
-	}
-}
-
-func (s w122WarmStore) SetEnabled(enabled bool) { s.b.setCacheWarmEnabled(enabled) }
-
-func (s w122WarmStore) Bypassed(route nodeassistant.WarmRoute, stamp string) bool {
-	return s.b.breaker.Bypassed(route, stamp)
-}
-
-func (s w122WarmStore) RetireEntry(id string, e nodeassistant.WarmEntry) {
-	we, ok := e.(w122WarmEntry)
-	s.b.mu.Lock()
-	if ok && s.b.entries[id] == we.e {
-		delete(s.b.entries, id)
-	}
-	s.b.mu.Unlock()
-	if ok {
-		we.e.proxy.Close()
-	}
-}
-
-func (d w122Deps) Store() nodeassistant.WarmStore { return w122WarmStore{b: d.n.cacheWarmPool()} }
-
-// ---- runtimes / agy channels ----
-
-type w122WarmRuntime struct{ h *runtimeConn }
-
-func (r w122WarmRuntime) Agent() string              { return r.h.agent() }
-func (r w122WarmRuntime) LocalCompaction() bool      { return localAgyCompactionRuntime(r.h) }
-func (r w122WarmRuntime) AssistantEnvironment() bool { return r.h.assistantEnvironment() }
-
-func (d w122Deps) AssistantRuntime(launcher string) nodeassistant.WarmRuntime {
-	h := d.n.assistantRuntime(launcher)
-	if h == nil {
-		return nil
-	}
-	return w122WarmRuntime{h: h}
-}
-
-type w122AgyChannel struct{ ch *agyChannelSpec }
-
-func (c w122AgyChannel) AuthMode() string             { return c.ch.AuthMode }
-func (c w122AgyChannel) Env() map[string]string       { return c.ch.Env }
-func (c w122AgyChannel) SetEnv(env map[string]string) { c.ch.Env = env }
-func (c w122AgyChannel) SetRev(rev string)            { c.ch.Rev = rev }
-
-func (d w122Deps) AgyChannelForRuntime(ctx context.Context, rt nodeassistant.WarmRuntime, launcher string) (nodeassistant.AgyChannel, error) {
-	h := rt.(w122WarmRuntime).h
-	ch, err := d.n.agyChannelForRuntime(ctx, h, launcher)
-	if err != nil {
-		return nil, err
-	}
-	if ch == nil {
-		return nil, nil
-	}
-	return w122AgyChannel{ch: ch}, nil
-}
-
-func (d w122Deps) ChannelEnvHash(env map[string]string) string { return agyChannelEnvHash(env) }
-
-func (d w122Deps) AddNoProxy(ours string, lookup func(string) string) (string, string) {
-	return addNoProxy(ours, lookup)
-}
-
-// ---- node cache-warm operations ----
-
-func (d w122Deps) Stamp(launcher string) string { return d.n.cacheWarmLauncherStamp(launcher) }
-
-func (d w122Deps) ManagedCatalog(launcher string) (proto.ManagedLauncher, bool) {
-	return d.n.managedCatalog(launcher)
-}
-
-func (d w122Deps) AssistantAgent(ctx context.Context, launcher string) (string, error) {
-	return d.n.assistantAgent(ctx, launcher)
-}
-
-func (d w122Deps) Lock()   { d.n.mu.Lock() }
-func (d w122Deps) Unlock() { d.n.mu.Unlock() }
-
-func (d w122Deps) ProcessSession(id string) nodeassistant.Proc {
-	p := d.n.processes.Session(id)
-	if p == nil {
-		return nil
-	}
-	return p
-}
-
-func (d w122Deps) HasRunningSubagent(id string) bool { return d.n.hasRunningSubagent(id) }
-
-func (d w122Deps) RememberExitError(id, turnErr, turnKind string, p nodeassistant.Proc) {
-	d.n.rememberAssistantExitError(id, turnErr, turnKind, p.(*assistantProc))
-}
-
-func (d w122Deps) StopAndWaitOne(p nodeassistant.Proc) int {
-	return stopAndWait([]*assistantProc{p.(*assistantProc)})
-}
-
-func (d w122Deps) AssistantModelDecision(ctx context.Context, id string) (string, modelswitch.Execution, bool) {
-	launcher, exec, known := d.n.assistantModelDecision(ctx, id)
-	return launcher, exec.Execution, known
-}
-
-func (d w122Deps) IsVisitorSession(id string) bool { return d.n.isVisitorSession(id) }
-func (d w122Deps) IsRouterSession(id string) bool  { return d.n.isRouterSession(id) }
-
-func (d w122Deps) ExecutionFingerprint(launcher string, e modelswitch.Execution) string {
-	return d.n.executionFingerprint(launcher, modelExecution{Execution: e})
-}
-
-func (d w122Deps) LocalSessionProc(id string) nodeassistant.Proc {
-	p := d.n.localSessionProc(id)
-	if p == nil {
-		return nil
-	}
-	return p
-}
-
-func (d w122Deps) RuntimeSessionID(id string) bool { return runtimeSessionID(id) }
-
-func (d w122Deps) RuntimeStatus(id string) (string, bool) {
-	h, _, ok := d.n.runtimes.belongs(id)
-	if !ok || h == nil {
-		return "", false
-	}
-	return d.n.runtimeStatus(h, id), true
-}
-
-func (d w122Deps) RuntimeActiveCompaction(id string) bool {
-	return d.n.runtimes.activeCompaction(id) != nil
-}
-
-func (d w122Deps) ForgetCacheWarm(id string) { d.n.forgetCacheWarm(id) }
-
-func (d w122Deps) StartCacheWarmWith(id, launcher, cwd, settings, configPath string, c nodeassistant.Compaction, e modelswitch.Execution, excluded bool) (nodeassistant.WarmProxy, string, string) {
-	p, upper, lower := d.n.startCacheWarmWith(id, launcher, cwd, settings, configPath, w122Compaction(c), d.exec, excluded)
-	if p == nil {
-		return nil, upper, lower
-	}
-	return p, upper, lower
-}
-
-func (d w122Deps) BindEntry(session string, proxy nodeassistant.WarmProxy, launcher, stamp string) {
-	d.n.cacheWarmPool().put(session, proxy.(assistantCacheProxy), launcher, d.exec, stamp)
-}
-
-func (d w122Deps) Logf(format string, args ...any) { d.n.logf(format, args...) }
-
-// w122Compaction projects the DTO back onto the root compaction value. The
-// probe pointer is reconstructed for the unmanaged branch.
-func w122Compaction(c nodeassistant.Compaction) assistantCompaction {
-	var probe *Probe
-	if pv := c.Probe(); pv != nil {
-		probe = &Probe{Env: pv.Env(), Shell: pv.Shell(), Unset: pv.Unset()}
-	}
-	return assistantCompaction{
-		profile:       c.Profile(),
-		endpoint:      c.Endpoint(),
-		endpointKnown: c.EndpointKnown(),
-		ownSettings:   c.OwnSettings(),
-		probe:         probe,
-	}
-}
 
 // w122CompactionView projects the root compaction onto the subpackage DTO.
 func w122CompactionView(c assistantCompaction) nodeassistant.Compaction {

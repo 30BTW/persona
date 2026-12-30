@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -139,8 +141,7 @@ func TestOfflineCodexAssistantRejectsUnattestedHome(t *testing.T) {
 	for _, name := range []string{"wrong home", "missing home"} {
 		t.Run(name, func(t *testing.T) {
 			n := codexTestNode(t)
-			_, c, server := newFakeCodex(t, n, t.TempDir())
-			c.resumeSource = codexSource{home: t.TempDir(), thread: testThread}
+			p, c, server := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{ResumeHome: t.TempDir(), ResumeThread: testThread})
 			init := map[string]string{}
 			if name == "wrong home" {
 				init["codexHome"] = t.TempDir()
@@ -149,7 +150,7 @@ func TestOfflineCodexAssistantRejectsUnattestedHome(t *testing.T) {
 			server.results["initialize"] = init
 			server.results["thread/resume"] = map[string]any{"thread": map[string]string{"id": testThread}}
 			server.mu.Unlock()
-			if err := c.start(t.Context(), testThread, c.p.cwd, true); err == nil || len(server.sent("thread/resume")) != 0 {
+			if err := n.openAssistantCodex(t.Context(), c, testThread, p.StartedWith().Cwd, true); err == nil || len(server.sent("thread/resume")) != 0 {
 				t.Fatalf("home %q should be refused before thread/resume, got %v", init["codexHome"], err)
 			}
 		})
@@ -268,7 +269,7 @@ func TestOfflineCodexAssistantNewAlternateHomeColdResume(t *testing.T) {
 	if p == nil {
 		t.Fatal("the public ID did not own the new process")
 	}
-	stopAndWait([]*assistantProc{p})
+	stopAndWait([]*nodeassistant.Process{p})
 	clearOfflineCodexSources(n)
 	codexapptest.ClearTrace(t, trace)
 	t.Setenv("CODEX_HOME", n.legacyCodexHome())
@@ -308,14 +309,12 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 			n.mu.Lock()
 			p := n.processes.Session(testThread)
 			n.mu.Unlock()
-			if p == nil || !p.alive() || p.cwd != cwd {
+			if p == nil || !p.Alive() || p.StartedWith().Cwd != cwd {
 				t.Fatal("fixture did not establish a live process in the original manager's directory")
 			}
 			waitFor(t, "the original turn to finish", func() bool {
 				_, state := n.segmentTurn(testThread)
-				p.mu.Lock()
-				observed := p.tasksObserved
-				p.mu.Unlock()
+				observed := nowOf(p).TasksObserved
 				return state.Status == proto.StatusIdle && observed
 			})
 			codexapptest.ClearTrace(t, trace)
@@ -328,13 +327,8 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 			if _, err := requestCtx(t, ctx, n, "assistant.compact", map[string]any{"session_id": testThread}); !errors.Is(err, errAssistantDirectoryUnverified) {
 				t.Fatalf("compact returned %v", err)
 			}
-			p.mu.Lock()
-			p.busy = true
-			p.cx.mu.Lock()
-			p.cx.turnID = "confirmed-turn"
-			p.cx.mu.Unlock()
-			p.mu.Unlock()
-			if conn, state := n.segmentTurn(testThread); conn != p.cx || state.Status != proto.StatusWorking || state.Reason.refused() {
+			n.codexNotified(p.Codex(), "turn/started", json.RawMessage(`{"turn":{"id":"confirmed-turn"}}`))
+			if conn, state := n.segmentTurn(testThread); conn != p.Codex() || state.Status != proto.StatusWorking || state.Reason.refused() {
 				t.Fatalf("segment interrupt precondition = %+v", state)
 			}
 			if _, err := requestCtx(t, ctx, n, "assistant.segment.interrupt", map[string]any{

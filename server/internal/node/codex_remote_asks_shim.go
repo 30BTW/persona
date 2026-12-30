@@ -2,12 +2,14 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
@@ -23,12 +25,12 @@ import (
 
 // Shared-server observers answer only when the manager returns an explicit decision. Codex waits for as long as it has
 // none, so whatever keeps one from it is noted. An answer that cannot go to it brings the card back, once: second.
-func (c *codexRemote) request(m codexMessage, second bool) {
-	r, readable := codexask.ParseRemote(m.Method, m.Params)
+func (c *codexRemote) request(m agentexec.CodexMessage, second bool) {
+	r, readable := codexask.ParseRemote(m.Method, json.RawMessage(m.Params))
 	unanswered := func(why string) {
 		c.n.logf("codex %s: %s %s left unanswered: %s", r.ThreadID, m.Method, m.ID, why)
 	}
-	key := codexRequestKey(m.ID)
+	key := codexRequestKey(json.RawMessage(m.ID))
 	if key == "" || !readable {
 		unanswered("it cannot be read")
 		return
@@ -48,7 +50,7 @@ func (c *codexRemote) request(m codexMessage, second bool) {
 	machineID := c.n.machineID
 	c.n.mu.Unlock()
 	now := time.Now().UTC()
-	ix := proto.Interaction{ID: remoteInteractionID(machineID, c.spec.ID, c.generation, r.ThreadID, m.ID), SessionID: t.publicID, Cwd: firstNonEmpty(r.Cwd, t.cwd), SessionTitle: t.title, CreatedAt: now, ExpiresAt: now.Add(codexask.RemoteAskWait).UTC(), ToolUseID: r.ItemID,
+	ix := proto.Interaction{ID: remoteInteractionID(machineID, c.spec.ID, c.generation, r.ThreadID, json.RawMessage(m.ID)), SessionID: t.publicID, Cwd: firstNonEmpty(r.Cwd, t.cwd), SessionTitle: t.title, CreatedAt: now, ExpiresAt: now.Add(codexask.RemoteAskWait).UTC(), ToolUseID: r.ItemID,
 		Agent: "codex", Reason: strings.TrimSpace(r.Reason)}
 	if c.n.sessionBlocked(ix.SessionID, ix.Cwd) {
 		unanswered("its folder is blocked")
@@ -107,7 +109,7 @@ func (c *codexRemote) request(m codexMessage, second bool) {
 		}
 		supervisorAnswers, supervisorDecline := r.SupervisorDecisionPolicy(m.Method)
 		supervisorAnswers = commandOrFileApproval && supervisorAnswers
-		res, given := c.n.codices.kept.Answer(r, key, m.Params) // the last connection went before Codex had it
+		res, given := c.n.codices.kept.Answer(r, key, json.RawMessage(m.Params)) // the last connection went before Codex had it
 		if !given {
 			if res, why, again = c.askRemote(ctx, ix, parentSession, supervisorAnswers, supervisorDecline); why != "" {
 				return
@@ -123,7 +125,7 @@ func (c *codexRemote) request(m codexMessage, second bool) {
 			return
 		}
 		if commandOrFileApproval && !given {
-			c.n.codices.kept.Keep(r, key, m.Params, res)
+			c.n.codices.kept.Keep(r, key, json.RawMessage(m.Params), res)
 		}
 		// Whichever other connection lists the thread too, this one was asked and has the question open.
 		c.mu.Lock()
@@ -138,14 +140,14 @@ func (c *codexRemote) request(m codexMessage, second bool) {
 		c.finished[key] = true
 		delete(c.asks, key)
 		c.mu.Unlock()
-		if err := c.wire.reply(m.ID, result); err != nil {
+		if err := c.wire.Reply(json.RawMessage(m.ID), result); err != nil {
 			unanswered("the connection broke; Codex is told when it asks again")
 			return
 		}
 		// Legacy denials carry their own feedback.
 		if codexask.RefusedFollowUp(m.Method, ix, res) {
 			said, owners := codexask.RefusalWords(res)
-			if unsaid, err := codexask.TellTurn(c.ctx, c.wire.call, r, said, owners); unsaid {
+			if unsaid, err := codexask.TellTurn(c.ctx, c.wire.Call, r, said, owners); unsaid {
 				c.sendDecision(t.publicID, said)
 			} else if err != nil {
 				c.n.logf("codex %s: the refusal may have gone without its reason: %v", t.publicID, err)
@@ -243,7 +245,7 @@ func (c *codexRemote) continuePlan(ctx context.Context, t remoteThread, plan *re
 		}
 		params := map[string]string{"threadId": t.id, "markdown": plan.text}
 		// Fresh-thread prep can reject a plan that is already in this thread's history.
-		if err := c.wire.call(ctx, "thread/prepareApprovedPlan", params, &next); err != nil || strings.TrimSpace(next.Prompt) == "" {
+		if err := c.wire.Call(ctx, "thread/prepareApprovedPlan", params, &next); err != nil || strings.TrimSpace(next.Prompt) == "" {
 			next.Prompt = "Implement the plan."
 		}
 	} else if feedback := strings.TrimSpace(res.Feedback); feedback != "" {
@@ -281,11 +283,11 @@ func (c *codexRemote) verifyPlan(ctx context.Context, t remoteThread, plan *remo
 	}
 	var reply struct{ Thread remoteThreadData }
 	params := map[string]any{"threadId": t.id, "includeTurns": true}
-	err = c.wire.call(ctx, "thread/read", params, &reply)
+	err = c.wire.Call(ctx, "thread/read", params, &reply)
 	if codexMethodMissing(err) {
 		// Paginated history may require reading turns through its own endpoint.
 		params["includeTurns"] = false
-		err = c.wire.call(ctx, "thread/read", params, &reply)
+		err = c.wire.Call(ctx, "thread/read", params, &reply)
 	}
 	if err != nil {
 		return remoteThreadData{}, err
@@ -299,7 +301,7 @@ func (c *codexRemote) verifyPlan(ctx context.Context, t remoteThread, plan *remo
 		latest := d.Turns[len(d.Turns)-1]
 		latestID, latestStatus = latest.ID, latest.Status
 	} else if d.HistoryMode == "paginated" {
-		if latestID, latestStatus, err = codex.LatestTurn(ctx, c.wire.call, t.id); err != nil {
+		if latestID, latestStatus, err = codex.LatestTurn(ctx, c.wire.Call, t.id); err != nil {
 			return remoteThreadData{}, err
 		}
 	}

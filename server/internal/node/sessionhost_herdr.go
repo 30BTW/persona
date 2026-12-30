@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 )
 
@@ -76,9 +77,9 @@ func (n *Node) handoverHerdr() *herdrHost {
 	return h
 }
 
-func exitHerdr(procs []*assistantProc) *herdrHost {
+func exitHerdr(procs []*nodeassistant.Process) *herdrHost {
 	for _, p := range procs {
-		if owner := p.owner.Load(); owner != nil {
+		if owner := ownerOf(p, nil); owner != nil {
 			return owner.handoverHerdr()
 		}
 	}

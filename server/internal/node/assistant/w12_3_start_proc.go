@@ -1,7 +1,3 @@
-// Wave 12-3 assistant process startup classification and stderr tail. The
-// process struct and its mutex stay in the node root; this package owns the
-// exit/start failure classification, missing-command and session-id-in-use
-// predicates and the stderr scanner behind the narrow StartProc port.
 package assistant
 
 import (
@@ -14,133 +10,92 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// StartProc is the assistantProc surface the startup classification reads.
-// The node adapter copies state under the process lock where the original
-// code did, so the core never touches the root struct or its mutex directly.
-type StartProc interface {
-	Ready() <-chan struct{}
-	Exited() <-chan struct{}
-	StderrDone() <-chan struct{}
-	CloseStderrDone()
-	StderrTail() []string
-	SetStderrTail([]string)
-	Launcher() string
-	ID() string
-	ShortID() string
-	Born() time.Time
-	Alive() bool
-	HasStarted() bool
-	SessionIDInUse() bool
-	StdoutDone() <-chan struct{}
-	RunnerExitStatus() (int, bool)
-	CmdExitCode() (int, bool)
-	// Stop mirrors assistantProc.stop(): it marks the process stopped and asks
-	// the runner to terminate (then escalates), or stops a direct child's group.
-	// It is the lifecycle-aware cleanup for a local launcher handshake failure.
-	Stop()
-	// StopProcessGroup kills the child process group directly, bypassing the
-	// runner and the stopped mark; the external-adapter timeout path owns that
-	// raw group sweep.
-	StopProcessGroup()
-	// ControlInitialize sends the JSON-RPC initialize control request; the
-	// node adapter owns the request document.
-	ControlInitialize(ctx context.Context) error
-	RedactSecrets(string) string
-	ExternalStderrCode(string) string
-	ExternalRefusal(ctx context.Context, code string) error
-	StopReason() string
-	EarlyExit() time.Duration
-	TailLimit() int
-	StripANSI(string) string
-	TakeFirstTurn() (dir, note string, ok bool)
-	RecordWait() time.Duration
-}
-
 // AwaitStart waits for a fresh process to signal ready, classifying an
 // external launcher timeout or an early exit.
-func AwaitStart(d StartProc, wait time.Duration) error {
-	if d.Ready() == nil {
+func (p *Process) AwaitStart(wait time.Duration) error {
+	if p.ready == nil {
 		return nil
 	}
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
-	case <-d.Ready():
+	case <-p.ready:
 		return nil
 	case <-t.C:
-		if proto.IsExternalLauncher(d.Launcher()) {
-			d.StopProcessGroup()
-			return d.ExternalRefusal(context.Background(), "adapter_timeout")
+		if proto.IsExternalLauncher(p.start.Launcher) {
+			p.killGroup()
+			return ExternalRefusal(context.Background(), "adapter_timeout")
 		}
 		return nil
-	case <-d.Exited():
+	case <-p.exitCh:
 	}
 	select {
-	case <-d.Ready(): // it printed and then exited: it did start
+	case <-p.ready: // it printed and then exited: it did start
 		return nil
 	default:
 	}
-	return StartFailure(d)
+	return p.StartFailure()
 }
 
 // StartFailure is the error for a fresh process that exited before it started:
 // how long it lived and its last stderr lines. It waits a little for the
 // process and its stderr to be drained first.
-func StartFailure(d StartProc) error {
+func (p *Process) StartFailure() error {
 	select {
-	case <-d.Exited():
+	case <-p.exitCh:
 	case <-time.After(time.Second):
 	}
-	if done := d.StderrDone(); done != nil {
+	if done := p.stderrDone; done != nil {
 		select {
 		case <-done:
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	lines := d.StderrTail()
+	lines := p.stderrLines()
 	tail := strings.Join(lines, " | ")
-	if proto.IsExternalLauncher(d.Launcher()) {
+	if proto.IsExternalLauncher(p.start.Launcher) {
 		code := "adapter_unavailable"
 		if len(lines) > 0 {
-			code = d.ExternalStderrCode(lines[len(lines)-1])
+			code = localext.AdapterStderrCode(lines[len(lines)-1])
 		}
 		if code == "" {
 			code = "adapter_unavailable"
 		}
-		return d.ExternalRefusal(context.Background(), code)
+		return ExternalRefusal(context.Background(), code)
 	}
 	if tail == "" {
 		tail = "\u6ca1\u6709\u8f93\u51fa"
 	}
 	// The error reaches the client and the log: keys are masked, the
 	// conversation's id, which looks like one, is not.
-	id := d.ID()
+	id := p.ID()
 	if id == "" {
 		id = "\x00"
 	}
-	tail = strings.ReplaceAll(d.RedactSecrets(strings.ReplaceAll(tail, id, "\x00")), "\x00", id)
+	tail = strings.ReplaceAll(nodekit.RedactSecrets(strings.ReplaceAll(tail, id, "\x00")), "\x00", id)
 	return fmt.Errorf("%s \u6ca1\u6709\u542f\u52a8\u8d77\u6765\uff08%s \u540e\u9000\u51fa\uff09\uff0c\u6d88\u606f\u6ca1\u6709\u9001\u8fbe\uff1a%s",
-		d.Launcher(), time.Since(d.Born()).Round(100*time.Millisecond), tail)
+		p.start.Launcher, time.Since(p.start.Born).Round(100*time.Millisecond), tail)
 }
 
 // RefusedSessionID recognizes Claude's startup refusal for the process id.
 // The runner can report exit while the node is still processing its last
 // stdout line, so wait for the reader before deciding the CLI never started.
-func RefusedSessionID(d StartProc) bool {
-	if d.Alive() || d.HasStarted() {
+func (p *Process) RefusedSessionID() bool {
+	if p.Alive() || p.HasStarted() {
 		return false
 	}
-	if !d.SessionIDInUse() {
+	if !nodekit.ClaudeSessionIDInUse(p.ID(), p.stderrLines()) {
 		return false
 	}
 	select {
-	case <-d.StdoutDone():
-		return !d.HasStarted()
+	case <-p.stdoutRead():
+		return !p.HasStarted()
 	case <-time.After(500 * time.Millisecond):
 		return false
 	}
@@ -148,19 +103,19 @@ func RefusedSessionID(d StartProc) bool {
 
 // MissingCommand reports whether the process exited because its shell found
 // no such command (exit 127 / "command not found").
-func MissingCommand(d StartProc) bool {
+func (p *Process) MissingCommand() bool {
 	select {
-	case <-d.Exited():
+	case <-p.exitCh:
 	default:
 		return false
 	}
-	if code, ok := d.RunnerExitStatus(); ok && code == 127 {
+	if p.runner != nil && p.runner.ExitStatus() == 127 {
 		return true
 	}
-	if code, ok := d.CmdExitCode(); ok && code == 127 {
+	if p.cmd != nil && p.cmd.ProcessState != nil && p.cmd.ProcessState.ExitCode() == 127 {
 		return true
 	}
-	for _, line := range d.StderrTail() {
+	for _, line := range p.stderrLines() {
 		if strings.Contains(line, "command not found") {
 			return true
 		}
@@ -170,33 +125,28 @@ func MissingCommand(d StartProc) bool {
 
 // StartRefusal codes a failed start as a missing Claude/launcher command when
 // the stderr makes that plain; otherwise it returns err unchanged.
-func StartRefusal(d StartProc, err error) error {
-	tail := d.StderrTail()
-	code := nodekit.MissingFrom(d.Launcher(), tail, MissingCommand(d))
+func (p *Process) StartRefusal(err error) error {
+	tail := p.stderrLines()
+	code := nodekit.MissingFrom(p.start.Launcher, tail, p.MissingCommand())
 	if code == "" {
 		return err
 	}
-	fields := map[string]string{"delivered": "none", "launcher": d.Launcher()}
-	if program, ok := nodekit.LocalProgramMissing(d.Launcher(), tail); ok {
+	fields := map[string]string{"delivered": "none", "launcher": p.start.Launcher}
+	if program, ok := nodekit.LocalProgramMissing(p.start.Launcher, tail); ok {
 		fields["program"] = program
 	}
 	data, _ := json.Marshal(fields)
 	return &rpc.Error{Code: code, Message: err.Error(), Data: data}
 }
 
-// StderrLines returns the last stderr lines the process printed.
-func StderrLines(d StartProc) []string {
-	return d.StderrTail()
-}
-
 // WatchStderr scans an assistant process's stderr, redacting and logging error
 // lines and keeping the sanitized tail on the process for startup failure
 // reporting. The node adapter closes the process stderr-done channel when the
 // pipe ends.
-func WatchStderr(d StartProc, logger *log.Logger, stderr io.ReadCloser) {
-	id, launcher, born := d.ID(), d.Launcher(), d.Born()
-	if d.StderrDone() != nil {
-		defer d.CloseStderrDone()
+func (p *Process) WatchStderr(logger *log.Logger, stderr io.ReadCloser) {
+	id, launcher, born := p.ID(), p.start.Launcher, p.start.Born
+	if p.stderrDone != nil {
+		defer close(p.stderrDone)
 	}
 	defer stderr.Close()
 	var tail []string
@@ -204,32 +154,32 @@ func WatchStderr(d StartProc, logger *log.Logger, stderr io.ReadCloser) {
 	for sc.Scan() {
 		l := sc.Text()
 		if proto.IsExternalLauncher(launcher) {
-			l = d.ExternalStderrCode(l)
+			l = localext.AdapterStderrCode(l)
 			if l == "" {
 				continue
 			}
 		}
 		if strings.Contains(l, "rror") {
-			logger.Printf("assistant %s: %s", firstN(id, 8), d.RedactSecrets(l))
+			logger.Printf("assistant %s: %s", firstN(id, 8), nodekit.RedactSecrets(l))
 		}
-		if clean := strings.TrimSpace(d.StripANSI(l)); clean != "" {
+		if clean := strings.TrimSpace(stripANSI(l)); clean != "" {
 			tail = append(tail, clean)
-			if len(tail) > d.TailLimit() {
+			if len(tail) > assistantStderrTail {
 				tail = tail[1:]
 			}
-			d.SetStderrTail(tail)
+			p.keepStderr(tail)
 		}
 	}
 	if err := sc.Err(); err != nil {
 		logger.Printf("assistant %s: stderr read: %v", firstN(id, 8), err)
 		_, _ = io.Copy(io.Discard, stderr)
 	}
-	stopReason := d.StopReason()
+	stopReason := p.LastState().StopReason
 	if stopReason != "" {
-		logger.Printf("assistant %s: stopped by node after %s: %s", d.ShortID(), time.Since(born).Round(time.Millisecond), stopReason)
+		logger.Printf("assistant %s: stopped by node after %s: %s", shortID(p.ID()), time.Since(born).Round(time.Millisecond), stopReason)
 		return
 	}
-	if lived := time.Since(born); lived < d.EarlyExit() && len(tail) > 0 {
+	if lived := time.Since(born); lived < assistantEarlyExit && len(tail) > 0 {
 		logger.Printf("assistant %s: %s exited %s after it started: %s",
 			firstN(id, 8), launcher, lived.Round(time.Millisecond), strings.Join(tail, " | "))
 	}
@@ -238,12 +188,12 @@ func WatchStderr(d StartProc, logger *log.Logger, stderr io.ReadCloser) {
 // CheckFirstTurn reports whether a local launcher's new conversation ended
 // its first turn without leaving its record in the chosen directory. It
 // consumes the pending check once.
-func CheckFirstTurn(d StartProc) (string, bool) {
-	dir, note, ok := d.TakeFirstTurn()
+func (p *Process) CheckFirstTurn() (string, bool) {
+	dir, note, ok := p.firstTurnOwed()
 	if !ok {
 		return "", false
 	}
-	for deadline := time.Now().Add(d.RecordWait()); !nodekit.ClaudeProfileHasTranscript(dir, d.ID(), nil); {
+	for deadline := time.Now().Add(localRecordWait); !nodekit.ClaudeProfileHasTranscript(dir, p.ID(), nil); {
 		if time.Now().After(deadline) {
 			return note, true
 		}
@@ -258,3 +208,6 @@ func firstN(s string, n int) string {
 	}
 	return s
 }
+
+// shortID is id as logs show it.
+func shortID(id string) string { return firstN(id, 8) }

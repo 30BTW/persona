@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -56,7 +58,7 @@ func TestAssistantRecoveryChoosesAFallbackThatHoldsTheConversation(t *testing.T)
 	assistantRecoveryModels = func(context.Context, *Node, string) (proto.LauncherModels, error) { return list, nil }
 	codexDebugModels = func(context.Context, *Node, string) ([]byte, error) { return catalog, nil }
 	selected := ""
-	assistantRecoverySend = func(_ context.Context, _ *Node, _ *assistantProc, _, _ string, execution modelExecution) error {
+	assistantRecoverySend = func(_ context.Context, _ *Node, _ *nodeassistant.Process, _, _ string, execution modelExecution) error {
 		selected = execution.Model
 		return nil
 	}
@@ -67,7 +69,7 @@ func TestAssistantRecoveryChoosesAFallbackThatHoldsTheConversation(t *testing.T)
 		`{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"`+id+`","cwd":"/example"}}`+"\n"+
 			`{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":193884},"last_token_usage":{"input_tokens":193884},"model_context_window":1000000}}}`+"\n")
 	n.setPath(id, rollout)
-	p := &assistantProc{id: id, agent: "codex"}
+	p := testProc(agentexec.ProcessStart{ID: id, Agent: "codex"})
 	n.processes.Register(id, "", p)
 	r := &assistantTurnRecovery{retried: map[string]bool{"big-1m": true}, used: map[string]bool{"big-1m": true}, running: true,
 		from: modelExecution{Model: "big-1m"}}

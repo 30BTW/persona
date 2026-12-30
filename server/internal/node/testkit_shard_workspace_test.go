@@ -350,25 +350,6 @@ func workspaceTemp(t *testing.T) string {
 	return path
 }
 
-// inLoginShell runs script the way loginShell does (`<shell> -ic`), with defs as the shell's rc file and nothing else
-// from this machine: zsh reads $ZDOTDIR/.zshrc, bash ~/.bashrc.
-func inLoginShell(t *testing.T, shell, defs, script string) string {
-	t.Helper()
-	path, err := exec.LookPath(shell)
-	if err != nil {
-		t.Skip("no " + shell)
-	}
-	dir := t.TempDir()
-	rc := map[string]string{"zsh": ".zshrc", "bash": ".bashrc"}[shell]
-	if err := os.WriteFile(filepath.Join(dir, rc), []byte(defs), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(context.Background(), path, "-ic", script)
-	cmd.Env = []string{"HOME=" + dir, "ZDOTDIR=" + dir, "PATH=/usr/bin:/bin", "USER=tester", "TERM=dumb"}
-	out, _ := cmd.Output()
-	return string(out)
-}
-
 func localWorkspaceSource(t *testing.T, n *Node, cwd, branch string) taskworkspace.LocalSource {
 	t.Helper()
 	raw, err := json.Marshal(taskworkspace.LocalSourceRequest{Cwd: cwd, TaskBranch: branch})

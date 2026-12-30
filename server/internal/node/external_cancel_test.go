@@ -87,7 +87,7 @@ func TestExternalCancelInterruptsInventoryAndInitializeBeforeInput(t *testing.T)
 			case <-time.After(2 * time.Second):
 				t.Fatal("the canceled send remained pending after Stop returned")
 			}
-			if p := f.proc(id); p != nil && p.alive() {
+			if p := f.proc(id); p != nil && p.Alive() {
 				t.Fatal("Stop left the uninitialized native process running")
 			}
 			if phase == "inventory" && f.file("external-argv") != "" {
@@ -120,7 +120,7 @@ func TestExternalCancelInterruptsInventoryAndInitializeBeforeInput(t *testing.T)
 			endNext()
 			f.idle(t, id)
 			p := f.proc(id)
-			if p == nil || !p.alive() || p.model.StartupContext != nil {
+			if p == nil || !p.Alive() || nowOf(p).Model.StartupContext != nil {
 				t.Fatal("an established conversation retained or was killed by its completed startup context")
 			}
 			input := f.file("external-stdin")
@@ -173,7 +173,7 @@ func TestExternalCancelColdCompactionInitialization(t *testing.T) {
 		t.Fatalf("a later compaction inherited the canceled startup: %v", err)
 	}
 	cliWait(t, "the later compaction", func() bool { return strings.Contains(f.file("external-stdin"), "/compact") })
-	if strings.Count(f.file("external-stdin"), "/compact") != 1 || f.proc(id).model.StartupContext != nil {
+	if strings.Count(f.file("external-stdin"), "/compact") != 1 || nowOf(f.proc(id)).Model.StartupContext != nil {
 		t.Fatal("a canceled compaction replayed or persisted its startup context")
 	}
 }
@@ -209,7 +209,7 @@ func TestColdCompactionFailureDropsStartOfRefusedOnlyConversation(t *testing.T) 
 	}
 	if p := f.proc(id); p != nil {
 		select {
-		case <-p.exited:
+		case <-p.Exited():
 		case <-time.After(10 * time.Second):
 			t.Fatal("the failed process did not exit")
 		}
@@ -265,7 +265,7 @@ func TestExternalCancelLeaderExitSweepsGroupBeforeSettingsCleanup(t *testing.T) 
           esac ;;`, 1)
 	writeFile(t, filepath.Join(f.dir, "example-native"), body)
 	p := externalMergeStart(t, f, launcher, t.TempDir(), execution)
-	pid := p.cmd.Process.Pid
+	pid := nowOf(p).Cmd.Process.Pid
 	defer osproc.SweepGroup(pid, time.Second)
 	cliWait(t, "the TERM-ignoring child", func() bool { return f.file("term-child-ready") != "" })
 	child, err := strconv.Atoi(strings.TrimSpace(f.file("term-child-ready")))
@@ -279,11 +279,11 @@ func TestExternalCancelLeaderExitSweepsGroupBeforeSettingsCleanup(t *testing.T) 
 	if _, err := os.Stat(output); err != nil {
 		t.Fatal("the native fixture has no private settings output")
 	}
-	if err := f.n.assistantInterrupt(p.id); err != nil {
+	if err := f.n.assistantInterrupt(p.ID()); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	case <-time.After(2 * time.Second):
 		t.Fatal("the native waiter did not finish within its group cleanup budget")
 	}
@@ -343,14 +343,12 @@ func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 		t.Fatal("missing running external process")
 	}
 	cliWait(t, "first turn settled idle", func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return !p.busy
+		return !p.Turning()
 	})
 
 	// Hold settingsMu so syncAssistantModes blocks without touching ctx, allowing assistantSend to pass its pre-join
 	// ctx.Err() check and block on <-modec before ctx is canceled.
-	p.settingsMu.Lock()
+	release := p.HoldSettings()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	secondParams, _ := json.Marshal(externalMergeParams(launcher, execution, "canceled before writeInput"))
@@ -362,7 +360,7 @@ func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 	// Wait until assistantSend has entered the send critical section and reached <-modec.
 	time.Sleep(100 * time.Millisecond) // sleep-ok: let the goroutine block on modec before the test cancels it
 	cancel()
-	p.settingsMu.Unlock()
+	release()
 
 	select {
 	case err := <-done:
@@ -372,9 +370,7 @@ func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("canceled external send did not return")
 	}
-	p.mu.Lock()
-	busy := p.busy
-	p.mu.Unlock()
+	busy := nowOf(p).Busy
 	if busy {
 		t.Fatal("canceled external send leaked p.busy = true on an idle process")
 	}

@@ -72,7 +72,7 @@ func (p *liveProc) exitedOpen() bool {
 	}
 }
 
-// attributable mirrors assistantProc.attributable: not reaped and still exiting.
+// attributable mirrors the assistant process's Attributable: not reaped and still exiting.
 func (p *liveProc) attributable() bool { return !p.reaped.Load() && p.exitedOpen() }
 
 // adoptable is the exact keep/adopt/install authority predicate the node applies

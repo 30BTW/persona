@@ -8,37 +8,28 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (c *codexConn) loadSpeedModels(ctx context.Context) {
+func (n *Node) loadCodexModels(ctx context.Context, c *nodeassistant.CodexConn) {
 	call, cancel := context.WithTimeout(ctx, nodeassistant.CodexSpeedModelListTimeout)
 	defer cancel()
-	models, err := readCodexModels(call, c.call)
+	models, err := readCodexModels(call, c.Call)
 	if err != nil {
-		c.p.ownerOr(c.n).logf("assistant codex: model/list: %v", err)
+		ownerOf(c.Process(), n).logf("assistant codex: model/list: %v", err)
 		return
 	}
-	c.mu.Lock()
-	c.models = models
-	c.mu.Unlock()
+	c.ModelsListed(models)
 }
 
-func (c *codexConn) speedRow(s *proto.Session) {
+func (n *Node) assistantSpeedRow(c *nodeassistant.CodexConn, s *proto.Session) {
 	var procModel string
-	if c.p != nil {
-		c.p.mu.Lock()
-		procModel = c.p.model.Model
-		c.p.mu.Unlock()
+	if c.Process() != nil {
+		procModel = c.Process().RunningModel()
 	}
-	c.mu.Lock()
-	permissions := c.permissions
-	control := permissions.Supported() && permissions.Mode() != "" && !c.closed
-	serviceTier := c.serviceTier
-	meta, known := c.models[nodeassistant.CodexSpeedModel(procModel, c.speedModel, s.Model)]
-	c.mu.Unlock()
-	if control && s.SessionID != "" && c.p != nil {
-		n := c.p.ownerOr(c.n)
+	permissions, control, serviceTier, meta, known := c.Speed(procModel, s.Model)
+	if control && s.SessionID != "" && c.Process() != nil {
+		n := ownerOf(c.Process(), n)
 		st, _ := n.state.get(s.SessionID)
 		if nodeassistant.CodexPermissionControlEligible(
-			control, s.SessionID, c.p.guest, c.p.origin == originInbox,
+			control, s.SessionID, c.Process().StartedWith().Guest, c.Process().Origin() == originInbox,
 			st.DispatchReadonly, st.IsSubagent, st.Guest != nil, st.Origin == originInbox,
 			st.AppMode, st.IsMain, n.policy.Snapshot().Config().WriteBoundary.IsZero(),
 		) {
@@ -48,29 +39,19 @@ func (c *codexConn) speedRow(s *proto.Session) {
 			permissions.Project(s, true)
 		}
 	}
-	nodeassistant.ProjectCodexSpeedRow(s, serviceTier, meta.tiers, meta.levels, known)
+	nodeassistant.ProjectCodexSpeedRow(s, serviceTier, meta.Tiers, meta.Levels, known)
 }
 
-func (c *codexConn) setSpeed(ctx context.Context, tier string) error {
+func (n *Node) setCodexSpeed(ctx context.Context, c *nodeassistant.CodexConn, tier string) error {
 	var procModel, sessionID string
-	if c.p != nil {
-		c.p.mu.Lock()
-		procModel = c.p.model.Model
-		sessionID = c.p.id
-		c.p.mu.Unlock()
+	if c.Process() != nil {
+		procModel, sessionID = c.Process().RunningModel(), c.Process().ID()
 	}
-	c.mu.Lock()
-	thread, revision := c.threadID, c.serviceTierRevision
-	model := nodeassistant.CodexSpeedModel(procModel, c.speedModel, "")
-	tiers := c.models[model].tiers
-	c.mu.Unlock()
+	thread, model, revision, tiers := c.SpeedChoice(procModel, "")
 	if model == "" && sessionID != "" {
-		if owner := c.p.ownerOr(c.n); owner != nil {
+		if owner := ownerOf(c.Process(), n); owner != nil {
 			if metaModel := owner.metaOf(sessionID).model; metaModel != "" {
-				c.mu.Lock()
-				thread, revision = c.threadID, c.serviceTierRevision
-				tiers = c.models[metaModel].tiers
-				c.mu.Unlock()
+				thread, _, revision, tiers = c.SpeedChoice("", metaModel)
 			}
 		}
 	}
@@ -78,17 +59,12 @@ func (c *codexConn) setSpeed(ctx context.Context, tier string) error {
 	if err != nil {
 		return err
 	}
-	call, cancel := context.WithTimeout(ctx, codexEffortTimeout)
+	call, cancel := context.WithTimeout(ctx, nodeassistant.CodexEffortTimeout)
 	defer cancel()
-	if err := c.call(call, "thread/settings/update", nodeassistant.CodexSpeedUpdateParams(thread, native), nil); err != nil {
+	if err := c.Call(call, "thread/settings/update", nodeassistant.CodexSpeedUpdateParams(thread, native), nil); err != nil {
 		return fmt.Errorf("couldn't change Codex speed: %w", err)
 	}
-	c.mu.Lock()
-	if nodeassistant.ShouldCommitCodexServiceTier(c.serviceTierRevision, revision) {
-		c.serviceTier = tier
-		c.serviceTierRevision++
-	}
-	c.mu.Unlock()
-	c.p.ownerOr(c.n).notifyCodex()
+	c.SpeedChanged(tier, revision)
+	ownerOf(c.Process(), n).notifyCodex()
 	return nil
 }

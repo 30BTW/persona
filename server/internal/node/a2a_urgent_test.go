@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -18,19 +19,17 @@ func TestNodeAssistantWriteUrgentInputJumpsQueueWithoutLoss(t *testing.T) {
 	f.queueAtOnce = true
 	f.mu.Unlock()
 
-	urgentContent := func(txt string) assistantInput {
-		return assistantInput{
-			text:    txt,
-			content: []map[string]any{{"type": "text", "text": txt}},
+	urgentContent := func(txt string) agentexec.ProcessInput {
+		return agentexec.ProcessInput{
+			Text:    txt,
+			Content: agentexec.MessageContent(contentOf([]map[string]any{{"type": "text", "text": txt}})),
 		}
 	}
 
 	if err := n.writeUrgentInput(context.Background(), p, urgentContent("urgent-1")); err != nil {
 		t.Fatalf("writeUrgentInput(urgent-1): %v", err)
 	}
-	p.mu.Lock()
-	got := nodeassistant.W122QueueTexts(p.queuedLocked())
-	p.mu.Unlock()
+	got := nodeassistant.QueueTexts(p.Queued())
 	if !slices.Equal(got, []string{"urgent-1", "normal-1", "normal-2"}) {
 		t.Fatalf("queue after urgent-1 = %v, want [urgent-1 normal-1 normal-2]", got)
 	}
@@ -39,9 +38,7 @@ func TestNodeAssistantWriteUrgentInputJumpsQueueWithoutLoss(t *testing.T) {
 	if err := n.writeUrgentInput(context.Background(), p, urgentContent("urgent-2")); err != nil {
 		t.Fatalf("writeUrgentInput(urgent-2): %v", err)
 	}
-	p.mu.Lock()
-	got = nodeassistant.W122QueueTexts(p.queuedLocked())
-	p.mu.Unlock()
+	got = nodeassistant.QueueTexts(p.Queued())
 	if !slices.Equal(got, []string{"urgent-1", "urgent-2", "normal-1", "normal-2"}) {
 		t.Fatalf("queue after urgent-2 = %v, want [urgent-1 urgent-2 normal-1 normal-2]", got)
 	}
@@ -53,9 +50,7 @@ func TestNodeAssistantWriteUrgentInputJumpsQueueWithoutLoss(t *testing.T) {
 	if err := n.writeUrgentInput(context.Background(), p, urgentContent("urgent-fail")); err == nil {
 		t.Fatal("expected error when cancel_async_message is refused")
 	}
-	p.mu.Lock()
-	got = nodeassistant.W122QueueTexts(p.queuedLocked())
-	p.mu.Unlock()
+	got = nodeassistant.QueueTexts(p.Queued())
 	if !slices.Equal(got, []string{"urgent-1", "urgent-2", "normal-1", "normal-2"}) {
 		t.Fatalf("queue mutated on cancel failure = %v", got)
 	}

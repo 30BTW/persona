@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
 
@@ -23,13 +24,13 @@ import (
 // it anyway runs there once, and the process is let go once it settled.
 
 // roundThenIdle runs a round from the first turn and ends its turn: the conversation's process is the round's.
-func roundThenIdle(t *testing.T, n *Node) *assistantProc {
+func roundThenIdle(t *testing.T, n *Node) *nodeassistant.Process {
 	t.Helper()
 	if out := sendRound(t, n, "once-round"); out["context"] != roundFresh {
 		t.Fatalf("the round: %v", out)
 	}
 	p := idleRound(n)
-	if p == nil || !p.round || p.toolSet != roundToolSet {
+	if p == nil || !p.StartedWith().Round || p.StartedWith().ToolSet != roundToolSet {
 		t.Fatalf("the round's process: %+v", p)
 	}
 	return p
@@ -77,14 +78,12 @@ func everyToolStart(t *testing.T, args []string) {
 
 // compactsWhenIdle fails t unless p is out of round state and, idle with a long context, is compacted before it is let
 // go (reapAssistants: idleCompactable, then compactIdle).
-func compactsWhenIdle(t *testing.T, n *Node, p *assistantProc, input string) {
+func compactsWhenIdle(t *testing.T, n *Node, p *nodeassistant.Process, input string) {
 	t.Helper()
-	p.mu.Lock()
-	p.context = assistantIdleCompact * 2
-	compactable := p.idleCompactable()
-	p.mu.Unlock()
-	if p.round || p.toolSet != "" || !compactable {
-		t.Fatalf("round %v, tool set %q, compactable %v", p.round, p.toolSet, compactable)
+	p.CompactedTo(assistantIdleCompact * 2)
+	compactable := p.IdleCompactable()
+	if p.StartedWith().Round || p.StartedWith().ToolSet != "" || !compactable {
+		t.Fatalf("round %v, tool set %q, compactable %v", p.StartedWith().Round, p.StartedWith().ToolSet, compactable)
 	}
 	n.compactIdle(p)
 	waitFor(t, "the idle compaction", func() bool {
@@ -119,7 +118,7 @@ func TestRoundProcessGetsEveryToolForTheNextMessage(t *testing.T) {
 				t.Fatalf("%d starts: %q", len(all), all)
 			}
 			everyToolStart(t, all[1])
-			waitFor(t, "the round's process to end", func() bool { return !round.alive() })
+			waitFor(t, "the round's process to end", func() bool { return !round.Alive() })
 			if msgs := roundRead(t, input, 2); len(msgs) != 2 || !strings.Contains(msgs[1], "一个任务要你处理") {
 				t.Fatalf("messages %q", msgs)
 			}
@@ -146,7 +145,7 @@ func TestOwnerMessageToARoundProcessGetsEveryTool(t *testing.T) {
 		t.Fatalf("%d starts: %q", len(all), all)
 	}
 	everyToolStart(t, all[1])
-	waitFor(t, "the round's process to end", func() bool { return !round.alive() })
+	waitFor(t, "the round's process to end", func() bool { return !round.Alive() })
 	if msgs := roundRead(t, input, 2); len(msgs) != 2 || !strings.Contains(msgs[1], "the owner's question") {
 		t.Fatalf("messages %q", msgs)
 	}
@@ -154,15 +153,10 @@ func TestOwnerMessageToARoundProcessGetsEveryTool(t *testing.T) {
 }
 
 // roundProc is the conversation's process.
-func roundProc(n *Node) *assistantProc {
+func roundProc(n *Node) *nodeassistant.Process {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.processes.Session(roundConversation)
-}
-
-// feedAssistant hands p lines as if its claude printed them (readAssistant), and returns once they are read.
-func feedAssistant(n *Node, p *assistantProc, lines ...string) {
-	n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n"))
 }
 
 // What Claude Code 2.1.322 prints at a turn's end, when a compaction is done, when its background tasks change, when
@@ -196,12 +190,10 @@ func relay(once string) map[string]any {
 }
 
 // workingNow is whether stopping p now would lose something (workingLocked), and its row's status.
-func workingNow(n *Node, p *assistantProc) (bool, string) {
-	p.mu.Lock()
-	working := p.workingLocked()
-	p.mu.Unlock()
+func workingNow(n *Node, p *nodeassistant.Process) (bool, string) {
+	working := p.Working()
 	for _, s := range n.assistantSessions() {
-		if s.SessionID == p.id {
+		if s.SessionID == p.ID() {
 			return working, s.Status
 		}
 	}
@@ -209,10 +201,10 @@ func workingNow(n *Node, p *assistantProc) (bool, string) {
 }
 
 // stillRound fails t unless p is still the conversation's process and starts processes were started in all.
-func stillRound(t *testing.T, n *Node, p *assistantProc, argv string, starts int) {
+func stillRound(t *testing.T, n *Node, p *nodeassistant.Process, argv string, starts int) {
 	t.Helper()
-	if got := len(roundStarts(t, argv)); got != starts || !p.alive() || roundProc(n) != p {
-		t.Fatalf("replaced (%d starts, alive %v)", got, p.alive())
+	if got := len(roundStarts(t, argv)); got != starts || !p.Alive() || roundProc(n) != p {
+		t.Fatalf("replaced (%d starts, alive %v)", got, p.Alive())
 	}
 }
 
@@ -234,11 +226,11 @@ func readOnce(t *testing.T, input string, words ...string) {
 
 // replacedWithEveryTool fails t unless the round's process p is replaced by a plain resume with every tool (the
 // starts-th start), which reads words once each, in that order, and is out of round state and compacted when idle.
-func replacedWithEveryTool(t *testing.T, n *Node, p *assistantProc, argv, input string, starts int, words ...string) {
+func replacedWithEveryTool(t *testing.T, n *Node, p *nodeassistant.Process, argv, input string, starts int, words ...string) {
 	t.Helper()
 	waitFor(t, "a process with every tool", func() bool { return len(roundStarts(t, argv)) == starts })
 	everyToolStart(t, roundStarts(t, argv)[starts-1])
-	waitFor(t, "the round's process to end", func() bool { return !p.alive() })
+	waitFor(t, "the round's process to end", func() bool { return !p.Alive() })
 	readOnce(t, input, words...)
 	np := idleRound(n)
 	if np == nil || np == p {
@@ -250,7 +242,7 @@ func replacedWithEveryTool(t *testing.T, n *Node, p *assistantProc, argv, input 
 // queuedFor is the manager queuing a supervision message for the round's process p (assistant/conversations.go
 // deliverDigest, drainRelays): it fails t unless p's row says working, which keeps the message in the relay queue, and
 // returns how many of the conversation's rows the node had pushed by then (settledPush).
-func queuedFor(t *testing.T, n *Node, hub *fakeHub, p *assistantProc) int {
+func queuedFor(t *testing.T, n *Node, hub *fakeHub, p *nodeassistant.Process) int {
 	t.Helper()
 	if working, status := workingNow(n, p); status != "working" {
 		t.Fatalf("the row says %q (working %v): the manager would send the message into the round's process", status, working)
@@ -284,32 +276,32 @@ func settledPush(t *testing.T, hub *fakeHub, since int) time.Time {
 func TestRoundProcessWorkingKeepsSupervisionQueued(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		work func(t *testing.T, n *Node, round *assistantProc) // makes the round's process work
-		done func(t *testing.T, n *Node, round *assistantProc) // ends that work
+		work func(t *testing.T, n *Node, round *nodeassistant.Process) // makes the round's process work
+		done func(t *testing.T, n *Node, round *nodeassistant.Process) // ends that work
 	}{
-		{"answering", func(*testing.T, *Node, *assistantProc) {}, func(t *testing.T, n *Node, round *assistantProc) {
+		{"answering", func(*testing.T, *Node, *nodeassistant.Process) {}, func(t *testing.T, n *Node, round *nodeassistant.Process) {
 			feedAssistant(n, round, turnResult)
 		}},
-		{"a background task, then the turn Claude Code starts for it", func(t *testing.T, n *Node, round *assistantProc) {
+		{"a background task, then the turn Claude Code starts for it", func(t *testing.T, n *Node, round *nodeassistant.Process) {
 			feedAssistant(n, round, oneTaskLine, turnResult) // the round's turn ended, its background command runs on
-		}, func(t *testing.T, n *Node, round *assistantProc) {
+		}, func(t *testing.T, n *Node, round *nodeassistant.Process) {
 			// The command ends: Claude Code empties its list, which looks idle, and 26 ms later starts a turn to take
 			// its notification up; its init is all that shows it until the model's first token (measured on 2.1.322).
 			feedAssistant(n, round, taskEndedLine, noTaskLine, turnInitLine)
 			if working, status := workingNow(n, round); !working || status != "working" {
 				t.Fatalf("the turn Claude Code started: working %v, status %q", working, status)
 			}
-			if !round.alive() || roundProc(n) != round {
+			if !round.Alive() || roundProc(n) != round {
 				t.Fatal("the turn Claude Code started was cut off")
 			}
 			feedAssistant(n, round, messageStartLine, turnResult)
 		}},
-		{"the user's compaction", func(t *testing.T, n *Node, round *assistantProc) {
+		{"the user's compaction", func(t *testing.T, n *Node, round *nodeassistant.Process) {
 			feedAssistant(n, round, turnResult)
 			if err := n.assistantCompact(context.Background(), roundConversation, false); err != nil {
 				t.Fatal(err)
 			}
-		}, func(t *testing.T, n *Node, round *assistantProc) {
+		}, func(t *testing.T, n *Node, round *nodeassistant.Process) {
 			feedAssistant(n, round, turnInitLine, compactedLine, turnResult) // a compaction prints its init at its end
 		}},
 	} {
@@ -343,18 +335,22 @@ func shortSettle(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { assistantSettle.Store(old) })
 }
 
+// lastUnanswered is the id of the last message written to p.
+func lastUnanswered(p *nodeassistant.Process) string {
+	held := unanswered(p)
+	return string(held[len(held)-1].ID)
+}
+
 // begun has p's Claude Code say what Claude Code 2.1.322 says of a message within milliseconds of its write, queued and
 // then started, for every message it has said nothing of yet: the one whose turn p runs now (measured: also for a
 // message to an idle process).
-func begun(n *Node, p *assistantProc) {
-	p.mu.Lock()
+func begun(n *Node, p *nodeassistant.Process) {
 	var lines []string
-	for _, w := range p.written {
-		if !w.queued {
-			lines = append(lines, fmt.Sprintf(lifecycleShape, w.id, "queued"), fmt.Sprintf(lifecycleShape, w.id, "started"))
+	for _, w := range unanswered(p) {
+		if !w.Queued {
+			lines = append(lines, fmt.Sprintf(lifecycleShape, string(w.ID), "queued"), fmt.Sprintf(lifecycleShape, string(w.ID), "started"))
 		}
 	}
-	p.mu.Unlock()
 	if len(lines) > 0 {
 		feedAssistant(n, p, lines...)
 	}
@@ -369,12 +365,10 @@ func TestAStartedTurnIsNotCut(t *testing.T) {
 	shortSettle(t, 200*time.Millisecond)
 	// startedIn writes text into p as a message Claude Code queues behind the turn running, ends that turn and starts
 	// the message's turn, which stops before the model's first token.
-	startedIn := func(t *testing.T, n *Node, p *assistantProc, send func()) {
+	startedIn := func(t *testing.T, n *Node, p *nodeassistant.Process, send func()) {
 		t.Helper()
 		send()
-		p.mu.Lock()
-		id := p.written[len(p.written)-1].id
-		p.mu.Unlock()
+		id := lastUnanswered(p)
 		feedAssistant(n, p, fmt.Sprintf(lifecycleShape, id, "queued"), turnResult, fmt.Sprintf(lifecycleShape, id, "started"))
 		if working, status := workingNow(n, p); !working || status != "working" {
 			t.Fatalf("the started turn: working %v, status %q", working, status)
@@ -414,9 +408,7 @@ func TestAStartedTurnIsNotCut(t *testing.T) {
 		if out := sendRound(t, n, "once-kept"); out["context"] != roundKept || out["why"] != roundWhyBusy {
 			t.Fatalf("the round kept: %v", out)
 		}
-		round.mu.Lock()
-		id := round.written[len(round.written)-1].id
-		round.mu.Unlock()
+		id := lastUnanswered(round)
 		feedAssistant(n, round, fmt.Sprintf(lifecycleShape, id, "queued"), fmt.Sprintf(lifecycleShape, id, "started"))
 		since := queuedFor(t, n, hub, round)
 		feedAssistant(n, round, turnResult, fmt.Sprintf(lifecycleShape, id, "completed"))
@@ -438,9 +430,7 @@ func TestAStartedTurnIsNotCut(t *testing.T) {
 		}
 		stillRound(t, n, p, argv, 1)
 		waitFor(t, "the round in the process", func() bool { return len(roundInputs(t, input)) == 3 })
-		p.mu.Lock()
-		gap := p.written[len(p.written)-1].id
-		p.mu.Unlock()
+		gap := lastUnanswered(p)
 		// Queued behind the owner's second, started once that ended.
 		feedAssistant(n, p, fmt.Sprintf(lifecycleShape, gap, "queued"), turnInitLine, messageStartLine, turnResult,
 			fmt.Sprintf(lifecycleShape, gap, "started"), turnInitLine, messageStartLine, turnResult)
@@ -470,8 +460,8 @@ func TestRoundProcessIsNotReplacedWhileTheUserCompacts(t *testing.T) {
 	before := time.Now()
 	feedAssistant(n, round, turnInitLine, compactedLine, turnResult, turnInitLine, turnResult)
 	sendAs(t, n, relay("once-after"))
-	if np := roundProc(n); np == round || np.born.Sub(before) < settleFor() {
-		t.Fatalf("replaced %s after its work ended", np.born.Sub(before))
+	if np := roundProc(n); np == round || np.StartedWith().Born.Sub(before) < settleFor() {
+		t.Fatalf("replaced %s after its work ended", np.StartedWith().Born.Sub(before))
 	}
 	replacedWithEveryTool(t, n, round, argv, input, 2, "once-after")
 }
@@ -479,7 +469,7 @@ func TestRoundProcessIsNotReplacedWhileTheUserCompacts(t *testing.T) {
 // sendWhileItSettles sends params to the conversation and, while the send waits for the round's process p to settle
 // (it holds the conversation's assistantLife lock), has Claude Code start a turn of its own in p. It returns the send's
 // answer.
-func sendWhileItSettles(t *testing.T, n *Node, p *assistantProc, params map[string]any) map[string]any {
+func sendWhileItSettles(t *testing.T, n *Node, p *nodeassistant.Process, params map[string]any) map[string]any {
 	t.Helper()
 	raw, _ := json.Marshal(params)
 	type answer struct {
@@ -515,9 +505,9 @@ func TestAMessageThatJoinsARoundProcessRetiresIt(t *testing.T) {
 	testkit.Slow(t, "waits out the assistant settle time at each step (about 8 s)")
 	for _, c := range []struct {
 		name string
-		send func(t *testing.T, n *Node, round *assistantProc) (words string, retires bool) // has a message join the working process
+		send func(t *testing.T, n *Node, round *nodeassistant.Process) (words string, retires bool) // has a message join the working process
 	}{
-		{"the owner's, while the round answers past the wait", func(t *testing.T, n *Node, round *assistantProc) (string, bool) {
+		{"the owner's, while the round answers past the wait", func(t *testing.T, n *Node, round *nodeassistant.Process) (string, bool) {
 			wait := roundTurnWait
 			roundTurnWait = 300 * time.Millisecond
 			t.Cleanup(func() { roundTurnWait = wait })
@@ -528,14 +518,14 @@ func TestAMessageThatJoinsARoundProcessRetiresIt(t *testing.T) {
 			}
 			return "the owner's question", true
 		}},
-		{"the switch's, as Claude Code starts a turn of its own", func(t *testing.T, n *Node, round *assistantProc) (string, bool) {
+		{"the switch's, as Claude Code starts a turn of its own", func(t *testing.T, n *Node, round *nodeassistant.Process) (string, bool) {
 			feedAssistant(n, round, turnResult) // the round's turn ended: idle, not settled yet
 			if out := sendWhileItSettles(t, n, round, relay("once-joined")); out["context"] != nil {
 				t.Fatalf("the relay's answer: %v", out)
 			}
 			return "once-joined", true
 		}},
-		{"a round, as Claude Code starts a turn of its own", func(t *testing.T, n *Node, round *assistantProc) (string, bool) {
+		{"a round, as Claude Code starts a turn of its own", func(t *testing.T, n *Node, round *nodeassistant.Process) (string, bool) {
 			feedAssistant(n, round, turnResult)
 			if out := sendWhileItSettles(t, n, round, map[string]any{"session_id": roundConversation, "text": "📋 督办 once-gap",
 				"resume_only": true, "once_id": "once-gap", "supervise_round": true}); out["context"] != roundKept || out["why"] != roundWhyBusy {
@@ -555,9 +545,7 @@ func TestAMessageThatJoinsARoundProcessRetiresIt(t *testing.T) {
 				return strings.Contains(strings.Join(roundInputs(t, input), "\n"), words)
 			})
 			stillRound(t, n, round, argv, 1)
-			round.mu.Lock()
-			retire := round.retire
-			round.mu.Unlock()
+			retire := round.Retiring()
 			if retire != retires {
 				t.Fatalf("marked to retire: %v", retire)
 			}
@@ -567,7 +555,7 @@ func TestAMessageThatJoinsARoundProcessRetiresIt(t *testing.T) {
 			if !retires {
 				return
 			}
-			waitFor(t, "the round's process to be let go", func() bool { return !round.alive() })
+			waitFor(t, "the round's process to be let go", func() bool { return !round.Alive() })
 			if ended := time.Since(before); ended < settleFor() || roundProc(n) != nil || len(roundStarts(t, argv)) != 1 {
 				t.Fatalf("let go %s after its work ended, process %v, %d starts", ended, roundProc(n), len(roundStarts(t, argv)))
 			}
@@ -594,9 +582,7 @@ func TestLaterInitIsATurn(t *testing.T) {
 	}
 	p := roundProc(n)
 	waitFor(t, "the first init", func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.initSeen
+		return nowOf(p).InitSeen
 	})
 	feedAssistant(n, p, turnResult)
 	if working, status := workingNow(n, p); working || status == "working" {
@@ -609,20 +595,16 @@ func TestLaterInitIsATurn(t *testing.T) {
 	if out := sendRound(t, n, "once-own-turn"); out["context"] != roundKept || out["why"] != roundWhyBusy {
 		t.Fatalf("a round during that turn: %v", out)
 	}
-	if got := len(roundStarts(t, argv)); got != 1 || !p.alive() {
-		t.Fatalf("stopped under its own turn (%d starts, alive %v)", got, p.alive())
+	if got := len(roundStarts(t, argv)); got != 1 || !p.Alive() {
+		t.Fatalf("stopped under its own turn (%d starts, alive %v)", got, p.Alive())
 	}
 	feedAssistant(n, p, messageStartLine, turnResult, turnInitLine, turnResult)
 	if working, status := workingNow(n, p); working || status == "working" {
 		t.Fatalf("after that turn: working %v, status %q", working, status)
 	}
-	p.mu.Lock()
-	p.compacting = true
-	p.mu.Unlock()
+	p.CompactionAsked("", time.Now())
 	feedAssistant(n, p, turnInitLine)
-	p.mu.Lock()
-	busy := p.busy
-	p.mu.Unlock()
+	busy := nowOf(p).Busy
 	if busy {
 		t.Fatal("a compaction's init made it busy")
 	}

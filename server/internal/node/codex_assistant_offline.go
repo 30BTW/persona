@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -95,16 +96,17 @@ func (n *Node) checkAssistantDir(cwd string, manager *string) error {
 	return nil
 }
 
-func (n *Node) checkLiveAssistantDir(p *assistantProc) error {
-	if p == nil || !p.alive() {
+func (n *Node) checkLiveAssistantDir(ref nodeassistant.Ref) error {
+	idn, ok := n.Assistants().Read(ref)
+	if !ok || !idn.Alive {
 		return nil
 	}
 	manager := n.assistantManagerID.Load()
 	if manager != nil && *manager == "" {
 		return errAssistantDirectoryUnverified
 	}
-	if p.agent == "codex" || manager != nil && identity.IsAssistantDir(p.cwd) {
-		return n.checkAssistantDir(p.cwd, manager)
+	if idn.Agent == "codex" || manager != nil && identity.IsAssistantDir(idn.Cwd) {
+		return n.checkAssistantDir(idn.Cwd, manager)
 	}
 	return nil
 }
@@ -245,7 +247,7 @@ func (n *Node) ownedCodexAssistantDir(cwd string, manager *string, pass *codexLi
 func (n *Node) codexAssistantOwnedElsewhere(id string, src codexSource) bool {
 	n.mu.Lock()
 	_, agent := n.panes.View().AgentOK(id)
-	proc := n.processes.Has(id)
+	proc := n.Assistants().StatusLocked(id).Registered
 	cachedPath := n.paths[id]
 	n.mu.Unlock()
 	if agent || proc || n.paneOf(id) != "" || n.externalStarts.has(id) ||

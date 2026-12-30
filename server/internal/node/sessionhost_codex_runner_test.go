@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
@@ -75,19 +76,19 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.model.StartupContext != nil {
+	if func() any { _, _, ex := p.Stands(); return ex.StartupContext }() != nil {
 		t.Fatal("resident app-server process model retained StartupContext")
 	}
-	if p.runner == nil || p.runner.runtime != runnerRuntimeCodex {
-		t.Fatalf("not runner-hosted: %+v", p.runner)
+	if p.RunnerProc() == nil || p.RunnerProc().Runtime() != runnerRuntimeCodex {
+		t.Fatalf("not runner-hosted: %+v", p.RunnerProc())
 	}
-	c := p.cx
-	key := c.key
+	c := p.Codex()
+	key := c.StartedWith().Key
 	t.Cleanup(func() { _, _ = noderunner.Reclaim(context.Background(), dir, key) }) // whatever is left of the runner
-	if p.id != codexHandoverTestThread || p.runner.conv != key {
-		t.Fatalf("session %q in runner %q, want %q in %q", p.id, p.runner.conv, codexHandoverTestThread, key)
+	if p.ID() != codexHandoverTestThread || p.RunnerProc().Conv() != key {
+		t.Fatalf("session %q in runner %q, want %q in %q", p.ID(), p.RunnerProc().Conv(), codexHandoverTestThread, key)
 	}
-	if err := c.call(ctx, "turn/start", map[string]any{"threadId": codexHandoverTestThread, "input": []any{}}, nil); err != nil {
+	if err := c.Call(ctx, "turn/start", map[string]any{"threadId": codexHandoverTestThread, "input": []any{}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitWithin(t, 20*time.Second, "A asked the approval", func() bool {
@@ -95,15 +96,13 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 		return len(fhA.interactions()) == 1 && l != nil && len(l.pending()) == 1
 	})
 	askedA := fhA.interactions()[0]
-	c.mu.Lock()
-	turnA := c.turnID
-	c.mu.Unlock()
+	_, turnA, _ := c.Turns()
 	if turnA != "turn-1" {
 		t.Fatalf("A's turn = %q, want turn-1", turnA)
 	}
 
 	// A's hot exit: the runner's reader stops at its applied cursor, then the adapter hands the protocol state over.
-	cursor, ok := p.runner.handOff(runnerHandoverWithin)
+	cursor, ok := p.RunnerProc().HandOff(runnerHandoverWithin)
 	if !ok {
 		t.Fatal("the runner was not handed over")
 	}
@@ -112,10 +111,10 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 		t.Fatal(err)
 	}
 	a.mu.Lock()
-	a.processes.Forget(p.id, "", a.processes.Session(p.id))
+	a.processes.Forget(p.ID(), "", a.processes.Session(p.ID()))
 	a.processes.Forget(key, "", a.processes.Session(key))
 	a.mu.Unlock()
-	liveAssistants.Delete(p) // nothing of A speaks for it any more, as runnerExitHost.List leaves it
+	p.Gone() // nothing of A speaks for it any more, as runnerExitHost.List leaves it
 	var h codexHandover
 	if err := json.Unmarshal(blob, &h); err != nil {
 		t.Fatal(err)
@@ -143,7 +142,7 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 	if entry.Conv == "" || entry.Runtime != runnerRuntimeCodex {
 		t.Fatalf("runner of %s not listed as a Codex one: %+v", key, listed)
 	}
-	entry.AdapterBlob, entry.OutSeq, entry.InSeq = blob, cursor, runnerInputs.Written(entry.Conv)
+	entry.AdapterBlob, entry.OutSeq, entry.InSeq = blob, cursor, nodeassistant.InputsWritten(entry.Conv)
 	if extra > 0 {
 		entry = replayResident.Codex(t, dir, entry, extra)
 	}
@@ -161,23 +160,23 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		q.stop()
+		q.Stop()
 		select {
-		case <-q.exited:
+		case <-q.Exited():
 		case <-time.After(15 * time.Second):
 		}
 	})
-	if extra > 0 && !q.registered() {
+	if extra > 0 && !registeredAssistant(q) {
 		t.Fatal("restored reader exposed before registration")
 	}
-	if got := q.snapshot(0, nil).ParentTextAt; got.IsZero() || !got.Equal(h.Proc.ParentTextAt) {
+	if got := recordOf(q, 0, nil).ParentTextAt; got.IsZero() || !got.Equal(h.Proc.ParentTextAt) {
 		t.Fatalf("adopted parent text time %v, handed over %v", got, h.Proc.ParentTextAt)
 	}
-	if q.codexRoutine != "job" || !q.needsRestartFor("workspace") || q.needsRestartFor("readonly") {
+	if q.StartedWith().CodexRoutine != "job" || !q.NeedsRestartFor("workspace") || q.NeedsRestartFor("readonly") {
 		t.Fatal("lost read-only routine scope during Codex handover")
 	}
-	if q.startupCatalog() != "launch" || q.id != codexHandoverTestThread || q.cx.key != key || q.runner.conv != key {
-		t.Fatalf("restored session %q key %q runner %q", q.id, q.cx.key, q.runner.conv)
+	if q.StartupCatalog() != "launch" || q.ID() != codexHandoverTestThread || q.Codex().StartedWith().Key != key || q.RunnerProc().Conv() != key {
+		t.Fatalf("restored session %q key %q runner %q", q.ID(), q.Codex().StartedWith().Key, q.RunnerProc().Conv())
 	}
 
 	// The approval A left goes to the phone again under the same interaction, and B's answer reaches the app-server once.
@@ -187,14 +186,13 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 		t.Fatalf("B asked %+v, want the interaction %q A asked", asked, askedA.ID)
 	}
 	waitWithin(t, 20*time.Second, "the turn completed on B", func() bool {
-		q.cx.mu.Lock()
-		defer q.cx.mu.Unlock()
-		return q.cx.endedTurnID == "turn-1" && q.cx.turnID == ""
+		_, turn, ended := q.Codex().Turns()
+		return ended == "turn-1" && turn == ""
 	})
-	if l := codexLedgerOf(q.cx); l == nil || len(l.pending()) != 0 {
+	if l := codexLedgerOf(q.Codex()); l == nil || len(l.pending()) != 0 {
 		t.Fatal("the answered approval is still pending on B")
 	}
-	handovertest.CheckCodexAnswers(t, wire, h.NextID, func() error { return q.cx.call(ctx, "persona/test/ping", map[string]any{}, nil) })
+	handovertest.CheckCodexAnswers(t, wire, h.NextID, func() error { return q.Codex().Call(ctx, "persona/test/ping", map[string]any{}, nil) })
 }
 
 // A visitor conversation keeps its limits across a real runner handover: the
@@ -227,27 +225,26 @@ func TestCodexVisitorLimitsSurviveHandover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.visitor {
+	if !p.StartedWith().Visitor {
 		t.Fatal("visitor session was not marked on spawn")
 	}
-	if p.runner == nil || p.runner.runtime != runnerRuntimeCodex {
-		t.Fatalf("not runner-hosted: %+v", p.runner)
+	if p.RunnerProc() == nil || p.RunnerProc().Runtime() != runnerRuntimeCodex {
+		t.Fatalf("not runner-hosted: %+v", p.RunnerProc())
 	}
-	c := p.cx
-	key := c.key
+	c := p.Codex()
+	key := c.StartedWith().Key
 	t.Cleanup(func() { _, _ = noderunner.Reclaim(context.Background(), dir, key) })
-	if err := c.call(ctx, "turn/start", map[string]any{"threadId": codexHandoverTestThread, "input": []any{}}, nil); err != nil {
+	if err := c.Call(ctx, "turn/start", map[string]any{"threadId": codexHandoverTestThread, "input": []any{}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitWithin(t, 20*time.Second, "visitor thread started", func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.threadID == codexHandoverTestThread
+		thread, _, _ := c.Turns()
+		return thread == codexHandoverTestThread
 	})
 
 	// Real handover persistence: the adapter blob goes into a generation
 	// snapshot under the data directory and is read back from disk.
-	cursor, ok := p.runner.handOff(runnerHandoverWithin)
+	cursor, ok := p.RunnerProc().HandOff(runnerHandoverWithin)
 	if !ok {
 		t.Fatal("the runner was not handed over")
 	}
@@ -260,7 +257,7 @@ func TestCodexVisitorLimitsSurviveHandover(t *testing.T) {
 		Generation: 1, FromInstance: "v1", CreatedAt: time.Now(),
 		Entries: []sessionhost.Hosted{{
 			Conv: sessionhost.ConvID(key), Runtime: runnerRuntimeCodex, HostImpl: sessionhost.ImplNodeRunner,
-			OutSeq: cursor, InSeq: runnerInputs.Written(sessionhost.ConvID(key)), Phase: sessionhost.PhaseRunning,
+			OutSeq: cursor, InSeq: nodeassistant.InputsWritten(sessionhost.ConvID(key)), Phase: sessionhost.PhaseRunning,
 			AdapterBlob: blob,
 		}},
 	})
@@ -277,10 +274,10 @@ func TestCodexVisitorLimitsSurviveHandover(t *testing.T) {
 	entry := loaded.Entries[0]
 
 	a.mu.Lock()
-	a.processes.Forget(p.id, "", a.processes.Session(p.id))
+	a.processes.Forget(p.ID(), "", a.processes.Session(p.ID()))
 	a.processes.Forget(key, "", a.processes.Session(key))
 	a.mu.Unlock()
-	liveAssistants.Delete(p)
+	p.Gone()
 
 	b := codexTestNode(t)
 	b.dir = dir
@@ -318,21 +315,20 @@ func TestCodexVisitorLimitsSurviveHandover(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		q.stop()
+		q.Stop()
 		select {
-		case <-q.exited:
+		case <-q.Exited():
 		case <-time.After(15 * time.Second):
 		}
 	})
 	// Trigger the three request kinds on B. Every one must be declined before
 	// the node creates a phone interaction.
-	if err := q.cx.call(ctx, "persona/test/visitor-asks", map[string]any{}, nil); err != nil {
+	if err := q.Codex().Call(ctx, "persona/test/visitor-asks", map[string]any{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitWithin(t, 20*time.Second, "visitor chain finished", func() bool {
-		q.cx.mu.Lock()
-		defer q.cx.mu.Unlock()
-		return q.cx.endedTurnID == "turn-1"
+		_, _, ended := q.Codex().Turns()
+		return ended == "turn-1"
 	})
 	if asked := fhB.interactions(); len(asked) != 0 {
 		t.Fatalf("visitor requests reached the phone: %+v", asked)

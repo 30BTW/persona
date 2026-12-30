@@ -36,9 +36,6 @@ func (p *stopped) run(start time.Time) {
 	ReportExit(p.exited, p.cleaned, runner, func() { p.forgotten.Store(true) })
 }
 
-func (p *stopped) W123ExitedChan() <-chan struct{}  { return p.exited }
-func (p *stopped) W123CleanedChan() <-chan struct{} { return p.cleaned }
-func (p *stopped) W123KillGroup()                   { close(p.kill) }
 func (p *stopped) alive() bool {
 	select {
 	case <-p.exited:
@@ -65,12 +62,12 @@ func TestStopAndWaitCoversRunnerCleanupWithinItsBounds(t *testing.T) {
 		problem := func(format string, args ...any) { wrong = append(wrong, fmt.Sprintf(format, args...)) }
 		synctest.Test(t, func(t *testing.T) {
 			start := time.Now()
-			var waiting []W123WaitProc
+			var waiting []stoppedProcess
 			var wantTook time.Duration
 			wantRunning := 0
 			for _, p := range procs {
 				p.kill, p.exited, p.cleaned = make(chan struct{}), make(chan struct{}), make(chan struct{})
-				waiting = append(waiting, p)
+				waiting = append(waiting, stoppedProcess{exited: p.exited, cleaned: p.cleaned, kill: func() { close(p.kill) }})
 				go p.run(start)
 				exit := p.natural
 				if exit > grace {
@@ -81,7 +78,7 @@ func TestStopAndWaitCoversRunnerCleanupWithinItsBounds(t *testing.T) {
 				}
 				wantTook = max(wantTook, min(exit+max(p.cleanup, 0), grace+killWait))
 			}
-			running := W123StopAndWait(waiting, grace, killWait)
+			running := awaitEnds(waiting, grace, killWait)
 			took := time.Since(start)
 			if running != wantRunning || took != wantTook {
 				problem("returned %d after %v, want %d after %v", running, took, wantRunning, wantTook)

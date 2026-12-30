@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -299,7 +300,7 @@ func TestLauncherDetailMasksKeys(t *testing.T) {
 			t.Errorf("%s gone from %s", kept, out)
 		}
 	}
-	if got := redactSecrets(`"ANTHROPIC_AUTH_TOKEN": "0123456789abcdef"` + "\nx-api-key: short1"); strings.Contains(got, "0123456789abcdef") || strings.Contains(got, "short1") {
+	if got := nodekit.RedactSecrets(`"ANTHROPIC_AUTH_TOKEN": "0123456789abcdef"` + "\nx-api-key: short1"); strings.Contains(got, "0123456789abcdef") || strings.Contains(got, "short1") {
 		t.Errorf("redacted: %q", got)
 	}
 }
@@ -383,14 +384,14 @@ func TestPathScanFallbackKeepsShadowing(t *testing.T) {
 // Masking keeps paths and names that only look like a key's prefix, and finds a key in escaped JSON.
 func TestMaskingKeepsPaths(t *testing.T) {
 	for _, kept := range []string{"/Users/me/.claude/settings.ak-prod.json", "/Users/me/work/sk-tools-repository"} {
-		if got := maskSecrets(kept); got != kept {
+		if got := nodekit.MaskSecrets(kept); got != kept {
 			t.Errorf("%q masked: %q", kept, got)
 		}
 	}
-	if got := maskSecrets("sk-ant-api03-0123456789"); strings.Contains(got, "0123456789") {
+	if got := nodekit.MaskSecrets("sk-ant-api03-0123456789"); strings.Contains(got, "0123456789") {
 		t.Errorf("a key kept: %q", got)
 	}
-	if got := redactSecrets(`--settings "{\"env\":{\"ANTHROPIC_AUTH_TOKEN\":\"abc123short\"}}"`); strings.Contains(got, "abc123short") {
+	if got := nodekit.RedactSecrets(`--settings "{\"env\":{\"ANTHROPIC_AUTH_TOKEN\":\"abc123short\"}}"`); strings.Contains(got, "abc123short") {
 		t.Errorf("escaped JSON: %q", got)
 	}
 }

@@ -61,10 +61,12 @@ func (d w12FallbackDeps) PutHold(id string, rec nodeassistant.HoldRecord) {
 		f.until = rec.Until()
 		return
 	}
+	from, to := rec.From(), rec.To()
+	from.Supervision, to.Supervision = false, false // whose message it was is not part of a choice
 	d.n.fallbacks[id] = &assistantFallback{
 		launcher: rec.Launcher(),
-		from:     modelExecution{Execution: rec.From()},
-		to:       modelExecution{Execution: rec.To()},
+		from:     modelExecution{Execution: from},
+		to:       modelExecution{Execution: to},
 		at:       rec.At(),
 		until:    rec.Until(),
 	}

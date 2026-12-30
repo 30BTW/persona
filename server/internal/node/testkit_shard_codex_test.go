@@ -4,24 +4,28 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/modelhttp"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
-	"github.com/nwverse/persona/server/internal/node/codexapptest"
-	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Universal codex helpers for every node compile shard. Mechanically split from the former
@@ -104,7 +108,7 @@ func codexRollouts(t *testing.T, n *Node, threads map[string]map[string]any) str
 	return home
 }
 
-func serveFakeCodexAppServer(t *testing.T, openThread func() *codexError) {
+func serveFakeCodexAppServer(t *testing.T, openThread func() *nodekit.CodexError) {
 	codexapptest.Serve(t, openThread, func(path, thread, cwd string) {
 		writeOfflineAssistantHeaderAt(t, path, thread, cwd, nil)
 	}, func(home, id string) (string, string) {
@@ -119,13 +123,6 @@ func isolateModelRunCodexEnv(t *testing.T) {
 		t.Setenv(key, "")
 	}
 }
-
-const modelRunCodexCatalogFixture = `if [ "$*" = "debug models --bundled" ]; then
-  test -z "${OPENAI_API_KEY-}${CODEX_API_KEY-}" && test ! -e "$CODEX_HOME/auth.json" || exit 3
-  printf '%s\n' '{"models":[{"slug":"gpt-6.1-terra","shell_type":"shell_command","apply_patch_tool_type":"freeform","experimental_supported_tools":["clock"]}]}'
-  exit 0
-fi
-`
 
 func offlineCodexProcessTest(t *testing.T, raw string) (*Node, string) {
 	t.Helper()
@@ -180,39 +177,93 @@ func requireOfflineCodexFrame(t *testing.T, trace, method string, want map[strin
 	}
 }
 
-func installCodexTaskFixture(t *testing.T, n *Node) (*assistantProc, *codexConn, *fakeAppServer, map[string]sessionState) {
+func installCodexTaskFixture(t *testing.T, n *Node, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, map[string]sessionState) {
+	t.Helper()
+	return installCodexTaskFixtureOn(t, n, agentexec.CodexLink{Thread: testThread}, started...)
+}
+
+// installCodexTaskFixtureOn is installCodexTaskFixture with a connection that begins from link.
+func installCodexTaskFixtureOn(t *testing.T, n *Node, link agentexec.CodexLink, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, map[string]sessionState) {
 	t.Helper()
 	cwd := identity.AssistantDir(n.home)
-	p, conn, server := newFakeCodex(t, n, cwd)
-	p.id, conn.threadID = testThread, testThread
-	p.tasks, p.tasksObserved = []string{"watch CI"}, true
-	n.processes.Register(p.id, "", p)
+	p, conn, server := newFakeCodexOn(t, n, cwd, link, append([]func(*procNow){func(v *procNow) {
+		v.ID, v.Tasks, v.TasksObserved = testThread, []string{"watch CI"}, true
+	}}, started...)...)
+	n.processes.Register(p.ID(), "", p)
 	hub := map[string]sessionState{}
 	tasksHub(t, n, hub)
-	n.state.put(p.id, sessionState{Cwd: cwd, Launcher: p.launcher, Tasks: p.tasks})
+	n.state.put(p.ID(), sessionState{Cwd: cwd, Launcher: p.StartedWith().Launcher, Tasks: []string{"watch CI"}})
 	return p, conn, server, hub
 }
 
-func codexTaskProcess(n *Node, id string) *assistantProc {
+func codexTaskProcess(n *Node, id string) *nodeassistant.Process {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.processes.Session(id)
 }
 
-func captureCodexTaskRequests(conn *codexConn) <-chan codexMessage {
-	requests := make(chan codexMessage, 8)
-	conn.writeMessage = func(frame []byte) error {
-		var message codexMessage
+// frameSink is a process's input whose lines a case may take over (redirectFrames).
+type frameSink struct {
+	io.WriteCloser
+	mu    sync.Mutex
+	taken func(frame []byte) error
+}
+
+func (s *frameSink) Write(b []byte) (int, error) {
+	s.mu.Lock()
+	taken := s.taken
+	s.mu.Unlock()
+	if taken == nil {
+		return s.WriteCloser.Write(b)
+	}
+	if err := taken(b); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// redirectFrames hands every line p is written from now on to taken, instead of its app-server.
+func redirectFrames(p *nodeassistant.Process, taken func(frame []byte) error) {
+	s := nowOf(p).Stdin.(*frameSink)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taken = taken
+}
+
+// pendingAsk has Codex wait for an answer that does not come until end.
+func pendingAsk(c *nodeassistant.CodexConn, id string) (end func()) {
+	ended := make(chan struct{})
+	c.Serve(context.Background(), func() {}, agentexec.CodexMessage{ID: agentexec.CodexRequestID(json.RawMessage(strconv.Quote(id)))}, nil, func(context.Context, string, json.RawMessage) (any, error) {
+		<-ended
+		return map[string]any{}, nil
+	})
+	return sync.OnceFunc(func() { close(ended) })
+}
+
+// editing has Codex say that item changes paths.
+func editing(n *Node, c *nodeassistant.CodexConn, item string, paths ...string) {
+	changes := make([]map[string]string, len(paths))
+	for i, path := range paths {
+		changes[i] = map[string]string{"path": path}
+	}
+	params, _ := json.Marshal(map[string]any{"item": map[string]any{"type": "fileChange", "id": item, "changes": changes}})
+	n.codexNotified(c, "item/started", params)
+}
+
+func captureCodexTaskRequests(p *nodeassistant.Process) <-chan agentexec.CodexMessage {
+	requests := make(chan agentexec.CodexMessage, 8)
+	redirectFrames(p, func(frame []byte) error {
+		var message agentexec.CodexMessage
 		if err := json.Unmarshal(frame, &message); err != nil {
 			return err
 		}
 		requests <- message
 		return nil
-	}
+	})
 	return requests
 }
 
-func nextCodexTaskRequest(t *testing.T, requests <-chan codexMessage, method string) codexMessage {
+func nextCodexTaskRequest(t *testing.T, requests <-chan agentexec.CodexMessage, method string) agentexec.CodexMessage {
 	t.Helper()
 	select {
 	case m := <-requests:
@@ -222,7 +273,7 @@ func nextCodexTaskRequest(t *testing.T, requests <-chan codexMessage, method str
 		return m
 	case <-time.After(3 * time.Second):
 		t.Fatalf("no %s request", method)
-		return codexMessage{}
+		return agentexec.CodexMessage{}
 	}
 }
 
@@ -235,15 +286,15 @@ func awaitCodexTaskSync(t *testing.T, done <-chan struct{}) {
 	}
 }
 
-func assertCodexTaskInventory(t *testing.T, n *Node, p *assistantProc, hub map[string]sessionState, want []string, observed bool, revision uint64) {
+func assertCodexTaskInventory(t *testing.T, n *Node, p *nodeassistant.Process, hub map[string]sessionState, want []string, observed bool, revision uint64) {
 	t.Helper()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	state, _ := n.state.get(p.id)
-	if p.tasksObserved != observed || p.tasksRevision != revision || !slices.Equal(p.tasks, want) ||
-		!slices.Equal(state.Tasks, want) || !slices.Equal(hub[p.id].Tasks, want) {
+	_, run, _ := p.Stands()
+	_, got, _ := p.ObservedTasks()
+	state, _ := n.state.get(p.ID())
+	if run.TasksObserved != observed || got != revision || !slices.Equal(run.Tasks, want) ||
+		!slices.Equal(state.Tasks, want) || !slices.Equal(hub[p.ID()].Tasks, want) {
 		t.Fatalf("observed=%t (want %t) revision=%d (want %d), memory=%v state=%v hub=%v (want %v)",
-			p.tasksObserved, observed, p.tasksRevision, revision, p.tasks, state.Tasks, hub[p.id].Tasks, want)
+			run.TasksObserved, observed, got, revision, run.Tasks, state.Tasks, hub[p.ID()].Tasks, want)
 	}
 }
 

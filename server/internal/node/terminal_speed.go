@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -137,5 +138,5 @@ func (d claudeSpeedDeps) Uncertain(err error) error               { return uncer
 func (d claudeSpeedDeps) Typed(pane, cmd string)                  { d.n.execution().Input().Typed(pane, cmd) }
 func (d claudeSpeedDeps) RefreshMeta(path string, st os.FileInfo) { d.n.metaNow(path, st) }
 func (d claudeSpeedDeps) NotifySessionsSoon()                     { d.n.notifySessionsSoon() }
-func (d claudeSpeedDeps) WaitTimeout() time.Duration              { return codexEffortTimeout }
+func (d claudeSpeedDeps) WaitTimeout() time.Duration              { return nodeassistant.CodexEffortTimeout }
 func (d claudeSpeedDeps) PollInterval() time.Duration             { return modelLook }

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,7 +10,6 @@ import (
 	"log"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,7 +20,9 @@ import (
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/testhome"
+	"github.com/nwverse/persona/server/internal/testkit/runnerexit"
 )
 
 func captureRunnerLog(t *testing.T) *bytes.Buffer {
@@ -33,7 +35,8 @@ func captureRunnerLog(t *testing.T) *bytes.Buffer {
 
 func TestRunnerExitDiagnostics(t *testing.T) {
 	buf := captureRunnerLog(t)
-	var trace RunnerTrace
+	runner := &Runner{meta: runnerproto.Metadata{ChildPID: 42}}
+	trace := &runner.trace
 	trace.Begin("private-input")
 	streams := sessionexec.NewRunnerStreams(0)
 	streams.CloseWrite()
@@ -46,7 +49,7 @@ func TestRunnerExitDiagnostics(t *testing.T) {
 	trace.Exit("fixture", 42, 1, "private-path")
 	trace.ControlError("/private-path", 42, errors.New("private-credential"))
 	var stopped atomic.Bool
-	if !BeginStop(&stopped, "fixture", nil, false, &trace, 42) || BeginStop(&stopped, "fixture", nil, true, &trace, 42) {
+	if !BeginStop(&stopped, "fixture", nil, false, runner) || BeginStop(&stopped, "fixture", nil, true, runner) {
 		t.Fatal("duplicate stop won")
 	}
 	got := buf.String()
@@ -60,51 +63,9 @@ func TestRunnerExitDiagnostics(t *testing.T) {
 	}
 }
 
-// Keep runner cleanup blocked until the hub has received the child failure.
-type exitSink struct {
-	W123RunnerAttachSink
-	trace                           RunnerTrace
-	meta                            runnerproto.Metadata
-	streams                         *sessionexec.RunnerStreams
-	once                            sync.Once
-	exited, release, done, settling chan struct{}
-	applied                         uint64
-	err                             error
-}
-
-func (s *exitSink) W123AttachInit(_ *noderunner.Client, m runnerproto.Metadata, base uint64) {
-	s.meta = m
-	s.streams = sessionexec.NewRunnerStreams(base)
-}
-func (s *exitSink) W123HandedOff() bool   { return false }
-func (s *exitSink) W123BeginRetire()      {}
-func (s *exitSink) W123ForgetInput()      {}
-func (s *exitSink) W123StreamCloseWrite() { s.streams.CloseWrite() }
-func (s *exitSink) W123WaitPrepared()     { <-s.release }
-func (s *exitSink) W123FinishChild() {
-	s.once.Do(func() {
-		s.applied = s.streams.Cursor()
-		s.streams.CloseWrite()
-		close(s.exited)
-	})
-}
-func (s *exitSink) W123Retire()                   {}
-func (s *exitSink) W123Cleanup()                  {}
-func (s *exitSink) W123CloseDone()                { close(s.done) }
-func (s *exitSink) W123RecordReadError(err error) { s.err = err }
-func (s *exitSink) W123RecordExit(code int, message string) {
-	s.err = s.trace.Exit(s.meta.Conv, s.meta.ChildPID, code, message)
-}
-func (s *exitSink) W123CacheBase() string { return "" }
-func (s *exitSink) W123StreamSettle(deadline time.Time) {
-	close(s.settling)
-	s.streams.Settle(deadline)
-}
-func (s *exitSink) W123StreamHand(stderr bool, seq uint64, data []byte) error {
-	return s.trace.Hand(s.meta.Conv, s.meta.ChildPID, stderr, seq, s.streams, data)
-}
-
-func attachExitFixture(t *testing.T, command ...string) (*exitSink, *noderunner.Client) {
+// attachExitFixture is a runner with its child, read by a Runner whose cleanup waits until the test ends: the hub has
+// received the child failure by then.
+func attachExitFixture(t *testing.T, command ...string) *Runner {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a Unix child")
@@ -130,10 +91,12 @@ func attachExitFixture(t *testing.T, command ...string) (*exitSink, *noderunner.
 		}
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	s := &exitSink{settling: make(chan struct{}), exited: make(chan struct{}), release: make(chan struct{}), done: make(chan struct{})}
-	W123RunnerAttach(s, client, meta, 0)
+	meta.PID = 0 // this process is the runner: there is no process of its own to wait for
+	s, release := NewRunner(id, "test", nil), make(chan struct{})
+	s.OnRetire(func() { <-release })
+	s.Attach(client, meta, 0)
 	t.Cleanup(func() {
-		close(s.release)
+		close(release)
 		select {
 		case <-s.done:
 		case <-ctx.Done():
@@ -145,31 +108,54 @@ func attachExitFixture(t *testing.T, command ...string) (*exitSink, *noderunner.
 			t.Error("runner did not retire")
 		}
 	})
-	return s, client
+	return s
+}
+
+// Whoever hands a runner over can only look up how far its input got: an input numbered from 1 again would be one the
+// runner takes for a replay and drops.
+func TestInputsWrittenOnlyReadsTheSequence(t *testing.T) {
+	s := attachExitFixture(t, "/bin/cat")
+	var written func(sessionhost.ConvID) uint64 = InputsWritten // nothing more of the sequences leaves the package
+	lines := bufio.NewReader(s.Stdout())
+	for i, text := range []string{"one\n", "two\n", "three\n"} {
+		if _, err := s.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := lines.ReadString('\n'); err != nil || got != text {
+			t.Fatalf("the CLI got %q, %v; want %q", got, err, text)
+		}
+		if got := written(sessionhost.ConvID(s.Conv())); got != uint64(i+1) {
+			t.Fatalf("input %d is numbered %d", i+1, got)
+		}
+	}
+	if err := s.Signal(true); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRunnerActiveExitReachesHub(t *testing.T) {
 	buf := captureRunnerLog(t)
-	s, client := attachExitFixture(t, "/bin/cat")
-	id, meta := s.meta.Conv, s.meta
+	s := attachExitFixture(t, "/bin/cat")
+	id := s.Conv()
 	var sent nodekit.SentList
 	var hub bytes.Buffer
 	peer := rpc.New("hub", &hub)
 	active := []proto.Session{{SessionID: id, Assistant: true, Status: proto.StatusWorking}}
 	sent.Send(peer, active, false, false, false, nil, 0)
 	hub.Reset()
-	if err := s.trace.Signal(id, meta.ChildPID, client, true); err != nil {
+	if err := s.Signal(true); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-s.exited:
+	case <-s.childDone:
 	case <-time.After(3 * time.Second):
 		t.Fatal("child exit waited for cleanup")
 	}
-	if s.err == nil {
+	ended := s.Wait()
+	if ended == nil {
 		t.Fatal("missing child failure")
 	}
-	failure, kind := ExitFailure(nil, nil, s.err, func(text string) string { return text })
+	failure, kind := ExitFailure(nil, nil, ended, func(text string) string { return text })
 	sent.SendExit(peer, func() []proto.Session { return active }, id, failure, kind)
 	for _, want := range []string{"sessions.changed", id, "exited unexpectedly"} {
 		if !strings.Contains(hub.String(), want) {
@@ -182,11 +168,11 @@ func TestRunnerActiveExitReachesHub(t *testing.T) {
 }
 
 func TestRunnerExitWaitsForFinalResult(t *testing.T) {
-	s, client := attachExitFixture(t, "/bin/sh", "-c", `read input && echo '{"type":"result","subtype":"success"}'`)
+	s := attachExitFixture(t, "/bin/sh", "-c", `read input && echo '{"type":"result","subtype":"success"}'`)
 	s.trace.Begin("turn")
-	stdout := s.streams.Reader(sessionexec.RunnerStdout)
+	stdout := s.Stdout()
 	defer stdout.Close()
-	if err := client.Send(runnerproto.Request{Type: runnerproto.RequestInput, Data: []byte("start\n")}); err != nil {
+	if _, err := s.Write([]byte("start\n")); err != nil {
 		t.Fatal(err)
 	}
 	read := make(chan []byte, 1)
@@ -195,13 +181,15 @@ func TestRunnerExitWaitsForFinalResult(t *testing.T) {
 		n, _ := stdout.Read(buf)
 		read <- buf[:n]
 	}()
-	select {
-	case <-s.settling:
-	case <-time.After(3 * time.Second):
-		t.Fatal("exit skipped pending result settlement")
+	// The exit event sets retiring before the result settles and childDone closes; the real child and control
+	// pipe expose no channel for that instant.
+	for deadline := time.Now().Add(3 * time.Second); !s.retiring.Load(); time.Sleep(time.Millisecond) { // sleep-ok: bounded poll on a real runner pipe; exits as soon as retiring is set
+		if time.Now().After(deadline) {
+			t.Fatal("exit skipped pending result settlement")
+		}
 	}
 	select {
-	case <-s.exited:
+	case <-s.childDone:
 		t.Fatal("child failure released while the result was pending")
 	default:
 	}
@@ -214,11 +202,18 @@ func TestRunnerExitWaitsForFinalResult(t *testing.T) {
 	if _, err := stdout.Read(make([]byte, 1)); err != io.EOF {
 		t.Fatalf("expected EOF after final result, got %v", err)
 	}
-	<-s.exited
-	if s.err != nil || s.applied == 0 {
-		t.Fatalf("exit before result: cursor=%d error=%v", s.applied, s.err)
+	<-s.childDone
+	if err := s.Wait(); err != nil || s.AppliedCursor() == 0 {
+		t.Fatalf("exit before result: cursor=%d error=%v", s.AppliedCursor(), err)
 	}
 	if got := s.trace.fields("fixture", 42); !strings.HasSuffix(got, "trace=none") {
 		t.Fatalf("idle stop inherited the completed trace: %s", got)
 	}
+}
+
+// What the control connection says after the child ended does not replace how it ended.
+func TestRunnerLateProtocolErrorKeepsTheExit(t *testing.T) {
+	child := NewRunner("", "", nil)
+	close(child.childDone)
+	runnerexit.CheckLateProtocolError(t, func() { child.failed(errors.New("runner protocol failed")) }, child.Wait)
 }

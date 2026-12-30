@@ -33,7 +33,7 @@ type streamTask struct {
 // background subagents remain visible and protected even when snapshot events
 // are delayed, partial, or omit local_agent entries.
 //
-// Callers synchronize access (e.g. under assistantProc.mu).
+// Callers synchronize access (e.g. under the assistant process's lock).
 type Tracker struct {
 	snapshotSeen bool
 	snapshot     []proto.BackgroundTask

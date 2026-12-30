@@ -158,16 +158,6 @@ func (n *Node) mainWindowOn(launcher string, window int) int {
 	return nodeassistant.MainWindowOn(&w12CompactionDeps{n: n}, launcher, window)
 }
 
-// followWindow sets the idle threshold from the window the agent reports for the conversation's model. p.mu is held.
-func (p *assistantProc) followWindow(reported int) bool {
-	idle, changed := nodeassistant.FollowWindow(p.declaredWindow, p.compactIdleAt, reported)
-	if !changed {
-		return false
-	}
-	p.compactIdleAt = idle
-	return true
-}
-
 // env delegates the pinned-window variable rule to the node-free core.
 func (c assistantCompaction) env() []string { return c.value().Env() }
 

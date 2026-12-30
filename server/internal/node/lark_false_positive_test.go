@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -435,8 +436,7 @@ func TestLarkRelativeBodyFileAfterCd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n := codexTestNode(t)
 			fh := withFakeHub(t, n)
-			p, c, _ := newFakeCodex(t, n, cwd)
-			p.id, c.threadID = testThread, testThread
+			p, _, _ := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 			n.processes.Register(testThread, "", p)
 			n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 			n.noteModes(testThread, "default", "")
@@ -469,8 +469,7 @@ func TestLarkRelativeBodyFileAfterCd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n := codexTestNode(t)
 			fh := withFakeHub(t, n)
-			p, c, _ := newFakeCodex(t, n, cwd)
-			p.id, c.threadID = testThread, testThread
+			p, _, _ := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 			n.processes.Register(testThread, "", p)
 			n.setPolicy(proxiedCfg, time.Now().Add(time.Hour))
 			n.noteModes(testThread, "default", "")
@@ -484,4 +483,11 @@ func TestLarkRelativeBodyFileAfterCd(t *testing.T) {
 			}
 		})
 	}
+}
+
+func larkCLIActor(args []string) string {
+	if r := larkGateRules(); r != nil {
+		return r.ActorLabel(args)
+	}
+	return ""
 }

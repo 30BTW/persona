@@ -206,9 +206,8 @@ type fakeAssistant struct {
 	unconf    error
 }
 
-func (f *fakeAssistant) ProcAppServer(any) bool { return f.appServer }
-func (f *fakeAssistant) LockSettings(any)       {}
-func (f *fakeAssistant) UnlockSettings(any)     {}
+func (f *fakeAssistant) ProcAppServer(any) bool  { return f.appServer }
+func (f *fakeAssistant) HoldSettings(any) func() { return func() {} }
 func (f *fakeAssistant) ModesOf(any) (string, string) {
 	return f.mode, f.effort
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -29,7 +30,7 @@ func TestCodexRejectRunResetsOnAcceptedHandshake(t *testing.T) {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		_, b, err := ws.Read(ctx)
-		var req codexMessage
+		var req agentexec.CodexMessage
 		_ = json.Unmarshal(b, &req)
 		accepted <- err == nil && req.Method == "initialize"
 		// Close after the actual initialize request, proving the HTTP upgrade worked.

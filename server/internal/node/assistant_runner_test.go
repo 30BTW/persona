@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -44,15 +45,15 @@ func TestAssistantRunnerHostingAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.runner == nil {
+	if p.RunnerProc() == nil {
 		t.Fatal("conversation is not runner-hosted")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
+	if _, err := nowOf(p).Stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "hosted stdin round trip", func() bool { return strings.Contains(f.file("stdin.jsonl"), `"type":"user"`) })
@@ -61,28 +62,28 @@ func TestAssistantRunnerHostingAndResume(t *testing.T) {
 		defer f.fh.mu.Unlock()
 		return strings.Contains(strings.Join(f.fh.deltas, ""), "hello")
 	})
-	process, _ := os.FindProcess(p.runner.runnerPID)
+	process, _ := os.FindProcess(p.RunnerProc().Meta().PID)
 	if err := process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	case <-ctx.Done():
 		t.Fatal("process did not exit")
 	}
-	next, err := f.n.spawnClaude(id, p.cwd, "claude", true, false, cliExec())
+	next, err := f.n.spawnClaude(id, p.StartedWith().Cwd, "claude", true, false, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := next.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := next.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(f.file("cli-argv"), "--resume "+id) {
 		t.Fatal("replacement did not resume")
 	}
-	next.stop()
+	next.Stop()
 	select {
-	case <-next.exited:
+	case <-next.Exited():
 	case <-ctx.Done():
 		t.Fatal("replacement did not stop")
 	}
@@ -100,7 +101,7 @@ func TestAssistantRunnerHostingAndResume(t *testing.T) {
 
 func TestAssistantRunnerGateEnvOnlyRewritesLocalBase(t *testing.T) {
 	env := []string{"BASE=http://127.0.0.1:123/key", "OTHER=https://example.com", "PATH=/usr/bin"}
-	got := runnerGateEnv(env, "http://127.0.0.1:456", "127.0.0.1:123")
+	got := nodeassistant.RunnerGateEnv(env, "http://127.0.0.1:456", "127.0.0.1:123")
 	if got[0] != "BASE=http://127.0.0.1:456/key" || got[1] != env[1] || got[2] != env[2] || env[0] != "BASE=http://127.0.0.1:123/key" {
 		t.Fatal(got)
 	}
@@ -140,7 +141,7 @@ func TestAssistantRunnerGateCredentialsStayInNode(t *testing.T) {
 	gp.mu.Lock()
 	local := gp.ln.Addr().String()
 	gp.mu.Unlock()
-	env = runnerGateEnv(env, prepared.Endpoints().GateBase, local)
+	env = nodeassistant.RunnerGateEnv(env, prepared.Endpoints().GateBase, local)
 	base, _ := envOf(env, "EXAMPLE_BASE")
 	if code, _ := send(t, "GET", base+"/api/v1/me", ""); code != 200 {
 		t.Fatalf("forwarded gate status %d", code)
@@ -163,11 +164,11 @@ func TestAssistantRunnerPreservesMissingCommandExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	case <-time.After(10 * time.Second):
 		t.Fatal("missing command did not exit")
 	}
-	if !p.missingCommand() {
+	if !p.MissingCommand() {
 		t.Fatal("runner lost child exit status 127")
 	}
 }
@@ -197,7 +198,7 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 	}
 	f.idle(t, id)
 	first := f.proc(id)
-	if first == nil || first.runner == nil || first.cacheProxy == nil {
+	if first == nil || first.RunnerProc() == nil || cacheBase(first) == "" {
 		t.Fatal("hosted conversation did not mount a runner cache proxy")
 	}
 	path := filepath.Join(cwd, id+".jsonl")
@@ -205,7 +206,7 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 	f.n.setPath(id, path)
 
 	for i := range 2 {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, first.cacheProxy.BaseURL()+"/v1/messages", strings.NewReader(cacheFixtureBody))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, cacheBase(first)+"/v1/messages", strings.NewReader(cacheFixtureBody))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,22 +220,22 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 			t.Fatalf("failure %d: status %d", i+1, resp.StatusCode)
 		}
 	}
-	cliWait(t, "runner cache trip propagates to node", func() bool { return first.cacheProxy.Tripped() })
+	cliWait(t, "runner cache trip propagates to node", first.CacheWarmTripped)
 
 	if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "continue directly", nil, "", "", e); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
 	next := f.proc(id)
-	if next == nil || next == first || next.runner == nil || first.alive() || next.cacheProxy != nil {
+	if next == nil || next == first || next.RunnerProc() == nil || first.Alive() || cacheBase(next) != "" {
 		t.Fatal("next message did not replace the tripped hosted CLI with a direct hosted CLI")
 	}
 	if logs := f.log.String(); strings.Contains(logs, "private-provider-path") {
 		t.Fatalf("the provider's private path reached the log: %q", logs)
 	}
-	next.stop()
+	next.Stop()
 	select {
-	case <-next.exited:
+	case <-next.Exited():
 	case <-ctx.Done():
 		t.Fatal("replacement hosted CLI did not exit")
 	}
@@ -255,13 +256,13 @@ func TestAssistantRunnerReclaimsWhatAnEarlierNodeLeft(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			cwd := t.TempDir()
-			var p *assistantProc
+			var p *nodeassistant.Process
 			if left == "running" {
 				var err error
 				if p, err = f.n.spawnClaude(id, cwd, "claude", false, false, cliExec()); err != nil {
 					t.Fatal(err)
 				}
-				if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+				if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := f.n.prepareRunnerProcess(ctx, id, id, runnerproto.Resources{}, false); err == nil {
@@ -269,11 +270,11 @@ func TestAssistantRunnerReclaimsWhatAnEarlierNodeLeft(t *testing.T) {
 				}
 				// The node process that launched it is gone, with its control connection, gate listener and launch slot (its
 				// reader closes the listener, then frees the slot). Nothing adopts the runner.
-				if _, ok := p.runner.handOff(runnerHandoverWithin); !ok {
+				if _, ok := p.RunnerProc().HandOff(runnerHandoverWithin); !ok {
 					t.Fatal("the runner was not handed off")
 				}
-				cliWait(t, "the earlier node to let the runner go", func() bool { return runnerSlots.owner(id) == nil })
-				liveAssistants.Delete(p)
+				cliWait(t, "the earlier node to let the runner go", func() bool { return nodeassistant.RunnerIn(id) == nil })
+				p.Gone()
 			} else {
 				leaveOwnerlessRunnerNames(t, f.n.dir, id)
 			}
@@ -281,21 +282,21 @@ func TestAssistantRunnerReclaimsWhatAnEarlierNodeLeft(t *testing.T) {
 			if err != nil {
 				t.Fatalf("launch over what the earlier node left: %v", err)
 			}
-			if err := next.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+			if err := next.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 				t.Fatal(err)
 			}
 			if p != nil {
 				if !strings.Contains(f.file("cli-argv"), "--resume "+id) {
 					t.Fatal("replacement did not resume")
 				}
-				m := p.runner.meta
+				m := p.RunnerProc().Meta()
 				cliWait(t, "the earlier runner and its CLI to end", func() bool {
 					return !(osproc.ProcIdentity{Start: m.StartTime}).StillIs(m.PID) && !(osproc.ProcIdentity{Start: m.ChildStartTime}).StillIs(m.ChildPID)
 				})
 			}
-			next.stop()
+			next.Stop()
 			select {
-			case <-next.exited:
+			case <-next.Exited():
 			case <-ctx.Done():
 				t.Fatal("replacement did not stop")
 			}

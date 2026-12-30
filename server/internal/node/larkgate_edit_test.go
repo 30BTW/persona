@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
 	"mvdan.cc/sh/v3/syntax"
 
@@ -90,7 +91,7 @@ func runLarkEditHookForToolUse(t *testing.T, r *spaceRig, cwd, command, toolUseI
 		t.Fatal(err)
 	}
 	r.n.mu.Lock()
-	r.n.processes.Register(testThread, "", &assistantProc{id: testThread, agent: "claude", cwd: cwd})
+	r.n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", Cwd: cwd}))
 	r.n.mu.Unlock()
 	out, err := r.n.handleHook(context.Background(), sockRequest{Kind: "hook", Input: raw, Attempt: "edit-attempt"})
 	if err != nil {
@@ -615,7 +616,7 @@ func TestLarkEditExecutionWordEscapesAndFailClosedQuoting(t *testing.T) {
 		})
 		cwd := t.TempDir()
 		r.n.mu.Lock()
-		r.n.processes.Register(testThread, "", &assistantProc{id: testThread, agent: "claude", cwd: cwd})
+		r.n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", Cwd: cwd}))
 		r.n.mu.Unlock()
 		r.n.persistModes(testThread, proto.ModeBypass, "")
 

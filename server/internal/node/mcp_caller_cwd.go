@@ -28,27 +28,16 @@ func (n *Node) mcpCallerCwdIn(pids []int, session string) string {
 		return ""
 	}
 	roots := localext.NewCallerRoots()
-	n.mu.Lock()
-	add := func(id string, p *assistantProc) {
-		if p == nil || p.cmd == nil || p.cmd.Process == nil || !p.attributable() {
-			return
+	for _, r := range n.Assistants().PIDRoots() {
+		id := r.Session
+		if id == "" {
+			id = string(r.ID)
 		}
 		if id == "" {
-			id = p.id
+			id = r.CXKey
 		}
-		if id == "" && p.cx != nil {
-			id = p.cx.key
-		}
-		roots.Put(p.cmd.Process.Pid, id, p.cwd)
+		roots.Put(r.PID, id, r.Cwd)
 	}
-	for id, p := range n.processes.Active() {
-		add(id, p)
-	}
-	for _, p := range n.processes.Keys() {
-		add("", p)
-	}
-	add("", n.spare)
-	n.mu.Unlock()
 	n.cursor.roots.CollectCallerRoots(n.cursorACPEnabled(), func(pid int, sid, cwd, start string) {
 		if start == "" || procStartMarkOf(pid) == start {
 			roots.PutIfAbsent(pid, sid, cwd)

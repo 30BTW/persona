@@ -24,9 +24,8 @@ type W122BoundaryPathDeps interface {
 	W122BoundaryInvalid() bool
 	W122BoundaryKnownAgyDirs() []string
 	W122BoundaryMain(id string) (cwd string, main bool)
-	W122BoundaryApprovalProc(ctx context.Context) any
-	W122BoundaryProcess(session string) any
-	W122BoundaryProcInfo(process any) (policy proto.AssistantWriteBoundary, cwd string)
+	W122BoundaryApprovalProc(ctx context.Context) *Process
+	W122BoundaryProcess(session string) *Process
 	W122BoundaryRuntimeConfinement(session string) string
 	W122BoundaryRuntimeCaps(runtime any) (supported, agy, assistantEnv bool)
 }
@@ -50,7 +49,7 @@ func W122BoundaryConfinementKey(d W122BoundaryPathDeps, ctx context.Context, ses
 		process = d.W122BoundaryProcess(session)
 	}
 	if process != nil {
-		policy, cwd := d.W122BoundaryProcInfo(process)
+		policy, cwd := process.start.WritePolicy, process.start.Cwd
 		return writeboundary.ConfinementKey(d.W122BoundaryHome(), !policy.IsZero(), policy.OSSandbox,
 			d.W122BoundaryRoots(policy, cmp.Or(cwd, convCwd)))
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -20,8 +21,8 @@ import (
 )
 
 // Hold is the message in carries, held until a rewind is done.
-func (in TurnInput) Hold(text string, images []proto.Image, supervision bool, skillOwner string) assistantwire.RewindHeld {
-	return assistantwire.RewindHeld{ID: newHeldID(), Text: text, Images: images, Supervision: supervision, SkillOwner: skillOwner, ClientMsgID: wireids.ClientMsgID(in.clientMsgID), OnceID: in.onceID}
+func Hold(in agentexec.TurnInput, text string, images []proto.Image, supervision bool, skillOwner string) assistantwire.RewindHeld {
+	return assistantwire.RewindHeld{ID: newHeldID(), Text: text, Images: images, Supervision: supervision, SkillOwner: skillOwner, ClientMsgID: in.ClientMsgID, OnceID: in.OnceID}
 }
 
 // newHeldID is a held message's id, a UUID: Claude Code takes the message in under it (TurnInput.MessageID).
@@ -33,7 +34,7 @@ func newHeldID() assistantwire.RewindHeldID {
 }
 
 // HeldTurnInput is m as its first send named it.
-func HeldTurnInput(m assistantwire.RewindHeld) TurnInput {
+func HeldTurnInput(m assistantwire.RewindHeld) agentexec.TurnInput {
 	return InputNamed(string(m.ClientMsgID), m.OnceID)
 }
 

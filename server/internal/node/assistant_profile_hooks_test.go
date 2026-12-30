@@ -93,7 +93,7 @@ func TestAssistantNewProfileSeedsBypassHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p.stop()
+	defer p.Stop()
 
 	profilePath := filepath.Join(n.dir, "profiles", "claude", "settings.json")
 	raw, err := os.ReadFile(profilePath)

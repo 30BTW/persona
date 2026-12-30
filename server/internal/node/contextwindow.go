@@ -357,15 +357,9 @@ func (n *Node) sessionAutoCompactThreshold(id, explicitLauncher string, window i
 		threshold = smallerCapacity(threshold, l.CompactWindow)
 	}
 	if id != "" {
-		n.mu.Lock()
-		p := n.processes.Session(id)
-		n.mu.Unlock()
-		if p != nil {
-			p.mu.Lock()
-			dw := p.declaredWindow
-			p.mu.Unlock()
-			if dw > 0 && (window <= 0 || dw < window) {
-				threshold = smallerCapacity(threshold, dw)
+		if ref, ok := n.Assistants().Current(id); ok {
+			if idn, _ := n.Assistants().Read(ref); idn.DeclaredWindow > 0 && (window <= 0 || idn.DeclaredWindow < window) {
+				threshold = smallerCapacity(threshold, idn.DeclaredWindow)
 			}
 		}
 	}

@@ -6,32 +6,30 @@ import (
 	"log"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 // A result line with a field of another type than the node reads (a gateway's token count as a string) used to be
 // dropped whole, and the turn it ended stayed working (#14351). Its type and words are decoded all the same.
 func TestAssistantResultWithAnUnreadableFieldStillEndsTheTurn(t *testing.T) {
 	n := assistantNode(t)
-	p := &assistantProc{id: "11111111-2222-3333-4444-555555555555", busy: true}
+	p := testProcAt(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"success","is_error":false,"result":"done","modelUsage":{"m":{"inputTokens":"12","contextWindow":200000.5}}}`+"\n"))
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.busy {
+	if p.Turning() {
 		t.Fatal("the turn is still working after its result")
 	}
-	if p.turnError != "" {
-		t.Fatalf("a successful result left the turn error %q", p.turnError)
+	if p.LastState().TurnErr.Text != "" {
+		t.Fatalf("a successful result left the turn error %q", p.LastState().TurnErr.Text)
 	}
 }
 
 // Any other line that does not decode is still dropped: a message_start with an unreadable usage starts nothing.
 func TestAssistantOtherUnreadableLinesAreStillDropped(t *testing.T) {
 	n := assistantNode(t)
-	p := &assistantProc{id: "11111111-2222-3333-4444-555555555555"}
+	p := testProc(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555"})
 	n.readAssistant(p, strings.NewReader(`{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":"5"}}}}`+"\n"+`{"type":"result"`+"\n"))
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.busy {
+	if p.Turning() {
 		t.Fatal("a line that did not decode marked the conversation busy")
 	}
 }
@@ -64,8 +62,7 @@ func TestATurnThatEndsWithoutAReplyIsLogged(t *testing.T) {
 		var logged strings.Builder
 		n := assistantNode(t)
 		n.logger = log.New(&logged, "", 0)
-		n.readAssistant(&assistantProc{id: "11111111-2222-3333-4444-555555555555", busy: true, launcher: "work-claude",
-			model: modelExecution{Model: "claude-sonnet-5-6"}}, strings.NewReader(strings.Join(c.lines, "\n")+"\n"))
+		n.readAssistant(testProcAt(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555", Launcher: "work-claude"}, agentexec.ProcessRun{Busy: true}, modelExecution{Model: "claude-sonnet-5-6"}), strings.NewReader(strings.Join(c.lines, "\n")+"\n"))
 		_, line, _ := strings.Cut(logged.String(), "turn_end_without_text ")
 		if c.want == "" && line != "" || !strings.HasPrefix(line, "runtime=claude launcher=work-claude asked_model=claude-sonnet-5-6 reported_model=claude-sonnet-5-6-gateway "+c.want) && c.want != "" {
 			t.Errorf("%s: logged %q, want %q", c.name, line, c.want)

@@ -22,17 +22,17 @@ func TestCodexAssistantOwnSessionAndGroupCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { p.stop(); p.waitExitDone() })
-	pid := p.cmd.Process.Pid
+	t.Cleanup(func() { p.Stop(); p.WaitExitDone() })
+	pid := nowOf(p).Cmd.Process.Pid
 	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
 		t.Fatalf("session = %d, %v; want child session %d without the Hub's controlling terminal", sid, err, pid)
 	}
 	if pgid, err := unix.Getpgid(pid); err != nil || pgid != pid {
 		t.Fatalf("process group = %d, %v; want child group %d", pgid, err, pid)
 	}
-	p.stop()
+	p.Stop()
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	case <-time.After(5 * time.Second):
 		t.Fatal("stopping the assistant did not reap its process")
 	}

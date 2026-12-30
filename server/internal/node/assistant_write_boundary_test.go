@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
@@ -50,7 +51,7 @@ func TestMainWriteBoundaryClaudeHooks(t *testing.T) {
 	extraA, extraB := t.TempDir(), t.TempDir()
 	setWriteBoundary(n, proto.AssistantWriteEnforce, true, extraA, extraB)
 	n.mu.Lock()
-	n.processes.Register(testThread, "", &assistantProc{id: testThread, agent: "claude", writeLaunchPolicy: proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, OSSandbox: true, WritableRoots: []string{extraA, extraB}}, exited: make(chan struct{})})
+	n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", WritePolicy: proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, OSSandbox: true, WritableRoots: []string{extraA, extraB}}}))
 	n.mu.Unlock()
 	if out, ps := handle("Bash", repo, map[string]string{"command": "git clone ./repo ./copy"}), handle("PowerShell", repo, map[string]string{"command": "Get-Location"}); strings.Contains(out, `"permissionDecision":"deny"`) || ps != `{"continue":true}` {
 		t.Fatalf("confined shell: %s / %s", out, ps)
@@ -127,11 +128,8 @@ func TestMainWriteBoundaryClaudeLaunchProfile(t *testing.T) {
 }
 func TestMainWriteBoundaryCodexApprovalAndConfirm(t *testing.T) {
 	n, _, cwd, repo := newMainWriteBoundaryNode(t, proto.AssistantWriteEnforce)
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id, c.threadID, c.turnID = testThread, testThread, "turn-1"
-	c.mu.Lock()
-	c.files["edit"] = []string{filepath.Join(cwd, "notes.md"), filepath.Join(repo, "a.cc")}
-	c.mu.Unlock()
+	_, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread, Turn: "turn-1"}, func(s *procNow) { s.ID = testThread })
+	editing(n, c, "edit", filepath.Join(cwd, "notes.md"), filepath.Join(repo, "a.cc"))
 	if result := f.request(2, "item/fileChange/requestApproval", map[string]any{"threadId": testThread, "turnId": "turn-1", "itemId": "edit"}); result["decision"] != "decline" {
 		t.Fatalf("bypass ignored one of several edited files: %v", result)
 	}

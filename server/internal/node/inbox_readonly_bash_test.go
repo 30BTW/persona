@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -73,7 +75,7 @@ func TestInboxLocalReadOnlyBashScopeBoundaries(t *testing.T) {
 
 	t.Run("non-inbox origin disabled", func(t *testing.T) {
 		f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
-		f.n.processes.Session(testThread).origin = ""
+		f.n.processes.Session(testThread).TakenFor("")
 		dec, _, err := f.n.larkCheck(context.Background(), testThread, f.repo, safeCmd,
 			proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 		if err != nil || dec == "allow" {
@@ -158,16 +160,17 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 
 	t.Run("Codex command approval accepts readonly without card and prompts on mutation", func(t *testing.T) {
 		f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
-		p := f.n.processes.Session(testThread)
-		p.agent = "codex"
-		c := &codexConn{n: f.n, p: p, files: map[string][]string{}}
+		p := startedLike(f.n.processes.Session(testThread), func(s *procNow) { s.Agent = "codex" })
+		f.n.processes.Register(testThread, "", p)
+		f.n.bindOwner(p)
+		c := nodeassistant.NewCodexConn(p, agentexec.CodexLink{}, nil, nil, nil)
 
 		safeParams, _ := json.Marshal(map[string]any{
 			"itemId":  "item-1",
 			"command": "git -C " + filepath.ToSlash(f.repo) + " status",
 			"cwd":     f.repo,
 		})
-		res, err := c.decide(context.Background(), "item/commandExecution/requestApproval", safeParams)
+		res, err := f.n.decideCodex(context.Background(), c, "item/commandExecution/requestApproval", safeParams)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +187,7 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 			"command": "sed -i 's/a/b/' " + filepath.Join(f.repo, "f"),
 			"cwd":     f.repo,
 		})
-		res, err = c.decide(context.Background(), "item/commandExecution/requestApproval", writeParams)
+		res, err = f.n.decideCodex(context.Background(), c, "item/commandExecution/requestApproval", writeParams)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +240,7 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 		if !ok || h == nil {
 			t.Fatal("missing runtime conn for inboxSID")
 		}
-		n.processes.Register(inboxSID, "", &assistantProc{id: inboxSID, agent: agyAgent, origin: originInbox, cwd: repo, exited: make(chan struct{})})
+		n.processes.Register(inboxSID, "", testProc(agentexec.ProcessStart{ID: inboxSID, Agent: agyAgent, Origin: originInbox, Cwd: repo}))
 		n.persistModes(inboxSID, proto.ModeDefault, "")
 		no := false
 		hub.mu.Lock()

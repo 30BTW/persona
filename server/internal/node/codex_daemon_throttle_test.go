@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -64,7 +64,7 @@ func TestCodexJoinThrottlesConcurrencyAndSharesLoadedList(t *testing.T) {
 			if err != nil {
 				return
 			}
-			var m codexMessage
+			var m agentexec.CodexMessage
 			if json.Unmarshal(b, &m) != nil || len(m.ID) == 0 {
 				continue
 			}
@@ -72,7 +72,7 @@ func TestCodexJoinThrottlesConcurrencyAndSharesLoadedList(t *testing.T) {
 			_ = json.Unmarshal(m.Params, &p)
 			switch m.Method {
 			case "initialize":
-				sendReply(m.ID, map[string]any{"codexHome": home})
+				sendReply(json.RawMessage(m.ID), map[string]any{"codexHome": home})
 			case "thread/loaded/list":
 				if counting.Load() {
 					listCallsDuringJoin.Add(1)
@@ -87,15 +87,15 @@ func TestCodexJoinThrottlesConcurrencyAndSharesLoadedList(t *testing.T) {
 				if end < len(ids) {
 					res["nextCursor"] = fmt.Sprintf("p%d", end)
 				}
-				sendReply(m.ID, res)
+				sendReply(json.RawMessage(m.ID), res)
 			case "thread/read":
 				tid, _ := p["threadId"].(string)
-				sendReply(m.ID, map[string]any{"thread": map[string]any{
+				sendReply(json.RawMessage(m.ID), map[string]any{"thread": map[string]any{
 					"id": tid, "name": "review", "cwd": home,
 					"status": map[string]any{"type": "idle", "activeFlags": []string{}},
 				}})
 			case "model/list":
-				sendReply(m.ID, map[string]any{"data": []any{}})
+				sendReply(json.RawMessage(m.ID), map[string]any{"data": []any{}})
 			case "thread/resume":
 				// Handle asynchronously so concurrent client RPCs truly overlap in flight.
 				msgID := append(json.RawMessage(nil), m.ID...)
@@ -120,7 +120,7 @@ func TestCodexJoinThrottlesConcurrencyAndSharesLoadedList(t *testing.T) {
 					}})
 				}()
 			default:
-				sendReply(m.ID, map[string]any{})
+				sendReply(json.RawMessage(m.ID), map[string]any{})
 			}
 		}
 	}))

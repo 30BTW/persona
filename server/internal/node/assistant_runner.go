@@ -11,207 +11,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
-	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
 
-// runnerSlots (runner_slot.go) is the single per-conversation launch gate: it holds the active *runnerProcess per
+// A launch slot (nodeassistant.Runner.Claim) is the single per-conversation launch gate: it holds the active runner per
 // conversation id and makes every stop/reap/retire path wait for the previous runner to retire before a replacement
 // spawns. Reclaim never touches a slot whose runner this process owns.
-
-type assistantCacheProxy interface {
-	BaseURL() string
-	Input()
-	Confirm(string)
-	Forget()
-	Close()
-	CloseListener()
-	Discarded() bool
-	Tripped() bool
-	Tick(context.Context, time.Time, *assistantwire.CacheKeepalive, bool)
-}
-
-// runnerInputs is the last input sequence each runner-hosted conversation's runner wrote to its CLI, as far as this
-// process knows: runnerProcess.Write numbers each input one above it, and the runner writes a sequence at most once,
-// so an input a handover or a rollback replays never reaches the CLI twice. A node that takes a session over restores
-// it from the handover's cursor and the runner's own watermark (runnerRuntime.restore).
-var runnerInputs = handover.NewInSeqTracker()
-
-// runnerProcess is the common stdio/wait/signal adapter for hosted runtimes. It has one event reader. A node process
-// that ends for a hot update hands it over (handOff) instead of stopping it, and the next one takes it over through
-// the handover state machine, re-dialing with the applied cursor (runner_handover.go).
-type runnerProcess struct {
-	trace     nodeassistant.RunnerTrace
-	conv      string               // the conversation it hosts ("" numbers no input)
-	runtime   string               // what its child is (runnerRuntimes), recorded in the runner's metadata
-	slot      string               // launch slot key, guarded by runnerSlotTable.mu
-	inputMu   sync.Mutex           // one input numbered and written at a time
-	prepared  *noderunner.Prepared // nil for a runner taken over
-	client    *noderunner.Client
-	meta      runnerproto.Metadata
-	ends      runnerproto.Endpoints
-	childPID  int
-	runnerPID int
-	streams   *sessionexec.RunnerStreams
-	// runnerCursor is this lineage's resident sessionexec Runner lane (nil for
-	// standalone/hosted runners not wired to a Node directory).
-	runnerCursor   *sessionexec.Cursor
-	stdout, stderr io.ReadCloser
-	done           chan struct{}
-	childDone      chan struct{}
-	childOnce      sync.Once
-	handedOff      atomic.Bool
-	// retiring is set as soon as this runner is asked to stop or its cache is closed; acquireRunnerSlot waits on
-	// done for a retiring previous owner instead of rejecting the replacement.
-	retiring       atomic.Bool
-	cacheDiscarded bool
-	cacheTripped   bool
-	onCacheTrip    func()
-	mu             sync.Mutex
-	err            error
-	exitCode       int
-	cleanup        func()
-	retire         func() // removes its handover record once it ended here (runner_handover.go); nil for none
-	cacheSeq       uint64
-	cachePending   map[string]chan struct{}
-}
-
-func (r *runnerProcess) Write(b []byte) (int, error) {
-	r.inputMu.Lock()
-	defer r.inputMu.Unlock()
-	if r.conv == "" {
-		if err := r.client.Send(runnerproto.Request{Type: runnerproto.RequestInput, Data: b}); err != nil {
-			return 0, err
-		}
-		return len(b), nil
-	}
-	conv := sessionhost.ConvID(r.conv)
-	seq := runnerInputs.Written(conv) + 1
-	if err := r.client.Send(runnerproto.Request{Type: runnerproto.RequestInput, Seq: seq, Data: b}); err != nil {
-		return 0, err
-	}
-	runnerInputs.Restore(conv, seq)
-	return len(b), nil
-}
-func (r *runnerProcess) Close() error { return r.signal(false) }
-
-// beginRetire marks the runner as stopping so a concurrent slot acquisition waits for its done signal instead of
-// treating the replacement as a live collision. It is idempotent.
-func (r *runnerProcess) beginRetire() { r.retiring.Store(true) }
-
-func (r *runnerProcess) signal(force bool) error {
-	r.beginRetire()
-	return r.trace.Signal(r.conv, r.childPID, r.client, force)
-}
-func (r *runnerProcess) wait() error { <-r.childDone; r.mu.Lock(); defer r.mu.Unlock(); return r.err }
-func (r *runnerProcess) start(ctx context.Context, child runnerproto.Child) error {
-	if child.Runtime == "" {
-		child.Runtime = r.runtime
-	}
-	c, meta, err := r.prepared.Launch(ctx, child)
-	if err != nil {
-		return err
-	}
-	nodeassistant.W123RunnerAttach(r, c, meta, 0)
-	return nil
-}
-
-// attach makes c the runner's control connection and reads its events, the first one after cursor base.
-func (r *runnerProcess) attach(c *noderunner.Client, meta runnerproto.Metadata, base uint64) {
-	// A companion can be adopted before its first output (base zero).
-	hold := false
-	_ = c.Send(runnerproto.Request{Type: runnerproto.RequestHeartbeat, HoldReplay: &hold})
-	nodeassistant.W123RunnerAttach(r, c, meta, base)
-}
-
-// handOff leaves the runner, its CLI and its journal running for the next node process and stops this one reading
-// it: the control connection closes (the runner just loses its controller), whatever was read but not handed to the
-// line readers is dropped (it stays in the runner's journal), and the readers get no end. It returns the applied
-// cursor the next process re-dials with, and false when there is nothing to hand over: the CLI already ended, or the
-// control connection is gone. The process ends right after (a hot update's exec); nothing of this runner is used again.
-func (r *runnerProcess) handOff(within time.Duration) (uint64, bool) {
-	return nodeassistant.W123RunnerHandOff(r, within)
-}
-
-// appliedCursor is how far this process applied the runner's output so far (runner_handover.go records it).
-func (r *runnerProcess) appliedCursor() uint64 {
-	if r.streams == nil {
-		return 0
-	}
-	return r.streams.Cursor()
-}
-
-// w123RunnerCacheTransport adapts runnerProcess cache state to the extracted
-// node/assistant cache proxy; r.mu stays owned by the root runner.
-type w123RunnerCacheTransport struct{ p *runnerProcess }
-
-func (t w123RunnerCacheTransport) W123CacheClient() *noderunner.Client {
-	t.p.mu.Lock()
-	defer t.p.mu.Unlock()
-	return t.p.client
-}
-
-func (t w123RunnerCacheTransport) W123CacheClientUnlocked() *noderunner.Client {
-	return t.p.client
-}
-
-func (t w123RunnerCacheTransport) W123CacheDone() <-chan struct{} { return t.p.done }
-func (t w123RunnerCacheTransport) W123CacheHandedOff() bool       { return t.p.handedOff.Load() }
-func (t w123RunnerCacheTransport) W123CacheBeginRetire()          { t.p.beginRetire() }
-
-func (t w123RunnerCacheTransport) W123CacheDiscarded() bool {
-	t.p.mu.Lock()
-	defer t.p.mu.Unlock()
-	select {
-	case <-t.p.done:
-		return true
-	default:
-		return t.p.cacheDiscarded
-	}
-}
-
-func (t w123RunnerCacheTransport) W123CacheTripped() bool {
-	t.p.mu.Lock()
-	defer t.p.mu.Unlock()
-	return t.p.cacheTripped
-}
-
-func (t w123RunnerCacheTransport) W123CacheTickStart() (*noderunner.Client, string, chan struct{}, bool) {
-	r := t.p
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.client == nil {
-		return nil, "", nil, false
-	}
-	r.cacheSeq++
-	token := strconv.FormatUint(r.cacheSeq, 10)
-	ch := make(chan struct{})
-	if r.cachePending == nil {
-		r.cachePending = map[string]chan struct{}{}
-	}
-	r.cachePending[token] = ch
-	return r.client, token, ch, true
-}
-
-func (t w123RunnerCacheTransport) W123CacheTickEnd(token string) {
-	r := t.p
-	r.mu.Lock()
-	delete(r.cachePending, token)
-	r.mu.Unlock()
-}
 
 // runnerPathsFit refuses a launch none of whose directories can hold conv's runner socket names
 // (noderunner.CheckSocketPaths), in words the user can act on: the data folder's path is too long. It runs before
@@ -227,23 +41,21 @@ func runnerPathsFit(dataDir, conv string) error {
 // prepareRunnerProcess launches a detached runner process and exchanges its
 // bootstrap resources before the runtime command is started. Both Claude
 // headless sessions and future hosted runtimes share this entry.
-func (n *Node) prepareRunnerProcess(parent context.Context, id, slot string, resources runnerproto.Resources, withGate bool) (*runnerProcess, error) {
+func (n *Node) prepareRunnerProcess(parent context.Context, id, slot string, resources runnerproto.Resources, withGate bool) (*nodeassistant.Runner, error) {
 	if err := runnerPathsFit(n.dir, id); err != nil {
 		n.logf("runner conv=%s: %v", short(id), noderunner.CheckSocketPaths(n.dir, id))
 		return nil, err
 	}
-	// One launch per conversation in this process at a time, unified through runnerSlots: a retiring or cache-only
+	// One launch per conversation in this process at a time, unified through its launch slot: a retiring or cache-only
 	// previous owner is waited out, a genuine live collision gets a structured coded busy refusal. Whatever a runner
 	// of another node process left for the conversation is reclaimed first, or its names would fail this launch
 	// (noderunner/reclaim.go).
-	r := &runnerProcess{conv: id, runnerCursor: n.execution().Output().AttachRunner(id)}
-	if err := runnerSlots.acquireRunnerSlot(parent, slot, r); err != nil {
+	r := nodeassistant.NewRunner(id, "", n.execution().Output().AttachRunner(id))
+	if err := r.Claim(parent, slot); err != nil {
 		return nil, err
 	}
-	releaseSlot := func() { runnerSlots.release(r) }
-	r.cleanup = releaseSlot
 	if rr, err := noderunner.Reclaim(parent, n.dir, id); err != nil {
-		r.cleanup()
+		r.Release()
 		return nil, err
 	} else if rr != noderunner.ReclaimNone {
 		n.logf("runner conv=%s: reclaimed what an earlier node left (%s)", short(id), rr)
@@ -251,52 +63,30 @@ func (n *Node) prepareRunnerProcess(parent context.Context, id, slot string, res
 	if withGate {
 		socket, closeGate, err := n.runnerGateSocket(id)
 		if err != nil {
-			r.cleanup()
+			r.Release()
 			return nil, err
 		}
 		resources.GateSocket = socket
-		r.cleanup = func() { closeGate(); releaseSlot() }
+		r.OnCleanup(closeGate)
 	}
 	binary, err := os.Executable()
 	if err != nil {
-		r.cleanup()
+		r.Release()
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	prepared, err := noderunner.Prepare(ctx, binary, n.dir, filepath.Join(n.dir, "logs"), id, resources)
 	if err != nil {
-		r.cleanup()
+		r.Release()
 		return nil, err
 	}
-	r.prepared = prepared
-	r.ends = prepared.Endpoints()
-	r.retire = func() { retireRunnerRecord(n.dir, id) }
+	r.Prepared(prepared)
+	r.OnRetire(func() { retireRunnerRecord(n.dir, id) })
 	return r, nil
 }
 
-// endpoints returns the local cache/gate addresses announced during bootstrap.
-func (r *runnerProcess) endpoints() runnerproto.Endpoints {
-	return r.ends
-}
-
-// abort tears down an unstarted runner preparation and its gate listener.
-func (r *runnerProcess) abort() {
-	if r.client != nil || r.prepared == nil {
-		return
-	}
-	_ = r.prepared.Close()
-	r.cleanup()
-}
-
-// exitStatus returns the hosted child's exit code after wait returns.
-func (r *runnerProcess) exitStatus() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.exitCode
-}
-
-func (n *Node) prepareClaudeRunner(parent context.Context, id, launcher, cwd, settings, configPath string, c assistantCompaction, e modelExecution, excluded bool) (*runnerProcess, assistantCacheProxy, string, string, error) {
+func (n *Node) prepareClaudeRunner(parent context.Context, id, launcher, cwd, settings, configPath string, c assistantCompaction, e modelExecution, excluded bool) (*nodeassistant.Runner, nodeassistant.WarmProxy, string, string, error) {
 	// The unified slot acquisition inside prepareRunnerProcess waits out a cache-only or retiring previous runner
 	// (including the cache-warm sweep's Close) and returns a coded busy refusal only on a live collision.
 	resources, route, stamp, cacheOK := n.cacheWarmResources(id, launcher, cwd, settings, configPath, c, e, excluded)
@@ -304,45 +94,19 @@ func (n *Node) prepareClaudeRunner(parent context.Context, id, launcher, cwd, se
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	process.runtime = runnerRuntimeClaude
-	if !cacheOK || process.endpoints().CacheBase == "" {
+	process.Hosts(runnerRuntimeClaude)
+	if !cacheOK || process.Endpoints().CacheBase == "" {
 		return process, nil, "", "", nil
 	}
-	b := n.cacheWarmPool()
-	process.onCacheTrip = func() {
-		if b.breaker.Trip(route, stamp) {
+	breaker := n.cacheWarmPool().Breaker()
+	cache := process.Cache(func() {
+		if breaker.Trip(route, stamp) {
 			n.logf("cache_proxy launcher=%s circuit=tripped cooldown=%s", launcher, nodeassistant.CacheWarmCooldown)
 		}
-	}
+	})
+
 	upper, lower := addNoProxy(nodeassistant.CacheProxyLoopbackNoProxy, func(k string) string { return resources.ProxyEnv[k] })
-	return process, nodeassistant.NewW123RunnerCache(w123RunnerCacheTransport{p: process}, process.endpoints().CacheBase), upper, lower, nil
-}
-
-// Only local gate proxy bases are changed; credentials never enter runner resources.
-// runnerGateEnv is the thin root entry for the extracted local gate-env rewrite.
-func runnerGateEnv(env []string, base string, local string) []string {
-	return nodeassistant.W123RunnerGateEnv(env, base, local)
-}
-
-func (r *runnerProcess) childFinished() bool {
-	select {
-	case <-r.childDone:
-		return true
-	default:
-		return false
-	}
-}
-
-// cleanupDone closes once the runner is done with its files after its CLI ended. It is nil for a direct process and for
-// a runner that goes on with the conversation's cache until the pool closes it.
-func (r *runnerProcess) cleanupDone() <-chan struct{} {
-	if r == nil || r.ends.CacheBase != "" {
-		return nil
-	}
-	return r.done
-}
-func (r *runnerProcess) finishChild() {
-	r.childOnce.Do(func() { r.streams.CloseWrite(); close(r.childDone) })
+	return process, cache, upper, lower, nil
 }
 
 // reclaimRunnersWait bounds the resident node's startup sweep of runners (AdoptOrReclaimRunners, runner_handover.go):
@@ -370,29 +134,19 @@ func (k *assistantKeeper) runnerLeases() runnerLeases {
 // handoverCapable: a runner-hosted conversation of a runtime with a handover adapter (runnerRuntimes), whose CLI still
 // runs and whose runner this process still reads. Only these are handed over; every other process (direct spawning, a
 // CLI that ended) keeps the existing behavior.
-func (p *assistantProc) handoverCapable() bool {
-	r := p.runner
-	if r == nil || runnerRuntimeOf(r.runtime) == nil || r.client == nil || r.handedOff.Load() || r.childFinished() || p.stopped.Load() || !p.attributable() {
-		return false
-	}
-	select {
-	case <-r.done:
-		return false
-	default:
-		return true
-	}
+func handoverCapable(p *nodeassistant.Process) bool {
+	return p.RunnerProc() != nil && runnerRuntimeOf(p.RunnerProc().Runtime()) != nil && p.StillHosted()
 }
 
-// registered: p is a conversation of its owner or of the resident's keeper, not a warm spare or a retired attempt.
-func (p *assistantProc) registered() bool {
-	o := p.owner.Load()
+// registeredAssistant: p is a conversation of its owner or of the resident's keeper, not a warm spare or a retired
+// attempt.
+func registeredAssistant(p *nodeassistant.Process) bool {
+	o := ownerOf(p, nil)
 	if o == nil {
 		return false
 	}
 	o.mu.Lock()
-	p.mu.Lock()
-	id := p.id
-	p.mu.Unlock()
+	id, _ := nodeassistant.ExitSnapshot(p)
 	in := id != "" && o.processes.Session(id) == p
 	o.mu.Unlock()
 	if in || id == "" || o.keeper() == nil {
@@ -403,28 +157,53 @@ func (p *assistantProc) registered() bool {
 	return o.keeper().sessions.Has(id, p)
 }
 
-// snapshot is p's record now, with cursor as its applied sequence.
-func (p *assistantProc) snapshot(cursor uint64, gp runnerLeases) runnerRecord {
-	r := p.runner
-	rec := runnerRecord{Conv: p.id, RunnerPID: r.meta.PID, RunnerStart: r.meta.StartTime, LastSeq: cursor, Launcher: p.launcher, Cwd: p.cwd,
-		Born: p.born.UTC(), CodexRoutine: p.codexRoutine, CategoriesFile: p.categoriesFile, Guest: p.guest, Visitor: p.visitor,
-		WritePolicy: p.writeLaunchPolicy, Origin: p.origin, Endpoint: p.endpoint, TUI: p.tui, InputJournal: p.inputJournal, CacheBase: r.ends.CacheBase, Gate: r.ends.GateBase != ""}
-	p.mu.Lock()
-	rec.LastActive, rec.ParentTextAt = p.lastActive.UTC(), p.parentTextAt.UTC()
-	rec.Mode, rec.Effort, rec.Model, rec.Fingerprint, rec.ProcKey = p.mode, p.effort, p.model, p.fingerprint, p.procKey
-	rec.SupervisionRole, rec.CatalogDigest = p.model.SupervisionRole, p.catalogDigest
-	rec.CanBypass, rec.Busy, rec.FinalMessage = p.canBypass, p.busy, p.finalMessage
-	rec.Context, rec.CompactIdleAt, rec.DeclaredWindow = p.context, p.compactIdleAt, p.declaredWindow
-	rec.Tasks, rec.TasksObserved = slices.Clone(p.tasks), p.tasksObserved
-	rec.ClaudeVersion, rec.ReplyModel, rec.Partial = p.claudeVersion, p.replyModel, p.partial.String()
-	rec.InitSeen, rec.Lifecycle = p.initSeen, p.lifecycle
-	rec.Categories, rec.CategoriesSet, rec.CategoriesLive = p.categories.value, p.categories.known, p.categoriesLive
-	p.mu.Unlock()
-	rec.Model.StartupContext = nil
+// recordOf is p's record now, with cursor as its applied sequence.
+func recordOf(p *nodeassistant.Process, cursor uint64, gp runnerLeases) runnerRecord {
+	runner := p.RunnerProc()
+	s, r, execution := p.Stands()
+	execution.StartupContext = nil
+	rec := runnerRecord{Conv: string(s.ID), RunnerPID: runner.Meta().PID, RunnerStart: runner.Meta().StartTime, LastSeq: cursor, Launcher: s.Launcher, Cwd: s.Cwd,
+		Born: s.Born.UTC(), LastActive: s.LastActive.UTC(), ParentTextAt: r.ParentTextAt.UTC(), Mode: s.Mode, Effort: s.Effort, Model: modelExecution{Execution: execution},
+		Fingerprint: s.Fingerprint, ProcKey: s.ProcKey, SupervisionRole: execution.SupervisionRole, CatalogDigest: s.CatalogDigest,
+		CanBypass: s.CanBypass, Busy: r.Busy, FinalMessage: r.FinalMessage, Context: r.Context, CompactIdleAt: s.CompactIdleAt, DeclaredWindow: s.DeclaredWindow,
+		Tasks: r.Tasks, TasksObserved: r.TasksObserved, CodexRoutine: s.CodexRoutine, WritePolicy: s.WritePolicy,
+		Categories: s.Categories, CategoriesSet: s.CategoriesKnown, CategoriesFile: s.CategoriesFile, CategoriesLive: r.CategoriesLive,
+		Guest: s.Guest, Visitor: s.Visitor, Origin: s.Origin, Endpoint: s.Endpoint, ClaudeVersion: r.ClaudeVersion, ReplyModel: r.ReplyModel,
+		Partial: r.Partial, InitSeen: r.InitSeen, Lifecycle: r.Lifecycle, TUI: s.TUI, InputJournal: s.InputJournal,
+		CacheBase: runner.Endpoints().CacheBase, Gate: runner.Endpoints().GateBase != ""}
 	if gp != nil && rec.Gate {
-		rec.Leases = gp.leasesOf(p.id)
+		rec.Leases = gp.leasesOf(string(s.ID))
 	}
 	return rec
+}
+
+// endpoints is what the recorded runner serves. The gate's forwarder lives in the runner: only "has a gate" matters here.
+func (rec runnerRecord) endpoints() runnerproto.Endpoints {
+	ends := runnerproto.Endpoints{CacheBase: rec.CacheBase}
+	if rec.Gate {
+		ends.GateBase = "adopted"
+	}
+	return ends
+}
+
+// start is what the recorded process was started with, as far as every runtime's record says it. Each runtime has to say
+// whether it goes on as a visitor's, since that decides what its approvals may allow.
+func (rec runnerRecord) start(agent string, visitor bool, cmd *exec.Cmd, stdin io.WriteCloser, pidStart string) agentexec.ProcessStart {
+	born := rec.Born
+	if born.IsZero() {
+		born = time.Now()
+	}
+	return agentexec.ProcessStart{ID: agentexec.SessionID(rec.Conv), Agent: agent, Launcher: rec.Launcher, Cwd: rec.Cwd, Cmd: cmd, Stdin: stdin, PIDStart: pidStart,
+		Born: born, LastActive: rec.LastActive, Mode: rec.Mode, Effort: rec.Effort, CanBypass: rec.CanBypass,
+		Fingerprint: rec.Fingerprint, ProcKey: rec.ProcKey, CatalogDigest: rec.CatalogDigest,
+		CodexRoutine: rec.CodexRoutine, WritePolicy: rec.WritePolicy, Categories: rec.Categories, CategoriesKnown: rec.CategoriesSet,
+		Origin: rec.Origin, Guest: rec.Guest, Visitor: visitor, CompactIdleAt: rec.CompactIdleAt, DeclaredWindow: rec.DeclaredWindow, Endpoint: rec.Endpoint}
+}
+
+// run is where the recorded process stood, as far as every runtime's record says it.
+func (rec runnerRecord) run() agentexec.ProcessRun {
+	return agentexec.ProcessRun{Busy: rec.Busy, FinalMessage: rec.FinalMessage, Context: rec.Context, ParentTextAt: rec.ParentTextAt,
+		Partial: rec.Partial, Tasks: rec.Tasks, TasksObserved: rec.TasksObserved}
 }
 
 // recordRunners keeps the handover records of this process's runner-hosted conversations current until ctx ends. The
@@ -463,15 +242,14 @@ func recordHosted(keeper *assistantKeeper) bool {
 
 func recordRunnersOnce(keeper *assistantKeeper) bool {
 	saved := true
-	liveAssistants.Range(func(k, _ any) bool {
-		p := k.(*assistantProc)
-		if !p.handoverCapable() || !p.registered() {
+	nodeassistant.EachLive(func(p *nodeassistant.Process) bool {
+		if !handoverCapable(p) || !registeredAssistant(p) {
 			return true
 		}
-		o := p.owner.Load()
+		o := ownerOf(p, nil)
 		gp := keeper.runnerLeases()
-		rec := p.snapshot(p.runner.appliedCursor(), gp)
-		if adapter, ok := runnerRuntimes[p.runner.runtime].(codexRunner); ok {
+		rec := recordOf(p, p.RunnerProc().AppliedCursor(), gp)
+		if adapter, ok := runnerRuntimes[p.RunnerProc().Runtime()].(codexRunner); ok {
 			data, err := adapter.checkpoint(p, rec.LastSeq, gp, false)
 			if err != nil {
 				return true
@@ -479,8 +257,8 @@ func recordRunnersOnce(keeper *assistantKeeper) bool {
 			rec.AppServer = data
 		}
 		// Handed over or ended meanwhile: the final word is not this one's.
-		if err := writeRunnerRecord(o.dir, rec, p.handoverCapable); err != nil {
-			o.logf("runner conv=%s: handover record: %v", short(p.id), err)
+		if err := writeRunnerRecord(o.dir, rec, func() bool { return handoverCapable(p) }); err != nil {
+			o.logf("runner conv=%s: handover record: %v", short(p.ID()), err)
 			saved = false
 		}
 		return true
@@ -491,9 +269,9 @@ func recordRunnersOnce(keeper *assistantKeeper) bool {
 // handoverInventory is every registered, handover-capable conversation this process runs now, sorted.
 func handoverInventory() []string {
 	var out []string
-	liveAssistants.Range(func(k, _ any) bool {
-		if p := k.(*assistantProc); p.handoverCapable() && p.registered() {
-			out = append(out, p.id)
+	nodeassistant.EachLive(func(p *nodeassistant.Process) bool {
+		if handoverCapable(p) && registeredAssistant(p) {
+			out = append(out, p.ID())
 		}
 		return true
 	})
@@ -507,13 +285,13 @@ func handoverInventory() []string {
 // cursor and writes generation N+1; the spawn stage is the exit itself: the keeper returns once the state machine is
 // there, and the process is replaced. Whatever the outcome, the update transaction records what became of each
 // conversation.
-func (k *assistantKeeper) handOffRunners(procs []*assistantProc) []*assistantProc {
+func (k *assistantKeeper) handOffRunners(procs []*nodeassistant.Process) []*nodeassistant.Process {
 	armed, updateID, dataDir := runnerHandoverArmed()
 	if !armed {
 		return procs
 	}
 	for _, p := range procs {
-		if o := p.owner.Load(); o != nil && o.dir != "" {
+		if o := ownerOf(p, nil); o != nil && o.dir != "" {
 			dataDir = o.dir
 			break
 		}
@@ -526,32 +304,32 @@ func (k *assistantKeeper) handOffRunners(procs []*assistantProc) []*assistantPro
 	host := runnerExit(dataDir)
 	handed := make([]bool, len(procs))
 	for i, p := range procs {
-		if p.runner == nil {
+		r := p.RunnerProc()
+		if r == nil {
 			continue
 		}
-		if p.runner.childFinished() {
-			outcomes[p.id] = "finished"
+		if r.ChildFinished() {
+			outcomes[p.ID()] = "finished"
 			continue
 		}
-		outcomes[p.id] = "stopped"
-		if !p.handoverCapable() {
+		outcomes[p.ID()] = "stopped"
+		if !handoverCapable(p) {
 			continue
 		}
-		r := p.runner
-		host.Track(p.id, sessionhost.ConvID(r.conv), r.runtime, func() (uint64, bool) {
-			cursor, ok := r.handOff(runnerHandoverWithin)
+		host.Track(p.ID(), sessionhost.ConvID(r.Conv()), r.Runtime(), func() (uint64, bool) {
+			cursor, ok := r.HandOff(runnerHandoverWithin)
 			if ok {
 				handed[i] = true
-				liveAssistants.Delete(p)
+				p.Gone()
 			}
 			return cursor, ok
 		},
 			func(cursor uint64) ([]byte, error) {
-				return runnerRuntimeOf(r.runtime).handOff(dataDir, p, cursor, leases)
+				return runnerRuntimeOf(r.Runtime()).handOff(dataDir, p, cursor, leases)
 			})
 	}
 	runRunnerExit(dataDir, updateID, host, handoverWriteHosts(host, exitHerdr(procs)), outcomes)
-	var rest []*assistantProc
+	var rest []*nodeassistant.Process
 	for i, p := range procs {
 		if !handed[i] {
 			rest = append(rest, p)
@@ -565,37 +343,37 @@ func (k *assistantKeeper) handOffRunners(procs []*assistantProc) []*assistantPro
 // conversation is handed over only when its runtime has one (handoverCapable).
 type runnerRuntime interface {
 	// handOff is p's adapter state at cursor, for the snapshot of a hot exit writing to dataDir.
-	handOff(dataDir string, p *assistantProc, cursor uint64, gp runnerLeases) ([]byte, error)
+	handOff(dataDir string, p *nodeassistant.Process, cursor uint64, gp runnerLeases) ([]byte, error)
 	// restore rebuilds entry's conversation in n around the stream the handover attached it through.
-	restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*assistantProc, error)
+	restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*nodeassistant.Process, error)
 }
 
-// runnerRuntimeClaude names a headless Claude conversation hosted in a runner (runnerProcess.runtime).
+// runnerRuntimeClaude names a headless Claude conversation hosted in a runner (Runner.Runtime).
 const runnerRuntimeClaude = "claude"
 
-// runnerRuntimes are the runtimes whose runner-hosted conversations are handed over, by runnerProcess.runtime.
+// runnerRuntimes are the runtimes whose runner-hosted conversations are handed over, by Runner.Runtime.
 var runnerRuntimes = map[string]runnerRuntime{runnerRuntimeClaude: claudeRunner{}}
 
 // claudeRunner hands a headless Claude conversation over. Its adapter state is its handover record (runnerRecord),
 // which a hot exit also leaves as the record file the crash path and an image that predates v2 snapshots read.
 type claudeRunner struct{}
 
-func (claudeRunner) handOff(dataDir string, p *assistantProc, cursor uint64, gp runnerLeases) ([]byte, error) {
-	rec := p.snapshot(cursor, gp)
+func (claudeRunner) handOff(dataDir string, p *nodeassistant.Process, cursor uint64, gp runnerLeases) ([]byte, error) {
+	rec := recordOf(p, cursor, gp)
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return nil, err
 	}
 	runnerRecords.Forget(string(rec.Conv)) // the final word, written whatever was written before
 	if err := writeRunnerRecord(dataDir, rec, nil); err != nil {
-		log.Printf("node: runner conv=%s: handover record: %v", short(p.id), err)
+		log.Printf("node: runner conv=%s: handover record: %v", short(p.ID()), err)
 	}
 	return data, nil
 }
 
 // restore listens on the conversation's gate socket again at the same path, restores its gate addresses, and
 // rebuilds its process around the attached runner from the record.
-func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*assistantProc, error) {
+func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*nodeassistant.Process, error) {
 	var rec runnerRecord
 	if err := json.Unmarshal(entry.AdapterBlob, &rec); err != nil {
 		return nil, fmt.Errorf("adapter state: %w", err)
@@ -605,72 +383,59 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 		return nil, errors.New("adapter state names another conversation")
 	}
 	dataDir := n.dir
-	runner := &runnerProcess{conv: id, runtime: entry.Runtime, ends: runnerproto.Endpoints{CacheBase: rec.CacheBase}, runnerCursor: n.execution().Output().AttachRunner(id)}
-	if err := runnerSlots.acquireRunnerSlot(ctx, id, runner); err != nil {
+	runner := nodeassistant.NewRunner(id, entry.Runtime, n.execution().Output().AttachRunner(id))
+	if err := runner.Claim(ctx, id); err != nil {
 		return nil, err
 	}
-	release := func() { runnerSlots.release(runner) }
-	cleanup := release
 	releaseGates := func() {}
 	if rec.Gate {
 		if err := noderunner.ReleaseGate(ctx, n.dir, id); err != nil {
-			release()
+			runner.Release()
 			return nil, fmt.Errorf("gate socket: %w", err)
 		}
 		_, closeGate, err := n.runnerGateSocket(id)
 		if err != nil {
-			release()
+			runner.Release()
 			return nil, fmt.Errorf("gate socket: %w", err)
 		}
-		cleanup = func() { closeGate(); release() }
+		runner.OnCleanup(closeGate)
 		if len(rec.Leases) > 0 {
 			if releaseGates, err = n.gates().restoreLeases(id, rec.Leases); err != nil {
-				cleanup()
+				runner.Release()
 				return nil, fmt.Errorf("gate addresses: %w", err)
 			}
 		}
 	}
 	client, meta := s.client, s.meta
 	// Inputs go on numbered above what the runner already wrote to the CLI, whichever node wrote them.
-	runnerInputs.Restore(entry.Conv, max(entry.InSeq, client.InSeq()))
-	runner.cleanup = cleanup
-	runner.retire = func() { retireRunnerRecord(dataDir, id) }
-	if rec.Gate {
-		runner.ends.GateBase = "adopted" // the forwarder lives in the runner; only "has a gate" matters here
-	}
-	runner.attach(client, meta, entry.OutSeq)
+	runner.ContinueInputs(max(entry.InSeq, client.InSeq()))
+	runner.OnRetire(func() { retireRunnerRecord(dataDir, id) })
+	runner.Reaches(rec.endpoints())
+	runner.Attach(client, meta, entry.OutSeq)
 	cmd := &exec.Cmd{Dir: rec.Cwd}
 	if meta.ChildPID > 1 && (meta.ChildStartTime != "" || procStartMark(os.Getpid()) == "") {
 		cmd.Process, _ = os.FindProcess(meta.ChildPID)
 	}
-	var cacheProxy assistantCacheProxy
+	var cacheProxy nodeassistant.WarmProxy
 	if rec.CacheBase != "" {
-		cacheProxy = nodeassistant.NewW123RunnerCache(w123RunnerCacheTransport{p: runner}, rec.CacheBase)
+		cacheProxy = runner.Cache(nil)
 	}
 	rec.Model.SupervisionRole = rec.SupervisionRole
-	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: rec.Launcher, cwd: rec.Cwd, cmd: cmd, stdin: runner,
-		exited: make(chan struct{}), cleaned: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive, parentTextAt: rec.ParentTextAt,
-		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
-		catalogDigest: rec.CatalogDigest, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet}, categoriesFile: rec.CategoriesFile, categoriesLive: rec.CategoriesLive,
-		writeLaunchPolicy: rec.WritePolicy,
-		guest:             rec.Guest, visitor: rec.Visitor, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint, tui: rec.TUI, inputJournal: rec.InputJournal,
-		busy: rec.Busy, finalMessage: rec.FinalMessage, context: rec.Context, tasks: slices.Clone(rec.Tasks), tasksObserved: rec.TasksObserved,
-		claudeVersion: rec.ClaudeVersion, replyModel: rec.ReplyModel, initSeen: rec.InitSeen, lifecycle: rec.Lifecycle,
-		pidStart: meta.ChildStartTime}
-	p.runnerAdopted.Store(true) // reattached to a CLI the previous Node generation started (#41396)
-	if p.born.IsZero() {
-		p.born = time.Now()
-	}
-	p.partial.WriteString(rec.Partial)
-	p.started() // its CLI started long ago, in the earlier process
+	start := rec.start("claude", rec.Visitor, cmd, runner, meta.ChildStartTime)
+	start.CategoriesFile, start.TUI, start.InputJournal = rec.CategoriesFile, rec.TUI, rec.InputJournal
+	run := rec.run()
+	run.InitSeen, run.Lifecycle, run.CategoriesLive, run.ClaudeVersion, run.ReplyModel = rec.InitSeen, rec.Lifecycle, rec.CategoriesLive, rec.ClaudeVersion, rec.ReplyModel
+	p := nodeassistant.NewProcess(start, run, rec.Model.Execution, nil)
+	p.WatchedOn(runner, cacheProxy, true)
+	p.Started() // its CLI started long ago, in the earlier process
 	// Prepare can stop an unregistered process as soon as it is visible.
 	n.publishSession(p)
-	liveAssistants.Store(p, struct{}{})
+	p.Lives()
 	if cacheProxy != nil && !rec.Visitor {
-		n.cacheWarmPool().put(id, cacheProxy, rec.Launcher, rec.Model, n.executionFingerprint(rec.Launcher, modelExecution{}))
+		n.cacheWarmPool().Put(id, cacheProxy, rec.Launcher, rec.Model.Execution, n.executionFingerprint(rec.Launcher, modelExecution{}))
 	}
-	go nodeassistant.WatchStderr(w123StartProc{p}, log.New(io.Discard, "", 0), runner.stderr)
-	go n.readAssistant(p, runner.stdout)
+	go p.WatchStderr(log.New(io.Discard, "", 0), runner.Stderr())
+	go n.readAssistant(p, runner.Stdout())
 	go n.watchClaudeExit(p, cmd, cacheProxy, func() {}, func() {}, releaseGates)
 	return p, nil
 }
@@ -682,7 +447,7 @@ func (n *Node) restoreRunner(ctx context.Context, host sessionhost.Host, e sessi
 		return n.restoreCompanion(ctx, host, e, s) // sessionhost_external.go
 	}
 	conv := string(e.Conv)
-	var p *assistantProc
+	var p *nodeassistant.Process
 	err := fmt.Errorf("no runtime %q", e.Runtime)
 	rs, ok := s.(*runnerHostStream)
 	if !ok {
@@ -699,7 +464,7 @@ func (n *Node) restoreRunner(ctx context.Context, host sessionhost.Host, e sessi
 		}
 		return false
 	}
-	n.logf("runner conv=%s: taken over at seq %d", short(p.id), e.OutSeq)
+	n.logf("runner conv=%s: taken over at seq %d", short(p.ID()), e.OutSeq)
 	return true
 }
 
@@ -726,10 +491,9 @@ func (n *Node) runnerInventory() []proto.NodeRunner {
 		return nil
 	}
 	out := []proto.NodeRunner{}
-	liveAssistants.Range(func(k, _ any) bool {
-		p := k.(*assistantProc)
-		if p.handoverCapable() && p.registered() {
-			out = append(out, proto.NodeRunner{Session: p.id, RunnerVersion: p.runner.meta.BinaryVersion, Protocol: 1, Since: p.born.UTC()})
+	nodeassistant.EachLive(func(p *nodeassistant.Process) bool {
+		if handoverCapable(p) && registeredAssistant(p) {
+			out = append(out, proto.NodeRunner{Session: p.ID(), RunnerVersion: p.RunnerProc().Meta().BinaryVersion, Protocol: 1, Since: p.StartedWith().Born.UTC()})
 		}
 		return true
 	})
@@ -781,97 +545,3 @@ func (n *Node) installRunnerAdoptions() {
 		adoption.install()
 	}
 }
-
-// W123RunnerAttachSink implementation: the root runner keeps its fields and
-// locking; the extracted event loop only drives them.
-func (r *runnerProcess) W123AttachInit(c *noderunner.Client, meta runnerproto.Metadata, base uint64) {
-	r.client = c
-	r.meta = meta
-	r.childPID = meta.ChildPID
-	r.runnerPID = meta.PID
-	streams := sessionexec.NewRunnerStreams(base)
-	if r.runnerCursor != nil {
-		streams.BindCursor(r.runnerCursor)
-	}
-	r.streams = streams
-	r.stdout, r.stderr = streams.Reader(sessionexec.RunnerStdout), streams.Reader(sessionexec.RunnerStderr)
-}
-
-func (r *runnerProcess) W123HandedOff() bool { return r.handedOff.Load() }
-func (r *runnerProcess) W123BeginRetire()    { r.beginRetire() }
-
-func (r *runnerProcess) W123ForgetInput() {
-	if r.conv != "" {
-		// Before the cleanup frees the conversation for a new runner, whose inputs start again from 1.
-		runnerInputs.Forget(sessionhost.ConvID(r.conv))
-	}
-}
-
-func (r *runnerProcess) W123StreamCloseWrite() { r.streams.CloseWrite() }
-
-func (r *runnerProcess) W123WaitPrepared() {
-	nodeassistant.WaitRunner(r.prepared, r.meta)
-}
-
-func (r *runnerProcess) W123FinishChild() { r.finishChild() }
-func (r *runnerProcess) W123Retire() {
-	if r.retire != nil {
-		r.retire()
-	}
-}
-func (r *runnerProcess) W123Cleanup() {
-	if r.cleanup != nil {
-		r.cleanup()
-	}
-}
-func (r *runnerProcess) W123CloseDone() { close(r.done) }
-
-func (r *runnerProcess) W123RecordReadError(err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.childFinished() {
-		r.err = r.trace.ControlError(r.conv, r.childPID, err)
-	}
-}
-
-func (r *runnerProcess) W123CacheEvent(token string, discarded, tripped bool) (chan struct{}, func()) {
-	r.mu.Lock()
-	ch := r.cachePending[token]
-	delete(r.cachePending, token)
-	r.cacheDiscarded = discarded
-	var onTrip func()
-	if tripped && !r.cacheTripped {
-		r.cacheTripped = true
-		onTrip = r.onCacheTrip
-	}
-	r.mu.Unlock()
-	return ch, onTrip
-}
-
-func (r *runnerProcess) W123StreamHand(stderr bool, seq uint64, data []byte) error {
-	return r.trace.Hand(r.conv, r.childPID, stderr, seq, r.streams, data)
-}
-
-func (r *runnerProcess) W123SignalForce(force bool) error { return r.signal(force) }
-
-func (r *runnerProcess) W123RecordExit(code int, message string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.exitCode = code
-	r.err = r.trace.Exit(r.conv, r.childPID, code, message)
-}
-
-func (r *runnerProcess) W123CacheBase() string { return r.endpoints().CacheBase }
-func (r *runnerProcess) W123RecordProtocolError() {
-	r.W123RecordReadError(errors.New("runner protocol failed"))
-}
-
-func (r *runnerProcess) W123ChildFinished() bool   { return r.childFinished() }
-func (r *runnerProcess) W123Done() <-chan struct{} { return r.done }
-func (r *runnerProcess) W123MarkHandedOff() bool   { return r.handedOff.Swap(true) }
-func (r *runnerProcess) W123Client() *noderunner.Client {
-	return r.client
-}
-func (r *runnerProcess) W123StreamSettle(deadline time.Time) { r.streams.Settle(deadline) }
-func (r *runnerProcess) W123StreamHalt()                     { r.streams.Halt() }
-func (r *runnerProcess) W123StreamCursor() uint64            { return r.streams.Cursor() }

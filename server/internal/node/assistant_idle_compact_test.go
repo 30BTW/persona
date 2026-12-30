@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -21,11 +23,11 @@ var idleCompactPolicy = assistantwire.IdleCompaction{Enabled: true, IdleMinutes:
 func TestA2ADeliveryDefersDuringCompaction(t *testing.T) {
 	n := &Node{}
 	ctx := context.WithValue(t.Context(), a2aIdleKey{}, false)
-	p := &assistantProc{compacting: true}
+	p := testProc(agentexec.ProcessStart{}, func(p *nodeassistant.Process) { p.CompactionAsked("", time.Now()) })
 	if err := n.idleCompactBeforeInput(ctx, p); rpcCode(err) != "a2a_session_busy" {
 		t.Fatalf("A2A should defer during compaction: %v", err)
 	}
-	p.compacting = false
+	p.CompactionNotSent()
 	if err := n.idleCompactBeforeInput(ctx, p); err != nil {
 		t.Fatalf("idle A2A delivery was refused: %v", err)
 	}
@@ -55,7 +57,7 @@ func (s *idleCompactSink) Write(line []byte) (int, error) {
 	return n, err
 }
 
-func idleCompactFixture(t *testing.T) (*Node, *assistantProc, *idleCompactSink) {
+func idleCompactFixture(t *testing.T, started ...func(*procNow)) (*Node, *nodeassistant.Process, *idleCompactSink) {
 	t.Helper()
 	n := codexTestNode(t)
 	// Record the fake process's launcher and profile as a real start would. The
@@ -64,35 +66,38 @@ func idleCompactFixture(t *testing.T) (*Node, *assistantProc, *idleCompactSink) 
 	n.setManaged([]proto.ManagedLauncher{{Name: launcher, Kind: "api", Agent: "claude"}})
 	cachedAssistantProbe(t, launcher, proto.LauncherDetail{Agent: "claude"})
 	sink := &idleCompactSink{compact: make(chan struct{}, 10)}
-	p := viewErrorsClaude(t, n, sink)
-	p.launcher = launcher
-	p.model.IsMain = true
-	p.model.ConfigDir = "default"
-	p.fingerprint = n.executionFingerprint(launcher, p.model)
-	p.context = idleCompactPolicy.ContextTokens
-	p.stdin = &ackControlWriter{WriteCloser: sink, p: p}
-	n.state.update(p.id, func(st *sessionState) bool {
-		st.Launcher, st.ConfigDir = p.launcher, p.model.ConfigDir
+	in := &ackControlWriter{WriteCloser: sink}
+	p := viewErrorsClaude(t, n, in, func(v *procNow) {
+		v.Launcher, v.Model.IsMain, v.Model.ConfigDir = launcher, true, "default"
+		v.Context = idleCompactPolicy.ContextTokens
+		for _, change := range started {
+			change(v)
+		}
+		v.Fingerprint = n.executionFingerprint(v.Launcher, v.Model)
+	})
+	in.p = p
+	n.state.update(p.ID(), func(st *sessionState) bool {
+		st.Launcher, st.ConfigDir = p.StartedWith().Launcher, nowOf(p).Model.ConfigDir
 		st.IsMain = true
 		st.OriginKnown = true
 		st.IdleCompaction = &idleCompactionState{
-			Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: p.context,
+			Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: idleCompactPolicy.ContextTokens,
 		}
 		return true
 	})
 	return n, p, sink
 }
 
-func idleCompactCall(ctx context.Context, n *Node, p *assistantProc, policy assistantwire.IdleCompaction, source *proto.MessageSource) error {
+func idleCompactCall(ctx context.Context, n *Node, p *nodeassistant.Process, policy assistantwire.IdleCompaction, source *proto.MessageSource) error {
 	params, _ := json.Marshal(map[string]any{
-		"session_id": p.id, "text": "background wake", "is_main": true,
+		"session_id": p.ID(), "text": "background wake", "is_main": true,
 		"idle_compaction": policy, "message_source": source,
 	})
 	_, err := n.handle(ctx, "assistant.send", params)
 	return err
 }
 
-func idleCompactStream(n *Node, p *assistantProc, lines ...string) {
+func idleCompactStream(n *Node, p *nodeassistant.Process, lines ...string) {
 	n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n"))
 }
 
@@ -111,26 +116,26 @@ func idleCompactAwait(t *testing.T, done <-chan error) {
 const emptyCompactionResult = `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Error during compaction: summarization produced empty response"]}`
 const gatewayCompactionResult = `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Error during compaction: 502 Bad Gateway"]}`
 
+// idleAnHour has the fixture's process last at work an hour ago, with a context it is compacted at.
+func idleAnHour(v *procNow) { v.LastActive, v.CompactIdleAt = time.Now().Add(-time.Hour), v.Context }
+
 func TestMainIdleReleaseCompactionReportsEmptySummary(t *testing.T) {
-	n, p, sink := idleCompactFixture(t)
-	previous, _ := n.state.get(p.id)
-	p.lastActive = time.Now().Add(-time.Hour)
-	p.compactIdleAt = p.context
+	n, p, sink := idleCompactFixture(t, idleAnHour)
+	previous, _ := n.state.get(p.ID())
 	n.sweepAssistants()
-	st, _ := n.state.get(p.id)
+	st, _ := n.state.get(p.ID())
 	if st.Compaction == nil || st.Compaction.State != proto.CompactionRunning || !strings.Contains(sink.String(), `"/compact"`) {
 		t.Fatalf("release did not report its compaction: %+v", st.Compaction)
 	}
 	idleCompactStream(n, p, emptyCompactionResult)
-	n.state.put(p.id, previous)
-	st, _ = n.state.get(p.id)
+	n.state.put(p.ID(), previous)
+	st, _ = n.state.get(p.ID())
 	if st.Compaction == nil || st.Compaction.State != proto.CompactionFailed || !strings.Contains(st.Compaction.Error, "summarization produced empty response") {
 		t.Fatalf("release lost the provider's reason: %+v", st.Compaction)
 	}
-	p.lastActive = time.Now().Add(-time.Hour)
-	n.sweepAssistants()
-	if got := strings.Count(sink.String(), `"/compact"`); got != 1 {
-		t.Fatalf("the reaper repeated /compact %d times", got)
+	again := p.IdleCompactable()
+	if again {
+		t.Fatal("the reaper would send /compact again once the process is idle long enough")
 	}
 }
 
@@ -155,7 +160,7 @@ func TestFailedIdleCompactionRetriesOnceOnALaterDelivery(t *testing.T) {
 	}
 	ageAndRestore := func() {
 		t.Helper()
-		st, _ := n.state.get(p.id)
+		st, _ := n.state.get(p.ID())
 		if st.Compaction == nil || st.Compaction.State != proto.CompactionFailed {
 			t.Fatalf("compaction outcome was not saved: %+v", st.Compaction)
 		}
@@ -172,7 +177,7 @@ func TestFailedIdleCompactionRetriesOnceOnALaterDelivery(t *testing.T) {
 		if err := json.Unmarshal(raw, &restored); err != nil {
 			t.Fatal(err)
 		}
-		n.state.update(p.id, func(st *sessionState) bool {
+		n.state.update(p.ID(), func(st *sessionState) bool {
 			*st = restored
 			return true
 		})
@@ -213,11 +218,10 @@ func TestIdleCompactionBeforeUnattendedDelivery(t *testing.T) {
 		{"custom limits", assistantwire.IdleCompaction{Enabled: true, IdleMinutes: 5, ContextTokens: 25000}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			n, p, sink := idleCompactFixture(t)
-			p.context = tc.policy.ContextTokens
-			n.state.update(p.id, func(st *sessionState) bool {
+			n, p, sink := idleCompactFixture(t, func(v *procNow) { v.Context = tc.policy.ContextTokens })
+			n.state.update(p.ID(), func(st *sessionState) bool {
 				a := *st.IdleCompaction
-				a.Policy, a.Tokens = tc.policy, p.context
+				a.Policy, a.Tokens = tc.policy, nowOf(p).Context
 				st.IdleCompaction = &a
 				return true
 			})
@@ -244,7 +248,7 @@ func TestIdleCompactionBeforeUnattendedDelivery(t *testing.T) {
 			if got := sink.String(); strings.Count(got, `"/compact"`) != 1 || !strings.Contains(got, "background wake") {
 				t.Fatalf("expected one compaction followed by the original message: %s", got)
 			}
-			st, _ := n.state.get(p.id)
+			st, _ := n.state.get(p.ID())
 			if st.Compaction == nil || st.Compaction.State != proto.CompactionDone || st.IdleCompaction.Tokens != 90000 {
 				t.Fatalf("compaction result not recorded: %+v", st)
 			}
@@ -255,18 +259,21 @@ func TestIdleCompactionBeforeUnattendedDelivery(t *testing.T) {
 func TestIdleCompactionIneligibleDelivery(t *testing.T) {
 	for _, name := range []string{"recent user", "small context", "unknown context", "disabled", "user message", "already attempted", "active turn"} {
 		t.Run(name, func(t *testing.T) {
-			n, p, sink := idleCompactFixture(t)
+			tokens := map[string]int{"small context": 299999, "unknown context": 0}
+			n, p, sink := idleCompactFixture(t, func(v *procNow) {
+				if is, ok := tokens[name]; ok {
+					v.Context = is
+				}
+			})
 			policy := idleCompactPolicy
 			source := &proto.MessageSource{Kind: proto.SourceSupervision}
-			n.state.update(p.id, func(st *sessionState) bool {
+			n.state.update(p.ID(), func(st *sessionState) bool {
 				a := *st.IdleCompaction
 				switch name {
 				case "recent user":
 					a.Since = time.Now().Add(-29 * time.Minute)
-				case "small context":
-					p.context, a.Tokens = 299999, 299999
-				case "unknown context":
-					p.context, a.Tokens = 0, 0
+				case "small context", "unknown context":
+					a.Tokens = tokens[name]
 				case "disabled":
 					policy.Enabled = false
 					a.Policy = policy
@@ -275,7 +282,7 @@ func TestIdleCompactionIneligibleDelivery(t *testing.T) {
 				case "already attempted":
 					a.Attempted = true
 				case "active turn":
-					p.busy = true
+					p.HoldTurn()
 				}
 				st.IdleCompaction = &a
 				return true
@@ -317,17 +324,16 @@ func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 	idleCompactStream(n, p, `{"type":"result","subtype":"success","result":"Not enough messages to compact."}`)
 	idleCompactAwait(t, done)
 	idleCompactStream(n, p, `{"type":"result","subtype":"success"}`)
-	st, _ := n.state.get(p.id)
+	st, _ := n.state.get(p.ID())
 	raw, _ := json.Marshal(st)
 	var restored sessionState
 	if err := json.Unmarshal(raw, &restored); err != nil {
 		t.Fatal(err)
 	}
 	beforeRestart := sink.String()
-	n, p, sink = idleCompactFixture(t)
-	restored.Cwd = p.cwd
-	n.state.update(p.id, func(st *sessionState) bool { *st = restored; return true })
-	p.context = 0 // a resumed process has no current usage yet
+	n, p, sink = idleCompactFixture(t, func(v *procNow) { v.Context = 0 }) // a resumed process has no current usage yet
+	restored.Cwd = p.StartedWith().Cwd
+	n.state.update(p.ID(), func(st *sessionState) bool { *st = restored; return true })
 	if err := idleCompactCall(ctx, n, p, idleCompactPolicy, source); err != nil {
 		t.Fatal(err)
 	}
@@ -340,12 +346,12 @@ func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 	idleCompactStream(n, p,
 		`{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":80000,"cache_creation_input_tokens":9000}}}}`,
 		`{"type":"result","subtype":"success","modelUsage":{"test-model":{"inputTokens":9000000}}}`)
-	st, _ = n.state.get(p.id)
+	st, _ = n.state.get(p.ID())
 	if st.IdleCompaction.Tokens != 90000 || st.IdleCompaction.Attempted || time.Since(st.IdleCompaction.Since) > time.Minute {
 		t.Fatalf("small actual context did not rearm from now: %+v", st.IdleCompaction)
 	}
 	// Growing over the threshold again is not enough without another idle gap.
-	p.context = 300001
+	p.CompactedTo(300001)
 	if err := idleCompactCall(ctx, n, p, idleCompactPolicy, source); err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +359,7 @@ func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 		t.Fatal("context regrowth compacted before the new idle interval elapsed")
 	}
 	idleCompactStream(n, p, `{"type":"result","subtype":"success"}`)
-	n.state.update(p.id, func(st *sessionState) bool {
+	n.state.update(p.ID(), func(st *sessionState) bool {
 		a := *st.IdleCompaction
 		a.Since = time.Now().Add(-31 * time.Minute)
 		st.IdleCompaction = &a
@@ -368,7 +374,7 @@ func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 
 func TestIdleCompactionUserReceiptResetsBeforeSendLock(t *testing.T) {
 	n, p, _ := idleCompactFixture(t)
-	unlock := n.execution().Writes().Take(p.id)
+	unlock := n.execution().Writes().Take(p.ID())
 	defer func() {
 		if unlock != nil {
 			unlock()
@@ -380,7 +386,7 @@ func TestIdleCompactionUserReceiptResetsBeforeSendLock(t *testing.T) {
 	before := time.Now()
 	go func() { done <- idleCompactCall(ctx, n, p, idleCompactPolicy, nil) }()
 	waitFor(t, "user receipt while typing is locked", func() bool {
-		st, _ := n.state.get(p.id)
+		st, _ := n.state.get(p.ID())
 		return !st.IdleCompaction.Since.Before(before)
 	})
 	unlock()
@@ -426,15 +432,17 @@ func TestIdleCompactionCancelledDeliveryCanRetryWithoutRecompacting(t *testing.T
 func TestIdleCompactionLeavesOtherAgentsAndSideChatsAlone(t *testing.T) {
 	for _, name := range []string{"codex", "side chat", "older manager"} {
 		t.Run(name, func(t *testing.T) {
-			n, p, sink := idleCompactFixture(t)
+			n, p, sink := idleCompactFixture(t, func(s *procNow) {
+				if name == "codex" {
+					s.Agent = "codex"
+				}
+			})
 			ctx := context.WithValue(t.Context(), idleCompactionInputKey{}, idleCompactionInput{
 				At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceSupervision},
 			})
 			switch name {
-			case "codex":
-				p.agent = "codex"
 			case "side chat":
-				n.state.update(p.id, func(st *sessionState) bool { st.IsMain = false; return true })
+				n.state.update(p.ID(), func(st *sessionState) bool { st.IsMain = false; return true })
 			case "older manager":
 				ctx = t.Context()
 			}
@@ -454,7 +462,7 @@ func TestIdleCompactionTaskNoticeIsNotUserActivity(t *testing.T) {
 				text = prompts.ProtectUserMessage(text)
 			}
 			raw, _ := json.Marshal(map[string]any{
-				"session_id": p.id, "text": text, "is_main": true, "idle_compaction": idleCompactPolicy,
+				"session_id": p.ID(), "text": text, "is_main": true, "idle_compaction": idleCompactPolicy,
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -489,9 +497,9 @@ func TestIdleCompactionOlderInputCannotEraseNewerUserActivity(t *testing.T) {
 	current := idleCompactPolicy
 	current.IdleMinutes = 60
 	now := time.Now()
-	n.noteIdleCompactionInput(p.id, idleCompactionInput{At: now, Policy: &current})
-	n.noteIdleCompactionInput(p.id, old)
-	st, _ := n.state.get(p.id)
+	n.noteIdleCompactionInput(p.ID(), idleCompactionInput{At: now, Policy: &current})
+	n.noteIdleCompactionInput(p.ID(), old)
+	st, _ := n.state.get(p.ID())
 	if st.IdleCompaction.Policy != current || !st.IdleCompaction.Since.Equal(now) {
 		t.Fatalf("older background preparation overwrote the newer user receipt: %+v", st.IdleCompaction)
 	}
@@ -499,15 +507,15 @@ func TestIdleCompactionOlderInputCannotEraseNewerUserActivity(t *testing.T) {
 
 func TestIdleCompactionContextReductionRestartsClock(t *testing.T) {
 	n, p, _ := idleCompactFixture(t)
-	n.state.update(p.id, func(st *sessionState) bool {
+	n.state.update(p.ID(), func(st *sessionState) bool {
 		a := *st.IdleCompaction
 		a.Tokens, a.Attempted = 450000, true
 		st.IdleCompaction = &a
 		return true
 	})
 	before := time.Now()
-	n.recordIdleCompactionContext(p.id, 400000)
-	st, _ := n.state.get(p.id)
+	n.recordIdleCompactionContext(p.ID(), 400000)
+	st, _ := n.state.get(p.ID())
 	if st.IdleCompaction.Since.Before(before) || !st.IdleCompaction.Attempted {
 		t.Fatalf("a reduction should restart the clock but not rearm above the threshold: %+v", st.IdleCompaction)
 	}
@@ -517,12 +525,11 @@ func TestIdleCompactionContextReductionRestartsClock(t *testing.T) {
 // compaction with a delivered:"none" rpc refusal so the scheduler can retry (#32367). The decision and wait live in
 // compactbeforeinput and are covered there with fakes; this pins the root key wiring and refusal envelope.
 func TestExplicitCompactIfFullRouteRefusalDeliveredNone(t *testing.T) {
-	n, p, sink := idleCompactFixture(t)
-	p.declaredWindow, p.context = 200000, 190000
-	p.compacting = true
+	n, p, sink := idleCompactFixture(t, func(v *procNow) { v.DeclaredWindow = 200000; v.Context = 190000 })
+	p.CompactionAsked("", time.Now())
 	const marker = "route refusal marker 3c1e91"
 	params := map[string]any{
-		"session_id": p.id, "text": marker, "is_main": true,
+		"session_id": p.ID(), "text": marker, "is_main": true,
 		"compact_if_full": true, "client_msg_id": "ec-root-refusal-1", "origin_known": true,
 	}
 	_, err := n.handle(context.Background(), "assistant.send", mustJSON(params))
@@ -553,11 +560,9 @@ const (
 	explicitFullTokens = 190000 // 95% of the window: over proto.ContextNearlyFullShare (0.85)
 )
 
-func explicitFullFixture(t *testing.T) (*Node, *assistantProc, *idleCompactSink) {
+func explicitFullFixture(t *testing.T) (*Node, *nodeassistant.Process, *idleCompactSink) {
 	t.Helper()
-	n, p, sink := idleCompactFixture(t)
-	p.declaredWindow = explicitFullWindow
-	p.context = explicitFullTokens
+	n, p, sink := idleCompactFixture(t, func(v *procNow) { v.DeclaredWindow = explicitFullWindow; v.Context = explicitFullTokens })
 	return n, p, sink
 }
 
@@ -596,7 +601,7 @@ func TestExplicitCompactIfFullCompactsBeforeAssistantSend(t *testing.T) {
 	const marker = "explicit follow-up marker 7f3a91"
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	done := callExplicitAsync(ctx, n, "assistant.send", explicitCompactParams(p.id, marker, "ec-ok-assistant-1"))
+	done := callExplicitAsync(ctx, n, "assistant.send", explicitCompactParams(p.ID(), marker, "ec-ok-assistant-1"))
 	select {
 	case <-sink.compact:
 	case <-time.After(3 * time.Second):
@@ -627,11 +632,11 @@ func TestExplicitCompactIfFullCompactsBeforeAssistantSend(t *testing.T) {
 // (agent_send, PR-event route, wait wake) cannot retry a busy refusal, so rejecting here dropped their message.
 func TestExplicitCompactIfFullBusyTurnFallsBackToDelivery(t *testing.T) {
 	n, p, sink := explicitFullFixture(t)
-	p.busy = true
+	p.HoldTurn()
 	const marker = "busy marker 5d3b"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	_, err := n.handle(ctx, "assistant.send", mustJSON(explicitCompactParams(p.id, marker, "ec-busy-turn-1")))
+	_, err := n.handle(ctx, "assistant.send", mustJSON(explicitCompactParams(p.ID(), marker, "ec-busy-turn-1")))
 	if err != nil {
 		t.Fatalf("a busy turn must still accept the message through the ordinary path, got %v", err)
 	}
@@ -648,11 +653,11 @@ func TestExplicitCompactIfFullBusyTurnFallsBackToDelivery(t *testing.T) {
 // used to return conversation_busy with written=false. It must instead confirm delivery or queueing, never reject.
 func TestExplicitCompactIfFullSessionSendBusyDeliversOrQueues(t *testing.T) {
 	n, p, sink := explicitFullFixture(t)
-	p.busy = true // a turn is active; this is the foregroundBusy signal the old refusal keyed on
+	p.HoldTurn() // a turn is active; this is the foregroundBusy signal the old refusal keyed on
 	const marker = "session busy marker 6e4c"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	res, err := n.handle(ctx, "session.send", mustJSON(explicitCompactParams(p.id, marker, "ec-session-busy-1")))
+	res, err := n.handle(ctx, "session.send", mustJSON(explicitCompactParams(p.ID(), marker, "ec-session-busy-1")))
 	if err != nil {
 		t.Fatalf("session.send on a busy turn must not be rejected: %v", err)
 	}

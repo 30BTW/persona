@@ -7,14 +7,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 // A background task's notification starts a turn of its own; its result must not leave the conversation marked
 // finished while claude goes on with the message queued behind it.
 func TestAssistantBusyAcrossQueuedTurns(t *testing.T) {
 	n := assistantNode(t)
-	p := &assistantProc{id: "11111111-2222-3333-4444-555555555555", busy: true}
-	busy := func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.busy }
+	p := testProcAt(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
+	busy := p.Turning
 	stream := func(lines ...string) { n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n")) }
 
 	stream(`{"type":"stream_event","event":{"type":"message_start"}}`, `{"type":"result","subtype":"success"}`)
@@ -35,30 +38,24 @@ func TestAssistantBusyAcrossQueuedTurns(t *testing.T) {
 // still busy until result (the result then settles the queued turn).
 func TestAssistantFinalMessageIsNotAnInterjectionGap(t *testing.T) {
 	n := assistantNode(t)
-	p := &assistantProc{id: "11111111-2222-3333-4444-555555555555", agent: "claude", busy: true}
+	p := testProcAt(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555", Agent: "claude"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	stream := func(lines ...string) { n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n")) }
 	stream(`{"type":"stream_event","event":{"type":"message_start"}}`)
 	stream(`{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}`)
-	p.mu.Lock()
-	busy, final := p.busy, p.finalMessage
-	p.mu.Unlock()
+	busy, final := nowOf(p).Busy, nowOf(p).FinalMessage
 	if !busy || !final {
 		t.Fatalf("after end_turn: busy=%v final=%v, want true/true", busy, final)
 	}
-	if p.midTurn() {
+	if p.MidTurn() {
 		t.Fatal("a message after the final message is not an interjection")
 	}
 	stream(`{"type":"stream_event","event":{"type":"message_stop"}}`)
-	p.mu.Lock()
-	busy = p.busy
-	p.mu.Unlock()
+	busy = nowOf(p).Busy
 	if !busy {
 		t.Fatal("message_stop must not finish the process before result")
 	}
 	stream(`{"type":"result","subtype":"success"}`)
-	p.mu.Lock()
-	busy, final = p.busy, p.finalMessage
-	p.mu.Unlock()
+	busy, final = nowOf(p).Busy, nowOf(p).FinalMessage
 	if busy || final {
 		t.Fatalf("result: busy=%v final=%v, want false/false", busy, final)
 	}
@@ -72,7 +69,7 @@ func TestAssistantIgnoresSubagentStreamEvents(t *testing.T) {
 	all, pw := hubPushes(n)
 	t.Cleanup(func() { pw.Close() })
 	const id = "11111111-2222-3333-4444-555555555555"
-	p := &assistantProc{id: id}
+	p := testProc(agentexec.ProcessStart{ID: id})
 	main := func(e string) string { return `{"type":"stream_event","event":` + e + `,"parent_tool_use_id":null}` }
 	sub := func(e string) string {
 		return `{"type":"stream_event","event":` + e + `,"parent_tool_use_id":"toolu_sub"}`
@@ -84,17 +81,16 @@ func TestAssistantIgnoresSubagentStreamEvents(t *testing.T) {
 		main(`{"type":"message_start","message":{"usage":{"input_tokens":5}}}`),
 		main(delta("Looking into it")),
 	}, "\n")+"\n"))
-	p.mu.Lock()
-	p.turnError, p.lastDelta = "rate limited", time.Time{}
-	p.mu.Unlock()
-	n.readAssistant(p, strings.NewReader(strings.Join([]string{
-		sub(`{"type":"message_start","message":{"usage":{"input_tokens":90000}}}`),
-		sub(delta("SUBAGENT WORDS")),
-		sub(`{"type":"message_stop"}`),
-	}, "\n")+"\n"))
-	p.mu.Lock()
-	partial, turnError, context := p.partial.String(), p.turnError, p.context
-	p.mu.Unlock()
+	failed := testProc(agentexec.ProcessStart{ID: "22222222-2222-3333-4444-555555555555"})
+	failed.ResultRead(agentexec.TurnResult{Failure: agentexec.TurnFailure{Text: "rate limited"}}, nil, nil)
+	for _, q := range []*nodeassistant.Process{p, failed} {
+		n.readAssistant(q, strings.NewReader(strings.Join([]string{
+			sub(`{"type":"message_start","message":{"usage":{"input_tokens":90000}}}`),
+			sub(delta("SUBAGENT WORDS")),
+			sub(`{"type":"message_stop"}`),
+		}, "\n")+"\n"))
+	}
+	partial, turnError, context := nowOf(p).Partial, failed.LastState().TurnErr.Text, nowOf(p).Context
 	if partial != "Looking into it" {
 		t.Errorf("the conversation's live text is %q", partial)
 	}

@@ -9,32 +9,26 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
-
-// CodexStderrProc is the stderr-tail surface a Codex assistant process exposes.
-type CodexStderrProc interface {
-	CloseStderrDone()
-	SetStderrTail([]string)
-	TailLimit() int
-	StripANSI(string) string
-	RedactSecrets(string) string
-}
 
 // WatchCodexStderr keeps the last sanitized lines an app-server printed on
 // stderr (what a failed start said) and logs its ERROR lines, until stderr
 // ends. It closes the process's stderr-done channel on return.
-func WatchCodexStderr(d CodexStderrProc, logger *log.Logger, agent, key string, stderr io.Reader) {
-	defer d.CloseStderrDone()
+func (p *Process) WatchCodexStderr(logger *log.Logger, agent, key string, stderr io.Reader) {
+	if p.stderrDone != nil {
+		defer close(p.stderrDone)
+	}
 	var tail []string
 	light.LogLines(stderr, func(l string) {
 		if strings.Contains(l, "ERROR") && !strings.Contains(l, "unrecognized configuration") {
-			logger.Printf("assistant %s %s: %s", agent, key, d.RedactSecrets(l))
+			logger.Printf("assistant %s %s: %s", agent, key, nodekit.RedactSecrets(l))
 		}
-		if clean := strings.TrimSpace(d.StripANSI(l)); clean != "" {
-			if tail = append(tail, clean); len(tail) > d.TailLimit() {
+		if clean := strings.TrimSpace(stripANSI(l)); clean != "" {
+			if tail = append(tail, clean); len(tail) > assistantStderrTail {
 				tail = tail[1:]
 			}
-			d.SetStderrTail(append([]string(nil), tail...))
+			p.keepStderr(tail)
 		}
 	})
 }

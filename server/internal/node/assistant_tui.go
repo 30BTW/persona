@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -39,12 +40,6 @@ import (
 const (
 	tuiReadySubtype    = "persona_tui_ready"
 	tuiFallbackSubtype = "persona_tui_fallback"
-)
-
-// Execution modes an assistant execution report names for a native Claude process.
-const (
-	executionModeInteractive = "interactive"
-	executionModePrint       = "print"
 )
 
 // tuiSpec is what a bridge runs: the conversation, where its transcript may be, and its two commands.
@@ -127,48 +122,25 @@ func (n *Node) tuiStartModes(id, mode string, execution modelExecution) (string,
 
 // tuiFellBack records that p's bridge runs claude -p because its interactive Claude Code did not start: in the log, in
 // p's execution report, and for the next starts (tuiCooldown).
-func (n *Node) tuiFellBack(p *assistantProc, reason string) {
+func (n *Node) tuiFellBack(p *nodeassistant.Process, reason string) {
 	if reason == "" {
 		reason = "interactive Claude Code did not start"
 	}
-	p.mu.Lock()
-	p.tuiNote = reason
-	p.mu.Unlock()
+	p.PrintsBecause(reason)
 	tuiCooldown.Hold(reason, time.Now().Add(tuiRetryAfter))
 	n.logger.Printf("assistant %s: interactive Claude Code did not start (%s): running claude -p instead; interactive starts are tried again after %s",
-		short(p.id), reason, tuiRetryAfter)
+		short(p.ID()), reason, tuiRetryAfter)
 	n.notifySessionsSoon()
 }
 
 // tuiEffortStale: p is interactive Claude Code started at another effort than the conversation's now, so the next
 // idle message resumes it in a new process (an interactive one takes no apply_flag_settings).
-func (n *Node) tuiEffortStale(p *assistantProc, execution modelExecution) bool {
-	p.mu.Lock()
-	tui := p.agent == "claude" && p.tui && p.tuiNote == ""
-	p.mu.Unlock()
-	if !tui {
+func (n *Node) tuiEffortStale(p *nodeassistant.Process, execution modelExecution) bool {
+	if p.StartedWith().Agent != "claude" || !p.Interactive() {
 		return false
 	}
-	_, effort := n.tuiStartModes(p.id, "", execution)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.effortNeedsRestartLocked(effort)
-}
-
-// executionMode is how p runs for its execution report: "" when interactive was not asked for (or for Codex),
-// "interactive", or "print" with why.
-func (p *assistantProc) executionMode() (mode, note string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	switch {
-	case p.agent != "claude" || !p.model.Interactive && !p.tui:
-		return "", ""
-	case p.tui && p.tuiNote == "":
-		return executionModeInteractive, ""
-	case p.tuiNote != "":
-		return executionModePrint, p.tuiNote
-	}
-	return executionModePrint, "this conversation runs in print mode (a guest, a supervision round or plan mode)"
+	_, effort := n.tuiStartModes(p.ID(), "", execution)
+	return p.EffortNeedsRestart(effort)
 }
 
 // tuiFallbackLine says line is the bridge's fallback notice ({"reason":…,"subtype":"persona_tui_fallback",…}).
@@ -186,12 +158,12 @@ func (st sessionState) tuiInputManaged() bool {
 	return st.TaskID != "" || st.TaskExecution || st.Origin == "task" || st.SupervisionRole == assistantwire.SupervisionRoleBackground
 }
 
-func (n *Node) tuiOwnerInput(ctx context.Context, p *assistantProc, text string) string {
+func (n *Node) tuiOwnerInput(ctx context.Context, p *nodeassistant.Process, text string) string {
 	id, _ := ctx.Value(tuiOwnerInputKey{}).(string)
-	if id == "" || p.round || p.guest || p.visitor || p.origin == originInbox || strings.HasPrefix(strings.TrimSpace(text), "/") {
+	if id == "" || p.StartedWith().Round || p.StartedWith().Guest || p.StartedWith().Visitor || p.Origin() == originInbox || strings.HasPrefix(strings.TrimSpace(text), "/") {
 		return ""
 	}
-	st, _ := n.state.get(p.id)
+	st, _ := n.state.get(p.ID())
 	if st.tuiInputManaged() {
 		return ""
 	}
@@ -211,15 +183,15 @@ func (n *Node) stopTUIInputs(id string) error {
 
 // passTUIInputs: the owner's message goes into a process that tracks none (print mode, a round, Codex). What waited
 // before it is not replayed after it.
-func (n *Node) passTUIInputs(ctx context.Context, p *assistantProc) {
-	path := n.tuiInputPath(p.id)
-	if ctx.Value(tuiOwnerInputKey{}) == nil || p.inputJournal != "" || !tuisubmit.HasInputs(path) {
+func (n *Node) passTUIInputs(ctx context.Context, p *nodeassistant.Process) {
+	path := n.tuiInputPath(p.ID())
+	if ctx.Value(tuiOwnerInputKey{}) == nil || p.StartedWith().InputJournal != "" || !tuisubmit.HasInputs(path) {
 		return
 	}
 	if err := tuisubmit.PassInputs(path, time.Now()); err != nil {
-		n.logf("assistant %s: could not settle pending messages: %v", short(p.id), err)
+		n.logf("assistant %s: could not settle pending messages: %v", short(p.ID()), err)
 	}
-	go n.settleTUIInputs(nodekit.StartContext(n.firstPromptParent), p.id)
+	go n.settleTUIInputs(nodekit.StartContext(n.firstPromptParent), p.ID())
 }
 
 // settleTUIInputs reports what became of a session's messages and says whether any waits for a new process.
@@ -289,11 +261,8 @@ func (n *Node) recoverTUIInputs(ctx context.Context, id string) {
 		n.logf("assistant %s: could not restart Claude Code for pending input: %v", short(id), err)
 		return
 	}
-	if p := n.localSessionProc(id); p != nil && p.inputJournal == "" {
-		p.mu.Lock()
-		round := p.round
-		p.mu.Unlock()
-		if !round { // a print-mode process replays nothing, and no later one may after it
+	if p := n.localSessionProc(id); p != nil && p.StartedWith().InputJournal == "" {
+		if !p.StartedWith().Round { // a print-mode process replays nothing, and no later one may after it
 			n.passTUIInputs(context.WithValue(ctx, tuiOwnerInputKey{}, ""), p)
 		}
 	}
@@ -322,7 +291,7 @@ func (n *Node) noteTUIInputReport(session string, unconfirmed bool, err error) {
 	}
 }
 
-func (n *Node) warnTUIInputRecovery(session string, p *assistantProc) {
+func (n *Node) warnTUIInputRecovery(session string, p *nodeassistant.Process) {
 	n.rememberAssistantExitError(session, i18n.T(i18n.Default, "hub-send.model_input_recovery_unavailable"), "delivery_unknown", p)
 	n.notifySessionsSoon()
 }

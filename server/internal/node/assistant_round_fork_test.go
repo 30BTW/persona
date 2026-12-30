@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 // When a background supervision round's Claude process forks a new session_id, the node maps the forked branch back to
@@ -92,11 +93,7 @@ func TestRoundForkInheritsAssistantIdentityAndStaysHidden(t *testing.T) {
 		ask := mcpRelay(t, n2, hub2)
 		n2.noteRoundFork(forkID, roundConversation)
 		n2.mu.Lock()
-		n2.processes.Register(roundConversation, "", &assistantProc{
-			id:     roundConversation,
-			cmd:    &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}},
-			exited: make(chan struct{}),
-		})
+		n2.processes.Register(roundConversation, "", testProc(agentexec.ProcessStart{ID: roundConversation, Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}))
 		n2.mu.Unlock()
 		reqTools := mcpTools(true, forkID)
 		reqTools["tool_set"] = roundToolSet

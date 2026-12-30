@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -494,9 +495,7 @@ done
 	if p == nil {
 		t.Fatal("missing process after follow-up turn")
 	}
-	p.mu.Lock()
-	turnErr, replyModel := p.turnError, p.replyModel
-	p.mu.Unlock()
+	turnErr, replyModel := p.LastState().TurnErr.Text, nowOf(p).ReplyModel
 	if turnErr != "" || replyModel != "primary-model" {
 		t.Fatalf("cross-engine resume did not recover cleanly: turnErr=%q replyModel=%q", turnErr, replyModel)
 	}
@@ -587,9 +586,7 @@ done
 			if p == nil {
 				t.Fatal("missing process after turn 2")
 			}
-			p.mu.Lock()
-			turnErr, replyModel := p.turnError, p.replyModel
-			p.mu.Unlock()
+			turnErr, replyModel := p.LastState().TurnErr.Text, nowOf(p).ReplyModel
 			if turnErr != "" || replyModel != "default-model" {
 				t.Fatalf("turn 2 did not recover on launcher default: turnErr=%q replyModel=%q", turnErr, replyModel)
 			}
@@ -600,15 +597,14 @@ done
 func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 	t.Run("persisted codex model cleared on model_not_found", func(t *testing.T) {
 		n := codexTestNode(t)
-		p, c, _ := newFakeCodex(t, n, t.TempDir())
-		p.id, c.threadID = testThread, testThread
-		p.launcher = "codex"
-		p.model = modelExecution{Model: "stale-codex", PersistedModel: true}
-		p.busy = true
+		p, c, _ := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread }, func(v *procNow) {
+			v.Launcher = "codex"
+			v.Model, v.Busy = modelExecution{Model: "stale-codex", PersistedModel: true}, true
+		})
 		n.processes.Register(testThread, "", p)
 		n.state.put(testThread, sessionState{
 			Launcher:         "codex",
-			Cwd:              p.cwd,
+			Cwd:              p.StartedWith().Cwd,
 			Model:            "stale-codex",
 			ModelFingerprint: "fp-old",
 		})
@@ -624,7 +620,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.notification("turn/completed", params)
+		n.codexNotified(c, "turn/completed", params)
 
 		st, _ := n.state.get(testThread)
 		if st.Model != "" || st.ModelFingerprint != "launcher-default" {
@@ -637,15 +633,13 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 
 	t.Run("explicit codex model pick is not cleared on model_not_found", func(t *testing.T) {
 		n := codexTestNode(t)
-		p, c, _ := newFakeCodex(t, n, t.TempDir())
-		p.id, c.threadID = testThread, testThread
-		p.launcher = "codex"
-		p.model = modelExecution{Model: "explicit-codex", Fingerprint: "fp-pick", PersistedModel: false, FromRecovery: false}
-		p.busy = true
+		p, c, _ := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread }, func(s *procNow) { s.Launcher = "codex" }, func(v *procNow) {
+			v.Model, v.Busy = modelExecution{Model: "explicit-codex", Fingerprint: "fp-pick", PersistedModel: false, FromRecovery: false}, true
+		})
 		n.processes.Register(testThread, "", p)
 		n.state.put(testThread, sessionState{
 			Launcher:         "codex",
-			Cwd:              p.cwd,
+			Cwd:              p.StartedWith().Cwd,
 			Model:            "explicit-codex",
 			ModelFingerprint: "fp-pick",
 		})
@@ -661,7 +655,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.notification("turn/completed", params)
+		n.codexNotified(c, "turn/completed", params)
 
 		st, _ := n.state.get(testThread)
 		if st.Model != "explicit-codex" {
@@ -756,12 +750,7 @@ done
 				Model:            "kept-model",
 				ModelFingerprint: "fp-kept",
 			})
-			p := &assistantProc{
-				id:       id,
-				agent:    "claude",
-				launcher: "claude",
-				model:    modelExecution{Model: "kept-model", PersistedModel: true},
-			}
+			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "kept-model", PersistedModel: true})
 			n.handleModelRouteFailure(p, errText)
 			if st, _ := n.state.get(id); st.Model != "kept-model" {
 				t.Fatalf("%q unexpectedly cleared persisted model: %+v", errText, st)
@@ -863,9 +852,7 @@ done
 				if p == nil {
 					t.Fatal("missing process after same-engine resume")
 				}
-				p.mu.Lock()
-				gotExec := p.model
-				p.mu.Unlock()
+				gotExec := nowOf(p).Model
 				if gotExec.Model != "primary-model" || gotExec.Effort != "high" || !gotExec.UseEffort || gotExec.Fingerprint != "fp-primary" {
 					t.Fatalf("unexpected process execution after same-engine resume: %+v", gotExec)
 				}
@@ -992,12 +979,7 @@ done
 				Tried:          []string{"fallback-model", "primary-model"},
 			},
 		})
-		p := &assistantProc{
-			id:       id,
-			agent:    "claude",
-			launcher: "claude",
-			model:    modelExecution{Model: "primary-model", PersistedModel: false, FromRecovery: false},
-		}
+		p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model", PersistedModel: false, FromRecovery: false})
 		n.handleModelRouteFailure(p, "API Error: 404 model_not_found: primary-model")
 		if st, _ := n.state.get(id); st.Model != "primary-model" {
 			t.Fatalf("explicit pick matching r.From == r.To was unexpectedly cleared: %+v", st)

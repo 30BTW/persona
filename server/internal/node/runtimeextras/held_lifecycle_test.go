@@ -292,7 +292,7 @@ func TestEveryHeldMessageEndsOnce(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, newer message %v", tc.name, asked), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					w := &heldWorld{t: t, try: tc.try, keep: tc.keep, lost: tc.lost, slow: tc.slow, begun: time.Now(), inFile: map[assistantwire.RewindHeldID]bool{}, kept: map[assistantwire.RewindHeldID]string{}, tries: map[string]int{}, dying: make(chan struct{})}
-					w.store, _ = json.Marshal([]assistantwire.RewindHeld{{Text: A}, runtimeextras.HeldTurnInput(assistantwire.RewindHeld{ClientMsgID: "m2"}).Hold(B, nil, false, ""), {Text: C, Supervision: true}})
+					w.store, _ = json.Marshal([]assistantwire.RewindHeld{{Text: A}, runtimeextras.Hold(runtimeextras.HeldTurnInput(assistantwire.RewindHeld{ClientMsgID: "m2"}), B, nil, false, ""), {Text: C, Supervision: true}})
 					w.live()
 					stop := time.After(40 * time.Minute)
 					over, sent := false, time.Duration(0)

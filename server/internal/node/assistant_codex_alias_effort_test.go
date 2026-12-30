@@ -6,11 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,17 +30,14 @@ func TestCodexAssistantAliasDeliversNativeEffort(t *testing.T) {
 			probedLaunchers(t, map[string]string{"cx_test": "codex"})
 			withFakeHub(t, n)
 			cwd := t.TempDir()
-			p, c, f := newFakeCodex(t, n, cwd)
+			execution := modelExecution{Effort: tc.configured, UseEffort: true, Fingerprint: "configured-effort"}
+			p, c, f := newFakeCodex(t, n, cwd, startedToRun(n, execution))
 			f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}, "model": "example"}
 			f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
-			if err := c.start(context.Background(), "", cwd, false); err != nil {
+			if err := n.openAssistantCodex(context.Background(), c, "", cwd, false); err != nil {
 				t.Fatal(err)
 			}
-			execution := modelExecution{Effort: tc.configured, UseEffort: true, Fingerprint: "configured-effort"}
-			p.model = execution
-			p.cmd = &exec.Cmd{}
-			p.fingerprint = n.executionFingerprint("cx_test", p.model)
-			n.spare = p
+			n.processes.KeepSpare(p)
 			id, err := n.assistantSend(context.Background(), "", cwd, "cx_test", "hello", nil, proto.ModeBypass, tc.explicit,
 				execution)
 			if err != nil || id != testThread {
@@ -64,9 +61,7 @@ func TestCodexAssistantAliasDeliversNativeEffort(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFor(t, "first turn completed", func() bool {
-				p.mu.Lock()
-				defer p.mu.Unlock()
-				return !p.busy && c.turn() == ""
+				return !p.Turning() && c.Turn() == ""
 			})
 			// A follow-up inherits both the custom launcher and effort from the saved conversation.
 			if id, err := n.assistantSend(context.Background(), testThread, cwd, "", "Continue", nil, "", ""); err != nil || id != testThread {
@@ -119,12 +114,12 @@ func TestCodexAssistantAliasColdSpawnAndWarmAcceptUltra(t *testing.T) {
 			withFakeHub(t, n)
 			cwd := t.TempDir()
 			execution := modelExecution{Effort: "ultra", UseEffort: true, Fingerprint: "configured-effort"}
-			var p *assistantProc
+			var p *nodeassistant.Process
 			var err error
 			if warm {
 				err = n.assistantWarm(cwd, "cx_test", execution)
 				n.mu.Lock()
-				p = n.spare
+				p = n.processes.Spare()
 				n.mu.Unlock()
 			} else {
 				p, err = n.spawnCodexWithMode("", cwd, "cx_test", false, false, proto.ModeBypass, execution)
@@ -132,9 +127,9 @@ func TestCodexAssistantAliasColdSpawnAndWarmAcceptUltra(t *testing.T) {
 			if err != nil || p == nil {
 				t.Fatalf("spawn: %v, process %v", err, p != nil)
 			}
-			t.Cleanup(p.stop)
-			if p.agent != "codex" || p.model.Effort != "ultra" || p.id != testThread {
-				t.Fatalf("native process: agent=%q effort=%q id=%q", p.agent, p.model.Effort, p.id)
+			t.Cleanup(p.Stop)
+			if p.StartedWith().Agent != "codex" || nowOf(p).Model.Effort != "ultra" || p.ID() != testThread {
+				t.Fatalf("native process: agent=%q effort=%q id=%q", p.StartedWith().Agent, nowOf(p).Model.Effort, p.ID())
 			}
 		})
 	}
@@ -162,17 +157,14 @@ func TestCodexAssistantSetModesAcceptsMinimalAndUltra(t *testing.T) {
 	if err := os.MkdirAll(cwd, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	p, c, f := newFakeCodex(t, n, cwd)
+	execution := modelExecution{Effort: "high", UseEffort: true, Fingerprint: "configured-effort"}
+	p, c, f := newFakeCodex(t, n, cwd, startedToRun(n, execution))
 	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}, "model": "example"}
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
-	if err := c.start(context.Background(), "", cwd, false); err != nil {
+	if err := n.openAssistantCodex(context.Background(), c, "", cwd, false); err != nil {
 		t.Fatal(err)
 	}
-	execution := modelExecution{Effort: "high", UseEffort: true, Fingerprint: "configured-effort"}
-	p.model = execution
-	p.cmd = &exec.Cmd{}
-	p.fingerprint = n.executionFingerprint("cx_test", p.model)
-	n.spare = p
+	n.processes.KeepSpare(p)
 	id, err := n.assistantSend(context.Background(), "", cwd, "cx_test", "hello", nil, proto.ModeBypass, "high", execution)
 	if err != nil || id != testThread {
 		t.Fatalf("start: id %q err %v", id, err)
@@ -185,9 +177,7 @@ func TestCodexAssistantSetModesAcceptsMinimalAndUltra(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitFor(t, turnID+" completed", func() bool {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return !p.busy && c.turn() == ""
+			return !p.Turning() && c.Turn() == ""
 		})
 	}
 	finishTurn("turn-1")

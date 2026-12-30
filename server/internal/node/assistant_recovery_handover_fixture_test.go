@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -71,10 +72,11 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 			a, b := assistantNode(t), assistantNode(t)
 			a.keeperState, b.keeperState = k, k
 			const id = "11111111-2222-3333-4444-555555555555"
-			p := keptProc(t, a, id, "claude")
+			p := keptProc(t, a, id, "claude", func(s *procNow) { s.Launcher = "claude" }, func(v *procNow) {
+				v.Model, v.Busy, v.ReplyModel = modelExecution{Model: "primary-model"}, true, "primary-model"
+			})
 			stubHandoverRecovery(t, a, b)
-			p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
-			p.replyModel, p.repliedAt = "primary-model", time.Now()
+			p.MessageStarted(0, "primary-model", true)
 			a.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {retried: map[string]bool{"primary-model": true}, used: map[string]bool{"primary-model": true}, proc: p}})
 			assistantRecoveryModels = func(context.Context, *Node, string) (proto.LauncherModels, error) {
 				if name == "catalog unavailable" {
@@ -82,7 +84,7 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 				}
 				return proto.LauncherModels{}, nil
 			}
-			assistantRecoverySend = func(context.Context, *Node, *assistantProc, string, string, modelExecution) error {
+			assistantRecoverySend = func(context.Context, *Node, *nodeassistant.Process, string, string, modelExecution) error {
 				t.Error("a carried failure without a fallback attempted a recovery send")
 				return nil
 			}
@@ -99,13 +101,11 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 			b.mu.Lock()
 			recovery, current := b.recoveryReg().Lookup(id), b.processes.Session(id)
 			b.mu.Unlock()
-			p.mu.Lock()
-			busy := p.busy
-			p.mu.Unlock()
+			busy := nowOf(p).Busy
 			if recovery != nil || busy {
 				t.Fatal("an undeliverable carried failure left the conversation recovering")
 			}
-			if current != p || !p.alive() {
+			if current != p || !p.Alive() {
 				t.Fatal("fallback discovery failure replaced or stopped the handed-over process")
 			}
 		})
@@ -118,12 +118,14 @@ func TestAssistantRecoveryCrossGenerationRace(t *testing.T) {
 	a, b := assistantNode(t), assistantNode(t)
 	a.keeperState, b.keeperState = k, k
 	id := "11111111-2222-3333-4444-555555555555"
-	p := keptProc(t, a, id, "claude")
-	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
+	p := keptProc(t, a, id, "claude", func(v *procNow) {
+		v.Launcher = "claude"
+		v.Model, v.Busy = modelExecution{Model: "primary-model"}, true
+	})
 	failure := recoveryChoiceFailure(p)
 	release := make(chan struct{})
 	stubHandoverRecovery(t, a, b)
-	assistantRecoverySend = func(context.Context, *Node, *assistantProc, string, string, modelExecution) error {
+	assistantRecoverySend = func(context.Context, *Node, *nodeassistant.Process, string, string, modelExecution) error {
 		<-release
 		return nil
 	}
@@ -163,11 +165,13 @@ func TestAssistantRecoveryForwardsGapFailureAfterAdoptionOwnerChange(t *testing.
 	a, b := assistantNode(t), assistantNode(t)
 	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
-	p := keptProc(t, a, id, "claude")
-	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
+	p := keptProc(t, a, id, "claude", func(v *procNow) {
+		v.Launcher = "claude"
+		v.Model, v.Busy = modelExecution{Model: "primary-model"}, true
+	})
 	stubHandoverRecovery(t, a, b)
 	owner := make(chan *Node, 1)
-	assistantRecoverySend = func(_ context.Context, n *Node, _ *assistantProc, _, _ string, _ modelExecution) error {
+	assistantRecoverySend = func(_ context.Context, n *Node, _ *nodeassistant.Process, _, _ string, _ modelExecution) error {
 		owner <- n
 		return errors.New("synthetic") // exhausts the chain: finish clears busy and the row
 	}
@@ -187,9 +191,7 @@ func TestAssistantRecoveryForwardsGapFailureAfterAdoptionOwnerChange(t *testing.
 		b.mu.Lock()
 		gone := b.recoveryReg().Lookup(id) == nil
 		b.mu.Unlock()
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return gone && !p.busy
+		return gone && !p.Turning()
 	})
 }
 
@@ -197,12 +199,12 @@ func TestAssistantRecoveryForwardsGapFailureAfterAdoptionOwnerChange(t *testing.
 // session recovering and rejects restore/rewind; a replacement's newer row survives a late forget.
 func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 	const id = "22222222-3333-4444-5555-666666666666"
-	env := func(pid int) (*assistantKeeper, *Node, *Node, *assistantProc) {
+	env := func(pid int) (*assistantKeeper, *Node, *Node, *nodeassistant.Process) {
 		k := newAssistantKeeper()
 		a, b := assistantNode(t), assistantNode(t)
 		a.keeperState, b.keeperState = k, k
 		p := fakeAssistantProc(id, pid, "", false, false)
-		p.busy = true
+		p.HoldTurn()
 		a.processes.Register(id, "", p)
 		k.recovery.Set(id, &assistantTurnRecovery{proc: p})
 		a.handOverAssistants()
@@ -217,7 +219,7 @@ func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 	})
 	t.Run("adopt cannot install an exited process", func(t *testing.T) {
 		k, _, b, _ := env(5102)
-		assistantAdoptBeforeInstallGate = func(q *assistantProc) { q.reaped.Store(true); close(q.exited) }
+		assistantAdoptBeforeInstallGate = func(q *nodeassistant.Process) { q.WaitedFor(); alreadyEnded(q) }
 		t.Cleanup(func() { assistantAdoptBeforeInstallGate = nil })
 		if kept := k.adopt(b); len(kept) != 0 {
 			t.Fatalf("an exited process was adopted: %d", len(kept))
@@ -228,7 +230,7 @@ func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 	})
 	t.Run("adopt skips a process reaped before the loop", func(t *testing.T) {
 		k, _, b, p := env(5105)
-		p.reaped.Store(true)
+		p.WaitedFor()
 		if kept := k.adopt(b); len(kept) != 0 {
 			t.Fatalf("a reaped process was adopted: %d", len(kept))
 		}

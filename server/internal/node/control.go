@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -77,7 +78,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		return nil, err
 	}
 	if proto.IsExternalLauncher(launcher) {
-		return nil, externalRefusal(ctx, "adapter_purpose_unsupported")
+		return nil, nodeassistant.ExternalRefusal(ctx, "adapter_purpose_unsupported")
 	}
 	// A start named to a failed start's kept tab holds it from here, sync and async alike: newTab uses it, else it is
 	// kept again when the start returns (startremedy.go).
@@ -956,7 +957,7 @@ func stalledScreen(shown string) string {
 // agentType is the agent the start dispatches (start's kind: an explicit agent_type wins); empty: the launcher's own.
 func (n *Node) checkStart(cwd, launcher, resume, mode, effort, agentType string) (string, string, error) {
 	if proto.IsExternalLauncher(launcher) {
-		return "", "", externalRefusal(context.Background(), "adapter_purpose_unsupported")
+		return "", "", nodeassistant.ExternalRefusal(context.Background(), "adapter_purpose_unsupported")
 	}
 	if launcher == "" {
 		launcher = "claude"

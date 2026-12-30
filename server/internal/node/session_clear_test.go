@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -138,7 +140,7 @@ func TestSessionClearCodexCanBeRenamed(t *testing.T) {
 		}
 		entry, _ := json.Marshal(map[string]any{"id": params["threadId"], "thread_name": params["name"]})
 		if err := os.WriteFile(index, append(append([]byte(oldNames), entry...), '\n'), 0o600); err != nil {
-			return &codexError{Code: -32603, Message: err.Error()}, true
+			return &nodekit.CodexError{Code: -32603, Message: err.Error()}, true
 		}
 		return map[string]any{}, true
 	}
@@ -337,7 +339,7 @@ func TestSessionClearRollback(t *testing.T) {
 
 func TestSessionClearAssistantRefused(t *testing.T) {
 	n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-	n.processes.Register(sidA, "", &assistantProc{})
+	n.processes.Register(sidA, "", testProc(agentexec.ProcessStart{}))
 	_, err := n.handle(t.Context(), nodeproto.MethodSessionClear, json.RawMessage(`{"session_id":"`+sidA+`"}`))
 	if refusalCode(err) != proto.CodeClearUnsupported || len(drove(f)) != 0 {
 		t.Fatalf("clear Assistant = %v, inputs %v", err, drove(f))

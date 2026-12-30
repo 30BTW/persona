@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -108,7 +109,7 @@ func TestAssistantBypassCommandGate(t *testing.T) {
 			n.mu.Lock()
 			n.setPolicy(cfg, time.Now().Add(time.Hour))
 			if tc.assistant {
-				n.processes.Register(sid, "", &assistantProc{id: sid, agent: "claude", exited: make(chan struct{})})
+				n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 			}
 			n.mu.Unlock()
 			n.persistModes(sid, tc.mode, "")
@@ -235,7 +236,7 @@ func TestAssistantBypassGateReportsPermissionMode(t *testing.T) {
 	n.state = newState()
 	const sid = "11111111-1111-4111-8111-111111111111"
 	n.mu.Lock()
-	n.processes.Register(sid, "", &assistantProc{id: sid, agent: "claude", exited: make(chan struct{})})
+	n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 	n.modes = map[string]sessionModes{}
 	n.mu.Unlock()
 	n.noteModes(sid, proto.ModeBypass, "")
@@ -365,9 +366,7 @@ func TestAssistantBypassCodexUnknownCommand(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	cwd := t.TempDir()
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id = testThread
-	c.threadID = testThread
+	p, _, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
 	n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 	n.noteModes(testThread, proto.ModeBypass, "")
@@ -715,7 +714,7 @@ func TestAssistantBypassRespectsConfiguredAllowRules(t *testing.T) {
 			cfg.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"}
 			n.mu.Lock()
 			n.setPolicy(cfg, time.Now().Add(time.Hour))
-			n.processes.Register(sid, "", &assistantProc{id: sid, agent: "claude", exited: make(chan struct{})})
+			n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 			n.mu.Unlock()
 			n.persistModes(sid, proto.ModeBypass, "")
 			if tc.health {

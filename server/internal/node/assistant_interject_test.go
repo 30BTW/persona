@@ -30,9 +30,7 @@ func interjectSecond(t *testing.T, version string, on bool, images ...proto.Imag
 	p := n.processes.Session(id)
 	n.mu.Unlock()
 	cliWait(t, "its init", func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.claudeVersion == version
+		return nowOf(p).ClaudeVersion == version
 	})
 	if _, err := n.assistantSend(context.Background(), id, "", "claude", "second", images, "", "", modelExecution{Interject: on}); err != nil {
 		t.Fatal(err)

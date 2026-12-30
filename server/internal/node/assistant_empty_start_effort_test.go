@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,15 +31,7 @@ func TestAssistantSessionsPublishesEffortBeforeTranscriptExists(t *testing.T) {
 	}, false, false, false)
 
 	n.mu.Lock()
-	n.processes.Register(id, "", &assistantProc{
-		id:         id,
-		cwd:        cwd,
-		launcher:   "gw",
-		agent:      "claude",
-		cmd:        &exec.Cmd{},
-		exited:     make(chan struct{}),
-		lastActive: time.Now(),
-	})
+	n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Cwd: cwd, Launcher: "gw", Agent: "claude", Cmd: &exec.Cmd{}, LastActive: time.Now()}))
 	n.mu.Unlock()
 
 	if path := n.transcriptPath(id); path != "" {

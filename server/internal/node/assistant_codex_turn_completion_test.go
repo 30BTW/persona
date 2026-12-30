@@ -6,31 +6,35 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 func TestCodexCompletedTurnDoesNotReviveAfterStartResponse(t *testing.T) {
 	n := codexTestNode(t)
-	withFakeHub(t, n)
-	p, c, f := newFakeCodex(t, n, t.TempDir())
-	p.id, c.threadID = testThread, testThread
+	fh := withFakeHub(t, n)
+	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true})
+	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
 	// A real turn finished before Persona observed either its start response or started notification.
-	p.busy = false
-	c.notification("turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"completed"}}`))
+	p.ReleaseTurn()
+	n.codexNotified(c, "turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"completed"}}`))
+	waitFor(t, "turn completion notified the session list", func() bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		return len(fh.pushed[testThread]) > 0
+	})
 
 	// Its duplicate started notification cannot make that same completed turn active again.
-	c.notification("turn/started", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"inProgress"}}`))
-	p.mu.Lock()
-	busy := p.busy
-	p.mu.Unlock()
-	if busy || c.turn() != "" {
-		t.Fatalf("late started revived a completed turn: busy=%v turn=%q", busy, c.turn())
+	n.codexNotified(c, "turn/started", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"inProgress"}}`))
+	busy := nowOf(p).Busy
+	if busy || c.Turn() != "" {
+		t.Fatalf("late started revived a completed turn: busy=%v turn=%q", busy, c.Turn())
 	}
 	f.mu.Lock()
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1"}}
 	f.mu.Unlock()
-	if err := c.deliver(context.Background(), "", "next", nil); err != nil {
+	if err := n.deliverCodex(context.Background(), c, "", "next", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(f.sent("turn/steer")); got != 0 {
@@ -39,12 +43,10 @@ func TestCodexCompletedTurnDoesNotReviveAfterStartResponse(t *testing.T) {
 	if got := len(f.sent("turn/start")); got != 1 {
 		t.Fatalf("next message starts = %d, want 1", got)
 	}
-	if c.turn() != "" {
-		t.Fatalf("start response restored completed turn %q", c.turn())
+	if c.Turn() != "" {
+		t.Fatalf("start response restored completed turn %q", c.Turn())
 	}
-	p.mu.Lock()
-	busy = p.busy
-	p.mu.Unlock()
+	busy = nowOf(p).Busy
 	if busy {
 		t.Fatal("start response left the completed turn busy")
 	}

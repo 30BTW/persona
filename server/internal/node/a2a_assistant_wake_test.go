@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -131,7 +132,7 @@ func TestNodeA2AWakeIdleReleasedAssistantConversation(t *testing.T) {
 		}
 
 		// Live busy headless assistant must not be interrupted.
-		p := &assistantProc{id: id, cwd: cwd, agent: "claude", busy: true, exited: make(chan struct{})}
+		p := testProcAt(agentexec.ProcessStart{ID: agentexec.SessionID(id), Cwd: cwd, Agent: "claude"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 		n.mu.Lock()
 		n.processes.Register(id, "", p)
 		n.mu.Unlock()

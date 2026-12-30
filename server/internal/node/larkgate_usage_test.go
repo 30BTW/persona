@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,7 +26,7 @@ func commandGateUsageNode(t *testing.T) (*Node, *fakeHub, string) {
 	fh := withFakeHub(t, n)
 	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: proto.Bool(false)} }
 	cwd := filepath.Join(n.dir, "assistant")
-	n.processes.Register(testThread, "", &assistantProc{id: testThread, agent: "claude", cwd: cwd, exited: make(chan struct{})})
+	n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", Cwd: cwd}))
 	n.noteModes(testThread, proto.ModeBypass, "")
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{
 		{
@@ -205,4 +206,11 @@ func TestCommandGateUsageRuntimeBash(t *testing.T) {
 	if err != nil || !handled || !ok || decision.Allow == nil || !*decision.Allow || len(fh.interactions()) != 0 {
 		t.Fatalf("resolution=%+v handled=%v err=%v cards=%d, want a card-free allow", res, handled, err, len(fh.interactions()))
 	}
+}
+
+func resultText(r proto.ToolResult) string {
+	if len(r.Content) == 0 {
+		return ""
+	}
+	return r.Content[0].Text
 }

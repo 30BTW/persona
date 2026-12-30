@@ -7,23 +7,17 @@ import (
 	"net"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
-// Read the launch snapshot under the same lock as runner handover.
-func (p *assistantProc) startupCatalog() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.catalogDigest
-}
-
 // staleCatalog is asked where a conversation may take a new tool list: when a warm spare becomes one, before the first
 // message and on the first idle send after a compaction. Any other send keeps the process and the list it has.
 // opening is the record whose list the process advertises, nil when it has none. checked is false when the hub did not answer.
-func (n *Node) staleCatalog(ctx context.Context, p *assistantProc, opening *record.OpeningRecord) (stale, checked bool) {
-	return localext.Stale(ctx, n.discoverMCP, n.guestMCPSessionID(p.id), p.cwd, p.toolSet, p.guest, func() string {
-		return opening.ListDigest(p.startupCatalog())
+func (n *Node) staleCatalog(ctx context.Context, p *nodeassistant.Process, opening *record.OpeningRecord) (stale, checked bool) {
+	return localext.Stale(ctx, n.discoverMCP, n.guestMCPSessionID(p.ID()), p.StartedWith().Cwd, p.StartedWith().ToolSet, p.StartedWith().Guest, func() string {
+		return opening.ListDigest(p.StartupCatalog())
 	})
 }
 
@@ -38,17 +32,14 @@ func (n *Node) launchCatalog(ctx context.Context, id, cwd, set string, guest, cl
 }
 
 // localAssistantProc is the process this node runs for id: a conversation's, one still starting, or the warm spare.
-func (n *Node) localAssistantProc(id string) *assistantProc {
+// The tool-list offer still needs the process itself; value-only readers use Local/Read.
+func (n *Node) localAssistantProc(id string) *nodeassistant.Process {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.localAssistantProcLocked(id)
-}
-
-func (n *Node) localAssistantProcLocked(id string) *assistantProc {
 	if p := cmp.Or(n.processes.Session(id), n.processes.Provisional(id)); p != nil {
 		return p
 	}
-	if p := n.spare; p != nil && p.id == id {
+	if p := n.processes.Spare(); p != nil && p.ID() == id {
 		return p
 	}
 	return nil
@@ -66,11 +57,7 @@ func (n *Node) openingTools(id string, rt *runtimeConn, offered string) (list st
 	if rt != nil {
 		list, pinned = rt.toolLists.Offer(id, st.Opening, nil, st.AwaitingFirstMessage, offered)
 	} else if p := n.localAssistantProc(id); p != nil {
-		p.mu.Lock()
-		starting := p.model.opening
-		digest = p.catalogDigest
-		p.mu.Unlock()
-		list, pinned = p.toolLists.Offer("", st.Opening, starting, st.AwaitingFirstMessage, offered)
+		list, digest, pinned = p.OfferTools(st.Opening, st.AwaitingFirstMessage, offered)
 	}
 	if pinned && !st.AwaitingFirstMessage && st.Opening.LacksTools() {
 		n.state.update(id, func(cur *sessionState) (changed bool) {
@@ -104,7 +91,7 @@ func (n *Node) offerOpeningTools(ctx context.Context, c net.Conn, req sockReques
 // withListedTools puts the list the conversation's process runs with into a record about to be persisted without one.
 func (n *Node) withListedTools(id string, opening *record.OpeningRecord) *record.OpeningRecord {
 	if p := n.localAssistantProc(id); p != nil {
-		return opening.WithToolList(p.toolLists.List(""), p.startupCatalog())
+		return p.ListedIn(opening)
 	}
 	return opening
 }

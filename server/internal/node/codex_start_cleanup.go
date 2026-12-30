@@ -39,7 +39,7 @@ func (s codexAbandonedStart) used(n *Node) bool {
 	if err != nil {
 		c = s.thread.server
 	}
-	return t.turn != "" || !codexstart.Unused(s.thread.path, codexRolloutReader) || codexstart.HasTurn(s.thread.raw, c.wire.call)
+	return t.turn != "" || !codexstart.Unused(s.thread.path, codexRolloutReader) || codexstart.HasTurn(s.thread.raw, c.wire.Call)
 }
 
 func (s codexAbandonedStart) leaf() codexstart.AbandonedStart {

@@ -95,7 +95,7 @@ func TestAssistantProfileCompatibility(t *testing.T) {
 			check := func() {
 				t.Helper()
 				p := f.proc(res.SessionID)
-				if got := envValue(p.cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != want {
+				if got := envValue(nowOf(p).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != want {
 					t.Fatalf("%s profile=%q, want %q", scenario, got, want)
 				}
 				if got := strings.TrimSuffix(f.file("cli-profile"), "\n"); got != want {
@@ -253,9 +253,9 @@ func TestAssistantProfileSelectionBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.n.mu.Lock()
-		p := f.n.spare
+		p := f.n.processes.Spare()
 		f.n.mu.Unlock()
-		t.Cleanup(p.stop)
+		t.Cleanup(p.Stop)
 		if got := f.n.adoptSpare(cwd, "claude", modelExecution{ConfigDir: second}); got != nil {
 			t.Fatal("a new conversation adopted another profile's warm process")
 		}
@@ -313,13 +313,13 @@ done
 				t.Fatal(err)
 			}
 			n.mu.Lock()
-			spare := n.spare
+			spare := n.processes.Spare()
 			n.mu.Unlock()
 			if spare == nil {
 				t.Fatal("nothing warmed")
 			}
-			t.Cleanup(spare.stop)
-			if got := envValue(spare.cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile[tc.warm] {
+			t.Cleanup(spare.Stop)
+			if got := envValue(nowOf(spare).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile[tc.warm] {
 				t.Fatalf("warmed in %q, want %q", got, profile[tc.warm])
 			}
 			send := params(tc.start)
@@ -334,10 +334,10 @@ done
 			if err := json.Unmarshal(answer, &res); err != nil {
 				t.Fatal(err)
 			}
-			if adopted := res.SessionID == spare.id; adopted != tc.adopted {
+			if adopted := res.SessionID == spare.ID(); adopted != tc.adopted {
 				t.Fatalf("adopted the spare: %v, want %v", adopted, tc.adopted)
 			}
-			if got := envValue(f.proc(res.SessionID).cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile[tc.start] {
+			if got := envValue(nowOf(f.proc(res.SessionID)).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile[tc.start] {
 				t.Fatalf("the conversation runs in %q, want %q", got, profile[tc.start])
 			}
 			if st, _ := n.state.get(res.SessionID); !sameAssistantProfile(st.ConfigDir, profile[tc.start]) {
@@ -353,9 +353,9 @@ done
 			t.Fatal(err)
 		}
 		f.n.mu.Lock()
-		p := f.n.spare
+		p := f.n.processes.Spare()
 		f.n.mu.Unlock()
-		t.Cleanup(p.stop)
+		t.Cleanup(p.Stop)
 		if got := f.n.adoptSpare(cwd, "claude"); got != nil {
 			t.Fatal("a start with no resolved profile adopted a profiled spare")
 		}

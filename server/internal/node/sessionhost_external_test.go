@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -93,7 +95,7 @@ func TestExternalAdapterStateRoundTripsAndRefusesOthers(t *testing.T) {
 // An external adapter conversation is handed over only with the target it was started on, and restored only by the
 // runtime of the same adapter.
 func TestExternalRunnerRefusesWithoutItsTarget(t *testing.T) {
-	if _, err := (externalRunner{}).handOff(t.TempDir(), &assistantProc{id: "external-no-target"}, 0, nil); err == nil {
+	if _, err := (externalRunner{}).handOff(t.TempDir(), testProc(agentexec.ProcessStart{ID: "external-no-target"}), 0, nil); err == nil {
 		t.Fatal("handed over without a recorded target")
 	}
 	record, _ := json.Marshal(runnerRecord{Conv: "c1", Launcher: proto.ExternalLauncherName("acme", "fast")})
@@ -110,7 +112,7 @@ func TestExternalRunnerRefusesWithoutItsTarget(t *testing.T) {
 
 func TestStartExternalHostedRefusesAnUnknownAdapter(t *testing.T) {
 	n := &Node{}
-	err := n.startExternalHosted(t.Context(), &runnerProcess{}, "c1", proto.ExternalLauncherName("acme", "fast"),
+	err := n.startExternalHosted(t.Context(), nodeassistant.NewRunner("c1", "", nil), "c1", proto.ExternalLauncherName("acme", "fast"),
 		exec.Command("/bin/true"))
 	var wire *rpc.Error
 	if !errors.As(err, &wire) || wire.Code != "adapter_unavailable" {
@@ -208,7 +210,7 @@ func TestAgyCompanionOutlivesTheNodeProcessAndIsTakenOver(t *testing.T) {
 		pid := host.agy().pid
 		host.agy().mu.Unlock()
 		liveCompanions.Range(func(k, v any) bool {
-			if c := v.(*hostedCompanion); c.runner.runtime == agyCompanionRuntime && c.runner.childPID == pid && pid > 0 {
+			if c := v.(*hostedCompanion); c.runner.Runtime() == agyCompanionRuntime && c.runner.Meta().ChildPID == pid && pid > 0 {
 				conv = k.(string)
 				return false
 			}

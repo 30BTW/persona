@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
@@ -105,15 +106,15 @@ func TestUpdateInventoryProducerIncludesStartingAssistantKeysAndSpare(t *testing
 	for _, name := range []string{"key", "spare", "resident"} {
 		t.Run(name, func(t *testing.T) {
 			n, target := updateInventoryFixture(t)
-			p := &assistantProc{cmd: &exec.Cmd{Process: &os.Process{Pid: 123}}, exited: make(chan struct{})}
+			p := testProc(agentexec.ProcessStart{Cmd: &exec.Cmd{Process: &os.Process{Pid: 123}}})
 			switch name {
 			case "key":
 				n.processes.Register("", "key", p)
 			case "spare":
-				n.spare = p
+				n.processes.KeepSpare(p)
 			case "resident":
-				liveAssistants.Store(p, struct{}{})
-				defer liveAssistants.Delete(p)
+				p.Lives()
+				defer p.Gone()
 			}
 			out, err := n.collectUpdateInventory(context.Background(), target, emptyUpdateCensus)
 			if err == nil || out.Complete {

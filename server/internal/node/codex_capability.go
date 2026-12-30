@@ -5,9 +5,10 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,7 +48,7 @@ func codexHasReadOnlyNetworkArgs(argv []string) bool {
 }
 
 func (c *codexRemote) checkPermissionSupport(ctx context.Context, t remoteThread) {
-	if t.parent != "" || !t.permissions.Probe(ctx, c.wire.call, t.id) {
+	if t.parent != "" || !t.permissions.Probe(ctx, c.wire.Call, t.id) {
 		return
 	}
 	c.mu.Lock()
@@ -60,7 +61,7 @@ func (c *codexRemote) checkPermissionSupport(ctx context.Context, t remoteThread
 }
 
 func (c *codexRemote) refreshPermissionSupport(ctx context.Context) bool {
-	ok := codex.UnmanagedPermissions(ctx, c.wire.call)
+	ok := codex.UnmanagedPermissions(ctx, c.wire.Call)
 	c.mu.Lock()
 	ok = ok && !c.settingsUnsupported
 	changed := c.unmanaged != ok
@@ -92,49 +93,41 @@ func (n *Node) codexPermissionRow(s *proto.Session, t remoteThread, unmanaged bo
 	t.permissions.Project(s, unmanaged)
 }
 
-func codexPermissionUnavailable(ctx context.Context) error {
-	return refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_unavailable"), map[string]any{"delivered": "none"})
-}
-
-func codexSettingsUnknown(ctx context.Context) error {
-	return refusal(proto.CodeModesCodexUnconfirmed, i18n.T(i18n.From(ctx), "rpc-errors.modes_partial_failed"), map[string]any{"delivered": deliveredUnknown})
-}
-
 // thread/settings/update is for subsequent turns, never turn/settings/update
 // or an answer to a pending request. Its empty result precedes application;
 // only a fresh matching thread/settings/updated confirms the policy.
 func (n *Node) changeCodexPermission(ctx context.Context, id string, c *codexRemote, t remoteThread, mode string, settings codex.ModelChange) error {
 	if !t.permissions.CanChange(mode) || !n.codexPermissionEligible(id, t) || n.isAssistantSession(id) {
-		return codexPermissionUnavailable(ctx)
+		return nodeassistant.CodexPermissionUnavailable(ctx)
 	}
 	if guest, _, _, _, _ := n.guestSessionInfo(id, ""); guest || !c.refreshPermissionSupport(ctx) {
-		return codexPermissionUnavailable(ctx)
+		return nodeassistant.CodexPermissionUnavailable(ctx)
 	}
 	owner, live, ok := n.codexEffortThreadCtx(ctx, id)
 	if !ok || owner != c || live.id != t.id || !n.codexPermissionEligible(id, live) || live.permissions.Revision() != t.permissions.Revision() {
-		return codexPermissionUnavailable(ctx)
+		return nodeassistant.CodexPermissionUnavailable(ctx)
 	}
 	c.mu.Lock()
 	cur, exists := c.threads[t.id]
 	if !exists || !c.ready || !cur.joined || cur.plan != nil {
 		c.mu.Unlock()
-		return codexPermissionUnavailable(ctx)
+		return nodeassistant.CodexPermissionUnavailable(ctx)
 	}
 	change, ok := cur.permissions.Begin(t.permissions, mode, settings, cur.model, cur.effort, false)
 	if !ok || !change.Needed() {
 		c.mu.Unlock()
 		if !ok {
-			return codexPermissionUnavailable(ctx)
+			return nodeassistant.CodexPermissionUnavailable(ctx)
 		}
 		return nil
 	}
 	cur.revision++
 	c.threads[t.id] = cur
 	c.mu.Unlock()
-	err := change.Update(ctx, c.wire.call, t.id, c.done)
+	err := change.Update(ctx, c.wire.Call, t.id, c.done)
 	c.mu.Lock()
 	cur, exists = c.threads[t.id]
-	var rejected *codexError
+	var rejected *nodekit.CodexError
 	refused := errors.As(err, &rejected)
 	if refused && rejected.Code == -32601 {
 		c.settingsUnsupported = true
@@ -151,7 +144,7 @@ func (n *Node) changeCodexPermission(ctx context.Context, id string, c *codexRem
 		return refusal("codex_refused", rejected.Error(), nil)
 	}
 	if !confirmed {
-		return codexSettingsUnknown(ctx)
+		return nodeassistant.CodexSettingsUnknown(ctx)
 	}
 	if mode == proto.ModeDefault && n.state != nil {
 		n.state.update(id, func(st *sessionState) bool {
@@ -163,7 +156,7 @@ func (n *Node) changeCodexPermission(ctx context.Context, id string, c *codexRem
 		})
 	}
 	if !settings.Matches(cur.model, cur.effort) {
-		return codexSettingsUnknown(ctx)
+		return nodeassistant.CodexSettingsUnknown(ctx)
 	}
 	return nil
 }

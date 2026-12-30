@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
@@ -214,11 +215,9 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	}
 	// A card of a headless conversation is placed in its directory, where it started, not where the model's last
 	// `cd` left the hook: a health conversation's card in health/reports or /tmp is still the health space's (#2368).
-	n.mu.Lock()
-	proc := n.processes.Session(sid)
-	n.mu.Unlock()
-	if proc != nil {
-		ix.Cwd, ix.ExecutionCwd = identity.CardCwd(proc.cwd, in.Cwd), secgate.ExecutionCwdFor(in.HookEventName, in.ToolName, in.Cwd)
+	if ref, ok := n.Assistants().Current(sid); ok {
+		idn, _ := n.Assistants().Read(ref)
+		ix.Cwd, ix.ExecutionCwd = identity.CardCwd(idn.Cwd, in.Cwd), secgate.ExecutionCwdFor(in.HookEventName, in.ToolName, in.Cwd)
 	}
 	if p := n.transcriptPath(sid); p != "" {
 		if st, err := os.Stat(p); err == nil {
@@ -531,8 +530,8 @@ func (n *Node) watchAgent(ctx context.Context, req sockRequest) (context.Context
 // It fails with errNodeGone when the hub connection ends first: a resumable hook then asks the next node.
 func (n *Node) ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
 	hooks.AfterEvent(ctx)
-	if c, ok := ctx.Value(codexApprovalOwner{}).(*codexConn); ok {
-		return c.askResumable(ctx, ix)
+	if c, ok := ctx.Value(codexApprovalOwner{}).(*nodeassistant.CodexConn); ok {
+		return n.askCodexOwner(ctx, c, ix)
 	}
 	return n.askOnce(ctx, ix)
 }

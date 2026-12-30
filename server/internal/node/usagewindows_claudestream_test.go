@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 )
@@ -97,7 +98,7 @@ func TestReadAssistantFeedsClaudeStreamUsage(t *testing.T) {
 	n := assistantNode(t)
 	n.dir = t.TempDir()
 	now := time.Now().Truncate(time.Second)
-	p := &assistantProc{id: "11111111-2222-3333-4444-555555555555", launcher: "claude-work", model: modelExecution{ConfigDir: "private"}}
+	p := testProcAt(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555", Launcher: "claude-work"}, agentexec.ProcessRun{}, modelExecution{ConfigDir: "private"})
 	n.readAssistant(p, strings.NewReader(strings.Join([]string{
 		`{"type":"stream_event","event":{"type":"message_start"}}`,
 		string(claudeRateLimitLine(now, 0.42, 0.07)),

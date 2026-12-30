@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -261,10 +262,10 @@ func TestWriteBoundarySeedKeptThroughAnEmptyHandOver(t *testing.T) {
 	}
 	n.seedWriteBoundaryPolicy()
 	k := newAssistantKeeper()
-	k.mu.Lock()
-	empty := execpolicy.Snapshot{}
-	k.policy = &empty
-	k.mu.Unlock()
+	unowned, _ := runtimeNode(t)
+	unowned.mu.Lock()
+	k.keep(unowned, map[string]*nodeassistant.Process{})
+	unowned.mu.Unlock()
 	k.adopt(n)
 	got, seeded := n.policyConfig().WriteBoundary, n.policy.Snapshot().Seeded()
 	if got.IsZero() || !seeded {
@@ -283,7 +284,7 @@ func TestWriteBoundarySeedCheckedAfterAHandOver(t *testing.T) {
 	before.seedWriteBoundaryPolicy()
 	k := newAssistantKeeper()
 	before.mu.Lock()
-	k.keep(before, map[string]*assistantProc{})
+	k.keep(before, map[string]*nodeassistant.Process{})
 	before.mu.Unlock()
 	after, _ := runtimeNode(t)
 	k.adopt(after)
@@ -305,7 +306,7 @@ func TestWriteBoundarySeedUnreadableOverAHandOver(t *testing.T) {
 	before.seedWriteBoundaryPolicy()
 	k := newAssistantKeeper()
 	before.mu.Lock()
-	k.keep(before, map[string]*assistantProc{})
+	k.keep(before, map[string]*nodeassistant.Process{})
 	before.mu.Unlock()
 	after, _ := runtimeNode(t)
 	if err := os.WriteFile(execpolicy.SeedPath(after.dir), []byte("{not json"), 0o600); err != nil {
@@ -355,12 +356,12 @@ func TestWriteBoundarySeedKeepsAFetchedConfigInvalid(t *testing.T) {
 	first.mu.Lock()
 	first.setPolicy(proto.AssistantLark{}, time.Now()) // fetched, with the boundary off
 	k := newAssistantKeeper()
-	k.keep(first, map[string]*assistantProc{})
+	k.keep(first, map[string]*nodeassistant.Process{})
 	first.mu.Unlock()
 	second, _ := runtimeNode(t) // fetches nothing
 	k.adopt(second)
 	second.mu.Lock()
-	k.keep(second, map[string]*assistantProc{})
+	k.keep(second, map[string]*nodeassistant.Process{})
 	second.mu.Unlock()
 	third, _ := runtimeNode(t)
 	if err := os.WriteFile(execpolicy.SeedPath(third.dir), []byte("{not json"), 0o600); err != nil {

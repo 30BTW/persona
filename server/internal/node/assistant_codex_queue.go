@@ -11,7 +11,7 @@ import (
 )
 
 // Codex-backed Persona conversations (assistant: true, agent: "codex") run a
-// private `codex app-server` whose codexConn is p.cx. Their queued follow-ups
+// private `codex app-server` whose nodeassistant.CodexConn is p.cx. Their queued follow-ups
 // live in that app-server's persistent thread queue (#40262), the same wire
 // queue the shared app-server route path drives (codex_queue_sendnow.go), but
 // the owner is the assistant process's own connection rather than a codexRemote
@@ -22,7 +22,7 @@ import (
 // predicates live in node/assistant for the queue tests and Send-now planning.
 type assistantCodexQueueEntry = nodeassistant.CodexQueueEntry
 
-func assistantCodexQueueListAll(ctx context.Context, c *codexConn, threadID string) ([]assistantCodexQueueEntry, error) {
+func assistantCodexQueueListAll(ctx context.Context, c *nodeassistant.CodexConn, threadID string) ([]assistantCodexQueueEntry, error) {
 	entries, err := nodeassistant.ListCodexQueue(ctx, w123QueueCall(c), threadID)
 	if errors.Is(err, nodeassistant.ErrCodexQueueTooManyPages) {
 		return nil, refusal("send_now_unrecognized", "Codex's queue has too many pages to check for a unique message.", nil)
@@ -30,23 +30,23 @@ func assistantCodexQueueListAll(ctx context.Context, c *codexConn, threadID stri
 	return entries, err
 }
 
-// w123QueueCall adapts the codexConn wire call to the raw-JSON seam the
+// w123QueueCall adapts the nodeassistant.CodexConn wire call to the raw-JSON seam the
 // assistant package's queue reads use: the request document is decoded back
 // to the legacy map at this boundary.
-func w123QueueCall(c *codexConn) nodeassistant.CodexQueueCallFunc {
+func w123QueueCall(c *nodeassistant.CodexConn) nodeassistant.CodexQueueCallFunc {
 	return func(ctx context.Context, method string, raw json.RawMessage, out any) error {
 		var params map[string]any
 		if len(raw) > 0 {
 			_ = json.Unmarshal(raw, &params)
 		}
-		return c.call(ctx, method, params, out)
+		return c.Call(ctx, method, params, out)
 	}
 }
 
 // rememberAssistantCodexQueue replaces the cached projection with the wire
 // queue's full texts. The cache keeps full wire text (context included) so
 // Send-now planning matches exactly; display strips the context blocks.
-func (n *Node) rememberAssistantCodexQueue(ctx context.Context, c *codexConn, threadID string) {
+func (n *Node) rememberAssistantCodexQueue(ctx context.Context, c *nodeassistant.CodexConn, threadID string) {
 	if c == nil || threadID == "" {
 		return
 	}
@@ -63,7 +63,7 @@ func (n *Node) rememberAssistantCodexQueue(ctx context.Context, c *codexConn, th
 // refresh for a queue/changed notification. The shared WireCache is typed on
 // *codexRemote; a carrier carrying only this connection's wire is enough for
 // listCodexQueueSnapshot, which uses wire.call and a background context.
-func (n *Node) refreshAssistantCodexQueue(c *codexConn, threadID string) {
+func (n *Node) refreshAssistantCodexQueue(c *nodeassistant.CodexConn, threadID string) {
 	if c == nil || threadID == "" {
 		return
 	}
@@ -75,8 +75,8 @@ func (n *Node) refreshAssistantCodexQueue(c *codexConn, threadID string) {
 // assistantCodexSendNow delivers the first/unique queued message immediately.
 // While a turn runs it steers the matching entry and removes it from the queue;
 // on a paused/idle thread it starts the stored submission intact (#40262).
-func (n *Node) assistantCodexSendNow(ctx context.Context, p *assistantProc) error {
-	c := p.cx
+func (n *Node) assistantCodexSendNow(ctx context.Context, p *nodeassistant.Process) error {
+	c := p.Codex()
 	if c == nil {
 		return refusal("queue_unsupported", "this conversation's agent takes messages as they come: nothing waits", nil)
 	}
@@ -91,26 +91,17 @@ func (n *Node) assistantCodexSendNow(ctx context.Context, p *assistantProc) erro
 // port, copying state under the same locks the original code held.
 type w123SendNowDeps struct {
 	n *Node
-	c *codexConn
-	p *assistantProc
+	c *nodeassistant.CodexConn
+	p *nodeassistant.Process
 }
 
 func (d w123SendNowDeps) ThreadSnapshot() (thread, turnID, endedTurn string) {
-	d.c.mu.Lock()
-	defer d.c.mu.Unlock()
-	return d.c.threadID, d.c.turnID, d.c.endedTurnID
+	return d.c.Turns()
 }
 
 func (d w123SendNowDeps) TurnStarted(id string) {
-	d.c.mu.Lock()
-	d.c.turnID = id
-	d.c.endedTurnID = ""
-	d.c.mu.Unlock()
-	d.p.mu.Lock()
-	d.p.busy = true
-	d.p.turnInterrupted = false
-	d.p.lastActive = time.Now()
-	d.p.mu.Unlock()
+	d.c.SentNow(id)
+	d.p.QueuedTurnStarted()
 }
 
 func (d w123SendNowDeps) CachedWant(thread string) ([]string, bool) {
@@ -132,38 +123,23 @@ func (d w123SendNowDeps) RefreshQueue(thread string) {
 func (d w123SendNowDeps) NotifySessions() { d.n.notifySessions() }
 
 func (d w123SendNowDeps) SendNowDoubt(thread string) (submissionID, clientMsgID string, ok bool) {
-	d.c.mu.Lock()
-	defer d.c.mu.Unlock()
-	if doubt := d.c.sendNowDoubt; doubt != nil && d.c.threadID == thread {
-		return doubt.submissionID, doubt.clientMsgID, true
-	}
-	return "", "", false
+	return d.c.DoubtedSend(thread)
 }
 
 func (d w123SendNowDeps) SetSendNowDoubt(thread, submissionID, clientMsgID string) {
-	d.c.mu.Lock()
-	defer d.c.mu.Unlock()
-	if d.c.threadID != thread {
-		return
-	}
-	d.c.sendNowDoubt = nil
-	if submissionID != "" {
-		d.c.sendNowDoubt = &codexSendNowDoubt{submissionID: submissionID, clientMsgID: clientMsgID}
-	}
+	d.c.DoubtSend(thread, submissionID, clientMsgID)
 }
 
 // assistantCodexEditQueue applies the same keep-index contract as
 // assistantEditQueue against the Codex persistent queue: omitted entries are
 // deleted, and a reorder deletes the moved suffix and re-adds the kept entries
 // in the new order with their original inputs (#40262).
-func (n *Node) assistantCodexEditQueue(ctx context.Context, p *assistantProc, keep []int, expected []string) (proto.QueueEdit, error) {
-	c := p.cx
+func (n *Node) assistantCodexEditQueue(ctx context.Context, p *nodeassistant.Process, keep []int, expected []string) (proto.QueueEdit, error) {
+	c := p.Codex()
 	if c == nil {
 		return proto.QueueEdit{}, refusal("queue_unsupported", "this conversation's agent takes messages as they come: nothing waits", nil)
 	}
-	c.mu.Lock()
-	thread := c.threadID
-	c.mu.Unlock()
+	thread, _ := c.Thread()
 	if thread == "" {
 		return proto.QueueEdit{}, refusal("nothing_queued", "nothing is queued for the conversation any more", nil)
 	}

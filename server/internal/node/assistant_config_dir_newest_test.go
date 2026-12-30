@@ -53,7 +53,7 @@ func TestAssistantResumeStaysInAWrapperProfileWithAnOlderCopy(t *testing.T) {
 	if _, err := nodeCall(t, n, "assistant.send", params); err != nil {
 		t.Fatalf("resume refused: %v", err)
 	}
-	if got := envValue(f.proc(id).cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile {
+	if got := envValue(nowOf(f.proc(id)).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile {
 		t.Fatalf("process profile %q, want %q", got, profile)
 	}
 	if st, _ := n.state.get(id); st.ConfigDir != profile {
@@ -92,7 +92,7 @@ func TestAssistantResumeKeepsARunningProcessProfile(t *testing.T) {
 	if p != first {
 		t.Fatal("the second message started another process")
 	}
-	if got := envValue(p.cmd.Environ(), "CLAUDE_CONFIG_DIR"); !sameScopePath(got, private) {
+	if got := envValue(nowOf(p).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); !sameScopePath(got, private) {
 		t.Fatalf("process profile %q, want %q", got, private)
 	}
 	if st, _ := n.state.get(id); !sameScopePath(st.ConfigDir, private) {

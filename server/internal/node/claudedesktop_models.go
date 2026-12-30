@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/claudemodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -75,7 +76,7 @@ type desktopModelsDeps struct {
 
 func (d *desktopModelsDeps) Logf(format string, args ...any) { d.n.logf(format, args...) }
 
-func (d *desktopModelsDeps) Redact(s string) string { return redactSecrets(s) }
+func (d *desktopModelsDeps) Redact(s string) string { return nodekit.RedactSecrets(s) }
 
 func (d *desktopModelsDeps) GatewayClient(env map[string]string) *http.Client {
 	return gatewayClient(env)

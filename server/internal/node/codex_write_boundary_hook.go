@@ -3,9 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
@@ -24,49 +22,6 @@ func (n *Node) codexBoundaryArgs(key string) []string {
 	return codexhooks.BoundaryArgs(n.codexBoundaryCommand(key))
 }
 
-func (c *codexConn) boundaryHook(ctx context.Context, params map[string]any) (codexhooks.BoundaryHookMatch, error) {
-	var raw json.RawMessage
-	if err := c.call(ctx, "hooks/list", params, &raw); err != nil {
-		return codexhooks.BoundaryHookMatch{}, errors.New("Codex could not verify the main conversation write hook")
-	}
-	want := c.p.ownerOr(c.n).codexBoundaryCommand(c.key)
-	return codexhooks.VerifyListedBoundaryHook(raw, want, params["threadId"] != nil)
-}
-
-// A session-only config entry trusts the exact declaration returned by the native engine. It does not write to the
-// user's config or trust other hooks.
-func (c *codexConn) trustBoundaryHook(ctx context.Context, cwd string, config map[string]any) error {
-	hook, err := c.boundaryHook(ctx, map[string]any{"cwds": []string{cwd}})
-	if err != nil {
-		return err
-	}
-	config["hooks.state"] = codexhooks.BoundaryTrustConfig(hook)
-	c.mu.Lock()
-	c.boundaryHookHash = hook.CurrentHash()
-	c.mu.Unlock()
-	return nil
-}
-
-func (c *codexConn) attestBoundaryHook(ctx context.Context, thread string) error {
-	hook, err := c.boundaryHook(ctx, map[string]any{"threadId": thread})
-	if err != nil {
-		return err
-	}
-	c.mu.Lock()
-	hash := c.boundaryHookHash
-	c.mu.Unlock()
-	if hash == "" {
-		// An existing app-server runner can survive a node restart. Compare the same
-		// native process-level declaration before relying on a resumed thread.
-		startup, err := c.boundaryHook(ctx, map[string]any{"cwds": []string{c.p.cwd}})
-		if err != nil {
-			return err
-		}
-		hash = startup.CurrentHash()
-	}
-	return codexhooks.AttestBoundaryHook(hook, hash)
-}
-
 type codexBoundaryInput struct {
 	Session, Cwd, Tool, ToolUse, Turn string
 	Input                             json.RawMessage
@@ -79,18 +34,14 @@ func (n *Node) handleCodexBoundaryHook(ctx context.Context, req sockRequest) nod
 	n.mu.Lock()
 	p := n.processes.Provisional(req.SessionID)
 	n.mu.Unlock()
-	if p == nil || p.agent != "codex" || p.cx == nil {
+	if p == nil || p.StartedWith().Agent != "codex" || p.Codex() == nil {
 		return reject(nodeclient.CodexBoundaryUnavailable)
 	}
-	c := p.cx
-	p.mu.Lock()
-	id, launchDir, model, origin := p.id, p.cwd, p.model, p.origin
-	p.mu.Unlock()
-	c.mu.Lock()
-	thread, activeTurn, closed := c.threadID, c.turnID, c.closed || c.refuseAsks
-	c.mu.Unlock()
+	c := p.Codex()
+	id, launchDir, model, origin := p.StartedAs()
+	thread, activeTurn, open := c.Usable()
 	var in codexBoundaryInput
-	if closed || json.Unmarshal(req.Input, &in) != nil || thread == "" || in.Session != thread ||
+	if !open || json.Unmarshal(req.Input, &in) != nil || thread == "" || in.Session != thread ||
 		!filepath.IsAbs(in.Cwd) || in.ToolUse == "" || in.Turn == "" || (activeTurn != "" && in.Turn != activeTurn) ||
 		!model.IsMain || origin == originInbox {
 		return reject(nodeclient.CodexBoundaryUnavailable)
@@ -98,7 +49,7 @@ func (n *Node) handleCodexBoundaryHook(ctx context.Context, req sockRequest) nod
 	// The process's own boundary (immutable) says it was started with it: a hook is registered only then. Allowed outright
 	// only when the node's policy is known to have the boundary off; while it has none to go by, and while its state
 	// does not mark the conversation main, the process's word keeps it checked as the main conversation's.
-	launched := p.writeLaunchPolicy
+	launched := p.StartedWith().WritePolicy
 	snap := n.policySnapshot(ctx)
 	cfg := snap.Config()
 	_, generation, known := snap.Boundary()
@@ -126,7 +77,7 @@ func (n *Node) handleCodexBoundaryHook(ctx context.Context, req sockRequest) nod
 	// refreshed it, even back to the same value); otherwise that approval is checked afresh.
 	remember := func(command string, paths []string) {
 		if now, nowGeneration, current := n.currentWritePolicy(ctx); current && nowGeneration == generation && now.Equal(cfg.WriteBoundary) {
-			c.rememberBoundaryApproval(in.ToolUse, in.Turn, in.Cwd, command, paths, cfg.WriteBoundary, generation)
+			c.RememberBoundaryApproval(in.ToolUse, in.Turn, in.Cwd, command, paths, cfg.WriteBoundary, generation)
 		}
 	}
 	switch in.Tool {
@@ -154,44 +105,4 @@ func (n *Node) handleCodexBoundaryHook(ctx context.Context, req sockRequest) nod
 		return reject(nodeclient.CodexBoundaryUnavailable)
 	}
 	return nodeclient.NewCodexBoundaryReply(true, "")
-}
-
-type codexBoundaryApproval struct {
-	turn, cwd, command string
-	paths              []string
-
-	// policy and generation are the boundary the hook decided under (currentWritePolicy): the approval stands only
-	// while the node's policy is still it, at that generation.
-	policy     proto.AssistantWriteBoundary
-	generation int64
-}
-
-func (c *codexConn) rememberBoundaryApproval(use, turn, cwd, command string, paths []string, policy proto.AssistantWriteBoundary, generation int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.boundaryApprovals) >= 64 || c.boundaryApprovals == nil {
-		c.boundaryApprovals = make(map[string]codexBoundaryApproval)
-	}
-	targets := slices.Clone(paths)
-	slices.Sort(targets)
-	c.boundaryApprovals[use] = codexBoundaryApproval{turn, cwd, command, targets, policy, generation}
-}
-
-func (c *codexConn) hasBoundaryApprovals() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.boundaryApprovals) > 0
-}
-
-// takeBoundaryApproval takes what the hook approved for use, if it matches and policy and generation, the node's
-// current boundary policy (currentWritePolicy), are still the ones it was approved under.
-func (c *codexConn) takeBoundaryApproval(use, turn, cwd, command string, paths []string, policy proto.AssistantWriteBoundary, generation int64) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	got, ok := c.boundaryApprovals[use]
-	delete(c.boundaryApprovals, use)
-	targets := slices.Clone(paths)
-	slices.Sort(targets)
-	return ok && got.turn == turn && got.cwd == cwd && got.command == command && slices.Equal(got.paths, targets) &&
-		got.policy.Equal(policy) && got.generation == generation
 }

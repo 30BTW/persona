@@ -225,7 +225,7 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 				}
 			} else if p.execution.Model != "" {
 				if entry, listed := codexModelEffortsIn(codexHomeOf(codexPath), p.execution.Model); listed {
-					if len(entry.levels) == 0 || (p.execution.Effort != "" && !slices.Contains(entry.levels, p.execution.Effort)) {
+					if len(entry.Levels) == 0 || (p.execution.Effort != "" && !slices.Contains(entry.Levels, p.execution.Effort)) {
 						p.execution.Effort = ""
 					}
 				}

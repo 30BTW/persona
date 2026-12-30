@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -277,7 +278,7 @@ func TestFoldHookAssistantSessionUnchanged(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	n.mu.Lock()
-	n.processes.Register(foldHookAssistantSession, "", &assistantProc{id: foldHookAssistantSession, agent: "claude", exited: make(chan struct{})})
+	n.processes.Register(foldHookAssistantSession, "", testProc(agentexec.ProcessStart{ID: foldHookAssistantSession, Agent: "claude"}))
 	n.mu.Unlock()
 	fh.mu.Lock()
 	fh.answer = func(proto.Interaction) proto.Resolution {

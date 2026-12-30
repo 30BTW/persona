@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 // A session.turn names the message a turn runs as its send carried it, the process's id and the turn's number, and
@@ -29,8 +31,8 @@ func TestTurnReports(t *testing.T) {
 	report(turns.Started("c1", relay)) // the queued relay opens the next turn
 	report(turns.Started("c1", owner)) // the owner's message written in the gap after the result: taken in
 	report(turns.Ended("c1"))
-	turns.Began()                            // a background task's report starts a turn
-	report(turns.Started("c1", TurnInput{})) // taken into it
+	turns.Began()                                      // a background task's report starts a turn
+	report(turns.Started("c1", agentexec.TurnInput{})) // taken into it
 	report(turns.Ended("c1"))
 	report(HeldInput("c1", InputNamed("held-1", "")))
 	report(QueuedInput("c1", InputNamed("", "wake-1")))

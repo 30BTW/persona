@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
@@ -99,16 +100,16 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.runner == nil {
+	if p.RunnerProc() == nil {
 		t.Fatal("not runner-hosted")
 	}
 	a.n.mu.Lock()
 	a.n.processes.Register(id, "", p)
 	a.n.mu.Unlock()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
+	if _, err := nowOf(p).Stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "first turn answered on A", func() bool { return deltaHellos(a) >= 1 })
@@ -130,9 +131,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	}
 	// A busy runner-hosted conversation is still counted as busy activity, but nothing blocks the hot restart:
 	// the exit handover carries it mid-turn.
-	p.mu.Lock()
-	p.busy = true
-	p.mu.Unlock()
+	p.HoldTurn()
 	if !AssistantsBusy() {
 		t.Fatal("a busy conversation must still be reported by the read-only busy inventory")
 	}
@@ -143,11 +142,11 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordRunnersOnce(a.n.keeper())
-	meta := p.runner.meta
+	meta := p.RunnerProc().Meta()
 	gatePath, _ := noderunner.GatePath(dir, id)
 
 	exitHot(t, a, "u1")
-	if !p.runner.handedOff.Load() {
+	if !p.RunnerProc().HandedOff() {
 		t.Fatal("runner not handed over")
 	}
 	if !(osproc.ProcIdentity{Start: meta.StartTime}).StillIs(meta.PID) || !(osproc.ProcIdentity{Start: meta.ChildStartTime}).StillIs(meta.ChildPID) {
@@ -168,7 +167,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	if err != nil || tx.ID != "u1" || !tx.Exited || tx.Outcomes[id] != "handed_over" || !slices.Equal(tx.Runners, []string{id}) {
 		t.Fatalf("transaction %+v (%v)", tx, err)
 	}
-	if runnerSlots.owner(id) != nil {
+	if nodeassistant.RunnerIn(id) != nil {
 		t.Fatal("the exited image still owns the runner")
 	}
 	store := handover.NewStore(runnerHandoverStoreDir(dir))
@@ -177,7 +176,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 		t.Fatalf("generation written at the exit %+v (%v)", snap, err)
 	}
 	if e := snap.Entries[0]; string(e.Conv) != id || e.Runtime != runnerRuntimeClaude || e.HostPID != meta.PID || e.ChildPID != meta.ChildPID ||
-		e.OutSeq != rec.LastSeq || e.InSeq == 0 || e.InSeq != runnerInputs.Written(e.Conv) || len(e.AdapterBlob) == 0 {
+		e.OutSeq != rec.LastSeq || e.InSeq == 0 || e.InSeq != nodeassistant.InputsWritten(e.Conv) || len(e.AdapterBlob) == 0 {
 		t.Fatalf("snapshot entry %+v, record %+v", e, rec)
 	}
 	if committed, _ := store.Committed(); committed != 0 {
@@ -217,7 +216,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	bf.n.installRunnerAdoptions()
 	adopted := bf.n.keeper().adopt(bf.n)
 	bf.n.resumeAssistants(adopted)
-	if len(adopted) != 1 || adopted[0].id != id || adopted[0].startupCatalog() != "launch" {
+	if len(adopted) != 1 || adopted[0].ID() != id || adopted[0].StartupCatalog() != "launch" {
 		t.Fatalf("adopted %v", adopted)
 	}
 	q := adopted[0]
@@ -247,10 +246,10 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 		t.Fatalf("B's node.info.handover %+v (capabilities %v)", h, binfo.Capabilities)
 	}
 	// A new turn goes through B to the same CLI, numbered after the inputs A wrote.
-	if _, err := q.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
+	if _, err := nowOf(q).Stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
 	}
-	if got := runnerInputs.Written(sessionhost.ConvID(id)); got <= snap.Entries[0].InSeq {
+	if got := nodeassistant.InputsWritten(sessionhost.ConvID(id)); got <= snap.Entries[0].InSeq {
 		t.Fatalf("B's input numbered %d, not after the %d A handed over", got, snap.Entries[0].InSeq)
 	}
 	waitWithin(t, 10*time.Second, "turn through B", func() bool {
@@ -288,20 +287,20 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 		t.Fatalf("C's take back report %+v", r)
 	}
 	r := again[0]
-	if got := r.snapshot(0, nil).ParentTextAt; !got.Equal(brec.ParentTextAt) {
+	if got := recordOf(r, 0, nil).ParentTextAt; !got.Equal(brec.ParentTextAt) {
 		t.Fatalf("rollback restored parent text time %v, want %v", got, brec.ParentTextAt)
 	}
 	time.Sleep(300 * time.Millisecond) // sleep-ok: settle the rolled-back image's replay stream before asserting no prior answers replay
 	if got := deltaHellos(cf); got != 0 {
 		t.Fatalf("C replayed what B had applied: %d answers", got)
 	}
-	if _, err := r.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
+	if _, err := nowOf(r).Stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "turn through the rolled-back image", func() bool { return deltaHellos(cf) >= 1 })
-	r.stop()
+	r.Stop()
 	select {
-	case <-r.exited:
+	case <-r.Exited():
 	case <-ctx.Done():
 		t.Fatal("adopted conversation did not stop")
 	}
@@ -313,14 +312,12 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 
 // killNodeOf ends f's node process as SIGKILL would, for the runner of q: nothing is stopped or written, the control
 // connection just goes, and nothing of that process owns the conversation any more.
-func killNodeOf(f *cliFixture, q *assistantProc) {
-	q.runner.handedOff.Store(true)
-	_ = q.runner.client.Close()
-	<-q.runner.done
-	q.runner.streams.Halt()
-	liveAssistants.Delete(q)
+func killNodeOf(f *cliFixture, q *nodeassistant.Process) {
+	q.RunnerProc().HandOff(0)
+	<-q.RunnerProc().Done()
+	q.Gone()
 	f.n.mu.Lock()
-	f.n.processes.Forget(q.id, "", f.n.processes.Session(q.id))
+	f.n.processes.Forget(q.ID(), "", f.n.processes.Session(q.ID()))
 	f.n.mu.Unlock()
 	runnerRecords.Clear()
 }
@@ -508,16 +505,16 @@ func TestRunnerHandoverNodeProcessA(t *testing.T) {
 	writeScript(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+fakeCLI, 0700)
 	id := os.Getenv("PERSONA_TEST_HANDOVER_CONV")
 	p, err := a.n.spawnClaude(id, t.TempDir(), "claude", false, false, cliExec())
-	if err != nil || p.runner == nil {
+	if err != nil || p.RunnerProc() == nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	a.n.mu.Lock()
 	a.n.processes.Register(id, "", p)
 	a.n.mu.Unlock()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
+	if _, err := nowOf(p).Stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "turn answered on A", func() bool { return deltaHellos(a) >= 1 })
@@ -572,16 +569,16 @@ func TestRunnerHandoverAcrossRealNodeProcesses(t *testing.T) {
 	if err := runnerHandoverConfirmable("v2"); err != nil {
 		t.Fatalf("confirmable after the takeover: %v", err)
 	}
-	if _, err := q.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
+	if _, err := nowOf(q).Stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "a turn through node B", func() bool { return deltaHellos(bf) >= 1 })
 	if n := strings.Count(fileText(t, filepath.Join(dir, "cli", "stdin.jsonl")), `"type":"user"`); n != 2 {
 		t.Fatalf("the CLI got %d turns, want 2 (one per node)", n)
 	}
-	q.stop()
+	q.Stop()
 	select {
-	case <-q.exited:
+	case <-q.Exited():
 	case <-ctx.Done():
 		t.Fatal("adopted conversation did not stop")
 	}
@@ -634,16 +631,16 @@ func runnerHandoverGatedOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.runner == nil {
+	if p.RunnerProc() == nil {
 		t.Fatal("expected the conversation to run in a runner with unconditional session hosting")
 	}
 	a.n.mu.Lock()
 	a.n.processes.Register(id, "", p)
 	a.n.mu.Unlock()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
+	if _, err := nowOf(p).Stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "turn answered on non-handover platform", func() bool { return deltaHellos(a) >= 1 })
@@ -668,21 +665,19 @@ func runnerHandoverGatedOff(t *testing.T) {
 
 	// The busy conversation is still visible to the read-only inventory; there is no restart-blocking predicate
 	// any more, and the exit below stops the runner because the handover is not armed.
-	p.mu.Lock()
-	p.busy = true
-	p.mu.Unlock()
+	p.HoldTurn()
 	if !AssistantsBusy() {
 		t.Fatal("a busy runner-hosted conversation must still be counted by AssistantsBusy")
 	}
 
 	// ArmRunnerHandover must be a no-op, so exitHot stops the runner instead of handing it off.
-	meta := p.runner.meta
+	meta := p.RunnerProc().Meta()
 	ArmRunnerHandover("u1")
 	if armed, _, _ := runnerHandoverArmed(); armed {
 		t.Fatal("ArmRunnerHandover armed handover without an exit handover")
 	}
 	exitHot(t, a, "u1")
-	if p.runner.handedOff.Load() {
+	if p.RunnerProc().HandedOff() {
 		t.Fatal("runner was handed off without an exit handover")
 	}
 	waitWithin(t, 15*time.Second, "runner stopped on non-handover exit", func() bool {
@@ -700,11 +695,11 @@ func runnerHandoverGatedOff(t *testing.T) {
 	b.n.mu.Lock()
 	b.n.processes.Register(id2, "", q)
 	b.n.mu.Unlock()
-	if err := q.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := q.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
-	meta2 := q.runner.meta
-	if err := writeRunnerRecord(dir, q.snapshot(0, nil), nil); err != nil {
+	meta2 := q.RunnerProc().Meta()
+	if err := writeRunnerRecord(dir, recordOf(q, 0, nil), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeRunnerTx(dir, &runnerTx{ID: "u-stale", Target: "v2", Runners: []string{id2}, Exited: true}); err != nil {
@@ -852,16 +847,14 @@ func TestResidentConsecutiveReplay(t *testing.T) {
 		a.n.mu.Lock()
 		a.n.processes.Register(id, "", p)
 		a.n.mu.Unlock()
-		if e := p.control(t.Context(), map[string]any{"subtype": "set_permission_mode", "mode": "default"}); e != nil {
+		if e := p.Control(t.Context(), map[string]any{"subtype": "set_permission_mode", "mode": "default"}); e != nil {
 			t.Fatal(e)
 		}
-		p.mu.Lock()
-		p.busy = true
-		p.mu.Unlock()
+		p.BeginTurn("", modelExecution{}.Execution, nil, false, false)
 		runnerHandover.Lock()
 		runnerHandover.dataDir = dir
 		runnerHandover.Unlock()
-		meta := p.runner.meta
+		meta := p.RunnerProc().Meta()
 		var b *cliFixture
 		store, first, alive := replayResident.Gap(t, dir, id, name, meta, func() { exitHot(t, a, ""); parkResidentExit(t) }, func() {
 			runnerHandover.Lock()
@@ -915,7 +908,7 @@ func TestResidentConsecutiveReplay(t *testing.T) {
 					if err := r.Prepare(ctx); err != nil {
 						t.Fatal(err)
 					}
-					if q.stopped.Load() || !q.registered() {
+					if q.Stopped() || !registeredAssistant(q) {
 						t.Fatal("drain stopped a reader during restore")
 					}
 					ArmRunnerHandover("")
@@ -954,14 +947,14 @@ func TestResidentConsecutiveReplay(t *testing.T) {
 			}
 			c.n.resumeAssistants(adopted)
 			for _, q := range adopted {
-				if err := q.control(t.Context(), map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+				if err := q.Control(t.Context(), map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			total += deltaHellos(c)
 		}
 		for _, q := range adopted {
-			defer q.stop()
+			defer q.Stop()
 		}
 		if total != 1 || !alive() {
 			t.Fatalf("answers=%d alive=%t", total, alive())

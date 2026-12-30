@@ -62,7 +62,7 @@ func listCodexQueueSnapshot(c *codexRemote, threadID string) ([]string, []string
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 8*time.Second)
 	defer cancel()
-	entries, err := codexqueue.ListAll(ctx, c.wire.call, threadID)
+	entries, err := codexqueue.ListAll(ctx, c.wire.Call, threadID)
 	if errors.Is(err, codexqueue.ErrQueueTooManyPages) {
 		return nil, nil, refusal("send_now_unrecognized", "Codex's queue has too many pages to check for a unique message.", nil)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -143,7 +144,7 @@ func (n *Node) launcherProbeCached(ctx context.Context, name string) (proto.Laun
 		return proto.LauncherDetail{Error: err.Error()}, err
 	}
 	if proto.IsExternalLauncher(name) {
-		return proto.LauncherDetail{Agent: "claude", Error: externalRefusal(ctx, "adapter_probe_unsupported").Error()}, nil
+		return proto.LauncherDetail{Agent: "claude", Error: nodeassistant.ExternalRefusal(ctx, "adapter_probe_unsupported").Error()}, nil
 	}
 	return nodekit.RunCachedProbe(
 		probeCache.Lock,
@@ -186,7 +187,7 @@ func (n *Node) launcherProbeCached(ctx context.Context, name string) (proto.Laun
 // launcherProbe runs the probe on this machine (a login shell, so ~/.zshrc defines the launcher).
 func (n *Node) launcherProbe(ctx context.Context, name string, args ...string) (Probe, error) {
 	if proto.IsExternalLauncher(name) {
-		return Probe{}, externalRefusal(ctx, "adapter_probe_unsupported")
+		return Probe{}, nodeassistant.ExternalRefusal(ctx, "adapter_probe_unsupported")
 	}
 	if !shellcmd.NameRe.MatchString(name) {
 		return Probe{}, fmt.Errorf("invalid launcher %q", name)
@@ -281,7 +282,7 @@ func settingsArgIndex(args []string) (string, int) { return nodekit.SettingsArgI
 var secretEnv = lazyre.New(`(?i)(KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE|CREDENTIAL)`)
 
 // shownArgs are a probe's arguments for the page: an inline --settings (JSON whose env can hold the key) as {…}, and
-// anything else that is a key by its form masked (maskSecrets).
+// anything else that is a key by its form masked (nodekit.MaskSecrets).
 func shownArgs(args []string) []string {
 	if args == nil {
 		return nil
@@ -294,7 +295,7 @@ func shownArgs(args []string) []string {
 		case strings.HasPrefix(a, "--settings=") && strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(a, "--settings=")), "{"):
 			out[i] = "--settings={…}"
 		default:
-			out[i] = maskSecrets(a)
+			out[i] = nodekit.MaskSecrets(a)
 		}
 	}
 	return out
@@ -365,7 +366,7 @@ func LauncherDetail(p Probe) proto.LauncherDetail {
 		if k == "ANTHROPIC_CUSTOM_HEADERS" {
 			v = maskHeaderValues(v)
 		}
-		v = maskSecrets(v) // a key in a header (ANTHROPIC_CUSTOM_HEADERS), a proxy's password
+		v = nodekit.MaskSecrets(v) // a key in a header (ANTHROPIC_CUSTOM_HEADERS), a proxy's password
 		d.Env = append(d.Env, proto.LauncherEnv{Key: k, Value: v})
 	}
 	return d

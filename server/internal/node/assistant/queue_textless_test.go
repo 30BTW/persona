@@ -242,14 +242,11 @@ func TestCodexQueueEditProperty(t *testing.T) {
 // The same for Claude Code's queue, where every message is listed.
 func TestQueueEditProperty(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		q := &expectedQueue{}
 		listed := rapid.SliceOfN(rapid.SampledFrom([]string{"A", "B", ""}), 0, 6).Draw(t, "queue")
-		for i, text := range listed {
-			q.queue = append(q.queue, NewW122QueueItem(fmt.Sprint(i), text, nil, false, nil))
-		}
-		before := q.ids()
+		p, cli := queueOf(t, listed...)
+		before := slices.Clone(cli.tags)
 		keep, expected := drawEdit(t, listed)
-		_, err := W122QueueEdit(q, t.Context(), "s", keep, expected)
+		_, _, err := p.EditQueue(t.Context(), keep, expected)
 		want, code := pick(before, nil), ""
 		switch {
 		case len(listed) == 0:
@@ -259,8 +256,8 @@ func TestQueueEditProperty(t *testing.T) {
 		default:
 			want = pick(before, keep)
 		}
-		if refusalCode(err) != code || !slices.Equal(q.ids(), want) || (err == nil) != (code == "") {
-			t.Fatalf("keep %v of %q, expected %q = %v, left %q; want %q %s", keep, listed, expected, err, q.ids(), want, code)
+		if refusalCode(err) != code || !slices.Equal(cli.tags, want) || (err == nil) != (code == "") {
+			t.Fatalf("keep %v of %q, expected %q = %v, left %q; want %q %s", keep, listed, expected, err, cli.tags, want, code)
 		}
 	})
 }

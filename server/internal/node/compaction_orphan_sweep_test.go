@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,7 +22,7 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	// The record says a compaction is running; the registered process is the replacement: alive, but with none of
 	// the compaction flags (the restarted process never ran /compact).
 	n.state.put(id, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: oldStart}})
-	replacement := &assistantProc{id: id, agent: "claude", exited: make(chan struct{})}
+	replacement := testProc(agentexec.ProcessStart{ID: id, Agent: "claude"})
 	n.processes.Register(id, "", replacement)
 
 	n.sweepCompactions()
@@ -37,7 +39,7 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	const id2 = "22222222-3333-4444-5555-666666666666"
 	liveStart := time.Now().Add(-5 * time.Second).UTC()
 	n.state.put(id2, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: liveStart}})
-	owning := &assistantProc{id: id2, agent: "claude", exited: make(chan struct{}), compacting: true, manual: true}
+	owning := testProc(agentexec.ProcessStart{ID: id2, Agent: "claude"}, func(p *nodeassistant.Process) { p.CompactionAsked("", liveStart) })
 	n.processes.Register(id2, "", owning)
 	n.sweepCompactions()
 	st2, _ := n.state.get(id2)
@@ -50,7 +52,7 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	newStart := time.Now().UTC()
 	n.state.put(id3, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: newStart}})
 	// The current process owns the NEW compaction even though a stale sweep snapshot remembered the old one.
-	newOwner := &assistantProc{id: id3, agent: "claude", exited: make(chan struct{}), compacting: true}
+	newOwner := testProc(agentexec.ProcessStart{ID: id3, Agent: "claude"}, func(p *nodeassistant.Process) { p.CompactionAsked("", newStart) })
 	n.processes.Register(id3, "", newOwner)
 	n.sweepCompactions()
 	st3, _ := n.state.get(id3)
@@ -64,8 +66,10 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	const id4 = "44444444-5555-6666-7777-888888888888"
 	finishStart := time.Now().Add(-30 * time.Second).UTC()
 	n.state.put(id4, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: finishStart}})
-	finishing := &assistantProc{id: id4, agent: "claude", exited: make(chan struct{}),
-		compactionStartedAt: finishStart} // flags already cleared by the result reader
+	finishing := testProc(agentexec.ProcessStart{ID: id4, Agent: "claude"}, func(p *nodeassistant.Process) {
+		p.CompactionAsked("", finishStart)
+		p.ResultRead(agentexec.TurnResult{}, nil, nil) // the result reader cleared the flags already
+	})
 	n.processes.Register(id4, "", finishing)
 	n.sweepCompactions()
 	st4, _ := n.state.get(id4)

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -50,13 +52,11 @@ func checkControlState(t *testing.T, f *cliFixture, id, mode, effort string) {
 		t.Fatalf("saved settings: mode %q effort %q model effort %q, want %q %q", st.AppMode, st.AppEffort, st.ModelEffort, mode, effort)
 	}
 	p := f.proc(id)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.mode != mode || p.effort != effort || p.model.Effort != effort {
-		t.Fatalf("process settings: mode %q effort %q model effort %q, want %q %q", p.mode, p.effort, p.model.Effort, mode, effort)
+	if nowOf(p).Mode != mode || nowOf(p).Effort != effort || nowOf(p).Model.Effort != effort {
+		t.Fatalf("process settings: mode %q effort %q model effort %q, want %q %q", nowOf(p).Mode, nowOf(p).Effort, nowOf(p).Model.Effort, mode, effort)
 	}
-	if len(p.controls) != 0 {
-		t.Fatalf("completed control requests retained: %d", len(p.controls))
+	if p.EditBlocked() {
+		t.Fatal("completed control requests retained")
 	}
 }
 
@@ -167,10 +167,8 @@ func TestAssistantControlExit(t *testing.T) {
 	if st, _ := f.n.state.get(id); st.AppMode != "default" {
 		t.Fatalf("mode after exit: %q", st.AppMode)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.mode != "default" || len(p.controls) != 0 {
-		t.Fatalf("process after exit: mode %q, pending %d", p.mode, len(p.controls))
+	if nowOf(p).Mode != "default" || p.EditBlocked() {
+		t.Fatalf("process after exit: mode %q, pending %t", nowOf(p).Mode, p.EditBlocked())
 	}
 }
 
@@ -191,26 +189,22 @@ func TestAssistantControlCancellationStopsProcess(t *testing.T) {
 		t.Fatal("canceled control request did not return")
 	}
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the unconfirmed process could still apply a late setting")
 	}
 	if st, _ := f.n.state.get(id); st.AppEffort != "medium" || st.ModelEffort != "medium" {
 		t.Fatalf("saved effort after cancellation: %q, model %q", st.AppEffort, st.ModelEffort)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.effort != "medium" || len(p.controls) != 0 {
-		t.Fatalf("process after cancellation: effort %q, pending %d", p.effort, len(p.controls))
+	if nowOf(p).Effort != "medium" || p.EditBlocked() {
+		t.Fatalf("process after cancellation: effort %q, pending %t", nowOf(p).Effort, p.EditBlocked())
 	}
 }
 
 func TestAssistantControlPendingModeThenBypass(t *testing.T) {
 	f, id := controlStart(t)
 	p := f.proc(id)
-	p.mu.Lock()
-	p.busy = true // A restart must wait until this turn ends.
-	p.mu.Unlock()
+	p.HoldTurn() // A restart must wait until this turn ends.
 	controlFile(t, f, "control-hold", "")
 	planDone := make(chan error, 1)
 	go func() { planDone <- f.n.setModes(context.Background(), id, "plan", "") }()
@@ -244,10 +238,8 @@ func TestAssistantControlPendingModeThenBypass(t *testing.T) {
 	if st, _ := f.n.state.get(id); st.AppMode != proto.ModeBypass {
 		t.Fatalf("later bypass selection not saved: %q", st.AppMode)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.mode != "plan" || !p.alive() {
-		t.Fatalf("busy process should keep its acknowledged mode until restart: %q", p.mode)
+	if nowOf(p).Mode != "plan" || !p.Alive() {
+		t.Fatalf("busy process should keep its acknowledged mode until restart: %q", nowOf(p).Mode)
 	}
 	if strings.Contains(f.file("stdin.jsonl"), `"mode":"bypassPermissions"`) {
 		t.Fatal("bypass was sent as an unsupported live control request")
@@ -307,23 +299,19 @@ fi
 }
 
 func newTestClaudeControl(stdin io.WriteCloser) testkit.ClaudeControl {
-	p := &assistantProc{stdin: stdin, exited: make(chan struct{})}
+	p := testProc(agentexec.ProcessStart{Stdin: stdin})
 	if stdin == nil {
-		p.stdin, p.ready, p.born = discardControlWriter{}, make(chan struct{}), time.Now()
+		p = testProc(agentexec.ProcessStart{Agent: "claude", Stdin: discardControlWriter{}, Born: time.Now()}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 	}
 	return testkit.ClaudeControl{
-		Send: p.control, Started: p.started,
+		Send: p.Control, Started: p.Started,
 		Reply: func(id, subtype, message string) {
-			p.controlResponse(assistantControlResponse{RequestID: id, Subtype: subtype, Error: message})
+			p.ControlResponse(agentexec.ControlResponse{RequestID: agentexec.ControlRequestID(id), Subtype: subtype, Error: agentexec.ControlError(message)})
 		},
-		Pending: func() int {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return len(p.controls)
-		},
+		Pending: p.EditBlocked, // idle otherwise
 		Timeout: func(err error) (string, time.Duration) {
-			if timeout, ok := errors.AsType[*assistantControlTimeoutError](err); ok {
-				return timeout.stage, timeout.wait
+			if timeout, ok := errors.AsType[*nodeassistant.ControlTimeoutError](err); ok {
+				return timeout.Waited()
 			}
 			return "", 0
 		},
@@ -363,7 +351,7 @@ func TestAssistantMCPStartupCallerEndsBeforeDelivery(t *testing.T) {
 			WaitForProbe: func() <-chan struct{} {
 				cliWait(t, "MCP probe", func() bool { return strings.Contains(f.file("stdin.jsonl"), `"subtype":"mcp_status"`) })
 				if p := f.proc(id); p != nil {
-					return p.exited
+					return p.Exited()
 				}
 				return nil
 			},
@@ -406,7 +394,7 @@ func TestAssistantMCPStartupReusedProcessEOF(t *testing.T) {
 		err.Error() != i18n.T(i18n.From(ctx), "node-assistant-start.not_delivered") {
 		t.Fatalf("want localized non-delivery with EOF cause, got %#v", err)
 	}
-	if p.alive() || f.proc(id) != nil || strings.Contains(f.file("stdin.jsonl"), `"type":"user"`) {
+	if p.Alive() || f.proc(id) != nil || strings.Contains(f.file("stdin.jsonl"), `"type":"user"`) {
 		t.Fatal("reused process survived or received user input")
 	}
 }

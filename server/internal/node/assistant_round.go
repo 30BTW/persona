@@ -4,11 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
@@ -152,46 +152,48 @@ func (r *roundResult) answer(out map[string]any) map[string]any {
 // superviseRound decides how the round r for conversation id goes in: from its first turn (a spawnRound with the anchor,
 // after which the caller stops p, if any, once it settled, and starts anew) or as before (the zero spawnRound, r says why). p is the
 // conversation's process (nil for none), agent the launcher's kind and guest whether it is a guest conversation.
-func (n *Node) superviseRound(ctx context.Context, r *roundResult, id string, p *assistantProc, agent string, guest bool) spawnRound {
-	var proc nodeassistant.W123RoundProc
-	if p != nil {
-		proc = w123RoundProc{p}
+func (n *Node) superviseRound(ctx context.Context, r *roundResult, id string, p *nodeassistant.Process, agent string, guest bool) spawnRound {
+	kept := func(why string) spawnRound {
+		r.set(nodeassistant.W123RoundKept, why)
+		n.logf("assistant %s: supervision round goes in as before (%s)", id, why)
+		return spawnRound{}
 	}
-	out := nodeassistant.W123RoundSupervise(ctx, w123RoundDeps{n}, w123RoundOutcome{r}, id, proc, agent, guest)
-	return spawnRound{anchor: out.Anchor(), toolSet: out.ToolSet()}
-}
-
-// workingLocked: stopping the process now would lose something it runs or holds (p.mu held): a turn, a background
-// task, a compaction (an idle one, or the user's, which sets no busy flag, assistant_compact.go), or a message Claude
-// Code queued and has not started, or was written and Claude Code has said nothing of yet (its lifecycle lines may
-// still wait in the pipe behind a turn's result, or Claude Code may not have read it). A turn's result clears busy
-// before the queued message's turn starts (assistant_queue.go), and a new process would never get that message; once
-// Claude Code says it started, the turn is busy (commandLifecycle), as is a turn Claude Code starts on its own from its
-// init (readAssistant). A round goes in as before then (superviseRound), and so does a message that needs every tool
-// (assistantSend).
-func (p *assistantProc) workingLocked() bool {
-	return nodeassistant.W123RoundWorkingLocked(w123RoundProc{p})
-}
-
-// onlyTerminalsLocked: all that keeps Codex process p working is its background terminals (p.mu held). They never wake
-// the conversation, so a queued settings edit, which leaves them running, does not wait for them (#39558).
-func (p *assistantProc) onlyTerminalsLocked() bool {
-	return nodeassistant.W123RoundOnlyTerminalsLocked(w123RoundProc{p})
-}
-
-// workWord says, for a log line, what keeps p working (workingLocked): its turn, its background tasks, a compaction or
-// a message Claude Code holds.
-func (p *assistantProc) workWord() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return nodeassistant.W123RoundWorkWord(w123RoundProc{p})
-}
-
-// holdsLocked: Claude Code may hold message w, written to p (p.mu held): it said it queued it, or says what became of
-// every message (lifecycle) and has said nothing of this one yet, for up to assistantInputKeep. One that never says
-// anything (no command_lifecycle) holds none it did not queue.
-func (p *assistantProc) holdsLocked(w assistantInput) bool {
-	return w.queued || p.lifecycle && time.Since(w.at) <= nodeassistant.InputKeep
+	if id == "" || agent != "claude" || guest {
+		return kept(nodeassistant.W123RoundWhyUnsupported)
+	}
+	version := ""
+	if p != nil && p.Alive() {
+		subagentBusy := p.StartedWith().Agent == "claude" && n.hasRunningSubagent(id)
+		working, other, running := p.RoundFit()
+		if other {
+			return kept(nodeassistant.W123RoundWhyUnsupported)
+		}
+		if working || subagentBusy {
+			return kept(nodeassistant.W123RoundWhyBusy)
+		}
+		version = running
+	}
+	path := n.transcriptPath(id)
+	if path == "" {
+		return kept(nodeassistant.W123RoundWhyNoAnchor)
+	}
+	tr, err := nodeassistant.ParseRoundAnchor(path)
+	if err != nil {
+		n.logf("assistant %s: read its transcript for the round: %v", id, err)
+		return kept(nodeassistant.W123RoundWhyNoAnchor)
+	}
+	r.sized(tr.Size())
+	if version = cmp.Or(version, tr.Version()); version == "" {
+		version = n.claudeV.get(ctx)
+	}
+	if !termhost.VersionAtLeast(version, nodeassistant.W123RoundMinClaude) {
+		return kept(nodeassistant.W123RoundWhyUnsupported)
+	}
+	if tr.Anchor() == "" {
+		return kept(nodeassistant.W123RoundWhyNoAnchor)
+	}
+	r.set(nodeassistant.W123RoundFresh, "")
+	return spawnRound{anchor: tr.Anchor(), toolSet: nodeassistant.W123RoundToolSet}
 }
 
 var assistantSettle atomic.Int64 // ns; 0 means time.Second (tests only: shortSettle; atomic as timers outlive a test)
@@ -199,50 +201,90 @@ var assistantSettle atomic.Int64 // ns; 0 means time.Second (tests only: shortSe
 // settleFor is the quiet period before a non-working process settles (1s default; Claude Code starts notification turns 7–26 ms after result).
 func settleFor() time.Duration { return cmp.Or(time.Duration(assistantSettle.Load()), time.Second) }
 
-// settledLocked: p is not working and printed nothing for assistantSettle (p.mu held). A round's process reports itself
-// working until then (assistantSessions), so the manager keeps supervision messages for it in its relay queue
-// (assistant/conversations.go drainRelays) until it settled.
-func (p *assistantProc) settledLocked() bool {
-	return nodeassistant.W123RoundSettledLocked(w123RoundClock{}, w123RoundProc{p})
-}
-
-// printed restarts p's quiet interval when it prints a line or the node sends a turn.
-func (p *assistantProc) printed() {
-	nodeassistant.W123RoundPrinted(w123RoundProc{p})
-}
-
-// lineRead notes that the reader is done with a line and back at the pipe (readAssistant): the quiet counts from now.
-func (p *assistantProc) lineRead() {
-	nodeassistant.W123RoundLineRead(w123RoundProc{p})
-}
-
-// quiet is the time since the latest send or output (including time spent reading the line), or since birth if neither
-// has happened. It is zero while the reader is on a line, as a line behind it (a turn's init) is not read yet. The
-// offset from born uses the monotonic clock so a wall-clock change cannot make a process look settled or unsettled.
-func (p *assistantProc) quiet() time.Duration {
-	return nodeassistant.W123RoundQuiet(w123RoundProc{p})
-}
-
 // stopSettled stops p, the conversation's process, once it settled, waiting up to assistantSettle for it; the caller
 // holds the conversation's assistantLife lock, so no send starts a turn meanwhile. The last look and removal from
 // the process directory are taken under n.mu and p.mu, which the reader takes to mark a turn Claude Code starts on its own
 // (readAssistant), and both locks are released before p.stop() runs. True when p is stopped or had exited; false,
 // with p left running, when it works by then, printed all along, is no longer the conversation's process, or ctx ended.
-func (n *Node) stopSettled(ctx context.Context, p *assistantProc) bool {
-	return nodeassistant.W123RoundStopSettled(ctx, w123RoundDeps{n}, w123RoundProc{p})
+func (n *Node) stopSettled(ctx context.Context, p *nodeassistant.Process) bool {
+	deadline := time.Now().Add(settleFor())
+	for {
+		subagentActive := p.StartedWith().Agent == "claude" && p.Alive() && n.hasRunningSubagent(p.ID())
+		n.mu.Lock()
+		held := subagentActive || n.hookFlights.active(p.ID()) || n.recoveryReg().Lookup(p.ID()) != nil
+		look, current := n.processes.LetGoAndTake(p, held, settleFor())
+		if look.Stop && current {
+			keepLaunch(&n.policy, p)
+			n.retireAuthority(true, p, false) // p released: n->k, not p->k (#33387)
+		}
+		n.mu.Unlock()
+		if look.Stop && look.Alive {
+			p.Stop()
+		}
+		wait := min(look.Wait, time.Until(deadline))
+		if look.Stop || !current || look.Working || wait <= 0 {
+			return look.Stop
+		}
+		select {
+		case <-time.After(wait):
+		case <-p.Exited():
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 // settleSoon has p, a round's process that just printed a line, looked at once it may have settled (roundSettled).
-func (n *Node) settleSoon(p *assistantProc) {
-	nodeassistant.W123RoundSettleSoon(w123RoundDeps{n}, w123RoundProc{p})
+func (n *Node) settleSoon(p *nodeassistant.Process) {
+	if p.ArmSettle() {
+		n.lookSettled(p, settleFor())
+	}
+}
+
+// lookSettled has the connection p is on by then look at it after wait.
+func (n *Node) lookSettled(p *nodeassistant.Process, wait time.Duration) {
+	time.AfterFunc(wait, func() { ownerOf(p, n).roundSettled(p) })
 }
 
 // roundSettled looks at p, a round's process, until it settled: then its row goes to the manager as no longer working
 // (assistantSessions), so a supervision message it kept back goes in now, and p, marked to retire, is let go, so the
 // conversation's next message starts a process with every tool (assistantSend). Under the conversation's assistantLife
 // lock, as a send replaces a process; stopSettled looks again.
-func (n *Node) roundSettled(p *assistantProc) {
-	nodeassistant.W123RoundSettled(context.Background(), w123RoundDeps{n}, w123RoundProc{p})
+func (n *Node) roundSettled(p *nodeassistant.Process) {
+	subagentActive := p.StartedWith().Agent == "claude" && p.Alive() && n.hasRunningSubagent(p.ID())
+	again, terminalsOnly, retire, gone, wait := p.SettledNow(subagentActive, settleFor())
+	if gone {
+		return
+	}
+	if again {
+		if terminalsOnly {
+			n.settleConversationEdit(p)
+		}
+		n.lookSettled(p, wait)
+		return
+	}
+	n.settleConversationEdit(p)
+	if retire {
+		n.letRetiredGo(p)
+	}
+	n.notifySessionsSoon()
+}
+
+// letRetiredGo ends p, marked to retire, if it is still its conversation's process and settled.
+func (n *Node) letRetiredGo(p *nodeassistant.Process) {
+	defer n.assistantExec().Life().Take(p.ID())()
+	n.mu.Lock()
+	current := n.processes.Session(p.ID()) == p
+	n.mu.Unlock()
+	if !current || !n.stopSettled(context.Background(), p) {
+		return
+	}
+	n.clearTasks(p.ID())
+	if p.StartedWith().Round {
+		n.logf("assistant %s: the supervision round's process that took a message needing every tool settled: let go, the next message starts with every tool", p.ID())
+	} else {
+		n.logf("assistant %s: the process with a revised supervision policy settled: let go, the next message starts with the updated policy", p.ID())
+	}
 }
 
 // roundTurnWait bounds how long a message that needs every tool waits for a round's process to end its turn
@@ -261,15 +303,49 @@ var roundTurnWait = 30 * time.Second
 // as the message would have cancelled it had it come a moment later (assistantSend); a Stop ends p at once
 // (assistantInterrupt), and the message goes in once p exited. A wait says in one log line how it ended and how long it
 // took.
-func (n *Node) awaitRoundTurn(ctx context.Context, p *assistantProc) {
-	nodeassistant.W123RoundAwaitTurn(ctx, w123RoundDeps{n}, w123RoundProc{p})
+func (n *Node) awaitRoundTurn(ctx context.Context, p *nodeassistant.Process) {
+	start := time.Now()
+	if !p.AwaitTurn() {
+		return
+	}
+	waited, outcome := false, ""
+	defer func() {
+		p.AwaitedTurn()
+		if waited {
+			n.logf("assistant %s: a message that needs every tool waited %s for a supervision round's turn: %s", p.ID(),
+				time.Since(start).Round(time.Millisecond), outcome)
+		}
+	}()
+	exitBy := sync.OnceValue(func() time.Time { return time.Now().Add(nodeassistant.W123RoundStopExitWait) })
+	tick := time.NewTicker(nodeassistant.W123RoundPoll)
+	defer tick.Stop()
+	for {
+		n.mu.Lock()
+		current, recovering := n.processes.Session(p.ID()) == p, n.recoveryReg().Lookup(p.ID()) != nil
+		n.mu.Unlock()
+		if recovering {
+			n.cancelAssistantRecovery(p.ID())
+		}
+		if outcome = p.AwaitOver(current, start.Add(roundTurnWait), exitBy); outcome != "" {
+			return
+		}
+		waited = true
+		select {
+		case <-tick.C:
+		case <-p.Exited():
+		case <-ctx.Done():
+			outcome = "ctx"
+			return
+		}
+	}
 }
 
 // stopAwaited marks the round as stopping under the process lock so awaitRoundTurn waits for its exit.
 // It releases the lock before calling stop, which takes the same lock to read the exit snapshot.
 // If no message is waiting, false leaves the request to the normal Stop path.
 func (n *Node) stopAwaited(id string) bool {
-	return nodeassistant.W123RoundStopAwaited(w123RoundDeps{n}, id)
+	p := n.localSessionProc(id)
+	return p != nil && p.StopForAwaiter()
 }
 
 // roundTranscript is what roundAnchor read in a transcript: the anchor ("" for none), the Claude Code version that wrote
@@ -336,10 +412,10 @@ func (n *Node) noteRoundFork(forkID, baseID string) {
 		if !hasCur || cur.RoundForkOf != baseID {
 			st, _ := n.state.get(baseID)
 			if p != nil && st.Cwd == "" {
-				st.Cwd = p.cwd
+				st.Cwd = p.StartedWith().Cwd
 			}
 			if p != nil && st.Launcher == "" {
-				st.Launcher = p.launcher
+				st.Launcher = p.StartedWith().Launcher
 			}
 			n.state.put(forkID, sessionState{
 				Launcher:                st.Launcher,
@@ -400,147 +476,4 @@ func (n *Node) canonicalAssistantSession(id string) string {
 		return base
 	}
 	return id
-}
-
-// w123RoundClock reads the test-overridable settle duration.
-type w123RoundClock struct{}
-
-func (w123RoundClock) SettleDuration() time.Duration { return settleFor() }
-
-// w123RoundOutcome writes a round decision into the root answer sink.
-type w123RoundOutcome struct{ r *roundResult }
-
-func (o w123RoundOutcome) W123Set(context, why string) { o.r.set(context, why) }
-func (o w123RoundOutcome) W123Size(bytes int64)        { o.r.sized(bytes) }
-
-// w123RoundProc projects the root assistantProc onto the round lifecycle port.
-// Lock/Unlock delegate to p.mu; field readers must be called under that lock.
-type w123RoundProc struct{ p *assistantProc }
-
-func (w w123RoundProc) Raw() any { return w.p }
-func (w w123RoundProc) Lock()    { w.p.mu.Lock() }
-func (w w123RoundProc) Unlock()  { w.p.mu.Unlock() }
-
-func (w w123RoundProc) ID() string                  { return w.p.id }
-func (w w123RoundProc) Alive() bool                 { return w.p.alive() }
-func (w w123RoundProc) Agent() string               { return w.p.agent }
-func (w w123RoundProc) ClaudeVersionLocked() string { return w.p.claudeVersion }
-func (w w123RoundProc) Round() bool                 { return w.p.round }
-func (w w123RoundProc) Born() time.Time             { return w.p.born }
-func (w w123RoundProc) LastOut() int64              { return w.p.lastOut.Load() }
-func (w w123RoundProc) Reading() int32              { return w.p.reading.Load() }
-func (w w123RoundProc) SetLastOut(v int64)          { w.p.lastOut.Store(v) }
-func (w w123RoundProc) AddReading(delta int32)      { w.p.reading.Add(delta) }
-
-func (w w123RoundProc) BusyLocked() bool       { return w.p.busy }
-func (w w123RoundProc) CompactingLocked() bool { return w.p.compacting }
-func (w w123RoundProc) ManualLocked() bool     { return w.p.manual }
-func (w w123RoundProc) TasksLocked() int       { return len(w.p.tasks) }
-func (w w123RoundProc) ControlsLocked() int    { return len(w.p.controls) }
-func (w w123RoundProc) WrittenAnyHeldLocked() bool {
-	return slices.ContainsFunc(w.p.written, w.p.holdsLocked)
-}
-func (w w123RoundProc) RetireLocked() bool           { return w.p.retire }
-func (w w123RoundProc) SettleArmedLocked() bool      { return w.p.settleArmed }
-func (w w123RoundProc) SetSettleArmedLocked(v bool)  { w.p.settleArmed = v }
-func (w w123RoundProc) AwaitedLocked() bool          { return w.p.awaited }
-func (w w123RoundProc) SetAwaitedLocked(v bool)      { w.p.awaited = v }
-func (w w123RoundProc) AwaitStoppedLocked() bool     { return w.p.awaitStopped }
-func (w w123RoundProc) SetAwaitStoppedLocked(v bool) { w.p.awaitStopped = v }
-
-func (w w123RoundProc) CodexBusyLocked() bool {
-	if w.p.cx == nil {
-		return false
-	}
-	w.p.cx.mu.Lock()
-	defer w.p.cx.mu.Unlock()
-	return w.p.cx.turnID != "" || len(w.p.cx.asks) > 0
-}
-
-func (w w123RoundProc) Exited() <-chan struct{} { return w.p.exited }
-func (w w123RoundProc) Stop()                   { w.p.stop() }
-
-func (w w123RoundProc) InvalidateTasksLocked() {
-	if w.p.cx != nil {
-		w.p.invalidateUpdateTasksLocked()
-	}
-}
-
-func (w w123RoundProc) ForgetTaskInventoryLocked() { w.p.forgetTaskInventoryLocked() }
-
-// w123RoundDeps adapts node tables, locks and lifecycle helpers to the port.
-type w123RoundDeps struct{ n *Node }
-
-func (d w123RoundDeps) SettleDuration() time.Duration { return settleFor() }
-func (d w123RoundDeps) TurnWait() time.Duration       { return roundTurnWait }
-
-func (d w123RoundDeps) Logf(format string, args ...any) {
-	d.n.logf(format, args...)
-}
-
-func (d w123RoundDeps) HasRunningSubagent(id string) bool {
-	return d.n.hasRunningSubagent(id)
-}
-
-func (d w123RoundDeps) LockNode()   { d.n.mu.Lock() }
-func (d w123RoundDeps) UnlockNode() { d.n.mu.Unlock() }
-
-func (d w123RoundDeps) HookActiveLocked(id string) bool {
-	return d.n.hookFlights.active(id)
-}
-
-func (d w123RoundDeps) RecoveringLocked(id string) bool {
-	return d.n.recoveryReg().Lookup(id) != nil
-}
-
-func (d w123RoundDeps) ProcessSessionLocked(id string, p nodeassistant.W123RoundProc) bool {
-	return d.n.processes.Session(id) == p.Raw()
-}
-
-func (d w123RoundDeps) TakeAssistantLocked(id string) {
-	d.n.takeAssistantLocked(id)
-}
-
-func (d w123RoundDeps) RetireAuthority(stop bool, p nodeassistant.W123RoundProc) {
-	d.n.retireAuthority(stop, p.Raw().(*assistantProc), false)
-}
-
-func (d w123RoundDeps) ProcessSession(id string, p nodeassistant.W123RoundProc) bool {
-	d.n.mu.Lock()
-	defer d.n.mu.Unlock()
-	return d.n.processes.Session(id) == p.Raw()
-}
-
-func (d w123RoundDeps) SettleConversationEdit(p nodeassistant.W123RoundProc) {
-	d.n.settleConversationEdit(p.Raw().(*assistantProc))
-}
-
-func (d w123RoundDeps) TakeLife(id string) func() {
-	return d.n.assistantExec().Life().Take(id)
-}
-
-func (d w123RoundDeps) ClearTasks(id string) { d.n.clearTasks(id) }
-
-func (d w123RoundDeps) NotifySessionsSoon() { d.n.notifySessionsSoon() }
-
-func (d w123RoundDeps) ScheduleSettled(p nodeassistant.W123RoundProc, wait time.Duration) {
-	pp := p.Raw().(*assistantProc)
-	time.AfterFunc(wait, func() { pp.ownerOr(d.n).roundSettled(pp) })
-}
-
-func (d w123RoundDeps) CancelAssistantRecovery(id string) {
-	d.n.cancelAssistantRecovery(id)
-}
-
-func (d w123RoundDeps) LocalSessionProc(id string) nodeassistant.W123RoundProc {
-	if p := d.n.localSessionProc(id); p != nil {
-		return w123RoundProc{p}
-	}
-	return nil
-}
-
-func (d w123RoundDeps) TranscriptPath(id string) string { return d.n.transcriptPath(id) }
-
-func (d w123RoundDeps) ClaudeVersion(ctx context.Context) string {
-	return d.n.claudeV.get(ctx)
 }

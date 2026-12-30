@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -228,7 +229,7 @@ func TestCodexStartThreadTracksImmediateFileChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := prepared.server
-	c.message(codexMessage{Method: "item/started", Params: notice})
+	c.message(agentexec.CodexMessage{Method: "item/started", Params: notice})
 	c.mu.Lock()
 	paths := c.threads[remoteOther].files["edit"]
 	c.mu.Unlock()
@@ -255,14 +256,14 @@ func TestCodexStartPaginatedWithoutEffortMaterializesSettings(t *testing.T) {
 					if err := os.WriteFile(path, []byte("{\"type\":\"session_meta\"}\n"), 0o600); err != nil {
 						t.Error(err)
 					}
-					return &codexError{Code: -32601, Message: "list_turns is not supported yet"}, true
+					return &nodekit.CodexError{Code: -32601, Message: "list_turns is not supported yet"}, true
 				}
 				if method == "thread/settings/update" {
 					if !codexRolloutExists(path) {
 						t.Error("settings were applied before the rollout was materialized")
 					}
 					if tc.rejectUpdate {
-						return &codexError{Code: -32601, Message: "Method not found"}, true
+						return &nodekit.CodexError{Code: -32601, Message: "Method not found"}, true
 					}
 					return map[string]any{}, true
 				}
@@ -547,7 +548,7 @@ func TestCodexStartsWithEffortOnSharedDaemon(t *testing.T) {
 							t.Error(err)
 						}
 					}
-					return &codexError{Code: -32601, Message: "list_turns is not supported yet"}, true
+					return &nodekit.CodexError{Code: -32601, Message: "list_turns is not supported yet"}, true
 				}
 				if tc.lazy && method == "thread/settings/update" && !codexRolloutExists(path) {
 					t.Error("settings were applied before the rollout was materialized")
@@ -574,7 +575,7 @@ func TestCodexStartsWithEffortOnSharedDaemon(t *testing.T) {
 				rf.threadEffort = tc.initialEffort
 				rf.mu.Unlock()
 				if tc.rejectAfterCreation {
-					return &codexError{Code: -32602, Message: "fixture rejected parameters after creation"}, true
+					return &nodekit.CodexError{Code: -32602, Message: "fixture rejected parameters after creation"}, true
 				}
 				thread := map[string]any{"id": remoteRaw}
 				if tc.lazy {
@@ -882,7 +883,7 @@ func TestCodexPreparedBackendLaunchFailureRecoveryAndFailClosed(t *testing.T) {
 		rf.response = func(method string, p map[string]any) (any, bool) {
 			if method == "thread/read" && p["includeTurns"] == true {
 				_ = os.WriteFile(rolloutPath, []byte("{\"type\":\"session_meta\"}\n"), 0o600)
-				return &codexError{Code: -32601, Message: "list_turns is not supported yet"}, true
+				return &nodekit.CodexError{Code: -32601, Message: "list_turns is not supported yet"}, true
 			}
 			if method != "thread/start" {
 				return nil, false
@@ -1257,7 +1258,7 @@ func refuseFirstMessages(t *testing.T, n *Node, rf *remoteFixture, cwd string, i
 	rf.archive = func(method, thread string) { moveCodexRollout(t, home, thread, method == "thread/archive") }
 	rf.response = func(method string, p map[string]any) (any, bool) {
 		if method == "thread/turns/list" { // as Codex 0.177.4 says of a thread that never had a message
-			return &codexError{Code: -32600, Message: "thread is not materialized yet; thread/turns/list is unavailable before first user message"}, true
+			return &nodekit.CodexError{Code: -32600, Message: "thread is not materialized yet; thread/turns/list is unavailable before first user message"}, true
 		}
 		out, ok := made(method, p)
 		if method == "thread/start" {
@@ -1313,7 +1314,7 @@ func TestCodexStartRefusedItsFirstMessageLeavesNothing(t *testing.T) {
 			before := rf.response
 			rf.response = func(method string, p map[string]any) (any, bool) {
 				if method == "thread/turns/list" { // as Codex 0.153.4 and 0.177.4 say of a history database that is broken
-					return &codexError{Code: -32603, Message: "failed to list thread history: thread-store internal error"}, true
+					return &nodekit.CodexError{Code: -32603, Message: "failed to list thread history: thread-store internal error"}, true
 				}
 				return before(method, p)
 			}

@@ -190,7 +190,7 @@ func (n *Node) bindPaneSeen(pane, id string, seen func() time.Time) {
 		if mark := n.agentTerms[pane]; previous != "" && previous != id && mark == previous && host.ParsePane(pane).Kind == host.Orca {
 			delete(n.agentTerms, pane)
 		}
-		if previous == id || n.processes.Has(id) {
+		if previous == id || n.Assistants().StatusLocked(id).Registered {
 			return time.Time{}
 		}
 		return seen()
@@ -229,7 +229,7 @@ func (n *Node) handOverStart(pane, id string, seen func() time.Time, from string
 func (n *Node) paneNow(pane, id string, seen func() time.Time) func() (holder, at string, ran time.Time) {
 	return func() (holder, at string, ran time.Time) {
 		v := n.panes.View()
-		if at = v.PaneOf(id, pane); at != "" && !n.processes.Has(id) {
+		if at = v.PaneOf(id, pane); at != "" && !n.Assistants().StatusLocked(id).Registered {
 			ran = seen()
 		}
 		return v.Session(pane), at, ran

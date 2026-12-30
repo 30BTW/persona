@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,21 +62,22 @@ func TestTaskStrictBusyExecutionNeverAdoptsOldModel(t *testing.T) {
 						modelProbeCache.results[n.home+"\x00claude\x00"+asked.Model] = modelProbeResult{at: time.Now(), agent: "claude"}
 						modelProbeCache.Unlock()
 						in := &stdinBuf{}
-						p := &assistantProc{id: testThread, agent: "claude", launcher: "claude", cwd: t.TempDir(), stdin: in, exited: make(chan struct{}), born: time.Now(),
-							mode: "default", effort: old.Effort, model: old, fingerprint: n.executionFingerprint("claude", old), busy: !background}
+						start := agentexec.ProcessStart{ID: testThread, Agent: "claude", Launcher: "claude", Cwd: t.TempDir(), Stdin: in, Born: time.Now(), Mode: "default", Effort: old.Effort, Fingerprint: n.executionFingerprint("claude", old)}
 						if change == "interactive effort" {
 							// Its execution fingerprint still matches, but the interactive process started at another effort.
-							p.tui, p.effort = true, "high"
+							start.TUI, start.Effort = true, "high"
 						}
 						if change == "round model" {
-							p.round, p.toolSet = true, roundToolSet
+							start.Round, start.ToolSet = true, roundToolSet
 						}
+						run := agentexec.ProcessRun{Busy: !background}
 						if background {
-							p.tasks = []string{"background work"}
+							run.Tasks = []string{"background work"}
 						}
+						p := testProcAt(start, run, old)
 						n.processes.Register(testThread, "", p)
-						n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.cwd, StartedAt: time.Now().UTC(), Model: old.Model, ModelEffort: old.Effort, ModelFingerprint: old.Fingerprint, Tasks: p.tasks, Origin: "task"})
-						_, err := n.assistantSend(context.Background(), testThread, p.cwd, launcher, "scheduled request", nil, "default", "", asked)
+						n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC(), Model: old.Model, ModelEffort: old.Effort, ModelFingerprint: old.Fingerprint, Tasks: nowOf(p).Tasks, Origin: "task"})
+						_, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, launcher, "scheduled request", nil, "default", "", asked)
 						refused := strict && change != "matching"
 						if refused {
 							if err == nil || err.Error() != "task execution context differs from this conversation; start a new conversation" || in.String() != "" {
@@ -84,12 +86,10 @@ func TestTaskStrictBusyExecutionNeverAdoptsOldModel(t *testing.T) {
 						} else if err != nil || !strings.Contains(in.String(), "scheduled request") {
 							t.Fatalf("matching/legacy send refused: error=%v stdin=%q", err, in.String())
 						}
-						if !p.alive() || n.processes.Session(testThread) != p || p.model != old || (len(p.tasks) != 0) != background {
+						if !p.Alive() || n.processes.Session(testThread) != p || nowOf(p).Model != old || (len(nowOf(p).Tasks) != 0) != background {
 							t.Fatal("active process or its background work changed")
 						}
-						p.mu.Lock()
-						retire := p.retire
-						p.mu.Unlock()
+						retire := p.Retiring()
 						if retire != (change == "round model" && !strict) {
 							t.Fatalf("round process retirement changed: %v", retire)
 						}

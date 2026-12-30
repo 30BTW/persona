@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -45,6 +46,14 @@ for line in raw.splitlines():
   if e.get('type')=='message_start':
    print(json.dumps({'type':'stream_event','parent_tool_use_id':('tool_child' if os.environ.get('CACHE_FIXTURE_CHILD') else None),'event':e}),flush=True)
 `
+
+// cacheBase is where the cache proxy of p's runner listens, "" for none.
+func cacheBase(p *nodeassistant.Process) string { return p.RunnerProc().Endpoints().CacheBase }
+
+// cacheProxyOf is the proxy the node keeps p's prompt cache warm with.
+func cacheProxyOf(n *Node, p *nodeassistant.Process) nodeassistant.WarmProxy {
+	return n.cacheWarmPool().Proxy(p.ID())
+}
 
 func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 	for _, tc := range []struct {
@@ -111,20 +120,18 @@ func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.n.stopAssistant(p.id)
-			if (p.cacheProxy != nil) != tc.allow {
+			defer f.n.stopAssistant(p.ID())
+			if (cacheBase(p) != "") != tc.allow {
 				t.Fatal("wrong process got a proxy")
 			}
 			// A send marks the conversation busy before it writes (writeQueuedAgain); the turn's result clears it. Without
 			// that, f.idle below could pass before the node read the provider's message_start, and Tick found nothing yet.
-			p.mu.Lock()
-			p.busy = true
-			p.mu.Unlock()
-			if err := p.write([]byte(`{"type":"user","message":{"role":"user","content":"fixture"}}`)); err != nil {
+			p.HoldTurn()
+			if err := p.Write([]byte(`{"type":"user","message":{"role":"user","content":"fixture"}}`)); err != nil {
 				t.Fatal(err)
 			}
 			cliWait(t, "fake provider request", func() bool { return requests.Load() == 1 })
-			f.idle(t, p.id)
+			f.idle(t, p.ID())
 			// The result clears busy before it sends the turn's last delta, the clear of its live text: wait for that too,
 			// or it can land between the snapshots below and read as the refresh's output.
 			cliWait(t, "the turn's live text cleared", func() bool {
@@ -140,8 +147,8 @@ func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 			deltas, interactions := len(f.fh.deltas), len(f.fh.asked)
 			f.fh.mu.Unlock()
 			before := f.file("stdin.jsonl")
-			if p.cacheProxy != nil {
-				p.cacheProxy.Tick(context.Background(), time.Now().Add(55*time.Minute), policy, true)
+			if tc.allow {
+				cacheProxyOf(f.n, p).Tick(context.Background(), time.Now().Add(55*time.Minute), policy, true)
 			}
 			want := int32(0)
 			if tc.allow && !tc.override && tc.name != "inherited-child" {
@@ -165,14 +172,14 @@ func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 			}
 			if want == 1 {
 				// Idle reaping releases the CLI, but its Runner still owns the snapshot.
-				p.stop()
+				p.Stop()
 				select {
-				case <-p.exited:
+				case <-p.Exited():
 				case <-time.After(10 * time.Second):
 					t.Fatal("hosted CLI did not release")
 				}
 				select {
-				case <-p.runner.done:
+				case <-p.RunnerProc().Done():
 					t.Fatal("idle release discarded the warm cache")
 				default:
 				}
@@ -180,31 +187,27 @@ func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 				f.fh.model = map[string]any{"launcher": launcher, "model": e.Model, "model_fingerprint": e.Fingerprint, "is_main": e.IsMain, "cache_keepalive": policy}
 				f.fh.mu.Unlock()
 				f.n.sweepCacheWarm(context.Background(), time.Now().Add(110*time.Minute))
-				waitCacheCheck(t, f.n, p.id)
-				if marked.Load() != 2 {
-					t.Fatal("authorized reaper did not refresh")
-				}
-				old := p.runner
-				next, err := f.n.spawnClaude(p.id, p.cwd, launcher, true, false, e)
+				cliWait(t, "the authorized reaper's refresh", func() bool { return marked.Load() == 2 })
+				old := p.RunnerProc()
+				next, err := f.n.spawnClaude(p.ID(), p.StartedWith().Cwd, launcher, true, false, e)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if next.runner == old {
+				if next.RunnerProc() == old {
 					t.Fatal("resume reused the released CLI")
 				}
 				select {
-				case <-old.done:
+				case <-old.Done():
 				default:
 					t.Fatal("old cache runner was not retired before resume")
 				}
-				cliWait(t, "cached conversation resumes", func() bool { return strings.Contains(f.file("cli-argv"), "--resume "+p.id) })
+				cliWait(t, "cached conversation resumes", func() bool { return strings.Contains(f.file("cli-argv"), "--resume "+p.ID()) })
 				p = next
 
 				f.fh.mu.Lock()
 				delete(f.fh.model, "cache_keepalive")
 				f.fh.mu.Unlock()
-				f.n.sweepCacheWarm(context.Background(), time.Now().Add(165*time.Minute))
-				waitCacheCheck(t, f.n, p.id)
+				lookAtCacheWarm(f.n, time.Now().Add(165*time.Minute))
 				if marked.Load() != 2 {
 					t.Fatal("removed role kept refreshing")
 				}
@@ -215,10 +218,13 @@ func TestAssistantCacheProxyScopeAndLauncherPrecedence(t *testing.T) {
 		})
 	}
 }
-func waitCacheCheck(t *testing.T, n *Node, id string) {
-	t.Helper()
-	b := n.cacheWarmPool()
-	cliWait(t, "cache policy check", func() bool { b.mu.Lock(); defer b.mu.Unlock(); e := b.entries[id]; return e == nil || !e.checking })
+
+// lookAtCacheWarm is sweepCacheWarm that returns when its looks are over.
+func lookAtCacheWarm(n *Node, now time.Time) {
+	for _, c := range n.cacheWarmPool().Checks() {
+		n.checkCacheWarm(context.Background(), c, now)
+		c.Done()
+	}
 }
 
 // A main or lead conversation on a Persona-managed Claude launcher whose gateway is an HTTPS address (#12786): the
@@ -250,9 +256,9 @@ func TestAssistantCacheProxyMountsForHTTPSManagedLauncher(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.n.stopAssistant(p.id)
-			if (p.cacheProxy != nil) != tc.allow {
-				t.Fatalf("proxy mounted: %v, want %v", p.cacheProxy != nil, tc.allow)
+			defer f.n.stopAssistant(p.ID())
+			if mounted := cacheBase(p) != ""; mounted != tc.allow {
+				t.Fatalf("proxy mounted: %v, want %v", mounted, tc.allow)
 			}
 			dir := f.n.dir
 			if dir == "" {
@@ -270,17 +276,13 @@ func TestAssistantCacheProxyMountsForHTTPSManagedLauncher(t *testing.T) {
 			}
 			base, _ := s.Env["ANTHROPIC_BASE_URL"].(string)
 			if tc.allow {
-				if base != p.cacheProxy.BaseURL() || !strings.HasPrefix(base, "http://127.0.0.1:") {
+				if base != cacheBase(p) || !strings.HasPrefix(base, "http://127.0.0.1:") {
 					t.Fatalf("settings base %q, want the proxy", base)
 				}
 				if s.Env[nodeassistant.PromptCaching1hEnv] != "1" {
 					t.Fatalf("settings %s = %v: Claude Code would declare only a five-minute cache, which Replay refuses", nodeassistant.PromptCaching1hEnv, s.Env[nodeassistant.PromptCaching1hEnv])
 				}
-				b := f.n.cacheWarmPool()
-				b.mu.Lock()
-				_, pooled := b.entries[id]
-				b.mu.Unlock()
-				if !pooled {
+				if f.n.cacheWarmPool().Proxy(id) == nil {
 					t.Fatal("proxy not registered for refreshes")
 				}
 			} else if strings.HasPrefix(base, "http://127.0.0.1:") {
@@ -343,14 +345,14 @@ func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.n.stopAssistant(p.id)
+		defer f.n.stopAssistant(p.ID())
 
 		env := readCompactEnv(t, f, id)
 		if env["NO_PROXY"] != "127.0.0.1,localhost" || env["no_proxy"] != "127.0.0.1,localhost" {
 			t.Fatalf("settings NO_PROXY=%q no_proxy=%q, want 127.0.0.1,localhost", env["NO_PROXY"], env["no_proxy"])
 		}
-		if envValue(p.cmd.Env, "NO_PROXY") != "127.0.0.1,localhost" || envValue(p.cmd.Env, "no_proxy") != "127.0.0.1,localhost" {
-			t.Fatalf("process NO_PROXY=%q no_proxy=%q, want 127.0.0.1,localhost", envValue(p.cmd.Env, "NO_PROXY"), envValue(p.cmd.Env, "no_proxy"))
+		if envValue(nowOf(p).Cmd.Env, "NO_PROXY") != "127.0.0.1,localhost" || envValue(nowOf(p).Cmd.Env, "no_proxy") != "127.0.0.1,localhost" {
+			t.Fatalf("process NO_PROXY=%q no_proxy=%q, want 127.0.0.1,localhost", envValue(nowOf(p).Cmd.Env, "NO_PROXY"), envValue(nowOf(p).Cmd.Env, "no_proxy"))
 		}
 	})
 
@@ -370,7 +372,7 @@ func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.n.stopAssistant(p.id)
+		defer f.n.stopAssistant(p.ID())
 
 		env := readCompactEnv(t, f, id)
 		want := "127.0.0.1,localhost,gw.example.com"
@@ -397,7 +399,7 @@ func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.n.stopAssistant(p.id)
+		defer f.n.stopAssistant(p.ID())
 
 		env := readCompactEnv(t, f, id)
 		want := "127.0.0.1,localhost,gw.example.com,.corp.example"
@@ -424,7 +426,7 @@ func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.n.stopAssistant(p.id)
+		defer f.n.stopAssistant(p.ID())
 
 		env := readCompactEnv(t, f, id)
 		want := "127.0.0.1,localhost,.internal.example"
@@ -449,7 +451,7 @@ func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.n.stopAssistant(p.id)
+		defer f.n.stopAssistant(p.ID())
 
 		env := readCompactEnv(t, f, id)
 		if env["NO_PROXY"] != "*" || env["no_proxy"] != "*" {
@@ -479,7 +481,7 @@ func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.n.stopAssistant(p.id)
+		defer f.n.stopAssistant(p.ID())
 
 		env := readCompactEnv(t, f, id)
 		if env["NO_PROXY"] != "127.0.0.1,localhost,.proj.example" {
@@ -488,8 +490,8 @@ func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
 		if env["no_proxy"] != "127.0.0.1,localhost,.corp.example" {
 			t.Fatalf("settings no_proxy=%q, want 127.0.0.1,localhost,.corp.example", env["no_proxy"])
 		}
-		if envValue(p.cmd.Env, "NO_PROXY") != "127.0.0.1,localhost,.proj.example" || envValue(p.cmd.Env, "no_proxy") != "127.0.0.1,localhost,.corp.example" {
-			t.Fatalf("process NO_PROXY=%q no_proxy=%q", envValue(p.cmd.Env, "NO_PROXY"), envValue(p.cmd.Env, "no_proxy"))
+		if envValue(nowOf(p).Cmd.Env, "NO_PROXY") != "127.0.0.1,localhost,.proj.example" || envValue(nowOf(p).Cmd.Env, "no_proxy") != "127.0.0.1,localhost,.corp.example" {
+			t.Fatalf("process NO_PROXY=%q no_proxy=%q", envValue(nowOf(p).Cmd.Env, "NO_PROXY"), envValue(nowOf(p).Cmd.Env, "no_proxy"))
 		}
 	})
 }
@@ -586,29 +588,25 @@ func TestAssistantCacheProxyEndToEndLoopbackBypassAndUpstreamProxy(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.n.stopAssistant(p.id)
-			if p.cacheProxy == nil {
+			defer f.n.stopAssistant(p.ID())
+			if cacheBase(p) == "" {
 				t.Fatal("cache proxy not mounted")
 			}
 
-			p.mu.Lock()
-			p.busy = true
-			p.mu.Unlock()
-			if err := p.write([]byte(`{"type":"user","message":{"role":"user","content":"fixture"}}`)); err != nil {
+			p.HoldTurn()
+			if err := p.Write([]byte(`{"type":"user","message":{"role":"user","content":"fixture"}}`)); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
 				if t.Failed() {
-					p.mu.Lock()
-					tail := slices.Clone(p.stderrTail)
-					p.mu.Unlock()
-					t.Logf("cmd=%q exited=%v stderr=%q log=%q argv=%q stdin=%q", p.cmd.Args, !p.alive(), tail, f.log.String(), f.file("cli-argv"), f.file("stdin.jsonl"))
+					tail := p.LastState().Stderr
+					t.Logf("cmd=%q exited=%v stderr=%q log=%q argv=%q stdin=%q", nowOf(p).Cmd.Args, !p.Alive(), tail, f.log.String(), f.file("cli-argv"), f.file("stdin.jsonl"))
 				}
 			})
 			cliWait(t, "proxied upstream request", func() bool { return normalViaProxy.Load() == 1 })
-			f.idle(t, p.id)
+			f.idle(t, p.ID())
 
-			p.cacheProxy.Tick(context.Background(), time.Now().Add(55*time.Minute), policy, true)
+			cacheProxyOf(f.n, p).Tick(context.Background(), time.Now().Add(55*time.Minute), policy, true)
 			if got := loopback503.Load(); got != 0 {
 				t.Fatalf("loopback requests sent to HTTP proxy = %d, want 0", got)
 			}
@@ -746,10 +744,10 @@ func TestCacheWarmBreakerCooldownAndPolicyReset(t *testing.T) {
 	n.setManaged([]proto.ManagedLauncher{l})
 	route := nodeassistant.NewWarmRoute(launcher, upstream)
 	stamp := n.cacheWarmLauncherStamp(launcher)
-	b := n.cacheWarmPool()
+	b := n.cacheWarmPool().Breaker()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	b.breaker.SetNow(func() time.Time { return now })
-	if !b.breaker.Trip(route, stamp) {
+	b.SetNow(func() time.Time { return now })
+	if !b.Trip(route, stamp) {
 		t.Fatal("initial trip did not open cooldown")
 	}
 	c := assistantCompaction{endpointKnown: true, endpoint: upstream}
@@ -763,42 +761,102 @@ func TestCacheWarmBreakerCooldownAndPolicyReset(t *testing.T) {
 	l.NoProxy = "upstream.example"
 	n.setManaged([]proto.ManagedLauncher{l})
 	newStamp := n.cacheWarmLauncherStamp(launcher)
-	if b.breaker.Bypassed(route, newStamp) || !b.breaker.Trip(route, newStamp) {
+	if b.Bypassed(route, newStamp) || !b.Trip(route, newStamp) {
 		t.Fatal("updated launcher settings inherited a stale cooldown")
 	}
 	if _, err := nodeCall(t, n, "assistant.cache_clear", map[string]any{"session_id": newUUID()}); err != nil {
 		t.Fatal(err)
 	}
-	if !b.breaker.Bypassed(route, newStamp) {
+	if !b.Bypassed(route, newStamp) {
 		t.Fatal("clearing a single conversation's snapshot reset a shared cooldown")
 	}
 	for _, enabled := range []bool{false, true} {
 		if _, err := nodeCall(t, n, "assistant.cache_clear", map[string]any{"session_id": newUUID(), "cache_keepalive_enabled": enabled}); err != nil {
 			t.Fatal(err)
 		}
-		if b.breaker.Bypassed(route, newStamp) || b.breaker.Trip(route, newStamp) != enabled {
+		if b.Bypassed(route, newStamp) || b.Trip(route, newStamp) != enabled {
 			t.Fatalf("stale cooldown after changing cache keepalive to %t", enabled)
 		}
 	}
 	// An older manager still sends enabled:false with its decision.
 	e.CacheKeepalive.Enabled = false
-	if p := n.startCacheWarm(newUUID(), launcher, c, e, false); p != nil || b.breaker.Bypassed(route, newStamp) || b.breaker.Trip(route, newStamp) {
+	if p := n.startCacheWarm(newUUID(), launcher, c, e, false); p != nil || b.Bypassed(route, newStamp) || b.Trip(route, newStamp) {
 		t.Fatal("disabled cache keepalive mounted a proxy or retained a cooldown")
+	}
+}
+
+func TestCacheWarmExcludesUnsupportedStarts(t *testing.T) {
+	n := assistantNode(t)
+	n.setManaged([]proto.ManagedLauncher{{Name: "gateway", Kind: "api", BaseURL: "https://api.example.com"}, {Name: "codex-provider", Agent: "codex"},
+		{Name: "other-provider", Agent: "agy"}, {Name: "local-claude", Agent: "claude", Local: true}})
+	on := &assistantwire.CacheKeepalive{Enabled: true, IntervalMinutes: 55, MaxRequests: 24}
+	warm := func(launcher string, endpointKnown, excluded bool, e modelExecution) bool {
+		_, _, _, ok := n.cacheWarmResources("example", launcher, "", "", "", assistantCompaction{endpointKnown: endpointKnown, endpoint: "https://api.example.com"}, e, excluded)
+		return ok
+	}
+	if !warm("gateway", true, false, modelExecution{CacheKeepalive: on}) {
+		t.Fatal("a gateway's conversation gets no proxy")
+	}
+	for _, launcher := range []string{"codex-provider", "other-provider", "local-claude", proto.ExternalLauncherPrefix + strings.Repeat("a", 32)} {
+		if warm(launcher, true, false, modelExecution{CacheKeepalive: on}) {
+			t.Errorf("%s got a proxy", launcher)
+		}
+	}
+	for _, e := range []modelExecution{{IsMain: true}, {FollowsSetting: true}, {CacheKeepalive: on, Strict: true}} {
+		if warm("gateway", true, false, e) {
+			t.Errorf("%+v got a proxy", e)
+		}
+	}
+	if warm("gateway", true, true, modelExecution{CacheKeepalive: on}) || warm("gateway", false, false, modelExecution{CacheKeepalive: on}) {
+		t.Error("a spare, a guest or an unknown gateway got a proxy")
+	}
+}
+
+// The sweep keeps no conversation warm that the manager does not know, that is a visitor's or that is the router's.
+func TestCacheWarmSweepForgetsWhatItMayNotKeep(t *testing.T) {
+	f := cliTestBash(t)
+	policy := map[string]any{"enabled": true, "interval_minutes": 55, "max_requests": 24}
+	for name, tc := range map[string]struct {
+		model  map[string]any
+		record sessionState
+	}{
+		"unknown":  {},
+		"visitor":  {model: map[string]any{"launcher": "gw", "cache_keepalive": policy}, record: sessionState{Visitor: true}},
+		"a router": {model: map[string]any{"launcher": "gw", "cache_keepalive": policy}, record: sessionState{SessionProfile: string(assistantwire.SessionProfileRouter)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.fh.mu.Lock()
+			f.fh.model = tc.model
+			f.fh.mu.Unlock()
+			id := newUUID()
+			f.n.state.put(id, tc.record)
+			launcher, current, _ := f.n.assistantModelDecision(t.Context(), id)
+			proxy := &warmFake{}
+			f.n.cacheWarmPool().Put(id, proxy, launcher, current.Execution, f.n.executionFingerprint(launcher, modelExecution{}))
+			f.n.sweepCacheWarm(t.Context(), time.Now())
+			cliWait(t, "the look to end", func() bool { return proxy.forgets.Load() == 1 })
+		})
 	}
 }
 
 func TestCacheWarmRecyclingRetainsFailureBeforeReplacement(t *testing.T) {
 	n := assistantNode(t)
-	p := &assistantProc{id: newUUID(), agent: "claude", stdin: &stdinBuf{}, turnError: "502 upstream request failed"}
-	n.processes.Register(p.id, "", p)
-	defer n.assistantExec().Life().Take(p.id)()
-	if !n.recycleTrippedCacheWarm(p) || !p.stopped.Load() {
+	p := testProc(agentexec.ProcessStart{ID: agentexec.SessionID(newUUID()), Agent: "claude", Stdin: &stdinBuf{}}, func(p *nodeassistant.Process) {
+		p.ResultRead(agentexec.TurnResult{Failure: agentexec.TurnFailure{Text: "502 upstream request failed"}}, nil, nil)
+	})
+	n.processes.Register(p.ID(), "", testProc(agentexec.ProcessStart{ID: agentexec.SessionID(p.ID()), Agent: "claude"}))
+	defer n.assistantExec().Life().Take(p.ID())()
+	if !n.recycleTrippedCacheWarm(p) || p.Stopped() {
+		t.Fatal("a process that was replaced is none to recycle")
+	}
+	n.processes.Register(p.ID(), "", p)
+	if !n.recycleTrippedCacheWarm(p) || !p.Stopped() {
 		t.Fatal("idle CLI was not stopped")
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if got := n.exitErrors[p.id].text; got != p.turnError {
-		t.Fatalf("failure available to the next send = %q, want %q", got, p.turnError)
+	if got := n.exitErrors[p.ID()].text; got != p.LastState().TurnErr.Text {
+		t.Fatalf("failure available to the next send = %q, want %q", got, p.LastState().TurnErr.Text)
 	}
 }
 
@@ -830,7 +888,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			}
 			f.idle(t, id)
 			first := f.proc(id)
-			if first.cacheProxy == nil {
+			if cacheBase(first) == "" {
 				t.Fatal("eligible conversation did not mount a cache proxy")
 			}
 			path := filepath.Join(cwd, id+".jsonl")
@@ -840,9 +898,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			var done chan error
 			if stage == "during compaction" {
 				done = make(chan error, 1)
-				first.mu.Lock()
-				first.context = idleCompactPolicy.ContextTokens
-				first.mu.Unlock()
+				first.CompactedTo(idleCompactPolicy.ContextTokens)
 				f.n.state.update(id, func(st *sessionState) bool {
 					st.IdleCompaction = &idleCompactionState{Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: idleCompactPolicy.ContextTokens}
 					return true
@@ -857,7 +913,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			}
 			// Leave the real CLI alive while its forwarder fails twice.
 			for i := range 2 {
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, first.cacheProxy.BaseURL()+"/v1/messages", strings.NewReader(cacheFixtureBody))
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, cacheBase(first)+"/v1/messages", strings.NewReader(cacheFixtureBody))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -870,18 +926,18 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 				if resp.StatusCode != http.StatusBadGateway {
 					t.Fatalf("failure %d: status %d", i+1, resp.StatusCode)
 				}
-				if i == 0 && first.cacheProxy.Tripped() {
+				if i == 0 && first.CacheWarmTripped() {
 					t.Fatal("one failure tripped the cache proxy")
 				}
 			}
 			// The proxy runs in the conversation's runner, which reports the trip to the node as an event of its own:
 			// the node knows it once that event is read, not when the CLI's request is answered.
-			cliWait(t, "the node learns the second failure tripped the proxy", first.cacheProxy.Tripped)
+			cliWait(t, "the node learns the second failure tripped the proxy", first.CacheWarmTripped)
 			switch stage {
 			case "result":
 				f.n.readAssistant(first, strings.NewReader("{\"type\":\"result\",\"is_error\":true,\"result\":\"502 upstream request failed\"}\n"))
 				select {
-				case <-first.exited:
+				case <-first.Exited():
 				case <-ctx.Done():
 					t.Fatal("the tripped CLI never exited")
 				}
@@ -892,21 +948,17 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 					t.Fatalf("turn failure at recycle = %q", failure)
 				}
 			case "next send":
-				first.mu.Lock()
-				first.busy = true
-				first.mu.Unlock()
+				first.HoldTurn()
 				if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "wait for the turn", nil, "", "", e); refusalCode(err) != "busy" {
 					t.Fatalf("send into a busy, tripped process returned %v", err)
 				}
-				if !first.alive() || strings.Contains(f.file("stdin.jsonl"), "wait for the turn") {
+				if !first.Alive() || strings.Contains(f.file("stdin.jsonl"), "wait for the turn") {
 					t.Fatal("the active turn was interrupted or the new message reached the tripped CLI")
 				}
-				first.mu.Lock()
-				first.busy = false
-				first.mu.Unlock()
+				first.ReleaseTurn()
 			case "idle release":
 				f.n.compactIdle(first)
-				if first.alive() || strings.Contains(f.file("stdin.jsonl"), `"/compact"`) {
+				if first.Alive() || strings.Contains(f.file("stdin.jsonl"), `"/compact"`) {
 					t.Fatal("idle release tried compacting with the tripped proxy")
 				}
 			}
@@ -920,7 +972,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := f.proc(id)
-			if p == nil || p == first || first.alive() || p.cacheProxy != nil || p.startupCatalog() != "launch" {
+			if p == nil || p == first || first.Alive() || cacheBase(p) != "" || p.StartupCatalog() != "launch" {
 				t.Fatal("next message did not replace the tripped CLI with a direct one")
 			}
 			settings, err := readLauncherSettings(filepath.Join(f.n.dir, "launcher-settings", "assistant-compact-"+id+".json"), cwd, f.n.home)

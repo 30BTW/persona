@@ -24,42 +24,6 @@ import (
 // Universal cursor helpers for every node compile shard. Mechanically split from the former
 // monolithic testkit_node_shard_test.go (Refs #33387); helpers only, no Test/Benchmark/Fuzz/Example.
 
-func cursorACPTestPeerPair(t *testing.T, onReq func(context.Context, string, json.RawMessage) (any, error), onEvt func(string, json.RawMessage)) *rpc.Peer {
-	t.Helper()
-	serverConn, clientConn := net.Pipe()
-	ctx, cancel := context.WithCancel(context.Background())
-	srv := rpc.New("srv", serverConn)
-	srv.OnRequest = onReq
-	srv.OnEvent = onEvt
-	cli := rpc.New("cli", clientConn)
-	go func() { _ = srv.Serve(ctx, serverConn) }()
-	go func() { _ = cli.Serve(ctx, clientConn) }()
-	t.Cleanup(func() {
-		cancel()
-		_ = serverConn.Close()
-		_ = clientConn.Close()
-	})
-	return cli
-}
-
-func setupCursorACPQueueTest(t *testing.T, uuid string) (*Node, string) {
-	t.Helper()
-	home := t.TempDir()
-	cursorHome := filepath.Join(home, ".cursor")
-	t.Setenv("PERSONA_CURSOR_HOME", cursorHome)
-	if err := os.MkdirAll(cursorHome, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	workDir := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	traceFile := filepath.Join(t.TempDir(), "trace.jsonl")
-	useFakeCursorACP(t, cursorHome, "normal", uuid, traceFile)
-	n, _, _, _ := setupCursorACPTestNode(t, home, nil)
-	return n, workDir
-}
-
 func runFakeCursorACPServer() {
 	scenario := os.Getenv("FAKE_CURSOR_ACP_SCENARIO")
 	cursorHome := os.Getenv("PERSONA_CURSOR_HOME")
@@ -782,10 +746,6 @@ func useFakeCursorACP(t *testing.T, cursorHome, scenario, uuid, traceFile string
 		return cmd, nil
 	})
 	t.Cleanup(restore)
-}
-
-func setCursorHookBuildForTest(fn func(context.Context, string) (string, error)) func() {
-	return cursor.SetHookBuildForTest(fn)
 }
 
 type fakeACPState struct {

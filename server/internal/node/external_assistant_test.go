@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -43,7 +44,7 @@ func TestExternalAdapterPersistedPickLoadsColdInventory(t *testing.T) {
 	}
 	f.idle(t, id)
 	p := f.proc(id)
-	if p == nil || p.model.External == nil || *p.model.External != *execution.External {
+	if p == nil || nowOf(p).Model.External == nil || *nowOf(p).Model.External != *execution.External {
 		t.Fatal("cold initialization changed the persisted target or revision")
 	}
 	if !strings.Contains(f.file("external-stdin"), "cold main-chat pick") {
@@ -59,7 +60,7 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 	}
 	f.idle(t, id)
 	p := f.proc(id)
-	pid := p.cmd.Process.Pid
+	pid := nowOf(p).Cmd.Process.Pid
 	state, _ := f.n.state.get(id)
 	keeper := newAssistantKeeper()
 	f.n.keeperState = keeper
@@ -86,7 +87,7 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 	if _, ok := next.external.lookup(launcher); ok {
 		t.Fatal("new resident connection unexpectedly inherited the old registry cache")
 	}
-	if adopted := keeper.adopt(next); len(adopted) != 1 || adopted[0] != p || p.ownerOr(f.n) != next {
+	if adopted := keeper.adopt(next); len(adopted) != 1 || adopted[0] != p || ownerOf(p, f.n) != next {
 		t.Fatal("resident handover did not adopt the existing process")
 	}
 	if _, err := next.assistantSend(t.Context(), id, cwd, launcher, "after handover", nil, "default", "", execution); err != nil {
@@ -94,7 +95,7 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 	}
 	g := &cliFixture{n: next, dir: f.dir}
 	g.idle(t, id)
-	if current := g.proc(id); current != p || current.cmd.Process.Pid != pid || current.model.External.Revision == binding.Revision {
+	if current := g.proc(id); current != p || nowOf(current).Cmd.Process.Pid != pid || nowOf(current).Model.External.Revision == binding.Revision {
 		t.Fatal("cold registry initialization restarted the resident conversation or changed its actual binding")
 	}
 	if !strings.Contains(f.file("external-stdin"), "after handover") {
@@ -196,7 +197,7 @@ func TestExternalAdapterRefusesCodingProbeAndSDKFallback(t *testing.T) {
 	if f.n.launcherCommand(launcher) != "false" || f.n.launcherCommandIn(launcher, "", shellQuote) != "false" {
 		t.Fatal("an external identity became a shell command")
 	}
-	if f.n.recoverAssistantResult(&assistantProc{launcher: launcher}, true, "API Error: overloaded") {
+	if f.n.recoverAssistantResult(testProc(agentexec.ProcessStart{Launcher: launcher}), true, "API Error: overloaded") {
 		t.Fatal("an explicit external pick entered automatic model recovery")
 	}
 }
@@ -210,10 +211,10 @@ func TestExternalAdapterMainChatLifecycleAndRevision(t *testing.T) {
 	}
 	f.idle(t, id)
 	first := f.proc(id)
-	if first == nil || first.cmd.Process == nil {
+	if first == nil || nowOf(first).Cmd.Process == nil {
 		t.Fatal("native CLI process was not registered")
 	}
-	pid := first.cmd.Process.Pid
+	pid := nowOf(first).Cmd.Process.Pid
 	settingsPath := strings.TrimSpace(f.file("external-settings-path"))
 	if settingsPath == "" {
 		t.Fatal("the node did not assign a private settings output path")
@@ -227,12 +228,12 @@ func TestExternalAdapterMainChatLifecycleAndRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if current := f.proc(id); current == nil || current.cmd.Process.Pid != pid || current.model.External.Revision == binding.Revision {
+	if current := f.proc(id); current == nil || nowOf(current).Cmd.Process.Pid != pid || nowOf(current).Model.External.Revision == binding.Revision {
 		t.Fatal("a catalog-only revision update replaced the active process or its actual binding")
 	}
 	f.n.stopAssistant(id)
 	select {
-	case <-first.exited:
+	case <-first.Exited():
 	case <-time.After(5 * time.Second):
 		t.Fatal("external process did not stop")
 	}
@@ -244,7 +245,7 @@ func TestExternalAdapterMainChatLifecycleAndRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if current := f.proc(id); current == nil || current.model.External.Revision != binding.Revision {
+	if current := f.proc(id); current == nil || nowOf(current).Model.External.Revision != binding.Revision {
 		t.Fatal("new native process did not adopt the current revision")
 	}
 	if !strings.Contains(f.file("external-argv"), "--resume "+id) {
@@ -346,9 +347,7 @@ func TestExternalAdapterBusySelectionDoesNotInheritOldAuthority(t *testing.T) {
 	}
 	f.idle(t, id)
 	p := f.proc(id)
-	p.mu.Lock()
-	p.busy = true
-	p.mu.Unlock()
+	p.HoldTurn()
 	before := f.file("external-stdin")
 	ordinary := modelExecution{IsMain: true, Fingerprint: "ordinary-default"}
 	_, err := f.n.assistantSend(context.Background(), id, cwd, "claude", "must not reach the old connection", nil, "default", "", ordinary)
@@ -356,7 +355,7 @@ func TestExternalAdapterBusySelectionDoesNotInheritOldAuthority(t *testing.T) {
 	if f.file("external-stdin") != before {
 		t.Fatal("changing away from an external pick sent new input to its old busy process")
 	}
-	if !p.alive() || f.proc(id) != p {
+	if !p.Alive() || f.proc(id) != p {
 		t.Fatal("a refused selection stopped the ongoing turn")
 	}
 }
@@ -416,17 +415,16 @@ func TestExternalAdapterConfiguredProgram(t *testing.T) {
 }
 
 func TestExternalAdapterStderrIsSanitized(t *testing.T) {
-	p := &assistantProc{id: "11111111-2222-4333-8444-555555555555", launcher: proto.ExternalLauncherName("example", "target"),
-		born: time.Now(), stderrDone: make(chan struct{})}
+	p := testProc(agentexec.ProcessStart{ID: "11111111-2222-4333-8444-555555555555", Launcher: proto.ExternalLauncherName("example", "target"), Born: time.Now()}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 	buf := &syncBuffer{}
 	f := cliTest(t)
 	f.n.logger.SetOutput(buf)
-	nodeassistant.WatchStderr(w123StartProc{p}, f.n.logger, io.NopCloser(strings.NewReader("error: synthetic-private-credential\nadapter_source_options_ignored\nadapter_revision_mismatch\n")))
-	if strings.Contains(buf.String(), "synthetic-private-credential") || strings.Contains(strings.Join(p.stderrTail, " "), "synthetic-private-credential") {
+	p.WatchStderr(f.n.logger, io.NopCloser(strings.NewReader("error: synthetic-private-credential\nadapter_source_options_ignored\nadapter_revision_mismatch\n")))
+	if strings.Contains(buf.String(), "synthetic-private-credential") || strings.Contains(strings.Join(p.LastState().Stderr, " "), "synthetic-private-credential") {
 		t.Fatal("adapter stderr leaked a credential to logs or session state")
 	}
-	if len(p.stderrTail) != 2 || p.stderrTail[1] != "adapter_revision_mismatch" {
-		t.Fatalf("safe failure code was not retained: %v", p.stderrTail)
+	if len(p.LastState().Stderr) != 2 || p.LastState().Stderr[1] != "adapter_revision_mismatch" {
+		t.Fatalf("safe failure code was not retained: %v", p.LastState().Stderr)
 	}
 }
 

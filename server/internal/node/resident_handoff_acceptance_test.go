@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -31,10 +32,10 @@ func TestResidentReloadPrepareDoesNotWaitForBusyAssistant(t *testing.T) {
 	n.SetResidentReload(r)
 	const id = "11111111-2222-3333-4444-555555555555"
 	stdin := &handoffTrackingWriteCloser{}
-	p := &assistantProc{id: id, agent: "claude", busy: true, exited: make(chan struct{}), stdin: stdin, cmd: &exec.Cmd{}}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: stdin, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.processes.Register(id, "", p)
-	liveAssistants.Store(p, struct{}{})
-	t.Cleanup(func() { liveAssistants.Delete(p) })
+	p.Lives()
+	t.Cleanup(func() { p.Gone() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

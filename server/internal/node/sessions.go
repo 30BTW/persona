@@ -1403,7 +1403,7 @@ func (n *Node) codexPaneControls(s *proto.Session, rollout quickMeta) {
 	id := s.SessionID
 	owner, ownerThread, ownerErr := n.codexOwner(id)
 	if ownerErr == nil {
-		ownerThread.checklist.apply(s, rollout.codexPlanAt)
+		ownerThread.checklist.Apply(s, rollout.codexPlanAt)
 		if ownerThread.model != "" {
 			s.Model = ownerThread.model
 		}

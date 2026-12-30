@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -164,7 +165,7 @@ func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 	t.Cleanup(n.starts.close)
 	// Runners survive a node restart. Stop them before the test removes home.
 	t.Cleanup(func() {
-		n.cacheWarmPool().close()
+		n.cacheWarmPool().Close()
 		n.stopHostedAssistants()
 	})
 	return n, home
@@ -180,10 +181,10 @@ func (b *listPush) drain() {
 
 // Stop active, spare and retired conversations through their runners. A fake PID may belong to the test itself.
 func (n *Node) stopHostedAssistants() {
-	seen := map[*assistantProc]bool{}
-	var procs []*assistantProc
-	add := func(p *assistantProc) {
-		if p != nil && !seen[p] && p.runner != nil && p.runner.client != nil {
+	seen := map[*nodeassistant.Process]bool{}
+	var procs []*nodeassistant.Process
+	add := func(p *nodeassistant.Process) {
+		if p != nil && !seen[p] && p.RunnerProc() != nil && p.RunnerProc().Launched() {
 			seen[p] = true
 			procs = append(procs, p)
 		}
@@ -192,10 +193,10 @@ func (n *Node) stopHostedAssistants() {
 	for _, p := range n.processes.Active() {
 		add(p)
 	}
-	add(n.spare)
+	add(n.processes.Spare())
 	n.mu.Unlock()
-	liveAssistants.Range(func(k, _ any) bool {
-		if p := k.(*assistantProc); p.owner.Load() == n {
+	nodeassistant.EachLive(func(p *nodeassistant.Process) bool {
+		if ownerOf(p, nil) == n {
 			add(p)
 		}
 		return true

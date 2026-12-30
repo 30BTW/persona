@@ -71,7 +71,7 @@ func TestRecentlyNotifiedLineGoesInTheNextMessageAndNothingElseMoves(t *testing.
 	p := viewErrorsClaude(t, n, in)
 	send := func(text string) {
 		t.Helper()
-		if _, err := n.assistantSend(context.Background(), testThread, p.cwd, "claude", text, nil, "", ""); err != nil {
+		if _, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, "claude", text, nil, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestRecentlyNotifiedLineGoesInTheNextMessageAndNothingElseMoves(t *testing.
 	n.mu.Lock()
 	same, rev := n.processes.Session(testThread) == p, n.ctxRev[testThread]
 	n.mu.Unlock()
-	if !same || p.cmd == nil || rev != 300 {
+	if !same || nowOf(p).Cmd == nil || rev != 300 {
 		t.Errorf("process replaced (%v) or the last revision %d is not 300", !same, rev)
 	}
 }
@@ -123,7 +123,7 @@ func TestAnOlderContextAnswerArrivingLateIsNotSent(t *testing.T) {
 	in := &stdinBuf{}
 	p := viewErrorsClaude(t, n, in)
 	for _, text := range []string{"one", "two", "three"} {
-		if _, err := n.assistantSend(context.Background(), testThread, p.cwd, "claude", text, nil, "", ""); err != nil {
+		if _, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, "claude", text, nil, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

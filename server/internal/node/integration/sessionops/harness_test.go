@@ -47,6 +47,7 @@ func TestMain(m *testing.M) {
 // testNode is a node in a home of its own, with the manager's side of its connection.
 type testNode struct {
 	t         *testing.T
+	node      *node.Node // the in-process node the manager side talks to
 	ctx       context.Context
 	hub       *rpc.Peer
 	codexHome string
@@ -179,6 +180,7 @@ func (n *testNode) serve(done *sync.WaitGroup, data string, conn net.Conn) {
 		if err != nil {
 			n.t.Fatal(err)
 		}
+		n.node = standalone
 		done.Go(func() {
 			defer close(n.ended)
 			_ = node.ServeStandalone(n.ctx, standalone, config, conn, conn)
@@ -200,6 +202,7 @@ func (n *testNode) serve(done *sync.WaitGroup, data string, conn net.Conn) {
 			resident, err := node.New("test")
 			if err == nil {
 				resident.SetDriverRegistry(n.drivers)
+				n.node = resident
 			}
 			return resident, err
 		}, conns, runtimes, transport)

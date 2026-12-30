@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
@@ -64,7 +65,7 @@ mv "$CODEX_HOME/fixture.sock" "$CODEX_HOME/app-server-control/app-server-control
 		}
 		dir, err := os.ReadFile(daemonCwd)
 		if err != nil || !dirExists(strings.TrimSuffix(string(dir), "\n")) {
-			return &codexError{Code: -32603, Message: "provider auth cwd must resolve"}, true
+			return &nodekit.CodexError{Code: -32603, Message: "provider auth cwd must resolve"}, true
 		}
 		id := remoteRaw
 		if p["cwd"] == cwdB {

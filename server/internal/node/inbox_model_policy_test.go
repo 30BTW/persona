@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,7 +36,7 @@ func TestInboxNativeChildMCPInheritsParentOrigin(t *testing.T) {
 	ask := mcpRelay(t, n, hub)
 	self := &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
 	n.mu.Lock()
-	n.processes.Register("parent-session", "", &assistantProc{id: "parent-session", origin: originInbox, cmd: self})
+	n.processes.Register("parent-session", "", testProc(agentexec.ProcessStart{ID: "parent-session", Origin: originInbox, Cmd: self}))
 	n.mu.Unlock()
 	call := mcpCall(true, "child-supplied-session")
 	got := ask(call)
@@ -51,7 +53,9 @@ func TestInboxCodexStartupKeyKeepsOrigin(t *testing.T) {
 		t.Fatalf("a node without loaded session state returned origin %q", got)
 	}
 	n, _ := testNode(t)
-	p := &assistantProc{id: "thread-session", origin: originInbox, cx: &codexConn{key: "proc-inbox"}}
+	p := testProc(agentexec.ProcessStart{ID: "thread-session", Origin: originInbox}, func(p *nodeassistant.Process) {
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-inbox"}, nil, nil, nil)
+	})
 	n.mu.Lock()
 	n.processes.Register("", "proc-inbox", p)
 	n.mu.Unlock()
@@ -92,9 +96,7 @@ func TestInboxClaudeUsesDefaultAndPersistsOrigin(t *testing.T) {
 		t.Fatalf("persisted session state=%+v present=%v", st, ok)
 	}
 	p := f.proc(id)
-	p.mu.Lock()
-	processOrigin, executionOrigin := p.origin, p.model.Origin
-	p.mu.Unlock()
+	processOrigin, executionOrigin := p.Origin(), nowOf(p).Model.Origin
 	if processOrigin != originInbox || executionOrigin != originInbox {
 		t.Fatalf("spawned process origin=%q execution origin=%q, want inbox", processOrigin, executionOrigin)
 	}
@@ -668,9 +670,7 @@ func TestRecoveryWithoutModelAnswerPreservesStoredCwd(t *testing.T) {
 			if p == nil {
 				t.Fatal("known-origin recovery did not start a process")
 			}
-			p.mu.Lock()
-			processCwd := p.cwd
-			p.mu.Unlock()
+			processCwd := p.StartedWith().Cwd
 			if st.Cwd != cwd || processCwd != cwd || strings.TrimSpace(f.file("cli-cwd")) != cwd {
 				t.Fatalf("recovery lost stored cwd %q: state=%q process=%q actual=%q", cwd, st.Cwd, processCwd, strings.TrimSpace(f.file("cli-cwd")))
 			}
@@ -798,7 +798,7 @@ func TestAutonomousRetriesRequireKnownOrigin(t *testing.T) {
 			inboxResumeTranscript(t, f.n, id)
 			var err error
 			if name == "model recovery" {
-				err = sendAssistantRecovery(context.Background(), f.n, &assistantProc{id: id}, "claude", cwd, modelExecution{})
+				err = sendAssistantRecovery(context.Background(), f.n, testProc(agentexec.ProcessStart{ID: id}), "claude", cwd, modelExecution{})
 			} else {
 				err = sendAssistantUsageRetry(context.Background(), f.n, id, cwd, "claude", "retry", modelExecution{})
 			}
@@ -857,15 +857,13 @@ func TestOriginReattestationRestartsClaudeToolPolicy(t *testing.T) {
 // Inbox message to a process that still has the ordinary built-in SendMessage tool.
 func TestInboxReattestationOverridesActiveFallbackHold(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		hold, release func(*assistantProc)
-		wantBusy      bool
+		name     string
+		hold     func(*cliFixture, *nodeassistant.Process)
+		wantBusy bool
 	}{
-		{name: "idle", hold: func(*assistantProc) {}, release: func(*assistantProc) {}},
-		{name: "compacting", hold: func(p *assistantProc) { p.compacting = true }, release: func(p *assistantProc) { p.compacting = false }, wantBusy: true},
-		{name: "queued input", hold: func(p *assistantProc) {
-			p.written = []assistantInput{{queued: true, at: time.Now()}}
-		}, release: func(p *assistantProc) { p.written = nil }, wantBusy: true},
+		{name: "idle", hold: func(*cliFixture, *nodeassistant.Process) {}},
+		{name: "compacting", hold: func(_ *cliFixture, p *nodeassistant.Process) { p.CompactionAsked("", time.Now()) }, wantBusy: true},
+		{name: "queued input", hold: func(f *cliFixture, p *nodeassistant.Process) { f.holdsInput(t, p, true) }, wantBusy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cliTest(t)
@@ -881,14 +879,7 @@ func TestInboxReattestationOverridesActiveFallbackHold(t *testing.T) {
 			f.n.mu.Lock()
 			f.n.holdFallback(id, "claude", from, fallback)
 			f.n.mu.Unlock()
-			first.mu.Lock()
-			tc.hold(first)
-			first.mu.Unlock()
-			defer func() {
-				first.mu.Lock()
-				tc.release(first)
-				first.mu.Unlock()
-			}()
+			tc.hold(f, first)
 			argvBefore, stdinBefore := f.file("cli-argv"), f.file("stdin.jsonl")
 			asked := from
 			asked.Origin, asked.OriginKnown, asked.OriginDecisionRequired = originInbox, true, true
@@ -897,9 +888,7 @@ func TestInboxReattestationOverridesActiveFallbackHold(t *testing.T) {
 				if !errors.Is(err, errAssistantOriginBusy) {
 					t.Fatalf("fallback-held working process error=%v, want errAssistantOriginBusy", err)
 				}
-				first.mu.Lock()
-				stillWorking := first.workingLocked()
-				first.mu.Unlock()
+				stillWorking := first.Working()
 				if !stillWorking || f.proc(id) != first || f.file("cli-argv") != argvBefore || f.file("stdin.jsonl") != stdinBefore {
 					t.Fatal("fallback hold let an Inbox message reach or replace the ordinary working process")
 				}
@@ -939,14 +928,12 @@ func TestOrdinaryOriginAliasesKeepClaudeProcess(t *testing.T) {
 			f.idle(t, id)
 			first := f.proc(id)
 			argvBefore := f.file("cli-argv")
-			first.mu.Lock()
-			first.busy = busy
-			first.mu.Unlock()
+			if busy {
+				first.HoldTurn()
+			}
 			_, err = f.n.assistantSend(context.Background(), id, cwd, "claude", "Continue", nil, "default", "",
 				modelExecution{OriginKnown: true, OriginDecisionRequired: true})
-			first.mu.Lock()
-			first.busy = false
-			first.mu.Unlock()
+			first.ReleaseTurn()
 			if err != nil {
 				t.Fatalf("ordinary origin alias changed the tool-policy boundary: %v", err)
 			}
@@ -964,21 +951,13 @@ func TestOrdinaryOriginAliasesKeepClaudeProcess(t *testing.T) {
 
 func TestInboxReattestationRefusesBusyOrdinaryProcess(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		hold, release func(*assistantProc)
+		name string
+		hold func(*cliFixture, *nodeassistant.Process)
 	}{
-		{name: "turn", hold: func(p *assistantProc) { p.busy = true }, release: func(p *assistantProc) { p.busy = false }},
-		{name: "compaction", hold: func(p *assistantProc) { p.compacting = true }, release: func(p *assistantProc) { p.compacting = false }},
-		{name: "queued input", hold: func(p *assistantProc) {
-			p.written = []assistantInput{{queued: true, at: time.Now()}}
-		}, release: func(p *assistantProc) { p.written = nil }},
-		{name: "accepted unacknowledged input", hold: func(p *assistantProc) {
-			p.lifecycle = true
-			p.written = []assistantInput{{at: time.Now()}}
-		}, release: func(p *assistantProc) {
-			p.lifecycle = false
-			p.written = nil
-		}},
+		{name: "turn", hold: func(_ *cliFixture, p *nodeassistant.Process) { p.HoldTurn() }},
+		{name: "compaction", hold: func(_ *cliFixture, p *nodeassistant.Process) { p.CompactionAsked("", time.Now()) }},
+		{name: "queued input", hold: func(f *cliFixture, p *nodeassistant.Process) { f.holdsInput(t, p, true) }},
+		{name: "accepted unacknowledged input", hold: func(f *cliFixture, p *nodeassistant.Process) { f.holdsInput(t, p, false) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cliTest(t)
@@ -989,22 +968,13 @@ func TestInboxReattestationRefusesBusyOrdinaryProcess(t *testing.T) {
 			}
 			f.idle(t, id)
 			p := f.proc(id)
-			p.mu.Lock()
-			tc.hold(p)
-			p.mu.Unlock()
-			defer func() {
-				p.mu.Lock()
-				tc.release(p)
-				p.mu.Unlock()
-			}()
+			tc.hold(f, p)
 			argvBefore, stdinBefore := f.file("cli-argv"), f.file("stdin.jsonl")
 			_, err = f.n.assistantSend(context.Background(), id, cwd, "claude", "Continue as Inbox", nil, "default", "", modelExecution{Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true})
 			if !errors.Is(err, errAssistantOriginBusy) {
 				t.Fatalf("working origin re-attestation error=%v, want errAssistantOriginBusy", err)
 			}
-			p.mu.Lock()
-			stillWorking := p.workingLocked()
-			p.mu.Unlock()
+			stillWorking := p.Working()
 			if !stillWorking {
 				t.Fatal("origin re-attestation discarded the process's held work")
 			}
@@ -1036,13 +1006,12 @@ func TestExplicitOrdinaryDecisionClearsPersistedInboxBeforeSpawn(t *testing.T) {
 // SendMessage from that process; an ordinary conversation still adopts the same spare.
 func TestInboxDoesNotAdoptOrdinaryToolSpare(t *testing.T) {
 	n := assistantNode(t)
-	p := &assistantProc{id: "spare", agent: "claude", launcher: "claude", cwd: n.home, born: time.Now(),
-		fingerprint: n.executionFingerprint("claude", modelExecution{})}
-	n.spare = p
+	p := testProc(agentexec.ProcessStart{ID: "spare", Agent: "claude", Launcher: "claude", Cwd: n.home, Born: time.Now(), Fingerprint: n.executionFingerprint("claude", modelExecution{})})
+	n.processes.KeepSpare(p)
 	if got := n.adoptSpareFor(n.home, "claude", "default", modelExecution{Origin: originInbox}); got != nil {
 		t.Fatal("Inbox adopted a process started with ordinary built-in tools")
 	}
-	if n.spare != p {
+	if n.processes.Spare() != p {
 		t.Fatal("the refused spare was consumed")
 	}
 	if got := n.adoptSpareFor(n.home, "claude", "default", modelExecution{}); got != p {
@@ -1050,18 +1019,16 @@ func TestInboxDoesNotAdoptOrdinaryToolSpare(t *testing.T) {
 	}
 	// Isolate the explicit guard from the origin-bearing execution fingerprint: even matching metadata must not let an
 	// Inbox conversation adopt a spare whose actual ordinary process already exposed SendMessage.
-	matching := &assistantProc{id: "matching-spare", agent: "claude", launcher: "claude", cwd: n.home, born: time.Now(),
-		fingerprint: n.executionFingerprint("claude", modelExecution{Origin: originInbox})}
-	n.spare = matching
+	matching := testProc(agentexec.ProcessStart{ID: "matching-spare", Agent: "claude", Launcher: "claude", Cwd: n.home, Born: time.Now(), Fingerprint: n.executionFingerprint("claude", modelExecution{Origin: originInbox})})
+	n.processes.KeepSpare(matching)
 	if got := n.adoptSpareFor(n.home, "claude", "default", modelExecution{Origin: originInbox}); got != nil {
 		t.Fatal("matching fingerprint bypassed the explicit ordinary-tool spare guard")
 	}
-	if n.spare != matching {
+	if n.processes.Spare() != matching {
 		t.Fatal("the guarded matching spare was consumed")
 	}
-	ordinaryAlias := &assistantProc{id: "ordinary-alias-spare", agent: "claude", launcher: "claude", cwd: n.home, born: time.Now(),
-		fingerprint: n.executionFingerprint("claude", modelExecution{})}
-	n.spare = ordinaryAlias
+	ordinaryAlias := testProc(agentexec.ProcessStart{ID: "ordinary-alias-spare", Agent: "claude", Launcher: "claude", Cwd: n.home, Born: time.Now(), Fingerprint: n.executionFingerprint("claude", modelExecution{})})
+	n.processes.KeepSpare(ordinaryAlias)
 	if got := n.adoptSpareFor(n.home, "claude", "default", modelExecution{Origin: "user"}); got != ordinaryAlias {
 		t.Fatal("an ordinary origin alias rejected a spare with the same built-in tool policy")
 	}
@@ -1114,7 +1081,7 @@ func TestInboxLarkOutboundDeniedOrdinaryBypassPreserved(t *testing.T) {
 			n.larkRisks = map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write"}
 			n.mu.Lock()
 			n.setPolicy(cfg, time.Now().Add(time.Hour))
-			n.processes.Register(sid, "", &assistantProc{id: sid, agent: "claude", origin: tc.origin, exited: make(chan struct{})})
+			n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude", Origin: tc.origin}))
 			n.mu.Unlock()
 			n.persistModes(sid, proto.ModeBypass, "")
 			decision, reason, err := n.larkCheck(context.Background(), sid, t.TempDir(), tc.command,

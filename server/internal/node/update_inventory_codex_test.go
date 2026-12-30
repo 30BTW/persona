@@ -2,10 +2,13 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -91,18 +94,26 @@ func TestUpdateCodexInventoryRequiresFreshExplicitBackground(t *testing.T) {
 func TestUpdateOwnedCodexReadsFreshThreadsTerminalsAndPendingActivity(t *testing.T) {
 	n := remoteTestNode(t)
 	f, c := connectRemoteFixture(t, n, t.TempDir(), "fixture", remoteRaw)
-	c.wire.mu.Lock()
-	c.wire.threadID = remoteRaw
-	c.wire.turnID = "active-turn"
-	c.wire.mu.Unlock()
-	p := &assistantProc{cx: c.wire, cmd: &exec.Cmd{Process: &os.Process{Pid: 123}}, exited: make(chan struct{})}
+	p := testProc(agentexec.ProcessStart{Agent: "codex", Cmd: &exec.Cmd{Process: &os.Process{Pid: 123}}, Stdin: &frameSink{}})
+	n.bindOwner(p)
+	own := nodeassistant.NewCodexConn(p, agentexec.CodexLink{Thread: remoteRaw, Turn: "active-turn"}, nil, nil, nil)
+	redirectFrames(p, func(frame []byte) error { // the fixture's app-server answers the process's requests too
+		var call agentexec.CodexMessage
+		if err := json.Unmarshal(frame, &call); err != nil {
+			return err
+		}
+		var result json.RawMessage
+		if err := c.wire.Call(t.Context(), call.Method, call.Params, &result); err != nil {
+			return err
+		}
+		own.Receive(agentexec.CodexMessage{ID: call.ID, Result: agentexec.CodexPayload(result)})
+		return nil
+	})
 	rows, _, err := n.observeUpdateAssistant(context.Background(), p)
 	if err != nil || len(rows) != 1 || rows[0].Status != proto.StatusWorking {
 		t.Fatalf("owned activity: %+v %v", rows, err)
 	}
-	c.wire.mu.Lock()
-	c.wire.turnID = ""
-	c.wire.mu.Unlock()
+	n.codexNotified(own, "turn/completed", json.RawMessage(`{"turn":{"id":"active-turn","status":"completed"}}`))
 	f.mu.Lock()
 	f.backgroundReply = map[string]any{"data": []any{map[string]any{"processId": "fixture-process", "command": "synthetic"}}}
 	f.mu.Unlock()

@@ -140,7 +140,7 @@ func TestAssistantEmptyStartSurvivesNodeRestart(t *testing.T) {
 	if err := json.Unmarshal(wire, &restored); err != nil {
 		t.Fatal(err)
 	}
-	if left := stopAndWait([]*assistantProc{f.n.takeAssistant(id)}); left != 0 {
+	if left := stopAndWait([]*nodeassistant.Process{f.n.takeAssistant(id)}); left != 0 {
 		t.Fatal("the first node's empty process did not stop")
 	}
 	next := codexTestNode(t)
@@ -150,7 +150,7 @@ func TestAssistantEmptyStartSurvivesNodeRestart(t *testing.T) {
 	next.state.merge(map[string]sessionState{id: restored})
 	t.Cleanup(func() {
 		if p := next.takeAssistant(id); p != nil {
-			stopAndWait([]*assistantProc{p})
+			stopAndWait([]*nodeassistant.Process{p})
 		}
 	})
 	if !next.isAssistantSession(id) || next.transcriptPath(id) != "" {
@@ -182,15 +182,16 @@ func TestAssistantEmptyCodexStartWaitsForFirstMessage(t *testing.T) {
 		probeCache.Unlock()
 	})
 	cwd := t.TempDir()
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.launcher = launcher
-	p.fingerprint = n.executionFingerprint(launcher, modelExecution{})
+	p, c, f := newFakeCodex(t, n, cwd, func(v *procNow) {
+		v.Launcher = launcher
+		v.Fingerprint = n.executionFingerprint(launcher, modelExecution{})
+	})
 	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "first-turn", "status": "inProgress"}}
-	if err := c.start(context.Background(), "", cwd, false); err != nil {
+	if err := n.openAssistantCodex(context.Background(), c, "", cwd, false); err != nil {
 		t.Fatal(err)
 	}
-	n.spare = p
+	n.processes.KeepSpare(p)
 	var snapshots atomic.Int32
 	fh.mu.Lock()
 	fh.onContext = func(context.Context) { snapshots.Add(1) }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -33,19 +32,18 @@ import (
 // process was replaced/exited or gained work during the scan; the caller then skips the kill and keeps the ordinary
 // in-place compaction path, so a message already delivered to the process is never lost to a strong kill (#24951
 // review).
-func (n *Node) takeWarmOverflowHeal(id string, p *assistantProc) (taken *assistantProc, claimed bool) {
-	if p != nil && p.agent == "claude" && n.hasRunningSubagent(id) {
+func (n *Node) takeWarmOverflowHeal(id string, p *nodeassistant.Process) (taken *nodeassistant.Process, claimed bool) {
+	if p != nil && p.StartedWith().Agent == "claude" && n.hasRunningSubagent(id) {
 		return nil, false
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	defer func() { n.retireAuthority(claimed, taken, false) }() // after p's unlock defer: n->k (#33387)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if n.processes.Session(id) != p || !p.alive() || p.workingLocked() {
+	if !n.processes.TakeWarmOverflowHeal(id, p) {
 		return nil, false
 	}
-	return n.takeAssistantLocked(id), true // named taken/claimed reach the retire defer after p unlock
+	keepLaunch(&n.policy, p)
+	n.retireAuthority(true, p, false) // n->k (#33387)
+	return p, true
 }
 
 // assistantCompact starts compacting conversation id, resuming its process when it is not running; with onlyRunning
@@ -77,10 +75,10 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 	n.mu.Lock()
 	p := n.processes.Session(id)
 	n.mu.Unlock()
-	if err := n.checkLiveAssistantDir(p); err != nil {
+	if err := n.checkLiveAssistantDir(nodeassistant.RefTo(p)); err != nil {
 		return err
 	}
-	if p.cacheWarmTripped() {
+	if p.CacheWarmTripped() {
 		if !n.recycleTrippedCacheWarm(p) {
 			return cacheWarmBusy(ctx)
 		}
@@ -90,12 +88,9 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 	// transcript; the cold-start branch below must run even when the caller asked only for a running process
 	// (only_running, the hub's meeting-room compaction, #8253), because the process WAS running and is gone by design.
 	warmOverflowHealed := false
-	if p != nil && p.alive() {
-		p.mu.Lock()
-		busy, compacting := p.busy, p.compacting
-		taskCount := len(p.tasks)
-		agentKind := p.agent
-		p.mu.Unlock()
+	if p != nil && p.Alive() {
+		busy, compacting, _, taskCount := p.Activity()
+		agentKind := p.StartedWith().Agent
 		switch {
 		case compacting:
 			return refusal(assistantwire.CodeConversationCompacting, "\u6b63\u5728\u538b\u7f29", nil)
@@ -111,7 +106,11 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		// compaction. The open-elsewhere check excludes this node's own warm process tree, whose sessions/<pid>.json
 		// lock would otherwise self-match and silently skip the heal.
 		if agentKind == "claude" && taskCount == 0 {
-			if _, _, openElsewhere := n.claudeOpenElsewhereExcept(id, warmAssistantOwnedPids(p)...); !openElsewhere &&
+			ownedPIDs := []int{}
+			if idn, ok := n.Assistants().Read(nodeassistant.RefTo(p)); ok && idn.PID > 0 {
+				ownedPIDs = append(ownedPIDs, idn.PID)
+			}
+			if _, _, openElsewhere := n.claudeOpenElsewhereExcept(id, ownedPIDs...); !openElsewhere &&
 				n.transcriptHasTrailingClaudeContextOverflow(id) {
 				// The scan above read the whole transcript without p.mu; re-check the process state atomically
 				// before the kill so a queued/delivered message or a turn that started during the scan keeps its
@@ -119,7 +118,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 				// runs (the same rule as the task-bearing and busy guards).
 				held, claimed := n.takeWarmOverflowHeal(id, p)
 				if claimed {
-					stopAndWait([]*assistantProc{held})
+					stopAndWait([]*nodeassistant.Process{held})
 					n.clearTasks(id)
 					n.mu.Lock()
 					delete(n.ctxSent, id) // a fresh process takes the whole snapshot
@@ -127,10 +126,8 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 					p = nil
 					warmOverflowHealed = true
 				} else {
-					p.mu.Lock()
-					nowCompacting := p.compacting || p.manual
-					nowBusy := p.busy
-					p.mu.Unlock()
+					nowBusy, compacting, manual, _ := p.Activity()
+					nowCompacting := compacting || manual
 					switch {
 					case nowCompacting:
 						return refusal(assistantwire.CodeConversationCompacting, "\u6b63\u5728\u538b\u7f29", nil)
@@ -143,7 +140,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 			}
 		}
 	}
-	if p == nil || !p.alive() {
+	if p == nil || !p.Alive() {
 		if onlyRunning && !warmOverflowHealed {
 			return refusal("not_running", "\u8fd9\u4e2a\u5bf9\u8bdd\u7684\u8fdb\u7a0b\u6ca1\u6709\u5728\u8fd0\u884c\uff0c\u4e0d\u4e3a\u538b\u7f29\u542f\u52a8\u5b83", nil)
 		}
@@ -183,7 +180,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 			}
 			n.cancelAssistantRecovery(id)
 			if held := n.takeAssistant(id); held != nil {
-				stopAndWait([]*assistantProc{held})
+				stopAndWait([]*nodeassistant.Process{held})
 			}
 		}
 		var err error
@@ -215,7 +212,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		}
 		if proto.IsExternalLauncher(launcher) {
 			if resolved != launcher || current.External == nil {
-				return externalRefusal(ctx, "adapter_scope_required")
+				return nodeassistant.ExternalRefusal(ctx, "adapter_scope_required")
 			}
 			// Refresh execution authority, not the conversation's saved profile or unresolved policy.
 			execution.Model, execution.Effort = current.Model, current.Effort
@@ -231,7 +228,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 			}
 			n.cancelAssistantRecovery(id)
 			if held := n.takeAssistant(id); held != nil {
-				stopAndWait([]*assistantProc{held})
+				stopAndWait([]*nodeassistant.Process{held})
 			}
 		} else {
 			if execution.PersistedModel && execution.Model != "" {
@@ -312,10 +309,10 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 			})
 		}
 	}
-	if proto.IsExternalLauncher(p.launcher) && ctx.Err() != nil {
+	if proto.IsExternalLauncher(p.StartedWith().Launcher) && ctx.Err() != nil {
 		return externalAdapterError(ctx, ctx.Err())
 	}
-	if err := n.checkLiveAssistantDir(p); err != nil {
+	if err := n.checkLiveAssistantDir(nodeassistant.RefTo(p)); err != nil {
 		return err
 	}
 	if err := n.compactAssistantProc(ctx, p, time.Now().UTC(), origin...); err != nil {
@@ -331,31 +328,23 @@ func (n *Node) startsAsMain(id string, stored bool, current modelExecution, answ
 
 // compactAssistantProc starts an in-place compaction while assistantLife is held.
 // Both the user's request and idle-aware delivery use the same completion reporting.
-func (n *Node) compactAssistantProc(ctx context.Context, p *assistantProc, startedAt time.Time, origin ...string) error {
-	id := p.id
+func (n *Node) compactAssistantProc(ctx context.Context, p *nodeassistant.Process, startedAt time.Time, origin ...string) error {
+	id := p.ID()
 	if len(origin) > 0 && origin[0] == "auto" {
 		n.beginAutomaticCompact(id)
 	}
 	n.forgetCacheWarm(id)
-	p.mu.Lock()
-	p.compacting, p.compacted, p.manual = true, true, true
-	p.compactLang, p.compactCanceled = i18n.From(ctx), false
-	p.compactionStartedAt = startedAt
-	p.lastActive = startedAt
-	p.mu.Unlock()
-	n.setCompaction(id, p.cwd, &proto.Compaction{State: proto.CompactionRunning, StartedAt: startedAt})
+	p.CompactionAsked(i18n.From(ctx), startedAt)
+	n.setCompaction(id, p.StartedWith().Cwd, &proto.Compaction{State: proto.CompactionRunning, StartedAt: startedAt})
 	var err error
-	if p.cx != nil {
-		err = p.cx.compact(ctx)
+	if p.Codex() != nil {
+		err = p.Codex().Compact(ctx)
 	} else {
 		line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": n.assistantCompactCommand(id)}})
-		err = p.write(line)
+		err = p.Write(line)
 	}
 	if err != nil {
-		p.mu.Lock()
-		p.compacting, p.manual = false, false
-		p.compactionStartedAt = time.Time{}
-		p.mu.Unlock()
+		p.CompactionNotSent()
 		n.compactionEnded(id, "\u6ca1\u80fd\u5f00\u59cb\u538b\u7f29\uff1a"+err.Error())
 		return err
 	}
@@ -364,40 +353,29 @@ func (n *Node) compactAssistantProc(ctx context.Context, p *assistantProc, start
 }
 
 // explicitCompactBeforeInput adapts compactbeforeinput.RunExplicit; the A2A short-deadline marker is node-private.
-func (n *Node) explicitCompactBeforeInput(ctx context.Context, p *assistantProc, text string, images []proto.Image) (bool, error) {
+func (n *Node) explicitCompactBeforeInput(ctx context.Context, p *nodeassistant.Process, text string, images []proto.Image) (bool, error) {
 	if _, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a {
 		return false, nil
 	}
-	return compactbeforeinput.RunExplicit(ctx, &compactGate{n: n, p: p}, compactbeforeinput.NewRequest(p.id, text, images))
+	return compactbeforeinput.RunExplicit(ctx, &compactGate{n: n, p: p}, compactbeforeinput.NewRequest(p.ID(), text, images))
 }
 
-// compactGate adapts *Node/*assistantProc to compactbeforeinput.Gate; reads keep the p.mu -> p.cx.mu order.
+// compactGate adapts *Node/*nodeassistant.Process to compactbeforeinput.Gate; reads keep the p.mu -> p.cx.mu order.
 type compactGate struct {
 	n *Node
-	p *assistantProc
+	p *nodeassistant.Process
 }
 
 func (g *compactGate) View() compactbeforeinput.View {
-	p := g.p
-	p.mu.Lock()
-	v := compactbeforeinput.NewView(p.agent).WithContext(p.context, p.declaredWindow).
-		WithProcess(p.busy, p.compacting, p.manual, p.releaseCompaction, slices.ContainsFunc(p.written, p.holdsLocked))
-	if p.cx != nil {
-		p.cx.mu.Lock()
-		v = v.WithTurn(p.cx.turnID, len(p.cx.asks))
-		p.cx.mu.Unlock()
-	}
-	p.mu.Unlock()
-	return v
+	return g.p.CompactionView()
 }
 
 func (g *compactGate) Compacting() bool {
-	g.p.mu.Lock()
-	defer g.p.mu.Unlock()
-	return g.p.compacting
+	_, compacting, _, _ := g.p.Activity()
+	return compacting
 }
 
-func (g *compactGate) Exited() <-chan struct{}          { return g.p.exited }
+func (g *compactGate) Exited() <-chan struct{}          { return g.p.Exited() }
 func (g *compactGate) Logf(format string, args ...any)  { g.n.logf(format, args...) }
 func (g *compactGate) ShortID(id string) string         { return short(id) }
 func (g *compactGate) ContextUse(id string) (int, int)  { return g.n.contextUse(id) }
@@ -509,16 +487,6 @@ func (n *Node) sweepCompactions() {
 	nodeassistant.W122CompactSweepCompactions(w122CompactDeps{n: n})
 }
 
-// compactionInProgress reports whether the process is itself running a compaction: an idle compaction
-// (p.compacting), an explicit /compact (p.manual, whose end is reported on the turn result/boundary), or the
-// compaction before an idle release (p.releaseCompaction). Callers need not hold p.mu; the flags are
-// read under the lock.
-func (p *assistantProc) compactionInProgress() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.compacting || p.manual || p.releaseCompaction
-}
-
 // claudeCompactionCanceled is the local command source emitted in stream-json by Claude Code 2.1.326 and 2.1.329.
 const claudeCompactionCanceled = assistant.CompactCanceledMarker
 
@@ -628,14 +596,10 @@ func (d w122CompactDeps) RunningCompactionStart(id string) (time.Time, bool) {
 	}
 	return st.Compaction.StartedAt, true
 }
-func (d w122CompactDeps) SweepProc(id string) nodeassistant.W122CompactSweepProc {
+func (d w122CompactDeps) SweepProc(id string) *nodeassistant.Process {
 	d.n.mu.Lock()
-	p := d.n.processes.Session(id)
-	d.n.mu.Unlock()
-	if p == nil {
-		return nil
-	}
-	return w122CompactSweepProc{p: p}
+	defer d.n.mu.Unlock()
+	return d.n.processes.Session(id)
 }
 func (d w122CompactDeps) EndCompaction(id, failure string) { d.n.compactionEnded(id, failure) }
 func (d w122CompactDeps) Lock()                            { d.n.mu.Lock() }
@@ -656,19 +620,6 @@ func (d w122CompactDeps) DeleteSnapshot(id string) {
 }
 func (d w122CompactDeps) ForgetWriteLaunchKept(id string)   { d.n.forgetWriteLaunchKept(id) }
 func (d w122CompactDeps) HasWriteLaunchKept(id string) bool { return d.n.hasWriteLaunchKept(id) }
-
-type w122CompactSweepProc struct{ p *assistantProc }
-
-func (w w122CompactSweepProc) Alive() bool      { return w.p.alive() }
-func (w w122CompactSweepProc) InProgress() bool { return w.p.compactionInProgress() }
-func (w w122CompactSweepProc) GenerationMatches(startedAt time.Time) bool {
-	if startedAt.IsZero() {
-		return false
-	}
-	w.p.mu.Lock()
-	defer w.p.mu.Unlock()
-	return nodeassistant.W122CompactGenerationMatches(startedAt, w.p.compactionStartedAt)
-}
 
 type w122CompactRuntimeConn struct{ h *runtimeConn }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -43,12 +44,13 @@ func TestCompactionDeclaredPolicyAndIdleCompactable(t *testing.T) {
 			if got := tt.p.CodexLimit(); got != tt.codex {
 				t.Fatalf("codex limit %d, want %d", got, tt.codex)
 			}
-			proc := &idleReleaseProc{agent: "claude", compactIdleAt: tt.p.IdleThreshold(), contextTokens: tt.p.IdleThreshold() - 1}
-			if IdleCompactable(proc, IdleCompactDefault) {
+			proc := newProcess(agentexec.ProcessStart{Agent: "claude", CompactIdleAt: tt.p.IdleThreshold()})
+			proc.context = tt.p.IdleThreshold() - 1
+			if idleCompactable(proc) {
 				t.Fatal("compacts below idle threshold")
 			}
-			proc.contextTokens++
-			if !IdleCompactable(proc, IdleCompactDefault) {
+			proc.context++
+			if !idleCompactable(proc) {
 				t.Fatal("does not compact at idle threshold")
 			}
 		})

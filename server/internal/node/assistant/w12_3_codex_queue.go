@@ -1,6 +1,5 @@
 // Wave 12-3 Codex persistent-queue wire projections and local image loading.
-// The node root owns the codexConn wire call, the queue cache and the
-// send/edit state machines; this package owns the queue entry shape, its text
+// The node root owns the queue cache; this package owns the queue entry shape, its text
 // predicates and the bounded image reader.
 package assistant
 

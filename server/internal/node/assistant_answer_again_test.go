@@ -59,13 +59,9 @@ func TestAssistantAnswerAgainRequiresTheSameIdleTurn(t *testing.T) {
 	}
 	last := items[len(items)-1].ID
 	p := f.proc(id)
-	p.mu.Lock()
-	p.busy = true
-	p.mu.Unlock()
+	p.HoldTurn()
 	assertChanged(send(last, "busy"))
-	p.mu.Lock()
-	p.busy = false
-	p.mu.Unlock()
+	p.ReleaseTurn()
 	lines.user("u2", "a1", "A new question.").reply("a2", "u2", "end_turn").write(t, path)
 	assertChanged(send(last, "stale"))
 	if strings.Contains(f.file("stdin.jsonl"), "persona-answer-again") {

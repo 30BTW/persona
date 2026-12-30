@@ -43,20 +43,14 @@ func (n *Node) assistantOriginCwd(id string) (string, string) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	read := func(p *assistantProc) (string, string) {
-		if p == nil {
-			return "", ""
-		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.origin, p.cwd
+	if idn, ok := n.Assistants().LocalLocked(id); ok {
+		return idn.Origin, idn.Cwd
 	}
-	if p := n.localAssistantProcLocked(id); p != nil {
-		return read(p)
-	}
-	for _, p := range n.processes.Keys() {
-		if p != nil && (p.id == id || p.cx != nil && p.cx.key == id) {
-			return read(p)
+	// The session and provisional lookups above miss a Codex process whose own
+	// id or connection key names this conversation under another entry.
+	for _, idn := range n.Assistants().ProvisionalLocked() {
+		if string(idn.ID) == id || idn.Key == id {
+			return idn.Origin, idn.Cwd
 		}
 	}
 	return "", ""

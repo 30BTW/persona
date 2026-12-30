@@ -51,8 +51,8 @@ func TestTaskHealthPreparationClassifiesOutboundGates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { p.stop(); p.waitExitDone() })
-			if space, _ := envOf(p.cmd.Env, "PERSONA_SPACE"); space != identity.SpaceHealth {
+			t.Cleanup(func() { p.Stop(); p.WaitExitDone() })
+			if space, _ := envOf(nowOf(p).Cmd.Env, "PERSONA_SPACE"); space != identity.SpaceHealth {
 				t.Fatalf("node started a main-space process: %q", space)
 			}
 			base, err := os.ReadFile(addrFile)

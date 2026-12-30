@@ -49,7 +49,7 @@ type W122GuestProcessDeps interface {
 	PaneCaller(pane string) string
 	TaskCodexCaller(thread string) string
 
-	BootstrapProc(id string) W122GuestBootstrapProc
+	BootstrapProc(id string) *Process
 	ManagedLauncher(name string) bool
 }
 
@@ -187,69 +187,39 @@ func W122GuestVisitorAbove(d W122GuestProcessDeps, line []int, self int) (sessio
 	return at.Of(line)
 }
 
-// W122GuestBootstrapProc is the portable projection of the local guest process a
-// launcher bootstrap may target. Raw preserves the root assistantProc pointer.
-type W122GuestBootstrapProc struct {
-	found        bool
-	guest        bool
-	agent        string
-	launcher     string
-	cwd          string
-	attributable bool
-	started      bool
-	launchDone   bool
-	raw          any
-}
-
-// NewW122GuestBootstrapProc builds a process projection.
-func NewW122GuestBootstrapProc(found, guest bool, agent, launcher, cwd string, attributable, started, launchDone bool, raw any) W122GuestBootstrapProc {
-	return W122GuestBootstrapProc{found: found, guest: guest, agent: agent, launcher: launcher, cwd: cwd,
-		attributable: attributable, started: started, launchDone: launchDone, raw: raw}
-}
-
-func (p W122GuestBootstrapProc) Found() bool        { return p.found }
-func (p W122GuestBootstrapProc) Guest() bool        { return p.guest }
-func (p W122GuestBootstrapProc) Agent() string      { return p.agent }
-func (p W122GuestBootstrapProc) Launcher() string   { return p.launcher }
-func (p W122GuestBootstrapProc) Cwd() string        { return p.cwd }
-func (p W122GuestBootstrapProc) Attributable() bool { return p.attributable }
-func (p W122GuestBootstrapProc) Started() bool      { return p.started }
-func (p W122GuestBootstrapProc) LaunchDone() bool   { return p.launchDone }
-func (p W122GuestBootstrapProc) Raw() any           { return p.raw }
-
 // W122GuestLauncherBootstrap decides whether c is the initial managed-launcher
-// bootstrap of a local Claude guest and returns its process projection.
-func W122GuestLauncherBootstrap(d W122GuestProcessDeps, ctx context.Context, c net.Conn, launcherName string) (W122GuestBootstrapProc, bool) {
+// bootstrap of a local Claude guest and returns its process.
+func W122GuestLauncherBootstrap(d W122GuestProcessDeps, ctx context.Context, c net.Conn, launcherName string) (*Process, bool) {
 	if c == nil || strings.TrimSpace(launcherName) == "" {
-		return W122GuestBootstrapProc{}, false
+		return nil, false
 	}
 	if err := d.AwaitStateLoaded(ctx); err != nil {
-		return W122GuestBootstrapProc{}, false
+		return nil, false
 	}
 	if d.ClosedRuntimeWorkerCaller(c) {
-		return W122GuestBootstrapProc{}, false
+		return nil, false
 	}
 	pid, err := d.PeerPID(c)
 	if err != nil {
-		return W122GuestBootstrapProc{}, false
+		return nil, false
 	}
 	id, local, ok := d.AssistantOriginInLine(d.Lineage(pid))
 	if !ok || !local || id == "" {
-		return W122GuestBootstrapProc{}, false
+		return nil, false
 	}
 	p := d.BootstrapProc(id)
-	if !p.Found() || !p.Guest() || p.Agent() != "claude" || !p.Attributable() || p.Started() || p.LaunchDone() {
-		return W122GuestBootstrapProc{}, false
+	if p == nil || !p.start.Guest || p.start.Agent != "claude" || !p.Attributable() || p.HasStarted() || p.GuestLaunched() {
+		return nil, false
 	}
-	if isGuest, _, kind, guestTools, _ := d.GuestSessionInfo(id, p.Cwd()); !isGuest ||
+	if isGuest, _, kind, guestTools, _ := d.GuestSessionInfo(id, p.start.Cwd); !isGuest ||
 		execassistant.CheckGuestToolsForKind(kind, guestTools) != nil {
-		return W122GuestBootstrapProc{}, false
+		return nil, false
 	}
-	if p.Launcher() == "" || p.Launcher() == "claude" {
-		return W122GuestBootstrapProc{}, false
+	if p.start.Launcher == "" || p.start.Launcher == "claude" {
+		return nil, false
 	}
-	if d.ManagedLauncher(p.Launcher()) && launcherName != p.Launcher() {
-		return W122GuestBootstrapProc{}, false
+	if d.ManagedLauncher(p.start.Launcher) && launcherName != p.start.Launcher {
+		return nil, false
 	}
 	return p, true
 }

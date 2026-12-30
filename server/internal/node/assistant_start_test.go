@@ -67,22 +67,21 @@ func TestAssistantSendKeepsFrozenInstructionsUntilCompaction(t *testing.T) {
 	mustErr(t, nodeassistant.WriteAssistantInstructionFiles(cwd, "ring", "ring"))
 	_, err = n.assistantSend(ctx, id, "", "", "before compaction", nil, "", "")
 	mustErr(t, err)
-	w63Check(t, f.proc(id) == first && first.model.FixedInstructions == "stacked_bar", "restarted or altered frozen instructions before compaction")
+	w63Check(t, f.proc(id) == first && nowOf(first).Model.FixedInstructions == "stacked_bar", "restarted or altered frozen instructions before compaction")
 	waitFor(t, "the turn to end", func() bool { return f.turnOver(id) })
 	n.contextCompacted(id)
 	_, err = n.assistantSend(ctx, id, "", "", "after compaction", nil, "", "")
 	mustErr(t, err)
 	p := f.proc(id)
-	w63Check(t, p != first && p != nil && p.model.FixedInstructions == "ring", "did not adopt updated instructions after compaction")
+	w63Check(t, p != first && p != nil && nowOf(p).Model.FixedInstructions == "ring", "did not adopt updated instructions after compaction")
 }
 
 // A process that exited while another took its conversation leaves the tables and the new answer alone; the last one clears its own.
 func TestReplacedProcessLeavesItsSuccessorAlone(t *testing.T) {
-	n, p, q := assistantNode(t), fakeAssistantProc("conv", 1, "", false, false), fakeAssistantProc("conv", 2, "", false, false)
+	n, p, q := assistantNode(t), startedLike(fakeAssistantProc("conv", 1, "", false, false), func(v *procNow) { v.Cmd, v.Partial = &exec.Cmd{}, "old answer" }), startedLike(fakeAssistantProc("conv", 2, "", false, false), func(v *procNow) { v.Stdin, v.Partial = &stdinBuf{}, "new answer" })
 	n.keeperState = newAssistantKeeper()
-	p.cleaned, q.cleaned, q.exitDone = make(chan struct{}), make(chan struct{}), make(chan struct{})
-	p.partial.WriteString("old answer")
-	q.partial.WriteString("new answer")
+	p.WatchedOn(nil, nil, false)
+	q.WatchedOn(nil, nil, false)
 	n.watchClaudeExit(p, &exec.Cmd{}, nil, func() {}, func() {}, func() { // p's cleanup is still running
 		n.publishSession(q)
 		n.flushPartial(q)
@@ -91,13 +90,13 @@ func TestReplacedProcessLeavesItsSuccessorAlone(t *testing.T) {
 	n.publishSession(p)
 	shown := n.execution().Output().Delta("conv")
 	w63Check(t, shown == "new answer" && n.processes.Session("conv") == q && n.keeperState.sessions.Has("conv", q), "the exited process took over: "+shown)
-	p.stopped.Store(true)
-	p.manual, q.manual, q.stdin = true, true, &stdinBuf{}
+	p.Stop() // nothing of it runs
+	p.CompactionAsked("", time.Now())
 	n.exitErrors = map[string]assistantExitError{"conv": {text: "a later failure"}}
 	mustErr(t, n.compactAssistantProc(context.Background(), q, time.Now()))
 	n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"success"}`))
 	st, _ := n.state.get("conv")
 	w63Check(t, st.Compaction.Running() && n.exitErrors["conv"].text != "", "the replaced process's late result ended its successor's compaction or cleared its error")
-	n.watchCodexExit(q, &codexConn{}, "", func() error { return nil }, func() {})
+	n.watchCodexExit(q, &nodeassistant.CodexConn{}, "", func() error { return nil }, func() {})
 	w63Check(t, n.execution().Output().Delta("conv") == "" && !n.keeperState.sessions.Present("conv"), "the last process left something behind")
 }

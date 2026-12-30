@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -178,7 +179,7 @@ func TestLauncherSwitchRefusals(t *testing.T) {
 		}, map[string]any{"launcher": "work"}, proto.CodeSwitchUnsupported},
 		{"an assistant conversation", func(t *testing.T, n *Node, f *fakeHerdr, home, cwd string) {
 			n.mu.Lock()
-			n.processes.Register(sidA, "", &assistantProc{})
+			n.processes.Register(sidA, "", testProc(agentexec.ProcessStart{}))
 			n.mu.Unlock()
 		}, map[string]any{"launcher": "work"}, proto.CodeSwitchUnsupported},
 		{"a folder that is not the conversation's", func(t *testing.T, n *Node, f *fakeHerdr, home, cwd string) {

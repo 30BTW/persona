@@ -489,3 +489,7 @@ func TestStartDoesNotRetypeForAWorkingClaude(t *testing.T) {
 		t.Error("marked as lost")
 	}
 }
+
+func paneGet(pane string) string { return call("pane.get", map[string]any{"pane_id": pane}) }
+
+func agentGet(pane string) string { return call("agent.get", map[string]any{"target": pane}) }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -21,7 +22,7 @@ func TestCompactHandoffImport(t *testing.T) {
 		err  error
 	}{
 		{name: "confirmed"},
-		{name: "unsupported", err: &codexError{Code: -32601}},
+		{name: "unsupported", err: &nodekit.CodexError{Code: -32601}},
 		{name: "ambiguous", err: unknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

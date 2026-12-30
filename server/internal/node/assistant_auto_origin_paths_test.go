@@ -14,14 +14,16 @@ import (
 func TestMainAutomaticCompactionPathsRecordOrigin(t *testing.T) {
 	for _, path := range []string{"idle release", "unattended delivery"} {
 		t.Run(path, func(t *testing.T) {
-			n, p, sink := idleCompactFixture(t)
+			n, p, sink := idleCompactFixture(t, func(v *procNow) {
+				if path == "idle release" {
+					idleAnHour(v)
+				}
+			})
 			history := filepath.Join(t.TempDir(), "history.jsonl")
 			writeFile(t, history, "")
-			n.setPath(p.id, history)
+			n.setPath(p.ID(), history)
 			var done chan error
 			if path == "idle release" {
-				p.lastActive = time.Now().Add(-time.Hour)
-				p.compactIdleAt = p.context
 				n.sweepAssistants()
 			} else {
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -36,7 +38,7 @@ func TestMainAutomaticCompactionPathsRecordOrigin(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("automatic compaction not sent")
 			}
-			st, _ := n.state.get(p.id)
+			st, _ := n.state.get(p.ID())
 			if len(st.AutomaticCompacts) != 1 {
 				t.Fatalf("automatic origin records=%d, want 1", len(st.AutomaticCompacts))
 			}

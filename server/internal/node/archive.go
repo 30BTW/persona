@@ -210,7 +210,7 @@ func (n *Node) codexArchiveBusy(id string, c *codexRemote, thread string) bool {
 func (n *Node) codexArchiveOnServer(ctx context.Context, c *codexRemote, thread string, archive bool) error {
 	cctx, cancel := context.WithTimeout(ctx, codexArchiveTimeout)
 	defer cancel()
-	return c.wire.call(cctx, codexArchiveMethod(archive), map[string]any{"threadId": thread}, nil)
+	return c.wire.Call(cctx, codexArchiveMethod(archive), map[string]any{"threadId": thread}, nil)
 }
 
 // errCodexNoArchiveCLI: the codex command has no archive / unarchive subcommand (older than them).

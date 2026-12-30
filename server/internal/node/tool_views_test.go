@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -143,7 +144,7 @@ func TestToolViewsStrippedBeforeModelRuntimeAcrossAllCallPaths(t *testing.T) {
 		if err := os.MkdirAll(cwd, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		n.processes.Register(cliSess, "", &assistantProc{id: cliSess, cwd: cwd, cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}})
+		n.processes.Register(cliSess, "", testProc(agentexec.ProcessStart{ID: cliSess, Cwd: cwd, Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}))
 		n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {connectors: []string{"amap"}}}
 		line := sockAsk(map[string]any{"kind": "cli.call", "name": "amap_route", "args": map[string]any{}})
 		if strings.Contains(line, `"tool_views"`) {

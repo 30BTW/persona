@@ -140,7 +140,7 @@ esac; done`)
 			if got := len(strings.Split(strings.TrimSpace(f.file("cli-argv")), "\n")); got != 1 {
 				t.Fatalf("refusal restarted CLI %d times, want 1", got)
 			}
-			if p := f.proc(id); p == nil || p.busy || !strings.Contains(p.turnError, tc.text) || f.n.recoveryReg().Lookup(id) != nil {
+			if p := f.proc(id); p == nil || nowOf(p).Busy || !strings.Contains(p.LastState().TurnErr.Text, tc.text) || f.n.recoveryReg().Lookup(id) != nil {
 				t.Fatalf("idle state after refusal: proc=%+v recovery=%v", p, f.n.recoveryReg().Lookup(id))
 			}
 			path := filepath.Join(f.dir, id+".jsonl")
@@ -160,7 +160,7 @@ esac; done`)
 			if got, err := os.ReadFile(path); err != nil || string(got) != strings.Join(kept, "\n")+"\n" {
 				t.Fatalf("refused tail was not pruned before owner switch (err=%v):\n%s", err, got)
 			}
-			if p2 := f.proc(id); !strings.Contains(f.file("cli-argv"), "--model claude-sonnet-5") || p2 == nil || p2.model.Model != "claude-sonnet-5" || p2.turnError != "" {
+			if p2 := f.proc(id); !strings.Contains(f.file("cli-argv"), "--model claude-sonnet-5") || p2 == nil || nowOf(p2).Model.Model != "claude-sonnet-5" || p2.LastState().TurnErr.Text != "" {
 				t.Fatalf("owner switch failed: proc=%+v argv=%s", p2, f.file("cli-argv"))
 			}
 		})
@@ -190,7 +190,7 @@ esac; done`)
 	if got := strings.Count(f.file("user.jsonl"), `"type":"user"`); got != 3 || strings.Contains(f.file("cli-argv"), "--model third-model") {
 		t.Fatalf("mid-chain refusal: attempts=%d argv=\n%s", got, f.file("cli-argv"))
 	}
-	if p := f.proc(id); p == nil || p.busy || !strings.Contains(p.turnError, "safeguards flagged") || f.n.recoveryReg().Lookup(id) != nil {
+	if p := f.proc(id); p == nil || nowOf(p).Busy || !strings.Contains(p.LastState().TurnErr.Text, "safeguards flagged") || f.n.recoveryReg().Lookup(id) != nil {
 		t.Fatalf("mid-chain refusal state: proc=%+v recovery=%v", p, f.n.recoveryReg().Lookup(id))
 	}
 }

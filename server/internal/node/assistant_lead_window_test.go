@@ -72,9 +72,9 @@ func TestAssistantLeadCompactWindowRPC(t *testing.T) {
 	if first == nil {
 		t.Fatal("the leader conversation did not start")
 	}
-	if env := first.cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || envValue(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS") != "1000000" || first.compactIdleAt != 300_000 {
+	if env := nowOf(first).Cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || envValue(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS") != "1000000" || nowOf(first).CompactIdleAt != 300_000 {
 		t.Fatalf("a leader conversation's start: AUTO %q MAX %q, idle %d", envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
-			envValue(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"), first.compactIdleAt)
+			envValue(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"), nowOf(first).CompactIdleAt)
 	}
 	if st, _ := f.n.state.get(id); st.IsMain || st.MainCompactWindow != 400_000 {
 		t.Fatalf("recorded IsMain %v, window %d", st.IsMain, st.MainCompactWindow)
@@ -96,8 +96,8 @@ func TestAssistantLeadCompactWindowRPC(t *testing.T) {
 	}
 	f.idle(t, id)
 	send("session.send", map[string]any{"session_id": id, "launcher": "gw"})
-	if p := f.proc(id); p == first || p.compactIdleAt != 750_000 {
-		t.Fatalf("session.send without a window: same process %v, idle %d", p == first, p.compactIdleAt)
+	if p := f.proc(id); p == first || nowOf(p).CompactIdleAt != 750_000 {
+		t.Fatalf("session.send without a window: same process %v, idle %d", p == first, nowOf(p).CompactIdleAt)
 	}
 	if st, _ := f.n.state.get(id); st.MainCompactWindow != 0 {
 		t.Fatalf("recorded window %d after a message without one", st.MainCompactWindow)
@@ -121,9 +121,9 @@ func TestAssistantGuestTakesNoCompactWindow(t *testing.T) {
 	if p == nil {
 		t.Fatal("the guest did not start")
 	}
-	if env := p.cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "1000000" || p.compactIdleAt != 750_000 {
+	if env := nowOf(p).Cmd.Env; envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "1000000" || nowOf(p).CompactIdleAt != 750_000 {
 		t.Fatalf("a guest started with a window: AUTO %q, idle %d; want the launcher's 1000000 and 750000",
-			envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), p.compactIdleAt)
+			envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), nowOf(p).CompactIdleAt)
 	}
 	if st, _ := f.n.state.get(id); st.Guest == nil || st.MainCompactWindow != 0 {
 		t.Fatalf("recorded guest %v, window %d; want a guest with no window", st.Guest != nil, st.MainCompactWindow)

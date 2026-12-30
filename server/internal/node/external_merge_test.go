@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -50,7 +51,7 @@ printf '%s\n' "$@" > "$CLI_FAKE_DIR/external-native-args"
 	}
 }
 
-func externalMergeStart(t *testing.T, f *cliFixture, launcher, cwd string, execution modelExecution) *assistantProc {
+func externalMergeStart(t *testing.T, f *cliFixture, launcher, cwd string, execution modelExecution) *nodeassistant.Process {
 	t.Helper()
 	params := externalMergeParams(launcher, execution, "first main-chat message")
 	delete(params, "session_id")
@@ -124,9 +125,7 @@ func TestExternalMergeRPCPreservesProfileBindingAndPolicy(t *testing.T) {
 			t.Fatalf("%s replaced an unchanged binding/profile/policy", method)
 		}
 	}
-	p.mu.Lock()
-	model := p.model
-	p.mu.Unlock()
+	model := nowOf(p).Model
 	if model.External == nil || *model.External != *execution.External || model.ConfigDir != profile ||
 		model.SupervisionInstructions != execution.SupervisionInstructions || !model.IsMain {
 		t.Fatal("RPC dispatch lost explicit CLI execution metadata")
@@ -255,9 +254,7 @@ func TestExternalMergeCompactRefreshesTrustedBindingAndKeepsProfile(t *testing.T
 			if p == nil {
 				t.Fatal("cold compaction did not start its native process")
 			}
-			p.mu.Lock()
-			model := p.model
-			p.mu.Unlock()
+			model := nowOf(p).Model
 			if model.External == nil || *model.External != *execution.External || model.Model != execution.Model ||
 				model.ConfigDir != profile || model.SupervisionInstructions != execution.SupervisionInstructions {
 				t.Fatal("compaction lost the refreshed trusted binding, saved profile or current policy")
@@ -289,21 +286,17 @@ func TestExternalMergeBusyRoleChangeRefusesWithoutDelivery(t *testing.T) {
 			execution.External = &binding
 			update(binding.Revision)
 			f.n.external.launchers(t.Context(), true)
-			p.mu.Lock()
-			p.busy = true
-			p.mu.Unlock()
+			p.HoldTurn()
 			// Mark compaction completed so the revised policy takes effect on this frozen conversation.
-			f.n.contextCompacted(p.id)
+			f.n.contextCompacted(p.ID())
 			before := f.file("external-stdin")
 			execution.SupervisionInstructions = next
 			_, err := nodeCall(t, f.n, "session.send", externalMergeParams(launcher, execution, "must not run under the old policy"))
 			requireExternalCode(t, err, "adapter_busy")
-			if f.file("external-stdin") != before || f.proc(p.id) != p || !p.alive() {
+			if f.file("external-stdin") != before || f.proc(p.ID()) != p || !p.Alive() {
 				t.Fatal("a refused role change delivered to or interrupted the old busy process")
 			}
-			p.mu.Lock()
-			policy := p.model.SupervisionInstructions
-			p.mu.Unlock()
+			policy := nowOf(p).Model.SupervisionInstructions
 			if policy != "Original manager-authorized policy." {
 				t.Fatal("a refused role change changed the busy process's authority")
 			}
@@ -332,12 +325,10 @@ func TestExternalMergePolicyChangeUsesCurrentRevision(t *testing.T) {
 			}
 			f.idle(t, id)
 			p := f.proc(id)
-			if p == nil || p == old || p.cmd.Process.Pid == old.cmd.Process.Pid {
+			if p == nil || p == old || nowOf(p).Cmd.Process.Pid == nowOf(old).Cmd.Process.Pid {
 				t.Fatal("an idle role change reused the old system policy")
 			}
-			p.mu.Lock()
-			model := p.model
-			p.mu.Unlock()
+			model := nowOf(p).Model
 			if model.External == nil || *model.External != binding || model.SupervisionInstructions != policy || model.ConfigDir != execution.ConfigDir {
 				t.Fatal("the replacement process lost the current revision, resolved policy or saved profile")
 			}
@@ -349,7 +340,7 @@ func TestExternalMergePinComparesEveryEffectivePolicyField(t *testing.T) {
 	binding := proto.ExternalExecution{Scope: proto.ExternalMainChatScope, SessionID: "11111111-2222-4333-8444-555555555555", AdapterID: "example", TargetID: "example-target", Revision: "old-revision"}
 	launcher := proto.ExternalLauncherName(binding.AdapterID, binding.TargetID)
 	original := modelExecution{Model: "example-model", Fingerprint: "explicit-pick", IsMain: true, External: &binding, ConfigDir: "/example/profile", Origin: "human"}
-	p := &assistantProc{launcher: launcher, model: original, exited: make(chan struct{})}
+	p := testProcAt(agentexec.ProcessStart{Launcher: launcher}, agentexec.ProcessRun{}, original)
 	for _, test := range []struct {
 		name string
 		edit func(*modelExecution)
@@ -370,7 +361,7 @@ func TestExternalMergePinComparesEveryEffectivePolicyField(t *testing.T) {
 			current.Revision = "current-revision"
 			next.External = &current
 			test.edit(&next)
-			if got := pinExternalExecution(p, launcher, next); got.External.Revision != current.Revision {
+			if got := p.PinnedExternal(launcher, next.Execution); got.External.Revision != current.Revision {
 				t.Fatal("an effective process-policy change retained the stale catalog revision")
 			}
 		})
@@ -379,7 +370,7 @@ func TestExternalMergePinComparesEveryEffectivePolicyField(t *testing.T) {
 	current := binding
 	current.Revision = "current-revision"
 	next.External, next.Runtime, next.SupervisionResolved = &current, "cli", true
-	if got := pinExternalExecution(p, launcher, next); got.External.Revision != binding.Revision {
+	if got := p.PinnedExternal(launcher, next.Execution); got.External.Revision != binding.Revision {
 		t.Fatal("non-policy request metadata prevented a retained process from pinning its actual revision")
 	}
 }
@@ -392,6 +383,15 @@ func TestExternalMergeRequiredRestartUsesCurrentRevision(t *testing.T) {
 			id, cwd := execution.External.SessionID, t.TempDir()
 			old := externalMergeStart(t, f, launcher, cwd, execution)
 			controlTranscript(t, f, id)
+			if reason == "tools" { // it runs without the tools the next message needs
+				limited := nowOf(old).Model
+				limited.TurnResumeToolsDisabled = true
+				f.n.stopAssistantProcess(id)
+				var err error
+				if old, err = f.n.spawnClaude(id, cwd, launcher, true, false, limited); err != nil {
+					t.Fatal(err)
+				}
+			}
 			binding := *execution.External
 			binding.Revision = "sha256:" + strings.Repeat("2", 64)
 			execution.External = &binding
@@ -406,22 +406,16 @@ func TestExternalMergeRequiredRestartUsesCurrentRevision(t *testing.T) {
 				f.n.contextCompacted(id)
 			case "permissions":
 				params["permission_mode"] = proto.ModeBypass
-			case "tools":
-				old.mu.Lock()
-				old.toolSet = "limited-tools"
-				old.mu.Unlock()
 			}
 			if _, err := nodeCall(t, f.n, "assistant.send", params); err != nil {
 				t.Fatalf("restart for %s retained a stale external revision: %v", reason, err)
 			}
 			f.idle(t, id)
 			p := f.proc(id)
-			if p == nil || p == old || p.cmd.Process.Pid == old.cmd.Process.Pid {
+			if p == nil || p == old || nowOf(p).Cmd.Process.Pid == nowOf(old).Cmd.Process.Pid {
 				t.Fatalf("required %s restart retained the old process", reason)
 			}
-			p.mu.Lock()
-			actual := p.model
-			p.mu.Unlock()
+			actual := nowOf(p).Model
 			if actual.External == nil || *actual.External != binding || actual.ConfigDir != execution.ConfigDir {
 				t.Fatal("new process lost the current binding or selected profile")
 			}
@@ -479,12 +473,10 @@ func TestExternalMergeCatalogRevisionKeepsActualProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.idle(t, id)
-	if g.proc(id) != p || !p.alive() || p.ownerOr(f.n) != next {
+	if g.proc(id) != p || !p.Alive() || ownerOf(p, f.n) != next {
 		t.Fatal("a catalog-only change restarted the resident native process")
 	}
-	p.mu.Lock()
-	actual := p.model
-	p.mu.Unlock()
+	actual := nowOf(p).Model
 	if actual.External == nil || actual.External.Revision == binding.Revision || actual.ConfigDir != state.ConfigDir ||
 		actual.SupervisionInstructions != execution.SupervisionInstructions {
 		t.Fatal("resident send replaced the actual revision, profile or role with catalog metadata")

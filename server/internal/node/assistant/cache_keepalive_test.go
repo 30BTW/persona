@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -263,7 +263,7 @@ func TestCacheWarmProxyFuncAndEnvLayers(t *testing.T) {
 		map[string]string{"HTTPS_PROXY": "http://shell-proxy.example:8080"},
 		[]string{"HTTPS_PROXY"},
 	)
-	deps := &fakeCacheWarmDeps{home: home}
+	deps := &fakeProxyEnv{home: home}
 	got := ClaudeEffectiveProxyEnv(deps, "custom", t.TempDir(), "", profile, NewCompaction(profile, "https://gateway.example", true, "", &pv))
 	if u := resolveURL(t, got, "http://gateway.example/v1/messages"); u != "http://settings-proxy.example:8080" {
 		t.Fatalf("settings http_proxy = %q", u)
@@ -335,240 +335,47 @@ func TestCacheWarmBreakerCooldownAndIsolation(t *testing.T) {
 	}
 }
 
-type fakeWarmStore struct {
-	mu      sync.Mutex
-	breaker CacheWarmBreaker
-	entries map[string]*fakeWarmEntry
-}
-
-func (s *fakeWarmStore) Lock()                       { s.mu.Lock() }
-func (s *fakeWarmStore) Unlock()                     { s.mu.Unlock() }
-func (s *fakeWarmStore) Now() time.Time              { return s.breaker.Now() }
-func (s *fakeWarmStore) PruneBreakers(now time.Time) { s.breaker.Prune(now) }
-
-// Entries mirrors the real adapter: the caller (SweepCacheWarm) already holds
-// the store lock.
-func (s *fakeWarmStore) Entries() map[string]WarmEntry {
-	out := make(map[string]WarmEntry, len(s.entries))
-	for id, e := range s.entries {
-		out[id] = e
-	}
-	return out
-}
-func (s *fakeWarmStore) Entry(id string) WarmEntry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e := s.entries[id]
-	if e == nil {
-		return nil
-	}
-	return e
-}
-func (s *fakeWarmStore) FinishCheck(id string, e WarmEntry) {
-	s.mu.Lock()
-	if fe, ok := e.(*fakeWarmEntry); ok {
-		fe.checking = false
-	}
-	s.mu.Unlock()
-	if fe, ok := e.(*fakeWarmEntry); ok {
-		fe.doneOnce.Do(func() { close(fe.done) })
-	}
-}
-func (s *fakeWarmStore) SetEnabled(enabled bool) { s.breaker.SetEnabled(enabled) }
-func (s *fakeWarmStore) Bypassed(r WarmRoute, st string) bool {
-	return s.breaker.Bypassed(r, st)
-}
-func (s *fakeWarmStore) RetireEntry(id string, e WarmEntry) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries[id] == e {
-		delete(s.entries, id)
-	}
-}
-
-// seed registers an entry the way BindEntry does and returns it for assertions.
-func (s *fakeWarmStore) seed(id, launcher, stamp string, exec modelswitch.Execution, proxy WarmProxy) *fakeWarmEntry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e := &fakeWarmEntry{
-		launcher: launcher,
-		stamp:    stamp,
-		exec:     exec,
-		proxy:    proxy,
-		done:     make(chan struct{}),
-	}
-	if s.entries == nil {
-		s.entries = map[string]*fakeWarmEntry{}
-	}
-	s.entries[id] = e
-	return e
-}
-
 type fakeWarmProxy struct {
-	mu        sync.Mutex
-	baseURL   string
-	tripped   bool
+	WarmProxy
 	discarded bool
-	forgets   int
-	inputs    int
-	confirms  []string
-	ticks     []fakeWarmTick
 }
 
-type fakeWarmTick struct {
-	now    time.Time
-	policy *assistantwire.CacheKeepalive
-	idle   bool
-}
-
-func (p *fakeWarmProxy) BaseURL() string { return p.baseURL }
-func (p *fakeWarmProxy) Input() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.inputs++
-}
-func (p *fakeWarmProxy) Confirm(v string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.confirms = append(p.confirms, v)
-}
-func (p *fakeWarmProxy) Forget() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.forgets++
-}
+func (p *fakeWarmProxy) Forget()         {}
 func (p *fakeWarmProxy) Close()          {}
-func (p *fakeWarmProxy) CloseListener()  {}
 func (p *fakeWarmProxy) Discarded() bool { return p.discarded }
-func (p *fakeWarmProxy) Tripped() bool   { return p.tripped }
-func (p *fakeWarmProxy) Tick(_ context.Context, now time.Time, policy *assistantwire.CacheKeepalive, idle bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.ticks = append(p.ticks, fakeWarmTick{now: now, policy: policy, idle: idle})
+
+// fakeProxyEnv is a home whose settings files are real and whose launchers are the shell's.
+type fakeProxyEnv struct{ home string }
+
+func (d *fakeProxyEnv) Home() string { return d.home }
+func (d *fakeProxyEnv) ManagedLauncher(string) (proto.ManagedLauncher, bool) {
+	return proto.ManagedLauncher{}, false
 }
-
-func (p *fakeWarmProxy) snapshot() (forgets int, ticks []fakeWarmTick) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.forgets, append([]fakeWarmTick(nil), p.ticks...)
-}
-
-type fakeWarmEntry struct {
-	launcher string
-	stamp    string
-	exec     modelswitch.Execution
-	proxy    WarmProxy
-	checking bool
-	done     chan struct{}
-	doneOnce sync.Once
-}
-
-func (e *fakeWarmEntry) Launcher() string                 { return e.launcher }
-func (e *fakeWarmEntry) Stamp() string                    { return e.stamp }
-func (e *fakeWarmEntry) Execution() modelswitch.Execution { return e.exec }
-func (e *fakeWarmEntry) Proxy() WarmProxy                 { return e.proxy }
-func (e *fakeWarmEntry) Checking() bool                   { return e.checking }
-func (e *fakeWarmEntry) SetChecking(v bool)               { e.checking = v }
-
-func waitFakeCheck(t *testing.T, e *fakeWarmEntry) {
-	t.Helper()
-	select {
-	case <-e.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("sweep check did not finish")
-	}
-}
-
-type fakeWarmRuntime struct {
-	agent           string
-	localCompaction bool
-	assistantEnv    bool
-}
-
-func (r fakeWarmRuntime) Agent() string              { return r.agent }
-func (r fakeWarmRuntime) LocalCompaction() bool      { return r.localCompaction }
-func (r fakeWarmRuntime) AssistantEnvironment() bool { return r.assistantEnv }
-
-type fakeAgyChannel struct {
-	authMode string
-	env      map[string]string
-	rev      string
-}
-
-func (c *fakeAgyChannel) AuthMode() string             { return c.authMode }
-func (c *fakeAgyChannel) Env() map[string]string       { return c.env }
-func (c *fakeAgyChannel) SetEnv(env map[string]string) { c.env = env }
-func (c *fakeAgyChannel) SetRev(rev string)            { c.rev = rev }
-
-type fakeCacheWarmDeps struct {
-	home       string
-	store      fakeWarmStore
-	managed    map[string]proto.ManagedLauncher
-	agents     map[string]string
-	runtimes   map[string]WarmRuntime
-	agyChannel AgyChannel
-	stamp      string
-	logs       []string
-
-	mu               sync.Mutex
-	proc             Proc
-	subagent         bool
-	rememberedErr    string
-	stopped          int
-	decisionLauncher string
-	decision         modelswitch.Execution
-	decisionKnown    bool
-	visitorSession   bool
-	routerSession    bool
-	forgotten        []string
-	starts           []warmStart
-	binds            []warmBind
-	lastExec         modelswitch.Execution
-	proxySeq         atomic.Int32
-}
-
-type warmStart struct {
-	id        string
-	launcher  string
-	execution modelswitch.Execution
-}
-
-type warmBind struct {
-	id       string
-	launcher string
-	stamp    string
-}
-
-func (d *fakeCacheWarmDeps) Home() string { return d.home }
-func (d *fakeCacheWarmDeps) ManagedLauncher(name string) (proto.ManagedLauncher, bool) {
-	l, ok := d.managed[name]
-	return l, ok
-}
-func (d *fakeCacheWarmDeps) ProviderEnv(proto.ManagedLauncher, string, string, bool) map[string]string {
+func (d *fakeProxyEnv) ProviderEnv(proto.ManagedLauncher, string, string, bool) map[string]string {
 	return nil
 }
-func (d *fakeCacheWarmDeps) DefaultClaudeDir() string { return filepath.Join(d.home, ".claude") }
-func (d *fakeCacheWarmDeps) KeptProbe(context.Context, string) (ProbeView, error) {
+func (d *fakeProxyEnv) DefaultClaudeDir() string { return filepath.Join(d.home, ".claude") }
+func (d *fakeProxyEnv) KeptProbe(context.Context, string) (ProbeView, error) {
 	return ProbeView{}, nil
 }
-func (d *fakeCacheWarmDeps) ManagedEnv(proto.ManagedLauncher) []string  { return nil }
-func (d *fakeCacheWarmDeps) EnvClearFor(proto.ManagedLauncher) []string { return nil }
-func (d *fakeCacheWarmDeps) MergesNoProxy(proto.ManagedLauncher) bool   { return false }
-func (d *fakeCacheWarmDeps) UserNoProxy(proto.ManagedLauncher, string) map[string]string {
+func (d *fakeProxyEnv) ManagedEnv(proto.ManagedLauncher) []string  { return nil }
+func (d *fakeProxyEnv) EnvClearFor(proto.ManagedLauncher) []string { return nil }
+func (d *fakeProxyEnv) MergesNoProxy(proto.ManagedLauncher) bool   { return false }
+func (d *fakeProxyEnv) UserNoProxy(proto.ManagedLauncher, string) map[string]string {
 	return nil
 }
-func (d *fakeCacheWarmDeps) WithInheritedNoProxy(own []string, _ func(string) string) []string {
+func (d *fakeProxyEnv) WithInheritedNoProxy(own []string, _ func(string) string) []string {
 	return own
 }
-func (d *fakeCacheWarmDeps) EnvList(m map[string]string) []string {
+func (d *fakeProxyEnv) EnvList(m map[string]string) []string {
 	out := make([]string, 0, len(m))
 	for k, v := range m {
 		out = append(out, k+"="+v)
 	}
 	return out
 }
-func (d *fakeCacheWarmDeps) WithoutEnv(list, _ []string) []string { return list }
-func (d *fakeCacheWarmDeps) ReadSettingsEnvMap(arg, _, _ string) map[string]string {
+func (d *fakeProxyEnv) WithoutEnv(list, _ []string) []string { return list }
+func (d *fakeProxyEnv) ReadSettingsEnvMap(arg, _, _ string) map[string]string {
 	if arg == "" {
 		return nil
 	}
@@ -584,11 +391,11 @@ func (d *fakeCacheWarmDeps) ReadSettingsEnvMap(arg, _, _ string) map[string]stri
 	}
 	return doc.Env
 }
-func (d *fakeCacheWarmDeps) ManagedSettingsProxyLayer(proto.ManagedLauncher, string, string) map[string]string {
+func (d *fakeProxyEnv) ManagedSettingsProxyLayer(proto.ManagedLauncher, string, string) map[string]string {
 	return nil
 }
-func (d *fakeCacheWarmDeps) ClaudeManagedEnvLayers() []string { return nil }
-func (d *fakeCacheWarmDeps) ClaudeEnvLayers(probe ProbeView, ownSettings, profileDir, cwd, home string) ([]map[string]string, map[string]string) {
+func (d *fakeProxyEnv) ClaudeManagedEnvLayers() []string { return nil }
+func (d *fakeProxyEnv) ClaudeEnvLayers(probe ProbeView, ownSettings, profileDir, cwd, home string) ([]map[string]string, map[string]string) {
 	read := func(arg, _, _ string) (map[string]string, error) {
 		m := d.ReadSettingsEnvMap(arg, cwd, home)
 		if m == nil {
@@ -598,219 +405,42 @@ func (d *fakeCacheWarmDeps) ClaudeEnvLayers(probe ProbeView, ownSettings, profil
 	}
 	return ClaudeEnvLayers(NewProbeEnv(nil, probe.Env(), probe.Shell(), probe.Unset()), ownSettings, profileDir, cwd, home, read, func() []string { return nil })
 }
-func (d *fakeCacheWarmDeps) ProxyEnvKeys() []string { return ProxyEnvKeys() }
-func (d *fakeCacheWarmDeps) Store() WarmStore       { return &d.store }
-func (d *fakeCacheWarmDeps) Stamp(string) string    { return d.stamp }
-func (d *fakeCacheWarmDeps) ManagedCatalog(name string) (proto.ManagedLauncher, bool) {
-	l, ok := d.managed[name]
-	return l, ok
-}
-func (d *fakeCacheWarmDeps) AssistantAgent(_ context.Context, launcher string) (string, error) {
-	if a, ok := d.agents[launcher]; ok {
-		return a, nil
-	}
-	return "claude", nil
-}
-func (d *fakeCacheWarmDeps) AssistantRuntime(launcher string) WarmRuntime {
-	return d.runtimes[launcher]
-}
-func (d *fakeCacheWarmDeps) AgyChannelForRuntime(context.Context, WarmRuntime, string) (AgyChannel, error) {
-	return d.agyChannel, nil
-}
-func (d *fakeCacheWarmDeps) ChannelEnvHash(map[string]string) string { return "rev" }
-func (d *fakeCacheWarmDeps) AddNoProxy(ours string, lookup func(string) string) (string, string) {
-	return modelswitch.AddNoProxy(ours, lookup)
-}
-func (d *fakeCacheWarmDeps) Lock()                          { d.mu.Lock() }
-func (d *fakeCacheWarmDeps) Unlock()                        { d.mu.Unlock() }
-func (d *fakeCacheWarmDeps) ProcessSession(string) Proc     { return d.proc }
-func (d *fakeCacheWarmDeps) HasRunningSubagent(string) bool { return d.subagent }
-func (d *fakeCacheWarmDeps) RememberExitError(_, err, _ string, _ Proc) {
-	d.rememberedErr = err
-}
-func (d *fakeCacheWarmDeps) StopAndWaitOne(Proc) int {
-	d.stopped++
-	return 0
-}
-func (d *fakeCacheWarmDeps) AssistantModelDecision(context.Context, string) (string, modelswitch.Execution, bool) {
-	return d.decisionLauncher, d.decision, d.decisionKnown
-}
-func (d *fakeCacheWarmDeps) IsVisitorSession(string) bool { return d.visitorSession }
-func (d *fakeCacheWarmDeps) IsRouterSession(string) bool  { return d.routerSession }
-func (d *fakeCacheWarmDeps) ExecutionFingerprint(string, modelswitch.Execution) string {
-	return d.stamp
-}
-func (d *fakeCacheWarmDeps) LocalSessionProc(string) Proc        { return nil }
-func (d *fakeCacheWarmDeps) RuntimeSessionID(string) bool        { return false }
-func (d *fakeCacheWarmDeps) RuntimeStatus(string) (string, bool) { return "", false }
-func (d *fakeCacheWarmDeps) RuntimeActiveCompaction(string) bool { return false }
-func (d *fakeCacheWarmDeps) ForgetCacheWarm(id string) {
-	d.mu.Lock()
-	d.forgotten = append(d.forgotten, id)
-	d.mu.Unlock()
-	if e := d.store.Entry(id); e != nil {
-		e.Proxy().Forget()
-	}
-}
-func (d *fakeCacheWarmDeps) StartCacheWarmWith(id, launcher, _, _, _ string, _ Compaction, e modelswitch.Execution, _ bool) (WarmProxy, string, string) {
-	d.mu.Lock()
-	d.starts = append(d.starts, warmStart{id: id, launcher: launcher, execution: e})
-	d.lastExec = e
-	d.mu.Unlock()
-	proxy := &fakeWarmProxy{baseURL: fmt.Sprintf("http://127.0.0.1:%d/proxy", 20000+d.proxySeq.Add(1))}
-	return proxy, "", ""
-}
-func (d *fakeCacheWarmDeps) BindEntry(id string, p WarmProxy, launcher, stamp string) {
-	d.mu.Lock()
-	d.binds = append(d.binds, warmBind{id: id, launcher: launcher, stamp: stamp})
-	exec := d.lastExec
-	d.mu.Unlock()
-	d.store.seed(id, launcher, stamp, exec, p)
-}
-func (d *fakeCacheWarmDeps) Logf(format string, args ...any) {
-	d.logs = append(d.logs, fmt.Sprintf(format, args...))
-}
+func (d *fakeProxyEnv) ProxyEnvKeys() []string { return ProxyEnvKeys() }
 
-func TestCacheWarmResourcesExcludesUnsupportedAndSpare(t *testing.T) {
-	on := &assistantwire.CacheKeepalive{Enabled: true, IntervalMinutes: 55, MaxRequests: 24}
-	c := NewCompaction("", "https://api.example.com/private-provider-path", true, "", nil)
-	deps := &fakeCacheWarmDeps{
-		home:  t.TempDir(),
-		stamp: "s1",
-		managed: map[string]proto.ManagedLauncher{
-			"codex-provider": {Name: "codex-provider", Agent: "codex"},
-			"other-provider": {Name: "other-provider", Agent: "agy"},
-			"local-claude":   {Name: "local-claude", Agent: "claude", Local: true},
-		},
-	}
-
-	for _, launcher := range []string{"codex-provider", "other-provider", "local-claude"} {
-		if _, _, _, ok := CacheWarmResources(deps, "example", launcher, "", "", "", c, modelswitch.Execution{CacheKeepalive: on}, false); ok {
-			t.Fatalf("launcher %s mounted a proxy", launcher)
+func TestAgyWarmUpstreamPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name, auth, want string
+		env              map[string]string
+	}{
+		{name: "an API key's channel", auth: "apikey"},
+		{name: "a channel of no known kind"},
+		{name: "an API key in the environment", auth: "oauth", env: map[string]string{"GEMINI_API_KEY": "example-key"}},
+		{name: "Gemini's API", auth: "oauth", env: map[string]string{"PERSONA_AGY_MODEL_PROVIDER": "gemini"}},
+		{name: "OpenAI's API", auth: "oauth", env: map[string]string{"PERSONA_AGY_MODEL_PROVIDER": "OpenAI"}},
+		{name: "OAuth", auth: "oauth", want: "https://cloudcode-pa.googleapis.com"},
+		{name: "OAuth on its own address", auth: "oauth", want: "https://custom.cloudcode.example",
+			env: map[string]string{"CLOUD_CODE_URL": "https://custom.cloudcode.example"}},
+	} {
+		if got, ok := AgyWarmUpstream(tc.auth, tc.env); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: %q %v, want %q", tc.name, got, ok, tc.want)
 		}
 	}
-	for _, e := range []modelswitch.Execution{{IsMain: true}, {FollowsSetting: true}, {CacheKeepalive: on, Strict: true}} {
-		if _, _, _, ok := CacheWarmResources(deps, "example", "claude", "", "", "", c, e, false); ok {
-			t.Fatalf("excluded execution %+v mounted proxy", e)
-		}
-	}
-	if _, _, _, ok := CacheWarmResources(deps, "example", "claude", "", "", "", c, modelswitch.Execution{CacheKeepalive: on}, true); ok {
-		t.Fatal("spare/guest mounted proxy")
-	}
-	if _, _, _, ok := CacheWarmResources(deps, "example", proto.ExternalLauncherPrefix+strings.Repeat("a", 32), "", "", "", c, modelswitch.Execution{CacheKeepalive: on}, false); ok {
-		t.Fatal("external runtime mounted proxy")
-	}
-	if _, _, _, ok := CacheWarmResources(deps, "example", "claude", "", "", "", NewCompaction("", "https://api.example.com", false, "", nil), modelswitch.Execution{CacheKeepalive: on}, false); ok {
-		t.Fatal("unknown endpoint mounted proxy")
-	}
-
-	// Active breaker bypasses proxy setup and logs without exposing the private upstream path.
-	route := NewWarmRoute("gateway", "https://api.example.com/private-provider-path")
-	deps.store.breaker.Trip(route, "s1")
-	if _, _, _, ok := CacheWarmResources(deps, "example", "gateway", "", "", "", c, modelswitch.Execution{CacheKeepalive: on}, false); ok {
-		t.Fatal("active cooldown did not bypass proxy setup")
-	}
-	joinedLogs := strings.Join(deps.logs, "\n")
-	if !strings.Contains(joinedLogs, "launcher=gateway circuit=bypassed") || strings.Contains(joinedLogs, "private-provider-path") || strings.Contains(joinedLogs, "api.example.com") {
-		t.Fatalf("unexpected bypass log %q", joinedLogs)
-	}
 }
 
-func TestAgyCacheWarmResourcesPolicy(t *testing.T) {
-	for _, k := range []string{"GEMINI_API_KEY", "PERSONA_AGY_MODEL_PROVIDER", "CLOUD_CODE_URL"} {
-		t.Setenv(k, "")
-		_ = os.Unsetenv(k)
+func TestRecyclesNow(t *testing.T) {
+	const failure = "502 upstream request failed"
+	p := newProcess(agentexec.ProcessStart{ID: "s1", Agent: "claude"})
+	p.turnError = failure
+	p.HoldTurn()
+	if now, _, _ := p.RecyclesNow(false); now {
+		t.Fatal("a working process is recycled")
 	}
-	policy := &assistantwire.CacheKeepalive{
-		Enabled:         true,
-		IntervalMinutes: 55,
-		MaxRequests:     24,
-		CloudCode:       assistantwire.CloudCodeKeepalive{Enabled: true},
+	p.ReleaseTurn()
+	p.turnError = failure
+	if now, _, _ := p.RecyclesNow(true); now {
+		t.Fatal("a process with a working subagent is recycled")
 	}
-	c := NewCompaction("", "", true, "", nil)
-	e := modelswitch.Execution{CacheKeepalive: policy}
-
-	deps := &fakeCacheWarmDeps{home: t.TempDir(), stamp: "agy-s1"}
-	rt := fakeWarmRuntime{agent: "agy", localCompaction: true, assistantEnv: true}
-
-	if _, _, _, ok := AgyCacheWarmResources(deps, fakeWarmRuntime{agent: "agy", localCompaction: false, assistantEnv: true}, "agy", c, e, false); ok {
-		t.Fatal("remote runtime without local compaction received proxy")
-	}
-	if _, _, _, ok := AgyCacheWarmResources(deps, fakeWarmRuntime{agent: "agy", localCompaction: true, assistantEnv: false}, "agy", c, e, false); ok {
-		t.Fatal("runtime without assistant_environment received proxy")
-	}
-	legacy := &assistantwire.CacheKeepalive{Enabled: true, IntervalMinutes: 55, MaxRequests: 24}
-	if _, _, _, ok := AgyCacheWarmResources(deps, rt, "agy", c, modelswitch.Execution{CacheKeepalive: legacy}, false); ok {
-		t.Fatal("legacy Claude policy enabled agy")
-	}
-	deps.agyChannel = &fakeAgyChannel{authMode: "apikey"}
-	if _, _, _, ok := AgyCacheWarmResources(deps, rt, "agy", c, e, false); ok {
-		t.Fatal("non-oauth agy channel received proxy")
-	}
-	deps.agyChannel = &fakeAgyChannel{authMode: "oauth", env: map[string]string{"GEMINI_API_KEY": "example-key"}}
-	if _, _, _, ok := AgyCacheWarmResources(deps, rt, "agy", c, e, false); ok {
-		t.Fatal("API-key runtime received OAuth proxy")
-	}
-	deps.agyChannel = &fakeAgyChannel{authMode: "oauth", env: map[string]string{"PERSONA_AGY_MODEL_PROVIDER": "gemini"}}
-	if _, _, _, ok := AgyCacheWarmResources(deps, rt, "agy", c, e, false); ok {
-		t.Fatal("gemini provider override received Cloud Code proxy")
-	}
-	deps.agyChannel = &fakeAgyChannel{authMode: "oauth", env: map[string]string{"CLOUD_CODE_URL": "https://custom.cloudcode.example"}}
-	res, route, stamp, ok := AgyCacheWarmResources(deps, rt, "agy", c, e, false)
-	if !ok || res.CacheUpstream != "https://custom.cloudcode.example" || route.Upstream() != "https://custom.cloudcode.example" || stamp != "agy-s1" {
-		t.Fatalf("unexpected custom agy resources: ok=%v res=%+v route=%+v stamp=%q", ok, res, route, stamp)
-	}
-	deps.store.breaker.Trip(route, stamp)
-	if _, _, _, ok := AgyCacheWarmResources(deps, rt, "agy", c, e, false); ok {
-		t.Fatal("bypassed agy route still mounted proxy")
-	}
-}
-
-type fakeRecycleProc struct {
-	Proc
-	mu      sync.Mutex
-	id      string
-	agent   string
-	alive   bool
-	working bool
-	busy    bool
-	turnErr string
-	kind    string
-}
-
-func (p *fakeRecycleProc) W122ID() string            { return p.id }
-func (p *fakeRecycleProc) W122Agent() string         { return p.agent }
-func (p *fakeRecycleProc) W122Alive() bool           { return p.alive }
-func (p *fakeRecycleProc) W122Lock()                 { p.mu.Lock() }
-func (p *fakeRecycleProc) W122Unlock()               { p.mu.Unlock() }
-func (p *fakeRecycleProc) W122WorkingLocked() bool   { return p.working }
-func (p *fakeRecycleProc) W122Busy() bool            { return p.busy }
-func (p *fakeRecycleProc) W122TurnError() string     { return p.turnErr }
-func (p *fakeRecycleProc) W122TurnErrorKind() string { return p.kind }
-
-func TestRecycleTrippedCacheWarm(t *testing.T) {
-	p := &fakeRecycleProc{id: "s1", agent: "claude", alive: true, turnErr: "502 upstream request failed"}
-	deps := &fakeCacheWarmDeps{proc: p}
-
-	// Alive working process refuses recycle.
-	p.working = true
-	if RecycleTrippedCacheWarm(deps, p) || deps.stopped != 0 {
-		t.Fatal("working process was recycled")
-	}
-	// Alive idle process with active Claude subagent refuses recycle.
-	p.working = false
-	deps.subagent = true
-	if RecycleTrippedCacheWarm(deps, p) || deps.stopped != 0 {
-		t.Fatal("process with active subagent was recycled")
-	}
-	// Idle process remembers exit error before stopping.
-	deps.subagent = false
-	if !RecycleTrippedCacheWarm(deps, p) || deps.stopped != 1 || deps.rememberedErr != p.turnErr {
-		t.Fatalf("recycle stopped=%d remembered=%q, want 1 and %q", deps.stopped, deps.rememberedErr, p.turnErr)
-	}
-	// Already replaced process succeeds without stopping again.
-	deps.proc = &fakeRecycleProc{id: "s1"}
-	if !RecycleTrippedCacheWarm(deps, p) || deps.stopped != 1 {
-		t.Fatalf("replaced process should not be stopped again: stopped=%d", deps.stopped)
+	if now, got, _ := p.RecyclesNow(false); !now || got != failure {
+		t.Fatalf("an idle process: %v, %q; want it recycled with the error it alone knows", now, got)
 	}
 }

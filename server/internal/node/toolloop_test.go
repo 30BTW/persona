@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -129,7 +130,7 @@ func TestToolLoopHeadlessSession(t *testing.T) {
 		fmt.Fprintf(&body, `{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":%q,"name":"Read","input":{}}]}}`+"\n"+`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":%q,"content":"ok"}]}}`+"\n", ts, fmt.Sprint(i), ts, fmt.Sprint(i))
 	}
 	appendFile(t, path, body.String())
-	p := &assistantProc{id: sidA, cwd: cwd, agent: "claude", busy: true}
+	p := testProcAt(agentexec.ProcessStart{ID: sidA, Cwd: cwd, Agent: "claude"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.mu.Lock()
 	n.paths[sidA] = path
 	n.processes.Register(sidA, "", p)
@@ -148,9 +149,7 @@ func TestToolLoopHeadlessSession(t *testing.T) {
 	if s.Agent != "claude" || s.Status != proto.StatusWorking || s.ToolLoop == nil || s.ToolLoop.Count != 4 {
 		t.Fatalf("working headless session: agent=%q status=%q loop=%+v", s.Agent, s.Status, s.ToolLoop)
 	}
-	p.mu.Lock()
-	p.busy = false
-	p.mu.Unlock()
+	p.ReleaseTurn()
 	if s := row(); s.Status != proto.StatusDone || s.ToolLoop != nil {
 		t.Fatalf("finished headless session: status=%q loop=%+v", s.Status, s.ToolLoop)
 	}

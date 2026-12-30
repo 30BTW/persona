@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
@@ -547,4 +548,32 @@ func TestPowerShell7BuiltinAgyModelRunUsesAbsoluteExecutable(t *testing.T) {
 	if _, err := n.agyRuns().modelRunAgyCold(t.Context(), params, true, context.DeadlineExceeded); err == nil || !strings.Contains(err.Error(), "controlled builtin failure") {
 		t.Fatalf("nonzero native exit: %v", err)
 	}
+}
+
+func herdrTypes(argv []string) string {
+	words := make([]string, len(argv))
+	for i, a := range argv {
+		if a != "" && strings.IndexFunc(a, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-./:@%+=", r))
+		}) < 0 {
+			words[i] = a
+		} else {
+			words[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+func herdrTakes(argv []string) bool {
+	size := 0
+	for _, a := range argv {
+		if strings.Contains(a, "'") || strings.IndexFunc(a, unicode.IsControl) >= 0 {
+			return false
+		}
+		size += len(a)
+	}
+	return len(argv) > 0 && len(argv) <= 64 && size <= maxResumeArgv && argv[0] != "" && argv[0][0] != '-' &&
+		strings.IndexFunc(argv[0], func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.')
+		}) < 0
 }

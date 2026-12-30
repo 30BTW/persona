@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -59,7 +60,7 @@ func TestCodexDaemonJoinsActiveThreadsOutsidePanes(t *testing.T) {
 	withFakeHub(t, n)
 	_, first := connectRemoteFixture(t, n, t.TempDir(), "first", remoteRaw)
 	f, second := connectRemoteFixture(t, n, t.TempDir(), "second", remoteRaw, remoteOther)
-	first.message(codexMessage{Method: "thread/status/changed", Params: json.RawMessage(`{"threadId":"` + remoteRaw + `","status":{"type":"active"}}`)})
+	first.message(agentexec.CodexMessage{Method: "thread/status/changed", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"` + remoteRaw + `","status":{"type":"active"}}`))})
 	external := threadOf(first, remoteRaw).publicID
 	second.mu.Lock()
 	child := second.threads[remoteRaw]

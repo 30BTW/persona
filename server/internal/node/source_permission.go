@@ -78,50 +78,51 @@ func (n *Node) processAttestor(pid int, id string) nodekit.Attestor {
 	n.mu.Lock()
 	p := n.processes.Session(id)
 	n.mu.Unlock()
-	if p == nil || p.cmd == nil || p.cmd.Process == nil || p.cmd.Process.Pid != pid || p.born.IsZero() {
+	if p == nil || p.PID() == 0 || p.PID() != pid || p.StartedWith().Born.IsZero() {
 		return nil
 	}
 	current := func() bool {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		return n.processes.Session(id) == p && p.attributable() && !p.stopped.Load() && !p.guest
+		return n.processes.Session(id) == p && p.Attributable() && !p.Stopped() && !p.StartedWith().Guest
 	}
-	switch p.agent {
+	switch p.StartedWith().Agent {
 	case "claude":
 		return nodekit.Claude(id, nil, func() string {
 			return secgate.SourceClaudeMode(n.isDispatchReadonly(id), func() string {
-				if !p.settingsMu.TryLock() {
+				release, held := p.TryHoldSettings()
+				if !held {
 					return ""
 				}
-				defer p.settingsMu.Unlock()
-				p.mu.Lock()
-				defer p.mu.Unlock()
-				return p.mode
+				defer release()
+				mode, _ := p.Acknowledged()
+				return mode
 			})
 		}, func() string {
 			if !current() {
 				return ""
 			}
-			return strconv.FormatInt(p.born.UnixNano(), 10)
+			return strconv.FormatInt(p.StartedWith().Born.UnixNano(), 10)
 		}, nil)
 	case "codex":
-		return nodekit.Codex(p.pidStart, procStartMarkOf, func() (nodekit.CodexPolicy, string, string, string, bool) {
-			c := p.cx
-			if c == nil || c.p != p || p.id != id || !current() || !p.settingsMu.TryLock() {
+		return nodekit.Codex(p.StartedWith().PIDStart, procStartMarkOf, func() (nodekit.CodexPolicy, string, string, string, bool) {
+			c := p.Codex()
+			if c == nil || c.Process() != p || p.ID() != id || !current() {
 				return nodekit.CodexPolicy{}, "", "", "", false
 			}
-			defer p.settingsMu.Unlock()
+			release, held := p.TryHoldSettings()
+			if !held {
+				return nodekit.CodexPolicy{}, "", "", "", false
+			}
+			defer release()
 			mode := n.codexPermissionMode(id)
 			if n.state != nil {
 				if st, ok := n.state.get(id); ok && (st.AppMode != "" && mode != st.AppMode || st.Guest != nil || st.SegmentRetired || st.Origin == originInbox) {
 					return nodekit.CodexPolicy{}, "", "", "", false
 				}
 			}
-			c.mu.Lock()
-			policy, thread, turn := c.policy, c.threadID, c.turnID
-			active := !c.closed && !c.refuseAsks && turn != c.endedTurnID
-			c.mu.Unlock()
-			return policy, thread, turn, mode, active && p.origin != originInbox && current()
+			policy, thread, turn, active := c.Proof()
+			return policy, thread, turn, mode, active && p.Origin() != originInbox && current()
 		})
 	}
 	return nil

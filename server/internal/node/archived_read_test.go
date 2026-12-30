@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -27,7 +28,7 @@ func TestCodexRemoteThreadArchivedClearsUnreadAndHidesSession(t *testing.T) {
 
 	// Downstream app-server archives the thread: status settles to idle and thread leaves active codexSessions.
 	params, _ := json.Marshal(map[string]any{"threadId": remoteRaw})
-	c.message(codexMessage{Method: "thread/archived", Params: params})
+	c.message(agentexec.CodexMessage{Method: "thread/archived", Params: params})
 	c.mu.Lock()
 	th := c.threads[remoteRaw]
 	c.mu.Unlock()
@@ -39,7 +40,7 @@ func TestCodexRemoteThreadArchivedClearsUnreadAndHidesSession(t *testing.T) {
 	}
 
 	// Unarchiving clears the archived marker and restores listing.
-	c.message(codexMessage{Method: "thread/unarchived", Params: params})
+	c.message(agentexec.CodexMessage{Method: "thread/unarchived", Params: params})
 	if rows := n.codexSessions(map[string]bool{}); len(rows) != 1 || rows[0].SourceThreadID != remoteRaw {
 		t.Fatalf("after thread/unarchived: %+v", rows)
 	}
@@ -291,7 +292,7 @@ func TestCodexOwnerThreadsWhileTheHomeCannotBeRead(t *testing.T) {
 	}
 
 	params, _ := json.Marshal(map[string]any{"threadId": remoteRaw})
-	c.message(codexMessage{Method: "thread/archived", Params: params})
+	c.message(agentexec.CodexMessage{Method: "thread/archived", Params: params})
 	if rows := unreadable(); len(rows) != 0 {
 		t.Fatalf("an archived thread came back from the last listing: %+v", rows)
 	}
@@ -299,7 +300,7 @@ func TestCodexOwnerThreadsWhileTheHomeCannotBeRead(t *testing.T) {
 		t.Fatalf("archived thread listed: %+v", rows)
 	}
 
-	c.message(codexMessage{Method: "thread/unarchived", Params: params})
+	c.message(agentexec.CodexMessage{Method: "thread/unarchived", Params: params})
 	rows = unreadable()
 	if len(rows) != 1 || rows[0].SessionID != id || rows[0].SourceKind != "codex_app_server" || rows[0].SourceThreadID != remoteRaw ||
 		rows[0].Status != proto.StatusIdle || rows[0].Title == "" {

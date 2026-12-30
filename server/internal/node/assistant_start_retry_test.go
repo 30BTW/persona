@@ -53,7 +53,7 @@ func TestAssistantSendRetriesWhileClaudeIsMissing(t *testing.T) {
 	n.mu.Lock()
 	p := n.processes.Session(id)
 	n.mu.Unlock()
-	if p == nil || !p.alive() {
+	if p == nil || !p.Alive() {
 		t.Fatal("the process that started is not the conversation's")
 	}
 	n.stopAssistant(id)

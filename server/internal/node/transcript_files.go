@@ -177,7 +177,7 @@ func (n *Node) startingSession(id string) bool {
 // startingSessionHoldAfter excludes the passive initial start window and shared Codex daemon cache.
 func (n *Node) startingSessionHoldAfter(id string, stoppedAt int64) bool {
 	n.mu.Lock()
-	proc := n.processes.Has(id)
+	proc := n.Assistants().StatusLocked(id).Registered
 	n.mu.Unlock()
 	if _, live := n.agent(id); proc || live || n.externalStarts.has(id) || n.starts.get(id) != nil ||
 		n.startsBegun.Within(id, time.Now(), n.startWait(), stoppedAt) {
@@ -556,7 +556,8 @@ func (n *Node) evictFiles() {
 	for id := range n.files {
 		_, watched := n.watches[id]
 		_, live := n.panes.View().AgentOK(id)
-		if p := n.processes.Session(id); !watched && !live && (p == nil || !p.alive()) {
+		st := n.Assistants().StatusLocked(id)
+		if !watched && !live && (!st.Registered || !st.Alive) {
 			idle = append(idle, id)
 		}
 	}

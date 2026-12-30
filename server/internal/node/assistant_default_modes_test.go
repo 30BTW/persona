@@ -356,9 +356,7 @@ func TestClaudeNewConversationPermissionModes(t *testing.T) {
 				t.Fatalf("persisted mode: %+v", st)
 			}
 			p := f.proc(id)
-			p.mu.Lock()
-			applied := p.mode
-			p.mu.Unlock()
+			applied := nowOf(p).Mode
 			if applied != mode {
 				t.Fatalf("applied mode: %q, want %q", applied, mode)
 			}

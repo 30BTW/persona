@@ -52,7 +52,7 @@ func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
 				t.Fatalf("first message: id=%q, error=%v", got, err)
 			}
 			f.idle(t, id)
-			if f.proc(id) != p || p.model.External == nil || *p.model.External != *execution.External {
+			if f.proc(id) != p || nowOf(p).Model.External == nil || *nowOf(p).Model.External != *execution.External {
 				t.Fatal("first message replaced the allocated process or its pinned binding")
 			}
 			inputs := emptyStartUserInputs(t, f.file("external-stdin"))

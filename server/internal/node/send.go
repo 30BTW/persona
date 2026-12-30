@@ -117,10 +117,8 @@ func (n *Node) a2aSessionReadyFor(ctx context.Context, id string, wake, refresh 
 }
 
 func (n *Node) isLiveHeadlessClaudeAssistant(id string) bool {
-	n.mu.Lock()
-	p := n.processes.Session(id)
-	n.mu.Unlock()
-	return p != nil && p.alive() && p.agent == "claude"
+	status := n.Assistants().Status(id)
+	return status.Alive && status.Agent == "claude"
 }
 
 // a2aInterruptBusy interrupts an active non-urgent turn without recording StopUser so the

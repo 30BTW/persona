@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"sync"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -83,26 +84,22 @@ func externalStartupOf(ctx context.Context) *externalStartup {
 // runner that runner holds (prepared by the caller, as for every runner-hosted conversation) runs it, so the adapter
 // outlives this node process and a hot exit hands it over like any runner (runtime external:<adapter id>, adapter
 // state externalAdapterState). Until the conversation is live (finishExternalStartup), a cancelled startup kills it.
-func (n *Node) startExternalHosted(ctx context.Context, runner *runnerProcess, id, launcher string, cmd *exec.Cmd) error {
+func (n *Node) startExternalHosted(ctx context.Context, runner *nodeassistant.Runner, id, launcher string, cmd *exec.Cmd) error {
 	target, ok := n.external.lookup(launcher)
 	if !ok {
-		return externalRefusal(ctx, "adapter_unavailable")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_unavailable")
 	}
-	runner.runtime = externalRuntime(target.AdapterID)
-	release := runner.cleanup
-	runner.cleanup = func() {
-		externalTargets.Delete(id)
-		release()
-	}
+	runner.Hosts(externalRuntime(target.AdapterID))
+	runner.OnCleanup(func() { externalTargets.Delete(id) })
 	launch := func() error {
-		if err := runner.start(ctx, noderunner.CommandSpec(cmd)); err != nil {
+		if err := runner.Start(ctx, noderunner.CommandSpec(cmd)); err != nil {
 			return err
 		}
 		externalTargets.Store(id, externalAdapterTarget{protocol: proto.ExternalAdapterProtocol, adapter: target.AdapterID,
 			target: target.ID, revision: target.Revision})
 		return nil
 	}
-	kill := func() { _ = runner.signal(true) }
+	kill := func() { _ = runner.Signal(true) }
 	var err error
 	if startup := externalStartupOf(ctx); startup != nil {
 		err = startup.launch(launch, kill)

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -31,7 +33,6 @@ func TestSuggestionAfterATurn(t *testing.T) {
 	suggestReads = []time.Duration{0, 50 * time.Millisecond}
 	t.Cleanup(func() { suggestReads = old })
 	n := &Node{hosts: herdrHosts(&herdr.Client{Bin: bin})}
-
 	got := func() string { return n.noteStatus("s1", "claude", "w1:p1", proto.StatusDone) }
 	if s := n.noteStatus("s1", "claude", "w1:p1", proto.StatusWorking); s != "" {
 		t.Fatalf("first sight: %q", s)
@@ -61,29 +62,36 @@ func TestSuggestionAfterATurn(t *testing.T) {
 	}
 }
 
-// TestNativeSuggestionNodeWiring verifies Node-seam fail-closed gating and event wiring across
-// Claude stream-json prompt_suggestion, Codex assistant turn/completed (-32601 latch + cancel),
-// and Codex remote thread/sample delivery & drop.
+func suggestionClaudeProc(t *testing.T, id string, guest bool) *nodeassistant.Process {
+	t.Helper()
+	p := procNow{ProcessStart: agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude", Launcher: "claude", Cwd: t.TempDir(), PromptSuggestions: true, Guest: guest}}.proc()
+	return p
+}
+
+// TestNativeSuggestionNodeWiring verifies Node-seam fail-closed gating and event wiring across the Claude, Codex
+// assistant and Codex remote entry points.
 func TestNativeSuggestionNodeWiring(t *testing.T) {
-	t.Run("claude stream-json gating: unwatched, watched, lifecycle drop, background, pending, guest, disabled", func(t *testing.T) {
+	t.Run("claude stream-json gating", func(t *testing.T) {
 		n := codexTestNode(t)
 		withFakeHub(t, n)
-		p := &assistantProc{id: "as-claude-1", agent: "claude", launcher: "claude", cwd: t.TempDir(),
-			exited: make(chan struct{}), ready: make(chan struct{}), stdoutDone: nodekit.NewDoneOnce(), promptSuggestions: true}
-		n.processes.Register(p.id, "", p)
-		n.state.put(p.id, sessionState{Launcher: "claude", Cwd: p.cwd, OriginKnown: true})
-
+		p := suggestionClaudeProc(t, "as-claude-1", false)
+		id := p.ID()
+		n.processes.Register(id, "", p)
+		n.state.put(id, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, OriginKnown: true})
+		guest := suggestionClaudeProc(t, "as-claude-guest", true)
+		gid := guest.ID()
+		n.mu.Lock()
+		n.processes.Register(gid, "", guest)
+		n.mu.Unlock()
+		n.state.put(gid, sessionState{Launcher: "claude", Cwd: guest.StartedWith().Cwd, OriginKnown: true})
 		feed := func(line string) { n.readAssistant(p, strings.NewReader(line+"\n")) }
-		sug := func() string { return n.suggests.Text(p.id) }
-
-		// Unwatched session ignores prompt_suggestion.
+		sug := func() string { return n.suggests.Text(id) }
 		feed(`{"type":"prompt_suggestion","suggestion":"Run the unit tests","session_id":"as-claude-1"}`)
 		if got := sug(); got != "" {
 			t.Fatalf("unwatched kept %q", got)
 		}
-		// Watched human turn records cleaned suggestion and surfaces on assistantSessionsIn.
 		n.mu.Lock()
-		n.watches = map[string]*watch{p.id: {cancel: func() {}}}
+		n.watches = map[string]*watch{id: {cancel: func() {}}}
 		n.mu.Unlock()
 		feed(`{"type":"prompt_suggestion","suggestion":"\"Run the unit tests\"","session_id":"as-claude-1"}`)
 		if got := sug(); got != "Run the unit tests" {
@@ -91,44 +99,37 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		}
 		var listed proto.Session
 		for _, r := range n.assistantSessionsIn(nil) {
-			if r.SessionID == p.id {
+			if r.SessionID == id {
 				listed = r
 			}
 		}
 		if listed.Suggestion != "Run the unit tests" {
 			t.Fatalf("assistantSessionsIn Suggestion = %q", listed.Suggestion)
 		}
-		// command_lifecycle started drops suggestion immediately.
 		feed(`{"type":"command_lifecycle","command_uuid":"c1","state":"started"}`)
 		if got := sug(); got != "" {
 			t.Fatalf("command_lifecycle left %q", got)
 		}
-		p.mu.Lock()
-		p.busy = false
-		p.mu.Unlock()
-		// Background turn, pending interaction, guest, and disabled next_suggestions each fail closed.
-		p.mu.Lock()
-		p.lastTurnBackground = true
-		p.mu.Unlock()
+		p.ResultRead(agentexec.TurnResult{}, nil, nil)
+		p.SetTurnBackgroundFromInput("", true)
 		feed(`{"type":"prompt_suggestion","suggestion":"Acknowledge update","session_id":"as-claude-1"}`)
 		if got := sug(); got != "" {
 			t.Fatalf("background kept %q", got)
 		}
-		p.mu.Lock()
-		p.lastTurnBackground = false
-		p.mu.Unlock()
-		n.setPendingInteractionSessions([]string{p.id})
+		p.SetTurnBackgroundFromInput("", false)
+		n.setPendingInteractionSessions([]string{id})
 		feed(`{"type":"prompt_suggestion","suggestion":"Blocked","session_id":"as-claude-1"}`)
 		if got := sug(); got != "" {
 			t.Fatalf("pending interaction kept %q", got)
 		}
 		n.setPendingInteractionSessions(nil)
-		p.guest = true
-		feed(`{"type":"prompt_suggestion","suggestion":"Guest","session_id":"as-claude-1"}`)
-		if got := sug(); got != "" {
+		n.mu.Lock()
+		n.watches[gid] = &watch{cancel: func() {}}
+		n.mu.Unlock()
+		n.readAssistant(guest, strings.NewReader(`{"type":"prompt_suggestion","suggestion":"Guest","session_id":"as-claude-guest"}`+"\n"))
+		if got := n.suggests.Text(gid); got != "" {
 			t.Fatalf("guest kept %q", got)
 		}
-		p.guest = false
 		feed(`{"type":"prompt_suggestion","suggestion":"Ship it","session_id":"as-claude-1"}`)
 		if got := sug(); got != "Ship it" {
 			t.Fatalf("before disable = %q", got)
@@ -143,27 +144,34 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		}
 	})
 
-	t.Run("codex assistant turn/completed samples and turn/started drops", func(t *testing.T) {
+	codexSetup := func(t *testing.T) (*Node, *nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer) {
+		t.Helper()
 		n := codexTestNode(t)
 		withFakeHub(t, n)
-		p, c, f := newFakeCodex(t, n, t.TempDir())
-		p.id, c.threadID = testThread, testThread
+		p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread})
+		p.Named(testThread)
 		n.processes.Register(testThread, "", p)
-		n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true})
+		n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
 		n.mu.Lock()
 		n.watches = map[string]*watch{testThread: {cancel: func() {}}}
 		n.mu.Unlock()
+		return n, p, c, f
+	}
+	completed := func(n *Node, c *nodeassistant.CodexConn, turn string) {
+		n.codexNotified(c, "turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"`+turn+`","status":"completed"}}`))
+	}
+
+	t.Run("codex assistant turn/completed samples and turn/started drops", func(t *testing.T) {
+		n, _, c, f := codexSetup(t)
 		f.mu.Lock()
 		f.results["thread/sample"] = map[string]any{"sourceTurnId": "turn-1", "responseId": "resp-1", "text": "Run go test next"}
 		f.mu.Unlock()
-		p.busy = true
-		c.notification("turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"completed"}}`))
+		completed(n, c, "turn-1")
 		waitFor(t, "codex assistant native suggestion", func() bool { return n.suggests.Text(testThread) == "Run go test next" })
-		c.notification("turn/started", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-2","status":"inProgress"}}`))
+		n.codexNotified(c, "turn/started", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-2","status":"inProgress"}}`))
 		if got := n.suggests.Text(testThread); got != "" {
 			t.Fatalf("suggestion survived turn/started: %q", got)
 		}
-		// Node-seam version check on claudePromptSuggestionsWanted.
 		n.claudeV.set("2.1.50")
 		if n.claudePromptSuggestionsWanted(nil, "claude", "", false, false, false, false, spawnRound{}, modelExecution{}) {
 			t.Fatal("wanted --prompt-suggestions on 2.1.50")
@@ -175,31 +183,21 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 	})
 
 	t.Run("codex assistant -32601 unsupported latch runs once and skips second turn", func(t *testing.T) {
-		n := codexTestNode(t)
-		withFakeHub(t, n)
-		p, c, f := newFakeCodex(t, n, t.TempDir())
-		p.id, c.threadID = testThread, testThread
-		n.processes.Register(testThread, "", p)
-		n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true})
-		n.mu.Lock()
-		n.watches = map[string]*watch{testThread: {cancel: func() {}}}
-		n.mu.Unlock()
+		n, _, c, f := codexSetup(t)
 		f.mu.Lock()
-		f.onCall = func(method string, _ json.RawMessage) (any, *codexError, bool) {
+		f.onCall = func(method string, _ json.RawMessage) (any, *nodekit.CodexError, bool) {
 			if method == "thread/sample" {
-				return nil, &codexError{Code: -32601, Message: "Method not found"}, true
+				return nil, &nodekit.CodexError{Code: -32601, Message: "Method not found"}, true
 			}
 			return nil, nil, false
 		}
 		f.mu.Unlock()
-		c.notification("turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"completed"}}`))
+		completed(n, c, "turn-1")
 		waitFor(t, "sampleUnsupported latched", func() bool {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return c.sampleUnsupported
+			unsupported, _ := c.SampleState()
+			return unsupported
 		})
-		// Second completed turn must synchronously skip thread/sample (Pending stays false, call count stays 1).
-		c.notification("turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-2","status":"completed"}}`))
+		completed(n, c, "turn-2")
 		if n.suggests.Pending(testThread) || len(f.sent("thread/sample")) != 1 {
 			t.Fatalf("retried after -32601: pending=%v calls=%d", n.suggests.Pending(testThread), len(f.sent("thread/sample")))
 		}
@@ -210,8 +208,8 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		withFakeHub(t, n)
 		var mu sync.Mutex
 		sampleCalls := 0
-		wire := &codexConn{n: n, pending: map[int64]chan codexReply{}, ended: make(chan struct{})}
-		wire.writeMessage = func(b []byte) error {
+		var wire *nodeassistant.CodexConn
+		wire = nodeassistant.NewCodexWire(make(chan struct{}), func(b []byte) error {
 			var req struct {
 				ID     json.RawMessage `json:"id"`
 				Method string          `json:"method"`
@@ -220,16 +218,19 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 				mu.Lock()
 				sampleCalls++
 				mu.Unlock()
-				go wire.receive(codexMessage{ID: req.ID, Result: json.RawMessage(`{"sourceTurnId":"turn-r1","responseId":"resp-r1","text":"Deploy to staging"}`)})
+				go wire.Receive(agentexec.CodexMessage{ID: agentexec.CodexRequestID(req.ID), Result: agentexec.CodexPayload(json.RawMessage(`{"sourceTurnId":"turn-r1","responseId":"resp-r1","text":"Deploy to staging"}`))})
 			}
 			return nil
-		}
+		}, nil)
 		remote := &codexRemote{n: n, wire: wire, ready: true, asks: map[string]*remoteAsk{}, finished: map[string]bool{},
 			threads: map[string]remoteThread{"raw-1": {id: "raw-1", publicID: "pub-1", status: proto.StatusWorking, turn: "turn-r1", joined: true}}}
 		n.mu.Lock()
 		n.watches = map[string]*watch{"pub-1": {cancel: func() {}}}
 		n.mu.Unlock()
-		remote.message(codexMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"raw-1","turn":{"id":"turn-r1","status":"completed"}}`)})
+		msg := func(turn string) {
+			remote.message(agentexec.CodexMessage{Method: "turn/completed", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"raw-1","turn":{"id":"` + turn + `","status":"completed"}}`))})
+		}
+		msg("turn-r1")
 		waitFor(t, "codex remote native suggestion", func() bool { return n.suggests.Text("pub-1") == "Deploy to staging" })
 		mu.Lock()
 		got := sampleCalls
@@ -237,7 +238,7 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		if got != 1 {
 			t.Fatalf("remote sample calls = %d, want 1", got)
 		}
-		remote.message(codexMessage{Method: "turn/started", Params: json.RawMessage(`{"threadId":"raw-1","turn":{"id":"turn-r2","status":"inProgress"}}`)})
+		remote.message(agentexec.CodexMessage{Method: "turn/started", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"raw-1","turn":{"id":"turn-r2","status":"inProgress"}}`))})
 		if s := n.suggests.Text("pub-1"); s != "" {
 			t.Fatalf("remote suggestion survived turn/started: %q", s)
 		}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,7 +27,7 @@ func TestAssistantAlwaysRechecksHub(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	const session = "55555555-5555-4555-8555-555555555555"
-	n.processes.Register(session, "", &assistantProc{id: session, agent: "claude", exited: make(chan struct{})})
+	n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session, Agent: "claude"}))
 	allowed := true
 	fh.answer = func(proto.Interaction) proto.Resolution {
 		return proto.Resolution{Allow: &allowed, Always: allowed}
@@ -62,7 +63,7 @@ func TestAssistantLarkAlwaysRechecksHub(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	const session = "66666666-6666-4666-8666-666666666666"
-	n.processes.Register(session, "", &assistantProc{id: session, exited: make(chan struct{})})
+	n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session}))
 	n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 	// A grant cached before the upgrade must not bypass the hub either.
 	n.rememberLarkAlways(session, "POST /conversations/*/messages")
@@ -83,8 +84,7 @@ func TestAssistantLarkAlwaysRechecksHub(t *testing.T) {
 func TestAssistantCodexAlwaysStaysAtHub(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
-	p, c, f := newFakeCodex(t, n, t.TempDir())
-	p.id, c.threadID, c.turnID = testThread, testThread, "turn-1"
+	_, _, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread, Turn: "turn-1"}, func(s *procNow) { s.ID = testThread })
 	fh.answer = func(proto.Interaction) proto.Resolution {
 		allow := true
 		return proto.Resolution{Allow: &allow, Always: true}
@@ -119,18 +119,18 @@ func TestResetAssistantPermissionsWaitsForExit(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			p := &assistantProc{id: session, agent: agent, cmd: cmd, stdin: stdin, exited: make(chan struct{})}
+			p := testProc(agentexec.ProcessStart{ID: session, Agent: agent, Cmd: cmd, Stdin: stdin}, exitWatched)
 			n.processes.Register(session, "", p)
-			go func() { _ = cmd.Wait(); close(p.exited) }()
-			t.Cleanup(func() { p.stop() })
+			go func() { _ = cmd.Wait(); exits(p) }()
+			t.Cleanup(func() { p.Stop() })
 			n.state.put(session, sessionState{Cwd: filepath.Join(n.home, ".persona", "assistant")})
 			n.rememberLarkAlways(session, "POST /messages")
 			n.rememberLarkAlways("other", "POST /messages")
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			restart, err := n.resetAssistantPermissions(ctx, session)
-			if err != nil || restart || p.alive() {
-				t.Fatalf("reset returned before exit: restart %v, err %v, alive %v", restart, err, p.alive())
+			if err != nil || restart || p.Alive() {
+				t.Fatalf("reset returned before exit: restart %v, err %v, alive %v", restart, err, p.Alive())
 			}
 			if n.larkAlways(session, "POST /messages") || !n.larkAlways("other", "POST /messages") {
 				t.Fatal("reset did not isolate the conversation's cached grants")
@@ -189,9 +189,9 @@ func TestResetAssistantPermissionsKillsUncooperativeChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = writer.Close()
-	p := &assistantProc{id: session, agent: "claude", cmd: cmd, stdin: stdin, exited: make(chan struct{})}
+	p := testProc(agentexec.ProcessStart{ID: session, Agent: "claude", Cmd: cmd, Stdin: stdin}, exitWatched)
 	n.processes.Register(session, "", p)
-	go func() { _ = cmd.Wait(); close(p.exited) }()
+	go func() { _ = cmd.Wait(); exits(p) }()
 	t.Cleanup(func() { _ = osproc.StopGroup(cmd.Process.Pid, true) })
 	_ = out.SetReadDeadline(time.Now().Add(10 * time.Second))
 	reader := bufio.NewReader(out)
@@ -214,7 +214,7 @@ func TestInboxBashOmitsAlwaysKeys(t *testing.T) {
 		fh := withFakeHub(t, n)
 		const session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 		cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-		n.processes.Register(session, "", &assistantProc{id: session, agent: "claude", origin: originInbox, cwd: cwd, exited: make(chan struct{})})
+		n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session, Agent: "claude", Origin: originInbox, Cwd: cwd}))
 		yes := true
 		fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: &yes, Always: true} }
 
@@ -260,7 +260,7 @@ func TestInboxBashOmitsAlwaysKeys(t *testing.T) {
 		cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
 		targetDir := filepath.Join(t.TempDir(), "notes")
 		targetFile := filepath.Join(targetDir, "draft.md")
-		n.processes.Register(session, "", &assistantProc{id: session, agent: "claude", origin: originInbox, cwd: cwd, exited: make(chan struct{})})
+		n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session, Agent: "claude", Origin: originInbox, Cwd: cwd}))
 		yes := true
 		fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: &yes} }
 
@@ -284,7 +284,7 @@ func TestInboxBashOmitsAlwaysKeys(t *testing.T) {
 		fh := withFakeHub(t, n)
 		const session = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 		cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-		n.processes.Register(session, "", &assistantProc{id: session, agent: "claude", cwd: cwd, exited: make(chan struct{})})
+		n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session, Agent: "claude", Cwd: cwd}))
 		yes := true
 		fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: &yes} }
 
@@ -304,8 +304,7 @@ func TestInboxBashOmitsAlwaysKeys(t *testing.T) {
 	t.Run("inbox Codex Bash retains exact-command scope", func(t *testing.T) {
 		n := codexTestNode(t)
 		fh := withFakeHub(t, n)
-		p, c, f := newFakeCodex(t, n, t.TempDir())
-		p.id, p.origin, c.threadID, c.turnID = testThread, originInbox, testThread, "turn-1"
+		_, _, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread, Turn: "turn-1"}, func(v *procNow) { v.ID = testThread; v.Origin = originInbox })
 		yes := true
 		fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: &yes} }
 		_ = f.request(1, "item/commandExecution/requestApproval", map[string]any{"threadId": testThread, "turnId": "turn-1", "itemId": "item-1", "command": "ls /tmp"})
@@ -318,7 +317,7 @@ func TestInboxBashOmitsAlwaysKeys(t *testing.T) {
 	t.Run("interaction.create carries origin=inbox hint for first-turn window", func(t *testing.T) {
 		n := codexTestNode(t)
 		const session = "88888888-8888-4888-8888-888888888885"
-		n.processes.Register(session, "", &assistantProc{id: session, agent: "claude", origin: originInbox, exited: make(chan struct{})})
+		n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session, Agent: "claude", Origin: originInbox}))
 
 		n2hR, n2hW := io.Pipe()
 		h2nR, h2nW := io.Pipe()

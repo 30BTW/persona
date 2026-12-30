@@ -1,7 +1,6 @@
 // Wave 12-3b Codex queue wire reads behind a raw-JSON call seam: page
-// pagination and the running-turn state. The root codexConn.call takes the
-// legacy untyped request map; the adapter converts at the boundary so no map
-// crosses into this package.
+// pagination and the running-turn state. CodexConn.Call takes the legacy
+// untyped request map, which its caller converts to.
 package assistant
 
 import (

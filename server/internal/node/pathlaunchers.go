@@ -662,7 +662,7 @@ func scriptText(path, home string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "# " + scriptShown(path, home) + "\n" + redactSecrets(strings.TrimSpace(head)), nil
+	return "# " + scriptShown(path, home) + "\n" + nodekit.RedactSecrets(strings.TrimSpace(head)), nil
 }
 
 // scriptShown is a wrapper script's path as the apps show it: from "~" under home.

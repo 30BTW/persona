@@ -53,7 +53,7 @@ func (n *Node) runtimeCodexChecklist(row *proto.Session, sourceID string, src co
 		}
 	}
 	if _, thread, err := n.codexOwner(sourceID); err == nil {
-		thread.checklist.apply(row, rolloutAt)
+		thread.checklist.Apply(row, rolloutAt)
 	}
 }
 

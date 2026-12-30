@@ -41,30 +41,22 @@ func (n *Node) clearTasks(id string) {
 	n.mu.Lock()
 	process := n.processes.Session(id)
 	n.mu.Unlock()
-	n.state.setAssistantTasks(process.launch(id), nil)
+	n.state.setAssistantTasks(launchOf(process, id), nil)
 }
 
-// launch is what conversation id's process p was started with; a nil p names nothing.
-func (p *assistantProc) launch(id string) assistantLaunch {
+// launchOf is what conversation id's process p was started with; a nil p names nothing.
+func launchOf(p *nodeassistant.Process, id string) assistantLaunch {
 	if p == nil {
 		return assistantLaunch{id: id}
 	}
-	return assistantLaunch{id: id, cwd: p.cwd, launcher: p.launcher}
-}
-
-func (p *assistantProc) forgetTaskInventory() {
-	nodeassistant.ForgetTaskInventory(w12ProcDeps(p))
-}
-
-func (p *assistantProc) forgetTaskInventoryLocked() {
-	nodeassistant.ForgetTaskInventoryLocked(w12ProcDeps(p))
+	return assistantLaunch{id: id, cwd: p.StartedWith().Cwd, launcher: p.StartedWith().Launcher}
 }
 
 // taskCommit is one thing a process learned about its background tasks: a list read, a list or an event it reported, how
-// a Stop ended, or what it knew when a connection took it over. commitLocked applies it once and says whether p's list
-// goes to its conversation's record (commitAssistantTasks). Node.mu, keeper.mu and p.mu are held.
+// a Stop ended, or what it knew when a connection took it over. commit applies it once and says whether p's list, tasks,
+// goes to its conversation's record (commitAssistantTasks). Node.mu and keeper.mu are held.
 type taskCommit interface {
-	commitLocked(p *assistantProc, at taskHolder) bool
+	commit(p *nodeassistant.Process, at taskHolder) (tasks []string, save bool)
 }
 
 // taskHolder is who has p's conversation as a commit applies: n is the connection p is on, current whether p is the
@@ -76,125 +68,141 @@ type taskHolder struct {
 }
 
 // applyTaskCommit applies commit to p on n, unless p moved to another connection meanwhile (false: nothing was done).
-// It locks Node.mu, keeper.mu, then assistantProc.mu; none is held when it returns.
-func (n *Node) applyTaskCommit(p *assistantProc, from *Node, commit taskCommit, recorded bool) (tasks []string, save, here bool) {
+// It locks Node.mu, then keeper.mu; none is held when it returns.
+func (n *Node) applyTaskCommit(p *nodeassistant.Process, from *Node, commit taskCommit, recorded bool) (tasks []string, save, here bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	at := taskHolder{n: n, current: n.processes.Session(p.id) == p, recorded: recorded}
+	at := taskHolder{n: n, current: n.processes.Session(p.ID()) == p, recorded: recorded}
 	if keeper := n.keeper(); keeper != nil {
 		keeper.mu.Lock()
 		defer keeper.mu.Unlock()
-		at.kept = !at.current && keeper.sessions.Has(p.id, p)
+		at.kept = !at.current && keeper.sessions.Has(p.ID(), p)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.ownerOr(from) != n {
+	if ownerOf(p, from) != n {
 		return nil, false, false
 	}
-	save = commit.commitLocked(p, at)
-	return p.tasks, save, true
+	tasks, save = commit.commit(p, at)
+	return tasks, save, true
 }
 
-// observedTasks is what p's lines or its connection told (nodeassistant.TaskObservation).
-type observedTasks struct{ nodeassistant.TaskObservation }
+// observedTasks is what p's lines or its connection told.
+type observedTasks struct{ nodeassistant.TaskNews }
 
-func (c observedTasks) commitLocked(p *assistantProc, at taskHolder) bool {
-	return c.CommitLocked(w12ProcDeps(p), at.current, at.kept)
+func (c observedTasks) commit(p *nodeassistant.Process, at taskHolder) ([]string, bool) {
+	return p.Observe(c.TaskNews, at.current, at.kept)
 }
 
 // adoptedTasks is what a process taken over by n had learned. One that reported no list yet is left out: nil says nothing
 // about what the record still has to tell the conversation.
 type adoptedTasks struct{ n *Node }
 
-func (c adoptedTasks) commitLocked(p *assistantProc, at taskHolder) (save bool) {
-	return at.current && at.n == c.n && !p.stopped.Load() && !p.taskStopPending.Load() &&
-		(p.tasksObserved || p.tasks != nil || p.turnInterrupted)
+func (c adoptedTasks) commit(p *nodeassistant.Process, at taskHolder) ([]string, bool) {
+	tasks, told := p.ToldTasks()
+	return tasks, told && at.current && at.n == c.n && !p.Stopped() && !p.StoppingTasks()
 }
 
 // interruptedTurn is the end of a Codex Stop; failed: its thread did not take it, so the process is let go.
 type interruptedTurn struct{ failed bool }
 
-func (c interruptedTurn) commitLocked(p *assistantProc, at taskHolder) (save bool) {
+func (c interruptedTurn) commit(p *nodeassistant.Process, at taskHolder) (tasks []string, save bool) {
 	n := at.n
-	p.taskStopPending.Store(false)
-	if !at.current && !at.kept && (n.processes.Session(p.id) != nil || n.assistantState.recoveryClosed) {
-		return false
+	left := !at.current && !at.kept && (n.processes.Session(p.ID()) != nil || n.assistantState.recoveryClosed)
+	p.TasksStopped(!left)
+	if left {
+		return nil, false
 	}
-	p.turnInterrupted = true
-	p.forgetTaskInventoryLocked()
 	if c.failed {
 		if at.kept {
 			keepLaunch(&n.keeper().launches, p) // for its replacement
-			n.keeper().sessions.Delete(p.id)
+			n.keeper().sessions.Delete(p.ID())
 		} else if at.current {
-			n.takeAssistantLocked(p.id)
+			n.takeAssistantLocked(p.ID())
 		}
 	}
 	if n.keeper() != nil && (at.kept || !at.recorded) {
-		n.keeper().rememberTaskStopLocked(p)
+		n.keeper().sessions.RememberStop(p)
 	}
-	return !at.kept || c.failed
+	return nil, !at.kept || c.failed
 }
 
 // requestTaskSync schedules one reader and coalesces triggers into a trailing
 // read. The shared completion closes once the worker has drained those triggers.
-func (c *codexConn) requestTaskSync() <-chan struct{} {
-	return nodeassistant.RequestTaskSync(w12ConnDeps(c))
+func requestTaskSync(p *nodeassistant.Process) <-chan struct{} { return scheduleTaskSync(p, true) }
+
+func scheduleTaskSync(p *nodeassistant.Process, supersede bool) <-chan struct{} {
+	done, start := p.BeginTaskSync(supersede)
+	if start {
+		go runTaskSync(p)
+	}
+	return done
 }
 
 // syncTasks reports whether the inventory was observed and no sync worker was in flight when it checked.
 // Callers deciding whether they can stop the process must recheck tasksObserved, tasksSyncDone and len(p.tasks) under p.mu.
-func (c *codexConn) syncTasks(ctx context.Context) bool {
-	return nodeassistant.SyncTasks(w12ConnDeps(c), ctx)
+func syncTasks(ctx context.Context, p *nodeassistant.Process) bool {
+	return ctx.Err() == nil && p.AwaitTaskSync(ctx, requestTaskSync(p))
 }
 
-func (c *codexConn) waitTaskSync(ctx context.Context, done <-chan struct{}) bool {
-	return nodeassistant.WaitTaskSync(w12ConnDeps(c), ctx, done)
-}
-
-func (c *codexConn) runTaskSync() {
-	nodeassistant.RunTaskSync(w12ConnDeps(c))
-}
-
-// recordBackgroundTasksChanged preserves the difference between an explicit empty
-// runtime event and an absent, null or malformed list. Unknown evidence keeps
-// existing task descriptions, so it cannot erase visible active work.
-func (p *assistantProc) recordBackgroundTasksChanged(n *Node, raw json.RawMessage) ([]string, bool, error) {
-	return nodeassistant.RecordBackgroundTasksChanged(w12TasksDeps{p: p, n: n}, raw)
-}
-
-// recordStreamTaskEvent updates live background-task tracking from Claude Code's
-// task_started, task_updated, and task_notification stream events (#29494).
-func (p *assistantProc) recordStreamTaskEvent(n *Node, subtype string, line []byte) (handled, changed bool) {
-	return nodeassistant.RecordStreamTaskEvent(w12TasksDeps{p: p, n: n}, subtype, line)
-}
-
-// backgroundTaskDetailsLocked returns live task details synchronized with p.tasks (including tests that seed p.tasks directly).
-// Caller holds p.mu.
-func (p *assistantProc) backgroundTaskDetailsLocked() []proto.BackgroundTask {
-	return nodeassistant.BackgroundTaskDetailsLocked(w12ProcDeps(p))
-}
-
-// foregroundLocked reports what holds p besides background tasks: busy for a turn, a pending ask or held input, and
-// compacting for a compaction. Caller holds p.mu.
-func (p *assistantProc) foregroundLocked() (busy, compacting bool) {
-	busy = p.busy || slices.ContainsFunc(p.written, p.holdsLocked)
-	if p.cx != nil {
-		p.cx.mu.Lock()
-		busy = busy || p.cx.turnID != "" || len(p.cx.asks) > 0
-		p.cx.mu.Unlock()
+// runTaskSync reads until no read is asked for any more.
+func runTaskSync(p *nodeassistant.Process) {
+	for revision, more := p.NextTaskRead(true); more; revision, more = p.NextTaskRead(false) {
+		ctx, cancel := context.WithTimeout(context.Background(), nodeassistant.TaskSyncTimeout)
+		tasks, err := p.Codex().ReadBackgroundTasks(ctx)
+		cancel()
+		commitTaskRead(p, revision, tasks, err)
 	}
-	return busy, p.compacting || p.manual || p.releaseCompaction
+}
+
+// commitTaskRead applies one completed read of p's background terminals.
+func commitTaskRead(p *nodeassistant.Process, revision uint64, tasks []string, err error) {
+	read := nodeassistant.NewTaskListRead(revision, tasks, err)
+	ownerOf(p, nil).commitAssistantTasks(p, observedTasks{read})
+	n := ownerOf(p, nil)
+	committed, changed := read.Outcome()
+	if committed && err != nil && !errors.Is(err, context.Canceled) {
+		n.logger.Printf("assistant codex %s: list background terminals: %v", short(p.ID()), err)
+	}
+	if changed {
+		n.notifySessionsSoon()
+	}
+	if p.Retiring() {
+		n.settleSoon(p)
+	}
+}
+
+// refreshCodexTasks reads the background terminals of an idle Codex process again if they may have ended unnoticed, or
+// waits for the read on its way (staleInventory).
+func refreshCodexTasks(ctx context.Context, p *nodeassistant.Process, retiring, observe bool) {
+	done, stale := p.StaleInventory(retiring, observe)
+	switch {
+	case !stale:
+	case done != nil:
+		p.AwaitTaskSync(ctx, done)
+	default:
+		syncTasks(ctx, p)
+	}
+}
+
+// recordBackgroundTasksChanged takes the list of a background_tasks_changed event in (taskSnapshot); changed: other tasks
+// run now.
+func (n *Node) recordBackgroundTasksChanged(p *nodeassistant.Process, raw json.RawMessage) (tasks []string, changed bool, err error) {
+	s := nodeassistant.NewTaskSnapshot(raw)
+	ownerOf(p, n).commitAssistantTasks(p, observedTasks{s})
+	return s.Outcome()
+}
+
+// recordStreamTaskEvent takes a task_started, task_updated or task_notification event in, under the same rule.
+func (n *Node) recordStreamTaskEvent(p *nodeassistant.Process, subtype string, line []byte) (handled, changed bool) {
+	e := nodeassistant.NewTaskEvent(subtype, line)
+	ownerOf(p, n).commitAssistantTasks(p, observedTasks{e})
+	return e.Outcome()
 }
 
 // busyRefusal builds a CodeConversationBusy refusal carrying a structured reason distinguishing
 // background-task-only blocking from a running turn or compaction.
-func (p *assistantProc) busyRefusal(ctx context.Context, msgKey, bgKey string) error {
+func busyRefusal(ctx context.Context, p *nodeassistant.Process, msgKey, bgKey string) error {
 	lang := i18n.From(ctx)
-	p.mu.Lock()
-	busy, compacting := p.foregroundLocked()
-	details := p.backgroundTaskDetailsLocked()
-	p.mu.Unlock()
+	busy, compacting, details := p.HoldsUp()
 
 	if len(details) > 0 && !busy && !compacting {
 		return backgroundBusyRefusal(lang, bgKey, details)
@@ -255,7 +263,7 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 	n.mu.Lock()
 	p := n.processes.Session(id)
 	n.mu.Unlock()
-	if p == nil || !p.alive() {
+	if p == nil || !p.Alive() {
 		if row, h, ok := n.runtimes.rowOf(id); ok && h != nil && h.agent() == agyAgent {
 			return n.stopAgyBackground(ctx, h, id, row)
 		}
@@ -263,11 +271,8 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 		n.notifySessionsSoon()
 		return nil, nil
 	}
-	p.mu.Lock()
-	busy, compacting := p.foregroundLocked()
-	stopped := p.backgroundTaskDetailsLocked()
-	isCodex := p.cx != nil
-	p.mu.Unlock()
+	busy, compacting, stopped := p.HoldsUp()
+	isCodex := p.Codex() != nil
 	if busy || compacting {
 		reason := assistantwire.BusyReasonTurn
 		if compacting && !busy {
@@ -278,11 +283,11 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 		})
 	}
 	if isCodex {
-		_ = p.cx.cleanBackgroundTerminals(context.WithoutCancel(ctx))
+		_ = p.Codex().CleanBackgroundTerminals(context.WithoutCancel(ctx))
 	}
 	n.cancelAssistantRecovery(id)
 	n.stopAssistantProcessAndForgetTasks(id)
-	stopAndWait([]*assistantProc{p})
+	stopAndWait([]*nodeassistant.Process{p})
 	n.notifySessionsSoon()
 	return subagentlife.Names(i18n.From(ctx), stopped), nil
 }
@@ -335,140 +340,15 @@ func (n *Node) runningSubagentSet(ids []string) map[string]bool {
 	return out
 }
 
-func (p *assistantProc) invalidateUpdateTasks() {
-	nodeassistant.InvalidateUpdateTasks(w12ProcDeps(p))
-}
-
-func (p *assistantProc) invalidateUpdateTasksLocked() {
-	nodeassistant.InvalidateUpdateTasksLocked(w12ProcDeps(p))
-}
-
-func (p *assistantProc) tasksEmptyLocked() bool {
-	return nodeassistant.TasksEmptyLocked(w12ProcDeps(p))
-}
-
 // categoriesIdleRecycleAllowed reports whether a categories-stale resident process has no turn/compaction/queued
 // input running and its explicitly reported background-task inventory is now empty after a fresh sync, so replacing
 // it with a process that carries the new PERSONA_CATEGORIES loses no active work (#20009). It must be called outside
 // p.mu (the inventory refresh performs control RPCs and takes p.mu itself). A task list that was never explicitly
 // observed (or is empty) is left to the ordinary active decision: the #13246 guard seeds task fields directly in
 // tests and must not trigger a probe or recycle.
-func (n *Node) categoriesIdleRecycleAllowed(ctx context.Context, p *assistantProc) bool {
-	p.mu.Lock()
-	idle := !p.busy && !p.compacting && !p.manual && !slices.ContainsFunc(p.written, p.holdsLocked)
-	agent := p.agent
-	observed := p.tasksObserved
-	hasTasks := len(p.tasks) > 0
-	p.mu.Unlock()
-	if !idle || agent != "claude" || !hasTasks || !observed || n.hasRunningSubagent(p.id) {
+func (n *Node) categoriesIdleRecycleAllowed(ctx context.Context, p *nodeassistant.Process) bool {
+	if p.StartedWith().Agent != "claude" || !p.OnlyReportedTasks() || n.hasRunningSubagent(p.ID()) {
 		return false
 	}
-	return nodeassistant.RefreshClaudeTaskInventory(w12ProcDeps(p), ctx) == 0 && !n.hasRunningSubagent(p.id)
-}
-
-// ---- W12-2 adapters merged from assistant_w12_2_tasks_forward.go ----
-
-// Wave 12-2 adapters for the task inventory state machine now owned by
-// internal/node/assistant. The root assistantProc/codexConn types, their
-// mutexes and the Node/keeper lock-ordered applyTaskCommit stay here;
-// this adapter only exposes their state through the narrow
-// TaskInventoryDeps port.
-
-type w12TasksDeps struct {
-	p *assistantProc
-	c *codexConn
-	n *Node // the owner while p has none bound
-}
-
-func w12ProcDeps(p *assistantProc) w12TasksDeps {
-	return w12TasksDeps{p: p}
-}
-
-func w12ConnDeps(c *codexConn) w12TasksDeps {
-	return w12TasksDeps{p: c.p, c: c, n: c.n}
-}
-
-func (d w12TasksDeps) ProcLock()   { d.p.mu.Lock() }
-func (d w12TasksDeps) ProcUnlock() { d.p.mu.Unlock() }
-
-func (d w12TasksDeps) Tasks() []string { return d.p.tasks }
-func (d w12TasksDeps) SetTasks(tasks []string) {
-	d.p.tasks = tasks
-}
-func (d w12TasksDeps) TaskDetails() []proto.BackgroundTask { return d.p.taskDetails }
-func (d w12TasksDeps) SetTaskDetails(details []proto.BackgroundTask) {
-	d.p.taskDetails = details
-}
-func (d w12TasksDeps) Tracker() *subagentlife.Tracker { return &d.p.taskTracker }
-
-func (d w12TasksDeps) TasksObserved() bool { return d.p.tasksObserved }
-func (d w12TasksDeps) SetTasksObserved(observed bool) {
-	d.p.tasksObserved = observed
-}
-func (d w12TasksDeps) TasksRevision() uint64 { return d.p.tasksRevision }
-func (d w12TasksDeps) BumpTasksRevision()    { d.p.tasksRevision++ }
-func (d w12TasksDeps) SetLastActive(at time.Time) {
-	d.p.lastActive = at
-}
-func (d w12TasksDeps) TasksCleaning() int { return d.p.tasksCleaning }
-
-func (d w12TasksDeps) TasksSyncDone() chan struct{} { return d.p.tasksSyncDone }
-func (d w12TasksDeps) SetTasksSyncDone(done chan struct{}) {
-	d.p.tasksSyncDone = done
-}
-func (d w12TasksDeps) TasksSyncAgain() bool { return d.p.tasksSyncAgain }
-func (d w12TasksDeps) SetTasksSyncAgain(again bool) {
-	d.p.tasksSyncAgain = again
-}
-
-func (d w12TasksDeps) Stopped() bool         { return d.p.stopped.Load() }
-func (d w12TasksDeps) TaskStopPending() bool { return d.p.taskStopPending.Load() }
-func (d w12TasksDeps) Retiring() bool        { return d.p.retiring.Load() }
-func (d w12TasksDeps) Busy() bool            { return d.p.busy }
-func (d w12TasksDeps) Compacting() bool      { return d.p.compacting }
-func (d w12TasksDeps) Manual() bool          { return d.p.manual }
-func (d w12TasksDeps) Alive() bool           { return d.p.alive() }
-func (d w12TasksDeps) HasCodexConn() bool    { return d.p.cx != nil }
-func (d w12TasksDeps) HasStdin() bool        { return d.p.stdin != nil }
-
-func (d w12TasksDeps) ReadBackgroundTasks(ctx context.Context) ([]string, error) {
-	return d.c.readBackgroundTasks(ctx)
-}
-
-func (d w12TasksDeps) ConnWaitTaskSync(ctx context.Context, done <-chan struct{}) bool {
-	return d.p.cx.waitTaskSync(ctx, done)
-}
-
-func (d w12TasksDeps) ConnSyncTasks(ctx context.Context) bool {
-	return d.p.cx.syncTasks(ctx)
-}
-
-func (d w12TasksDeps) RunTaskSync() {
-	d.c.runTaskSync()
-}
-
-func (d w12TasksDeps) CommitTasks(o nodeassistant.TaskObservation) {
-	d.n.commitAssistantTasks(d.p, observedTasks{o})
-}
-
-func (d w12TasksDeps) ControlInitialize(ctx context.Context) error {
-	return d.p.control(ctx, map[string]any{"subtype": "initialize"})
-}
-
-func (d w12TasksDeps) ShortID() string { return short(d.p.id) }
-
-func (d w12TasksDeps) owner() *Node {
-	return d.p.ownerOr(d.n)
-}
-
-func (d w12TasksDeps) OwnerLogf(format string, args ...any) {
-	d.owner().logger.Printf(format, args...)
-}
-
-func (d w12TasksDeps) NotifySessionsSoon() {
-	d.owner().notifySessionsSoon()
-}
-
-func (d w12TasksDeps) SettleSoon() {
-	d.owner().settleSoon(d.p)
+	return p.RefreshClaudeTasks(ctx) == 0 && !n.hasRunningSubagent(p.ID())
 }

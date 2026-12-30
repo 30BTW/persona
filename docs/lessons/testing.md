@@ -1884,8 +1884,8 @@ A runner reports its CLI's exit first, then writes its exit evidence and removes
 that report on at once, and a stop that returned on it left the runner writing under `run/runners` while the test
 removed its home: `shortTempDir cleanup: … directory not empty`. How often depends on the disk, since the evidence is
 synced: none in 150 runs with `/tmp` in memory, one in ten on ext4. A stop that promises the process is gone therefore
-waits for two signals, `exited` and then `cleaned` (`ReportExit`, `W123StopAndWait`), and a process stays in
-`liveAssistants` until the second. To hold a real runner between the two in a test, connect to its control socket and
+waits for two signals, `exited` and then `cleaned` (`ReportExit`, `StopAndWait`), and a process stays among
+the live ones (`EachLive`) until the second. To hold a real runner between the two in a test, connect to its control socket and
 say nothing: it waits for that controller before it cleans up (`end_runner_test.go` in
 `server/internal/node/integration/sessionops`). A longer run on a fast disk proves nothing.
 

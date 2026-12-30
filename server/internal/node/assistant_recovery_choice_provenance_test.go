@@ -3,6 +3,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -50,16 +53,12 @@ func recoveryChoiceClassify(n *Node, launcher string, asked modelExecution) mode
 	return n.applyModelRecoveryReturn(context.Background(), recoveryChoiceProvenanceID, asked.Model, execution, expired)
 }
 
-func recoveryChoiceFailure(p *assistantProc) string {
-	p.replyModel = p.model.Model
-	if p.replyModel == "" {
-		p.replyModel = "primary-model"
-	}
-	p.repliedAt = time.Now()
+func recoveryChoiceFailure(p *nodeassistant.Process) string {
+	p.MessageStarted(0, cmp.Or(nowOf(p).Model.Model, "primary-model"), true)
 	return "There is an issue with the selected model (primary-model). It may not exist or you may not have access to it."
 }
 
-func recoveryChoiceFail(t *testing.T, n *Node, sent chan modelExecution, p *assistantProc) modelExecution {
+func recoveryChoiceFail(t *testing.T, n *Node, sent chan modelExecution, p *nodeassistant.Process) modelExecution {
 	t.Helper()
 	if !n.recoverAssistantResult(p, true, recoveryChoiceFailure(p), "", assistantRecordKind) {
 		t.Fatal("the model failure did not enter recovery")
@@ -70,7 +69,7 @@ func recoveryChoiceFail(t *testing.T, n *Node, sent chan modelExecution, p *assi
 // recoveryChoiceSwitch seeds a pre-upgrade switch for legacy provenance/serialization coverage; new protected conversations cannot enter it, and worker retry behavior is covered separately below.
 func recoveryChoiceSwitch(t *testing.T, n *Node, sent chan modelExecution, from modelExecution) modelExecution {
 	t.Helper()
-	p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: from, busy: true}
+	p := testProcAt(agentexec.ProcessStart{ID: recoveryChoiceProvenanceID, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{Busy: true}, from)
 	r := &assistantTurnRecovery{retried: map[string]bool{from.Model: true}, used: map[string]bool{from.Model: true}, launcher: "claude", from: from, lastResult: "API Error: 503 no eligible upstream account is currently available", triedOrder: []string{from.Model}}
 	n.mu.Lock()
 	n.processes.Register(recoveryChoiceProvenanceID, "", p)
@@ -305,7 +304,7 @@ func TestWorkerRecoveryChoiceProvenanceRetries(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, false, false)
 		recoveryChoiceHold(n, from, to, now, now.Add(assistantFallbackHold))
 		picked := workerRecoveryChoiceExecution("last-model", "low", "fp-new-pick")
-		p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: picked}
+		p := testProcAt(agentexec.ProcessStart{ID: recoveryChoiceProvenanceID, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, picked)
 		n.processes.Register(recoveryChoiceProvenanceID, "", p)
 		if got := recoveryChoiceFail(t, n, sent, p); !sameModelChoice(got, picked) {
 			t.Fatalf("explicit pick's first failure selected %+v, want one same-choice retry %+v", got, picked)
@@ -326,7 +325,7 @@ func TestWorkerRecoveryChoiceProvenanceRetries(t *testing.T) {
 		if got := recoveryChoiceClassify(n, "claude", picked); !sameModelChoice(got, picked) {
 			t.Fatalf("old-fallback pick was rewritten before its turn: %+v", got)
 		}
-		p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: picked}
+		p := testProcAt(agentexec.ProcessStart{ID: recoveryChoiceProvenanceID, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, picked)
 		n.processes.Register(recoveryChoiceProvenanceID, "", p)
 		if got := recoveryChoiceFail(t, n, sent, p); !sameModelChoice(got, picked) {
 			t.Fatalf("explicit old-fallback pick did not get its own first retry: got %+v, want %+v", got, picked)
@@ -368,7 +367,7 @@ done
 				return proto.LauncherModels{Models: []proto.AgentModel{{ID: "primary-model"}, {ID: "fallback-model"}, {ID: "last-model"}}}, nil
 			}
 			sent := make(chan modelExecution, 1)
-			assistantRecoverySend = func(_ context.Context, _ *Node, _ *assistantProc, _, _ string, execution modelExecution) error {
+			assistantRecoverySend = func(_ context.Context, _ *Node, _ *nodeassistant.Process, _, _ string, execution modelExecution) error {
 				sent <- execution
 				return nil
 			}
@@ -391,7 +390,7 @@ done
 			}
 			f.idle(t, id)
 			p := f.proc(id)
-			if p == nil || !sameModelChoice(p.model, tc.to) {
+			if p == nil || !sameModelChoice(nowOf(p).Model, tc.to) {
 				t.Fatalf("the delivered process did not retain the exact explicit execution: %+v", p)
 			}
 			if got := recoveryChoiceFail(t, f.n, sent, p); !sameModelChoice(got, tc.to) {
@@ -412,7 +411,7 @@ done
 	t.Run("unchanged old request keeps bounded sticky fallback", func(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, false, false)
 		recoveryChoiceHold(n, from, to, now, now.Add(-time.Minute))
-		p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: from}
+		p := testProcAt(agentexec.ProcessStart{ID: recoveryChoiceProvenanceID, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, from)
 		n.processes.Register(recoveryChoiceProvenanceID, "", p)
 		if got := recoveryChoiceFail(t, n, sent, p); got.Model != "fallback-model" {
 			t.Fatalf("unchanged request inside sticky window used %q, want direct bounded fallback", got.Model)
@@ -421,7 +420,7 @@ done
 	t.Run("aged exact request earns a fresh same-model retry", func(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, false, false)
 		recoveryChoiceHold(n, from, to, now.Add(-assistantRefusalSticky-time.Minute), now.Add(-assistantRefusalSticky))
-		p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: from}
+		p := testProcAt(agentexec.ProcessStart{ID: recoveryChoiceProvenanceID, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, from)
 		n.processes.Register(recoveryChoiceProvenanceID, "", p)
 		if got := recoveryChoiceFail(t, n, sent, p); !sameModelChoice(got, from) {
 			t.Fatalf("aged request used %+v, want a fresh same-choice retry", got)
@@ -453,7 +452,7 @@ done
 			return proto.LauncherModels{Models: []proto.AgentModel{{ID: "primary-model"}, {ID: "fallback-model"}}}, nil
 		}
 		sent := make(chan modelExecution, 2)
-		assistantRecoverySend = func(_ context.Context, _ *Node, _ *assistantProc, _, _ string, execution modelExecution) error {
+		assistantRecoverySend = func(_ context.Context, _ *Node, _ *nodeassistant.Process, _, _ string, execution modelExecution) error {
 			sent <- execution
 			return nil
 		}
@@ -469,7 +468,7 @@ done
 			t.Fatal(err)
 		}
 		p := f.proc(id)
-		if p == nil || !sameModelChoice(p.model, to) {
+		if p == nil || !sameModelChoice(nowOf(p).Model, to) {
 			t.Fatalf("the older held fallback turn was not delivered: %+v", p)
 		}
 		newer := workerRecoveryChoiceExecution("primary-model", "low", "fp-low")
@@ -479,7 +478,7 @@ done
 		cliWait(t, "both inputs on the retained busy process", func() bool {
 			return strings.Count(f.file("user.jsonl"), `"type":"user"`) == 2
 		})
-		if got := f.proc(id); got != p || !sameModelChoice(got.model, to) {
+		if got := f.proc(id); got != p || !sameModelChoice(nowOf(got).Model, to) {
 			t.Fatalf("the newer send replaced the older busy process or rewrote its execution: %+v", got)
 		}
 		if !f.n.recoverAssistantResult(p, true, recoveryChoiceFailure(p), "", assistantRecordKind) {
@@ -529,7 +528,7 @@ done
 			marker := recoveryChoiceRecord(n, true)
 			n.putModelRecovery(recoveryChoiceProvenanceID, marker)
 			recoveryChoiceHold(n, from, to, now, now.Add(assistantFallbackHold))
-			p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: tc.execution, busy: true}
+			p := testProcAt(agentexec.ProcessStart{ID: recoveryChoiceProvenanceID, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{Busy: true}, tc.execution)
 			old := &assistantTurnRecovery{retried: tc.retried, used: tc.used, launcher: "claude", from: from, switched: tc.switched, proc: p, triedOrder: []string{"primary-model"}}
 			n.processes.Register(recoveryChoiceProvenanceID, "", p)
 			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{recoveryChoiceProvenanceID: old})

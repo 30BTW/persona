@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -97,7 +98,7 @@ func TestEngineSwitchRefusals(t *testing.T) {
 		{"launcher not on this computer", nil, map[string]any{"launcher": "nowhere"}, proto.CodeSwitchLauncherMissing},
 		{"an assistant conversation", func(t *testing.T, n *Node, f *fakeHerdr, cwd string) {
 			n.mu.Lock()
-			n.processes.Register(sidA, "", &assistantProc{})
+			n.processes.Register(sidA, "", testProc(agentexec.ProcessStart{}))
 			n.mu.Unlock()
 		}, map[string]any{"launcher": "cx"}, proto.CodeSwitchUnsupported},
 		{"a runtime's session", func(t *testing.T, n *Node, f *fakeHerdr, cwd string) {

@@ -62,7 +62,7 @@ func startHostedAgy(t *testing.T, bin string, ctx context.Context, release func(
 	waitFor(t, "the companion supervised", func() bool {
 		pid := co.host.builtinAgyPID()
 		liveCompanions.Range(func(k, v any) bool {
-			if c := v.(*hostedCompanion); c.runner.runtime == agyCompanionRuntime && c.runner.childPID == pid && pid > 0 {
+			if c := v.(*hostedCompanion); c.runner.Runtime() == agyCompanionRuntime && c.runner.Meta().ChildPID == pid && pid > 0 {
 				co.conv, co.childPID = k.(string), pid
 				return false
 			}
@@ -90,7 +90,7 @@ func (co *hostedAgyCompanion) takenOverBy(t *testing.T, next *RuntimeHost) {
 	runnerHandover.Unlock()
 	waitFor(t, "the next bridge supervises the companion", func() bool {
 		v, ok := liveCompanions.Load(co.conv)
-		return ok && !v.(*hostedCompanion).runner.handedOff.Load()
+		return ok && !v.(*hostedCompanion).runner.HandedOff()
 	})
 	next.agy().mu.Lock()
 	instance, pid, expected := next.agy().instance, next.agy().pid, next.agy().expected
@@ -255,10 +255,8 @@ func TestAgyCompanionSurvivesANodeKilledOutright(t *testing.T) {
 	// SIGKILL: the control connection just goes; nothing is stopped, handed over or written.
 	v, _ := liveCompanions.Load(co.conv)
 	r := v.(*hostedCompanion).runner
-	r.handedOff.Store(true)
-	_ = r.client.Close()
-	<-r.done
-	r.streams.Halt()
+	r.HandOff(0)
+	<-r.Done()
 	co.host.setAgyBridge(false)
 	runnerRecords.Clear()
 	if health, err := noderunner.Probe(t.Context(), co.data, co.conv); err != nil || !health.Alive {

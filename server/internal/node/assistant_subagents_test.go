@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/convwork/convworkapply"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,7 +21,7 @@ import (
 func TestBackgroundTasksChangedNotifiesSessionsSoon(t *testing.T) {
 	n, wire, _ := dedupeNode(t)
 	const id = "aaaaaaaa-0000-0000-0000-000000000021"
-	n.processes.Register(id, "", &assistantProc{id: id, agent: "claude", launcher: "claude"})
+	n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}))
 	before := len(wire.changed())
 	event := `{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_agent","description":"scan documents"}]}`
 	n.readAssistant(n.processes.Session(id), strings.NewReader(event+"\n"))
@@ -49,8 +50,8 @@ func TestAssistantSessionsIncludeNativeSubagents(t *testing.T) {
 	}
 	writeSubagent(t, dir, "a1", `{"agentType":"general-purpose","description":"scan documents","requestShape":"background","finished":false}`, time.Minute)
 	n.paths[id] = path
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", cwd: cwd, lastActive: time.Now()}
-	if _, _, err := p.recordBackgroundTasksChanged(n, json.RawMessage(`[{"task_id":"agent-1","task_type":"local_agent","description":"scan documents"}]`)); err != nil {
+	p := testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Cwd: cwd, LastActive: time.Now()})
+	if _, _, err := n.recordBackgroundTasksChanged(p, json.RawMessage(`[{"task_id":"agent-1","task_type":"local_agent","description":"scan documents"}]`)); err != nil {
 		t.Fatal(err)
 	}
 	n.processes.Register(id, "", p)

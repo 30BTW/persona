@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -36,94 +37,72 @@ func wantQueueChanged(t *testing.T, err error) {
 	}
 }
 
-// expectedQueue is a conversation's queue whose lock the test sees held.
-type expectedQueue struct {
-	W122QueueDeps
-	queue  []W122QueueItem
-	held   int
-	arrive func() // a message that gets in just before the edit takes the lock
-	sent   []string
-	codex  []string
+// queueCLI is Claude Code with messages waiting: it takes back the ones it is asked for, and queues what is written.
+type queueCLI struct {
+	p    *Process
+	ids  []string
+	tags []string // of the messages that wait, each its content
 }
 
-func (q *expectedQueue) W122WritesTake(string) func() {
-	if q.arrive != nil {
-		q.arrive()
-		q.arrive = nil
+func (c *queueCLI) Write(b []byte) (int, error) {
+	var line struct {
+		UUID      string
+		RequestID string `json:"request_id"`
+		Request   struct {
+			MessageUUID string `json:"message_uuid"`
+		}
+		Message struct{ Content []struct{ Text string } }
 	}
-	q.held++
-	return func() { q.held-- }
-}
-func (q *expectedQueue) W122LifeTake(string) func()                  { return func() {} }
-func (q *expectedQueue) W122QueueProc(string) (W122QueueProc, error) { return expectedProc{q: q}, nil }
-func (q *expectedQueue) W122NotifySessions()                         {}
-func (q *expectedQueue) W122Refusal(code, message string) error {
-	return queueRefusal(code, message, nil)
-}
-func (q *expectedQueue) W122WriteAgain(_ context.Context, _ any, item W122QueueItem) error {
-	q.queue = append(q.queue, item)
-	return nil
-}
-func (q *expectedQueue) W122CodexEdit(_ context.Context, _ any, _ []int, expected []string) (proto.QueueEdit, error) {
-	q.codex = expected
-	return proto.QueueEdit{}, nil
-}
-
-type expectedProc struct {
-	W122QueueProc
-	q *expectedQueue
-}
-
-func (p expectedProc) Raw() any { return nil }
-func (p expectedProc) Agent() string {
-	if p.q.codex != nil {
-		return "codex"
+	if err := json.Unmarshal(b, &line); err != nil {
+		return 0, err
 	}
-	return "claude"
-}
-func (p expectedProc) Queued() []W122QueueItem { return slices.Clone(p.q.queue) }
-func (p expectedProc) Cancel(_ context.Context, id string) (bool, error) {
-	if p.q.held != 1 {
-		return false, errors.New("cancelled without the lock")
+	if line.UUID != "" {
+		c.ids, c.tags = append(c.ids, line.UUID), append(c.tags, line.Message.Content[0].Text)
+		c.p.CommandLifecycle(line.UUID, "queued")
+		return len(b), nil
 	}
-	n := len(p.q.queue)
-	p.q.queue = slices.DeleteFunc(p.q.queue, func(w W122QueueItem) bool { return w.ID() == id })
-	return len(p.q.queue) < n, nil
+	i := slices.Index(c.ids, line.Request.MessageUUID)
+	if i >= 0 {
+		c.ids, c.tags = slices.Delete(c.ids, i, i+1), slices.Delete(c.tags, i, i+1)
+	}
+	c.p.ControlResponse(agentexec.ControlResponse{RequestID: agentexec.ControlRequestID(line.RequestID), Subtype: "success", Response: agentexec.ControlPayload(json.RawMessage(fmt.Sprintf(`{"cancelled":%v}`, i >= 0)))})
+	return len(b), nil
+}
+func (c *queueCLI) Close() error { return nil }
+
+// queueOf is a process whose CLI holds a message for each text, tagged with its place.
+func queueOf(t interface{ Fatal(...any) }, texts ...string) (*Process, *queueCLI) {
+	c := &queueCLI{}
+	c.p = newProcess(agentexec.ProcessStart{Agent: "claude", Stdin: c})
+	for i, text := range texts {
+		in := agentexec.ProcessInput{Text: text, Content: agentexec.MessageContent(contentOf([]map[string]any{{"type": "text", "text": fmt.Sprint(i)}}))}
+		if err := c.p.WriteInput(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c.p, c
 }
 
-func (q *expectedQueue) ids() (ids []string) {
-	for _, w := range q.queue {
-		ids = append(ids, w.ID())
-	}
-	return ids
-}
-
-// A message that arrives while Delete is on its way stays: the edit is refused with nothing changed, and one made on
-// the new queue takes out only its target.
+// An edit chosen on a queue that is another by now is refused with nothing changed, and one made on the new queue takes
+// out only its target.
 func TestQueueEditRefusesAnotherQueueThanExpected(t *testing.T) {
-	item := func(id, text string) W122QueueItem { return NewW122QueueItem(id, text, nil, false, nil) }
-	q := &expectedQueue{queue: []W122QueueItem{item("1", "A")}}
-	q.arrive = func() { q.queue = append(q.queue, item("2", "B")) }
-	_, err := W122QueueEdit(q, t.Context(), "s", []int{}, []string{"A"})
-	if wantQueueChanged(t, err); !slices.Equal(q.ids(), []string{"1", "2"}) {
-		t.Fatalf("queue %q; want both kept", q.ids())
+	p, cli := queueOf(t, "A", "B")
+	_, edited, err := p.EditQueue(t.Context(), []int{}, []string{"A"})
+	if wantQueueChanged(t, err); edited || !slices.Equal(cli.tags, []string{"0", "1"}) {
+		t.Fatalf("queue %q; want both kept", cli.tags)
 	}
-	if edit, err := W122QueueEdit(q, t.Context(), "s", []int{1}, []string{"A", "B"}); err != nil || !slices.Equal(edit.Queue, []string{"A", "B"}) || !slices.Equal(q.ids(), []string{"2"}) {
-		t.Fatalf("edit = %+v, %v, queue %q; want only B kept", edit, err, q.ids())
+	if edit, edited, err := p.EditQueue(t.Context(), []int{1}, []string{"A", "B"}); err != nil || !edited || !slices.Equal(edit.Queue, []string{"A", "B"}) || !slices.Equal(cli.tags, []string{"1"}) {
+		t.Fatalf("edit = %+v, %v, queue %q; want only B kept", edit, err, cli.tags)
 	}
-	_, err = W122QueueEdit(q, t.Context(), "s", []int{}, []string{}) // an empty expected queue is one too
+	_, _, err = p.EditQueue(t.Context(), []int{}, []string{}) // an empty expected queue is one too
 	wantQueueChanged(t, err)
-	if _, err := W122QueueEdit(q, t.Context(), "s", []int{}, nil); err != nil || len(q.queue) != 0 {
-		t.Fatalf("an app that names no queue = %v, queue %q; want it emptied as before", err, q.ids())
+	if _, _, err := p.EditQueue(t.Context(), []int{}, nil); err != nil || len(cli.tags) != 0 {
+		t.Fatalf("an app that names no queue = %v, queue %q; want it emptied as before", err, cli.tags)
 	}
 }
 
 // The Codex queue is checked against the same read its deletions come from.
 func TestCodexQueueEditRefusesAnotherQueueThanExpected(t *testing.T) {
-	q := &expectedQueue{codex: []string{"A"}}
-	if _, err := W122QueueEdit(q, t.Context(), "s", nil, []string{"B"}); err != nil || !slices.Equal(q.codex, []string{"B"}) {
-		t.Fatalf("codex got %q, %v", q.codex, err)
-	}
 	var methods []string
 	call := func(_ context.Context, method string, _ json.RawMessage, out any) error {
 		methods = append(methods, method)
@@ -133,4 +112,10 @@ func TestCodexQueueEditRefusesAnotherQueueThanExpected(t *testing.T) {
 	if wantQueueChanged(t, err); len(methods) != 1 {
 		t.Fatalf("calls %q; want the read only", methods)
 	}
+}
+
+// contentOf is a message's content as it goes into Claude Code.
+func contentOf(blocks []map[string]any) agentexec.MessageContent {
+	b, _ := json.Marshal(blocks)
+	return agentexec.MessageContent(b)
 }

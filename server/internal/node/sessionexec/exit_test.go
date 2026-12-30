@@ -20,7 +20,7 @@ func TestExitOwnershipAndCursors(t *testing.T) {
 	for _, written := range []bool{true, false} {
 		inputs := handover.NewInSeqTracker()
 		inputs.Restore("key", 17)
-		h := NewExitHost(inventory{}, inputs, func() CompanionSnapshot {
+		h := NewExitHost(inventory{}, inputs.Written, func() CompanionSnapshot {
 			return func(map[sessionhost.ConvID]sessionhost.Hosted) ([]sessionhost.Hosted, []string) {
 				return []sessionhost.Hosted{{Conv: "helper", Companion: true}}, nil
 			}

@@ -18,7 +18,7 @@ import (
 func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 	n, p, sink := idleCompactFixture(t)
 	n.idleCompactWait = 25 * time.Millisecond
-	st, _ := n.state.get(p.id)
+	st, _ := n.state.get(p.ID())
 	since := st.IdleCompaction.Since
 	a, b := net.Pipe()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -33,7 +33,7 @@ func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 			`{"type":"result","subtype":"success"}`)
 	})
 	params := map[string]any{
-		"session_id": p.id, "text": "background wake", "is_main": true,
+		"session_id": p.ID(), "text": "background wake", "is_main": true,
 		"idle_compaction": idleCompactPolicy,
 		"message_source":  &proto.MessageSource{Kind: proto.SourceSupervision},
 		"once_id":         "example-idle-compaction-relay",
@@ -62,8 +62,8 @@ func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 	t.Logf("bounded RPC refusal after compact marker: %s", time.Since(started))
 	unlocked := make(chan struct{})
 	go func() {
-		typing := n.execution().Writes().Take(p.id)
-		life := n.assistantExec().Life().Take(p.id)
+		typing := n.execution().Writes().Take(p.ID())
+		life := n.assistantExec().Life().Take(p.ID())
 		life()
 		typing()
 		close(unlocked)
@@ -73,7 +73,7 @@ func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the refused relay retained the main-chat send locks")
 	}
-	st, _ = n.state.get(p.id)
+	st, _ = n.state.get(p.ID())
 	if !st.IdleCompaction.Attempted || !st.IdleCompaction.Since.Equal(since) ||
 		st.Compaction == nil || st.Compaction.State != proto.CompactionRunning {
 		t.Fatalf("bounded delivery changed the idle interval or ended the real compaction: %+v", st)
@@ -85,8 +85,8 @@ func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 		At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceSupervision},
 	}))
 	stop()
-	typing := n.execution().Writes().Take(p.id)
-	life := n.assistantExec().Life().Take(p.id)
+	typing := n.execution().Writes().Take(p.ID())
+	life := n.assistantExec().Life().Take(p.ID())
 	err := n.idleCompactBeforeInput(retryCtx, p)
 	life()
 	typing()
@@ -96,7 +96,7 @@ func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 	if code := refusalCode(call()); code != "compacting" {
 		t.Fatalf("same once_id retry while compacting: %q", code)
 	}
-	st, _ = n.state.get(p.id)
+	st, _ = n.state.get(p.ID())
 	if !st.IdleCompaction.Attempted || !st.IdleCompaction.Since.Equal(since) {
 		t.Fatal("a repeated relay consumed another attempt or reset the idle clock")
 	}

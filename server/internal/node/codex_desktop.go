@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -573,7 +574,7 @@ func init() {
 		}
 		out := make(map[string]codexdesktop.CodexModelEfforts, len(raw))
 		for model, e := range raw {
-			out[model] = codexdesktop.NewCodexModelEfforts(e.levels, e.def, e.tiers)
+			out[model] = codexdesktop.NewCodexModelEfforts(e.Levels, e.Def, e.Tiers)
 		}
 		return out, true
 	}
@@ -885,7 +886,7 @@ func (h *codexDesktopHost) AppModelMeta(home, model string) (codexdesktop.CodexM
 	if !ok {
 		return codexdesktop.CodexModelEfforts{}, false
 	}
-	return codexdesktop.NewCodexModelEfforts(e.levels, e.def, e.tiers), true
+	return codexdesktop.NewCodexModelEfforts(e.Levels, e.Def, e.Tiers), true
 }
 
 func (h *codexDesktopHost) AppThreads(home string) map[string]codexdesktop.AppThread {
@@ -1000,7 +1001,7 @@ func (c *cdxRemote) WireCall(ctx context.Context, method string, params any, out
 	if c == nil || c.inner == nil || c.inner.wire == nil {
 		return errors.New("codexdesktop: no app-server wire")
 	}
-	return cdxRPCError(c.inner.wire.call(ctx, method, params, out))
+	return cdxRPCError(c.inner.wire.Call(ctx, method, params, out))
 }
 
 // cdxRPCError translates the node JSON-RPC error shapes into the engine's
@@ -1013,7 +1014,7 @@ func cdxRPCError(err error) error {
 	if errors.As(err, &appErr) {
 		return codexdesktop.NewRPCError(appErr.Code, appErr.Message)
 	}
-	var wireErr *codexError
+	var wireErr *nodekit.CodexError
 	if errors.As(err, &wireErr) {
 		return codexdesktop.NewRPCError(wireErr.Code, wireErr.Message)
 	}

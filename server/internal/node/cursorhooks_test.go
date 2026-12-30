@@ -224,3 +224,7 @@ func TestCursorHooksInstallOnEnableOrLaunchOnly(t *testing.T) {
 		}
 	})
 }
+
+func setCursorHookBuildForTest(fn func(context.Context, string) (string, error)) func() {
+	return cursor.SetHookBuildForTest(fn)
+}

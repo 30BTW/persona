@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -152,19 +154,15 @@ func TestAssistantPathLauncherCompactWindowPolicy(t *testing.T) {
 			if got := strings.Join(c.env(), " "); got != tt.env || c.codexLimit() != tt.codex || c.idle() != tt.idle {
 				t.Fatalf("policy %+v: env %q codex %d idle %d, want %q %d %d", c, got, c.codexLimit(), c.idle(), tt.env, tt.codex, tt.idle)
 			}
-			p1m := &assistantProc{compactIdleAt: c.idle(), declaredWindow: c.declared()}
-			p1m.mu.Lock()
-			p1m.followWindow(1_000_000)
-			got1m := p1m.compactIdleAt
-			p1m.mu.Unlock()
+			p1m := testProc(agentexec.ProcessStart{CompactIdleAt: c.idle(), DeclaredWindow: c.declared()})
+			reportsWindow(p1m, 1_000_000)
+			got1m := nowOf(p1m).CompactIdleAt
 			if got1m != tt.at1m {
 				t.Fatalf("idle threshold after 1M report: %d, want %d", got1m, tt.at1m)
 			}
-			p200k := &assistantProc{compactIdleAt: c.idle(), declaredWindow: c.declared()}
-			p200k.mu.Lock()
-			p200k.followWindow(200_000)
-			got200k := p200k.compactIdleAt
-			p200k.mu.Unlock()
+			p200k := testProc(agentexec.ProcessStart{CompactIdleAt: c.idle(), DeclaredWindow: c.declared()})
+			reportsWindow(p200k, 200_000)
+			got200k := nowOf(p200k).CompactIdleAt
 			if got200k != tt.at2 {
 				t.Fatalf("idle threshold after 200K report: %d, want %d", got200k, tt.at2)
 			}
@@ -195,11 +193,11 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 		return out.SessionID
 	}
 
-	readStartSettingsEnv := func(t *testing.T, p *assistantProc) map[string]any {
+	readStartSettingsEnv := func(t *testing.T, p *nodeassistant.Process) map[string]any {
 		t.Helper()
-		s, err := readLauncherSettings(settingsArg(p.cmd.Args), p.cwd, os.Getenv("HOME"))
+		s, err := readLauncherSettings(settingsArg(nowOf(p).Cmd.Args), p.StartedWith().Cwd, os.Getenv("HOME"))
 		if err != nil {
-			t.Fatalf("read start settings: %v (args=%q)", err, p.cmd.Args)
+			t.Fatalf("read start settings: %v (args=%q)", err, nowOf(p).Cmd.Args)
 		}
 		env, _ := s["env"].(map[string]any)
 		return env
@@ -218,7 +216,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	if leadProc == nil {
 		t.Fatal("leader conversation did not start")
 	}
-	if gotAuto, gotMax := envValue(leadProc.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), envValue(leadProc.cmd.Env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"); gotAuto != "400000" || gotMax != "" {
+	if gotAuto, gotMax := envValue(nowOf(leadProc).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), envValue(nowOf(leadProc).Cmd.Env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"); gotAuto != "400000" || gotMax != "" {
 		t.Fatalf("leader process env: AUTO=%q MAX=%q, want 400000 and empty", gotAuto, gotMax)
 	}
 	leadSettingsEnv := readStartSettingsEnv(t, leadProc)
@@ -228,9 +226,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	if _, hasMax := leadSettingsEnv["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]; hasMax {
 		t.Fatalf("leader --settings env unexpectedly set MAX: %v", leadSettingsEnv)
 	}
-	leadProc.mu.Lock()
-	leadIdle, leadDeclared, leadCompactable := leadProc.compactIdleAt, leadProc.declaredWindow, leadProc.idleCompactable()
-	leadProc.mu.Unlock()
+	leadIdle, leadDeclared, leadCompactable := nowOf(leadProc).CompactIdleAt, leadProc.StartedWith().DeclaredWindow, leadProc.IdleCompactable()
 	if leadDeclared != 400_000 || leadIdle != 300_000 || !leadCompactable {
 		t.Fatalf("leader after 1M turn (310k tokens): declared=%d idle=%d compactable=%v, want 400000 300000 true", leadDeclared, leadIdle, leadCompactable)
 	}
@@ -255,11 +251,9 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	if afterLead == leadProc {
 		t.Fatal("session.send without main_compact_window did not restart on launcher window")
 	}
-	afterLead.mu.Lock()
-	afterIdle := afterLead.compactIdleAt
-	afterLead.mu.Unlock()
-	if envValue(afterLead.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "" || afterIdle != 750_000 {
-		t.Fatalf("after removing window: AUTO=%q idle=%d, want empty and 750000", envValue(afterLead.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), afterIdle)
+	afterIdle := nowOf(afterLead).CompactIdleAt
+	if envValue(nowOf(afterLead).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "" || afterIdle != 750_000 {
+		t.Fatalf("after removing window: AUTO=%q idle=%d, want empty and 750000", envValue(nowOf(afterLead).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), afterIdle)
 	}
 	if st, _ := f.n.state.get(leadID); st.MainCompactWindow != 0 {
 		t.Fatalf("state MainCompactWindow = %d after removing window, want 0", st.MainCompactWindow)
@@ -279,9 +273,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	if mainSettingsEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] != "400000" {
 		t.Fatalf("main on 1M PATH launcher --settings AUTO=%v, want 400000", mainSettingsEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
 	}
-	mainProc.mu.Lock()
-	mainIdle, mainDeclared := mainProc.compactIdleAt, mainProc.declaredWindow
-	mainProc.mu.Unlock()
+	mainIdle, mainDeclared := nowOf(mainProc).CompactIdleAt, mainProc.StartedWith().DeclaredWindow
 	if mainDeclared != 400_000 || mainIdle != 300_000 {
 		t.Fatalf("main on 1M PATH launcher: declared=%d idle=%d, want 400000 300000", mainDeclared, mainIdle)
 	}
@@ -296,12 +288,10 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	f.idle(t, ordID)
 	ordProc := f.proc(ordID)
 	ordSettingsEnv := readStartSettingsEnv(t, ordProc)
-	if _, hasAuto := ordSettingsEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]; hasAuto || envValue(ordProc.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "" {
-		t.Fatalf("ordinary conversation got AUTO written: settings=%v env=%q", ordSettingsEnv, envValue(ordProc.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"))
+	if _, hasAuto := ordSettingsEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]; hasAuto || envValue(nowOf(ordProc).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "" {
+		t.Fatalf("ordinary conversation got AUTO written: settings=%v env=%q", ordSettingsEnv, envValue(nowOf(ordProc).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"))
 	}
-	ordProc.mu.Lock()
-	ordIdle := ordProc.compactIdleAt
-	ordProc.mu.Unlock()
+	ordIdle := nowOf(ordProc).CompactIdleAt
 	if ordIdle != 750_000 {
 		t.Fatalf("ordinary conversation on 1M model idle=%d, want 750000", ordIdle)
 	}
@@ -317,16 +307,16 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 		t.Fatalf("assistant.warm: %v", err)
 	}
 	f.n.mu.Lock()
-	spare := f.n.spare
+	spare := f.n.processes.Spare()
 	f.n.mu.Unlock()
-	if spare == nil || !spare.model.IsMain || spare.model.MainCompactWindow != 400_000 {
+	if spare == nil || !nowOf(spare).Model.IsMain || nowOf(spare).Model.MainCompactWindow != 400_000 {
 		t.Fatalf("warm spare on PATH launcher = %+v, want IsMain=true MainCompactWindow=400000", spare)
 	}
-	start := modelExecution{IsMain: true, MainCompactWindow: f.n.mainWindowOn("customcc", 400_000), ConfigDir: spare.model.ConfigDir}
+	start := modelExecution{IsMain: true, MainCompactWindow: f.n.mainWindowOn("customcc", 400_000), ConfigDir: nowOf(spare).Model.ConfigDir}
 	if f.n.adoptSpare(warmCwd, "customcc", start) != spare {
 		t.Fatal("main conversation start did not adopt warm spare on PATH launcher")
 	}
-	spare.stop()
+	spare.Stop()
 
 	// Cold compaction on PATH launcher refreshes MainCompactWindow from assistant.model.
 	f.fh.mu.Lock()
@@ -344,7 +334,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	if coldProc == nil {
 		t.Fatal("cold compaction on PATH launcher did not start process")
 	}
-	if got := envValue(coldProc.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"); got != strconv.Itoa(400_000) || coldProc.declaredWindow != 400_000 {
-		t.Fatalf("cold compaction on PATH launcher: AUTO=%q declared=%d, want 400000", got, coldProc.declaredWindow)
+	if got := envValue(nowOf(coldProc).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"); got != strconv.Itoa(400_000) || coldProc.StartedWith().DeclaredWindow != 400_000 {
+		t.Fatalf("cold compaction on PATH launcher: AUTO=%q declared=%d, want 400000", got, coldProc.StartedWith().DeclaredWindow)
 	}
 }

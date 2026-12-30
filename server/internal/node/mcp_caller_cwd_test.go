@@ -7,19 +7,21 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 func TestMCPCallerCwdFromProcessRecord(t *testing.T) {
 	n, _ := testNode(t)
-	n.processes.Register("health", "", &assistantProc{id: "health", cwd: "/home/u/.persona/health", cmd: &exec.Cmd{Process: &os.Process{Pid: 100}}})
-	n.processes.Register("nested", "", &assistantProc{id: "nested", cwd: "/home/u/project", cmd: &exec.Cmd{Process: &os.Process{Pid: 200}}})
-	n.processes.Register("unstarted", "", &assistantProc{id: "unstarted", cwd: "/home/u/.persona/health"})
-	exited := make(chan struct{})
-	close(exited)
-	n.processes.Register("exited", "", &assistantProc{id: "exited", cwd: "/home/u/.persona/health", cmd: &exec.Cmd{Process: &os.Process{Pid: 400}}, exited: exited})
+	n.processes.Register("health", "", testProc(agentexec.ProcessStart{ID: "health", Cwd: "/home/u/.persona/health", Cmd: &exec.Cmd{Process: &os.Process{Pid: 100}}}))
+	n.processes.Register("nested", "", testProc(agentexec.ProcessStart{ID: "nested", Cwd: "/home/u/project", Cmd: &exec.Cmd{Process: &os.Process{Pid: 200}}}))
+	n.processes.Register("unstarted", "", testProc(agentexec.ProcessStart{ID: "unstarted", Cwd: "/home/u/.persona/health"}))
+	n.processes.Register("exited", "", testProc(agentexec.ProcessStart{ID: "exited", Cwd: "/home/u/.persona/health", Cmd: &exec.Cmd{Process: &os.Process{Pid: 400}}}, alreadyEnded))
 
-	n.processes.Register("", "proc-key", &assistantProc{cx: &codexConn{key: "proc-key"}, cwd: "/home/u/.persona/health", cmd: &exec.Cmd{Process: &os.Process{Pid: 500}}})
-	n.spare = &assistantProc{id: "spare", cwd: "/home/u/.persona/assistant", cmd: &exec.Cmd{Process: &os.Process{Pid: 600}}}
+	n.processes.Register("", "proc-key", testProc(agentexec.ProcessStart{Cwd: "/home/u/.persona/health", Cmd: &exec.Cmd{Process: &os.Process{Pid: 500}}}, func(p *nodeassistant.Process) {
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-key"}, nil, nil, nil)
+	}))
+	n.processes.KeepSpare(testProc(agentexec.ProcessStart{ID: "spare", Cwd: "/home/u/.persona/assistant", Cmd: &exec.Cmd{Process: &os.Process{Pid: 600}}}))
 	for _, tc := range []struct {
 		name, session, want string
 		pids                []int
@@ -104,7 +106,7 @@ func TestMCPCallerCwdRelayIgnoresRequestClaims(t *testing.T) {
 	for _, owned := range []bool{false, true} {
 		if owned {
 			n.mu.Lock()
-			n.processes.Register("health", "", &assistantProc{id: "health", cwd: cwd, cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}})
+			n.processes.Register("health", "", testProc(agentexec.ProcessStart{ID: "health", Cwd: cwd, Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}))
 			n.mu.Unlock()
 		}
 		for _, req := range []map[string]any{mcpTools(true, "health"), mcpCall(true, "health")} {

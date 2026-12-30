@@ -81,7 +81,7 @@ func TestAssistantProfileFollowsSymlinkedProjects(t *testing.T) {
 				t.Fatalf("resume refused: %v", err)
 			}
 			p := f.proc(id)
-			if got := envValue(p.cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile {
+			if got := envValue(nowOf(p).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile {
 				t.Fatalf("process profile %q, want %q", got, profile)
 			}
 			if st, _ := n.state.get(id); st.ConfigDir != profile {

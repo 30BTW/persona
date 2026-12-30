@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 )
 
-// writeIfChanged writes b to path atomically (0600) unless it already holds b.
+// WriteIfChanged writes b to path atomically (0600) unless it already holds b.
 // It mirrors the node root helper so moved assistant modules keep identical
 // write semantics without importing the root package.
 func WriteIfChanged(path string, b []byte) error {

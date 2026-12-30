@@ -80,10 +80,10 @@ type W122SegmentRetireDeps interface {
 	W122SegmentHasInteraction(id string) bool
 	W122InputIdle(id string) bool
 	W122ActiveCompaction(id string) bool
-	W122ProcessSession(id string) any
-	W122RefreshCodexTasks(ctx context.Context, process any)
+	W122ProcessSession(id string) *Process
+	W122RefreshCodexTasks(ctx context.Context, process *Process)
 	W122RuntimeState(id string) W122SegmentRuntimeState
-	W122MarkRetired(ctx context.Context, id string, epoch int64, process any) error
+	W122MarkRetired(ctx context.Context, id string, epoch int64, process *Process) error
 	W122CancelRecovery(id string)
 	W122SendHeld(ctx context.Context, id string)
 	W122SegmentClearRetired(ctx context.Context, id string, epoch int64) error
@@ -126,9 +126,9 @@ func W122SegmentRetire(d W122SegmentRetireDeps, ctx context.Context, id string, 
 	process := d.W122ProcessSession(id)
 	if process != nil {
 		d.W122RefreshCodexTasks(ctx, process)
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if runtime := d.W122RuntimeState(id); runtime.Present() {
 		row := runtime.Row()

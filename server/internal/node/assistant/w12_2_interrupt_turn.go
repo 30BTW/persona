@@ -88,81 +88,42 @@ func (s W122InterruptSettled) MarshalJSON() ([]byte, error) {
 	}{Settled: s.settled, Status: s.status})
 }
 
-// W122InterruptProc is the process projection the turn decision reads. The
-// caller owns p.mu: Lock/Unlock bracket the locked field readers.
-type W122InterruptProc interface {
-	Lock()
-	Unlock()
-	ID() string
-	Attributable() bool
-	WorkingLocked() bool
-	Agent() string
-	Compacting() bool
-	Manual() bool
-	Busy() bool
-	WrittenHeld() bool
-	Codex() W122InterruptCodex
-}
-
-// W122InterruptCodex is the native Codex connection projection. Field
-// readers ending in Locked require the caller to hold c.mu.
-type W122InterruptCodex interface {
-	Raw() any
-	Lock()
-	Unlock()
-	ThreadIDLocked() string
-	ClosedLocked() bool
-	TurnIDLocked() string
-	AsksLocked() int
-	ThreadID() string
-	ProcLive() error
-	BackgroundTaskCount(ctx context.Context) (int, error)
-	ReadThread(ctx context.Context, threadID string) (W122InterruptThreadRead, error)
-	InterruptTurn(ctx context.Context, threadID, turnID string) error
-}
-
 // W122InterruptDeps lists the node operations the turn and interrupt flows use.
 type W122InterruptDeps interface {
 	W122SegmentRetireDeps
-	W122InterruptProcess(id string) (W122InterruptProc, bool)
+	W122InterruptProcess(id string) (*Process, bool)
 	W122InterruptRuntimeSessionID(id string) bool
 	W122InterruptAgyOpenHeld(id string) bool
 	W122InterruptRefusalError(ctx context.Context, state W122InterruptTurnState, code W122InterruptRefusal) error
 }
 
-// w122InterruptSame reports whether two connection handles name the same
-// native connection (the root compares *codexConn identity).
-func w122InterruptSame(a, b W122InterruptCodex) bool {
-	return a != nil && b != nil && a.Raw() == b.Raw()
-}
-
 // W122SegmentTurn computes the interruptibility state for one conversation.
-func W122SegmentTurn(d W122InterruptDeps, id string) (W122InterruptCodex, W122InterruptTurnState) {
+func W122SegmentTurn(d W122InterruptDeps, id string) (*CodexConn, W122InterruptTurnState) {
 	state := NewW122InterruptTurnState(proto.StatusUnknown, "", nil, W122InterruptTurnUnverified())
-	var conn W122InterruptCodex
+	var conn *CodexConn
 	p, recovering := d.W122InterruptProcess(id)
 	switch {
 	case p != nil && p.Attributable():
-		p.Lock()
+		p.mu.Lock()
 		status := proto.StatusIdle
-		if p.WorkingLocked() || recovering {
+		if p.workingLocked() || recovering {
 			status = proto.StatusWorking
 		}
 		// The refusal starts unverified and the Codex switch replaces it only on a matched case; an unmatched
 		// working Codex turn therefore fails closed as unverified.
 		reason := W122InterruptTurnUnverified()
-		if p.Agent() == "codex" {
-			if c := p.Codex(); c != nil {
-				c.Lock()
-				if p.ID() == id && c.ThreadIDLocked() != "" && !c.ClosedLocked() {
+		if p.StartedWith().Agent == "codex" {
+			if c := p.cx; c != nil {
+				c.mu.Lock()
+				if p.ID() == id && c.threadID != "" && !c.closed {
 					conn = c
-					turnID := c.TurnIDLocked()
+					turnID := c.turnID
 					switch {
-					case c.AsksLocked() > 0:
+					case len(c.asks) > 0:
 						status, reason = proto.StatusBlocked, W122InterruptInteraction()
-					case p.Compacting() || p.Manual() || recovering || p.WrittenHeld():
+					case p.compacting || p.manual || recovering || p.writesHeldLocked():
 						reason = W122InterruptBusy()
-					case turnID != "" && p.Busy():
+					case turnID != "" && p.busy:
 						reason = W122InterruptNoRefusal()
 					case status == proto.StatusIdle:
 						reason = W122InterruptNoRefusal()
@@ -171,14 +132,14 @@ func W122SegmentTurn(d W122InterruptDeps, id string) (W122InterruptCodex, W122In
 				} else {
 					state = NewW122InterruptTurnState(status, "", nil, reason)
 				}
-				c.Unlock()
+				c.mu.Unlock()
 			} else {
-				state = w122InterruptNonCodexState(status, p.Compacting(), p.Manual(), p.WrittenHeld())
+				state = w122InterruptNonCodexState(status, p.compacting, p.manual, p.writesHeldLocked())
 			}
 		} else {
-			state = w122InterruptNonCodexState(status, p.Compacting(), p.Manual(), p.WrittenHeld())
+			state = w122InterruptNonCodexState(status, p.compacting, p.manual, p.writesHeldLocked())
 		}
-		p.Unlock()
+		p.mu.Unlock()
 		if state.Status() != proto.StatusBlocked && !state.Reason().Refused() && !d.W122InputIdle(id) {
 			state = NewW122InterruptTurnState(state.Status(), state.TurnID(), state.ExpiresAt(), W122InterruptBusy())
 		}
@@ -256,8 +217,9 @@ type w122InterruptRequest struct {
 	Epoch          int64     `json:"segment_epoch"`
 }
 
-// W122SegmentInterrupt performs the assistant.segment.turn/interrupt RPC.
-func W122SegmentInterrupt(d W122InterruptDeps, ctx context.Context, method string, raw json.RawMessage) (any, error) {
+// W122SegmentInterrupt performs the assistant.segment.turn/interrupt RPC. live refuses a running
+// process whose directory is not verified as its conversation's.
+func W122SegmentInterrupt(d W122InterruptDeps, ctx context.Context, method string, raw json.RawMessage, live func(Ref) error) (any, error) {
 	var req w122InterruptRequest
 	if json.Unmarshal(raw, &req) != nil || req.SessionID == "" {
 		return nil, errors.New("a segment session ID is required")
@@ -291,7 +253,7 @@ func W122SegmentInterrupt(d W122InterruptDeps, ctx context.Context, method strin
 		return nil, d.W122SegmentRefusal("conversation_retired",
 			i18n.T(i18n.From(ctx), "rpc-errors.conversation_retired"))
 	}
-	validate := func(state W122InterruptTurnState, conn W122InterruptCodex) error {
+	validate := func(state W122InterruptTurnState, conn *CodexConn) error {
 		now := time.Now()
 		switch {
 		case !now.Before(req.ExpiresAt) || req.ExpiresAt.After(now.Add(W122InterruptConfirmationTTL)):
@@ -311,16 +273,16 @@ func W122SegmentInterrupt(d W122InterruptDeps, ctx context.Context, method strin
 	if err := validate(state, conn); err != nil {
 		return nil, err
 	}
-	if err := conn.ProcLive(); err != nil {
+	if err := live(RefTo(conn.p)); err != nil {
 		return nil, err
 	}
-	if count, err := conn.BackgroundTaskCount(ctx); err != nil || count > 0 {
+	if tasks, err := conn.ReadBackgroundTasks(ctx); err != nil || len(tasks) > 0 {
 		_, current := W122SegmentTurn(d, id)
 		return nil, d.W122InterruptRefusalError(ctx, current, W122InterruptBackground())
 	}
 	// Read status without fetching turns or history. The local tracker also covers calls routed via the hub.
-	rawThreadID := conn.ThreadID()
-	read, err := conn.ReadThread(ctx, rawThreadID)
+	rawThreadID, _ := conn.Thread()
+	read, err := conn.readThread(ctx, rawThreadID)
 	if err != nil || read.ID() != rawThreadID || read.StatusType() == "" {
 		_, current := W122SegmentTurn(d, id)
 		return nil, d.W122InterruptRefusalError(ctx, current, W122InterruptTurnUnverified())
@@ -332,13 +294,13 @@ func W122SegmentInterrupt(d W122InterruptDeps, ctx context.Context, method strin
 	if err := validate(current, latest); err != nil {
 		return nil, err
 	}
-	if !w122InterruptSame(latest, conn) || read.SessionStatus() != proto.StatusWorking {
+	if latest != conn || read.SessionStatus() != proto.StatusWorking {
 		return nil, d.W122InterruptRefusalError(ctx, current, W122InterruptTurnChanged())
 	}
-	if err := conn.ProcLive(); err != nil {
+	if err := live(RefTo(conn.p)); err != nil {
 		return nil, err
 	}
-	if err := conn.InterruptTurn(ctx, rawThreadID, req.ExpectedTurnID); err != nil {
+	if err := conn.interruptTurn(ctx, rawThreadID, req.ExpectedTurnID); err != nil {
 		_, current := W122SegmentTurn(d, id)
 		return nil, d.W122InterruptRefusalError(ctx, current, W122InterruptUnknown())
 	}
@@ -346,17 +308,17 @@ func W122SegmentInterrupt(d W122InterruptDeps, ctx context.Context, method strin
 }
 
 // W122WaitSegmentInterrupt polls until the native turn settles.
-func W122WaitSegmentInterrupt(d W122InterruptDeps, ctx context.Context, id string, conn W122InterruptCodex, turnID string) (any, error) {
+func W122WaitSegmentInterrupt(d W122InterruptDeps, ctx context.Context, id string, conn *CodexConn, turnID string) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, W122InterruptWaitTimeout)
 	defer cancel()
 	tick := time.NewTicker(w122InterruptTick)
 	defer tick.Stop()
 	for {
 		latest, current := W122SegmentTurn(d, id)
-		if w122InterruptSame(latest, conn) && current.TurnID() == "" && current.Status() == proto.StatusIdle {
+		if latest == conn && current.TurnID() == "" && current.Status() == proto.StatusIdle {
 			return NewW122InterruptSettled(current.Status()), nil
 		}
-		if !w122InterruptSame(latest, conn) || current.TurnID() != "" && current.TurnID() != turnID {
+		if latest != conn || current.TurnID() != "" && current.TurnID() != turnID {
 			return nil, d.W122InterruptRefusalError(ctx, current, W122InterruptUnknown())
 		}
 		select {

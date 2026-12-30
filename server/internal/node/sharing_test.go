@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -99,7 +100,7 @@ func TestShareProjectionRefusesAssistantSessions(t *testing.T) {
 			assistantStateSID: statePath,
 		},
 	}
-	n.processes.Register(assistantProcSID, "", &assistantProc{})
+	n.processes.Register(assistantProcSID, "", testProc(agentexec.ProcessStart{}))
 	n.state.put(assistantStateSID, sessionState{RuntimeAssistant: true, Cwd: filepath.Join(home, ".persona", "assistant")})
 
 	project := func(sid string) devicewire.ShareProjection {

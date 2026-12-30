@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -268,7 +269,7 @@ func (n *Node) startAsync(id, cwd, launcher, prompt, workspaceID, mode, effort, 
 // startAsyncIn is startAsync in host kind ("" : the default host, withStartHost).
 func (n *Node) startAsyncIn(kind, id, cwd, launcher, prompt, workspaceID, mode, effort, tabName string, options ...modelExecution) (*proto.Session, error) {
 	if proto.IsExternalLauncher(launcher) {
-		return nil, externalRefusal(context.Background(), "adapter_purpose_unsupported")
+		return nil, nodeassistant.ExternalRefusal(context.Background(), "adapter_purpose_unsupported")
 	}
 	execution := executionOption(options)
 	if err := execution.check(launcher); err != nil {

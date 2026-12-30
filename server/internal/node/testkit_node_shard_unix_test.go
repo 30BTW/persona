@@ -8,15 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/osproc"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // --- W10-1e3 assistant cluster shared helpers (Refs #33387) ---
@@ -24,54 +22,35 @@ import (
 
 // connectionEndProcs starts, as a node without a resident keeper runs them, a conversation that ignores SIGTERM, one
 // that ends on it, and a warm spare.
-func connectionEndProcs(t *testing.T, n *Node) (stubborn, polite, spare *assistantProc) {
+func connectionEndProcs(t *testing.T, n *Node) (stubborn, polite, spare *nodeassistant.Process) {
 	t.Helper()
 	k := newAssistantKeeper() // keptShell's bookkeeping only: n has no keeper
 	stubborn = keptShell(t, k, "11111111-2222-3333-4444-000000000031", `trap '' TERM; echo ready; exec sleep 60`)
 	polite = keptShell(t, k, "11111111-2222-3333-4444-000000000032", `echo ready; exec cat`)
 	spare = keptShell(t, k, "11111111-2222-3333-4444-000000000033", `echo ready; exec cat`)
 	n.mu.Lock()
-	n.processes.Register(stubborn.id, "", stubborn)
-	n.processes.Register(polite.id, "", polite)
-	n.spare = spare
+	n.processes.Register(stubborn.ID(), "", stubborn)
+	n.processes.Register(polite.ID(), "", polite)
+	n.processes.KeepSpare(spare)
 	n.mu.Unlock()
 	return stubborn, polite, spare
 }
 
 // allExited fails unless every process in procs has exited.
-func allExited(t *testing.T, what string, procs ...*assistantProc) {
+func allExited(t *testing.T, what string, procs ...*nodeassistant.Process) {
 	t.Helper()
 	for _, p := range procs {
 		select {
-		case <-p.exited:
+		case <-p.Exited():
 		default:
-			t.Errorf("%s: %s still running", what, p.id)
+			t.Errorf("%s: %s still running", what, p.ID())
 		}
 	}
-}
-
-func resultText(r proto.ToolResult) string {
-	if len(r.Content) == 0 {
-		return ""
-	}
-	return r.Content[0].Text
-}
-
-// killPidFileAtCleanup kills the pid the script writes to pidFile when the test ends, even one that failed before
-// reading it.
-func killPidFileAtCleanup(t *testing.T, pidFile string) {
-	t.Cleanup(func() {
-		if b, err := os.ReadFile(pidFile); err == nil {
-			if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
-	})
 }
 
 // keptShell starts script under /bin/sh as a kept conversation's process, leading its own process group as
 // spawnClaude's does, and returns once the script has printed its first line (whatever it set up is in place).
-func keptShell(t *testing.T, k *assistantKeeper, id, script string) *assistantProc {
+func keptShell(t *testing.T, k *assistantKeeper, id, script string) *nodeassistant.Process {
 	t.Helper()
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.SysProcAttr = osproc.GroupAttr()
@@ -91,14 +70,15 @@ func keptShell(t *testing.T, k *assistantKeeper, id, script string) *assistantPr
 		_ = cmd.Wait()
 		t.Fatalf("%s did not start: %v", id, err)
 	}
-	p := &assistantProc{id: id, agent: "claude", cmd: cmd, stdin: stdin, exited: make(chan struct{}), born: time.Now()}
-	go func() { _ = cmd.Wait(); close(p.exited) }()
+	p := testProc(agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude", Cmd: cmd, Stdin: stdin, Born: time.Now()})
+	exitWatched(p)
+	go func() { _ = cmd.Wait(); exits(p) }()
 	t.Cleanup(func() {
-		if p.alive() {
+		if p.Alive() {
 			_ = osproc.StopGroup(cmd.Process.Pid, true)
 		}
 		select {
-		case <-p.exited:
+		case <-p.Exited():
 		case <-time.After(10 * time.Second):
 			t.Errorf("%s still running after SIGKILL", id)
 		}

@@ -4,7 +4,7 @@
 # agentexec package and the driver interface, never through a name comparison in the root.
 agy 279
 claude 230
-codex 214
+codex 213
 cursor 48
 kiro 2
 omp 15

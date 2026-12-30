@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -49,7 +50,7 @@ func TestFakeCodexLockingAppServer(t *testing.T) {
 	stopping := make(chan os.Signal, 1)
 	signal.Notify(stopping, syscall.SIGTERM)
 	defer signal.Stop(stopping)
-	serveFakeCodexAppServer(t, func() *codexError {
+	serveFakeCodexAppServer(t, func() *nodekit.CodexError {
 		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			return nil
@@ -63,7 +64,7 @@ func TestFakeCodexLockingAppServer(t *testing.T) {
 		}
 		_, _ = attempts.WriteString("conflict\n")
 		_ = attempts.Close()
-		return &codexError{Code: -32600, Message: "thread already has an active writer"}
+		return &nodekit.CodexError{Code: -32600, Message: "thread already has an active writer"}
 	})
 	if hold := os.Getenv("PERSONA_FAKE_CODEX_HOLD_EXIT"); hold != "" {
 		// The runner closes stdin before signaling. Keep the writer after EOF until told to exit.
@@ -89,7 +90,7 @@ func TestPreparedCodexSessionSendReusesWriter(t *testing.T) {
 	n.mu.Lock()
 	prepared := n.processes.Session(id)
 	n.mu.Unlock()
-	if prepared == nil || !prepared.alive() {
+	if prepared == nil || !prepared.Alive() {
 		t.Fatal("preparation did not leave a live writer")
 	}
 	_, err := nodeCall(t, n, "session.send", map[string]any{
@@ -104,7 +105,7 @@ func TestPreparedCodexSessionSendReusesWriter(t *testing.T) {
 	n.mu.Lock()
 	current := n.processes.Session(id)
 	n.mu.Unlock()
-	if current != prepared || !prepared.alive() {
+	if current != prepared || !prepared.Alive() {
 		t.Fatal("the first input replaced the prepared writer")
 	}
 	if _, err := os.Stat(filepath.Join(trace, "thread-resume")); !os.IsNotExist(err) {
@@ -132,9 +133,7 @@ func TestCodexAssistantRestartWaitsForWriter(t *testing.T) {
 	old := n.processes.Session(id)
 	n.mu.Unlock()
 	waitFor(t, "Codex first turn to finish", func() bool {
-		old.mu.Lock()
-		defer old.mu.Unlock()
-		return !old.workingLocked()
+		return !old.Working()
 	})
 	if err := os.Remove(filepath.Join(trace, "initialize")); err != nil {
 		t.Fatal(err)
@@ -173,7 +172,7 @@ func TestCodexAssistantRestartWaitsForWriter(t *testing.T) {
 	n.mu.Lock()
 	next := n.processes.Session(id)
 	n.mu.Unlock()
-	if next == nil || next.runner.conv == old.runner.conv {
+	if next == nil || next.RunnerProc().Conv() == old.RunnerProc().Conv() {
 		t.Fatal("configuration change did not start a new runner with a distinct process name")
 	}
 	if _, err := os.Stat(filepath.Join(trace, "writer.lock.conflicts")); !errors.Is(err, os.ErrNotExist) {
@@ -201,8 +200,10 @@ func testCodexAssistantExternalWriterIsRefused(t *testing.T, method string) {
 	old := n.processes.Session(id)
 	n.mu.Unlock()
 	n.stopAssistant(id)
+	exited := make(chan struct{})
+	go func() { defer close(exited); old.WaitExitDone() }()
 	select {
-	case <-old.exitDone:
+	case <-exited:
 	case <-ctx.Done():
 		t.Fatal("the original app-server did not exit")
 	}
@@ -226,8 +227,8 @@ func testCodexAssistantExternalWriterIsRefused(t *testing.T, method string) {
 	if elapsed >= 5*time.Second {
 		t.Fatalf("external writer refusal took %v", elapsed)
 	}
-	code, data := slotBusyData(t, err)
-	if code != "codex_writer_busy" || data["delivered"] != "none" {
+	code, data := refusalCode(err), refusalData(t, err)
+	if code != "codex_writer_busy" || !strings.Contains(data, `"delivered":"none"`) {
 		t.Fatalf("external writer refusal = %q %v", code, data)
 	}
 	conflicts, err := os.ReadFile(filepath.Join(trace, "writer.lock.conflicts"))

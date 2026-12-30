@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -44,7 +45,7 @@ func (f *goalRPCFixture) respond(method string, p map[string]any) (any, bool) {
 		}
 		f.sets = append(f.sets, params)
 		if f.failSet {
-			return &codexError{Code: -32600, Message: "no goal exists"}, true
+			return &nodekit.CodexError{Code: -32600, Message: "no goal exists"}, true
 		}
 		if status, _ := p["status"].(string); status != "" {
 			f.status = status
@@ -251,8 +252,8 @@ func TestCodexGoalErrorCodeClassifiesTerminalFailures(t *testing.T) {
 	}{
 		{"sentinel", errTerminalFinished, assistantwire.GoalSyncErrorTerminalFinished},
 		{"rpc refusal data", terminalRefusal, assistantwire.GoalSyncErrorTerminalFinished},
-		{"codex thread missing", &codexError{Code: -32600, Message: "thread 01a24183 not found"}, assistantwire.GoalSyncErrorThreadMissing},
-		{"codex no goal", &codexError{Code: -32600, Message: "cannot update goal: no goal exists"}, assistantwire.GoalSyncErrorNoGoal},
+		{"codex thread missing", &nodekit.CodexError{Code: -32600, Message: "thread 01a24183 not found"}, assistantwire.GoalSyncErrorThreadMissing},
+		{"codex no goal", &nodekit.CodexError{Code: -32600, Message: "cannot update goal: no goal exists"}, assistantwire.GoalSyncErrorNoGoal},
 		{"busy writer stays transient", errors.New("another message is being typed"), ""},
 		{"deadline stays transient", context.DeadlineExceeded, ""},
 		{"nil", nil, ""},

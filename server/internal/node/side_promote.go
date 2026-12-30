@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
@@ -44,7 +45,7 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 		n.forgetCacheWarm(id)
 		n.cancelAssistantRecovery(id)
 		if p := n.takeAssistant(id); p != nil {
-			if stopAndWait([]*assistantProc{p}) != 0 {
+			if stopAndWait([]*nodeassistant.Process{p}) != 0 {
 				return nil, refusal("conversation_busy", "The side question process is still stopping", nil)
 			}
 		}

@@ -18,6 +18,8 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -83,7 +85,7 @@ func TestClaudeAssistantRewindByTargetItemIDUsesResumeSessionAt(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := idleRound(n)
-	if before == nil || !before.alive() {
+	if before == nil || !before.Alive() {
 		t.Fatal("expected live idle assistant process before rewind")
 	}
 	f, err := n.file(roundConversation)
@@ -104,10 +106,10 @@ func TestClaudeAssistantRewindByTargetItemIDUsesResumeSessionAt(t *testing.T) {
 	if res["prompt"] != "second question" || res["code_restored"] != false || res["first_message"] != false || res["anchor_uuid"] != "a1" {
 		t.Fatalf("unexpected rewind result: %+v", res)
 	}
-	if roundProc(n) != nil || !before.stopped.Load() {
-		t.Fatalf("expected idle process to be detached and stopped on rewind (proc=%v stopped=%v)", roundProc(n) != nil, before.stopped.Load())
+	if roundProc(n) != nil || !before.Stopped() {
+		t.Fatalf("expected idle process to be detached and stopped on rewind (proc=%v stopped=%v)", roundProc(n) != nil, before.Stopped())
 	}
-	waitFor(t, "idle process to exit on rewind", func() bool { return !before.alive() })
+	waitFor(t, "idle process to exit on rewind", func() bool { return !before.Alive() })
 	// Verify state persisted pending rewind anchor and cut UUID.
 	st, ok := n.state.get(roundConversation)
 	if !ok || st.PendingRewindAnchor != "a1" || st.PendingRewindCutUUID != "u2" || st.PendingRewindReset {
@@ -146,8 +148,8 @@ func TestClaudeAssistantRewindByTargetItemIDUsesResumeSessionAt(t *testing.T) {
 	n.mu.Lock()
 	after := n.processes.Session(roundConversation)
 	n.mu.Unlock()
-	if after == nil || after.round || after.toolSet != "" {
-		t.Fatalf("post-rewind process must be a normal full-tool conversation, got round=%v toolSet=%q", after != nil && after.round, after.toolSet)
+	if after == nil || after.StartedWith().Round || after.StartedWith().ToolSet != "" {
+		t.Fatalf("post-rewind process must be a normal full-tool conversation, got round=%v toolSet=%q", after != nil && after.StartedWith().Round, after.StartedWith().ToolSet)
 	}
 }
 
@@ -223,7 +225,7 @@ func TestClaudeAssistantRewindRejectsBeforeCompactWithHumanMessage(t *testing.T)
 	if code := rewindRPCErrorCode(t, err); code != proto.CodeRewindBeforeCompact {
 		t.Fatalf("expected %s, got %q (%v)", proto.CodeRewindBeforeCompact, code, err)
 	}
-	if !live.alive() {
+	if !live.Alive() {
 		t.Fatal("refused before-compact rewind must not stop the live process")
 	}
 	// Verify localized plain-language reason in en, zh-Hans, and ja.
@@ -377,7 +379,7 @@ func TestClaudeAssistantRewindBusyQueuedMismatchSupervisionAndVersion(t *testing
 	}
 
 	// Busy process is rejected with rewind_busy.
-	busyProc := &assistantProc{id: roundConversation, agent: "claude", claudeVersion: "2.1.322", busy: true, exited: make(chan struct{}), born: time.Now()}
+	busyProc := testProcAt(agentexec.ProcessStart{ID: roundConversation, Agent: "claude", Stdin: &stdinBuf{}, Born: time.Now()}, agentexec.ProcessRun{ClaudeVersion: "2.1.322", Busy: true}, modelExecution{})
 	n.mu.Lock()
 	n.processes.Register(roundConversation, "", busyProc)
 	n.mu.Unlock()
@@ -387,10 +389,8 @@ func TestClaudeAssistantRewindBusyQueuedMismatchSupervisionAndVersion(t *testing
 	}
 
 	// Queued input on idle process is rejected with rewind_busy.
-	busyProc.mu.Lock()
-	busyProc.busy = false
-	busyProc.written = []assistantInput{{text: "queued follow-up", queued: true, at: time.Now()}}
-	busyProc.mu.Unlock()
+	busyProc.ReleaseTurn()
+	holdsInput(t, busyProc, true, agentexec.ProcessInput{Text: "queued follow-up"})
 	_, err = n.rewind(context.Background(), roundConversation, rewindOpts{TargetItemID: "u2#0", Restore: RestoreConversation})
 	if code := rewindRPCErrorCode(t, err); code != rewindBusy {
 		t.Fatalf("expected %s for queued input, got %q (%v)", rewindBusy, code, err)
@@ -770,18 +770,13 @@ func TestRewindAnyPointIsClaudeOnly(t *testing.T) {
 }
 
 // cancelsEverything is the input of a Claude Code that answers every cancel with yes, and never exits.
-type cancelsEverything struct{ p *assistantProc }
+type cancelsEverything struct{ p *nodeassistant.Process }
 
-func (c cancelsEverything) Close() error { return nil }
-func (c cancelsEverything) Write(b []byte) (int, error) {
-	var r assistantControlResponse
+func (c *cancelsEverything) Close() error { return nil }
+func (c *cancelsEverything) Write(b []byte) (int, error) {
+	var r agentexec.ControlResponse
 	if json.Unmarshal(b, &r) == nil && r.RequestID != "" {
-		c.p.mu.Lock()
-		answer := c.p.controls[r.RequestID]
-		c.p.mu.Unlock()
-		go func() {
-			answer <- assistantControlResponse{RequestID: r.RequestID, Subtype: "success", Response: json.RawMessage(`{"cancelled":true}`)}
-		}()
+		go c.p.ControlResponse(agentexec.ControlResponse{RequestID: agentexec.ControlRequestID(r.RequestID), Subtype: "success", Response: agentexec.ControlPayload(json.RawMessage(`{"cancelled":true}`))})
 	}
 	return len(b), nil
 }
@@ -799,9 +794,11 @@ func TestRewindRefusesWhenTheTurnDoesNotStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, _ := n.state.get(roundConversation)
-	p := &assistantProc{id: roundConversation, agent: "claude", launcher: "claude", cwd: st.Cwd, claudeVersion: "2.1.353", busy: true, lifecycle: true, cmd: cmd,
-		exited: make(chan struct{}), controls: map[string]chan assistantControlResponse{}, written: []assistantInput{{id: "q1", text: "KEPT", queued: true, at: time.Now()}}}
-	p.stdin = cancelsEverything{p}
+	in := &cancelsEverything{}
+	p := testProcAt(agentexec.ProcessStart{ID: roundConversation, Agent: "claude", Launcher: "claude", Cwd: st.Cwd, Cmd: cmd, Stdin: in}, agentexec.ProcessRun{ClaudeVersion: "2.1.353", Busy: true, Lifecycle: true}, modelExecution{})
+	in.p = p
+	exitWatched(p)
+	holdsInput(t, p, true, agentexec.ProcessInput{Text: "KEPT"})
 	n.publishSession(p)
 	_, err := n.rewind(context.Background(), roundConversation, rewindOpts{TargetItemID: "u2#0", Restore: RestoreConversation, Reason: proto.RewindReasonRewind, Stop: true})
 	if re, ok := errors.AsType[*rpc.Error](err); !ok || re.Code != rewindBusy || !strings.Contains(string(re.Data), `"reason":"not_stopped"`) {
@@ -812,6 +809,6 @@ func TestRewindRefusesWhenTheTurnDoesNotStop(t *testing.T) {
 		t.Fatalf("something was rewound or lost: %+v", st)
 	}
 	_ = cmd.Wait()
-	close(p.exited)
+	exits(p)
 	waitFor(t, "the message taken back to go in", func() bool { b, _ := os.ReadFile(input); return strings.Contains(string(b), "KEPT") })
 }

@@ -24,17 +24,17 @@ import (
 // exit the send path already has words for, or starts again, is left to it:
 // of a resume (a conversation that cannot be resumed says why itself), a
 // missing command, a session id still in use.
-func AwaitLocalLauncher(ctx context.Context, d StartProc, answerWait, stopWait time.Duration, resume bool, logger *log.Logger) error {
+func (p *Process) AwaitLocalLauncher(ctx context.Context, answerWait, stopWait time.Duration, resume bool, logger *log.Logger) error {
 	wait, cancel := context.WithTimeout(ctx, answerWait)
-	err := d.ControlInitialize(wait)
+	err := p.Control(wait, map[string]any{"subtype": "initialize"})
 	cancel()
 	var refused *rpc.Error
 	if ctx.Err() == nil && (err == nil || errors.As(err, &refused) && refused.Code == "assistant_control_failed") {
 		return nil // it speaks Claude Code's protocol
 	}
 	if ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
-		_ = StartFailure(d) // waits for the exit and what it printed
-		if resume || MissingCommand(d) || RefusedSessionID(d) || nodekit.MissingFrom(d.Launcher(), d.StderrTail(), false) != "" {
+		_ = p.StartFailure() // waits for the exit and what it printed
+		if resume || p.MissingCommand() || p.RefusedSessionID() || nodekit.MissingFrom(p.start.Launcher, p.stderrLines(), false) != "" {
 			return nil
 		}
 	}
@@ -42,20 +42,20 @@ func AwaitLocalLauncher(ctx context.Context, d StartProc, answerWait, stopWait t
 	// request (or stops the direct child group), so a runner-hosted launcher is
 	// reaped and its slot released instead of leaving an orphaned interactive
 	// child. The external-adapter path below keeps the raw group sweep.
-	d.Stop()
+	p.Stop()
 	select {
-	case <-d.Exited():
+	case <-p.exitCh:
 	case <-time.After(stopWait):
-		logger.Printf("assistant %s: stopping launcher %s's unanswering program took too long", d.ShortID(), d.Launcher())
+		logger.Printf("assistant %s: stopping launcher %s's unanswering program took too long", shortID(p.ID()), p.start.Launcher)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	text := i18n.T(i18n.From(ctx), "node-assistant-start.local_no_answer", i18n.Args{"launcher": d.Launcher()})
-	if lines := d.StderrTail(); len(lines) > 0 {
-		text += " " + d.RedactSecrets(strings.Join(lines, " | "))
+	text := i18n.T(i18n.From(ctx), "node-assistant-start.local_no_answer", i18n.Args{"launcher": p.start.Launcher})
+	if lines := p.stderrLines(); len(lines) > 0 {
+		text += " " + nodekit.RedactSecrets(strings.Join(lines, " | "))
 	}
-	return localLauncherRefusal(d.Launcher(), text)
+	return localLauncherRefusal(p.start.Launcher, text)
 }
 
 // localLauncherRefusal matches the node's refusal envelope: delivered is
@@ -72,27 +72,27 @@ func localLauncherRefusal(launcher, message string) error {
 // is mapped through adapterError; a timeout is reported as adapter_timeout;
 // any other failure uses the start-failure classifier. A successful answer
 // returns nil.
-func ConfirmExternalInitialize(ctx context.Context, d StartProc, controlTimeout, cleanupWait time.Duration, adapterError func(error) error, logger *log.Logger) error {
+func (p *Process) ConfirmExternalInitialize(ctx context.Context, controlTimeout, cleanupWait time.Duration, adapterError func(error) error, logger *log.Logger) error {
 	timeout, cancel := context.WithTimeout(ctx, controlTimeout)
-	err := d.ControlInitialize(timeout)
+	err := p.Control(timeout, map[string]any{"subtype": "initialize"})
 	cancel()
 	if err == nil && ctx.Err() == nil {
 		return nil
 	}
-	d.StopProcessGroup()
+	p.killGroup()
 	// The same waiter owns descendant cleanup and private settings. Bound the
 	// join; an exhausted budget is unknown cleanup evidence, never a reason to
 	// claim the process group is empty.
 	select {
-	case <-d.Exited():
+	case <-p.exitCh:
 	case <-time.After(cleanupWait):
-		logger.Printf("assistant %s: external initialization cleanup budget exhausted", d.ShortID())
+		logger.Printf("assistant %s: external initialization cleanup budget exhausted", shortID(p.ID()))
 	}
 	if ctx.Err() != nil {
 		return adapterError(ctx.Err())
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return d.ExternalRefusal(ctx, "adapter_timeout")
+		return ExternalRefusal(ctx, "adapter_timeout")
 	}
-	return StartFailure(d)
+	return p.StartFailure()
 }

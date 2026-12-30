@@ -201,9 +201,9 @@ func (n *Node) assistantWriteLaunchPolicyCurrent(ctx context.Context, execution 
 }
 func keepLaunch(store interface {
 	Keep(string, proto.AssistantWriteBoundary)
-}, p *assistantProc) {
+}, p *nodeassistant.Process) {
 	if p != nil {
-		nodeassistant.W122BoundaryKeepLaunch(store, p.id, p.agent, p.writeLaunchPolicy)
+		nodeassistant.W122BoundaryKeepLaunch(store, p.ID(), p.StartedWith().Agent, p.StartedWith().WritePolicy)
 	}
 }
 func (n *Node) launchWritePolicy(ctx context.Context, id string, execution modelExecution) proto.AssistantWriteBoundary {
@@ -308,28 +308,17 @@ func (d w122BoundaryDeps) W122BoundaryMain(id string) (string, bool) {
 	st, main := d.n.writeBoundaryMain(id)
 	return st.Cwd, main
 }
-func (d w122BoundaryDeps) W122BoundaryApprovalProc(ctx context.Context) any {
-	c, _ := ctx.Value(codexApprovalOwner{}).(*codexConn)
-	if c != nil && c.p != nil {
-		return c.p
-	}
-	return nil
-}
-func (d w122BoundaryDeps) W122BoundaryProcess(session string) any {
-	d.n.mu.Lock()
-	defer d.n.mu.Unlock()
-	p := d.n.processes.Session(session)
-	if p == nil {
+func (d w122BoundaryDeps) W122BoundaryApprovalProc(ctx context.Context) *nodeassistant.Process {
+	c, _ := ctx.Value(codexApprovalOwner{}).(*nodeassistant.CodexConn)
+	if c == nil {
 		return nil
 	}
-	return p
+	return c.Process()
 }
-func (d w122BoundaryDeps) W122BoundaryProcInfo(process any) (proto.AssistantWriteBoundary, string) {
-	p, ok := process.(*assistantProc)
-	if !ok || p == nil {
-		return proto.AssistantWriteBoundary{}, ""
-	}
-	return p.writeLaunchPolicy, p.cwd
+func (d w122BoundaryDeps) W122BoundaryProcess(session string) *nodeassistant.Process {
+	d.n.mu.Lock()
+	defer d.n.mu.Unlock()
+	return d.n.processes.Session(session)
 }
 func (d w122BoundaryDeps) W122BoundaryRuntimeConfinement(session string) string {
 	h := d.n.runtimes.ownerOf(session)

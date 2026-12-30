@@ -58,7 +58,7 @@ func TestAssistantInterruptStopsTheProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	case <-time.After(10 * time.Second):
 		t.Fatal("claude is still running")
 	}

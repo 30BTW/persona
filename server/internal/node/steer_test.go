@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -290,10 +291,9 @@ func TestSteerAssistantCodex(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := codexTestNode(t)
-			p, c, f := newFakeCodex(t, n, t.TempDir())
-			p.id, c.threadID, c.turnID = testThread, testThread, "active"
+			_, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread, Turn: "active"}, func(s *procNow) { s.ID = testThread })
 			if tc.approval {
-				c.asks["approval"] = func() {}
+				pendingAsk(c, "approval")
 			}
 			f.mu.Lock()
 			f.results["thread/queue/add"] = map[string]any{"queuedSubmission": map[string]string{"id": "held"}}
@@ -305,7 +305,7 @@ func TestSteerAssistantCodex(t *testing.T) {
 			if choice, ok := tc.choice.(bool); ok {
 				ctx = withRuntimeInterject(ctx, choice)
 			}
-			err := c.deliver(ctx, "", "next", nil)
+			err := n.deliverCodex(ctx, c, "", "next", nil)
 			if (err != nil) != tc.rejected || (tc.rejected && !maybeDelivered(err)) {
 				t.Fatalf("delivery error = %v", err)
 			}

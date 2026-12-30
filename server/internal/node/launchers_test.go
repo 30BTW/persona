@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 func fixture(t *testing.T, name string) string {
@@ -177,11 +178,11 @@ func TestProbeOfAnAlias(t *testing.T) {
 // What "View definition" shows for an alias (whence -f prints its text): keys masked, a token starting with "-" too.
 func TestRedactAliasDefinition(t *testing.T) {
 	def := `CLAUDE_CODE_NO_FLICKER=1 ANTHROPIC_BASE_URL=https://gw-b.example.com ANTHROPIC_AUTH_TOKEN=-fakeTokenWithALeadingDash000000000000 claude --dangerously-skip-permissions`
-	got := redactSecrets(def)
+	got := nodekit.RedactSecrets(def)
 	if strings.Contains(got, "fakeToken") || !strings.Contains(got, "https://gw-b.example.com") || !strings.Contains(got, "--dangerously-skip-permissions") {
 		t.Fatalf("redacted: %s", got)
 	}
-	if got := redactSecrets(`ANTHROPIC_AUTH_TOKEN=sk-fake-aaaaaaaaaaaaaaaaaaaa claude`); strings.Contains(got, "aaaaaaaa") {
+	if got := nodekit.RedactSecrets(`ANTHROPIC_AUTH_TOKEN=sk-fake-aaaaaaaaaaaaaaaaaaaa claude`); strings.Contains(got, "aaaaaaaa") {
 		t.Fatalf("redacted: %s", got)
 	}
 }

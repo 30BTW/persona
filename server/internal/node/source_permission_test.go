@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -23,14 +24,10 @@ import (
 
 func TestSourcePermissionUsesLiveProcessAndCurrentMode(t *testing.T) {
 	n := assistantNode(t)
-	p, _ := fakeAssistant(n, sidA, proto.ModeBypass)
-	p.cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
-	p.born = time.Now()
+	p, _ := fakeAssistant(n, sidA, proto.ModeBypass, func(v *procNow) { v.Born = time.Now(); v.Cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}} })
 	args := json.RawMessage(`{"text":"synthetic report"}`)
 	for _, tc := range []struct{ mode, want string }{{"default", peerModePrompting}, {"plan", ""}, {"", ""}, {"unknown", ""}, {proto.ModeBypass, peerModeBypass}} {
-		p.mu.Lock()
-		p.mode = tc.mode
-		p.mu.Unlock()
+		p.ModeAcknowledged(tc.mode)
 		proof := n.sourcePermissionIn([]int{os.Getpid()}, sidA, "agent_send", args)
 		if proof.Class != tc.want || proof.Matches(sidA, "agent_send", args) != (tc.want != "") {
 			t.Fatalf("%s: %+v", tc.mode, proof)
@@ -39,18 +36,16 @@ func TestSourcePermissionUsesLiveProcessAndCurrentMode(t *testing.T) {
 	if n.sourcePermissionIn([]int{-1}, sidA, "agent_send", args).Valid() || n.sourcePermissionIn([]int{os.Getpid()}, sidB, "agent_send", args).Valid() {
 		t.Fatal("caller claimed another process/session")
 	}
-	child, _ := fakeAssistant(n, sidB, "default")
-	child.cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid() + 1}}
-	child.born = time.Now()
+	fakeAssistant(n, sidB, "default", func(v *procNow) { v.Born = time.Now(); v.Cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid() + 1}} })
 	if n.sourcePermissionIn([]int{os.Getpid() + 1, os.Getpid()}, sidA, "agent_send", args).Valid() {
 		t.Fatal("nested Agent impersonated its bypass parent")
 	}
-	p.settingsMu.Lock()
+	release := p.HoldSettings()
 	if n.sourcePermissionIn([]int{os.Getpid()}, sidA, "agent_send", args).Valid() {
 		t.Error("mode switch in flight was attested")
 	}
-	p.settingsMu.Unlock()
-	close(p.exited)
+	release()
+	alreadyEnded(p)
 	if n.sourcePermissionIn([]int{os.Getpid()}, sidA, "agent_send", args).Valid() {
 		t.Error("exited process was attested")
 	}
@@ -185,15 +180,13 @@ func TestSourcePermissionDeliveryRequiresInitialManagerNegotiation(t *testing.T)
 	}
 }
 
-func sourceSocket(t *testing.T) (*Node, *assistantProc, *runtimeHub) {
+func sourceSocket(t *testing.T) (*Node, *nodeassistant.Process, *runtimeHub) {
 	t.Helper()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" || sourceGeneration(os.Getpid()) == "" {
 		t.Skip("no verified peer process")
 	}
 	n, hub := runtimeNode(t)
-	p, _ := fakeAssistant(n, sidA, "default")
-	p.cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
-	p.born = time.Now()
+	p, _ := fakeAssistant(n, sidA, "default", func(v *procNow) { v.Born = time.Now(); v.Cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}} })
 	return n, p, hub
 }
 
@@ -234,9 +227,7 @@ func checkSourceSocket(t *testing.T, name string, args json.RawMessage) {
 	ask := mcpRelay(t, n, hub)
 	req := map[string]any{"kind": "mcp.call", "name": name, "session_id": sidA, "args": args, "SOURCE_PERMISSION": map[string]any{"class": "bypass"}, "from_mode": "bypass"}
 	for _, tc := range []struct{ mode, session, want string }{{"default", sidA, peerModePrompting}, {proto.ModeBypass, sidA, peerModeBypass}, {"plan", sidA, ""}, {proto.ModeBypass, sidB, peerModeBypass}} {
-		p.mu.Lock()
-		p.mode = tc.mode
-		p.mu.Unlock()
+		p.ModeAcknowledged(tc.mode)
 		req["session_id"] = tc.session
 		got := ask(req)
 		if tc.session == sidB && name == "agent_send" {
@@ -251,7 +242,7 @@ func checkSourceSocket(t *testing.T, name string, args json.RawMessage) {
 	if n.sourcePermissionIn([]int{os.Getpid()}, sidB, name, args).Valid() {
 		t.Fatalf("%s attested for another session", name)
 	}
-	close(p.exited)
+	alreadyEnded(p)
 	if _, ok := n.localAssistantRoots()[os.Getpid()]; ok || n.sourcePermissionIn([]int{os.Getpid()}, sidA, name, args).Valid() {
 		t.Fatalf("exited process still owns %s", name)
 	}
@@ -523,9 +514,7 @@ func TestSourcePermissionHubProcsMismatchDoesNotPoisonOtherCallers(t *testing.T)
 	}
 	otherMark := sourceGeneration(otherPID)
 	otherStart := strings.TrimPrefix(strings.TrimPrefix(otherMark, "linux:"), "windows:")
-	p, _ := fakeAssistant(n, sidB, proto.ModeBypass)
-	p.cmd = &exec.Cmd{Process: &os.Process{Pid: otherPID}}
-	p.born = time.Now()
+	fakeAssistant(n, sidB, proto.ModeBypass, func(v *procNow) { v.Born = time.Now(); v.Cmd = &exec.Cmd{Process: &os.Process{Pid: otherPID}} })
 	if otherMark != "" {
 		writeClaudeProc(t, home, otherPID, map[string]any{
 			"sessionId": "forked-session-id", "cwd": home, "kind": "interactive", "entrypoint": "cli",

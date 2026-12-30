@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/resident/update"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -351,14 +352,17 @@ func (r *ResidentReload) Prepare(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	var procs []*assistantProc
-	liveAssistants.Range(func(key, _ any) bool {
-		p := key.(*assistantProc)
-		registered := p.registered()
-		if registered && p.handoverCapable() {
+	var procs []*nodeassistant.Process
+	nodeassistant.EachLive(func(p *nodeassistant.Process) bool {
+		registered := registeredAssistant(p)
+		if registered && handoverCapable(p) {
 			return true // handed to the next node process at the exit (assistantKeeper.stopAll)
 		}
-		p.stopOwned(registered)
+		if registered {
+			stopForRestart(p)
+		} else {
+			p.Stop()
+		}
 		procs = append(procs, p)
 		return true
 	})

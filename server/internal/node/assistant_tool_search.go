@@ -37,6 +37,6 @@ func (n *Node) assistantToolSearch(launcher, model string, c assistantCompaction
 }
 
 // toolSearchStale reports whether p runs a launcher and model whose endpoint has refused tool search since start.
-func (n *Node) toolSearchStale(p *assistantProc) bool {
-	return p != nil && nodeassistant.ToolSearchStale(p.agent, p.toolSearch.forceOff, n.toolSearchRefused(p.launcher, p.model.Model, p.endpoint))
+func (n *Node) toolSearchStale(p *nodeassistant.Process) bool {
+	return p != nil && nodeassistant.ToolSearchStale(p.StartedWith().Agent, p.StartedWith().ToolSearchOff, n.toolSearchRefused(p.StartedWith().Launcher, p.RunningModel(), p.StartedWith().Endpoint))
 }

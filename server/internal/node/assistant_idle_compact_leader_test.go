@@ -18,18 +18,13 @@ import (
 // handle-level note runs before persistence, so the in-assistantSend note must establish the
 // record after IsLeader is written.
 func TestIdleCompactionLeaderBeforeUnattendedDelivery(t *testing.T) {
-	n, p, sink := idleCompactFixture(t)
+	n, p, sink := idleCompactFixture(t, func(v *procNow) { v.Model.IsMain, v.Model.IsLeader = false, true })
 	// An ongoing lead already has the manager-attested role and an aged idle clock from earlier
 	// deliveries (a brand-new lead cannot satisfy the idle gap on its first message, as with main).
-	p.model.IsMain = false
-	p.model.IsLeader = true
-	// The role change moves IsMain in the fingerprint; recompute so the send reuses the fixture
-	// process instead of restarting it onto a sink the test does not drive.
-	p.fingerprint = n.executionFingerprint(p.launcher, p.model)
-	n.state.update(p.id, func(st *sessionState) bool {
+	n.state.update(p.ID(), func(st *sessionState) bool {
 		st.IsMain, st.IsLeader = false, true
 		a := *st.IdleCompaction
-		a.Policy, a.Tokens, a.Since = idleCompactPolicy, p.context, time.Now().Add(-time.Hour)
+		a.Policy, a.Tokens, a.Since = idleCompactPolicy, nowOf(p).Context, time.Now().Add(-time.Hour)
 		st.IdleCompaction = &a
 		return true
 	})
@@ -38,7 +33,7 @@ func TestIdleCompactionLeaderBeforeUnattendedDelivery(t *testing.T) {
 	defer cancel()
 	call := func() error {
 		params, _ := json.Marshal(map[string]any{
-			"session_id": p.id, "text": "supervision digest", "is_leader": true,
+			"session_id": p.ID(), "text": "supervision digest", "is_leader": true,
 			"idle_compaction": idleCompactPolicy,
 			"message_source":  &proto.MessageSource{Kind: proto.SourceSupervision},
 		})
@@ -64,7 +59,7 @@ func TestIdleCompactionLeaderBeforeUnattendedDelivery(t *testing.T) {
 // leader gate: the role is manager-authoritative (Inbox and ordinary side chats stay out).
 func TestIdleCompactionPolicyAloneDoesNotAdmitSideChat(t *testing.T) {
 	n, p, sink := idleCompactFixture(t)
-	n.state.update(p.id, func(st *sessionState) bool { st.IsMain, st.IsLeader = false, false; return true })
+	n.state.update(p.ID(), func(st *sessionState) bool { st.IsMain, st.IsLeader = false, false; return true })
 	// Direct gate call with a policy but no leader attestation, mirroring the ctx value node.go builds.
 	ctx := context.WithValue(t.Context(), idleCompactionInputKey{}, idleCompactionInput{
 		At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceSupervision},
@@ -96,8 +91,8 @@ func TestLeaderCompactWindowRPC(t *testing.T) {
 	}
 	_ = json.Unmarshal(raw, &out)
 	p := f.proc(out.SessionID)
-	if envValue(p.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || p.compactIdleAt != 300_000 {
-		t.Fatalf("leader start env/idle: env=%v idle=%d", p.cmd.Env, p.compactIdleAt)
+	if envValue(nowOf(p).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || nowOf(p).CompactIdleAt != 300_000 {
+		t.Fatalf("leader start env/idle: env=%v idle=%d", nowOf(p).Cmd.Env, nowOf(p).CompactIdleAt)
 	}
 	st, _ := f.n.state.get(out.SessionID)
 	if st.IsMain || !st.IsLeader || st.MainCompactWindow != 400_000 {

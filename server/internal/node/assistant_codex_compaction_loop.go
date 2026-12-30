@@ -1,35 +1,38 @@
 package node
 
 import (
+	"context"
+	"time"
+
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 )
 
-func (c *codexConn) compactedInTurn(manual bool) {
-	c.mu.Lock()
-	c.loop.NoteCompacted(manual, c.turnID)
-	c.mu.Unlock()
-}
+// ---- a turn whose compactions make no room (#10278) ----
+//
+// When what survives a compaction (instructions, tool declarations, the retained request) is already above the model's
+// compaction limit, Codex compacts before every step, the next request is as large as the last, and the turn never
+// ends: one recorded turn compacted 42 times in 31 minutes, each request after a compaction 166–173k tokens against a
+// 124,518-token window. Codex reports both halves to the app-server's client: the compaction, and every request's
+// usage with the model's window (thread/tokenUsage/updated).
 
-func (c *codexConn) noteRequest(input, window int64, model string) {
-	c.mu.Lock()
-	stop := c.loop.NoteRequest(input, window, c.turnID, model)
-	c.mu.Unlock()
-	if stop {
-		go c.stopCompactionLoop(input, window, model)
+const (
+	// codexLoopInterruptTimeout bounds the interrupt the loop sends.
+	codexLoopInterruptTimeout = 15 * time.Second
+)
+
+// stopCodexLoop interrupts the turn, as Stop does: its turn/completed then ends it with the loop's reason.
+func (n *Node) stopCodexLoop(c *nodeassistant.CodexConn, input, window int64, model string) {
+	n = ownerOf(c.Process(), n)
+	n.logger.Printf("assistant codex %s: %d compactions in a row left the next request at %d of %d tokens on %s: stopping the turn",
+		short(c.Process().ID()), nodeassistant.CodexFruitlessCompactions, input, window, model)
+	ctx, cancel := context.WithTimeout(context.Background(), codexLoopInterruptTimeout)
+	defer cancel()
+	if err := c.Interrupt(ctx); err != nil {
+		n.logger.Printf("assistant codex %s: stop the compaction loop: %v", short(c.Process().ID()), err)
+		return
 	}
-}
-
-func (c *codexConn) stopCompactionLoop(input, window int64, model string) {
-	id := short(c.p.id)
-	logf := c.p.ownerOr(c.n).logger.Printf
-	nodeassistant.StopCodexCompactionLoop(id, input, window, model, logf, c.interrupt, c.requestTaskSync)
-}
-
-func (c *codexConn) endTurnLoop() (stop, model string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.loop.EndTurn()
+	requestTaskSync(c.Process())
 }
 
 func (n *Node) leaveLoopingFallback(id, model string) {
@@ -39,16 +42,4 @@ func (n *Node) leaveLoopingFallback(id, model string) {
 	}
 	n.logger.Printf("assistant %s: leaving fallback %s, whose window cannot hold the conversation", short(id), model)
 	n.releaseModelRecovery(id, r.From)
-}
-
-func (c *codexConn) turnModel() string {
-	c.p.mu.Lock()
-	model := c.p.model.Model
-	c.p.mu.Unlock()
-	if model != "" {
-		return model
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.speedModel
 }

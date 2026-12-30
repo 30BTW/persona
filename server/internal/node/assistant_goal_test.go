@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,7 +47,7 @@ func TestAssistantSessionsReportsGoal(t *testing.T) {
 	transcriptPath := filepath.Join(proj, id+".jsonl")
 	writeFile(t, transcriptPath, goalPlanLoopTranscript(cwd, "keep checking until tests pass", "all tests pass", "Running tests", nextFire))
 	n.setPath(id, transcriptPath)
-	n.processes.Register(id, "", &assistantProc{id: id, cwd: cwd, launcher: "claude", agent: "claude", lastActive: time.Now(), exited: make(chan struct{})})
+	n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Cwd: cwd, Launcher: "claude", Agent: "claude", LastActive: time.Now()}))
 
 	found := findListedSession(t, "assistantSessionsIn", n.assistantSessionsIn(nil), id)
 	if found.Goal == nil || found.Goal.Objective != "all tests pass" || found.Goal.Status != proto.GoalActive {

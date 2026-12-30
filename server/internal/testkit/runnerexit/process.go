@@ -8,14 +8,10 @@ import (
 )
 
 // CheckStop races the real stop path with the thread identity assignment at startup.
-func CheckStop(t *testing.T, mu *sync.Mutex, id *string, stop func(bool)) {
+func CheckStop(t *testing.T, named func(), stop func(bool)) {
 	t.Helper()
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		mu.Lock()
-		*id = "fixture"
-		mu.Unlock()
-	})
+	wg.Go(named)
 	stop(false)
 	wg.Wait()
 }

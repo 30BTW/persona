@@ -268,8 +268,8 @@ func (rh *RuntimeHost) setAgyBridge(on bool) {
 				// An immediate disable may beat the log readers. Drain
 				// final output so the controller can consume the exit.
 				if c.slotAdopted {
-					go io.Copy(io.Discard, c.runner.stdout)
-					go io.Copy(io.Discard, c.runner.stderr)
+					go io.Copy(io.Discard, c.runner.Stdout())
+					go io.Copy(io.Discard, c.runner.Stderr())
 					c.supervise(rh.dataDir, rh.dialPath())
 				}
 				if !rh.releaseSlotAgy(c) {
@@ -575,7 +575,7 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 		rh.agy().hello = companionHello{}
 	}
 	rh.agy().instance, rh.agy().pid, rh.agy().bin, rh.agy().expected = instance, c.pid(), c.binPath(), ""
-	stopHelloWait := rh.agy().hello.watch(ctx, rh, c.runner.done)
+	stopHelloWait := rh.agy().hello.watch(ctx, rh, c.runner.Done())
 	rh.agy().mu.Unlock()
 	defer rh.clearAgyCompanion(instance)
 	defer stopHelloWait()
@@ -589,7 +589,7 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 	go func() {
 		defer close(logged)
 		var wg sync.WaitGroup
-		for _, out := range []io.Reader{c.runner.stdout, c.runner.stderr} {
+		for _, out := range []io.Reader{c.runner.Stdout(), c.runner.Stderr()} {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -600,13 +600,13 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 	}()
 	exited := make(chan error, 1)
 	go func() {
-		<-c.runner.done
+		<-c.runner.Done()
 		stopHelloWait()
 		if c.handedOff() {
 			return // the next node process supervises it; nothing of it ends here
 		}
 		<-logged
-		exited <- c.runner.wait()
+		exited <- c.runner.Wait()
 	}()
 	stopChild := func() {
 		stopHelloWait()
@@ -653,8 +653,8 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 		}
 		select {
 		case err := <-exited:
-			liveCompanions.Delete(c.runner.conv)
-			retireRunnerRecord(dataDir, c.runner.conv) // it ended here: nothing left for a next node to take over
+			liveCompanions.Delete(c.runner.Conv())
+			retireRunnerRecord(dataDir, c.runner.Conv()) // it ended here: nothing left for a next node to take over
 			return false, err
 		case <-wake:
 		case <-stale.Timer():

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +29,7 @@ func TestCodexAppChatModelAndEffortFromTheAppsDatabase(t *testing.T) {
 			writeCodexApp(t, home, project, c.schema+codexAppRow(appChat, "", project, "Alpha chat", time.Now(), 0)+c.set)
 			n := remoteTestNode(t)
 			n.configureCodex(proto.CodexConfig{Homes: []string{home}})
-			withCodexAppModels(t, canonicalCodexHome(home, n.home), map[string]codexModelEfforts{"gpt-x": {levels: []string{"low", "ultra"}}})
+			withCodexAppModels(t, canonicalCodexHome(home, n.home), map[string]agentexec.CodexModelEfforts{"gpt-x": {Levels: []string{"low", "ultra"}}})
 			var chat proto.Session
 			for _, s := range n.codexSessions(map[string]bool{}) {
 				if s.SourceThreadID == appChat {

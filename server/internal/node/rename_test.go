@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -97,7 +98,7 @@ func TestRenameRightAfterAnAssistantStart(t *testing.T) {
 	shortTitleWait(t)
 	n, home := testNode(t)
 	const id = "0e000000-0000-4000-8000-0000000000c1"
-	n.processes.Register(id, "", &assistantProc{id: id, agent: "claude", exited: make(chan struct{})})
+	n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Agent: "claude"}))
 	first, second := "first title", "second title"
 	for _, title := range []*string{&first, &second} {
 		if err := n.renameSession(context.Background(), id, nil, title); err != nil {
@@ -126,7 +127,7 @@ func TestRenameBeforeATranscriptThatNeverComes(t *testing.T) {
 	n2, _ := testNode(t)
 	n2.share.Store(n.switches()) // the next connection shares the resident title table
 	const id = "0e000000-0000-4000-8000-0000000000c2"
-	proc := &assistantProc{id: id, agent: "claude", exited: make(chan struct{})}
+	proc := testProc(agentexec.ProcessStart{ID: id, Agent: "claude"}, exitWatched)
 	n.processes.Register(id, "", proc)
 	title := "never written"
 	if err := n.renameSession(context.Background(), id, nil, &title); err != nil {
@@ -135,7 +136,7 @@ func TestRenameBeforeATranscriptThatNeverComes(t *testing.T) {
 	if got := keptTitles(n2); got != 1 {
 		t.Fatalf("the next connection sees %d kept titles, want 1", got)
 	}
-	close(proc.exited)
+	exits(proc)
 	waitFor(t, "the kept title to be dropped", func() bool { return keptTitles(n) == 0 })
 	waitFor(t, "the shared title to be dropped on the next connection", func() bool { return keptTitles(n2) == 0 })
 	p := writeAssistantTranscript(t, home, id)

@@ -39,20 +39,20 @@ func TestVerifyInjectionRollsBackAndRecovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.runner == nil {
+	if p.RunnerProc() == nil {
 		t.Fatal("the synthetic conversation is not runner-hosted")
 	}
 	a.n.mu.Lock()
 	a.n.processes.Register(id, "", p)
 	a.n.mu.Unlock()
-	if err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
+	if err := p.Control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": "default"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.stdin.Write([]byte(`{"type":"user"}` + "\n")); err != nil {
+	if _, err := nowOf(p).Stdin.Write([]byte(`{"type":"user"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "first turn answered on the old image", func() bool { return deltaHellos(a) >= 1 })
-	meta := p.runner.meta
+	meta := p.RunnerProc().Meta()
 
 	runnerHandover.Lock()
 	runnerHandover.dataDir = dir
@@ -102,7 +102,7 @@ func TestVerifyInjectionRollsBackAndRecovers(t *testing.T) {
 	c.n.installRunnerAdoptions()
 	again := c.n.keeper().adopt(c.n)
 	c.n.resumeAssistants(again)
-	if len(again) != 1 || again[0].id != id {
+	if len(again) != 1 || again[0].ID() != id {
 		t.Fatalf("the restored image adopted %v, want the synthetic conversation %s", again, id)
 	}
 	cr := c.n.handoverReport()
@@ -114,14 +114,14 @@ func TestVerifyInjectionRollsBackAndRecovers(t *testing.T) {
 		t.Fatalf("the TakeBack must commit generation 1 after recovery: %d", committed)
 	}
 	q := again[0]
-	if _, err := q.stdin.Write([]byte(`{"type":"user"}` + "\n")); err != nil {
+	if _, err := nowOf(q).Stdin.Write([]byte(`{"type":"user"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "a turn through the restored image", func() bool { return deltaHellos(c) >= 1 })
 
-	q.stop()
+	q.Stop()
 	select {
-	case <-q.exited:
+	case <-q.Exited():
 	case <-ctx.Done():
 		t.Fatal("the recovered conversation did not stop")
 	}

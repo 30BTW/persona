@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -25,9 +26,9 @@ func TestStdioNodeRefusesRemoteUpdateWithoutResidentManager(t *testing.T) {
 // session host and handed over at the exit, so the node never reports that an update would cut busy work.
 func TestSessionsListDoesNotReportUpdateBusy(t *testing.T) {
 	n := assistantNode(t)
-	p := &assistantProc{id: "chat", busy: true, exited: make(chan struct{})}
-	liveAssistants.Store(p, struct{}{})
-	defer liveAssistants.Delete(p)
+	p := testProcAt(agentexec.ProcessStart{ID: "chat"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
+	p.Lives()
+	defer p.Gone()
 	out, err := request(t, n, "sessions.list", map[string]any{})
 	if err != nil {
 		t.Fatal(err)

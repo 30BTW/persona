@@ -15,7 +15,9 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -119,7 +121,7 @@ func TestCodexSharedRemoteInAndDesktopRunningUsePass(t *testing.T) {
 	remote := &codexRemote{
 		spec:  proto.CodexServer{ID: "r1", Home: realHome, Endpoint: codexhome.ControlEndpoint(realHome)},
 		ready: true,
-		wire:  &codexConn{},
+		wire:  &nodeassistant.CodexConn{},
 	}
 	n.codices.mu.Lock()
 	n.codices.remotes[remote.spec.ID] = remote
@@ -293,7 +295,7 @@ func TestAssistantSessionRouteSkipsCodexTranscriptLookup(t *testing.T) {
 		t.Fatalf("non-assistant Codex session triggered %d stats, want 0", stats)
 	}
 	// An assistant-owned process must still be detected immediately.
-	n.processes.Register(codexID, "", &assistantProc{})
+	n.processes.Register(codexID, "", testProc(agentexec.ProcessStart{}))
 	if !n.isAssistantSessionIn(codexID, newCodexListPass()) {
 		t.Fatal("assistant-owned Codex session was not detected")
 	}

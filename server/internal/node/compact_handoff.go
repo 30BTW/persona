@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 // The handoff is already inline on the wire, so older nodes and starts without a prepared
@@ -21,7 +22,7 @@ func deliverCompactHandoff(ctx context.Context, prompt, id string, inject func(c
 			return prompt, nil
 		}
 		err := inject(ctx, prompt[block.Start():block.End()])
-		var re *codexError
+		var re *nodekit.CodexError
 		if errors.As(err, &re) && re.Code == -32601 {
 			return prompt, nil
 		}
@@ -34,7 +35,7 @@ func deliverCompactHandoff(ctx context.Context, prompt, id string, inject func(c
 }
 
 func (thread *codexPreparedThread) injectHandoff(ctx context.Context, text string) error {
-	return thread.server.wire.call(ctx, "thread/inject_items", map[string]any{
+	return thread.server.wire.Call(ctx, "thread/inject_items", map[string]any{
 		"threadId": thread.raw,
 		"items": []map[string]any{{
 			"type": "message", "role": "user",

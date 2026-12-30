@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -52,8 +53,7 @@ func TestLarkReadFallbackDefaultMode(t *testing.T) {
 		n := codexTestNode(t)
 		fh := withFakeHub(t, n)
 		cwd := t.TempDir()
-		p, c, _ := newFakeCodex(t, n, cwd)
-		p.id, c.threadID = testThread, testThread
+		p, _, _ := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 		n.processes.Register(testThread, "", p)
 		n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 		n.editPolicy(func(c *proto.AssistantLark) { c.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"} })

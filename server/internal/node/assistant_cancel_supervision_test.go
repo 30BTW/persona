@@ -8,15 +8,17 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // writeSupervision writes text as a supervision message, as assistantSend does for the manager's supervision source,
 // and has claude queue it.
-func writeSupervision(t *testing.T, n *Node, p *assistantProc, f *fakeClaudeIn, text string) string {
+func writeSupervision(t *testing.T, n *Node, p *nodeassistant.Process, f *fakeClaudeIn, text string) string {
 	t.Helper()
-	in := assistantInput{text: text, supervision: true, content: []map[string]any{{"type": "text", "text": text}}}
-	if err := p.writeInput(in); err != nil {
+	in := agentexec.ProcessInput{Text: text, Supervision: true, Content: contentOf([]map[string]any{{"type": "text", "text": text}})}
+	if err := p.WriteInput(in); err != nil {
 		t.Fatal(err)
 	}
 	lines := f.userLines()
@@ -94,7 +96,7 @@ func TestAssistantCancelSupervisionWithoutAQueue(t *testing.T) {
 		t.Fatalf("a Claude Code without cancel_async_message: %d, %v; want the error", cancelled, err)
 	}
 	n, p, _ = queueTestProc(t)
-	p.agent = "codex"
+	n.processes.Register(queueTestID, "", startedLike(p, func(s *procNow) { s.Agent = "codex" }))
 	if cancelled, err := n.assistantCancelSupervision(context.Background(), queueTestID); err != nil || cancelled != 0 {
 		t.Fatalf("a conversation that is not claude: %d, %v", cancelled, err)
 	}
@@ -138,12 +140,9 @@ func TestAssistantSendRecordsTheSupervisionSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	p := f.proc(id)
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	var got []bool
-	for _, w := range p.written {
-		got = append(got, w.supervision)
+	for _, w := range unanswered(f.proc(id)) {
+		got = append(got, w.Supervision)
 	}
 	if len(got) < 3 || !slices.Equal(got[len(got)-3:], []bool{true, false, false}) {
 		t.Fatalf("recorded supervision flags %v, want the last three to be [true false false]", got)

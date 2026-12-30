@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,7 +35,7 @@ func TestAssistantStaysOnTheFallbackThatAnswered(t *testing.T) {
 	if got := strings.Count(f.file("cli-argv"), "\n"); got != starts {
 		t.Fatalf("the next message restarted the conversation (%d starts, was %d): %s", got, starts, f.file("cli-argv"))
 	}
-	if p := f.proc(id); p == nil || p.model.Model != "fallback-model" {
+	if p := f.proc(id); p == nil || nowOf(p).Model.Model != "fallback-model" {
 		t.Fatalf("the worker's next message left the fallback: %+v", p)
 	}
 }
@@ -47,14 +48,14 @@ func TestProtectedConversationDoesNotSwitchToTheFallback(t *testing.T) {
 	}{{"main", true, false}, {"supervisor", false, true}} {
 		t.Run(role.name, func(t *testing.T) {
 			n, sent := recoveryTestNode(t, id, role.main, role.leader)
-			p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model"}}
+			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model"})
 			n.processes.Register(id, "", p)
 			for attempt := 0; attempt < 3; attempt++ {
 				if n.recoverAssistantResult(p, true, "API Error: 429 Too many requests", proto.TurnErrorTransient, assistantRecordKind) {
 					t.Fatal("protected failure entered automatic model recovery")
 				}
 			}
-			if p.model.Model != "primary-model" || n.modelRecovery(id) != nil || n.recoveryReg().Lookup(id) != nil || len(sent) != 0 {
+			if nowOf(p).Model.Model != "primary-model" || n.modelRecovery(id) != nil || n.recoveryReg().Lookup(id) != nil || len(sent) != 0 {
 				t.Fatal("protected failure changed model or queued an immediate retry")
 			}
 		})
@@ -146,7 +147,7 @@ func TestAssistantHoldStartsOnlyWhenTheSwitchAnswered(t *testing.T) {
 		{"same-model retry answered", false, true, false},
 	} {
 		n := assistantNode(t)
-		p := &assistantProc{id: id, launcher: "claude", model: modelExecution{Model: "fallback-model"}}
+		p := testProcAt(agentexec.ProcessStart{ID: id, Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "fallback-model"})
 		n.processes.Register(id, "", p)
 		n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {launcher: "claude", from: modelExecution{Model: "primary-model"}, switched: c.switched}})
 		n.clearAssistantRecovery(p, c.answered)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,10 +37,10 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 						return "claude", nil
 					}
 				}
-				return "", externalRefusal(ctx, "adapter_model_not_found")
+				return "", nodeassistant.ExternalRefusal(ctx, "adapter_model_not_found")
 			}
 		}
-		return "", externalRefusal(ctx, "adapter_target_not_found")
+		return "", nodeassistant.ExternalRefusal(ctx, "adapter_target_not_found")
 	}
 	// A runtime's launcher first: where ctx's start host is an engine that runs only its own launchers, its provider
 	// of the name runs whatever else has it (#8140); elsewhere a runtime never has a managed or a shell launcher's name.

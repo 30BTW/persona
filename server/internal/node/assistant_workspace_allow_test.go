@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -48,7 +49,7 @@ func TestAssistantWorkspaceWritesWithoutCard(t *testing.T) {
 	fh.mu.Unlock()
 	const session = "77777777-7777-4777-8777-777777777777"
 	n.mu.Lock()
-	n.processes.Register(session, "", &assistantProc{id: session, agent: "claude", cwd: configured, exited: make(chan struct{})})
+	n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session, Agent: "claude", Cwd: configured}))
 	n.mu.Unlock()
 	seq := 0
 	call := func(tool, mode, path string) string {
@@ -99,7 +100,7 @@ func TestGuestWorkspaceWriteStillAsks(t *testing.T) {
 	n := codexTestNode(t)
 	const session = "88888888-8888-4888-8888-888888888888"
 	n.state.Sessions[session] = sessionState{Cwd: configured, Guest: []string{"ask_owner"}}
-	n.processes.Register(session, "", &assistantProc{id: session, agent: "claude", cwd: configured, exited: make(chan struct{})})
+	n.processes.Register(session, "", testProc(agentexec.ProcessStart{ID: session, Agent: "claude", Cwd: configured}))
 	input, _ := json.Marshal(map[string]any{"file_path": filepath.Join(real, "a.md")})
 	if n.ownWorkspaceCall(hookInput{SessionID: session, PermissionMode: "default", ToolName: "Write", ToolInput: input}) {
 		t.Fatal("a guest's write allowed without a card")

@@ -58,7 +58,7 @@ func TestAssistantLauncherSwitchRefusesAnotherPrivateProfile(t *testing.T) {
 			if after.Launcher != before.Launcher || after.ConfigDir != before.ConfigDir || after.Model != before.Model {
 				t.Fatal("refusal changed saved selection")
 			}
-			if f.proc(id) != old || old != nil && !old.alive() {
+			if f.proc(id) != old || old != nil && !old.Alive() {
 				t.Fatal("refusal replaced or stopped original process")
 			}
 			if f.file("stdin.jsonl") != input || f.file("cli-argv") != launches {

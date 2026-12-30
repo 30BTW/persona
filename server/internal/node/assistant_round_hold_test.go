@@ -10,6 +10,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 // What a process holds that is no turn, and that stopping it would lose (#7315, assistant_round.go workingLocked,
@@ -18,36 +21,33 @@ import (
 
 // holdTestProc is queueTestProc's process as one that can be stopped, its turn running, quiet for long enough to
 // settle once it stops working.
-func holdTestProc(t *testing.T, texts ...string) (*Node, *assistantProc, *fakeClaudeIn) {
+func holdTestProc(t *testing.T, texts ...string) (*Node, *nodeassistant.Process, *fakeClaudeIn) {
 	t.Helper()
-	n, p, f := queueTestProc(t, texts...)
-	p.mu.Lock()
-	p.cmd, p.born, p.initSeen = &exec.Cmd{}, time.Now().Add(-time.Minute), true
-	p.mu.Unlock()
+	n, p, f := queueTestProcAs(t, func(s *procNow) { s.Cmd, s.Born, s.InitSeen = &exec.Cmd{}, time.Now().Add(-time.Minute), true }, texts...)
 	return n, p, f
 }
 
-// quietNow has p print its last line a settle ago, as a process that printed nothing since (printed).
-func quietNow(p *assistantProc) {
-	p.lastOut.Store(int64(time.Since(p.born) - settleFor()))
+// quietNow returns once p has printed nothing for a settle.
+func quietNow(t *testing.T, p *nodeassistant.Process) {
+	t.Helper()
+	waitFor(t, "the process to be quiet for a settle", func() bool { return p.Quiet() >= settleFor() })
 }
 
 // stoppedNow is whether the node stops p, the conversation's process, at one look now (stopSettled with a context
 // already ended: no wait for it to settle).
-func stoppedNow(n *Node, p *assistantProc) bool {
+func stoppedNow(n *Node, p *nodeassistant.Process) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return n.stopSettled(ctx, p)
 }
 
-func writeText(t *testing.T, p *assistantProc, text string) string {
+func writeText(t *testing.T, p *nodeassistant.Process, text string) string {
 	t.Helper()
-	if err := p.writeInput(assistantInput{text: text, content: []map[string]any{{"type": "text", "text": text}}}); err != nil {
+	if err := p.WriteInput(agentexec.ProcessInput{Text: text, Content: contentOf([]map[string]any{{"type": "text", "text": text}})}); err != nil {
 		t.Fatal(err)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.written[len(p.written)-1].id
+	lines := nowOf(p).Stdin.(*fakeClaudeIn).userLines()
+	return lines[len(lines)-1].id
 }
 
 // Claude Code says it queued a message within a millisecond of its write (measured on 2.1.322), which the reader may
@@ -61,13 +61,10 @@ func TestALifecycleLineBeforeTheWriteReturnsIsKept(t *testing.T) {
 		t.Fatalf("queued %q, want the message Claude Code queued as it was written", got)
 	}
 	f.failUsers = errors.New("broken pipe")
-	if err := p.writeInput(assistantInput{text: "lost", content: []map[string]any{{"type": "text", "text": "lost"}}}); err == nil {
+	if err := p.WriteInput(agentexec.ProcessInput{Text: "lost", Content: contentOf([]map[string]any{{"type": "text", "text": "lost"}})}); err == nil {
 		t.Fatal("the failed write went through")
 	}
-	p.mu.Lock()
-	left := len(p.written)
-	p.mu.Unlock()
-	if left != 1 {
+	if left := len(p.HeldInputs()); left != 1 {
 		t.Fatalf("%d messages remembered, want only the one written", left)
 	}
 }
@@ -77,25 +74,24 @@ func TestALifecycleLineBeforeTheWriteReturnsIsKept(t *testing.T) {
 // it. A started line starts a turn also for a message the node no longer knows. A Claude Code that never said anything
 // of its messages holds only what it queued.
 func TestAMessageClaudeCodeHasNotSpokenOfHoldsTheProcess(t *testing.T) {
+	shortSettle(t, 200*time.Millisecond)
 	t.Run("held until its lifecycle comes", func(t *testing.T) {
 		n, p, _ := holdTestProc(t, "the round") // its lifecycle lines say what became of every message
-		p.mu.Lock()
-		round := p.written[0].id
-		p.mu.Unlock()
+		round := string(p.HeldInputs()[0].ID)
 		feedAssistant(n, p, fmt.Sprintf(lifecycleShape, round, "started"))
 		id := writeText(t, p, "the owner's question") // on its way in as the round's turn ends
 		feedAssistant(n, p, turnResult)
-		quietNow(p)
+		quietNow(t, p)
 		if stoppedNow(n, p) {
 			t.Fatal("stopped with a message Claude Code had said nothing of")
 		}
 		feedAssistant(n, p, fmt.Sprintf(lifecycleShape, id, "queued"))
-		quietNow(p)
+		quietNow(t, p)
 		if stoppedNow(n, p) {
 			t.Fatal("stopped with a message queued")
 		}
 		feedAssistant(n, p, fmt.Sprintf(lifecycleShape, id, "started"), turnResult, fmt.Sprintf(lifecycleShape, id, "completed"))
-		quietNow(p)
+		quietNow(t, p)
 		if !stoppedNow(n, p) {
 			t.Fatal("not stopped once its message's turn ended")
 		}
@@ -111,7 +107,7 @@ func TestAMessageClaudeCodeHasNotSpokenOfHoldsTheProcess(t *testing.T) {
 		n, p, _ := holdTestProc(t)
 		writeText(t, p, "the owner's question")
 		feedAssistant(n, p, turnResult)
-		quietNow(p)
+		quietNow(t, p)
 		if !stoppedNow(n, p) {
 			t.Fatal("a Claude Code that never says what became of its messages is held by one")
 		}
@@ -130,11 +126,10 @@ func TestALineNotReadYetKeepsTheProcess(t *testing.T) {
 		feedAssistant(n, p, turnResult)
 	}()
 	waitFor(t, "the result to end the turn", func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return !p.busy
+		return !p.Turning()
 	})
-	quietNow(p) // as if the reader had been on that line for longer than a settle
+	ended := time.Now()
+	waitFor(t, "the reader to be on that line for longer than a settle", func() bool { return time.Since(ended) > settleFor() })
 	stopped := stoppedNow(n, p)
 	n.deltaMu.Unlock()
 	<-read
@@ -161,18 +156,18 @@ func TestALineNotReadYetKeepsTheProcess(t *testing.T) {
 // would go into a process let go. The edit holds the conversation (assistantLife) as retiring takes it.
 func TestARetiringRoundProcessWaitsForAQueueEdit(t *testing.T) {
 	n, p, f := holdTestProc(t, "a", "b")
-	p.mu.Lock()
-	ids := []string{p.written[0].id, p.written[1].id}
-	p.retire, p.settleArmed = true, true // a message joined it while it worked, and the look is on its way
-	p.mu.Unlock()
+	held := p.HeldInputs()
+	ids := []string{string(held[0].ID), string(held[1].ID)}
+	p.RetireOnceSettled() // a message joined it while it worked, and the look is on its way
+	n.settleSoon(p)
 	feedAssistant(n, p, turnResult) // the turn they waited behind ended; both still queued
 	paused, resume := make(chan struct{}), make(chan struct{})
 	f.onControl = func(request map[string]any) {
 		if request["message_uuid"] == ids[1] {
 			// The second cancel went through (its own line removed b), its answer not back yet: nothing is queued,
 			// and the process printed nothing for a settle.
-			p.commandLifecycle(ids[1], "cancelled")
-			quietNow(p)
+			p.CommandLifecycle(ids[1], "cancelled")
+			quietNow(t, p)
 			close(paused)
 			<-resume
 		}
@@ -194,9 +189,7 @@ func TestARetiringRoundProcessWaitsForAQueueEdit(t *testing.T) {
 			n.roundSettled(p)
 		}()
 		waitFor(t, "the look to find the process settled", func() bool { // it waits for the lock now
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return !p.settleArmed
+			return goroutineAt("", "node.(*Node).letRetiredGo(")
 		})
 	}
 	close(resume)
@@ -235,25 +228,21 @@ func TestStopSettledReleasesLockGuardsActiveAndCleansCodexKey(t *testing.T) {
 	t.Run("p.mu unlocked before p.stop and inShellInit", func(t *testing.T) {
 		n := assistantNode(t)
 		const sid = "55555555-5555-4555-8555-555555555555"
-		p := &assistantProc{
-			id:     sid,
-			agent:  "claude",
-			cmd:    &exec.Cmd{},
-			ready:  make(chan struct{}), // unstarted: inShellInit() acquires p.mu
-			exited: make(chan struct{}),
-			born:   time.Now().Add(-time.Minute),
-		}
-		quietNow(p)
 		muHeldDuringStop := false
 		inShellInitCalled := false
-		p.stdin = &closeProbeStdin{onClose: func() {
-			if !p.mu.TryLock() {
+		var p *nodeassistant.Process
+		in := &closeProbeStdin{onClose: func() {
+			looked := make(chan bool, 1)
+			go func() { looked <- p.InShellInit() }() // takes p.mu
+			select {
+			case inShellInitCalled = <-looked:
+			case <-time.After(5 * time.Second):
 				muHeldDuringStop = true
-				return
 			}
-			p.mu.Unlock()
-			inShellInitCalled = p.inShellInit()
 		}}
+		p = testProc(agentexec.ProcessStart{ID: sid, Agent: "claude", Cmd: &exec.Cmd{}, Stdin: in, Born: time.Now().Add(-time.Minute)},
+			func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) }) // unstarted: inShellInit() acquires p.mu
+		quietNow(t, p)
 		n.mu.Lock()
 		n.processes.Register(sid, "", p)
 		n.mu.Unlock()
@@ -271,35 +260,27 @@ func TestStopSettledReleasesLockGuardsActiveAndCleansCodexKey(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		set  func(n *Node, p *assistantProc) func()
+		set  func(n *Node, p *nodeassistant.Process) func()
 	}{
-		{name: "pending control", set: func(_ *Node, p *assistantProc) func() {
-			p.controls = map[string]chan assistantControlResponse{"req-1": make(chan assistantControlResponse, 1)}
-			return func() {}
+		{name: "pending control", set: func(_ *Node, p *nodeassistant.Process) func() {
+			return pendingControl(t, p)
 		}},
-		{name: "active recovery", set: func(n *Node, p *assistantProc) func() {
+		{name: "active recovery", set: func(n *Node, p *nodeassistant.Process) func() {
 			n.mu.Lock()
-			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{p.id: {proc: p}})
+			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{p.ID(): {proc: p}})
 			n.mu.Unlock()
 			return func() {}
 		}},
-		{name: "active hook flight", set: func(n *Node, p *assistantProc) func() {
-			return n.hookFlights.enter(p.id)
+		{name: "active hook flight", set: func(n *Node, p *nodeassistant.Process) func() {
+			return n.hookFlights.enter(p.ID())
 		}},
 	} {
 		t.Run("keeps process with "+tc.name, func(t *testing.T) {
 			n := assistantNode(t)
 			const sid = "66666666-6666-4666-8666-666666666666"
 			closed := false
-			p := &assistantProc{
-				id:     sid,
-				agent:  "claude",
-				cmd:    &exec.Cmd{},
-				stdin:  &closeProbeStdin{onClose: func() { closed = true }},
-				exited: make(chan struct{}),
-				born:   time.Now().Add(-time.Minute),
-			}
-			quietNow(p)
+			p := testProc(agentexec.ProcessStart{ID: sid, Agent: "claude", Cmd: &exec.Cmd{}, Stdin: &closeProbeStdin{onClose: func() { closed = true }}, Born: time.Now().Add(-time.Minute)})
+			quietNow(t, p)
 			n.mu.Lock()
 			n.processes.Register(sid, "", p)
 			n.mu.Unlock()
@@ -325,17 +306,9 @@ func TestStopSettledReleasesLockGuardsActiveAndCleansCodexKey(t *testing.T) {
 		n := assistantNode(t)
 
 		const sid = "77777777-7777-4777-8777-777777777777"
-		p := &assistantProc{
-			id:            sid,
-			agent:         "codex",
-			cmd:           &exec.Cmd{},
-			stdin:         &closeProbeStdin{},
-			exited:        make(chan struct{}),
-			born:          time.Now().Add(-time.Minute),
-			tasksObserved: true,
-		}
-		p.cx = &codexConn{p: p, key: "codex-settled-key"}
-		quietNow(p)
+		p := testProcAt(agentexec.ProcessStart{ID: sid, Agent: "codex", Cmd: &exec.Cmd{}, Stdin: &closeProbeStdin{}, Born: time.Now().Add(-time.Minute)}, agentexec.ProcessRun{TasksObserved: true}, modelExecution{})
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "codex-settled-key"}, nil, nil, nil)
+		quietNow(t, p)
 		n.mu.Lock()
 		n.processes.Register(sid, "", p)
 		n.processes.Register("", "codex-settled-key", p)
@@ -351,9 +324,7 @@ func TestStopSettledReleasesLockGuardsActiveAndCleansCodexKey(t *testing.T) {
 		if procLeft != nil || keyLeft != nil {
 			t.Fatalf("stale entries left after stopSettled: proc=%v key=%v", procLeft != nil, keyLeft != nil)
 		}
-		p.mu.Lock()
-		observed := p.tasksObserved
-		p.mu.Unlock()
+		observed := nowOf(p).TasksObserved
 		if observed {
 			t.Fatal("tasksObserved was not invalidated on settled Codex stop")
 		}

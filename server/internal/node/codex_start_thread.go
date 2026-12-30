@@ -11,13 +11,16 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // codexStartPorts wires the node-owned TOML and capability helpers into the
@@ -217,13 +220,13 @@ func (t *codexPreparedThread) discard() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	params := map[string]any{"threadId": t.raw}
-	_ = c.wire.call(ctx, "thread/unsubscribe", params, nil)
+	_ = c.wire.Call(ctx, "thread/unsubscribe", params, nil)
 	// A history read can leave an empty rollout. Use Codex's reversible archive
 	// operation so that the abandoned start is also removed from active history.
 	if codexRolloutExists(t.path) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if err := c.wire.call(ctx, "thread/archive", params, nil); err != nil {
+		if err := c.wire.Call(ctx, "thread/archive", params, nil); err != nil {
 			c.n.logf("codex %s: archive unused thread: %v", t.raw, err)
 		}
 	}
@@ -271,7 +274,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 	}
 	// The app-server accepts even efforts outside its model catalog in thread/start
 	// and settings/update. Validate the selected model when the catalog knows it.
-	var models map[string]codexModelEfforts
+	var models map[string]agentexec.CodexModelEfforts
 	if e.Effort != "" {
 		models = c.startEffortModels(ctx)
 		if model, _ := params["model"].(string); model != "" {
@@ -281,8 +284,8 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 		}
 	}
 	var reply codex.ThreadReply[remoteThreadData]
-	err := c.wire.call(ctx, "thread/start", params, &reply)
-	var re *codexError
+	err := c.wire.Call(ctx, "thread/start", params, &reply)
+	var re *nodekit.CodexError
 	if errors.As(err, &re) && codexstart.MethodNotFound(re.Code) {
 		return nil, nil // the server has no thread/start method
 	}
@@ -312,7 +315,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 		explicit && !codexstart.ApprovalPolicyMatches(reply.ApprovalPolicy(), wantApproval) {
 		return nil, readonlyreport.OptionalRefusal(reportToken, "thread/start did not preserve the requested read-only permissions")
 	}
-	tier := codexServiceTier(reply.ServiceTier())
+	tier := transcript.CodexServiceTier(reply.ServiceTier())
 	if e.ServiceTier != "" && e.ServiceTier != tier {
 		return nil, readonlyreport.OptionalRefusal(reportToken, "thread/start did not preserve the requested service tier")
 	}
@@ -324,8 +327,8 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 		// until settings are written to the materialized thread. Confirm the file
 		// before applying settings.
 		if reply.Thread().HistoryMode == "paginated" {
-			err := c.wire.call(ctx, "thread/read", map[string]any{"threadId": t.raw, "includeTurns": true}, nil)
-			var readErr *codexError
+			err := c.wire.Call(ctx, "thread/read", map[string]any{"threadId": t.raw, "includeTurns": true}, nil)
+			var readErr *nodekit.CodexError
 			if err != nil {
 				if errors.As(err, &readErr) && codexstart.ListTurnsUnsupported(readErr.Code, readErr.Message) {
 					needsSettingsMaterialize = true
@@ -341,13 +344,13 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 			return nil, readonlyreport.OptionalRefusal(reportToken, "app-server created a thread but did not persist its rollout for resume")
 		}
 	}
-	effort, err := reply.PrepareSettings(ctx, c.wire.call, e.Effort, needsSettingsMaterialize)
+	effort, err := reply.PrepareSettings(ctx, c.wire.Call, e.Effort, needsSettingsMaterialize)
 	if err != nil {
 		return nil, readonlyreport.OptionalRefusal(reportToken, err.Error())
 	}
 	if reportToken != "" {
-		if err := readonlyreport.VerifyPreparedStatus(ctx, t.raw, c.wire.call, func(err error) bool {
-			var re *codexError
+		if err := readonlyreport.VerifyPreparedStatus(ctx, t.raw, c.wire.Call, func(err error) bool {
+			var re *nodekit.CodexError
 			return errors.As(err, &re) && codexstart.MethodNotFound(re.Code)
 		}); err != nil {
 			return nil, readonlyreport.Refusal(reportToken, err)
@@ -378,7 +381,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 	return t, nil
 }
 
-func (c *codexRemote) startEffortModels(ctx context.Context) map[string]codexModelEfforts {
+func (c *codexRemote) startEffortModels(ctx context.Context) map[string]agentexec.CodexModelEfforts {
 	c.mu.Lock()
 	models := c.models
 	c.mu.Unlock()
@@ -386,15 +389,15 @@ func (c *codexRemote) startEffortModels(ctx context.Context) map[string]codexMod
 		// The connection's asynchronous model/list may still be in flight.
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		models, _ = readCodexModels(ctx, c.wire.call)
+		models, _ = readCodexModels(ctx, c.wire.Call)
 	}
 	return models
 }
 
-func checkCodexStartEffort(models map[string]codexModelEfforts, model, effort string) error {
+func checkCodexStartEffort(models map[string]agentexec.CodexModelEfforts, model, effort string) error {
 	m, ok := models[model]
 	if !ok {
 		return nil
 	}
-	return codexstart.CheckEffort(m.levels, model, effort)
+	return codexstart.CheckEffort(m.Levels, model, effort)
 }

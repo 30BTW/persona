@@ -17,6 +17,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -130,7 +132,7 @@ cat >/dev/null
 		n.mu.Lock()
 		p := n.processes.Session(roomID)
 		n.mu.Unlock()
-		if p == nil || !p.guest || !p.hasStarted() {
+		if p == nil || !p.StartedWith().Guest || !p.HasStarted() {
 			t.Fatalf("room proc state unexpected: p=%v", p)
 		}
 	}
@@ -239,17 +241,7 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 		GuestKind: guestMeeting,
 	})
 	selfProc := &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
-	p := &assistantProc{
-		id:       guestID,
-		agent:    "claude",
-		launcher: "gw",
-		cwd:      roomDir,
-		cmd:      selfProc,
-		exited:   make(chan struct{}),
-		ready:    make(chan struct{}),
-		guest:    true,
-		pidStart: assistantPIDStart(selfProc),
-	}
+	p := testProc(agentexec.ProcessStart{ID: guestID, Agent: "claude", Launcher: "gw", Cwd: roomDir, Cmd: selfProc, Guest: true, PIDStart: assistantPIDStart(selfProc)}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 	n.mu.Lock()
 	n.processes.Register(guestID, "", p)
 	n.mu.Unlock()
@@ -295,18 +287,8 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 	}
 
 	// Post-start (even with a fresh proc that never called launcher.env): refused once p.started() closed ready.
-	p2 := &assistantProc{
-		id:       guestID,
-		agent:    "claude",
-		launcher: "gw",
-		cwd:      roomDir,
-		cmd:      selfProc,
-		exited:   make(chan struct{}),
-		ready:    make(chan struct{}),
-		guest:    true,
-		pidStart: assistantPIDStart(selfProc),
-	}
-	p2.started()
+	p2 := testProc(agentexec.ProcessStart{ID: guestID, Agent: "claude", Launcher: "gw", Cwd: roomDir, Cmd: selfProc, Guest: true, PIDStart: assistantPIDStart(selfProc)}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
+	p2.Started()
 	n.mu.Lock()
 	n.processes.Register(guestID, "", p2)
 	n.mu.Unlock()
@@ -316,17 +298,7 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 	}
 
 	// All other sensitive socket endpoints remain refused for a local Claude guest (pre-start included).
-	p3 := &assistantProc{
-		id:       guestID,
-		agent:    "claude",
-		launcher: "gw",
-		cwd:      roomDir,
-		cmd:      selfProc,
-		exited:   make(chan struct{}),
-		ready:    make(chan struct{}),
-		guest:    true,
-		pidStart: assistantPIDStart(selfProc),
-	}
+	p3 := testProc(agentexec.ProcessStart{ID: guestID, Agent: "claude", Launcher: "gw", Cwd: roomDir, Cmd: selfProc, Guest: true, PIDStart: assistantPIDStart(selfProc)}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 	n.mu.Lock()
 	n.processes.Register(guestID, "", p3)
 	n.mu.Unlock()
@@ -361,17 +333,7 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 	}
 
 	// Plain claude guest never gets launcher.env bootstrap even pre-start.
-	pPlain := &assistantProc{
-		id:       guestID,
-		agent:    "claude",
-		launcher: "claude",
-		cwd:      roomDir,
-		cmd:      selfProc,
-		exited:   make(chan struct{}),
-		ready:    make(chan struct{}),
-		guest:    true,
-		pidStart: assistantPIDStart(selfProc),
-	}
+	pPlain := testProc(agentexec.ProcessStart{ID: guestID, Agent: "claude", Launcher: "claude", Cwd: roomDir, Cmd: selfProc, Guest: true, PIDStart: assistantPIDStart(selfProc)}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 	n.mu.Lock()
 	n.processes.Register(guestID, "", pPlain)
 	n.mu.Unlock()
@@ -381,17 +343,7 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 	}
 
 	// Revoked guest is refused even pre-start before bootstrap was consumed.
-	pRev := &assistantProc{
-		id:       guestID,
-		agent:    "claude",
-		launcher: "gw",
-		cwd:      roomDir,
-		cmd:      selfProc,
-		exited:   make(chan struct{}),
-		ready:    make(chan struct{}),
-		guest:    true,
-		pidStart: assistantPIDStart(selfProc),
-	}
+	pRev := testProc(agentexec.ProcessStart{ID: guestID, Agent: "claude", Launcher: "gw", Cwd: roomDir, Cmd: selfProc, Guest: true, PIDStart: assistantPIDStart(selfProc)}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 	n.mu.Lock()
 	n.processes.Register(guestID, "", pRev)
 	n.mu.Unlock()
@@ -453,15 +405,7 @@ func TestSideChatAllowsLaunchAndNetTunnelRefusesWrites(t *testing.T) {
 	})
 	selfProc := &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
 	rig.n.mu.Lock()
-	rig.n.processes.Register(sideID, "", &assistantProc{
-		id:       sideID,
-		agent:    "claude",
-		launcher: "gw",
-		cmd:      selfProc,
-		exited:   make(chan struct{}),
-		origin:   originAside,
-		pidStart: assistantPIDStart(selfProc),
-	})
+	rig.n.processes.Register(sideID, "", testProc(agentexec.ProcessStart{ID: sideID, Agent: "claude", Launcher: "gw", Cmd: selfProc, Origin: originAside, PIDStart: assistantPIDStart(selfProc)}))
 	rig.n.mu.Unlock()
 
 	dialRaw := func(payload string) map[string]any {

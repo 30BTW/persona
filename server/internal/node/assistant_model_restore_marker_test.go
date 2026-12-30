@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// closeStub is an io.WriteCloser whose Close is harmless, for an assistantProc a test stops without a real process.
+// closeStub is an io.WriteCloser whose Close is harmless, for a process a test stops without a real process.
 type closeStub struct{ once sync.Once }
 
 func (c *closeStub) Write(p []byte) (int, error) { return len(p), nil }
@@ -49,8 +50,7 @@ func TestRestoreModelHonorsTheNodeRecoveryMarker(t *testing.T) {
 		to: modelExecution{Model: "fallback-model"}, at: time.Now(), until: time.Now().Add(assistantFallbackHold)}}
 	// An idle process the restore closes (a proc with the seams stop() needs, like rsProc).
 	c := &closeStub{}
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", stdin: c,
-		cmd: &exec.Cmd{}, exited: make(chan struct{}), model: modelExecution{Model: "fallback-model"}}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Stdin: c, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{}, modelExecution{Model: "fallback-model"})
 	n.processes.Register(id, "", p)
 
 	out, err := n.restoreModel(context.Background(), id)
@@ -87,8 +87,7 @@ func TestRestoreModelHonorsLauncherDefaultRecovery(t *testing.T) {
 	n.fallbacks = map[string]*assistantFallback{id: {launcher: "claude", from: modelExecution{Model: ""},
 		to: modelExecution{Model: "fallback-model"}, at: time.Now(), until: time.Now().Add(assistantFallbackHold)}}
 	n.unavailable = map[string]time.Time{assistantrecovery.UnavailableKey("claude", "primary-model"): time.Now().Add(time.Hour)}
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", stdin: &closeStub{},
-		cmd: &exec.Cmd{}, exited: make(chan struct{}), model: modelExecution{Model: "fallback-model"}}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Stdin: &closeStub{}, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{}, modelExecution{Model: "fallback-model"})
 	n.processes.Register(id, "", p)
 	out, err := n.restoreModel(context.Background(), id)
 	if err != nil {
@@ -116,7 +115,7 @@ func TestSuccessfulTurnClearsAnExhaustedMarker(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n, _ := recoveryTestNode(t, id, true, false)
 	n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", Reason: proto.ModelRecoveryReasonQuota, ChainExhausted: true})
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model"}}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model"})
 	n.processes.Register(id, "", p)
 	n.clearAssistantRecovery(p, true)
 	// clearAssistantRecovery does not touch an exhausted marker (there was no switch); the result handler does.

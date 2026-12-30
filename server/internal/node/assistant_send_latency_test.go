@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -66,7 +67,7 @@ func TestAssistantSendOverlapsContextAndAcknowledgedModes(t *testing.T) {
 	}
 	cliWait(t, "acknowledged mode", func() bool {
 		f.n.mu.Lock()
-		var p *assistantProc
+		var p *nodeassistant.Process
 		for _, candidate := range f.n.processes.Active() {
 			p = candidate
 		}
@@ -74,9 +75,7 @@ func TestAssistantSendOverlapsContextAndAcknowledgedModes(t *testing.T) {
 		if p == nil {
 			return false
 		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.mode == "plan"
+		return nowOf(p).Mode == "plan"
 	})
 	if strings.Contains(f.file("stdin.jsonl"), "unique user prompt") {
 		t.Fatal("permission ACK bypassed the pending snapshot")

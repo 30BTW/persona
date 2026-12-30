@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -478,4 +479,16 @@ func TestLaunchersKeepTheLastListWhenTheShellEndsBeforeListing(t *testing.T) {
 	if got := refreshed.names(); !slices.Contains(got, "recovered/zshrc") || slices.Contains(got, "mycc/") || strings.Contains(string(raw), `"partial"`) {
 		t.Fatalf("refreshed launcher list = %v (%s), want recovered without mycc or partial", got, raw)
 	}
+}
+
+// killPidFileAtCleanup kills the pid the script writes to pidFile when the test ends, even one that failed before
+// reading it.
+func killPidFileAtCleanup(t *testing.T, pidFile string) {
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
 }

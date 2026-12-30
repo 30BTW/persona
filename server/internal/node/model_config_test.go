@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,8 +20,7 @@ func TestCodexExactModelIsSentOnStartResumeAndTurn(t *testing.T) {
 			n := codexTestNode(t)
 			withFakeHub(t, n)
 			cwd := t.TempDir()
-			p, c, f := newFakeCodex(t, n, cwd)
-			p.model = modelExecution{Model: "specific-model"}
+			_, c, f := newFakeCodex(t, n, cwd, func(v *procNow) { v.Model = modelExecution{Model: "specific-model"} })
 			method := "thread/start"
 			id := ""
 			if resume {
@@ -29,10 +29,10 @@ func TestCodexExactModelIsSentOnStartResumeAndTurn(t *testing.T) {
 			}
 			f.results[method] = map[string]any{"thread": map[string]any{"id": testThread}}
 			f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn"}}
-			if err := c.start(context.Background(), id, cwd, resume); err != nil {
+			if err := n.openAssistantCodex(context.Background(), c, id, cwd, resume); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.deliver(context.Background(), "", "hello", nil); err != nil {
+			if err := n.deliverCodex(context.Background(), c, "", "hello", nil); err != nil {
 				t.Fatal(err)
 			}
 			for _, m := range []string{method, "turn/start"} {
@@ -65,18 +65,17 @@ func TestModelChangeWhileBusyGoesToTheRunningProcess(t *testing.T) {
 			modelProbeCache.Unlock()
 			old := modelExecution{Model: "old", Fingerprint: "before"}
 			in := &stdinBuf{}
-			p := &assistantProc{id: testThread, agent: "claude", launcher: "claude", cwd: t.TempDir(), stdin: in, exited: make(chan struct{}), born: time.Now(),
-				mode: "default", model: old, fingerprint: n.executionFingerprint("claude", old), tasks: []string{"background work"}}
+			p := testProcAt(agentexec.ProcessStart{ID: testThread, Agent: "claude", Launcher: "claude", Cwd: t.TempDir(), Stdin: in, Born: time.Now(), Mode: "default", Fingerprint: n.executionFingerprint("claude", old)}, agentexec.ProcessRun{Tasks: []string{"background work"}}, old)
 			n.processes.Register(testThread, "", p)
-			n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.cwd, StartedAt: time.Now().UTC(), Model: "old", ModelFingerprint: "before", Tasks: p.tasks})
+			n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC(), Model: "old", ModelFingerprint: "before", Tasks: nowOf(p).Tasks})
 			ctx := withSupervisionDelivery(t.Context(), &proto.MessageSource{Kind: proto.SourceSupervision})
-			if _, err := n.assistantSend(ctx, testThread, p.cwd, "claude", "review", nil, mode, "", modelExecution{Model: "new", Fingerprint: "after"}); err == nil || strings.Contains(in.String(), "review") {
+			if _, err := n.assistantSend(ctx, testThread, p.StartedWith().Cwd, "claude", "review", nil, mode, "", modelExecution{Model: "new", Fingerprint: "after"}); err == nil || strings.Contains(in.String(), "review") {
 				t.Fatal("supervision used the busy process's previous model")
 			}
-			if _, err := n.assistantSend(context.Background(), testThread, p.cwd, "claude", "hello", nil, mode, "", modelExecution{Model: "new", Fingerprint: "after"}); err != nil {
+			if _, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, "claude", "hello", nil, mode, "", modelExecution{Model: "new", Fingerprint: "after"}); err != nil {
 				t.Fatalf("a busy conversation refused the message: %v", err)
 			}
-			if !p.alive() || n.processes.Session(testThread) != p {
+			if !p.Alive() || n.processes.Session(testThread) != p {
 				t.Fatal("background process killed")
 			}
 			if !strings.Contains(in.String(), "hello") {
@@ -87,7 +86,7 @@ func TestModelChangeWhileBusyGoesToTheRunningProcess(t *testing.T) {
 				t.Fatalf("the state no longer says what the process runs: %+v", state)
 			}
 			// bypassPermissions is start-only: not noted as applied, so the next message after it is idle restarts it.
-			if p.mode == proto.ModeBypass || strings.Contains(in.String(), "set_permission_mode") {
+			if nowOf(p).Mode == proto.ModeBypass || strings.Contains(in.String(), "set_permission_mode") {
 				t.Fatalf("bypassPermissions noted on a process started without it: %q", in.String())
 			}
 		})

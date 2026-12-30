@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/sessionhost"
-	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
 
 // A runner supplies the two adapter operations needed at exit. A successful
@@ -27,7 +26,7 @@ type CompanionSnapshot func(map[sessionhost.ConvID]sessionhost.Hosted) ([]sessio
 type ExitHost struct {
 	base       sessionhost.Host
 	runners    []runner
-	inputs     *handover.InSeqTracker
+	inputs     func(sessionhost.ConvID) uint64 // the last input sequence a conversation's runner wrote
 	companions func() CompanionSnapshot
 	logf       func(string, ...any)
 
@@ -36,7 +35,7 @@ type ExitHost struct {
 	release  []string
 }
 
-func NewExitHost(base sessionhost.Host, inputs *handover.InSeqTracker, companions func() CompanionSnapshot, logf func(string, ...any)) *ExitHost {
+func NewExitHost(base sessionhost.Host, inputs func(sessionhost.ConvID) uint64, companions func() CompanionSnapshot, logf func(string, ...any)) *ExitHost {
 	return &ExitHost{base: base, inputs: inputs, companions: companions, logf: logf}
 }
 
@@ -100,7 +99,7 @@ func (h *ExitHost) List(ctx context.Context) ([]sessionhost.Hosted, error) {
 			continue
 		}
 		e.Runtime, e.AdapterBlob = r.runtime, blob
-		e.OutSeq, e.InSeq = x.cursor, h.inputs.Written(r.conv)
+		e.OutSeq, e.InSeq = x.cursor, h.inputs(r.conv)
 		h.cursors[e.Conv] = e.Cursor()
 		entries = append(entries, e)
 	}

@@ -70,13 +70,13 @@ func TestAssistantResumeModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer n.stopAssistant(p.id)
+			defer n.stopAssistant(p.ID())
 			got := ""
-			if i := indexOf(p.cmd.Args, "--model"); i >= 0 && i+1 < len(p.cmd.Args) {
-				got = p.cmd.Args[i+1]
+			if i := indexOf(nowOf(p).Cmd.Args, "--model"); i >= 0 && i+1 < len(nowOf(p).Cmd.Args) {
+				got = nowOf(p).Cmd.Args[i+1]
 			}
 			if got != tt.want {
-				t.Fatalf("--model %q, want %q: %q", got, tt.want, p.cmd.Args)
+				t.Fatalf("--model %q, want %q: %q", got, tt.want, nowOf(p).Cmd.Args)
 			}
 		})
 	}

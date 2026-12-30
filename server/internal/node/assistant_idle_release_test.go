@@ -15,7 +15,7 @@ import (
 // there; a side conversation's record never applies one.
 func TestIdleReleasePolicyComesFromTheMainRecord(t *testing.T) {
 	n, p, _ := idleCompactFixture(t)
-	if got := n.assistantReleases([]string{p.id}); len(got) != 0 {
+	if got := n.assistantReleases([]string{p.ID()}); len(got) != 0 {
 		t.Fatalf("a policy without release fields gave %+v", got)
 	}
 	policy := idleCompactPolicy
@@ -27,11 +27,11 @@ func TestIdleReleasePolicyComesFromTheMainRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := nodeassistant.NewReleaseWindow(45*time.Minute, 200000)
-	if got := n.assistantReleases([]string{p.id, "unknown"}); len(got) != 1 || got[p.id] != want {
+	if got := n.assistantReleases([]string{p.ID(), "unknown"}); len(got) != 1 || got[p.ID()] != want {
 		t.Fatalf("release policy from the record: %+v, want %+v", got, want)
 	}
-	n.state.update(p.id, func(st *sessionState) bool { st.IsMain = false; return true })
-	if got := n.assistantReleases([]string{p.id}); len(got) != 0 {
+	n.state.update(p.ID(), func(st *sessionState) bool { st.IsMain = false; return true })
+	if got := n.assistantReleases([]string{p.ID()}); len(got) != 0 {
 		t.Fatalf("a side conversation's record applied a release policy: %+v", got)
 	}
 }
@@ -60,24 +60,22 @@ func TestIdleReleaseSweep(t *testing.T) {
 		{name: "a side conversation keeps the node's rule", minutes: 45, tokens: 200000, idle: 21 * time.Minute, window: 750000, context: 250000},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			n, p, sink := idleCompactFixture(t)
+			n, p, sink := idleCompactFixture(t, func(v *procNow) {
+				v.LastActive, v.CompactIdleAt, v.Context = time.Now().Add(-c.idle), c.window, c.context
+			})
 			policy := idleCompactPolicy
 			policy.ReleaseMinutes, policy.ReleaseTokens = c.minutes, c.tokens
-			n.state.update(p.id, func(st *sessionState) bool {
+			n.state.update(p.ID(), func(st *sessionState) bool {
 				st.IsMain = c.main
 				a := *st.IdleCompaction
 				a.Policy = policy
 				st.IdleCompaction = &a
 				return true
 			})
-			p.mu.Lock()
-			p.lastActive = time.Now().Add(-c.idle)
-			p.compactIdleAt, p.context = c.window, c.context
-			p.mu.Unlock()
 			n.sweepAssistants()
 			compacted := strings.Contains(sink.String(), `"/compact"`)
 			n.mu.Lock()
-			kept := n.processes.Session(p.id) == p
+			kept := n.processes.Session(p.ID()) == p
 			n.mu.Unlock()
 			if compacted != c.wantCompacted || kept != c.wantKept {
 				t.Fatalf("compacted %v kept %v, want compacted %v kept %v", compacted, kept, c.wantCompacted, c.wantKept)

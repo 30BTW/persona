@@ -2,10 +2,13 @@ package node
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,21 +19,17 @@ func (n *Node) assistantExecution(ctx context.Context, id string) proto.Assistan
 	if id == "" {
 		return out
 	}
-	n.mu.Lock()
-	p := n.processes.Session(id)
-	recovery := n.recoveryReg().Lookup(id)
-	restarting := recovery != nil && recovery.running
-	n.mu.Unlock()
-	if p != nil && p.alive() {
-		out.Source, out.Harness = "native", p.agent
-		out.Mode, out.ModeNote = p.executionMode()
+	recovering := false
+	status := n.Assistants().Status(id, func() {
+		recovery := n.recoveryReg().Lookup(id)
+		recovering = recovery != nil && recovery.running
+	})
+	if status.Alive {
+		out.Source, out.Harness = "native", status.Agent
+		out.Mode, out.ModeNote = status.Mode, status.ModeNote
 		out.State = proto.ExecutionRunning
-		if p.ready != nil {
-			select {
-			case <-p.ready:
-			default:
-				out.State = proto.ExecutionStarting
-			}
+		if !status.Ready {
+			out.State = proto.ExecutionStarting
 		}
 		host, _ := os.Hostname()
 		out.Location = executionLocation(&proto.ExecutionLocation{
@@ -38,7 +37,7 @@ func (n *Node) assistantExecution(ctx context.Context, id string) proto.Assistan
 		})
 		return out
 	}
-	if restarting {
+	if recovering {
 		out.State = proto.ExecutionStarting
 		return out
 	}
@@ -108,4 +107,16 @@ func executionLocation(in *proto.ExecutionLocation) *proto.ExecutionLocation {
 		return nil
 	}
 	return out
+}
+
+// Assistants answers what n's assistant processes are.
+func (n *Node) Assistants() nodeassistant.View { return nodeassistant.NewView(&n.mu, &n.processes, n) }
+
+// ObserveUpdate runs the full assistant activity read for one referenced
+// process; the root assembles the inventory rows as before.
+func (n *Node) ObserveUpdate(ctx context.Context, ref nodeassistant.Ref) ([]nodeclient.UpdateActivity, string, error) {
+	if ref.Process() == nil {
+		return nil, "", errors.New("assistant process reference is unknown")
+	}
+	return n.observeUpdateAssistant(ctx, ref.Process())
 }

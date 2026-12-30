@@ -7,12 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestModelRetryUsesDurableScheduler(t *testing.T) {
 	n := &Node{}
-	p := &assistantProc{id: "retry-session", launcher: "claude"}
+	p := testProc(agentexec.ProcessStart{ID: "retry-session", Launcher: "claude"})
 	for _, text := range []string{"503 unavailable", "429 throttled", "connection lost", "408 timeout", "401 upstream 503", "403 timeout", "model_not_found"} {
 		if n.recoverAssistantResult(p, true, text) {
 			t.Fatalf("node started an immediate recovery for %q", text)

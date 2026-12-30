@@ -11,7 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -94,24 +93,6 @@ func (n *Node) turnContext(id string, c contextAnswer) (block string, commit fun
 	}
 }
 
-// Only a settled, continuing supervisor can reuse its previous decision prefix.
-func (p *assistantProc) supervisionInput(text string, supervised bool, commit func()) (string, func()) {
-	p.mu.Lock()
-	previous, written := p.supervisionDecisions.Begin(supervised && !p.round && !p.workingLocked() &&
-		!p.releaseCompaction && !p.turnInterrupted && p.turnError == "")
-	p.mu.Unlock()
-	if written == nil {
-		return text, commit
-	}
-	text, next := prompts.SupervisionDecisionDelta(text, previous)
-	return text, func() {
-		commit()
-		p.mu.Lock()
-		written(next)
-		p.mu.Unlock()
-	}
-}
-
 // contextOlder says whether answer was read by the hub before the snapshot the last message to conversation id carried.
 // Sends to one conversation overlap (each asks for its context before it waits for the conversation's turn), so the
 // answer for the one that goes second can be the one read first: sent as it is, it would bring back what the first
@@ -144,9 +125,7 @@ func (n *Node) contextCompacted(id string) {
 	// ctxOpenTodoIndex survives only to compare the next full block's index; it is not context the model still has.
 	n.mu.Unlock()
 	if p != nil {
-		p.mu.Lock()
-		p.supervisionDecisions.Reset()
-		p.mu.Unlock()
+		p.SupervisionForgotten()
 	}
 	n.forgetFallback(id)     // the refused turns are summarized away: its own model again (#3788)
 	n.clearModelRecovery(id) // the temporary switch ended with the refused turns (#7824)

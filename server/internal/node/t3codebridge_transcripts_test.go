@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -551,7 +552,7 @@ func TestT3CodeCodexThreadCallsAndSecurityInvariants(t *testing.T) {
 	n.state.put(t3Thread, sessionState{RuntimeAssistant: true, Cwd: identity.AssistantDir(n.home)})
 	assertReplayRefused("assistant T3 row", queued)
 	n.state.delete(t3Thread)
-	n.processes.Register("asst", "", &assistantProc{id: "asst", cmd: &exec.Cmd{Process: &os.Process{Pid: self}}, pidStart: procStartMark(self)})
+	n.processes.Register("asst", "", testProc(agentexec.ProcessStart{ID: "asst", Cmd: &exec.Cmd{Process: &os.Process{Pid: self}}, PIDStart: procStartMark(self)}))
 	assertReplayRefused("assistant lineage", queued)
 	n.processes.Forget("asst", "", n.processes.Session("asst"))
 	assertReplayOnce("live-env queued T3 replay", t3Thread, "")

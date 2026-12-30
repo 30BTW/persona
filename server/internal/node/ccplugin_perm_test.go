@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -153,7 +154,7 @@ func TestCCPluginServesSessionGuards(t *testing.T) {
 			t.Fatalf("eligible kind %q was refused", kind)
 		}
 	}
-	n.processes.Register(sidA, "", &assistantProc{id: sidA})
+	n.processes.Register(sidA, "", testProc(agentexec.ProcessStart{ID: sidA}))
 	if c := (claudeProc{SessionID: sidA, Kind: "interactive"}); n.ccPluginServes(c) || n.ccPluginServesPermissions(c) {
 		t.Fatal("Assistant admitted by the manual-session fallback")
 	}

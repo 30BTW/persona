@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -438,7 +439,7 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 
 		// Inbox
 		nInbox, fhInbox, _, workInbox := newBypassScriptPolicyTestNode(t, policy, proto.ModeDefault, false)
-		nInbox.processes.Session(testThread).origin = originInbox
+		nInbox.processes.Session(testThread).TakenFor(originInbox)
 		assertClampedDefault(t, "inbox", nInbox, fhInbox, workInbox)
 
 		// Invalidated gate cache fails closed
@@ -710,9 +711,7 @@ func TestCustomRulesThreeEngines(t *testing.T) {
 		n := codexTestNode(t)
 		fh := withFakeHub(t, n)
 		cwd := t.TempDir()
-		p, c, f := newFakeCodex(t, n, cwd)
-		p.id = testThread
-		c.threadID = testThread
+		p, _, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 		n.processes.Register(testThread, "", p)
 		cfg := olCfg()
 		cfg.Policy = rulesPolicy

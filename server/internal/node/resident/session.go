@@ -12,7 +12,7 @@ import (
 // A Resident node runs one logical hub Connection (L2, the node root package's
 // *Node) at a time. Every live conversation of that process shares the SAME
 // Router: a reconnect binds the router once to the new Connection, instead of
-// traversing every assistantProc and rebinding its owner. Because the binding is
+// traversing every process and rebinding its owner. Because the binding is
 // an atomic generation pointer, output, event and result paths resolve the
 // current Connection through Load without taking a session lock, and a failure
 // that raced an adoption always reaches the generation that currently owns the

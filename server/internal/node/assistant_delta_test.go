@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 // The live text of a reply goes out at most every deltaEvery, and the end of a burst no longer waits for the next
@@ -15,7 +18,7 @@ func TestAssistantSendsTheRestOfABurst(t *testing.T) {
 	n := assistantNode(t)
 	all, pw := hubPushes(n)
 	t.Cleanup(func() { pw.Close() })
-	p := &assistantProc{id: "11111111-2222-3333-4444-555555555555"}
+	p := testProc(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555"})
 	ev := func(e string) string {
 		return `{"type":"stream_event","event":` + e + `,"parent_tool_use_id":null}` + "\n"
 	}
@@ -30,11 +33,11 @@ func TestAssistantSendsTheRestOfABurst(t *testing.T) {
 	if len(got) != 2 || got[0].text != "先说" || got[1].text != "先说结论：三台机器" {
 		t.Fatalf("live texts %v, want the first delta at once and the rest of the burst after it", got)
 	}
-	if wait := got[1].at.Sub(start); wait < deltaEvery-10*time.Millisecond || wait > deltaEvery+150*time.Millisecond {
-		t.Errorf("the rest of the burst went out after %v, want about %v", wait, deltaEvery)
+	if wait := got[1].at.Sub(start); wait < nodeassistant.DeltaEvery-10*time.Millisecond || wait > nodeassistant.DeltaEvery+150*time.Millisecond {
+		t.Errorf("the rest of the burst went out after %v, want about %v", wait, nodeassistant.DeltaEvery)
 	}
 	// Sent already: nothing more until the text changes.
-	if more := liveTexts(t, all, 1, 2*deltaEvery); len(more) != 0 {
+	if more := liveTexts(t, all, 1, 2*nodeassistant.DeltaEvery); len(more) != 0 {
 		t.Errorf("sent again: %v", more)
 	}
 }
@@ -45,7 +48,7 @@ func TestAssistantArmedSendNeverFollowsAClear(t *testing.T) {
 	n := assistantNode(t)
 	all, pw := hubPushes(n)
 	t.Cleanup(func() { pw.Close() })
-	p := &assistantProc{id: "11111111-2222-3333-4444-555555555556"}
+	p := testProc(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555556"})
 	ev := func(e string) string {
 		return `{"type":"stream_event","event":` + e + `,"parent_tool_use_id":null}` + "\n"
 	}
@@ -54,7 +57,7 @@ func TestAssistantArmedSendNeverFollowsAClear(t *testing.T) {
 	}
 	n.readAssistant(p, strings.NewReader(ev(`{"type":"message_start","message":{"usage":{"input_tokens":5}}}`)+
 		delta("Looking")+delta(" into it")+ev(`{"type":"message_start","message":{"usage":{"input_tokens":5}}}`)))
-	got := liveTexts(t, all, 3, 3*deltaEvery)
+	got := liveTexts(t, all, 3, 3*nodeassistant.DeltaEvery)
 	if len(got) != 2 || got[0].text != "Looking" || got[1].text != "" {
 		t.Fatalf("live texts %v, want the first delta, then the clear, and nothing after it", got)
 	}
@@ -107,7 +110,7 @@ func TestAssistantDeltaReplayAcrossWatches(t *testing.T) {
 	}
 	watch()
 	watch()
-	n.readAssistant(&assistantProc{id: id, busy: true}, strings.NewReader(`{"type":"result","subtype":"success"}`+"\n"))
+	n.readAssistant(testProcAt(agentexec.ProcessStart{ID: id}, agentexec.ProcessRun{Busy: true}, modelExecution{}), strings.NewReader(`{"type":"result","subtype":"success"}`+"\n"))
 	watch()
 	n.emitDelta(id, "next \ue200ci")
 	got := liveTexts(t, all, 4, time.Second)

@@ -228,7 +228,7 @@ func (n *Node) assistantSegmentRetire(ctx context.Context, id string, epoch, sup
 	return nodeassistant.W122SegmentRetire(w122SegmentDeps{n}, ctx, id, epoch, superseded)
 }
 
-func (n *Node) markAssistantSegmentRetired(ctx context.Context, id string, epoch int64, process *assistantProc) error {
+func (n *Node) markAssistantSegmentRetired(ctx context.Context, id string, epoch int64, process *nodeassistant.Process) error {
 	n.state.persistMu.Lock()
 	defer n.state.persistMu.Unlock()
 	st, persist, err := n.retireIdleSegmentState(ctx, id, epoch, process)
@@ -238,19 +238,14 @@ func (n *Node) markAssistantSegmentRetired(ctx context.Context, id string, epoch
 	return err
 }
 
-func (n *Node) retireIdleSegmentState(ctx context.Context, id string, epoch int64, process *assistantProc) (sessionState, func(string, sessionState), error) {
+func (n *Node) retireIdleSegmentState(ctx context.Context, id string, epoch int64, process *nodeassistant.Process) (sessionState, func(string, sessionState), error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	idle := n.processes.Session(id) == process
 	if idle && process != nil {
-		process.mu.Lock()
-		defer process.mu.Unlock()
-		idle = !process.workingLocked()
-		if idle && process.cx != nil && process.alive() {
-			process.cx.mu.Lock()
-			defer process.cx.mu.Unlock()
-			idle = process.tasksEmptyLocked() && process.cx.turnID == ""
-		}
+		var release func()
+		release, idle = process.HoldIdle()
+		defer release()
 	}
 	if !idle {
 		return sessionState{}, nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_supervision_busy"), nil)
@@ -331,15 +326,13 @@ func (d w122SegmentDeps) W122InputIdle(id string) bool { return d.n.execution().
 func (d w122SegmentDeps) W122ActiveCompaction(id string) bool {
 	return d.n.runtimes.activeCompaction(id) != nil
 }
-func (d w122SegmentDeps) W122ProcessSession(id string) any {
+func (d w122SegmentDeps) W122ProcessSession(id string) *nodeassistant.Process {
 	d.n.mu.Lock()
 	defer d.n.mu.Unlock()
 	return d.n.processes.Session(id)
 }
-func (d w122SegmentDeps) W122RefreshCodexTasks(ctx context.Context, process any) {
-	if p, ok := process.(*assistantProc); ok && p != nil {
-		nodeassistant.RefreshCodexTasksForRetire(w12ProcDeps(p), ctx)
-	}
+func (d w122SegmentDeps) W122RefreshCodexTasks(ctx context.Context, p *nodeassistant.Process) {
+	refreshCodexTasks(ctx, p, true, false)
 }
 func (d w122SegmentDeps) W122RuntimeState(id string) nodeassistant.W122SegmentRuntimeState {
 	h, _, _ := d.n.runtimes.belongs(id)
@@ -350,11 +343,7 @@ func (d w122SegmentDeps) W122RuntimeState(id string) nodeassistant.W122SegmentRu
 	return nodeassistant.NewW122SegmentRuntimeState(true, listed, h.agent() == agyAgent, row,
 		d.n.runtimes.agyTurnActive(h, id), d.n.agySwarmWorks(id))
 }
-func (d w122SegmentDeps) W122MarkRetired(ctx context.Context, id string, epoch int64, process any) error {
-	var p *assistantProc
-	if proc, ok := process.(*assistantProc); ok {
-		p = proc
-	}
+func (d w122SegmentDeps) W122MarkRetired(ctx context.Context, id string, epoch int64, p *nodeassistant.Process) error {
 	return d.n.markAssistantSegmentRetired(ctx, id, epoch, p)
 }
 func (d w122SegmentDeps) W122CancelRecovery(id string) { d.n.cancelAssistantRecovery(id) }

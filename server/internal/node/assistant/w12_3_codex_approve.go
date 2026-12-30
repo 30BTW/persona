@@ -1,5 +1,5 @@
 // Wave 12-3 Codex app-server approval decision core. The node root keeps the
-// codexConn locks, phone-answer wiring, write-boundary policy stores and the
+// phone-answer wiring, write-boundary policy stores and the
 // Codex request type; this package holds the method-by-method decision and the
 // wire payloads the connection replies with.
 package assistant
@@ -20,7 +20,7 @@ import (
 )
 
 // CodexApproveDeps is the node state the approval decision reads. The root
-// adapter closes over the codexConn/Node and keeps every lock in root code.
+// adapter closes over the connection and its Node.
 type CodexApproveDeps interface {
 	SessionID() string
 	ProcCwd() string

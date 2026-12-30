@@ -12,7 +12,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
@@ -21,7 +24,7 @@ import (
 
 func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 	// Full hook-metadata/attestation decision matrix lives in agentexec/codex/codexhooks/boundary_test.go.
-	// Keep *Node/codexConn startup wire traffic (off, missing startup guard, trusted thread/start config) here.
+	// Keep *Node/nodeassistant.CodexConn startup wire traffic (off, missing startup guard, trusted thread/start config) here.
 	for _, tc := range []struct {
 		name, trust string
 		mode        proto.AssistantWriteMode
@@ -33,10 +36,9 @@ func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, _, cwd, _ := newMainWriteBoundaryNode(t, tc.mode)
-			p, c, f := newFakeCodex(t, n, cwd)
-			p.model.IsMain = true
-			hook := map[string]any{"key": "here", "eventName": "preToolUse", "matcher": codexhooks.BoundaryMatcher, "handlerType": "command", "command": n.codexBoundaryCommand(c.key), "currentHash": "sha256:sample", "enabled": true, "timeoutSec": nodeclient.CodexBoundaryTimeoutSeconds, "source": "sessionFlags"}
-			f.onCall = func(method string, raw json.RawMessage) (any, *codexError, bool) {
+			_, c, f := newFakeCodex(t, n, cwd, func(v *procNow) { v.Model.IsMain = true })
+			hook := map[string]any{"key": "here", "eventName": "preToolUse", "matcher": codexhooks.BoundaryMatcher, "handlerType": "command", "command": n.codexBoundaryCommand(c.StartedWith().Key), "currentHash": "sha256:sample", "enabled": true, "timeoutSec": nodeclient.CodexBoundaryTimeoutSeconds, "source": "sessionFlags"}
+			f.onCall = func(method string, raw json.RawMessage) (any, *nodekit.CodexError, bool) {
 				switch method {
 				case "hooks/list":
 					if tc.trust == "" {
@@ -54,7 +56,7 @@ func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 				}
 				return nil, nil, false
 			}
-			if err := c.start(t.Context(), testThread, cwd, false, codexThreadOptions{compactLimit: 400000}); (err != nil) != tc.wantError {
+			if err := n.openAssistantCodex(t.Context(), c, testThread, cwd, false, codexThreadOptions{compactLimit: 400000}); (err != nil) != tc.wantError {
 				t.Fatalf("start: %v", err)
 			}
 			calls, threads := f.sent("hooks/list"), f.sent("thread/start")
@@ -75,13 +77,19 @@ func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 	}
 }
 
+// startedInBoundary puts a main Codex process started with policy, its turn running, in place of the one before.
+func startedInBoundary(t *testing.T, n *Node, cwd string, policy proto.AssistantWriteBoundary) (*nodeassistant.CodexConn, *fakeAppServer) {
+	t.Helper()
+	p, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread, Turn: "active-turn"}, func(s *procNow) { s.ID = testThread }, func(v *procNow) { v.WritePolicy = policy; v.Model.IsMain = true })
+	n.mu.Lock()
+	n.processes.Register("", c.StartedWith().Key, p)
+	n.mu.Unlock()
+	return c, f
+}
+
 func TestCodexWriteBoundaryPreToolSocket(t *testing.T) {
 	n, fh, cwd, repo := newMainWriteBoundaryNode(t, proto.AssistantWriteEnforce)
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id, p.model.IsMain, c.threadID, c.turnID = testThread, true, testThread, "active-turn"
-	n.mu.Lock()
-	n.processes.Register("", c.key, p)
-	n.mu.Unlock()
+	c, f := startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{})
 	call := func(thread, tool, use, command string) nodeclient.CodexBoundaryReply {
 		t.Helper()
 		body, err := json.Marshal(codexBoundaryInput{Session: thread, Turn: "active-turn", Cwd: cwd, Tool: tool, ToolUse: use, Input: json.RawMessage(encodeCodexHookCommand(t, command))})
@@ -91,7 +99,7 @@ func TestCodexWriteBoundaryPreToolSocket(t *testing.T) {
 		peer, client := net.Pipe()
 		defer client.Close()
 		go n.serveHookConn(t.Context(), peer, nil)
-		if err := json.NewEncoder(client).Encode(nodeclient.Request{Kind: nodeclient.CodexBoundaryKind, SessionID: c.key, Input: body}); err != nil {
+		if err := json.NewEncoder(client).Encode(nodeclient.Request{Kind: nodeclient.CodexBoundaryKind, SessionID: c.StartedWith().Key, Input: body}); err != nil {
 			t.Fatal(err)
 		}
 		line, err := bufio.NewReader(client).ReadBytes('\n')
@@ -113,7 +121,7 @@ func TestCodexWriteBoundaryPreToolSocket(t *testing.T) {
 	}
 	defer ossandbox.SetSupportedForTest(func() bool { return true })()
 	extraA, extraB := t.TempDir(), t.TempDir()
-	p.writeLaunchPolicy = proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, OSSandbox: true, WritableRoots: []string{extraA, extraB}}
+	c, _ = startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, OSSandbox: true, WritableRoots: []string{extraA, extraB}})
 	setWB := func(m proto.AssistantWriteMode, sb bool, roots ...string) {
 		n.editPolicy(func(c *proto.AssistantLark) {
 			c.WriteBoundary = proto.AssistantWriteBoundary{Mode: m, OSSandbox: sb, WritableRoots: roots}
@@ -131,12 +139,12 @@ func TestCodexWriteBoundaryPreToolSocket(t *testing.T) {
 	if d := n.fileBoundaryDecision(context.WithValue(t.Context(), codexApprovalOwner{}, c), testThread, cwd, "Bash", []byte(`{"command":"git status"}`), nil); d.Action() != writeboundary.Confirm {
 		t.Fatalf("tightened confirm roots: %+v", d)
 	}
-	p.writeLaunchPolicy.WritableRoots = []string{extraA}
+	c, _ = startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, OSSandbox: true, WritableRoots: []string{extraA}})
 	setWB(proto.AssistantWriteEnforce, true, extraA)
 	if got := call(testThread, "Bash", "Bash-fresh-roots", "git status"); !got.Known() || !got.Allowed() {
 		t.Fatalf("fresh tightened Codex sandbox blocked Bash: %+v", got)
 	}
-	p.writeLaunchPolicy.OSSandbox, p.writeLaunchPolicy.WritableRoots = false, nil
+	c, f = startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce})
 	setWB(proto.AssistantWriteEnforce, false)
 	if got, other := call(testThread, "apply_patch", "notes", edit("memory/notes.md")), call("another-thread", "Bash", "foreign", "git status"); !got.Known() || !got.Allowed() || !other.Known() || other.Allowed() {
 		t.Fatalf("notes or foreign hook failed: %+v / %+v", got, other)
@@ -148,9 +156,7 @@ func TestCodexWriteBoundaryPreToolSocket(t *testing.T) {
 	if got := call(testThread, "apply_patch", "confirm-edit", edit(outside)); !got.Known() || !got.Allowed() {
 		t.Fatalf("phone confirmation did not allow file write: %+v", got)
 	}
-	c.mu.Lock()
-	c.files["confirm-edit"] = []string{outside}
-	c.mu.Unlock()
+	editing(n, c, "confirm-edit", outside)
 	if reply, cards := f.request(6, "item/fileChange/requestApproval", map[string]any{"threadId": testThread, "turnId": "active-turn", "itemId": "confirm-edit", "cwd": cwd}), fh.interactions(); reply["decision"] != "accept" || len(cards) != 1 || len(cards[0].AlwaysKeys) != 0 {
 		t.Fatalf("confirmed file write continuation: %v / %+v", reply, cards)
 	}

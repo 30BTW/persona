@@ -48,7 +48,7 @@ func QueryCodexSkills(stdin io.Writer, stdout io.Reader, cwd string, params map[
 	if cwd != "" {
 		root := filepath.Join(cwd, ".claude", "skills")
 		if st, err := os.Stat(root); err == nil && st.IsDir() {
-			// Match codexConn.start: Persona supplies the assistant's installed connector/built-in skills here.
+			// Match the assistant's own start: Persona supplies the assistant's installed connector/built-in skills here.
 			if err := call(2, "skills/extraRoots/set", map[string]any{"extraRoots": []string{root}}, nil); err != nil {
 				return err
 			}

@@ -601,6 +601,6 @@ func (n *Node) unavailableCodexRow(s proto.Session) proto.Session {
 		nativeCodexPaneCapabilities,
 	))
 	row.Plan = s.Plan
-	ownerThread.checklist.apply(&row, time.Time{})
+	ownerThread.checklist.Apply(&row, time.Time{})
 	return row
 }

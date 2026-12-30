@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -32,7 +34,7 @@ func TestAssistantIdleCompaction(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n.state.put(id, sessionState{IsMain: true})
 	in := &stdinBuf{}
-	p := &assistantProc{id: id, agent: "claude", stdin: in}
+	p := testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: in})
 	n.processes.Register(id, "", p)
 	stream := func(lines ...string) { n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n")) }
 	_, commit := n.turnContext(id, contextAnswer{Text: snapA})
@@ -41,10 +43,8 @@ func TestAssistantIdleCompaction(t *testing.T) {
 	stream(`{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":180000,"cache_creation_input_tokens":900}}},"parent_tool_use_id":null}`,
 		`{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":9000}}},"parent_tool_use_id":"toolu_1"}`,
 		`{"type":"result","subtype":"success"}`)
-	later := time.Now().Add(assistantIdleTimeout + time.Minute)
-	p.mu.Lock()
-	tokens, reap, compact := p.context, p.reapable(later), p.idleCompactable()
-	p.mu.Unlock()
+	later := time.Now().Add(nodeassistant.IdleTimeout + time.Minute)
+	tokens, reap, compact := nowOf(p).Context, p.Reapable(later), p.IdleCompactable()
 	if tokens != 180902 {
 		t.Fatalf("context %d: the main thread's last request, not a subagent's", tokens)
 	}
@@ -57,18 +57,14 @@ func TestAssistantIdleCompaction(t *testing.T) {
 	if err := json.Unmarshal([]byte(in.String()), &sent); err != nil || !reflect.DeepEqual(sent, map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "/compact"}}) {
 		t.Fatalf("sent %s: %v", in.String(), err)
 	}
-	p.mu.Lock()
-	reap, stuck := p.reapable(time.Now().Add(5*time.Minute)), p.reapable(time.Now().Add(11*time.Minute))
-	p.mu.Unlock()
+	reap, stuck := p.Reapable(time.Now().Add(5*time.Minute)), p.Reapable(time.Now().Add(11*time.Minute))
 	if reap || !stuck {
 		t.Fatalf("while compacting: let go %v; one that never reports back let go after 10 minutes %v", reap, stuck)
 	}
 	stream(`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":180902,"post_tokens":9500}}`,
 		`{"type":"result","subtype":"success"}`)
-	p.mu.Lock()
-	tokens, busy := p.context, p.busy
-	reap, compact = p.reapable(time.Now().Add(assistantIdleTimeout+time.Minute)), p.idleCompactable()
-	p.mu.Unlock()
+	tokens, busy := nowOf(p).Context, p.Turning()
+	reap, compact = p.Reapable(time.Now().Add(nodeassistant.IdleTimeout+time.Minute)), p.IdleCompactable()
 	if tokens != 9500 || busy {
 		t.Fatalf("after the compaction: context %d, busy %v", tokens, busy)
 	}
@@ -87,7 +83,7 @@ func TestToolsChangedIsLogged(t *testing.T) {
 	var logs bytes.Buffer
 	n.logger = log.New(&logs, "", 0)
 	const id = "11111111-2222-3333-4444-555555555555"
-	p := &assistantProc{id: id, agent: "claude"}
+	p := testProc(agentexec.ProcessStart{ID: id, Agent: "claude"})
 	start := func(tools string) {
 		n.readAssistant(p, strings.NewReader(`{"type":"system","subtype":"init","tools":[`+tools+`]}`+"\n"))
 	}
@@ -138,8 +134,8 @@ func TestAssistantContextSendsCwd(t *testing.T) {
 		n.assistantContextForCwd(withSupervisionDelivery(ctx, &sources[i]), "", spaceDir, "hello codex", "")
 	}
 
-	p := viewErrorsClaude(t, n, &stdinBuf{})
-	p.cwd = spaceDir
+	// Real assistantSend supplies cwd on assistant.context during a send even when session state has none.
+	viewErrorsClaude(t, n, &stdinBuf{}, func(s *procNow) { s.Cwd = spaceDir })
 	n.state.put(testThread, sessionState{Launcher: "claude", StartedAt: time.Now().UTC()})
 	if _, err := n.assistantSend(withRuntimeInterject(ctx, true), testThread, spaceDir, "claude", "hello space", nil, "", ""); err != nil {
 		t.Fatal(err)
@@ -196,13 +192,13 @@ func TestSupervisionDecisionDelivery(t *testing.T) {
 	send := func(card string, decisions ...prompts.TodoDecision) string {
 		t.Helper()
 		text := supervisionQuestion("task-1", card, decisions...)
-		if _, err := n.assistantSend(ctx, testThread, p.cwd, "claude", text, nil, "", ""); err != nil {
+		if _, err := n.assistantSend(ctx, testThread, p.StartedWith().Cwd, "claude", text, nil, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		lines := in.userLines()
 		line := lines[len(lines)-1]
-		p.commandLifecycle(line.id, "queued")
-		p.commandLifecycle(line.id, "started")
+		p.CommandLifecycle(line.id, "queued")
+		p.CommandLifecycle(line.id, "started")
 		got := line.text
 		if !strings.Contains(got, "interaction_id="+card) || !strings.Contains(got, "Check "+card) || prompts.RelayMessageID(got) != card {
 			t.Fatalf("lost current request or relay identity: %s", got)
@@ -235,7 +231,7 @@ func TestSupervisionDecisionNeedsSuccessfulTurn(t *testing.T) {
 		t.Run(test, func(t *testing.T) {
 			n := codexTestNode(t)
 			p := viewErrorsClaude(t, n, &stdinBuf{})
-			_, commit := p.supervisionInput(text, true, func() {})
+			_, commit := p.SupervisionInput(text, true, func() {})
 			success := func() {
 				n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"success"}`+"\n"))
 			}
@@ -245,10 +241,9 @@ func TestSupervisionDecisionNeedsSuccessfulTurn(t *testing.T) {
 				commit()
 				n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"request failed"}`+"\n"))
 			case "queued":
-				p.written = []assistantInput{{id: "pending", supervision: true}}
-				p.commandLifecycle("pending", "queued")
+				id := holdsInput(t, p, true, agentexec.ProcessInput{Supervision: true})
 				commit()
-				p.commandLifecycle("pending", "cancelled")
+				p.CommandLifecycle(id, "cancelled")
 				success()
 			case "compaction during write":
 				n.contextCompacted(testThread)
@@ -257,13 +252,13 @@ func TestSupervisionDecisionNeedsSuccessfulTurn(t *testing.T) {
 			case "replacement process":
 				commit()
 				success()
-				p = &assistantProc{id: testThread}
+				p = testProc(agentexec.ProcessStart{ID: testThread})
 			case "ordinary input":
 				commit()
 				success()
 				supervised = false
 			}
-			if got, _ := p.supervisionInput(text, supervised, func() {}); got != text {
+			if got, _ := p.SupervisionInput(text, supervised, func() {}); got != text {
 				t.Fatalf("reused an unconfirmed decision or changed ordinary input: %s", got)
 			}
 		})
@@ -272,22 +267,21 @@ func TestSupervisionDecisionNeedsSuccessfulTurn(t *testing.T) {
 
 func TestSupervisionDecisionCodexReceipts(t *testing.T) {
 	n := codexTestNode(t)
-	p, c, _ := newFakeCodex(t, n, t.TempDir())
-	p.id = testThread
+	p, c, _ := newFakeCodex(t, n, t.TempDir(), func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
 	row := prompts.TodoDecision{N: 1, Question: "Which release?", Choice: "stable"}
 	text := supervisionQuestion("task", "card", row)
-	_, commit := p.supervisionInput(text, true, func() {})
+	_, commit := p.SupervisionInput(text, true, func() {})
 	// A fast result can beat the writer's receipt.
-	c.notification("turn/completed", json.RawMessage(`{"turn":{"id":"first","status":"completed"}}`))
+	n.codexNotified(c, "turn/completed", json.RawMessage(`{"turn":{"id":"first","status":"completed"}}`))
 	commit()
-	got, commit := p.supervisionInput(text, true, func() {})
+	got, commit := p.SupervisionInput(text, true, func() {})
 	if strings.Contains(got, row.Choice) {
 		t.Fatalf("lost confirmed prefix: %s", got)
 	}
 	commit()
-	c.notification("turn/completed", json.RawMessage(`{"turn":{"id":"second","status":"interrupted"}}`))
-	if got, _ := p.supervisionInput(text, true, func() {}); got != text {
+	n.codexNotified(c, "turn/completed", json.RawMessage(`{"turn":{"id":"second","status":"interrupted"}}`))
+	if got, _ := p.SupervisionInput(text, true, func() {}); got != text {
 		t.Fatalf("reused history after interruption: %s", got)
 	}
 }

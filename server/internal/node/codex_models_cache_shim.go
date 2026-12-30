@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
@@ -35,14 +36,14 @@ func validateCodexConfigModel(home string) error {
 }
 
 // readCodexHomeModelEfforts reads effort metadata (including hidden models) from <home>/models_cache.json.
-func readCodexHomeModelEfforts(home string) (map[string]codexModelEfforts, bool) {
+func readCodexHomeModelEfforts(home string) (map[string]agentexec.CodexModelEfforts, bool) {
 	leaf, ok := codexmodel.ReadHomeModelEfforts(home)
 	if !ok {
 		return nil, false
 	}
-	out := make(map[string]codexModelEfforts, len(leaf))
+	out := make(map[string]agentexec.CodexModelEfforts, len(leaf))
 	for k, v := range leaf {
-		out[k] = codexModelEfforts{levels: v.Levels, def: v.Def, tiers: v.Tiers}
+		out[k] = agentexec.CodexModelEfforts{Levels: v.Levels, Def: v.Def, Tiers: v.Tiers}
 	}
 	return out, len(out) > 0
 }

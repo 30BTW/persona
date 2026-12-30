@@ -142,7 +142,7 @@ func TestAssistantResumeFollowsTheTranscriptOverARecordedProfile(t *testing.T) {
 				t.Fatalf("resume failed: %v (child saw %q)", err, f.file("cli-profile"))
 			}
 			p := f.proc(id)
-			got, set := lookupEnv(p.cmd.Environ(), "CLAUDE_CONFIG_DIR")
+			got, set := lookupEnv(nowOf(p).Cmd.Environ(), "CLAUDE_CONFIG_DIR")
 			if want == "default" && set || want != "default" && !sameScopePath(got, want) {
 				t.Fatalf("process profile %q (set %v), want %q", got, set, want)
 			}

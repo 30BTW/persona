@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -67,13 +68,8 @@ func (p assistantValidationPort) LauncherAgentType(name string) string {
 	return launcherAgentType(name)
 }
 func (p assistantValidationPort) SessionProc(id string) (string, bool, bool) {
-	p.n.mu.Lock()
-	proc := p.n.processes.Session(id)
-	p.n.mu.Unlock()
-	if proc == nil {
-		return "", false, false
-	}
-	return proc.agent, proc.alive(), true
+	status := p.n.Assistants().Status(id)
+	return status.Agent, status.Alive, status.Registered
 }
 func (p assistantValidationPort) StateLauncher(id string) string {
 	if p.n.state == nil {
@@ -87,30 +83,12 @@ func (p assistantValidationPort) StateLauncher(id string) string {
 func (p assistantValidationPort) ConversationAgent(id string) string {
 	return p.n.conversationAgent(id)
 }
-func (n *Node) setProcModelEffort(p *assistantProc, effort string, setProcEffort bool) {
+func (n *Node) setProcModelEffort(p *nodeassistant.Process, effort string, setProcEffort bool) {
 	if p == nil {
 		return
 	}
-	p.mu.Lock()
-	if setProcEffort {
-		p.effort = effort
-	}
-	next := p.model
-	next.Effort = effort
-	if sameTurn(p.model, next) {
-		p.mu.Unlock()
-		return
-	}
-	p.model.Effort = effort
-	launcher, model, hasFP := p.launcher, p.model, p.fingerprint != ""
-	p.mu.Unlock()
-	if hasFP && launcher != "" {
-		fp := n.executionFingerprint(launcher, model)
-		p.mu.Lock()
-		if p.model.Effort == effort {
-			p.fingerprint = fp
-		}
-		p.mu.Unlock()
+	if launcher, model, stale := p.EffortChanged(effort, setProcEffort); stale {
+		p.EffortFingerprinted(effort, n.executionFingerprint(launcher, executionOf(p, model)))
 	}
 }
 
@@ -386,13 +364,13 @@ func (n *Node) flushConversationEdit(ctx context.Context, id string) error {
 	return n.assistantExec().FlushConversationEdit(ctx, updateDeps{n}, id)
 }
 
-func (n *Node) settleConversationEdit(p *assistantProc) {
-	if err := n.assistantExec().SettleConversationEdit(updateDeps{n}, p.id, func() { n.settleSoon(p) }); err != nil {
-		n.logf("assistant %s: deferred settings refused: %v", short(p.id), err)
+func (n *Node) settleConversationEdit(p *nodeassistant.Process) {
+	if err := n.assistantExec().SettleConversationEdit(updateDeps{n}, p.ID(), func() { n.settleSoon(p) }); err != nil {
+		n.logf("assistant %s: deferred settings refused: %v", short(p.ID()), err)
 	}
 }
 
-func (n *Node) conversationEditBlocked(id string, p *assistantProc) bool {
+func (n *Node) conversationEditBlocked(id string, p *nodeassistant.Process) bool {
 	if n.segmentHasInteraction(id) {
 		return true
 	}
@@ -402,10 +380,8 @@ func (n *Node) conversationEditBlocked(id string, p *assistantProc) bool {
 	if blocked || p == nil {
 		return blocked
 	}
-	p.mu.Lock()
-	blocked = p.workingLocked() || p.releaseCompaction || len(p.controls) > 0
-	p.mu.Unlock()
-	return blocked || p.agent == "claude" && n.hasRunningSubagent(id)
+	blocked = p.EditBlocked()
+	return blocked || p.StartedWith().Agent == "claude" && n.hasRunningSubagent(id)
 }
 
 // Called with Writes held. Never put a future mode into AppMode: approval,
@@ -423,24 +399,21 @@ func (d updateDeps) ApplyConversationEdit(ctx context.Context, id, mode, effort 
 	p := n.processes.Session(id)
 	n.mu.Unlock()
 	if p != nil {
-		if err := checkFixedAssistantEffort(p.fixedEffort, effort); err != nil {
+		if err := checkFixedAssistantEffort(p.StartedWith().FixedEffort, effort); err != nil {
 			return "", err
 		}
-		p.settingsMu.Lock()
-		defer p.settingsMu.Unlock()
+		defer p.HoldSettings()()
 	}
 	// checkCodexAssistantPick may write live thread settings. Only its pure
 	// admission checks are safe before the current turn and asks have ended.
 	codex := n.conversationAgent(id) == "codex"
-	if codex && p != nil && p.cx != nil {
-		p.mu.Lock()
-		execution := p.model
-		p.mu.Unlock()
-		if err := p.cx.checkModelEffort(execution.Model, effort); err != nil {
+	if codex && p != nil && p.Codex() != nil {
+		execution := p.Runs()
+		if err := p.Codex().CheckModelEffort(execution.Model, effort); err != nil {
 			return "", err
 		}
-		if mode != "" && (p.guest || p.origin == originInbox || mode == proto.ModeBypass && codexModeIsReadOnly(st.AppMode) || (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.writeLaunchPolicy)) {
-			return "", codexPermissionUnavailable(ctx)
+		if mode != "" && (p.StartedWith().Guest || p.Origin() == originInbox || mode == proto.ModeBypass && codexModeIsReadOnly(st.AppMode) || (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.StartedWith().WritePolicy)) {
+			return "", nodeassistant.CodexPermissionUnavailable(ctx)
 		}
 	}
 	return n.assistantExec().ApplyAtBoundary(ctx, conversationRuntime{d, p, mode}, id, mode, effort, codex)
@@ -450,7 +423,7 @@ func (d updateDeps) ApplyConversationEdit(ctx context.Context, id, mode, effort 
 // A replacement cannot inherit a control request sent to the previous process.
 type conversationRuntime struct {
 	updateDeps
-	proc *assistantProc
+	proc *nodeassistant.Process
 	mode string // the permission mode the edit asks for, "" for none
 }
 
@@ -464,18 +437,14 @@ func (r conversationRuntime) EditBlocked(id string) bool {
 	if !same {
 		return true
 	}
-	if p != nil {
-		p.mu.Lock()
-		if p.onlyTerminalsLocked() && !p.releaseCompaction && len(p.controls) == 0 && !p.needsRestartForLocked(r.mode) {
-			p = nil // only what the conversation itself waits for is left to ask
-		}
-		r.proc.mu.Unlock()
+	if p != nil && p.OnlyTerminalsHold(r.mode) {
+		p = nil // only what the conversation itself waits for is left to ask
 	}
 	return r.n.conversationEditBlocked(id, p)
 }
 
 func (r conversationRuntime) RetryEdit() {
-	if r.proc != nil && r.proc.alive() {
+	if r.proc != nil && r.proc.Alive() {
 		r.n.settleSoon(r.proc)
 	}
 }
@@ -485,17 +454,14 @@ func (r conversationRuntime) ApplyCodexPick(ctx context.Context, id, mode, effor
 }
 
 func (r conversationRuntime) LiveAgent() string {
-	if r.proc == nil || !r.proc.alive() {
+	if r.proc == nil || !r.proc.Alive() {
 		return ""
 	}
-	return r.proc.agent
+	return r.proc.StartedWith().Agent
 }
 
 func (r conversationRuntime) EditNeedsRestart(mode, effort string) bool {
-	p := r.proc
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.needsRestartForLocked(mode) || p.effortNeedsRestartLocked(effort)
+	return r.proc.EditNeedsRestart(mode, effort)
 }
 
 func (r conversationRuntime) ApplyLive(ctx context.Context, mode, effort string) error {
@@ -580,7 +546,7 @@ func (d updateDeps) SetRuntimeModeAck(id string, h any, mode string) {
 	d.n.setRuntimeModeAck(id, h.(*runtimeConn), mode)
 }
 func (d updateDeps) SetProcModelEffort(proc any, effort string, set bool) {
-	d.n.setProcModelEffort(proc.(*assistantProc), effort, set)
+	d.n.setProcModelEffort(proc.(*nodeassistant.Process), effort, set)
 }
 func (d updateDeps) RevokeGuest(id, kind string) { d.n.state.revokeGuest(id, kind) }
 func (d updateDeps) SessionProc(id string) any {
@@ -592,30 +558,27 @@ func (d updateDeps) SessionProc(id string) any {
 	}
 	return p
 }
-func (d updateDeps) ProcAlive(proc any) bool     { return proc.(*assistantProc).alive() }
-func (d updateDeps) ProcAgent(proc any) string   { return proc.(*assistantProc).agent }
-func (d updateDeps) LockProcSettings(proc any)   { proc.(*assistantProc).settingsMu.Lock() }
-func (d updateDeps) UnlockProcSettings(proc any) { proc.(*assistantProc).settingsMu.Unlock() }
+func (d updateDeps) ProcAlive(proc any) bool { return proc.(*nodeassistant.Process).Alive() }
+func (d updateDeps) ProcAgent(proc any) string {
+	return proc.(*nodeassistant.Process).StartedWith().Agent
+}
+func (d updateDeps) HoldProcSettings(proc any) (release func()) {
+	return proc.(*nodeassistant.Process).HoldSettings()
+}
 func (d updateDeps) ProcEffortRestart(proc any, effort string) bool {
-	p := proc.(*assistantProc)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.effortNeedsRestartLocked(effort)
+	return proc.(*nodeassistant.Process).EffortNeedsRestart(effort)
 }
 func (d updateDeps) ProcNeedsRestart(proc any, mode string) bool {
-	return proc.(*assistantProc).needsRestartFor(mode)
+	return proc.(*nodeassistant.Process).NeedsRestartFor(mode)
 }
 func (d updateDeps) ProcTuiOnly(proc any) bool {
-	p := proc.(*assistantProc)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.tui && p.tuiNote == ""
+	return proc.(*nodeassistant.Process).Interactive()
 }
 func (d updateDeps) StopIdleForModeRestart(id string, proc any) (bool, bool) {
-	return d.n.stopIdleForModeRestart(id, proc.(*assistantProc))
+	return d.n.stopIdleForModeRestart(id, proc.(*nodeassistant.Process))
 }
 func (d updateDeps) ApplyAssistantModes(ctx context.Context, proc any, mode, effort string) error {
-	return d.n.applyAssistantModes(ctx, proc.(*assistantProc), mode, effort)
+	return d.n.applyAssistantModes(ctx, proc.(*nodeassistant.Process), mode, effort)
 }
 func (d updateDeps) CcPluginSetSettings(ctx context.Context, id, model, effort string) (bool, error) {
 	return d.n.ccPluginSetSettings(ctx, id, model, effort)
@@ -1018,10 +981,10 @@ func (d modesPaneDriver) Refuse(code, message string, data json.RawMessage) erro
 }
 func (d modesPaneDriver) Logf(format string, args ...any) { d.n.logf(format, args...) }
 
-func (n *Node) syncAssistantModes(ctx context.Context, p *assistantProc) error {
-	return modelpool.SyncAssistantModes(ctx, p, assistantModesPort{p.ownerOr(n)})
+func (n *Node) syncAssistantModes(ctx context.Context, p *nodeassistant.Process) error {
+	return modelpool.SyncAssistantModes(ctx, p, assistantModesPort{ownerOf(p, n)})
 }
-func (n *Node) stopIdleForModeRestart(id string, p *assistantProc) (stopped, replaced bool) {
+func (n *Node) stopIdleForModeRestart(id string, p *nodeassistant.Process) (stopped, replaced bool) {
 	unlock, ok := n.assistantExec().Life().TryTake(id)
 	if !ok {
 		n.mu.Lock()
@@ -1039,100 +1002,84 @@ func (n *Node) stopIdleForModeRestart(id string, p *assistantProc) (stopped, rep
 	n.mu.Unlock()
 	return false, replaced
 }
-func (n *Node) applyAssistantModes(ctx context.Context, p *assistantProc, mode, effort string) error {
-	defer func() { p.ownerOr(n).notifySessions() }()
+func (n *Node) applyAssistantModes(ctx context.Context, p *nodeassistant.Process, mode, effort string) error {
+	defer func() { ownerOf(p, n).notifySessions() }()
 	return n.setAssistantModes(ctx, p, mode, effort, true)
 }
-func (n *Node) setAssistantModes(ctx context.Context, p *assistantProc, mode, effort string, explicit ...bool) error {
+func (n *Node) setAssistantModes(ctx context.Context, p *nodeassistant.Process, mode, effort string, explicit ...bool) error {
 	exp := len(explicit) > 0 && explicit[0]
 	return modelpool.SetAssistantModes(ctx, p, mode, effort, exp, assistantModesPort{n})
 }
 
 type assistantModesPort struct{ n *Node }
 
-func (a assistantModesPort) proc(proc any) *assistantProc { return proc.(*assistantProc) }
-func (a assistantModesPort) owner(proc any) *Node         { return a.proc(proc).ownerOr(a.n) }
-func (a assistantModesPort) ProcAppServer(proc any) bool  { return a.proc(proc).cx != nil }
-func (a assistantModesPort) LockSettings(proc any)        { a.proc(proc).settingsMu.Lock() }
-func (a assistantModesPort) UnlockSettings(proc any)      { a.proc(proc).settingsMu.Unlock() }
+func (a assistantModesPort) proc(proc any) *nodeassistant.Process {
+	return proc.(*nodeassistant.Process)
+}
+func (a assistantModesPort) owner(proc any) *Node        { return ownerOf(a.proc(proc), a.n) }
+func (a assistantModesPort) ProcAppServer(proc any) bool { return a.proc(proc).Codex() != nil }
+func (a assistantModesPort) HoldSettings(proc any) (release func()) {
+	return a.proc(proc).HoldSettings()
+}
 func (a assistantModesPort) ModesOf(proc any) (string, string) {
 	p := a.proc(proc)
-	return a.owner(proc).modesOf(p.id)
+	return a.owner(proc).modesOf(p.ID())
 }
 func (a assistantModesPort) IsGuest(proc any) bool {
 	p := a.proc(proc)
-	isGuest, _, _, _, _ := a.owner(proc).guestSessionInfo(p.id, p.cwd)
+	isGuest, _, _, _, _ := a.owner(proc).guestSessionInfo(p.ID(), p.StartedWith().Cwd)
 	return isGuest
 }
 func (a assistantModesPort) ProcMode(proc any) string {
-	p := a.proc(proc)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.mode
+	mode, _ := a.proc(proc).Acknowledged()
+	return mode
 }
 func (a assistantModesPort) ProcEffort(proc any) string {
-	p := a.proc(proc)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.effort
+	_, effort := a.proc(proc).Acknowledged()
+	return effort
 }
 func (a assistantModesPort) MemoryEffortAuto(proc any) bool {
 	p := a.proc(proc)
 	n := a.owner(proc)
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.modes[p.id].Effort == effortAuto
+	return n.modes[p.ID()].Effort == effortAuto
 }
 func (a assistantModesPort) ProcEffortResolution(proc any) (bool, string, string, string) {
-	p := a.proc(proc)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var execSpecEffort string
-	if p.model.Exec != nil {
-		execSpecEffort = p.model.Exec.Spec.Effort
-	}
-	return p.model.UseEffort, p.model.Effort, p.effort, execSpecEffort
+	return a.proc(proc).EffortResolution()
 }
 func (a assistantModesPort) ProcField(proc any, field, want string) (string, bool) {
-	p := a.proc(proc)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if field == "effort" {
-		return p.effort, p.effortNeedsRestartLocked(want)
-	}
-	return p.mode, p.needsRestartForLocked(want)
+	return a.proc(proc).Setting(field, want)
 }
 func (a assistantModesPort) ProcControl(ctx context.Context, proc any, req json.RawMessage) error {
-	return a.proc(proc).control(ctx, rawMap(req))
+	return a.proc(proc).Control(ctx, rawMap(req))
 }
 func (a assistantModesPort) RecordAssistantMode(proc any, field, value string, explicit bool) {
 	a.n.recordAssistantMode(a.proc(proc), field, value, explicit)
 }
 func (a assistantModesPort) GuestAgentError() error { return errGuestAgent }
 func (a assistantModesPort) ControlTimeout(err error) (string, time.Duration, bool) {
-	var timeout *assistantControlTimeoutError
+	var timeout *nodeassistant.ControlTimeoutError
 	if errors.As(err, &timeout) {
-		return timeout.stage, timeout.wait, true
+		stage, wait := timeout.Waited()
+		return stage, wait, true
 	}
 	return "", 0, false
 }
-func (a assistantModesPort) ShortID(proc any) string { return short(a.proc(proc).id) }
+func (a assistantModesPort) ShortID(proc any) string { return short(a.proc(proc).ID()) }
 func (a assistantModesPort) ProcBornAgeMS(proc any) int64 {
-	return time.Since(a.proc(proc).born).Milliseconds()
+	return time.Since(a.proc(proc).StartedWith().Born).Milliseconds()
 }
 func (a assistantModesPort) Logf(format string, args ...any) { a.n.logf(format, args...) }
 func (a assistantModesPort) MarkStopReason(proc any, reason string) {
-	p := a.proc(proc)
-	p.mu.Lock()
-	p.stopReason = reason
-	p.mu.Unlock()
+	a.proc(proc).StoppedBecause(reason)
 }
-func (a assistantModesPort) StopProc(proc any) { a.proc(proc).stop() }
+func (a assistantModesPort) StopProc(proc any) { a.proc(proc).Stop() }
 func (a assistantModesPort) UnconfirmedError(err error) error {
 	message := i18n.T(i18n.Default, "node-assistant-start.stopped_by_node", i18n.Args{"reason": err.Error()})
 	return &assistantControlUnconfirmed{error: refusal("assistant_control_failed", message, nil), cause: err}
 }
-func (n *Node) recordAssistantMode(p *assistantProc, field, value string, explicit ...bool) {
+func (n *Node) recordAssistantMode(p *nodeassistant.Process, field, value string, explicit ...bool) {
 	if value == "" {
 		value = "default"
 		if field == "effort" {
@@ -1140,17 +1087,15 @@ func (n *Node) recordAssistantMode(p *assistantProc, field, value string, explic
 		}
 	}
 	isExplicit := len(explicit) > 0 && explicit[0]
-	n = p.ownerOr(n)
+	n = ownerOf(p, n)
 	if field == "mode" {
-		p.mu.Lock()
-		p.mode = value
-		p.mu.Unlock()
-		n.noteModes(p.id, value, "")
-		n.persistModesIn(p.id, p.cwd, value, "", isExplicit)
+		p.ModeAcknowledged(value)
+		n.noteModes(p.ID(), value, "")
+		n.persistModesIn(p.ID(), p.StartedWith().Cwd, value, "", isExplicit)
 	} else {
 		n.setProcModelEffort(p, value, true)
-		n.noteModes(p.id, "", value)
-		n.persistModesWithModelEffort(p.id, p.cwd, "", value, false)
+		n.noteModes(p.ID(), "", value)
+		n.persistModesWithModelEffort(p.ID(), p.StartedWith().Cwd, "", value, false)
 	}
 }
 

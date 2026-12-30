@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 func activeCodexQueueRefreshDone(n *Node, threadID string) <-chan struct{} {
@@ -178,7 +180,7 @@ func TestCodexQueueRefreshRepollsAfterErrorWhenInvalidated(t *testing.T) {
 		if calls.Add(1) == 1 {
 			close(started1)
 			<-release1
-			return &codexError{Code: -32000, Message: "transient failure"}, true
+			return &nodekit.CodexError{Code: -32000, Message: "transient failure"}, true
 		}
 		return map[string]any{"data": []any{queuedEntryFixture("q2", "recovered")}}, true
 	}

@@ -75,7 +75,7 @@ type codexCard struct {
 	ask      *transcript.CodexAsk
 	approval *screen.CodexApprovalDialog
 	desktop  *codexSource
-	main     *codexConn
+	main     *nodeassistant.CodexConn
 }
 
 type codexCards struct {
@@ -206,8 +206,8 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 	// the rollout even when item/completed only carries the display text.
 	n.mu.Lock()
 	for id, p := range n.processes.Active() {
-		if (only == "" || only == id) && p.mainCodexQuestions() != nil {
-			agents[id] = codexAgent{kind: "codex", cwd: p.cwd, main: p.cx}
+		if (only == "" || only == id) && p.MainCodexQuestions() != nil {
+			agents[id] = codexAgent{kind: "codex", cwd: p.StartedWith().Cwd, main: p.Codex()}
 		}
 	}
 	n.mu.Unlock()
@@ -335,7 +335,7 @@ func (n *Node) desktopCodexAskSources(only string) map[string]codexSource {
 }
 
 type codexAgent struct {
-	main            *codexConn
+	main            *nodeassistant.CodexConn
 	kind, pane, cwd string
 	pid             int
 	readDialog      bool
@@ -689,9 +689,9 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 	if c := card.main; c != nil {
 		tail := n.cx.tail(session, n.ownTranscriptPath(session))
 		n.mu.Lock()
-		current := n.processes.Session(session).mainCodexQuestions()
+		current := n.processes.Session(session).MainCodexQuestions()
 		n.mu.Unlock()
-		if tail == nil || c != current || n.checkLiveAssistantDir(c.p) != nil {
+		if tail == nil || c != current || n.checkLiveAssistantDir(nodeassistant.RefTo(c.Process())) != nil {
 			return refusal(proto.CodexAnswerGone, "This conversation is no longer available.", nil)
 		}
 		return nodeassistant.DeliverMainCodexReply(ctx, card.ix, r, codexPoll, func(visit func(*transcript.CodexAsks)) bool {
@@ -703,13 +703,11 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 			visit(&tail.asks)
 			return true
 		}, func(ctx context.Context, msg string) error {
-			c.mu.Lock()
-			waiting := len(c.asks) != 0
-			c.mu.Unlock()
-			if waiting || c.p.compactionInProgress() || n.steerBlocked(session) && c.turn() != "" {
+			waiting := c.HasWaitingAsks()
+			if waiting || c.Process().CompactionInProgress() || n.steerBlocked(session) && c.Turn() != "" {
 				return codexAnswerWaiting("The conversation is busy.", "native_unavailable")
 			}
-			return c.deliver(ctx, "", msg, nil)
+			return n.deliverCodex(ctx, c, "", msg, nil)
 		})
 	}
 	var err error

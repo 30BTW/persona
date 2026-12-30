@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"io"
 	"log"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 // Universal remote helpers for every node compile shard. Mechanically split from the former
@@ -49,9 +52,9 @@ type remoteFixture struct {
 	mu            sync.Mutex
 	home          string
 	threads       []string
-	got           []codexMessage
+	got           []agentexec.CodexMessage
 	socket        *websocket.Conn
-	replies       []codexMessage
+	replies       []agentexec.CodexMessage
 	drop          string
 	reject        string
 	rejectCode    int    // the error code a rejected call gets; 0: -32600
@@ -98,7 +101,7 @@ func (f *remoteFixture) serve(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		var m codexMessage
+		var m agentexec.CodexMessage
 		if json.Unmarshal(b, &m) != nil {
 			continue
 		}
@@ -160,7 +163,7 @@ func (f *remoteFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if response != nil {
 			if value, handled := response(m.Method, p); handled {
-				if rpcErr, ok := value.(*codexError); ok {
+				if rpcErr, ok := value.(*nodekit.CodexError); ok {
 					f.pushTo(c, map[string]any{"id": m.ID, "error": rpcErr})
 				} else {
 					f.pushTo(c, map[string]any{"id": m.ID, "result": value})
@@ -170,7 +173,7 @@ func (f *remoteFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		switch m.Method {
 		case "thread/queue/add":
-			f.pushTo(c, map[string]any{"id": m.ID, "error": &codexError{Code: -32601, Message: "method not found"}})
+			f.pushTo(c, map[string]any{"id": m.ID, "error": &nodekit.CodexError{Code: -32601, Message: "method not found"}})
 			continue
 		case "initialize":
 			result = map[string]any{"codexHome": f.home}

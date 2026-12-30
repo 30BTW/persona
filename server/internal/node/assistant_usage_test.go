@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
@@ -69,11 +70,8 @@ func TestCheckTurnUsageRetriesARefusedMessageOnce(t *testing.T) {
 		sent = append(sent, sid+" "+cwd+" "+launcher+" "+text)
 		return nil
 	}
-	proc := func() *assistantProc {
-		exited := make(chan struct{})
-		close(exited)
-		p := &assistantProc{id: id, agent: "claude", launcher: "opus", cwd: "/home/u/.persona/assistant", exited: exited,
-			stdin: nopCloser{io.Discard}, cmd: &exec.Cmd{}}
+	proc := func() *nodeassistant.Process {
+		p := testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "opus", Cwd: "/home/u/.persona/assistant", Stdin: nopCloser{io.Discard}, Cmd: &exec.Cmd{}}, alreadyEnded)
 		n.mu.Lock()
 		n.processes.Register(id, "", p)
 		n.mu.Unlock()
@@ -133,9 +131,7 @@ func TestCheckTurnUsageAfterAFinishedTurn(t *testing.T) {
 	}
 	for _, tasks := range [][]string{nil, {"tail -f deploy.log"}} {
 		_ = os.WriteFile(path, []byte(usageLine(t, "a1", 1_176_124, false, "done")), 0o600)
-		exited := make(chan struct{})
-		close(exited)
-		p := &assistantProc{id: id, agent: "claude", exited: exited, stdin: nopCloser{io.Discard}, cmd: &exec.Cmd{}, tasks: tasks}
+		p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: nopCloser{io.Discard}, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{Tasks: tasks}, modelExecution{}, alreadyEnded)
 		n.processes.Register(id, "", p)
 		n.checkTurnUsageWith(p, false, resend)
 		if b, _ := os.ReadFile(path); bytes.Contains(b, []byte("1176124")) {
@@ -158,7 +154,7 @@ func TestCheckTurnUsageLeavesABusyProcess(t *testing.T) {
 		t.Error("sent again over a turn being answered")
 		return nil
 	}
-	p := &assistantProc{id: id, agent: "claude", exited: make(chan struct{}), stdin: nopCloser{io.Discard}, cmd: &exec.Cmd{}, busy: true}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: nopCloser{io.Discard}, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.processes.Register(id, "", p)
 	n.checkTurnUsageWith(p, true, resend)
 	if running := n.processes.Has(id); !running {

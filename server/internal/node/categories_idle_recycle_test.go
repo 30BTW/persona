@@ -32,7 +32,7 @@ func TestCategoriesStaleIdleTUIResyncDeliversFollowUp(t *testing.T) {
 	}
 
 	// Reproduce the deadlock: the turn is done but a stale non-empty list survived; held input is gone.
-	holdWithTask(p1, "Sleep 23 minutes")
+	feedAssistant(f.n, p1, tasksLine("Sleep 23 minutes"))
 
 	// The refresh's authoritative empty snapshot clears the stale inventory; the bridge
 	// emission itself is covered by TestTUIInitializeReportsUnchangedBackgroundTasks.
@@ -59,7 +59,7 @@ func TestCategoriesStaleIdleTUIResyncDeliversFollowUp(t *testing.T) {
 	if p2 == nil || p2 == p1 {
 		t.Fatalf("expected the stale idle resident to be replaced; p1=%p p2=%v", p1, p2)
 	}
-	if val, ok := envCategories(p2.cmd.Env); !ok || val != "emotion,finance" {
+	if val, ok := envCategories(nowOf(p2).Cmd.Env); !ok || val != "emotion,finance" {
 		t.Fatalf("recycled process categories env: ok=%v val=%q, want emotion,finance", ok, val)
 	}
 	if !strings.Contains(f.file("stdin.jsonl"), "promoted categories") {
@@ -85,7 +85,7 @@ func TestCategoriesStaleIdleWithLiveTaskStillRefusesBusy(t *testing.T) {
 	f.idle(t, id)
 	p1 := f.proc(id)
 
-	holdWithTask(p1, "Sleep 23 minutes")
+	feedAssistant(f.n, p1, tasksLine("Sleep 23 minutes"))
 
 	sensitive := []string{"finance", "emotion"}
 	f.n.setSessionCategories(id, &sensitive, false)
@@ -97,19 +97,12 @@ func TestCategoriesStaleIdleWithLiveTaskStillRefusesBusy(t *testing.T) {
 	}
 
 	// Once the SessionStart hook says its commands read them live, the same message goes into the same process.
-	noteLiveCategories(p1.categoriesFile)
+	noteLiveCategories(p1.StartedWith().CategoriesFile)
 	if _, err = f.n.assistantSend(ctx, id, cwd, "claude", "promoted categories while task runs", nil, "", "", cliExec()); err != nil {
 		t.Fatalf("a background task held a message back: %v", err)
 	}
-	got, _ := os.ReadFile(p1.categoriesFile)
-	if f.proc(id) != p1 || !p1.retiring.Load() || string(got) != "emotion,finance\n" || f.n.categoriesStale(p1, cwd) {
-		t.Fatalf("same process %v, retiring %v, categories %q", f.proc(id) == p1, p1.retiring.Load(), got)
+	got, _ := os.ReadFile(p1.StartedWith().CategoriesFile)
+	if f.proc(id) != p1 || !p1.Retiring() || string(got) != "emotion,finance\n" || f.n.categoriesStale(p1, cwd) {
+		t.Fatalf("same process %v, retiring %v, categories %q", f.proc(id) == p1, p1.Retiring(), got)
 	}
-}
-
-// holdWithTask leaves p idle with one background task running.
-func holdWithTask(p *assistantProc, task string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.tasks, p.tasksObserved, p.written = []string{task}, true, nil
 }

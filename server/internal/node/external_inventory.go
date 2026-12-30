@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -10,7 +11,7 @@ import (
 // first load is not a successful empty directory. Warm non-refresh reads keep the registry's stale-while-revalidate policy.
 func (n *Node) externalLauncherList(ctx context.Context, refresh bool) (map[string]any, error) {
 	if n.external == nil {
-		return nil, externalRefusal(ctx, "adapter_disabled")
+		return nil, nodeassistant.ExternalRefusal(ctx, "adapter_disabled")
 	}
 	r := n.external
 	r.mu.Lock()
@@ -30,10 +31,10 @@ func (n *Node) externalLauncherList(ctx context.Context, refresh bool) (map[stri
 // the complete sanitized inventory and the exact local adapter/target identity are still checked after the load.
 func (n *Node) externalInventoryTarget(ctx context.Context, name string, refresh bool) (proto.ExternalLauncher, error) {
 	if !proto.IsExternalLauncher(name) {
-		return proto.ExternalLauncher{}, externalRefusal(ctx, "adapter_target_not_found")
+		return proto.ExternalLauncher{}, nodeassistant.ExternalRefusal(ctx, "adapter_target_not_found")
 	}
 	if n.external == nil {
-		return proto.ExternalLauncher{}, externalRefusal(ctx, "adapter_disabled")
+		return proto.ExternalLauncher{}, nodeassistant.ExternalRefusal(ctx, "adapter_disabled")
 	}
 	r := n.external
 	target, ok := r.lookup(name)
@@ -44,7 +45,7 @@ func (n *Node) externalInventoryTarget(ctx context.Context, name string, refresh
 		target, ok = r.lookup(name)
 	}
 	if !ok || target.AdapterID != r.config.ID || proto.ExternalLauncherName(target.AdapterID, target.ID) != name {
-		return proto.ExternalLauncher{}, externalRefusal(ctx, "adapter_target_not_found")
+		return proto.ExternalLauncher{}, nodeassistant.ExternalRefusal(ctx, "adapter_target_not_found")
 	}
 	return target, nil
 }

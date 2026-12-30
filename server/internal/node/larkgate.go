@@ -573,11 +573,14 @@ func (n *Node) docPreparePermAllowed(ctx context.Context, sid, cwd string) bool 
 			return false
 		}
 	}
-	n.mu.Lock()
-	proc := n.processes.Session(sid)
-	n.mu.Unlock()
+	toolSet := ""
+	if ref, ok := n.Assistants().Current(sid); ok {
+		if idn, _ := n.Assistants().Read(ref); idn.ToolSet != "" {
+			toolSet = idn.ToolSet
+		}
+	}
 	guest, _, _, _, _ := n.guestSessionInfo(sid, cwd)
-	return !guest && (proc == nil || proc.toolSet == "") && n.localToolVisibleThrough(ctx, n.canonicalAssistantSession(sid), larkgateport.OutboundDocPrepareToolName, larkgateport.OutboundDocPrepareToolName)
+	return !guest && toolSet == "" && n.localToolVisibleThrough(ctx, n.canonicalAssistantSession(sid), larkgateport.OutboundDocPrepareToolName, larkgateport.OutboundDocPrepareToolName)
 }
 
 func (n *Node) docWriteRedirect(ctx context.Context, sid, cwd, command string, actionID proto.OutboundActionID) (string, bool) {

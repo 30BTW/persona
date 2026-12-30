@@ -32,40 +32,28 @@ func (n *Node) clearAssistantExitError(id string) {
 
 // recordAssistantExitError retains a redacted turn error when an assistant subprocess dies unexpectedly mid-turn
 // before finishing its result, so the chat shows why the turn stopped instead of collapsing to "No response returned".
-func (n *Node) recordAssistantExitError(id string, p *assistantProc, waitErr error) {
+func (n *Node) recordAssistantExitError(id string, p *nodeassistant.Process, waitErr error) {
 	if n == nil || p == nil || id == "" {
 		return
 	}
-	if p.stderrDone != nil {
-		select {
-		case <-p.stderrDone:
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
-	p.mu.Lock()
-	wasBusy := p.busy
-	turnErr, turnKind := p.turnError, p.turnErrorKind
-	unreadErr := p.unreadErr
-	stopReason := p.stopReason
-	interrupted := p.turnInterrupted
-	tail := append([]string(nil), p.stderrTail...)
-	p.mu.Unlock()
+	p.WaitStderr(200 * time.Millisecond)
+	last := p.LastState()
 
 	var text, kind string
 	switch {
-	case !wasBusy && turnErr != "" && p.cacheWarmTripped():
+	case !last.Busy && last.TurnErr.Text != "" && p.CacheWarmTripped():
 		// The result may have no corresponding transcript entry after the wedged proxy's CLI is recycled.
-		text, kind = turnErr, turnKind
-	case !wasBusy || turnErr != "" || unreadErr == nil && (p.stopped.Load() || stopReason != "" || interrupted):
+		text, kind = last.TurnErr.Text, string(last.TurnErr.Kind)
+	case !last.Busy || last.TurnErr.Text != "" || last.Unread == nil && (p.Stopped() || last.StopReason != "" || last.Interrupted):
 		return
 	default:
-		text, kind = nodeassistant.ExitFailure(unreadErr, tail, waitErr, redactCheck)
+		text, kind = nodeassistant.ExitFailure(last.Unread, last.Stderr, waitErr, redactCheck)
 	}
 	n.rememberAssistantExitError(id, text, kind, nil)
 }
 
 // retiring is the still-registered process whose result is being preserved before it stops.
-func (n *Node) rememberAssistantExitError(id, text, kind string, retiring *assistantProc) {
+func (n *Node) rememberAssistantExitError(id, text, kind string, retiring *nodeassistant.Process) {
 	text = clipText(strings.TrimSpace(text), 400)
 	if text == "" {
 		return

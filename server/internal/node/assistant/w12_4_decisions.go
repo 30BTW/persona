@@ -2,8 +2,7 @@
 // pure decisions and small control-flow helpers the node root package used to
 // hold: conversation origin resolution, the row's last answer projection, the
 // list-push wait, stdout-read failure cleanup, and stored-directory relocation.
-// The root keeps the *Node/*assistantProc state and thin adapters; nothing here
-// imports the node root, and shared state reaches these functions only through
+// Nothing here imports the node root, and its shared state reaches these functions only through
 // narrow function/interface ports.
 package assistant
 
@@ -88,24 +87,22 @@ func AwaitList(done <-chan struct{}, wait time.Duration) bool {
 	}
 }
 
-// UnreadAssistant is the assistantProc surface StopUnreadAssistant needs.
-type UnreadAssistant interface {
-	RecordUnreadError(error)
-	Stop()
-}
-
-// StopUnreadAssistant records the first stdout-read error under the process
+// StopUnread records the first stdout-read error under the process
 // lock and stops a process whose output the node can no longer read (a line
 // longer than the scanner's buffer: a big image or tool result). Nobody drains
 // its stdout any more, so it would block on its next write and never exit,
 // leaving its conversation busy for good; stopped, its exit watcher cleans up.
 // os.ErrClosed is the pipe closed by cmd.Wait: the process has already exited.
-func StopUnreadAssistant(logger *log.Logger, name string, err error, p UnreadAssistant) {
+func (p *Process) StopUnread(logger *log.Logger, name string, err error) {
 	if err == nil || errors.Is(err, os.ErrClosed) {
 		return
 	}
 	logger.Printf("assistant %s: stdout read: %v", name, err)
-	p.RecordUnreadError(err)
+	p.mu.Lock()
+	if p.unreadErr == nil {
+		p.unreadErr = err
+	}
+	p.mu.Unlock()
 	p.Stop()
 }
 

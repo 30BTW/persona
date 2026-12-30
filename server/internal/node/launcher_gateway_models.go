@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/claudemodels"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -94,7 +95,7 @@ func (n *Node) gatewayModels(ctx context.Context, l proto.ManagedLauncher) []pro
 	ctx, cancel := context.WithTimeout(ctx, gatewayModelsTimeout)
 	defer cancel()
 	return modelswitch.FetchGatewayModels(ctx, gatewayClient(env), base, token, key, env["ANTHROPIC_CUSTOM_HEADERS"], func(msg string) {
-		n.logf("launcher %s: %s", l.Name, redactSecrets(msg))
+		n.logf("launcher %s: %s", l.Name, nodekit.RedactSecrets(msg))
 	})
 }
 

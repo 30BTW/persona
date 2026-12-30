@@ -79,8 +79,7 @@ func (f *liveModeUpdateFake) RevokeGuest(string, string)           {}
 func (f *liveModeUpdateFake) SessionProc(string) any               { return f.proc }
 func (f *liveModeUpdateFake) ProcAlive(any) bool                   { return false }
 func (f *liveModeUpdateFake) ProcAgent(any) string                 { return "" }
-func (f *liveModeUpdateFake) LockProcSettings(any)                 {}
-func (f *liveModeUpdateFake) UnlockProcSettings(any)               {}
+func (f *liveModeUpdateFake) HoldProcSettings(any) func()          { return func() {} }
 func (f *liveModeUpdateFake) ProcEffortRestart(any, string) bool   { return false }
 func (f *liveModeUpdateFake) ProcNeedsRestart(any, string) bool    { return false }
 func (f *liveModeUpdateFake) ProcTuiOnly(any) bool                 { return false }

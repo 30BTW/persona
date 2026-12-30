@@ -15,7 +15,7 @@ import (
 type ClaudeControl struct {
 	Send    func(context.Context, map[string]any) error
 	Reply   func(id, subtype, message string)
-	Pending func() int
+	Pending func() bool
 	Started func()
 	Timeout func(error) (string, time.Duration)
 }
@@ -36,8 +36,8 @@ func CheckClaudeControlWriteFailure(t *testing.T, newControl func(io.WriteCloser
 	if !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("write error = %v", err)
 	}
-	if p.Pending() != 0 {
-		t.Fatalf("failed write retained %d pending requests", p.Pending())
+	if p.Pending() {
+		t.Fatal("failed write retained its pending request")
 	}
 }
 
@@ -78,9 +78,8 @@ func CheckClaudeControlCancellationWhileStdinBlocked(t *testing.T, newControl fu
 	case <-time.After(5 * time.Second):
 		t.Fatal("a blocked stdin write prevented cancellation")
 	}
-	pending := p.Pending()
-	if pending != 0 {
-		t.Fatalf("blocked write left %d pending requests", pending)
+	if p.Pending() {
+		t.Fatal("blocked write left its pending request")
 	}
 	// The production caller retires the process after an unconfirmed control, closing its stdin.
 	_ = sink.Close()
@@ -121,9 +120,8 @@ func CheckClaudeControlCancellationAndLateResponses(t *testing.T, newControl fun
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation = %v", err)
 	}
-	pending := p.Pending()
-	if pending != 0 {
-		t.Fatalf("cancellation retained %d pending requests", pending)
+	if p.Pending() {
+		t.Fatal("cancellation retained its pending request")
 	}
 	go func() { done <- p.Send(context.Background(), request) }()
 	second := controlRequestIDs(t, sink, 2, wait)[1]

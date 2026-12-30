@@ -83,11 +83,11 @@ func TestAssistantSendHealsTheRefusalAndRestartsTheProcess(t *testing.T) {
 	}
 	f.idle(t, id)
 	old := f.proc(id)
-	if old == nil || old.cmd == nil || old.cmd.Process == nil {
+	if old == nil || nowOf(old).Cmd == nil || nowOf(old).Cmd.Process == nil {
 		t.Fatal("no process for the first message")
 	}
 	// Real claude -p writes sessions/<pid>.json while warm; stopping old before pruning prevents self-blocking.
-	writeClaudeSession(t, f.n.home, old.cmd.Process.Pid, id, "sdk-cli")
+	writeClaudeSession(t, f.n.home, nowOf(old).Cmd.Process.Pid, id, "sdk-cli")
 	path := filepath.Join(f.dir, id+".jsonl")
 	lines := append([]string{}, cleanTurn("kept")...)
 	lines = append(lines, refusalTurnLines("refused")...)

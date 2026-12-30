@@ -31,9 +31,7 @@ func TestAssistantSendDoesNotWaitForTheList(t *testing.T) {
 	p := n.processes.Session(id)
 	n.mu.Unlock()
 	cliWait(t, "its init", func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.claudeVersion != ""
+		return nowOf(p).ClaudeVersion != ""
 	})
 	building := func() bool {
 		n.listPush.mu.Lock()

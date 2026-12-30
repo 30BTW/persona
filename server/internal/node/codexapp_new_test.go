@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -144,9 +145,9 @@ func TestCodexAppSettingsChangeSupersedesPendingSetup(t *testing.T) {
 			n, bus, _, _ := codexAppNode(t)
 			n.codices = newCodexRegistry()
 			n.configureCodex(proto.CodexConfig{LegacyHome: n.codexHome()})
-			withCodexAppModels(t, n.codexHome(), map[string]codexModelEfforts{
-				"gpt-x": {levels: []string{"low", "high"}}, "gpt-y": {levels: []string{"low", "high"}},
-				"gpt-low": {levels: []string{"low"}, def: "low"}, "gpt-plain": {},
+			withCodexAppModels(t, n.codexHome(), map[string]agentexec.CodexModelEfforts{
+				"gpt-x": {Levels: []string{"low", "high"}}, "gpt-y": {Levels: []string{"low", "high"}},
+				"gpt-low": {Levels: []string{"low"}, Def: "low"}, "gpt-plain": {},
 			})
 			thread := newUUID()
 			path := writeCodexAppRollout(t, n.codexHome(), thread, codexAppClient, t.TempDir())
@@ -197,8 +198,8 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 	n, bus, seed, _ := codexAppNode(t)
 	n.codices = newCodexRegistry()
 	n.configureCodex(proto.CodexConfig{LegacyHome: n.codexHome()})
-	withCodexAppModels(t, n.codexHome(), map[string]codexModelEfforts{
-		"gpt-x": {levels: []string{"low", "high"}, def: "low"},
+	withCodexAppModels(t, n.codexHome(), map[string]agentexec.CodexModelEfforts{
+		"gpt-x": {Levels: []string{"low", "high"}, Def: "low"},
 	})
 	var persisted []byte
 	n.state.persist = func(_ string, state sessionState) {

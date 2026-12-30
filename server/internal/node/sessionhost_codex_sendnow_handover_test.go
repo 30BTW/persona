@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 )
@@ -60,20 +61,17 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.runner == nil || p.runner.runtime != runnerRuntimeCodex {
-		t.Fatalf("not runner-hosted: %+v", p.runner)
+	if p.RunnerProc() == nil || p.RunnerProc().Runtime() != runnerRuntimeCodex {
+		t.Fatalf("not runner-hosted: %+v", p.RunnerProc())
 	}
-	c := p.cx
-	key := c.key
+	c := p.Codex()
+	key := c.StartedWith().Key
 	t.Cleanup(func() { _, _ = noderunner.Reclaim(context.Background(), dir, key) })
 	waitWithin(t, 20*time.Second, "A thread started", func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.threadID == codexHandoverTestThread
+		thread, _ := c.Thread()
+		return thread == codexHandoverTestThread
 	})
-	c.mu.Lock()
-	c.turnID = "turn-1"
-	c.mu.Unlock()
+	a.codexNotified(c, "turn/started", json.RawMessage(`{"threadId":"`+codexHandoverTestThread+`","turn":{"id":"turn-1"}}`))
 	a.codexQueues.Remember(codexHandoverTestThread, []string{"first", "second"}, time.Now())
 
 	// First Send now steers qa; the scripted first delete fails, so delivery is uncertain.
@@ -83,7 +81,7 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	}
 
 	// Real runner handoff: applied cursor, then the serialized adapter blob.
-	cursor, ok := p.runner.handOff(runnerHandoverWithin)
+	cursor, ok := p.RunnerProc().HandOff(runnerHandoverWithin)
 	if !ok {
 		t.Fatal("the runner was not handed over")
 	}
@@ -92,10 +90,10 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.mu.Lock()
-	a.processes.Forget(p.id, "", a.processes.Session(p.id))
+	a.processes.Forget(p.ID(), "", a.processes.Session(p.ID()))
 	a.processes.Forget(key, "", a.processes.Session(key))
 	a.mu.Unlock()
-	liveAssistants.Delete(p)
+	p.Gone()
 
 	b := codexTestNode(t)
 	b.dir = dir
@@ -117,7 +115,7 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	if entry.Conv == "" || entry.Runtime != runnerRuntimeCodex {
 		t.Fatalf("runner of %s not listed: %+v", key, listed)
 	}
-	entry.AdapterBlob, entry.OutSeq, entry.InSeq = blob, cursor, runnerInputs.Written(entry.Conv)
+	entry.AdapterBlob, entry.OutSeq, entry.InSeq = blob, cursor, nodeassistant.InputsWritten(entry.Conv)
 	stream, err := runnerSessionHost{dataDir: dir}.Attach(ctx, entry.Ref(), entry.Cursor())
 	if err != nil {
 		t.Fatal(err)
@@ -132,18 +130,16 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		q.stop()
+		q.Stop()
 		select {
-		case <-q.exited:
+		case <-q.Exited():
 		case <-time.After(15 * time.Second):
 		}
 	})
 
-	q.cx.mu.Lock()
-	doubt := q.cx.sendNowDoubt
-	q.cx.mu.Unlock()
-	if doubt == nil || doubt.submissionID != "qa" || doubt.clientMsgID != "client-qa" {
-		t.Fatalf("B did not receive the pending removal identity: %+v", doubt)
+	submission, message, inDoubt := q.Codex().DoubtedSend(codexHandoverTestThread)
+	if !inDoubt || submission != "qa" || message != "client-qa" {
+		t.Fatalf("B did not receive the pending removal identity: %v %q %q", inDoubt, submission, message)
 	}
 
 	// Retry on B reconciles the already-steered qa; it must not steer again.
@@ -154,7 +150,7 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	var page struct {
 		Data []map[string]any `json:"data"`
 	}
-	if err := q.cx.call(ctx, "thread/queue/list", map[string]any{"threadId": codexHandoverTestThread}, &page); err != nil {
+	if err := q.Codex().Call(ctx, "thread/queue/list", map[string]any{"threadId": codexHandoverTestThread}, &page); err != nil {
 		t.Fatal(err)
 	}
 	if len(page.Data) != 1 || page.Data[0]["id"] != "qb" {

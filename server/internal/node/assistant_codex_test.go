@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"io"
 	"log"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,15 +22,15 @@ import (
 	"testing"
 	"time"
 
-	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// fakeAppServer plays `codex app-server` on the other end of a codexConn: it records what the node sends, answers
+// fakeAppServer plays `codex app-server` on the other end of a nodeassistant.CodexConn: it records what the node sends, answers
 // requests with canned results, and pushes notifications / requests of its own. The frames follow what codex-cli
 // 0.159.3 sent in a real run (docs/assistant/assistant.md "Codex").
 type fakeAppServer struct {
@@ -34,14 +38,14 @@ type fakeAppServer struct {
 	out io.Writer
 
 	mu          sync.Mutex
-	got         []codexMessage // requests and notifications from the node
-	replies     map[string]codexMessage
-	waiting     map[string]chan codexMessage
+	got         []agentexec.CodexMessage // requests and notifications from the node
+	replies     map[string]agentexec.CodexMessage
+	waiting     map[string]chan agentexec.CodexMessage
 	ended       chan struct{}
 	results     map[string]any    // method → result
 	errors      map[string]string // method → error message, instead of a result
-	onCall      func(method string, params json.RawMessage) (any, *codexError, bool)
-	beforeReply func(codexMessage) bool
+	onCall      func(method string, params json.RawMessage) (any, *nodekit.CodexError, bool)
+	beforeReply func(agentexec.CodexMessage) bool
 }
 
 func (f *fakeAppServer) serve(r io.Reader) {
@@ -49,7 +53,7 @@ func (f *fakeAppServer) serve(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 16<<20)
 	for sc.Scan() {
-		var m codexMessage
+		var m agentexec.CodexMessage
 		if json.Unmarshal(sc.Bytes(), &m) != nil {
 			continue
 		}
@@ -75,7 +79,7 @@ func (f *fakeAppServer) serve(r io.Reader) {
 			continue
 		}
 		if len(m.ID) > 0 && onCall != nil {
-			if customRes, customErr, handled := onCall(m.Method, m.Params); handled {
+			if customRes, customErr, handled := onCall(m.Method, json.RawMessage(m.Params)); handled {
 				if customErr != nil {
 					f.push(map[string]any{"id": m.ID, "error": map[string]any{"code": customErr.Code, "message": customErr.Message}})
 				} else {
@@ -100,6 +104,13 @@ func (f *fakeAppServer) serve(r io.Reader) {
 	}
 }
 
+// beforeAnswer runs do on every request before its answer goes out.
+func (f *fakeAppServer) beforeAnswer(do func(agentexec.CodexMessage)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.beforeReply = func(m agentexec.CodexMessage) bool { do(m); return true }
+}
+
 func (f *fakeAppServer) push(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -109,10 +120,10 @@ func (f *fakeAppServer) push(v any) error {
 	return err
 }
 
-func (f *fakeAppServer) sent(method string) []codexMessage {
+func (f *fakeAppServer) sent(method string) []agentexec.CodexMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []codexMessage
+	var out []agentexec.CodexMessage
 	for _, m := range f.got {
 		if m.Method == method {
 			out = append(out, m)
@@ -137,16 +148,16 @@ func (f *fakeAppServer) request(id int, method string, params any) map[string]an
 
 // requestReply observes the actual response, including an error, without a polling
 // timer. Register before writing so a response that arrives at once cannot be lost.
-func (f *fakeAppServer) requestReply(ctx context.Context, id int, method string, params any) (codexMessage, error) {
+func (f *fakeAppServer) requestReply(ctx context.Context, id int, method string, params any) (agentexec.CodexMessage, error) {
 	if err := ctx.Err(); err != nil {
-		return codexMessage{}, err
+		return agentexec.CodexMessage{}, err
 	}
 	key, _ := json.Marshal(id)
-	waiting := make(chan codexMessage, 1)
+	waiting := make(chan agentexec.CodexMessage, 1)
 	f.mu.Lock()
 	if f.waiting[string(key)] != nil {
 		f.mu.Unlock()
-		return codexMessage{}, fmt.Errorf("fixture request %d is already waiting", id)
+		return agentexec.CodexMessage{}, fmt.Errorf("fixture request %d is already waiting", id)
 	}
 	f.waiting[string(key)] = waiting
 	f.mu.Unlock()
@@ -156,52 +167,83 @@ func (f *fakeAppServer) requestReply(ctx context.Context, id int, method string,
 		f.mu.Unlock()
 	}()
 	if err := f.push(map[string]any{"id": id, "method": method, "params": params}); err != nil {
-		return codexMessage{}, err
+		return agentexec.CodexMessage{}, err
 	}
 	select {
 	case reply := <-waiting:
 		return reply, nil
 	case <-ctx.Done():
-		return codexMessage{}, ctx.Err()
+		return agentexec.CodexMessage{}, ctx.Err()
 	case <-f.ended:
 		select { // the final response is still usable when EOF immediately follows it
 		case reply := <-waiting:
 			return reply, nil
 		default:
-			return codexMessage{}, io.EOF
+			return agentexec.CodexMessage{}, io.EOF
 		}
 	}
 }
 
-func newFakeCodex(t *testing.T, n *Node, cwd string) (*assistantProc, *codexConn, *fakeAppServer) {
+func newFakeCodex(t *testing.T, n *Node, cwd string, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer) {
+	t.Helper()
+	return newFakeCodexOn(t, n, cwd, agentexec.CodexLink{}, started...)
+}
+
+// listModels has c's app-server list models with the efforts each takes, and c read them.
+func listModels(t *testing.T, n *Node, c *nodeassistant.CodexConn, f *fakeAppServer, models map[string][]string) {
+	t.Helper()
+	data := []any{}
+	for name, levels := range models {
+		efforts := make([]map[string]string, len(levels))
+		for i, level := range levels {
+			efforts[i] = map[string]string{"reasoningEffort": level}
+		}
+		data = append(data, map[string]any{"id": name, "model": name, "supportedReasoningEfforts": efforts})
+	}
+	f.mu.Lock()
+	f.results["model/list"] = map[string]any{"data": data}
+	f.mu.Unlock()
+	n.loadCodexModels(t.Context(), c)
+}
+
+// startedToRun has a fake Codex start for execution, with no OS process behind its pipes.
+func startedToRun(n *Node, execution modelExecution) func(*procNow) {
+	return func(v *procNow) {
+		v.Cmd, v.Model, v.Fingerprint = &exec.Cmd{}, execution, n.executionFingerprint(v.Launcher, execution)
+	}
+}
+
+// newFakeCodexOn is newFakeCodex with a connection that begins from link, its key aside.
+func newFakeCodexOn(t *testing.T, n *Node, cwd string, link agentexec.CodexLink, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer) {
+	t.Helper()
+	return newFakeCodexNaming(t, n, cwd, link, nil, started...)
+}
+
+// newFakeCodexNaming is newFakeCodexOn for a conversation whose thread will tell nameGates its id.
+func newFakeCodexNaming(t *testing.T, n *Node, cwd string, link agentexec.CodexLink, nameGates func(string), started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer) {
 	t.Helper()
 	inR, inW := io.Pipe()   // node → app-server
 	outR, outW := io.Pipe() // app-server → node
-	p := &assistantProc{agent: "codex", launcher: "cx_test", cwd: cwd, stdin: inW, exited: make(chan struct{}),
-		born: time.Now(), lastActive: time.Now()}
-	c := &codexConn{n: n, p: p, key: "proc-test", pending: map[int64]chan codexReply{}, asks: map[string]context.CancelFunc{},
-		files: map[string][]string{}}
-	p.cx = c
-	f := &fakeAppServer{t: t, out: outW, replies: map[string]codexMessage{}, results: map[string]any{"mcpServerStatus/list": json.RawMessage(`{"data":[{"name":"persona","tools":{"kb_search":1,"kb_get":1,"decisions_query":1}}]}`)},
-		waiting: map[string]chan codexMessage{}, ended: make(chan struct{})}
+	p := procNow{ProcessStart: agentexec.ProcessStart{Agent: "codex", Launcher: "cx_test", Cwd: cwd, Stdin: &frameSink{WriteCloser: inW}, Born: time.Now(), LastActive: time.Now()}}.proc(started...)
+	n.bindOwner(p)
+	link.Key = "proc-test"
+	c, _ := n.newCodexConn(p, link, nameGates)
+	f := &fakeAppServer{t: t, out: outW, replies: map[string]agentexec.CodexMessage{}, results: map[string]any{"mcpServerStatus/list": json.RawMessage(`{"data":[{"name":"persona","tools":{"kb_search":1,"kb_get":1,"decisions_query":1}}]}`)},
+		waiting: map[string]chan agentexec.CodexMessage{}, ended: make(chan struct{})}
 	go f.serve(inR)
-	go c.read(outR)
-	t.Cleanup(func() { _ = inW.Close(); _ = outW.Close(); <-f.ended })
+	go n.readCodex(c, outR)
+	t.Cleanup(func() { _ = inW.Close(); _ = outW.Close(); <-f.ended; forgetCodexLedger(c) })
 	return p, c, f
 }
 
 func TestAssistantCodexLiveChecklist(t *testing.T) {
 	n := codexTestNode(t)
-	p, conn, _ := newFakeCodex(t, n, t.TempDir())
-	p.id = testThread
-	conn.mu.Lock()
-	conn.threadID, conn.turnID = testThread, "turn-1"
-	conn.mu.Unlock()
+	p, conn, _ := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread, Turn: "turn-1"}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true})
+	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
 
 	notify := func(thread, plan string) {
-		conn.notification("turn/plan/updated", json.RawMessage(fmt.Sprintf(`{"threadId":%q,"turnId":"turn-1","plan":%s}`, thread, plan)))
+		n.codexNotified(conn, "turn/plan/updated", json.RawMessage(fmt.Sprintf(`{"threadId":%q,"turnId":"turn-1","plan":%s}`, thread, plan)))
 	}
 	row := func() proto.Session {
 		t.Helper()
@@ -226,13 +268,7 @@ func TestAssistantCodexLiveChecklist(t *testing.T) {
 
 func TestCodexInterruptReportsBackgroundCleanupFailure(t *testing.T) {
 	n := assistantNode(t)
-	p, conn, server := newFakeCodex(t, n, t.TempDir())
-	conn.mu.Lock()
-	conn.threadID = "conv-1"
-	conn.mu.Unlock()
-	p.mu.Lock()
-	p.tasks, p.tasksObserved = []string{"watch a build"}, true
-	p.mu.Unlock()
+	p, conn, server := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: "conv-1"}, func(v *procNow) { v.Tasks, v.TasksObserved = []string{"watch a build"}, true })
 	const method = "thread/backgroundTerminals/clean"
 	server.mu.Lock()
 	server.errors = map[string]string{method: "terminal cleanup failed"}
@@ -240,12 +276,10 @@ func TestCodexInterruptReportsBackgroundCleanupFailure(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := conn.interrupt(ctx); err == nil || !strings.Contains(err.Error(), "terminal cleanup failed") {
+	if err := conn.Interrupt(ctx); err == nil || !strings.Contains(err.Error(), "terminal cleanup failed") {
 		t.Fatalf("interrupt returned %v after failed cleanup", err)
 	}
-	p.mu.Lock()
-	tasks, observed := slices.Clone(p.tasks), p.tasksObserved
-	p.mu.Unlock()
+	tasks, observed := slices.Clone(nowOf(p).Tasks), nowOf(p).TasksObserved
 	if !slices.Equal(tasks, []string{"watch a build"}) || observed {
 		t.Fatalf("failed cleanup changed tasks to %v (observed=%t)", tasks, observed)
 	}
@@ -253,13 +287,11 @@ func TestCodexInterruptReportsBackgroundCleanupFailure(t *testing.T) {
 	server.mu.Lock()
 	delete(server.errors, method)
 	server.mu.Unlock()
-	if err := conn.interrupt(ctx); err != nil {
+	if err := conn.Interrupt(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !slices.Equal(p.tasks, []string{"watch a build"}) || p.tasksObserved {
-		t.Fatalf("cleanup ACK changed tasks to %v (observed=%t)", p.tasks, p.tasksObserved)
+	if !slices.Equal(nowOf(p).Tasks, []string{"watch a build"}) || nowOf(p).TasksObserved {
+		t.Fatalf("cleanup ACK changed tasks to %v (observed=%t)", nowOf(p).Tasks, nowOf(p).TasksObserved)
 	}
 }
 
@@ -267,41 +299,32 @@ func TestCodexAssistantInterruptClearsPersistedTasks(t *testing.T) {
 	for _, turn := range []string{"active", "idle", "no thread"} {
 		t.Run(turn, func(t *testing.T) {
 			n := assistantNode(t)
-			p, conn, server, hub := installCodexTaskFixture(t, n)
-			conn.mu.Lock()
-			if turn == "active" {
-				conn.turnID = "turn-1"
-			} else if turn == "no thread" {
-				conn.threadID = ""
-			}
-			conn.mu.Unlock()
-			p.mu.Lock()
-			p.busy, p.tasksObserved = turn == "active", turn != "no thread"
-			p.mu.Unlock()
+			link := map[string]agentexec.CodexLink{"active": {Thread: testThread, Turn: "turn-1"}, "idle": {Thread: testThread}}[turn]
+			p, conn, server, hub := installCodexTaskFixtureOn(t, n, link, func(v *procNow) {
+				v.Busy, v.TasksObserved = turn == "active", turn != "no thread"
+			})
 			if turn == "no thread" {
-				if err := conn.cleanBackgroundTerminals(t.Context()); err != nil {
+				if err := conn.CleanBackgroundTerminals(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				if tasks, _, err := nodeassistant.ObservedUpdateTasks(w12ProcDeps(p)); err == nil || len(tasks) != 0 {
+				if tasks, _, err := p.ObservedTasks(); err == nil || len(tasks) != 0 {
 					t.Fatalf("clean without a thread claimed an inventory: %v, %v", tasks, err)
 				}
-				if len(hub[p.id].Tasks) != 1 {
+				if len(hub[p.ID()].Tasks) != 1 {
 					t.Fatal("direct cleanup without a thread changed persisted tasks")
 				}
 			}
-			if err := n.assistantInterrupt(p.id); err != nil {
+			if err := n.assistantInterrupt(p.ID()); err != nil {
 				t.Fatal(err)
 			}
-			p.mu.Lock()
-			tasks, observed := p.tasks, p.tasksObserved
-			p.mu.Unlock()
-			state, exists := n.state.get(p.id)
-			hubState, hubExists := hub[p.id]
-			if !exists || !hubExists || codexTaskProcess(n, p.id) != p || !p.alive() {
+			tasks, observed := nowOf(p).Tasks, nowOf(p).TasksObserved
+			state, exists := n.state.get(p.ID())
+			hubState, hubExists := hub[p.ID()]
+			if !exists || !hubExists || codexTaskProcess(n, p.ID()) != p || !p.Alive() {
 				t.Fatal("successful Stop lost the session or its live process")
 			}
-			if observed || len(tasks)+len(state.Tasks)+len(hubState.Tasks) != 0 || p.stopped.Load() {
-				t.Fatalf("Stop: memory=%v observed=%t state=%v hub=%v stopped=%t", tasks, observed, state.Tasks, hub[p.id].Tasks, p.stopped.Load())
+			if observed || len(tasks)+len(state.Tasks)+len(hubState.Tasks) != 0 || p.Stopped() {
+				t.Fatalf("Stop: memory=%v observed=%t state=%v hub=%v stopped=%t", tasks, observed, state.Tasks, hub[p.ID()].Tasks, p.Stopped())
 			}
 			wantInterrupt, wantClean := 0, 1
 			if turn == "active" {
@@ -323,43 +346,38 @@ func TestCodexAssistantInterruptClearsPersistedTasks(t *testing.T) {
 func TestCodexAssistantInterruptForgetsTasksWhenProcessExitsDuringCleanup(t *testing.T) {
 	n := assistantNode(t)
 	p, conn, _, hub := installCodexTaskFixture(t, n)
-	requests := captureCodexTaskRequests(conn)
+	requests := captureCodexTaskRequests(p)
 	done := make(chan error, 1)
-	go func() { done <- n.assistantInterrupt(p.id) }()
+	go func() { done <- n.assistantInterrupt(p.ID()) }()
 	clean := nextCodexTaskRequest(t, requests, "thread/backgroundTerminals/clean")
-	n.takeAssistant(p.id)
-	conn.receive(codexMessage{ID: clean.ID, Result: json.RawMessage(`{}`)})
+	n.takeAssistant(p.ID())
+	conn.Receive(agentexec.CodexMessage{ID: clean.ID, Result: agentexec.CodexPayload(json.RawMessage(`{}`))})
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if len(hub[p.id].Tasks) != 0 {
-		t.Fatalf("Stop left tasks for the exited process: %v", hub[p.id].Tasks)
+	if len(hub[p.ID()].Tasks) != 0 {
+		t.Fatalf("Stop left tasks for the exited process: %v", hub[p.ID()].Tasks)
 	}
 }
 
 func TestCodexCompactionLoopRefreshesPersistedTasks(t *testing.T) {
 	n := assistantNode(t)
-	p, conn, _, hub := installCodexTaskFixture(t, n)
-	conn.mu.Lock()
-	conn.turnID = "compaction-turn"
-	conn.mu.Unlock()
-	requests := captureCodexTaskRequests(conn)
+	p, conn, _, hub := installCodexTaskFixtureOn(t, n, agentexec.CodexLink{Thread: testThread, Turn: "compaction-turn"})
+	requests := captureCodexTaskRequests(p)
 	interrupted := make(chan struct{})
 	go func() {
-		conn.stopCompactionLoop(95, 100, "test-model")
+		n.stopCodexLoop(conn, 95, 100, "test-model")
 		close(interrupted)
 	}()
 	interrupt := nextCodexTaskRequest(t, requests, "turn/interrupt")
-	conn.receive(codexMessage{ID: interrupt.ID, Result: json.RawMessage(`{}`)})
+	conn.Receive(agentexec.CodexMessage{ID: interrupt.ID, Result: agentexec.CodexPayload(json.RawMessage(`{}`))})
 	clean := nextCodexTaskRequest(t, requests, "thread/backgroundTerminals/clean")
-	conn.receive(codexMessage{ID: clean.ID, Result: json.RawMessage(`{}`)})
+	conn.Receive(agentexec.CodexMessage{ID: clean.ID, Result: agentexec.CodexPayload(json.RawMessage(`{}`))})
 	list := nextCodexTaskRequest(t, requests, "thread/backgroundTerminals/list")
 	awaitCodexTaskSync(t, interrupted)
 	assertCodexTaskInventory(t, n, p, hub, []string{"watch CI"}, false, 2)
-	p.mu.Lock()
-	done := p.tasksSyncDone
-	p.mu.Unlock()
-	conn.receive(codexMessage{ID: list.ID, Result: json.RawMessage(`{"data":[]}`)})
+	done := taskReader(p)
+	conn.Receive(agentexec.CodexMessage{ID: list.ID, Result: agentexec.CodexPayload(json.RawMessage(`{"data":[]}`))})
 	awaitCodexTaskSync(t, done)
 	assertCodexTaskInventory(t, n, p, hub, nil, true, 3)
 }
@@ -373,16 +391,17 @@ func TestCodexCommandCompletionCoalescesAndRefreshesTasks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n := assistantNode(t)
 			p, conn, server, hub := installCodexTaskFixture(t, n)
-			requests := captureCodexTaskRequests(conn)
+			requests := captureCodexTaskRequests(p)
 			pushCompletion := func(id string) error {
 				return server.push(map[string]any{"method": "item/completed", "params": map[string]any{
-					"threadId": p.id, "item": map[string]any{"type": "commandExecution", "id": id},
+					"threadId": p.ID(), "item": map[string]any{"type": "commandExecution", "id": id},
 				}})
 			}
 			if err := pushCompletion("first"); err != nil {
 				t.Fatal(err)
 			}
 			first := nextCodexTaskRequest(t, requests, "thread/backgroundTerminals/list")
+			before, _ := p.TasksNone()
 			notified := make(chan error, 1)
 			go func() { notified <- pushCompletion("last") }()
 			select {
@@ -394,38 +413,33 @@ func TestCodexCommandCompletionCoalescesAndRefreshesTasks(t *testing.T) {
 				t.Fatal("an in-flight background list blocked the notification reader")
 			}
 			waitFor(t, "trailing inventory scheduled", func() bool {
-				p.mu.Lock()
-				defer p.mu.Unlock()
-				return p.tasksSyncAgain
+				now, _ := p.TasksNone()
+				return now != before
 			})
-			p.mu.Lock()
-			done, revision := p.tasksSyncDone, p.tasksRevision
-			p.mu.Unlock()
+			done := taskReader(p)
+			revision, _ := p.TasksNone()
 			select {
 			case m := <-requests:
 				t.Fatalf("overlapping inventory request: %s", m.Method)
 			default:
 			}
 
-			reply := codexMessage{ID: first.ID, Result: json.RawMessage(`{"data":[{"command":"old snapshot"}]}`)}
+			reply := agentexec.CodexMessage{ID: first.ID, Result: agentexec.CodexPayload(json.RawMessage(`{"data":[{"command":"old snapshot"}]}`))}
 			if lateError {
-				reply.Error = &codexError{Code: -32000, Message: "superseded list failed"}
+				reply.Error = &nodeproto.CodexError{Code: -32000, Message: "superseded list failed"}
 			}
-			conn.receive(reply)
+			conn.Receive(reply)
 			last := nextCodexTaskRequest(t, requests, "thread/backgroundTerminals/list")
-			p.mu.Lock()
-			observed, unchanged := p.tasksObserved, p.tasksRevision == revision && slices.Equal(p.tasks, []string{"watch CI"})
-			p.mu.Unlock()
-			if !observed || !unchanged || !slices.Equal(hub[p.id].Tasks, []string{"watch CI"}) {
-				t.Fatalf("superseded reply changed inventory: observed=%t unchanged=%t hub=%v", observed, unchanged, hub[p.id].Tasks)
+			now, _ := p.TasksNone()
+			observed, unchanged := nowOf(p).TasksObserved, now == revision && slices.Equal(nowOf(p).Tasks, []string{"watch CI"})
+			if !observed || !unchanged || !slices.Equal(hub[p.ID()].Tasks, []string{"watch CI"}) {
+				t.Fatalf("superseded reply changed inventory: observed=%t unchanged=%t hub=%v", observed, unchanged, hub[p.ID()].Tasks)
 			}
-			conn.receive(codexMessage{ID: last.ID, Result: json.RawMessage(`{"data":[]}`)})
+			conn.Receive(agentexec.CodexMessage{ID: last.ID, Result: agentexec.CodexPayload(json.RawMessage(`{"data":[]}`))})
 			awaitCodexTaskSync(t, done)
-			p.mu.Lock()
-			tasks, observed := p.tasks, p.tasksObserved
-			p.mu.Unlock()
-			if !observed || len(tasks)+len(hub[p.id].Tasks) != 0 {
-				t.Fatalf("trailing reply did not clear inventory: observed=%t memory=%v hub=%v", observed, tasks, hub[p.id].Tasks)
+			tasks, observed := nowOf(p).Tasks, nowOf(p).TasksObserved
+			if !observed || len(tasks)+len(hub[p.ID()].Tasks) != 0 {
+				t.Fatalf("trailing reply did not clear inventory: observed=%t memory=%v hub=%v", observed, tasks, hub[p.ID()].Tasks)
 			}
 		})
 	}
@@ -433,13 +447,10 @@ func TestCodexCommandCompletionCoalescesAndRefreshesTasks(t *testing.T) {
 
 func TestCodexTerminalCleanupSkipsCanceledRequest(t *testing.T) {
 	n := assistantNode(t)
-	_, conn, server := newFakeCodex(t, n, t.TempDir())
-	conn.mu.Lock()
-	conn.threadID = "conv-1"
-	conn.mu.Unlock()
+	_, conn, server := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: "conv-1"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := conn.interrupt(ctx); !errors.Is(err, context.Canceled) {
+	if err := conn.Interrupt(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled interrupt returned %v", err)
 	}
 	if calls := server.sent("thread/backgroundTerminals/clean"); len(calls) != 0 {
@@ -682,11 +693,11 @@ func TestCodexTurnWithoutEffortOnAuto(t *testing.T) {
 	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread, "path": rollout}}
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
 	ctx := context.Background()
-	if err := c.start(ctx, "", cwd, false); err != nil {
+	if err := n.openAssistantCodex(ctx, c, "", cwd, false); err != nil {
 		t.Fatal(err)
 	}
 	n.noteModes(testThread, "default", effortAuto)
-	if err := c.deliver(ctx, "", "你好", nil); err != nil {
+	if err := n.deliverCodex(ctx, c, "", "你好", nil); err != nil {
 		t.Fatal(err)
 	}
 	ts := f.sent("turn/start")
@@ -713,11 +724,11 @@ func TestCodexStartAndTurns(t *testing.T) {
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
 
 	ctx := context.Background()
-	if err := c.start(ctx, "", cwd, false); err != nil {
+	if err := n.openAssistantCodex(ctx, c, "", cwd, false); err != nil {
 		t.Fatal(err)
 	}
-	if p.id != testThread || n.transcriptPath(testThread) != rollout || c.title == nil {
-		t.Fatalf("thread not adopted: id %q path %q naming %t", p.id, n.transcriptPath(testThread), c.title != nil)
+	if p.ID() != testThread || n.transcriptPath(testThread) != rollout || c.ThreadTitle() == nil {
+		t.Fatalf("thread not adopted: id %q path %q naming %t", p.ID(), n.transcriptPath(testThread), c.ThreadTitle() != nil)
 	}
 	var start struct {
 		Params struct {
@@ -737,7 +748,7 @@ func TestCodexStartAndTurns(t *testing.T) {
 
 	// Idle: a new turn, with the mode and effort the app chose.
 	n.noteModes(testThread, "auto", "high")
-	if err := c.deliver(ctx, "<persona-context>\nx\n</persona-context>", "你好", nil); err != nil {
+	if err := n.deliverCodex(ctx, c, "<persona-context>\nx\n</persona-context>", "你好", nil); err != nil {
 		t.Fatal(err)
 	}
 	ts := f.sent("turn/start")
@@ -761,13 +772,11 @@ func TestCodexStartAndTurns(t *testing.T) {
 		f.push(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": testThread, "itemId": "m1", "delta": d}})
 	}
 	waitFor(t, "live text", func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.partial.String() == "Hi, nice" && p.busy
+		return nowOf(p).Partial == "Hi, nice" && p.Turning()
 	})
 
 	// While the turn runs a message is steered into it.
-	if err := c.deliver(ctx, "", "再补一句", nil); err != nil {
+	if err := n.deliverCodex(ctx, c, "", "再补一句", nil); err != nil {
 		t.Fatal(err)
 	}
 	st := f.sent("turn/steer")
@@ -776,7 +785,7 @@ func TestCodexStartAndTurns(t *testing.T) {
 	}
 
 	// Stop interrupts the turn instead of killing the process.
-	if err := c.interrupt(ctx); err != nil {
+	if err := c.Interrupt(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if it := f.sent("turn/interrupt"); len(it) != 1 || !strings.Contains(string(it[0].Params), `"turnId":"turn-1"`) {
@@ -788,9 +797,7 @@ func TestCodexStartAndTurns(t *testing.T) {
 
 	f.push(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": testThread, "turn": map[string]any{"id": "turn-1", "status": "interrupted"}}})
 	waitFor(t, "turn over", func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return !p.busy && c.turn() == ""
+		return !p.Turning() && c.Turn() == ""
 	})
 	waitFor(t, "live text cleared", func() bool {
 		fh.mu.Lock()
@@ -799,7 +806,7 @@ func TestCodexStartAndTurns(t *testing.T) {
 	})
 
 	// A photo goes in as a local file the rollout records (and the app shows as a thumbnail).
-	if err := c.deliver(ctx, "", "", []proto.Image{{Mime: "image/png", Data: "iVBORw0KGgo="}}); err != nil {
+	if err := n.deliverCodex(ctx, c, "", "", []proto.Image{{Mime: "image/png", Data: "iVBORw0KGgo="}}); err != nil {
 		t.Fatal(err)
 	}
 	last := f.sent("turn/start")
@@ -813,9 +820,7 @@ func TestCodexApprovals(t *testing.T) {
 	fh := withFakeHub(t, n)
 	n.setPolicy(olCfg(), time.Now().Add(time.Hour)) // a plugin's gated command as the hub hands it over
 	cwd := t.TempDir()
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id = testThread
-	c.threadID, c.turnID = testThread, "turn-1"
+	_, _, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread, Turn: "turn-1"}, func(s *procNow) { s.ID = testThread })
 	command := func(id int, cmd string) string {
 		res := f.request(id, "item/commandExecution/requestApproval", map[string]any{"kind": "command", "threadId": testThread,
 			"turnId": "turn-1", "itemId": "call_" + string(rune('a'+id)), "command": "/bin/zsh -lc '" + cmd + "'", "cwd": cwd})
@@ -888,7 +893,7 @@ func TestCodexApprovals(t *testing.T) {
 	}
 	command(10, `ex POST /conversations/7123/messages {"text":"hi"}`) // the gate asks by itself, and the words stay the owner's
 	waitFor(t, "every refusal passed on as the owner's", func() bool {
-		return len(f.sent("turn/steer")) == 3 && strings.Count(fmt.Sprintf("%s", f.sent("turn/steer")), "owner-refusal:") == 3
+		return len(f.sent("turn/steer")) == 3 && strings.Count(fmt.Sprintf("%+v", f.sent("turn/steer")), "owner-refusal:") == 3
 	})
 
 	// request_user_input: the phone's question card, answers by question id.
@@ -930,7 +935,7 @@ func TestCodexArgsAndShell(t *testing.T) {
 
 func TestResolveAssistantKey(t *testing.T) {
 	n := codexTestNode(t)
-	p := &assistantProc{id: testThread}
+	p := testProc(agentexec.ProcessStart{ID: testThread})
 	n.processes.Register("", "proc-1", p)
 	for key, want := range map[string]string{"proc-1": testThread, "proc-unknown": "proc-unknown", testThread: testThread} {
 		if got := n.resolveAssistantKey(key); got != want {
@@ -995,16 +1000,14 @@ func TestCodexSharesTheAssistantMemory(t *testing.T) {
 		t.Fatalf("memory not writable: %v", p)
 	}
 
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id, c.memDir = testThread, mem
-	c.threadID, c.turnID = testThread, "turn-1"
+	_, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{MemDir: mem, Thread: testThread, Turn: "turn-1"}, func(s *procNow) { s.ID = testThread })
 	change := func(id int, item string, paths ...string) string {
 		var changes []any
 		for _, p := range paths {
 			changes = append(changes, map[string]any{"path": p})
 		}
 		f.push(map[string]any{"method": "item/started", "params": map[string]any{"threadId": testThread, "item": map[string]any{"type": "fileChange", "id": item, "changes": changes}}})
-		waitFor(t, "file change seen", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.files[item]) == len(paths) })
+		waitFor(t, "file change seen", func() bool { return len(c.ChangedFiles(item)) == len(paths) })
 		res := f.request(id, "item/fileChange/requestApproval", map[string]any{"threadId": testThread, "turnId": "turn-1", "itemId": item})
 		d, _ := res["decision"].(string)
 		return d
@@ -1116,12 +1119,11 @@ func TestCodexGetsRealWritableRoots(t *testing.T) {
 				t.Fatalf("memory paths through %s are not matched against %s", shown, mem)
 			}
 
-			p, c, f := newFakeCodex(t, n, cwd)
-			c.memDir = mem
+			p, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{MemDir: mem})
 			f.results["thread/resume"] = map[string]any{"thread": map[string]any{"id": testThread}}
 			f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
 			ctx := context.Background()
-			if err := c.start(ctx, testThread, root, true); err != nil {
+			if err := n.openAssistantCodex(ctx, c, testThread, root, true); err != nil {
 				t.Fatal(err)
 			}
 			params := func(method string, v any) {
@@ -1140,11 +1142,11 @@ func TestCodexGetsRealWritableRoots(t *testing.T) {
 				t.Fatalf("resumed %q, want the old thread", resume.ThreadID)
 			}
 			noLinks("thread cwd", resume.Cwd)
-			if p.cwd != cwd {
-				t.Fatalf("the session's cwd changed to %s", p.cwd)
+			if p.StartedWith().Cwd != cwd {
+				t.Fatalf("the session's cwd changed to %s", p.StartedWith().Cwd)
 			}
 			n.noteModes(testThread, "default", "")
-			if err := c.deliver(ctx, "", "看一下", nil); err != nil {
+			if err := n.deliverCodex(ctx, c, "", "看一下", nil); err != nil {
 				t.Fatal(err)
 			}
 			var turn struct {
@@ -1169,27 +1171,21 @@ func TestAssistantCodexTurnError(t *testing.T) {
 	}
 	t.Cleanup(func() { assistantRecoveryModels = models })
 	cwd := t.TempDir()
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id = testThread
-	c.threadID = testThread
+	p, _, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
 	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 
 	turn := func(id string) {
 		f.push(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": testThread, "turn": map[string]any{"id": id, "status": "inProgress"}}})
 		waitFor(t, "turn "+id+" runs", func() bool {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return p.busy
+			return p.Turning()
 		})
 	}
 	end := func(id, status string, err any) {
 		f.push(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": testThread,
 			"turn": map[string]any{"id": id, "status": status, "error": err}}})
 		waitFor(t, "turn "+id+" ends", func() bool {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return !p.busy
+			return !p.Turning()
 		})
 	}
 	session := func() proto.Session {
@@ -1251,12 +1247,11 @@ func TestAssistantCodexStartRejectsInvalidConfigModel(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model = \"GPT-6.2 Sol\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		p, c, f := newFakeCodex(t, n, cwd)
-		p.launcher = "codex"
+		_, c, f := newFakeCodex(t, n, cwd, func(s *procNow) { s.Launcher = "codex" })
 		f.results["initialize"] = map[string]any{"codexHome": codexHome}
 		f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
 
-		err := c.start(t.Context(), "", cwd, false)
+		err := n.openAssistantCodex(t.Context(), c, "", cwd, false)
 		if err == nil || refusalCode(err) != "codex_invalid_config_model" || !strings.Contains(err.Error(), "gpt-6.2-sol") {
 			t.Fatalf("got err=%v (code=%q), want codex_invalid_config_model suggesting gpt-6.2-sol", err, refusalCode(err))
 		}
@@ -1272,13 +1267,11 @@ func TestAssistantCodexStartRejectsInvalidConfigModel(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model = \"GPT-6.2 Sol\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		p, c, f := newFakeCodex(t, n, cwd)
-		p.launcher = "codex"
-		p.model.Model = "gpt-6.2-sol"
+		_, c, f := newFakeCodex(t, n, cwd, func(v *procNow) { v.Launcher = "codex"; v.Model.Model = "gpt-6.2-sol" })
 		f.results["initialize"] = map[string]any{"codexHome": codexHome}
 		f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
 
-		if err := c.start(t.Context(), "", cwd, false); err != nil {
+		if err := n.openAssistantCodex(t.Context(), c, "", cwd, false); err != nil {
 			t.Fatalf("explicit model failed: %v", err)
 		}
 		if len(f.sent("thread/start")) != 1 {
@@ -1294,12 +1287,12 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		_, c, f := newFakeCodex(t, n, cwd)
 		resumes := 0
 		f.mu.Lock()
-		f.onCall = func(method string, params json.RawMessage) (any, *codexError, bool) {
+		f.onCall = func(method string, params json.RawMessage) (any, *nodekit.CodexError, bool) {
 			switch method {
 			case "thread/resume":
 				resumes++
 				if resumes == 1 {
-					return nil, &codexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
+					return nil, &nodekit.CodexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
 				}
 				return map[string]any{"thread": map[string]any{"id": testThread}}, nil, true
 			case "thread/unarchive":
@@ -1308,7 +1301,7 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 				}
 				_ = json.Unmarshal(params, &p)
 				if p.ThreadID != testThread {
-					return nil, &codexError{Code: -32602, Message: "wrong threadId"}, true
+					return nil, &nodekit.CodexError{Code: -32602, Message: "wrong threadId"}, true
 				}
 				return map[string]any{}, nil, true
 			}
@@ -1316,8 +1309,8 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		}
 		f.mu.Unlock()
 
-		if err := c.start(t.Context(), testThread, cwd, true); err != nil || c.title != nil {
-			t.Fatalf("resume after unarchive: %v, naming enabled = %t", err, c.title != nil)
+		if err := n.openAssistantCodex(t.Context(), c, testThread, cwd, true); err != nil || c.ThreadTitle() != nil {
+			t.Fatalf("resume after unarchive: %v, naming enabled = %t", err, c.ThreadTitle() != nil)
 		}
 		if got := len(f.sent("thread/unarchive")); got != 1 {
 			t.Fatalf("thread/unarchive calls = %d, want 1", got)
@@ -1332,18 +1325,18 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		cwd := t.TempDir()
 		_, c, f := newFakeCodex(t, n, cwd)
 		f.mu.Lock()
-		f.onCall = func(method string, _ json.RawMessage) (any, *codexError, bool) {
+		f.onCall = func(method string, _ json.RawMessage) (any, *nodekit.CodexError, bool) {
 			switch method {
 			case "thread/resume":
-				return nil, &codexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
+				return nil, &nodekit.CodexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
 			case "thread/unarchive":
-				return nil, &codexError{Code: -32601, Message: "method not found"}, true
+				return nil, &nodekit.CodexError{Code: -32601, Message: "method not found"}, true
 			}
 			return nil, nil, false
 		}
 		f.mu.Unlock()
 
-		err := c.start(t.Context(), testThread, cwd, true)
+		err := n.openAssistantCodex(t.Context(), c, testThread, cwd, true)
 		if err == nil || !strings.Contains(err.Error(), "could not be unarchived") || !strings.Contains(err.Error(), "method not found") {
 			t.Fatalf("err = %v, want clear unarchive failure", err)
 		}
@@ -1360,10 +1353,10 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		cwd := t.TempDir()
 		_, c, f := newFakeCodex(t, n, cwd)
 		f.mu.Lock()
-		f.onCall = func(method string, _ json.RawMessage) (any, *codexError, bool) {
+		f.onCall = func(method string, _ json.RawMessage) (any, *nodekit.CodexError, bool) {
 			switch method {
 			case "thread/resume":
-				return nil, &codexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
+				return nil, &nodekit.CodexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
 			case "thread/unarchive":
 				return map[string]any{}, nil, true
 			}
@@ -1371,7 +1364,7 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		}
 		f.mu.Unlock()
 
-		err := c.start(t.Context(), testThread, cwd, true)
+		err := n.openAssistantCodex(t.Context(), c, testThread, cwd, true)
 		if err == nil || !strings.Contains(err.Error(), "is archived") {
 			t.Fatalf("err = %v, want archived error after single retry", err)
 		}
@@ -1388,15 +1381,15 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		cwd := t.TempDir()
 		_, c, f := newFakeCodex(t, n, cwd)
 		f.mu.Lock()
-		f.onCall = func(method string, _ json.RawMessage) (any, *codexError, bool) {
+		f.onCall = func(method string, _ json.RawMessage) (any, *nodekit.CodexError, bool) {
 			if method == "thread/resume" {
-				return nil, &codexError{Code: -32600, Message: "invalid request"}, true
+				return nil, &nodekit.CodexError{Code: -32600, Message: "invalid request"}, true
 			}
 			return nil, nil, false
 		}
 		f.mu.Unlock()
 
-		if err := c.start(t.Context(), testThread, cwd, true); err == nil {
+		if err := n.openAssistantCodex(t.Context(), c, testThread, cwd, true); err == nil {
 			t.Fatal("expected error")
 		}
 		if got := len(f.sent("thread/unarchive")); got != 0 {
@@ -1408,16 +1401,15 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		customHome := sessionScopePath(t.TempDir())
 		n := codexTestNode(t)
 		cwd := t.TempDir()
-		p, c, f := newFakeCodex(t, n, cwd)
+		p, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{ResumeHome: customHome, ResumeThread: testThread})
 		publicID := codexSourceID(customHome, testThread, n.codexHome())
 		if !strings.HasPrefix(publicID, "c0de-") || publicID == testThread {
 			t.Fatalf("publicID = %q, want mapped c0de-... ID distinct from %q", publicID, testThread)
 		}
-		c.resumeSource = codexSource{home: customHome, thread: testThread}
 		resumes := 0
 		f.mu.Lock()
 		f.results["initialize"] = map[string]string{"codexHome": customHome}
-		f.onCall = func(method string, params json.RawMessage) (any, *codexError, bool) {
+		f.onCall = func(method string, params json.RawMessage) (any, *nodekit.CodexError, bool) {
 			switch method {
 			case "thread/resume":
 				var rp struct {
@@ -1425,11 +1417,11 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 				}
 				_ = json.Unmarshal(params, &rp)
 				if rp.ThreadID != testThread {
-					return nil, &codexError{Code: -32602, Message: "wrong resume threadId: " + rp.ThreadID}, true
+					return nil, &nodekit.CodexError{Code: -32602, Message: "wrong resume threadId: " + rp.ThreadID}, true
 				}
 				resumes++
 				if resumes == 1 {
-					return nil, &codexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
+					return nil, &nodekit.CodexError{Code: -32600, Message: "session " + testThread + " is archived"}, true
 				}
 				return map[string]any{"thread": map[string]any{"id": testThread}}, nil, true
 			case "thread/unarchive":
@@ -1438,7 +1430,7 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 				}
 				_ = json.Unmarshal(params, &up)
 				if up.ThreadID != testThread {
-					return nil, &codexError{Code: -32602, Message: "wrong unarchive threadId: " + up.ThreadID}, true
+					return nil, &nodekit.CodexError{Code: -32602, Message: "wrong unarchive threadId: " + up.ThreadID}, true
 				}
 				return map[string]any{}, nil, true
 			}
@@ -1446,7 +1438,7 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		}
 		f.mu.Unlock()
 
-		if err := c.start(t.Context(), publicID, cwd, true); err != nil {
+		if err := n.openAssistantCodex(t.Context(), c, publicID, cwd, true); err != nil {
 			t.Fatalf("resume mapped c0de session after unarchive failed: %v", err)
 		}
 		if got := len(f.sent("thread/unarchive")); got != 1 {
@@ -1455,8 +1447,8 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		if got := len(f.sent("thread/resume")); got != 2 {
 			t.Fatalf("thread/resume calls = %d, want 2", got)
 		}
-		if p.id != publicID {
-			t.Fatalf("p.id = %q, want public mapped ID %q", p.id, publicID)
+		if p.ID() != publicID {
+			t.Fatalf("p.id = %q, want public mapped ID %q", p.ID(), publicID)
 		}
 	})
 }
@@ -1464,33 +1456,31 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 func TestVisitorCodexExcludesOwnerMemory(t *testing.T) {
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	p, c, f := newFakeCodex(t, n, t.TempDir())
-	p.visitor, c.visitorID = true, "prebound"
+	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{VisitorID: "prebound", MemDir: t.TempDir()}, func(s *procNow) { s.Visitor = true })
 	f.results["config/read"] = map[string]any{"config": map[string]any{"mcp_servers": map[string]any{"personal": map[string]any{}}}}
-	c.memDir = t.TempDir()
-	writeNote(t, c.memDir, "MEMORY.md", "private-synthetic-marker", time.Time{})
+	writeNote(t, c.StartedWith().MemDir, "MEMORY.md", "private-synthetic-marker", time.Time{})
 	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}, "approvalPolicy": "never", "sandbox": map[string]any{"type": "readOnly"}}
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "first", "status": "inProgress"}}
-	if err := c.start(t.Context(), "", p.cwd, false); err != nil {
+	if err := n.openAssistantCodex(t.Context(), c, "", p.StartedWith().Cwd, false); err != nil {
 		t.Fatal(err)
 	}
 	raw := string(f.sent("thread/start")[0].Params)
 	if strings.Contains(raw, "private-synthetic-marker") || strings.Contains(raw, "MEMORY.md") || !strings.Contains(raw, "read-only") || !strings.Contains(raw, "prebound") || !strings.Contains(raw, `"mcp_servers.personal.enabled":false`) {
 		t.Error("visitor received owner memory or writable permissions")
 	}
-	if st, ok := n.state.get(p.id); !ok || !st.Visitor {
+	if st, ok := n.state.get(p.ID()); !ok || !st.Visitor {
 		t.Error("thread published before its visitor mark")
 	}
-	n.noteModes(p.id, proto.ModeBypass, "")
-	if err := c.deliver(t.Context(), "", "follow up", nil); err != nil {
+	n.noteModes(p.ID(), proto.ModeBypass, "")
+	if err := n.deliverCodex(t.Context(), c, "", "follow up", nil); err != nil {
 		t.Fatal(err)
 	}
 	turn := string(f.sent("turn/start")[0].Params)
-	if !strings.Contains(turn, "readOnly") || strings.Contains(turn, c.memDir) {
+	if !strings.Contains(turn, "readOnly") || strings.Contains(turn, c.StartedWith().MemDir) {
 		t.Error("follow-up turn escaped visitor policy")
 	}
 	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval"} {
-		result, err := c.decide(t.Context(), method, nil)
+		result, err := n.decideCodex(t.Context(), c, method, nil)
 		if err != nil || result.(map[string]any)["decision"] != "decline" {
 			t.Errorf("%s: %v %v", method, result, err)
 		}
@@ -1501,8 +1491,7 @@ func TestVisitorCodexRejectsUnsafeThread(t *testing.T) {
 	for _, reason := range []string{"owner", "different resume"} {
 		t.Run(reason, func(t *testing.T) {
 			n := codexTestNode(t)
-			p, c, f := newFakeCodex(t, n, t.TempDir())
-			p.visitor = true
+			p, c, f := newFakeCodex(t, n, t.TempDir(), func(s *procNow) { s.Visitor = true })
 			id, method := "", "thread/start"
 			if reason == "owner" {
 				n.state.put(testThread, sessionState{Launcher: "codex", Cwd: "owner"})
@@ -1511,7 +1500,7 @@ func TestVisitorCodexRejectsUnsafeThread(t *testing.T) {
 			}
 			f.results[method] = map[string]any{"thread": map[string]any{"id": testThread}, "approvalPolicy": "never", "sandbox": map[string]any{"type": "readOnly"}}
 			f.results["config/read"] = map[string]any{"config": map[string]any{"mcp_servers": map[string]any{}}}
-			if err := c.start(t.Context(), id, p.cwd, id != ""); err == nil || p.id != "" {
+			if err := n.openAssistantCodex(t.Context(), c, id, p.StartedWith().Cwd, id != ""); err == nil || p.ID() != "" {
 				t.Error("published unverified thread")
 			}
 			st, ok := n.state.get(testThread)
@@ -1528,10 +1517,9 @@ func TestCodexPrimaryMemoryStart(t *testing.T) {
 		withFakeHub(t, n)
 		cwd := filepath.Join(n.home, ".persona", "assistant")
 		n.setPolicy(proto.AssistantLark{PrimaryMemoryWriter: true, AutoMemoryOff: off}, time.Now().Add(time.Hour))
-		_, c, f := newFakeCodex(t, n, cwd)
-		c.memDir = dir
+		_, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{MemDir: dir})
 		f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
-		if err := c.start(t.Context(), "", cwd, false); err != nil {
+		if err := n.openAssistantCodex(t.Context(), c, "", cwd, false); err != nil {
 			t.Fatal(err)
 		}
 		return f.sent("thread/start")[0]

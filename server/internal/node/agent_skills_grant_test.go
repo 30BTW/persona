@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 // grantedOfficeProgram is where the office extension's program is in a persona-office skill on this computer.
@@ -174,22 +175,22 @@ func readFileString(t *testing.T, p string) string {
 func TestAssistantRestartsWhenItsNoAskRulesChange(t *testing.T) {
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	cwd, skills := t.TempDir(), filepath.Join(t.TempDir(), ".claude", "skills")
-	p := &assistantProc{agent: "claude", cwd: cwd, noAskSkills: skills, noAsk: assistantskills.NoAskKey(skills)}
-	if p.noAskStale() {
+	p := testProc(agentexec.ProcessStart{Agent: "claude", Cwd: cwd, NoAskSkills: skills, NoAsk: assistantskills.NoAskKey(skills)})
+	if p.NoAskStale() {
 		t.Fatal("nothing changed, yet stale")
 	}
 	if err := assistantskills.Sync(skills, t.TempDir(), assistantskills.Selection{}, func(string, ...any) {}); err != nil {
 		t.Fatal(err)
 	}
-	if !p.noAskStale() {
+	if !p.NoAskStale() {
 		t.Fatal("its no-ask rules changed under it, yet not stale")
 	}
-	p.noAsk = assistantskills.NoAskKey(skills)
-	if p.noAskStale() {
+	p = startedLike(p, func(s *procNow) { s.NoAsk = assistantskills.NoAskKey(skills) })
+	if p.NoAskStale() {
 		t.Fatal("started with the rules of now, yet stale")
 	}
-	codex := &assistantProc{agent: "codex", cwd: cwd, noAskSkills: skills}
-	if codex.noAskStale() {
+	codex := testProc(agentexec.ProcessStart{Agent: "codex", Cwd: cwd, NoAskSkills: skills})
+	if codex.NoAskStale() {
 		t.Fatal("Codex's app-server is left as it is")
 	}
 }

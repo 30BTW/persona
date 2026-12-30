@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
@@ -52,12 +54,8 @@ func codexBoundaryTestCall(t *testing.T, n *Node, key, cwd, thread, turn, tool, 
 // same way. A process started without the boundary, and a policy fetched with it off, let writes through as before.
 func TestCodexWriteBoundaryWithoutAPolicy(t *testing.T) {
 	n, fh, cwd, repo := newMainWriteBoundaryNode(t, proto.AssistantWriteEnforce)
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id, p.model.IsMain = testThread, true
-	p.writeLaunchPolicy = proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce}
-	c.threadID, c.turnID = testThread, "active-turn"
+	c, f := startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce})
 	n.mu.Lock()
-	n.processes.Register("", c.key, p)
 	n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary = proto.AssistantWriteBoundary{} })
 	n.setPolicy(n.policyConfig(), time.Time{}) // nothing fetched yet
 	n.mu.Unlock()
@@ -66,7 +64,7 @@ func TestCodexWriteBoundaryWithoutAPolicy(t *testing.T) {
 	fh.mu.Unlock()
 	call := func(tool, use, command string) nodeclient.CodexBoundaryReply {
 		t.Helper()
-		return codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", tool, use, command)
+		return codexBoundaryTestCall(t, n, c.StartedWith().Key, cwd, testThread, "active-turn", tool, use, command)
 	}
 	outside := filepath.Join(repo, "source.cc")
 	patch := "*** Begin Patch\n*** Add File: " + outside + "\n+content\n*** End Patch"
@@ -78,9 +76,7 @@ func TestCodexWriteBoundaryWithoutAPolicy(t *testing.T) {
 			t.Errorf("%s without a policy: %+v, want refused as unverifiable", tc.tool, got)
 		}
 	}
-	c.mu.Lock()
-	c.files["approval-edit"] = []string{outside}
-	c.mu.Unlock()
+	editing(n, c, "approval-edit", outside)
 	if reply := f.request(7, "item/fileChange/requestApproval", map[string]any{
 		"threadId": testThread, "turnId": "active-turn", "itemId": "approval-edit", "cwd": cwd,
 	}); reply["decision"] != "decline" {
@@ -96,11 +92,11 @@ func TestCodexWriteBoundaryWithoutAPolicy(t *testing.T) {
 		t.Fatalf("a permission request without a policy: %v (cards %d → %d), want refused unasked", reply, asked, len(fh.interactions()))
 	}
 
-	p.writeLaunchPolicy = proto.AssistantWriteBoundary{} // started without the boundary: as before
+	c, _ = startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{}) // started without the boundary: as before
 	if got := call("Bash", "unprotected", "git clone https://example.com/repo"); !got.Known() || !got.Allowed() {
 		t.Fatalf("a process started without the boundary was checked: %+v", got)
 	}
-	p.writeLaunchPolicy = proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce}
+	c, _ = startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce})
 	n.setPolicy(n.policyConfig(), time.Now()) // a policy fetched with the boundary off
 	if got := call("Bash", "off", "git clone https://example.com/repo"); !got.Known() || !got.Allowed() {
 		t.Fatalf("a fetched policy with the boundary off still refused: %+v", got)
@@ -112,27 +108,21 @@ func TestCodexWriteBoundaryWithoutAPolicy(t *testing.T) {
 // every call of such a process was refused, reads included.
 func TestCodexWriteBoundaryWithoutTheMainMark(t *testing.T) {
 	n, _, cwd, repo := newMainWriteBoundaryNode(t, proto.AssistantWriteEnforce)
-	p, c, _ := newFakeCodex(t, n, cwd)
-	p.id, p.model.IsMain = testThread, true
-	p.writeLaunchPolicy = proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce}
-	c.threadID, c.turnID = testThread, "active-turn"
+	c, _ := startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce})
 	st, _ := n.state.get(testThread)
 	st.IsMain = false
 	n.state.put(testThread, st)
-	n.mu.Lock()
-	n.processes.Register("", c.key, p)
-	n.mu.Unlock()
-	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "Bash", "unconfined", "git status"); !got.Known() || got.Allowed() {
+	if got := codexBoundaryTestCall(t, n, c.StartedWith().Key, cwd, testThread, "active-turn", "Bash", "unconfined", "git status"); !got.Known() || got.Allowed() {
 		t.Fatalf("unconfined Bash went through: %+v", got)
 	}
 	defer ossandbox.SetSupportedForTest(func() bool { return true })()
-	p.writeLaunchPolicy.OSSandbox = true
+	c, _ = startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, OSSandbox: true})
 	n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.OSSandbox = true })
-	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "Bash", "confined", "git status"); !got.Known() || !got.Allowed() {
+	if got := codexBoundaryTestCall(t, n, c.StartedWith().Key, cwd, testThread, "active-turn", "Bash", "confined", "git status"); !got.Known() || !got.Allowed() {
 		t.Fatalf("OS-confined Bash was blocked: %+v", got)
 	}
 	patch := "*** Begin Patch\n*** Add File: " + filepath.Join(repo, "a.cc") + "\n+content\n*** End Patch"
-	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "apply_patch", "write", patch); !got.Known() || got.Allowed() {
+	if got := codexBoundaryTestCall(t, n, c.StartedWith().Key, cwd, testThread, "active-turn", "apply_patch", "write", patch); !got.Known() || got.Allowed() {
 		t.Fatalf("a file write outside went through: %+v", got)
 	}
 }
@@ -141,9 +131,9 @@ func TestCodexWriteBoundaryWithoutTheMainMark(t *testing.T) {
 // no policy to go by, so the hook keeps running for it.
 func TestCodexWriteBoundaryHookTrustedWithoutAPolicy(t *testing.T) {
 	n, fh, cwd, _ := newMainWriteBoundaryNode(t, proto.AssistantWriteEnforce)
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.model.IsMain = true
-	p.writeLaunchPolicy = proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce}
+	_, c, f := newFakeCodex(t, n, cwd, func(s *procNow) {
+		s.WritePolicy, s.Model.IsMain = proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce}, true
+	})
 	n.mu.Lock()
 	n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary = proto.AssistantWriteBoundary{} })
 	n.setPolicy(n.policyConfig(), time.Time{})
@@ -152,9 +142,9 @@ func TestCodexWriteBoundaryHookTrustedWithoutAPolicy(t *testing.T) {
 	fh.larkErr = errors.New("the manager cannot answer now")
 	fh.mu.Unlock()
 	hook := map[string]any{"key": "here", "eventName": "preToolUse", "matcher": codexhooks.BoundaryMatcher,
-		"handlerType": "command", "command": n.codexBoundaryCommand(c.key), "currentHash": "sha256:sample",
+		"handlerType": "command", "command": n.codexBoundaryCommand(c.StartedWith().Key), "currentHash": "sha256:sample",
 		"enabled": true, "timeoutSec": nodeclient.CodexBoundaryTimeoutSeconds, "source": "sessionFlags", "trustStatus": "trusted"}
-	f.onCall = func(method string, raw json.RawMessage) (any, *codexError, bool) {
+	f.onCall = func(method string, raw json.RawMessage) (any, *nodekit.CodexError, bool) {
 		switch method {
 		case "hooks/list":
 			return map[string]any{"data": []any{map[string]any{"hooks": []any{hook}}}}, nil, true
@@ -163,7 +153,7 @@ func TestCodexWriteBoundaryHookTrustedWithoutAPolicy(t *testing.T) {
 		}
 		return nil, nil, false
 	}
-	if err := c.start(t.Context(), testThread, cwd, false); err != nil {
+	if err := n.openAssistantCodex(t.Context(), c, testThread, cwd, false); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	threads := f.sent("thread/start")
@@ -198,18 +188,18 @@ func TestCodexBoundaryRootsWithoutAPolicy(t *testing.T) {
 // An approval the hook remembered stands only under the policy it was decided under, at that generation: a policy
 // changed and changed back meanwhile has the approval Codex asks for checked afresh.
 func TestCodexBoundaryApprovalStaysWithItsPolicyGeneration(t *testing.T) {
-	c := &codexConn{}
+	c := &nodeassistant.CodexConn{}
 	enforce := proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce}
-	c.rememberBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1)
-	if c.takeBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 2) {
+	c.RememberBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1)
+	if c.TakeBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 2) {
 		t.Fatal("an approval outlived a change of the policy")
 	}
-	c.rememberBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1)
-	if c.takeBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteConfirm}, 1) {
+	c.RememberBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1)
+	if c.TakeBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteConfirm}, 1) {
 		t.Fatal("an approval stood under another policy")
 	}
-	c.rememberBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1)
-	if !c.takeBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1) {
+	c.RememberBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1)
+	if !c.TakeBoundaryApproval("use", "turn", "/work", "git commit -m x", nil, enforce, 1) {
 		t.Fatal("an approval under the same policy and generation was not taken")
 	}
 }

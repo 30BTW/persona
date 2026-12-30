@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -97,8 +98,8 @@ func (h *hookFlights) active(id string) bool {
 // queued or unacknowledged input, control request waiting for its answer, active turn recovery, or hook call in
 // progress), checked and taken out of the process directory under n.mu then p.mu (the reaper's order): a process a send started or
 // made busy meanwhile stays.
-func (n *Node) stopIdleAssistant(id string, p *assistantProc) bool {
-	if p != nil && p.agent == "claude" && n.hasRunningSubagent(id) {
+func (n *Node) stopIdleAssistant(id string, p *nodeassistant.Process) bool {
+	if p != nil && p.StartedWith().Agent == "claude" && n.hasRunningSubagent(id) {
 		return false
 	}
 	n.mu.Lock()
@@ -106,9 +107,7 @@ func (n *Node) stopIdleAssistant(id string, p *assistantProc) bool {
 		n.mu.Unlock()
 		return false
 	}
-	p.mu.Lock()
-	idle := !p.workingLocked() && len(p.controls) == 0
-	p.mu.Unlock()
+	idle := !p.Occupied()
 	if !idle || n.hookFlights.active(id) {
 		n.mu.Unlock()
 		return false
@@ -116,7 +115,7 @@ func (n *Node) stopIdleAssistant(id string, p *assistantProc) bool {
 	n.takeAssistantLocked(id)
 	n.retireAuthority(true, p, false)
 	n.mu.Unlock()
-	p.stop()
+	p.Stop()
 	return true
 }
 

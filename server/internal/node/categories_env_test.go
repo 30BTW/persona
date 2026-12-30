@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -214,7 +216,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	}
 	f.idle(t, id)
 	p1 := f.proc(id)
-	if val, ok := envCategories(p1.cmd.Env); !ok || val != "" {
+	if val, ok := envCategories(nowOf(p1).Cmd.Env); !ok || val != "" {
 		t.Fatalf("turn 1 env: ok=%v val=%q, want general empty string", ok, val)
 	}
 
@@ -240,7 +242,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	if p3 == p1 {
 		t.Fatal("sensitive categories reused the live process without them")
 	}
-	if val, ok := envCategories(p3.cmd.Env); !ok || val != "emotion,finance" {
+	if val, ok := envCategories(nowOf(p3).Cmd.Env); !ok || val != "emotion,finance" {
 		t.Fatalf("sensitive turn 3 env: ok=%v val=%q, want emotion,finance", ok, val)
 	}
 
@@ -264,22 +266,20 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	if p5 == p3 {
 		t.Fatal("categories_unknown reused the live process that still had PERSONA_CATEGORIES=emotion,finance")
 	}
-	if val, ok := envCategories(p5.cmd.Env); ok {
+	if val, ok := envCategories(nowOf(p5).Cmd.Env); ok {
 		t.Fatalf("unknown turn 5 env: got %s=%q, want absent", categoriesEnv, val)
 	}
 
 	// Active process protection: a working process (turn, compaction, background task, queued input) refuses stricter
 	// or unknown categories with CodeConversationBusy and keeps its work intact.
 	for _, tc := range []struct {
-		name          string
-		hold, release func(*assistantProc)
+		name string
+		hold func(*cliFixture, *nodeassistant.Process)
 	}{
-		{name: "turn", hold: func(p *assistantProc) { p.busy = true }, release: func(p *assistantProc) { p.busy = false }},
-		{name: "compaction", hold: func(p *assistantProc) { p.compacting = true }, release: func(p *assistantProc) { p.compacting = false }},
-		{name: "background task", hold: func(p *assistantProc) { p.tasks = []string{"bg"} }, release: func(p *assistantProc) { p.tasks = nil }},
-		{name: "queued input", hold: func(p *assistantProc) {
-			p.written = []assistantInput{{queued: true, at: time.Now()}}
-		}, release: func(p *assistantProc) { p.written = nil }},
+		{name: "turn", hold: func(_ *cliFixture, p *nodeassistant.Process) { p.HoldTurn() }},
+		{name: "compaction", hold: func(_ *cliFixture, p *nodeassistant.Process) { p.CompactionAsked("", time.Now()) }},
+		{name: "background task", hold: func(g *cliFixture, p *nodeassistant.Process) { feedAssistant(g.n, p, tasksLine("bg")) }},
+		{name: "queued input", hold: func(g *cliFixture, p *nodeassistant.Process) { g.holdsInput(t, p, true) }},
 	} {
 		t.Run("active/"+tc.name, func(t *testing.T) {
 			g := cliTest(t)
@@ -290,21 +290,19 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 			}
 			g.idle(t, gid)
 			gp := g.proc(gid)
-			gp.mu.Lock()
-			tc.hold(gp)
-			gp.mu.Unlock()
-			defer func() {
-				gp.mu.Lock()
-				tc.release(gp)
-				gp.mu.Unlock()
-			}()
+			tc.hold(g, gp)
 
-			argvBefore, stdinBefore := g.file("cli-argv"), g.file("stdin.jsonl")
+			delivered := func() string { // but for the look at its background tasks that a send takes first
+				return strings.Join(slices.DeleteFunc(strings.Split(g.file("stdin.jsonl"), "\n"), func(line string) bool {
+					return strings.Contains(line, `"subtype":"initialize"`)
+				}), "\n")
+			}
+			argvBefore, stdinBefore := g.file("cli-argv"), delivered()
 			// General -> unknown must refuse while active.
 			g.n.setSessionCategories(gid, nil, true)
 			_, err = g.n.assistantSend(ctx, gid, gcwd, "claude", "unknown while busy", nil, "", "", cliExec())
 			assertConversationBusy(t, err)
-			if g.proc(gid) != gp || g.file("cli-argv") != argvBefore || g.file("stdin.jsonl") != stdinBefore {
+			if g.proc(gid) != gp || g.file("cli-argv") != argvBefore || delivered() != stdinBefore {
 				t.Fatal("unknown categories reached or replaced an active general process")
 			}
 
@@ -313,7 +311,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 			g.n.setSessionCategories(gid, &cats, false)
 			_, err = g.n.assistantSend(ctx, gid, gcwd, "claude", "sensitive while busy", nil, "", "", cliExec())
 			assertConversationBusy(t, err)
-			if g.proc(gid) != gp || g.file("cli-argv") != argvBefore || g.file("stdin.jsonl") != stdinBefore {
+			if g.proc(gid) != gp || g.file("cli-argv") != argvBefore || delivered() != stdinBefore {
 				t.Fatal("sensitive categories reached or replaced an active general process")
 			}
 		})
@@ -330,12 +328,10 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		}
 		g.idle(t, gid)
 		gp := g.proc(gid)
-		if _, ok := envCategories(gp.cmd.Env); ok {
+		if _, ok := envCategories(nowOf(gp).Cmd.Env); ok {
 			t.Fatal("initial process unexpectedly had PERSONA_CATEGORIES")
 		}
-		gp.mu.Lock()
-		gp.busy = true
-		gp.mu.Unlock()
+		gp.HoldTurn()
 		gen := []string{}
 		g.n.setSessionCategories(gid, &gen, false)
 		if _, err := g.n.assistantSend(ctx, gid, gcwd, "claude", "follow up while busy", nil, "", "", cliExec()); err != nil {
@@ -352,7 +348,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		if g.proc(gid) != gp {
 			t.Fatal("idle fail-closed process was restarted once general categories became known: a relaxing change needs no cold start")
 		}
-		if _, ok := envCategories(gp.cmd.Env); ok {
+		if _, ok := envCategories(nowOf(gp).Cmd.Env); ok {
 			t.Fatal("kept fail-closed process unexpectedly has PERSONA_CATEGORIES")
 		}
 	})
@@ -369,7 +365,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		}
 		g.idle(t, gid)
 		general := g.proc(gid)
-		send := func(text string) *assistantProc {
+		send := func(text string) *nodeassistant.Process {
 			t.Helper()
 			if _, err := g.n.assistantSend(ctx, gid, gcwd, "claude", text, nil, "", "", cliExec()); err != nil {
 				t.Fatal(err)
@@ -403,7 +399,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		}
 		g.n.setSessionCategories(gid, &cats, false)
 		sensitive := send("sensitive")
-		if val, ok := envCategories(sensitive.cmd.Env); !ok || val != "emotion,finance" {
+		if val, ok := envCategories(nowOf(sensitive).Cmd.Env); !ok || val != "emotion,finance" {
 			t.Fatalf("sensitive env: ok=%v val=%q, want emotion,finance", ok, val)
 		}
 		fewer := []string{"finance"}
@@ -415,7 +411,7 @@ func TestAssistantProcCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		g.n.setSessionCategories(gid, &more, false)
 		if p := send("grew"); p == sensitive {
 			t.Fatal("a category the process lacks did not restart the idle process")
-		} else if val, ok := envCategories(p.cmd.Env); !ok || val != "finance,health" {
+		} else if val, ok := envCategories(nowOf(p).Cmd.Env); !ok || val != "finance,health" {
 			t.Fatalf("grown env: ok=%v val=%q, want finance,health", ok, val)
 		}
 	})
@@ -459,9 +455,7 @@ done
 			if p == nil {
 				return false
 			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return !p.busy
+			return !p.Turning()
 		})
 	}
 
@@ -473,10 +467,10 @@ done
 	n.mu.Lock()
 	p1 := n.processes.Session(id)
 	n.mu.Unlock()
-	if !p1.tui {
+	if !p1.StartedWith().TUI {
 		t.Fatal("expected interactive assistant-tui process")
 	}
-	if val, ok := envCategories(p1.cmd.Env); !ok || val != "" {
+	if val, ok := envCategories(nowOf(p1).Cmd.Env); !ok || val != "" {
 		t.Fatalf("tui turn 1 env: ok=%v val=%q, want general empty string", ok, val)
 	}
 
@@ -490,17 +484,15 @@ done
 	n.mu.Lock()
 	p2 := n.processes.Session(id)
 	n.mu.Unlock()
-	if p2 == p1 || !p2.tui {
-		t.Fatalf("expected fresh assistant-tui process; same=%v tui=%v", p2 == p1, p2.tui)
+	if p2 == p1 || !p2.StartedWith().TUI {
+		t.Fatalf("expected fresh assistant-tui process; same=%v tui=%v", p2 == p1, p2.StartedWith().TUI)
 	}
-	if val, ok := envCategories(p2.cmd.Env); !ok || val != "emotion,finance" {
+	if val, ok := envCategories(nowOf(p2).Cmd.Env); !ok || val != "emotion,finance" {
 		t.Fatalf("tui turn 2 env: ok=%v val=%q, want emotion,finance", ok, val)
 	}
 
 	// While active, categories_unknown refuses with CodeConversationBusy and keeps p2 intact.
-	p2.mu.Lock()
-	p2.busy = true
-	p2.mu.Unlock()
+	p2.HoldTurn()
 	n.setSessionCategories(id, nil, true)
 	_, err = n.assistantSend(ctx, id, cwd, "claude", "turn 3 busy", nil, "", "", modelExecution{Interactive: true})
 	assertConversationBusy(t, err)
@@ -510,9 +502,7 @@ done
 	if stillP2 != p2 {
 		t.Fatal("busy assistant-tui process was replaced on categories_unknown")
 	}
-	p2.mu.Lock()
-	p2.busy = false
-	p2.mu.Unlock()
+	p2.ReleaseTurn()
 
 	// Once idle, the retry restarts assistant-tui without PERSONA_CATEGORIES.
 	if _, err := n.assistantSend(ctx, id, cwd, "claude", "turn 3 idle", nil, "", "", modelExecution{Interactive: true}); err != nil {
@@ -522,10 +512,10 @@ done
 	n.mu.Lock()
 	p3 := n.processes.Session(id)
 	n.mu.Unlock()
-	if p3 == p2 || !p3.tui {
-		t.Fatalf("expected fresh assistant-tui process on unknown; same=%v tui=%v", p3 == p2, p3.tui)
+	if p3 == p2 || !p3.StartedWith().TUI {
+		t.Fatalf("expected fresh assistant-tui process on unknown; same=%v tui=%v", p3 == p2, p3.StartedWith().TUI)
 	}
-	if val, ok := envCategories(p3.cmd.Env); ok {
+	if val, ok := envCategories(nowOf(p3).Cmd.Env); ok {
 		t.Fatalf("tui turn 3 env: got %s=%q, want absent", categoriesEnv, val)
 	}
 }
@@ -552,9 +542,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 			if p == nil {
 				return false
 			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return !p.workingLocked() && p.reading.Load() == 0 && p.tasksSyncDone == nil
+			return !p.Working() && p.Quiet() > 0 && taskReader(p) == nil
 		})
 	}
 
@@ -567,7 +555,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	n.mu.Lock()
 	p1 := n.processes.Session(id)
 	n.mu.Unlock()
-	if val, ok := envCategories(p1.cmd.Env); !ok || val != "" {
+	if val, ok := envCategories(nowOf(p1).Cmd.Env); !ok || val != "" {
 		t.Fatalf("codex turn 1 env: ok=%v val=%q, want general empty string", ok, val)
 	}
 
@@ -599,14 +587,12 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		t.Fatal("sensitive categories reused the live codex app-server that still had PERSONA_CATEGORIES=")
 	}
 	requireOfflineCodexFrame(t, trace, "thread-resume", map[string]string{"threadId": testThread})
-	if val, ok := envCategories(p3.cmd.Env); !ok || val != "emotion,finance" {
+	if val, ok := envCategories(nowOf(p3).Cmd.Env); !ok || val != "emotion,finance" {
 		t.Fatalf("codex turn 3 env: ok=%v val=%q, want emotion,finance", ok, val)
 	}
 
 	// Active codex app-server refuses categories_unknown with CodeConversationBusy.
-	p3.mu.Lock()
-	p3.busy = true
-	p3.mu.Unlock()
+	p3.HoldTurn()
 	n.setSessionCategories(id, nil, true)
 	_, err = n.assistantSend(ctx, id, cwd, "codex", "turn 4 busy", nil, "", "")
 	assertConversationBusy(t, err)
@@ -616,9 +602,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	if stillP3 != p3 {
 		t.Fatal("active codex app-server was replaced on categories_unknown")
 	}
-	p3.mu.Lock()
-	p3.busy = false
-	p3.mu.Unlock()
+	p3.ReleaseTurn()
 
 	// Once idle, codex app-server restarts without PERSONA_CATEGORIES.
 	if _, err := n.assistantSend(ctx, id, cwd, "codex", "turn 4 idle", nil, "", ""); err != nil {
@@ -631,7 +615,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	if p4 == p3 {
 		t.Fatal("idle codex app-server was not restarted on categories_unknown")
 	}
-	if val, ok := envCategories(p4.cmd.Env); ok {
+	if val, ok := envCategories(nowOf(p4).Cmd.Env); ok {
 		t.Fatalf("codex turn 4 env: got %s=%q, want absent", categoriesEnv, val)
 	}
 }
@@ -660,18 +644,18 @@ func TestSpareRejectsAndReplacesStaleCategories(t *testing.T) {
 				t.Fatal(err)
 			}
 			n.mu.Lock()
-			beforePrep := n.spare
+			beforePrep := n.processes.Spare()
 			n.mu.Unlock()
 			if beforePrep == nil {
 				t.Fatal("no initial spare")
 			}
-			t.Cleanup(beforePrep.stop)
-			if _, ok := envCategories(beforePrep.cmd.Env); ok {
+			t.Cleanup(beforePrep.Stop)
+			if _, ok := envCategories(nowOf(beforePrep).Cmd.Env); ok {
 				t.Fatal("pre-prepare spare unexpectedly had PERSONA_CATEGORIES")
 			}
 
 			// assistant.prepare sets general categories -> pre-prepare spare must be rejected by adoptSpare and replaced by assistantWarm.
-			execOpt := modelExecution{ConfigDir: beforePrep.model.ConfigDir}
+			execOpt := modelExecution{ConfigDir: nowOf(beforePrep).Model.ConfigDir}
 			cwd = prepareCategoriesDir(t, n, ".persona/assistant", []string{})
 			if got := n.adoptSpare(cwd, agent, execOpt); got != nil {
 				t.Fatal("pre-prepare spare with absent PERSONA_CATEGORIES was adopted after assistant.prepare")
@@ -680,17 +664,17 @@ func TestSpareRejectsAndReplacesStaleCategories(t *testing.T) {
 				t.Fatal(err)
 			}
 			n.mu.Lock()
-			generalSpare := n.spare
+			generalSpare := n.processes.Spare()
 			n.mu.Unlock()
 			if generalSpare == nil || generalSpare == beforePrep {
 				t.Fatal("assistantWarm kept the pre-prepare spare")
 			}
-			t.Cleanup(generalSpare.stop)
-			if val, ok := envCategories(generalSpare.cmd.Env); !ok || val != "" {
+			t.Cleanup(generalSpare.Stop)
+			if val, ok := envCategories(nowOf(generalSpare).Cmd.Env); !ok || val != "" {
 				t.Fatalf("general spare env: ok=%v val=%q, want empty string", ok, val)
 			}
 			select {
-			case <-beforePrep.exited:
+			case <-beforePrep.Exited():
 			case <-time.After(5 * time.Second):
 				t.Fatal("stale pre-prepare spare did not exit")
 			}
@@ -704,17 +688,17 @@ func TestSpareRejectsAndReplacesStaleCategories(t *testing.T) {
 				t.Fatal(err)
 			}
 			n.mu.Lock()
-			healthSpare := n.spare
+			healthSpare := n.processes.Spare()
 			n.mu.Unlock()
 			if healthSpare == nil || healthSpare == generalSpare {
 				t.Fatal("assistantWarm kept the stale general spare")
 			}
-			t.Cleanup(healthSpare.stop)
-			if val, ok := envCategories(healthSpare.cmd.Env); !ok || val != "health" {
+			t.Cleanup(healthSpare.Stop)
+			if val, ok := envCategories(nowOf(healthSpare).Cmd.Env); !ok || val != "health" {
 				t.Fatalf("health spare env: ok=%v val=%q, want health", ok, val)
 			}
 			select {
-			case <-generalSpare.exited:
+			case <-generalSpare.Exited():
 			case <-time.After(5 * time.Second):
 				t.Fatal("stale general spare did not exit")
 			}
@@ -728,15 +712,15 @@ func TestSpareRejectsAndReplacesStaleCategories(t *testing.T) {
 }
 
 func TestCategoriesStricterMatrix(t *testing.T) {
-	unknown := sessionCategoriesState{}
-	general := sessionCategoriesState{value: "", known: true}
-	emotion := sessionCategoriesState{value: "emotion", known: true}
-	both := sessionCategoriesState{value: "emotion,finance", known: true}
-	health := sessionCategoriesState{value: "health", known: true}
+	unknown := agentexec.CategoriesState{}
+	general := agentexec.CategoriesState{Value: "", Known: true}
+	emotion := agentexec.CategoriesState{Value: "emotion", Known: true}
+	both := agentexec.CategoriesState{Value: "emotion,finance", Known: true}
+	health := agentexec.CategoriesState{Value: "health", Known: true}
 
 	for _, tc := range []struct {
 		name       string
-		have, want sessionCategoriesState
+		have, want agentexec.CategoriesState
 		wantStrict bool
 	}{
 		{"unknown to unknown", unknown, unknown, false},
@@ -762,7 +746,7 @@ func TestCategoriesStricterMatrix(t *testing.T) {
 // lifecycle_locked): whether the categories are only not known yet or grew, and what keeps the process working.
 func TestCategoriesRefusalWords(t *testing.T) {
 	n := &Node{}
-	p := &assistantProc{id: "qa-conv", cwd: "/qa/assistant", categories: sessionCategoriesState{value: "health", known: true}}
+	p := testProc(agentexec.ProcessStart{ID: "qa-conv", Cwd: "/qa/assistant", Categories: "health", CategoriesKnown: true})
 	n.setSessionCategories("qa-conv", nil, true)
 	if got := n.categoriesChangeWord(p, ""); !strings.HasPrefix(got, "are not known yet ") || !strings.Contains(got, "kind=unknown") {
 		t.Errorf("unknown categories: %q", got)
@@ -772,16 +756,17 @@ func TestCategoriesRefusalWords(t *testing.T) {
 	if got := n.categoriesChangeWord(p, ""); !strings.HasPrefix(got, "grew ") || !strings.Contains(got, "added=[emotion]") {
 		t.Errorf("grown categories: %q", got)
 	}
-	if got := p.workWord(); got != "nothing now" {
+	if got := p.WorkWord(); got != "nothing now" {
 		t.Errorf("idle process: %q", got)
 	}
-	p.tasks = []string{"qa: a background agent"}
-	if got := p.workWord(); got != "1 background task(s)" {
+	p = startedLike(p, func(v *procNow) { v.Tasks, v.Stdin = []string{"qa: a background agent"}, &stdinBuf{} })
+	if got := p.WorkWord(); got != "1 background task(s)" {
 		t.Errorf("background agent only: %q", got)
 	}
-	p.busy, p.compacting = true, true
-	p.written = []assistantInput{{queued: true, at: time.Now()}}
-	if got := p.workWord(); got != "a turn, 1 background task(s), a compaction, a held message" {
+	p.HoldTurn()
+	p.CompactionAsked("", time.Now())
+	holdsInput(t, p, true, agentexec.ProcessInput{})
+	if got := p.WorkWord(); got != "a turn, 1 background task(s), a compaction, a held message" {
 		t.Errorf("everything at once: %q", got)
 	}
 }

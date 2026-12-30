@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -31,7 +33,7 @@ func TestAssistantOverlongLineStopsTheProcess(t *testing.T) {
 		t.Fatal("no process")
 	}
 	select {
-	case <-p.exited:
+	case <-p.Exited():
 	case <-time.After(10 * time.Second):
 		t.Fatal("the process that printed an overlong line is still running")
 	}
@@ -48,21 +50,21 @@ func TestCodexOverlongLineStopsTheProcess(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	inR, inW := io.Pipe()
 	defer inW.Close()
 	go func() { _, _ = io.Copy(io.Discard, inR) }()
-	p := &assistantProc{agent: "codex", launcher: "cx_test", cmd: cmd, stdin: inW, exited: exited}
-	c := &codexConn{n: codexTestNode(t), p: p, key: "proc-test"}
+	p := testProc(agentexec.ProcessStart{Agent: "codex", Launcher: "cx_test", Cmd: cmd, Stdin: inW})
+	p.WatchedOn(nil, nil, false)
+	go func() { _ = cmd.Wait(); p.Ended(); p.ExitHandled() }()
+	n, c := codexTestNode(t), nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-test"}, nil, nil, nil)
 	done := make(chan struct{})
 	go func() {
-		c.readWithLimit(strings.NewReader("{"+strings.Repeat("a", 256*1024)+"}\n"), 128*1024)
+		n.readCodexWithLimit(c, strings.NewReader("{"+strings.Repeat("a", 256*1024)+"}\n"), 128*1024)
 		close(done)
 	}()
 	select {
-	case <-exited:
+	case <-p.Exited():
 	case <-time.After(10 * time.Second):
 		t.Fatal("the app-server that printed an overlong line is still running")
 	}

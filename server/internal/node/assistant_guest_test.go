@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -96,23 +97,23 @@ func TestGuestConversationStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	spare := n.spare
+	spare := n.processes.Spare()
 	n.mu.Unlock()
 	if spare == nil {
 		t.Fatal("no spare to leave alone")
 	}
-	t.Cleanup(spare.stop)
+	t.Cleanup(spare.Stop)
 
 	id, err := n.assistantSend(withGuest(context.Background(), []string{"lark_agent_reply"}), "", cwd, "claude", "someone asks", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { n.stopAssistant(id) })
-	if id == spare.id {
+	if id == spare.ID() {
 		t.Fatal("a guest conversation took the warm spare")
 	}
 	n.mu.Lock()
-	still := n.spare == spare
+	still := n.processes.Spare() == spare
 	n.mu.Unlock()
 	if !still {
 		t.Fatal("the spare was handed out")
@@ -265,7 +266,7 @@ func TestGuestRelayTellsTheHub(t *testing.T) {
 	fh := withFakeHub(t, n)
 	n.state.put("guest-1", sessionState{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
 	n.mu.Lock()
-	n.processes.Register("guest-1", "", &assistantProc{id: "guest-1", cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, exited: make(chan struct{})})
+	n.processes.Register("guest-1", "", testProc(agentexec.ProcessStart{ID: "guest-1", Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}))
 	n.mu.Unlock()
 	relay := startTestSockRelay(t, n)
 	relay(map[string]any{"kind": "mcp.tools", "assistant": true, "session_id": "guest-1"})
@@ -509,7 +510,7 @@ func TestExtensionGuestCarriesNoneOfTheOwnersSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(p.stop)
+	t.Cleanup(p.Stop)
 	line = startedArgs(t, "[--resume] ["+id+"]")
 	if !strings.Contains(line, "[--setting-sources] [project]") {
 		t.Fatalf("the guest's resume loads the user's settings: %s", line)
@@ -914,7 +915,7 @@ func TestMeetingRoomTwelveToolsLocalGates(t *testing.T) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		if add {
-			n.processes.Register(id, "", &assistantProc{id: id, cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, exited: make(chan struct{})})
+			n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: agentexec.SessionID(id), Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}))
 		} else {
 			n.processes.Forget(id, "", n.processes.Session(id))
 		}

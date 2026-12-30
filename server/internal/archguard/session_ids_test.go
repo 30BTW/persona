@@ -277,7 +277,7 @@ var nodeIDMints = map[string]string{
 		"way or looked for late (watchLateCodex) on that computer, before a visitor's start or at its answer, is a start under way (Carries)",
 	"Node.assistantSend": "a new assistant conversation's session when the manager gave no id: assistant.send of a new conversation " +
 		"(KeepStart), which assistant.channel_start and assistant.segment.prepare run (a segment: Starting)",
-	"codexConn.start":         "an assistant conversation's Codex thread: assistant.send of a new conversation (KeepStart), a segment's (Starting)",
+	"Node.openAssistantCodex": "an assistant conversation's Codex thread: assistant.send of a new conversation (KeepStart), a segment's (Starting)",
 	"Node.spawnAssistantWith": "an assistant conversation's process when none is given: assistant.send (KeepStart), a warm spare (assistant.warm), listed only once an assistant.send takes it, which answers under its id (KeepStart)",
 	// Another id, no session's.
 	"Node.assistantCodexEditQueue": "a queued message's client id",
@@ -292,9 +292,7 @@ var nodeIDMints = map[string]string{
 	"Node.sendCodexDesktop":        "a message's client id",
 	"Node.sourceClaudeSettingsFor": "a settings file's name",
 	"RuntimeHost.runOrcaBridge":    "an Orca bridge connection's instance",
-	"assistantProc.writeInput":     "a written message's id",
 	"channelStartBook.call":        "a channel start's lease",
-	"codexConn.queueInput":         "a queued message's client id",
 	"Node.sendCodexInput":          "a queued message's client id",
 	"scriptInteractionID":          "an interaction's id",
 	"standby.keep":                 "a spooled hook entry's id",

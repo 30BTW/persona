@@ -26,8 +26,8 @@ func (n *Node) codexSkillCatalog(ctx context.Context, in skillCatalogRequest) ([
 	n.mu.Unlock()
 	cwd := n.realDir(in.Cwd)
 	params := map[string]any{"cwds": []string{cwd}, "forceReload": true}
-	if p != nil && p.alive() && p.cx != nil && p.launcher == in.Launcher && p.cwd == in.Cwd {
-		if err := p.cx.call(ctx, "skills/list", params, &out); err != nil {
+	if p != nil && p.Alive() && p.Codex() != nil && p.StartedWith().Launcher == in.Launcher && p.StartedWith().Cwd == in.Cwd {
+		if err := p.Codex().Call(ctx, "skills/list", params, &out); err != nil {
 			return nil, false, err
 		}
 	} else if err := n.probeCodexSkills(ctx, in.Launcher, cwd, params, &out); err != nil {

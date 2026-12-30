@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -22,7 +23,7 @@ func TestRuntimeGateCardKeepsTheCompleteToolInput(t *testing.T) {
 	cwd := t.TempDir()
 	r.processIn(cwd, testThread)
 	r.n.mu.Lock()
-	r.n.processes.Register(testThread, "", &assistantProc{id: testThread, agent: "claude", cwd: cwd})
+	r.n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", Cwd: cwd}))
 	g := r.n.policyConfig().Gates[0]
 	g.Tool = &proto.GateTool{Name: "example_gate"}
 	r.n.mu.Unlock()

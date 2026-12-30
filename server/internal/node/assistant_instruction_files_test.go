@@ -197,7 +197,7 @@ func TestCodexStartAndResumeReceiveSplitInstructions(t *testing.T) {
 				method = "thread/resume"
 			}
 			f.results[method] = map[string]any{"thread": map[string]any{"id": testThread}}
-			if err := c.start(context.Background(), testThread, cwd, resume); err != nil {
+			if err := n.openAssistantCodex(context.Background(), c, testThread, cwd, resume); err != nil {
 				t.Fatal(err)
 			}
 			sent := f.sent(method)

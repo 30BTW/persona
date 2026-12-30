@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/goalpause"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -154,7 +155,7 @@ func codexGoalErrorCode(err error) assistantwire.GoalSyncErrorCode {
 	return codexhome.GoalErrorCode(err, codexhome.NewGoalErrorPorts(
 		func(e error) bool { return errors.Is(e, errTerminalFinished) },
 		func(e error) (string, bool) {
-			var codexErr *codexError
+			var codexErr *nodekit.CodexError
 			if errors.As(e, &codexErr) {
 				return codexErr.Message, true
 			}
@@ -194,7 +195,7 @@ func (n *Node) syncCodexGoalRPC(ctx context.Context, c *codexRemote, thread stri
 	return codexhome.SyncGoalRPC(ctx, thread, waiting, resumable, codexhome.NewGoalRPCPorts(
 		func(ctx context.Context, thread string) (string, error) {
 			var got codexGoalGetResponse
-			if err := c.wire.call(ctx, "thread/goal/get", map[string]any{"threadId": thread}, &got); err != nil {
+			if err := c.wire.Call(ctx, "thread/goal/get", map[string]any{"threadId": thread}, &got); err != nil {
 				return "", err
 			}
 			if got.Goal == nil {
@@ -205,12 +206,12 @@ func (n *Node) syncCodexGoalRPC(ctx context.Context, c *codexRemote, thread stri
 		goalpause.Transition,
 		func(ctx context.Context, thread, status string) error {
 			// Status-only mutation: objective and budget are absent so Codex preserves them.
-			return c.wire.call(ctx, "thread/goal/set", map[string]any{"threadId": thread, "status": status}, nil)
+			return c.wire.Call(ctx, "thread/goal/set", map[string]any{"threadId": thread, "status": status}, nil)
 		},
 		func(ctx context.Context, thread string) error {
 			// A set answer is not enough when a terminal/dialog race or a stale app-server state prevented the transition.
 			var confirmed codexGoalGetResponse
-			if err := c.wire.call(ctx, "thread/goal/get", map[string]any{"threadId": thread}, &confirmed); err != nil {
+			if err := c.wire.Call(ctx, "thread/goal/get", map[string]any{"threadId": thread}, &confirmed); err != nil {
 				return fmt.Errorf("resume was sent but its active state could not be confirmed: %w", err)
 			}
 			if confirmed.Goal == nil || goalpause.NormalizeStatus(confirmed.Goal.Status) != proto.GoalActive {

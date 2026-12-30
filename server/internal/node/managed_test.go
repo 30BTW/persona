@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -187,7 +188,7 @@ func TestRedactSecrets(t *testing.T) {
 		`export ANTHROPIC_API_KEY="$(<"$key_file")"`,
 		`export ANTHROPIC_MODEL="m1"`,
 	}, "\n")
-	got := redactSecrets(def)
+	got := nodekit.RedactSecrets(def)
 	if strings.Contains(got, "sk-live-123") || strings.Contains(got, "=abc") {
 		t.Fatalf("a literal secret shows: %s", got)
 	}

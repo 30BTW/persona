@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -20,7 +21,7 @@ func (n *Node) assistantAgent(ctx context.Context, launcher string) (string, err
 				return "claude", nil
 			}
 		}
-		return "", externalRefusal(ctx, "adapter_target_not_found")
+		return "", nodeassistant.ExternalRefusal(ctx, "adapter_target_not_found")
 	}
 	switch launcher {
 	case "claude", traexAgent:
@@ -109,7 +110,7 @@ func (n *Node) assistantResumeLauncher(ctx context.Context, id, launcher string,
 func (n *Node) conversationAgent(id string) string {
 	p := n.localSessionProc(id)
 	if p != nil {
-		return p.agent
+		return p.StartedWith().Agent
 	}
 	if n.isCursorACPSession(id) {
 		return cursorAgent

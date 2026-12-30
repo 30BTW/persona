@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -240,9 +241,9 @@ func TestBundleUpdateCommitExitOverActiveAndStandbySockets(t *testing.T) {
 		}
 
 		// Busy assistant refuses unparked commit_exit.
-		busyProc := &assistantProc{id: "busy-bundle-check", agent: "claude", busy: true, exited: make(chan struct{})}
-		liveAssistants.Store(busyProc, struct{}{})
-		defer liveAssistants.Delete(busyProc)
+		busyProc := testProcAt(agentexec.ProcessStart{ID: "busy-bundle-check", Agent: "claude"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
+		busyProc.Lives()
+		defer busyProc.Gone()
 
 		refused := sendSockLine(t, func(c net.Conn) { sb.serve(t.Context(), c) }, `{"kind":"bundle_update.commit_exit"}`)
 		if refused["ok"] != false {

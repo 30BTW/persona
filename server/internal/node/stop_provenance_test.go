@@ -733,3 +733,21 @@ func TestCloseCauseProperty(t *testing.T) {
 		}
 	})
 }
+
+func cursorACPTestPeerPair(t *testing.T, onReq func(context.Context, string, json.RawMessage) (any, error), onEvt func(string, json.RawMessage)) *rpc.Peer {
+	t.Helper()
+	serverConn, clientConn := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := rpc.New("srv", serverConn)
+	srv.OnRequest = onReq
+	srv.OnEvent = onEvt
+	cli := rpc.New("cli", clientConn)
+	go func() { _ = srv.Serve(ctx, serverConn) }()
+	go func() { _ = cli.Serve(ctx, clientConn) }()
+	t.Cleanup(func() {
+		cancel()
+		_ = serverConn.Close()
+		_ = clientConn.Close()
+	})
+	return cli
+}

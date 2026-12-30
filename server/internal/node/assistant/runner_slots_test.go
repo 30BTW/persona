@@ -1,4 +1,4 @@
-package node
+package assistant
 
 import (
 	"context"
@@ -11,14 +11,11 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// newSlotTestProcess builds a runnerProcess whose lifecycle channels are controlled by the test. live=true keeps
+// newSlotTestProcess builds a Runner whose lifecycle channels are controlled by the test. live=true keeps
 // the CLI child unfinished (childDone open); the returned process's done channel is always open until the test closes
 // it, modeling the runner event loop's final cleanup.
-func newSlotTestProcess(live bool) *runnerProcess {
-	r := &runnerProcess{
-		done:      make(chan struct{}),
-		childDone: make(chan struct{}),
-	}
+func newSlotTestProcess(live bool) *Runner {
+	r := NewRunner("", "", nil)
 	if !live {
 		close(r.childDone) // cache-only: the CLI child exited, the cache host may still be closing
 	}
@@ -26,8 +23,8 @@ func newSlotTestProcess(live bool) *runnerProcess {
 }
 
 // finishSlotRunner models the runner event loop's deferred cleanup: the slot is released (pointer-checked) before
-// done closes, exactly as runnerProcess.attach's defer does.
-func finishSlotRunner(t *testing.T, table *runnerSlotTable, r *runnerProcess, after time.Duration) {
+// done closes, exactly as Runner.readEnded does.
+func finishSlotRunner(t *testing.T, table *runnerSlotTable, r *Runner, after time.Duration) {
 	t.Helper()
 	go func() {
 		timer := time.NewTimer(after)
@@ -65,7 +62,7 @@ func TestAcquireRunnerSlotWaitsForRetiringRunner(t *testing.T) {
 		t.Fatalf("register old runner: %v", err)
 	}
 	// The stop path marks the runner retiring and tears it down asynchronously.
-	old.beginRetire()
+	old.BeginRetire()
 	finishSlotRunner(t, table, old, 80*time.Millisecond)
 
 	candidate := newSlotTestProcess(true)
@@ -96,7 +93,7 @@ func TestAcquireRunnerSlotWaitsForSweepCacheWarmClose(t *testing.T) {
 		t.Fatalf("register cache runner: %v", err)
 	}
 	// sweepCacheWarm's deferred Close marks retiring and closes the cache control; the runner then reaps.
-	old.beginRetire()
+	old.BeginRetire()
 	finishSlotRunner(t, table, old, 80*time.Millisecond)
 
 	candidate := newSlotTestProcess(true)
@@ -161,7 +158,7 @@ func TestAcquireRunnerSlotLiveCollisionReturnsCodedBusy(t *testing.T) {
 		if err := table.acquireRunnerSlot(context.Background(), id, old); err != nil {
 			t.Fatalf("register old runner: %v", err)
 		}
-		old.beginRetire() // retiring, but its done never closes in this test
+		old.BeginRetire() // retiring, but its done never closes in this test
 		candidate := newSlotTestProcess(true)
 		err := table.acquireRunnerSlot(context.Background(), id, candidate)
 		if err == nil {

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -87,7 +88,7 @@ func TestQueuedReportCannotBorrowWorkerBindingFromAssistant(t *testing.T) {
 	}
 	n, _ := testNode(t)
 	n.panes = boundPanes(map[string]string{"worker-pane": "real-worker"})
-	n.processes.Register("assistant", "", &assistantProc{id: "assistant", cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, pidStart: procStartMark(os.Getpid())})
+	n.processes.Register("assistant", "", testProc(agentexec.ProcessStart{ID: "assistant", Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, PIDStart: procStartMark(os.Getpid())}))
 	if n.cliAgentCaller(queued) != "real-worker" {
 		t.Fatal("fixture did not resolve forged binding")
 	}

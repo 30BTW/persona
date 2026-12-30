@@ -55,13 +55,13 @@ func TestPackagedAgyCompanionLogsDialFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { companion.stop(data) })
-	name := "runner-" + companion.runner.conv + ".log"
+	name := "runner-" + companion.runner.Conv() + ".log"
 	logPath := filepath.Join(data, "logs", name)
 	want := "persona-agy: persona: dial " + socket + " failed: ENOENT"
 	waitFor(t, "the packaged companion's dial diagnostic in "+name, func() bool {
 		out, _ := os.ReadFile(logPath)
 		select {
-		case <-companion.runner.done:
+		case <-companion.runner.Done():
 			t.Fatalf("companion exited before logging its dial failure: %s", out)
 		default:
 		}
@@ -1000,9 +1000,9 @@ func TestAgyBridgeReclaimsTheCompanionAnEarlierNodeLeft(t *testing.T) {
 	c, host := &agyCompanion{runner: r, instance: "builtin-agy-4141-1-ab"}, NewRuntimeHost("test", data, filepath.Join(data, "runtime.sock"))
 	c.supervise(data, filepath.Join(data, "runtime.sock"))
 	go c.stop(data) // its term goes unanswered (TERM is ignored): it waits, as a stop its node never finished
-	waitFor(t, "the stop to begin", func() bool { _, ours := liveCompanions.Load(r.conv); return !ours })
+	waitFor(t, "the stop to begin", func() bool { _, ours := liveCompanions.Load(r.Conv()); return !ours })
 	t.Cleanup(swapProcessAlive(func(pid int, _ string) bool { return alive && pid == 4141 }))
-	if _, err := os.Stat(companionRecordPath(data, r.conv)); err != nil || host.replaceLeftAgy(t.Context(), began) != 0 {
+	if _, err := os.Stat(companionRecordPath(data, r.Conv())); err != nil || host.replaceLeftAgy(t.Context(), began) != 0 {
 		t.Fatalf("record of a companion mid-stop: %v (its node still runs: kept)", err)
 	}
 	alive = false

@@ -1,8 +1,7 @@
 // Wave 12-3b Codex Send-now state machine: deliver the first/unique queued
 // message immediately, steering the running turn or starting the stored
-// submission on a paused/idle thread. The codexConn/proc mutexes and the node
-// queue cache stay in the root; this package drives the narrow CodexSendNowDeps
-// port and the raw-JSON call seam.
+// submission on a paused/idle thread. The node's queue cache stays in the root,
+// behind CodexSendNowDeps.
 package assistant
 
 import (

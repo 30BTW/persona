@@ -343,15 +343,14 @@ func ClaudeGatewayDefaultMode(ctx context.Context, launcher, cwd, configDir stri
 
 // AssistantModesPort binds the node-owned assistant process and owner-node
 // effects the mode/effort application loop needs. The process handle is opaque
-// to this package; the node adapter asserts it to *assistantProc. The engine
+// to this package; the node adapter asserts it to an assistant process. The engine
 // owns the field loop, request shapes, restart/skip decisions and failure
 // ordering; the adapter keeps locks, owner routing and node error types.
 type AssistantModesPort interface {
 	// ProcAppServer reports an app-server launcher, whose settings arrive per turn.
 	ProcAppServer(proc any) bool
-	// LockSettings/UnlockSettings hold the process settingsMu across a sync.
-	LockSettings(proc any)
-	UnlockSettings(proc any)
+	// HoldSettings keeps other setting changes off proc across a sync, until release.
+	HoldSettings(proc any) (release func())
 	// ModesOf reads the owner node's current mode/effort projection for the proc id.
 	ModesOf(proc any) (mode, effort string)
 	// IsGuest reports whether the proc conversation is a guest session.
@@ -400,8 +399,7 @@ func SyncAssistantModes(ctx context.Context, proc any, p AssistantModesPort) err
 	if p.ProcAppServer(proc) {
 		return nil // App-server launchers get their settings with each turn (codexPolicy).
 	}
-	p.LockSettings(proc)
-	defer p.UnlockSettings(proc)
+	defer p.HoldSettings(proc)()
 	mode, effort := p.ModesOf(proc)
 	if p.IsGuest(proc) {
 		curMode := p.ProcMode(proc)
@@ -955,8 +953,7 @@ type UpdatePorts interface {
 	SessionProc(id string) any
 	ProcAlive(proc any) bool
 	ProcAgent(proc any) string
-	LockProcSettings(proc any)
-	UnlockProcSettings(proc any)
+	HoldProcSettings(proc any) (release func())
 	ProcEffortRestart(proc any, effort string) bool
 	ProcNeedsRestart(proc any, mode string) bool
 	ProcTuiOnly(proc any) bool
@@ -1077,8 +1074,7 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 		}
 		if !isGuest && !p.RuntimeAssistant(id) && p.ConversationAgent(id) == "codex" {
 			if proc := p.SessionProc(id); proc != nil && p.ProcAgent(proc) == "codex" {
-				p.LockProcSettings(proc)
-				defer p.UnlockProcSettings(proc)
+				defer p.HoldProcSettings(proc)()
 			}
 			if _, _, err := p.TryCodexEffort(ctx, id, mode, effort); err != nil {
 				return err
@@ -1093,8 +1089,7 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 		}
 		proc := p.SessionProc(id)
 		if proc != nil && p.ProcAlive(proc) && p.ProcAgent(proc) == "claude" {
-			p.LockProcSettings(proc)
-			defer p.UnlockProcSettings(proc)
+			defer p.HoldProcSettings(proc)()
 			effortRestart := p.ProcEffortRestart(proc, effort) // an interactive process's effort (assistant_tui.go)
 			prevMode := ""
 			if mode == proto.ModePlan {

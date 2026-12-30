@@ -45,13 +45,13 @@ func (d deletedOwnerProfileDeps) LauncherProfileEnv(context.Context, string) (ma
 func (d deletedOwnerProfileDeps) KeptProbeShell(context.Context, string) (map[string]string, error) {
 	return nil, nil
 }
-func (d deletedOwnerProfileDeps) ClaudeStartDir() (string, bool)       { return "", false }
-func (d deletedOwnerProfileDeps) StateConfigDir(string) string         { return d.stateDir }
-func (d deletedOwnerProfileDeps) NodeLock()                            {}
-func (d deletedOwnerProfileDeps) NodeUnlock()                          {}
-func (d deletedOwnerProfileDeps) SessionProcess(string) ProfileProcess { return nil }
-func (d deletedOwnerProfileDeps) HasRunningSubagent(string) bool       { return false }
-func (d deletedOwnerProfileDeps) TranscriptPath(string) string         { return d.transcript }
+func (d deletedOwnerProfileDeps) ClaudeStartDir() (string, bool) { return "", false }
+func (d deletedOwnerProfileDeps) StateConfigDir(string) string   { return d.stateDir }
+func (d deletedOwnerProfileDeps) NodeLock()                      {}
+func (d deletedOwnerProfileDeps) NodeUnlock()                    {}
+func (d deletedOwnerProfileDeps) SessionProcess(string) *Process { return nil }
+func (d deletedOwnerProfileDeps) HasRunningSubagent(string) bool { return false }
+func (d deletedOwnerProfileDeps) TranscriptPath(string) string   { return d.transcript }
 func (d deletedOwnerProfileDeps) AssistantConfigPath(selected string) string {
 	if selected == "default" {
 		return filepath.Join(d.home, ".claude")

@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -103,7 +104,7 @@ func ranModel(reported, asked string) bool {
 // launcherCheckRun runs the check and reads what the CLI or its runtime said.
 func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherCheckOpts) proto.LauncherCheck {
 	if proto.IsExternalLauncher(name) {
-		return proto.LauncherCheck{Agent: "claude", Error: externalRefusal(ctx, "adapter_probe_unsupported").Error()}
+		return proto.LauncherCheck{Agent: "claude", Error: nodeassistant.ExternalRefusal(ctx, "adapter_probe_unsupported").Error()}
 	}
 	model := o.model
 	if model != "" && !proto.ValidModelID(model) {
@@ -627,7 +628,7 @@ var (
 
 // redactCheck keeps keys, gateway URLs and addresses out of a check's error (it is shown and may be logged).
 func redactCheck(s string) string {
-	return checkIP.ReplaceAllString(checkURL.ReplaceAllString(redactSecrets(s), "<url>"), "<ip>")
+	return checkIP.ReplaceAllString(checkURL.ReplaceAllString(nodekit.RedactSecrets(s), "<url>"), "<ip>")
 }
 
 // withoutResultLines is what claude printed besides its JSON result.

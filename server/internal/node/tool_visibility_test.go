@@ -18,6 +18,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -184,8 +186,7 @@ func TestToolVisibilityRuntimeDiscoveryAndHooks(t *testing.T) {
 // Conversations start and exit while tool queries look up which routine runs them.
 func TestMCPQueryAttestationReadsTheProcessIndexLocked(t *testing.T) {
 	n, _ := testNode(t)
-	p := &assistantProc{id: "live"}
-	p.model.Source = modelhttp.Source{Role: "routine", Routine: "rt_live"}
+	p := testProcAt(agentexec.ProcessStart{ID: "live"}, agentexec.ProcessRun{}, modelExecution{Execution: modelswitch.Execution{Source: modelhttp.Source{Role: "routine", Routine: "rt_live"}}})
 	attested := func(id wireids.SessionID) string {
 		return n.normalizeMCPQuery(assistantwire.MCPToolsQuery{SessionID: id}).ModelSourceRoutine
 	}

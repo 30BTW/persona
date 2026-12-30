@@ -4,7 +4,7 @@
 // compaction decision and its bounded wait. Antigravity pre-input, idle and manager-triggered
 // compactions share the same account cooldown and recovery probe.
 //
-// The package is deliberately free of node internals: the root node adapts *Node and *assistantProc to Gate, so the
+// The package is deliberately free of node internals: the root node adapts *Node and its assistant process to Gate, so the
 // decision, waiting and retry classification can be tested with fakes and moved without touching the runtime.
 //
 //persona:layer application
@@ -128,7 +128,7 @@ func NewIdleInput(policy *assistantwire.IdleCompaction, source *proto.MessageSou
 }
 
 // Gate is the node capability port the gate runs against. The root node implements it with *Node and
-// *assistantProc; tests implement it with fakes.
+// an assistant process; tests implement it with fakes.
 type Gate interface {
 	// View snapshots the process facts under the process locks.
 	View() View

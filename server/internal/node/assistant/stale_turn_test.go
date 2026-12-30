@@ -9,9 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 const (
@@ -185,51 +186,44 @@ func TestStaleTurnPredicatesAndProbeClassification(t *testing.T) {
 	}
 }
 
-type fakeCodexThreadDeps struct {
-	method string
-	params any
-	mu     sync.Mutex
-	thread string
-	turnID string
-	reply  json.RawMessage
-	err    error
+// answeredThread is a connection on thread whose app-server answers every request with reply. The last request it got is
+// what the returned function tells.
+func answeredThread(thread, turn, reply string) (*CodexConn, func() agentexec.CodexMessage) {
+	in := &appServerStdin{reply: json.RawMessage(reply)}
+	p := newProcess(agentexec.ProcessStart{Agent: "codex", Stdin: in})
+	in.conn = NewCodexConn(p, agentexec.CodexLink{Thread: thread, Turn: turn}, nil, nil, nil)
+	return in.conn, func() agentexec.CodexMessage { return in.asked }
 }
 
-func (d *fakeCodexThreadDeps) ConnLock()   { d.mu.Lock() }
-func (d *fakeCodexThreadDeps) ConnUnlock() { d.mu.Unlock() }
-func (d *fakeCodexThreadDeps) ThreadAndTurn() (string, string) {
-	return d.thread, d.turnID
+type appServerStdin struct {
+	conn  *CodexConn
+	reply json.RawMessage
+	asked agentexec.CodexMessage
 }
-func (d *fakeCodexThreadDeps) Call(_ context.Context, method string, params any, out any) error {
-	d.method, d.params = method, params
-	if d.err != nil {
-		return d.err
+
+func (in *appServerStdin) Write(b []byte) (int, error) {
+	if err := json.Unmarshal(b, &in.asked); err != nil {
+		return 0, err
 	}
-	return json.Unmarshal(d.reply, out)
+	in.conn.Receive(agentexec.CodexMessage{ID: in.asked.ID, Result: agentexec.CodexPayload(in.reply)})
+	return len(b), nil
 }
+func (in *appServerStdin) Close() error { return nil }
 
 func TestCodexThreadInProgressReadsStatusWithoutHistory(t *testing.T) {
 	for _, status := range []string{"active", "idle"} {
 		t.Run(status, func(t *testing.T) {
-			d := &fakeCodexThreadDeps{
-				thread: "thread-1",
-				turnID: "turn-1",
-				reply:  json.RawMessage(`{"thread":{"id":"thread-1","status":{"type":"` + status + `"},"turns":[]}}`),
-			}
-			active, err := CodexThreadInProgress(d, context.Background())
+			c, asked := answeredThread("thread-1", "turn-1", `{"thread":{"id":"thread-1","status":{"type":"`+status+`"},"turns":[]}}`)
+			active, err := c.ThreadInProgress(t.Context())
 			if err != nil || active != (status == "active") {
 				t.Fatalf("active=%v err=%v", active, err)
 			}
-			raw, err := json.Marshal(d.params)
-			if err != nil {
-				t.Fatal(err)
-			}
 			var params map[string]any
-			if err := json.Unmarshal(raw, &params); err != nil {
+			if err := json.Unmarshal(asked().Params, &params); err != nil {
 				t.Fatal(err)
 			}
-			if d.method != "thread/read" || params["threadId"] != d.thread || params["includeTurns"] != false {
-				t.Fatalf("expected status-only thread/read, got %s %s", d.method, raw)
+			if asked().Method != "thread/read" || params["threadId"] != "thread-1" || params["includeTurns"] != false {
+				t.Fatalf("expected status-only thread/read, got %s %s", asked().Method, asked().Params)
 			}
 		})
 	}
@@ -237,12 +231,10 @@ func TestCodexThreadInProgressReadsStatusWithoutHistory(t *testing.T) {
 
 func TestCodexThreadInProgressLegacyReplies(t *testing.T) {
 	const testThread = "codex-stale-1"
-	legacy := func(fields string) json.RawMessage {
-		return json.RawMessage(`{"thread":{"id":"` + testThread + `",` + fields + `}}`)
-	}
+	legacy := func(fields string) string { return `{"thread":{"id":"` + testThread + `",` + fields + `}}` }
 	for _, tc := range []struct {
 		name      string
-		reply     json.RawMessage
+		reply     string
 		reconcile bool
 	}{
 		{"completed", legacy(`"turns":[{"id":"turn-1","status":"completed"}]`), true},
@@ -258,16 +250,13 @@ func TestCodexThreadInProgressLegacyReplies(t *testing.T) {
 		{"null status", legacy(`"status":null,"turns":[{"id":"turn-1","status":"completed"}]`), false},
 		{"empty status", legacy(`"status":{},"turns":[{"id":"turn-1","status":"completed"}]`), false},
 		{"unknown thread status", legacy(`"status":{"type":"unknown"},"turns":[{"id":"turn-1","status":"completed"}]`), false},
-		{"wrong ID", json.RawMessage(`{"thread":{"id":"wrong","turns":[{"id":"turn-1","status":"completed"}]}}`), false},
-		{"empty object", json.RawMessage(`{}`), false},
-		{"null result", json.RawMessage(`null`), false},
+		{"wrong ID", `{"thread":{"id":"wrong","turns":[{"id":"turn-1","status":"completed"}]}}`, false},
+		{"empty object", `{}`, false},
+		{"null result", `null`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inProgress, err := CodexThreadInProgress(&fakeCodexThreadDeps{
-				thread: testThread,
-				turnID: "turn-1",
-				reply:  tc.reply,
-			}, context.Background())
+			c, _ := answeredThread(testThread, "turn-1", tc.reply)
+			inProgress, err := c.ThreadInProgress(t.Context())
 			reconciled := err == nil && !inProgress
 			if reconciled != tc.reconcile {
 				t.Fatalf("reconcile=%t, got inProgress=%t err=%v", tc.reconcile, inProgress, err)
@@ -295,17 +284,15 @@ func TestCodexThreadInProgressRejectsUnsafeThreadReplies(t *testing.T) {
 		{"missing turn ID", `{"thread":{"id":"codex-stale-1","status":{"type":"idle"},"turns":[{"id":"","status":"completed"}]}}`, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inProgress, err := CodexThreadInProgress(&fakeCodexThreadDeps{
-				thread: testThread,
-				turnID: "turn-1",
-				reply:  json.RawMessage(tc.reply),
-			}, context.Background())
+			c, _ := answeredThread(testThread, "turn-1", tc.reply)
+			inProgress, err := c.ThreadInProgress(t.Context())
 			if inProgress != tc.wantIn || (err != nil) != tc.wantEr {
 				t.Fatalf("got inProgress=%v err=%v, want inProgress=%v wantErr=%v", inProgress, err, tc.wantIn, tc.wantEr)
 			}
 		})
 	}
-	if _, err := CodexThreadInProgress(&fakeCodexThreadDeps{thread: ""}, context.Background()); err == nil {
+	c, _ := answeredThread("", "", `{}`)
+	if _, err := c.ThreadInProgress(t.Context()); err == nil {
 		t.Fatal("empty thread ID succeeded")
 	}
 }

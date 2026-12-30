@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -25,7 +26,7 @@ func TestAssistantCompactOriginRPCAndHistory(t *testing.T) {
 			writeFile(t, path, boundary("before"))
 			n.setPath(id, path)
 			n.state.put(id, sessionState{Launcher: "claude"})
-			n.processes.Register(id, "", &assistantProc{id: id, agent: "claude", stdin: &stdinBuf{}})
+			n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: &stdinBuf{}}))
 			if _, err := nodeCall(t, n, "assistant.compact", map[string]any{"session_id": id, "compact_origin": origin}); err != nil {
 				t.Fatal(err)
 			}

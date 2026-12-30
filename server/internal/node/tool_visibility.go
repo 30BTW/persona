@@ -79,14 +79,12 @@ func (n *Node) assistantRoutineAttestation(id string) (string, bool) {
 			return st.ModelSource.Routine, true
 		}
 	}
-	p := n.localAssistantProc(id)
-	if p == nil {
+	idn, ok := n.Assistants().Local(id)
+	if !ok {
 		return "", false
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.model.Source.Role == "routine" && p.model.Source.Routine != "" {
-		return p.model.Source.Routine, true
+	if idn.ModelRoutine != "" {
+		return idn.ModelRoutine, true
 	}
 	return "", false
 }

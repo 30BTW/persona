@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/moduleswitch"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,7 +42,7 @@ func readCardBypassNode(t *testing.T, cfg proto.AssistantLark) (*Node, *fakeHub)
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	n.setPolicy(cfg, time.Now().Add(time.Hour))
-	n.processes.Register(testThread, "", &assistantProc{id: testThread, agent: "claude", exited: make(chan struct{})})
+	n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude"}))
 	n.persistModes(testThread, proto.ModeBypass, "")
 	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: boolp(false)} }
 	return n, fh
@@ -50,13 +51,6 @@ func readCardBypassNode(t *testing.T, cfg proto.AssistantLark) (*Node, *fakeHub)
 func (n *Node) hookReport(pane, event, conv string) map[string]any {
 	in, _ := json.Marshal(nodeclient.AgyReport{Event: event, Conversation: conv})
 	return n.agyHookKind(sockRequest{Kind: nodeclient.AgyHookKind, Pane: pane, Input: in})
-}
-
-func larkCLIActor(args []string) string {
-	if r := larkGateRules(); r != nil {
-		return r.ActorLabel(args)
-	}
-	return ""
 }
 
 // needsLarkGateForCommand skips only subtests whose command exercises lark-cli when the lark module is absent, so
@@ -450,8 +444,7 @@ func assertAssistantBypassClassification(t *testing.T, command string, cards int
 			n := codexTestNode(t)
 			fh := withFakeHub(t, n)
 			cwd := t.TempDir()
-			p, c, f := newFakeCodex(t, n, cwd)
-			p.id, c.threadID = testThread, testThread
+			p, _, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 			n.processes.Register(testThread, "", p)
 			n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 			if len(gates) > 0 {

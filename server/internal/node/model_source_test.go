@@ -151,8 +151,8 @@ func TestClaudeAssistantStartCarriesKnownSessionSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.n.stopAssistant(p.id)
-	settings, err := readLauncherSettings(settingsArg(p.cmd.Args), p.cwd, f.n.home)
+	defer f.n.stopAssistant(p.ID())
+	settings, err := readLauncherSettings(settingsArg(nowOf(p).Cmd.Args), p.StartedWith().Cwd, f.n.home)
 	if err != nil {
 		t.Fatal(err)
 	}

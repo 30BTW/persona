@@ -89,9 +89,7 @@ func TestAMessageWaitsForTheRoundsTurnAndGetsEveryTool(t *testing.T) {
 	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
-	round.mu.Lock()
-	retire := round.retire
-	round.mu.Unlock()
+	retire := round.Retiring()
 	if retire {
 		t.Fatal("the round's process was joined")
 	}
@@ -142,14 +140,14 @@ func TestStopWhileAMessageWaitsForTheRound(t *testing.T) {
 	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the round's process to end", func() bool { return !round.alive() })
+	waitFor(t, "the round's process to end", func() bool { return !round.Alive() })
 	all := roundStarts(t, argv)
 	if len(all) != 2 {
 		t.Fatalf("%d starts", len(all))
 	}
 	everyToolStart(t, all[1])
 	np := roundProc(n)
-	if np == nil || np == round || np.round || !np.alive() {
+	if np == nil || np == round || np.StartedWith().Round || !np.Alive() {
 		t.Fatalf("the message's process: %+v", np)
 	}
 	readOnce(t, input, "一个任务要你处理", "the owner's question")
@@ -199,9 +197,7 @@ func TestAMessageWaitsForAStoppedRoundToExit(t *testing.T) {
 			}
 			sent := ownerSendsAsync(n, "the owner's question")
 			waitFor(t, "the message to wait for the round's turn", func() bool {
-				round.mu.Lock()
-				defer round.mu.Unlock()
-				return round.awaited
+				return goroutineAt("select", "node.(*Node).awaitRoundTurn(")
 			})
 			if err := n.assistantInterrupt(roundConversation); err != nil {
 				t.Fatal(err)
@@ -212,12 +208,10 @@ func TestAMessageWaitsForAStoppedRoundToExit(t *testing.T) {
 			if err := <-sent; err != nil {
 				t.Fatalf("the message after a Stop: %v", err)
 			}
-			if round.alive() {
+			if round.Alive() {
 				t.Fatal("the message went on while the stopped round's process was still there")
 			}
-			round.mu.Lock()
-			retire := round.retire
-			round.mu.Unlock()
+			retire := round.Retiring()
 			if retire {
 				t.Fatal("the stopped round's process was joined")
 			}
@@ -250,9 +244,7 @@ func TestAMessageDoesNotWaitForARoundsBackgroundTask(t *testing.T) {
 	waitFor(t, "the message in the round's process", func() bool {
 		return strings.Contains(strings.Join(roundInputs(t, input), "\n"), "the owner's question")
 	})
-	round.mu.Lock()
-	retire := round.retire
-	round.mu.Unlock()
+	retire := round.Retiring()
 	if !retire {
 		t.Fatal("the round's process that took the message is not marked to retire")
 	}

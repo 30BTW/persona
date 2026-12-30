@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -29,7 +30,7 @@ func TestAssistantBackgroundedCallKeepsTheFinalReply(t *testing.T) {
 	path := filepath.Join(n.home, "transcript.jsonl")
 	n.files[id] = transcript.NewFile(path)
 	n.watches = map[string]*watch{id: {cancel: func() {}}}
-	p := &assistantProc{id: id}
+	p := testProc(agentexec.ProcessStart{ID: id})
 
 	env := `"isSidechain":false,"userType":"external","entrypoint":"sdk-cli","cwd":"/home/u/.persona/assistant","sessionId":"` + id + `","version":"2.1.293"`
 	lines := []string{

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 // The hooks/list wire entry shape and trust/doctor issue analysis live in
@@ -26,8 +27,8 @@ func (c *codexRemote) codexHooksTrust(ctx context.Context) ([]codexhooks.HooksLi
 	var reply struct {
 		Data *[]codexhooks.HooksListEntry `json:"data"`
 	}
-	err := wire.call(ctx, "hooks/list", map[string]any{"cwds": []string{}}, &reply)
-	var rpcErr *codexError
+	err := wire.Call(ctx, "hooks/list", map[string]any{"cwds": []string{}}, &reply)
+	var rpcErr *nodekit.CodexError
 	if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
 		return nil, nil
 	}

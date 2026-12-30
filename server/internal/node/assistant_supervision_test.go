@@ -21,6 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -116,7 +117,7 @@ func TestAssistantClaudeSystemPromptArgv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := p.awaitStart(assistantStartWait); err != nil {
+			if err := p.AwaitStart(assistantStartWait); err != nil {
 				t.Fatal(err)
 			}
 			cliWait(t, "Claude argv", func() bool { return f.file("cli-argv") != "" })
@@ -182,24 +183,20 @@ func TestAssistantSupervisionStartupResumeIsolation(t *testing.T) {
 	}
 	// Before compaction, a frozen conversation keeps its opening policy without restarting or refusing.
 	send(id, "Frozen before compaction", "")
-	if f.proc(id) != first || f.proc(id).model.SupervisionInstructions != policy {
+	if f.proc(id) != first || nowOf(f.proc(id)).Model.SupervisionInstructions != policy {
 		t.Fatal("frozen conversation altered or restarted supervision policy before compaction")
 	}
 	// After compaction, a follow-up delivery must not kill active work or go in on the old role; the idle retry applies the new one first.
 	f.n.contextCompacted(id)
-	first.mu.Lock()
-	first.busy = true
-	first.mu.Unlock()
+	first.HoldTurn()
 	if _, err := nodeCall(t, f.n, "assistant.send", map[string]any{"session_id": id, "launcher": "claude",
 		"text": "Do not deliver on the old role", "supervision_instructions": "", "message_source": map[string]any{"kind": "supervision"}}); refusalCode(err) != "busy" {
 		t.Fatalf("active role change was not held: %v", err)
 	}
-	if f.proc(id) != first || !first.alive() {
+	if f.proc(id) != first || !first.Alive() {
 		t.Fatal("role change killed active work")
 	}
-	first.mu.Lock()
-	first.busy = false
-	first.mu.Unlock()
+	first.ReleaseTurn()
 	path := filepath.Join(t.TempDir(), id+".jsonl")
 	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -226,11 +223,11 @@ func TestAssistantSupervisionStartupResumeIsolation(t *testing.T) {
 	// A separate ordinary conversation shares exactly the same cwd.
 	clearStartup()
 	side := send("", "Unrelated ordinary chat", "")
-	if side == id || f.proc(side).cwd != cwd {
+	if side == id || f.proc(side).StartedWith().Cwd != cwd {
 		t.Fatal("fixture did not create a separate same-directory conversation")
 	}
 	checkStartup(side, "", false)
-	if f.proc(id).model.SupervisionInstructions != policy {
+	if nowOf(f.proc(id)).Model.SupervisionInstructions != policy {
 		t.Fatal("ordinary chat changed its neighbor's policy")
 	}
 	// A local resend with no manager metadata keeps the persisted role.
@@ -238,7 +235,7 @@ func TestAssistantSupervisionStartupResumeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if f.proc(id).model.SupervisionInstructions != policy {
+	if nowOf(f.proc(id)).Model.SupervisionInstructions != policy {
 		t.Fatal("node-local send lost the persisted supervisor role")
 	}
 }
@@ -260,23 +257,19 @@ func TestAssistantSupervisionFirstIdentityRegistrationWhileActive(t *testing.T) 
 	first := f.proc(id)
 	// Simulate a legacy pre-freeze conversation (no OpeningRecord yet) registering its first identity while active.
 	f.n.state.update(id, func(v *sessionState) bool { v.Opening = nil; return true })
-	first.mu.Lock()
-	first.busy = true
-	first.mu.Unlock()
+	first.HoldTurn()
 	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "Register identity", nil, "", "", exec(policy, assistantwire.SupervisionRoleMain)); err != nil {
 		t.Fatalf("first registration while busy: %v", err)
 	}
-	if p := f.proc(id); p != first || !p.alive() || p.model.SupervisionRole != assistantwire.SupervisionRoleNone {
+	if p := f.proc(id); p != first || !p.Alive() || nowOf(p).Model.SupervisionRole != assistantwire.SupervisionRoleNone {
 		t.Fatal("first registration restarted the process or applied the role before idle")
 	}
-	first.mu.Lock()
-	first.busy = false
-	first.mu.Unlock()
+	first.ReleaseTurn()
 	f.idle(t, id)
 	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "Settle identity", nil, "", "", exec(policy, assistantwire.SupervisionRoleMain)); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.proc(id).model.SupervisionRole; got != assistantwire.SupervisionRoleMain {
+	if got := nowOf(f.proc(id)).Model.SupervisionRole; got != assistantwire.SupervisionRoleMain {
 		t.Fatalf("process model role = %q, want main", got)
 	}
 }
@@ -291,25 +284,28 @@ func TestCodexSupervisionDeveloperInstructionsStartResume(t *testing.T) {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
 				n := codexTestNode(t)
 				cwd := t.TempDir()
-				p, c, f := newFakeCodex(t, n, cwd)
+				p, c, f := newFakeCodex(t, n, cwd, func(v *procNow) {
+					v.Model.SupervisionInstructions = tc.policy
+					if tc.name == "guided" {
+						v.Model.IsMain, v.Model.SupervisionRole = true, assistantwire.SupervisionRoleMain
+					}
+				})
 				f.results[method] = map[string]any{"thread": map[string]any{"id": testThread}}
-				p.model.SupervisionInstructions = tc.policy
 				if tc.name == "guided" {
 					n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {guidedReference: full}}
 					if err := nodeassistant.WriteIfChanged(filepath.Join(cwd, prompts.SupervisionReferenceFile), []byte(full)); err != nil {
 						t.Fatal(err)
 					}
-					p.model.IsMain, p.model.SupervisionRole = true, assistantwire.SupervisionRoleMain
 				}
-				if err := c.start(t.Context(), testThread, cwd, method == "thread/resume"); err != nil {
+				if err := n.openAssistantCodex(t.Context(), c, testThread, cwd, method == "thread/resume"); err != nil {
 					t.Fatal(err)
 				}
 				var req struct{ DeveloperInstructions string }
 				if err := json.Unmarshal(f.sent(method)[0].Params, &req); err != nil {
 					t.Fatal(err)
 				}
-				want := prompts.RenderCodexInstructions(codexMemoryPrompt(c.memDir), tc.want)
-				if req.DeveloperInstructions != want || p.model.SupervisionInstructions != tc.policy {
+				want := prompts.RenderCodexInstructions(codexMemoryPrompt(c.StartedWith().MemDir), tc.want)
+				if req.DeveloperInstructions != want || nowOf(p).Model.SupervisionInstructions != tc.policy {
 					t.Fatal("wrong developer instructions or changed manager policy")
 				}
 				if tc.want == "" && strings.Contains(want, "## Task supervision") {
@@ -340,17 +336,17 @@ func TestSupervisionWarmSpareIsolation(t *testing.T) {
 					t.Fatal(err)
 				}
 				n.mu.Lock()
-				spare := n.spare
+				spare := n.processes.Spare()
 				n.mu.Unlock()
-				if spare == nil || spare.model.SupervisionInstructions != instructions {
+				if spare == nil || nowOf(spare).Model.SupervisionInstructions != instructions {
 					t.Fatal("warm RPC lost role policy")
 				}
-				t.Cleanup(spare.stop)
+				t.Cleanup(spare.Stop)
 				if _, err := nodeCall(t, n, "assistant.warm", params); err != nil {
 					t.Fatal(err)
 				}
 				n.mu.Lock()
-				same := n.spare == spare
+				same := n.processes.Spare() == spare
 				n.mu.Unlock()
 				if !same {
 					t.Fatal("identical static policy restarted the warm process")
@@ -415,12 +411,11 @@ func TestAssistantSupervisionStoppedCompactionRefreshesRole(t *testing.T) {
 		if p == nil {
 			return false
 		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return !p.busy && !p.compacting && !p.manual
+		busy, compacting, manual, _ := p.Activity()
+		return !busy && !compacting && !manual
 	})
 	// During cold /compact itself, the frozen policy is preserved; after compaction completes, the next send adopts the refreshed role.
-	if f.proc(id).model.SupervisionInstructions != ex.SupervisionInstructions {
+	if nowOf(f.proc(id)).Model.SupervisionInstructions != ex.SupervisionInstructions {
 		t.Fatal("cold compaction altered frozen policy before compaction finished")
 	}
 	f.n.contextCompacted(id)
@@ -428,7 +423,7 @@ func TestAssistantSupervisionStoppedCompactionRefreshesRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if f.proc(id).model.SupervisionInstructions != "" {
+	if nowOf(f.proc(id)).Model.SupervisionInstructions != "" {
 		t.Fatal("post-compaction send kept a revoked supervisor role")
 	}
 	if st, _ := f.n.state.get(id); st.SupervisionInstructions != "" {
@@ -740,7 +735,7 @@ func TestAssistantSupervisionNativeCodexStartupResume(t *testing.T) {
 	t.Setenv("CODEX_HOME", n.legacyCodexHome())
 	withFakeHub(t, n)
 	cwd, policy := t.TempDir(), prompts.RenderSupervisionInstructions()
-	proc := func(id string) *assistantProc {
+	proc := func(id string) *nodeassistant.Process {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		return n.processes.Session(id)
@@ -763,9 +758,8 @@ func TestAssistantSupervisionNativeCodexStartupResume(t *testing.T) {
 			if p == nil {
 				return false
 			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return !p.busy && p.reading.Load() == 0 && p.tasksEmptyLocked()
+			_, none := p.TasksNone()
+			return none && !p.Turning() && p.Quiet() > 0
 		})
 		return result.ID
 	}
@@ -780,19 +774,19 @@ func TestAssistantSupervisionNativeCodexStartupResume(t *testing.T) {
 	t.Setenv("PERSONA_FAKE_CODEX_THREAD", otherID)
 	side := send("", "")
 	t.Cleanup(func() { n.stopAssistant(side) })
-	if side != otherID || proc(side).cwd != cwd || proc(side).model.SupervisionInstructions != "" {
+	if side != otherID || proc(side).StartedWith().Cwd != cwd || nowOf(proc(side)).Model.SupervisionInstructions != "" {
 		t.Fatal("ordinary native Codex chat inherited its neighbor's role")
 	}
 	writeOfflineAssistantHeader(t, n.home, id, cwd, nil)
 	n.contextCompacted(id)
 	send(id, "")
 	demoted := proc(id)
-	if demoted == first || demoted.model.SupervisionInstructions != "" {
+	if demoted == first || nowOf(demoted).Model.SupervisionInstructions != "" {
 		t.Fatal("native Codex did not resume without the revoked policy")
 	}
 	n.contextCompacted(id)
 	send(id, policy)
-	if proc(id) == demoted || proc(id).model.SupervisionInstructions != policy {
+	if proc(id) == demoted || nowOf(proc(id)).Model.SupervisionInstructions != policy {
 		t.Fatal("native Codex did not resume with its granted policy")
 	}
 	raw, err := os.ReadFile(record)
@@ -859,7 +853,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		policy := prompts.RenderSupervisionInstructions()
 		return node, fh, cwd, policy, record, tasksFile
 	}
-	procOf := func(node *Node, id string) *assistantProc {
+	procOf := func(node *Node, id string) *nodeassistant.Process {
 		node.mu.Lock()
 		defer node.mu.Unlock()
 		return node.processes.Session(id)
@@ -905,9 +899,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy && len(proc.tasks) == 1
+			return !proc.Turning() && len(nowOf(proc).Tasks) == 1
 		})
 		first := procOf(node, id)
 		writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
@@ -923,13 +915,11 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil || proc == first {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy
+			return !proc.Turning()
 		})
 		restarted := procOf(node, id)
-		if restarted == first || restarted.model.SupervisionInstructions != policy {
-			t.Fatalf("expected restarted Codex process with supervision policy; same=%v hasPolicy=%v", restarted == first, restarted.model.SupervisionInstructions == policy)
+		if restarted == first || nowOf(restarted).Model.SupervisionInstructions != policy {
+			t.Fatalf("expected restarted Codex process with supervision policy; same=%v hasPolicy=%v", restarted == first, nowOf(restarted).Model.SupervisionInstructions == policy)
 		}
 		if cleans := countMethod(t, record, "thread/backgroundTerminals/clean"); cleans != 1 {
 			t.Fatalf("thread/backgroundTerminals/clean calls = %d, want 1", cleans)
@@ -956,20 +946,13 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		t.Cleanup(func() { node.stopAssistant(id) })
 		first := procOf(node, id)
 		cliWait(t, "old inventory persisted after turn completion", func() bool {
-			first.mu.Lock()
-			defer first.mu.Unlock()
-			return !first.busy && len(first.tasks) == 1 && first.tasksSyncDone == nil && first.reading.Load() == 0
+			return !first.Turning() && len(nowOf(first).Tasks) == 1 && taskReader(first) == nil && first.Quiet() > 0
 		})
 		writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
 		if err := os.WriteFile(tasksFile, []byte(`[]`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		first.mu.Lock()
-		first.cx.mu.Lock()
-		first.busy, first.cx.turnID = true, "missed-turn"
-		first.lastOut.Store(int64(time.Since(first.born) - 3*time.Minute))
-		first.cx.mu.Unlock()
-		first.mu.Unlock()
+		codexEvent(t, first.Codex(), "turn/started", map[string]any{"turn": map[string]string{"id": "missed-turn"}})
 		roleSend := func() error {
 			_, err := nodeCall(t, node, "session.send", map[string]any{
 				"session_id": id, "launcher": "codex", "cwd": cwd,
@@ -985,31 +968,26 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 				t.Fatalf("role change returned %v, want supervision busy (%s)", err, want)
 			}
 		}
-		node.reconcileStaleTurn(first)
+		node.reconcileStaleTurnWith(first, quietIsStale(), (*Node).claudeSessionFileTurn)
 		cliWait(t, "watchdog clears stale busy, turn and inventory", func() bool {
-			first.mu.Lock()
-			defer first.mu.Unlock()
-			return !first.busy && first.cx.turn() == "" && first.tasksObserved &&
-				len(first.tasks) == 0 && first.tasksSyncDone == nil
+			return !first.Turning() && first.Codex().Turn() == "" && nowOf(first).TasksObserved &&
+				len(nowOf(first).Tasks) == 0 && taskReader(first) == nil
 		})
 		if countMethod(t, record, "thread/read") == 0 || countMethod(t, record, "turn/interrupt") != 0 {
 			t.Fatal("watchdog must reconcile through a read and leave the process running")
 		}
-		first.cx.mu.Lock()
-		first.cx.asks["pending-phone-question"] = func() {}
-		first.cx.mu.Unlock()
+		answered := pendingAsk(first.Codex(), "pending-phone-question")
 		node.contextCompacted(id)
 		assertSupervisionBusy(roleSend())
-		if procOf(node, id) != first || first.stopped.Load() {
+		if procOf(node, id) != first || first.Stopped() {
 			t.Fatal("pending question allowed a role change to stop the process")
 		}
-		first.cx.mu.Lock()
-		delete(first.cx.asks, "pending-phone-question")
-		first.cx.mu.Unlock()
+		answered()
+		cliWait(t, "the question is answered", func() bool { busy, _, _ := first.HoldsUp(); return !busy })
 		if err := roleSend(); err != nil {
 			t.Fatalf("role change with reconciled inventory and answered question: %v", err)
 		}
-		if restarted := procOf(node, id); restarted == nil || restarted == first || restarted.model.SupervisionInstructions != policy {
+		if restarted := procOf(node, id); restarted == nil || restarted == first || nowOf(restarted).Model.SupervisionInstructions != policy {
 			t.Fatal("role change did not restart with the requested policy")
 		}
 	})
@@ -1034,9 +1012,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy && len(proc.tasks) == 1
+			return !proc.Turning() && len(nowOf(proc).Tasks) == 1
 		})
 		first := procOf(node, id)
 		writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
@@ -1051,9 +1027,14 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			t.Fatal(err)
 		}
 		// Re-seed stale task entry on idle process and confirm role change refreshes and restarts cleanly.
-		first.mu.Lock()
-		first.tasks = []string{"stale task"}
-		first.mu.Unlock()
+		for _, list := range []string{`[{"command":"stale task"}]`, `[]`} {
+			if err := os.WriteFile(tasksFile, []byte(list), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if list != `[]` && (!syncTasks(t.Context(), first) || len(nowOf(first).Tasks) != 1) {
+				t.Fatalf("the task was not listed: %q", nowOf(first).Tasks)
+			}
+		}
 		node.contextCompacted(id)
 		if _, err := nodeCall(t, node, "assistant.send", map[string]any{
 			"session_id": id, "launcher": "codex", "cwd": cwd,
@@ -1066,9 +1047,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil || proc == first {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy
+			return !proc.Turning()
 		})
 		if cleans := countMethod(t, record, "thread/backgroundTerminals/clean"); cleans != 0 {
 			t.Fatalf("stale exited task should not trigger thread/backgroundTerminals/clean; got %d", cleans)
@@ -1095,47 +1074,39 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy && len(proc.tasks) == 1
+			return !proc.Turning() && len(nowOf(proc).Tasks) == 1
 		})
 		first := procOf(node, id)
 		writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
 		node.contextCompacted(id)
 		// Active turn must still return busy and keep the running process intact.
-		first.mu.Lock()
-		first.busy = true
-		first.mu.Unlock()
+		first.HoldTurn()
 		if _, err := nodeCall(t, node, "session.send", map[string]any{
 			"session_id": id, "launcher": "codex", "cwd": cwd,
 			"text": "must refuse during active turn", "supervision_instructions": policy,
 		}); refusalCode(err) != "busy" {
 			t.Fatalf("active Codex turn role change error = %v, want busy refusal", err)
 		}
-		if procOf(node, id) != first || !first.alive() {
+		if procOf(node, id) != first || !first.Alive() {
 			t.Fatal("active Codex turn was killed during supervision role change")
 		}
 		if cleans := countMethod(t, record, "thread/backgroundTerminals/clean"); cleans != 0 {
 			t.Fatalf("active Codex turn should not clean background terminals; got %d", cleans)
 		}
 		// Active compaction with background task must also stay protected.
-		first.mu.Lock()
-		first.busy = false
-		first.compacting = true
-		first.mu.Unlock()
+		first.ReleaseTurn()
+		first.CompactionAsked("", time.Now())
 		if _, err := nodeCall(t, node, "session.send", map[string]any{
 			"session_id": id, "launcher": "codex", "cwd": cwd,
 			"text": "must refuse during compaction", "supervision_instructions": policy,
 		}); refusalCode(err) != "busy" {
 			t.Fatalf("compacting Codex role change error = %v, want busy refusal", err)
 		}
-		if procOf(node, id) != first || !first.alive() {
+		if procOf(node, id) != first || !first.Alive() {
 			t.Fatal("compacting Codex process was killed during supervision role change")
 		}
 		// Once idle, the retry cleans and restarts with the new supervision policy.
-		first.mu.Lock()
-		first.compacting = false
-		first.mu.Unlock()
+		first.CompactionNotSent()
 		if _, err := nodeCall(t, node, "session.send", map[string]any{
 			"session_id": id, "launcher": "codex", "cwd": cwd,
 			"text": "retry after idle", "supervision_instructions": policy,
@@ -1147,11 +1118,9 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil || proc == first {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy
+			return !proc.Turning()
 		})
-		if procOf(node, id).model.SupervisionInstructions != policy {
+		if nowOf(procOf(node, id)).Model.SupervisionInstructions != policy {
 			t.Fatal("idle retry did not apply new supervision policy")
 		}
 	})
@@ -1177,12 +1146,10 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy && len(proc.tasks) == 1
+			return !proc.Turning() && len(nowOf(proc).Tasks) == 1
 		})
 		first := procOf(node, id)
-		if val, ok := envCategories(first.cmd.Env); !ok || val != "" {
+		if val, ok := envCategories(nowOf(first).Cmd.Env); !ok || val != "" {
 			t.Fatalf("initial Codex categories env: ok=%v val=%q, want general empty string", ok, val)
 		}
 		writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
@@ -1203,15 +1170,13 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil || proc == first {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy
+			return !proc.Turning()
 		})
 		restarted := procOf(node, id)
-		if restarted == first || restarted.model.SupervisionInstructions != policy {
-			t.Fatalf("expected restarted Codex process with supervision policy; same=%v hasPolicy=%v", restarted == first, restarted.model.SupervisionInstructions == policy)
+		if restarted == first || nowOf(restarted).Model.SupervisionInstructions != policy {
+			t.Fatalf("expected restarted Codex process with supervision policy; same=%v hasPolicy=%v", restarted == first, nowOf(restarted).Model.SupervisionInstructions == policy)
 		}
-		if val, ok := envCategories(restarted.cmd.Env); !ok || val != "emotion,finance" {
+		if val, ok := envCategories(nowOf(restarted).Cmd.Env); !ok || val != "emotion,finance" {
 			t.Fatalf("restarted Codex categories env: ok=%v val=%q, want emotion,finance", ok, val)
 		}
 		if cleans := countMethod(t, record, "thread/backgroundTerminals/clean"); cleans != 1 {
@@ -1239,9 +1204,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if proc == nil {
 				return false
 			}
-			proc.mu.Lock()
-			defer proc.mu.Unlock()
-			return !proc.busy && len(proc.tasks) == 1
+			return !proc.Turning() && len(nowOf(proc).Tasks) == 1
 		})
 		first := procOf(node, id)
 		writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
@@ -1254,7 +1217,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled assistantSend error = %v, want context.Canceled", err)
 		}
-		if procOf(node, id) != first || !first.alive() {
+		if procOf(node, id) != first || !first.Alive() {
 			t.Fatal("cancelled role change stopped or replaced live Codex process")
 		}
 		if cleans := countMethod(t, record, "thread/backgroundTerminals/clean"); cleans != 0 {
@@ -1265,7 +1228,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled assistant.segment.retire error = %v, want context.Canceled", err)
 		}
-		if procOf(node, id) != first || !first.alive() {
+		if procOf(node, id) != first || !first.Alive() {
 			t.Fatal("cancelled segment retire stopped live Codex process")
 		}
 	})
@@ -1273,14 +1236,14 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		node, fh, cwd, policy, record, _ := setup(t, `[{"command":"find /tmp/stalled"}]`)
 		// Install the barrier before start; the callback builds the ask from the captured id, firing only on the restart log.
 		var id string
-		var first *assistantProc
+		var first *nodeassistant.Process
 		node.logger = log.New(&injectLogWriter{onRestart: func() {
-			ask := codexMessage{
-				ID:     json.RawMessage(`"injected-ask"`),
+			ask := agentexec.CodexMessage{
+				ID:     agentexec.CodexRequestID(json.RawMessage(`"injected-ask"`)),
 				Method: "item/tool/requestUserInput",
-				Params: json.RawMessage(`{"threadId":"` + id + `","itemId":"injected-item","questions":[{"id":"q1","question":"proceed?"}]}`),
+				Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"` + id + `","itemId":"injected-item","questions":[{"id":"q1","question":"proceed?"}]}`)),
 			}
-			first.cx.receive(ask)
+			first.Codex().Receive(ask)
 		}}, "", 0)
 		raw, err := nodeCall(t, node, "assistant.send", map[string]any{
 			"launcher": "codex", "cwd": cwd, "text": "initial turn", "supervision_instructions": "",
@@ -1301,9 +1264,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 			if p == nil {
 				return false
 			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return !p.busy && len(p.tasks) == 1
+			return !p.Turning() && len(nowOf(p).Tasks) == 1
 		})
 		first = procOf(node, id)
 		writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
@@ -1326,12 +1287,10 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		if !errors.As(err, &rpcErr) || rpcErr.Code != "busy" || rpcErr.Message != i18n.T(i18n.Default, "rpc-errors.assistant_supervision_busy") {
 			t.Fatalf("role change returned %v, want supervision busy", err)
 		}
-		if got := procOf(node, id); got != first || !got.alive() || got.stopped.Load() {
-			t.Fatalf("role change killed the original Codex process: same=%v alive=%v stopped=%v", got == first, got != nil && got.alive(), got != nil && got.stopped.Load())
+		if got := procOf(node, id); got != first || !got.Alive() || got.Stopped() {
+			t.Fatalf("role change killed the original Codex process: same=%v alive=%v stopped=%v", got == first, got != nil && got.Alive(), got != nil && got.Stopped())
 		}
-		first.cx.mu.Lock()
-		asks := len(first.cx.asks)
-		first.cx.mu.Unlock()
+		_, _, asks, _ := first.Codex().Inventory()
 		if asks != 1 {
 			t.Fatalf("pending ask count = %d, want 1", asks)
 		}
@@ -1373,18 +1332,14 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 					if proc == nil {
 						return false
 					}
-					proc.mu.Lock()
-					defer proc.mu.Unlock()
-					return !proc.busy && len(proc.tasks) == 1
+					return !proc.Turning() && len(nowOf(proc).Tasks) == 1
 				})
 				first := procOf(node, id)
 				writeOfflineAssistantHeader(t, node.home, id, cwd, nil)
-				first.mu.Lock()
-				first.lastOut.Store(int64(time.Hour)) // the send applies the edit, not the look once it is quiet
+				shortSettle(t, time.Hour) // the send applies the edit, not the look once it is quiet
 				if c.control {
-					first.controls = map[string]chan assistantControlResponse{"c": nil}
+					t.Cleanup(pendingControl(t, first))
 				}
-				first.mu.Unlock()
 				node.assistantExec().RememberModes(id, c.queued, "", c.failed) // as a blocked (or refused) edit leaves it
 				modeNow := func() string {
 					node.mu.Lock()
@@ -1403,10 +1358,8 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 					code = string(rpcErr.Code)
 				}
 				cleans := countMethod(t, record, "thread/backgroundTerminals/clean")
-				first.mu.Lock()
-				listed := len(first.tasks)
-				first.mu.Unlock()
-				if code != c.code || (err != nil) != refused || restarted == refused || refused && (first.stopped.Load() || !first.alive() || listed != 1) || modeNow() != c.want ||
+				listed := len(nowOf(first).Tasks)
+				if code != c.code || (err != nil) != refused || restarted == refused || refused && (first.Stopped() || !first.Alive() || listed != 1) || modeNow() != c.want ||
 					qMode != c.left || qFailed != (c.failed || refused && c.code != "busy") || cleans != map[bool]int{false: 1}[refused] {
 					t.Fatalf("err=%v (%s) restarted=%v mode %q queue=(%q, failed %v) cleans=%d listed=%d, want code %q mode %q queue %q",
 						err, code, restarted, modeNow(), qMode, qFailed, cleans, listed, c.code, c.want, c.left)
@@ -1421,15 +1374,8 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 
 func TestAssistantSupervisionCodexRecoveryCanReplaceItsHeldTurn(t *testing.T) {
 	node := assistantNode(t)
-	p, conn, server, _ := installCodexTaskFixture(t, node)
-	p.mu.Lock()
-	p.busy = true
-	p.tasks = nil
-	revision := p.tasksRevision
-	p.mu.Unlock()
-	conn.mu.Lock()
-	conn.turnID = "failed-turn"
-	conn.mu.Unlock()
+	p, _, server, _ := installCodexTaskFixtureOn(t, node, agentexec.CodexLink{Thread: testThread, Turn: "failed-turn"}, func(v *procNow) { v.Busy, v.Tasks = true, nil })
+	revision, _ := p.TasksNone()
 	if node.detachAssistantForRestart(p, nil, false) {
 		t.Fatal("ordinary role change detached a working process")
 	}
@@ -1437,14 +1383,14 @@ func TestAssistantSupervisionCodexRecoveryCanReplaceItsHeldTurn(t *testing.T) {
 		t.Fatal("recovery could not detach the process holding its failed turn")
 	}
 	node.mu.Lock()
-	current := node.processes.Session(p.id)
+	current := node.processes.Session(p.ID())
 	node.mu.Unlock()
 	if current != nil {
 		t.Fatal("original process remains registered")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	reply, err := server.requestReply(ctx, 1, "item/tool/requestUserInput", map[string]any{"threadId": p.id})
+	reply, err := server.requestReply(ctx, 1, "item/tool/requestUserInput", map[string]any{"threadId": p.ID()})
 	if err != nil || reply.Error == nil || reply.Error.Code != -32000 {
 		t.Fatalf("late ask returned %+v, %v", reply.Error, err)
 	}

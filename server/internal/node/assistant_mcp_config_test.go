@@ -54,7 +54,7 @@ func TestAssistantMCPFileStartFailure(t *testing.T) {
 	}
 	p, err := f.n.spawnClaude("11111111-2222-3333-4444-555555555555", cwd, "claude", false, false)
 	if p != nil {
-		p.stop()
+		p.Stop()
 	}
 	if err == nil || !strings.Contains(err.Error(), "start claude:") || path == "" {
 		t.Fatalf("did not reach the process start failure: %v", err)
@@ -80,30 +80,27 @@ func TestAssistantMCPFileProcessExit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(p.stop)
-			path := mcpFlag(t, p.cmd.Args, "--mcp-config")
+			t.Cleanup(p.Stop)
+			path := mcpFlag(t, nowOf(p).Cmd.Args, "--mcp-config")
 			if !filepath.IsAbs(path) {
 				t.Fatal("CLI did not receive a config file")
 			}
 			if end != "launcher-failure" {
-				select {
-				case <-p.ready:
-				case <-p.exited:
+				waitFor(t, "the fake CLI to initialize", func() bool { return p.HasStarted() || !p.Alive() })
+				if !p.HasStarted() {
 					t.Fatal("fake CLI exited before initialization")
-				case <-time.After(5 * time.Second):
-					t.Fatal("fake CLI did not initialize")
 				}
 				if _, err := os.Stat(path); err != nil {
 					t.Fatalf("config removed before process exit: %v", err)
 				}
 				if end == "stop" {
-					p.stop()
+					p.Stop()
 				} else {
-					_ = p.stdin.Close()
+					_ = nowOf(p).Stdin.Close()
 				}
 			}
 			select {
-			case <-p.exited:
+			case <-p.Exited():
 			case <-time.After(5 * time.Second):
 				t.Fatal("fake CLI did not exit")
 			}

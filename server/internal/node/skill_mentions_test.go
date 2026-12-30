@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 func TestSkillCatalogIsolationProfilesDeletionAndFailure(t *testing.T) {
@@ -301,8 +302,7 @@ func TestCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, c, f := newFakeCodex(t, n, cwd)
-	p.id, c.threadID = testThread, testThread
+	p, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
 	file := filepath.Join(cwd, ".agents", "skills", "review", "SKILL.md")
 	writeFile(t, file, "---\nname: review\ndescription: Review\n---\nInstructions\n")
@@ -310,24 +310,24 @@ func TestCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
 		map[string]any{"name": "review", "description": "Review", "path": file, "scope": "repo", "enabled": true},
 		map[string]any{"name": "hidden", "path": "/hidden/SKILL.md", "enabled": false},
 	}, "errors": []any{}}}}
-	request := skillCatalogRequest{Owner: "helper-a", Machine: n.machineID, SessionID: testThread, Cwd: cwd, Launcher: p.launcher}
+	request := skillCatalogRequest{Owner: "helper-a", Machine: n.machineID, SessionID: testThread, Cwd: cwd, Launcher: p.StartedWith().Launcher}
 	catalog, err := n.skillCatalog(context.Background(), request)
 	if err != nil || !catalog.Complete || len(catalog.Skills) != 1 {
 		t.Fatalf("native catalog: %+v %v", catalog, err)
 	}
 	text := `<persona-context kind="skill" ref="` + catalog.Skills[0].ID + `">review</persona-context>` + "\nReview"
-	entries, err := n.selectedSkills(withSkillOwner(context.Background(), request.Owner), testThread, cwd, p.launcher, text, modelExecution{})
+	entries, err := n.selectedSkills(withSkillOwner(context.Background(), request.Owner), testThread, cwd, p.StartedWith().Launcher, text, modelExecution{})
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("catalog-to-send resolution: %+v %v", entries, err)
 	}
-	if _, err := n.selectedSkills(withSkillOwner(context.Background(), "helper-b"), testThread, cwd, p.launcher, text, modelExecution{}); err == nil {
+	if _, err := n.selectedSkills(withSkillOwner(context.Background(), "helper-b"), testThread, cwd, p.StartedWith().Launcher, text, modelExecution{}); err == nil {
 		t.Fatal("Codex selection crossed assistant ownership")
 	}
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1"}}
-	if err := c.deliver(context.Background(), "", "Review", nil, entries...); err != nil {
+	if err := n.deliverCodex(context.Background(), c, "", "Review", nil, entries...); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.deliver(context.Background(), "", "And this", nil, entries...); err != nil {
+	if err := n.deliverCodex(context.Background(), c, "", "And this", nil, entries...); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range []string{"turn/start", "turn/steer"} {
@@ -340,7 +340,7 @@ func TestCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.selectedSkills(withSkillOwner(context.Background(), request.Owner), testThread, cwd, p.launcher, text, modelExecution{}); err == nil {
+	if _, err := n.selectedSkills(withSkillOwner(context.Background(), request.Owner), testThread, cwd, p.StartedWith().Launcher, text, modelExecution{}); err == nil {
 		t.Fatal("Codex selected a deleted instruction file")
 	}
 }

@@ -130,12 +130,12 @@ trust_level = "trusted"
 
 	t.Run("reproduce zero-turn resume", func(t *testing.T) {
 		var reply struct{ Thread remoteThreadData }
-		if err := c.wire.call(ctx, "thread/start", map[string]any{"cwd": cwd, "config": map[string]any{"model_reasoning_effort": "high"}}, &reply); err != nil {
+		if err := c.wire.Call(ctx, "thread/start", map[string]any{"cwd": cwd, "config": map[string]any{"model_reasoning_effort": "high"}}, &reply); err != nil {
 			t.Fatal(err)
 		}
 		thread := &codexPreparedThread{server: c, raw: reply.Thread.ID, path: reply.Thread.Path}
 		t.Cleanup(thread.discard)
-		if err := c.wire.call(ctx, "thread/settings/update", map[string]any{"threadId": thread.raw, "effort": "high"}, nil); err != nil {
+		if err := c.wire.Call(ctx, "thread/settings/update", map[string]any{"threadId": thread.raw, "effort": "high"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if codexRolloutExists(reply.Thread.Path) {

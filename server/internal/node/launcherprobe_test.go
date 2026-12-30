@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -181,7 +182,7 @@ func TestRedactSecretsInHelperCalls(t *testing.T) {
 	api := "sk-test-" + strings.Repeat("a1", 16)
 	bearer := "test-bearer-" + strings.Repeat("b2", 16)
 	vendor := "plat_" + strings.Repeat("c3", 24)
-	got := redactSecrets("_claude_proxy https://gw.example.com " + api + ` "model-alpha" 786432 "on"
+	got := nodekit.RedactSecrets("_claude_proxy https://gw.example.com " + api + ` "model-alpha" 786432 "on"
 _claude_proxy https://gw.example.com "Bearer ` + bearer + `" model-beta "on"
 _claude_proxy https://gw.example.com ` + vendor + ` model-gamma 700000 "on"
 unset CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR ANTHROPIC_AUTH_TOKEN`)
@@ -395,4 +396,23 @@ printf '{"type":"result","subtype":"error_during_execution","is_error":true,"res
 	if r.OK || !strings.Contains(r.Error, "error_during_execution") || !strings.Contains(r.Error, "401 Unauthorized") {
 		t.Fatalf("bare result error: %q", r.Error)
 	}
+}
+
+// inLoginShell runs script the way loginShell does (`<shell> -ic`), with defs as the shell's rc file and nothing else
+// from this machine: zsh reads $ZDOTDIR/.zshrc, bash ~/.bashrc.
+func inLoginShell(t *testing.T, shell, defs, script string) string {
+	t.Helper()
+	path, err := exec.LookPath(shell)
+	if err != nil {
+		t.Skip("no " + shell)
+	}
+	dir := t.TempDir()
+	rc := map[string]string{"zsh": ".zshrc", "bash": ".bashrc"}[shell]
+	if err := os.WriteFile(filepath.Join(dir, rc), []byte(defs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(context.Background(), path, "-ic", script)
+	cmd.Env = []string{"HOME=" + dir, "ZDOTDIR=" + dir, "PATH=/usr/bin:/bin", "USER=tester", "TERM=dumb"}
+	out, _ := cmd.Output()
+	return string(out)
 }

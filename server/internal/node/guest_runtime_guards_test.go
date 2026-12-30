@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -879,7 +880,7 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	} else if !strings.Contains(string(mustHistoryJSON(t, resp)), `"deny"`) {
 		t.Fatalf("handleHook(ExitPlanMode, guest) = %s, want deny", string(mustHistoryJSON(t, resp)))
 	}
-	if err := n.setAssistantModes(context.Background(), &assistantProc{id: corruptGuestID, cwd: guestDir}, proto.ModeBypass, ""); err == nil {
+	if err := n.setAssistantModes(context.Background(), testProc(agentexec.ProcessStart{ID: agentexec.SessionID(corruptGuestID), Cwd: guestDir}), proto.ModeBypass, ""); err == nil {
 		t.Fatal("setAssistantModes allowed bypassPermissions for guest")
 	}
 
@@ -1707,7 +1708,7 @@ func TestGuestRuntimeGuardsRound11Regressions(t *testing.T) {
 			t.Fatal("bindAttestedAssistantWorkerWithEpoch resurrected revoked worker")
 		}
 		n.mu.Lock()
-		n.spare = &assistantProc{id: sid, cwd: ownerCwd, cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getppid()}}}
+		n.processes.KeepSpare(testProc(agentexec.ProcessStart{ID: sid, Cwd: ownerCwd, Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getppid()}}}))
 		n.mu.Unlock()
 		if n.mcpCallerCwdIn([]int{os.Getppid()}, sid) != ownerCwd || n.mcpCallerCwdIn([]int{os.Getpid(), os.Getppid()}, sid) != "" {
 			t.Fatal("revoked worker must block a verified outer directory for the same session")

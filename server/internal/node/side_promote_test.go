@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 )
 
@@ -79,7 +80,7 @@ func TestAsidePromotionRefusesBusyAndWrongKind(t *testing.T) {
 	if _, err := n.promoteSide(t.Context(), id, false); rpcCode(err) != "side_unsupported" {
 		t.Fatalf("Agent route accepted an Assistant side: %v", err)
 	}
-	n.processes.Register(id, "", &assistantProc{id: id, busy: true})
+	n.processes.Register(id, "", testProcAt(agentexec.ProcessStart{ID: agentexec.SessionID(id)}, agentexec.ProcessRun{Busy: true}, modelExecution{}))
 	if _, err := n.promoteSide(t.Context(), id, true); rpcCode(err) != "conversation_busy" {
 		t.Fatalf("busy promotion: %v", err)
 	}

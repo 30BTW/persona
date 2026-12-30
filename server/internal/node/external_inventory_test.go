@@ -269,8 +269,8 @@ func TestExternalInventoryModelIDUsesSharedRuleAndExactArg(t *testing.T) {
 	}
 	execution.Model = model
 	p := externalMergeStart(t, f, launcher, t.TempDir(), execution)
-	for i, arg := range p.cmd.Args {
-		if arg == "--model" && (i+1 >= len(p.cmd.Args) || p.cmd.Args[i+1] != model) {
+	for i, arg := range nowOf(p).Cmd.Args {
+		if arg == "--model" && (i+1 >= len(nowOf(p).Cmd.Args) || nowOf(p).Cmd.Args[i+1] != model) {
 			t.Fatal("an external model identity changed between the inventory and raw native arguments")
 		}
 	}
@@ -311,14 +311,10 @@ func TestExternalInventorySwitchKeepsCompactionAndAcceptedQueue(t *testing.T) {
 						t.Fatal(err)
 					}
 					cliWait(t, "the native accepted queue", func() bool {
-						p.mu.Lock()
-						defer p.mu.Unlock()
-						return !p.busy && slices.Contains(nodeassistant.W122QueueTexts(p.queuedLocked()), "accepted queued input")
+						return !p.Turning() && slices.Contains(nodeassistant.QueueTexts(p.Queued()), "accepted queued input")
 					})
 				}
-				p.mu.Lock()
-				workingWithoutTurn := !p.busy && p.workingLocked()
-				p.mu.Unlock()
+				workingWithoutTurn := !p.Turning() && p.Working()
 				if !workingWithoutTurn {
 					t.Fatal("the fixture did not isolate work outside busy/tasks")
 				}
@@ -331,7 +327,7 @@ func TestExternalInventorySwitchKeepsCompactionAndAcceptedQueue(t *testing.T) {
 				}
 				_, err := nodeCall(t, f.n, "session.send", params)
 				requireExternalCode(t, err, "adapter_busy")
-				if f.proc(id) != p || !p.alive() || f.file("external-stdin") != before || f.file("cli-argv") != "" {
+				if f.proc(id) != p || !p.Alive() || f.file("external-stdin") != before || f.file("cli-argv") != "" {
 					t.Fatal("a switch stopped active native work, delivered input, or started another source")
 				}
 			})

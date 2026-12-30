@@ -147,7 +147,7 @@ func (n *Node) codexThreadUnheld(ctx context.Context, id string, src codexSource
 		if !ready || wire == nil || tracked || c.hasThreadAsk(src.thread) {
 			return nil
 		}
-		return wire.call
+		return wire.Call
 	}, validID, func() bool {
 		if n.codexWriterLockHeld(src) {
 			return false

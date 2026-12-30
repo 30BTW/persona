@@ -2,18 +2,15 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
-
-func codexServiceTier(raw json.RawMessage) string { return transcript.CodexServiceTier(raw) }
 
 func (n *Node) codexSpeedRow(s *proto.Session) {
 	c, thread, ok := n.codexEffortThread(s.SessionID)
@@ -21,7 +18,7 @@ func (n *Node) codexSpeedRow(s *proto.Session) {
 		return
 	}
 	c.mu.Lock()
-	tiers := c.models[n.codexModelNow(s.SessionID, c, thread, s.Model)].tiers
+	tiers := c.models[n.codexModelNow(s.SessionID, c, thread, s.Model)].Tiers
 	unmanaged := c.unmanaged
 	c.mu.Unlock()
 	n.codexPermissionRow(s, thread, unmanaged)
@@ -49,8 +46,8 @@ func (n *Node) setSessionSpeed(ctx context.Context, id, tier string) error {
 	n.mu.Lock()
 	proc := n.processes.Session(id)
 	n.mu.Unlock()
-	if proc != nil && proc.agent == "codex" && proc.cx != nil {
-		return proc.cx.setSpeed(ctx, tier)
+	if proc != nil && proc.StartedWith().Agent == "codex" && proc.Codex() != nil {
+		return n.setCodexSpeed(ctx, proc.Codex(), tier)
 	}
 	c, thread, ok := n.codexEffortThreadCtx(ctx, id)
 	if !ok {
@@ -58,15 +55,15 @@ func (n *Node) setSessionSpeed(ctx context.Context, id, tier string) error {
 	}
 	model := n.codexModelNow(id, c, thread, n.metaOf(id).model)
 	c.mu.Lock()
-	tiers := c.models[model].tiers
+	tiers := c.models[model].Tiers
 	c.mu.Unlock()
 	native := codex.NativeSpeed(tiers, tier)
 	if native == "" {
 		return refusal("session_speed_unsupported", "This model does not advertise the requested speed.", nil)
 	}
-	call, cancel := context.WithTimeout(ctx, codexEffortTimeout)
+	call, cancel := context.WithTimeout(ctx, nodeassistant.CodexEffortTimeout)
 	defer cancel()
-	if err := c.wire.call(call, "thread/settings/update", map[string]any{"threadId": thread.id, "serviceTier": native}, nil); err != nil {
+	if err := c.wire.Call(call, "thread/settings/update", map[string]any{"threadId": thread.id, "serviceTier": native}, nil); err != nil {
 		return fmt.Errorf("couldn't change Codex speed: %w", err)
 	}
 	c.mu.Lock()
@@ -101,7 +98,7 @@ func (n *Node) setCodexTerminalSpeed(ctx context.Context, id, tier string) error
 	n.forgetMeta(t.rollout)
 	now := n.codexTerminalSettingsOf(id, t, n.metaOf(id))
 	model, _ := codexModelEffortsIn(t.home, now.model)
-	if !slices.ContainsFunc(codex.SpeedChoices(model.tiers), func(choice proto.ServiceTier) bool { return choice.ID == tier }) {
+	if !slices.ContainsFunc(codex.SpeedChoices(model.Tiers), func(choice proto.ServiceTier) bool { return choice.ID == tier }) {
 		return speedUnsupported()
 	}
 	native := tier

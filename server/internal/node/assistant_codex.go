@@ -1,18 +1,8 @@
 package node
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
-	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // The assistant on a Codex launcher runs `codex app-server` (Codex's JSON-RPC server for IDEs, newline-delimited JSON
@@ -35,151 +25,6 @@ const codexToolTimeout = 86400
 // codexStartTimeout bounds the app-server's startup handshake (initialize, thread/start or thread/resume).
 const codexStartTimeout = 90 * time.Second
 
-type codexConn struct {
-	n            *Node
-	p            *assistantProc
-	visitorID    string // prebound tool identity until this process exits
-	key          string // what the persona MCP server reports as its session until the thread exists (resolveAssistantKey)
-	memDir       string // the assistant's memory, shared with Claude (codexMemoryPrompt)
-	resumeSource codexSource
-	nextID       int64
-	writeMessage func([]byte) error
-	ended        <-chan struct{}
-	onMessage    func(codexMessage)
-	// nameGates tells the gate proxy the thread's id once there is one: the process's addresses were opened before it
-	// (assistantLarkEnvNamed). nil when the id was known at the start.
-	nameGates func(id string)
-
-	mu                  sync.Mutex
-	policy              nodekit.CodexPolicy
-	permissions         codex.ThreadPermissions
-	configuredEffort    string
-	pending             map[int64]chan codexReply
-	asks                map[string]context.CancelFunc // server request id → the phone question waiting for it
-	turnID              string                        // the turn running, "" when idle
-	endedTurnID         string                        // the turn that already completed; its late started is not a new turn
-	sendNowDoubt        *codexSendNowDoubt            // a steer succeeded but queue removal is unconfirmed
-	checklist           codexChecklist
-	boundaryHookHash    string
-	boundaryApprovals   map[string]codexBoundaryApproval
-	files               map[string][]string // fileChange item id → paths, for the approval card
-	refuseAsks          bool                // role-change detach: deny late server asks instead of registering them
-	closed              bool
-	threadID            string
-	title               *nodekit.CodexThreadTitle // only on a native Codex thread/start
-	speedModel          string
-	serviceTier         string
-	serviceTierRevision uint64
-	models              map[string]codexModelEfforts
-	loop                nodeassistant.CodexCompactionLoop // the running turn's compactions that made no room (#10278)
-	startup             mcpcatalog.CodexStartup
-	sampleUnsupported   bool // app-server returned method_not_found / unsupported for thread/sample (#49310)
-}
-
-type codexReply struct {
-	Result json.RawMessage
-	Err    *codexError
-}
-
-type codexError = nodekit.CodexError
-
-// codexSendNowDoubt records the submission a successful turn/steer targeted
-// while its queue deletion was not confirmed. A retry must never steer it
-// again: it only re-checks the queue and finishes the safe removal (#44285).
-type codexSendNowDoubt struct {
-	submissionID string
-	clientMsgID  string
-}
-
-// codexMessage is any line from the app-server: a response (id + result / error), a notification (method + params)
-// or a request to us (id + method + params).
-type codexMessage struct {
-	ID     json.RawMessage `json:"id"`
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params"`
-	Result json.RawMessage `json:"result"`
-	Error  *codexError     `json:"error"`
-}
-
-func (c *codexConn) send(v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	if c.writeMessage != nil {
-		return c.writeMessage(b)
-	}
-	return c.p.write(b)
-}
-
-// call sends a request and waits for its response (or the process ending, or ctx).
-func (c *codexConn) call(ctx context.Context, method string, params any, out any) error {
-	return c.CallWithID(ctx, method, params, out, nil)
-}
-
-// CallWithID sends a JSON-RPC request and invokes onID(requestID) before writing on the wire.
-func (c *codexConn) CallWithID(ctx context.Context, method string, params any, out any, onID func(int64)) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return errors.New("codex app-server exited")
-	}
-	c.nextID++
-	id := c.nextID
-	ch := make(chan codexReply, 1)
-	c.pending[id] = ch
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
-	}()
-	if onID != nil {
-		onID(id)
-	}
-	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
-		return err
-	}
-	if method == "turn/start" {
-		telemetry.NodeSendOf(ctx).Mark("codex_turn_sent", true)
-	}
-	ended := c.ended
-	if ended == nil && c.p != nil {
-		ended = c.p.exited
-	}
-	select {
-	case r := <-ch:
-		if r.Err != nil {
-			return r.Err
-		}
-		if out != nil && len(r.Result) > 0 {
-			return json.Unmarshal(r.Result, out)
-		}
-		return nil
-	case <-ended:
-		return errors.New("codex app-server exited")
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (c *codexConn) reply(id json.RawMessage, result any) error {
-	return c.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
-}
-
-func (c *codexConn) replyError(id json.RawMessage, code int, msg string) {
-	_ = c.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
-}
-
-func (c *codexConn) turn() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.turnID
-}
-
 func short(id string) string {
 	if len(id) > 8 {
 		return id[:8]
@@ -196,11 +41,11 @@ func (n *Node) resolveAssistantKey(id string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if p := n.processes.Provisional(id); p != nil {
-		if p.cx != nil && p.cx.visitorID != "" {
-			return p.cx.visitorID
+		if p.Codex() != nil && p.Codex().StartedWith().VisitorID != "" {
+			return string(p.Codex().StartedWith().VisitorID)
 		}
-		if p.id != "" {
-			return p.id
+		if p.ID() != "" {
+			return p.ID()
 		}
 	}
 	return id

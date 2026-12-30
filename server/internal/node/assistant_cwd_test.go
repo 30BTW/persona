@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -287,7 +288,7 @@ func TestStoppedAssistantConversationStaysPut(t *testing.T) {
 	path := writeDrift(t, home, sidA, assistant, skill)
 	n.mu.Lock()
 	n.paths[sidA] = path
-	n.processes.Register(sidA, "", &assistantProc{id: sidA, cwd: assistant, agent: "claude", exited: make(chan struct{})})
+	n.processes.Register(sidA, "", testProc(agentexec.ProcessStart{ID: sidA, Cwd: assistant, Agent: "claude"}))
 	n.mu.Unlock()
 	row := func() proto.Session {
 		t.Helper()
@@ -342,8 +343,8 @@ func TestHookCardsArePlacedInTheConversationsDirectory(t *testing.T) {
 	fh := withFakeHub(t, n)
 	assistant, health := identity.AssistantDir(n.home), identity.HealthDir(n.home)
 	const healthSession, mainSession, agentSession = "11111111-0000-4000-8000-000000000001", "11111111-0000-4000-8000-000000000002", "11111111-0000-4000-8000-000000000003"
-	n.processes.Register(healthSession, "", &assistantProc{id: healthSession, agent: "claude", cwd: health, exited: make(chan struct{})})
-	n.processes.Register(mainSession, "", &assistantProc{id: mainSession, agent: "claude", cwd: assistant, exited: make(chan struct{})})
+	n.processes.Register(healthSession, "", testProc(agentexec.ProcessStart{ID: healthSession, Agent: "claude", Cwd: health}))
+	n.processes.Register(mainSession, "", testProc(agentexec.ProcessStart{ID: mainSession, Agent: "claude", Cwd: assistant}))
 	question, _ := json.Marshal(map[string]any{"questions": []map[string]any{{"question": "Which one?", "options": []map[string]any{{"label": "A"}, {"label": "B"}}}}})
 	for i, c := range []struct{ name, session, hookCwd, want, title string }{
 		{"health, from its reports", healthSession, filepath.Join(health, "reports"), health, "health"},
@@ -380,9 +381,7 @@ func TestCodexApprovalCardIsPlacedInTheConversationsDirectory(t *testing.T) {
 	n.setPolicy(olCfg(proto.LarkRule{Method: "POST", Path: "/conversations/7123/messages", Action: "allow"}), time.Now().Add(time.Hour))
 	assistant, health := identity.AssistantDir(n.home), identity.HealthDir(n.home)
 	skill := filepath.Join(assistant, ".claude", "skills", "x")
-	p, c, f := newFakeCodex(t, n, assistant)
-	p.id = testThread
-	c.threadID, c.turnID = testThread, "turn-1"
+	_, _, f := newFakeCodexOn(t, n, assistant, agentexec.CodexLink{Thread: testThread, Turn: "turn-1"}, func(s *procNow) { s.ID = testThread })
 	n.noteModes(testThread, "default", "")
 	res := f.request(1, "item/commandExecution/requestApproval", map[string]any{"kind": "command", "threadId": testThread,
 		"turnId": "turn-1", "itemId": "call_a", "command": "/bin/zsh -lc 'rm -rf build'", "cwd": skill})

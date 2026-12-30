@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -43,7 +44,7 @@ func TestManagedCodexToolProgress(t *testing.T) {
 			writeRollout(t, home, id, home, base, base.Add(time.Hour), lines...)
 			n.paths[id] = filepath.Join(home, ".codex", "sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl")
 			procAt := base.Add(time.Duration(tc.active) * time.Second)
-			p := &assistantProc{id: id, agent: "codex", launcher: "codex", cwd: home, busy: !tc.settled, lastActive: procAt, parentTextAt: procAt}
+			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "codex", Launcher: "codex", Cwd: home, LastActive: procAt}, agentexec.ProcessRun{Busy: !tc.settled, ParentTextAt: procAt}, modelExecution{})
 			n.processes.Register(id, "", p)
 			row := n.assistantSessions()[0]
 			want := base.Add(time.Duration(tc.updated) * time.Second)
@@ -56,7 +57,7 @@ func TestManagedCodexToolProgress(t *testing.T) {
 			if (row.Activity != "") != tc.show || (row.ActivityAt != nil) != tc.show || (tc.show && !row.ActivityAt.Equal(toolAt)) {
 				t.Errorf("activity = %q at %v, expected visible = %v", row.Activity, row.ActivityAt, tc.show)
 			}
-			if row.Rev == 0 || !p.lastActive.Equal(procAt) || (row.Status == proto.StatusWorking) == tc.settled || row.TurnError != "" {
+			if row.Rev == 0 || !nowOf(p).LastActive.Equal(procAt) || (row.Status == proto.StatusWorking) == tc.settled || row.TurnError != "" {
 				t.Fatal("listing changed process state or turn outcome")
 			}
 		})
@@ -73,7 +74,7 @@ func TestManagedClaudeToolResultKeepsCallTime(t *testing.T) {
 		`{"timestamp":"2026-01-01T00:00:01Z","type":"user","message":{"role":"user","content":"Read the notes"}}`,
 		`{"timestamp":"2026-01-01T00:01:10Z","type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"call","name":"Read","input":{"file_path":"notes.md"}}]}}`,
 		`{"timestamp":"2026-01-01T00:01:17Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":"private tool output"}]}}`)
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", cwd: home, busy: true, lastActive: base.Add(time.Second)}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Cwd: home, LastActive: base.Add(time.Second)}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.processes.Register(id, "", p)
 	row := n.assistantSessions()[0]
 	toolAt := base.Add(70 * time.Second)
@@ -87,13 +88,13 @@ func TestManagedClaudeToolResultKeepsCallTime(t *testing.T) {
 	} {
 		n.readAssistant(p, strings.NewReader(line+"\n"))
 		r := n.assistantSessions()[0]
-		if !p.lastActive.After(row.UpdatedAt) || !r.UpdatedAt.Equal(p.lastActive) || r.Activity != row.Activity || r.ActivityAt == nil || !r.ActivityAt.Equal(toolAt) {
+		if !nowOf(p).LastActive.After(row.UpdatedAt) || !r.UpdatedAt.Equal(nowOf(p).LastActive) || r.Activity != row.Activity || r.ActivityAt == nil || !r.ActivityAt.Equal(toolAt) {
 			t.Error("non-text process activity hid the parent's tool")
 		}
 	}
 	// During a handoff the previous transcript does not describe the replacement.
 	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {running: true}})
-	if r := n.assistantSessions()[0]; r.Activity != "" || r.ActivityAt != nil || !r.UpdatedAt.Equal(p.lastActive) || r.Status != proto.StatusWorking {
+	if r := n.assistantSessions()[0]; r.Activity != "" || r.ActivityAt != nil || !r.UpdatedAt.Equal(nowOf(p).LastActive) || r.Status != proto.StatusWorking {
 		t.Fatal("a recovery inherited activity from the old process")
 	}
 }

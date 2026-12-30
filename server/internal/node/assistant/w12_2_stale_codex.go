@@ -1,7 +1,3 @@
-// Wave 12-2 stale-turn Codex probe core: querying the Codex app-server for
-// whether its thread still has an in-progress turn. The root codexConn owns
-// the connection mutex, call transport and thread identity; the response
-// shape is decoded into local DTOs so no root type crosses the port.
 package assistant
 
 import (
@@ -9,14 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 )
-
-// CodexThreadDeps is the codexConn state the thread/read probe uses.
-type CodexThreadDeps interface {
-	ConnLock()
-	ConnUnlock()
-	ThreadAndTurn() (thread, turnID string)
-	Call(ctx context.Context, method string, params any, out any) error
-}
 
 type codexThreadReadParams struct {
 	ThreadID     string `json:"threadId"`
@@ -41,18 +29,18 @@ type codexThreadTurn struct {
 	Status string `json:"status"`
 }
 
-// CodexThreadInProgress queries the thread and reports whether it still has an
+// ThreadInProgress queries the thread and reports whether it still has an
 // in-progress turn.
-func CodexThreadInProgress(d CodexThreadDeps, ctx context.Context) (bool, error) {
-	d.ConnLock()
-	thread, turnID := d.ThreadAndTurn()
-	d.ConnUnlock()
+func (c *CodexConn) ThreadInProgress(ctx context.Context) (bool, error) {
+	c.mu.Lock()
+	thread, turnID := c.threadID, c.turnID
+	c.mu.Unlock()
 	if thread == "" {
 		return false, errors.New("no Codex thread to read")
 	}
 	var reply codexThreadReadReply
 	// Full history can exceed the runner stdout line limit and stop a live app-server.
-	if err := d.Call(ctx, "thread/read", codexThreadReadParams{ThreadID: thread, IncludeTurns: false}, &reply); err != nil {
+	if err := c.Call(ctx, "thread/read", codexThreadReadParams{ThreadID: thread, IncludeTurns: false}, &reply); err != nil {
 		return false, err
 	}
 	if reply.Thread.ID != thread || reply.Thread.Turns == nil {

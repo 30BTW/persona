@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,7 +21,7 @@ func TestCodexRemoteSharedNotifications(t *testing.T) {
 		remoteRaw: {publicID: remoteRaw, turn: "t1", partial: "streaming", buffer: &strings.Builder{}},
 	}}
 	t.Cleanup(c.refreshWG.Wait)
-	c.message(codexMessage{Method: "item/started", Params: json.RawMessage(`{"threadId":"` + remoteRaw + `","item":{"type":"plan"}}`)})
+	c.message(agentexec.CodexMessage{Method: "item/started", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"` + remoteRaw + `","item":{"type":"plan"}}`))})
 	for _, tc := range []struct {
 		method, fields string
 		check          func(remoteThread) bool
@@ -35,13 +36,15 @@ func TestCodexRemoteSharedNotifications(t *testing.T) {
 		{"item/plan/delta", `,"itemId":"plan1","delta":"Plan"`, func(th remoteThread) bool { return th.partial == "Plan" }},
 		{"item/plan/delta", `,"itemId":"plan1","delta":" text"`, func(th remoteThread) bool { return th.partial == "Plan text" }},
 		{"turn/plan/updated", `,"turnId":"t1","plan":[{"step":"Run tests","status":"inProgress"}]`, func(th remoteThread) bool {
-			return th.checklist.plan != nil && th.checklist.plan.Current == "Run tests"
+			var row proto.Session
+			th.checklist.Apply(&row, time.Time{})
+			return row.Plan != nil && row.Plan.Current == "Run tests"
 		}},
 		{"thread/closed", "", func(th remoteThread) bool {
 			return th.status == proto.StatusDone && th.turn == "" && th.partial == "" && th.buffer == nil
 		}},
 	} {
-		c.message(codexMessage{Method: tc.method, Params: json.RawMessage(`{"threadId":"` + remoteRaw + `"` + tc.fields + `}`)})
+		c.message(agentexec.CodexMessage{Method: tc.method, Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"` + remoteRaw + `"` + tc.fields + `}`))})
 		if got := threadOf(c, remoteRaw); tc.check != nil && !tc.check(got) {
 			t.Fatalf("%s%s did not update and notify: %+v", tc.method, tc.fields, got)
 		}
@@ -77,11 +80,11 @@ func TestCodexRemoteRefreshPreservesBlocked(t *testing.T) {
 
 func TestCodexRemoteInterruptWaitsForLiveTurn(t *testing.T) {
 	n, f, c, _ := daemonPane(t)
-	c.message(codexMessage{Method: "turn/started", Params: json.RawMessage(`{"threadId":"` + remoteRaw + `","turn":{"id":"t1"}}`)})
+	c.message(agentexec.CodexMessage{Method: "turn/started", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"` + remoteRaw + `","turn":{"id":"t1"}}`))})
 	f.mu.Lock()
 	f.response = func(method string, _ map[string]any) (any, bool) {
 		if method == "turn/interrupt" {
-			c.message(codexMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"` + remoteRaw + `","turn":{"id":"t1","status":"interrupted"}}`)})
+			c.message(agentexec.CodexMessage{Method: "turn/completed", Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"` + remoteRaw + `","turn":{"id":"t1","status":"interrupted"}}`))})
 		}
 		return nil, false
 	}

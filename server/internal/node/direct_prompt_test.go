@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -145,8 +146,7 @@ func directGateCheck(t *testing.T, procDirect, dirDirect bool, origin, cmd strin
 		}
 	}
 	n.mu.Lock()
-	p := n.processes.Session(testThread)
-	p.direct, p.cwd, p.origin = procDirect, cwd, origin
+	n.processes.Register(testThread, "", startedLike(n.processes.Session(testThread), func(s *procNow) { s.Direct, s.Cwd, s.Origin = procDirect, cwd, origin }))
 	n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {direct: dirDirect}}
 	n.mu.Unlock()
 	res := autoApproveCheck(t, n, cwd, cmd)
@@ -261,8 +261,8 @@ func TestDirectSessionChecksProcAndDirectory(t *testing.T) {
 		t.Fatal("empty or missing session counted as direct")
 	}
 	n.mu.Lock()
-	n.processes.Register("std", "", &assistantProc{id: "std", cwd: cwd, direct: false})
-	n.processes.Register("dir", "", &assistantProc{id: "dir", cwd: cwd, direct: true})
+	n.processes.Register("std", "", testProc(agentexec.ProcessStart{ID: "std", Cwd: cwd, Direct: false}))
+	n.processes.Register("dir", "", testProc(agentexec.ProcessStart{ID: "dir", Cwd: cwd, Direct: true}))
 	n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {direct: true}}
 	n.mu.Unlock()
 	if n.directSession("std") {

@@ -130,13 +130,12 @@ func (n *Node) checkProfile(ctx context.Context, launcher, conversation, asked s
 		if st, ok := n.state.get(conversation); ok {
 			selected = st.ConfigDir
 		}
-		n.mu.Lock()
-		p := n.processes.Session(conversation)
-		n.mu.Unlock()
-		if selected == "" && p != nil {
-			p.mu.Lock()
-			selected = p.model.ConfigDir
-			p.mu.Unlock()
+		if selected == "" {
+			if ref, ok := n.Assistants().Current(conversation); ok {
+				if idn, _ := n.Assistants().Read(ref); idn.ConfigDir != "" {
+					selected = idn.ConfigDir
+				}
+			}
 		}
 	}
 	if selected == "" {

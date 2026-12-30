@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -26,7 +28,7 @@ func recoveryTestNode(t *testing.T, id string, isMain, followsSetting bool) (*No
 		return proto.LauncherModels{Models: []proto.AgentModel{{ID: "primary-model"}, {ID: "fallback-model"}, {ID: "last-model"}}}, nil
 	}
 	sent := make(chan modelExecution, 8)
-	assistantRecoverySend = func(_ context.Context, _ *Node, _ *assistantProc, _, _ string, execution modelExecution) error {
+	assistantRecoverySend = func(_ context.Context, _ *Node, _ *nodeassistant.Process, _, _ string, execution modelExecution) error {
 		sent <- execution
 		return nil
 	}
@@ -66,7 +68,7 @@ func TestProtectedConversationsNeverRecoverOnAnotherModel(t *testing.T) {
 		} {
 			t.Run(role.name+"/"+failure, func(t *testing.T) {
 				n, sent := recoveryTestNode(t, id, role.main, role.leader)
-				p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model"}}
+				p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model"})
 				n.processes.Register(id, "", p)
 				// Exercise repeated failures, including the old exhausted same-model budget.
 				for attempt := 0; attempt < 3; attempt++ {
@@ -74,7 +76,7 @@ func TestProtectedConversationsNeverRecoverOnAnotherModel(t *testing.T) {
 						t.Fatal("protected failure entered automatic model recovery")
 					}
 				}
-				if p.model.Model != "primary-model" || n.modelRecovery(id) != nil || n.recoveryReg().Lookup(id) != nil || len(sent) != 0 {
+				if nowOf(p).Model.Model != "primary-model" || n.modelRecovery(id) != nil || n.recoveryReg().Lookup(id) != nil || len(sent) != 0 {
 					t.Fatal("protected failure changed model or queued an immediate retry")
 				}
 			})
@@ -349,7 +351,7 @@ func TestRecoveryMarkerOnlyForMainAndLeaders(t *testing.T) {
 		{"worker", false, false, false},
 	} {
 		n, sent := recoveryTestNode(t, id, c.isMain, c.follows)
-		p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model"}}
+		p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model"})
 		n.processes.Register(id, "", p)
 		if c.want {
 			// Legacy records remain visible even though new protected turns cannot switch.
@@ -505,7 +507,7 @@ func TestRecoveryHoldExpiryKeepsStickyFallback(t *testing.T) {
 		from: modelExecution{Model: "primary-model"}, to: modelExecution{Model: "fallback-model"},
 		at: time.Now().Add(-assistantFallbackHold - time.Minute), until: time.Now().Add(-time.Minute)}}
 	n.unavailable = map[string]time.Time{assistantrecovery.UnavailableKey("claude", "primary-model"): time.Now().Add(time.Hour)}
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model"}}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model"})
 	n.processes.Register(id, "", p)
 	sentinel := errors.New("stop after assistantSend chooses the configured model")
 	probeKey := n.home + "\x00claude\x00primary-model"
@@ -755,7 +757,7 @@ func TestClearAssistantRecoveryReleasesWithoutDeadlock(t *testing.T) {
 		t.Fatal("the state-only marker is not visible before the release")
 	}
 	// A recovery that switched, now answered on the configured model again.
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model"}}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model"})
 	n.processes.Register(id, "", p)
 	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {
 		retried: map[string]bool{}, used: map[string]bool{}, launcher: "claude",
@@ -791,7 +793,7 @@ func TestClearAssistantRecoveryAcceptsLauncherDefault(t *testing.T) {
 	n, _ := recoveryTestNode(t, id, true, false)
 	n.putModelRecovery(id, &proto.ModelRecovery{From: "", ProbeFrom: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonServer})
 	n.unavailable = map[string]time.Time{assistantrecovery.UnavailableKey("claude", "primary-model"): time.Now().Add(time.Hour)}
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: ""}}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: ""})
 	n.processes.Register(id, "", p)
 	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {
 		retried: map[string]bool{}, used: map[string]bool{}, launcher: "claude",
@@ -831,10 +833,10 @@ func TestProtectedExecutionBeforeSessionState(t *testing.T) {
 		{Model: "primary-model", IsMain: true},
 		{Model: "primary-model", FollowsSetting: true},
 		{Model: "primary-model", Source: modelhttp.Source{Role: "main"}},
-		{Model: "primary-model", supervision: true},
+		{Model: "primary-model", Supervision: true},
 	} {
 		n, sent := recoveryTestNode(t, id, false, false)
-		p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: execution}
+		p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, execution)
 		n.processes.Register(id, "", p)
 		for _, failure := range []string{"API Error: Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at 23:59 UTC (in 32m)", "API Error: safeguards flagged this message"} {
 			if n.recoverAssistantResult(p, true, failure, proto.TurnErrorTransient, assistantRecordKind) || len(sent) != 0 {
@@ -848,11 +850,11 @@ func TestQueuedProtectedRecoveryCannotSwitch(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n, sent := recoveryTestNode(t, id, false, true)
 	execution := modelExecution{Model: "primary-model"}
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: execution}
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, execution)
 	n.processes.Register(id, "", p)
 	r := n.newAssistantRecovery(id, "claude", execution, execution.Model, execution.Model, "")
 	n.runAssistantRecovery(p, r, "claude", "", execution, execution.Model, false)
-	if p.model.Model != execution.Model || len(sent) != 0 || n.recoveryReg().Lookup(id) != nil {
+	if nowOf(p).Model.Model != execution.Model || len(sent) != 0 || n.recoveryReg().Lookup(id) != nil {
 		t.Fatal("a queued legacy recovery switched the protected model")
 	}
 }
@@ -915,7 +917,7 @@ func TestProtectedStrictTaskKeepsOneSameModelRetry(t *testing.T) {
 		} {
 			n, sent := recoveryTestNode(t, id, main, !main)
 			execution := modelExecution{Strict: true, Model: "primary-model", IsMain: main, FollowsSetting: !main}
-			p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: execution}
+			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, execution)
 			n.processes.Register(id, "", p)
 			if !n.recoverAssistantResult(p, true, failure, proto.TurnErrorTransient, assistantRecordKind) {
 				t.Fatalf("strict protected task lost its same-model retry: %s", failure)
@@ -950,7 +952,7 @@ func TestStrictTaskSkipsLocalNetworkRetry(t *testing.T) {
 		"stream disconnected before completion: custom provider connection failed: DNS 解析失败",
 	} {
 		n, sent := recoveryTestNode(t, id, false, true)
-		p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Strict: true, Model: "primary-model", FollowsSetting: true}}
+		p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Strict: true, Model: "primary-model", FollowsSetting: true})
 		n.processes.Register(id, "", p)
 		if n.recoverAssistantResult(p, true, failure, proto.TurnErrorTransient, assistantRecordKind) || len(sent) != 0 {
 			t.Fatalf("strict task retried local network failure %q (sent=%d)", failure, len(sent))
@@ -1096,8 +1098,31 @@ func TestSupervisionWithOwnerExecutionLeavesTheOwnerModel(t *testing.T) {
 	st, _ := n.state.get(id)
 	st.ModelEffort, st.ModelFingerprint, st.FollowsSetting = "high", "owner", true
 	n.state.put(id, st)
-	n.persistAssistantSendMetadata(id, st.Launcher, st.Cwd, modelExecution{supervision: true, Model: st.Model, Effort: "high", Fingerprint: "owner", IsMain: true, FollowsSetting: true}, false, true, true)
+	n.persistAssistantSendMetadata(id, st.Launcher, st.Cwd, modelExecution{Supervision: true, Model: st.Model, Effort: "high", Fingerprint: "owner", IsMain: true, FollowsSetting: true}, false, true, true)
 	if got, _ := n.state.get(id); got.Launcher != st.Launcher || got.Model != st.Model || got.ModelEffort != st.ModelEffort || got.ModelFingerprint != st.ModelFingerprint || got.FollowsSetting != st.FollowsSetting {
 		t.Fatal("a converged supervision turn changed the owner's next model")
+	}
+}
+
+// A message runs on the fallback its conversation is held on, not under the mark of the manager's message that fallback
+// answered: the owner's next one is the owner's.
+func TestHeldFallbackDoesNotMakeTheOwnersMessageASupervisionOne(t *testing.T) {
+	f, cwd := toolSearchCLITest(t), t.TempDir()
+	configured := modelExecution{Model: "primary-model", Fingerprint: "fp-main"}
+	id, err := f.n.assistantSend(t.Context(), "", cwd, "claude", "original request", nil, "", "", configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t, id)
+	fallback := modelExecution{Model: "fallback-model", Supervision: true}
+	f.n.mu.Lock()
+	f.n.holdFallback(id, "claude", configured, fallback)
+	f.n.mu.Unlock()
+	if _, err := f.n.assistantSend(t.Context(), id, cwd, "claude", "next message", nil, "", "", configured); err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t, id)
+	if model := nowOf(f.proc(id)).Model; model.Model != fallback.Model || model.Supervision {
+		t.Fatalf("the owner's message runs on %q, marked as the manager's: %v", model.Model, model.Supervision)
 	}
 }

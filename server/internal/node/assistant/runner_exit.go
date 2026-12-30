@@ -104,22 +104,22 @@ func (t *RunnerTrace) Exit(conv string, pid, code int, message string) error {
 
 // ExitSnapshot reads the identity assigned by thread startup and its turn
 // state under the same process lock used by the startup writer.
-func ExitSnapshot(p Proc) (string, bool) {
-	p.W122Lock()
-	defer p.W122Unlock()
-	return p.W122ID(), p.W122Busy()
+func ExitSnapshot(p *Process) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ID(), p.busy
 }
 
 // BeginStop records the winning stop request once, before any signal is sent.
-func BeginStop(stopped *atomic.Bool, conv string, cmd *exec.Cmd, restart bool, trace *RunnerTrace, child int) bool {
+func BeginStop(stopped *atomic.Bool, conv string, cmd *exec.Cmd, restart bool, runner *Runner) bool {
 	if stopped.Swap(true) {
 		return false
 	}
-	if trace == nil {
-		trace = &RunnerTrace{}
-		if cmd != nil && cmd.Process != nil {
-			child = cmd.Process.Pid
-		}
+	trace, child := &RunnerTrace{}, 0
+	if runner != nil {
+		trace, child = &runner.trace, runner.meta.ChildPID
+	} else if cmd != nil && cmd.Process != nil {
+		child = cmd.Process.Pid
 	}
 	reason := "stop"
 	if restart {

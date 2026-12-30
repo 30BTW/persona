@@ -365,3 +365,21 @@ func TestSessionStartSpeedRefusesCursorACPBeforeDispatch(t *testing.T) {
 		t.Errorf("refused cursor starts created %d sessions", len(list))
 	}
 }
+
+func setupCursorACPQueueTest(t *testing.T, uuid string) (*Node, string) {
+	t.Helper()
+	home := t.TempDir()
+	cursorHome := filepath.Join(home, ".cursor")
+	t.Setenv("PERSONA_CURSOR_HOME", cursorHome)
+	if err := os.MkdirAll(cursorHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	traceFile := filepath.Join(t.TempDir(), "trace.jsonl")
+	useFakeCursorACP(t, cursorHome, "normal", uuid, traceFile)
+	n, _, _, _ := setupCursorACPTestNode(t, home, nil)
+	return n, workDir
+}

@@ -3,9 +3,11 @@
 package node
 
 import (
-	"context"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 // Reaping idle candidates after releasing n.mu must not kill a process that was replaced, became active, or is held
@@ -17,13 +19,13 @@ func TestSweepAssistantsDoesNotReapAfterConcurrentActivity(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name  string
-		inter func(t *testing.T, n *Node, idleProc *assistantProc) (wantProc *assistantProc, wantStdin *reapHookStdin, cleanup func())
+		inter func(t *testing.T, n *Node, idleProc *nodeassistant.Process) (wantProc *nodeassistant.Process, wantStdin *reapHookStdin, cleanup func())
 	}{
 		{
 			name: "process replaced mid-sweep",
-			inter: func(t *testing.T, n *Node, idleProc *assistantProc) (*assistantProc, *reapHookStdin, func()) {
+			inter: func(t *testing.T, n *Node, idleProc *nodeassistant.Process) (*nodeassistant.Process, *reapHookStdin, func()) {
 				replacement, replIn := reapTestProc(idleID, 0)
-				replacement.busy = true
+				replacement.HoldTurn()
 				n.mu.Lock()
 				n.processes.Register(idleID, "", replacement)
 				n.mu.Unlock()
@@ -32,31 +34,27 @@ func TestSweepAssistantsDoesNotReapAfterConcurrentActivity(t *testing.T) {
 		},
 		{
 			name: "same process became busy mid-sweep",
-			inter: func(t *testing.T, n *Node, idleProc *assistantProc) (*assistantProc, *reapHookStdin, func()) {
-				idleProc.mu.Lock()
-				idleProc.busy = true
-				idleProc.lastActive = time.Now()
-				idleProc.mu.Unlock()
-				return idleProc, idleProc.stdin.(*reapHookStdin), func() {}
+			inter: func(t *testing.T, n *Node, idleProc *nodeassistant.Process) (*nodeassistant.Process, *reapHookStdin, func()) {
+				idleProc.HoldTurn()
+				idleProc.Active()
+				return idleProc, nowOf(idleProc).Stdin.(*reapHookStdin), func() {}
 			},
 		},
 		{
 			name: "assistantLife held mid-sweep",
-			inter: func(t *testing.T, n *Node, idleProc *assistantProc) (*assistantProc, *reapHookStdin, func()) {
+			inter: func(t *testing.T, n *Node, idleProc *nodeassistant.Process) (*nodeassistant.Process, *reapHookStdin, func()) {
 				unlock := n.assistantExec().Life().Take(idleID)
-				return idleProc, idleProc.stdin.(*reapHookStdin), unlock
+				return idleProc, nowOf(idleProc).Stdin.(*reapHookStdin), unlock
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := assistantNode(t)
 			n.state.put(compactID, sessionState{IsMain: true})
-			pCompact, compactIn := reapTestProc(compactID, assistantIdleTimeout+time.Minute)
-			pCompact.context = 100000
-			pCompact.compactIdleAt = 100000
+			pCompact, compactIn := reapTestProc(compactID, nodeassistant.IdleTimeout+time.Minute, atCompactSize)
 
-			pIdle, idleIn := reapTestProc(idleID, assistantIdleTimeout+time.Minute)
-			var wantProc *assistantProc
+			pIdle, idleIn := reapTestProc(idleID, nodeassistant.IdleTimeout+time.Minute)
+			var wantProc *nodeassistant.Process
 			var wantIn *reapHookStdin
 			var cleanup func()
 			hookRan := false
@@ -95,54 +93,15 @@ func TestSweepAssistantsDoesNotReapAfterConcurrentActivity(t *testing.T) {
 	}
 }
 
-func TestReapableGuardsActiveProcessState(t *testing.T) {
-	now := time.Now()
-	stale := now.Add(-(assistantIdleTimeout + time.Minute))
-	for _, tc := range []struct {
-		name string
-		set  func(p *assistantProc)
-	}{
-		{name: "manual compaction", set: func(p *assistantProc) { p.manual = true }},
-		{name: "pending control", set: func(p *assistantProc) {
-			p.controls = map[string]chan assistantControlResponse{"req-1": make(chan assistantControlResponse, 1)}
-		}},
-		{name: "queued input", set: func(p *assistantProc) {
-			p.written = []assistantInput{{at: stale, queued: true}}
-		}},
-		{name: "unacknowledged lifecycle input", set: func(p *assistantProc) {
-			p.lifecycle = true
-			p.written = []assistantInput{{at: now}}
-		}},
-		{name: "active codex turn", set: func(p *assistantProc) {
-			p.agent = "codex"
-			p.cx = &codexConn{p: p, turnID: "turn-1"}
-		}},
-		{name: "pending codex ask", set: func(p *assistantProc) {
-			p.agent = "codex"
-			p.cx = &codexConn{p: p, asks: map[string]context.CancelFunc{"ask-1": func() {}}}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := &assistantProc{
-				id:         "33333333-3333-4333-8333-333333333333",
-				agent:      "claude",
-				exited:     make(chan struct{}),
-				lastActive: stale,
-			}
-			tc.set(p)
-			if p.reapable(now) {
-				t.Fatalf("reapable = true for %s, want false", tc.name)
-			}
-		})
-	}
-}
+// atCompactSize: idle, the process is compacted.
+func atCompactSize(v *procNow) { v.Context, v.CompactIdleAt = 100000, 100000 }
 
 func TestSweepAndCompactIdleRespectRecoveriesHooksAndWorkingState(t *testing.T) {
 	const sid = "44444444-4444-4444-8444-444444444444"
 
 	t.Run("sweep keeps process with active recovery", func(t *testing.T) {
 		n := assistantNode(t)
-		p, in := reapTestProc(sid, assistantIdleTimeout+time.Minute)
+		p, in := reapTestProc(sid, nodeassistant.IdleTimeout+time.Minute)
 		n.mu.Lock()
 		n.processes.Register(sid, "", p)
 		n.recoveryReg().Replace(map[string]*assistantTurnRecovery{sid: {proc: p}})
@@ -162,7 +121,7 @@ func TestSweepAndCompactIdleRespectRecoveriesHooksAndWorkingState(t *testing.T) 
 	})
 	t.Run("sweep keeps process with active hook flight", func(t *testing.T) {
 		n := assistantNode(t)
-		p, in := reapTestProc(sid, assistantIdleTimeout+time.Minute)
+		p, in := reapTestProc(sid, nodeassistant.IdleTimeout+time.Minute)
 		n.mu.Lock()
 		n.processes.Register(sid, "", p)
 		n.mu.Unlock()
@@ -183,44 +142,42 @@ func TestSweepAndCompactIdleRespectRecoveriesHooksAndWorkingState(t *testing.T) 
 
 	for _, tc := range []struct {
 		name string
-		set  func(n *Node, p *assistantProc) func()
+		set  func(n *Node, p *nodeassistant.Process) func()
 	}{
-		{name: "queued input", set: func(_ *Node, p *assistantProc) func() {
-			p.written = []assistantInput{{at: time.Now(), queued: true}}
+		{name: "queued input", set: func(_ *Node, p *nodeassistant.Process) func() {
+			holdsInput(t, p, true, agentexec.ProcessInput{})
 			return func() {}
 		}},
-		{name: "pending control", set: func(_ *Node, p *assistantProc) func() {
-			p.controls = map[string]chan assistantControlResponse{"req-1": make(chan assistantControlResponse, 1)}
+		{name: "pending control", set: func(_ *Node, p *nodeassistant.Process) func() {
+			return pendingControl(t, p)
+		}},
+		{name: "background task", set: func(n *Node, p *nodeassistant.Process) func() {
+			feedAssistant(n, p, tasksLine("bg-1"))
 			return func() {}
 		}},
-		{name: "background task", set: func(_ *Node, p *assistantProc) func() {
-			p.tasks = []string{"bg-1"}
-			return func() {}
-		}},
-		{name: "active recovery", set: func(n *Node, p *assistantProc) func() {
+		{name: "active recovery", set: func(n *Node, p *nodeassistant.Process) func() {
 			n.mu.Lock()
-			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{p.id: {proc: p}})
+			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{p.ID(): {proc: p}})
 			n.mu.Unlock()
 			return func() {}
 		}},
-		{name: "active hook flight", set: func(n *Node, p *assistantProc) func() {
-			return n.hookFlights.enter(p.id)
+		{name: "active hook flight", set: func(n *Node, p *nodeassistant.Process) func() {
+			return n.hookFlights.enter(p.ID())
 		}},
 	} {
 		t.Run("compactIdle skips "+tc.name, func(t *testing.T) {
 			n := assistantNode(t)
-			p, in := reapTestProc(sid, assistantIdleTimeout+time.Minute)
-			p.context = 100000
-			p.compactIdleAt = 100000
+			p, in := reapTestProc(sid, nodeassistant.IdleTimeout+time.Minute, atCompactSize)
 			n.mu.Lock()
 			n.processes.Register(sid, "", p)
 			n.mu.Unlock()
 			cleanup := tc.set(n, p)
 			defer cleanup()
+			_, before := in.counts()
 			n.compactIdle(p)
 
-			if _, writes := in.counts(); writes != 0 {
-				t.Fatalf("compactIdle wrote %d message(s) during %s, want 0", writes, tc.name)
+			if _, writes := in.counts(); writes != before {
+				t.Fatalf("compactIdle wrote %d message(s) during %s, want 0", writes-before, tc.name)
 			}
 		})
 	}

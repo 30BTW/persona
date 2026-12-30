@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -29,7 +31,7 @@ func TestCodexRemoteChecklistInSessionList(t *testing.T) {
 	id := n.registerCodex(home, remoteRaw, "")
 	send := func(method, params string) {
 		t.Helper()
-		remote.message(codexMessage{Method: method, Params: json.RawMessage(fmt.Sprintf(params, remoteRaw))})
+		remote.message(agentexec.CodexMessage{Method: method, Params: agentexec.CodexPayload(json.RawMessage(fmt.Sprintf(params, remoteRaw)))})
 	}
 	row := func() proto.Session {
 		t.Helper()
@@ -84,22 +86,22 @@ func TestCodexRemoteChecklistInSessionList(t *testing.T) {
 }
 
 func TestCodexChecklistRolloutReconciliation(t *testing.T) {
-	var live codexChecklist
-	if !live.update(json.RawMessage(`{"plan":[{"step":"Inspect parser","status":"inProgress"}]}`)) {
+	var live codexdaemon.Checklist
+	if !live.Update(json.RawMessage(`{"plan":[{"step":"Inspect parser","status":"inProgress"}]}`)) {
 		t.Fatal("valid live checklist rejected")
 	}
-	newer := live.at.Add(time.Second)
+	newer := time.Now().Add(time.Second)
 	row := proto.Session{}
-	live.apply(&row, newer)
+	live.Apply(&row, newer)
 	if row.Plan != nil {
 		t.Fatal("older live notification resurrected a rollout clear")
 	}
-	if !live.update(json.RawMessage(`{"plan":[]}`)) {
+	if !live.Update(json.RawMessage(`{"plan":[]}`)) {
 		t.Fatal("valid live clear rejected")
 	}
-	older := live.at.Add(-time.Second)
+	older := time.Now().Add(-time.Second)
 	row.Plan = &proto.PlanInfo{Total: 1, Current: "Inspect parser", At: older}
-	live.apply(&row, older)
+	live.Apply(&row, older)
 	if row.Plan != nil {
 		t.Fatal("older rollout resurrected a live clear")
 	}

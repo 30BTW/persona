@@ -1,4 +1,4 @@
-package node
+package assistant
 
 import (
 	"context"
@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // runnerRetireWait bounds how long a new launch waits for a previous runner for the same conversation to finish
@@ -20,7 +22,7 @@ var runnerRetireWait = 15 * time.Second
 // An app-server's slot follows its session even when the hosted runner name changes.
 type runnerSlotTable struct {
 	mu    sync.Mutex
-	slots map[string]*runnerProcess
+	slots map[string]*Runner
 	// retireWait overrides runnerRetireWait when positive (tests shorten the bounded wait).
 	retireWait time.Duration
 }
@@ -30,7 +32,7 @@ type runnerSlotTable struct {
 var runnerSlots = newRunnerSlotTable()
 
 func newRunnerSlotTable() *runnerSlotTable {
-	return &runnerSlotTable{slots: map[string]*runnerProcess{}}
+	return &runnerSlotTable{slots: map[string]*Runner{}}
 }
 
 // waitBound is the bounded time to wait for a retiring previous owner, clamped to the caller context deadline.
@@ -57,7 +59,7 @@ func (t *runnerSlotTable) waitBound(ctx context.Context) time.Duration {
 //     says delivered:"none" and retryable:true, so the manager defers and retries instead of marking the send
 //     delivery-unknown.
 //   - The bounded wait expires: the same structured refusal with reason runner_retire_timeout.
-func (t *runnerSlotTable) acquireRunnerSlot(ctx context.Context, id string, candidate *runnerProcess) error {
+func (t *runnerSlotTable) acquireRunnerSlot(ctx context.Context, id string, candidate *Runner) error {
 	deadline := time.Now().Add(t.waitBound(ctx))
 	for {
 		if err := ctx.Err(); err != nil {
@@ -66,24 +68,19 @@ func (t *runnerSlotTable) acquireRunnerSlot(ctx context.Context, id string, cand
 		t.mu.Lock()
 		prev := t.slots[id]
 		if prev == nil || prev == candidate {
-			// A competing launch can check these channels as soon as the slot is visible.
-			if candidate.done == nil {
-				candidate.done = make(chan struct{})
-				candidate.childDone = make(chan struct{})
-			}
 			candidate.slot = id
 			t.slots[id] = candidate
 			t.mu.Unlock()
 			return nil
 		}
 		retiring := prev.retiring.Load()
-		finished := prev.childFinished()
+		finished := prev.ChildFinished()
 		t.mu.Unlock()
 
 		if !finished && !retiring {
-			return runnerSlotBusy(id, "runner_still_running")
+			return runnerSlotBusy("runner_still_running")
 		}
-		prev.beginRetire()
+		prev.BeginRetire()
 		if finished {
 			// The CLI child has exited; only the runner's cache proxy keeps the event loop alive. Ask the cache
 			// host to close so the loop reaps and releases the slot.
@@ -97,21 +94,21 @@ func (t *runnerSlotTable) acquireRunnerSlot(ctx context.Context, id string, cand
 			timer.Stop()
 			return ctx.Err()
 		case <-timer.C:
-			return runnerSlotBusy(id, "runner_retire_timeout")
+			return runnerSlotBusy("runner_retire_timeout")
 		}
 	}
 }
 
 // bindSession moves a starting app-server's slot to its assigned session.
 // Startup can race an exit, so it may move an existing claim only.
-func (t *runnerSlotTable) bindSession(r *runnerProcess, id string) error {
+func (t *runnerSlotTable) bindSession(r *Runner, id string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.slots[r.slot] != r || r.retiring.Load() {
 		return errors.New("runner exited during startup")
 	}
 	if prev := t.slots[id]; prev != nil && prev != r {
-		return runnerSlotBusy(id, "runner_still_running")
+		return runnerSlotBusy("runner_still_running")
 	}
 	delete(t.slots, r.slot)
 	r.slot = id
@@ -120,7 +117,7 @@ func (t *runnerSlotTable) bindSession(r *runnerProcess, id string) error {
 }
 
 // release frees the slot only while it names r.
-func (t *runnerSlotTable) release(r *runnerProcess) {
+func (t *runnerSlotTable) release(r *Runner) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.slots[r.slot] == r {
@@ -129,24 +126,41 @@ func (t *runnerSlotTable) release(r *runnerProcess) {
 }
 
 // owner returns the process currently holding id's slot (nil when free).
-func (t *runnerSlotTable) owner(id string) *runnerProcess {
+func (t *runnerSlotTable) owner(id string) *Runner {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.slots[id]
 }
 
 // runnerSlotBusy is the structured refusal for a slot collision or a retirement wait that did not finish in time.
-// The node refusal helper injects delivered:"none"; the message keeps the historical sentinel text so legacy
+// The message keeps the historical sentinel text so legacy
 // manager classifiers and the new scheduledrun.IsBusyRefusal compatibility whitelist both recognize it.
-func runnerSlotBusy(id, reason string) error {
-	return refusal(assistantwire.CodeConversationBusy, "runner conversation still running", map[string]any{
-		"retryable": true,
-		"reason":    reason,
-	})
+func runnerSlotBusy(reason string) error {
+	b, _ := json.Marshal(struct {
+		Delivered string `json:"delivered"`
+		Reason    string `json:"reason"`
+		Retryable bool   `json:"retryable"`
+	}{sessionexec.DeliveredNone, reason, true})
+	return &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "runner conversation still running", Data: b}
 }
 
+// Claim takes launch slot id for r, waiting out a previous runner that retires, and gives it back when r ends.
+func (r *Runner) Claim(ctx context.Context, id string) error {
+	if err := runnerSlots.acquireRunnerSlot(ctx, id, r); err != nil {
+		return err
+	}
+	r.OnCleanup(func() { runnerSlots.release(r) })
+	return nil
+}
+
+// MoveTo gives a starting app-server's slot the name of the session it was assigned.
+func (r *Runner) MoveTo(id string) error { return runnerSlots.bindSession(r, id) }
+
+// RunnerIn is the runner that holds launch slot id, nil when it is free.
+func RunnerIn(id string) *Runner { return runnerSlots.owner(id) }
+
 // closeCacheControl sends the cache "close" control request without waiting; the caller waits on process.done.
-func (r *runnerProcess) closeCacheControl() {
+func (r *Runner) closeCacheControl() {
 	r.mu.Lock()
 	client := r.client
 	handedOff := r.handedOff.Load()

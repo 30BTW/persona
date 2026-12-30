@@ -10,10 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -183,8 +186,9 @@ func TestSyncAssistantModesAuto(t *testing.T) {
 	n := &Node{modes: map[string]sessionModes{}, paths: map[string]string{"s": path},
 		metas: map[string]quickMeta{path: {size: st.Size(), mtime: st.ModTime()}}} // no reply yet
 	out := &nopWriteCloser{}
-	p := &assistantProc{id: "s"}
-	p.stdin = &ackControlWriter{WriteCloser: out, p: p}
+	in := &ackControlWriter{WriteCloser: out}
+	p := testProc(agentexec.ProcessStart{ID: "s", Stdin: in})
+	in.p = p
 	sent := func() []any {
 		var got []any
 		for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
@@ -250,11 +254,12 @@ func (s *lineSink) String() string {
 }
 
 // fakeAssistant puts a running Claude process (no real one) in the node's table.
-func fakeAssistant(n *Node, id, startMode string) (*assistantProc, *lineSink) {
+func fakeAssistant(n *Node, id, startMode string, started ...func(*procNow)) (*nodeassistant.Process, *lineSink) {
 	sink := &lineSink{}
-	p := &assistantProc{id: id, agent: "claude", launcher: "claude", cmd: &exec.Cmd{}, stdin: sink, exited: make(chan struct{}),
-		ready: make(chan struct{}), mode: startMode, canBypass: startMode == proto.ModeBypass}
-	p.stdin = &ackControlWriter{WriteCloser: sink, p: p}
+	in := &ackControlWriter{WriteCloser: sink}
+	p := procNow{ProcessStart: agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude", Launcher: "claude", Cmd: &exec.Cmd{}, Stdin: in, Mode: startMode, CanBypass: startMode == proto.ModeBypass}}.proc(started...)
+	p.WatchedOn(nil, nil, false)
+	in.p = p
 	n.mu.Lock()
 	n.processes.Register(id, "", p)
 	n.mu.Unlock()
@@ -309,9 +314,7 @@ func TestSetModesBypassOnAssistant(t *testing.T) {
 	}
 
 	// Busy: kept, and nothing sent for bypassPermissions.
-	p.mu.Lock()
-	p.busy = true
-	p.mu.Unlock()
+	p.HoldTurn()
 	before := sink.String()
 	if err := n.setModes(context.Background(), id, proto.ModeBypass, ""); err != nil {
 		t.Fatal(err)
@@ -322,7 +325,7 @@ func TestSetModesBypassOnAssistant(t *testing.T) {
 	if !kept || sink.String() != before {
 		t.Fatalf("busy process: kept %v, sent %q", kept, strings.TrimPrefix(sink.String(), before))
 	}
-	if !p.needsRestartFor(proto.ModeBypass) {
+	if !p.NeedsRestartFor(proto.ModeBypass) {
 		t.Fatal("the switch should wait for a new process")
 	}
 	if mode, _ := n.modesOf(id); mode != proto.ModeBypass {
@@ -331,9 +334,7 @@ func TestSetModesBypassOnAssistant(t *testing.T) {
 
 	// Idle: the process ends; the next message starts one with --permission-mode bypassPermissions (spawnClaude reads
 	// modesOf).
-	p.mu.Lock()
-	p.busy = false
-	p.mu.Unlock()
+	p.ReleaseTurn()
 	if err := n.setModes(context.Background(), id, proto.ModeBypass, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +356,7 @@ func TestSetModesBypassOnAssistant(t *testing.T) {
 	if err := n.setModes(context.Background(), id, proto.ModeBypass, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Count(sink2.String(), "set_permission_mode"); got != 2 || q.needsRestartFor(proto.ModeBypass) {
+	if got := strings.Count(sink2.String(), "set_permission_mode"); got != 2 || q.NeedsRestartFor(proto.ModeBypass) {
 		t.Fatalf("started in bypass: %d control requests %q", got, sink2.String())
 	}
 }
@@ -363,7 +364,8 @@ func TestSetModesBypassOnAssistant(t *testing.T) {
 // ackControlWriter makes in-memory assistant fakes acknowledge the settings they accept.
 type ackControlWriter struct {
 	io.WriteCloser
-	p *assistantProc
+	p      *nodeassistant.Process
+	silent atomic.Bool // control requests get no answer
 }
 
 func (w *ackControlWriter) Write(b []byte) (int, error) {
@@ -372,8 +374,8 @@ func (w *ackControlWriter) Write(b []byte) (int, error) {
 		Type      string `json:"type"`
 		RequestID string `json:"request_id"`
 	}
-	if err == nil && json.Unmarshal(b, &request) == nil && request.Type == "control_request" {
-		w.p.controlResponse(assistantControlResponse{RequestID: request.RequestID, Subtype: "success"})
+	if err == nil && json.Unmarshal(b, &request) == nil && request.Type == "control_request" && !w.silent.Load() {
+		w.p.ControlResponse(agentexec.ControlResponse{RequestID: agentexec.ControlRequestID(request.RequestID), Subtype: "success"})
 	}
 	return n, err
 }
@@ -386,39 +388,40 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 
 	activeCases := []struct {
 		name string
-		set  func(n *Node, p *assistantProc) func()
+		set  func(n *Node, p *nodeassistant.Process) func()
 	}{
-		{name: "idle compaction", set: func(_ *Node, p *assistantProc) func() {
-			p.compacting = true
+		{name: "idle compaction", set: func(_ *Node, p *nodeassistant.Process) func() {
+			beginsIdleCompaction(t, p)
 			return func() {}
 		}},
-		{name: "manual compaction", set: func(_ *Node, p *assistantProc) func() {
-			p.manual = true
+		{name: "manual compaction", set: func(_ *Node, p *nodeassistant.Process) func() {
+			p.CompactionAsked("", time.Now())
 			return func() {}
 		}},
-		{name: "queued input", set: func(_ *Node, p *assistantProc) func() {
-			p.written = []assistantInput{{at: time.Now(), queued: true}}
+		{name: "queued input", set: func(_ *Node, p *nodeassistant.Process) func() {
+			holdsInput(t, p, true, agentexec.ProcessInput{})
 			return func() {}
 		}},
-		{name: "unacknowledged input", set: func(_ *Node, p *assistantProc) func() {
-			p.lifecycle = true
-			p.written = []assistantInput{{at: time.Now()}}
+		{name: "unacknowledged input", set: func(_ *Node, p *nodeassistant.Process) func() {
+			holdsInput(t, p, false, agentexec.ProcessInput{})
 			return func() {}
 		}},
-		{name: "pending control", set: func(_ *Node, p *assistantProc) func() {
-			p.controls = map[string]chan assistantControlResponse{"req-1": make(chan assistantControlResponse, 1)}
-			return func() {}
+		{name: "pending control", set: func(_ *Node, p *nodeassistant.Process) func() {
+			in := nowOf(p).Stdin.(*ackControlWriter)
+			in.silent.Store(true)
+			defer in.silent.Store(false) // only this one stays unanswered
+			return pendingControl(t, p)
 		}},
-		{name: "active recovery", set: func(n *Node, p *assistantProc) func() {
+		{name: "active recovery", set: func(n *Node, p *nodeassistant.Process) func() {
 			n.mu.Lock()
 			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {proc: p}})
 			n.mu.Unlock()
 			return func() {}
 		}},
-		{name: "active hook flight", set: func(n *Node, _ *assistantProc) func() {
+		{name: "active hook flight", set: func(n *Node, _ *nodeassistant.Process) func() {
 			return n.hookFlights.enter(id)
 		}},
-		{name: "assistantLife held", set: func(n *Node, _ *assistantProc) func() {
+		{name: "assistantLife held", set: func(n *Node, _ *nodeassistant.Process) func() {
 			return n.assistantExec().Life().Take(id)
 		}},
 	}
@@ -452,9 +455,7 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 			n := assistantNode(t)
 			n.modes = map[string]sessionModes{}
 			n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
-			p, sink := fakeAssistant(n, id, proto.ModeBypass)
-			p.tui = true
-			p.effort = "low"
+			p, sink := fakeAssistant(n, id, proto.ModeBypass, func(v *procNow) { v.TUI = true; v.Effort = "low" })
 			cleanup := tc.set(n, p)
 			defer cleanup()
 
@@ -517,9 +518,7 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 		n := assistantNode(t)
 		n.modes = map[string]sessionModes{}
 		n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
-		oldProc, oldSink := fakeAssistant(n, id, proto.ModeBypass)
-		oldProc.tui = true
-		oldProc.effort = "low"
+		oldProc, oldSink := fakeAssistant(n, id, proto.ModeBypass, func(v *procNow) { v.TUI = true; v.Effort = "low" })
 		replacement, replSink := fakeAssistant(n, id, proto.ModeBypass)
 		n.mu.Lock()
 		n.processes.Register(id, "", oldProc)

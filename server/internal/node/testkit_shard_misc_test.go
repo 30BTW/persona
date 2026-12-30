@@ -78,10 +78,6 @@ func sendKeys(pane string, keys ...string) string {
 	return call("pane.send_keys", map[string]any{"pane_id": pane, "keys": keys})
 }
 
-func paneGet(pane string) string { return call("pane.get", map[string]any{"pane_id": pane}) }
-
-func agentGet(pane string) string { return call("agent.get", map[string]any{"target": pane}) }
-
 func readANSI(pane string) string {
 	return call("pane.read", map[string]any{"pane_id": pane, "source": "visible", "lines": 60, "format": "ansi", "strip_ansi": false})
 }

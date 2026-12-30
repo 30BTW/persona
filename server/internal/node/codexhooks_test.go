@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -79,7 +80,7 @@ func TestCodexHooksListTrustDoctor(t *testing.T) {
 					t.Errorf("hooks/list params = %+v", params)
 				}
 				if tc.code != 0 {
-					return &codexError{Code: tc.code, Message: "fixture rejection"}, true
+					return &nodekit.CodexError{Code: tc.code, Message: "fixture rejection"}, true
 				}
 				if tc.missingData {
 					return map[string]any{}, true

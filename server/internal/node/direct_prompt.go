@@ -42,22 +42,21 @@ func (n *Node) localSystemLayer(cwd string, m modelExecution) string {
 	return m.systemLayer()
 }
 
-// directSession reports whether session runs a process started with the direct launch (assistantProc.direct: the roles
+// directSession reports whether session runs a process started with the direct launch (ProcessStart.Direct: the roles
 // nodekit.DirectRole names, never a guest's or a supervision round's) in a directory the manager still prepares as direct.
 func (n *Node) directSession(session string) bool {
 	if session == "" {
 		return false
 	}
-	n.mu.Lock()
-	p := n.processes.Session(session)
-	n.mu.Unlock()
-	if p == nil || !p.direct {
+	ref, ok := n.Assistants().Current(session)
+	if !ok {
 		return false
 	}
-	p.mu.Lock()
-	cwd := p.cwd
-	p.mu.Unlock()
-	return n.preparedPrompt(cwd).direct
+	idn, _ := n.Assistants().Read(ref)
+	if !idn.Direct {
+		return false
+	}
+	return n.preparedPrompt(idn.Cwd).direct
 }
 
 // directDynamicName reports a command whose only reason for a card is a bare program name an expansion supplies ($TOOL,

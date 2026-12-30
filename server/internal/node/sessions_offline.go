@@ -353,7 +353,7 @@ func (n *Node) scanOffline() []proto.Session {
 	return out
 }
 
-// codexAssistantsAtRest lists the assistant's Codex conversations whose process has been let go (assistantIdleTimeout).
+// codexAssistantsAtRest lists the assistant's Codex conversations whose process has been let go (nodeassistant.IdleTimeout).
 // scanOffline reads only Claude's projects and codexSessions keeps the assistant's out of Agents, so such a conversation
 // had no row at all, and every client turned its composer off, with nothing left to send the message that resumes it (#2126).
 func (n *Node) codexAssistantsAtRest(seen map[string]bool) []proto.Session {

@@ -1311,3 +1311,10 @@ func fakeModelRunCLIHome(t *testing.T, bin, agent, script string) string {
 	t.Cleanup(func() { probeCache.Lock(); probeCache.at, probeCache.got = oldAt, oldGot; probeCache.Unlock() })
 	return home
 }
+
+const modelRunCodexCatalogFixture = `if [ "$*" = "debug models --bundled" ]; then
+  test -z "${OPENAI_API_KEY-}${CODEX_API_KEY-}" && test ! -e "$CODEX_HOME/auth.json" || exit 3
+  printf '%s\n' '{"models":[{"slug":"gpt-6.1-terra","shell_type":"shell_command","apply_patch_tool_type":"freeform","experimental_supported_tools":["clock"]}]}'
+  exit 0
+fi
+`

@@ -25,7 +25,7 @@ func TestAssistantToolSearchOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := envValue(f.proc(id).cmd.Env, "ENABLE_TOOL_SEARCH"); got != "true" {
+	if got := envValue(nowOf(f.proc(id)).Cmd.Env, "ENABLE_TOOL_SEARCH"); got != "true" {
 		t.Fatalf("claude has ENABLE_TOOL_SEARCH=%q, want \"true\"", got)
 	}
 }
@@ -145,19 +145,19 @@ func TestClaudeEndpointManagedPolicy(t *testing.T) {
 
 // toolSearchStartOf starts launcher's claude for a new conversation and says what its start sets: ENABLE_TOOL_SEARCH
 // in the process environment and in its settings env ("-": not set).
-func toolSearchStartOf(t *testing.T, f *cliFixture, launcher string, execution modelExecution) (*assistantProc, string, string) {
+func toolSearchStartOf(t *testing.T, f *cliFixture, launcher string, execution modelExecution) (*nodeassistant.Process, string, string) {
 	t.Helper()
 	p, err := f.n.spawnClaude(newUUID(), t.TempDir(), launcher, false, false, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { f.n.stopAssistant(p.id) })
+	t.Cleanup(func() { f.n.stopAssistant(p.ID()) })
 	env := "-"
-	if i := slices.IndexFunc(p.cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, toolSearchEnv+"=") }); i >= 0 {
-		env = strings.TrimPrefix(p.cmd.Env[i], toolSearchEnv+"=")
+	if i := slices.IndexFunc(nowOf(p).Cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, toolSearchEnv+"=") }); i >= 0 {
+		env = strings.TrimPrefix(nowOf(p).Cmd.Env[i], toolSearchEnv+"=")
 	}
 	settings := "-"
-	if s, err := readLauncherSettings(settingsArg(p.cmd.Args), p.cwd, os.Getenv("HOME")); err == nil {
+	if s, err := readLauncherSettings(settingsArg(nowOf(p).Cmd.Args), p.StartedWith().Cwd, os.Getenv("HOME")); err == nil {
 		if v, ok := settingsEnv(s)[toolSearchEnv]; ok {
 			settings = v
 		}
@@ -243,8 +243,8 @@ func TestToolSearchRefusalIsRememberedPerLauncherAndModel(t *testing.T) {
 	f := cliTest(t)
 	f.n.noteToolSearchRefused("claude", "", "")
 	p, env, settings := toolSearchStartOf(t, f, "claude", cliExec())
-	if env != "false" || settings != "false" || !p.toolSearch.forceOff {
-		t.Fatalf("start env %q, settings env %q, forced %v", env, settings, p.toolSearch.forceOff)
+	if env != "false" || settings != "false" || !p.StartedWith().ToolSearchOff {
+		t.Fatalf("start env %q, settings env %q, forced %v", env, settings, p.StartedWith().ToolSearchOff)
 	}
 }
 
@@ -327,7 +327,7 @@ func TestToolSearchRefusalRetriesOnceWithoutToolSearch(t *testing.T) {
 			if sess := f.session(t, id); !then503 && sess.TurnError != "" || then503 && !strings.Contains(sess.TurnError, "503") {
 				t.Fatalf("unexpected turn error after tool-search recovery: %q", sess.TurnError)
 			}
-			if p := f.proc(id); p == nil || !p.toolSearch.forceOff {
+			if p := f.proc(id); p == nil || !p.StartedWith().ToolSearchOff {
 				t.Fatalf("the conversation does not run with tool search off: %+v", p)
 			}
 			if !f.n.toolSearchRefused("claude", "", "") {
@@ -377,9 +377,7 @@ func TestToolSearchRefusalOnSupervisionTurnPreservesSupervisionIsolation(t *test
 		},
 		Inspect: func() testkit.SupervisionProcState {
 			p := f.proc(id)
-			p.mu.Lock()
-			sup, off := p.model.supervision, p.toolSearch.forceOff
-			p.mu.Unlock()
+			sup, off := nowOf(p).Model.Supervision, p.StartedWith().ToolSearchOff
 			st, _ := f.n.state.get(id)
 			return testkit.SupervisionProcState{Supervision: sup, ToolSearchOff: off, PersistedModel: st.Model, PersistedFP: st.ModelFingerprint, PersistedFollows: st.FollowsSetting, PersistedEffort: st.AppEffort}
 		},
@@ -442,13 +440,13 @@ func TestIdleConversationRestartsWhenItsLauncherRefusedToolSearch(t *testing.T) 
 		t.Fatal("restarted with nothing refused")
 	}
 	f.idle(t, id)
-	f.n.noteToolSearchRefused("claude", first.model.Model, first.endpoint) // another conversation's turn was refused
+	f.n.noteToolSearchRefused("claude", nowOf(first).Model.Model, first.StartedWith().Endpoint) // another conversation's turn was refused
 	if _, err := f.n.assistantSend(ctx, id, "", "claude", "and again", nil, "", "", cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	p := f.proc(id)
-	if p == first || !p.toolSearch.forceOff || envValue(p.cmd.Env, toolSearchEnv) != "false" {
-		t.Fatalf("not restarted with tool search off: same %v, %+v", p == first, p.toolSearch)
+	if p == first || !p.StartedWith().ToolSearchOff || envValue(nowOf(p).Cmd.Env, toolSearchEnv) != "false" {
+		t.Fatalf("not restarted with tool search off: same %v, %+v", p == first, p.StartedWith())
 	}
 	f.idle(t, id)
 
@@ -458,10 +456,10 @@ func TestIdleConversationRestartsWhenItsLauncherRefusedToolSearch(t *testing.T) 
 		t.Fatal(err)
 	}
 	g.n.mu.Lock()
-	spare := g.n.spare
+	spare := g.n.processes.Spare()
 	g.n.mu.Unlock()
-	t.Cleanup(spare.stop)
-	g.n.noteToolSearchRefused("claude", spare.model.Model, spare.endpoint)
+	t.Cleanup(spare.Stop)
+	g.n.noteToolSearchRefused("claude", nowOf(spare).Model.Model, spare.StartedWith().Endpoint)
 	if got := g.n.adoptSpare(cwd, "claude", cliExec()); got != nil {
 		t.Fatal("a spare started with tool search on was adopted after its endpoint refused it")
 	}
@@ -476,14 +474,14 @@ func TestWarmReplacesASpareMadeStaleByAToolSearchRefusal(t *testing.T) {
 	if err := f.n.assistantWarm(cwd, "claude", execution); err != nil {
 		t.Fatal(err)
 	}
-	spare := func() *assistantProc {
+	spare := func() *nodeassistant.Process {
 		f.n.mu.Lock()
 		defer f.n.mu.Unlock()
-		return f.n.spare
+		return f.n.processes.Spare()
 	}
 	stale := spare()
-	t.Cleanup(stale.stop)
-	f.n.noteToolSearchRefused("claude", stale.model.Model, stale.endpoint)
+	t.Cleanup(stale.Stop)
+	f.n.noteToolSearchRefused("claude", nowOf(stale).Model.Model, stale.StartedWith().Endpoint)
 	if got := f.n.adoptSpare(cwd, "claude", execution); got != nil {
 		t.Fatal("a spare started with tool search on was adopted after its endpoint refused it")
 	}
@@ -491,11 +489,11 @@ func TestWarmReplacesASpareMadeStaleByAToolSearchRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := spare()
-	if fresh == nil || fresh == stale || !fresh.toolSearch.forceOff {
+	if fresh == nil || fresh == stale || !fresh.StartedWith().ToolSearchOff {
 		t.Fatalf("the stale spare was kept (same %v), or its replacement has tool search on", fresh == stale)
 	}
-	t.Cleanup(fresh.stop)
-	cliWait(t, "the stale spare to stop", func() bool { return !stale.alive() })
+	t.Cleanup(fresh.Stop)
+	cliWait(t, "the stale spare to stop", func() bool { return !stale.Alive() })
 	if got := f.n.adoptSpare(cwd, "claude", execution); got != fresh {
 		t.Fatal("the spare started with every tool loaded was not adopted")
 	}

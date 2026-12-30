@@ -108,7 +108,7 @@ func TestRapidExitHostDetachSetMatchesSuccessfulDetach(t *testing.T) {
 		var encodeMu sync.Mutex
 		encodedCursors := map[sessionhost.ConvID]uint64{}
 
-		h := NewExitHost(base, inputs, func() CompanionSnapshot {
+		h := NewExitHost(base, inputs.Written, func() CompanionSnapshot {
 			return func(map[sessionhost.ConvID]sessionhost.Hosted) ([]sessionhost.Hosted, []string) {
 				return nil, nil
 			}
@@ -261,7 +261,7 @@ func TestRapidExitHostResultPartition(t *testing.T) {
 			}
 		}
 
-		h := NewExitHost(base, handover.NewInSeqTracker(),
+		h := NewExitHost(base, handover.NewInSeqTracker().Written,
 			func() CompanionSnapshot {
 				return func(map[sessionhost.ConvID]sessionhost.Hosted) ([]sessionhost.Hosted, []string) { return nil, nil }
 			},
@@ -327,7 +327,7 @@ func TestRapidExitHostInventoryMissingStillRecordsDetach(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		base := &controllableExitBase{inventory: map[sessionhost.ConvID]sessionhost.Hosted{}}
 		var detachCalls atomic.Int32
-		h := NewExitHost(base, handover.NewInSeqTracker(),
+		h := NewExitHost(base, handover.NewInSeqTracker().Written,
 			func() CompanionSnapshot {
 				return func(map[sessionhost.ConvID]sessionhost.Hosted) ([]sessionhost.Hosted, []string) { return nil, nil }
 			},

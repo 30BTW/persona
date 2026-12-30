@@ -13,18 +13,14 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // externalRefusal never includes an adapter's raw stderr, configuration or command.
-func externalRefusal(ctx context.Context, code string) error {
-	return refusal(code, i18n.T(i18n.From(ctx), "external-adapter."+strings.TrimPrefix(code, "adapter_")), nil)
-}
-
 func externalAdapterError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
@@ -32,10 +28,10 @@ func externalAdapterError(ctx context.Context, err error) error {
 	var wire *rpc.Error
 	if errors.As(err, &wire) && strings.HasPrefix(wire.Code, "adapter_") {
 		if code := externalStderrCode(wire.Code); code == wire.Code {
-			return externalRefusal(ctx, code)
+			return nodeassistant.ExternalRefusal(ctx, code)
 		}
 	}
-	return externalRefusal(ctx, "adapter_unavailable")
+	return nodeassistant.ExternalRefusal(ctx, "adapter_unavailable")
 }
 
 func (n *Node) externalRuntime(id, launcher, requested string) string {
@@ -59,7 +55,7 @@ func (n *Node) externalSessionRuntime(id, launcher, requested string, explicit b
 func (n *Node) checkExternalAssistant(ctx context.Context, id, launcher string, execution modelExecution, spare bool) error {
 	if !proto.IsExternalLauncher(launcher) {
 		if execution.External != nil {
-			return externalRefusal(ctx, "adapter_scope_required")
+			return nodeassistant.ExternalRefusal(ctx, "adapter_scope_required")
 		}
 		return nil
 	}
@@ -67,16 +63,16 @@ func (n *Node) checkExternalAssistant(ctx context.Context, id, launcher string, 
 	isGuest, _, _, _, _ := n.guestSessionInfo(id, "")
 	if spare || !execution.IsMain || binding == nil || binding.Scope != proto.ExternalMainChatScope ||
 		id == "" || binding.SessionID != id || isGuest || guestFrom(ctx) != nil {
-		return externalRefusal(ctx, "adapter_scope_required")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_scope_required")
 	}
 	if execution.Runtime != "" && execution.Runtime != "cli" {
-		return externalRefusal(ctx, "adapter_runtime_unsupported")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_runtime_unsupported")
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" || runtime.GOOS == "js" {
-		return externalRefusal(ctx, "adapter_platform_unsupported")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_platform_unsupported")
 	}
 	if n.external == nil {
-		return externalRefusal(ctx, "adapter_disabled")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_disabled")
 	}
 	target, ok := n.external.lookup(launcher)
 	if !ok {
@@ -89,11 +85,11 @@ func (n *Node) checkExternalAssistant(ctx context.Context, id, launcher string, 
 	}
 	if !ok || binding.AdapterID != target.AdapterID || binding.TargetID != target.ID ||
 		proto.ExternalLauncherName(binding.AdapterID, binding.TargetID) != launcher {
-		return externalRefusal(ctx, "adapter_target_not_found")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_target_not_found")
 	}
 	if target.Engine != "claude-code" || !slices.Contains(target.Capabilities.Contexts, "main-chat") ||
 		!slices.Contains(target.Capabilities.Runtimes, "cli") || !slices.Contains(target.Capabilities.Platforms, "posix") {
-		return externalRefusal(ctx, "adapter_runtime_unsupported")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_runtime_unsupported")
 	}
 	// Reuse the existing sandbox switch, but fail closed when its value or file
 	// cannot be read. An adapter must not inherit wrapAgent's best-effort fallback.
@@ -101,52 +97,15 @@ func (n *Node) checkExternalAssistant(ctx context.Context, id, launcher string, 
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "0", "off", "false", "no", "1", "on", "true", "yes":
 		default:
-			return externalRefusal(ctx, "adapter_sandbox_unsupported")
+			return nodeassistant.ExternalRefusal(ctx, "adapter_sandbox_unsupported")
 		}
 	} else if _, err := os.Stat(filepath.Join(n.dir, sandbox.AgentOnFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return externalRefusal(ctx, "adapter_sandbox_unsupported")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_sandbox_unsupported")
 	}
 	if on, _ := agentSandboxOn(n.dir); on {
-		return externalRefusal(ctx, "adapter_sandbox_unsupported")
+		return nodeassistant.ExternalRefusal(ctx, "adapter_sandbox_unsupported")
 	}
 	return nil
-}
-
-func sameExternalProcessModel(p *assistantProc, launcher, model string) bool {
-	if p == nil || !p.alive() || !proto.IsExternalLauncher(launcher) || p.launcher != launcher {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.model.Model == model && p.model.External != nil
-}
-
-// pinExternalExecution keeps catalog refreshes from restarting an existing process.
-// An explicit change of model, effort, launcher, runtime or resolved role policy still gets its normal restart.
-func pinExternalExecution(p *assistantProc, launcher string, execution modelExecution) modelExecution {
-	if p == nil || !p.alive() || p.launcher != launcher || execution.External == nil {
-		return execution
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	old := p.model
-	if old.External == nil || old.ConfigDir != execution.ConfigDir || old.Origin != execution.Origin ||
-		old.External.Scope != execution.External.Scope || old.External.SessionID != execution.External.SessionID ||
-		old.External.AdapterID != execution.External.AdapterID || old.External.TargetID != execution.External.TargetID {
-		return execution
-	}
-	// Compare every effective fingerprint field, including new manager policy fields. Only the directory revision may
-	// differ; per-request metadata and CLI's two accepted spellings are not a process policy change.
-	oldPolicy, nextPolicy := old, execution
-	oldPolicy.External, nextPolicy.External = nil, nil
-	oldRaw, _ := json.Marshal(oldPolicy)
-	nextRaw, _ := json.Marshal(nextPolicy)
-	if string(oldRaw) != string(nextRaw) {
-		return execution
-	}
-	binding := *old.External
-	execution.External = &binding
-	return execution
 }
 
 func (n *Node) externalCLICommand(ctx context.Context, id, launcher, cwd string, execution modelExecution, args, env []string) (*exec.Cmd, func(), error) {
@@ -173,18 +132,18 @@ func (n *Node) externalCLICommand(ctx context.Context, id, launcher, cwd string,
 	// termination, even when the adapter cannot run its own finally block.
 	dir, err := os.MkdirTemp("", "persona-adapter-")
 	if err != nil {
-		return nil, nil, externalRefusal(context.Background(), "adapter_unavailable")
+		return nil, nil, nodeassistant.ExternalRefusal(context.Background(), "adapter_unavailable")
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	canonical, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		cleanup()
-		return nil, nil, externalRefusal(context.Background(), "adapter_unavailable")
+		return nil, nil, nodeassistant.ExternalRefusal(context.Background(), "adapter_unavailable")
 	}
 	boundary := len(cmd.Args) - len(args) - 1
 	if boundary < 1 || cmd.Args[boundary] != "--" {
 		cleanup()
-		return nil, nil, externalRefusal(context.Background(), "adapter_config_conflict")
+		return nil, nil, nodeassistant.ExternalRefusal(context.Background(), "adapter_config_conflict")
 	}
 	prefix := append([]string(nil), cmd.Args[:boundary]...)
 	prefix = append(prefix, "--settings-output", filepath.Join(canonical, "settings.json"))
@@ -195,7 +154,7 @@ func (n *Node) externalCLICommand(ctx context.Context, id, launcher, cwd string,
 // externalSettingsModeCheck refuses native provider switches in every settings
 // layer the CLI can load. It does not disable user/project settings or proxy policy.
 func (n *Node) externalSettingsModeCheck(cwd string, args, env []string) error {
-	conflict := func() error { return externalRefusal(context.Background(), "adapter_config_conflict") }
+	conflict := func() error { return nodeassistant.ExternalRefusal(context.Background(), "adapter_config_conflict") }
 	modes := []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
 	for _, key := range modes {
 		for _, entry := range env {

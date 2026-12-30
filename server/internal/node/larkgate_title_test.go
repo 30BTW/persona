@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,7 +47,7 @@ func TestWholeCommandCardNamesOnlyWhatTheCommandShows(t *testing.T) {
 				cfg.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"}
 				n.mu.Lock()
 				n.setPolicy(cfg, time.Now().Add(time.Hour))
-				n.processes.Register(sid, "", &assistantProc{id: sid, agent: "claude", exited: make(chan struct{})})
+				n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 				n.mu.Unlock()
 				n.persistModes(sid, mode, "")
 				fh.mu.Lock()
@@ -106,7 +107,7 @@ func TestCommandGateReadConfirmationIsNotAWriteOperation(t *testing.T) {
 	const sid = "22222222-2222-4222-8222-222222222222"
 	n.mu.Lock()
 	n.setPolicy(olCfg(), time.Now().Add(time.Hour))
-	n.processes.Register(sid, "", &assistantProc{id: sid, agent: "claude", exited: make(chan struct{})})
+	n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 	n.mu.Unlock()
 	n.persistModes(sid, "default", "")
 	fh.mu.Lock()

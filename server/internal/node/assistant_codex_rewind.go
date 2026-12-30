@@ -32,20 +32,16 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 	if recovering {
 		return nil, rewindError(rewindBusy, "Wait for the session to become idle before rewinding.")
 	}
-	if p != nil && p.alive() {
-		if err := n.checkLiveAssistantDir(p); err != nil {
+	if p != nil && p.Alive() {
+		if err := n.checkLiveAssistantDir(nodeassistant.RefTo(p)); err != nil {
 			return nil, rewindError(rewindFailed, "%v", err)
 		}
-		p.refreshIdleCodexTasks(ctx, false)
-		p.mu.Lock()
-		other := p.agent != "codex"
-		busy := p.workingLocked() || len(p.queuedLocked()) > 0
-		cx := p.cx
-		p.mu.Unlock()
+		refreshCodexTasks(ctx, p, false, false)
+		other, cx, busy := p.StartedWith().Agent != "codex", p.Codex(), p.WorkingOrQueued()
 		if other {
 			return nil, rewindError(rewindUnsupported, "This assistant launcher does not support rewinding yet.")
 		}
-		if busy || cx == nil || cx.turn() != "" {
+		if busy || cx == nil || cx.Turn() != "" {
 			return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 		}
 	}
@@ -80,7 +76,7 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 	defer cancel()
 
 	// Resume an idle-reaped Codex assistant process on demand so offline/at-rest threads can still be rewound.
-	if p == nil || !p.alive() {
+	if p == nil || !p.Alive() {
 		var st sessionState
 		if n.state != nil {
 			st, _ = n.state.get(id)
@@ -126,16 +122,11 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 		p = spawned
 	}
 
-	p.mu.Lock()
-	cx := p.cx
-	busy := p.workingLocked() || len(p.queuedLocked()) > 0
-	p.mu.Unlock()
-	if cx == nil || busy || cx.turn() != "" {
+	cx, busy := p.Codex(), p.WorkingOrQueued()
+	if cx == nil || busy || cx.Turn() != "" {
 		return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 	}
-	cx.mu.Lock()
-	rawID := cx.threadID
-	cx.mu.Unlock()
+	rawID, _ := cx.Thread()
 	if rawID == "" {
 		return nil, rewindError(rewindFailed, "%v", errCodexAssistantThreadUnresolved)
 	}
@@ -143,7 +134,7 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 	var state struct {
 		Thread remoteThreadData `json:"thread"`
 	}
-	if err := cx.call(rctx, "thread/read", map[string]any{"threadId": rawID, "includeTurns": false}, &state); err != nil {
+	if err := cx.Call(rctx, "thread/read", map[string]any{"threadId": rawID, "includeTurns": false}, &state); err != nil {
 		return nil, rewindError(rewindFailed, "Could not read Codex thread status: %v", err)
 	}
 	if state.Thread.ID != "" && state.Thread.ID != rawID {
@@ -168,9 +159,9 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 	var reverted struct {
 		Thread remoteThreadData `json:"thread"`
 	}
-	err = cx.call(rctx, "thread/revert", map[string]any{"threadId": rawID, "beforeTurnId": turns[target].ID}, &reverted)
+	err = cx.Call(rctx, "thread/revert", map[string]any{"threadId": rawID, "beforeTurnId": turns[target].ID}, &reverted)
 	if codexMethodMissing(err) {
-		err = cx.call(rctx, "thread/rollback", map[string]any{"threadId": rawID, "numTurns": len(turns) - target}, &reverted)
+		err = cx.Call(rctx, "thread/rollback", map[string]any{"threadId": rawID, "numTurns": len(turns) - target}, &reverted)
 	}
 	if err != nil {
 		return nil, rewindError(rewindFailed, "Codex refused to rewind: %v", err)
@@ -231,11 +222,7 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 	n.mu.Lock()
 	delete(n.ctxSent, id)
 	n.mu.Unlock()
-	p.mu.Lock()
-	p.partial.Reset()
-	p.supervisionDecisions.Reset()
-	p.turnError, p.turnErrorKind, p.turnInterrupted = "", "", false
-	p.mu.Unlock()
+	p.Rewound()
 
 	history := ""
 	if f, ferr := n.file(id); ferr == nil {

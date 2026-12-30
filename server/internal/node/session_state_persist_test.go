@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -639,7 +640,7 @@ func TestRestartRestoresTheLastBinding(t *testing.T) {
 	n.state.Sessions[sidB] = sessionState{Pane: "w1:p1", StartedAt: now.Add(-3 * time.Hour), RanAt: now.Add(-time.Hour).Unix()}
 	n.state.Sessions[sidC] = sessionState{}
 	n.bindPaneSeen("w1:p1", sidC, func() time.Time { return time.Time{} })
-	n.processes.Register(sidC, "", &assistantProc{id: sidC})
+	n.processes.Register(sidC, "", testProc(agentexec.ProcessStart{ID: sidC}))
 	n.savePaneMove("w1:p1", sidC, time.Now, nil)
 	if n.bindPane("w1:p2", sidC); n.state.Sessions[sidC].RanAt != 0 {
 		t.Fatalf("recorded as run at %d", n.state.Sessions[sidC].RanAt)

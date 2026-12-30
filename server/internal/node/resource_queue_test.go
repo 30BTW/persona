@@ -6,12 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 )
 
 func TestResourceCLICallsUseVerifiedProcessSession(t *testing.T) {
 	n, hub := runtimeNode(t)
 	n.mu.Lock()
-	n.processes.Register("verified-session", "", &assistantProc{id: "verified-session", cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}})
+	n.processes.Register("verified-session", "", testProc(agentexec.ProcessStart{ID: "verified-session", Cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}))
 	n.panes = boundPanes(map[string]string{"w1:p1": "another-session"})
 	n.mu.Unlock()
 	ask := mcpRelay(t, n, hub)

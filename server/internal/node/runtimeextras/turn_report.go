@@ -1,45 +1,29 @@
 package runtimeextras
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
-
-// TurnInput is the message an input to a conversation carries, as its send named it: its client_msg_id and its
-// relay once_id (either may be empty). The node names it in its report of the turn that runs the input
-// (nodeproto.EventSessionTurn), so the manager can give that turn the message's external-data mark.
-type TurnInput struct {
-	clientMsgID string
-	onceID      assistantwire.RelayOnceID
-	heldID      string // set until a held message is written once
-}
-
-// MessageID is the id a message goes into Claude Code under, fresh but for a held one's first write: that has its own, by which the
-// transcript tells whether it arrived when the node ended before it noted so. The input is what is left to write again.
-func (in TurnInput) MessageID(fresh string) (string, TurnInput) {
-	id := cmp.Or(in.heldID, fresh)
-	in.heldID = ""
-	return id, in
-}
 
 // InputOf is the message of a send whose ctx carries the relay once_id (WithOnceID) and whose client_msg_id is
 // clientMsgID.
-func InputOf(ctx context.Context, clientMsgID string) TurnInput {
+func InputOf(ctx context.Context, clientMsgID string) agentexec.TurnInput {
 	in := InputNamed(clientMsgID, OnceIDFrom(ctx))
-	in.heldID = string(heldIDOf(ctx))
+	in.HeldID = agentexec.MessageID(heldIDOf(ctx))
 	return in
 }
 
 // InputNamed is the message a send names clientMsgID and onceID.
-func InputNamed(clientMsgID string, onceID assistantwire.RelayOnceID) TurnInput {
-	return TurnInput{clientMsgID: clientMsgID, onceID: onceID}
+func InputNamed(clientMsgID string, onceID assistantwire.RelayOnceID) agentexec.TurnInput {
+	return agentexec.TurnInput{ClientMsgID: wireids.ClientMsgID(clientMsgID), OnceID: onceID}
 }
 
 // TurnState is which turn a conversation's process runs, as the reader of its output sees it, in the order the
@@ -56,7 +40,7 @@ type TurnState struct {
 
 // Started is the report of the turn that runs in, which the process started in session: the open turn takes it in,
 // or it opens the next one.
-func (t *TurnState) Started(session string, in TurnInput) TurnReport {
+func (t *TurnState) Started(session string, in agentexec.TurnInput) TurnReport {
 	joined := t.open
 	t.Began()
 	return TurnReport{session: session, in: in, process: t.process, turn: t.seq, joined: joined}
@@ -93,7 +77,7 @@ func (t *TurnState) Ended(session string) TurnReport {
 // held behind a turn goes in now; or (queued) a message sent waits behind the running turn.
 type TurnReport struct {
 	session                     string
-	in                          TurnInput
+	in                          agentexec.TurnInput
 	process                     string
 	turn                        uint64
 	joined, ended, held, queued bool
@@ -101,18 +85,18 @@ type TurnReport struct {
 
 // HeldInput reports that the node writes in into session now, after holding it behind a turn (and a compaction): the
 // next turn start there is its own.
-func HeldInput(session string, in TurnInput) TurnReport {
+func HeldInput(session string, in agentexec.TurnInput) TurnReport {
 	return TurnReport{session: session, in: in, held: true}
 }
 
 // QueuedInput reports that the runtime of session took in as queued behind its running turn (session.send answered
 // queued): a message sent after it runs after it.
-func QueuedInput(session string, in TurnInput) TurnReport {
+func QueuedInput(session string, in agentexec.TurnInput) TurnReport {
 	return TurnReport{session: session, in: in, queued: true}
 }
 
 // QueuedAnswer tells the manager on peer of QueuedInput when a runtime answered the send of in into session queued.
-func QueuedAnswer(peer *rpc.Peer, session string, in TurnInput, queued bool, err error) {
+func QueuedAnswer(peer *rpc.Peer, session string, in agentexec.TurnInput, queued bool, err error) {
 	if err == nil && queued {
 		QueuedInput(session, in).Send(peer)
 	}
@@ -131,7 +115,7 @@ func (r TurnReport) MarshalJSON() ([]byte, error) {
 		Ended       bool   `json:"ended,omitempty"`
 		Held        bool   `json:"held,omitempty"`
 		Queued      bool   `json:"queued,omitempty"`
-	}{r.session, r.in.clientMsgID, string(r.in.onceID), r.process, r.turn, r.joined, r.ended, r.held, r.queued})
+	}{r.session, string(r.in.ClientMsgID), string(r.in.OnceID), r.process, r.turn, r.joined, r.ended, r.held, r.queued})
 }
 
 // Send tells the manager on peer of r (nil: the node has no manager to tell).
@@ -142,9 +126,9 @@ func (r TurnReport) Send(peer *rpc.Peer) {
 }
 
 // WithInput puts in's names back on ctx, for a message sent again as the one it was: withClientMsgID is the node's own.
-func WithInput(ctx context.Context, in TurnInput, withClientMsgID func(context.Context, string) context.Context) context.Context {
-	if in.clientMsgID != "" {
-		ctx = withClientMsgID(ctx, in.clientMsgID)
+func WithInput(ctx context.Context, in agentexec.TurnInput, withClientMsgID func(context.Context, string) context.Context) context.Context {
+	if in.ClientMsgID != "" {
+		ctx = withClientMsgID(ctx, string(in.ClientMsgID))
 	}
-	return WithOnceID(ctx, in.onceID)
+	return WithOnceID(ctx, in.OnceID)
 }

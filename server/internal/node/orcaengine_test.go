@@ -233,3 +233,11 @@ func TestDoctorOrcaLine(t *testing.T) {
 		}
 	}
 }
+
+// withOrcaInstalled makes Orca installed (found, at version, "" for none) for one test, or not (TestMain's default).
+func withOrcaInstalled(t *testing.T, found bool, version string) {
+	t.Helper()
+	old := orcaInstalled
+	orcaInstalled = func() (bool, string) { return found, version }
+	t.Cleanup(func() { orcaInstalled = old })
+}

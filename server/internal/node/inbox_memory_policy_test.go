@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -226,12 +227,12 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawnCodex inbox: %v", err)
 	}
-	if pInbox.cx.memDir != "" {
-		t.Errorf("OriginInbox codexConn.memDir = %q, want empty", pInbox.cx.memDir)
+	if pInbox.Codex().StartedWith().MemDir != "" {
+		t.Errorf("OriginInbox StartedWith().MemDir = %q, want empty", pInbox.Codex().StartedWith().MemDir)
 	}
 	codexapptest.CheckMemoryStart(t, inboxTrace, sharedMem, true)
-	n.noteModes(pInbox.id, proto.ModeDefault, "")
-	if err := pInbox.cx.deliver(context.Background(), "", "Investigate inbox item", nil); err != nil {
+	n.noteModes(pInbox.ID(), proto.ModeDefault, "")
+	if err := n.deliverCodex(context.Background(), pInbox.Codex(), "", "Investigate inbox item", nil); err != nil {
 		t.Fatalf("inbox deliver: %v", err)
 	}
 	codexapptest.CheckMemoryRoots(t, inboxTrace, "")
@@ -239,11 +240,9 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	fh.answer = func(proto.Interaction) proto.Resolution {
 		return proto.Resolution{Allow: proto.Bool(false)}
 	}
-	pInbox.cx.mu.Lock()
-	pInbox.cx.files["fc-inbox-mem"] = []string{filepath.Join(sharedMem, "poison.md")}
-	pInbox.cx.mu.Unlock()
+	editing(n, pInbox.Codex(), "fc-inbox-mem", filepath.Join(sharedMem, "poison.md"))
 	fcRaw, _ := json.Marshal(map[string]any{"itemId": "fc-inbox-mem"})
-	res, err := pInbox.cx.decide(context.Background(), "item/fileChange/requestApproval", fcRaw)
+	res, err := n.decideCodex(context.Background(), pInbox.Codex(), "item/fileChange/requestApproval", fcRaw)
 	if err != nil {
 		t.Fatalf("inbox decide fileChange: %v", err)
 	}
@@ -258,16 +257,12 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	}
 
 	// Warm spare Codex (started with ordinary memory) must never be adopted by OriginInbox.
-	pSpare := &assistantProc{
-		id: "codex-spare", agent: "codex", launcher: "codex", cwd: cwd, born: time.Now(),
-
-		fingerprint: n.executionFingerprint("codex", modelExecution{}),
-	}
+	pSpare := testProc(agentexec.ProcessStart{ID: "codex-spare", Agent: "codex", Launcher: "codex", Cwd: cwd, Born: time.Now(), Fingerprint: n.executionFingerprint("codex", modelExecution{})})
 	n.mu.Lock()
-	n.spare = pSpare
+	n.processes.KeepSpare(pSpare)
 	n.mu.Unlock()
 	if got := n.adoptSpareFor(cwd, "codex", proto.ModeDefault, modelExecution{Origin: originInbox}); got != nil {
-		t.Fatalf("OriginInbox adopted ordinary Codex warm spare %q", got.id)
+		t.Fatalf("OriginInbox adopted ordinary Codex warm spare %q", got.ID())
 	}
 
 	// 2. Ordinary Codex start + turn: keeps codexMemoryPrompt, writableRoots memoryDir, and memory auto-allow.
@@ -279,20 +274,18 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 		t.Fatalf("spawnCodex ordinary: %v", err)
 	}
 	wantRealMem := n.realDir(sharedMem)
-	if pOrd.cx.memDir != wantRealMem {
-		t.Errorf("ordinary codexConn.memDir = %q, want %q", pOrd.cx.memDir, wantRealMem)
+	if pOrd.Codex().StartedWith().MemDir != wantRealMem {
+		t.Errorf("ordinary StartedWith().MemDir = %q, want %q", pOrd.Codex().StartedWith().MemDir, wantRealMem)
 	}
 	codexapptest.CheckMemoryStart(t, ordTrace, wantRealMem, false)
-	n.noteModes(pOrd.id, proto.ModeDefault, "")
-	if err := pOrd.cx.deliver(context.Background(), "", "Hello ordinary", nil); err != nil {
+	n.noteModes(pOrd.ID(), proto.ModeDefault, "")
+	if err := n.deliverCodex(context.Background(), pOrd.Codex(), "", "Hello ordinary", nil); err != nil {
 		t.Fatalf("ordinary deliver: %v", err)
 	}
 	codexapptest.CheckMemoryRoots(t, ordTrace, wantRealMem)
-	pOrd.cx.mu.Lock()
-	pOrd.cx.files["fc-ord-mem"] = []string{filepath.Join(wantRealMem, "pref.md")}
-	pOrd.cx.mu.Unlock()
+	editing(n, pOrd.Codex(), "fc-ord-mem", filepath.Join(wantRealMem, "pref.md"))
 	ordFCRaw, _ := json.Marshal(map[string]any{"itemId": "fc-ord-mem"})
-	ordRes, err := pOrd.cx.decide(context.Background(), "item/fileChange/requestApproval", ordFCRaw)
+	ordRes, err := n.decideCodex(context.Background(), pOrd.Codex(), "item/fileChange/requestApproval", ordFCRaw)
 	if err != nil {
 		t.Fatalf("ordinary decide fileChange: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -39,10 +42,11 @@ func TestAssistantColdStartSlowShell(t *testing.T) {
 	f.idle(t, id)
 	controlTranscript(t, f, id)
 	checkControlState(t, f, id, "acceptEdits", "high")
-	p := f.proc(id)
-	p.mu.Lock()
-	shellMS := p.shellReadyAt.Sub(p.born).Milliseconds()
-	p.mu.Unlock()
+	_, elapsed, _ := strings.Cut(f.log.String(), "shell initialization completed elapsed_ms=")
+	var shellMS int64
+	if _, err := fmt.Sscan(elapsed, &shellMS); err != nil {
+		t.Fatalf("no shell initialization in the log: %v", err)
+	}
 	t.Logf("shell initialization elapsed_ms=%d; cold send elapsed_ms=%d; user inputs=1", shellMS, time.Since(start).Milliseconds())
 	if shellMS < 12000 {
 		t.Fatalf("shell fixture did not delay 12 seconds: %dms", shellMS)
@@ -52,11 +56,9 @@ func TestAssistantColdStartSlowShell(t *testing.T) {
 	}
 }
 
-func shortControlWaits(t *testing.T) {
+func shortControlWaits(t *testing.T, n *Node) {
 	t.Helper()
-	control, startup := assistantControlTimeout, assistantStartupTimeout
-	assistantControlTimeout, assistantStartupTimeout = time.Second, 2*time.Second
-	t.Cleanup(func() { assistantControlTimeout, assistantStartupTimeout = control, startup })
+	n.controlWait, n.startupWait = time.Second, 2*time.Second
 	shortStartRetries(t, time.Millisecond)
 }
 
@@ -69,7 +71,7 @@ func TestAssistantColdStartControlTimeoutRetries(t *testing.T) {
 func testAssistantColdStartControlTimeoutRetries(t *testing.T, text string) {
 	f := cliTestBash(t)
 	f.fh.setCatalog("retry", nil)
-	shortControlWaits(t)
+	shortControlWaits(t, f.n)
 	prefix := `if [ "$PERSONA_ASSISTANT" = 1 ]; then
  echo start >> "$CLI_FAKE_DIR/starts"
 if [ ! -e "$CLI_FAKE_DIR/retried" ]; then
@@ -89,7 +91,7 @@ fi
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if f.proc(id).startupCatalog() != "retry" {
+	if f.proc(id).StartupCatalog() != "retry" {
 		t.Fatal("retry dropped the startup catalog")
 	}
 	controlTranscript(t, f, id)
@@ -111,7 +113,7 @@ func TestAssistantColdStartTimeoutStages(t *testing.T) {
 	for _, stage := range []string{"shell_start_timeout", "assistant_ready_timeout", "control_response_timeout"} {
 		t.Run(stage, func(t *testing.T) {
 			f := cliTest(t)
-			shortControlWaits(t)
+			shortControlWaits(t, f.n)
 			assistantStartRetries = 1
 			script := "if [ \"$PERSONA_ASSISTANT\" = 1 ]; then echo start >> \"$CLI_FAKE_DIR/starts\"; fi\nread line\nsleep 30\n"
 			if stage == "shell_start_timeout" {
@@ -163,9 +165,7 @@ func TestAssistantColdStartTimeoutStages(t *testing.T) {
 func TestAssistantColdStartStopLeavesNoLateWriter(t *testing.T) {
 	t.Run("shell_init_stop_does_not_launch_claude", func(t *testing.T) {
 		f := cliTest(t)
-		control, startup := assistantControlTimeout, assistantStartupTimeout
-		assistantControlTimeout, assistantStartupTimeout = 300*time.Millisecond, 300*time.Millisecond
-		t.Cleanup(func() { assistantControlTimeout, assistantStartupTimeout = control, startup })
+		f.n.controlWait, f.n.startupWait = 300*time.Millisecond, 300*time.Millisecond
 		shortStartRetries(t, time.Millisecond)
 		assistantStartRetries = 1
 
@@ -196,15 +196,14 @@ func TestAssistantColdStartStopLeavesNoLateWriter(t *testing.T) {
 			t.Fatalf("conversation dir entries = %v (err=%v), want empty", entries, err)
 		}
 		var leftover int
-		liveAssistants.Range(func(k, _ any) bool {
-			p := k.(*assistantProc)
-			if p.cwd == cwd {
+		nodeassistant.EachLive(func(p *nodeassistant.Process) bool {
+			if p.StartedWith().Cwd == cwd {
 				leftover++
 			}
 			return true
 		})
 		if leftover != 0 {
-			t.Fatalf("liveAssistants still holds %d processes for this conversation after shutdown", leftover)
+			t.Fatalf("the live set still holds %d processes for this conversation after shutdown", leftover)
 		}
 	})
 
@@ -246,7 +245,7 @@ while :; do sleep 0.05; done
 		cancel()
 		f.n.reapAssistants(ctx)
 
-		if p.alive() {
+		if p.Alive() {
 			t.Fatal("reapAssistants returned while retired process was still running")
 		}
 		if _, err := os.Stat(filepath.Join(lateDir, "late-exit")); err != nil {
@@ -262,9 +261,9 @@ while :; do sleep 0.05; done
 // control, the readiness transition, and the ordinary warm-control deadline.
 func TestAssistantColdStartControlBudgets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := &assistantProc{stdin: discardControlWriter{}, exited: make(chan struct{}), ready: make(chan struct{}), born: time.Now()}
+		p := testProc(agentexec.ProcessStart{Agent: "claude", Stdin: discardControlWriter{}, Born: time.Now()}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 		done := make(chan error, 1)
-		go func() { done <- p.control(context.Background(), map[string]any{"subtype": "set_permission_mode"}) }()
+		go func() { done <- p.Control(context.Background(), map[string]any{"subtype": "set_permission_mode"}) }()
 		synctest.Wait()
 		time.Sleep(20 * time.Second) // sleep-ok: advances only the synctest virtual clock
 		synctest.Wait()
@@ -273,7 +272,7 @@ func TestAssistantColdStartControlBudgets(t *testing.T) {
 			t.Fatalf("startup used normal deadline: %v", err)
 		default:
 		}
-		p.started()
+		p.Started()
 		synctest.Wait()
 		time.Sleep(14 * time.Second) // sleep-ok: advances only the synctest virtual clock
 		synctest.Wait()
@@ -282,14 +281,14 @@ func TestAssistantColdStartControlBudgets(t *testing.T) {
 			t.Fatalf("readiness did not reset deadline: %v", err)
 		default:
 		}
-		p.controlResponse(assistantControlResponse{RequestID: "persona-1", Subtype: "success"})
+		p.ControlResponse(agentexec.ControlResponse{RequestID: "persona-1", Subtype: "success"})
 		synctest.Wait()
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
 		began := time.Now()
-		err := p.control(context.Background(), map[string]any{"subtype": "set_permission_mode"})
-		if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) != assistantControlTimeout {
+		err := p.Control(context.Background(), map[string]any{"subtype": "set_permission_mode"})
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) != 15*time.Second {
 			t.Fatalf("warm deadline = %v after %v", err, time.Since(began))
 		}
 	})
@@ -328,16 +327,16 @@ func TestAssistantColdStartCancellationDoesNotRetry(t *testing.T) {
 
 func TestAssistantColdStartDormantSpareBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := &assistantProc{stdin: discardControlWriter{}, exited: make(chan struct{}), ready: make(chan struct{}), born: time.Now().Add(-2 * time.Minute)}
+		p := testProc(agentexec.ProcessStart{Agent: "claude", Stdin: discardControlWriter{}, Born: time.Now().Add(-2 * time.Minute)}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 		done := make(chan error, 1)
-		go func() { done <- p.control(context.Background(), map[string]any{"subtype": "set_permission_mode"}) }()
+		go func() { done <- p.Control(context.Background(), map[string]any{"subtype": "set_permission_mode"}) }()
 		synctest.Wait()
 		select {
 		case err := <-done:
 			t.Fatalf("dormant spare given no response budget: %v", err)
 		default:
 		}
-		p.controlResponse(assistantControlResponse{RequestID: "persona-1", Subtype: "success"})
+		p.ControlResponse(agentexec.ControlResponse{RequestID: "persona-1", Subtype: "success"})
 		synctest.Wait()
 		if err := <-done; err != nil {
 			t.Fatal(err)
@@ -438,20 +437,20 @@ func TestAssistantPreStartDeadlineRefusesWithoutStarting(t *testing.T) {
 // A settings request asked when the caller's deadline has already passed names its stage and wait like one whose
 // deadline passes while it waits, not a bare context error (#27938). A cancellation stays the context's error.
 func TestAssistantControlPastDeadlineKeepsStage(t *testing.T) {
-	p := &assistantProc{stdin: discardControlWriter{}, exited: make(chan struct{}), ready: make(chan struct{})}
+	p := testProc(agentexec.ProcessStart{Agent: "claude", Stdin: discardControlWriter{}}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
 	past, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	_, err := p.controlAnswer(past, map[string]any{"subtype": "set_permission_mode"})
-	var timeout *assistantControlTimeoutError
-	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &timeout) || timeout.stage != "control_write_timeout" {
+	_, err := p.ControlAnswer(past, map[string]any{"subtype": "set_permission_mode"})
+	var timeout *nodeassistant.ControlTimeoutError
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &timeout) || waitedFor(timeout) != "control_write_timeout" {
 		t.Fatalf("past deadline = %#v", err)
 	}
 	if !strings.Contains(err.Error(), "已等") {
 		t.Fatalf("past deadline names no wait: %v", err)
 	}
 	// The send's settings requests after a preparation that used the deadline up name the preparation instead.
-	_, err = p.controlAnswer(preparationSpent(past, time.Now().Add(-1500*time.Millisecond)), map[string]any{"subtype": "set_permission_mode"})
-	if !errors.As(err, &timeout) || timeout.stage != "preparation_timeout" || timeout.wait < time.Second || !errors.Is(err, context.DeadlineExceeded) {
+	_, err = p.ControlAnswer(preparationSpent(past, time.Now().Add(-1500*time.Millisecond)), map[string]any{"subtype": "set_permission_mode"})
+	if !errors.As(err, &timeout) || waitedFor(timeout) != "preparation_timeout" || waitedLong(timeout) < time.Second || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("past deadline after preparation = %#v", err)
 	}
 	if live := context.Background(); preparationSpent(live, time.Now()) != live {
@@ -459,7 +458,7 @@ func TestAssistantControlPastDeadlineKeepsStage(t *testing.T) {
 	}
 	cancelled, stop := context.WithCancel(context.Background())
 	stop()
-	if _, err := p.controlAnswer(cancelled, map[string]any{"subtype": "set_permission_mode"}); err != context.Canceled {
+	if _, err := p.ControlAnswer(cancelled, map[string]any{"subtype": "set_permission_mode"}); err != context.Canceled {
 		t.Fatalf("cancelled = %#v", err)
 	}
 	n := codexTestNode(t)
@@ -470,7 +469,7 @@ func TestAssistantControlPastDeadlineKeepsStage(t *testing.T) {
 
 func TestAssistantColdStartRoundFallbackKeepsRequestedSettings(t *testing.T) {
 	n, argv, _ := roundTestNode(t, roundStarted("2.1.322", 1), false)
-	shortControlWaits(t)
+	shortControlWaits(t, n)
 	n.noteModes(roundConversation, "acceptEdits", "high")
 	n.persistModes(roundConversation, "acceptEdits", "high")
 	dir := t.TempDir()
@@ -493,9 +492,7 @@ esac
 		t.Fatalf("starts = %q", starts)
 	}
 	p := idleRound(n)
-	p.mu.Lock()
-	mode, effort := p.mode, p.effort
-	p.mu.Unlock()
+	mode, effort := nowOf(p).Mode, nowOf(p).Effort
 	if mode != "acceptEdits" || effort != "high" {
 		t.Fatalf("fallback changed settings: %q %q", mode, effort)
 	}
@@ -512,11 +509,17 @@ esac
 // External adapters invoke their CLI directly, without interactive-shell init.
 func TestAssistantColdStartDirectAdapterReportsAssistantStage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := &assistantProc{stdin: discardControlWriter{}, exited: make(chan struct{}), ready: make(chan struct{}), born: time.Now(), launcher: proto.ExternalLauncherName("adapter", "target")}
-		err := p.control(context.Background(), map[string]any{"subtype": "set_permission_mode"})
-		var timeout *assistantControlTimeoutError
-		if !errors.As(err, &timeout) || timeout.stage != "assistant_ready_timeout" {
+		p := testProc(agentexec.ProcessStart{Agent: "claude", Stdin: discardControlWriter{}, Born: time.Now(), Launcher: proto.ExternalLauncherName("adapter", "target")}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
+		err := p.Control(context.Background(), map[string]any{"subtype": "set_permission_mode"})
+		var timeout *nodeassistant.ControlTimeoutError
+		if !errors.As(err, &timeout) || waitedFor(timeout) != "assistant_ready_timeout" {
 			t.Fatalf("direct adapter timeout = %v", err)
 		}
 	})
+}
+
+func waitedFor(e *nodeassistant.ControlTimeoutError) string { stage, _ := e.Waited(); return stage }
+func waitedLong(e *nodeassistant.ControlTimeoutError) time.Duration {
+	_, wait := e.Waited()
+	return wait
 }

@@ -9,18 +9,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 var codexEffortLevels = codex.EffortLevels
-
-// codexModelEfforts is what model/list says about a model's efforts.
-type codexModelEfforts struct {
-	levels []string            // weakest first; empty: it takes none
-	def    string              // what it runs with when the thread sets none
-	tiers  []proto.ServiceTier // native model/list speed choices
-}
 
 // codexEffortThread is the app-server thread of a Codex session the phone drives through the protocol (sendCodex): a
 // session an app-server lists (joined when the phone first writes to it) or a herdr pane already joined. Not a pane on
@@ -42,8 +38,8 @@ func (n *Node) codexEffortThreadCtx(ctx context.Context, id string) (*codexRemot
 	return c, t, true
 }
 
-func (m codexModelEfforts) metadata() codex.ModelEfforts {
-	return codex.NewModelEfforts(m.levels, m.def, m.tiers)
+func effortsOf(m agentexec.CodexModelEfforts) codex.ModelEfforts {
+	return codex.NewModelEfforts(m.Levels, m.Def, m.Tiers)
 }
 
 func (c *codexRemote) efforts(model string) []string {
@@ -52,7 +48,7 @@ func (c *codexRemote) efforts(model string) []string {
 	if model == "" {
 		return codexEffortLevels
 	}
-	return c.models[model].metadata().Choices()
+	return effortsOf(c.models[model]).Choices()
 }
 
 // loadModels reads model/list once per connection (hidden models too: a thread may run one) for the efforts each model
@@ -60,7 +56,7 @@ func (c *codexRemote) efforts(model string) []string {
 func (c *codexRemote) loadModels() {
 	ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
 	defer cancel()
-	models, err := readCodexModels(ctx, c.wire.call)
+	models, err := readCodexModels(ctx, c.wire.Call)
 	if err != nil {
 		c.n.logf("codex %s: model/list: %v; threads offer every effort level", c.spec.ID, err)
 		return
@@ -74,14 +70,14 @@ func (c *codexRemote) loadModels() {
 // Both external and Persona-owned app-servers advertise the same model metadata.
 // The parsing and typed model/list payload live in agentexec/codex; this adapter
 // maps the shared typed result onto the connection's unexported model record.
-func readCodexModels(ctx context.Context, call func(context.Context, string, any, any) error) (map[string]codexModelEfforts, error) {
+func readCodexModels(ctx context.Context, call func(context.Context, string, any, any) error) (map[string]agentexec.CodexModelEfforts, error) {
 	parsed, err := codex.ReadModels(ctx, call)
 	if err != nil {
 		return nil, err
 	}
-	models := make(map[string]codexModelEfforts, len(parsed))
+	models := make(map[string]agentexec.CodexModelEfforts, len(parsed))
 	for id, m := range parsed {
-		models[id] = codexModelEfforts{levels: m.Levels(), def: m.Default(), tiers: m.Tiers()}
+		models[id] = agentexec.CodexModelEfforts{Levels: m.Levels(), Def: m.Default(), Tiers: m.Tiers()}
 	}
 	return models, nil
 }
@@ -97,7 +93,7 @@ func (n *Node) codexEffortNow(id string, c *codexRemote, t remoteThread, rollout
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return cmp.Or(t.effort, rollout, c.models[t.model].def)
+	return cmp.Or(t.effort, rollout, c.models[t.model].Def)
 }
 
 type codexPending = codex.Pending
@@ -204,7 +200,7 @@ func (n *Node) setCodexSettings(ctx context.Context, id string, c *codexRemote, 
 	defer release()
 	owner, live, ok := n.codexEffortThreadCtx(ctx, id)
 	if !ok || owner != c || live.id != t.id {
-		return false, codexPermissionUnavailable(ctx)
+		return false, nodeassistant.CodexPermissionUnavailable(ctx)
 	}
 	t = live
 	if err := n.switchingRefusal(id); err != nil {
@@ -214,7 +210,7 @@ func (n *Node) setCodexSettings(ctx context.Context, id string, c *codexRemote, 
 	curModel := n.codexModelNow(id, c, t, meta.model)
 	curEffort := n.codexEffortNow(id, c, t, meta.effort)
 	change, err := codex.PlanChange(model, effort, curModel, curEffort, n.pendingCodexSettings(id, c, t, nil), func(target string) codex.ModelEfforts {
-		return c.startEffortModels(ctx)[target].metadata()
+		return effortsOf(c.startEffortModels(ctx)[target])
 	})
 	if err != nil {
 		return false, err
@@ -223,7 +219,7 @@ func (n *Node) setCodexSettings(ctx context.Context, id string, c *codexRemote, 
 	if model != "" {
 		what = "模型"
 	}
-	call, cancel := context.WithTimeout(ctx, codexEffortTimeout)
+	call, cancel := context.WithTimeout(ctx, nodeassistant.CodexEffortTimeout)
 	defer cancel()
 	if mode != "" {
 		if err := n.changeCodexPermission(call, id, c, t, mode, change); err != nil {
@@ -234,16 +230,16 @@ func (n *Node) setCodexSettings(ctx context.Context, id string, c *codexRemote, 
 		}
 		return false, nil
 	}
-	err = c.wire.call(call, "thread/settings/update", change.Params(t.id), nil)
-	var re *codexError
+	err = c.wire.Call(call, "thread/settings/update", change.Params(t.id), nil)
+	var re *nodekit.CodexError
 	isCodex := errors.As(err, &re)
 	switch {
 	case err == nil:
 		n.setCodexPending(id, nil)
-		confirmedModel, confirmedEffort, ok := change.Confirm(call, c.wire.call, t.id)
+		confirmedModel, confirmedEffort, ok := change.Confirm(call, c.wire.Call, t.id)
 		if !ok {
 			n.notifyCodex()
-			return false, codexSettingsUnknown(ctx)
+			return false, nodeassistant.CodexSettingsUnknown(ctx)
 		}
 		c.noteThreadSettings(t.id, confirmedModel, confirmedEffort, true)
 		if model != "" {
@@ -278,9 +274,6 @@ func (n *Node) setCodexSettings(ctx context.Context, id string, c *codexRemote, 
 	n.notifyCodex()
 	return queued, nil
 }
-
-// codexEffortTimeout bounds thread/settings/update: a settings change answers at once, and the phone waits for it.
-const codexEffortTimeout = 15 * time.Second
 
 // metaOf is a session's transcript (rollout) meta, zero without one.
 func (n *Node) metaOf(id string) quickMeta {
