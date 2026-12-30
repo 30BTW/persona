@@ -42,18 +42,18 @@ async function resolve(mid: string, cwd: string, root: string, path: string, rev
   return { label, path: b.missing ? undefined : b.path };
 }
 
-export function CompareView({ mid, cwd, root, path, before, after, deleted }: { mid: string; cwd: string; root: string; path: string; before: Rev; after: Rev; deleted?: boolean }) {
+export function CompareView({ mid, cwd, root, path, beforePath, before, after, deleted }: { mid: string; cwd: string; root: string; path: string; beforePath?: string; before: Rev; after: Rev; deleted?: boolean }) {
   const [sides, setSides] = useState<[Side, Side] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const ac = new AbortController();
     setSides(null);
     setError("");
-    Promise.all([resolve(mid, cwd, root, path, before, ac.signal), deleted && after === "WORKTREE" ? Promise.resolve({ label: t("session-files-compareview.worktree") }) : resolve(mid, cwd, root, path, after, ac.signal)])
+    Promise.all([resolve(mid, cwd, root, beforePath || path, before, ac.signal), deleted && after === "WORKTREE" ? Promise.resolve({ label: t("session-files-compareview.worktree") }) : resolve(mid, cwd, root, path, after, ac.signal)])
       .then((s) => !ac.signal.aborted && setSides(s))
       .catch((e) => !isAbort(e) && setError(errorText(e)));
     return () => ac.abort();
-  }, [mid, cwd, root, path, before, after, deleted]);
+  }, [mid, cwd, root, path, beforePath, before, after, deleted]);
   if (error) return <Empty icon="info" title={t("session-files-compareview.versions_failed")} detail={error} />;
   if (!sides)
     return (

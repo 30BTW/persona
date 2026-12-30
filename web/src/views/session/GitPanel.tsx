@@ -366,7 +366,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
             <IconButton icon="copy" label={t("session-gitpanel.copy_diff")} onClick={() => copyText(top.diff)} />
           } />
           {compareKind(top.file.path) ? (
-            <CompareView mid={mid} cwd={cwd} root={status?.root ?? cwd} path={top.file.path} before={`${top.commit.hash}^`} after={top.commit.hash} />
+            <CompareView mid={mid} cwd={cwd} root={status?.root ?? cwd} path={top.file.path} beforePath={top.file.orig_path} before={`${top.commit.hash}^`} after={top.commit.hash} />
           ) : (
             <DiffLines diff={top.diff} truncated={top.truncated} comment={{ mid, sid, cwd, path: top.file.path, diff: { kind: "commit", sha: top.commit.hash }, at: top.at && { line: top.at.line, to: top.at.to, old: top.at.old } }} />
           )}
@@ -623,7 +623,7 @@ function DiffView({
       )}
       {compareKind(file.path) ? (
         // documents and pictures: the two versions themselves (unstaged: index → disk; staged: HEAD → index)
-        <CompareView key={staged ? "s" : "w"} mid={mid} cwd={cwd} root={root} path={file.path} before={staged ? "HEAD" : "INDEX"} after={staged ? "INDEX" : "WORKTREE"} deleted={!staged && file.worktree === "D"} />
+        <CompareView key={staged ? "s" : "w"} mid={mid} cwd={cwd} root={root} path={file.path} beforePath={staged ? file.orig_path : undefined} before={staged ? "HEAD" : "INDEX"} after={staged ? "INDEX" : "WORKTREE"} deleted={!staged && file.worktree === "D"} />
       ) : diff ? (
         <DiffLines diff={diff.diff} truncated={diff.truncated} comment={{ mid, sid, cwd, path: file.path, diff: { kind: staged ? "staged" : "unstaged" }, at: at && { line: at.line, to: at.to, old: at.old } }} />
       ) : error ? (
