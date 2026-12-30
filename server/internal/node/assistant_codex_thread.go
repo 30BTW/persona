@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -302,17 +303,12 @@ func (n *Node) checkCodexAssistantPick(ctx context.Context, id, mode, effort str
 		}
 		return nil
 	}
-	execution := p.Runs()
-	if mode != "" && (p.StartedWith().Guest || p.StartedWith().Visitor || p.Origin() == originInbox || execution.IsRouter() || (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.StartedWith().WritePolicy)) {
-		return nodeassistant.CodexPermissionUnavailable(ctx)
-	}
-	if err := p.Codex().CheckModelEffort(execution.Model, effort); err != nil {
-		return err
-	}
-	if mode == proto.ModeBypass || mode == proto.ModeDefault || mode == "" && effort != "" {
-		return p.Codex().SetAssistantPermission(ctx, mode, effort, execution.Model)
-	}
-	return nil
+	return p.PickCodex(ctx, mode, effort, func(execution modelswitch.Execution) bool { return n.codexMainBarred(ctx, execution, st, p) })
+}
+
+// codexMainBarred: the main conversation's write boundary leaves no permission mode to pick.
+func (n *Node) codexMainBarred(ctx context.Context, execution modelswitch.Execution, st sessionState, p *nodeassistant.Process) bool {
+	return (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.StartedWith().WritePolicy)
 }
 
 // deliverCodex starts an idle thread or sends a follow-up to the active thread.

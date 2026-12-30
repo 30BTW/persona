@@ -403,6 +403,48 @@ func TestConversationModesCodexOnlyTerminalLeft(t *testing.T) {
 	}
 }
 
+// A read-only conversation gets no other mode: not at once, not queued, and not from an edit queued before it became so.
+func TestConversationModesReadonly(t *testing.T) {
+	dispatched := func(st *sessionState) bool { st.DispatchReadonly = true; return true }
+	check := func(t *testing.T, n *Node, id, mode string, failed bool) {
+		t.Helper()
+		pending, _, gone := n.assistantExec().PendingModes(id)
+		if st, _ := n.state.get(id); st.AppMode != mode || gone != failed || !failed && pending != "" {
+			t.Fatalf("saved %q, want %q; pending %q failed=%t", st.AppMode, mode, pending, gone)
+		}
+	}
+	t.Run("queued before", func(t *testing.T) {
+		f, id, p := liveSwitchStart(t)
+		mode := nowOf(p).Mode
+		saved, _ := f.n.state.get(id)
+		p.HoldTurn()
+		queueConversationEdit(t, f.n, id, "acceptEdits", "")
+		f.n.state.update(id, dispatched)
+		p.ReleaseTurn()
+		f.n.settleConversationEdit(p)
+		if check(t, f.n, id, saved.AppMode, true); nowOf(p).Mode != mode || strings.Contains(f.file("stdin.jsonl"), `"mode":"acceptEdits"`) {
+			t.Fatalf("the process went from %q to %q", mode, nowOf(p).Mode)
+		}
+	})
+	t.Run("codex bypass from plan", func(t *testing.T) {
+		n, _, _, _ := codexModesFixture(t)
+		n.state.update(testThread, func(st *sessionState) bool { st.AppMode = proto.ModePlan; return true })
+		if _, _, kind, err := n.setModelAndModes(t.Context(), testThread, "", proto.ModeBypass, "", false, nil); err == nil {
+			t.Fatalf("answered %q", kind)
+		}
+		check(t, n, testThread, proto.ModePlan, false)
+	})
+	t.Run("codex at once", func(t *testing.T) {
+		n, _, _, f := codexTerminalFixture(t)
+		n.state.update(testThread, dispatched)
+		probes := len(f.sent("thread/settings/update"))
+		if err := n.setModes(t.Context(), testThread, proto.ModeBypass, ""); err == nil || len(f.sent("thread/settings/update")) != probes {
+			t.Fatalf("Codex was asked for bypass: %v", err)
+		}
+		check(t, n, testThread, proto.ModeDefault, false)
+	})
+}
+
 // conversationHolds turns on and off what else than its process holds a conversation, as codexapptest.EditWaits names it.
 func conversationHolds(n *Node) map[string]func(on bool) {
 	return map[string]func(bool){
@@ -543,7 +585,7 @@ func checkEditWaits(t rapid.TB, tb *testing.T, w codexapptest.EditWaits, steps [
 			hold(w.On(name))
 		}
 		p, end := processDoing(tb, n, w)
-		got := [3]bool{conversationRuntime{updateDeps{n: n, planHistory: n.state}, p, w.Mode}.EditBlocked(testThread), n.conversationEditBlocked(testThread, p), n.conversationEditBlocked(testThread, nil)}
+		got := [3]bool{conversationRuntime{updateDeps{n: n, planHistory: n.state}, p, w.Mode, sessionState{}}.EditBlocked(testThread), n.conversationEditBlocked(testThread, p), n.conversationEditBlocked(testThread, nil)}
 		end()
 		if want := [3]bool{w.Deferred(), w.Working(true), w.Working(false)}; got != want {
 			t.Fatalf("after %q: edit deferred, working, working without its process = %v, want %v", steps[:i], got, want)

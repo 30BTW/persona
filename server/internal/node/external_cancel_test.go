@@ -350,7 +350,7 @@ func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 		return !p.Turning()
 	})
 
-	// Hold settingsMu so syncAssistantModes blocks without touching ctx, allowing assistantSend to pass its pre-join
+	// Hold settingsMu so SyncSettings blocks without touching ctx, allowing assistantSend to pass its pre-join
 	// ctx.Err() check and block on <-modec before ctx is canceled.
 	release := p.HoldSettings()
 	ctx, cancel := context.WithCancel(t.Context())

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -260,147 +259,6 @@ func ClaudeGatewayDefaultMode(ctx context.Context, launcher, cwd, configDir stri
 		return ""
 	}
 	return proto.ModeDefault
-}
-
-// AssistantModesPort binds the node-owned assistant process and owner-node
-// effects the mode/effort application loop needs. The process handle is opaque
-// to this package; the node adapter asserts it to an assistant process. The engine
-// owns the field loop, request shapes, restart/skip decisions and failure
-// ordering; the adapter keeps locks, owner routing and node error types.
-type AssistantModesPort interface {
-	// ProcAppServer reports an app-server launcher, whose settings arrive per turn.
-	ProcAppServer(proc any) bool
-	// HoldSettings keeps other setting changes off proc across a sync, until release.
-	HoldSettings(proc any) (release func())
-	// ModesOf reads the owner node's current mode/effort projection for the proc id.
-	ModesOf(proc any) (mode, effort string)
-	// IsGuest reports whether the proc conversation is a guest session.
-	IsGuest(proc any) bool
-	// ProcMode reads the process's current mode under its mutex.
-	ProcMode(proc any) string
-	// ProcEffort reads the process's current effort under its mutex.
-	ProcEffort(proc any) string
-	// MemoryEffortAuto reports whether the owner memory records effort auto.
-	MemoryEffortAuto(proc any) bool
-	// ProcEffortResolution reads the model-effort override fields under the
-	// process mutex: UseEffort, model.Effort, proc.effort and Exec.Spec.Effort.
-	ProcEffortResolution(proc any) (useEffort bool, modelEffort, procEffort, execSpecEffort string)
-	// ProcField returns the stored previous value for field and whether setting
-	// want would require a restart (the locked needsRestart helpers).
-	ProcField(proc any, field, want string) (previous string, restart bool)
-	// ProcControl sends one settings control request and waits for acceptance.
-	ProcControl(ctx context.Context, proc any, req json.RawMessage) error
-	// RecordAssistantMode persists one accepted/restored field through the node
-	// recordAssistantMode effect (which resolves the owner node itself).
-	RecordAssistantMode(proc any, field, value string, explicit bool)
-	// GuestAgentError is the refusal for a guest trying to leave default mode.
-	GuestAgentError() error
-	// ControlTimeout extracts the node control-timeout detail from err.
-	ControlTimeout(err error) (stage string, wait time.Duration, ok bool)
-	// ShortID returns the short log form of the proc id.
-	ShortID(proc any) string
-	// ProcBornAgeMS returns elapsed milliseconds since the process was born.
-	ProcBornAgeMS(proc any) int64
-	// Logf records a diagnostic through the owner node logger.
-	Logf(format string, args ...any)
-	// MarkStopReason records the failure reason on the process under its mutex.
-	MarkStopReason(proc any, reason string)
-	// StopProc stops the unconfirmed process so a late response cannot apply.
-	StopProc(proc any)
-	// UnconfirmedError projects an unconfirmed control failure into the node's
-	// assistantControlUnconfirmed error carrying the coded refusal and cause.
-	UnconfirmedError(err error) error
-}
-
-// SyncAssistantModes applies the settings for a new or resumed process before
-// its next message. It skips app-server launchers (they receive settings with
-// each turn) and resolves the effective mode/effort from the owner projection,
-// guest policy, memory auto marker and the process model-effort override.
-func SyncAssistantModes(ctx context.Context, proc any, p AssistantModesPort) error {
-	if p.ProcAppServer(proc) {
-		return nil // App-server launchers get their settings with each turn (codexPolicy).
-	}
-	defer p.HoldSettings(proc)()
-	mode, effort := p.ModesOf(proc)
-	if p.IsGuest(proc) {
-		curMode := p.ProcMode(proc)
-		if curMode != "" && curMode != proto.ModeDefault {
-			mode = proto.ModeDefault
-		} else {
-			mode = ""
-		}
-	}
-	if p.MemoryEffortAuto(proc) {
-		// The concrete level in the transcript is what auto resolved to, not a new choice.
-		effort = EffortAuto
-	}
-	useEffort, modelEffort, procEffort, execSpecEffort := p.ProcEffortResolution(proc)
-	if useEffort {
-		effort = modelEffort
-		if effort == "" && procEffort != "" && procEffort != EffortAuto && execSpecEffort == "" {
-			// A running Claude process keeps its prior apply_flag_settings effortLevel
-			// until cleared back to auto (effortLevel: null). Folded-suffix models carry
-			// effort in WireModel (Exec.Spec.Effort != "") and skip wire control.
-			effort = EffortAuto
-		}
-	}
-	return SetAssistantModes(ctx, proc, mode, effort, false, p)
-}
-
-// SetAssistantModes commits each field only after Claude acknowledges it. A
-// refused startup setting also restores the previously recorded choice, so the
-// next message does not silently retry it. settingsMu is held by the caller for
-// the sync path; this loop pushes no list itself.
-func SetAssistantModes(ctx context.Context, proc any, mode, effort string, explicit bool, p AssistantModesPort) error {
-	if p.IsGuest(proc) && mode != "" && mode != proto.ModeDefault {
-		return p.GuestAgentError()
-	}
-	for _, field := range []string{"mode", "effort"} {
-		want := mode
-		if field == "effort" {
-			want = effort
-		}
-		previous, restart := p.ProcField(proc, field, want)
-		if want == "" || restart {
-			continue
-		}
-		var err error
-		if want != previous {
-			req := rawJSON(procControlRequest{Subtype: "set_permission_mode", Mode: want})
-			if field == "effort" {
-				var level any = want
-				if want == EffortAuto {
-					level = nil
-				}
-				req = rawJSON(procControlRequest{Subtype: "apply_flag_settings", Settings: &flagSettings{EffortLevel: level}})
-			}
-			err = p.ProcControl(ctx, proc, req)
-		}
-		if err != nil {
-			// Startup may already have recorded both requested values. Restore every field that was not
-			// accepted, including an effort request we never reached after a refused mode.
-			p.RecordAssistantMode(proc, field, previous, false)
-			if field == "mode" && effort != "" {
-				previousEffort := p.ProcEffort(proc)
-				p.RecordAssistantMode(proc, "effort", previousEffort, false)
-			}
-			var refused *rpc.Error
-			if !errors.As(err, &refused) {
-				// An unconfirmed request might still apply later. Retire this process so a late response
-				// cannot leave the conversation running with a setting the client was told had failed.
-				if stage, wait, ok := p.ControlTimeout(err); ok {
-					p.Logf("assistant %s: control_timeout stage=%s wait_ms=%d", p.ShortID(proc), stage, wait.Milliseconds())
-				}
-				p.MarkStopReason(proc, err.Error())
-				p.Logf("assistant %s: control request %s failed after startup elapsed_ms=%d: %v; stopping process from node", p.ShortID(proc), field, p.ProcBornAgeMS(proc), err)
-				p.StopProc(proc)
-				return p.UnconfirmedError(err)
-			}
-			return err
-		}
-		p.RecordAssistantMode(proc, field, want, explicit)
-	}
-	return nil
 }
 
 // StoppedState is the slice of a session's persisted state the stopped-settings
@@ -660,21 +518,13 @@ type UpdatePorts interface {
 	DialogMessage() string
 	GuestAgentError() error
 	NoteModes(id, mode, effort string)
-	PersistModes(id, mode, effort string, explicit bool)
-	PersistModesWithModelEffort(id, cwd, mode, effort string, explicit bool)
+	KeepModes(id, mode, effort string, explicit bool)
 	NotifySessions()
 	SetAutoDegraded(id string, degraded bool)
 	SetRuntimeModeAck(id string, handle any, mode string)
-	SetProcModelEffort(proc any, effort string, set bool)
-	SessionProc(id string) any
-	ProcAlive(proc any) bool
-	ProcAgent(proc any) string
-	HoldProcSettings(proc any) (release func())
-	ProcEffortRestart(proc any, effort string) bool
-	ProcNeedsRestart(proc any, mode string) bool
-	ProcTuiOnly(proc any) bool
-	StopIdleForModeRestart(id string, proc any) (stopped, replaced bool)
-	ApplyAssistantModes(ctx context.Context, proc any, mode, effort string) error
+	// EditAssistant changes the settings of a conversation this computer's own process runs, or ran last. handled is
+	// false for one a runtime runs.
+	EditAssistant(ctx context.Context, id, mode, effort string, isGuest bool) (handled bool, err error)
 	CcPluginSetSettings(ctx context.Context, id, model, effort string) (handled bool, err error)
 	CanBypassKnown(ctx context.Context, id string) (canBypass, procKnown bool)
 	Restartable(ctx context.Context, id string) error
@@ -697,8 +547,6 @@ type UpdatePorts interface {
 	SetTerminalEffort(ctx context.Context, id, pane, effort string, pending *bool, queued bool) error
 	Belongs(id string) (handle any, label string)
 	RuntimeSessionFields(id string) RuntimeSession
-	OwnerOf(id string) any
-	RuntimeSessionID(id string) bool
 	RuntimeSupportsGuest(handle any) bool
 	RuntimeSupportsInbox(handle any) bool
 	ValidateGuestRuntimePolicy(isRoom bool, kind string, tools []string, cwd string) error
@@ -788,14 +636,6 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 				}
 			}
 		}
-		if !isGuest && !p.RuntimeAssistant(id) && p.ConversationAgent(id) == "codex" {
-			if proc := p.SessionProc(id); proc != nil && p.ProcAgent(proc) == "codex" {
-				defer p.HoldProcSettings(proc)()
-			}
-			if _, _, err := p.TryCodexEffort(ctx, id, mode, effort); err != nil {
-				return err
-			}
-		}
 		isInbox := p.AssistantOrigin(id) == "inbox" && !isGuest
 		if isInbox && mode == "plan" && p.ConversationAgent(id) == "traex" {
 			return p.Refuse("modes_unsupported", "TRAE CLI Inbox does not support plan mode", rawJSON(refusalData{Delivered: "none"}))
@@ -803,42 +643,8 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 		if isInbox && (mode == "plan" || mode == "auto") && (p.RuntimeAssistant(id) || p.ConversationAgent(id) == "agy") {
 			return fmt.Errorf("Antigravity Inbox does not support %s mode", mode)
 		}
-		proc := p.SessionProc(id)
-		if proc != nil && p.ProcAlive(proc) && p.ProcAgent(proc) == "claude" {
-			defer p.HoldProcSettings(proc)()
-			effortRestart := p.ProcEffortRestart(proc, effort) // an interactive process's effort (assistant_tui.go)
-			prevMode := ""
-			if mode == proto.ModePlan {
-				prevMode, _ = p.ModesOf(id)
-			}
-			if effortRestart && !p.ProcNeedsRestart(proc, mode) {
-				p.PreservePlanThen(id, prevMode, mode)
-				p.NoteModes(id, mode, effort)
-				p.PersistModesWithModelEffort(id, "", mode, effort, true)
-				p.StopIdleForModeRestart(id, proc)
-				p.NotifySessions()
-				markChanged()
-				return nil // an active one restarts with it at the next idle message
-			}
-			if p.ProcNeedsRestart(proc, mode) {
-				// bypassPermissions requires a new process, as does any mode for interactive Claude Code. Record the
-				// choice while holding the same lock as ordinary changes, so an older ACK cannot overwrite it.
-				p.PreservePlanThen(id, prevMode, mode)
-				p.NoteModes(id, mode, "")
-				p.PersistModes(id, mode, "", true)
-				tui := p.ProcTuiOnly(proc)
-				stopped, replaced := p.StopIdleForModeRestart(id, proc)
-				if stopped || replaced || tui {
-					p.NoteModes(id, "", effort)
-					p.PersistModesWithModelEffort(id, "", "", effort, false)
-					p.NotifySessions()
-					markChanged()
-					return nil // an active or replaced process restarts with it at the next idle message
-				}
-				mode = "" // Keep the active turn; the next idle message restarts it in bypass mode.
-			}
-			p.PreservePlanThen(id, prevMode, mode)
-			if err := p.ApplyAssistantModes(ctx, proc, mode, effort); err != nil {
+		if handled, err := p.EditAssistant(ctx, id, mode, effort, isGuest); handled {
+			if err != nil {
 				return err
 			}
 			markChanged()
@@ -850,140 +656,134 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 			prevMode, _ = p.ModesOf(id)
 		}
 		autoDegraded := false
-		if p.RuntimeAssistant(id) || (isGuest && (p.RuntimeSessionID(id) || p.OwnerOf(id) != nil)) {
-			h, label := p.Belongs(id)
-			if (isInbox || isGuest) && h == nil {
-				st := p.RuntimeSessionFields(id)
-				if label == "" {
-					label = st.Launcher()
-				}
-				return p.RuntimeAwayError(ctx, label)
+		h, label := p.Belongs(id)
+		if (isInbox || isGuest) && h == nil {
+			st := p.RuntimeSessionFields(id)
+			if label == "" {
+				label = st.Launcher()
 			}
-			if !isGuest && mode != "" && p.IsDispatchReadonly(id) {
-				return ReadonlyModesRefused(ctx, p)
+			return p.RuntimeAwayError(ctx, label)
+		}
+		if !isGuest && mode != "" && p.IsDispatchReadonly(id) {
+			return ReadonlyModesRefused(ctx, p)
+		}
+		if h != nil {
+			if isGuest && !p.RuntimeSupportsGuest(h) {
+				return p.GuestAgentError()
 			}
-			if h != nil {
-				if isGuest && !p.RuntimeSupportsGuest(h) {
-					return p.GuestAgentError()
+			if isInbox && !p.RuntimeSupportsInbox(h) {
+				return p.RefuseI18n(ctx, "launcher_incompatible", "rpc-errors.inbox_launcher_unsupported",
+					rawJSON(refusalData{Retryable: boolPtr(false), Reason: "inbox_launcher_unsupported"}))
+			}
+			st := p.RuntimeSessionFields(id)
+			if isGuest {
+				if err := p.ValidateGuestRuntimePolicy(isRoom, guestKind, guestTools, guestCwd); err != nil {
+					return err
 				}
-				if isInbox && !p.RuntimeSupportsInbox(h) {
-					return p.RefuseI18n(ctx, "launcher_incompatible", "rpc-errors.inbox_launcher_unsupported",
-						rawJSON(refusalData{Retryable: boolPtr(false), Reason: "inbox_launcher_unsupported"}))
-				}
-				st := p.RuntimeSessionFields(id)
-				if isGuest {
-					if err := p.ValidateGuestRuntimePolicy(isRoom, guestKind, guestTools, guestCwd); err != nil {
-						return err
-					}
-					guestKind = p.GuestRuntimeKind(guestKind)
-				}
-				cwd := guestCwd
-				if !isGuest {
-					cwd = p.RuntimeAssistantCwd(id)
-				}
-				sendMode := mode
-				if isGuest {
-					sendMode = "default"
-				}
-				params := map[string]json.RawMessage{
-					"session_id": rawJSON(id), "permission_mode": rawJSON(sendMode),
-					"effort": rawJSON(effort), "assistant": rawJSON(true),
-				}
-				if isGuest {
-					if env := p.GuestEnv(h); env != nil {
-						params["env"] = rawJSON(env)
-					}
-				} else if env := p.AssistantEnv(h, cwd, id); env != nil {
+				guestKind = p.GuestRuntimeKind(guestKind)
+			}
+			cwd := guestCwd
+			if !isGuest {
+				cwd = p.RuntimeAssistantCwd(id)
+			}
+			sendMode := mode
+			if isGuest {
+				sendMode = "default"
+			}
+			params := map[string]json.RawMessage{
+				"session_id": rawJSON(id), "permission_mode": rawJSON(sendMode),
+				"effort": rawJSON(effort), "assistant": rawJSON(true),
+			}
+			if isGuest {
+				if env := p.GuestEnv(h); env != nil {
 					params["env"] = rawJSON(env)
 				}
-				augmented, err := p.ApplyAgySessionParams(ctx, h, id, st.Launcher(), rawJSON(params))
-				if err != nil {
-					return err
-				}
-				var enriched map[string]json.RawMessage
-				_ = json.Unmarshal(augmented, &enriched)
-				maps.Copy(params, enriched)
-				if isInbox {
-					modeToken := p.RandHex(16)
-					pendingOrigin := p.BeginOrigin(h, modeToken, "inbox", st.Launcher(), cwd, id)
-					defer p.AbortOrigin(pendingOrigin)
-					params["origin"] = rawJSON("inbox")
-					params["origin_token"] = rawJSON(modeToken)
-					params["inbox_policy"] = rawJSON(p.InboxRuntimePolicy(cwd))
-				}
-				var pendingGuest any
-				if isGuest {
-					modeGuestToken := p.RandHex(16)
-					pendingGuest = p.BeginGuest(h, modeGuestToken, guestKind, guestTools, st.Launcher(), cwd, st.GuestRoom(), id)
-					defer p.AbortGuest(pendingGuest)
-					params["guest_policy"] = rawJSON(p.GuestPolicy(guestKind, slices.Clone(guestTools), cwd))
-					params["guest_token"] = rawJSON(modeGuestToken)
-				}
-				if mode != "" {
-					p.SetRuntimeModeAck(id, h, "") // a switch in flight confirms nothing until the runtime answers (#25843)
-				}
-				permMode, enforcedMode, err := p.CallSessionModes(ctx, h, rawJSON(params))
-				if err != nil && !isInbox && !isGuest && mode == "auto" && p.RuntimeAgent(h) == "agy" && p.IsAgyAutoUnavailable(err) {
-					params["permission_mode"] = rawJSON("bypassPermissions")
-					var retryErr error
-					permMode, enforcedMode, retryErr = p.CallSessionModes(ctx, h, rawJSON(params))
-					err = retryErr
-					if err == nil && permMode == "" {
-						permMode = "bypassPermissions"
-					}
-				}
-				if isGuest && err != nil {
-					if attestedID, ok := p.AbortGuestIfUnattested(pendingGuest); ok && attestedID != "" {
-						p.CloseUnattested(ctx, h, attestedID)
-					}
-					return err
-				}
-				if isInbox && err != nil {
-					return err
-				}
-				if err != nil {
-					var rpcErr *rpc.Error
-					if errors.As(err, &rpcErr) && (rpcErr.Code == "readonly_unsupported" || rpcErr.Code == proto.CodeModesUnsupported) {
-						return err
-					}
-				}
-				if err == nil && isGuest && guestModeEscalation(permMode) {
-					rows.RevokeGuest(id, guestKind, "")
-					p.CloseUnattested(ctx, h, id)
-					return errors.New("guest runtime session escalated permission mode")
-				}
-				if !isGuest && p.IsDispatchReadonly(id) {
-					// An unchanged reply confirms the lock. Never cache it as a new mode.
-					p.ClearPendingPlan(h, id)
-					p.SetRuntimeModeAck(id, h, "")
-					if !ReadonlyModesReplyAllowed(requestedMode, permMode, enforcedMode) {
-						return ReadonlyModesRefused(ctx, p)
-					}
-					mode = ""
-				} else if err == nil {
-					mode, autoDegraded = reconcileRuntimeMode(permMode, requestedMode, mode, isInbox, isGuest)
-				}
-				if err == nil && mode != "" {
-					p.ClearPendingPlan(h, id)
-					if !isGuest {
-						p.SetRuntimeModeAck(id, h, mode) // what the runtime answered it applies (#25843)
-					}
+			} else if env := p.AssistantEnv(h, cwd, id); env != nil {
+				params["env"] = rawJSON(env)
+			}
+			augmented, err := p.ApplyAgySessionParams(ctx, h, id, st.Launcher(), rawJSON(params))
+			if err != nil {
+				return err
+			}
+			var enriched map[string]json.RawMessage
+			_ = json.Unmarshal(augmented, &enriched)
+			maps.Copy(params, enriched)
+			if isInbox {
+				modeToken := p.RandHex(16)
+				pendingOrigin := p.BeginOrigin(h, modeToken, "inbox", st.Launcher(), cwd, id)
+				defer p.AbortOrigin(pendingOrigin)
+				params["origin"] = rawJSON("inbox")
+				params["origin_token"] = rawJSON(modeToken)
+				params["inbox_policy"] = rawJSON(p.InboxRuntimePolicy(cwd))
+			}
+			var pendingGuest any
+			if isGuest {
+				modeGuestToken := p.RandHex(16)
+				pendingGuest = p.BeginGuest(h, modeGuestToken, guestKind, guestTools, st.Launcher(), cwd, st.GuestRoom(), id)
+				defer p.AbortGuest(pendingGuest)
+				params["guest_policy"] = rawJSON(p.GuestPolicy(guestKind, slices.Clone(guestTools), cwd))
+				params["guest_token"] = rawJSON(modeGuestToken)
+			}
+			if mode != "" {
+				p.SetRuntimeModeAck(id, h, "") // a switch in flight confirms nothing until the runtime answers (#25843)
+			}
+			permMode, enforcedMode, err := p.CallSessionModes(ctx, h, rawJSON(params))
+			if err != nil && !isInbox && !isGuest && mode == "auto" && p.RuntimeAgent(h) == "agy" && p.IsAgyAutoUnavailable(err) {
+				params["permission_mode"] = rawJSON("bypassPermissions")
+				var retryErr error
+				permMode, enforcedMode, retryErr = p.CallSessionModes(ctx, h, rawJSON(params))
+				err = retryErr
+				if err == nil && permMode == "" {
+					permMode = "bypassPermissions"
 				}
 			}
-			if !isGuest && (requestedMode != "" || (mode != "" && mode != proto.ModeDefault)) && p.IsDispatchReadonly(id) {
-				return ReadonlyModesRefused(ctx, p)
+			if isGuest && err != nil {
+				if attestedID, ok := p.AbortGuestIfUnattested(pendingGuest); ok && attestedID != "" {
+					p.CloseUnattested(ctx, h, attestedID)
+				}
+				return err
+			}
+			if isInbox && err != nil {
+				return err
+			}
+			if err != nil {
+				var rpcErr *rpc.Error
+				if errors.As(err, &rpcErr) && (rpcErr.Code == "readonly_unsupported" || rpcErr.Code == proto.CodeModesUnsupported) {
+					return err
+				}
+			}
+			if err == nil && isGuest && guestModeEscalation(permMode) {
+				rows.RevokeGuest(id, guestKind, "")
+				p.CloseUnattested(ctx, h, id)
+				return errors.New("guest runtime session escalated permission mode")
+			}
+			if !isGuest && p.IsDispatchReadonly(id) {
+				// An unchanged reply confirms the lock. Never cache it as a new mode.
+				p.ClearPendingPlan(h, id)
+				p.SetRuntimeModeAck(id, h, "")
+				if !ReadonlyModesReplyAllowed(requestedMode, permMode, enforcedMode) {
+					return ReadonlyModesRefused(ctx, p)
+				}
+				mode = ""
+			} else if err == nil {
+				mode, autoDegraded = reconcileRuntimeMode(permMode, requestedMode, mode, isInbox, isGuest)
+			}
+			if err == nil && mode != "" {
+				p.ClearPendingPlan(h, id)
+				if !isGuest {
+					p.SetRuntimeModeAck(id, h, mode) // what the runtime answered it applies (#25843)
+				}
 			}
 		}
+		if !isGuest && (requestedMode != "" || (mode != "" && mode != proto.ModeDefault)) && p.IsDispatchReadonly(id) {
+			return ReadonlyModesRefused(ctx, p)
+		}
 		p.PreservePlanThen(id, prevMode, mode)
-		p.NoteModes(id, mode, effort)
-		p.PersistModesWithModelEffort(id, "", mode, effort, true)
+		p.KeepModes(id, mode, effort, true)
 		if autoDegraded {
 			p.SetAutoDegraded(id, true)
 		} else if requestedMode != "" {
 			p.SetAutoDegraded(id, false)
-		}
-		if effort != "" && proc != nil && p.ProcAlive(proc) {
-			p.SetProcModelEffort(proc, effort, false)
 		}
 		p.NotifySessions()
 		markChanged()

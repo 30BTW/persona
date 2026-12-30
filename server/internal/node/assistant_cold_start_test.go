@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -449,11 +450,11 @@ func TestAssistantControlPastDeadlineKeepsStage(t *testing.T) {
 		t.Fatalf("past deadline names no wait: %v", err)
 	}
 	// The send's settings requests after a preparation that used the deadline up name the preparation instead.
-	_, err = p.ControlAnswer(preparationSpent(past, time.Now().Add(-1500*time.Millisecond)), map[string]any{"subtype": "set_permission_mode"})
+	_, err = p.ControlAnswer(nodekit.PreparationSpent(past, time.Now().Add(-1500*time.Millisecond)), map[string]any{"subtype": "set_permission_mode"})
 	if !errors.As(err, &timeout) || waitedFor(timeout) != "preparation_timeout" || waitedLong(timeout) < time.Second || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("past deadline after preparation = %#v", err)
 	}
-	if live := context.Background(); preparationSpent(live, time.Now()) != live {
+	if live := context.Background(); nodekit.PreparationSpent(live, time.Now()) != live {
 		t.Fatal("a live context was marked as spent in preparation")
 	}
 	cancelled, stop := context.WithCancel(context.Background())

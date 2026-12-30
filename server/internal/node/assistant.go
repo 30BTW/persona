@@ -1693,7 +1693,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	n.noteAssistantRecoveryProcess(ctx, p)
 	if !hasInput && p.Codex() != nil {
 		// Codex has no startup settings controls; do not allocate a turn for an empty start.
-		err := n.syncAssistantModes(ctx, p)
+		err := p.SyncSettings(ctx, updateDeps{n: n, planHistory: n.state})
 		nodeassistant.AwaitList(n.notifySessionsSoon(), listPushWait)
 		if err != nil {
 			return "", err
@@ -1730,11 +1730,11 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	var modec chan error
 	if p.StartedWith().Agent == "claude" {
 		modec = make(chan error, 1)
-		modesCtx := preparationSpent(ctx, timing.Start())
+		modesCtx := nodekit.PreparationSpent(ctx, timing.Start())
 		if keepSettings && !fresh {
 			modec <- nil
 		} else {
-			go func() { modec <- n.syncAssistantModes(modesCtx, p) }()
+			go func() { modec <- p.SyncSettings(modesCtx, updateDeps{n: n, planHistory: n.state}) }()
 		}
 	}
 	var live string
@@ -1847,14 +1847,13 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if attempt == 1 {
 			controlErr = <-modec
 		} else {
-			controlErr = n.syncAssistantModes(ctx, p) // a retry has its own new process
+			controlErr = p.SyncSettings(ctx, updateDeps{n: n, planHistory: n.state}) // a retry has its own new process
 		}
 		if controlErr != nil {
 			n.notifySessionsSoon() // the modes it kept, or went back to
 		}
-		var unconfirmed *assistantControlUnconfirmed
 		timing.Mark("preparation_joined", controlErr == nil) // context may have fallen back; this marks the join, not snapshot success
-		if controlErr != nil && (!fresh || ctx.Err() != nil || !errors.As(controlErr, &unconfirmed)) {
+		if controlErr != nil && (!fresh || ctx.Err() != nil || !nodeassistant.ControlUnconfirmed(controlErr)) {
 			return "", controlErr
 		}
 		if controlErr == nil && !hasInput {

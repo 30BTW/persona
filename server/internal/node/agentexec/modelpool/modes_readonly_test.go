@@ -15,7 +15,6 @@ func newReadonlyLiveFake() *liveModeUpdateFake {
 		dispatchReadonly: true,
 		enforcedMode:     proto.ModeDefault,
 		belongs:          struct{}{},
-		proc:             nil,
 		lastAckMode:      proto.ModeBypass,
 	}
 }

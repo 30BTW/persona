@@ -32,7 +32,7 @@ import (
 // is visible: in the node's log and in the conversation's execution report (assistantExecution's mode and mode_note).
 //
 // Permission mode and effort are start flags in an interactive process: a change resumes the conversation in a new
-// process, as bypassPermissions always has (needsRestartForLocked, setAssistantModes). Guests, a meeting's room, a
+// process, as bypassPermissions always has (needsRestartForLocked, SettingsEdit). Guests, a meeting's room, a
 // supervision round (--resume-session-at is print-only), a warm spare and Codex keep what they run on.
 
 // Lines the bridge prints besides what claude -p prints: its interactive Claude Code is ready, or it gave up on it and
@@ -106,7 +106,7 @@ func tuiWanted(execution modelExecution, guest, spare bool, round spawnRound, mo
 }
 
 // tuiStartModes are the permission mode and effort a conversation's interactive process starts in: what
-// syncAssistantModes would set by control request on a print-mode one.
+// Process.SyncSettings would set by control request on a print-mode one.
 func (n *Node) tuiStartModes(id, mode string, execution modelExecution) (string, string) {
 	_, effort := n.modesOf(id)
 	n.mu.Lock()

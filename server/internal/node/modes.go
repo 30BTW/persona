@@ -86,15 +86,6 @@ func (p assistantValidationPort) StateLauncher(id string) string {
 func (p assistantValidationPort) ConversationAgent(id string) string {
 	return p.n.conversationAgent(id)
 }
-func (n *Node) setProcModelEffort(p *nodeassistant.Process, effort string, setProcEffort bool) {
-	if p == nil {
-		return
-	}
-	if launcher, model, stale := p.EffortChanged(effort, setProcEffort); stale {
-		p.EffortFingerprinted(effort, n.executionFingerprint(launcher, executionOf(p, model)))
-	}
-}
-
 func (n *Node) claudeGatewayDefaultMode(ctx context.Context, launcher, cwd, configDir string, managed proto.ManagedLauncher, managedHere bool) string {
 	return modelpool.ClaudeGatewayDefaultMode(ctx, launcher, cwd, configDir, managed, managedHere, gatewayPort{n})
 }
@@ -370,28 +361,9 @@ func (d updateDeps) ApplyConversationEdit(ctx context.Context, id, mode, effort 
 	if err := n.validAssistantSessionModes(ctx, id, mode, effort); err != nil {
 		return "", err
 	}
-	n.mu.Lock()
-	p := n.processes.Session(id)
-	n.mu.Unlock()
-	if p != nil {
-		if err := nodeassistant.CheckFixedAssistantEffort(p.StartedWith().FixedEffort, effort); err != nil {
-			return "", err
-		}
-		defer p.HoldSettings()()
-	}
-	// checkCodexAssistantPick may write live thread settings. Only its pure
-	// admission checks are safe before the current turn and asks have ended.
-	codex := n.conversationAgent(id) == "codex"
-	if codex && p != nil && p.Codex() != nil {
-		execution := p.Runs()
-		if err := p.Codex().CheckModelEffort(execution.Model, effort); err != nil {
-			return "", err
-		}
-		if mode != "" && (p.StartedWith().Guest || p.Origin() == originInbox || mode == proto.ModeBypass && codexModeIsReadOnly(st.AppMode) || (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.StartedWith().WritePolicy)) {
-			return "", nodeassistant.CodexPermissionUnavailable(ctx)
-		}
-	}
-	return n.assistantExec().ApplyAtBoundary(ctx, conversationRuntime{d, p, mode}, id, mode, effort, codex)
+	p := n.localSessionProc(id)
+	edit := nodeassistant.NewSettingsEdit(id, p, mode, effort, n.conversationAgent(id))
+	return edit.AtBoundary(ctx, d, n.assistantExec().Life(), conversationRuntime{d, p, mode, st})
 }
 
 // conversationRuntime pins the process selected under the settings lock.
@@ -400,6 +372,11 @@ type conversationRuntime struct {
 	updateDeps
 	proc *nodeassistant.Process
 	mode string // the permission mode the edit asks for, "" for none
+	st   sessionState
+}
+
+func (r conversationRuntime) BarsCodexMode(ctx context.Context, execution modelswitch.Execution) bool {
+	return r.mode == proto.ModeBypass && codexModeIsReadOnly(r.st.AppMode) || r.n.codexMainBarred(ctx, execution, r.st, r.proc)
 }
 
 // EditBlocked does not count Codex's background terminals as work, unless the mode needs a new process: that one
@@ -424,35 +401,87 @@ func (r conversationRuntime) RetryEdit() {
 	}
 }
 
-func (r conversationRuntime) ApplyCodexPick(ctx context.Context, id, mode, effort string) error {
-	return r.n.checkCodexAssistantPick(ctx, id, mode, effort)
-}
-
-func (r conversationRuntime) LiveAgent() string {
-	if r.proc == nil || !r.proc.Alive() {
-		return ""
+// EditAssistant is the edit of a caller that has the conversation to itself, such as a launcher switch.
+func (d updateDeps) EditAssistant(ctx context.Context, id, mode, effort string, isGuest bool) (handled bool, err error) {
+	n, p, agent := d.n, d.n.localSessionProc(id), ""
+	if !p.TakesSettings() && (n.runtimeAssistant(id) || isGuest && (runtimeSessionID(id) || n.runtimes.ownerOf(id) != nil)) {
+		return false, nil
 	}
-	return r.proc.StartedWith().Agent
+	if !isGuest {
+		agent = n.conversationAgent(id)
+	}
+	return true, nodeassistant.NewSettingsEdit(id, p, mode, effort, agent).AtOnce(ctx, d)
 }
 
-func (r conversationRuntime) EditNeedsRestart(mode, effort string) bool {
-	return r.proc.EditNeedsRestart(mode, effort)
+func (d updateDeps) WantedModes(id string, p *nodeassistant.Process) (mode, effort string) {
+	n := d.n
+	if p != nil {
+		n = ownerOf(p, n)
+	}
+	mode, effort = n.modesOf(id)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.modes[id].Effort == effortAuto {
+		effort = effortAuto // the level in the transcript is what auto came to, not a new choice
+	}
+	return mode, effort
 }
 
-func (r conversationRuntime) ApplyLive(ctx context.Context, mode, effort string) error {
-	return r.n.setAssistantModes(ctx, r.proc, mode, effort, true)
+func (d updateDeps) CheckGuest(p *nodeassistant.Process, mode string) (bool, error) {
+	guest, _, _, _, _ := ownerOf(p, d.n).guestSessionInfo(p.ID(), p.StartedWith().Cwd)
+	if guest && mode != "" && mode != proto.ModeDefault {
+		return true, errGuestAgent
+	}
+	return guest, nil
 }
 
-func (r conversationRuntime) StopIdle(id string) bool {
-	if !r.n.stopIdleAssistant(id, r.proc) {
+func (d updateDeps) KeepConfirmed(p *nodeassistant.Process, mode, effort string, explicit bool) bool {
+	n, id := ownerOf(p, d.n), p.ID()
+	n.mu.Lock()
+	if now := n.processes.Session(id); now != nil && now != p {
+		n.mu.Unlock()
 		return false
 	}
-	r.n.forgetCacheWarm(id)
+	n.noteModesLocked(id, mode, effort)
+	n.mu.Unlock()
+	n.writeModes(id, p.StartedWith().Cwd, mode, effort, explicit, true)
 	return true
 }
 
-func (r conversationRuntime) RecordEffort(effort string) {
-	r.n.setProcModelEffort(r.proc, effort, false)
+func (d updateDeps) KeepModes(id, mode, effort string, explicit bool) {
+	d.n.noteModes(id, mode, effort)
+	d.n.writeModes(id, "", mode, effort, explicit, true)
+}
+
+func (d updateDeps) ApplyCodexPick(ctx context.Context, id, mode, effort string) error {
+	return d.n.checkCodexAssistantPick(ctx, id, mode, effort)
+}
+
+func (d updateDeps) StopIdle(id string, p *nodeassistant.Process, inLife bool) (stopped, replaced bool) {
+	if !inLife {
+		unlock, ok := d.n.assistantExec().Life().TryTake(id)
+		if !ok {
+			return false, d.n.localSessionProc(id) != p
+		}
+		defer unlock()
+	}
+	if d.n.stopIdleAssistant(id, p) {
+		d.n.forgetCacheWarm(id)
+		return true, false
+	}
+	return false, d.n.localSessionProc(id) != p
+}
+
+func (d updateDeps) EffortFingerprint(p *nodeassistant.Process, launcher string, model modelswitch.Execution) string {
+	return ownerOf(p, d.n).executionFingerprint(launcher, executionOf(p, model))
+}
+
+func (d updateDeps) NotifySettings(p *nodeassistant.Process) {
+	if p == nil {
+		d.n.notifySessions()
+		return
+	}
+	ownerOf(p, d.n).notifySessions()
 }
 
 func (d updateDeps) AwaitStateLoaded(ctx context.Context) error { return d.n.awaitStateLoaded(ctx) }
@@ -473,12 +502,6 @@ func (d updateDeps) GuestToolsRefusal(kind string, tools []string, isRoom bool) 
 func (d updateDeps) IsAssistantSession(id string) bool { return d.n.isAssistantSession(id) }
 func (d updateDeps) SwitchingRefusal(id string) error  { return d.n.switchingRefusal(id) }
 func (d updateDeps) TryCodexEffort(ctx context.Context, id, mode, effort string) (bool, bool, error) {
-	if d.n.isAssistantSession(id) {
-		if err := d.n.checkCodexAssistantPick(ctx, id, mode, effort); err != nil {
-			return true, false, err
-		}
-		return false, false, nil
-	}
 	c, t, ok := d.n.codexEffortThreadCtx(ctx, id)
 	if !ok {
 		return false, false, nil
@@ -504,55 +527,15 @@ func (d updateDeps) Refuse(code, message string, data json.RawMessage) error {
 func (d updateDeps) RefuseI18n(ctx context.Context, code, key string, data json.RawMessage) error {
 	return refusal(code, i18n.T(i18n.From(ctx), key), rawMap(data))
 }
-func (d updateDeps) PartialErr(err error) error        { return partialModesErr(err) }
-func (d updateDeps) NoPaneForModes(id string) error    { return d.n.noPaneForModes(id) }
-func (d updateDeps) DialogMessage() string             { return dialogMessage }
-func (d updateDeps) GuestAgentError() error            { return errGuestAgent }
-func (d updateDeps) NoteModes(id, mode, effort string) { d.n.noteModes(id, mode, effort) }
-func (d updateDeps) PersistModes(id, mode, effort string, explicit bool) {
-	d.n.writeModes(id, "", mode, effort, explicit, false)
-}
-func (d updateDeps) PersistModesWithModelEffort(id, cwd, mode, effort string, explicit bool) {
-	d.n.writeModes(id, cwd, mode, effort, explicit, true)
-}
+func (d updateDeps) PartialErr(err error) error               { return partialModesErr(err) }
+func (d updateDeps) NoPaneForModes(id string) error           { return d.n.noPaneForModes(id) }
+func (d updateDeps) DialogMessage() string                    { return dialogMessage }
+func (d updateDeps) GuestAgentError() error                   { return errGuestAgent }
+func (d updateDeps) NoteModes(id, mode, effort string)        { d.n.noteModes(id, mode, effort) }
 func (d updateDeps) NotifySessions()                          { d.n.notifySessions() }
 func (d updateDeps) SetAutoDegraded(id string, degraded bool) { d.n.setAutoDegraded(id, degraded) }
 func (d updateDeps) SetRuntimeModeAck(id string, h any, mode string) {
 	d.n.setRuntimeModeAck(id, h.(*runtimeConn), mode)
-}
-func (d updateDeps) SetProcModelEffort(proc any, effort string, set bool) {
-	d.n.setProcModelEffort(proc.(*nodeassistant.Process), effort, set)
-}
-func (d updateDeps) SessionProc(id string) any {
-	d.n.mu.Lock()
-	p := d.n.processes.Session(id)
-	d.n.mu.Unlock()
-	if p == nil {
-		return nil
-	}
-	return p
-}
-func (d updateDeps) ProcAlive(proc any) bool { return proc.(*nodeassistant.Process).Alive() }
-func (d updateDeps) ProcAgent(proc any) string {
-	return proc.(*nodeassistant.Process).StartedWith().Agent
-}
-func (d updateDeps) HoldProcSettings(proc any) (release func()) {
-	return proc.(*nodeassistant.Process).HoldSettings()
-}
-func (d updateDeps) ProcEffortRestart(proc any, effort string) bool {
-	return proc.(*nodeassistant.Process).EffortNeedsRestart(effort)
-}
-func (d updateDeps) ProcNeedsRestart(proc any, mode string) bool {
-	return proc.(*nodeassistant.Process).NeedsRestartFor(mode)
-}
-func (d updateDeps) ProcTuiOnly(proc any) bool {
-	return proc.(*nodeassistant.Process).Interactive()
-}
-func (d updateDeps) StopIdleForModeRestart(id string, proc any) (bool, bool) {
-	return d.n.stopIdleForModeRestart(id, proc.(*nodeassistant.Process))
-}
-func (d updateDeps) ApplyAssistantModes(ctx context.Context, proc any, mode, effort string) error {
-	return d.n.applyAssistantModes(ctx, proc.(*nodeassistant.Process), mode, effort)
 }
 func (d updateDeps) CcPluginSetSettings(ctx context.Context, id, model, effort string) (bool, error) {
 	return d.n.ccPluginSetSettings(ctx, id, model, effort)
@@ -614,14 +597,6 @@ func (d updateDeps) RuntimeSessionFields(id string) modelpool.RuntimeSession {
 	}
 	return modelpool.NewRuntimeSession(st.Launcher, st.GuestRoomID)
 }
-func (d updateDeps) OwnerOf(id string) any {
-	h := d.n.runtimes.ownerOf(id)
-	if h == nil {
-		return nil
-	}
-	return h
-}
-func (d updateDeps) RuntimeSessionID(id string) bool { return runtimeSessionID(id) }
 func (d updateDeps) RuntimeSupportsGuest(h any) bool {
 	return d.n.runtimeSupportsGuest(h.(*runtimeConn))
 }
@@ -882,124 +857,6 @@ func (n *Node) probedBox(ctx context.Context, pane, text string) (boxState, erro
 }
 func (b boxState) box() modelpool.Box {
 	return modelpool.NewBox(b.text, b.draft, b.seen, b.plain, b.unclear)
-}
-
-func (n *Node) syncAssistantModes(ctx context.Context, p *nodeassistant.Process) error {
-	return modelpool.SyncAssistantModes(ctx, p, assistantModesPort{ownerOf(p, n)})
-}
-func (n *Node) stopIdleForModeRestart(id string, p *nodeassistant.Process) (stopped, replaced bool) {
-	unlock, ok := n.assistantExec().Life().TryTake(id)
-	if !ok {
-		n.mu.Lock()
-		replaced = n.processes.Session(id) != p
-		n.mu.Unlock()
-		return false, replaced
-	}
-	defer unlock()
-	if n.stopIdleAssistant(id, p) {
-		n.forgetCacheWarm(id)
-		return true, false
-	}
-	n.mu.Lock()
-	replaced = n.processes.Session(id) != p
-	n.mu.Unlock()
-	return false, replaced
-}
-func (n *Node) applyAssistantModes(ctx context.Context, p *nodeassistant.Process, mode, effort string) error {
-	defer func() { ownerOf(p, n).notifySessions() }()
-	return n.setAssistantModes(ctx, p, mode, effort, true)
-}
-func (n *Node) setAssistantModes(ctx context.Context, p *nodeassistant.Process, mode, effort string, explicit ...bool) error {
-	exp := len(explicit) > 0 && explicit[0]
-	return modelpool.SetAssistantModes(ctx, p, mode, effort, exp, assistantModesPort{n})
-}
-
-type assistantModesPort struct{ n *Node }
-
-func (a assistantModesPort) proc(proc any) *nodeassistant.Process {
-	return proc.(*nodeassistant.Process)
-}
-func (a assistantModesPort) owner(proc any) *Node        { return ownerOf(a.proc(proc), a.n) }
-func (a assistantModesPort) ProcAppServer(proc any) bool { return a.proc(proc).Codex() != nil }
-func (a assistantModesPort) HoldSettings(proc any) (release func()) {
-	return a.proc(proc).HoldSettings()
-}
-func (a assistantModesPort) ModesOf(proc any) (string, string) {
-	p := a.proc(proc)
-	return a.owner(proc).modesOf(p.ID())
-}
-func (a assistantModesPort) IsGuest(proc any) bool {
-	p := a.proc(proc)
-	isGuest, _, _, _, _ := a.owner(proc).guestSessionInfo(p.ID(), p.StartedWith().Cwd)
-	return isGuest
-}
-func (a assistantModesPort) ProcMode(proc any) string {
-	mode, _ := a.proc(proc).Acknowledged()
-	return mode
-}
-func (a assistantModesPort) ProcEffort(proc any) string {
-	_, effort := a.proc(proc).Acknowledged()
-	return effort
-}
-func (a assistantModesPort) MemoryEffortAuto(proc any) bool {
-	p := a.proc(proc)
-	n := a.owner(proc)
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.modes[p.ID()].Effort == effortAuto
-}
-func (a assistantModesPort) ProcEffortResolution(proc any) (bool, string, string, string) {
-	return a.proc(proc).EffortResolution()
-}
-func (a assistantModesPort) ProcField(proc any, field, want string) (string, bool) {
-	return a.proc(proc).Setting(field, want)
-}
-func (a assistantModesPort) ProcControl(ctx context.Context, proc any, req json.RawMessage) error {
-	return a.proc(proc).Control(ctx, rawMap(req))
-}
-func (a assistantModesPort) RecordAssistantMode(proc any, field, value string, explicit bool) {
-	a.n.recordAssistantMode(a.proc(proc), field, value, explicit)
-}
-func (a assistantModesPort) GuestAgentError() error { return errGuestAgent }
-func (a assistantModesPort) ControlTimeout(err error) (string, time.Duration, bool) {
-	var timeout *nodeassistant.ControlTimeoutError
-	if errors.As(err, &timeout) {
-		stage, wait := timeout.Waited()
-		return stage, wait, true
-	}
-	return "", 0, false
-}
-func (a assistantModesPort) ShortID(proc any) string { return short(a.proc(proc).ID()) }
-func (a assistantModesPort) ProcBornAgeMS(proc any) int64 {
-	return time.Since(a.proc(proc).StartedWith().Born).Milliseconds()
-}
-func (a assistantModesPort) Logf(format string, args ...any) { a.n.logf(format, args...) }
-func (a assistantModesPort) MarkStopReason(proc any, reason string) {
-	a.proc(proc).StoppedBecause(reason)
-}
-func (a assistantModesPort) StopProc(proc any) { a.proc(proc).Stop() }
-func (a assistantModesPort) UnconfirmedError(err error) error {
-	message := i18n.T(i18n.Default, "node-assistant-start.stopped_by_node", i18n.Args{"reason": err.Error()})
-	return &assistantControlUnconfirmed{error: refusal("assistant_control_failed", message, nil), cause: err}
-}
-func (n *Node) recordAssistantMode(p *nodeassistant.Process, field, value string, explicit ...bool) {
-	if value == "" {
-		value = "default"
-		if field == "effort" {
-			value = effortAuto
-		}
-	}
-	isExplicit := len(explicit) > 0 && explicit[0]
-	n = ownerOf(p, n)
-	if field == "mode" {
-		p.ModeAcknowledged(value)
-		n.noteModes(p.ID(), value, "")
-		n.writeModes(p.ID(), p.StartedWith().Cwd, value, "", isExplicit, false)
-	} else {
-		n.setProcModelEffort(p, value, true)
-		n.noteModes(p.ID(), "", value)
-		n.writeModes(p.ID(), p.StartedWith().Cwd, "", value, false, true)
-	}
 }
 
 func (n *Node) terminalAwaitingInput(id string) bool {

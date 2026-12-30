@@ -61,57 +61,11 @@ func (p *Process) GiveCategories(want agentexec.CategoriesState) bool {
 	return true
 }
 
-// EffortChanged notes effort as what p's turns run on, and with acknowledged as what the agent confirmed. stale: the
-// fingerprint p has is of another effort.
-func (p *Process) EffortChanged(effort string, acknowledged bool) (launcher string, model modelswitch.Execution, stale bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if acknowledged {
-		p.effort = effort
-	}
-	next := p.model
-	next.Effort = effort
-	if modelswitch.SameTurn(p.model, next) {
-		return "", modelswitch.Execution{}, false
-	}
-	p.model.Effort = effort
-	return p.start.Launcher, p.model, p.fingerprint != "" && p.start.Launcher != ""
-}
-
-// EffortFingerprinted sets the fingerprint of p's execution with effort, unless the effort changed again.
-func (p *Process) EffortFingerprinted(effort, fingerprint string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.model.Effort == effort {
-		p.fingerprint = fingerprint
-	}
-}
-
 // Acknowledged is the permission mode and effort the agent confirmed.
 func (p *Process) Acknowledged() (mode, effort string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.mode, p.effort
-}
-
-// Setting is p's confirmed effort or mode, and whether only a new process can take want instead.
-func (p *Process) Setting(field, want string) (have string, restart bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if field == "effort" {
-		return p.effort, p.effortNeedsRestartLocked(want)
-	}
-	return p.mode, p.needsRestartForLocked(want)
-}
-
-// EffortResolution is the effort p's turns ask for, the one the agent confirmed, and the one its exec turn names.
-func (p *Process) EffortResolution() (use bool, asked, confirmed, exec string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.model.Exec != nil {
-		exec = p.model.Exec.Spec.Effort
-	}
-	return p.model.UseEffort, p.model.Effort, p.effort, exec
 }
 
 func (p *Process) EditBlocked() bool {
@@ -131,13 +85,6 @@ func (p *Process) OnlyTerminalsHold(mode string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.onlyTerminalsLocked() && !p.releaseCompaction && len(p.controls) == 0 && !p.needsRestartForLocked(mode)
-}
-
-// ModeAcknowledged notes the permission mode the agent confirmed.
-func (p *Process) ModeAcknowledged(mode string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.mode = mode
 }
 
 // StoppedBecause notes why the node stops p, for its exit error.

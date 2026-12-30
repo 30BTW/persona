@@ -430,7 +430,7 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 		// (assistant_resume_model.go). A guest keeps what it started on.
 		model = n.claudeModelArg(launcher, n.resumeModel(launcher, cwd, settings, configPath))
 	}
-	// bypassPermissions only takes as a flag at start; the other modes are set with a control request (syncAssistantModes).
+	// bypassPermissions only takes as a flag at start; the other modes are set with a control request (Process.SyncSettings).
 	var startMode, wantMode string
 	if !spare && !isolated && !router {
 		if wantMode, _ = n.modesOf(id); wantMode == proto.ModeBypass {
@@ -560,11 +560,11 @@ func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, r
 		procKey = "" // visitor and router sessions never enter shared process reuse keys
 	}
 	// Effort is deliberately unconfirmed here: --effort cannot express auto and
-	// launcher environment/policy can override a flag. syncAssistantModes must
+	// launcher environment/policy can override a flag. SyncSettings must
 	// receive its ACK before the user's first input, just as for live changes.
 	mode, effort := startMode, ""
 	if tui {
-		mode, effort = tuiMode, tuiEffort // its start flags: nothing to set by control request (syncAssistantModes)
+		mode, effort = tuiMode, tuiEffort // its start flags: nothing to set by control request (Process.SyncSettings)
 	}
 	effects := assistantClaudeStart{n: n, spare: spare, isolated: isolated, router: router, main: execution.IsMain, inbox: execution.Origin == originInbox}
 	if proto.IsExternalLauncher(launcher) {

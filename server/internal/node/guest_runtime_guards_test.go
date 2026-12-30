@@ -881,8 +881,9 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	} else if !strings.Contains(string(mustHistoryJSON(t, resp)), `"deny"`) {
 		t.Fatalf("handleHook(ExitPlanMode, guest) = %s, want deny", string(mustHistoryJSON(t, resp)))
 	}
-	if err := n.setAssistantModes(context.Background(), testProc(agentexec.ProcessStart{ID: agentexec.SessionID(corruptGuestID), Cwd: guestDir}), proto.ModeBypass, ""); err == nil {
-		t.Fatal("setAssistantModes allowed bypassPermissions for guest")
+	guest, _ := fakeAssistant(n, corruptGuestID, proto.ModeBypass, func(v *procNow) { v.Cwd = guestDir })
+	if err := nodeassistant.NewSettingsEdit(corruptGuestID, guest, proto.ModeBypass, "", "").AtOnce(context.Background(), updateDeps{n: n, planHistory: n.state}); !errors.Is(err, errGuestAgent) {
+		t.Fatalf("a guest's process took bypassPermissions: %v", err)
 	}
 
 	// P1-3: stateFile.put latches empty non-nil Guest, GuestKind, GuestRoomID independently;

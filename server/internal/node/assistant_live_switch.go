@@ -11,7 +11,7 @@ import (
 // running process's own and whose model or effort is another goes into that process, with no restart, no compaction
 // and no new segment. Claude Code takes the model by set_model (measured on 2.1.325: the same process; it checks the
 // new model with one request and answers check_rejected, keeping the old one, when that fails) and the effort by
-// apply_flag_settings, which syncAssistantModes sends before the message from the effort recorded here. Codex's
+// apply_flag_settings, which Process.SyncSettings sends before the message from the effort recorded here. Codex's
 // app-server takes both with each turn/start (assistant_codex_thread.go), so recording them is the switch.
 //
 // It reports whether it switched; when not, nothing changed and the send's restart check replaces the process as
