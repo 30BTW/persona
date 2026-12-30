@@ -29,7 +29,7 @@ import { useRoster } from "../lib/managers";
 import { useChosenManager, useShownManager } from "../lib/manager-choice";
 import { useOverviewActions as useScopedCounts } from "./overview/use-overview-actions";
 import { useOwnerNeeds, useTodoRead } from "../lib/todo-owner-needs";
-import { PERSONAL_TODOS_PAGE, useTodosSplit } from "../lib/todos-split";
+import { PERSONAL_TODOS_PAGE, useTodosSplit, useTodosSplitReadOnly } from "../lib/todos-split";
 import { runtimeIdentity } from "../lib/runtime-list";
 import { mountAgentRowSource, useStore, type State } from "../lib/store";
 import { connPhase } from "../lib/connection";
@@ -69,9 +69,10 @@ function tabRows(s: Pick<State, "sessions" | "sessionSummaries">, mid: string): 
 export function useActiveKey(route: Route): string {
   const work = inWorkView(route);
   const shown = work ? route : sidebarRoute(route, sidebarPageOf(handoffFrom()));
+  const todosSplit = useTodosSplitReadOnly();
   return useStore((s) => {
     if (work) return "terminal";
-    if (shown.name !== "tab") return sidebarActiveKey(shown, s.assistant?.main);
+    if (shown.name !== "tab") return sidebarActiveKey(shown, s.assistant?.main, undefined, todosSplit);
     const pane = resolveTab(tabRows(s, shown.mid), shown);
     if (pane) return rowKey(pane);
     return shown.sid ? rowKey({ machine_id: shown.mid, session_id: shown.sid }) : "";
@@ -603,7 +604,7 @@ export function useSidebarGlide(
         shownKey.current = openRowKey(rows.current, activeKey, lastKey.current);
         lastKey.current = activeKey;
         clearPendingScroll();
-        // a move from the pinned chip leaves the list's scroll alone (lib/sidebar-api.ts holdSidebarScroll)
+        // a move from the pinned chip, a bot row, Labs keep-place, or a sidebar todo/task entry leaves the list's scroll alone (lib/sidebar-api.ts)
         following.current = !sidebarScrollHeld(activeKey);
       }
     }

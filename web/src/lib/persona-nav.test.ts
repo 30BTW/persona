@@ -133,3 +133,25 @@ describe("standalone task routeAfterSwitch", () => {
     expect(routeAfterSwitch({ name: "tasks", id: "t-ask", standalone: true })).toEqual({ name: "tasks" });
   });
 });
+
+describe("sidebarActiveKey during /todos split transit", () => {
+  it("keeps /todos mapped to todos when the split is off", () => {
+    expect(sidebarActiveKey({ name: "todos" }, "main", undefined, false)).toBe("todos");
+    expect(sidebarActiveKey({ name: "todos", id: "t1" }, "main", undefined, false)).toBe("todos");
+    expect(sidebarActiveKey({ name: "todos", view: "calendar" }, "main", undefined, false)).toBe("todos");
+  });
+
+  it("maps transit /todos routes to tasks when the split is on, except bare calendar links which map to personal-todos", () => {
+    expect(sidebarActiveKey({ name: "todos" }, "main", undefined, true)).toBe("tasks");
+    expect(sidebarActiveKey({ name: "todos", id: "t1" }, "main", undefined, true)).toBe("tasks");
+    expect(sidebarActiveKey({ name: "todos", id: "t1", standalone: true }, "main", undefined, true)).toBe("tasks");
+    expect(sidebarActiveKey({ name: "todos", direction: "dir_1" }, "main", undefined, true)).toBe("tasks");
+    expect(sidebarActiveKey({ name: "todos", conversation: "conv_1" }, "main", undefined, true)).toBe("tasks");
+    expect(sidebarActiveKey({ name: "todos", view: "calendar", id: "t1" }, "main", undefined, true)).toBe("tasks");
+    expect(sidebarActiveKey({ name: "todos", view: "calendar" }, "main", undefined, true)).toBe("personal-todos");
+    expect(sidebarActiveKey({ name: "todos", view: "calendar", mode: "week", date: "2026-12-30" }, "main", undefined, true)).toBe("personal-todos");
+    // Drill-down from a /todos link keeps the matching split row as well.
+    expect(sidebarActiveKey({ name: "session", mid: "mac", sid: "s" }, "main", "/todos?id=t1", true)).toBe("tasks");
+    expect(sidebarActiveKey({ name: "session", mid: "mac", sid: "s" }, "main", "/todos?view=calendar&mode=week", true)).toBe("personal-todos");
+  });
+});

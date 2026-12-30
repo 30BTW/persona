@@ -23,6 +23,7 @@ import { todoSessionOrder, splitAgentSessions, type AgentGroup, type AgentMutes 
 import { supervisorHeld } from "./supervisor-held";
 import type { AgentState, Interaction, Machine, Question, Session } from "./types";
 import type { Route } from "./router";
+import { openSidebarTodoRoute } from "./sidebar-api";
 import { byTime } from "./times";
 import { serverWaitReason, stateName, waitName } from "./state-labels";
 import { usageLimitAgent } from "./usage-limit";
@@ -1300,7 +1301,8 @@ export function findTodoForSpace(todos: Todo[], machineId: string, spaceName: st
 }
 
 /**
- * Navigate to a todo detail view and trigger drawer close callback if provided.
+ * Navigate to a todo detail view from a sidebar tag/header without scrolling the sidebar to the top nav row,
+ * and trigger drawer close callback if provided.
  */
 export function openTodoFromTag(
   todoId: string,
@@ -1308,8 +1310,11 @@ export function openTodoFromTag(
   onNavigate?: () => void,
   standalone?: boolean,
 ) {
-  nav(standalone ? { name: "todos", id: todoId, standalone: true } : { name: "todos", id: todoId });
-  onNavigate?.();
+  openSidebarTodoRoute(
+    standalone ? { name: "todos", id: todoId, standalone: true } : { name: "todos", id: todoId },
+    nav,
+    onNavigate,
+  );
 }
 
 /**

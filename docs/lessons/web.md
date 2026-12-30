@@ -1,5 +1,17 @@
 # Lessons: web UI and interactions
 
+## Hold sidebar scroll across transit routes and async redirects (#50068)
+
+- Sidebar links to tasks and to-dos navigate through `/todos`, which `TodosSplitGateBody` replaces with `/tasks/...` or
+  `/personal-todos/items/...` on split hubs. Leaving `sidebarActiveKey` on `"todos"` during transit flips the active key
+  `"tasks" -> "todos" -> "tasks"`, flashing the top-nav highlight and re-triggering `useSidebarGlide` to scroll back to the
+  top. Map split transit routes to their destination sidebar key using read-only roster/store state (`useTodosSplitReadOnly`,
+  zero fetches).
+- A fixed 2 s `holdSidebarScroll` expires when `readPersonalItem` takes longer than 2 s before redirecting to Personal
+  To-dos. Bind the pending `/todos` transit to its `nav-stack` entry (`openSidebarTodoRoute` + `carrySidebarTodoScrollHold`),
+  clear both the pending carry and its hold as soon as navigation leaves that entry, and carry it only inside the matching
+  redirect so direct links, notifications, `⌘K`, and Locate still reveal their row.
+
 ## A single edit and a replaced layout have different undo lifetimes (#45093)
 
 The second edit advances the protected undo revision. Keep the last displaced Web choices in the owner's row so

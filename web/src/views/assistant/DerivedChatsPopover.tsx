@@ -21,6 +21,7 @@ import { defaultManager } from "../../lib/manager-choice";
 import { currentRoster, onRoster } from "../../lib/managers";
 import { machineWithHub } from "../../lib/mesh";
 import { href, navigate, type Route } from "../../lib/router";
+import { openSidebarTodoRoute } from "../../lib/sidebar-api";
 import {
   resolveConversationDerived,
   resolveTaskDerived,
@@ -346,6 +347,10 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
   if (!open || !place) return null;
 
   const go = (to: Route) => {
+    if (to.name === "todos" || to.name === "tasks") {
+      openSidebarTodoRoute(to, navigate, onClose);
+      return;
+    }
     navigate(to);
     onClose();
   };

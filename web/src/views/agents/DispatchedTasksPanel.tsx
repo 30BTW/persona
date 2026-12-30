@@ -1,7 +1,8 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import type { DispatchedTaskBucket, DispatchedTaskItem, DispatchedTasksModel } from "../../lib/agent-task-view";
-import { href, navigate, type Route } from "../../lib/router";
+import { href, navigate as routerNavigate, type Route } from "../../lib/router";
+import { openSidebarTodoRoute } from "../../lib/sidebar-api";
 import { useSidebarLocateContext } from "../../lib/sidebar-locate";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -20,6 +21,14 @@ interface DispatchedTasksPanelProps {
 }
 
 const DONE_VISIBLE_CAP = 20;
+
+function navigate(to: Route) {
+  if (to.name === "todos" || to.name === "tasks") {
+    openSidebarTodoRoute(to, routerNavigate);
+    return;
+  }
+  routerNavigate(to);
+}
 
 export const DispatchedTasksPanel = memo(function DispatchedTasksPanel({
   model,

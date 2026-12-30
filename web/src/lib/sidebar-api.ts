@@ -7,6 +7,9 @@ import { sessionRowKey } from "./child-sessions";
 import { AGENT_GROUPINGS, agentGrouping, HIGHLIGHTS_GROUPING, type AgentGrouping, type OrdinaryAgentGrouping } from "./agent-groups";
 import { currentHubGrouping, shareGrouping } from "./agents-display";
 import { noteFoldAll } from "./fold-all";
+import { navHistorySnapshot, subscribeNavHistory } from "./nav-stack";
+import { PERSONAL_TODOS_PAGE } from "./personal-todos-address";
+import type { Route } from "./router";
 import { noteSidebarWalk } from "./sidebar-engaged";
 
 export const GROUPING_KEY = "persona.agentGrouping";
@@ -211,15 +214,92 @@ export function stepSidebarRow(dir: 1 | -1, root: ParentNode = document): boolea
   return true;
 }
 
-// A move that leaves the sidebar's scroll where it is (the pinned Agents' chip, the owner 2026-12-02: the reader may not
-// want the list to jump to its Pinned group at the top): for a moment the newly open row of this key is not brought
-// into view. Keyed and timed rather than taken once, as more than one list follows the open row.
-let held: { key: string; until: number } | null = null;
-export function holdSidebarScroll(key: string, now = Date.now()) {
-  held = { key, until: now + 2000 };
+export const TODO_SIDEBAR_KEYS: readonly string[] = ["todos", "tasks", PERSONAL_TODOS_PAGE];
+
+// A move that leaves the sidebar's scroll where it is (the pinned Agents' chip, a bot row, Labs keep-place, or a
+// sidebar todo/task link): for a moment the newly open row of these keys is not brought into view. Keyed and timed
+// rather than taken once, as more than one list follows the open row.
+let held: { keys: ReadonlySet<string>; until: number } | null = null;
+// Pending `/todos` transit opened from the sidebar, bound to its nav-stack entry so a slow split redirect (>2s network
+// read in `TodosSplitGateBody`) still holds scroll without leaking onto unrelated navigations (links, notifications, ⌘K, Back/Forward).
+let pendingTodoRedirect: {
+  id: string;
+  navIdx: number;
+  path: string;
+  hold: { keys: ReadonlySet<string>; until: number };
+} | null = null;
+let unsubTodoRedirect: (() => void) | null = null;
+
+function clearPendingTodoRedirect(dropHold = false) {
+  const prev = pendingTodoRedirect;
+  pendingTodoRedirect = null;
+  unsubTodoRedirect?.();
+  unsubTodoRedirect = null;
+  if (dropHold && prev && held === prev.hold) held = null;
 }
+
+function currentNavPath(snap = navHistorySnapshot()): string {
+  return snap.entries.find((entry) => entry.idx === snap.current)?.path ?? "";
+}
+
+export function holdSidebarScroll(key: string | readonly string[], now = Date.now()) {
+  const keys = typeof key === "string" ? [key] : key;
+  held = { keys: new Set(keys), until: now + 2000 };
+  clearPendingTodoRedirect();
+}
+
 export function sidebarScrollHeld(key: string, now = Date.now()): boolean {
-  return held !== null && held.key === key && now < held.until;
+  return held !== null && held.keys.has(key) && now < held.until;
+}
+
+/** Hold sidebar scroll for a sidebar-initiated todo/task navigation (`todos`, `tasks`, or `personal-todos`). */
+export function holdSidebarTodoScroll(now = Date.now()) {
+  holdSidebarScroll(TODO_SIDEBAR_KEYS, now);
+}
+
+/** Bind a sidebar-opened `/todos` route to the current nav-stack entry so `TodosSplitGateBody` can carry the hold
+ *  across an async redirect that outlasts the 2s hold window, while any navigation away clears it immediately. */
+function noteSidebarTodoRedirect(route: Route, hold: { keys: ReadonlySet<string>; until: number }) {
+  clearPendingTodoRedirect();
+  if (route.name !== "todos") return;
+  const snap = navHistorySnapshot();
+  const navIdx = snap.current;
+  const path = currentNavPath(snap);
+  pendingTodoRedirect = { id: route.id ?? "", navIdx, path, hold };
+  unsubTodoRedirect = subscribeNavHistory(() => {
+    if (!pendingTodoRedirect) return;
+    const next = navHistorySnapshot();
+    if (next.current !== pendingTodoRedirect.navIdx || currentNavPath(next) !== pendingTodoRedirect.path) {
+      clearPendingTodoRedirect(true);
+    }
+  });
+}
+
+/** Carry a sidebar-originated todo scroll hold across `TodosSplitGateBody`'s `replace` navigation when the `/todos`
+ *  transit route and nav-stack entry still match the click that opened it. */
+export function carrySidebarTodoScrollHold(fromRoute: Route, now = Date.now()): boolean {
+  if (!pendingTodoRedirect) return false;
+  const current = pendingTodoRedirect;
+  clearPendingTodoRedirect();
+  if (fromRoute.name !== "todos" || (fromRoute.id ?? "") !== current.id) return false;
+  const snap = navHistorySnapshot();
+  if (snap.current !== current.navIdx || currentNavPath(snap) !== current.path) return false;
+  holdSidebarScroll(TODO_SIDEBAR_KEYS, now);
+  return true;
+}
+
+/** Open a todo or task route from inside the sidebar without scrolling the top Tasks/To-dos nav row into view,
+ *  and trigger the drawer close callback if provided. */
+export function openSidebarTodoRoute(
+  to: Extract<Route, { name: "todos" | "tasks" }>,
+  nav: (to: Route) => void,
+  onNavigate?: () => void,
+) {
+  holdSidebarTodoScroll();
+  const hold = held!;
+  nav(to);
+  noteSidebarTodoRedirect(to, hold);
+  onNavigate?.();
 }
 
 // ── locate current conversation in sidebar ───────────────
@@ -259,7 +339,8 @@ const locateListeners = new Set<(req: SidebarLocateRequest) => void>();
 /** Requests the sidebar to open (if collapsed), unfold only the groups along the path to `target`, and scroll to it.
  *  Re-clicking while the same target's locate is still pending collapses into that in-flight request. */
 export function locateInSidebar(target: SidebarLocateTarget): SidebarLocateRequest {
-  if (held?.key === target.key) held = null;
+  clearPendingTodoRedirect();
+  if (held?.keys.has(target.key)) held = null;
   if (pendingLocate && pendingLocate.key === target.key) {
     const req = pendingLocate;
     locateListeners.forEach((f) => f(req));

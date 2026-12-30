@@ -16,8 +16,10 @@ export function sidebarRoute(route: Route, from?: string): Route {
 }
 
 /** The sidebar row a route selects. Persona's main conversation is one row, under `/`, `/persona` and `/persona/<main>` alike.
- *  An Agent's page opened from another page selects that page's row (`from`, sidebarRoute). */
-export function sidebarActiveKey(route: Route, main?: string, from?: string): string {
+ *  An Agent's page opened from another page selects that page's row (`from`, sidebarRoute). When Tasks and Personal
+ *  To-dos are split (`todosSplit`), the transit `/todos` address maps to the matching split row (`tasks`, or
+ *  `personal-todos` for the bare calendar address) so the redirect does not clear highlight or re-trigger sidebar scroll. */
+export function sidebarActiveKey(route: Route, main?: string, from?: string, todosSplit = false): string {
   const r = sidebarRoute(route, from);
   switch (r.name) {
     case "session":
@@ -47,6 +49,11 @@ export function sidebarActiveKey(route: Route, main?: string, from?: string): st
       return r.mid && r.id ? `term:${r.mid}/${r.id}` : "shell";
     case "extension":
       return extensionNavKey(r.extension, r.ui);
+    case "todos":
+      if (!todosSplit) return "todos";
+      return r.view === "calendar" && !r.id && !r.conversation && !r.direction
+        ? PERSONAL_TODOS_PAGE
+        : "tasks";
     // Personal To-dos' address while its module is not up (lib/todos-split.ts): its row, as its page lights it
     case "not-found":
       return isPersonalTodosAddress(r) ? PERSONAL_TODOS_PAGE : r.name;

@@ -1,7 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AGENTS_FOLD, agentsFoldAction, cycleGrouping, GROUPING_KEY, groupingLabel, nextGrouping, onFoldAll, onGrouping, PREVIOUS_GROUPING_KEY, setAgentsFolded, setAllFolded, stepIndex } from "./sidebar-api";
+import { prepareNavPush, prepareNavReplace, resetNavHistory, setCurrentNavTitle } from "./nav-stack";
+import {
+  AGENTS_FOLD,
+  agentsFoldAction,
+  carrySidebarTodoScrollHold,
+  cycleGrouping,
+  GROUPING_KEY,
+  groupingLabel,
+  holdSidebarScroll,
+  locateInSidebar,
+  nextGrouping,
+  onFoldAll,
+  onGrouping,
+  openSidebarTodoRoute,
+  PREVIOUS_GROUPING_KEY,
+  setAgentsFolded,
+  setAllFolded,
+  sidebarScrollHeld,
+  stepIndex,
+  TODO_SIDEBAR_KEYS,
+} from "./sidebar-api";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  resetNavHistory();
+  vi.unstubAllGlobals();
+});
 
 describe("folding every group", () => {
   it("tells every listener, until it is taken back", () => {
@@ -117,5 +140,68 @@ describe("the Agents title row's fold-all button (#6447)", () => {
 
   it("has nothing to do in a list with no groups (a grouping still loading, nothing listed)", () => {
     expect(at({ groups: 0, open: false })).toBeNull();
+  });
+});
+
+describe("sidebar todo scroll hold and async redirect carry", () => {
+  it("holds one key or multiple keys until expiry and clears on Locate", () => {
+    holdSidebarScroll("s:mac/a", 1_000);
+    expect(sidebarScrollHeld("s:mac/a", 1_500)).toBe(true);
+    expect(sidebarScrollHeld("s:mac/b", 1_500)).toBe(false);
+    expect(sidebarScrollHeld("s:mac/a", 3_000)).toBe(false);
+
+    holdSidebarScroll(TODO_SIDEBAR_KEYS, 5_000);
+    for (const key of TODO_SIDEBAR_KEYS) {
+      expect(sidebarScrollHeld(key, 6_000)).toBe(true);
+      expect(sidebarScrollHeld(key, 7_000)).toBe(false);
+    }
+    expect(sidebarScrollHeld("persona", 6_000)).toBe(false);
+
+    holdSidebarScroll(TODO_SIDEBAR_KEYS, 10_000);
+    locateInSidebar({ key: "tasks" });
+    expect(sidebarScrollHeld("tasks", 10_500)).toBe(false);
+  });
+
+  it("carries a sidebar-opened /todos scroll hold across a >2s async redirect on the same nav entry", () => {
+    const route = { name: "todos", id: "todo_slow", manager: "assistant" } as const;
+    const onNavigate = vi.fn();
+    openSidebarTodoRoute(
+      route,
+      () => { prepareNavPush("/todos?id=todo_slow&manager=assistant", null); },
+      onNavigate,
+    );
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    // Title updates on the same nav entry do not invalidate the pending redirect carry.
+    setCurrentNavTitle("Loading task");
+
+    const later = Date.now() + 5_000;
+    expect(sidebarScrollHeld("personal-todos", later)).toBe(false);
+    expect(carrySidebarTodoScrollHold(route, later)).toBe(true);
+    expect(sidebarScrollHeld("personal-todos", later + 500)).toBe(true);
+    expect(sidebarScrollHeld("tasks", later + 500)).toBe(true);
+    // One-shot: a second carry on the same route returns false.
+    expect(carrySidebarTodoScrollHold(route, later + 500)).toBe(false);
+  });
+
+  it("rejects redirect carry when the route differs, when navigating away before redirect, or without a sidebar open", () => {
+    const route = { name: "todos", id: "todo_a" } as const;
+    expect(carrySidebarTodoScrollHold(route)).toBe(false);
+
+    // Mismatched route does not carry.
+    openSidebarTodoRoute(route, () => { prepareNavPush("/todos?id=todo_a", null); });
+    expect(carrySidebarTodoScrollHold({ name: "todos", id: "todo_b" })).toBe(false);
+
+    // Navigating away (another push) clears both the pending redirect and the active hold immediately.
+    openSidebarTodoRoute(route, () => { prepareNavPush("/todos?id=todo_a", null); });
+    expect(sidebarScrollHeld("tasks")).toBe(true);
+    prepareNavPush("/overview", null);
+    expect(sidebarScrollHeld("tasks")).toBe(false);
+    expect(carrySidebarTodoScrollHold(route)).toBe(false);
+
+    // Replacing the current entry away from /todos also clears the pending carry and hold.
+    openSidebarTodoRoute(route, () => { prepareNavPush("/todos?id=todo_a", null); });
+    prepareNavReplace("/tasks/other", null);
+    expect(sidebarScrollHeld("tasks")).toBe(false);
+    expect(carrySidebarTodoScrollHold(route)).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
+import { useSyncExternalStore } from "react";
 import type { TargetTasksCapability } from "../features/tasks/target-capability";
 import { useShownManager } from "./manager-choice";
-import { useRoster } from "./managers";
+import { currentRoster, onRoster, useRoster } from "./managers";
 import type { Route } from "./router";
 import { useStore } from "./store";
 
@@ -9,6 +10,13 @@ export { isPersonalTodosAddress, PERSONAL_TODOS_PAGE } from "./personal-todos-ad
 /** Whether the Task Kernel reads are on for the assistant shown: its roster entry's flag, else the hub's. */
 export function useTodosSplit(): boolean {
   const roster = useRoster();
+  const shown = useShownManager();
+  return managerContractsEnabled(roster, shown, useStoreHubContracts());
+}
+
+/** Side-effect-free variant of `useTodosSplit()` that reads only already-loaded roster and store state (zero fetches). */
+export function useTodosSplitReadOnly(): boolean {
+  const roster = useSyncExternalStore(onRoster, currentRoster, currentRoster);
   const shown = useShownManager();
   return managerContractsEnabled(roster, shown, useStoreHubContracts());
 }

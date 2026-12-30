@@ -3049,6 +3049,13 @@ sidebar's scroll (`holdSidebarScroll`) instead of revealing the same Agent in th
 section always reveal. Off, nothing changes. On older hubs the browser stores explicit on and off as `1` and `0` respectively;
 Reset removes the key. A missing key, including one cleared by an older version, still means off.
 
+Opening a task or to-do link from inside the sidebar (`openSidebarTodoRoute` in `web/src/lib/sidebar-api.ts`, shared by
+`openTodoFromTag`, `DispatchedTasksPanel` and `DerivedChatsPopover`) always holds the sidebar's scroll without requiring
+that experiment (#50068). On hubs with Tasks and Personal To-dos split, `sidebarActiveKey` maps the transit `/todos`
+route to `tasks` (or `personal-todos` for the bare calendar link), and `TodosSplitGateBody` carries a sidebar-initiated
+hold across async redirects so slow reads past the 2 s window still keep the list still. Direct links, notifications,
+`⌘K`, Locate in sidebar and Agent rows keep their existing reveal behavior.
+
 **Graph cards that fit a phone** (#30400, `web/src/lib/labs-graph-narrow.ts`) is a browser-local experiment outside the
 seen-tracking catalog, stored under `persona.labs.graph_narrow` (`web/src/lib/labs.ts`), off by default; nothing reaches the
 hub, because the look depends on this window's width. On, every graph wraps a node title to two lines, and a graph whose inline

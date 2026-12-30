@@ -1,10 +1,11 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useExternalRead } from "../features/external-sources/useExternalRead";
 import { resolveTargetTasksCapability } from "../features/tasks/target-capability";
 import { lazyPage } from "../lib/lazy-page";
 import { useChosenManager } from "../lib/manager-choice";
 import { loadRoster, useRoster } from "../lib/managers";
 import { navigate, routePath, type Route } from "../lib/router";
+import { carrySidebarTodoScrollHold } from "../lib/sidebar-api";
 import { isPersonalTodosAddress, type TodosRoute } from "../lib/todos-split";
 import { probeTodosTarget, readPersonalItem, todosLinkFailure, todosSplitTarget, usePersonalTodosReady } from "../lib/todos-split-target";
 import { PageLoading } from "../ui/atoms";
@@ -33,8 +34,12 @@ export function TodosSplitGateBody({ route, onToggleSidebar }: { route: TodosRou
   const item = useExternalRead(readItem);
   const destination = item.data === undefined ? planned : todosSplitTarget(route, target, ready, item.data);
   const url = destination.kind === "replace" ? routePath(destination.route) : undefined;
+  const routeRef = useRef(route);
+  routeRef.current = route;
   useEffect(() => {
-    if (url) navigate(url, true);
+    if (!url) return;
+    carrySidebarTodoScrollHold(routeRef.current);
+    navigate(url, true);
   }, [url]);
 
   if (destination.kind === "legacy") {
