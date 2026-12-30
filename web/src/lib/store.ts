@@ -26,7 +26,7 @@ import { requestHome, requestHomeMachine, SESSIONS_CROSS_MACHINE_HIERARCHY_FEATU
 import { SESSIONS_SIDE_FOLD_FEATURE, setSideFold } from "./side-fold";
 import { applySessionDelta, assistantSessionLookup, SESSIONS_DELTA_FEATURE, sessionRefreshed, sessionSnapshot } from "./sessions-delta";
 import { isCompleteSessionRow, markCompleteSessionRow } from "./complete-session-rows";
-import { dueMarks, heldRows, liveMarks, markOver, newMark, nextDue, seenCopy, settleMarks, unansweredMarks, unseen, type SeenMark, type SeenMarks } from "./seen-outbox";
+import { dueMarks, heldRows, liveMarks, markEnded, markOver, newMark, nextDue, seenCopy, settleMarks, unansweredMarks, unseen, type SeenMark, type SeenMarks } from "./seen-outbox";
 import { manualRead, onManualReadChange } from "./manual-read";
 import { clearEdgeAuthReloadLock, probeEdge } from "./edge-auth";
 import { RestartReadRetry } from "./restart-read-retry";
@@ -4148,7 +4148,11 @@ export function markSeenLocally(mid: string, sid: string, manual = false) {
   if (!manual && manualRead()) return;
   const s = getSession(mid, sid);
   if (s?.unlisted || s?.deleted || (s && markSingleSeen(s, undefined, manual))) return;
-  if (!s && !manual) return;
+  if (!manual) {
+    if (!s) return;
+    const m = state.seen[runtimeIdentity(s)];
+    if (m?.recordedAt !== undefined && !markEnded(s, m, Date.now())) return;
+  }
   send({ type: "seen", machine_id: mid, session_id: sid, ...(manual ? { manual: true } : {}), ...(s?.updated_at ? { observed_at: s.updated_at } : {}) });
 }
 
@@ -4182,7 +4186,9 @@ onQuietSettingsSaved(() => { void refresh(); if (supportsPagedAgents(state.featu
 onManualReadChange((on) => {
   flushDerived();
   if (!on) {
-    seeViewed(true);
+    settlePendingDrag();
+    if (pointerDown || dragging || focusViewed) scheduleFocusSeen();
+    else seeViewed(true);
     return;
   }
   // A look the hub already recorded stays (its read is real); one it has not recorded will not be, now.
@@ -4212,46 +4218,201 @@ onManualReadChange((on) => {
 
 // ── chats on screen ─────────────────────────────────────
 // The agent conversations shown on this page, by runtimeIdentity, with how many views show each (the page and a side
-// panel can show the same one). While the page is in front, one of them that turns Unread (its turn ended while the
-// user watched) is marked seen in the same update that brought it: the list never shows it green (iOS
-// AppModel.notifyTransitions, ChatView's onChange(state)). In a background tab nothing is marked; coming back is.
+// panel can show the same one). While the page is visible and focused, one of them that turns Unread (its turn ended
+// while the user watched) is marked seen in the same update that brought it: the list never shows it green (iOS
+// AppModel.notifyTransitions, ChatView's onChange(state)). In a hidden tab or unfocused window nothing is marked; coming
+// back to focus marks what is still on screen.
 const viewed = new Map<string, number>();
 
-/** The page is what the user is looking at: its tab shows (a focused window is not required: a second screen counts). */
+/** The tab is visible (used for list refreshes and push reconciliation; unfocused visible windows keep syncing). */
 function pageInFront(): boolean {
   return typeof document === "undefined" || document.visibilityState === "visible";
 }
 
-/** Marks every viewed chat that is Unread (or Just finished) now. `always`: an opened chat, or the page coming back to the front, tells
- *  the hub even when this page has it seen already (another device's view, an older seen the hub lost). */
+/** The page is visible and its window has focus (used for automatic read receipts so unfocused desktop windows do not
+ *  silently clear unread marks). Falls back to visible when `hasFocus` is unavailable. */
+function pageFocused(): boolean {
+  return pageInFront() && (typeof document === "undefined" || typeof document.hasFocus !== "function" || document.hasFocus());
+}
+
+// Clicking or dragging from a sidebar row in an unfocused desktop window fires window `focus` before `pointerup` /
+// `drop` and `click` switch or replace sessions. Defer focus-triggered seen until the pointer/drag settles and a short
+// grace window passes so navigation or drop can release the outgoing session before it is marked read.
+const FOCUS_SEEN_DELAY_MS = 180;
+let focusSeenTimer: ReturnType<typeof setTimeout> | undefined;
+let focusViewed: Set<string> | undefined;
+let pointerDown = false;
+let dragging = false;
+let pendingDrag: Event | undefined;
+
+function settlePendingDrag() {
+  const ev = pendingDrag;
+  if (!ev) return;
+  pendingDrag = undefined;
+  if (!ev.defaultPrevented) {
+    dragging = true;
+    pointerDown = false;
+    clearTimeout(focusSeenTimer);
+    focusSeenTimer = undefined;
+  } else if (!pointerDown && !dragging && focusViewed && pageFocused()) {
+    armFocusSeen();
+  }
+}
+
+function clearPointerState() {
+  pointerDown = dragging = false;
+  pendingDrag = undefined;
+}
+
+function cancelFocusSeen() {
+  clearTimeout(focusSeenTimer);
+  focusSeenTimer = undefined;
+  focusViewed = undefined;
+}
+
+function armFocusSeen() {
+  clearTimeout(focusSeenTimer);
+  focusSeenTimer = setTimeout(() => {
+    focusSeenTimer = undefined;
+    // Drain queued WS derived passes while `focusViewed` still fences `seeViewed(false)` so the timer and a pending
+    // `sessions_delta` cannot both send `seen` for the same turn.
+    flushDerived();
+    const ids = focusViewed;
+    focusViewed = undefined;
+    if (!ids || !pageFocused()) return;
+    for (const id of ids) {
+      if (!viewed.has(id)) continue;
+      const [mid, sid] = JSON.parse(id) as [string, string];
+      markSeenLocally(mid, sid);
+    }
+  }, FOCUS_SEEN_DELAY_MS);
+}
+
+function scheduleFocusSeen() {
+  settlePendingDrag();
+  if (!viewed.size || !pageFocused()) return;
+  if (focusViewed) {
+    for (const id of viewed.keys()) focusViewed.add(id);
+  } else {
+    focusViewed = new Set(viewed.keys());
+  }
+  if (pointerDown || dragging) {
+    clearTimeout(focusSeenTimer);
+    focusSeenTimer = undefined;
+    return;
+  }
+  armFocusSeen();
+}
+
+/** Marks every viewed chat that is Unread (or Just finished) now. `always`: an opened chat, or the page coming back to focus, tells
+ *  the hub even when this page has it seen already (another device's view, an older seen the hub lost), except a mark
+ *  the hub already recorded that is only settling (docs/protocol/agent-states.md "Seen"). */
 function seeViewed(always: boolean) {
-  if (!viewed.size || !pageInFront()) return;
+  if (!viewed.size || !pageFocused()) return;
+  if (always) {
+    // Discard queued WS `seeViewed(false)` before walking `viewed` directly so a pending `sessions_delta` cannot
+    // double-send `seen` when `getSession()` calls `flushDerived()`.
+    pendingSeeViewed = false;
+  }
   for (const id of viewed.keys()) {
+    if (focusViewed?.has(id)) continue;
     const [mid, sid] = JSON.parse(id) as [string, string];
     const s = getSession(mid, sid);
     if (always || (s && unseen(s) && !state.seen[id])) markSeenLocally(mid, sid);
   }
 }
 
-/** A chat is on screen: it is seen now (if the page is in front) and whenever a turn ends while it stays. Returns the
- *  release. Subagent transcripts are not their own agents: their views do not call this. */
+/** A chat is on screen: it is seen now (if the page is visible and focused) and whenever a turn ends while it stays.
+ *  Returns the release. Subagent transcripts are not their own agents: their views do not call this. */
 export function viewSession(mid: string, sid: string): () => void {
+  flushDerived();
   const id = runtimeIdentity({ machine_id: mid, session_id: sid } as Session);
   viewed.set(id, (viewed.get(id) ?? 0) + 1);
-  if (pageInFront()) markSeenLocally(mid, sid);
+  if (pageFocused()) {
+    settlePendingDrag();
+    if (pointerDown || dragging || focusViewed?.has(id)) {
+      scheduleFocusSeen();
+    } else {
+      markSeenLocally(mid, sid);
+    }
+  }
   return () => {
     flushDerived();
     const n = (viewed.get(id) ?? 1) - 1;
     if (n > 0) viewed.set(id, n);
     else {
       viewed.delete(id);
+      if (focusViewed?.delete(id) && !focusViewed.size) cancelFocusSeen();
       releaseOpenSeen(`${mid}/${sid}`);
     }
   };
 }
 
 if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => seeViewed(true));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") {
+      clearPointerState();
+      cancelFocusSeen();
+      return;
+    }
+    if (!pageFocused()) {
+      cancelFocusSeen();
+      return;
+    }
+    settlePendingDrag();
+    if (pointerDown || dragging || focusViewed) {
+      scheduleFocusSeen();
+      return;
+    }
+    seeViewed(true);
+  });
+}
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  const settleGesture = () => {
+    if (!pointerDown && !dragging && !pendingDrag && focusViewed && pageFocused()) armFocusSeen();
+  };
+  const onPointerCancel = () => {
+    settlePendingDrag();
+    if (!pointerDown) return;
+    pointerDown = false;
+    settleGesture();
+  };
+  const onPointerUp = () => {
+    settlePendingDrag();
+    if (!pointerDown && !dragging) return;
+    pointerDown = dragging = false;
+    settleGesture();
+  };
+  const onDragEnd = () => {
+    pendingDrag = undefined;
+    if (!dragging) return;
+    dragging = false;
+    settleGesture();
+  };
+  window.addEventListener("focus", scheduleFocusSeen);
+  window.addEventListener("blur", () => {
+    clearPointerState();
+    cancelFocusSeen();
+  });
+  window.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    pointerDown = true;
+    clearTimeout(focusSeenTimer);
+    focusSeenTimer = undefined;
+  }, true);
+  window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("pointercancel", onPointerCancel, true);
+  window.addEventListener("contextmenu", onPointerUp, true);
+  window.addEventListener("dragstart", (e) => {
+    // Capture runs before component handlers that may call `preventDefault()` (e.g. hold-arrange) or `stopPropagation()`
+    // (e.g. SidebarDirections). Resolve after the dispatch finishes so cancelled drags never stick `dragging = true`.
+    pendingDrag = e;
+    clearTimeout(focusSeenTimer);
+    focusSeenTimer = undefined;
+    queueMicrotask(() => { if (pendingDrag === e) settlePendingDrag(); });
+  }, true);
+  window.addEventListener("drop", onDragEnd, true);
+  window.addEventListener("dragend", onDragEnd, true);
 }
 
 /** Over the socket while it is open, else over HTTP, which answers. Returns the mark as it was sent. */
@@ -4375,6 +4536,8 @@ export function reset() {
   clearMemoryPages();
   clearTimeout(seenTimer);
   seenTimer = undefined;
+  clearPointerState();
+  cancelFocusSeen();
   clearTimeout(handoffTimer);
   handoffTimer = undefined;
   Object.values(state.launches).forEach((launch) => releaseAttachments(launch.attachments));

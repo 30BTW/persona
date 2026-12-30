@@ -37,6 +37,7 @@ const unread = (patch: Partial<Session> = {}): Session => ({
 });
 const seenPosts = () => vi.mocked(api).mock.calls.filter(([path]) => String(path).endsWith("/seen"));
 let visibility: DocumentVisibilityState = "visible";
+let focused = true;
 Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
 const toFront = () => { visibility = "visible"; document.dispatchEvent(new Event("visibilitychange")); };
 // every view a test opens is closed after it: the registry of chats on screen lives as long as the module
@@ -54,6 +55,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date(T0));
   Socket.all = [];
   visibility = "visible";
+  focused = true;
+  vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("location", { protocol: "https:", host: "hub.example.com" });
   vi.stubGlobal("localStorage", { getItem: () => "tok", setItem: () => {}, removeItem: () => {} });
@@ -68,6 +71,7 @@ afterEach(() => {
   opened.splice(0).forEach((release) => release());
   reset();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -186,6 +190,32 @@ describe("turning the switch", () => {
     setManualReadLocal(false);
     expect(shown()).toBe("idle");
     expect(s.seen()).toEqual([{ type: "seen", machine_id: "mac", session_id: "s1", observed_at: "2025-12-31T23:59:00Z" }]);
+  });
+
+  it("off: leaves an unfocused window's chat unread until the window regains focus", () => {
+    setManualReadLocal(true);
+    const s = online();
+    focused = false;
+    viewSession("mac", "s1");
+    setManualReadLocal(false);
+    expect(shown()).toBe("unread");
+    expect(s.seen()).toEqual([]);
+
+    focused = true;
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(200);
+    expect(shown()).toBe("idle");
+    expect(s.seen()).toEqual([{ type: "seen", machine_id: "mac", session_id: "s1", observed_at: "2025-12-31T23:59:00Z" }]);
+  });
+
+  it("still lets explicit markRead clear an unfocused window's chat", () => {
+    const s = online();
+    focused = false;
+    viewSession("mac", "s1");
+    expect(shown()).toBe("unread");
+    markRead("mac", "s1");
+    expect(shown()).toBe("idle");
+    expect(s.seen()).toEqual([{ type: "seen", machine_id: "mac", session_id: "s1", manual: true, observed_at: "2025-12-31T23:59:00Z" }]);
   });
 });
 

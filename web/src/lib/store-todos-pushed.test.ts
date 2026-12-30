@@ -183,6 +183,17 @@ describe("to-do pushes", () => {
     expect(todoReads() - fullBefore).toBe(0);
   });
 
+  it("a visible but unfocused window still reconciles pushed to-dos", async () => {
+    const s = await online();
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible", hasFocus: () => false }));
+    const fullBefore = todoReads();
+    const revisionBefore = revisionReads();
+    s.push({ type: "todos" });
+    await pushedSettle();
+    expect(revisionReads() - revisionBefore).toBe(1);
+    expect(todoReads() - fullBefore).toBe(0);
+  });
+
   it("an old hub falls back to the original full read", async () => {
     revisionSupported = false;
     const s = await online();

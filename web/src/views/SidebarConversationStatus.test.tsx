@@ -2,7 +2,7 @@
 // A Persona conversation's mark in the sidebar, under Pinned (常驻) and Recent (最近): the working arc while it works
 // (#5862), and the unread mark while it holds a reply nobody has opened, which opening the chat takes away at once and
 // which the folded headings count (#13425).
-import { act } from "react";
+import { act, useEffect } from "react";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,12 +14,13 @@ vi.hoisted(() => {
 
 import { t } from "../i18n";
 import { resetDirectionNames } from "../lib/direction-names";
+import { navigate, useRoute } from "../lib/router";
 import { refresh, reset, upsertSession, viewSession } from "../lib/store";
 import type { Interaction, Session } from "../lib/types";
 import { Sidebar } from "./shell/navigation/Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-// the page is in front, so an opened chat is seen at once (lib/store.ts viewSession)
+// the page is visible and focused, so an opened chat is seen at once (lib/store.ts viewSession)
 Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
 
 const conversation: Session = {
@@ -53,6 +54,7 @@ beforeEach(() => {
   writeSidebarDerivedNav(false);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-05-01T10:02:00Z"));
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   listed = { ...conversation };
   others = [];
   leaders = ["review"];
@@ -86,6 +88,7 @@ afterEach(() => {
   host.remove();
   reset();
   resetDirectionNames();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -462,5 +465,85 @@ describe("an unread Persona chat's sidebar mark (#13425)", () => {
     await flush();
     expect(tallyIn(recentHeading())).toBeNull();
     expect(markOf("notes")!.getAttribute("data-state")).toBe("unread");
+  });
+
+  it("keeps the outgoing chat unread when clicking another sidebar chat or a non-session page in an unfocused window", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-01T10:02:00Z"));
+    let focused = false;
+    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+    others = [
+      { ...chat("trip", "Weekend trip"), ...unread },
+      { ...chat("notes", "Reading notes"), ...unread },
+    ];
+    await act(() => refresh());
+
+    function RoutedShell() {
+      const route = useRoute();
+      const viewedSid = route.name === "persona" && route.sid ? route.sid : undefined;
+      useEffect(() => (viewedSid ? viewSession("hub", viewedSid) : undefined), [viewedSid]);
+      return <Sidebar route={route} onSearch={() => {}} onNewAgent={() => {}} />;
+    }
+
+    // Start on /persona/trip in an unfocused desktop window: trip stays unread.
+    act(() => navigate({ name: "persona", sid: "trip" }, true));
+    act(() => root.render(<RoutedShell />));
+    await flush();
+    expect(markOf("trip")!.getAttribute("data-state")).toBe("unread");
+    expect(markOf("notes")!.getAttribute("data-state")).toBe("unread");
+    const seenPosts = () =>
+      vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith("/seen") && init?.method === "POST").map(([url]) => new URL(String(url), "http://example.com").pathname);
+    expect(seenPosts()).toEqual([]);
+
+    // Click the "notes" sidebar row from the unfocused window: window focus -> pointerdown -> pointerup -> click.
+    act(() => {
+      focused = true;
+      window.dispatchEvent(new Event("focus"));
+      rowOf("notes").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+      rowOf("notes").dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+      rowOf("notes").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flush();
+    act(() => { vi.advanceTimersByTime(250); });
+    await flush();
+
+    // Outgoing chat "trip" stayed unread; only clicked "notes" became seen.
+    expect(markOf("trip")!.getAttribute("data-state")).toBe("unread");
+    expect(markOf("notes")).toBeNull();
+    expect(seenPosts()).toEqual(["/api/v1/sessions/hub/notes/seen"]);
+
+    // Blur again, make notes unread via a new reply, then click a non-session link (Settings/History/Overview).
+    act(() => {
+      focused = false;
+      window.dispatchEvent(new Event("blur"));
+    });
+    others = [
+      { ...current("trip") },
+      { ...current("notes"), ...unread, updated_at: "2026-05-01T10:05:00Z" },
+    ];
+    await update("notes", { ...unread, updated_at: "2026-05-01T10:05:00Z" });
+    expect(markOf("notes")!.getAttribute("data-state")).toBe("unread");
+    const beforeNonSession = seenPosts().length;
+
+    const nonSessionLink = [...host.querySelectorAll<HTMLAnchorElement>("a[href]")].find(
+      (a) => !a.getAttribute("href")?.startsWith("/persona/") && a.getAttribute("href") !== "/persona" && a.getAttribute("href") !== "/" && a.getAttribute("href") !== "/history",
+    ) ?? host.querySelector<HTMLButtonElement>("[data-sidebar-split-btn]")!;
+    expect(nonSessionLink).toBeTruthy();
+    const expectedPath = nonSessionLink.tagName === "A" ? nonSessionLink.getAttribute("href") : "/split";
+    act(() => {
+      focused = true;
+      window.dispatchEvent(new Event("focus"));
+      nonSessionLink.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+      nonSessionLink.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+      nonSessionLink.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flush();
+    expect(location.pathname).toBe(expectedPath);
+    act(() => { vi.advanceTimersByTime(250); });
+    await flush();
+
+    // Navigating away to a non-session page left notes unread with no extra seen POST.
+    expect(markOf("notes")!.getAttribute("data-state")).toBe("unread");
+    expect(seenPosts().length).toBe(beforeNonSession);
   });
 });

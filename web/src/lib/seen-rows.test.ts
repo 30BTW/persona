@@ -324,6 +324,7 @@ describe("visit state machine and store integration", () => {
   beforeEach(() => {
     localStorage.clear();
     resetSeenVisit();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     vi.stubGlobal("WebSocket", FakeSocket);
     vi.stubGlobal("location", { protocol: "https:", host: "hub.example.com" });
     reset();
@@ -336,6 +337,7 @@ describe("visit state machine and store integration", () => {
     reset();
     resetSeenVisit();
     localStorage.clear();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 

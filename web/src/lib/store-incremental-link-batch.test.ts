@@ -121,6 +121,7 @@ beforeEach(() => {
   reset();
   FakeSocket.all = [];
   frames = [];
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => {
@@ -133,6 +134,7 @@ beforeEach(() => {
 afterEach(() => {
   reset();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
