@@ -221,26 +221,19 @@ struct OutboundMessageSubject: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let body = review.body, !body.isEmpty {
-                Text(body)
-                    .font(Theme.Font.secondary)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("outbound-message-body")
+            if let target = target {
+                metadataRow(label: String(localized: "To"), value: target, id: "outbound-message-target")
+            }
+            if !mentions.isEmpty {
+                metadataRow(label: String(localized: "Mentions"),
+                            value: mentions.map { "@\($0)" }.joined(separator: " "),
+                            id: "outbound-message-mentions")
+            }
+            if let reply = replyPreview {
+                metadataRow(label: String(localized: "Reply"), value: reply, id: "outbound-message-reply")
             }
             if let subject = review.subject {
-                Label {
-                    Text(subject)
-                        .font(Theme.Font.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Text(String(localized: "Subject"))
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("outbound-message-subject")
+                metadataRow(label: String(localized: "Subject"), value: subject, id: "outbound-message-subject")
             }
             if !review.attachments.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
@@ -255,6 +248,16 @@ struct OutboundMessageSubject: View {
                     }
                 }
                 .accessibilityIdentifier("outbound-message-attachments")
+            }
+            if let body = review.body, !body.isEmpty {
+                Text(body)
+                    .font(Theme.Font.secondary)
+                    .readingContent()
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("outbound-message-body")
             }
             if review.textless {
                 Text("(No message body)")
@@ -274,6 +277,24 @@ struct OutboundMessageSubject: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
     }
+
+    private func metadataRow(label: String, value: String, id: String) -> some View {
+        Label {
+            Text(value)
+                .font(Theme.Font.secondary)
+                .readingContent()
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Text(label)
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier(id)
+    }
+
+    private var target: String? { interaction.messagePreview?.targetDisplay }
+    private var mentions: [String] { interaction.messagePreview?.visibleMentions ?? [] }
+    private var replyPreview: String? { interaction.messagePreview?.replyDisplay }
 
     /// The hub's one-line action description, kept as context unless it merely repeats the body or subject.
     private var actionSummary: String? {
@@ -338,7 +359,8 @@ struct OutboundPermissionForm: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let review = interaction.outboundMessageReview,
-               review.body != nil || review.textless || review.blockReason != nil {
+               review.body != nil || review.textless || review.blockReason != nil
+                || interaction.messagePreview?.hasVisibleContent == true {
                 OutboundMessageSubject(interaction: interaction, review: review)
             } else if let diff = PermissionDiff(interaction) {
                 PermissionDiffView(diff: diff, key: interaction.id)

@@ -164,7 +164,11 @@ nonisolated enum AnswerApp: Hashable, Sendable {
 nonisolated struct ApprovalMessagePreview: Codable, Hashable, Sendable {
     var channel: String?
     var targetName: String?
+    var targetID: String?
+    var mentions: [String]?
     var subject: String?
+    /// Quoted reply context as the hub formats it (sender and text).
+    var replyPreview: String?
     /// Message body preserving newlines; empty when the send has no text (for example attachment-only mail).
     var body: String?
     var attachments: [String]?
@@ -175,10 +179,39 @@ nonisolated struct ApprovalMessagePreview: Codable, Hashable, Sendable {
     var originalRunes: Int?
 
     enum CodingKeys: String, CodingKey {
-        case channel, subject, body, attachments, truncated
+        case channel, subject, body, attachments, truncated, mentions
         case targetName = "target_name"
+        case targetID = "target_id"
+        case replyPreview = "reply_preview"
         case truncationReason = "truncation_reason"
         case originalRunes = "original_runes"
+    }
+
+    /// Recipient name, falling back to the id when the hub sent no resolved name.
+    var targetDisplay: String? {
+        let name = targetName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty { return name }
+        let id = targetID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id.isEmpty ? nil : id
+    }
+
+    var visibleMentions: [String] {
+        (mentions ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    var replyDisplay: String? {
+        let reply = replyPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return reply.isEmpty ? nil : reply
+    }
+
+    /// Whether the preview carries canonical context rows (recipient, mentions, reply, subject, attachments, body).
+    var hasVisibleContent: Bool {
+        targetDisplay != nil || !visibleMentions.isEmpty || replyDisplay != nil
+            || subject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            || !(attachments ?? []).allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            || (body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 }
 
@@ -287,7 +320,10 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     /// Live Activity, urgent call, and the watch) is off. The password card counts even without its field, so no path
     /// allows it without a password, and so do MCP forms/links, hand-off cards, interactive outbound approval cards, and
     /// cards marked `requires_review`.
-    var requiresInput: Bool { requiresFieldInput || isSecretHandoff || kind == .elicitation || requiresInteractiveApproval || requiresFullCardReview }
+    var requiresInput: Bool {
+        requiresFieldInput || isSecretHandoff || kind == .elicitation || requiresInteractiveApproval
+            || requiresFullCardReview || outboundMessageReview?.isBlocked == true
+    }
     /// Who asks when it is not Claude Code: "codex" / "traex" (a card read off a Codex TUI, docs/integrations/codex.md「Questions and approvals」).
     var agent: String?
     /// Why the agent asks for this permission, in its words.

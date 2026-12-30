@@ -35,6 +35,26 @@ struct OutboundMessageReviewTests {
         #expect(reparsed.outwardWrite == true)
     }
 
+    @Test func decodesRecipientMentionsAndReplyMetadata() throws {
+        let ix = try interaction(preview(#""target_name":"Ops room","target_id":"oc_1","mentions":["Alex","Sam"],"reply_preview":"Alex: see below"}"#))
+        #expect(ix.messagePreview?.targetDisplay == "Ops room")
+        #expect(ix.messagePreview?.visibleMentions == ["Alex", "Sam"])
+        #expect(ix.messagePreview?.replyDisplay == "Alex: see below")
+
+        let idOnly = try interaction(preview(#""target_id":"oc_2"}"#))
+        #expect(idOnly.messagePreview?.targetDisplay == "oc_2")
+    }
+
+    @Test func blockedReviewMakesCardRequireInputWithoutRequiresReviewFlag() throws {
+        let truncated = try interaction(preview(#""body":"prefix","truncated":true}"#))
+        #expect(truncated.requiresFullCardReview == false)
+        #expect(truncated.outboundMessageReview?.isBlocked == true)
+        #expect(truncated.requiresInput == true)
+
+        let complete = try interaction(preview(#""body":"Full message.""#))
+        #expect(complete.requiresInput == false)
+    }
+
     @Test func fullMultiParagraphBodyIsTheDisplayedBodyAndCanAllow() throws {
         let body = "First paragraph.\n\nSecond paragraph.\n\nLast paragraph marker ZEBRA."
         let ix = try interaction(preview(#""body":"\#(body.replacingOccurrences(of: "\n", with: "\\n"))""#))
@@ -342,4 +362,35 @@ struct OutboundMessageCardUITests {
         #expect(answer.allow == false)
         #expect(hub.sent("POST", resolvePath).count == 1)
     }
+
+    @Test(arguments: [false, true])
+    func metadataRowsShowOnceWithAndWithoutEditableDraft(editable: Bool) async throws {
+        try automation(true); defer { try? automation(false) }
+        let previous = AppStyle.current
+        AppStyle.current = .glass
+        defer { AppStyle.current = previous }
+
+        var extra = #","message_preview":{"target_name":"Ops room","target_id":"oc_1","mentions":["Alex"],"reply_preview":"Alex: quoted text","body":"Preview body."}"#
+        if editable { extra += #","editable_text":"Draft body once""# }
+        let ix = try decode(extra)
+        let (window, _, _) = try host(ix)
+        defer { window.isHidden = true }
+
+        await waitFor(in: window) { $0.contains { $0.id == "outbound-message-target" } }
+        let elements = elements(in: window)
+        let labels = elements.map(\.label).joined(separator: "\n")
+        #expect(labels.contains("Ops room"))
+        #expect(labels.contains("@Alex"))
+        #expect(labels.contains("Alex: quoted text"))
+        #expect(elements.filter { $0.id == "outbound-message-target" }.count == 1)
+        if editable {
+            #expect(elements.filter { $0.id == "outbound-message-body" }.isEmpty)
+            #expect(labels.components(separatedBy: "Draft body once").count - 1 == 1)
+        } else {
+            #expect(elements.filter { $0.id == "outbound-message-body" }.count == 1)
+            #expect(labels.components(separatedBy: "Preview body.").count - 1 == 1)
+        }
+        capture(window, editable ? "ios-metadata-editable" : "ios-metadata-plain")
+    }
+
 }
