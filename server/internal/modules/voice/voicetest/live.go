@@ -632,12 +632,11 @@ func misheard(text string) string {
 // sentenceCaption sends the caption session's caption of its sentence so far (whole: all of it, and final with
 // CaptionItems).
 func (c *conn) sentenceCaption(whole bool) {
-	i := c.capIdx
-	text := c.text(i)
-	if !whole {
-		text = c.heardOf(i, text)
-	} else {
+	text := c.text(c.capIdx)
+	if whole {
 		c.capOpen = false
+	} else {
+		text = c.heardOf(c.capIdx, text)
 	}
 	c.sendCaption(c.capItem, c.capStart, text, whole && c.l.s.CaptionItems)
 }
@@ -659,12 +658,6 @@ func (c *conn) turnText(final bool) string {
 
 func (c *conn) turnCaption(final bool) {
 	c.sendCaption(fmt.Sprintf("item-%d-%d", c.n, c.item), c.sessionMS(c.from), c.turnText(final), final)
-}
-
-// standardCaption sends the same turn through the standard delta representation, with the same upstream item id.
-func (c *conn) standardCaption() {
-	c.send(map[string]any{"type": "session.input_transcript.delta", "item_id": fmt.Sprintf("item-%d-%d", c.n, c.item),
-		"delta": c.turnText(true)})
 }
 
 // heardOf is as much of sentence i's text as the turn has heard of it.
@@ -709,7 +702,7 @@ func (c *conn) endTurn() {
 		c.turnCaption(true)
 	}
 	if c.l.s.StandardCaptions {
-		c.standardCaption()
+		c.send(map[string]any{"type": "session.input_transcript.delta", "item_id": fmt.Sprintf("item-%d-%d", c.n, c.item), "delta": c.turnText(true)})
 	}
 	for _, i := range c.idx {
 		if c.replied[i] || i < 0 || i >= len(c.l.s.Sentences) {
