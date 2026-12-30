@@ -39,6 +39,19 @@ func sampleNativeIx(at time.Time) proto.Interaction {
 	}
 }
 
+func TestFoldedQuestionDeliveryTargetsChild(t *testing.T) {
+	ix := sampleNativeIx(time.Now())
+	ix.FoldedUnder = "parent"
+	ix.NodeQuestionID = "cxq_child"
+	for _, answer := range []string{"Green", "Green, Blue", "Use a softer green"} {
+		params := DeliveryParams(ix, proto.Resolution{Answers: map[string]string{"Color?": answer}})
+		if params["session_id"] != ix.SessionID || params["id"] != string(ix.NodeQuestionID) || params["created_at"] != ix.CreatedAt ||
+			params["allow_native_question"] != true || params["resolution"].(proto.Resolution).Answers["Color?"] != answer {
+			t.Fatalf("wrong codex.answer for a folded question: %v", params)
+		}
+	}
+}
+
 func TestEvaluateResultAndInterruptAuthorization(t *testing.T) {
 	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	ix := sampleNativeIx(at)

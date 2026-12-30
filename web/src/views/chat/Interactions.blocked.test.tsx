@@ -33,6 +33,8 @@ const subagent = row({ read: true, send: false, approve: false, attach: false },
 const desktopQuestion: Interaction = { ...question, agent: "codex", tool_name: "request_user_input_async" };
 const desktopCaps = { read: true, send: true, approve: false, answer_questions: true };
 const desktopSession = row(desktopCaps, "codex_history");
+const spawned: Session = { ...row(linkedCaps), agent: "codex", host: "herdr", launcher: "cxd", is_subagent: true, subagent_origin: "spawned", folded_under: "p" };
+const childQuestion: Interaction = { ...desktopQuestion, id: "cxq_child", folded_under: "p", can_queue_answer: true, created_at: "2026-01-01T00:00:00Z" };
 const hookOptions = ["Review hooks", "Trust all and continue", "Continue without trusting"];
 const hookReview: Interaction = {
   id: "scr_m_s_hooks", machine_id: "m", session_id: "s", kind: "screen", agent: "codex", terminal_only: true,
@@ -41,6 +43,18 @@ const hookReview: Interaction = {
 const blockedAgent: Session = { ...row({ ...linkedCaps, close: true }, "codex_app_server"), status: "blocked" };
 
 describe("answerBlock", () => {
+  it("only lets a spawned child answer through its own live channel", () => {
+    expect(answerBlock(childQuestion, spawned)).toBeNull();
+    expect(answerBlock(childQuestion, { ...spawned, capabilities: desktopCaps })).toBeNull();
+    for (const session of [
+      { ...desktopSession, is_subagent: true }, { ...desktopSession, parent_thread_id: "thread" },
+      { ...spawned, subagent_origin: "native" }, { ...spawned, source_kind: "identity_conflict" }, { ...spawned, deleted: true },
+      { ...spawned, capabilities: { read: true } }, { ...spawned, session_id: "p" }, { ...spawned, machine_id: "other" },
+    ]) expect(answerBlock(childQuestion, session)).toBe("computer");
+    expect(answerBlock({ ...childQuestion, terminal_only: true }, spawned)).toBe("computer");
+    expect(answerBlock({ ...childQuestion, question_source_unavailable: true }, spawned)).toBe("computer");
+  });
+
   it("keeps terminal-only and temporarily unreadable cards off every in-page answer route", () => {
     for (const flag of [{ terminal_only: true }, { question_source_unavailable: true }]) {
       expect(answerBlock({ ...desktopQuestion, ...flag }, desktopSession)).toBe("computer");
@@ -77,8 +91,8 @@ describe("answerBlock", () => {
 // folded under p. A paging hub's Agents list (the bounded root page) never holds s.
 let linked = false;
 let attached: string[] = [];
-function hub(parent?: string) {
-  const full = () => ({ ...row(linked ? linkedCaps : unjoinedCaps, "codex_app_server"), cwd: "/w", status: "idle", folded_under: parent });
+function hub(parent?: string, child?: Session) {
+  const full = () => ({ ...(child ?? row(linked ? linkedCaps : unjoinedCaps, "codex_app_server")), cwd: "/w", status: "idle", folded_under: parent });
   const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   const page = (sessions: unknown[]) => ({ sessions, remove: [], has_more: false, revision: "r1", total: sessions.length });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -397,6 +411,36 @@ describe("closing a blocked Agent from its card", () => {
 describe("Live link on a paging hub", () => {
   beforeEach(() => {
     Object.assign(getState(), { loaded: true, features: [SESSIONS_LIST_FEATURE, SESSIONS_LOOKUP_FEATURE, SESSIONS_HIERARCHY_FEATURE] });
+  });
+
+  it.each(["B", "A, B", "My own answer"])("posts %s from the child row held only by the parent", async (answer) => {
+    hub("p", spawned);
+    const ix = { ...childQuestion, questions: [{ ...question.questions![0], multi_select: answer === "A, B" }] };
+    Object.assign(getState(), { interactions: [ix] });
+    function Parent() {
+      const { loaded } = useChildSessions("m", "p", true);
+      return loaded ? <InteractionCard ix={ix} /> : null;
+    }
+    await render(<Parent />);
+    await until(() => expect(option("B")).toBeDefined());
+    expect(locked(option("B"))).toBe(false);
+    expect(line()).toBeNull();
+    if (answer === "My own answer") {
+      const input = host.querySelector("textarea")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, answer);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    } else {
+      for (const label of answer.split(", ")) await act(async () => option(label).click());
+    }
+    if (answer !== "B") await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.send_answer")}"]`)!.click());
+    const posts = vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === "POST" && String(url).endsWith("/interactions/cxq_child/resolve"));
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ answers: { "Which one?": answer } });
+    const headers = new Headers(posts[0][1]?.headers);
+    expect(headers.get("Prefer")).toBe("respond-async");
+    expect(headers.get("X-Persona-Interaction-Created-At")).toBe(ix.created_at);
   });
 
   it("an off-page session's card answers once linked: its exact lookup reads the new row", async () => {

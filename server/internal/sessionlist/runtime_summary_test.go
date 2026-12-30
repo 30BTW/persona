@@ -15,6 +15,26 @@ import (
 // The tests in this file are the hub root's pure runtime-summary white-box tests, converged with the projection
 // into this package (#34788 Lane H6). They lock the bounded JSON projection byte for byte.
 
+func TestRuntimeSummaryKeepsSpawnedQuestionTarget(t *testing.T) {
+	child := proto.Session{MachineID: "demo", SessionID: "child", Agent: "codex", IsSubagent: true, ParentSessionID: "parent",
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Approve: true}}
+	child.SetFold("parent", "", "", nil)
+	child.SetSubagentOrigin(proto.SubagentOriginSpawned)
+	summary := RuntimeSummary(child)
+	data, err := json.Marshal(&summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row proto.Session
+	if err := json.Unmarshal(data, &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.MachineID != child.MachineID || row.SessionID != child.SessionID || row.FoldedUnder() != "parent" ||
+		!row.IsSubagent || row.SubagentOrigin() != proto.SubagentOriginSpawned || row.Capabilities == nil || !row.Capabilities.Approve {
+		t.Fatalf("summary lost the child's reply channel: %s", data)
+	}
+}
+
 func TestRuntimeSummaryBackgroundProgress(t *testing.T) {
 	at := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
 	s := proto.Session{MachineID: "fixture-device", SessionID: "worker", State: "working", BackgroundWorking: true,

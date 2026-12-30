@@ -12,6 +12,7 @@ import { endInteraction, markCardAnswerQueued, getSession, keepDelegated, useSto
 import { isSecretHandoff, isSecretRun, secretRunInput } from "./tool-detail";
 import { isSessionReview } from "./types";
 import { supervisorHeld } from "./supervisor-held";
+import { heldChild } from "./use-child-sessions";
 import type { Interaction } from "./types";
 
 /** Sent (`already`: it had been answered, here or elsewhere), or why not, as a sentence to show. */
@@ -109,7 +110,9 @@ function sameAnswer(a: unknown, b: unknown): boolean {
 export function answerCard(ix: Interaction, body: Resolution, from: AnswerFrom = {}): Promise<CardAnswer> {
   // a card a task's supervisor holds is the supervisor's until it passes it up (lib/supervisor-held.ts): no page answers it
   if (supervisorHeld(ix)) return Promise.resolve({ ok: false, error: t("chat-delegate.supervisor_held_refused") });
-  if (!interactionCanAnswer(ix, getSession(ix.machine_id, ix.session_id)) && !workCardLocalResolution(ix, body) && !sessionReviewResolution(ix, body)
+  // Match InteractionCard: a paging hub may only have supplied the child row to the open parent chat.
+  const child = ix.folded_under ? heldChild(ix.machine_id, ix.session_id) : undefined;
+  if (!interactionCanAnswer(ix, child ?? getSession(ix.machine_id, ix.session_id)) && !workCardLocalResolution(ix, body) && !sessionReviewResolution(ix, body)
     && !(body.dismiss === true && handsBackOnly(ix))) {
     return Promise.resolve({ ok: false, error: t("chat-interactions.approve_not_allowed") });
   }
