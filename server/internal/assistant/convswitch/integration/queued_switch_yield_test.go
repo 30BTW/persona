@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -49,6 +50,24 @@ func submitSwitchBatch(t *testing.T, r *relayRig, targetLauncher string) string 
 
 func pollSwitchSettled(t *testing.T, r *relayRig, batchID string) string {
 	t.Helper()
+	report := pollSwitchItem(t, r, batchID)
+	if report.Settled {
+		return report.Outcome
+	}
+	return ""
+}
+
+type switchItemReport struct {
+	Settled bool
+	Outcome string
+	Phase   string
+	Code    string
+	Reason  string
+	Raw     string
+}
+
+func pollSwitchItem(t *testing.T, r *relayRig, batchID string) switchItemReport {
+	t.Helper()
 	code, resp := r.call(t, http.MethodGet, "assistant/conversation-switches/"+batchID, "")
 	if code != http.StatusOK {
 		t.Fatalf("GET conversation-switches/%s = %d %s", batchID, code, resp)
@@ -57,15 +76,19 @@ func pollSwitchSettled(t *testing.T, r *relayRig, batchID string) string {
 		Settled bool `json:"settled"`
 		Items   []struct {
 			Outcome string `json:"outcome"`
+			Phase   string `json:"phase"`
+			Code    string `json:"code"`
+			Reason  string `json:"reason"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(resp), &report); err != nil {
 		t.Fatalf("decode switch status: %s (%v)", resp, err)
 	}
-	if report.Settled && len(report.Items) == 1 {
-		return report.Items[0].Outcome
+	if len(report.Items) != 1 {
+		t.Fatalf("switch status items = %d, want 1: %s", len(report.Items), resp)
 	}
-	return ""
+	item := report.Items[0]
+	return switchItemReport{Settled: report.Settled, Outcome: item.Outcome, Phase: item.Phase, Code: item.Code, Reason: item.Reason, Raw: resp}
 }
 
 // End-to-end regression for #48812: when a busy conversation has both an untried queued relay and
@@ -115,6 +138,14 @@ func TestNonQueueBlockerDoesNotDeadlockRelayWithQueuedSwitch(t *testing.T) {
 	r := newRelayRig(t, "claude", "claude", nil, "")
 	r.hub.engines["codex"] = "codex"
 	r.status(proto.StatusWorking)
+	startServiceLoops(t, r)
+
+	// The shared rig pre-creates a switch to a launcher "gw" it later marks removed, while the node rows and the
+	// default launcher report "claude". This test covers the blocked gate, not gateway recovery: align the saved
+	// execution so the relay turn record does not look like an independent settings change that fences the switch.
+	if err := r.st.SetConversationPick(t.Context(), "server", "chat", 2, db.ConversationPick{Launcher: "claude"}); err != nil {
+		t.Fatalf("align conversation pick with the listed launcher: %v", err)
+	}
 
 	if res := r.relay(t, "unblock message"); res.IsError {
 		t.Fatalf("conversation_send: %+v", res)
@@ -125,13 +156,35 @@ func TestNonQueueBlockerDoesNotDeadlockRelayWithQueuedSwitch(t *testing.T) {
 	rows := r.status(proto.StatusBlocked)
 	r.SessionsChanged(t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: rows})
 
-	// Relay must deliver to "active" instead of waiting forever behind the blocked switch.
+	// Relay must deliver to "active" instead of waiting forever behind the blocked switch; the switch itself stays
+	// queued on every observation while the blocker holds.
 	r.settle(t, "relay delivers despite pending switch when SwitchBlocked is true", func() bool {
 		sent, _ := r.hub.sentTo("active")
-		return len(sent) == 1 && strings.Contains(sent[0].Text, "unblock message")
+		if len(sent) != 1 || !strings.Contains(sent[0].Text, "unblock message") {
+			return false
+		}
+		item := pollSwitchItem(t, r, batchID)
+		if item.Settled || item.Outcome != "queued" {
+			t.Fatalf("switch must stay queued while StatusBlocked: outcome=%q phase=%q code=%q reason=%q raw=%s",
+				item.Outcome, item.Phase, item.Code, item.Reason, item.Raw)
+		}
+		return true
 	})
-	if outcome := pollSwitchSettled(t, r, batchID); outcome != "" {
-		t.Fatalf("switch unexpectedly settled while StatusBlocked: %q", outcome)
+	item := pollSwitchItem(t, r, batchID)
+	if item.Settled || item.Outcome != "queued" {
+		t.Fatalf("switch unexpectedly settled while StatusBlocked: outcome=%q phase=%q code=%q reason=%q raw=%s",
+			item.Outcome, item.Phase, item.Code, item.Reason, item.Raw)
+	}
+
+	// Release the blocker: the queued switch settles onto the new segment.
+	r.SessionsChanged(t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: r.status(proto.StatusIdle)})
+	r.settle(t, "queued switch settles after blocker clears", func() bool {
+		return pollSwitchSettled(t, r, batchID) == "switched"
+	})
+	activeSent, _ := r.hub.sentTo("active")
+	freshSent, _ := r.hub.sentTo("fresh")
+	if len(activeSent) != 1 || len(freshSent) != 0 {
+		t.Fatalf("relay delivered %d to active and %d to fresh, want exactly one to active", len(activeSent), len(freshSent))
 	}
 }
 

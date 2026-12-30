@@ -794,11 +794,35 @@ func TestConversationTopicsTransientHistoryNotReadyPreservesHealthyBoardAndRetri
 			}
 		}
 
-		// Once history generation becomes ready again, firing the retry timer (or a new message) recovers cleanly.
+		// The cap-exhausting pass invalidated the fifth timer's generation. Firing that stale callback must neither read
+		// history nor schedule another retry.
+		runtime.mu.Lock()
+		readsBeforeStale := runtime.reads
+		runtime.mu.Unlock()
+		timerMu.Lock()
+		delaysBeforeStale := len(delays)
+		timerMu.Unlock()
+		lastRetry()
+		runtime.mu.Lock()
+		readsAfterStale := runtime.reads
+		runtime.mu.Unlock()
+		timerMu.Lock()
+		delaysAfterStale := len(delays)
+		timerMu.Unlock()
+		if readsAfterStale != readsBeforeStale {
+			t.Fatalf("invalidated retry timer read history: %d -> %d", readsBeforeStale, readsAfterStale)
+		}
+		if delaysAfterStale != delaysBeforeStale {
+			t.Fatalf("invalidated retry timer scheduled another delay: %d -> %d", delaysBeforeStale, delaysAfterStale)
+		}
+
+		// The next real turn-settled event wakes organization after the retry cap. Advance the fake clock past the
+		// final backoff window first; nothing real is waited for.
+		now = now.Add(10 * time.Minute)
 		runtime.mu.Lock()
 		runtime.history = "h1"
 		runtime.mu.Unlock()
-		lastRetry()
+		s.TurnSettled(ctx, "server", "side-chat")
 		waitForConditionTP2(t, 10*time.Second, "transient history-not-ready recovery", func() bool {
 			snap, err := d.AssistantConversationTopics(ctx, resolved.Key)
 			return err == nil && snap != nil && snap.Board.Freshness == "fresh" && snap.Board.Version == 2 && len(snap.Topics) == 2

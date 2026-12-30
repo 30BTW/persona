@@ -73,6 +73,12 @@ func (h *relayTranscriptHub) itemsReadCount(sid string) int {
 	return h.itemsReads[sid]
 }
 
+func (h *relayTranscriptHub) assistantSendCount(sid string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.assistantSends[sid]
+}
+
 func (h *relayTranscriptHub) Hello(context.Context) (assistant.Hello, error) {
 	return assistant.Hello{
 		Locale:    "en",
@@ -183,15 +189,43 @@ type relayLaterBackend interface {
 	keptwatch.LaterStore
 }
 
-func newRelaySettleService(t *testing.T, st relayLaterBackend, hub *relayTranscriptHub) *assistant.Service {
+func newRelaySettleService(t *testing.T, st relayLaterBackend, hub *relayTranscriptHub, clocks ...func() time.Time) *assistant.Service {
 	t.Helper()
-	svc := assistant.New(assistant.Options{
+	opts := assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return st },
 		Modules: []modapi.Module{},
-	})
+	}
+	if len(clocks) > 0 && clocks[0] != nil {
+		opts.RelayNow = clocks[0]
+	}
+	svc := assistant.New(opts)
 	t.Cleanup(svc.Close)
 	return svc
+}
+
+// relayTestClock is a mutex-protected controllable clock for the database-backed
+// relay manager, whose retry delays are computed from RelayNow.
+type relayTestClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newRelayTestClock() *relayTestClock {
+	return &relayTestClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+}
+
+func (c *relayTestClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *relayTestClock) Advance(d time.Duration) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	return c.now
 }
 
 func openPostgresLaterBackend(t *testing.T) *db.DB {
@@ -247,6 +281,48 @@ func countSubstringInTranscript(items []proto.Item, needle string) int {
 		n += strings.Count(it.Text, needle)
 	}
 	return n
+}
+
+// queueHeadLookAfter reads the persisted head's next transcript-check time for
+// the database-backed manager.
+func queueHeadLookAfter(t *testing.T, st assistant.Store, conv string) (time.Time, int) {
+	t.Helper()
+	var doc struct {
+		Queue map[string][]json.RawMessage `json:"queue"`
+	}
+	if _, err := st.Setting(t.Context(), testRelaySettingKey, &doc); err != nil {
+		t.Fatalf("Setting(%q): %v", testRelaySettingKey, err)
+	}
+	rows := doc.Queue[conv]
+	if len(rows) == 0 {
+		return time.Time{}, 0
+	}
+	var head struct {
+		LookAfter time.Time `json:"look_after"`
+	}
+	if err := json.Unmarshal(rows[0], &head); err != nil {
+		t.Fatalf("decode queue head: %v", err)
+	}
+	return head.LookAfter, len(rows)
+}
+
+// assertQuietCarryFinal is the shared end state for both stores: the head resend
+// carries MSG-0 + MSG-1, then MSG-2 is delivered once, with MSG-0 appearing once.
+func assertQuietCarryFinal(t *testing.T, hub *relayTranscriptHub) {
+	t.Helper()
+	items := hub.transcriptItems("conv-1")
+	if len(items) != 2 {
+		t.Fatalf("transcript items = %d, want exactly 2 ordered sends: %+v", len(items), items)
+	}
+	if !strings.Contains(items[0].Text, "MSG-0") || !strings.Contains(items[0].Text, "MSG-1") {
+		t.Fatalf("first resend must carry MSG-0 and MSG-1:\n%s", items[0].Text)
+	}
+	if !strings.Contains(items[1].Text, "MSG-2") {
+		t.Fatalf("second send must be MSG-2:\n%s", items[1].Text)
+	}
+	if got := countSubstringInTranscript(items, "MSG-0"); got != 1 {
+		t.Fatalf("MSG-0 appeared %d times, want 1", got)
+	}
 }
 
 func runLostReplyQuietCarryScenarios(t *testing.T, newBackend func(t *testing.T) relayLaterBackend) {
@@ -387,38 +463,73 @@ func runLostReplyQuietCarryScenarios(t *testing.T, newBackend func(t *testing.T)
 			{SessionID: "lead-0", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Lead"},
 			{SessionID: "conv-1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Receiver"},
 		}
+		clock := newRelayTestClock()
+
+		run := func(t *testing.T, hub *relayTranscriptHub, svc *assistant.Service) {
+			deadlineToolSend(t, svc, "lead-0", `{"id":"conv-1","text":"MSG-0","wake":false}`)
+
+			// Drop before the node writes MSG-1 to the transcript.
+			hub.setNextSendMode("conv-1", "drop_before_write", 1)
+			deadlineToolSend(t, svc, "lead-0", `{"id":"conv-1","text":"MSG-1","wake":true}`)
+			if got := hub.transcriptItems("conv-1"); len(got) != 0 {
+				t.Fatalf("expected empty transcript on drop_before_write, got %d items", len(got))
+			}
+
+			// lookForRelay checks the transcript, finds nothing, and leaves both Later and LaterSends intact.
+			svc.SessionsChanged(ctx, assistant.DeviceSessions{MachineID: "server", Sessions: sessions})
+			waitUntilDeadline(t, 5*time.Second, func() bool {
+				return hub.itemsReadCount("conv-1") >= 1
+			}, "lookForRelay checks empty transcript")
+
+			laterRows, sendRows := loadLaterCounts(t, st, "conv-1")
+			if len(laterRows) != 1 || len(sendRows) != 1 {
+				t.Fatalf("after unconfirmed look: later=%d sends=%d, want 1 and 1", len(laterRows), len(sendRows))
+			}
+
+			// MSG-2 is sent while MSG-1 waits on its next look; the same sender's next message is held behind it.
+			deadlineToolSend(t, svc, "lead-0", `{"id":"conv-1","text":"MSG-2","wake":true}`)
+
+			// Intermediate state shared by both stores: MSG-2 stays queued behind the unverified MSG-1 and the
+			// transcript is still empty.
+			if got := queuedCountFor(t, st, "conv-1"); got != 2 {
+				t.Fatalf("queue after held MSG-2 = %d, want 2", got)
+			}
+			if items := hub.transcriptItems("conv-1"); len(items) != 0 {
+				t.Fatalf("transcript while MSG-1 is unverified = %+v, want empty", items)
+			}
+
+			// Drive the persisted next-check time with the injected clock, then wake the real drain through
+			// SessionsChanged. Each step advances virtual time exactly to the queue row's LookAfter (or the
+			// sender-order hold for a held sibling) and waits for observable progress: a transcript read, a send,
+			// or queue retirement. No real timer wait is relied on.
+			for step := 0; step < 20; step++ {
+				if len(hub.transcriptItems("conv-1")) >= 2 {
+					break
+				}
+				lookAfter, queueLen := queueHeadLookAfter(t, st, "conv-1")
+				now := clock.Now()
+				target := lookAfter
+				if target.IsZero() || !target.After(now) {
+					// A held sibling (MSG-2) has no persisted check time; its sender-order hold is relayLookGap.
+					target = now.Add(10 * time.Second)
+				}
+				readsBefore := hub.itemsReadCount("conv-1")
+				sendsBefore := hub.assistantSendCount("conv-1")
+				clock.Advance(target.Sub(now))
+				svc.SessionsChanged(ctx, assistant.DeviceSessions{MachineID: "server", Sessions: sessions})
+				waitUntilDeadline(t, 2*time.Second, func() bool {
+					return hub.itemsReadCount("conv-1") > readsBefore ||
+						hub.assistantSendCount("conv-1") > sendsBefore ||
+						queuedCountFor(t, st, "conv-1") < queueLen ||
+						len(hub.transcriptItems("conv-1")) > 0
+				}, "relay step made no progress after advancing LookAfter "+target.Format(time.RFC3339))
+			}
+			assertQuietCarryFinal(t, hub)
+		}
+
 		hub := newRelayTranscriptHub(sessions...)
-		svc := newRelaySettleService(t, st, hub)
-
-		deadlineToolSend(t, svc, "lead-0", `{"id":"conv-1","text":"MSG-0","wake":false}`)
-
-		// Drop before the node writes MSG-1 to the transcript.
-		hub.setNextSendMode("conv-1", "drop_before_write", 1)
-		deadlineToolSend(t, svc, "lead-0", `{"id":"conv-1","text":"MSG-1","wake":true}`)
-		if got := hub.transcriptItems("conv-1"); len(got) != 0 {
-			t.Fatalf("expected empty transcript on drop_before_write, got %d items", len(got))
-		}
-
-		// lookForRelay checks the transcript, finds nothing, and leaves both Later and LaterSends intact.
-		svc.SessionsChanged(ctx, assistant.DeviceSessions{MachineID: "server", Sessions: sessions})
-		waitUntilDeadline(t, 5*time.Second, func() bool {
-			return hub.itemsReadCount("conv-1") >= 1
-		}, "lookForRelay checks empty transcript")
-
-		laterRows, sendRows := loadLaterCounts(t, st, "conv-1")
-		if len(laterRows) != 1 || len(sendRows) != 1 {
-			t.Fatalf("after unconfirmed look: later=%d sends=%d, want 1 and 1", len(laterRows), len(sendRows))
-		}
-
-		// MSG-2 is sent while MSG-1 waits on its next look; MSG-0 must still be delivered.
-		deadlineToolSend(t, svc, "lead-0", `{"id":"conv-1","text":"MSG-2","wake":true}`)
-		waitUntilDeadline(t, 5*time.Second, func() bool {
-			return len(hub.transcriptItems("conv-1")) >= 1
-		}, "MSG-2 delivers carrying MSG-0")
-		items := hub.transcriptItems("conv-1")
-		if !strings.Contains(items[0].Text, "MSG-0") || !strings.Contains(items[0].Text, "MSG-2") {
-			t.Fatalf("undelivered MSG-0 was lost instead of carried by MSG-2:\n%s", items[0].Text)
-		}
+		svc := newRelaySettleService(t, st, hub, clock.Now)
+		run(t, hub, svc)
 	})
 
 	t.Run("concurrent_quiet_writes_during_transcript_confirmation", func(t *testing.T) {

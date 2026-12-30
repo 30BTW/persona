@@ -265,14 +265,24 @@ func TestFleetUnknownTagsRecoverViaSeedAndRetryAfterFailedTell(t *testing.T) {
 		hub.waitRow(t, "chat", `retry resync "tags":[]`, func(row proto.Session, raw string) bool {
 			return row.Tags != nil && *row.Tags != nil && len(*row.Tags) == 0 && strings.Contains(raw, `"tags":[]`)
 		})
+		// The main chat's origin is backfilled asynchronously and publishes once more. Wait for that unrelated
+		// decoration before counting, so it cannot be mistaken for a tag republish.
+		hub.waitRow(t, "chat", `origin backfill`, func(row proto.Session, raw string) bool {
+			return row.Origin != ""
+		})
 		settled := hub.count()
+
+		// An identical resync after the mark is cleared publishes nothing.
 		s.Resync(t.Context())
-		select {
-		case <-hub.notify:
-			if got := hub.count(); got != settled {
-				t.Fatalf("redundant publish after clearing unknownTags: got %d, want %d", got, settled)
-			}
-		case <-time.After(50 * time.Millisecond):
+
+		// One visible tag change is the barrier: it must produce exactly one publication, proving the cleared
+		// unknown-tags mark does not schedule redundant lists.
+		new(g.Trace).Do(t, s, http.MethodPut, g.Root+"/conversations/chat/tags", `{"tags":["work"]}`, http.StatusOK)
+		hub.waitRow(t, "chat", `barrier tags ["work"]`, func(row proto.Session, raw string) bool {
+			return row.Tags != nil && len(*row.Tags) == 1 && (*row.Tags)[0] == "work" && strings.Contains(raw, `"tags":["work"]`)
+		})
+		if got := hub.count(); got != settled+1 {
+			t.Fatalf("visible tag change published %d lists, want exactly 1 (settled=%d, got=%d)", got-settled, settled, got)
 		}
 	})
 }

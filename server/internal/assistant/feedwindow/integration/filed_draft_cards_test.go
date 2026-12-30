@@ -144,6 +144,39 @@ func (s *draftFeedMemStore) Feed(_ context.Context, conversation string, since t
 	return out, nil
 }
 
+func (s *draftFeedMemStore) FeedOpen(_ context.Context, conversation string, after, before time.Time, limit int) ([]db.FeedRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []db.FeedRow
+	for _, r := range s.feed {
+		if r.Conversation != conversation || !r.At.After(after) || r.At.After(before) {
+			continue
+		}
+		// Mirrors db.FeedOpen's draft condition: an unsent, undismissed message card still asks for the owner.
+		if r.Kind != "message" {
+			continue
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(r.Body, &body); err != nil {
+			continue
+		}
+		if _, sent := body["sent_at"]; sent {
+			continue
+		}
+		if _, dismissed := body["dismissed_at"]; dismissed {
+			continue
+		}
+		out = append(out, r)
+	}
+	slices.SortStableFunc(out, func(a, b db.FeedRow) int {
+		return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID))
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
 func (s *draftFeedMemStore) FeedItem(_ context.Context, id string) (*db.FeedRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -436,9 +469,23 @@ func decodeConflictItem(t testing.TB, out map[string]any) assistantwire.FeedItem
 
 func readFeedCards(t testing.TB, svc http.Handler) []assistantwire.FeedItem {
 	t.Helper()
-	code, out := doJSON(t, svc, http.MethodGet, feedPath, nil)
-	if code != http.StatusOK {
-		t.Fatalf("GET feed: %d %v", code, out)
+	return readFeedCardsWithFeatures(t, svc, "")
+}
+
+func readFeedCardsWithFeatures(t testing.TB, svc http.Handler, features string) []assistantwire.FeedItem {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, feedPath, nil)
+	if features != "" {
+		req.Header.Set("X-Persona-Features", features)
+	}
+	rec := httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET feed features=%q: %d %s", features, rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(out["items"])
 	var items []assistantwire.FeedItem
@@ -803,7 +850,7 @@ func TestCardReplySendPathUnchanged(t *testing.T) {
 
 func TestFiledDraftCardStateMachineRapid(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
-		now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+		now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 		f := newDraftFixture(t, record.InboxItem{
 			ID: "mail:rapid", Source: "mail", Kind: record.KindMail, Title: "Rapid item",
 			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
@@ -898,6 +945,43 @@ func TestFiledDraftCardStateMachineRapid(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A message card older than the default 24h window still asks the owner while unanswered, so the bounded read keeps
+// it via the open-card rule. Once filed it leaves the default read, but feed_full still returns it with filed_at.
+func TestFiledDraftCardOldOpenThenFiledWindow(t *testing.T) {
+	now := time.Now().UTC().Add(-25 * time.Hour).Truncate(time.Second)
+	f := newDraftFixture(t, record.InboxItem{
+		ID: "mail:old", Source: "mail", Kind: record.KindMail, Title: "Old mail",
+		Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+	})
+	f.seedCard(t, "card-old", "mail:old", "Old draft.", now.Add(time.Minute))
+
+	cards := readFeedCards(t, f.svc)
+	if len(cards) != 1 || cards[0].ID != "card-old" {
+		t.Fatalf("unanswered card outside the 24h window must stay via the open rule: %+v", cards)
+	}
+	if body := decodeCardBody(t, cards[0].Body); body.FiledAt != nil {
+		t.Fatalf("old open card must not project filed_at: %+v", body)
+	}
+
+	code, out := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/mail:old/done", map[string]any{"done": true})
+	if code != http.StatusOK {
+		t.Fatalf("file old card: %d %v", code, out)
+	}
+	f.hub.takeFeedEvents()
+
+	if cards := readFeedCards(t, f.svc); len(cards) != 0 {
+		t.Fatalf("filed card outside the window must leave the default feed: %+v", cards)
+	}
+
+	full := readFeedCardsWithFeatures(t, f.svc, "feed_full")
+	if len(full) != 1 || full[0].ID != "card-old" {
+		t.Fatalf("feed_full must still read the filed card: %+v", full)
+	}
+	if body := decodeCardBody(t, full[0].Body); body.FiledAt == nil {
+		t.Fatalf("feed_full card must project filed_at: %+v", body)
+	}
 }
 
 func TestConcurrentFilingBroadcastPreservesCommitOrder(t *testing.T) {

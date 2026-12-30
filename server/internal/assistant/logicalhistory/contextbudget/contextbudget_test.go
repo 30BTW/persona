@@ -69,10 +69,18 @@ func TestStuckReadGoesWithTheLastContext(t *testing.T) {
 		<-time.After(2 * time.Minute)
 		release := make(chan struct{})
 		defer func() { synctest.Wait() }()
-		for i, most := range []time.Duration{nodeWaits / 3, 0, 0} {
+		defer func() {
+			// Close even if an assertion fails before the read is released, so the bubble can drain.
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		}()
+		for i, want := range []time.Duration{3300 * time.Millisecond, 0, 0} {
 			res, took := ask(t, &b, "mac", "s1", stuck(release, ready("- Tasks: second")))
-			if took > most {
-				t.Fatalf("message %d waited %s, want at most %s", i, took, most)
+			if took != want {
+				t.Fatalf("message %d waited %s, want exactly %s", i, took, want)
 			}
 			if want := snapshotAt(time.Now().UTC(), "- Tasks: first"); res.Text != want {
 				t.Fatalf("message %d went with\n%s\nwant\n%s", i, res.Text, want)
