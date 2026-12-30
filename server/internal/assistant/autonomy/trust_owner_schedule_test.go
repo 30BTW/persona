@@ -284,6 +284,16 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 	userWaitWake := proto.Item{ID: "line9#0", Role: "user", Kind: proto.KindText, ClientMsgID: "wait-until:w1", Text: "wait wake"}
 	userQueued := proto.Item{ID: "line10#0", Role: "user", Kind: proto.KindText, ClientMsgID: "c1", Queued: true, Text: "send report"}
 	userBlank := proto.Item{ID: "line11#0", Role: "user", Kind: proto.KindText, ClientMsgID: "c1", Text: "   "}
+	subagentToolResult := proto.Item{
+		ID: "line12#0", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_sub_1",
+		Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-1", ToolUseID: "toolu_sub_1", Status: "completed"},
+		Text: "subagent summary",
+	}
+	subagentWakeToolResult := proto.Item{
+		ID: "line13#0", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_sub_2", Wake: true,
+		Task: &proto.TaskNote{Kind: "agent", TaskID: "sub-2", ToolUseID: "toolu_sub_2", Status: "completed"},
+		Text: "background subagent wake",
+	}
 
 	for _, tc := range []struct {
 		name     string
@@ -293,14 +303,28 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 		wantLen  int
 	}{
 		{"plain_items_ok", proto.TurnOriginPage{Items: []proto.Item{u1}}, 10, true, 1},
+		{"ordinary_subagent_tool_result_ok", proto.TurnOriginPage{Items: []proto.Item{u1, subagentToolResult}}, 10, true, 2},
+		{"ordinary_subagent_tool_result_with_origin_ok", proto.TurnOriginPage{
+			Items:      []proto.Item{u1, subagentToolResult},
+			TurnOrigin: &proto.TurnOrigin{Complete: true, AllRoleProvenance: true, Opening: &u1, UserItems: []proto.Item{u1}},
+		}, 10, true, 1},
+		{"wake_subagent_tool_result_denied", proto.TurnOriginPage{Items: []proto.Item{u1, subagentWakeToolResult}}, 10, false, 0},
 		{"empty_items_denied", proto.TurnOriginPage{}, 10, false, 0},
 		{"partial_denied", proto.TurnOriginPage{Items: []proto.Item{u1}, Partial: true}, 10, false, 0},
 		{"fallback_denied", proto.TurnOriginPage{Items: []proto.Item{u1}, Fallback: true}, 10, false, 0},
 		{"capped_without_origin_denied", proto.TurnOriginPage{Items: []proto.Item{u1, u2}}, 2, false, 0},
-		{"capped_with_complete_origin_ok", proto.TurnOriginPage{
+		{"capped_with_older_node_origin_without_all_role_provenance_denied", proto.TurnOriginPage{
 			Items:      []proto.Item{u1, u2},
 			TurnOrigin: &proto.TurnOrigin{Complete: true, Opening: &u1, UserItems: []proto.Item{u1}},
+		}, 2, false, 0},
+		{"capped_with_complete_all_role_origin_ok", proto.TurnOriginPage{
+			Items:      []proto.Item{u1, u2},
+			TurnOrigin: &proto.TurnOrigin{Complete: true, AllRoleProvenance: true, Opening: &u1, UserItems: []proto.Item{u1}},
 		}, 2, true, 1},
+		{"uncapped_with_older_node_origin_ok", proto.TurnOriginPage{
+			Items:      []proto.Item{u1},
+			TurnOrigin: &proto.TurnOrigin{Complete: true, Opening: &u1, UserItems: []proto.Item{u1}},
+		}, 10, true, 1},
 		{"incomplete_origin_denied", proto.TurnOriginPage{
 			Items:      []proto.Item{u1},
 			TurnOrigin: &proto.TurnOrigin{Complete: false, Opening: &u1, UserItems: []proto.Item{u1}},
@@ -373,8 +397,10 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 		maxItems := rapid.IntRange(1, 5).Draw(rt, "maxItems")
 		hasOrigin := rapid.Bool().Draw(rt, "hasOrigin")
 		complete := rapid.Bool().Draw(rt, "complete")
+		allRoleProv := rapid.Bool().Draw(rt, "allRoleProv")
 		openingMatches := rapid.Bool().Draw(rt, "openingMatches")
 		userItemCount := rapid.IntRange(0, 2).Draw(rt, "userItemCount")
+		hasSubagentResult := rapid.Bool().Draw(rt, "hasSubagentResult")
 		injectProvenance := rapid.SampledFrom([]string{
 			"none", "wake", "task", "source", "injected", "from", "hub_id", "ci_id",
 		}).Draw(rt, "injectProvenance")
@@ -419,6 +445,9 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 		for i := range items {
 			items[i] = u1
 		}
+		if hasSubagentResult && itemCount > 0 {
+			items = append(items, subagentToolResult)
+		}
 		if hasTainted && itemCount > 0 && (!hasOrigin || taintedInPageOnly) {
 			items = append(items, taintedItem)
 		}
@@ -439,16 +468,17 @@ func TestTurnOriginPageHumanItemsMatrixAndProperty(t *testing.T) {
 				cp := u2
 				opening = &cp
 			}
-			page.TurnOrigin = &proto.TurnOrigin{Complete: complete, Opening: opening, UserItems: userItems}
+			page.TurnOrigin = &proto.TurnOrigin{Complete: complete, AllRoleProvenance: allRoleProv, Opening: opening, UserItems: userItems}
 		}
 
 		got, ok := TurnOriginPageHumanItems(page, maxItems)
+		capped := len(items) >= maxItems
 		wantOK := !partial && !fallback && len(items) > 0 && !hasTainted
 		if wantOK {
 			if hasOrigin {
-				wantOK = complete && openingMatches && userItemCount > 0
+				wantOK = complete && openingMatches && userItemCount > 0 && (!capped || allRoleProv)
 			} else {
-				wantOK = len(items) < maxItems
+				wantOK = !capped
 			}
 		}
 		if ok != wantOK {
