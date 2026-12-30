@@ -731,6 +731,63 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 	if !proj[idUnreached].Inactive.IsZero() {
 		t.Errorf("unreached machine should not get inactive mark: %+v", proj[idUnreached])
 	}
+	// Can wait (briefing-held owner decisions) stays listed-not-counted on the direction tree: counted in
+	// counts.can_wait and listed in deferred_tasks, never folded into needs_you or tasks[] (U8 conservation).
+	var leadDir *treeDirection
+	for i := range tree.Directions {
+		for _, tk := range tree.Directions[i].Tasks {
+			if tk.ID == idOrdinary {
+				leadDir = &tree.Directions[i]
+				break
+			}
+		}
+	}
+	if leadDir == nil {
+		t.Fatal("direction holding the lead tasks not found")
+	}
+	if leadDir.Counts.CanWait != 1 {
+		t.Errorf("direction CanWait = %d, want 1 (only the held-for-briefing decision)", leadDir.Counts.CanWait)
+	}
+	deferredIDs := map[string]bool{}
+	for _, d := range leadDir.Deferred {
+		deferredIDs[d.ID] = true
+		if d.Title == "" {
+			t.Errorf("deferred task %s has no title", d.ID)
+		}
+	}
+	if !deferredIDs[idCanWait] || deferredIDs[idOrdinary] || deferredIDs[idAtSLA] || len(leadDir.Deferred) != 1 {
+		t.Errorf("direction deferred_tasks = %v, want only %s", deferredIDs, idCanWait)
+	}
+	for _, tk := range leadDir.Tasks {
+		if tk.ID == idCanWait {
+			t.Errorf("can_wait task %s appears in direction tree tasks with state %q, want listed-not-counted", tk.ID, tk.State)
+		}
+	}
+	// Wire contract: additive keys only, and zero values stay omitted so older clients and fixtures do not churn.
+	raw, err := json.Marshal(leadDir)
+	if err != nil {
+		t.Fatalf("marshal direction: %v", err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("decode direction wire: %v", err)
+	}
+	counts, _ := wire["counts"].(map[string]any)
+	if counts["can_wait"] != float64(1) {
+		t.Errorf("wire counts.can_wait = %v, want 1", counts["can_wait"])
+	}
+	deferred, _ := wire["deferred_tasks"].([]any)
+	if len(deferred) != 1 {
+		t.Fatalf("wire deferred_tasks = %v, want one row", wire["deferred_tasks"])
+	}
+	row, _ := deferred[0].(map[string]any)
+	if row["id"] != idCanWait || row["title"] != "Held for briefing" {
+		t.Errorf("wire deferred_tasks[0] = %v, want id=%s title=Held for briefing", row, idCanWait)
+	}
+	empty, _ := json.Marshal(treeDirection{ID: "conv_empty"})
+	if strings.Contains(string(empty), "deferred_tasks") || strings.Contains(string(empty), "can_wait") {
+		t.Errorf("empty direction wire = %s, want can_wait and deferred_tasks omitted", empty)
+	}
 }
 
 // TestTodosWireBackwardCompatibilityContract pins the exact JSON keys and types returned by GET /api/v1/todos and

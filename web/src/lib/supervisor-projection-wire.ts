@@ -57,6 +57,11 @@ export interface SupervisorProjectionCounts {
   stuck: number;
   review: number;
   user_check?: number;
+  /**
+   * Open owner decisions listed under Can wait (deferred for the briefing), not counted in needs_you (U8
+   * listed-not-counted). Absent from an older hub and when zero.
+   */
+  can_wait?: number;
   waiting?: number;
   planned: number;
 }

@@ -10619,8 +10619,11 @@ type SupervisorProjectionCounts struct {
 	Stuck     int `json:"stuck"`
 	Review    int `json:"review"`
 	UserCheck int `json:"user_check,omitempty"`
-	Waiting   int `json:"waiting,omitempty"`
-	Planned   int `json:"planned"`
+	// Open owner decisions listed under Can wait (deferred for the briefing), not counted in needs_you (U8
+	// listed-not-counted). Absent from an older hub and when zero.
+	CanWait int `json:"can_wait,omitempty"`
+	Waiting int `json:"waiting,omitempty"`
+	Planned int `json:"planned"`
 }
 
 type SupervisorProjectionAgent struct {

@@ -52,7 +52,10 @@ func Pipelines(facts []projection.Facts, summary func(i int) *assistantwire.Role
 type TreeGroup struct {
 	ID       string
 	NeedsYou int
+	// CanWait is the direction's open owner decisions held for the briefing (listed-not-counted, U8).
+	CanWait  int
 	Tasks    []TreeTask
+	Deferred []TreeTask
 }
 
 // TreeTask is one task of a direction and its state in the tree.

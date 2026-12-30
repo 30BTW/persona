@@ -121,6 +121,8 @@ The unified specification for the four conclusion states is in §3.3.
   and `decision-undo-dismiss`), while **Later** only defers within this App session, scoped per decision round; iOS should add both, and the reply draft's "Do not handle" should become "Don't handle".
 - Reason: when a decision item is not something the user wants to deal with right now, answering cannot be the only way, otherwise it keeps occupying the Needs you count forever (see #3804). An undoable "Don't handle" is lighter than a confirmation dialog.
 
+**Can wait (briefing-held) decisions (#21149, U8 listed-not-counted).** A decision held for the briefing stays visible without opening but is not counted in Needs you; the hub reports it separately in `counts.can_wait` and `deferred_tasks` (older hubs omit both). The sidebar row shows a quiet clock badge and the conversation tray a low-emphasis Can wait capsule, both only when the count is above zero; zero-count Needs you and In progress capsules are not drawn. Background-running badges use a neutral arc/ring mark and To verify uses green rather than warm orange. Hovering or focusing a running or deferred badge opens a structured tooltip (`role="tooltip"`, `aria-describedby`, 250 ms hover delay, Escape closes, focus stays on the badge) listing up to six running/starting or deferred tasks; activating the badge opens the In progress panel or the to-dos list.
+
 ### D10 Color: the failure and interruption background fill
 
 - iOS: the failure / interruption card background = `danger` at 12% opacity; in both light and dark mode it is a red fill.

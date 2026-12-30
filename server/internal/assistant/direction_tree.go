@@ -65,16 +65,27 @@ type directionTree struct {
 // treeDirection is one direction, an ordinary conversation, or the secretary group (Secretary; ID the main
 // conversation's, Name "").
 type treeDirection struct {
-	ID        string             `json:"id"`
-	Name      string             `json:"name"`
-	Secretary bool               `json:"secretary,omitempty"`
-	External  bool               `json:"external,omitempty"`
-	MachineID string             `json:"machine_id,omitempty"`
-	SessionID string             `json:"session_id,omitempty"`
-	Counts    treeCounts         `json:"counts"`
-	Running   bool               `json:"running"` // sent false too, so a client tells a hub without it (it reads counts.working then)
-	Tasks     []treeTask         `json:"tasks"`
-	Sessions  []directionSession `json:"sessions,omitempty"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Secretary bool       `json:"secretary,omitempty"`
+	External  bool       `json:"external,omitempty"`
+	MachineID string     `json:"machine_id,omitempty"`
+	SessionID string     `json:"session_id,omitempty"`
+	Counts    treeCounts `json:"counts"`
+	Running   bool       `json:"running"` // sent false too, so a client tells a hub without it (it reads counts.working then)
+	Tasks     []treeTask `json:"tasks"`
+	// Deferred are the open owner decisions held for the briefing (Can wait): listed, never counted in Needs you
+	// (U8 listed-not-counted). Absent when none; an older hub omits both this and counts.can_wait.
+	Deferred []treeDeferredTask `json:"deferred_tasks,omitempty"`
+	Sessions []directionSession `json:"sessions,omitempty"`
+}
+
+// treeDeferredTask is one open owner decision held for the briefing (Can wait) as the tree lists it: enough for a
+// client's low-emphasis badge tooltip, without adding a state to the closed treeTask.state set older clients read.
+type treeDeferredTask struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	last  time.Time
 }
 
 type treeCounts = wire.SupervisorProjectionCounts
@@ -472,14 +483,18 @@ func (tree directionTree) legacyProjection() directionTree {
 			d.Sessions = nil
 			if len(tree.Conversations) > 0 {
 				d.Tasks = slices.Clone(d.Tasks)
+				d.Deferred = slices.Clone(d.Deferred)
 				for _, chat := range tree.Conversations {
 					d.Tasks = append(d.Tasks, chat.Tasks...)
 					for _, task := range chat.Tasks {
 						supervisionstore.AddTreeCount(&d.Counts, task.State)
 					}
 					d.Counts.UserCheck += chat.Counts.UserCheck
+					d.Counts.CanWait += chat.Counts.CanWait
+					d.Deferred = append(d.Deferred, chat.Deferred...)
 				}
 				d.sortTasks()
+				d.sortDeferred()
 			}
 		} else {
 			d.Sessions = slices.Clone(d.Sessions)
@@ -1340,6 +1355,38 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 		g.Tasks = append(g.Tasks, treeTask{ID: t.ID, Title: t.Title, State: state, Reason: reason, WaitKind: waitKind, Agents: agents,
 			Responsible: todolist.CloneResponsible(t.Responsible), last: tb.placed[id].Last})
 	}
+	// Open owner decisions held for the briefing (Can wait) stay listed and counted nowhere in Needs you (U8
+	// listed-not-counted): the open pass above leaves them out, so count and list them per group here. A quiet or
+	// carried task stays hidden; a task whose attention still alerts already went through the open pass.
+	openIDs := make(map[string]bool, len(tb.open))
+	for _, id := range tb.open {
+		openIDs[id] = true
+	}
+	deferred := map[*treeDirection][]treeDeferredTask{}
+	for id, t := range tb.todos {
+		if openIDs[id] || tb.carried[id] || t.Quiet || t.DoneAt != nil || t.Cancelled() {
+			continue
+		}
+		v, ok := tb.views[id]
+		if !ok || !(v.CanWait || v.Reason == assistantwire.TodoReasonCanWait) {
+			continue
+		}
+		g := sec
+		if lead := tb.directionOf(t.Todo); lead != "" {
+			g = groups[lead]
+		} else if origin := cmp.Or(t.ConversationID, t.Origin); chats[origin] != nil && tb.taskKeepsConversation(t.Todo, origin) {
+			g = chats[origin]
+		}
+		if g == nil {
+			continue
+		}
+		g.Counts.CanWait++
+		deferred[g] = append(deferred[g], treeDeferredTask{ID: id, Title: t.Title, last: tb.placed[id].Last})
+	}
+	for g, list := range deferred {
+		g.Deferred = list
+		g.sortDeferred()
+	}
 	for _, g := range append(supervisionstore.OrderedGroups(groups, tb.leads), sec) {
 		g.sortTasks()
 		out.Directions = append(out.Directions, *g)
@@ -1366,6 +1413,25 @@ func (d *treeDirection) sortTasks() {
 		return cmp.Or(cmp.Compare(slices.Index(treeStates, a.State), slices.Index(treeStates, b.State)),
 			b.last.Compare(a.last), cmp.Compare(a.ID, b.ID))
 	})
+}
+
+func (d *treeDirection) sortDeferred() {
+	if len(d.Deferred) < 2 {
+		return
+	}
+	seen := make(map[string]bool, len(d.Deferred))
+	unique := d.Deferred[:0]
+	for _, td := range d.Deferred {
+		if td.ID == "" || seen[td.ID] {
+			continue
+		}
+		seen[td.ID] = true
+		unique = append(unique, td)
+	}
+	slices.SortStableFunc(unique, func(a, b treeDeferredTask) int {
+		return cmp.Or(b.last.Compare(a.last), cmp.Compare(a.ID, b.ID))
+	})
+	d.Deferred = unique
 }
 
 func (d *treeDirection) setSessions(sessions []directionSession) {

@@ -396,9 +396,12 @@ func u8Read(e *todoEventEnv, now time.Time) (needsyoutest.Reading, error) {
 	r := needsyoutest.Reading{Now: now, Facts: p.facts, Views: p.views, Waits: p.waits, Counts: p.counts()}
 	r.Pipelines = needsyoutest.Pipelines(p.facts, func(i int) *assistantwire.RolePipelineSummary { return p.tasks[i].summary.RolePipeline })
 	for _, d := range e.s.directionTree(ctx, now).Directions {
-		g := needsyoutest.TreeGroup{ID: d.ID, NeedsYou: d.Counts.NeedsYou}
+		g := needsyoutest.TreeGroup{ID: d.ID, NeedsYou: d.Counts.NeedsYou, CanWait: d.Counts.CanWait}
 		for _, tk := range d.Tasks {
 			g.Tasks = append(g.Tasks, needsyoutest.TreeTask{ID: tk.ID, State: tk.State})
+		}
+		for _, dk := range d.Deferred {
+			g.Deferred = append(g.Deferred, needsyoutest.TreeTask{ID: dk.ID, State: "deferred"})
 		}
 		r.Tree = append(r.Tree, g)
 	}

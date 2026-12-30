@@ -184,14 +184,22 @@ func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, e
 		treeGroup := map[string]string{}
 		treeTotal := 0
 		treeNeedsTasks := 0
+		treeCanWait := 0
+		treeDeferredIDs := map[string]bool{}
+		treeTaskIDs := map[string]bool{}
 		for _, d := range r.Tree {
 			treeTotal += d.NeedsYou
+			treeCanWait += d.CanWait
 			for _, tk := range d.Tasks {
 				treeStates[tk.ID] = tk.State
 				treeGroup[tk.ID] = d.ID
+				treeTaskIDs[tk.ID] = true
 				if tk.State == treeNeedsYou {
 					treeNeedsTasks++
 				}
+			}
+			for _, dk := range d.Deferred {
+				treeDeferredIDs[dk.ID] = true
 			}
 		}
 		// Projection oracle: counted iff in Needs you, not quiet, not carried by an open parent.
@@ -237,10 +245,12 @@ func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, e
 		}
 		// Can wait rows stay listed in Needs you and are not counted by the projection or the direction tree.
 		canWaitEligible, canWaitCounted := 0, 0
+		expectedCanWait := map[string]bool{}
 		for i := range r.Facts {
 			f, v := &r.Facts[i], r.Views[i]
 			if v.Reason == assistantwire.TodoReasonCanWait && v.Section == assistantwire.TodoListSectionNeedsYou && !f.Quiet && !carried[f.ID] {
 				canWaitEligible++
+				expectedCanWait[f.ID] = true
 				genHits["can_wait:listed_not_counted"]++
 				if counted[f.ID] {
 					canWaitCounted++
@@ -249,6 +259,23 @@ func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, e
 		}
 		if canWaitCounted != 0 {
 			rt.Fatalf("can_wait tasks counted %d of %d, want none (listed-not-counted)", canWaitCounted, canWaitEligible)
+		}
+		// The direction tree publishes can_wait separately (counts.can_wait + deferred_tasks), never inside needs_you.
+		if treeCanWait != len(expectedCanWait) {
+			rt.Fatalf("direction tree counts.can_wait = %d, want %d (listed-not-counted)", treeCanWait, len(expectedCanWait))
+		}
+		for id := range expectedCanWait {
+			if !treeDeferredIDs[id] {
+				rt.Fatalf("can_wait task %s missing from direction tree deferred_tasks", id)
+			}
+			if treeStates[id] == treeNeedsYou || treeTaskIDs[id] {
+				rt.Fatalf("can_wait task %s appears in direction tree tasks as %q, want listed-not-counted", id, treeStates[id])
+			}
+		}
+		for id := range treeDeferredIDs {
+			if !expectedCanWait[id] {
+				rt.Fatalf("direction tree deferred_tasks lists %s, which is not a listed can_wait decision", id)
+			}
 		}
 		// The direction tree agrees with the projection at convergence (legacy, no canonical states).
 		if treeTotal != expectedTotal {
