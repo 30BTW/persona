@@ -497,7 +497,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		return out, true, err
 	case nodeproto.DeliveryConfirmed:
 		return s.fleet.batchDelivery.Confirmed(machine, params), true, nil
-	case proto.MethodLarkSent: // a write the gate proxy forwarded and the API took (node/gateproxy.go)
+	case proto.MethodLarkSent: // a write the gate proxy forwarded and the API took (node/larkgate/gate_proxy.go)
 		if s.ext == nil {
 			return nil, true, errors.New("lark.sent: no extensions, there is no ledger")
 		}

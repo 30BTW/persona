@@ -2,6 +2,7 @@ package node
 
 import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -14,7 +15,7 @@ func init() {
 		return (&Node{home: home}).inboxReadOnlyPathAllowed(arg, baseCwd, recursive)
 	}
 	cursor.LocalBashProbe = func(home, command, cwd, launchCwd string) bool {
-		return (&Node{home: home}).inboxLocalReadOnlyBash(command, cwd, launchCwd, proto.AssistantLark{}, larkVerdict{})
+		return (&Node{home: home}).inboxLocalReadOnlyBash(command, cwd, launchCwd, proto.AssistantLark{}, larkgate.LarkVerdict{})
 	}
 	cursor.LocalCommandProbe = func(home, name string, args []string, cwd string, piped bool) bool {
 		return (&Node{home: home}).inboxReadOnlyLocalCommand(name, args, cwd, piped)

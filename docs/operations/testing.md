@@ -940,7 +940,7 @@ proxy fixtures to their owning domain files: the `fakeRuntime` dial/tap family (
 `dshHello`, `nodeCall`/`nodeCallRaw`/`nodeCallWithoutAttestation`, `listed`) and the test runtime host/listener
 rigs, the `fakeAPI`/`ledgerNode` gate fixtures, the `worktreeFixture`
 repository helpers and the cross-cluster model-run helpers (`runModelWithNode`, `mustAgyWarmRun`,
-`spawnedBy`, `runtimeGone`, `setModel` and the test-only methods `gateProxy.open`/`grant`,
+`spawnedBy`, `runtimeGone`, `setModel` and the test-only helpers `openGate`/`grantGate`,
 `Node.runtimeWorkspaces`, `scriptHub.lastCard`, `agyModelRunPool.workerPIDs`). The `gateNode`,
 `fakeCodexHome`, `fakeModelRunCLIHome` and `spaceRig.skillIn` fixtures stay in their untagged
 origin files (above) because the fake-tool baseline pins their `#!` literals to those file names. The

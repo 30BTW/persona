@@ -148,7 +148,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	defer runner.Abort()
 	var proc atomic.Pointer[nodeassistant.Process]
 	runner.OnRetire(codexRunnerRetire(n.dir, &proc))
-	gateEnv = nodeassistant.RunnerGateEnv(gateEnv, runner.Endpoints().GateBase, n.gateProxyAddr())
+	gateEnv = nodeassistant.RunnerGateEnv(gateEnv, runner.Endpoints().GateBase, n.gates().Addr())
 	cmd.Env = identity.Environment(cmd.Env, gateEnv...)
 	cmd.Env = identity.Environment(cmd.Env, modelswitch.ModelSourceEnvironment(sourceSession(assistantModelSource(execution), id), n.bin)...)
 	if agent == "codex" {

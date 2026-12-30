@@ -74,7 +74,7 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 	fhA.mu.Lock()
 	fhA.answer = func(proto.Interaction) proto.Resolution { <-held; return proto.Resolution{} } // A never answers
 	fhA.mu.Unlock()
-	t.Cleanup(func() { a.gates().close() })
+	t.Cleanup(func() { a.gates().Close() })
 
 	execution := modelExecution{StartupContext: ctx, Strict: true}
 	execution.Source.Role, execution.Source.Routine = "routine", "job"
@@ -134,7 +134,7 @@ func codexRunnerAcrossNodes(t *testing.T, extra int) {
 	b.dir = dir
 	b.logger = log.New(logs, "B ", 0)
 	fhB := withFakeHub(t, b)
-	t.Cleanup(func() { b.gates().close() })
+	t.Cleanup(func() { b.gates().Close() })
 	listed, err := runnerSessionHost{dataDir: dir}.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestCodexVisitorLimitsSurviveHandover(t *testing.T) {
 	a.logger = log.New(logs, "A ", 0)
 	fhA := withFakeHub(t, a)
 	fhA.setCatalog("launch", nil)
-	t.Cleanup(func() { a.gates().close() })
+	t.Cleanup(func() { a.gates().Close() })
 
 	execution := modelExecution{StartupContext: withNewID(ctx, codexHandoverTestThread), Strict: true, Visitor: true}
 	execution.Source.Role, execution.Source.Routine = "routine", "job"
@@ -284,7 +284,7 @@ func TestCodexVisitorLimitsSurviveHandover(t *testing.T) {
 	b.logger = log.New(logs, "B ", 0)
 	fhB := withFakeHub(t, b)
 	fhB.setCatalog("launch", nil)
-	t.Cleanup(func() { b.gates().close() })
+	t.Cleanup(func() { b.gates().Close() })
 
 	listed, err := runnerSessionHost{dataDir: dir}.List(ctx)
 	if err != nil {

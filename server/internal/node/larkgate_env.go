@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -31,7 +30,7 @@ func assistantSpace(cwd string) string {
 // built-in ones and the plugins', assistantskills) and gives its process what its gated commands need: each gate's
 // command on PATH (a wrapper running the skill's script, when the skill is there) and its env. A gate with Auth keeps
 // its credentials in the node: its BaseEnv is this process's own address at the gate proxy, and neither its Secret
-// nor what Auth puts on the requests is given (gateproxy.go, #1317); release takes the addresses back once the
+// nor what Auth puts on the requests is given (larkgate.Proxy, #1317); release takes the addresses back once the
 // process is gone. session is the conversation the process was started for: the proxy tells the manager of the writes
 // that went out under it. A process started in a space gets addresses that let a write through only once the
 // phone confirmed it, whatever the rules allow (larkCheck holds the gated command to the same). Without a config from
@@ -47,7 +46,7 @@ func (n *Node) assistantLarkEnv(cwd, session string) (env []string, release func
 
 // assistantLarkEnvNamed is assistantLarkEnv for a process that may start before its conversation has an id (a new Codex
 // conversation gets it from its thread): name tells the id once it is known, and the addresses opened so far stand for it
-// (nameAddr).
+// (larkgate.Proxy.NameAddr).
 func (n *Node) assistantLarkEnvNamed(cwd, session string) (env []string, release func(), name func(session string)) {
 	return n.assistantLarkEnvWithLease(cwd, session, false)
 }
@@ -80,10 +79,10 @@ func (n *Node) assistantLarkEnvWithLease(cwd, session string, sessionScoped bool
 	remote := n.isRemoteRuntimeSession(session)
 	gp := n.gates()
 	if inSpace {
-		gp.markSpace(session) // larkCheck decides the conversation's space by this, not by the directory a hook runs in
+		gp.MarkSpace(session) // larkCheck decides the conversation's space by this, not by the directory a hook runs in
 	}
 	if remote {
-		gp.markRemote(session)
+		gp.MarkRemote(session)
 	}
 	var bases []string // the addresses opened for this process or pending start
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -97,7 +96,7 @@ func (n *Node) assistantLarkEnvWithLease(cwd, session string, sessionScoped bool
 	path := bin + string(os.PathListSeparator) + basePath
 	// Non-login shells may lack the CLI's install directory. Keep existing commands first.
 	if cfg.CLI != nil {
-		dir := filepath.Dir(n.larkCLIBin(cfg.CLI))
+		dir := filepath.Dir(n.larkCLI().Bin(cfg.CLI))
 		if filepath.IsAbs(dir) && !slices.Contains(filepath.SplitList(path), dir) {
 			path += string(os.PathListSeparator) + dir
 		}
@@ -129,21 +128,21 @@ func (n *Node) assistantLarkEnvWithLease(cwd, session string, sessionScoped bool
 			for _, s := range g.Secret {
 				held[s] = true
 			}
-			for _, m := range nodekit.GateAuthRef.FindAllStringSubmatch(g.Auth.Value, -1) {
+			for _, m := range larkgate.GateAuthRef.FindAllStringSubmatch(g.Auth.Value, -1) {
 				held[m[1]] = true
 			}
 			if g.Relay && g.SocketEnv != "" {
 				held[g.SocketEnv] = true // the manager's machine's socket: the proxy relays there (#12904)
 			}
 			if sessionScoped && session != "" {
-				if b, err := gp.openSession(g.Command, session, inSpace, remote); err != nil {
+				if b, err := gp.OpenSession(g.Command, session, inSpace, remote); err != nil {
 					// Its credentials stay out all the same: without the base too, the command fails plainly.
 					n.logger.Printf("assistant: %s: gate proxy: %v", g.Command, err)
 					held[g.BaseEnv] = true
 				} else {
 					base = b
 				}
-			} else if b, done, err := gp.openIn(g.Command, session, inSpace, remote); err != nil {
+			} else if b, done, err := gp.OpenIn(g.Command, session, inSpace, remote); err != nil {
 				// Its credentials stay out all the same: without the base too, the command fails plainly.
 				n.logger.Printf("assistant: %s: gate proxy: %v", g.Command, err)
 				held[g.BaseEnv] = true
@@ -184,16 +183,16 @@ func (n *Node) assistantLarkEnvWithLease(cwd, session string, sessionScoped bool
 		isRemote := remote || n.isRemoteRuntimeSession(id)
 		for _, b := range bases {
 			if sessionScoped {
-				gp.bindSessionAddr(b, id, inSpace, isRemote)
+				gp.BindSessionAddr(b, id, inSpace, isRemote)
 			} else {
-				gp.nameAddr(b, id, isRemote)
+				gp.NameAddr(b, id, isRemote)
 			}
 		}
 		if inSpace {
-			gp.markSpace(id)
+			gp.MarkSpace(id)
 		}
 		if isRemote {
-			gp.markRemote(id)
+			gp.MarkRemote(id)
 		}
 	}
 	return env, release, name

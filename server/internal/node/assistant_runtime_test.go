@@ -1182,8 +1182,8 @@ func TestRemoteAgentGateWriteRequiresConfirmEvenInBypass(t *testing.T) {
 	n.setPolicy(olCfg(), n.policy.Snapshot().FetchedAt())
 	n.setPolicy(n.policyConfig(), time.Now().Add(time.Hour))
 	n.editPolicy(func(c *proto.AssistantLark) { c.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"} })
-	n.larkRisks = map[string]string{"\x00docs +create": "write"}
 	n.mu.Unlock()
+	knowsRisks(t, n, map[string]string{"\x00docs +create": "write"})
 
 	hub.mu.Lock()
 	hub.resolve = func(proto.Interaction) proto.Resolution {
@@ -1328,8 +1328,8 @@ func TestRemoteAgentGateWriteRequiresConfirmEvenInBypass(t *testing.T) {
 		_, _, localOK := n.runtimes.rowOf("dsh-nonassist-1")
 		return remoteOK && localOK
 	})
-	n.rememberLarkAlways("pac-nonassist-1", "CLI /docs/+create")
-	n.rememberLarkAlways("dsh-nonassist-1", "CLI /docs/+create")
+	n.gateAlways.Remember("pac-nonassist-1", "CLI /docs/+create")
+	n.gateAlways.Remember("dsh-nonassist-1", "CLI /docs/+create")
 	decLocalAlways, _, err := n.larkCheck(context.Background(), "dsh-nonassist-1", nonAssistCwd, cmd,
 		proto.Interaction{SessionID: "dsh-nonassist-1", Cwd: nonAssistCwd, ExpiresAt: time.Now().Add(time.Minute)})
 	if err != nil || decLocalAlways != "allow" {
@@ -1504,8 +1504,8 @@ func TestRemoteAgentConfirmWritesPersistsAcrossDisconnectOwnershipChangeAndResta
 		n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api.URL, allowWrite)}}, n.policy.Snapshot().FetchedAt())
 		n.setPolicy(n.policyConfig(), time.Now().Add(time.Hour))
 		n.editPolicy(func(c *proto.AssistantLark) { c.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"} })
-		n.larkRisks = map[string]string{"\x00docs +create": "write"}
 		n.mu.Unlock()
+		knowsRisks(t, n, map[string]string{"\x00docs +create": "write"})
 		hub.mu.Lock()
 		hub.resolve = func(proto.Interaction) proto.Resolution {
 			no := false
@@ -1520,7 +1520,7 @@ func TestRemoteAgentConfirmWritesPersistsAcrossDisconnectOwnershipChangeAndResta
 		if err := os.WriteFile(filepath.Join(skillDir, "ex.sh"), []byte("#!/bin/bash\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		return n, hub, cwd
 	}
 
@@ -1556,7 +1556,7 @@ func TestRemoteAgentConfirmWritesPersistsAcrossDisconnectOwnershipChangeAndResta
 		_, _, ok := n.runtimes.rowOf("pac-nonassist-1")
 		return ok
 	})
-	n.rememberLarkAlways("pac-nonassist-1", "CLI /docs/+create")
+	n.gateAlways.Remember("pac-nonassist-1", "CLI /docs/+create")
 
 	env, release := n.assistantLarkEnv(cwd, "pac-bypass-1")
 	t.Cleanup(release)
@@ -1598,10 +1598,10 @@ func TestRemoteAgentConfirmWritesPersistsAcrossDisconnectOwnershipChangeAndResta
 		beforeAPI := len(api.requests())
 		code, _ := send(t, http.MethodPost, baseURL+"/api/v1/events", `{"k":1}`)
 		if code != http.StatusForbidden {
-			t.Fatalf("%s: gateProxy allowed rule-matched write without card: HTTP %d", phase, code)
+			t.Fatalf("%s: the gate proxy allowed rule-matched write without card: HTTP %d", phase, code)
 		}
 		if len(api.requests()) != beforeAPI {
-			t.Fatalf("%s: gateProxy forwarded unconfirmed write to upstream API", phase)
+			t.Fatalf("%s: the gate proxy forwarded unconfirmed write to upstream API", phase)
 		}
 	}
 

@@ -44,7 +44,7 @@ func helloFeatures(t *testing.T, f *fakeRuntime) []string {
 // is latched remote (memory tools, confirmed writes, no always-allow keys).
 func TestAgyRemoteRuntimeIsExternalAndLatchesRemote(t *testing.T) {
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 	host := dialRuntime(t, n, agyRemoteHello())
 
@@ -127,7 +127,7 @@ func TestAgyRemoteRuntimeIsExternalAndLatchesRemote(t *testing.T) {
 // remote latch belongs to the connection that declared it, never to the agent kind.
 func TestAgyLocalInstanceNextToRemoteStaysLocal(t *testing.T) {
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 	dialRuntime(t, n, agyRemoteHello())
 	local := dialRuntime(t, n, map[string]any{

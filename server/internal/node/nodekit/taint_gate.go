@@ -7,8 +7,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,26 +39,6 @@ func ClaudeProbeResult(out []byte, err error, timedOut bool, missingFn func(line
 	}
 	lines := strings.Split(string(out)+"\n"+string(ee.Stderr), "\n")
 	return "", missingFn(lines, ee.ExitCode() == 127) == proto.CodeClaudeMissing
-}
-
-// IsAmbiguousJSONPayload reports whether raw (which already failed decodeGateJSON) is an ambiguous or non-canonical
-// JSON payload rather than ordinary plain text.
-func IsAmbiguousJSONPayload(raw []byte) bool {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return false
-	}
-	if !utf8.Valid(raw) {
-		return true
-	}
-	trimmed := bytes.TrimLeftFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) })
-	if len(trimmed) == 0 {
-		return false
-	}
-	if json.Valid(trimmed) {
-		return true
-	}
-	var first any
-	return json.NewDecoder(bytes.NewReader(trimmed)).Decode(&first) == nil
 }
 
 // IsCleanOwnerText reports whether owner-authored text carries no untrusted external content envelopes.

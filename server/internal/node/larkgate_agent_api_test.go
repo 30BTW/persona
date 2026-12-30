@@ -74,7 +74,7 @@ func agentTestProxy(t *testing.T, upstream, prefix string) (*Node, *ledgerHub, s
 	t.Helper()
 	n, h, _ := ledgerNode(t, upstream)
 	n.editPolicy(func(c *proto.AssistantLark) { c.Gates[0].PathPrefix = prefix })
-	base, release, err := n.gates().open("ex", "session-1")
+	base, release, err := openGate(n, "ex", "session-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,6 @@ func agentTestProxy(t *testing.T, upstream, prefix string) (*Node, *ledgerHub, s
 func TestAgentAPIStandardUpstreamNeedsOnlyThePersonaGrant(t *testing.T) {
 	api := newStandardAgentAPI(t)
 	n, _, base := agentTestProxy(t, api.URL, "/agent/v1")
-	p := n.gates()
 	target := base + "/agent/v1/conversations/F1/messages"
 	body := `{"text":"approved once"}`
 
@@ -110,8 +109,8 @@ func TestAgentAPIStandardUpstreamNeedsOnlyThePersonaGrant(t *testing.T) {
 		t.Fatalf("a refused write reached the standard upstream: %d", writes)
 	}
 
-	call := larkCall{Method: http.MethodPost, Path: "/conversations/F1/messages", Body: body}
-	p.grant("ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	call := larkgate.LarkCall{Method: http.MethodPost, Path: "/conversations/F1/messages", Body: body}
+	grantGate(n, "ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, response := send(t, http.MethodPost, target, body); code != http.StatusOK {
 		t.Fatalf("the one approved write against the standard upstream = %d %s", code, response)
 	}
@@ -133,13 +132,12 @@ func TestAgentAPIStandardUpstreamNeedsOnlyThePersonaGrant(t *testing.T) {
 func TestGateProxyAgentAPIWriteGETUsesOneGrantAndWritesTheLedger(t *testing.T) {
 	api := newStandardAgentAPI(t)
 	n, h, base := agentTestProxy(t, api.URL, "/agent/v1")
-	p := n.gates()
 	target := base + "/agent/v1/links/open?url=https%3A%2F%2Fexample.com"
 	if code, _ := send(t, http.MethodGet, target, ""); code != http.StatusForbidden {
 		t.Fatalf("an unapproved special GET = %d, want 403", code)
 	}
-	call := larkCall{Method: http.MethodGet, Path: "/links/open", Query: "url=https%3A%2F%2Fexample.com"}
-	p.grant("ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	call := larkgate.LarkCall{Method: http.MethodGet, Path: "/links/open", Query: "url=https%3A%2F%2Fexample.com"}
+	grantGate(n, "ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, body := send(t, http.MethodGet, target, ""); code != http.StatusOK {
 		t.Fatalf("the approved special GET = %d %s", code, body)
 	}
@@ -161,14 +159,13 @@ func TestGateProxyUsesTheConfiguredAgentAccountBaseline(t *testing.T) {
 	api := newFakeAPI(t)
 	n, _, base := agentTestProxy(t, api.URL, "/agent/v1")
 	n.editPolicy(func(c *proto.AssistantLark) { c.Gates[0].Env["EXAMPLE_ACCOUNT"] = "2" })
-	p := n.gates()
 
 	call, deny, ok := larkgate.ParseGateCall(n.policyConfig().Gates[0],
 		[]string{http.MethodPost, "/conversations/F1/messages", `{}`}, nil, nil, t.TempDir(), nil)
 	if !ok || deny != "" {
 		t.Fatalf("the configured-account call was not parsed: ok=%v deny=%q", ok, deny)
 	}
-	p.grant("ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	grantGate(n, "ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	code, body := send(t, http.MethodPost, base+"/agent/v1/conversations/F1/messages", `{}`, "x-example-account", "2")
 	if code != http.StatusOK || call.Account != "2" {
 		t.Fatalf("approved call account=%q; configured account 2 proxy response=%d %s, want account 2 and 200", call.Account, code, body)
@@ -189,10 +186,9 @@ func checkGateGrantAccount(t *testing.T, prefix string) {
 	t.Helper()
 	api := newFakeAPI(t)
 	n, _, base := agentTestProxy(t, api.URL, prefix)
-	p := n.gates()
 	target := base + "/agent/v1/conversations/F1/messages"
-	call := larkCall{Method: http.MethodPost, Path: "/conversations/F1/messages", Body: `{}`}
-	p.grant("ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	call := larkgate.LarkCall{Method: http.MethodPost, Path: "/conversations/F1/messages", Body: `{}`}
+	grantGate(n, "ex", "session-1", call, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, body := send(t, http.MethodPost, target, `{}`, "x-example-account", "2"); code != http.StatusForbidden {
 		t.Fatalf("a primary-account grant executed as account 2: %d %s", code, body)
 	}
@@ -205,7 +201,7 @@ func checkGateGrantAccount(t *testing.T, prefix string) {
 
 	added := call
 	added.Account = "2"
-	p.grant("ex", "session-1", added, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	grantGate(n, "ex", "session-1", added, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, body := send(t, http.MethodPost, target, `{}`, "x-example-account", "2"); code != http.StatusOK {
 		t.Fatalf("the approved added account could not use its grant: %d %s", code, body)
 	}

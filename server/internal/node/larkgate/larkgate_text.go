@@ -1076,7 +1076,7 @@ func AddTrustedDir(known map[string]bool, d string) {
 // TrustedPATH: every directory of a PATH value is one this process's PATH, the login shell's (extraPATH) or the system
 // already has, so a command resolves among programs the gate already runs by name (an absolute lark-cli path is taken
 // as lark-cli too). The login shell's directories are where the assistant's own Bash finds an npm global install that
-// this process does not have (larkLoginPATH). $HOME, ~ and $PATH are read as here; any other expansion is not trusted.
+// this process does not have (CLILookup.TrustedPATH). $HOME, ~ and $PATH are read as here; any other expansion is not trusted.
 func TrustedPATH(val string, extraPATH LarkExtraPATH) bool {
 	known := map[string]bool{}
 	extra := append([]string(nil), LarkSystemPath...)

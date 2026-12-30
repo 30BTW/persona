@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,7 +26,7 @@ func fakeRisk(words []string) string {
 	case "im messages delete":
 		return "high-risk-write"
 	case "im messages get":
-		return larkCLIMissing // lark-cli 1.0.98's im messages has no get (#10845)
+		return larkgate.LarkCLIMissing // lark-cli 1.0.98's im messages has no get (#10845)
 	}
 	return ""
 }
@@ -157,7 +158,7 @@ func TestLarkCLIRiskProbe(t *testing.T) {
 	bin := writeExecutable(t, filepath.Join(dir, "lark-cli"), script)
 	n := &Node{dir: t.TempDir(), logger: log.New(io.Discard, "", 0)}
 	cfg := proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin, Profile: "work"}}
-	risk := n.larkCLIRisk(cfg)
+	risk := n.larkCLI().Risk(cfg)
 	for range 2 {
 		if r := risk([]string{"im", "+chat-list"}); r != "read" {
 			t.Fatalf("chat-list: %q", r)
@@ -196,17 +197,17 @@ func TestAssistantLarkEnvLarkCLI(t *testing.T) {
 			cwd := t.TempDir()
 			env, release := n.assistantLarkEnv(cwd, testThread)
 			defer release()
-			defer n.gates().close()
+			defer n.gates().Close()
 			if got, want := envValue(env, "PATH"), sep+tc.want; !strings.HasSuffix(got, want) {
 				t.Errorf("PATH = %q, want suffix %q", got, want)
 			}
-			if _, ok := lookupEnv(env, "PERSONA_LARK_CLI_GATE"); ok || n.larkCLIRuntimeSession(testThread) || strings.Contains(strings.Join(env, "\n"), "_TOKEN=") {
+			if _, ok := lookupEnv(env, "PERSONA_LARK_CLI_GATE"); ok || n.gateOwner().Existing().AsksLarkCLI(testThread) || strings.Contains(strings.Join(env, "\n"), "_TOKEN=") {
 				t.Error("unexpected Lark CLI lease or token")
 			}
 			if _, err := os.Lstat(filepath.Join(n.assistantBin(cwd), "lark-cli")); !os.IsNotExist(err) {
 				t.Errorf("unexpected lark-cli wrapper: %v", err)
 			}
-			if got, ok := lookupEnv(env, larkProfileEnvName); got != tc.profile || ok != (tc.profile != "") {
+			if got, ok := lookupEnv(env, larkgate.LarkProfileEnvName); got != tc.profile || ok != (tc.profile != "") {
 				t.Errorf("profile = %q, present = %v", got, ok)
 			}
 		})
@@ -233,7 +234,7 @@ func TestAssistantLarkEnvWrapperCleanup(t *testing.T) {
 			writeFile(t, path, tc.content)
 			_, release := n.assistantLarkEnv(cwd, "")
 			release()
-			n.gates().close()
+			n.gates().Close()
 			if got, err := os.ReadFile(path); tc.remove && !os.IsNotExist(err) || !tc.remove && (err != nil || string(got) != tc.content) {
 				t.Fatalf("after cleanup: %q, %v", got, err)
 			}
@@ -248,11 +249,11 @@ func TestLarkCLIRiskLive(t *testing.T) {
 		t.Skip("set PERSONA_LIVE_LARK_CLI=1 to ask the real lark-cli")
 	}
 	n := &Node{dir: t.TempDir(), logger: log.New(io.Discard, "", 0)}
-	risk := n.larkCLIRisk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: os.Getenv("PERSONA_LARK_CLI")}})
+	risk := n.larkCLI().Risk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: os.Getenv("PERSONA_LARK_CLI")}})
 	for cmd, want := range map[string]string{
 		"im +chat-list": "read", "im +messages-search": "read", "docs +fetch": "read", "calendar +agenda": "read",
 		"im +messages-send": "write", "im +messages-reply": "write", "im messages delete": "high-risk-write",
-		"im messages get": larkCLIMissing, // no such method in lark-cli 1.0.98 (#10845)
+		"im messages get": larkgate.LarkCLIMissing, // no such method in lark-cli 1.0.98 (#10845)
 	} {
 		if got := risk(strings.Fields(cmd)); got != want {
 			t.Errorf("%s: lark-cli says %q, the gate expects %q", cmd, got, want)
@@ -280,7 +281,7 @@ func TestParseLoginPATH(t *testing.T) {
 	}
 }
 
-func cliGateTestAction(v larkVerdict) string {
+func cliGateTestAction(v larkgate.LarkVerdict) string {
 	switch {
 	case v.Deny != "":
 		return "deny"

@@ -38,7 +38,7 @@ func ClassifyLark(cmd string, gates []proto.CommandGate, cwd string, risk LarkRi
 }
 
 // LarkExtraPATH supplies directories a PATH assignment may name besides this process's PATH and the system ones: the
-// login shell's, the PATH the assistant's Bash resolves programs in (larkLoginPATH). nil: none. It is called only for
+// login shell's, the PATH the assistant's Bash resolves programs in (CLILookup.TrustedPATH). nil: none. It is called only for
 // a command that assigns PATH.
 type LarkExtraPATH func() []string
 

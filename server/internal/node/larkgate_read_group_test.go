@@ -38,8 +38,8 @@ func TestLarkReadGroupCommandsDefaultMode(t *testing.T) {
 			n.processes.Register(testThread, "", p)
 			n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 			n.editPolicy(func(c *proto.AssistantLark) { c.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"} })
-			n.larkRisks = map[string]string{"\x00im +messages-resources-download": "write", "\x00im +chat-messages-list": "read",
-				"\x00im +threads-messages-list": "read"}
+			knowsRisks(t, n, map[string]string{"\x00im +messages-resources-download": "write", "\x00im +chat-messages-list": "read",
+				"\x00im +threads-messages-list": "read"})
 			n.noteModes(testThread, "default", "")
 			fh.answer = func(proto.Interaction) proto.Resolution { no := false; return proto.Resolution{Allow: &no} }
 			raw, _ := json.Marshal(map[string]string{"command": tc.command})

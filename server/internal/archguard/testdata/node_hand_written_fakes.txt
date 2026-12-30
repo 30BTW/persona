@@ -62,7 +62,6 @@ inbox_memory_policy_test.go 2
 kirobridge_test.go 2
 lark_false_positive_test.go 1
 larkcli_runtime_test.go 1
-larkcligate_missing_test.go 1
 larkcligate_test.go 3
 larkgate_card_context_test.go 3
 larkgate_custom_policy_test.go 1

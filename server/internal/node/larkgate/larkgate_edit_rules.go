@@ -22,7 +22,8 @@ const (
 	EditedCommandWrapSuffix = " >&2; exit \"$__persona_rc\")"
 )
 
-// gateBodyMax bounds an edited JSON body. It matches the proxy request body limit.
+// gateBodyMax is the most of a JSON body the proxy reads to match it to the rules and to what was confirmed, and so the
+// most an edited one may be.
 const gateBodyMax = 4 << 20
 
 // WrapEditedCommandWithErrorNotice wraps an already-validated rewritten Bash command so that exit 0 leaves

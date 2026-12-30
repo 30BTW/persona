@@ -29,6 +29,15 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// The proxy's limits as these tests hold it to them.
+const (
+	gateBodyMax    = 4 << 20
+	gateTextMost   = 4000
+	gateReplyMax   = 256 << 10
+	gateReportsMax = 32
+	gateReportWait = time.Second
+)
+
 // A node's port probe of the example API is not counted as a request the gate passed on: on a machine where Persona
 // runs the agents, the node probes the tests' servers too, and a count of the API's requests saw one more.
 func TestFakeAPIIgnoresPortProbes(t *testing.T) {
@@ -95,8 +104,7 @@ func TestGateCredentialsStayInTheNode(t *testing.T) {
 func TestGateProxyHoldsRequestsToTheRules(t *testing.T) {
 	api := newFakeAPI(t)
 	n, _ := gateNode(t, api.URL, proto.LarkRule{Method: "DELETE", Path: "/messages/*", Action: "deny"})
-	p := n.gates()
-	base, release, err := p.open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +124,7 @@ func TestGateProxyHoldsRequestsToTheRules(t *testing.T) {
 	if code, _ := send(t, "POST", base+"/api/v1/conversations", `{"type":"p2p"}`); code != http.StatusOK {
 		t.Fatalf("a write the rules allow: %d", code)
 	}
-	p.grant("ex", "", larkCall{Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	grantGate(n, "ex", "", larkgate.LarkCall{Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, _ := send(t, "POST", msg, `{"text":"bye"}`); code != http.StatusForbidden {
 		t.Fatalf("another body than the one confirmed: %d", code)
 	}
@@ -126,15 +134,15 @@ func TestGateProxyHoldsRequestsToTheRules(t *testing.T) {
 	if code, _ := send(t, "POST", msg, `{"text":"hi"}`); code != http.StatusForbidden {
 		t.Fatalf("the confirmed write, sent again: %d", code)
 	}
-	p.grant("ex", "", larkCall{Method: "DELETE", Path: "/messages/M1"}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	grantGate(n, "ex", "", larkgate.LarkCall{Method: "DELETE", Path: "/messages/M1"}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, body := send(t, "DELETE", base+"/api/v1/messages/M1", ""); code != http.StatusForbidden || !strings.Contains(body, "不允许") {
 		t.Fatalf("a call the rules deny: %d %s", code, body)
 	}
-	p.grant("ex", "", larkCall{Method: "POST", Path: "/conversations/F2/messages", Body: `{"text":"$MSG"}`}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	grantGate(n, "ex", "", larkgate.LarkCall{Method: "POST", Path: "/conversations/F2/messages", Body: `{"text":"$MSG"}`}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, _ := send(t, "POST", base+"/api/v1/conversations/F2/messages", `{"text":"what the shell filled in"}`); code != http.StatusOK {
 		t.Fatalf("a confirmed body the shell fills in: %d", code)
 	}
-	p.issue(n.policy.Snapshot(), n.policyConfig().Gates[0], "", larkCall{Method: "POST", Path: "/conversations/F3/messages"}, proto.LarkLetThrough{Kind: proto.LarkThroughCard}, time.Now().Add(-execpolicy.GrantLifetime))
+	n.gates().Issue(n.policy.Snapshot(), "", []larkgate.LarkCall{{Method: "POST", Path: "/conversations/F3/messages"}}, proto.LarkLetThrough{Kind: proto.LarkThroughCard}, time.Now().Add(-execpolicy.GrantLifetime))
 	if code, _ := send(t, "POST", base+"/api/v1/conversations/F3/messages", `{}`); code != http.StatusForbidden {
 		t.Fatalf("a grant past its time: %d", code)
 	}
@@ -160,14 +168,13 @@ func TestGateProxyHoldsRequestsToTheRules(t *testing.T) {
 func TestGateGrantOfAJSONNullBodyTakesOnlyNull(t *testing.T) {
 	api := newFakeAPI(t)
 	n, _ := gateNode(t, api.URL)
-	p := n.gates()
-	base, release, err := p.open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	note := base + "/api/v1/notes/N1"
-	p.grant("ex", "", larkCall{Method: "POST", Path: "/notes/N1", Body: "null"}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	grantGate(n, "ex", "", larkgate.LarkCall{Method: "POST", Path: "/notes/N1", Body: "null"}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	if code, _ := send(t, "POST", note, `{"text":"changed"}`); code != http.StatusForbidden {
 		t.Fatalf("another JSON body than the null confirmed: %d", code)
 	}
@@ -204,8 +211,8 @@ func TestGateLetsThroughWhatThePhoneConfirmed(t *testing.T) {
 	}, notifyOK)
 	n := h.n
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api.URL)}}, time.Now())
-	t.Cleanup(func() { n.gates().close() })
-	base, release, err := n.gates().open("ex", "")
+	t.Cleanup(func() { n.gates().Close() })
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +290,8 @@ func TestKeptConversationSendsThroughTheNextConnection(t *testing.T) {
 	discard := log.New(io.Discard, "", 0)
 	first := &Node{dir: t.TempDir(), keeperState: keeper, logger: discard}
 	first.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api.URL)}}, time.Now())
-	t.Cleanup(func() { first.gates().close() })
-	base, release, err := first.gates().open("ex", "")
+	t.Cleanup(func() { first.gates().Close() })
+	base, release, err := openGate(first, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +299,7 @@ func TestKeptConversationSendsThroughTheNextConnection(t *testing.T) {
 	next := &Node{dir: t.TempDir(), keeperState: keeper, logger: discard}
 	next.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api.URL)}}, time.Now())
 	next.editPolicy(func(c *proto.AssistantLark) { c.Gates[0].Env["EXAMPLE_TOKEN"] = "rotated" })
-	next.grantGateCalls(next.policy.Snapshot(), next.policyConfig(), "", []larkCall{{Gate: 0, Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	next.gates().Issue(next.policy.Snapshot(), "", []larkgate.LarkCall{{Gate: 0, Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}}, proto.LarkLetThrough{Kind: proto.LarkThroughCard}, time.Now())
 	if code, _ := send(t, "POST", base+"/api/v1/conversations/F1/messages", `{"text":"hi"}`); code != http.StatusOK {
 		t.Fatalf("a kept conversation's write the next connection let through: %d", code)
 	}
@@ -335,7 +342,7 @@ fi
 	g := proxiedGate(api.URL)
 	g.Tool = &proto.GateTool{Name: "example_api", Description: "Run ex."}
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{g}}, time.Now().Add(time.Hour))
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	host := dialRuntime(t, n, assistantRuntimeHello())
 	sid := startedAssistant(t, n, host)
 	n.noteModes(sid, proto.ModeDefault, "") // the card is the point: Full access would let the write through (#25228)
@@ -377,14 +384,13 @@ fi
 func TestGateProxyTellsTheManagerOfWritesTheAPITook(t *testing.T) {
 	api := newFakeAPI(t)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/notes/**", Action: "allow"})
-	p := n.gates()
-	base, release, err := p.open("ex", "s-proc")
+	base, release, err := openGate(n, "ex", "s-proc")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	// A process the node knew no conversation of takes the grant of any, and is told as the grant's.
-	anon, releaseAnon, err := p.open("ex", "")
+	anon, releaseAnon, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +406,7 @@ func TestGateProxyTellsTheManagerOfWritesTheAPITook(t *testing.T) {
 	if code, _ := send(t, "POST", base+"/api/v1/notes/n1/boom", `{"text":"the API fails"}`); code != http.StatusInternalServerError {
 		t.Fatalf("a rule's write the API failed: %d", code)
 	}
-	p.grant("ex", "s-card", larkCall{Method: "POST", Path: "/conversations/F9/boom"}, card)
+	grantGate(n, "ex", "s-card", larkgate.LarkCall{Method: "POST", Path: "/conversations/F9/boom"}, card)
 	if code, _ := send(t, "POST", anon+"/api/v1/conversations/F9/boom", `{"text":"fails too"}`); code != http.StatusInternalServerError {
 		t.Fatalf("a confirmed write the API failed: %d", code)
 	}
@@ -408,17 +414,17 @@ func TestGateProxyTellsTheManagerOfWritesTheAPITook(t *testing.T) {
 	if code, _ := send(t, "POST", base+"/api/v1/notes/n1", `{"text":"from a rule","n":1}`); code != http.StatusOK {
 		t.Fatalf("a rule's write: %d", code)
 	}
-	p.grant("ex", "s-card", larkCall{Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}, card)
+	grantGate(n, "ex", "s-card", larkgate.LarkCall{Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}, card)
 	if code, _ := send(t, "POST", anon+"/api/v1/conversations/F1/messages", `{"text":"hi"}`); code != http.StatusOK {
 		t.Fatalf("a confirmed write: %d", code)
 	}
-	p.grant("ex", "s-always", larkCall{Method: "POST", Path: "/conversations/F2/messages"}, proto.LarkLetThrough{Kind: proto.LarkThroughAlways})
+	grantGate(n, "ex", "s-always", larkgate.LarkCall{Method: "POST", Path: "/conversations/F2/messages"}, proto.LarkLetThrough{Kind: proto.LarkThroughAlways})
 	if code, _ := send(t, "POST", anon+"/api/v1/conversations/F2/messages", `{"text":"again"}`); code != http.StatusOK {
 		t.Fatalf("a write Always allow covers: %d", code)
 	}
 	// A rule's allow that the gate also confirmed (a health conversation confirms every write) was let through by the
 	// card, which is used up by it: the next such write is the rule's.
-	p.grant("ex", "s-proc", larkCall{Method: "POST", Path: "/notes/n2"}, card)
+	grantGate(n, "ex", "s-proc", larkgate.LarkCall{Method: "POST", Path: "/notes/n2"}, card)
 	for i := 0; i < 2; i++ {
 		if code, _ := send(t, "POST", base+"/api/v1/notes/n2", `{"text":"twice"}`); code != http.StatusOK {
 			t.Fatalf("a rule's write the card also covers: %d", code)
@@ -471,7 +477,7 @@ func TestGateProxyTellsTheManagerOfWritesTheAPITook(t *testing.T) {
 func TestGateProxyReportCutsTheText(t *testing.T) {
 	api := newFakeAPI(t)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/notes/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +506,7 @@ func TestGateProxyReportCutsTheText(t *testing.T) {
 func TestGateProxyReportDoesNotHoldTheResponse(t *testing.T) {
 	api := newFakeAPI(t)
 	n, hub, logs := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/notes/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,8 +549,8 @@ func TestGateReportNamesTheCardAndTheConversation(t *testing.T) {
 	}, notifyOK)
 	n := h.n
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api.URL)}}, time.Now())
-	t.Cleanup(func() { n.gates().close() })
-	base, release, err := n.gates().open("ex", "s1")
+	t.Cleanup(func() { n.gates().Close() })
+	base, release, err := openGate(n, "ex", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +594,7 @@ func TestGateReportNamesTheCardAndTheConversation(t *testing.T) {
 func TestGateProxyReportsOnly2xx(t *testing.T) {
 	api := newFakeAPI(t)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/notes/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +635,7 @@ func TestGateProxyReportsAWriteWhoseBodyBroke(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/notes/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "s1")
+	base, release, err := openGate(n, "ex", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,10 +658,9 @@ func TestGateProxyReportsAWriteWhoseBodyBroke(t *testing.T) {
 func TestGateGrantsStayWithTheirConversation(t *testing.T) {
 	api := newFakeAPI(t)
 	n, hub, _ := ledgerNode(t, api.URL)
-	p := n.gates()
 	open := func(session string) string {
 		t.Helper()
-		base, release, err := p.open("ex", session)
+		base, release, err := openGate(n, "ex", session)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -663,11 +668,11 @@ func TestGateGrantsStayWithTheirConversation(t *testing.T) {
 		return base
 	}
 	a, b, anon := open("sA"), open("sB"), open("")
-	call := larkCall{Method: "POST", Path: "/conversations/F1/messages"}
+	call := larkgate.LarkCall{Method: "POST", Path: "/conversations/F1/messages"}
 	cardA := proto.LarkLetThrough{Kind: proto.LarkThroughCard, InteractionID: "ix_A"}
 	cardB := proto.LarkLetThrough{Kind: proto.LarkThroughCard, InteractionID: "ix_B", AnsweredBy: proto.AnsweredByAssistant}
-	p.grant("ex", "sA", call, cardA)
-	p.grant("ex", "sB", call, cardB)
+	grantGate(n, "ex", "sA", call, cardA)
+	grantGate(n, "ex", "sB", call, cardB)
 	write := func(base string) int {
 		code, _ := send(t, "POST", base+"/api/v1/conversations/F1/messages", `{"text":"same call"}`)
 		return code
@@ -681,7 +686,7 @@ func TestGateGrantsStayWithTheirConversation(t *testing.T) {
 	if code := write(a); code != http.StatusOK {
 		t.Fatalf("A with its own grant: %d", code)
 	}
-	p.grant("ex", "sA", call, cardA)
+	grantGate(n, "ex", "sA", call, cardA)
 	if code := write(anon); code != http.StatusOK {
 		t.Fatalf("a process with no conversation known: %d", code)
 	}
@@ -699,7 +704,7 @@ func TestGateGrantsStayWithTheirConversation(t *testing.T) {
 func TestGateReportWaitsForAPlaceThenGivesUp(t *testing.T) {
 	api := newFakeAPI(t)
 	n, hub, logs := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/notes/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -736,8 +741,8 @@ func TestGateReportRememberedAlwaysIsNotACard(t *testing.T) {
 	}, notifyOK)
 	n := h.n
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api.URL)}}, time.Now())
-	t.Cleanup(func() { n.gates().close() })
-	base, release, err := n.gates().open("ex", "s1")
+	t.Cleanup(func() { n.gates().Close() })
+	base, release, err := openGate(n, "ex", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -864,7 +869,7 @@ func TestGateProxyTellsTheMessageIDTheAPIGave(t *testing.T) {
 	api := replyingAPI(t, answers)
 
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/conversations/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -917,7 +922,7 @@ func TestGateProxyWatchesTheAnswerWithoutChangingIt(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/conversations/**", Action: "allow"})
-	base, rel, err := n.gates().open("ex", "")
+	base, rel, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1029,7 +1034,7 @@ func TestGateProxyDoesNotCutAnAnswerWhenTheRequestBodyIsClosed(t *testing.T) {
 	t.Cleanup(api.Close)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/conversations/**", Action: "allow"})
 	gp := n.gates()
-	base, release, err := gp.open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1110,7 +1115,7 @@ func TestGateProxyReadsAnAnswerItsTransportDecompressed(t *testing.T) {
 	api := replyingAPI(t, map[string]reply{"/conversations/c1/messages": {header: map[string]string{"Content-Encoding": "gzip"},
 		body: gzipped(t, `{"data":{"message_id":"om_z"}}`)}})
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/conversations/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1171,7 +1176,7 @@ func TestGateProxyReportsAWriteWhoseCommandWentAway(t *testing.T) {
 	t.Cleanup(api.Close)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/conversations/**", Action: "allow"})
 	p := n.gates()
-	base, release, err := p.open("ex", "s1")
+	base, release, err := openGate(n, "ex", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1221,7 +1226,7 @@ func TestGateProxyReportsAWriteWhoseCommandClosedTheConnection(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 	n, hub, _ := ledgerNode(t, api.URL, proto.LarkRule{Method: "POST", Path: "/conversations/**", Action: "allow"})
-	base, release, err := n.gates().open("ex", "s1")
+	base, release, err := openGate(n, "ex", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1310,7 +1315,7 @@ func TestGateProxyHostPersonaInternal(t *testing.T) {
 }
 
 // A gate the node does not know yet, or one whose address is not in its environment, is asked for again at once (at
-// most every gateRefreshInterval), not after assistantLark's minute (#13540).
+// most every larkgate.GateRefreshInterval), not after assistantLark's minute (#13540).
 func TestAssistantLarkForGateRefreshes(t *testing.T) {
 	hub := newScriptHub(t, func(context.Context, proto.Interaction) (any, error) {
 		return proto.Resolution{Allow: boolp(true)}, nil
@@ -1323,7 +1328,7 @@ func TestAssistantLarkForGateRefreshes(t *testing.T) {
 	hub.lark = proto.AssistantLark{Gates: []proto.CommandGate{fresh}}
 	hub.mu.Unlock()
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{stale}}, time.Now().Add(-5*time.Second))
-	cfg := n.gatePolicy(t.Context(), "ex").Config()
+	cfg := gateHost{n}.GatePolicy(t.Context(), "ex").Config()
 	if len(cfg.Gates) != 1 || cfg.Gates[0].Env["EX_BASE"] != "http://127.0.0.1:1" {
 		t.Fatalf("refreshed: %+v", cfg)
 	}
@@ -1343,12 +1348,12 @@ func TestAssistantLarkForGateThrottlesAnAttempt(t *testing.T) {
 	hub.lark = proto.AssistantLark{Gates: []proto.CommandGate{fresh}}
 	hub.mu.Unlock()
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{stale}}, time.Now().Add(-5*time.Second))
-	n.policy.BeginRefresh(time.Now(), gateRefreshInterval)
-	if cfg := n.gatePolicy(t.Context(), "ex").Config(); cfg.Gates[0].Env["EX_BASE"] != "" {
+	n.policy.BeginRefresh(time.Now(), larkgate.GateRefreshInterval)
+	if cfg := (gateHost{n}).GatePolicy(t.Context(), "ex").Config(); cfg.Gates[0].Env["EX_BASE"] != "" {
 		t.Fatalf("a recent attempt still called the hub: %+v", cfg)
 	}
 	n.setPolicy(n.policyConfig(), time.Now().Add(-5*time.Second))
-	if cfg := n.gatePolicy(t.Context(), "ex").Config(); cfg.Gates[0].Env["EX_BASE"] != "http://127.0.0.1:1" {
+	if cfg := (gateHost{n}).GatePolicy(t.Context(), "ex").Config(); cfg.Gates[0].Env["EX_BASE"] != "http://127.0.0.1:1" {
 		t.Fatalf("a later request refreshed: %+v", cfg)
 	}
 }
@@ -1510,7 +1515,7 @@ func TestGateNonAuthGetDataBodyScopedRule(t *testing.T) {
 			if cards := r.cards(); cards != 0 {
 				t.Errorf("rule-allowed -G parse created %d cards, want zero", cards)
 			}
-			if _, ok := larkgate.FirstLark(gate.Rules, larkCall{Method: http.MethodPost, Path: "/notes/N1", Body: body}); !ok {
+			if _, ok := larkgate.FirstLark(gate.Rules, larkgate.LarkCall{Method: http.MethodPost, Path: "/notes/N1", Body: body}); !ok {
 				t.Fatal("test rule did not match the parsed body")
 			}
 			// Byte-level control only: a non-Auth script would send directly with its own token. larkCheck above is what
@@ -1529,7 +1534,7 @@ func TestGateNonAuthGetDataBodyScopedRule(t *testing.T) {
 			if len(got) != 1 || got[0].Body != "" || got[0].Query == "" {
 				t.Fatalf("direct -G request = %+v, want data in query and an empty body", got)
 			}
-			actual := larkCall{Method: http.MethodPost, Path: "/notes/N1", Body: got[0].Body}
+			actual := larkgate.LarkCall{Method: http.MethodPost, Path: "/notes/N1", Body: got[0].Body}
 			_, actualMatches := larkgate.FirstLark(gate.Rules, actual)
 			if tc.decision == "deny" && actualMatches {
 				t.Errorf("empty actual body still satisfies the body-scoped rule")
@@ -1618,9 +1623,7 @@ func TestGateGetDataRuleAllowedWriteStillAllow(t *testing.T) {
 		t.Errorf("upstream requests = %+v, want the actual -G query and no body", got)
 	}
 	p := r.n.gates()
-	p.mu.Lock()
-	grants := len(p.grants.Pending())
-	p.mu.Unlock()
+	grants := len(p.Pending())
 	if grants != 0 {
 		t.Errorf("rule-allowed -G write created %d grants, want zero", grants)
 	}
@@ -1837,9 +1840,7 @@ func TestGateURLQueryFragmentTwoOutstandingGrants(t *testing.T) {
 		}
 	}
 	p := r.n.gates()
-	p.mu.Lock()
-	remaining := len(p.grants.Pending())
-	p.mu.Unlock()
+	remaining := len(p.Pending())
 	if remaining != 0 {
 		t.Errorf("two ?a requests left %d grants, want both consumed", remaining)
 	}
@@ -1882,9 +1883,7 @@ func TestGateURLQueryEmptyFragmentTwoOutstandingGrants(t *testing.T) {
 		t.Errorf("upstream requests = %+v, want exactly two empty-query requests", got)
 	}
 	p := r.n.gates()
-	p.mu.Lock()
-	remaining := len(p.grants.Pending())
-	p.mu.Unlock()
+	remaining := len(p.Pending())
 	if remaining != 0 {
 		t.Errorf("two empty-query requests left %d grants, want both consumed", remaining)
 	}
@@ -1908,9 +1907,7 @@ func TestGateURLQueryVariableReferencesCannotBeConfirmed(t *testing.T) {
 				t.Errorf("variable reference created %d cards, want zero", cards)
 			}
 			p := r.n.gates()
-			p.mu.Lock()
-			grants := len(p.grants.Pending())
-			p.mu.Unlock()
+			grants := len(p.Pending())
 			if grants != 0 {
 				t.Errorf("variable reference created %d grants, want zero", grants)
 			}
@@ -2027,9 +2024,7 @@ func TestGateURLQueryUnknownConfirmedAndAllowedGET(t *testing.T) {
 					t.Errorf("allowed GET upstream = %+v, want query %q", got, query.query)
 				}
 				p := r.n.gates()
-				p.mu.Lock()
-				grants := len(p.grants.Pending())
-				p.mu.Unlock()
+				grants := len(p.Pending())
 				if grants != 0 {
 					t.Errorf("unknown query left %d grants, want zero", grants)
 				}
@@ -2102,9 +2097,7 @@ func TestGateURLQueryUnresolvedExpansionCannotBeConfirmed(t *testing.T) {
 				t.Errorf("unresolved-variable consumer reached upstream: %+v", got)
 			}
 			p := r.n.gates()
-			p.mu.Lock()
-			grants := len(p.grants.Pending())
-			p.mu.Unlock()
+			grants := len(p.Pending())
 			if grants != 0 {
 				t.Errorf("unresolved expansion created %d grants, want zero", grants)
 			}
@@ -2143,9 +2136,7 @@ func TestGateURLQueryUnresolvedExpansionRulesStillAllow(t *testing.T) {
 				t.Errorf("upstream requests = %+v, want actual expanded a=", got)
 			}
 			p := r.n.gates()
-			p.mu.Lock()
-			grants := len(p.grants.Pending())
-			p.mu.Unlock()
+			grants := len(p.Pending())
 			if grants != 0 {
 				t.Errorf("call without a grant created %d grants", grants)
 			}
@@ -2236,9 +2227,7 @@ func TestGateURLQueryStdinRulesStillAllow(t *testing.T) {
 				t.Errorf("upstream requests = %+v, want the actual stdin query once", got)
 			}
 			p := r.n.gates()
-			p.mu.Lock()
-			grants := len(p.grants.Pending())
-			p.mu.Unlock()
+			grants := len(p.Pending())
 			if grants != 0 {
 				t.Errorf("rule-allowed stdin query created %d grants, want zero", grants)
 			}
@@ -2260,9 +2249,7 @@ func TestGateURLQueryStdinCannotBeConfirmed(t *testing.T) {
 				t.Errorf("stdin query created %d approval cards, want zero", cards)
 			}
 			p := r.n.gates()
-			p.mu.Lock()
-			grants := len(p.grants.Pending())
-			p.mu.Unlock()
+			grants := len(p.Pending())
 			if grants != 0 {
 				t.Errorf("stdin query created %d grants, want zero", grants)
 			}
@@ -2274,15 +2261,15 @@ func TestGateProxyCannotSpendApprovalAfterRevalidation(t *testing.T) {
 	api := newFakeAPI(t)
 	n, _ := gateNode(t, api.URL)
 	p := n.gates()
-	base, release, err := p.open("ex", "s")
+	base, release, err := openGate(n, "ex", "s")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	cfg := n.policyConfig()
-	c := larkCall{Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}
-	p.grant("ex", "s", c, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
-	if code, _ := send(t, c.Method, base+c.Path, c.Body); code != http.StatusForbidden || len(api.requests()) != 0 || len(p.grants.Pending()) != 1 {
+	c := larkgate.LarkCall{Method: "POST", Path: "/conversations/F1/messages", Body: `{"text":"hi"}`}
+	grantGate(n, "ex", "s", c, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	if code, _ := send(t, c.Method, base+c.Path, c.Body); code != http.StatusForbidden || len(api.requests()) != 0 || len(p.Pending()) != 1 {
 		t.Fatalf("different API prefix spent the grant: status %d", code)
 	}
 	n.policy.Invalidate()
@@ -2297,7 +2284,7 @@ func gateNode(t *testing.T, api string, user ...proto.LarkRule) (*Node, string) 
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
 	n := &Node{dir: t.TempDir(), logger: log.New(io.Discard, "", 0)}
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api, user...)}}, time.Now())
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	cwd := t.TempDir()
 	skill := filepath.Join(cwd, ".claude", "skills", "example", "scripts")
 	_ = os.MkdirAll(skill, 0o755)

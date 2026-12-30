@@ -142,7 +142,7 @@ and [task workflow](../assistant/unified-entry.md).
 | Role | Source |
 | --- | --- |
 | Engine interaction adapter | [`node/hooks.go`](../../server/internal/node/hooks.go), [`node/assistant_codex.go`](../../server/internal/node/assistant_codex.go), [`node/runtimehost.go`](../../server/internal/node/runtimehost.go) |
-| Owning service / gate | [`assistant/`](../../server/internal/assistant/), [`node/gateproxy.go`](../../server/internal/node/gateproxy.go) |
+| Owning service / gate | [`assistant/`](../../server/internal/assistant/), [`node/larkgate/gate_proxy.go`](../../server/internal/node/larkgate/gate_proxy.go) |
 | Client decision routing | [`hub/`](../../server/internal/hub/), [interaction protocol](../protocol/protocol.md) |
 
 Owner grants policy and authority; a supervisor acts only within its current
@@ -277,7 +277,7 @@ is not automatically served. Disabling a module retains its data.
 | Machine / node | [`node/`](../../server/internal/node/), [`link/`](../../server/internal/link/), [`nodeclient/`](../../server/internal/nodeclient/) |
 | Session hosting | [`host/`](../../server/internal/host/), [`node/hostherdr.go`](../../server/internal/node/hostherdr.go); headless paths in [`node/assistant.go`](../../server/internal/node/assistant.go), [`node/assistant_codex.go`](../../server/internal/node/assistant_codex.go), [`node/runtimehost.go`](../../server/internal/node/runtimehost.go) |
 | Agent engine | Node adapters above and [`integrations/`](../../integrations/); engine selection follows the [launcher contract](../integrations/launchers.md) |
-| Models / tools | [`node/launcherenv.go`](../../server/internal/node/launcherenv.go), [`node/gateproxy.go`](../../server/internal/node/gateproxy.go), [`node/assistant_mcp.go`](../../server/internal/node/assistant_mcp.go), [`mcpserver/`](../../server/internal/mcpserver/) |
+| Models / tools | [`node/launcherenv.go`](../../server/internal/node/launcherenv.go), [`node/larkgate/gate_proxy.go`](../../server/internal/node/larkgate/gate_proxy.go), [`node/assistant_mcp.go`](../../server/internal/node/assistant_mcp.go), [`mcpserver/`](../../server/internal/mcpserver/) |
 
 The hub transports/authenticates/routes; managers own business state and can run
 separately. Node RPC can use Persona Link or other supported paths. Containers
@@ -402,7 +402,7 @@ also deliver real values into an Agent environment.
 | --- | --- |
 | Owning control-plane services | [`assistant/`](../../server/internal/assistant/), [`devices/`](../../server/internal/devices/), [`extmgr/`](../../server/internal/extmgr/) |
 | Node and sandbox | [`node/managed.go`](../../server/internal/node/managed.go), [`node/runtimehost.go`](../../server/internal/node/runtimehost.go), [`extension/sandbox/`](../../server/internal/extension/sandbox/) |
-| Scoped proxies and tool processes | [`node/gateproxy.go`](../../server/internal/node/gateproxy.go), [`node/assistant_mcp.go`](../../server/internal/node/assistant_mcp.go), [`mcpserver/`](../../server/internal/mcpserver/) |
+| Scoped proxies and tool processes | [`node/larkgate/gate_proxy.go`](../../server/internal/node/larkgate/gate_proxy.go), [`node/assistant_mcp.go`](../../server/internal/node/assistant_mcp.go), [`mcpserver/`](../../server/internal/mcpserver/) |
 
 **Current:** the opt-in Agent sandbox masks selected secrets. Linux retains
 network, PID visibility, host HOME and development tools; macOS uses its documented
@@ -413,7 +413,7 @@ profiles do not constitute a universal signed task profile.
 
 Sources: [Agent sandbox and limitations](../server/agent-sandbox.md),
 [Linux implementation](../../server/internal/extension/sandbox/agent_bwrap.go),
-[command-gate proxy](../../server/internal/node/gateproxy.go),
+[command-gate proxy](../../server/internal/node/larkgate/gate_proxy.go),
 [secret handoff](../../server/internal/node/secretenv.go),
 [channel credentials](../../server/internal/assistant/models/execution_channel_credentials.go)
 and [MCP configuration](../../server/internal/node/assistant_mcp.go).

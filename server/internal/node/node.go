@@ -60,6 +60,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookreceipt"
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/machineops"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
@@ -560,17 +561,12 @@ type Node struct {
 	larkCfgTransport     uint64
 	larkCfgTransportLive bool
 	larkCfgTransportSeen bool
-	larkAllowed          map[string]bool
+	gateAlways           larkgate.Always // what "Always allow in this session" covers
 	// secrets is a test's own hand-offs; nil: the process's, shared by every connection (secretenv.go handoffs).
 	secrets *secretStage
-	// gp is the proxy that adds the gates' credentials, made at its first use (gateproxy.go, #1317).
-	gp *gateProxy
-	// lark-cli (larkcligate.go): each command's risk level as lark-cli reported it, where the binary is, and the login
-	// shell's PATH directories (larkLoginPATH, trustedPATH).
-	larkRisks    map[string]string
-	larkCLIPaths map[string]string
-	larkPATH     []string
-	larkPATHAt   time.Time
+	// gateProxies has the proxy that adds the gates' credentials when no keeper does (gateOwner, #1317).
+	gateProxies larkgate.Gates
+	larkKnown   larkgate.CLI // what this connection learned about lark-cli (larkCLI)
 
 	// assistantPrepared keeps each assistant directory's last prepare state (clicall.go).
 	assistantPrepared map[string]assistantPrepareState
@@ -954,7 +950,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.reload.peer(n.peer, nil)
 	// Existing runners can call their gate before the first new session starts.
 	// Bind once here so an old callback cannot switch a resident proxy back.
-	defer n.gates().cur.Bind(n).Release()
+	defer n.gates().Serve(gateHost{n})()
 	n.filesService().WatchStart(ctx, func(c any) { _ = n.peer.Notify(methodFsChanged, c) })
 	defer n.filesService().WatchClose()
 	if local != nil {

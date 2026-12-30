@@ -1076,9 +1076,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				return nil, failure(code, "runtime profile changed before close completed", nil), true
 			}
 			n.runtimes.clearAttestedWorker(h, p.SessionID)
-			if gp := n.existingGates(); gp != nil {
-				gp.releaseSession(p.SessionID)
-			}
+			n.gateOwner().Existing().ReleaseSession(p.SessionID)
 			if ctx.Value(runtimeRetireCloseKey{}) == nil {
 				_, _ = n.runtimeStopCause(ctx, h, p.SessionID, proto.StopUser, false)
 			}

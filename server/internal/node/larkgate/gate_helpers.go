@@ -2,9 +2,11 @@ package larkgate
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"net/url"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -16,8 +18,7 @@ import (
 
 var GateAuthRef = lazyre.New(`\$\{([A-Z_][A-Z0-9_]*)\}`)
 
-// The small pure gate helpers below were moved from internal/node/gateproxy.go
-// with the Lark gate engine so the package no longer reaches into the node root.
+// The small pure gate helpers below serve the classification and the proxy (gate_proxy.go) alike.
 
 func GateAgentToken(g proto.CommandGate) (string, bool) {
 	if execpolicy.GatePathPrefix(g.PathPrefix) != "/agent/v1" || g.Auth == nil || !strings.EqualFold(g.Auth.Header, "Authorization") {
@@ -74,6 +75,30 @@ func IsAmbiguousJSONPayload(raw []byte) bool {
 	}
 	var first any
 	return json.NewDecoder(bytes.NewReader(trimmed)).Decode(&first) == nil
+}
+
+// GateRefreshInterval is how often the hub is asked again while a gate's address is missing.
+const GateRefreshInterval = 2 * time.Second
+
+// GateAddressMissing says whether command's gate has no address of its API to send requests to. A relayed gate needs
+// none, and a command no gate has is not one that misses it; no command at all is.
+func GateAddressMissing(gates []proto.CommandGate, command string) bool {
+	for i := range gates {
+		if g := &gates[i]; g.Command == command {
+			return !g.Relay && g.Env[g.BaseEnv] == ""
+		}
+	}
+	return command == ""
+}
+
+// BatchAction is c, a call of g's command, as an approved batch lists it. ok is false for a call no batch covers: only
+// an owner's own message is one. Before it is sent (sending false) the body must also be the one that will go out, so a
+// body the shell still expands is not covered.
+func BatchAction(g proto.CommandGate, c LarkCall, sending bool) (a proto.ExternalAction, ok bool) {
+	if c.Method != "POST" || !LarkCallUserMessageSend(c) || !sending && !c.BodyLiteral && strings.Contains(c.Body, "$") {
+		return proto.ExternalAction{}, false
+	}
+	return proto.ExternalAction{Connector: actionbatch.Lark, Command: g.Command, Account: cmp.Or(c.Account, "1"), Method: c.Method, Path: c.Path, Query: c.Query, Body: c.Body}, true
 }
 
 func DecodeGateJSON(data []byte) (any, bool) { return actionbatch.DecodeJSON(data) }

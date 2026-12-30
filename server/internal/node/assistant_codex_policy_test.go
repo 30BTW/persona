@@ -315,7 +315,7 @@ func TestCodexFullAccessKeepsConnectorProxyRules(t *testing.T) {
 	n, _ := gateNode(t, api.URL, proto.LarkRule{Method: "DELETE", Path: "/messages/*", Action: "deny"})
 	n.modes = map[string]sessionModes{}
 	n.noteModes(testThread, proto.ModeBypass, "")
-	base, release, err := n.gates().open("ex", testThread)
+	base, release, err := openGate(n, "ex", testThread)
 	if err != nil {
 		t.Fatal(err)
 	}

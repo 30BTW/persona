@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -116,19 +117,17 @@ var reclaimRunnersWait = 15 * time.Second
 // The adapter is the only part of the handover that sees a conversation
 // process. The coordinator works with runner identities, streams and cursors.
 type runnerLeases interface {
-	leasesOf(string) []runnerGateLease
+	LeasesOf(session string) []larkgate.Lease
 }
 
 func (k *assistantKeeper) runnerLeases() runnerLeases {
 	if k == nil {
 		return nil
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.gp == nil {
-		return nil
+	if p := k.gateProxies.Existing(); p != nil {
+		return p
 	}
-	return k.gp
+	return nil
 }
 
 // handoverCapable: a runner-hosted conversation of a runtime with a handover adapter (runnerRuntimes), whose CLI still
@@ -172,7 +171,7 @@ func recordOf(p *nodeassistant.Process, cursor uint64, gp runnerLeases) runnerRe
 		Partial: r.Partial, InitSeen: r.InitSeen, Lifecycle: r.Lifecycle, TUI: s.TUI, InputJournal: s.InputJournal,
 		CacheBase: runner.Endpoints().CacheBase, Gate: runner.Endpoints().GateBase != ""}
 	if gp != nil && rec.Gate {
-		rec.Leases = gp.leasesOf(string(s.ID))
+		rec.Leases = gp.LeasesOf(string(s.ID))
 	}
 	return rec
 }
@@ -400,7 +399,7 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 		}
 		runner.OnCleanup(closeGate)
 		if len(rec.Leases) > 0 {
-			if releaseGates, err = n.gates().restoreLeases(id, rec.Leases); err != nil {
+			if releaseGates, err = n.gates().RestoreLeases(id, rec.Leases); err != nil {
 				runner.Release()
 				return nil, fmt.Errorf("gate addresses: %w", err)
 			}

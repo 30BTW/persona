@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -161,17 +162,16 @@ func TestGateProxyHealthTakesOnlyItsOwnConversationsCard(t *testing.T) {
 				code, _ := send(t, "POST", base+"/api/v1"+route.path, route.body)
 				return code
 			}
-			call := larkCall{Method: "POST", Path: route.path, Body: route.body}
+			call := larkgate.LarkCall{Method: "POST", Path: route.path, Body: route.body}
 			card := proto.LarkLetThrough{Kind: proto.LarkThroughCard}
-			p := r.n.gates()
-			p.grant("ex", "h2", call, card) // another conversation's
-			p.grant("ex", "", call, card)   // made for none
+			grantGate(r.n, "ex", "h2", call, card) // another conversation's
+			grantGate(r.n, "ex", "", call, card)   // made for none
 			for name, base := range map[string]string{"its own conversation's": own, "no conversation's": nameless} {
 				if code := write(base); code != http.StatusForbidden {
 					t.Fatalf("a process with %s address, with only grants made for others: %d", name, code)
 				}
 			}
-			p.grant("ex", "h1", call, card)
+			grantGate(r.n, "ex", "h1", call, card)
 			if code := write(nameless); code != http.StatusForbidden {
 				t.Fatalf("a process with no conversation, with h1's grant there: %d", code)
 			}
@@ -202,8 +202,7 @@ func TestKeptHealthConversationStillNeedsTheCardThroughTheNextConnection(t *test
 	if code, _ := send(t, "POST", url, `{"text":"hi"}`); code != http.StatusForbidden {
 		t.Fatalf("a write no card confirmed, after the connection changed: %d", code)
 	}
-	next.grantGateCalls(next.policy.Snapshot(), next.policyConfig(), "h1", []larkCall{{Gate: 0, Method: "POST", Path: "/conversations/7123/messages", Body: `{"text":"hi"}`}},
-		proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+	next.gates().Issue(next.policy.Snapshot(), "h1", []larkgate.LarkCall{{Gate: 0, Method: "POST", Path: "/conversations/7123/messages", Body: `{"text":"hi"}`}}, proto.LarkLetThrough{Kind: proto.LarkThroughCard}, time.Now())
 	if code, _ := send(t, "POST", url, `{"text":"hi"}`); code != http.StatusOK {
 		t.Fatalf("the write the next connection's phone confirmed: %d", code)
 	}

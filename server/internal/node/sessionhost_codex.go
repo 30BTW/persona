@@ -216,18 +216,6 @@ func codexRunnerRetire(dataDir string, proc *atomic.Pointer[nodeassistant.Proces
 	}
 }
 
-// gateProxyAddr is the gate proxy's local listener address ("" when it does not listen): the gate addresses a runner
-// forwards are the ones on it (runnerGateEnv).
-func (n *Node) gateProxyAddr() string {
-	gp := n.gates()
-	gp.mu.Lock()
-	defer gp.mu.Unlock()
-	if gp.ln == nil {
-		return ""
-	}
-	return gp.ln.Addr().String()
-}
-
 // runnerEntrySession is the conversation a handover entry serves: an app-server conversation's runner is named by its
 // process key, so its session id is the one in its adapter state; every other runner is named by its conversation.
 func runnerEntrySession(e sessionhost.Hosted) string {
@@ -330,7 +318,7 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 		}
 		runner.OnCleanup(closeGate)
 		if len(rec.Leases) > 0 {
-			if releaseGates, err = n.gates().restoreLeases(id, rec.Leases); err != nil {
+			if releaseGates, err = n.gates().RestoreLeases(id, rec.Leases); err != nil {
 				runner.Release()
 				return nil, fmt.Errorf("gate addresses: %w", err)
 			}

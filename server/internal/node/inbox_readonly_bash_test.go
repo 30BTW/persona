@@ -43,7 +43,7 @@ func TestInboxLocalReadOnlyBashScopeBoundaries(t *testing.T) {
 
 	t.Run("inSpace disabled", func(t *testing.T) {
 		f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
-		f.n.gates().markSpace(testThread)
+		f.n.gates().MarkSpace(testThread)
 		dec, _, err := f.n.larkCheck(context.Background(), testThread, f.repo, safeCmd,
 			proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 		if err != nil || dec == "allow" {
@@ -53,7 +53,7 @@ func TestInboxLocalReadOnlyBashScopeBoundaries(t *testing.T) {
 
 	t.Run("remote runtime disabled", func(t *testing.T) {
 		f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
-		f.n.gates().markRemote(testThread)
+		f.n.gates().MarkRemote(testThread)
 		dec, _, err := f.n.larkCheck(context.Background(), testThread, f.repo, safeCmd,
 			proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 		if err != nil || dec == "allow" {
@@ -518,7 +518,7 @@ func TestInboxReadOnlyEnvAssignPolicy(t *testing.T) {
 // TestInboxReadOnlyBashNodeWiringSmoke is the lean *Node adapter integration
 // oracle. The exhaustive rule/AST/command/path tables live in
 // internal/node/secgate/inbox_readonly_bash_test.go; here we only prove the
-// thin adapter binds the real Node host and maps the real larkVerdict through
+// thin adapter binds the real Node host and maps the real larkgate.LarkVerdict through
 // larkCheck end to end (decision plus no permission card on the allow path).
 func TestInboxReadOnlyBashNodeWiringSmoke(t *testing.T) {
 	needsLarkGate(t)

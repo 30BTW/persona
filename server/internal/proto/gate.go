@@ -154,7 +154,7 @@ type AssistantMCPServer struct {
 // as the assistant's machine gates it (node/larkgate.go): the command on the assistant's PATH runs the skill's
 // script with Env; every Bash call of it is read, and its calls go by Rules (the first match; none matching is
 // confirmed on the phone). With Auth the credentials stay in the node: BaseEnv points at its proxy, which adds them
-// and holds every request to Rules (node/gateproxy.go, #1317).
+// and holds every request to Rules (node/larkgate/gate_proxy.go, #1317).
 type CommandGate struct {
 	Plugin  string `json:"plugin,omitempty"`
 	Command string `json:"command"` // the name on the assistant's PATH

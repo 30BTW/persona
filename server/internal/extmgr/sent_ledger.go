@@ -556,7 +556,7 @@ func recordedAuthorship(authored proto.SentAuthored, card proto.ToneCardID, vers
 	return authored, nil
 }
 
-// RecordNodeSent answers a node's lark.sent (proto.MethodLarkSent, node/gateproxy.go): its gate proxy forwarded a write
+// RecordNodeSent answers a node's lark.sent (proto.MethodLarkSent, node/larkgate/gate_proxy.go): its gate proxy forwarded a write
 // as the user and the API took it. The node's gate decided before the command ran and cannot see whether it sent, so
 // this is where such a write gets its row. machineID is the connection the request came in on, a computer of this
 // manager's (permission_denied for any other): the row's origin.machine_id is that, whatever the params say, and so

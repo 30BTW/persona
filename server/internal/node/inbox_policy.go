@@ -239,7 +239,7 @@ func (n *Node) inboxRuntimePermissionSecretDeniedFor(own inboxOwnSteps, toolName
 
 // inboxLarkOutbound says whether a parsed command can make a Lark change or is too opaque to prove read-only. It runs
 // before configured allows, bypass-safe bot send/reply, and phone confirmation: none of those is an Inbox confirmation.
-func inboxLarkOutbound(cfg proto.AssistantLark, v larkVerdict, command string) bool {
+func inboxLarkOutbound(cfg proto.AssistantLark, v larkgate.LarkVerdict, command string) bool {
 	for _, c := range v.Calls {
 		if !larkgate.LarkCallRead(cfg.Gates, c) {
 			return true

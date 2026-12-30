@@ -54,7 +54,7 @@ func TestLarkFileLoopAndVariableNoteOtherModes(t *testing.T) {
 			const sid = "11111111-1111-4111-8111-111111111111"
 			cfg := olCfg()
 			cfg.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"}
-			n.larkRisks = map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write"}
+			knowsRisks(t, n, map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write"})
 			n.mu.Lock()
 			n.setPolicy(cfg, time.Now().Add(time.Hour))
 			if tc.assistant {
@@ -63,7 +63,7 @@ func TestLarkFileLoopAndVariableNoteOtherModes(t *testing.T) {
 			n.mu.Unlock()
 			n.writeModes(sid, "", tc.mode, "", false, false)
 			if tc.space {
-				n.gates().markSpace(sid)
+				n.gates().MarkSpace(sid)
 			}
 			fh.mu.Lock()
 			fh.answer = func(proto.Interaction) proto.Resolution { no := false; return proto.Resolution{Allow: &no} }

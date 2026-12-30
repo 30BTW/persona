@@ -322,17 +322,17 @@ func newMCPGateProxyRig(t *testing.T, pathPrefix string, rules ...proto.LarkRule
 	if out, err := exec.Command("curl", "--help", "all").Output(); err != nil || !strings.Contains(string(out), "--fail-with-body") {
 		t.Skip("curl here has no --fail-with-body (needs curl 7.76 or newer)")
 	}
-	oldCtx := larkContextFromCLI
-	larkContextFromCLI = func(context.Context, *Node, proto.AssistantLark, larkCall) larkCardContext {
-		return larkCardContext{}
+	oldCtx := larkgate.LarkContextFromCLI
+	larkgate.LarkContextFromCLI = func(context.Context, larkgate.RelayPeer, proto.AssistantLark, larkgate.LarkCall) larkgate.LarkCardContext {
+		return larkgate.LarkCardContext{}
 	}
-	t.Cleanup(func() { larkContextFromCLI = oldCtx })
+	t.Cleanup(func() { larkgate.LarkContextFromCLI = oldCtx })
 
 	swap(t, &nodeLineage, func() []int { return nil })
 
 	api := newFakeAPI(t)
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 
 	rig := &mcpGateProxyRig{
@@ -500,9 +500,7 @@ func (r *mcpGateProxyRig) lastSent() proto.LarkSent {
 
 func (r *mcpGateProxyRig) grantsCount() int {
 	gp := r.n.gates()
-	gp.mu.Lock()
-	defer gp.mu.Unlock()
-	return len(gp.grants.Pending())
+	return len(gp.Pending())
 }
 
 func TestMCPGateToolEditableApprovalRewritesViaGateProxy(t *testing.T) {
@@ -1101,7 +1099,7 @@ func newStatusServer(t *testing.T, status int, body string) *fakeAPI {
 	t.Helper()
 	srv := newFakeAPI(t)
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.Header.Get("User-Agent") == larkCardContextAgent {
+		if r.Method == http.MethodGet && r.Header.Get("User-Agent") == larkgate.LarkCardContextAgent {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

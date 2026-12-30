@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -17,11 +16,7 @@ func (n *Node) resetAssistantPermissions(ctx context.Context, id string) (restar
 		return true, fmt.Errorf("not an assistant conversation")
 	}
 	n.mu.Lock()
-	for key := range n.larkAllowed {
-		if strings.HasPrefix(key, id+" ") {
-			delete(n.larkAllowed, key)
-		}
-	}
+	n.gateAlways.Forget(id) // in one hold with the process lookup: no "always" from before outlives the reset
 	p := n.processes.Session(id)
 	n.mu.Unlock()
 	if n.runtimeAssistant(id) {

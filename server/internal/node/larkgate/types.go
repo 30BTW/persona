@@ -19,7 +19,7 @@ type LarkCall struct {
 	FileBody          bool // an @file body input whose content can change between check time and send time (#8413)
 	FileBodyTruncated bool // true only when ReadBodyFileMeta actually clipped @file past 4000 runes
 	FileBodyAmbiguous bool // true when the full @file bytes failed DecodeGateJSON as an ambiguous/non-canonical JSON payload
-	OpaqueBody        bool // HTTP request body could not be inspected as an unambiguous bounded JSON object (gateproxy.go)
+	OpaqueBody        bool // HTTP request body could not be inspected as an unambiguous bounded JSON object (gate_proxy.go)
 	BodyLiteral       bool // the shell passes Body on as read: a $ in it is literal, not an expansion (#22201)
 	RelFile           bool // a relative @file body or query input, read from the conversation's directory (ClassifyLark, #8404)
 	QueryUnknown      bool // execution-time stdin, expansion, or -G data cannot be bound to a query-confirmed grant

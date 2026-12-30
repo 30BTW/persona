@@ -312,12 +312,12 @@ func newInboxReadOnlyFixture(t *testing.T, enabled bool, mode string) inboxReadO
 	n.home = home
 	n.dir = personaDir
 	n.setPolicy(cfg, time.Now().Add(time.Hour))
-	n.larkRisks = map[string]string{
+	knowsRisks(t, n, map[string]string{
 		"\x00im +messages-send":               "write",
 		"\x00im +chat-messages-list":          "read",
 		"\x00im +chat-search":                 "read",
 		"\x00im +messages-resources-download": "write",
-	}
+	})
 	n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", Origin: originInbox, Cwd: repo}))
 	if mode == "" {
 		mode = proto.ModeDefault

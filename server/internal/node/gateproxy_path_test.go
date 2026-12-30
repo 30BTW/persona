@@ -50,8 +50,7 @@ func TestGateProxyRejectsTraversalAndAmbiguousPaths(t *testing.T) {
 			{Method: http.MethodGet, Path: "**", Action: "allow"},
 		}
 	})
-	p := n.gates()
-	base, release, err := p.open("ex", "session-1")
+	base, release, err := openGate(n, "ex", "session-1")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,8 +28,8 @@ func TestGateBindsALiteralDollarBodyButNotAnExpandedOne(t *testing.T) {
 	}, notifyOK)
 	n := h.n
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(api.URL)}}, time.Now())
-	t.Cleanup(func() { n.gates().close() })
-	base, release, err := n.gates().open("ex", "")
+	t.Cleanup(func() { n.gates().Close() })
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,19 +94,17 @@ func TestGateBodyNumbersCompareByExactValue(t *testing.T) {
 	api := newFakeAPI(t)
 	n, _ := gateNode(t, api.URL)
 	p := n.gates()
-	base, release, err := p.open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	note := base + "/api/v1/notes/N1"
 	grant := func(body string) {
-		p.grant("ex", "", larkCall{Method: "POST", Path: "/notes/N1", Body: body}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
+		grantGate(n, "ex", "", larkgate.LarkCall{Method: "POST", Path: "/notes/N1", Body: body}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
 	}
 	pending := func() int {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return len(p.grants.Pending())
+		return len(p.Pending())
 	}
 	for _, c := range []struct {
 		name, confirmed string
@@ -145,9 +143,6 @@ func TestGateBodyNumbersCompareByExactValue(t *testing.T) {
 				t.Fatalf("%s: %d, want 403", body, code)
 			}
 		}
-		p.mu.Lock()
-		p.grants.Clear()
-		p.mu.Unlock()
 	})
 }
 

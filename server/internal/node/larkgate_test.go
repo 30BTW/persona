@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,7 +33,7 @@ func TestAssistantLarkAccountEnvironment(t *testing.T) {
 	_ = os.MkdirAll(skill, 0o755)
 	_ = os.WriteFile(filepath.Join(skill, "ex.sh"), []byte("#!/bin/bash\n"), 0o755)
 	env, _ := n.assistantLarkEnv(cwd, "")
-	if envValue(env, "EXAMPLE_ACCOUNT") != "2" || envValue(env, larkProfileEnvName) != "work" {
+	if envValue(env, "EXAMPLE_ACCOUNT") != "2" || envValue(env, larkgate.LarkProfileEnvName) != "work" {
 		t.Fatal("assistant did not inherit both the gated account and the default CLI profile")
 	}
 }

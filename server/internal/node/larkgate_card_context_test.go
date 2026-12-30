@@ -35,7 +35,7 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 		defer front.Close()
 
 		cfg := proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(front.URL)}}
-		got := (&Node{}).larkCardContexts(context.Background(), cfg, []larkCall{{
+		got := larkgate.LarkCardContexts(context.Background(), &Node{}, cfg, []larkgate.LarkCall{{
 			Gate: 0, Method: "POST", Path: "/conversations/7123/messages", Body: `{"text":"hi"}`,
 		}})[0]
 		if got.OK {
@@ -57,7 +57,7 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 		cfg := proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate(srv.URL, proto.LarkRule{
 			Method: "GET", Path: "/conversations/*", Action: "deny",
 		})}}
-		got := (&Node{}).larkCardContexts(context.Background(), cfg, []larkCall{{
+		got := larkgate.LarkCardContexts(context.Background(), &Node{}, cfg, []larkgate.LarkCall{{
 			Gate: 0, Method: "POST", Path: "/conversations/7123/messages", Body: `{"text":"hi"}`,
 		}})[0]
 		if got.OK || hit.Load() != 0 {
@@ -77,7 +77,7 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 		noRulesGate := proxiedGate(srv.URL)
 		noRulesGate.Rules = nil
 		for _, g := range []proto.CommandGate{confirmGate, noRulesGate} {
-			got := (&Node{}).larkCardContexts(context.Background(), proto.AssistantLark{Gates: []proto.CommandGate{g}}, []larkCall{{
+			got := larkgate.LarkCardContexts(context.Background(), &Node{}, proto.AssistantLark{Gates: []proto.CommandGate{g}}, []larkgate.LarkCall{{
 				Gate: 0, Method: "POST", Path: "/conversations/7123/messages", Body: `{"text":"hi"}`,
 			}})[0]
 			if got.OK || hit.Load() != 0 {
@@ -87,9 +87,9 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 	})
 
 	t.Run("fails open quickly on hanging gate server", func(t *testing.T) {
-		origTimeout := larkCardContextTimeout
-		larkCardContextTimeout = 80 * time.Millisecond
-		t.Cleanup(func() { larkCardContextTimeout = origTimeout })
+		origTimeout := larkgate.LarkCardContextTimeout
+		larkgate.LarkCardContextTimeout = 80 * time.Millisecond
+		t.Cleanup(func() { larkgate.LarkCardContextTimeout = origTimeout })
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
@@ -99,8 +99,8 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 		gate := proxiedGate(srv.URL)
 		gate.Title = "飞书"
 		cfg := proto.AssistantLark{Gates: []proto.CommandGate{gate}}
-		calls := []larkCall{{Gate: 0, Method: "POST", Path: "/conversations/7123456789/messages", Body: `{"text":"still readable"}`}}
-		got := (&Node{}).larkCardContexts(context.Background(), cfg, calls)
+		calls := []larkgate.LarkCall{{Gate: 0, Method: "POST", Path: "/conversations/7123456789/messages", Body: `{"text":"still readable"}`}}
+		got := larkgate.LarkCardContexts(context.Background(), &Node{}, cfg, calls)
 		if got[0].OK {
 			t.Fatalf("timed out server returned OK: %+v", got[0])
 		}
@@ -119,7 +119,7 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}}
-		got := (&Node{}).larkCardContexts(context.Background(), cfg, []larkCall{{
+		got := larkgate.LarkCardContexts(context.Background(), &Node{}, cfg, []larkgate.LarkCall{{
 			Gate: -1, Method: "POST", Path: "/conversations/7123456789/messages", Body: `{"text":"hi"}`,
 		}})[0]
 		if got.OK {
@@ -131,9 +131,9 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 	})
 
 	t.Run("rejects unsafe chat_id returned by lark-cli before second lookup", func(t *testing.T) {
-		origTimeout := larkCardContextTimeout
-		larkCardContextTimeout = 10 * time.Second
-		t.Cleanup(func() { larkCardContextTimeout = origTimeout })
+		origTimeout := larkgate.LarkCardContextTimeout
+		larkgate.LarkCardContextTimeout = 10 * time.Second
+		t.Cleanup(func() { larkgate.LarkCardContextTimeout = origTimeout })
 
 		dir := t.TempDir()
 		secondHit := filepath.Join(dir, "second_hit")
@@ -147,7 +147,7 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}}
-		got := (&Node{}).larkCardContexts(context.Background(), cfg, []larkCall{{
+		got := larkgate.LarkCardContexts(context.Background(), &Node{}, cfg, []larkgate.LarkCall{{
 			Gate: -1, Method: "POST", Path: "/messages/om_1/replies", Body: `{"text":"ok"}`,
 		}})[0]
 		if got.OK {
@@ -161,9 +161,9 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 
 func TestLarkCardContextFromReadOnlyCLI(t *testing.T) {
 	// Running fresh shell scripts in t.TempDir() under -race can exceed the default 1.5s production budget.
-	origTimeout := larkCardContextTimeout
-	larkCardContextTimeout = 10 * time.Second
-	t.Cleanup(func() { larkCardContextTimeout = origTimeout })
+	origTimeout := larkgate.LarkCardContextTimeout
+	larkgate.LarkCardContextTimeout = 10 * time.Second
+	t.Cleanup(func() { larkgate.LarkCardContextTimeout = origTimeout })
 
 	const (
 		chatData    = `{"chat_id":"oc_1","name":"Release Room","chat_mode":"group"}`
@@ -175,20 +175,20 @@ func TestLarkCardContextFromReadOnlyCLI(t *testing.T) {
 	envelope := func(data string) string {
 		return `{"ok":true,"identity":"user","_notice":{},"data":` + data + `}`
 	}
-	reply := larkCall{Method: "POST", Path: "/messages/om_1/replies", Body: `{"text":"yes"}`}
-	send := larkCall{Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"hello"}`}
-	wantReply := larkCardContext{OK: true, Chat: "Release Room", ReplyText: "Can we ship on Friday?", InTopic: true}
+	reply := larkgate.LarkCall{Method: "POST", Path: "/messages/om_1/replies", Body: `{"text":"yes"}`}
+	send := larkgate.LarkCall{Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"hello"}`}
+	wantReply := larkgate.LarkCardContext{OK: true, Chat: "Release Room", ReplyText: "Can we ship on Friday?", InTopic: true}
 	for _, tt := range []struct {
 		name     string
-		call     larkCall
+		call     larkgate.LarkCall
 		messages string
 		chat     string
-		want     larkCardContext
+		want     larkgate.LarkCardContext
 	}{
 		{"reply", reply, envelope(replyData), envelope(chatData), wantReply},
-		{"send", send, "", envelope(chatData), larkCardContext{OK: true, Chat: "Release Room"}},
-		{"different message", reply, envelope(`{"items":[` + otherItem + `]}`), envelope(chatData), larkCardContext{}},
-		{"deleted message", reply, envelope(`{"items":[` + deletedItem + `]}`), envelope(chatData), larkCardContext{}},
+		{"send", send, "", envelope(chatData), larkgate.LarkCardContext{OK: true, Chat: "Release Room"}},
+		{"different message", reply, envelope(`{"items":[` + otherItem + `]}`), envelope(chatData), larkgate.LarkCardContext{}},
+		{"deleted message", reply, envelope(`{"items":[` + deletedItem + `]}`), envelope(chatData), larkgate.LarkCardContext{}},
 		{"bare output", reply, replyData, chatData, wantReply},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -205,7 +205,7 @@ esac
 				t.Fatal(err)
 			}
 			cfg := proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}}
-			got := (&Node{}).larkCardContexts(context.Background(), cfg, []larkCall{tt.call})[0]
+			got := larkgate.LarkCardContexts(context.Background(), &Node{}, cfg, []larkgate.LarkCall{tt.call})[0]
 			if got != tt.want {
 				t.Fatalf("context = %+v, want %+v", got, tt.want)
 			}
@@ -242,7 +242,7 @@ func TestLarkCheckProducesCleanGatewayCardSummary(t *testing.T) {
 	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: boolp(false)} }
 	fh.mu.Unlock()
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{gate}}, time.Now().Add(time.Hour))
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 
 	// 1) Resolved chat via gate HTTP
 	cmdResolved := `ol POST /conversations/7123456789/messages '{"text":"CI 已通过","mentions":[{"userId":"42","name":"王五"}],"clientId":"11111111-1111-4111-8111-111111111111","expectedSenderId":"100001"}'`

@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
 // For a command it does not have, lark-cli prints the help of the group above it, with no Risk: line (#10845). The
@@ -41,8 +43,8 @@ func TestLarkRiskOfHelp(t *testing.T) {
 	get := larkHelp(t, "im-messages-get") // `lark-cli im messages get --help`: the help of `im messages`
 	im := larkHelp(t, "im")               // `lark-cli im --help`, which is also what `im +chat-serch --help` prints
 	for _, tc := range []struct{ name, help, words, want string }{
-		{"a method the group does not have", get, "im messages get", larkCLIMissing},
-		{"a shortcut the domain does not have", im, "im +chat-serch", larkCLIMissing},
+		{"a method the group does not have", get, "im messages get", larkgate.LarkCLIMissing},
+		{"a shortcut the domain does not have", im, "im +chat-serch", larkgate.LarkCLIMissing},
 		{"a real method", larkHelp(t, "im-messages-read_status"), "im messages read_status", "read"},
 		{"a real method without a Risk line", noRiskHelp(t), "im messages read_status", ""},
 		// Each condition on its own keeps a help from saying "no such command".
@@ -64,7 +66,12 @@ func TestLarkRiskOfHelp(t *testing.T) {
 // and notes each call in the returned file.
 func fakeLarkCLI(t *testing.T, helps map[string]string, exit int) (bin, calls string) {
 	t.Helper()
-	dir := t.TempDir()
+	return fakeLarkCLIIn(t, t.TempDir(), helps, exit)
+}
+
+// fakeLarkCLIIn is fakeLarkCLI installed in dir.
+func fakeLarkCLIIn(t *testing.T, dir string, helps map[string]string, exit int) (bin, calls string) {
+	t.Helper()
 	calls = filepath.Join(dir, "calls")
 	script := "#!/bin/sh\necho \"$*\" >> " + shellQuote(calls) + "\ncase \"$*\" in\n"
 	i := 0
@@ -77,11 +84,29 @@ func fakeLarkCLI(t *testing.T, helps map[string]string, exit int) (bin, calls st
 		script += shellQuote(words+" --help") + ") cat " + shellQuote(file) + " ;;\n"
 	}
 	script += "esac\nexit " + strconv.Itoa(exit) + "\n"
-	bin = filepath.Join(dir, "lark-cli")
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	return fakeexe.Write(t, filepath.Join(dir, "lark-cli"), script), calls
+}
+
+// knowsRisks has n learn risk levels, by "<profile>\x00<words>", from a lark-cli that says so.
+func knowsRisks(t *testing.T, n *Node, risks map[string]string) {
+	t.Helper()
+	helps := map[string]string{}
+	for key, risk := range risks {
+		profile, words, _ := strings.Cut(key, "\x00")
+		help := "Risk: " + risk + "\n"
+		if risk == larkgate.LarkCLIMissing {
+			group := words[:strings.LastIndex(words, " ")]
+			help = "Usage:\n  lark-cli " + group + " [flags]\n\nAvailable Commands:\n  another   A command\n"
+		}
+		helps[strings.Join(append(larkgate.LarkCLIProfile(&proto.LarkCLI{Profile: profile}), words), " ")] = help
 	}
-	return bin, calls
+	bin, _ := fakeLarkCLI(t, helps, 0)
+	for key, want := range risks {
+		profile, words, _ := strings.Cut(key, "\x00")
+		if got := n.larkCLI().Risk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin, Profile: profile}})(strings.Fields(words)); got != want {
+			t.Fatalf("lark-cli says %q is %q, want %q", words, got, want)
+		}
+	}
 }
 
 func larkCLICalls(t *testing.T, calls string) []string {
@@ -101,9 +126,9 @@ func TestLarkCLIRiskMissing(t *testing.T) {
 	helps := map[string]string{"im messages get": larkHelp(t, "im-messages-get")}
 	n := codexTestNode(t)
 	bin, calls := fakeLarkCLI(t, helps, 0)
-	risk := n.larkCLIRisk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}})
+	risk := n.larkCLI().Risk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}})
 	for range 2 {
-		if r := risk([]string{"im", "messages", "get"}); r != larkCLIMissing {
+		if r := risk([]string{"im", "messages", "get"}); r != larkgate.LarkCLIMissing {
 			t.Fatalf("im messages get: %q", r)
 		}
 	}
@@ -113,20 +138,26 @@ func TestLarkCLIRiskMissing(t *testing.T) {
 
 	n = codexTestNode(t)
 	bin, calls = fakeLarkCLI(t, helps, 1)
-	risk = n.larkCLIRisk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}})
+	risk = n.larkCLI().Risk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}})
 	for range 2 {
 		if r := risk([]string{"im", "messages", "get"}); r != "" {
 			t.Fatalf("a failed help run: %q", r)
 		}
 	}
-	if got := larkCLICalls(t, calls); len(got) != 2 || len(n.larkRisks) != 0 {
-		t.Fatalf("a failed help run is cached: calls %q, cache %v", got, n.larkRisks)
+	if got := larkCLICalls(t, calls); len(got) != 2 {
+		t.Fatalf("a failed help run is cached: calls %q", got)
 	}
 
 	n = codexTestNode(t)
-	risk = n.larkCLIRisk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: filepath.Join(t.TempDir(), "lark-cli")}})
-	if r := risk([]string{"im", "messages", "get"}); r != "" || len(n.larkRisks) != 0 {
-		t.Fatalf("no lark-cli: %q, cache %v", r, n.larkRisks)
+	dir := t.TempDir()
+	risk = n.larkCLI().Risk(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: filepath.Join(dir, "lark-cli")}})
+	if r := risk([]string{"im", "messages", "get"}); r != "" {
+		t.Fatalf("no lark-cli: %q", r)
+	}
+	// Not kept: once it is installed, it is asked.
+	fakeLarkCLIIn(t, dir, helps, 0)
+	if r := risk([]string{"im", "messages", "get"}); r != larkgate.LarkCLIMissing {
+		t.Fatalf("lark-cli installed since: %q", r)
 	}
 }
 

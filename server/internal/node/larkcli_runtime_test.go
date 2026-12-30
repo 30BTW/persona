@@ -52,10 +52,10 @@ func runtimeCLIRig(t *testing.T, mode string, space, remote bool) (*Node, *fakeH
 	real := filepath.Join(t.TempDir(), "lark-cli")
 	calls := filepath.Join(t.TempDir(), "calls.jsonl")
 	// Use an absolute interpreter so replacing PATH in the explicit bypass control works too.
-	code := "#!" + python + "\nimport json,sys\nif '--help' in sys.argv:\n print('Risk: write')\nelse:\n with open(" + fmt.Sprintf("%q", calls) + ",'a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\n print('{}')\n"
+	code := "#!" + python + "\nimport json,sys\nif '--help' in sys.argv:\n if 'unknown' not in sys.argv: print('Risk: write')\nelse:\n with open(" + fmt.Sprintf("%q", calls) + ",'a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\n print('{}')\n"
 	writeExecutable(t, real, code)
 	n.setPolicy(proto.AssistantLark{CLI: &proto.LarkCLI{Bin: real, Profile: "work"}}, time.Now().Add(time.Hour))
-	n.larkRisks = map[string]string{"work\x00docs +update": "write", "work\x00docs list": "read", "work\x00docs get": "read", "work\x00docs search": "read", "work\x00im +messages-send": "write", "work\x00drive files delete": "high-risk-write", "work\x00docs dangerous": "high-risk-write", "work\x00custom unknown": ""}
+	knowsRisks(t, n, map[string]string{"work\x00docs +update": "write", "work\x00docs list": "read", "work\x00docs get": "read", "work\x00docs search": "read", "work\x00im +messages-send": "write", "work\x00drive files delete": "high-risk-write", "work\x00docs dangerous": "high-risk-write"})
 	n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", Cwd: cwd}))
 	n.noteModes(testThread, mode, "")
 	exe, err := os.Executable()
@@ -64,11 +64,11 @@ func runtimeCLIRig(t *testing.T, mode string, space, remote bool) (*Node, *fakeH
 	}
 	writeExecutable(t, filepath.Join(cwd, "lark-cli"), "#!/bin/sh\nexec "+shellQuote(exe)+" -test.run '^TestLarkCLIShimProcess$' -- lark-cli-run -- \"$@\"\n")
 	gp := n.gates()
-	base, err := gp.openSession("lark-cli", testThread, space, remote)
+	base, err := gp.OpenSession("lark-cli", testThread, space, remote)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gp.releaseSession(testThread); gp.close() })
+	t.Cleanup(func() { gp.ReleaseSession(testThread); gp.Close() })
 	return n, hub, cwd, base, calls
 }
 
@@ -277,8 +277,8 @@ func TestLarkCLIRuntimeShimBypasses(t *testing.T) {
 
 func TestLarkCLIRuntimeLeaseRevocation(t *testing.T) {
 	n, hub, cwd, base, calls := runtimeCLIRig(t, proto.ModeBypass, false, false)
-	n.gates().releaseSession(testThread)
-	if n.larkCLIRuntimeSession(testThread) {
+	n.gates().ReleaseSession(testThread)
+	if n.gateOwner().Existing().AsksLarkCLI(testThread) {
 		t.Fatal("released session still defers static checks")
 	}
 	if err := runRuntimeScript(t, cwd, base, "import subprocess\nsubprocess.run(['lark-cli','api','GET','/documents/example'],check=True)\n"); err == nil {
@@ -300,8 +300,8 @@ func TestLarkCLIRuntimePreparedEnvironment(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	env, release, _ := n.assistantRuntimeEnv(cwd, testThread)
 	defer release()
-	defer n.gates().close()
-	if _, ok := lookupEnv(env, "PERSONA_LARK_CLI_GATE"); ok || n.larkCLIRuntimeSession(testThread) {
+	defer n.gates().Close()
+	if _, ok := lookupEnv(env, "PERSONA_LARK_CLI_GATE"); ok || n.gateOwner().Existing().AsksLarkCLI(testThread) {
 		t.Fatal("unexpected runtime CLI lease")
 	}
 	cmd := exec.Command("/bin/sh", "-ec", "lark-cli docs get; LARKSUITE_CLI_PROFILE=other lark-cli docs get; lark-cli --profile custom docs get")

@@ -114,7 +114,7 @@ func TestLarkEditDetachedRetryUsesOriginalApprovalGrant(t *testing.T) {
 	updated, _ := retry["updatedInput"].(map[string]any)
 	updatedCommand, _ := updated["command"].(string)
 	innerCommand := unwrapEditedHookCommand(t, updatedCommand, edited)
-	v := larkgate.ClassifyLark(innerCommand, r.n.policyConfig().Gates, cwd, r.n.larkCLIRisk(r.n.policyConfig()))
+	v := larkgate.ClassifyLark(innerCommand, r.n.policyConfig().Gates, cwd, r.n.larkCLI().Risk(r.n.policyConfig()))
 	if len(v.Calls) != 1 || v.Other || v.Unparsed || v.Unknown || v.Unsure || v.Deny != "" {
 		t.Fatalf("edited retry is not the same standalone call: %q\n%+v", innerCommand, v)
 	}

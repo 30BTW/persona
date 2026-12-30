@@ -57,7 +57,7 @@ func TestLarkReadFallbackDefaultMode(t *testing.T) {
 		n.processes.Register(testThread, "", p)
 		n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 		n.editPolicy(func(c *proto.AssistantLark) { c.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"} })
-		n.larkRisks = map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write"}
+		knowsRisks(t, n, map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write"})
 		n.noteModes(testThread, "default", "")
 		fh.answer = func(proto.Interaction) proto.Resolution { no := false; return proto.Resolution{Allow: &no} }
 		raw, _ := json.Marshal(map[string]string{"command": command})

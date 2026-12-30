@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,7 +62,7 @@ func startedAGYAssistant(t *testing.T, n *Node, host *fakeRuntime) string {
 
 func TestRuntimeAssistantAlwaysKeysScoping(t *testing.T) {
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 	_ = prepareRuntimeAssistantEnvironment(t, n, true)
 	host := dialRuntime(t, n, agyKeepAlwaysHello())
@@ -230,15 +231,15 @@ func TestRuntimeAssistantAlwaysKeysScoping(t *testing.T) {
 }
 
 func TestRuntimeAssistantAlwaysKeysSecurityBoundaries(t *testing.T) {
-	oldCtx := larkContextFromCLI
-	larkContextFromCLI = func(context.Context, *Node, proto.AssistantLark, larkCall) larkCardContext {
-		return larkCardContext{}
+	oldCtx := larkgate.LarkContextFromCLI
+	larkgate.LarkContextFromCLI = func(context.Context, larkgate.RelayPeer, proto.AssistantLark, larkgate.LarkCall) larkgate.LarkCardContext {
+		return larkgate.LarkCardContext{}
 	}
-	t.Cleanup(func() { larkContextFromCLI = oldCtx })
+	t.Cleanup(func() { larkgate.LarkContextFromCLI = oldCtx })
 	t.Run("gated Lark write still runs larkCheck and never receives tool:Bash", func(t *testing.T) {
 		api := newFakeAPI(t)
 		n, hub := runtimeNode(t)
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		assistantHub(hub)
 		_ = prepareRuntimeAssistantEnvironment(t, n, true)
 		n.mu.Lock()
@@ -278,7 +279,7 @@ func TestRuntimeAssistantAlwaysKeysSecurityBoundaries(t *testing.T) {
 	t.Run("space session withholds AlwaysKeys for file, Bash, and Lark calls", func(t *testing.T) {
 		api := newFakeAPI(t)
 		n, hub := runtimeNode(t)
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		assistantHub(hub)
 		_ = prepareRuntimeAssistantEnvironment(t, n, true)
 		n.mu.Lock()
@@ -329,7 +330,7 @@ func TestRuntimeAssistantAlwaysKeysSecurityBoundaries(t *testing.T) {
 
 	t.Run("origin:inbox strips tool:Bash while keeping directory-scoped Edit and forwards origin hint", func(t *testing.T) {
 		n, hub := runtimeNode(t)
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		assistantHub(hub)
 		cwd := prepareRuntimeAssistantEnvironment(t, n, true)
 
@@ -396,7 +397,7 @@ func TestRuntimeAssistantAlwaysKeysSecurityBoundaries(t *testing.T) {
 
 func TestRuntimeNonAssistantAGYAlwaysKeysParity(t *testing.T) {
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	host := dialRuntime(t, n, agyKeepAlwaysHello())
 	regularDir := t.TempDir()
 	const regSid = "antigravity-agent-1"
@@ -466,7 +467,7 @@ func TestRuntimeNonAssistantAGYAlwaysKeysParity(t *testing.T) {
 
 func TestScopedRuntimeAlwaysKeysToolAndInputHardening(t *testing.T) {
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 	_ = prepareRuntimeAssistantEnvironment(t, n, true)
 	host := dialRuntime(t, n, agyKeepAlwaysHello())
@@ -539,7 +540,7 @@ func TestScopedRuntimeAlwaysKeysToolAndInputHardening(t *testing.T) {
 func TestRuntimeRemoteAgentNeverGetsAlwaysKeys(t *testing.T) {
 	t.Run("remote_agent runtime with keep_always and always_label gets no AlwaysKeys", func(t *testing.T) {
 		n, hub := runtimeNode(t)
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		assistantHub(hub)
 		remoteHello := map[string]any{
 			"runtime": "pac", "name": "PAC", "launcher": "pac",
@@ -582,7 +583,7 @@ func TestRuntimeRemoteAgentNeverGetsAlwaysKeys(t *testing.T) {
 
 	t.Run("latched RemoteAgent session on local keep_always runtime gets no AlwaysKeys", func(t *testing.T) {
 		n, hub := runtimeNode(t)
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		assistantHub(hub)
 		cwd := prepareRuntimeAssistantEnvironment(t, n, true)
 		host := dialRuntime(t, n, agyKeepAlwaysHello())

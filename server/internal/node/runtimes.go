@@ -477,7 +477,7 @@ func (h *runtimeConn) remoteAgent() bool {
 }
 
 // isRemoteRuntimeSession reports whether session carries the remote-assistant confirm-writes posture, using durable
-// session state, gateProxy marks, and registry records (including ambiguous ownership and startup state load) so
+// session state, gate proxy marks, and registry records (including ambiguous ownership and startup state load) so
 // disconnects or ownership changes never clear the boundary.
 func (n *Node) isRemoteRuntimeSession(session string) bool {
 	if n == nil || session == "" {
@@ -487,7 +487,7 @@ func (n *Node) isRemoteRuntimeSession(session string) bool {
 	if parent, _, ok := splitRuntimeChild(session); ok {
 		id = parent
 	}
-	if n.gates().remoteSession(id) || (id != session && n.gates().remoteSession(session)) {
+	if gp := n.gateOwner().Existing(); gp.RemoteSession(id) || (id != session && gp.RemoteSession(session)) {
 		return true
 	}
 	if n.state != nil {

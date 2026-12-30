@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -55,10 +54,10 @@ sleep 30 & echo $! >> "$HOME/jobs"
 
 	n := &Node{}
 	start := time.Now()
-	if dirs := n.larkLoginPATH(); !slices.Contains(dirs, tools) {
+	if dirs := n.larkCLI().TrustedPATH(proto.AssistantLark{})(); !slices.Contains(dirs, tools) {
 		t.Fatalf("login PATH %q has no %s", dirs, tools)
 	}
-	if got, want := n.larkCLIBin(&proto.LarkCLI{}), filepath.Join(tools, "lark-cli"); got != want {
+	if got, want := n.larkCLI().Bin(&proto.LarkCLI{}), filepath.Join(tools, "lark-cli"); got != want {
 		t.Fatalf("lark-cli at %q, want %q", got, want)
 	}
 	if took := time.Since(start); took > 10*time.Second {
@@ -66,39 +65,5 @@ sleep 30 & echo $! >> "$HOME/jobs"
 	}
 	if b, _ := os.ReadFile(jobs); len(strings.Fields(string(b))) != 2 {
 		t.Fatalf("the shell's startup ran %d times, want 2 (one per ask): %q", len(strings.Fields(string(b))), b)
-	}
-}
-
-func TestTrustedPATHResolvesSymlinkedHomeAndCLIBinDir(t *testing.T) {
-	root := t.TempDir()
-	realHome := filepath.Join(root, "real", "home", "u")
-	binDir := filepath.Join(realHome, ".nvm", "versions", "node", "v22.0.0", "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	linkHome := filepath.Join(root, "home", "u")
-	if err := os.MkdirAll(filepath.Dir(linkHome), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(realHome, linkHome); err != nil {
-		t.Fatal(err)
-	}
-	cliBin := filepath.Join(binDir, "lark-cli")
-	if err := os.WriteFile(cliBin, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", linkHome)
-	t.Setenv("PATH", "/usr/bin:/bin")
-
-	n := &Node{larkPATH: []string{"/usr/bin"}, larkPATHAt: time.Now()}
-	cfg := proto.AssistantLark{CLI: &proto.LarkCLI{Bin: cliBin}}
-	// Command uses symlinked /home/u/... path while cfg.CLI.Bin uses real /real/home/u/... path.
-	symlinkVal := filepath.Join(linkHome, ".nvm", "versions", "node", "v22.0.0", "bin") + ":$PATH"
-	if !larkgate.TrustedPATH(symlinkVal, n.larkTrustedPATH(cfg)) {
-		t.Fatalf("symlinked lark-cli bin dir %q was not trusted against %q", symlinkVal, cliBin)
-	}
-	// Untrusted directory outside PATH / login PATH / lark-cli bin dir must still be rejected.
-	if larkgate.TrustedPATH(filepath.Join(root, "evil", "bin")+":$PATH", n.larkTrustedPATH(cfg)) {
-		t.Fatal("untrusted directory was accepted")
 	}
 }

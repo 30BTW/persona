@@ -55,7 +55,7 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	a.logger = log.New(logs, "A ", 0)
 	fhA := withFakeHub(t, a)
 	fhA.setCatalog("launch", nil)
-	t.Cleanup(func() { a.gates().close() })
+	t.Cleanup(func() { a.gates().Close() })
 
 	execution := modelExecution{StartupContext: ctx, Strict: true}
 	execution.Source.Role, execution.Source.Routine = "routine", "job"
@@ -102,7 +102,7 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	b.logger = log.New(logs, "B ", 0)
 	fhB := withFakeHub(t, b)
 	fhB.setCatalog("launch", nil)
-	t.Cleanup(func() { b.gates().close() })
+	t.Cleanup(func() { b.gates().Close() })
 
 	listed, err := runnerSessionHost{dataDir: dir}.List(ctx)
 	if err != nil {

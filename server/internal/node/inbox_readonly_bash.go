@@ -46,7 +46,7 @@ func (n *Node) inboxBashHost() secgate.InboxBashHost {
 // in server/internal/node/secgate/inbox_readonly_bash.go. This adapter precomputes the
 // Lark gate verdict (the one piece that closes over internal/node/larkgate) into the strong
 // typed secgate.InboxGateVerdict and supplies the Node host.
-func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.AssistantLark, v larkVerdict) bool {
+func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.AssistantLark, v larkgate.LarkVerdict) bool {
 	clean := len(v.Deny) == 0 && !v.CliWrite && len(v.Unread) == 0 && !v.Unparsed && !v.Dynamic && !v.Unsure
 	allCallsReadOnlyAllowed := true
 	calls := make([]secgate.InboxGateCall, 0, len(v.Calls))

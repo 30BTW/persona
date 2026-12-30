@@ -330,7 +330,7 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	// file tools, inspected non-inbox Bash, or tool:<name>); non-assistant cards that already carry a native always_label keep their
 	// native rule without widening. Other keep_always runtimes (e.g. DSH) keep always_label-gated runtime:<rt>:tool:<tool> keys.
 	inSpace := runtimeInSpace(h, ix) || identity.InSpace(sessionCwd) || identity.InSpace(execCwd) ||
-		(hasRow && (s.Space != "" || identity.InSpace(s.Cwd))) || n.isSpaceSession(assistantSid)
+		(hasRow && (s.Space != "" || identity.InSpace(s.Cwd))) || n.gateOwner().Existing().SpaceSession(assistantSid)
 	ix.AlwaysKeys = n.runtimeAlwaysKeys(h, rt, &ix, assistantSid, inSpace, isAsstSession)
 	ix.ExpiresAt = time.Now().UTC().Add(runtimeextras.CardWait(timeoutSeconds, nodeclient.HookTimeout, ix.TerminalOnly))
 	// Task boundary constraints deny before the read-only allowlist can early-allow a tool the task forbids.
@@ -523,7 +523,7 @@ func (n *Node) runtimeDispatchReadonlyDecision(ctx context.Context, ix proto.Int
 
 // runtimeAssistantCommandGate runs a local assistant_environment runtime's Bash command through Persona's shared
 // Lark/command gate (larkCheck) before ordinary permission prompting: classified reads auto-allow, writes confirm on
-// the phone and issue one-use gateProxy grants, and configured or exfiltration rules deny. Truncated or empty commands
+// the phone and issue one-use gate proxy grants, and configured or exfiltration rules deny. Truncated or empty commands
 // fail closed to ordinary confirmation. Non-gated commands auto-allow only for non-guest sessions in bypass mode;
 // guest sessions still enforce gate deny rules and explicit card confirmations, but never auto-allow.
 func (n *Node) runtimeAssistantCommandGate(ctx context.Context, ix proto.Interaction, session, sessionCwd, execCwd string, hasRow bool, s proto.Session, requestMode string) (any, bool, error) {
@@ -540,7 +540,7 @@ func (n *Node) runtimeAssistantCommandGate(ctx context.Context, ix proto.Interac
 		return nil, false, nil
 	}
 	if runtimeextras.GateInSpace(sessionCwd, hasRow, s) {
-		n.gates().markSpace(session)
+		n.gates().MarkSpace(session)
 	}
 	gateCwd := runtimeextras.GateCommandCwd(execCwd, n.home)
 	gateIx := runtimeextras.BashGateInteraction(ix, session)
@@ -588,7 +588,7 @@ func (n *Node) runtimeAlwaysKeys(h *runtimeConn, rt string, ix *proto.Interactio
 	return runtimeextras.RuntimeAlwaysKeys(ix, rt, cursor.ECursorACPRuntimeID, assistantSid, origin, n.home, inSpace, isAsstSession, keepAlways, remoteCap, h.remoteAgent(), h.assistantEnvironment(), origin == originInbox, func(id, cwd string) bool {
 		isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
 		return isGuest
-	}, n.isRemoteSession, runtimeextras.IsTruncatedCommandNote, func(input json.RawMessage) string {
+	}, n.isRemoteRuntimeSession, runtimeextras.IsTruncatedCommandNote, func(input json.RawMessage) string {
 		return runtimeextras.FileRuleScope(input, n.home, runtimeextras.IsTruncatedCommandNote, realPath)
 	}, func(toolName string, input json.RawMessage, cwd, home, origin string) []string {
 		return cursor.ECursorACPAlwaysKeys(toolName, input, cwd, home, origin)

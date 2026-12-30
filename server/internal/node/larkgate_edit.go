@@ -62,20 +62,15 @@ func (n *Node) larkGateWithEdit(ctx context.Context, in hookInput, ix proto.Inte
 
 type larkBodySpan struct{ start, end int }
 
-func (n *Node) editableLarkCall(cfg proto.AssistantLark, command, cwd string) (larkCall, larkBodySpan, string, bool) {
-	c, start, end, original, ok := larkgate.EditableLarkCall(cfg, command, cwd, n.larkCLIRisk(cfg), n.larkTrustedPATH(cfg))
+func (n *Node) editableLarkCall(cfg proto.AssistantLark, command, cwd string) (larkgate.LarkCall, larkBodySpan, string, bool) {
+	c, start, end, original, ok := larkgate.EditableLarkCall(cfg, command, cwd, n.larkCLI().Risk(cfg), n.larkCLI().TrustedPATH(cfg))
 	if !ok {
-		return larkCall{}, larkBodySpan{}, "", false
+		return larkgate.LarkCall{}, larkBodySpan{}, "", false
 	}
 	return c, larkBodySpan{start: start, end: end}, original, true
 }
 
-// editableTextFields stays as a minimal compat wrapper for runtime_command_gate_test.go.
-func editableTextFields(body string) (map[string]json.RawMessage, string, bool) {
-	return larkgate.EditableTextFields(body)
-}
-
-func (n *Node) applyLarkEdit(ctx context.Context, oldCfg proto.AssistantLark, session string, card proto.LarkLetThrough, command, cwd string, old larkCall, span larkBodySpan, edited string) (string, error) {
+func (n *Node) applyLarkEdit(ctx context.Context, oldCfg proto.AssistantLark, session string, card proto.LarkLetThrough, command, cwd string, old larkgate.LarkCall, span larkBodySpan, edited string) (string, error) {
 	if old.Gate < 0 || old.Gate >= len(oldCfg.Gates) || oldCfg.Gates[old.Gate].Auth == nil {
 		return "", fmt.Errorf("the original command has no authenticated gate")
 	}
@@ -96,7 +91,7 @@ func (n *Node) applyLarkEdit(ctx context.Context, oldCfg proto.AssistantLark, se
 	if freshGate < 0 {
 		return "", fmt.Errorf("the edited command has no authenticated gate")
 	}
-	v := larkgate.ClassifyLarkWith(command, freshCfg.Gates, cwd, n.larkCLIRisk(freshCfg), n.larkTrustedPATH(freshCfg))
+	v := larkgate.ClassifyLarkWith(command, freshCfg.Gates, cwd, n.larkCLI().Risk(freshCfg), n.larkCLI().TrustedPATH(freshCfg))
 	if v.Deny != "" || v.Other || v.Unparsed || v.Unknown || v.Unsure || len(v.Calls) != 1 {
 		return "", fmt.Errorf("the edited command is no longer one standalone gated call")
 	}
@@ -113,7 +108,7 @@ func (n *Node) applyLarkEdit(ctx context.Context, oldCfg proto.AssistantLark, se
 	through := card
 	through.Kind = proto.LarkThroughCard
 	through.EditedFrom = originalText
-	if err := n.grantEdited(fresh, freshCfg, session, c, nil, through); err != nil {
+	if err := n.gates().IssueEdited(fresh, session, c, nil, through, time.Now()); err != nil {
 		return "", err
 	}
 	return command, nil
@@ -121,9 +116,9 @@ func (n *Node) applyLarkEdit(ctx context.Context, oldCfg proto.AssistantLark, se
 
 // applyLarkProxyEdit validates the edited text and mints a one-use rewrite grant for a local assistant_environment
 // runtime whose permission response cannot rewrite tool_input. larkCheckOutcome never minted an unedited grant when
-// edited_text differed; when the runtime executes its unmodified original command, gateProxy matches the original
+// edited_text differed; when the runtime executes its unmodified original command, the gate proxy matches the original
 // method, path, query and exact JSON body once and forwards the rewritten JSON body.
-func (n *Node) applyLarkProxyEdit(ctx context.Context, oldCfg proto.AssistantLark, session string, card proto.LarkLetThrough, old larkCall, edited string) error {
+func (n *Node) applyLarkProxyEdit(ctx context.Context, oldCfg proto.AssistantLark, session string, card proto.LarkLetThrough, old larkgate.LarkCall, edited string) error {
 	if old.Gate < 0 || old.Gate >= len(oldCfg.Gates) || oldCfg.Gates[old.Gate].Auth == nil {
 		return fmt.Errorf("the original command has no authenticated gate")
 	}
@@ -151,22 +146,5 @@ func (n *Node) applyLarkProxyEdit(ctx context.Context, oldCfg proto.AssistantLar
 	through := card
 	through.Kind = proto.LarkThroughCard
 	through.EditedFrom = originalText
-	return n.grantEdited(fresh, freshCfg, session, pinnedOriginal, rewrittenBody, through)
-}
-
-// grantEdited always pins the exact JSON body, including when the edited text contains '$'. The ordinary grant path's
-// dynamic-body wildcard is deliberately not used here.
-func (n *Node) grantEdited(snapshot execpolicy.Snapshot, cfg proto.AssistantLark, session string, c larkCall, rewriteBody []byte, through proto.LarkLetThrough) error {
-	if c.Gate < 0 || c.Gate >= len(cfg.Gates) || cfg.Gates[c.Gate].Auth == nil {
-		return fmt.Errorf("the edited command has no authenticated gate")
-	}
-	body, ok := decodeGateJSON([]byte(c.Body))
-	if !ok {
-		return fmt.Errorf("edited body is not unambiguous JSON")
-	}
-	target := approvedTarget(cfg.Gates[c.Gate], session, c)
-	if !n.gates().grants.Issue(snapshot, target, matchGateBody(body), rewriteBody, through, time.Now()) {
-		return fmt.Errorf("unverified policy for edited command")
-	}
-	return nil
+	return n.gates().IssueEdited(fresh, session, pinnedOriginal, rewrittenBody, through, time.Now())
 }

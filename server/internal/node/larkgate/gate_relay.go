@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,8 +17,8 @@ const gateRelayFor = 75 * time.Second
 // relay sends a call the proxy let through for a relayed gate (proto.CommandGate.Relay, #12904) to the manager, which
 // owns the extension's socket and puts the credentials on it (gate.relay), and answers what the extension said. path is
 // the call's path past the base, as the script sent it; allowed the request headers the gate lets through.
-func (p *gateProxy) relay(ctx context.Context, n gateEndpoint, w http.ResponseWriter, r *http.Request, command, path string, allowed []string) {
-	peer := n.runtimePeer()
+func relay(ctx context.Context, n Endpoint, w http.ResponseWriter, r *http.Request, command, path string, allowed []string) {
+	peer := n.Peer()
 	if peer == nil {
 		gateRefuse(w, http.StatusServiceUnavailable, command+" 现在用不了：这台电脑没连上 hub。")
 		return
@@ -34,7 +35,7 @@ func (p *gateProxy) relay(ctx context.Context, n gateEndpoint, w http.ResponseWr
 	params := proto.GateRelayParams{Command: command, Method: r.Method, Path: path, Query: r.URL.RawQuery, Body: body,
 		Header: map[string][]string{}}
 	for name, vs := range r.Header {
-		if gatePassHeader(name, allowed) {
+		if secgate.PassHeader(name, allowed) {
 			params.Header[name] = vs
 		}
 	}

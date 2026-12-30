@@ -13,15 +13,16 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestCustomCwdRuntimeAssistantCommandGateAndBypass(t *testing.T) {
-	oldCtx := larkContextFromCLI
-	larkContextFromCLI = func(context.Context, *Node, proto.AssistantLark, larkCall) larkCardContext {
-		return larkCardContext{}
+	oldCtx := larkgate.LarkContextFromCLI
+	larkgate.LarkContextFromCLI = func(context.Context, larkgate.RelayPeer, proto.AssistantLark, larkgate.LarkCall) larkgate.LarkCardContext {
+		return larkgate.LarkCardContext{}
 	}
-	t.Cleanup(func() { larkContextFromCLI = oldCtx })
+	t.Cleanup(func() { larkgate.LarkContextFromCLI = oldCtx })
 
 	for _, tc := range []struct {
 		name     string
@@ -52,7 +53,7 @@ func TestCustomCwdRuntimeAssistantCommandGateAndBypass(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, hub := runtimeNode(t)
-			t.Cleanup(func() { n.gates().close() })
+			t.Cleanup(func() { n.gates().Close() })
 			assistantHub(hub)
 			_ = prepareRuntimeAssistantEnvironment(t, n, false)
 			n.mu.Lock()
@@ -318,14 +319,14 @@ func TestCustomCwdRuntimeAssistantMCPIdentity(t *testing.T) {
 }
 
 func TestRuntimeAssistantIdentitySecurityBoundaries(t *testing.T) {
-	oldCtx := larkContextFromCLI
-	larkContextFromCLI = func(context.Context, *Node, proto.AssistantLark, larkCall) larkCardContext {
-		return larkCardContext{}
+	oldCtx := larkgate.LarkContextFromCLI
+	larkgate.LarkContextFromCLI = func(context.Context, larkgate.RelayPeer, proto.AssistantLark, larkgate.LarkCall) larkgate.LarkCardContext {
+		return larkgate.LarkCardContext{}
 	}
-	t.Cleanup(func() { larkContextFromCLI = oldCtx })
+	t.Cleanup(func() { larkgate.LarkContextFromCLI = oldCtx })
 
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	n.dir = filepath.Join(n.home, ".persona")
 	assistantHub(hub)
 	_ = prepareRuntimeAssistantEnvironment(t, n, false)

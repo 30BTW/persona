@@ -133,9 +133,7 @@ func TestGateAllowedGETsDoNotNeedQueryGrants(t *testing.T) {
 		t.Errorf("allowed GETs created %d cards, want zero", cards)
 	}
 	p := r.n.gates()
-	p.mu.Lock()
-	grants := len(p.grants.Pending())
-	p.mu.Unlock()
+	grants := len(p.Pending())
 	if grants != 0 {
 		t.Errorf("allowed GETs created %d grants, want zero", grants)
 	}

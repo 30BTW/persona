@@ -50,7 +50,7 @@ func TestLarkDefaultRiskLookup(t *testing.T) {
 			}
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			n := &Node{}
-			risk := n.larkCLIRisk(proto.AssistantLark{})
+			risk := n.larkCLI().Risk(proto.AssistantLark{})
 			if risk == nil {
 				t.Fatal("risk lookup is nil")
 			}

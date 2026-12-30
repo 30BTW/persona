@@ -105,7 +105,7 @@ func TestAssistantBypassCommandGate(t *testing.T) {
 			if tc.name != "incident without risk metadata" {
 				cfg.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"}
 			}
-			n.larkRisks = map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write"}
+			knowsRisks(t, n, map[string]string{"\x00docs +fetch": "read", "\x00docs +create": "write"})
 			n.mu.Lock()
 			n.setPolicy(cfg, time.Now().Add(time.Hour))
 			if tc.assistant {
@@ -114,7 +114,7 @@ func TestAssistantBypassCommandGate(t *testing.T) {
 			n.mu.Unlock()
 			n.writeModes(sid, "", tc.mode, "", false, false)
 			if tc.health {
-				n.gates().markSpace(sid)
+				n.gates().MarkSpace(sid)
 			}
 			fh.mu.Lock()
 			fh.answer = func(proto.Interaction) proto.Resolution {
@@ -240,7 +240,7 @@ func TestAssistantBypassGateReportsPermissionMode(t *testing.T) {
 	n.modes = map[string]sessionModes{}
 	n.mu.Unlock()
 	n.noteModes(sid, proto.ModeBypass, "")
-	base, release, err := n.gates().open("ex", sid)
+	base, release, err := openGate(n, "ex", sid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -718,7 +718,7 @@ func TestAssistantBypassRespectsConfiguredAllowRules(t *testing.T) {
 			n.mu.Unlock()
 			n.writeModes(sid, "", proto.ModeBypass, "", false, false)
 			if tc.health {
-				n.gates().markSpace(sid)
+				n.gates().MarkSpace(sid)
 			}
 			fh.mu.Lock()
 			fh.answer = func(proto.Interaction) proto.Resolution {

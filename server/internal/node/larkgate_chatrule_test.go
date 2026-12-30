@@ -85,7 +85,7 @@ func TestGateProxyHoldsToTheServedChatRule(t *testing.T) {
 	}
 	api := newFakeAPI(t)
 	n, _ := gateNode(t, api.URL, connector.LarkRules([]connector.Rule{user.Rule}, nil)...)
-	base, release, err := n.gates().open("ex", "")
+	base, release, err := openGate(n, "ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}

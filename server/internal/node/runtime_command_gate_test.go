@@ -205,15 +205,15 @@ func TestRuntimeHelloAdvertisesAssistantCommandGate(t *testing.T) {
 }
 
 func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
-	oldCtx := larkContextFromCLI
-	larkContextFromCLI = func(context.Context, *Node, proto.AssistantLark, larkCall) larkCardContext {
-		return larkCardContext{}
+	oldCtx := larkgate.LarkContextFromCLI
+	larkgate.LarkContextFromCLI = func(context.Context, larkgate.RelayPeer, proto.AssistantLark, larkgate.LarkCall) larkgate.LarkCardContext {
+		return larkgate.LarkCardContext{}
 	}
-	t.Cleanup(func() { larkContextFromCLI = oldCtx })
+	t.Cleanup(func() { larkgate.LarkContextFromCLI = oldCtx })
 
 	api := newFakeAPI(t)
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 	cwd := prepareRuntimeAssistantEnvironment(t, n, true)
 	n.mu.Lock()
@@ -645,7 +645,7 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 
 	t.Run("hub disconnect while waiting on Lark card returns node_gone", func(t *testing.T) {
 		n2, hub2 := runtimeNode(t)
-		t.Cleanup(func() { n2.gates().close() })
+		t.Cleanup(func() { n2.gates().Close() })
 		assistantHub(hub2)
 		cwd2 := prepareRuntimeAssistantEnvironment(t, n2, true)
 		hello2 := assistantRuntimeHello()
@@ -754,7 +754,7 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 
 	t.Run("space session after node restart still confirms writes even when per-call cwd is outside space", func(t *testing.T) {
 		n2, hub2 := runtimeNode(t)
-		t.Cleanup(func() { n2.gates().close() })
+		t.Cleanup(func() { n2.gates().Close() })
 		assistantHub(hub2)
 		prepareRuntimeAssistantEnvironment(t, n2, true)
 		healthDir := filepath.Join(n2.home, ".persona", "health")
@@ -770,11 +770,10 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 		}})
 		waitFor(t, "space session listed", func() bool { _, _, ok := n2.runtimes.rowOf(spaceSid); return ok })
 		n2.noteModes(spaceSid, proto.ModeBypass, "")
-		// Ensure gateProxy.spaces is empty (as immediately after a personad restart).
 		gp := n2.gates()
-		gp.mu.Lock()
-		gp.spaces = nil
-		gp.mu.Unlock()
+		if gp.SpaceSession(spaceSid) {
+			t.Fatal("the proxy knows of the space already: it knows none right after a personad restart")
+		}
 
 		allow := true
 		hub2.mu.Lock()
@@ -797,8 +796,8 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 		if len(got) != 1 || got[0].ToolName != "示例" || got[0].Cwd != healthDir {
 			t.Fatalf("space session with outside per-call cwd must confirm in space, got %+v", got)
 		}
-		if !gp.spaceSession(spaceSid) {
-			t.Fatalf("expected gateProxy to latch markSpace(%q)", spaceSid)
+		if !gp.SpaceSession(spaceSid) {
+			t.Fatalf("expected the gate proxy to latch MarkSpace(%q)", spaceSid)
 		}
 	})
 
@@ -872,11 +871,11 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 }
 
 func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
-	oldCtx := larkContextFromCLI
-	larkContextFromCLI = func(context.Context, *Node, proto.AssistantLark, larkCall) larkCardContext {
-		return larkCardContext{}
+	oldCtx := larkgate.LarkContextFromCLI
+	larkgate.LarkContextFromCLI = func(context.Context, larkgate.RelayPeer, proto.AssistantLark, larkgate.LarkCall) larkgate.LarkCardContext {
+		return larkgate.LarkCardContext{}
 	}
-	t.Cleanup(func() { larkContextFromCLI = oldCtx })
+	t.Cleanup(func() { larkgate.LarkContextFromCLI = oldCtx })
 
 	const original = "original runtime draft"
 	edited := "Edited $HOME `printf nope` $(printf nope) \\\" ' ;\n第二行 😀"
@@ -887,7 +886,7 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 	t.Run("direct HTTP proxy rewrites body, preserves mentions and large ints, enforces one-use, and reports ledger", func(t *testing.T) {
 		api := newFakeAPI(t)
 		n, hub := runtimeNode(t)
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		assistantHub(hub)
 		cwd := prepareRuntimeAssistantEnvironment(t, n, true)
 
@@ -1011,11 +1010,11 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 			t.Fatalf("replayed rewritten body = %d, want 403", code)
 		}
 
-		oldFields, _, ok := editableTextFields(body)
+		oldFields, _, ok := larkgate.EditableTextFields(body)
 		if !ok {
 			t.Fatal("original body not editable")
 		}
-		gotFields, gotText, ok := editableTextFields(reqs[0].Body)
+		gotFields, gotText, ok := larkgate.EditableTextFields(reqs[0].Body)
 		if !ok || gotText != edited {
 			t.Fatalf("upstream body text = %q (ok=%v), want %q; raw=%s", gotText, ok, edited, reqs[0].Body)
 		}
@@ -1053,7 +1052,7 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 			t.Fatalf("short edit proxied write = %d, want 200", code)
 		}
 		reqs = api.requests()
-		if _, gotText, ok := editableTextFields(reqs[len(reqs)-1].Body); !ok || gotText != "ok" {
+		if _, gotText, ok := larkgate.EditableTextFields(reqs[len(reqs)-1].Body); !ok || gotText != "ok" {
 			t.Fatalf("short edit upstream text = %q (ok=%v), want ok", gotText, ok)
 		}
 
@@ -1120,7 +1119,7 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 			t.Fatalf("exact literal-dollar original body = %d, want 200", code)
 		}
 		reqs = api.requests()
-		if _, gotText, ok := editableTextFields(reqs[len(reqs)-1].Body); !ok || gotText != "price $10" {
+		if _, gotText, ok := larkgate.EditableTextFields(reqs[len(reqs)-1].Body); !ok || gotText != "price $10" {
 			t.Fatalf("dollar edit upstream text = %q (ok=%v), want price $10", gotText, ok)
 		}
 
@@ -1175,7 +1174,7 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 			t.Fatalf("detached retry proxied write = %d, want 200", code)
 		}
 		reqs = api.requests()
-		if _, gotText, ok := editableTextFields(reqs[len(reqs)-1].Body); !ok || gotText != "detached edited text" {
+		if _, gotText, ok := larkgate.EditableTextFields(reqs[len(reqs)-1].Body); !ok || gotText != "detached edited text" {
 			t.Fatalf("detached retry upstream text = %q (ok=%v)", gotText, ok)
 		}
 		waitFor(t, "detached edited LarkSent report", func() bool {
@@ -1229,7 +1228,7 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 
 	t.Run("relayed gate forwards rewritten body and records ledger", func(t *testing.T) {
 		n, hub := runtimeNode(t)
-		t.Cleanup(func() { n.gates().close() })
+		t.Cleanup(func() { n.gates().Close() })
 		assistantHub(hub)
 		cwd := prepareRuntimeAssistantEnvironment(t, n, false)
 
@@ -1320,7 +1319,7 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 		if len(gotRelayed) != 1 {
 			t.Fatalf("relayed count = %d, want 1", len(gotRelayed))
 		}
-		if fields, text, ok := editableTextFields(string(gotRelayed[0].Body)); !ok || text != "relayed edited text" || string(fields["large"]) != "9007199254740993" {
+		if fields, text, ok := larkgate.EditableTextFields(string(gotRelayed[0].Body)); !ok || text != "relayed edited text" || string(fields["large"]) != "9007199254740993" {
 			t.Fatalf("relayed body = %s, want edited text + preserved large int", gotRelayed[0].Body)
 		}
 		waitFor(t, "relayed LarkSent report", func() bool {
@@ -1338,15 +1337,15 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 }
 
 func TestRuntimeAssistantLarkPendingAndDenyPropagation(t *testing.T) {
-	oldCtx := larkContextFromCLI
-	larkContextFromCLI = func(context.Context, *Node, proto.AssistantLark, larkCall) larkCardContext {
-		return larkCardContext{}
+	oldCtx := larkgate.LarkContextFromCLI
+	larkgate.LarkContextFromCLI = func(context.Context, larkgate.RelayPeer, proto.AssistantLark, larkgate.LarkCall) larkgate.LarkCardContext {
+		return larkgate.LarkCardContext{}
 	}
-	t.Cleanup(func() { larkContextFromCLI = oldCtx })
+	t.Cleanup(func() { larkgate.LarkContextFromCLI = oldCtx })
 
 	api := newFakeAPI(t)
 	n, hub := runtimeNode(t)
-	t.Cleanup(func() { n.gates().close() })
+	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 	cwd := prepareRuntimeAssistantEnvironment(t, n, true)
 	n.mu.Lock()

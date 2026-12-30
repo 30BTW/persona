@@ -137,11 +137,7 @@ func TestAssistantRunnerGateCredentialsStayInNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer prepared.Close()
-	gp := n.gates()
-	gp.mu.Lock()
-	local := gp.ln.Addr().String()
-	gp.mu.Unlock()
-	env = nodeassistant.RunnerGateEnv(env, prepared.Endpoints().GateBase, local)
+	env = nodeassistant.RunnerGateEnv(env, prepared.Endpoints().GateBase, n.gates().Addr())
 	base, _ := envOf(env, "EXAMPLE_BASE")
 	if code, _ := send(t, "GET", base+"/api/v1/me", ""); code != 200 {
 		t.Fatalf("forwarded gate status %d", code)
