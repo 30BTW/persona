@@ -84,6 +84,7 @@ type listedTodo struct {
 	Ask                    *todoAsk                             `json:"ask,omitempty"`
 	DecisionReview         *projection.DecisionReview           `json:"decision_review,omitempty"`
 	DecisionLater          *assistantwire.TodoDecisionLater     `json:"decision_later,omitempty"`
+	StoryProgress          *assistantwire.TaskStoryProgress     `json:"story_progress,omitempty"`
 	Orphaned               *orphans.Observation                 `json:"orphaned,omitempty"`
 	View                   *assistantwire.TodoSummary           `json:"view,omitempty"`
 	Wait                   *assistantwire.TodoWait              `json:"wait,omitempty"`

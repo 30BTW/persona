@@ -241,6 +241,22 @@ func TestScoreSignalsTable(t *testing.T) {
 			wantScore: 300,
 			wantCodes: []string{overviewdigest.CodeP0Card},
 		},
+		{
+			name: "overdue suppressed while waiting or queued",
+			item: assistantwire.OverviewDigestItem{
+				ID: "todo_wait_due", Open: true, BoardBucket: "waiting", Priority: "high", DueAt: hoursAgo(4),
+			},
+			wantScore: 40,
+			wantCodes: []string{overviewdigest.CodePriorityHigh},
+		},
+		{
+			name: "overdue suppressed for auto due or parked item",
+			item: assistantwire.OverviewDigestItem{
+				ID: "todo_auto_due", Open: true, Priority: "high", DueAt: hoursAgo(4), SkipDueOverdue: true,
+			},
+			wantScore: 40,
+			wantCodes: []string{overviewdigest.CodePriorityHigh},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

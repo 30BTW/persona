@@ -36,19 +36,17 @@ func PollPendingTodo[T any](ctx context.Context, gate PollGate, pending map[stri
 		// Retired assignments can outlive a round. A new generation's
 		// claimed starts still need a wake after a manager restart.
 		recovering := HasPendingRecovery(p) || mayHandOver(p)
-		reconcileDeliveryNeeded := p.Delivery != nil || automaticNudgeNeedsProbe(p) ||
-			(!recovering || PendingParallelStarts(p)) && !FactsBlockAuto(factsOf(t))
-		if !reconcileDeliveryNeeded && !recovering {
-			continue
-		}
+		deliveryAlways := p.Delivery != nil || automaticNudgeNeedsProbe(p)
+		parallelStarts := PendingParallelStarts(p)
 		id, t, p := id, t, p
 		jobs[PollPipelineKey(id)] = func(jobCtx context.Context) {
-			if reconcileDeliveryNeeded {
+			facts := factsOf(t)
+			if deliveryAlways || (!recovering || parallelStarts) && !FactsBlockAuto(facts) {
 				if err := reconcileDelivery(jobCtx, id, t, p, now); err != nil {
 					logf("task %s: check handoff: %v", id, err)
 				}
 			}
-			if recovering {
+			if recovering || (taskFactsClosed(facts) && !isTerminalState(p)) {
 				if err := reconcileRecovery(jobCtx, id, now); err != nil {
 					logf("task %s: check pending recovery: %v", id, err)
 				}

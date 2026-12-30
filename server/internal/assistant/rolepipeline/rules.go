@@ -419,6 +419,32 @@ func PrepareHotSwap(p *assistantwire.RolePipeline, in assistantwire.RolePipeline
 	return idx, from, true, nil
 }
 
+// exhaustedReworkBudget reports whether p is stopped at a verdict stage because it reached MaxReworkRounds.
+func exhaustedReworkBudget(p *assistantwire.RolePipeline) bool {
+	if p == nil || p.Current < 0 || p.Current >= len(p.Stages) {
+		return false
+	}
+	stage := &p.Stages[p.Current]
+	if !stage.Contract.Verdict {
+		return false
+	}
+	if len(stage.VerifySeats) > 0 && p.ReworkRounds >= p.MaxReworkRounds {
+		for _, seat := range stage.VerifySeats {
+			if seat.State == assistantwire.RolePipelineSeatStateChanges {
+				return true
+			}
+		}
+		return false
+	}
+	if n := len(p.Attempts); n > 0 {
+		last := p.Attempts[n-1]
+		return last.StageIndex == p.Current && last.Accepted &&
+			last.Verdict == assistantwire.RoleVerdictChanges &&
+			(last.Reason == "rework budget exhausted" || p.ReworkRounds >= p.MaxReworkRounds)
+	}
+	return false
+}
+
 // PrepareResume reopens a blocked or needs_user pipeline: when the current verdict stage exhausted its rework
 // budget, it grants one extra rework round back to the previous producing stage with the latest findings;
 // otherwise it re-enters the current stage so dispatch can retry it.
@@ -437,22 +463,7 @@ func PrepareResume(p *assistantwire.RolePipeline, now time.Time) (rework bool, e
 	}
 	p.PersonalTurn = nil
 	stage := &p.Stages[p.Current]
-	exhausted := false
-	if stage.Contract.Verdict {
-		if len(stage.VerifySeats) > 0 && p.ReworkRounds >= p.MaxReworkRounds {
-			for _, seat := range stage.VerifySeats {
-				if seat.State == assistantwire.RolePipelineSeatStateChanges {
-					exhausted = true
-					break
-				}
-			}
-		} else if n := len(p.Attempts); n > 0 {
-			last := p.Attempts[n-1]
-			exhausted = last.StageIndex == p.Current && last.Accepted &&
-				last.Verdict == assistantwire.RoleVerdictChanges &&
-				(last.Reason == "rework budget exhausted" || p.ReworkRounds >= p.MaxReworkRounds)
-		}
-	}
+	exhausted := exhaustedReworkBudget(p)
 	if len(stage.VerifySeats) > 0 {
 		retainSeats(p, stage.VerifySeats)
 	}

@@ -398,8 +398,10 @@ func scoreItem(it assistantwire.OverviewDigestItem, now time.Time, blockedChildr
 		score += weightOwnerWaitingBase + int(min(ageHours, weightWaitingHourCap))*weightWaitingHour
 	}
 
-	// 4. Business due/remind clocks overdue.
-	if !it.DueAt.IsZero() && it.DueAt.Before(now) {
+	// 4. Business due/remind clocks overdue. Suppress due_at overdue for queued, waiting_external,
+	// parked, delegated, or estimate-auto items so non-overdue backlog items do not dominate Top-N.
+	dueSuppressed := it.SkipDueOverdue || it.BoardBucket == string(assistantwire.TodoBoardSectionKeyWaiting)
+	if !dueSuppressed && !it.DueAt.IsZero() && it.DueAt.Before(now) {
 		reasons = append(reasons, reason(CodeOverdue, &assistantwire.OverviewReasonParams{
 			Field:          "due_at",
 			OverdueSeconds: max(int64(now.Sub(it.DueAt).Seconds()), 0),
@@ -657,4 +659,33 @@ func ageBucket(age time.Duration) string {
 // MarshalDigest is a small helper for the handler and tests: deterministic JSON with the same encoder settings.
 func MarshalDigest(d assistantwire.OverviewDigest) ([]byte, error) {
 	return json.Marshal(d)
+}
+
+// DigestCategoryNames builds a lookup map from persisted category IDs to display names.
+func DigestCategoryNames(categories []assistantwire.TodoCategory) map[string]string {
+	out := make(map[string]string, len(categories))
+	for _, c := range categories {
+		out[string(c.ID)] = c.Name
+	}
+	return out
+}
+
+// ApplyDigestItemHydration sets due-overdue suppression and hydrates outside-decision or stalled-acceptance state on item.
+func ApplyDigestItemHydration(item *assistantwire.OverviewDigestItem, section assistantwire.TodoBoardSectionKey,
+	startWaiting bool, waitingKind, supervisionState string, hasChildren, dueAuto, hasAsk, outsideWaits, stalledDone bool,
+	progressAt time.Time, criteria []db.TodoCriterion, now time.Time,
+) {
+	item.SkipDueOverdue = startWaiting || waitingKind == db.WaitingKindExternal ||
+		section == assistantwire.TodoBoardSectionKeyWaiting || supervisionState == "parked" ||
+		hasChildren || dueAuto
+	if hasAsk {
+		return
+	}
+	if outsideWaits {
+		item.AskWaiting = true
+		item.WaitingKind = assistantwire.OverviewDigestWaitDecision
+		item.Kind = assistantwire.OverviewDigestKindDecision
+	} else if stalledDone {
+		ApplyStalledAcceptance(item, progressAt, criteria, now)
+	}
 }

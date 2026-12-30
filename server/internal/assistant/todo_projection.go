@@ -157,7 +157,8 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 			if row.Brief != nil && row.Brief.Criteria != nil {
 				scope = row.Brief.Criteria
 			}
-			task.StoryProgress = records.StoryProgress(row.Supervision.Criteria, scope, row.ReopenedAt)
+			progress := records.StoryProgress(row.Supervision.Criteria, scope, row.ReopenedAt)
+			task.StoryProgress, row.StoryProgress = progress, progress
 		}
 		task.RolePipeline = rolepipeline.ReconciledSummaryIn(p.tasks[i].summary.RolePipeline, view, wait, lang)
 		taskview.ApplyPipelineAttention(&task, task.RolePipeline)

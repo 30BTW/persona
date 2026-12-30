@@ -621,4 +621,39 @@ describe("read-only Task Story projection", () => {
     expect(taskStoryEventText(story.history[0])).toBe("PR #17 merged");
     expect(t("task-story.history_limit_reviews_bounded")).toContain("bounded");
   });
+
+  it("uses served latest_verified_change and latest_report when latest_change is a newer report or ask", () => {
+    const served = servedStory({
+      latest_change: {
+        event_id: "ask-1",
+        code: "decision_asked",
+        at: at(1),
+        params: { question: "Ship now?" },
+        verification: "recorded",
+        evidence: [{ kind: "ask", ref: "ask-1" }],
+      },
+      latest_verified_change: {
+        event_id: "blk-2",
+        code: "blocker_resolved",
+        at: at(5),
+        params: { target_ref: "PR #88", reason: "Checks green" },
+        verification: "observed",
+        evidence: [{ kind: "journey_event", ref: "blk-2", url: "https://example.com/pull/88" }],
+      },
+      latest_report: {
+        event_id: "rep-3",
+        code: "agent_progress",
+        at: at(2),
+        params: {},
+        text: "Finished smoke test",
+        verification: "reported",
+        evidence: [{ kind: "agent_report", ref: "rep-3" }],
+      },
+    });
+    const story = taskStory({ todo: todo(), journey: { ...journey([]), story: served }, now: NOW });
+    expect(story.latestChange).toMatchObject({ id: "blk-2", confidence: "verified", verification: "observed" });
+    expect(story.latestChange?.text).toContain("PR #88");
+    expect(story.latestReported).toMatchObject({ text: "Finished smoke test", confidence: "reported" });
+    expect(story.latestRecorded?.id).toBe("ask-1");
+  });
 });

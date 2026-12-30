@@ -507,10 +507,12 @@ function servedPriorDecisions(story: TodoServedStory): TodoJourneyEvent[] {
 
 function servedTaskStory(todo: Todo, glance: TaskGlance | undefined, journey: TodoJourney, story: TodoServedStory, now: number, asOf?: string, merges?: readonly PRFacts[]): TaskStory {
   const change = story.latest_change ? servedChangeClaim(story.latest_change, story.current.delivery_state) : undefined;
+  const servedVerified = story.latest_verified_change ? servedChangeClaim(story.latest_verified_change, story.current.delivery_state) : undefined;
+  const servedReport = story.latest_report ? servedChangeClaim(story.latest_report, story.current.delivery_state) : undefined;
   const criteria = servedCriteria(story);
-  const verified = change?.confidence === "verified" ? change : latestVerifiedJourneyChange(journey.events, story.current.delivery_state);
+  const verified = change?.confidence === "verified" ? change : (servedVerified ?? latestVerifiedJourneyChange(journey.events, story.current.delivery_state));
   const latestChange = verified ?? newestVerified(criterionChanges(criteria, now), now);
-  const latestReported = change?.confidence === "reported" ? change : undefined;
+  const latestReported = servedReport ?? (change?.confidence === "reported" ? change : undefined);
   const latestRecorded = change?.verification === "recorded" && change.confidence !== "reported" ? change : undefined;
   const pending = story.pending_decision ?? undefined;
   const ask = pending ? {

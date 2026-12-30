@@ -272,8 +272,9 @@ type OverviewDigestItem struct {
 	PushLevel string
 
 	// Business clocks (zero when unset).
-	DueAt    time.Time
-	RemindAt time.Time
+	DueAt          time.Time
+	RemindAt       time.Time
+	SkipDueOverdue bool
 
 	// Lifecycle observation columns from PR #22879.
 	LifecycleState OverviewLifecycleState

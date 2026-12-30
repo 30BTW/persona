@@ -474,7 +474,7 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candida
 // A newer report, a new park or a decision-only advisory must survive replay.
 func (s *Service) releaseAfterWait(ctx context.Context, g superviseSignal, predates func(time.Time) bool) error {
 	t, ok := s.todoNow(g.Todo)
-	if !ok || (!t.waitingAfter() && !t.parkedAfter()) {
+	if !ok || (!t.waitingAfter() && !t.parkedAfter() && !(t.WaitingKind == db.WaitingKindExternal && len(t.After) > 0)) {
 		return nil
 	}
 	outcomes, key, err := s.checkTodoAfterReadyRound(ctx, t)
@@ -501,6 +501,9 @@ func (s *Service) releaseAfterWait(ctx context.Context, g superviseSignal, preda
 		_, err = s.changeTaskRuntime(ctx, t.ID, func(cur *Todo, f stages.Follower) (bool, error) {
 			return s.stages().PrerequisitesDone(ctx, t.ID, t.After, t.runtimeAt, func() bool { return slices.Equal(cur.After, t.After) }, f)
 		})
+	}
+	if err == nil && t.WaitingKind == db.WaitingKindExternal && t.Supervision.parking() == nil && !predates(t.UpdatedAt) {
+		_, err = s.editTodo(ctx, t.ID, db.TodoEdit{WaitingKind: new(""), WaitingOn: new("")})
 	}
 	return err
 }

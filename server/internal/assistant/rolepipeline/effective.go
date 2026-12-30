@@ -75,9 +75,17 @@ func handoffClaimed(p *assistantwire.RolePipeline) bool {
 // endHandoff takes a pipeline back from its supervisor. A hand-over the manager made then counts as made, confirmed or
 // not: the message may have arrived, and whoever takes the stage knows of it.
 func endHandoff(p *assistantwire.RolePipeline) {
-	if op := currentSupervisorHandoff(p); p.HandedOffToSupervisor && autoHandOverOp(op) {
-		op.Pending, op.Stale = false, false
-		op.ClaimedAt, op.ClaimUntil, op.NudgeRetryAt = time.Time{}, time.Time{}, time.Time{}
+	if p == nil {
+		return
+	}
+	if p.HandedOffToSupervisor {
+		for i := range p.RecoveryOps {
+			op := &p.RecoveryOps[i]
+			if op.Action == assistantwire.RolePipelineRecoveryActionHandoffSupervisor && op.DocCreatedAt.Equal(p.CreatedAt) && (op.Pending || autoHandOverOp(op)) {
+				op.Pending, op.Stale = false, false
+				op.ClaimedAt, op.ClaimUntil, op.NudgeRetryAt = time.Time{}, time.Time{}, time.Time{}
+			}
+		}
 	}
 	p.HandedOffToSupervisor, p.HandoffPriorState, p.HandoffNote, p.Supervisor, p.HandoffNotifiedAt = false, "", "", "", time.Time{}
 }
@@ -419,6 +427,23 @@ func CloseForTask(p *assistantwire.RolePipeline, reason string, now time.Time) b
 	p.ClosedAt = now
 	p.UpdatedAt = now
 	return true
+}
+
+// ClosedTodoVerdict returns the pipeline lifecycle verdict for a closed todo, if any.
+func ClosedTodoVerdict(done, cancelled bool) (string, bool) {
+	if cancelled {
+		return TaskReviewCancelled, true
+	}
+	if done {
+		return TaskReviewCompleted, true
+	}
+	return "", false
+}
+
+// LiveMatchesPendingReview reports whether live still matches p in PendingReview with FinalPassed.
+func LiveMatchesPendingReview(live, p *assistantwire.RolePipeline) bool {
+	return live != nil && live.CreatedAt.Equal(p.CreatedAt) && live.Revision == p.Revision &&
+		live.ReworkRounds == p.ReworkRounds && live.State == assistantwire.RolePipelinePendingReview && FinalPassed(live)
 }
 
 // TaskReviewSync reports what task_review did to the pipeline.

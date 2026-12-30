@@ -516,54 +516,40 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 	if err != nil {
 		return assistantwire.OverviewDigestInput{}, err
 	}
-	rows := snap.rows
-	s.decorateTodoCategories(ctx, rows)
-	categoryNames := map[string]string{}
+	s.decorateTodoCategories(ctx, snap.rows)
+	var categoryNames map[string]string
 	if cats, err := s.readTodoCategorySettings(ctx); err == nil {
-		for _, c := range cats.Categories {
-			categoryNames[string(c.ID)] = c.Name
-		}
+		categoryNames = overviewdigest.DigestCategoryNames(cats.Categories)
 	}
 	in := assistantwire.OverviewDigestInput{
-		Now:            s.viewBook.Now().UTC(),
-		CategoryNames:  categoryNames,
-		DirectionNames: s.todoDirectionLabels(ctx, snap.settings),
-		Items:          make([]assistantwire.OverviewDigestItem, 0, len(rows)),
+		Now: s.viewBook.Now().UTC(), CategoryNames: categoryNames,
+		DirectionNames: s.todoDirectionLabels(ctx, snap.settings), Items: make([]assistantwire.OverviewDigestItem, 0, len(snap.rows)),
 	}
-	for i := range rows {
-		t := &rows[i]
+	for i := range snap.rows {
+		t := &snap.rows[i]
 		section, _ := classifyBoardSection(*t)
 		item := assistantwire.OverviewDigestItem{
-			ID:    assistantwire.OverviewDigestID(t.ID),
-			Kind:  overviewdigest.KindForID(t.ID, t.Ask != nil),
-			Title: t.Title,
-			Open:  t.DoneAt == nil, Quiet: t.Quiet,
-			BoardBucket:    string(section),
-			CategoryID:     t.TodoCategoryAssignment.CategoryID,
-			DirectionID:    wireids.ConversationID(t.EffectiveDirectionID),
-			Project:        strings.TrimSpace(t.Project),
-			CreatedAt:      t.CreatedAt,
-			Priority:       t.Priority,
-			DueAt:          overviewdigest.TimeValue(t.DueAt),
-			RemindAt:       overviewdigest.TimeValue(t.RemindAt),
-			PartOf:         strings.TrimSpace(t.PartOf),
-			After:          slices.Clone(t.After),
-			ConversationID: wireids.ConversationID(t.ConversationID),
-			Origin:         t.Origin, MergedInto: assistantwire.OverviewDigestID(t.MergedInto), ReopenedAt: overviewdigest.TimeValue(t.ReopenedAt),
+			ID: assistantwire.OverviewDigestID(t.ID), Kind: overviewdigest.KindForID(t.ID, t.Ask != nil), Title: t.Title, Open: t.DoneAt == nil, Quiet: t.Quiet,
+			BoardBucket: string(section), CategoryID: t.TodoCategoryAssignment.CategoryID, DirectionID: wireids.ConversationID(t.EffectiveDirectionID), Project: strings.TrimSpace(t.Project),
+			CreatedAt: t.CreatedAt, Priority: t.Priority, DueAt: overviewdigest.TimeValue(t.DueAt), RemindAt: overviewdigest.TimeValue(t.RemindAt),
+			PartOf: strings.TrimSpace(t.PartOf), After: slices.Clone(t.After), ConversationID: wireids.ConversationID(t.ConversationID), Origin: t.Origin,
+			MergedInto: assistantwire.OverviewDigestID(t.MergedInto), ReopenedAt: overviewdigest.TimeValue(t.ReopenedAt), LifecycleState: assistantwire.OverviewLifecycleState(t.LifecycleState), ExpiresAt: t.ExpiresAt, ReviewAt: t.ReviewAt,
 		}
-		item.LifecycleState, item.ExpiresAt, item.ReviewAt = assistantwire.OverviewLifecycleState(t.LifecycleState), t.ExpiresAt, t.ReviewAt
 		if t.Ask != nil {
 			overviewdigest.ApplyAskHydration(&item, t.ID, t.Ask.TodoDecisionAsk)
 			item.SourceCheck = t.Ask.SourceCheck
-		} else if strings.HasPrefix(t.ID, "todo_od_") && s.accept.OutsideWaits(t.ID) {
-			// An outside decision's backing to-do may not carry the hydrated ask in this read; the accept book
-			// is the durable pending truth.
-			item.AskWaiting = true
-			item.WaitingKind = assistantwire.OverviewDigestWaitDecision
-			item.Kind = assistantwire.OverviewDigestKindDecision
-		} else if v := t.Supervision; v != nil && v.State == reviewPending && v.Progress != nil && v.Progress.Kind == "done" {
-			overviewdigest.ApplyStalledAcceptance(&item, v.Progress.At, v.Criteria, in.Now) // interrupted supervisor (#38708)
 		}
+		var supState, criteria, progressAt = "", []db.TodoCriterion(nil), time.Time{}
+		if v := t.Supervision; v != nil {
+			supState, criteria = v.State, v.Criteria
+			if v.Progress != nil {
+				progressAt = v.Progress.At
+			}
+		}
+		dueAutoOnly := t.cachedPlan != nil && slices.ContainsFunc(t.cachedPlan.Tasks, func(pt PlanTask) bool { return pt.TodoID == t.ID && pt.DueSource == dueAuto })
+		overviewdigest.ApplyDigestItemHydration(&item, section, t.StartWaiting, t.WaitingKind, supState, t.hasChildren, dueAutoOnly,
+			t.Ask != nil, strings.HasPrefix(t.ID, "todo_od_") && s.accept.OutsideWaits(t.ID),
+			t.Supervision != nil && t.Supervision.State == reviewPending && t.Supervision.Progress != nil && t.Supervision.Progress.Kind == "done", progressAt, criteria, in.Now)
 		in.Items = append(in.Items, item)
 	}
 	in.Tasks = overviewdigest.TasksFrom(s.schedule().TasksView(ctx, nil))

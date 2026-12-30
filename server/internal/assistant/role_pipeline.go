@@ -314,8 +314,7 @@ func (s *Service) markRolePipelineReview(ctx context.Context, t Todo, p *assista
 			guardErr = fmt.Errorf("check the final pipeline receipt: %w", err)
 			return false
 		}
-		if live == nil || !live.CreatedAt.Equal(p.CreatedAt) || live.Revision != p.Revision || live.ReworkRounds != p.ReworkRounds ||
-			live.State != assistantwire.RolePipelinePendingReview || !rolepipeline.FinalPassed(live) {
+		if !rolepipeline.LiveMatchesPendingReview(live, p) {
 			guardErr = rolepipeline.ErrConflict
 			return false
 		}
@@ -999,6 +998,11 @@ func (s *Service) pollRoleDeliveries(ctx context.Context) {
 			return rolepipeline.ReconcileDelivery(ctx, &roleLinkHost{personalHost: personalHost{s, t}}, p, now, s.rolePipelineManagerHost())
 		},
 		func(ctx context.Context, id string, now time.Time) error {
+			if t, ok := s.todoNow(id); ok {
+				if verdict, closed := rolepipeline.ClosedTodoVerdict(t.DoneAt != nil, t.Cancelled()); closed {
+					s.syncRolePipelineLifecycle(ctx, t, verdict, now)
+				}
+			}
 			err := rolepipeline.ReconcileRecovery(ctx, s.rolePipelineRouteHost(), id, now)
 			t, _ := s.todoNow(id)
 			if p := s.rolePipelines.Cached(id); p != nil && p.ReopenPending && t.DoneAt == nil && t.ReopenedAt != nil && t.ReopenedAt.After(p.ClosedAt) {

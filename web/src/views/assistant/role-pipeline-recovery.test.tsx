@@ -557,4 +557,14 @@ describe("PipelineRecoveryActions concurrency and scope fencing", () => {
     expect(hits.abaSwitch).toBeGreaterThanOrEqual(3);
     expect(hits.unmountSettledSafely).toBeGreaterThanOrEqual(3);
   });
+
+  it("sets refresh: true on 503 and surfaces localized pipeline_notify_failed message", () => {
+    const notifyErr = new ApiError(503, "无法通知主管，请确认监督功能已开启后重试。", { code: "pipeline_notify_failed" });
+    expect(rolePipelineRecoveryError(notifyErr)).toEqual({
+      text: "无法通知主管，请确认监督功能已开启后重试。",
+      refresh: true,
+    });
+    const generic503 = new ApiError(503, "backend busy", { code: "service_unavailable" });
+    expect(rolePipelineRecoveryError(generic503).refresh).toBe(true);
+  });
 });

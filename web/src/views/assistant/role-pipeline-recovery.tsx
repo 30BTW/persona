@@ -39,6 +39,10 @@ export function rolePipelineRecoveryError(error: unknown): { text: string; refre
   if (status === 400 || status === 403 || status === 404 || status === 405) {
     return { text: t("role-pipeline.recovery_err_not_allowed"), refresh: true };
   }
+  if (status === 503 || status >= 500) {
+    const said = error instanceof ApiError && error.code === "pipeline_notify_failed" ? error.message.trim() : "";
+    return { text: said || t("role-pipeline.recovery_err_failed"), refresh: true };
+  }
   return { text: t("role-pipeline.recovery_err_failed"), refresh: false };
 }
 
