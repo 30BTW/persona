@@ -360,6 +360,10 @@ func (in *Intake) DashboardAt(ctx context.Context, now time.Time, loc *time.Loca
 }
 
 func (in *Intake) dashboard(ctx context.Context, now time.Time, loc *time.Location, days int) (Dashboard, error) {
+	return in.dashboardEndingOn(ctx, localDate(now, loc), loc, days)
+}
+
+func (in *Intake) dashboardEndingOn(ctx context.Context, end time.Time, loc *time.Location, days int) (Dashboard, error) {
 	if in.store == nil {
 		return Dashboard{}, ErrUnavailable
 	}
@@ -367,12 +371,15 @@ func (in *Intake) dashboard(ctx context.Context, now time.Time, loc *time.Locati
 	if err != nil {
 		return Dashboard{}, err
 	}
-	from, until := dayRange(now, loc, days)
-	entries, err := in.store.EntriesBetween(ctx, from, until)
-	if err != nil {
-		return Dashboard{}, err
+	from, until := rangeEndingOn(end, loc, days)
+	var entries []Entry
+	if until.After(from) {
+		entries, err = in.store.EntriesBetween(ctx, from, until)
+		if err != nil {
+			return Dashboard{}, err
+		}
 	}
-	return summarize(entries, settings, now, loc, days), nil
+	return summarizeEndingOn(entries, settings, end, loc, days), nil
 }
 
 func (in *Intake) locationFor(req *ext.UIRequest) *time.Location {

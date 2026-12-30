@@ -17,14 +17,16 @@ import (
 )
 
 type pageState struct {
-	Page     string `json:"page,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Days     int    `json:"days,omitempty"`
-	Offset   int    `json:"offset,omitempty"`
-	Edit     bool   `json:"edit,omitempty"`
-	Panel    string `json:"panel,omitempty"`
-	Op       string `json:"op,omitempty"`
-	Revision int64  `json:"revision,omitempty"`
+	Page       string `json:"page,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Days       int    `json:"days,omitempty"`
+	Offset     int    `json:"offset,omitempty"`
+	Edit       bool   `json:"edit,omitempty"`
+	Panel      string `json:"panel,omitempty"`
+	HistoryEnd string `json:"history_end,omitempty"`
+	Day        string `json:"day,omitempty"`
+	Op         string `json:"op,omitempty"`
+	Revision   int64  `json:"revision,omitempty"`
 }
 
 // entryPageSize is the newest-first entry window rendered on one page.
@@ -72,8 +74,13 @@ func parsePageState(raw string) (pageState, error) {
 	if state.Offset < 0 {
 		state.Offset = 0
 	}
-	if state.Panel != "" && state.Panel != "items" && state.Panel != "import" {
+	if state.Panel != "" && state.Panel != "items" && state.Panel != "import" && state.Panel != "history" {
 		return state, healthapi.ErrInvalidState
+	}
+	for _, value := range []string{state.HistoryEnd, state.Day} {
+		if value != "" && (state.Panel != "history" || parseHistoryDate(value).IsZero()) {
+			return state, healthapi.ErrInvalidState
+		}
 	}
 	if state.Op != "" && !validOperationID(OperationID(state.Op)) {
 		return state, healthapi.ErrInvalidState
@@ -176,11 +183,14 @@ func (in *Intake) render(ctx context.Context, req healthapi.PageRequest, state p
 	}
 	now := in.clock.Now()
 	loc := in.locationFor(req.UIRequest)
+	if state.Panel == "history" && !state.Edit {
+		return in.renderHistory(ctx, req, state, lang, localDate(now, loc), loc)
+	}
 	settings, err := in.loadSettings(ctx)
 	if err != nil {
 		return in.unavailableView(lang, encoded), nil
 	}
-	dashboard, err := in.dashboard(ctx, now, loc, state.Days)
+	dashboard, err := in.dashboard(ctx, now, loc, 1)
 	if err != nil {
 		return in.unavailableView(lang, encoded), nil
 	}
@@ -231,7 +241,7 @@ func (in *Intake) render(ctx context.Context, req healthapi.PageRequest, state p
 	} else if state.Panel == "import" {
 		sections = append(sections, in.importSection(lang, canWrite))
 	} else {
-		sections = append(sections, in.entriesSection(lang, state, dashboard, canWrite))
+		sections = append(sections, entriesSection(lang, state, selectedEntries, loc, canWrite))
 		actions := []wire.Component{}
 		if canWrite {
 			actions = append(actions, wire.Component{
@@ -256,10 +266,7 @@ func (in *Intake) render(ctx context.Context, req healthapi.PageRequest, state p
 		sections = append(sections, wire.Section{Key: "actions", Items: actions})
 	}
 
-	rangeItems := []wire.Component{
-		{Type: "button", Title: tr(lang, "range.7"), Action: &wire.Action{ID: "range", Values: map[string]string{"days": "7"}}},
-		{Type: "button", Title: tr(lang, "range.30"), Action: &wire.Action{ID: "range", Values: map[string]string{"days": "30"}}},
-	}
+	rangeItems := rangeButtons(lang)
 	// "Older" is a real continuation affordance: hide it once the current
 	// window reaches the end so a tap cannot advance past the last page.
 	if state.Offset+entryPageSize < len(selectedEntries) {
@@ -318,49 +325,51 @@ func reminderStatus(lang string, plan Plan, loc *time.Location) string {
 	}
 }
 
-func (in *Intake) entriesSection(lang string, state pageState, dashboard Dashboard, canWrite bool) wire.Section {
-	summary := dashboard.Water
-	if state.Kind == string(KindProtein) {
-		summary = dashboard.Protein
+func entriesSection(lang string, state pageState, entries []Entry, loc *time.Location, canWrite bool) wire.Section {
+	items := []wire.Component{
+		{Type: "button", Title: tr(lang, "water"), Action: &wire.Action{ID: "kind.water"}},
+		{Type: "button", Title: tr(lang, "protein"), Action: &wire.Action{ID: "kind.protein"}},
 	}
-	items := make([]wire.Component, 0, min(len(summary.Entries), 40)+3)
-	items = append(items,
-		wire.Component{Type: "button", Title: tr(lang, "water"), Action: &wire.Action{ID: "kind.water"}},
-		wire.Component{Type: "button", Title: tr(lang, "protein"), Action: &wire.Action{ID: "kind.protein"}},
-	)
-	if len(summary.Entries) == 0 {
-		items = append(items, wire.Component{Type: "text", Text: tr(lang, "entries.empty"), Style: "secondary"})
+	items = append(items, entryRows(lang, state, entries, loc, canWrite)...)
+	return wire.Section{Key: "entries", Title: tr(lang, "today"), Items: items}
+}
+
+func entryRows(lang string, state pageState, entries []Entry, loc *time.Location, canWrite bool) []wire.Component {
+	if len(entries) == 0 {
+		return []wire.Component{{Type: "text", Text: tr(lang, "entries.empty"), Style: "secondary"}}
 	}
-	end := min(state.Offset+entryPageSize, len(summary.Entries))
-	for _, entry := range summary.Entries[state.Offset:end] {
-		title := entry.Amount.String()
-		if entry.Kind == KindWater {
-			title += " ml"
-		} else {
-			title += " g"
-		}
+	end := min(state.Offset+entryPageSize, len(entries))
+	items := make([]wire.Component, 0, end-state.Offset)
+	for _, entry := range entries[state.Offset:end] {
 		row := wire.Component{
 			Type:     "row",
 			Key:      string(entry.ID),
-			Title:    title,
+			Title:    entry.Amount.String() + " " + intakeUnit(entry.Kind),
 			Subtitle: entry.Note,
-			Value:    entry.At.Format("15:04"),
+			Value:    entry.At.In(loc).Format("15:04"),
+		}
+		label := tr(lang, "action.undo")
+		confirm := label + "?"
+		if state.Panel == "history" {
+			row.Value += " · " + entry.sourceLabel(lang)
+			label = tr(lang, "history.delete")
+			confirm = tr(lang, "history.delete_confirm")
 		}
 		if canWrite {
 			row.Actions = []wire.RowAction{{
-				Title: tr(lang, "action.undo"),
+				Title: label,
 				Role:  "destructive",
 				Swipe: true,
 				Action: wire.Action{
 					ID:      "undo",
-					Confirm: tr(lang, "action.undo") + "?",
+					Confirm: confirm,
 					Values:  map[string]string{"id": string(entry.ID)},
 				},
 			}}
 		}
 		items = append(items, row)
 	}
-	return wire.Section{Key: "entries", Title: tr(lang, "today"), Items: items}
+	return items
 }
 
 func (in *Intake) settingsSection(lang string, settings Settings, canWrite bool) wire.Section {
@@ -550,23 +559,44 @@ func (in *Intake) Action(ctx context.Context, req healthapi.PageRequest) (*wire.
 		state.Panel = "import"
 		state.Edit = false
 	case ui.Action == "close" || ui.Action == "back":
-		state.Panel = ""
+		if state.Panel == "history" && state.Day != "" {
+			state.Day, state.Offset = "", 0
+		} else {
+			state.Panel = ""
+		}
 		state.Edit = false
 	case ui.Action == "kind.water", ui.Action == "kind.protein":
 		state.Kind = strings.TrimPrefix(ui.Action, "kind.")
+		state.Offset = 0
 	case ui.Action == "range":
+		state.Panel, state.HistoryEnd, state.Day = "history", "", ""
+		state.Edit, state.Offset = false, 0
 		if values["days"] == "30" {
 			state.Days = 30
 		} else {
 			state.Days = 7
 		}
+	case ui.Action == "day":
+		end := state.historyEnd(localDate(in.clock.Now(), in.locationFor(ui)))
+		if state.Panel != "history" || !state.includesHistoryDay(end, values["date"]) {
+			return nil, invalidError(lang, "history.invalid_day")
+		}
+		state.HistoryEnd, state.Day, state.Offset = end.Format(time.DateOnly), values["date"], 0
 	case ui.Action == "older":
-		if state.Offset > math.MaxInt-entryPageSize {
+		if state.Panel == "history" && state.Day == "" {
+			end := state.historyEnd(localDate(in.clock.Now(), in.locationFor(ui)))
+			if older := end.AddDate(0, 0, -state.Days); older.Year() >= 1 {
+				state.HistoryEnd = older.Format(time.DateOnly)
+			}
+		} else if state.Offset > math.MaxInt-entryPageSize {
 			state.Offset = math.MaxInt
 		} else {
 			state.Offset += entryPageSize
 		}
 	case ui.Action == "latest":
+		if state.Day == "" {
+			state.HistoryEnd = ""
+		}
 		state.Offset = 0
 	case ui.Action == "drink", ui.Action == "log":
 		entry, err := in.recordAction(ctx, state, values, ui.Action)
@@ -597,22 +627,11 @@ func (in *Intake) Action(ctx context.Context, req healthapi.PageRequest) (*wire.
 		if !validEntryID(EntryID(id)) {
 			return nil, invalidError(lang, "toast.invalid_entry")
 		}
-		dashboard, err := in.dashboard(ctx, in.clock.Now(), in.locationFor(ui), 1)
+		entries, err := in.undoEntries(ctx, state, in.locationFor(ui))
 		if err != nil {
 			return nil, in.actionError(lang, err)
 		}
-		entries := dashboard.Water.Entries
-		if state.Kind == string(KindProtein) {
-			entries = dashboard.Protein.Entries
-		}
-		found := false
-		for _, entry := range entries {
-			if string(entry.ID) == id {
-				found = true
-				break
-			}
-		}
-		if found {
+		if slices.ContainsFunc(entries, func(entry Entry) bool { return string(entry.ID) == id }) {
 			if _, _, err := in.Undo(ctx, EntryID(id)); err != nil {
 				return nil, in.actionError(lang, err)
 			}
@@ -752,6 +771,9 @@ func (in *Intake) Action(ctx context.Context, req healthapi.PageRequest) (*wire.
 	if rotate {
 		state.Op = string(newOperationID())
 	}
+	if state.Panel != "history" {
+		state.HistoryEnd, state.Day = "", ""
+	}
 	view, err := in.render(ctx, req, state, lang)
 	if err != nil {
 		return nil, err
@@ -760,6 +782,22 @@ func (in *Intake) Action(ctx context.Context, req healthapi.PageRequest) (*wire.
 		stripWriteControls(view)
 	}
 	return &wire.ActionResult{View: view, Toast: toast}, nil
+}
+
+func (in *Intake) undoEntries(ctx context.Context, state pageState, loc *time.Location) ([]Entry, error) {
+	now := in.clock.Now()
+	if state.Panel == "history" {
+		end := state.historyEnd(localDate(now, loc))
+		if !state.includesHistoryDay(end, state.Day) {
+			return nil, nil
+		}
+		return in.entriesOnDay(ctx, parseHistoryDate(state.Day), loc)
+	}
+	dashboard, err := in.dashboard(ctx, now, loc, 1)
+	if state.Kind == string(KindProtein) {
+		return dashboard.Protein.Entries, err
+	}
+	return dashboard.Water.Entries, err
 }
 
 func (in *Intake) recordAction(ctx context.Context, state pageState, values map[string]string, action string) (Entry, error) {
@@ -783,6 +821,7 @@ func (in *Intake) recordAction(ctx context.Context, state pageState, values map[
 		Kind:      kind,
 		Amount:    amount,
 		Note:      values["note"],
+		Source:    sourceManual,
 	})
 	return entry, err
 }

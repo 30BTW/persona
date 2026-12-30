@@ -12,6 +12,21 @@ var localeFiles embed.FS
 
 var translations = loadTranslations()
 
+func (entry Entry) sourceLabel(lang string) string {
+	switch entry.Source {
+	case sourceManual:
+		return tr(lang, "source.manual")
+	case sourceReminder:
+		return tr(lang, "source.reminder")
+	case sourceQuick:
+		return tr(lang, "source.quick")
+	case sourceImport:
+		return tr(lang, "source.import")
+	default:
+		return tr(lang, "source.unknown")
+	}
+}
+
 func loadTranslations() map[string]map[string]string {
 	out := make(map[string]map[string]string, 3)
 	for _, lang := range []string{"en", "ja", "zh-Hans"} {

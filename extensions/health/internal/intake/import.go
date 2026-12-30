@@ -98,8 +98,9 @@ func parseLegacyWater(snapshot LegacyWaterSnapshot, stage ImportStage) (parsedLe
 			Amount: AmountFromTenths(int64(record.ML) * 10),
 			// Keep the parsed offset and the source zone instead of normalizing
 			// the original occurrence to UTC.
-			At:   record.At,
-			Zone: state.Zone,
+			At:     record.At,
+			Zone:   state.Zone,
+			Source: sourceImport,
 		})
 		if record.At.After(out.Reminder.Last) {
 			out.Reminder.Last = record.At

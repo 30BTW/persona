@@ -449,7 +449,7 @@ func (in *Intake) logQuickWaterAtomic(ctx context.Context, cmd QuickWaterCommand
 		now := in.clock.Now().UTC()
 		entry := AddEntry{
 			Operation: op, Kind: KindWater, Amount: amount,
-			At: now.In(in.location), Zone: in.location.String(),
+			At: now.In(in.location), Zone: in.location.String(), Source: sourceQuick,
 		}
 		entry.ID = operationEntryID(op)
 		receipt := QuickReceiptRecord{
@@ -527,7 +527,7 @@ func (in *Intake) logQuickWaterLegacy(ctx context.Context, cmd QuickWaterCommand
 		return QuickReceiptRecord{}, false, err
 	}
 	entry, changed, err := in.Log(ctx, AddEntry{
-		Operation: quickEntryOperation(cmd.Operation), Kind: KindWater, Amount: amount,
+		Operation: quickEntryOperation(cmd.Operation), Kind: KindWater, Amount: amount, Source: sourceQuick,
 	})
 	if err != nil {
 		return QuickReceiptRecord{}, false, err

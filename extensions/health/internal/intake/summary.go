@@ -14,9 +14,11 @@ type KindSummary struct {
 
 // DayTotal is one local calendar day's active totals.
 type DayTotal struct {
-	Date    string
-	Water   Amount
-	Protein Amount
+	Date            string
+	Water           Amount
+	Protein         Amount
+	WaterRecorded   bool
+	ProteinRecorded bool
 }
 
 // Dashboard is the bounded page projection. It contains no notes outside the
@@ -55,18 +57,30 @@ func dayStart(year int, month time.Month, day int, loc *time.Location) time.Time
 }
 
 func dayRange(now time.Time, loc *time.Location, days int) (time.Time, time.Time) {
-	loc = locationOrUTC(loc)
-	y, m, d := now.In(loc).Date()
+	return rangeEndingOn(localDate(now, loc), loc, days)
+}
+
+// localDate represents a calendar date in UTC so adding days is independent of DST.
+func localDate(now time.Time, loc *time.Location) time.Time {
+	y, m, d := now.In(locationOrUTC(loc)).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+func rangeEndingOn(end time.Time, loc *time.Location, days int) (time.Time, time.Time) {
+	y, m, d := end.Date()
 	return dayStart(y, m, d+1-days, loc), dayStart(y, m, d+1, loc)
 }
 
 func summarize(entries []Entry, settings Settings, now time.Time, loc *time.Location, days int) Dashboard {
+	return summarizeEndingOn(entries, settings, localDate(now, loc), loc, days)
+}
+
+func summarizeEndingOn(entries []Entry, settings Settings, end time.Time, loc *time.Location, days int) Dashboard {
 	loc = locationOrUTC(loc)
 	if days < 1 {
 		days = 1
 	}
-	y, m, d := now.In(loc).Date()
-	from, until := dayRange(now, loc, days)
+	from, until := rangeEndingOn(end, loc, days)
 	v := Dashboard{
 		Water:   KindSummary{Goal: settings.Water.Goal, Entries: []Entry{}},
 		Protein: KindSummary{Goal: settings.Protein.Goal, Entries: []Entry{}},
@@ -79,7 +93,7 @@ func summarize(entries []Entry, settings Settings, now time.Time, loc *time.Loca
 	water := make([]int64, days)
 	protein := make([]int64, days)
 	for i := range v.Days {
-		date := time.Date(y, m, d+1-days+i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+		date := end.AddDate(0, 0, 1-days+i).Format(time.DateOnly)
 		v.Days[i].Date = date
 		byDate[date] = i
 	}
@@ -94,11 +108,13 @@ func summarize(entries []Entry, settings Settings, now time.Time, loc *time.Loca
 		switch entry.Kind {
 		case KindWater:
 			water[i] += entry.Amount.tenths
+			v.Days[i].WaterRecorded = true
 			if i == days-1 {
 				v.Water.Entries = append(v.Water.Entries, entry)
 			}
 		case KindProtein:
 			protein[i] += entry.Amount.tenths
+			v.Days[i].ProteinRecorded = true
 			if i == days-1 {
 				v.Protein.Entries = append(v.Protein.Entries, entry)
 			}
@@ -108,21 +124,19 @@ func summarize(entries []Entry, settings Settings, now time.Time, loc *time.Loca
 		v.Days[i].Water = AmountFromTenths(water[i])
 		v.Days[i].Protein = AmountFromTenths(protein[i])
 	}
-	sort.Slice(v.Water.Entries, func(i, j int) bool {
-		a, b := v.Water.Entries[i], v.Water.Entries[j]
-		if a.At.Equal(b.At) {
-			return a.ID > b.ID
-		}
-		return a.At.After(b.At)
-	})
-	sort.Slice(v.Protein.Entries, func(i, j int) bool {
-		a, b := v.Protein.Entries[i], v.Protein.Entries[j]
-		if a.At.Equal(b.At) {
-			return a.ID > b.ID
-		}
-		return a.At.After(b.At)
-	})
+	sortEntriesNewestFirst(v.Water.Entries)
+	sortEntriesNewestFirst(v.Protein.Entries)
 	v.Water.Today = v.Days[days-1].Water
 	v.Protein.Today = v.Days[days-1].Protein
 	return v
+}
+
+func sortEntriesNewestFirst(entries []Entry) {
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.At.Equal(b.At) {
+			return a.ID > b.ID
+		}
+		return a.At.After(b.At)
+	})
 }

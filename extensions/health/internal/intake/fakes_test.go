@@ -92,6 +92,7 @@ func (s *fakeStore) AddEntry(_ context.Context, command AddEntry) (Entry, bool, 
 		At:        command.At,
 		Note:      command.Note,
 		Zone:      command.Zone,
+		Source:    command.Source,
 		Seq:       s.seq,
 		CreatedAt: s.clock.Now(),
 	}

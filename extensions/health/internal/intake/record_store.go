@@ -42,14 +42,15 @@ func NewRecordStore(hub *ext.Hub) *RecordStore { return &RecordStore{hub: hub} }
 var _ Store = (*RecordStore)(nil)
 
 type recordEntryDTO struct {
-	ID           EntryID    `json:"id"`
-	Kind         Kind       `json:"kind"`
-	AmountTenths int64      `json:"amount_tenths"`
-	At           time.Time  `json:"at"`
-	Note         string     `json:"note,omitempty"`
-	Zone         string     `json:"zone,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DeletedAt    *time.Time `json:"deleted_at,omitempty"`
+	ID           EntryID     `json:"id"`
+	Kind         Kind        `json:"kind"`
+	AmountTenths int64       `json:"amount_tenths"`
+	At           time.Time   `json:"at"`
+	Note         string      `json:"note,omitempty"`
+	Zone         string      `json:"zone,omitempty"`
+	Source       entrySource `json:"source,omitempty"`
+	CreatedAt    time.Time   `json:"created_at"`
+	DeletedAt    *time.Time  `json:"deleted_at,omitempty"`
 }
 
 type recordOperationDTO struct {
@@ -159,7 +160,7 @@ func (s *RecordStore) AddEntry(ctx context.Context, command AddEntry) (Entry, bo
 	now := time.Now().UTC()
 	dto := recordEntryDTO{
 		ID: command.ID, Kind: command.Kind, AmountTenths: command.Amount.Tenths(),
-		At: command.At, Note: command.Note, Zone: command.Zone, CreatedAt: now,
+		At: command.At, Note: command.Note, Zone: command.Zone, Source: command.Source, CreatedAt: now,
 	}
 	entryData, err := json.Marshal(dto)
 	if err != nil {
@@ -795,7 +796,7 @@ func (s *RecordStore) CommitQuick(ctx context.Context, commit quickCommit) (quic
 		}
 		entry := Entry{
 			ID: command.ID, Kind: command.Kind, Amount: command.Amount, At: command.At, Note: command.Note,
-			Zone: command.Zone, CreatedAt: now,
+			Zone: command.Zone, Source: command.Source, CreatedAt: now,
 		}
 		entryData, err := json.Marshal(entryDTO(entry))
 		if err != nil {
@@ -943,14 +944,14 @@ func decodeEntry(record storedRecord) (Entry, error) {
 	}
 	return Entry{
 		ID: dto.ID, Kind: dto.Kind, Amount: AmountFromTenths(dto.AmountTenths), At: dto.At,
-		Note: dto.Note, Zone: dto.Zone, Seq: record.sequence, CreatedAt: dto.CreatedAt, DeletedAt: dto.DeletedAt,
+		Note: dto.Note, Zone: dto.Zone, Source: dto.Source, Seq: record.sequence, CreatedAt: dto.CreatedAt, DeletedAt: dto.DeletedAt,
 	}, nil
 }
 
 func entryDTO(entry Entry) recordEntryDTO {
 	return recordEntryDTO{
 		ID: entry.ID, Kind: entry.Kind, AmountTenths: entry.Amount.Tenths(), At: entry.At,
-		Note: entry.Note, Zone: entry.Zone, CreatedAt: entry.CreatedAt, DeletedAt: entry.DeletedAt,
+		Note: entry.Note, Zone: entry.Zone, Source: entry.Source, CreatedAt: entry.CreatedAt, DeletedAt: entry.DeletedAt,
 	}
 }
 

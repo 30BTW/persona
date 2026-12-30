@@ -139,6 +139,15 @@ type EntryID string
 // rotated only after the operation is confirmed.
 type OperationID string
 
+type entrySource string
+
+const (
+	sourceManual   entrySource = "manual"
+	sourceReminder entrySource = "reminder"
+	sourceQuick    entrySource = "quick"
+	sourceImport   entrySource = "import"
+)
+
 // Entry is one immutable measurement plus its commit sequence and optional
 // undo tombstone. At retains the parsed timestamp's original offset; Zone is
 // the owner calendar used when the entry was written.
@@ -149,6 +158,7 @@ type Entry struct {
 	At        time.Time
 	Note      string
 	Zone      string
+	Source    entrySource
 	Seq       int64
 	CreatedAt time.Time
 	DeletedAt *time.Time
@@ -164,6 +174,7 @@ type AddEntry struct {
 	At        time.Time
 	Note      string
 	Zone      string
+	Source    entrySource
 }
 
 // WaterSettings mirrors the supported water goal, schedule and reminder rules.

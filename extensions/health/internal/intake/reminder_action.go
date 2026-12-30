@@ -72,6 +72,7 @@ func (in *Intake) RespondToReminder(ctx context.Context, response ReminderRespon
 			ID:     reminderEntryID(response.ReminderID, string(response.Action)),
 			Kind:   KindWater,
 			Amount: amount,
+			Source: sourceReminder,
 		})
 		if err != nil {
 			return ReminderResponseResult{}, err
@@ -200,7 +201,7 @@ func (in *Intake) consumeReminderQuickLegacy(ctx context.Context, cmd ReminderQu
 		var err error
 		entry, changed, err = in.store.AddEntry(ctx, AddEntry{
 			Operation: op, ID: operationEntryID(op), Kind: KindWater, Amount: amount,
-			At: now.In(in.location), Zone: in.location.String(),
+			At: now.In(in.location), Zone: in.location.String(), Source: sourceReminder,
 		})
 		if err != nil {
 			return QuickReceiptRecord{}, false, err
@@ -332,7 +333,7 @@ func (in *Intake) consumeReminderQuickAtomic(ctx context.Context, cmd ReminderQu
 		if cmd.Action != ReminderSnooze {
 			entry = &AddEntry{
 				Operation: op, ID: operationEntryID(op), Kind: KindWater, Amount: amount,
-				At: now.In(in.location), Zone: in.location.String(),
+				At: now.In(in.location), Zone: in.location.String(), Source: sourceReminder,
 			}
 			receiptID = string(entry.ID)
 		}
