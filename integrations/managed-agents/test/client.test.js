@@ -14,7 +14,6 @@ test('client replaces case-insensitive profile headers for Accept, Content-Type,
       headers: {
         accept: 'text/plain',
         'content-type': 'text/plain',
-        'x-user-model-header-openai-key': 'stale-placeholder',
       },
       model_headers: {
         'OpenAI-Key': 'env:BYOK_KEY',
@@ -22,9 +21,18 @@ test('client replaces case-insensitive profile headers for Accept, Content-Type,
     }],
   })
   assert.deepEqual(problems, [])
+  // parseConfig() refuses colliding static headers and model_headers (#48080); exercise createClient()'s own
+  // defensive case-insensitive replacement directly with a synthetic colliding profile header as well.
+  const profile = {
+    ...profiles[0],
+    headers: {
+      ...profiles[0].headers,
+      'x-user-model-header-openai-key': 'stale-placeholder',
+    },
+  }
   const secrets = createSecrets({ env: { MA_KEY: 'ma-secret', BYOK_KEY: 'byok-secret' } })
   const seen = []
-  const client = createClient(profiles[0], secrets, {
+  const client = createClient(profile, secrets, {
     fetch: async (url, init) => {
       seen.push({ url: String(url), headers: init.headers })
       if (String(url).includes('/events/stream')) {

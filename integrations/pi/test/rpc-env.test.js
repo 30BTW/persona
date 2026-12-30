@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -933,7 +933,7 @@ test('tmp subdirectory bind uses real paths and rejects traversal and symlink es
   // Symlinks inside /tmp that point outside the real /tmp never mount.
   const escapeLink = join(realTmp, `pp-tmp-escape-${process.pid}-${Date.now()}`)
   symlinkSync('/etc', escapeLink)
-  t.after(() => rmSync(escapeLink, { force: true }))
+  t.after(() => { try { unlinkSync(escapeLink) } catch {} })
   assert.equal(resolveTmpSubdirectoryBind(escapeLink, '/tmp'), null)
   const escaped = buildPiSpawnSpec({
     ...baseSpec(t, { cwd: escapeLink }),
@@ -945,7 +945,7 @@ test('tmp subdirectory bind uses real paths and rejects traversal and symlink es
   // A symlink pointing at /tmp itself is the parent, not a subdirectory.
   const tmpSelfLink = join(realTmp, `pp-tmp-self-${process.pid}-${Date.now()}`)
   symlinkSync(realTmp, tmpSelfLink)
-  t.after(() => rmSync(tmpSelfLink, { force: true }))
+  t.after(() => { try { unlinkSync(tmpSelfLink) } catch {} })
   assert.equal(resolveTmpSubdirectoryBind(tmpSelfLink, '/tmp'), null)
 })
 

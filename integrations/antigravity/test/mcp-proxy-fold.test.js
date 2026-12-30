@@ -381,23 +381,31 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
   });
 
   it('protects planning and review in oversized non-leader assistant catalogs (#28419)', async (t) => {
-    // If task_review alone triggers Leader priority, agent_send crowds out the task tools in Main.
-    const agentSend = realAssistantTool('agent_send');
-    agentSend.description = agentSend.description.repeat(13);
-    // A hot tool in all three scenes can crowd out task_review unless review gets priority too.
-    const kbSearch = realAssistantTool('kb_search');
-    kbSearch.description = kbSearch.description.repeat(12);
-    const sceneTools = {
-      main: [agentSend, realAssistantTool('agents_list')],
-      ordinary: [realAssistantTool('todo_list')],
-      space: [realAssistantTool('todo_list'), bigTool('space_state_update')],
+    // Size oversized competitors against the remaining budget so shrinking real tool goldens never drops the fixture
+    // below the 26 KB weighted ceiling or lets a competitor squeeze in alongside the protected tools.
+    const padToExceedBudget = (tool, others) => {
+      const need = 26_000 - weight(others) + 1_024;
+      if (need > toolBytes(tool) + 256) tool.description += 'x'.repeat(need - (toolBytes(tool) + 256));
     };
-    for (const [scene, extras] of Object.entries(sceneTools)) {
+    const sceneTools = {
+      main: () => [realAssistantTool('agent_send'), realAssistantTool('agents_list')],
+      ordinary: () => [realAssistantTool('todo_list')],
+      space: () => [realAssistantTool('todo_list'), bigTool('space_state_update')],
+    };
+    for (const [scene, makeExtras] of Object.entries(sceneTools)) {
       await t.test(scene, async (t) => {
-        const catalog = [
-          ...extras, realAssistantTool('ask_user'), kbSearch,
-          realAssistantTool('task_plan'), realAssistantTool('task_review'), META_SEARCH, META_CALL,
-        ];
+        const extras = makeExtras();
+        const askUser = realAssistantTool('ask_user');
+        const kbSearch = realAssistantTool('kb_search');
+        const taskPlan = realAssistantTool('task_plan');
+        const taskReview = realAssistantTool('task_review');
+        const protectedSet = [askUser, taskPlan, taskReview, META_SEARCH, META_CALL];
+        // A hot tool in all three scenes can crowd out task_review unless review gets priority too.
+        padToExceedBudget(kbSearch, protectedSet);
+        // If task_review alone triggers Leader priority, agent_send crowds out the task tools in Main.
+        const agentSend = extras.find((tool) => tool.name === 'agent_send');
+        if (agentSend) padToExceedBudget(agentSend, protectedSet);
+        const catalog = [...extras, askUser, kbSearch, taskPlan, taskReview, META_SEARCH, META_CALL];
         assert.ok(weight(catalog) > 26_000, 'fixture must require budget trimming');
         const { call } = proxied(t, catalog);
         const { result: { tools } } = await call('tools/list', {});

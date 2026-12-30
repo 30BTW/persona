@@ -576,8 +576,13 @@ test('session marked unreadable while conversation_summaries.db was corrupt back
   assert.equal(calls().length, callsBefore, 'sendTurn must fast-fail using backfilled summary fingerprint')
 
   // Now actually updating the summary row (new timestamp/step_count) DOES self-heal!
+  // Rollback-journal SQLite UPDATEs modify pages in place without growing the file; on coarse Linux CI clocks two
+  // writes within one tick can share mtimeNs, so bump mtime explicitly when updating the fixture DB.
+  const dbPath = join(config, 'conversation_summaries.db')
   restoredDb.prepare('UPDATE conversation_summaries SET step_count = 3, last_modified_time = ? WHERE conversation_id = ?')
     .run(new Date().toISOString(), RAW)
+  const bumped = new Date(Date.now() + 2_000)
+  utimesSync(dbPath, bumped, bumped)
   await refresh(SESSION)
   assert.notEqual(rowOf(SESSION)?.capabilities?.send, false, 'genuinely updated summary row must self-heal')
   assert.equal(rowOf(SESSION)?.read_only_reason, undefined)

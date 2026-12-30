@@ -20,6 +20,7 @@ async function fixture(t, platform = process.platform, { keep = false } = {}) {
   mkdirSync(cwd); writeFileSync(record, '')
   const env = { ...(real ? environment(home, (await fakeModel(t)).url) : process.env), HOME: home, FAKE_OPENCODE_RECORD: record }
   delete env.PERSONA_HOME
+  delete env.JARVIS_HOME
   const node = await startFakeNode(t, { features: ['assistant_pids', 'prefer_running', 'visitor_run'], tools: [probe] }), program = join(home, 'persona.mjs')
   node.visitorRun = (id) => { fronts.push(id); return ['/usr/bin/env'] }
   const fronts = [] // the conversations whose program is asked what goes in front
@@ -56,15 +57,23 @@ async function fixture(t, platform = process.platform, { keep = false } = {}) {
   return { home, env, node, program, get companion() { return companion }, restart, fronts, loads, own, used, start, write, says, works }
 }
 
+// Returns a live PID that cannot be signalled by this user (EPERM), or 0 when none is visible (e.g. root or a
+// single-user container PID namespace where PID 1 belongs to this same UID).
+function otherUserPid() {
+  if (!process.getuid?.()) return 0
+  try { process.kill(1, 0); return 0 } catch (err) { return err?.code === 'EPERM' ? 1 : 0 }
+}
+
 // Programs that do not run a conversation's tools.
 function broken(f) {
+  const foreignPid = otherUserPid()
   return {
     missing: () => {},
     'cannot be run': () => { f.write('#!/bin/sh\n'); chmodSync(f.program, 0o644) },
     'exits at once': () => f.write('#!/bin/sh\nexit 1\n'),
     'older than the plain list': () => f.says(''),
     'cut short in what it says': () => f.says(String(process.pid)),
-    ...(process.getuid?.() ? { 'not this user\'s': () => f.says('1\n') } : {}),
+    ...(foreignPid ? { 'not this user\'s': () => f.says(`${foreignPid}\n`) } : {}),
     'a directory': () => { rmSync(f.program, { force: true }); mkdirSync(f.program) },
   }
 }

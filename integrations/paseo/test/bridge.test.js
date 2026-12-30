@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
@@ -28,7 +28,7 @@ const ENTRIES = [
 // macOS keeps /tmp behind a link to /private/tmp; the bridge creates an Agent in the resolved folder.
 const TMP = realpathSync(os.tmpdir())
 const linkDir = (target, link) => symlinkSync(target, link, process.platform === 'win32' ? 'junction' : undefined)
-const unlinkDirLink = (link) => (process.platform === 'win32' ? rmdirSync(link) : rmSync(link))
+const unlinkDirLink = (link) => (process.platform === 'win32' ? rmdirSync(link) : unlinkSync(link))
 const PROJECT = { projectKey: 'prj_1', projectName: 'proj', workspaceName: '主线', checkout: { cwd: TMP, isGit: false } }
 
 function agents() {

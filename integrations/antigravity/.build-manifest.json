@@ -105,9 +105,9 @@
       "outSha256": "0325cd89617c6bc51c5b3765e7369f75e038e79981510f5d387f2ccd7ee573f6"
     },
     "src/policy.js": {
-      "srcSha256": "a64cee3c5c2a184cbc0e5713eff9baf02e01aa65739ab81bafe54d4de7147575",
+      "srcSha256": "4b9e2a01d6e4d2167914ababa041ae308163858231ef30ec54fc217203ada978",
       "out": "lib/policy.js",
-      "outSha256": "ac6ef07d64d0634d190ae0934a5ef5d25e0df16e5af36d5878ac6c4645a5c37c"
+      "outSha256": "cb93a28c02c37809020f295879908398b284f54655057371af27009a531adc1b"
     },
     "src/pool.js": {
       "srcSha256": "40139fce56c2d52553396a1a7fff809aa1473401829dc877353cb43f3328d711",

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -401,14 +401,14 @@ test('an existing Assistant cwd path is neither opened nor removed', {
   const stable = launch().cwd
   await restart()
   symlinkSync(home, stable)
-  t.after(() => rmSync(stable, { force: true }))
+  t.after(() => { try { unlinkSync(stable) } catch {} })
   await resume()
   const fallback = launch()
   assert.equal(fallback.cwd, realpathSync(dirname(fallback.nativeLog)))
   assert.notEqual(fallback.cwd, realpathSync(home))
   await restart()
   assert.equal(realpathSync(stable), realpathSync(home))
-  rmSync(stable)
+  unlinkSync(stable)
   await resume()
   assert.equal(launch().cwd, stable)
 })

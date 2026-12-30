@@ -1239,7 +1239,7 @@ describe('budget-driven preload_timeout retries, definite receipt failures, and 
     const { dir, client, calls, logs } = makeHarness(
       t,
       { warnOnResumeCount: 4, resumeDelayMs: 40 },
-      { mcpPreloadRecoveryBudgetMs: 3_000 },
+      { mcpPreloadRecoveryBudgetMs: 6_000, mcpPreloadTimeoutBackoffMs: [0, 50, 100, 150, 200] },
     )
     const res = await client.ensureSessionLoaded('s-budget-retries', dir, MCP_SERVERS)
     const resumes = calls().filter((c) => c.method === 'session/resume')
