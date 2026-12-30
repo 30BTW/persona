@@ -187,7 +187,7 @@ func (h *Manager) catalogLogo(ctx context.Context, rec extension.MarketRecord, i
 		return nil, err
 	}
 	defer os.RemoveAll(stage)
-	archive, name, err := mk.Download(cctx, &pkg, stage)
+	archive, name, err := mk.DownloadForLogo(cctx, &pkg, stage)
 	if err == nil {
 		var data []byte
 		data, err = extension.PackageIcon(archive, name, id)

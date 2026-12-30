@@ -307,3 +307,69 @@ func TestSharedDownloadValidatesEachDeclaredSize(t *testing.T) {
 		})
 	}
 }
+
+// A catalog slot can expire while an explicit preview of the same package
+// is running or after that preview has already timed out (#50492).
+func TestSharedDownloadLogoLifetime(t *testing.T) {
+	for _, order := range []string{"logo only", "preview leaves first", "logo leaves first", "preview canceled first"} {
+		t.Run(order, func(t *testing.T) {
+			data := bytes.Repeat([]byte("package "), 8<<10)
+			h := newHalfThenWait(t, data)
+			release := sync.OnceFunc(func() { close(h.release) })
+			defer release()
+			m := h.market(t, t.TempDir())
+			pkg := &MarketPackage{URL: h.srv.URL + "/pkg.tar.gz", SHA256: ociSum(data), Size: int64(len(data))}
+			start := func(logo bool) func(error) {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				ctx, seen := downloadSeen(ctx)
+				dir := t.TempDir()
+				done := make(chan error, 1)
+				download := m.Download
+				if logo {
+					download = m.DownloadForLogo
+				}
+				go func() { _, _, err := download(ctx, pkg, dir); done <- err }()
+				waitUntil(t, "shared progress", func() bool { return seen().Bytes > 0 })
+				return func(cause error) {
+					cancel(cause)
+					if err := <-done; !errors.Is(err, context.Canceled) {
+						t.Fatal(err)
+					}
+				}
+			}
+			leaveLogo := start(true)
+			switch order {
+			case "logo only":
+				leaveLogo(context.DeadlineExceeded)
+			case "preview canceled first":
+				start(false)(ErrUserCanceled)
+				leaveLogo(context.DeadlineExceeded)
+			case "preview leaves first", "logo leaves first":
+				leavePreview := start(false)
+				if order == "preview leaves first" {
+					leavePreview(context.DeadlineExceeded)
+					leaveLogo(context.DeadlineExceeded)
+				} else {
+					leaveLogo(context.DeadlineExceeded)
+					leavePreview(context.DeadlineExceeded)
+				}
+				fetches.Lock()
+				f := fetches.m[sharedFetchKey(m, pkg, nil)]
+				fetches.Unlock()
+				if f == nil {
+					t.Fatal("lost preview cache warming")
+				}
+				release()
+				<-f.done
+				if f.err != nil || h.requests.Load() != 1 {
+					t.Fatalf("shared preview: %v, requests %d", f.err, h.requests.Load())
+				}
+				return
+			}
+			waitUntil(t, "abandoned transfer to stop", func() bool { return h.stopped.Load() == 1 })
+			if h.requests.Load() != 1 {
+				t.Fatal("duplicate transfer")
+			}
+		})
+	}
+}

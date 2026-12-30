@@ -21,9 +21,19 @@ import (
 // Download fetches pkg into dir (a fresh staging directory) and checks its sha256; it returns the file and the
 // name it goes by (for its type). A package in the cache (Cache) is taken from there. With a cache, every caller
 // asking for the same package while it downloads waits for the one download, and it goes on into the cache when
-// they went away (market_download_shared.go). A download that gets no data for StallAfter gives up
+// explicit callers time out (market_download_shared.go). A download that gets no data for StallAfter gives up
 // (ErrDownloadStalled), one that keeps going past its budget (budgetFor) says it was too slow (ErrDownloadSlow).
 func (m *Market) Download(ctx context.Context, pkg *MarketPackage, dir string) (string, string, error) {
+	return m.downloadPackage(ctx, pkg, dir, true)
+}
+
+// DownloadForLogo shares package validation and transfers with Download, but
+// a timed-out catalog slot must not leave a background download behind.
+func (m *Market) DownloadForLogo(ctx context.Context, pkg *MarketPackage, dir string) (string, string, error) {
+	return m.downloadPackage(ctx, pkg, dir, false)
+}
+
+func (m *Market) downloadPackage(ctx context.Context, pkg *MarketPackage, dir string, warmCache bool) (string, string, error) {
 	if pkg == nil {
 		return "", "", i18n.Err("extension-market_security.package")
 	}
@@ -57,7 +67,7 @@ func (m *Market) Download(ctx context.Context, pkg *MarketPackage, dir string) (
 		return file, name, nil
 	}
 	if m.Cache != "" {
-		name, err := m.sharedFetch(ctx, pkg, oci, file)
+		name, err := m.sharedFetch(ctx, pkg, oci, file, warmCache)
 		if err != nil {
 			return "", "", err
 		}
