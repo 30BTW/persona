@@ -196,6 +196,7 @@
   "idle_release_minutes": 7,
   "inbox_post": true,
   "inbox_recheck_minutes": 7,
+  "inbox_reconcile_override": true,
   "inbox_signals": true,
   "inbox_todo_forward": true,
   "inbox_translate_enabled": true,

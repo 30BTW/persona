@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"time"
@@ -81,30 +82,35 @@ func (s ReconcileStage) Write() *Write { return s.write }
 // Item is the changed item (or the guard-rejected item).
 func (s ReconcileStage) Item() *record.InboxItem { return s.item }
 
-// Version is the item version after the change.
-func (s ReconcileStage) Version() string { return s.version }
-
-// RecID is the new done chain entry id.
-func (s ReconcileStage) RecID() string { return s.recID }
-
 // Tell reports whether the handling conversation should be told.
 func (s ReconcileStage) Tell() bool { return s.tell }
 
-// DoneBy is the done_by value used.
-func (s ReconcileStage) DoneBy() string { return s.doneBy }
-
-// GuardErr is the guard rejection, if any.
-func (s ReconcileStage) GuardErr() error { return s.guardErr }
+// Result reports the locked snapshot after persistence, or an idempotent no-op on an already settled item.
+func (s ReconcileStage) Result(req inboxreconcile.ParsedRequest) (assistantwire.InboxReconcileResult, error) {
+	switch {
+	case errors.Is(s.guardErr, inboxreconcile.ErrAlreadyDone):
+		return inboxreconcile.DoneResult(req, false, s.doneBy, s.version, ""), nil
+	case errors.Is(s.guardErr, inboxreconcile.ErrAlreadyOpen):
+		return inboxreconcile.UndoResult(req, false, s.version), nil
+	case s.guardErr != nil:
+		return assistantwire.InboxReconcileResult{}, s.guardErr
+	case req.Action() == assistantwire.InboxReconcileUndo:
+		return inboxreconcile.UndoResult(req, true, s.version), nil
+	default:
+		return inboxreconcile.DoneResult(req, true, s.doneBy, s.version, s.recID), nil
+	}
+}
 
 // ReconcileStage checks the guard under the lock and, when the request is valid, applies the done/reopen transition and
 // settles the write. The save itself stays with the root flow.
-func (b *Book) ReconcileStage(req inboxreconcile.ParsedRequest, vis *assistantwire.InboxVisibilityConfig, detail string, now time.Time) ReconcileStage {
+func (b *Book) ReconcileStage(req inboxreconcile.ParsedRequest, vis *assistantwire.InboxVisibilityConfig, allowOverride bool, detail string, now time.Time) ReconcileStage {
 	id := string(req.ItemID())
 	undo := req.Action() == assistantwire.InboxReconcileUndo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	it := b.items[id]
-	if err := inboxreconcile.EvaluateGuard(req, b.reconcileSnapshotLocked(it, vis)); err != nil {
+	snap := b.reconcileSnapshotLocked(it, vis).WithOwnerOverride(allowOverride)
+	if err := inboxreconcile.EvaluateGuard(req, snap); err != nil {
 		// Read the fields the error result needs while the lock is still held.
 		doneBy, version := "", ""
 		if it != nil {
@@ -120,12 +126,19 @@ func (b *Book) ReconcileStage(req inboxreconcile.ParsedRequest, vis *assistantwi
 	} else {
 		it.Done(now, record.DoneByManager)
 		tell = b.CloseHandling(it, record.DoneByManager, now)
+		if allowOverride {
+			if g := it.Suggestion; g != nil && g.OnDemand {
+				it.RememberRejectedDraft(g.Text)
+			}
+			it.ClearDraft()
+			it.OwnerResponse = nil
+		}
 		it.Suggestion = nil
 		if it.Follow != nil {
 			it.Follow.CheckAt, it.Follow.Due = nil, false
 		}
 		b.ChainAdd(it, record.InboxChainEntry{Kind: record.ChainDone, At: now.UTC(), By: record.DoneByManager,
-			Text: i18n.T(b.UserLang(), "assistant-inbox_chain.done_manager"), Detail: detail})
+			Text: i18n.T(b.UserLang(), "assistant-inbox_chain.done_manager"), Detail: snap.DoneDetail(detail)})
 		recID = it.Chain[len(it.Chain)-1].ID
 	}
 	ver := record.VersionOf(it)

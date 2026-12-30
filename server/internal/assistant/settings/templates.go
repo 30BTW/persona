@@ -64,6 +64,7 @@ var templateExcludedKeys = map[string]bool{
 	RelayMaxHopsKey:                     true,
 	"assistant.standing_authorizations": true,
 	OwnerAliasesKey:                     true,
+	InboxReconcileOverrideKey:           true,
 	"assistant.outbound_identity":       true,
 	OutboundUserConfirmKey:              true,
 	"assistant.outbound_privacy":        true,

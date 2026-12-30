@@ -572,6 +572,28 @@ func inboxTraceReconcileDoneUndo(t *testing.T) *inboxTraceRecorder {
 		}
 		inboxTraceGuardStep(r, "GuardDoneRefuse", "done", tc.name, tc.name,
 			true, "none", "none", 1)
+
+		enabled := tc.snap().WithOwnerOverride(true)
+		err = inboxreconcile.EvaluateDoneGuard(tc.req(), enabled)
+		switch tc.name {
+		case "suggestion", "owner_response", "owed_reply":
+			if err != nil || !strings.HasPrefix(enabled.DoneDetail("reason"), "override=true") {
+				t.Fatalf("%s override: %v, detail %q", tc.name, err, enabled.DoneDetail("reason"))
+			}
+			inboxTraceGuardStep(r, "GuardDoneAllow", "done", "override_"+tc.name, "allow",
+				false, "manager", "r1", 1)
+			if err := inboxreconcile.EvaluateUndoGuard(undoWithID, undoSnap.WithOwnerOverride(true)); err != nil {
+				t.Fatal(err)
+			}
+			inboxTraceGuardStep(r, "GuardUndoAllowWithID", "undo", "undo_allow_with_id", "allow",
+				true, "none", "none", 1)
+		default:
+			if err == nil || !strings.Contains(err.Error(), tc.substr) {
+				t.Fatalf("%s with override: %v, want %q", tc.name, err, tc.substr)
+			}
+			inboxTraceGuardStep(r, "GuardDoneRefuse", "done", tc.name, tc.name,
+				true, "none", "none", 1)
+		}
 	}
 	return r
 }

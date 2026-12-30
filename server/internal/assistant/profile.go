@@ -380,6 +380,8 @@ type Settings struct {
 	// InboxSignals: new Inbox messages the judge links to a supervised task reach its supervisor as the signal inbox
 	// (#4293, supervise_inbox.go). nil is off (the default): each one is a supervisor turn.
 	InboxSignals *bool `json:"inbox_signals,omitempty"`
+	// Only the owner-confirmed settings tool writes this grant. Keep it out of profile PATCH.
+	InboxReconcileOverride *bool `json:"inbox_reconcile_override,omitempty"`
 	// InboxTodoForward: deterministically forward PR/Issue Inbox items to the bound open to-do's Agent without LLM
 	// calls (#12492, inbox_forward.go). nil is off (the default): zero automatic forwards until opted in.
 	InboxTodoForward *bool `json:"inbox_todo_forward,omitempty"`

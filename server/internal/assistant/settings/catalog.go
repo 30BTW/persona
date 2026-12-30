@@ -575,6 +575,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"Applies to reviews from now on",
 			Value: "true or false (default false)",
 		},
+		InboxReconcileOverrideKey: {
+			Title: "Let the assistant close resolved Inbox items with pending replies or suggestions",
+			About: "Off by default. With evidence of resolution, the owner's assistant can close an item even if a reply appears due, a suggestion awaits confirmation or an owner response awaits review. This discards pending suggestions, responses and reminders without sending anything. Undo reopens the item only. Every setting change requires owner confirmation.",
+			Value: "true or false (default false)",
+		},
 		"inbox.todo_forward.enabled": {
 			Title: "Auto-forward PR/Issue Inbox events to the bound to-do's Agent",
 			About: "off (the default): Inbox ingestion performs zero automatic forwards to task Agents. on: incoming Inbox items " +
@@ -1031,6 +1036,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.inbox_signals":                       "title_inbox_signals",
 	"assistant.auto_supervision_messages":           "title_auto_supervision_messages",
 	"assistant.auto_supervision_mode":               "title_auto_supervision_mode",
+	InboxReconcileOverrideKey:                       "title_inbox_reconcile_override",
 	"inbox.todo_forward.enabled":                    "title_inbox_todo_forward",
 	"tasks.require_owner_acceptance":                "title_require_owner_acceptance",
 	"inbox.triage_cooldown_minutes":                 "title_inbox_triage_cooldown_minutes",

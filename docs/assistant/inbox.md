@@ -1186,6 +1186,22 @@ To-dos do not store a separate tree. Code: `assistant/inbox_parent.go`.
 - Lark collection reads messages without holding a lock. If an item is marked done during the read (manually or in bulk), newly read messages create another item rather than merge into the done one (previously swallowed and invisible, #1105).
 - What the owner handled elsewhere is filed too: see "Handled elsewhere" below.
 
+## Closing an item with evidence
+
+By default, the assistant cannot mark an Inbox item done while a reply or follow-up is due, a suggestion awaits
+confirmation, or your response awaits review. If you often finish conversations elsewhere, ask the assistant to
+turn on `inbox.reconcile_override` through the settings tool. Each change needs your confirmation, even in
+autonomous mode. Set it back to `false` to restore these checks. This setting does not send a reply, accept a
+suggestion, or change automatic filing.
+
+Only the owner's own assistant conversations can use `inbox_reconcile`. A closure still requires a reason,
+an evidence URL or reference, the current item version and a resolution time at or after the latest update.
+The item must be open and visible, with no merge, external routing, pending filing write or active handling turn.
+The ledger checks these conditions under its lock. If any of the three pending-work checks would have blocked
+closure, the done entry starts its detail with `override=true`. Closure clears pending suggestions, the pending
+response and scheduled follow-up checks. Use `action=undo` with the returned `reconcile_id` to reopen that
+exact closure. Reopening does not restore discarded drafts or reminders.
+
 ## Handled elsewhere (2026-11-15, #7986)
 
 An open item the owner already dealt with in the source, or that was closed there, leaves the Inbox by itself. Every filing

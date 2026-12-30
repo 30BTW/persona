@@ -24,10 +24,13 @@ const (
 
 const standingAuthorizationsKey = "assistant.standing_authorizations"
 
+// InboxReconcileOverrideKey controls evidence-backed closure despite outstanding replies or suggestions.
+const InboxReconcileOverrideKey = "inbox.reconcile_override"
+
 // AlwaysOwnersSettings are the red-line settings the owner confirms every change of, in autonomous mode too and whatever
-// the turn holds: how much may be spent, what Agents may do for good without asking, and which names are the owner's.
+// the turn holds: how much may be spent, what Agents may do for good without asking, which names are the owner's, and whether to override Inbox reply and suggestion checks.
 func AlwaysOwnersSettings() []string {
-	return []string{SpendingCapSettingToolKey, WorkflowBudgetSettingToolKey, standingAuthorizationsKey, OwnerAliasesKey}
+	return []string{SpendingCapSettingToolKey, WorkflowBudgetSettingToolKey, standingAuthorizationsKey, OwnerAliasesKey, InboxReconcileOverrideKey}
 }
 
 // AlwaysOwners reports whether a change of setting key is one the owner always confirms. Of the standing authorizations a

@@ -718,9 +718,13 @@ EvalSelfReply(c) ==
    Guard actions (reconcile.go EvaluateDoneGuard / EvaluateUndoGuard)
    --------------------------------------------------------------------------- *)
 
-GuardDoneAllow ==
+GuardOverrideCases == {"override_suggestion", "override_owner_response", "override_owed_reply"}
+GuardAllowCases == {"done_allow"} \cup GuardOverrideCases
+
+GuardDoneAllow(c) ==
+  /\ c \in GuardAllowCases
   /\ component = "guard" /\ guardOpen /\ guardDoneBy = "none"
-  /\ GuardSet("done", "done_allow", "allow",
+  /\ GuardSet("done", c, "allow",
               guardOpen, guardDoneBy, guardReconcileID, guardVersion,
               FALSE, "manager", "r1", guardVersion)
   /\ FramesExceptGuard
@@ -996,7 +1000,7 @@ Next ==
   \/ \E c \in GroupFollowCases : EvalFollowClear(c)
   \/ \E c \in GroupSuggestCases : EvalSuggestionClear(c)
   \/ \E c \in GroupSelfReplyCases : EvalSelfReply(c)
-  \/ GuardDoneAllow
+  \/ \E c \in GuardAllowCases : GuardDoneAllow(c)
   \/ \E c \in GuardDoneRefuseCases : GuardDoneRefuse(c)
   \/ GuardAlreadyDone
   \/ GuardUndoAllowWithID
@@ -1038,7 +1042,7 @@ NormalNext ==
   \/ EvalFollowClear("conclusion_fyi_clears")
   \/ EvalSuggestionClear("todo_cleared")
   \/ EvalSelfReply("replied_match")
-  \/ GuardDoneAllow
+  \/ GuardDoneAllow("done_allow")
   \/ GuardUndoAllowWithID
   \/ GuardNewMessage
   \/ GuardUserClose
@@ -1079,7 +1083,7 @@ TypeOK ==
   /\ repliedDisarm \in BOOLEAN /\ followClear \in BOOLEAN
   /\ suggestClear \in BOOLEAN /\ selfReply \in BOOLEAN
   /\ guardKind \in {"none", "done", "undo", "newmsg"}
-  /\ guardCase \in {"none", "done_allow", "already_done",
+  /\ guardCase \in GuardAllowCases \cup {"none", "already_done",
         "undo_allow_with_id", "undo_allow_no_id", "already_open",
         "user_close", "new_message"} \cup GuardDoneRefuseCases \cup
         GuardUndoRefuseCases
@@ -1196,9 +1200,9 @@ GuardResultSafe ==
   /\ (guardKind = "none" =>
         (guardCase = "none" /\ guardResult = "none"))
   /\ (guardKind = "done" => (
-       /\ guardCase \in {"done_allow", "user_close", "already_done"} \cup
+       /\ guardCase \in GuardAllowCases \cup {"user_close", "already_done"} \cup
             GuardDoneRefuseCases
-       /\ (guardCase \in {"done_allow", "user_close"} => guardResult = "allow")
+       /\ (guardCase \in GuardAllowCases \cup {"user_close"} => guardResult = "allow")
        /\ (guardCase = "already_done" => guardResult = "already_done")
        /\ (guardCase \in GuardDoneRefuseCases => guardResult = guardCase)))
   /\ (guardKind = "undo" => (
@@ -1226,7 +1230,7 @@ GuardStateSafe ==
              guardReconcileID = "none")
        /\ guardVersion \in 1..2 /\ guardPrevVersion \in 1..2
        /\ ((guardKind = "done" /\ guardResult = "allow" /\
-            guardCase = "done_allow") =>
+            guardCase \in GuardAllowCases) =>
              (guardPrevOpen /\ ~guardOpen /\ guardDoneBy = "manager" /\
               guardReconcileID = "r1"))
        /\ ((guardKind = "done" /\ guardResult = "allow" /\

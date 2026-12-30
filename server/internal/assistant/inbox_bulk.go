@@ -376,28 +376,14 @@ func (h inboxReconcileHost) Apply(ctx context.Context, req inboxreconcile.Parsed
 	if undo {
 		h.s.restoreInbox(ctx, []string{id})
 	}
-	stage := b.ReconcileStage(req, fullCfg.Visibility, detail, now)
-	if guardErr := stage.GuardErr(); guardErr != nil {
-		var res assistantwire.InboxReconcileResult
-		switch {
-		case errors.Is(guardErr, inboxreconcile.ErrAlreadyDone):
-			res = inboxreconcile.DoneResult(req, false, stage.DoneBy(), stage.Version(), "")
-		case errors.Is(guardErr, inboxreconcile.ErrAlreadyOpen):
-			res = inboxreconcile.UndoResult(req, false, stage.Version())
-		default:
-			return assistantwire.InboxReconcileResult{}, guardErr
+	stage := b.ReconcileStage(req, fullCfg.Visibility, !undo && h.s.inboxReconcileOverrideOn(ctx), detail, now)
+	if w := stage.Write(); w != nil {
+		if b.SaveWrites(ctx, []*ledger.Write{w}, "its inbox reconciliation")[id] {
+			return assistantwire.InboxReconcileResult{}, ledger.ErrNotPersisted
 		}
-		return res, nil
+		if stage.Tell() {
+			h.s.tellSoon(ctx, stage.Item())
+		}
 	}
-	w := stage.Write()
-	if h.s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "its inbox reconciliation")[id] {
-		return assistantwire.InboxReconcileResult{}, ledger.ErrNotPersisted
-	}
-	if stage.Tell() {
-		h.s.tellSoon(ctx, stage.Item())
-	}
-	if undo {
-		return inboxreconcile.UndoResult(req, true, stage.Version()), nil
-	}
-	return inboxreconcile.DoneResult(req, true, stage.DoneBy(), stage.Version(), stage.RecID()), nil
+	return stage.Result(req)
 }

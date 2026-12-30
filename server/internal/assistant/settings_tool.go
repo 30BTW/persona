@@ -651,6 +651,8 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		{Setting: settings.ManagerEntry("assistant.auto_supervision_messages", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.autoSupervisionOn(ctx)), nil },
 			set: s.setAutoSupervisionMessages},
+		boolSettingWith(s, settings.InboxReconcileOverrideKey, "assistant-settings_tool.change_inbox_reconcile_override", getSet,
+			s.inboxReconcileOverrideOn, func(v *Settings) **bool { return &v.InboxReconcileOverride }),
 		{Setting: settings.ManagerEntry("inbox.todo_forward.enabled", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.inboxTodoForwardOn(ctx)), nil },
 			set: s.setInboxTodoForward},
@@ -2355,6 +2357,11 @@ func (s *Service) setAutoSupervisionMode(ctx context.Context, v json.RawMessage)
 		return nil, err
 	}
 	return s.preparedOwnChange(ctx, prepared), nil
+}
+
+func (s *Service) inboxReconcileOverrideOn(ctx context.Context) bool {
+	v, ok := s.savedSettings(ctx)
+	return ok && v.InboxReconcileOverride != nil && *v.InboxReconcileOverride
 }
 
 func (s *Service) setInboxTodoForward(ctx context.Context, v json.RawMessage) (*ownChange, error) {

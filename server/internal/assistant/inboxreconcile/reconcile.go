@@ -196,6 +196,7 @@ type ItemSnapshot struct {
 	updatedAt          time.Time
 	doneBy             string
 	inFlight           bool
+	allowOverride      bool
 	hasSuggestion      bool
 	hasOwnerResponse   bool
 	canReply           bool
@@ -257,6 +258,20 @@ func (s ItemSnapshot) WithLatestDone(chainID, by string, matchesDoneAt bool) Ite
 	return s
 }
 
+// WithOwnerOverride attaches the manager's setting, never a tool argument.
+func (s ItemSnapshot) WithOwnerOverride(allowed bool) ItemSnapshot {
+	s.allowOverride = allowed
+	return s
+}
+
+// DoneDetail records actual use only. Keep the marker even when the evidence is long.
+func (s ItemSnapshot) DoneDetail(detail string) string {
+	if s.allowOverride && s.pendingWork() != nil {
+		return clipRunes("override=true · "+detail, maxDetailRunes)
+	}
+	return detail
+}
+
 // EvaluateGuard dispatches EvaluateDoneGuard or EvaluateUndoGuard based on req.Action().
 func EvaluateGuard(req ParsedRequest, snap ItemSnapshot) error {
 	if req.action == assistantwire.InboxReconcileUndo {
@@ -293,6 +308,14 @@ func EvaluateDoneGuard(req ParsedRequest, snap ItemSnapshot) error {
 	if snap.inFlight {
 		return errors.New("item has an active handling turn in flight; wait until it settles before reconciling")
 	}
+	if snap.allowOverride {
+		return nil
+	}
+	return snap.pendingWork()
+}
+
+// pendingWork is the complete set of checks the owner may lift.
+func (snap ItemSnapshot) pendingWork() error {
 	if snap.hasSuggestion {
 		return errors.New("item holds a pending suggestion awaiting owner confirmation; cannot bypass it")
 	}
@@ -331,8 +354,7 @@ func EvaluateUndoGuard(req ParsedRequest, snap ItemSnapshot) error {
 	return nil
 }
 
-// owesExternalReply mirrors inboxfollow's strict reply-obligation boundary so inbox_reconcile can never
-// close an item that still owes a human reply or promised follow-up step.
+// owesExternalReply includes promised follow-up steps as well as human replies.
 func owesExternalReply(snap ItemSnapshot) bool {
 	if snap.followNext != "" {
 		return true
