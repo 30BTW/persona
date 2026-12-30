@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { createAgyRuntime } from '../lib/runtime.js'
+import { createUsageWindows } from '../lib/usage-windows.js'
 
 const FAKE = fileURLToPath(new URL('./fake-acp-usage.mjs', import.meta.url))
 
@@ -723,4 +724,106 @@ test('runtime.binary_update clears model-discovery backoffs, channel catalogs, a
   assert.equal(report2.windows[0].used_percent, 60)
   assert.ok(cliCalls().length >= 2, `v2 usage --json should be retried immediately after binary_update, calls=${cliCalls().length}`)
   assert.equal(starts().length, 2, 'v2 usage --json should avoid spawning a cold ACP worker')
+})
+
+test('cold-start keyring auth race recovers on manual quota refresh and unlocks usage --json after restart', async (t) => {
+  const stamp = { value: 'none' }
+  const { home, node, starts, calls } = await fixture(t, ['usage_windows'], {
+    usageWindowsEveryMs: 0,
+    sharedAcpIdleMs: 250,
+    readCredentialStamp: async () => stamp.value,
+  })
+  writeFileSync(join(home, 'user-status.json'), JSON.stringify({
+    userStatus: { email: 'user@example.com', userTier: { name: 'Google AI Pro' } },
+  }))
+  writeFileSync(join(home, 'quota-cold-auth-fails'), '2')
+
+  const result = await node.peer.call('launchers.check', { cwd: home, prompt: 'Reply with OK', refresh_quota: true })
+  assert.equal(result.ok, true)
+  assert.equal(result.quota_refreshed, true)
+  const report = node.last('usage.windows')
+  assert.equal(report?.account_label, 'user@example.com')
+  assert.equal(report?.plan, 'Google AI Pro')
+  assert.equal(report?.windows?.[0]?.used_percent, 25)
+  const quotaCalls = calls().filter((c) => c.method === 'RetrieveUserQuotaSummary')
+  assert.equal(quotaCalls.length, 3, '2 transient cold-start auth rejections + 1 successful retry on the same worker')
+  assert.equal(starts().length, 1)
+
+  await waitForWorkerExit(starts()[0])
+  writeFileSync(join(home, 'usage-cli.json'), CLI_ANSWER)
+  const now = Date.now.bind(Date)
+  t.mock.method(Date, 'now', () => now() + 16 * 60_000)
+  writeNativeTranscript(home, new Date(Date.now()))
+  await refreshOnHubReconnect(node)
+  const cliReport = await until('post-restart status unlocks agy usage --json', () => node.last('usage.windows')?.windows?.[0]?.used_percent === 60 && node.last('usage.windows'))
+  assert.equal(cliReport.account_label, 'user@example.com')
+  assert.equal(starts().length, 1, 'no second ACP worker needed once cold-start status succeeded')
+})
+
+test('createUsageWindows uses short backoff for coldStartAuth exhaustion and escalates to TTL on repeated failures', async (t) => {
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+
+  const signIn = { stamp: 'none' }
+  const owner = { signIn, check: async () => signIn }
+  const published = []
+  const logs = []
+  let failMode = 'cold'
+  let nativeCalls = 0
+  const shared = {
+    channelSpec: { id: 'native', authMode: 'oauth', keyMode: false, env: null },
+    proc: { pid: 1 },
+    recycling: false,
+    closed: false,
+    sequence: 1,
+    credential: { current: true, sequence: 1, ready: Promise.resolve() },
+    async nativeRequest(method) {
+      nativeCalls++
+      if (method === 'RetrieveUserQuotaSummary' && failMode === 'cold') {
+        throw Object.assign(new Error('You are not logged into Antigravity.'), { code: 'unauthenticated', coldStartAuth: true })
+      }
+      if (method === 'RetrieveUserQuotaSummary') {
+        return { response: { buckets: [{ bucketId: '3p-5h', window: '18000s', remainingFraction: 0.5, resetTime: '2099-01-01T00:00:00Z' }] } }
+      }
+      return { userStatus: { email: 'user@example.com' } }
+    },
+  }
+  const uw = createUsageWindows({
+    rt: { nodeHas: () => true, usageWindows: (sample) => published.push(sample) },
+    options: { usageWindowsTtlMs: 15 * 60_000, usageAuthRaceRetryMs: 30_000, usageAuthRaceMaxShortRetries: 2 },
+    log: (line) => logs.push(line),
+    keyMode: () => false,
+    account: () => owner,
+    defaultSharedAcp: () => shared,
+    liveWorker: () => shared,
+    withAcp: async (_target, fn) => fn(),
+    signal: new AbortController().signal,
+  })
+
+  // Failure 1 -> 30s short backoff (not 15m).
+  await uw.refresh()
+  assert.equal(nativeCalls, 1)
+  now += 29_000
+  await uw.refresh()
+  assert.equal(nativeCalls, 1, 'still inside 30s short backoff')
+
+  // Failure 2 (at +30s) -> 30s short backoff again.
+  now += 1_000
+  await uw.refresh()
+  assert.equal(nativeCalls, 2)
+
+  // Failure 3 (at +30s) -> exceeds max short retries (2), escalates to full 15m TTL backoff.
+  now += 30_000
+  await uw.refresh()
+  assert.equal(nativeCalls, 3)
+  now += 60_000
+  await uw.refresh()
+  assert.equal(nativeCalls, 3, 'escalated to 15m TTL after repeated coldStartAuth failures')
+
+  // After 15m TTL elapses and auth recovers, refresh succeeds and publishes sample.
+  failMode = 'ok'
+  now += 15 * 60_000
+  await uw.refresh()
+  assert.equal(published.length, 1)
+  assert.equal(published[0].windows[0].used_percent, 50)
 })

@@ -10,9 +10,9 @@
   },
   "files": {
     "src/acp.js": {
-      "srcSha256": "e607a2c8f396d000f39464a1f1b7917332bab974a420cc16206d1e7921d242ce",
+      "srcSha256": "f9ea8fbc2d1ab794ae6a7c421abe267121569a4c888cfd3001e9393d2dab8b50",
       "out": "lib/acp.js",
-      "outSha256": "5464cad16f4ae56d3fe15b8715d56c5ea136116dde037709f883d775f3cc431b"
+      "outSha256": "0687a49b66293ea67b741758481daa1bbb7afe0483afdd75a71687cd534e5d3a"
     },
     "src/background.js": {
       "srcSha256": "9b685b2669d81ce661f6059618bf7150162345b6cb552b3eb16a4479bf0efaef",
@@ -195,9 +195,9 @@
       "outSha256": "788bd9ebb863e5509b68a88b198bf60b81a8af568f631ace3f5b883eb4a64f1c"
     },
     "src/usage-windows.js": {
-      "srcSha256": "6fd8c88ba290d10bfd84e97655bdd631f9275d0e13f692905dc64b6b80769115",
+      "srcSha256": "bc33e4ea96ea021946c665bb322f8be80df243ec3c84e0e9dd8b936a67f0f07b",
       "out": "lib/usage-windows.js",
-      "outSha256": "7f4ec34729c46158aecfba725e4d6f476f6d14183985f69d8bfb3bc6022b7adc"
+      "outSha256": "5c93bca95a1f1824bd77571a66a9e69eafa9c4c2bf3f98283c87c6aaff0f79cc"
     },
     "src/usage.ts": {
       "srcSha256": "5147cf2a8b9df9764a06a758546630588637af5a2b5002d62863ad4077c19065",

@@ -46,6 +46,19 @@ const server = createServer(async (req, res) => {
       writeFileSync(`${directory}/quota-held`, `${process.pid}\n`)
       while (existsSync(holdPath)) await new Promise((resolve) => setTimeout(resolve, 10))
     }
+    const coldAuthPath = `${directory}/quota-cold-auth-fails`
+    if (existsSync(coldAuthPath)) {
+      const remaining = Number.parseInt(readFileSync(coldAuthPath, 'utf8').trim(), 10) || 0
+      if (remaining > 0) {
+        writeFileSync(coldAuthPath, String(remaining - 1))
+        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({
+          code: 'internal',
+          message: 'internal: failed to get load code assist response: error getting token source: You are not logged into Antigravity.',
+        }))
+        return
+      }
+    }
     res.end(JSON.stringify({ response: JSON.parse(readFileSync(`${directory}/quota.json`, 'utf8')) }))
     return
   }

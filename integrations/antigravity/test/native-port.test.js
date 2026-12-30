@@ -224,3 +224,268 @@ it('omits X-Codeium-Csrf-Token when absent and surfaces 401 unauthenticated erro
   assert.deepEqual(await client.nativeRequest('RetrieveUserQuotaSummary', {}), { ok: true })
   assert.equal(seenHeaders[2], 'expected-token')
 })
+
+it('retries cold-start "not logged into Antigravity" races with bounded backoff and skips retries once authed or warm', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-native-cold-auth-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  let failCount = 2
+  let attempts = 0
+  const server = createServer((req, res) => {
+    req.resume()
+    attempts++
+    res.setHeader('Content-Type', 'application/json')
+    if (failCount > 0) {
+      failCount--
+      res.writeHead(401)
+      res.end(JSON.stringify({ code: 'unauthenticated', message: 'You are not logged into Antigravity.' }))
+      return
+    }
+    res.writeHead(200)
+    res.end(JSON.stringify({ ok: true, attempts }))
+  })
+  t.after(() => server.close())
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+  const file = join(dir, 'native.log')
+  writeFileSync(file, `random port at ${server.address().port} for HTTP\n`)
+  const client = new AgyAcpClient({ nativeColdAuthBackoffMs: [5, 10, 20], nativeColdAuthWindowMs: 5_000 })
+  client.ensureStarted = async () => {}
+  client.proc = {}
+  client.startedAt = Date.now()
+  client.nativeLogs.set(client.proc, { file })
+
+  // Cold-start race: 2 transient "not logged into Antigravity" errors then success on attempt 3.
+  const res = await client.nativeRequest('RetrieveUserQuotaSummary', {})
+  assert.deepEqual(res, { ok: true, attempts: 3 })
+  assert.equal(attempts, 3)
+
+  // Once the process has succeeded at least once, a later "not logged into Antigravity" fails immediately without retry.
+  failCount = 5
+  attempts = 0
+  await assert.rejects(
+    client.nativeRequest('RetrieveUserQuotaSummary', {}),
+    (error) => /You are not logged into Antigravity/.test(error.message) && error.coldStartAuth === undefined,
+  )
+  assert.equal(attempts, 1)
+
+  // Outside the cold-start window on a fresh process, it also fails immediately without retry.
+  client.proc = {}
+  client.startedAt = Date.now() - 10_000
+  client.nativeLogs.set(client.proc, { file })
+  attempts = 0
+  await assert.rejects(
+    client.nativeRequest('RetrieveUserQuotaSummary', {}),
+    (error) => /You are not logged into Antigravity/.test(error.message) && error.coldStartAuth === undefined,
+  )
+  assert.equal(attempts, 1)
+
+  // When retries are exhausted during cold start, the error is tagged with coldStartAuth = true.
+  client.proc = {}
+  client.startedAt = Date.now()
+  client.nativeLogs.set(client.proc, { file })
+  failCount = 10
+  attempts = 0
+  await assert.rejects(
+    client.nativeRequest('RetrieveUserQuotaSummary', {}),
+    (error) => /You are not logged into Antigravity/.test(error.message) && error.coldStartAuth === true,
+  )
+  assert.equal(attempts, 4, '1 initial attempt + 3 configured backoff retries')
+})
+
+it('cancels cold-start auth retry backoff immediately when the caller signal aborts', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-native-cold-auth-abort-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  let attempts = 0
+  const ac = new AbortController()
+  const server = createServer((req, res) => {
+    req.resume()
+    attempts++
+    res.writeHead(401, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ code: 'unauthenticated', message: 'You are not logged into Antigravity.' }))
+    setTimeout(() => ac.abort(), 10)
+  })
+  t.after(() => server.close())
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+  const file = join(dir, 'native.log')
+  writeFileSync(file, `random port at ${server.address().port} for HTTP\n`)
+  const client = new AgyAcpClient({ nativeColdAuthBackoffMs: [5_000], nativeColdAuthWindowMs: 10_000 })
+  client.ensureStarted = async () => {}
+  client.proc = {}
+  client.startedAt = Date.now()
+  client.nativeLogs.set(client.proc, { file })
+
+  const t0 = Date.now()
+  await assert.rejects(
+    client.nativeRequest('RetrieveUserQuotaSummary', {}, { signal: ac.signal }),
+    (error) => error.name === 'AbortError' || error.code === 'cancelled',
+  )
+  assert.equal(attempts, 1)
+  assert.ok(Date.now() - t0 < 1_000, 'abort must not wait for the 5s backoff timer')
+})
+
+it('never retries write RPCs and matches real Windows internal token-source errors only on read-only methods', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-native-cold-auth-scope-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  let attempts = 0
+  let status = 500
+  let body = {
+    code: 'internal',
+    message: 'internal: failed to get load code assist response: error getting token source: You are not logged into Antigravity.',
+  }
+  const server = createServer((req, res) => {
+    req.resume()
+    attempts++
+    if (attempts >= 2 && req.url.endsWith('/RetrieveUserQuotaSummary') && status === 500 && body.message.includes('token source')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, attempts }))
+      return
+    }
+    res.writeHead(status, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(body))
+  })
+  t.after(() => server.close())
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+  const file = join(dir, 'native.log')
+  writeFileSync(file, `random port at ${server.address().port} for HTTP\n`)
+
+  // Write methods (ForkConversation, RevertToCascadeStep) must NEVER retry even during cold start
+  // or when retryColdStartAuth: true is explicitly passed.
+  for (const [writeMethod, callOpts] of [
+    ['ForkConversation', undefined],
+    ['ForkConversation', { retryColdStartAuth: true }],
+    ['RevertToCascadeStep', undefined],
+  ]) {
+    const client = new AgyAcpClient({ nativeColdAuthBackoffMs: [5, 10], nativeColdAuthWindowMs: 3_000 })
+    client.ensureStarted = async () => {}
+    client.proc = {}
+    client.startedAt = Date.now()
+    client.nativeLogs.set(client.proc, { file })
+    attempts = 0
+    await assert.rejects(
+      client.nativeRequest(writeMethod, {}, callOpts),
+      (error) => /You are not logged into Antigravity/.test(error.message) && error.coldStartAuth === undefined,
+    )
+    assert.equal(attempts, 1, `${writeMethod} must not be retried`)
+  }
+
+  // Real Windows HTTP 500 internal token-source error retries on RetrieveUserQuotaSummary and recovers.
+  const quotaClient = new AgyAcpClient({ nativeColdAuthBackoffMs: [5, 10], nativeColdAuthWindowMs: 3_000 })
+  quotaClient.ensureStarted = async () => {}
+  quotaClient.proc = {}
+  quotaClient.startedAt = Date.now()
+  quotaClient.nativeLogs.set(quotaClient.proc, { file })
+  attempts = 0
+  assert.deepEqual(await quotaClient.nativeRequest('RetrieveUserQuotaSummary', {}), { ok: true, attempts: 2 })
+
+  // Unrelated HTTP 400 or unrelated internal errors must NOT retry.
+  const badClient = new AgyAcpClient({ nativeColdAuthBackoffMs: [5, 10], nativeColdAuthWindowMs: 3_000 })
+  badClient.ensureStarted = async () => {}
+  badClient.proc = {}
+  badClient.startedAt = Date.now()
+  badClient.nativeLogs.set(badClient.proc, { file })
+  status = 400
+  body = { code: 'invalid_argument', message: 'You are not logged into Antigravity.' }
+  attempts = 0
+  await assert.rejects(
+    badClient.nativeRequest('RetrieveUserQuotaSummary', {}),
+    (error) => error.coldStartAuth === undefined,
+  )
+  assert.equal(attempts, 1, 'HTTP 400 invalid_argument must not be treated as cold-start auth race')
+})
+
+it('does not send an extra request when crossing the cold-start window boundary and preserves coldStartAuth', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-native-cold-auth-window-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  let attempts = 0
+  const server = createServer((req, res) => {
+    req.resume()
+    attempts++
+    res.writeHead(500, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({
+      code: 'internal',
+      message: 'internal: failed to get load code assist response: error getting token source: You are not logged into Antigravity.',
+    }))
+  })
+  t.after(() => server.close())
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+  const file = join(dir, 'native.log')
+  writeFileSync(file, `random port at ${server.address().port} for HTTP\n`)
+  // Cold-start window expires during the first backoff sleep (remaining ~25ms < backoff 200ms).
+  const client = new AgyAcpClient({ nativeColdAuthBackoffMs: [200, 200], nativeColdAuthWindowMs: 30 })
+  client.ensureStarted = async () => {}
+  client.proc = {}
+  client.startedAt = Date.now()
+  client.nativeLogs.set(client.proc, { file })
+
+  await assert.rejects(
+    client.nativeRequest('RetrieveUserQuotaSummary', {}),
+    (error) => /You are not logged into Antigravity/.test(error.message) && error.coldStartAuth === true,
+  )
+  assert.equal(attempts, 1, 'must not issue another request after waking up past coldAuthDeadline')
+})
+
+it('wakes early on OAuth authenticated log signal and bounds genuinely signed-out default latency', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-native-cold-auth-bounds-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  let attempts = 0
+  let succeedOnAttempt = 999
+  const server = createServer((req, res) => {
+    req.resume()
+    attempts++
+    if (attempts >= succeedOnAttempt) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, attempts }))
+      return
+    }
+    res.writeHead(500, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({
+      code: 'internal',
+      message: 'internal: failed to get load code assist response: error getting token source: You are not logged into Antigravity.',
+    }))
+  })
+  t.after(() => server.close())
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+  // 1. Early wakeup when native.log records "OAuth: authenticated successfully" during a long backoff.
+  const wakeFile = join(dir, 'native-wake.log')
+  writeFileSync(wakeFile, `random port at ${server.address().port} for HTTP\n`)
+  const wakeClient = new AgyAcpClient({ nativeColdAuthBackoffMs: [2_000], nativeColdAuthWindowMs: 3_000 })
+  wakeClient.ensureStarted = async () => {}
+  wakeClient.proc = {}
+  wakeClient.startedAt = Date.now()
+  wakeClient.nativeLogs.set(wakeClient.proc, { file: wakeFile })
+  attempts = 0
+  succeedOnAttempt = 2
+  setTimeout(() => writeFileSync(wakeFile, `random port at ${server.address().port} for HTTP\nOAuth: authenticated successfully\n`), 20)
+  const wakeStart = Date.now()
+  const wakeRes = await wakeClient.nativeRequest('RetrieveUserQuotaSummary', {})
+  assert.deepEqual(wakeRes, { ok: true, attempts: 2 })
+  assert.ok(Date.now() - wakeStart < 500, 'should wake early on OAuth log signal instead of waiting 2s')
+
+  // 2. Genuinely signed-out session with default settings caps attempts (<=4) and total delay (~250ms).
+  const outFile = join(dir, 'native-out.log')
+  writeFileSync(outFile, `random port at ${server.address().port} for HTTP\n`)
+  const outClient = new AgyAcpClient()
+  outClient.ensureStarted = async () => {}
+  outClient.proc = {}
+  outClient.startedAt = Date.now()
+  outClient.nativeLogs.set(outClient.proc, { file: outFile })
+  attempts = 0
+  succeedOnAttempt = 999
+  const outStart = Date.now()
+  await assert.rejects(
+    outClient.nativeRequest('RetrieveUserQuotaSummary', {}),
+    (error) => /You are not logged into Antigravity/.test(error.message) && error.coldStartAuth === true,
+  )
+  const elapsed = Date.now() - outStart
+  assert.equal(attempts, 4, 'default cold-start retry sends at most 1 initial + 3 retries')
+  assert.ok(elapsed < 1_000, `genuinely signed-out cold start should fail fast, took ${elapsed}ms`)
+})

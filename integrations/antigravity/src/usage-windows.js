@@ -5,6 +5,8 @@ export function createUsageWindows({
   rt, options, log, keyMode, account, defaultSharedAcp, liveWorker, withAcp, signal,
 }) {
   const ttl = options.usageWindowsTtlMs ?? 15 * 60_000;
+  const authRaceRetryMs = options.usageAuthRaceRetryMs ?? Math.min(ttl, 30_000);
+  const authRaceMaxShortRetries = options.usageAuthRaceMaxShortRetries ?? 2;
   const statusTtl = options.usageStatusTtlMs ?? 6 * 60 * 60_000;
   const cliRetryMs = options.usageCliRetryMs ?? 86_400_000;
   let cache = {}, cliRetryAt = 0, noted = false;
@@ -43,6 +45,7 @@ export function createUsageWindows({
       state.sample = sample;
       state.error = undefined;
       state.retryAt = 0;
+      state.coldAuthFailures = 0;
       return signIn;
     };
 
@@ -56,11 +59,11 @@ export function createUsageWindows({
         const valid = () => current() && target.proc && !target.recycling && target.credential === credential &&
           credential?.current && credential.sequence === target.sequence;
         if (!valid()) return;
-        const quota = await target.nativeRequest("RetrieveUserQuotaSummary", { request: { forceRefresh: force } });
+        const quota = await target.nativeRequest("RetrieveUserQuotaSummary", { request: { forceRefresh: force } }, { signal });
         if (!valid()) return;
         let status;
         try {
-          status = await target.nativeRequest("GetUserStatus", { metadata: {} });
+          status = await target.nativeRequest("GetUserStatus", { metadata: {} }, { signal });
           state.statusError = undefined;
         } catch (error) {
           if (!valid()) return;
@@ -96,7 +99,14 @@ export function createUsageWindows({
     if (!target && !allowCli) return;
     state.flight = read().catch(error => {
       if (!current() || error?.signInReplaced || target?.closed) return;
-      state.retryAt = Date.now() + ttl;
+      if (error?.coldStartAuth) {
+        const failures = (state.coldAuthFailures ?? 0) + 1;
+        state.coldAuthFailures = failures;
+        state.retryAt = Date.now() + (failures <= authRaceMaxShortRetries ? authRaceRetryMs : ttl);
+      } else {
+        state.coldAuthFailures = 0;
+        state.retryAt = Date.now() + ttl;
+      }
       if (state.error !== error.message) log(`agy usage windows: ${error.message}`);
       state.error = error.message;
     }).finally(() => { state.flight = undefined; });

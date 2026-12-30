@@ -40,7 +40,22 @@ DEFAULT_MCP_COLD_STALE_REPLACE_LIMIT=2,DEFAULT_MCP_COLD_STALE_COOLDOWN_MS=10*60e
 // already bounded itself by its retry count; this keeps the combined request comfortably under the node RPC
 // budget. The per-request retry flag is the hard loop bound; this is the time bound.
 DEFAULT_MCP_COLD_REQUEST_RETRY_BUDGET_MS=8e3,
-INBOX_ATTESTED_METHODS=new Set(["session/resume","session/load","session/prompt","session/set_model","session/set_mode","session/set_config_option"]),abortError=signal=>signal?.reason instanceof Error?signal.reason:new RpcError("request cancelled","cancelled",{delivered:"none"}),awaitSignal=(promise,signal)=>{if(!signal)return promise;if(signal.aborted)return Promise.reject(abortError(signal));let onAbort;const aborted=new Promise((_,reject)=>{onAbort=()=>reject(abortError(signal));signal.addEventListener("abort",onAbort,{once:!0})});return Promise.race([promise,aborted]).finally(()=>signal.removeEventListener("abort",onAbort))},formatKillReason=reason=>{const raw=reason instanceof Error?reason.message:typeof reason=="string"?reason:"",clean=raw.replace(/[\r\n]+/g," ").trim();return clean?clean.length>120?`${clean.slice(0,117)}...`:clean:"unknown"};
+// On a cold-started agy acp (notably on Windows with Windows Credential Manager), the language server logs
+// "random port at N for HTTP" and starts listening a few milliseconds before async keyringAuth completes.
+// Bounded short-backoff retries on explicit read-only quota/status calls cover that startup race without
+// replaying write RPCs or stalling genuinely signed-out sessions.
+NATIVE_COLD_AUTH_METHODS=new Set(["RetrieveUserQuotaSummary","GetUserStatus"]),
+NATIVE_COLD_AUTH_CODES=new Set(["unauthenticated","internal","failed_precondition"]),
+NATIVE_COLD_AUTH_STATUSES=new Set([401,403,500]),
+NATIVE_COLD_AUTH_DIRECT_RE=/^you are not logged into antigravity\.?$/i,
+NATIVE_COLD_AUTH_WRAPPED_RE=/(?:error getting token source|load code assist response)[^\n]*\byou are not logged into antigravity\b/i,
+NATIVE_COLD_AUTH_TEXT_RE=/\byou are not logged into antigravity\b/i,
+NATIVE_AUTH_READY_RE=/(?:OAuth:\s*authenticated successfully|ChainedAuth:\s*authenticated)/i,
+DEFAULT_NATIVE_COLD_AUTH_WINDOW_MS=3e3,
+DEFAULT_NATIVE_COLD_AUTH_BACKOFF_MS=[25,75,150],
+NATIVE_COLD_AUTH_LOG_POLL_MS=10,
+isNativeColdAuthError=error=>{const msg=String(error?.message||"").trim();if(!msg)return false;const code=typeof error?.code==="string"?error.code.toLowerCase():"";if(code&&!NATIVE_COLD_AUTH_CODES.has(code))return false;const status=error?.httpStatus;if(typeof status==="number"&&!NATIVE_COLD_AUTH_STATUSES.has(status))return false;return NATIVE_COLD_AUTH_DIRECT_RE.test(msg)||NATIVE_COLD_AUTH_WRAPPED_RE.test(msg)||code==="unauthenticated"&&NATIVE_COLD_AUTH_TEXT_RE.test(msg)},
+INBOX_ATTESTED_METHODS=new Set(["session/resume","session/load","session/prompt","session/set_model","session/set_mode","session/set_config_option"]),abortError=signal=>signal?.reason instanceof Error?signal.reason:new RpcError("request cancelled","cancelled",{delivered:"none"}),awaitSignal=(promise,signal)=>{if(!signal)return promise;if(signal.aborted)return Promise.reject(abortError(signal));let onAbort;const aborted=new Promise((_,reject)=>{onAbort=()=>reject(abortError(signal));signal.addEventListener("abort",onAbort,{once:!0})});return Promise.race([promise,aborted]).finally(()=>signal.removeEventListener("abort",onAbort))},waitColdAuthDelay=(ms,signal,stopSignal,isAuthReady)=>{if(signal?.aborted)return Promise.reject(abortError(signal));if(stopSignal?.aborted)return Promise.reject(stopSignal.reason instanceof Error?stopSignal.reason:stoppedError());if(isAuthReady?.())return Promise.resolve(true);if(ms<=0)return Promise.resolve(false);return new Promise((resolve,reject)=>{let timer,poller,onAbort,onStop;const done=(fn,arg)=>{clearTimeout(timer);clearInterval(poller);if(onAbort)signal?.removeEventListener("abort",onAbort);if(onStop)stopSignal?.removeEventListener("abort",onStop);fn(arg)};if(signal){onAbort=()=>done(reject,abortError(signal));signal.addEventListener("abort",onAbort,{once:!0})}if(stopSignal){onStop=()=>done(reject,stopSignal.reason instanceof Error?stopSignal.reason:stoppedError());stopSignal.addEventListener("abort",onStop,{once:!0})}if(isAuthReady&&ms>NATIVE_COLD_AUTH_LOG_POLL_MS){poller=setInterval(()=>{if(isAuthReady())done(resolve,true)},NATIVE_COLD_AUTH_LOG_POLL_MS)}timer=setTimeout(()=>done(resolve,Boolean(isAuthReady?.())),ms)})},formatKillReason=reason=>{const raw=reason instanceof Error?reason.message:typeof reason=="string"?reason:"",clean=raw.replace(/[\r\n]+/g," ").trim();return clean?clean.length>120?`${clean.slice(0,117)}...`:clean:"unknown"};
 // The runtime can discard a whole AgyAcpClient when it retires an assistant-bound or non-default pool worker
 // (retireAssistantAcp / retireShared), so a budget kept only on the client would reset and the replacement bound
 // would not hold for those workers. Keep the generation/cooldown ledger in this module, keyed by the stable worker
@@ -74,7 +89,7 @@ function parseStuckLogLineMs(line, minMs, now) {
   const parsed = Date.parse(m[1].replace(/\//g, "-"));
   return Number.isFinite(parsed) && parsed <= now && !(minMs > 0 && parsed < minMs) ? parsed : now;
 }
-class AgyAcpClient extends EventEmitter{constructor(options={}){super(),this.verifyPersonaMcp=options.verifyPersonaMcp===true,this.beforeStart=options.beforeStart,this.onStartError=options.onStartError,this.startAbort=new AbortController,this.startFlight=null,this.startFlightState=null,this.startFlights=new Set,this.bin=options.bin||"agy",/[/\\]/.test(this.bin)&&!isAbsolute(this.bin)&&(this.bin=process.cwd()+sep+this.bin),this.proxy=options.proxy,this.sandbox=options.sandbox,this.env={...options.env||{}},this.unsetEnv=Array.isArray(options.unsetEnv)?[...options.unsetEnv]:[],this.authMethod=options.authMethod||"",this.channelSpec=options.channelSpec,this.authRecovery=options.authRecovery||new NativeOAuthRecovery,this.authMethods=[],this.promptAttempts=new Set,this.args=options.args||["acp"],this.log=options.log||(()=>{}),this.onPermissionRequest=options.onPermissionRequest||null,this.onElicitationRequest=options.onElicitationRequest||null,this.inbox=options.inbox===!0,this.guest=options.guest===!0,this.attestedProc=null,this.attestedPid=0,this.proc=null,this.startedAt=0,this.ready=!1,this.readyPromise=null,this.nextId=1,this.pending=new Map,this.late=new Map,this.permissionRequests=0,this.loadedSessions=new Map,this.opSeq=0,this.sessionInFlight=new Map,this.newSessionInFlight=0,this.sessionEvictedAt=new Map,this.availableModels=null,this.agentVersion="",this.supportsAdditionalDirectories=!1,this.closed=!1,this.closeError=null,this.initTimeoutMs=options.initTimeoutMs??6e4,this.mcpPreloadRetryLimitExplicit=nonNegInt(options.mcpPreloadRetryLimit),this.mcpPreloadRetryLimit=this.mcpPreloadRetryLimitExplicit?options.mcpPreloadRetryLimit:DEFAULT_MCP_PRELOAD_RETRY_LIMIT,this.mcpPreloadRecoveryBudgetMs=finiteFloor(options.mcpPreloadRecoveryBudgetMs,DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS),this.mcpReceiptWaitMs=finiteFloor(options.mcpReceiptWaitMs,DEFAULT_MCP_RECEIPT_WAIT_MS),this.mcpReceiptPollMs=finiteFloor(options.mcpReceiptPollMs,DEFAULT_MCP_RECEIPT_POLL_MS,true),this.mcpDiscoveryBackoffMs=backoffList(options.mcpDiscoveryBackoffMs,DEFAULT_MCP_DISCOVERY_BACKOFF_MS),this.mcpPreloadTimeoutBackoffMs=backoffList(options.mcpPreloadTimeoutBackoffMs,DEFAULT_MCP_PRELOAD_TIMEOUT_BACKOFF_MS),this.mcpColdStaleReplaceLimit=nonNegInt(options.mcpColdStaleReplaceLimit)?options.mcpColdStaleReplaceLimit:DEFAULT_MCP_COLD_STALE_REPLACE_LIMIT,this.mcpColdStaleCooldownMs=finiteFloor(options.mcpColdStaleCooldownMs,DEFAULT_MCP_COLD_STALE_COOLDOWN_MS),this.mcpColdMarkedGenerations=0,this.mcpColdMarkedChild=null,this.mcpColdCooldownUntil=0,this.mcpStale=null,this.mcpStaleCause=null,this.mcpColdBudgetKey=options.mcpColdBudgetKey??null,this.mcpColdRequestRetryBudgetMs=finiteFloor(options.mcpColdRequestRetryBudgetMs,DEFAULT_MCP_COLD_REQUEST_RETRY_BUDGET_MS),
+class AgyAcpClient extends EventEmitter{constructor(options={}){super(),this.verifyPersonaMcp=options.verifyPersonaMcp===true,this.beforeStart=options.beforeStart,this.onStartError=options.onStartError,this.startAbort=new AbortController,this.startFlight=null,this.startFlightState=null,this.startFlights=new Set,this.bin=options.bin||"agy",/[/\\]/.test(this.bin)&&!isAbsolute(this.bin)&&(this.bin=process.cwd()+sep+this.bin),this.proxy=options.proxy,this.sandbox=options.sandbox,this.env={...options.env||{}},this.unsetEnv=Array.isArray(options.unsetEnv)?[...options.unsetEnv]:[],this.authMethod=options.authMethod||"",this.channelSpec=options.channelSpec,this.authRecovery=options.authRecovery||new NativeOAuthRecovery,this.authMethods=[],this.promptAttempts=new Set,this.args=options.args||["acp"],this.log=options.log||(()=>{}),this.onPermissionRequest=options.onPermissionRequest||null,this.onElicitationRequest=options.onElicitationRequest||null,this.inbox=options.inbox===!0,this.guest=options.guest===!0,this.attestedProc=null,this.attestedPid=0,this.proc=null,this.startedAt=0,this.ready=!1,this.readyPromise=null,this.nextId=1,this.pending=new Map,this.late=new Map,this.permissionRequests=0,this.loadedSessions=new Map,this.opSeq=0,this.sessionInFlight=new Map,this.newSessionInFlight=0,this.sessionEvictedAt=new Map,this.availableModels=null,this.agentVersion="",this.supportsAdditionalDirectories=!1,this.closed=!1,this.closeError=null,this.initTimeoutMs=options.initTimeoutMs??6e4,this.mcpPreloadRetryLimitExplicit=nonNegInt(options.mcpPreloadRetryLimit),this.mcpPreloadRetryLimit=this.mcpPreloadRetryLimitExplicit?options.mcpPreloadRetryLimit:DEFAULT_MCP_PRELOAD_RETRY_LIMIT,this.mcpPreloadRecoveryBudgetMs=finiteFloor(options.mcpPreloadRecoveryBudgetMs,DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS),this.mcpReceiptWaitMs=finiteFloor(options.mcpReceiptWaitMs,DEFAULT_MCP_RECEIPT_WAIT_MS),this.mcpReceiptPollMs=finiteFloor(options.mcpReceiptPollMs,DEFAULT_MCP_RECEIPT_POLL_MS,true),this.mcpDiscoveryBackoffMs=backoffList(options.mcpDiscoveryBackoffMs,DEFAULT_MCP_DISCOVERY_BACKOFF_MS),this.mcpPreloadTimeoutBackoffMs=backoffList(options.mcpPreloadTimeoutBackoffMs,DEFAULT_MCP_PRELOAD_TIMEOUT_BACKOFF_MS),this.mcpColdStaleReplaceLimit=nonNegInt(options.mcpColdStaleReplaceLimit)?options.mcpColdStaleReplaceLimit:DEFAULT_MCP_COLD_STALE_REPLACE_LIMIT,this.mcpColdStaleCooldownMs=finiteFloor(options.mcpColdStaleCooldownMs,DEFAULT_MCP_COLD_STALE_COOLDOWN_MS),this.mcpColdMarkedGenerations=0,this.mcpColdMarkedChild=null,this.mcpColdCooldownUntil=0,this.mcpStale=null,this.mcpStaleCause=null,this.mcpColdBudgetKey=options.mcpColdBudgetKey??null,this.mcpColdRequestRetryBudgetMs=finiteFloor(options.mcpColdRequestRetryBudgetMs,DEFAULT_MCP_COLD_REQUEST_RETRY_BUDGET_MS),this.nativeColdAuthWindowMs=finiteFloor(options.nativeColdAuthWindowMs,DEFAULT_NATIVE_COLD_AUTH_WINDOW_MS),this.nativeColdAuthBackoffMs=Array.isArray(options.nativeColdAuthBackoffMs)?options.nativeColdAuthBackoffMs.map(entry=>finiteFloor(entry,0)):DEFAULT_NATIVE_COLD_AUTH_BACKOFF_MS,
 
 // Runtime-owned guard that synchronously replaces this flagged worker before a new session load reuses it. The runtime
 // supplies the authoritative busy/protected/pool checks; returning false means the worker must stay (live turn or
@@ -443,12 +458,80 @@ _restoreLaunchDir(paths, child) {
   return true;
 }
 nativeLog(child=this.proc){const file=this.nativeLogs.get(child)?.file;try{return file?readFileSync(file,"utf8"):""}catch{return""}}startNative(child=this.proc,opts){const state=this.nativeLogs.get(child);if(!(!state||this.nativePort(child)))return state.ready??=this.call("session/list",{},2e4,opts).catch(error=>{throw delete state.ready,error})}nativePort(child=this.proc){const state=this.nativeLogs.get(child);if(!state?.port&&state?.file){const port=nativePortOf(this.nativeLog(child));port&&(state.port=port)}return state?.port}async nativeRequest(method,params,opts){
+  const signal = opts?.signal ?? null;
+  if (signal?.aborted) throw abortError(signal);
   if (this.inbox || this.guest) this._assertInboxAttested();
   if (opts?.expectedProc) {
     if (this.proc !== opts.expectedProc || this.closed || !this.ready) throw abortError();
-  } else await this.ensureStarted();
+  } else await this.ensureStarted(0, opts);
+  if (signal?.aborted) throw abortError(signal);
   if (this.inbox || this.guest) this._assertInboxAttested();
-  const child=this.proc,state=this.nativeLogs.get(child),portOf=()=>this.nativePort(child);if(!portOf()){if(!state)throw new Error("Antigravity did not expose its native conversation service");await this.startNative(child,opts)}if(child!==this.proc)throw new Error("Antigravity process changed during the conversation operation");const port=portOf();if(!port||port>65535)throw new Error("Antigravity did not expose its native conversation service");const body=JSON.stringify(params);return new Promise((resolve,reject)=>{const req=request({hostname:"127.0.0.1",port,path:`/exa.language_server_pb.LanguageServerService/${method}`,method:"POST",headers:{"Content-Type":"application/json","Connect-Protocol-Version":"1","Content-Length":Buffer.byteLength(body),...state?.csrfToken?{"X-Codeium-Csrf-Token":state.csrfToken}:{}}},res=>{const chunks=[];res.on("data",chunk=>chunks.push(chunk)),res.on("error",reject),res.on("end",()=>{if(child!==this.proc)return reject(new Error("Antigravity process changed during the conversation operation"));let value;try{value=JSON.parse(Buffer.concat(chunks).toString("utf8"))}catch(error){return reject(res.statusCode===404?nativeMethodMissing(this.agentVersion,method,404):res.statusCode===200?error:new Error(`Antigravity conversation service returned ${res.statusCode}`))}const obj=value&&typeof value=="object"&&!Array.isArray(value)?value:null;if(res.statusCode!==200)return reject(obj?.code==="unimplemented"?nativeMethodMissing(this.agentVersion,method,res.statusCode):Object.assign(new Error(obj?.message||`Antigravity conversation service returned ${res.statusCode}`),{code:obj?.code}));if(!obj)return reject(new Error("Antigravity conversation service returned a non-object JSON payload"));resolve(obj)})});req.setTimeout(15e3,()=>req.destroy(new Error("Antigravity conversation operation timed out"))),req.on("error",reject),req.end(body)})}_nativeLogOffset(child = this.proc) {
+  const child=this.proc,state=this.nativeLogs.get(child),portOf=()=>this.nativePort(child);
+  if(!portOf()){if(!state)throw new Error("Antigravity did not expose its native conversation service");await this.startNative(child,opts)}
+  if (signal?.aborted) throw abortError(signal);
+  if(child!==this.proc)throw new Error("Antigravity process changed during the conversation operation");
+  const port=portOf();
+  if(!port||port>65535)throw new Error("Antigravity did not expose its native conversation service");
+  const body=JSON.stringify(params);
+  const sendOnce=()=>new Promise((resolve,reject)=>{
+    let settled=false,onAbort;
+    const finish=(fn,arg)=>{if(settled)return;settled=true;if(onAbort)signal?.removeEventListener("abort",onAbort);fn(arg)};
+    const req=request({hostname:"127.0.0.1",port,path:`/exa.language_server_pb.LanguageServerService/${method}`,method:"POST",headers:{"Content-Type":"application/json","Connect-Protocol-Version":"1","Content-Length":Buffer.byteLength(body),...state?.csrfToken?{"X-Codeium-Csrf-Token":state.csrfToken}:{}}},res=>{
+      const chunks=[];
+      res.on("data",chunk=>chunks.push(chunk));
+      res.on("error",err=>finish(reject,err));
+      res.on("end",()=>{
+        if(child!==this.proc)return finish(reject,new Error("Antigravity process changed during the conversation operation"));
+        let value;
+        try{value=JSON.parse(Buffer.concat(chunks).toString("utf8"))}catch(error){return finish(reject,res.statusCode===404?nativeMethodMissing(this.agentVersion,method,404):res.statusCode===200?error:new Error(`Antigravity conversation service returned ${res.statusCode}`))}
+        const obj=value&&typeof value=="object"&&!Array.isArray(value)?value:null;
+        if(res.statusCode!==200)return finish(reject,obj?.code==="unimplemented"?nativeMethodMissing(this.agentVersion,method,res.statusCode):Object.assign(new Error(obj?.message||`Antigravity conversation service returned ${res.statusCode}`),{code:obj?.code,httpStatus:res.statusCode}));
+        if(!obj)return finish(reject,new Error("Antigravity conversation service returned a non-object JSON payload"));
+        if(state)state.nativeAuthed=true;
+        finish(resolve,obj);
+      });
+    });
+    if(signal){
+      onAbort=()=>{const err=abortError(signal);req.destroy(err);finish(reject,err)};
+      if(signal.aborted){onAbort();return}
+      signal.addEventListener("abort",onAbort,{once:true});
+    }
+    req.setTimeout(15e3,()=>req.destroy(new Error("Antigravity conversation operation timed out")));
+    req.on("error",err=>finish(reject,err));
+    req.end(body);
+  });
+  const allowColdAuth=opts?.retryColdStartAuth!==false&&NATIVE_COLD_AUTH_METHODS.has(method);
+  const coldAuthDeadline=this.startedAt>0&&this.nativeColdAuthWindowMs>0?this.startedAt+this.nativeColdAuthWindowMs:0;
+  const authReady=()=>NATIVE_AUTH_READY_RE.test(this.nativeLog(child));
+  let enteredColdAuth=false,authReadyWoke=false;
+  for(let attempt=0;;attempt++){
+    try{
+      return await sendOnce();
+    }catch(error){
+      if(!isNativeColdAuthError(error))throw error;
+      if(!enteredColdAuth){
+        const eligible=allowColdAuth&&!state?.nativeAuthed&&!this.closed&&child===this.proc&&(!opts?.expectedProc||this.ready)&&coldAuthDeadline>0&&Date.now()<coldAuthDeadline;
+        if(!eligible)throw error;
+        enteredColdAuth=true;
+      }
+      const remaining=coldAuthDeadline-Date.now();
+      if(attempt>=this.nativeColdAuthBackoffMs.length||remaining<=0||this.closed||child!==this.proc||(opts?.expectedProc&&!this.ready)){
+        error.coldStartAuth=true;
+        throw error;
+      }
+      const wokeEarly=await waitColdAuthDelay(Math.min(this.nativeColdAuthBackoffMs[attempt],remaining),signal,this.startAbort.signal,authReadyWoke?null:authReady);
+      if(wokeEarly)authReadyWoke=true;
+      if(this.closed)throw this.closeError||stoppedError();
+      if(child!==this.proc)throw new Error("Antigravity process changed during the conversation operation");
+      if(opts?.expectedProc&&!this.ready)throw abortError();
+      if(Date.now()>=coldAuthDeadline){
+        error.coldStartAuth=true;
+        throw error;
+      }
+      if(this.inbox||this.guest)this._assertInboxAttested();
+    }
+  }
+}_nativeLogOffset(child = this.proc) {
   const file = this.nativeLogs.get(child)?.file;
   if (!file) return -1;
   try {
