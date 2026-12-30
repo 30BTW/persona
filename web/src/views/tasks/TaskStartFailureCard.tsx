@@ -1,8 +1,8 @@
 // The task page's failed-start notice (#24265), for everyone whose task did not start: why in plain words, by its code
 // first, as the to-do surfaces say it (lib/start-retry startFailureCodeLine, then lib/start-failure startFailurePlain),
 // what helps when a plain Retry cannot, "Use … instead" when the hub suggests another launcher of that computer
-// (#10365), Retry only where the hub says it can help, and the facts with the hub's own words under Details › Original.
-// Drawn as the shared ErrorNotice: a neutral card with the red mark only, never a red fill or ring
+// (#10365), Retry only where the hub says it can help, and the facts with the hub's own words directly under Details
+// (#50766). Drawn as the shared ErrorNotice: a neutral card with the red mark only, never a red fill or ring
 // (docs/design/DESIGN_SYSTEM.md "Error notices", 3.10.1, "Failed-start remedies"). An older hub sends no start_failure:
 // its notice says what the text says and keeps Retry, as before.
 import type { TaskStartFailure } from "../../features/tasks";
@@ -11,7 +11,6 @@ import { startFailurePlain } from "../../lib/start-failure";
 import { retryLauncher, startFailureCodeLine, startFailureHelp } from "../../lib/start-retry";
 import { useStore } from "../../lib/store";
 import { Button } from "../../ui/atoms";
-import { Disclosure } from "../../ui/Disclosure";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 
 export function TaskStartFailureCard({
@@ -61,9 +60,10 @@ export function TaskStartFailureCard({
         </div>
       ))}
       {original && (
-        <Disclosure kind="raw" className="mt-0.5" testId="task-start-error-original">
+        <div className="mt-0.5 flex flex-col gap-1" data-testid="task-start-error-original">
+          <span className="text-label leading-5 text-ink-3">{t("ui-disclosure.raw")}</span>
           <ErrorDetailsText text={original} />
-        </Disclosure>
+        </div>
       )}
     </div>
   ) : original ? (

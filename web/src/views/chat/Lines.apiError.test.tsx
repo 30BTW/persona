@@ -170,7 +170,6 @@ describe("a request the model service refused with its bare 400 (upstream_invali
     const details = host.querySelector("[data-error-details]")!;
     expect(details.textContent).not.toContain("请求 ID");
     expect(details.querySelector('[aria-label="复制请求 ID"]')).toBeNull();
-    act(() => [...details.querySelectorAll("button")].find((b) => b.textContent === "原文")!.click());
     expect(details.querySelector("pre")!.textContent).toBe(error);
     act(() => root.unmount());
     host.remove();
@@ -228,7 +227,7 @@ describe("a model error is cindy's error notice (#5157)", () => {
     expect(html).not.toContain("1ebd0000:7e470000");
   });
 
-  it("holds the ids, the status code, how many times and the original under Details", () => {
+  it("holds the ids, the status code, how many times and the original directly under Details in one click", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -243,13 +242,30 @@ describe("a model error is cindy's error notice (#5157)", () => {
     expect(details.textContent).toContain("1ebd0000:7e470000");
     expect(details.textContent).toContain("502");
     expect(details.textContent).toContain("连续 3 次");
-    // the raw text is the second fold, Original, closed until asked for (DESIGN_SYSTEM.md 3.10.1)
-    expect(details.querySelector("pre")).toBeNull();
-    const original = [...details.querySelectorAll("button")].find((b) => b.textContent === "原文")!;
-    expect(original.getAttribute("aria-expanded")).toBe("false");
-    act(() => original.click());
+    // One click on Details shows the raw text directly without a nested Original toggle (#50766).
+    expect([...details.querySelectorAll("button")].some((b) => b.textContent === "原文")).toBe(false);
     expect(details.querySelector("pre")!.textContent).toBe(gpu);
     // the original's well copies it (one Copy, in its corner)
+    expect(details.querySelectorAll("[data-copy-original]")).toHaveLength(1);
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("renders the Volcengine Ark embedded-429 RPM limit as rate-limited and opens status + request ID + raw text in one click", () => {
+    const ark =
+      "API Error: Request rejected (429) · The Requests Per Minute (RPM) limit of the associated endpoint for your account has been exceeded. Request id: 021798657328029b538a17431386f9d946dfdd644798a02e63b33";
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(<ErrorBanner line={line(ark)} onRetry={() => {}} onDismiss={() => {}} />));
+    expect(host.textContent).toContain("请求过于频繁，已触发限流");
+    expect(host.textContent).not.toContain("模型请求失败");
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent === "重试")).toBe(true);
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "详情")!.click());
+    const details = host.querySelector("[data-error-details]")!;
+    expect(details.textContent).toContain("021798657328029b538a17431386f9d946dfdd644798a02e63b33");
+    expect(details.textContent).toContain("429");
+    expect(details.querySelector("pre")!.textContent).toBe(ark);
     expect(details.querySelectorAll("[data-copy-original]")).toHaveLength(1);
     act(() => root.unmount());
     host.remove();
@@ -415,10 +431,10 @@ describe("image-limit turn failures (#13045)", () => {
         expect(compactBtn?.textContent).toBe("压缩并重发");
         act(() => compactBtn!.click());
         expect(onCompactAndResend).toHaveBeenCalledTimes(1);
-        // Raw error text is kept under Details › Original.
+        // Raw error text is kept directly under Details in one click.
         act(() => buttons.find((b) => b.textContent === "详情")!.click());
-        act(() => [...host.querySelectorAll<HTMLButtonElement>("[data-error-details] button")].find((b) => b.textContent === "原文")!.click());
         expect(host.querySelector("[data-error-details] pre")!.textContent).toBe(raw);
+        expect(host.querySelectorAll("[data-error-details] [data-copy-original]")).toHaveLength(1);
         act(() => root.unmount());
         host.remove();
       }
@@ -482,10 +498,10 @@ describe("context-too-long turn failures (#24951)", () => {
         expect(compactBtn?.textContent).toBe("压缩并重发");
         act(() => compactBtn!.click());
         expect(onCompactAndResend).toHaveBeenCalledTimes(1);
-        // Raw error text is kept under Details › Original.
+        // Raw error text is kept directly under Details in one click.
         act(() => buttons.find((b) => b.textContent === "详情")!.click());
-        act(() => [...host.querySelectorAll<HTMLButtonElement>("[data-error-details] button")].find((b) => b.textContent === "原文")!.click());
         expect(host.querySelector("[data-error-details] pre")!.textContent).toBe(raw);
+        expect(host.querySelectorAll("[data-error-details] [data-copy-original]")).toHaveLength(1);
         act(() => root.unmount());
         host.remove();
       }

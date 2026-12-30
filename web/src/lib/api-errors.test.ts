@@ -479,3 +479,102 @@ describe("a safeguards refusal", () => {
     expect(generic400.reason).toBe(t("lib-api-errors.bad_request"));
   });
 });
+
+describe("embedded HTTP status extraction and provider error classification (#50766)", () => {
+  it("parses the real Volcengine Ark RPM rate-limit error with embedded (429), request ID, and folds with leading-429 retries", () => {
+    const ark =
+      "API Error: Request rejected (429) · The Requests Per Minute (RPM) limit of the associated endpoint for your account has been exceeded. Request id: 021798657328029b538a17431386f9d946dfdd644798a02e63b33";
+    const info = parseAPIError(ark)!;
+    expect(info).not.toBeNull();
+    expect(info.status).toBe(429);
+    expect(info.reason).toBe(t("lib-api-errors.rate_limited"));
+    expect(info.transient).toBe(true);
+    expect(retryable(info)).toBe(true);
+    expect(info.requestId).toBe("021798657328029b538a17431386f9d946dfdd644798a02e63b33");
+    // Same status + reason as a leading-429 retry error so adjacent retries fold cleanly.
+    const prior = parseAPIError('API Error: 429 {"error":{"code":"RateLimitExceeded"}}')!;
+    expect(info.status).toBe(prior.status);
+    expect(info.reason).toBe(prior.reason);
+  });
+
+  it.each([
+    ["API Error: Request rejected (429) · slow down", 429, "lib-api-errors.rate_limited", true],
+    ["API Error: RESOURCE_EXHAUSTED (code 429): Quota exceeded", 429, "lib-api-errors.rate_limited", true],
+    ["API Error: transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.", 400, "lib-api-errors.bad_request", false],
+    ["API Error: upstream returned HTTP 502 Bad Gateway", 502, "lib-api-errors.unavailable", true],
+    ["API Error: HTTP/1.1 502 Bad Gateway", 502, "lib-api-errors.unavailable", true],
+    ["API Error: Request failed with status code 503", 503, "lib-api-errors.unavailable", true],
+    ["API Error: upstream (code: 429, retryable)", 429, "lib-api-errors.rate_limited", true],
+    ["API Error: upstream status: 503 Service Unavailable", 503, "lib-api-errors.unavailable", true],
+    ["API Error: gateway status=429 retry later", 429, "lib-api-errors.rate_limited", true],
+    ["API Error: error 500 internal failure", 500, "lib-api-errors.unavailable", true],
+    ['API Error: {"code":429,"message":"TooManyRequests"}', 429, "lib-api-errors.rate_limited", true],
+    ['API Error: {"status":"503","message":"temporarily unavailable"}', 503, "lib-api-errors.unavailable", true],
+    ["API Error: upstream failed with (529)", 529, "lib-api-errors.overloaded", true],
+    ["API Error: HTTP 408 Request Timeout", 408, "lib-api-errors.timeout", true],
+    ["API Error: HTTP 504 Gateway Timeout", 504, "lib-api-errors.timeout", true],
+    ["API Error: stream_id=403; HTTP 429 Too Many Requests", 429, "lib-api-errors.rate_limited", true],
+  ] as const)("extracts embedded status and classifies %j", (raw, expectedStatus, key, expectedTransient) => {
+    const info = parseAPIError(raw)!;
+    expect(info).not.toBeNull();
+    expect(info.status).toBe(expectedStatus);
+    expect(info.reason).toBe(t(key));
+    expect(info.transient).toBe(expectedTransient);
+  });
+
+  it.each([
+    "API Error: dial tcp 127.0.0.1:429 failed",
+    "API Error: runner.go:503 panicked",
+    "API Error: failed at 12:04:05.529 in /tmp/job-429/log",
+    "API Error: stream_id=403 reset by peer",
+    "API Error: stream ID 429; INTERNAL_ERROR",
+    'API Error: {"stream_id":403,"message":"cancelled"}',
+    "API Error: image exceeds (400 pixels) or 2000 pixels",
+    "API Error: payload 500 bytes exceeded",
+    "API Error: processed 500 tokens before stop",
+    "API Error: Request id: 429001234567890",
+    "API Error: limit 1000000 reached (500 ms)",
+  ])("does not fabricate a status code from ports, timestamps, paths, stream IDs, counts, or request IDs: %j", (raw) => {
+    const info = parseAPIError(raw)!;
+    expect(info).not.toBeNull();
+    expect(info.status).toBeUndefined();
+  });
+
+  it.each([
+    ["API Error: The Requests Per Minute (RPM) limit has been exceeded", "lib-api-errors.rate_limited", true],
+    ["API Error: The Tokens Per Minute (TPM) limit for your account has been exceeded", "lib-api-errors.rate_limited", true],
+    ["API Error: TooManyRequests from upstream", "lib-api-errors.rate_limited", true],
+    ["API Error: Too many requests, please slow down", "lib-api-errors.rate_limited", true],
+    ["API Error: RateLimitExceeded for endpoint", "lib-api-errors.rate_limited", true],
+    ["API Error: QPS limit reached for model", "lib-api-errors.rate_limited", true],
+    ["API Error: Request throttled by gateway", "lib-api-errors.rate_limited", true],
+    ["API Error: insufficient_quota on upstream account", "lib-api-errors.rate_limited", true],
+    ["API Error: quota_exhausted for this key", "lib-api-errors.rate_limited", true],
+    ["API Error: service is currently at capacity", "lib-api-errors.overloaded", true],
+    ["API Error: No capacity available for model", "lib-api-errors.overloaded", true],
+    ["API Error: capacity is temporarily unavailable", "lib-api-errors.overloaded", true],
+    ["API Error: context deadline exceeded", "lib-api-errors.timeout", true],
+    ["API Error: fetch failed (ECONNREFUSED)", "lib-api-errors.no_connection", true],
+    ["API Error: socket hang up", "lib-api-errors.no_connection", true],
+    ["API Error: read ECONNRESET", "lib-api-errors.no_connection", true],
+    ["API Error: Bad Gateway from edge proxy", "lib-api-errors.unavailable", true],
+    ["API Error: Service Unavailable right now", "lib-api-errors.unavailable", true],
+    ["API Error: Unauthorized access to endpoint", "lib-api-errors.login_expired", false],
+    ["API Error: API key expired, please rotate", "lib-api-errors.bad_key", false],
+    ["API Error: model_not_found: unknown deployment", "lib-api-errors.bad_model", false],
+    ["API Error: The requested model does not exist", "lib-api-errors.bad_model", false],
+  ] as const)("classifies provider error wording without requiring a numeric status: %j", (raw, key, expectedTransient) => {
+    const info = parseAPIError(raw)!;
+    expect(info).not.toBeNull();
+    expect(info.reason).toBe(t(key));
+    expect(info.transient).toBe(expectedTransient);
+  });
+
+  it("keeps Antigravity quota priority over generic 429 rate-limit wording", () => {
+    const raw = "API Error: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 30m.";
+    const info = parseAPIError(raw)!;
+    expect(info.status).toBe(429);
+    expect(info.reason).toBe(t("lib-usage-limit.short"));
+    expect(info.transient).toBe(false);
+  });
+});

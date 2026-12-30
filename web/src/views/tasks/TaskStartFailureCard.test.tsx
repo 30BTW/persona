@@ -47,7 +47,7 @@ const DIRECTORY_SENTENCE = "The folder /code/app isn’t on box, so the agent di
 const SIGN_IN_SCREEN = "this machine's Claude Code has not been set up yet: it is showing the sign-in screen, run claude once in a terminal there █████████ * ██▄█████▄██";
 
 describe("TaskStartFailureCard", () => {
-  it("says a missing directory by its code first, keeps the hub's words under Details › Original, and offers no Retry", () => {
+  it("says a missing directory by its code first, keeps the hub's words directly under Details, and offers no Retry", () => {
     const card = show({
       startError: DIRECTORY_SENTENCE,
       failure: { code: "directory_missing", args: { directory: "/code/app", launcher: "work" }, machine: "box", retry: false },
@@ -65,9 +65,10 @@ describe("TaskStartFailureCard", () => {
     expect(facts.textContent).toContain("Computer");
     expect(facts.textContent).toContain("box");
     expect(facts.textContent).toContain("/code/app");
-    expect(facts.textContent).not.toContain(DIRECTORY_SENTENCE); // the original is a second fold, closed
-    click(card.querySelector('[data-testid="task-start-error-original"] button'));
+    // One click on Details reveals the raw hub sentence with its copy button (#50766).
+    expect(card.querySelector('[data-testid="task-start-error-original"] button[aria-expanded]')).toBeNull();
     expect(card.querySelector("pre")?.textContent).toBe(DIRECTORY_SENTENCE);
+    expect(card.querySelectorAll("[data-copy-original]")).toHaveLength(1);
   });
 
   it("says a signed-out launcher in plain words, keeps the captured screen folded, and offers another launcher instead of Retry", () => {

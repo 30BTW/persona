@@ -1,11 +1,10 @@
-// Additional fields for an expanded model error: the plain facts (ids, time, status, how many times), then the raw text
-// under its own Original fold, folded until asked for, with Copy (DESIGN_SYSTEM.md 3.10.1, #23233).
+// Additional fields for an expanded model error: the plain facts (ids, time, status, how many times) together with
+// the raw error text in its own scrolling well with Copy so one click on Details reveals everything (DESIGN_SYSTEM.md 3.10.1, #50766).
 import type { APIErrorInfo } from "../../lib/api-errors";
 import type { RecoveryExhaustedView } from "../../lib/model-fallback";
 import { clock } from "../../lib/format";
 import { t } from "../../i18n";
 import { copyText, cx } from "../../ui/atoms";
-import { Disclosure } from "../../ui/Disclosure";
 import { ErrorDetailsText } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 
@@ -22,9 +21,10 @@ export function APIErrorDetails({ info, count, at, exhausted }: { info: APIError
           {t("chat-modelfallback.exhausted_tried", { models: exhausted.tried })}
         </div>
       )}
-      <Disclosure kind="raw" className="mt-0.5">
+      <div className="mt-0.5 flex flex-col gap-1">
+        <span className="text-label leading-5 text-ink-3">{t("ui-disclosure.raw")}</span>
         <ErrorDetailsText text={info.raw} />
-      </Disclosure>
+      </div>
     </div>
   );
 }

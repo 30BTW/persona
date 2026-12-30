@@ -31,7 +31,6 @@ const MODEL_MARKERS = ["There's an issue with the selected model", "Failed to au
 /** What a gateway that can't take Claude Code's on-demand tool loading names in its 400 (the hub's
  *  tool_search_unsupported, read here too for an older hub). */
 const TOOL_SEARCH = ["toolsearch", "tool_search", "tool search", "defer_loading", "tool_reference"];
-const STATUS_400 = /^\s*400\b/;
 
 /** Model API failures caused by accumulated pictures in a conversation exceeding API size/count/dimension limits (#13045). */
 const IMAGE_LIMIT_MARKERS = ["request too large", "request_too_large", "could not be processed and was removed", "many-image requests"];
@@ -213,9 +212,9 @@ export function safeguardsError(text?: string): boolean {
   return REFUSAL_MARKERS.some((m) => s.includes(m)) || (s.includes("can't help with this") && s.includes("start a new session to continue"));
 }
 
-function fixCode(s: string): string | undefined {
+function fixCode(s: string, status?: number): string | undefined {
   if (safeguardsError(s)) return "safeguards";
-  if ((STATUS_400.test(s) || s.includes("not representable")) && TOOL_SEARCH.some((m) => s.includes(m))) return "tool_search_unsupported";
+  if ((status === 400 || s.includes("not representable")) && TOOL_SEARCH.some((m) => s.includes(m))) return "tool_search_unsupported";
   if (inlineMediaBudgetError(s)) return MEDIA_BUDGET_CODE;
   if (imageLimitError(s)) return IMAGE_LIMIT_CODE;
   if (contextTooLongError(s)) return CONTEXT_TOO_LONG_CODE;
@@ -226,7 +225,39 @@ function fixCode(s: string): string | undefined {
   return undefined;
 }
 
-const STATUS_RE = /^\s*(\d{3})\b/;
+const STATUS_START_RE = /^\s*(\d{3})\b/;
+// Explicit embedded HTTP 4xx/5xx status forms: `Request rejected (429)`, `(code 429)`, `(HTTP 400)`,
+// `HTTP 502`, `status: 503`, `status=429`, `error 500`, `upstream: 502`, JSON `"code":429` / `"status":"503"`.
+// Kept narrow to exclude ports (`:429`), timestamps (`.429`), paths (`/job-429`), stream IDs (`stream_id=403`),
+// request IDs, pixel/byte counts, and arbitrary numbers in prose.
+const STATUS_EMBEDDED_RE =
+  /(?:(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:[ _-]?code)?|code|error|upstream)\s*[:=\s]\s*|"(?:status(?:[ _-]?code)?|code)"\s*:\s*"?|\(\s*(?:(?:http|status|code)\s*[:=]?\s*)?)([45]\d{2})(?=["')\],;}\s]|[:.](?:\s|$)|$))/i;
+const STREAM_ID_BEFORE_RE = /\bstream[ _-]?id[\s:="('[\-]*$/i;
+
+function extractStatus(body: string): number | undefined {
+  const lead = STATUS_START_RE.exec(body);
+  if (lead) return Number(lead[1]);
+  const re = new RegExp(STATUS_EMBEDDED_RE.source, "gi");
+  for (let m: RegExpExecArray | null; (m = re.exec(body)) !== null; ) {
+    const before = body.slice(0, m.index + m[0].length - m[1].length);
+    if (STREAM_ID_BEFORE_RE.test(before)) continue;
+    // Reject bare parenthesized units/counts like "(400 pixels)" or "(500 ms)"; explicit labels like "(code: 429, retry)" stay allowed.
+    if (/^\(\s*\d/.test(m[0]) && !/^\s*\)/.test(body.slice(m.index + m[0].length))) continue;
+    // Reject JSON quoted status that is not properly closed with a quote (e.g. `"code":"42900"`).
+    if (before.endsWith('"') && body[m.index + m[0].length] !== '"') continue;
+    return Number(m[1]);
+  }
+  return undefined;
+}
+
+const RATE_LIMIT_RE =
+  /rate[\s_-]?limit|too[\s_-]?many[\s_-]?requests|requests per minute|tokens per minute|\b(?:rpm|tpm|rpd|tpd|qps)\b.{0,24}(?:limit|exceeded|reached|quota)|throttl|quota[\s_-]?exceeded|insufficient[\s_-]?quota|quota[\s_-]?exhausted/;
+const OVERLOAD_RE = /overloaded|\b(?:at|no) capacity\b|capacity (?:is )?(?:temporarily )?unavailable/;
+const TIMEOUT_RE = /timed out|timeout|deadline exceeded/;
+const NETWORK_RE = /connection|econnrefused|econnreset|socket hang up|fetch failed/;
+const UNAVAILABLE_RE = /bad gateway|service unavailable/;
+const BAD_MODEL_RE = /issue with the selected model|model_not_found|model does not exist/;
+
 // A bare "Request" followed by ordinary prose is not an ID label. Keep explicit labels and the
 // legacy "Req <id>" / "Request <numeric or digit-bearing id>" forms.
 const REQUEST_RE = /\b(?:req(?:[ _-]?id)?[:=\s"]+|request[ _-]?id[:=\s"]+|request["\s]*[:=][\s"]*|request\s+(?=[A-Za-z0-9_-]*\d))([A-Za-z0-9_-]{8,})/i;
@@ -253,16 +284,16 @@ export function parseAPIError(text?: string): APIErrorInfo | null {
   else if (inlineMediaBudgetError(t) && BARE_INLINE_MEDIA_BUDGET_PREFIX_RE.test(t)) body = t;
   else if (unrecoverableError(t) && t.toLowerCase().startsWith("this conversation was compacted natively by ")) body = t;
   else return null;
-  const m = STATUS_RE.exec(body);
-  const status = m ? Number(m[1]) : undefined;
-  const [reason, transient] = explain(body.toLowerCase(), status);
+  const status = extractStatus(body);
+  const lower = body.toLowerCase();
+  const [reason, transient] = explain(lower, status);
   return {
     status,
     reason,
     transient,
     requestId: REQUEST_RE.exec(body)?.[1],
     session: SESSION_RE.exec(body)?.[1],
-    code: fixCode(body.toLowerCase()),
+    code: fixCode(lower, status),
     raw: t,
   };
 }
@@ -287,24 +318,24 @@ export function parseRetryAPIError(text?: string): APIErrorInfo | null {
 function explain(s: string, status?: number): [string, boolean | undefined] {
   if (unrecoverableError(s)) return [t("lib-api-errors.conversation_invalid"), false];
   if (agyQuotaLimit(s)) return [t("lib-usage-limit.short"), false];
-  if (fixCode(s) === "safeguards") return [t("lib-api-errors.safeguards"), false];
+  if (fixCode(s, status) === "safeguards") return [t("lib-api-errors.safeguards"), false];
   if (inlineMediaBudgetError(s)) return [t("lib-api-errors.media_budget_exceeded"), false];
   if (imageLimitError(s)) return [t("lib-api-errors.images_too_large"), false];
   if (contextTooLongError(s)) return [t("lib-api-errors.context_too_long"), false];
   if (runtimeStepDesyncError(s)) return [t("lib-api-errors.runtime_step_desync"), true];
   if (s.trimStart().startsWith("not logged in")) return [t("lib-api-errors.not_logged_in"), false];
-  if (s.includes("invalid api key")) return [t("lib-api-errors.bad_key"), false];
-  if (s.includes("issue with the selected model")) return [t("lib-api-errors.bad_model"), false];
+  if (s.includes("invalid api key") || /api[\s_-]?key.{0,24}(?:invalid|expired|revoked|missing)/.test(s)) return [t("lib-api-errors.bad_key"), false];
+  if (BAD_MODEL_RE.test(s)) return [t("lib-api-errors.bad_model"), false];
   if (s.includes("no available gpu")) return [t("lib-api-errors.no_gpu"), true];
-  if (s.includes("overloaded") || status === 529) return [t("lib-api-errors.overloaded"), true];
-  if (status === 401 || status === 403 || s.includes("authentication") || s.includes("/login") || s.includes("login expire")) {
+  if (status === 529 || OVERLOAD_RE.test(s)) return [t("lib-api-errors.overloaded"), true];
+  if (status === 401 || status === 403 || s.includes("authentication") || s.includes("unauthorized") || s.includes("/login") || s.includes("login expire")) {
     return [t("lib-api-errors.login_expired"), false];
   }
-  if (status === 429 || s.includes("rate limit") || s.includes("rate_limit")) return [t("lib-api-errors.rate_limited"), true];
-  if (s.includes("timed out") || s.includes("timeout")) return [t("lib-api-errors.timeout"), true];
-  if (s.includes("connection")) return [t("lib-api-errors.no_connection"), true];
+  if (status === 429 || RATE_LIMIT_RE.test(s)) return [t("lib-api-errors.rate_limited"), true];
+  if (status === 408 || status === 504 || TIMEOUT_RE.test(s)) return [t("lib-api-errors.timeout"), true];
+  if (NETWORK_RE.test(s)) return [t("lib-api-errors.no_connection"), true];
   if (status === 400) return [t("lib-api-errors.bad_request"), false];
-  if (status !== undefined && status >= 500 && status < 600) return [t("lib-api-errors.unavailable"), true];
+  if ((status !== undefined && status >= 500 && status < 600) || UNAVAILABLE_RE.test(s)) return [t("lib-api-errors.unavailable"), true];
   const temporary = s.includes("temporary") || s.includes("try again");
   return [t("lib-api-errors.failed"), temporary ? true : undefined];
 }
