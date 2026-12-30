@@ -110,7 +110,7 @@ func TestRapidOrcaBotRowsReachTheApps(t *testing.T) {
 		m.listed.Store(nil)
 		peer.set(func(p *orcaBotsPeer) { p.calls, p.fail, p.roster = nil, false, proto.OrcaBotRoster{Running: true} })
 		h.orcaBots.mu.Lock()
-		h.orcaBots.held = nil
+		h.orcaBots.held.Keep(func(string) bool { return false })
 		h.orcaBots.mu.Unlock()
 		h.discoverOrcaBots(ctx)
 		h.agents.Updated("bot_mine", []string{agents.BotSessionKey})

@@ -49,12 +49,10 @@ func (n *Node) addContextInventory(s *proto.Session, p *listRound) {
 }
 
 func (n *Node) sessionContextDetail(ctx context.Context, id string) (any, error) {
-	n.mu.Lock()
 	var s *proto.Session
-	if !n.sessionProbeAt.IsZero() {
-		s = localext.ContextSession(n.sessionProbeList, id, agyRemoteRuntimeID)
+	if list, at := n.probeList(); !at.IsZero() {
+		s = localext.ContextSession(list, id, agyRemoteRuntimeID)
 	}
-	n.mu.Unlock()
 	if s != nil {
 		if guest, _, _, _, _ := n.guestSessionInfoFast(id, s.Cwd); !guest {
 			profile, transcriptPath, tools, deferred := n.cli(s.Agent).contextSources(s, true)

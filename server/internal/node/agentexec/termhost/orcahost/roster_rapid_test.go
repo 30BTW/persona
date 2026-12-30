@@ -13,6 +13,7 @@ package orcahost
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -420,7 +421,7 @@ func TestRapidBotRosterAgreesWithItsOrca(t *testing.T) {
 				b.waited = b.count(modelItem.waits) > 0
 			}
 			m.bots = rapid.Permutation(m.bots).Draw(t, "another order")
-			if again := read(new(BotRoster), sessions); !slices.Equal(roster, again) {
+			if again := read(new(BotRoster), sessions); !reflect.DeepEqual(roster, again) {
 				t.Fatalf("one that remembers says\n%+v\none that does not, with the bots in another order\n%+v", roster, again)
 			}
 		}

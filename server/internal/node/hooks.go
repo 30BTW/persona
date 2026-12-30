@@ -120,9 +120,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			}
 			out := n.receipts.Result(in.HookEventName, hooks.PermissionScope(in), string(in.ToolUseID), hooks.PermissionKey(in))
 			if !req.Resume && in.HookEventName == "PostToolUse" {
-				n.mu.Lock()
-				rows, at := n.sessionProbeList, n.sessionProbeAt
-				n.mu.Unlock()
+				rows, at := n.probeList()
 				if time.Since(at) > sessionProbeInventoryMaxAge {
 					rows = nil
 				}

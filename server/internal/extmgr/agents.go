@@ -31,7 +31,7 @@ func (h *Manager) initAgents() {
 		}
 		return m.call(ctx, method, params, out)
 	}))
-	registry.UseLookup(h.heldOrcaBot)
+	registry.UseLookup(h.orcaBots.held.Row)
 	h.orcaBots.setRegistry(registry)
 	for _, registration := range h.cfg.Bots.Endpoints {
 		src, err := registry.Source(registration)
@@ -199,6 +199,15 @@ func (h *Manager) agentRoutes(api *http.ServeMux) {
 		}
 		writeJSON(w, map[string]any{"ok": true})
 	})
+	botChats := func(call agents.BotChatCall) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			p := principalOf(r.Context())
+			h.agents.ServeBotChats(w, r, call, p.Extension != "", p.Role == roleFull && !p.Paired && p.Extension == "")
+		}
+	}
+	api.HandleFunc("GET /api/v1/agents/sessions/{id}/chats", botChats(agents.ReadBotChats))
+	api.HandleFunc("POST /api/v1/agents/sessions/{id}/chats", botChats(agents.StartBotChat))
+	api.HandleFunc("POST /api/v1/agents/sessions/{id}/chats/open", botChats(agents.OpenBotChat))
 	api.HandleFunc("GET /api/v1/agents/prefs", func(w http.ResponseWriter, r *http.Request) {
 		p, err := h.agents.Prefs(r.Context())
 		if err != nil {

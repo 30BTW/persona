@@ -94,6 +94,9 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 				w.quote(string(bot.ID), '/')
 				w.quote(bot.Name, '/')
 				w.str(strconv.FormatBool(bot.Home), '/')
+				if bot.Untitled {
+					w.str("untitled", '/')
+				}
 			}
 			w.str(strconv.FormatBool(h.AgentIntroduced), '\n')
 		}

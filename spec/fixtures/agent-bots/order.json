@@ -1,0 +1,27 @@
+[
+  {
+    "name": "those that wait on the user come first, pinned ones first among them and among the others, then the newest, then the id",
+    "pins": ["bot_e:endpoint", "bot_b:endpoint", "bot_gone:endpoint"],
+    "rows": [
+      {"id": "bot_a:endpoint", "status": "idle", "rankTimeMs": 900},
+      {"id": "bot_b:endpoint", "status": "paused", "rankTimeMs": 100},
+      {"id": "bot_c:endpoint", "status": "needs_you", "rankTimeMs": 300},
+      {"id": "bot_d:endpoint", "status": "needs_you", "rankTimeMs": 800},
+      {"id": "bot_e:endpoint", "status": "needs_you", "rankTimeMs": 200},
+      {"id": "bot_g:endpoint", "status": "working", "rankTimeMs": 500},
+      {"id": "bot_f:endpoint", "status": "idle", "rankTimeMs": 500}
+    ],
+    "order": ["bot_e:endpoint", "bot_d:endpoint", "bot_c:endpoint", "bot_b:endpoint", "bot_a:endpoint", "bot_f:endpoint", "bot_g:endpoint"],
+    "needsYou": 3
+  },
+  {
+    "name": "a bot whose computer is away waits on nobody now, whatever it asked last",
+    "pins": [],
+    "rows": [
+      {"id": "bot_a:endpoint", "status": "unavailable", "rankTimeMs": 100},
+      {"id": "bot_b:endpoint", "status": "idle", "rankTimeMs": 200}
+    ],
+    "order": ["bot_b:endpoint", "bot_a:endpoint"],
+    "needsYou": 0
+  }
+]

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "every kind of chat, for one of the user's own apps",
+    "mayCreate": true,
+    "node": {"bot_id": "bot-1", "can_create": true, "chats": [
+      {"chat_id": "chat-1", "session_id": "home-1", "title": "Home", "home": true, "last_active_ms": 1795756238978},
+      {"chat_id": "chat-2", "session_id": "side-1", "title": "Paint the **shed**", "last_active_ms": 1795756238000},
+      {"chat_id": "chat-3", "session_id": "new-1", "empty": true, "last_active_ms": 1795756237500},
+      {"chat_id": "chat-0", "session_id": "old-1", "title": "Order the wood", "closed": true, "can_open": true, "last_active_ms": 1795756237000},
+      {"chat_id": "run-1", "session_id": "run-1", "title": "Look around", "automatic": true, "last_active_ms": 1795756236000},
+      {"chat_id": "chat-a", "title": "Last year's plan", "closed": true, "can_open": true, "last_active_ms": 1764220236000}]},
+    "response": {"machineId": "studio", "botId": "bot-1", "canCreate": true, "chats": [
+      {"chatId": "chat-1", "sessionId": "home-1", "title": "Home", "home": true, "lastActiveMs": 1795756238978},
+      {"chatId": "chat-2", "sessionId": "side-1", "title": "Paint the shed", "lastActiveMs": 1795756238000},
+      {"chatId": "chat-3", "sessionId": "new-1", "lastActiveMs": 1795756237500},
+      {"chatId": "chat-0", "sessionId": "old-1", "title": "Order the wood", "closed": true, "canOpen": true, "lastActiveMs": 1795756237000},
+      {"chatId": "run-1", "sessionId": "run-1", "title": "Look around", "automatic": true, "lastActiveMs": 1795756236000},
+      {"chatId": "chat-a", "title": "Last year's plan", "closed": true, "canOpen": true, "lastActiveMs": 1764220236000}]}
+  },
+  {
+    "name": "the same computer, for a device that may only read and answer",
+    "mayCreate": false,
+    "node": {"bot_id": "bot-1", "can_create": true, "chats": []},
+    "response": {"machineId": "studio", "botId": "bot-1", "canCreate": false, "chats": []}
+  },
+  {
+    "name": "an Orca that starts no chats of a bot and opens no closed one",
+    "mayCreate": true,
+    "node": {"bot_id": "bot-1", "chats": [{"chat_id": "chat-0", "title": "Order the wood", "closed": true}]},
+    "response": {"machineId": "studio", "botId": "bot-1", "canCreate": false, "chats": [{"chatId": "chat-0", "title": "Order the wood", "closed": true}]}
+  }
+]

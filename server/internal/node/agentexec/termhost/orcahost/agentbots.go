@@ -337,6 +337,11 @@ func agentBotRPCError(code, message string) *rpc.Error {
 	return &rpc.Error{Code: code, Message: message}
 }
 
+func agentBotErrorIs(err error, code string) bool {
+	var re *rpc.Error
+	return errors.As(err, &re) && re.Code == code
+}
+
 func agentBotReadError(err error) error {
 	var re *rpc.Error
 	if errors.As(err, &re) {

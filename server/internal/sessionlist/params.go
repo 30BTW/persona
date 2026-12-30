@@ -363,7 +363,8 @@ func (o Options) filters() filters {
 		}
 	}
 	return filters{ID: o.ID, State: o.State, Machine: machine, Project: o.Project, Group: o.Group, Source: o.Source, Provider: o.Provider, Providers: providersKey(o.Providers), Q: o.Q, PaneSource: o.PaneSource, Manager: o.Manager,
-		Roots: o.Roots, CrossMachineHierarchy: o.CrossMachineHierarchy, IncludeHidden: o.IncludeHidden, IncludeArchived: o.IncludeArchived, Under: o.Under, UnderMachine: underMachine, NoPrivate: o.NoPrivate, AgentsOnly: o.AgentsOnly, ProjectUnread: o.ProjectUnread, Places: placesKey(o.Places), Spaces: placesKey(o.Spaces), AllowedMachines: allowedMachineKey(o.AllowedMachines), Todo: o.Todo, Waiting: o.Waiting, ExcludePaneSource: o.ExcludePaneSource, JustFinished: o.JustFinished, AgentIntroduced: o.AgentIntroduced, BackgroundUnread: o.BackgroundUnread}
+		Roots: o.Roots, CrossMachineHierarchy: o.CrossMachineHierarchy, IncludeHidden: o.IncludeHidden, IncludeArchived: o.IncludeArchived, Under: o.Under, UnderMachine: underMachine, NoPrivate: o.NoPrivate, AgentsOnly: o.AgentsOnly, ProjectUnread: o.ProjectUnread, Places: placesKey(o.Places), Spaces: placesKey(o.Spaces), AllowedMachines: allowedMachineKey(o.AllowedMachines), Todo: o.Todo, Waiting: o.Waiting, ExcludePaneSource: o.ExcludePaneSource, JustFinished: o.JustFinished, AgentIntroduced: o.AgentIntroduced, BackgroundUnread: o.BackgroundUnread,
+		Leads: o.Provider != "" || len(normalizeProviders(o.Providers)) == 1}
 }
 
 func (o Options) binding() binding {

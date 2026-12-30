@@ -3,6 +3,7 @@ package proto
 import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"reflect"
 	"testing"
 )
 
@@ -64,7 +65,7 @@ func TestOrcaBotStateWireBytes(t *testing.T) {
 			if err := decode([]byte(tc.wire), &got); err != nil {
 				t.Fatalf("%s unmarshal %s: %v", name, tc.wire, err)
 			}
-			if got != bot {
+			if !reflect.DeepEqual(got, bot) {
 				t.Errorf("%s unmarshal %s: got %+v, want %+v", name, tc.wire, got, bot)
 			}
 		}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -50,7 +49,7 @@ type orcaBotDiscovery struct {
 	mu       sync.Mutex
 	registry *agents.BotRegistry
 	found    map[string]agents.BotRegistration // the sources made for the bots found
-	held     map[orcaBotRef]orcaBotHeld        // the sources' bots as last read (orcabots_rows.go)
+	held     agents.HeldBots                   // the sources' bots as last read
 	reading  map[string]bool                   // the computers being read, each with whether to read it once more
 }
 
@@ -103,7 +102,7 @@ func (h *Manager) discoverOrcaBots(ctx context.Context) {
 		if h.readsOrcaBots(m) {
 			wg.Go(func() { h.readOrcaBots(ctx, m) })
 		} else {
-			h.holdOrcaBots(m.cfg.ID, nil, true) // offline, or its node no longer says them: they cannot be reached
+			h.holdOrcaBots(m.cfg.ID, proto.OrcaBotRoster{}, true) // offline, or its node no longer says them: they cannot be reached
 		}
 	}
 	wg.Wait()
@@ -117,7 +116,7 @@ func (h *Manager) discoverOrcaBots(ctx context.Context) {
 			delete(d.found, name)
 		}
 	}
-	maps.DeleteFunc(d.held, func(ref orcaBotRef, _ orcaBotHeld) bool { return !listed[ref.machine] })
+	d.held.Keep(func(machine string) bool { return listed[machine] })
 	d.mu.Unlock()
 	for _, name := range gone {
 		h.agents.Remove(name)
@@ -181,7 +180,7 @@ func (h *Manager) foundOrcaBots(machine string, roster *proto.OrcaBotRoster, com
 		}
 	}
 	d.mu.Unlock()
-	h.holdOrcaBots(machine, roster.Bots, complete)
+	h.holdOrcaBots(machine, *roster, complete)
 	for _, name := range remove {
 		h.agents.Remove(name)
 	}

@@ -23,6 +23,7 @@
 | [inbox-twin-computer-and-retry](#inbox-twin-computer-and-retry) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [workspace-project-groups](#workspace-project-groups) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [orca-bot-rows](#orca-bot-rows) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
+| [orca-bot-chats](#orca-bot-chats) | `P2` | `feature` | `shipped` | `gap` | `gap` | `gap` | `gap` |
 | [reply-visualizations](#reply-visualizations) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [rewind-any-point](#rewind-any-point) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 | [selective-background-unread](#selective-background-unread) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
@@ -186,6 +187,28 @@
 6. **Evidence**:
    - Issues: [#41188](https://github.com/nwverse/persona/issues/41188)
    - Paths: `server/internal/agents/bot_row.go`, `server/internal/extmgr/orcabots_rows.go`, `server/internal/node/agentexec/termhost/orcahost/roster.go`, `spec/fixtures/agent-bots/rows.json`
+
+### orca-bot-chats
+
+**Title:** Open the bot chat that asks, switch between a bot's chats and start a new one · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Open the session each entry of `bot.waiting` names, and say so when one names none (docs/protocol/protocol.md, "An Orca bot's row"). A normal tap still opens the Home Chat.
+   - Keep the server's order of the bots, and take the filter for those that wait and its count from `state=needs_you`, never from unread.
+   - Name the bot and the chat on Inbox cards (`interaction.bot`, `session_title`) and in the chat's header.
+   - List, open and start a bot's chats only when `chatsAvailable` and `canCreate` say so ("A bot's chats"), one kept `clientId` for each new chat.
+2. **Impact**: People with several bots reach the question that waits in one step, find a bot's other chats, and start one from any of their apps without making two.
+3. **Rollout**: The header's chat switcher (`core/conversation.bot-chats`) starts hidden on every client. Rows of an older server name no waiting chats and offer none of the new actions; clients then open the Home Chat as before.
+4. **Client status**:
+   - **Server** (`shipped`): Rows, order, counts, chat list and one chat per request, measured on an isolated Orca 1.4.327 (#50238).
+   - **Web** (`gap`): In review as #50325 (#50239).
+   - **iOS** (`gap`): In review as #50297 (#50237).
+   - **Android** (`gap`): In review as #50313 (#50240).
+   - **Harmony** (`gap`): No Bots list yet.
+5. **Exit bar**: Every client that lists bots reaches a question in the Home Chat, a side chat and a closed chat, and a new chat asked for twice or without an answer is one chat.
+6. **Evidence**:
+   - Issues: [#50237](https://github.com/nwverse/persona/issues/50237), [#50238](https://github.com/nwverse/persona/issues/50238), [#50239](https://github.com/nwverse/persona/issues/50239), [#50240](https://github.com/nwverse/persona/issues/50240)
+   - Paths: `server/internal/agents/bot_chats.go`, `server/internal/node/agentexec/termhost/orcahost/botchats.go`, `spec/fixtures/agent-bots/chats.json`, `spec/fixtures/agent-bots/order.json`
 
 ### reply-visualizations
 

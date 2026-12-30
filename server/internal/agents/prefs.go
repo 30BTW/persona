@@ -148,10 +148,20 @@ func (s *Service) Prefs(ctx context.Context) (Prefs, error) { return s.prefs.get
 // PutPrefs replaces the shared list preferences. Hidden conversations are changed only through Hide / Unhide: an app
 // that does not know them (an older one, the web's pin toggle) must not bring them back by saving its prefs.
 func (s *Service) PutPrefs(ctx context.Context, p Prefs) (Prefs, error) {
-	return s.prefs.update(ctx, func(cur *Prefs) error {
-		hidden := cur.Hidden
+	moved := false
+	saved, err := s.prefs.update(ctx, func(cur *Prefs) error {
+		hidden, pins := cur.Hidden, cur.Pins
 		*cur = clonePrefs(p)
 		cur.Hidden = hidden
+		moved = !slices.Equal(pins, cur.Pins)
 		return nil
 	})
+	if err == nil && moved { // the bots' pages follow the pins (botLead); the apps hear of the prefs by themselves
+		for _, src := range s.all() {
+			if _, bot := src.(*BotSource); bot {
+				s.cache.reindex(src.Name())
+			}
+		}
+	}
+	return saved, err
 }

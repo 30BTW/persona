@@ -162,6 +162,7 @@ var readOnlyManagerEpochMethods = map[string]bool{
 	"agentbot.items":                true,
 	"agentbot.describe":             true,
 	"agentbot.history":              true,
+	"agentbot.chats":                true,
 	"clipboard.get":                 true,
 	"preview.servers":               true,
 	"assistant.segment.check":       true,

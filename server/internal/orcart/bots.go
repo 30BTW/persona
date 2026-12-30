@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Orca's bots (docs/integrations/orca.md "Bots found on a computer", #16891): bots.roster lists them,
@@ -93,6 +94,9 @@ type botChat struct {
 	// share no bots, leave it out.
 	HomeOf json.RawMessage `json:"homeOf"`
 	Closed bool            `json:"closed"`
+	// LastAsked and LastTurn are what was last written in it and how that went; neither is there before the first message.
+	LastAsked string          `json:"lastAsked"`
+	LastTurn  json.RawMessage `json:"lastTurn"`
 }
 
 // owners: the chat is the bot's Home Chat for its owner, the one its replies and items are read in.
@@ -114,23 +118,31 @@ func (c *Client) BotHome(ctx context.Context, botID proto.OrcaRef) (session prot
 // left empty while it has none), and answers the Orca sessions of all its open chats, the Home Chat and the side chats
 // its owner started. Closed chats (earlier Home Chats) are neither.
 func (c *Client) BotChats(ctx context.Context, bot *proto.OrcaBot) ([]proto.OrcaRef, error) {
-	open, _, err := c.BotChatTitles(ctx, bot)
+	open, _, _, err := c.BotChatTitles(ctx, bot)
 	return open, err
 }
 
-func (c *Client) BotChatTitles(ctx context.Context, bot *proto.OrcaBot) ([]proto.OrcaRef, map[proto.OrcaRef]string, error) {
-	chats, err := c.botChats(ctx, bot.BotID)
+// BotChatTitles is BotChats with the names Orca has for the open chats, and all the chats it has none for, closed ones
+// too: what it shows for one of these ("Home", "<Agent> Chat") is a word of its own that nobody chose.
+func (c *Client) BotChatTitles(ctx context.Context, bot *proto.OrcaBot) (open []proto.OrcaRef, titles map[proto.OrcaRef]string, untitled []proto.OrcaRef, err error) {
+	chats, err := c.botChatsWith(ctx, bot.BotID, map[string]any{"all": true})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	bot.HomeSessionID, bot.HomeTitle, bot.LastActiveMs = "", "", 0
-	open := []proto.OrcaRef{}
-	titles := map[proto.OrcaRef]string{}
+	open = []proto.OrcaRef{}
+	titles = map[proto.OrcaRef]string{}
 	for _, ch := range chats {
-		if ch.Closed || ch.ID == "" {
+		if ch.ID == "" {
 			continue
 		}
 		ref := proto.OrcaRef(ch.ID)
+		if strings.TrimSpace(ch.Title) == "" {
+			untitled = append(untitled, ref)
+		}
+		if ch.Closed {
+			continue
+		}
 		open = append(open, ref)
 		if title := strings.TrimSpace(ch.Title); title != "" {
 			titles[ref] = title
@@ -139,20 +151,96 @@ func (c *Client) BotChatTitles(ctx context.Context, bot *proto.OrcaBot) ([]proto
 			bot.HomeSessionID, bot.HomeTitle, bot.LastActiveMs = ref, ch.Title, ch.LastActivityAt
 		}
 	}
-	return open, titles, nil
+	return open, titles, untitled, nil
 }
 
-func (c *Client) botChats(ctx context.Context, botID proto.OrcaRef) ([]botChat, error) {
+func (c *Client) botChatsWith(ctx context.Context, botID proto.OrcaRef, params map[string]any) ([]botChat, error) {
 	if botID == "" {
 		return nil, fmt.Errorf("orca bots.chats: bot id is required")
 	}
+	params["botId"] = string(botID)
 	var res struct {
 		Chats []botChat `json:"chats"`
 	}
-	if err := c.Call(ctx, BotsTimeout, "bots.chats", map[string]any{"botId": string(botID)}, &res); err != nil {
+	if err := c.Call(ctx, BotsTimeout, "bots.chats", params, &res); err != nil {
 		return nil, err
 	}
 	return res.Chats, nil
+}
+
+// AllBotChats are the bot's chats as Orca lists them, closed ones too: not the runs it starts by itself, which Orca
+// leaves out. A chat nobody named is called by the first line last written in it.
+func (c *Client) AllBotChats(ctx context.Context, botID proto.OrcaRef) ([]proto.OrcaBotChat, error) {
+	chats, err := c.botChatsWith(ctx, botID, map[string]any{"all": true, "excludeWorkers": true})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]proto.OrcaBotChat, 0, len(chats))
+	for _, ch := range chats {
+		if ch.ID == "" {
+			continue
+		}
+		asked, _, _ := strings.Cut(strings.TrimSpace(ch.LastAsked), "\n")
+		out = append(out, proto.OrcaBotChat{ChatID: proto.OrcaRef(ch.ID), Title: textfmt.Cut(firstWord(ch.Title, asked), botChatTitleMax),
+			Home: ch.owners() && !ch.Closed, Closed: ch.Closed, LastActiveMs: ch.LastActivityAt,
+			Empty: strings.TrimSpace(ch.Title) == "" && asked == "" && (len(ch.LastTurn) == 0 || string(ch.LastTurn) == "null")})
+	}
+	return out, nil
+}
+
+// botChatTitleMax bounds a chat's title, in characters: what was written in a chat without one can be a page.
+const botChatTitleMax = 120
+
+// noBot is an id no bot has: a call that names it tells whether Orca has the method, and does nothing.
+const noBot = "persona-asks-for-no-bot"
+
+// BotChatActions reports whether the running Orca starts a bot's chats (StartBotChat) and opens closed ones again
+// (OpenBotChat). Orca says so nowhere, so both are asked for a bot that is not there. An error leaves it open.
+func (c *Client) BotChatActions(ctx context.Context) (start, open bool, err error) {
+	has := func(method string, params map[string]any) (bool, error) {
+		err := c.Call(ctx, BotsTimeout, method, params, nil)
+		switch {
+		case IsCode(err, "method_not_found"), IsCode(err, "method_not_supported"):
+			return false, nil
+		case IsCode(err, "bot_not_found"), IsCode(err, "invalid_argument"):
+			return true, nil
+		case err == nil:
+			return false, fmt.Errorf("orca %s: took a bot that is not there", method)
+		}
+		return false, err
+	}
+	if start, err = has("bots.session.start", map[string]any{"botId": noBot}); err != nil {
+		return false, false, err
+	}
+	open, err = has("bots.chats.open", map[string]any{"botId": noBot, "chatId": noBot})
+	return start, open, err
+}
+
+// StartBotChat has Orca give the bot a new chat as its owner's New chat does (bots.session.start) and answers its Orca
+// session. Orca answers with a chat of the bot nobody has written in yet when there is one, so asking again before the
+// first message gives the same chat, and after it another one: Orca keeps no request id for the owner. Asked for twice at
+// once it makes two. Callers see to both.
+func (c *Client) StartBotChat(ctx context.Context, botID proto.OrcaRef) (proto.OrcaRef, error) {
+	return c.botChatCall(ctx, "bots.session.start", map[string]any{"botId": string(botID)})
+}
+
+// OpenBotChat opens the bot's chat in Orca, a closed one again (bots.chats.open), and answers its Orca session. Orca
+// refuses a chat that is not the bot's.
+func (c *Client) OpenBotChat(ctx context.Context, botID, chat proto.OrcaRef) (proto.OrcaRef, error) {
+	return c.botChatCall(ctx, "bots.chats.open", map[string]any{"botId": string(botID), "chatId": string(chat)})
+}
+
+func (c *Client) botChatCall(ctx context.Context, method string, params map[string]any) (proto.OrcaRef, error) {
+	var res struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := c.Call(ctx, WriteTimeout, method, params, &res); err != nil {
+		return "", err
+	}
+	if res.SessionID == "" {
+		return "", fmt.Errorf("orca %s: no session in the answer", method)
+	}
+	return proto.OrcaRef(res.SessionID), nil
 }
 
 // BotItems are the bot's items with one of statuses (bots.items.list; none: Orca's open ones), newest activity first,

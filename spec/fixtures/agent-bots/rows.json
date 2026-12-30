@@ -7,7 +7,7 @@
       "folder": "/home/example/.orca/bots/helper", "needs_you": 1, "open": 3, "state": "idle",
       "last_said": "## Done - the **fix** is [ready](https://example.com/1)", "ask": "Merge the *fix* today?"},
     "row": {"title": "Helper", "previewText": "Done - the fix is ready", "canSend": true, "rankTimeMs": 1795756238978,
-      "bot": {"machineId": "studio", "machineName": "Studio", "sessionId": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "agent": "claude",
+      "bot": {"botId": "bot-1", "machineId": "studio", "machineName": "Studio", "sessionId": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "agent": "claude",
         "purpose": "Reviews pull requests", "status": "needs_you", "needsYou": 1, "openItems": 3, "ask": "Merge the fix today?"}}
   },
   {
@@ -17,7 +17,7 @@
       "session_id": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "last_active_ms": 1795756238978, "folder": "/home/example/.orca/bots/helper",
       "state": "blocked", "last_said": "Installing."},
     "row": {"title": "Helper", "previewText": "Installing.", "canSend": true, "rankTimeMs": 1795756238978,
-      "bot": {"machineId": "studio", "machineName": "Studio", "sessionId": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "agent": "claude",
+      "bot": {"botId": "bot-1", "machineId": "studio", "machineName": "Studio", "sessionId": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "agent": "claude",
         "status": "needs_you", "needsYou": 0, "openItems": 0}}
   },
   {
@@ -27,7 +27,7 @@
       "home_session_id": "chat-2", "session_id": "70a1b2c3-4d5e-4f60-9a7b-8c9d0e1f2a3b", "last_active_ms": 1795756240000,
       "folder": "/home/example/.orca/bots/nightly", "open": 1, "state": "working", "last_said": "Looking."},
     "row": {"title": "Nightly", "previewText": "Looking.", "canSend": true, "rankTimeMs": 1795756240000,
-      "bot": {"machineId": "studio", "machineName": "Studio", "sessionId": "70a1b2c3-4d5e-4f60-9a7b-8c9d0e1f2a3b", "agent": "antigravity",
+      "bot": {"botId": "bot-2", "machineId": "studio", "machineName": "Studio", "sessionId": "70a1b2c3-4d5e-4f60-9a7b-8c9d0e1f2a3b", "agent": "antigravity",
         "agentLabel": "Antigravity", "status": "working", "needsYou": 0, "openItems": 1}}
   },
   {
@@ -37,7 +37,7 @@
       "session_id": "70a1b2c3-4d5e-4f60-9a7b-8c9d0e1f2a3b", "last_active_ms": 1795756240000, "folder": "/home/example/.orca/bots/nightly",
       "state": "idle", "last_said": "All green."},
     "row": {"title": "Nightly", "previewText": "All green.", "canSend": true, "rankTimeMs": 1795756240000,
-      "bot": {"machineId": "studio", "machineName": "Studio", "sessionId": "70a1b2c3-4d5e-4f60-9a7b-8c9d0e1f2a3b", "agent": "codex",
+      "bot": {"botId": "bot-2", "machineId": "studio", "machineName": "Studio", "sessionId": "70a1b2c3-4d5e-4f60-9a7b-8c9d0e1f2a3b", "agent": "codex",
         "status": "paused", "needsYou": 0, "openItems": 0}}
   },
   {
@@ -45,7 +45,7 @@
     "computer": {"id": "studio", "name": "", "reachable": true},
     "roster": {"bot_id": "bot-3", "name": "Fresh", "agent": "claude", "paused": false, "home_session_id": "chat-3", "last_active_ms": 1795756000000},
     "row": {"title": "Fresh", "canSend": false, "rankTimeMs": 1795756000000,
-      "bot": {"machineId": "studio", "agent": "claude", "status": "idle", "needsYou": 0, "openItems": 0}}
+      "bot": {"botId": "bot-3", "machineId": "studio", "agent": "claude", "status": "idle", "needsYou": 0, "openItems": 0}}
   },
   {
     "name": "its computer is offline: what it said and asked last stays",
@@ -54,7 +54,7 @@
       "session_id": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "last_active_ms": 1795756238978, "folder": "/home/example/.orca/bots/helper",
       "needs_you": 1, "open": 1, "state": "working", "last_said": "The fix is ready.", "ask": "Merge it?"},
     "row": {"title": "Helper", "previewText": "The fix is ready.", "canSend": false, "rankTimeMs": 1795756238978,
-      "bot": {"machineId": "studio", "machineName": "Studio", "sessionId": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "agent": "claude",
+      "bot": {"botId": "bot-1", "machineId": "studio", "machineName": "Studio", "sessionId": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "agent": "claude",
         "status": "unavailable", "needsYou": 1, "openItems": 1, "ask": "Merge it?"}}
   },
   {
@@ -62,6 +62,26 @@
     "computer": {"id": "studio", "name": "Studio", "reachable": true},
     "roster": {"bot_id": "bot-3", "name": "Fresh", "agent": "claude", "paused": false, "last_active_ms": 1795756000000},
     "row": {"title": "Fresh", "canSend": false, "rankTimeMs": 1795756000000,
-      "bot": {"machineId": "studio", "machineName": "Studio", "agent": "claude", "status": "unavailable", "needsYou": 0, "openItems": 0}}
+      "bot": {"botId": "bot-3", "machineId": "studio", "machineName": "Studio", "agent": "claude", "status": "unavailable", "needsYou": 0, "openItems": 0}}
+  },
+  {
+    "name": "several things wait, each in the chat that asks: a side chat, a chat Orca has closed, an approval only Orca takes, a chat no list has",
+    "computer": {"id": "studio", "name": "Studio", "reachable": true, "chats": true},
+    "roster": {"bot_id": "bot-1", "name": "Helper", "agent": "claude", "paused": false, "home_session_id": "chat-1",
+      "session_id": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "last_active_ms": 1795756238978, "folder": "/home/example/.orca/bots/helper",
+      "needs_you": 3, "open": 4, "state": "blocked", "last_said": "Looking.", "ask": "Which *blue*?",
+      "waiting": [
+        {"id": "item-1/e1", "session_id": "side-1", "chat_title": "Paint the shed", "ask": "Which *blue*?", "last_active_ms": 1795756238000},
+        {"id": "item-2/e4", "session_id": "old-1", "chat_title": "Home", "ask": "Order the wood?", "closed": true, "last_active_ms": 1795756237000},
+        {"id": "chat/chat-9", "session_id": "side-2", "chat_title": "Tidy up", "only_in_orca": true, "last_active_ms": 1795756236000},
+        {"id": "item-3/e2", "chat_title": "Garden", "ask": "Now or in spring?", "last_active_ms": 1795756235000}]},
+    "row": {"title": "Helper", "previewText": "Looking.", "canSend": true, "rankTimeMs": 1795756238978,
+      "bot": {"botId": "bot-1", "machineId": "studio", "machineName": "Studio", "sessionId": "6f1e2d3c-4b5a-4c69-8d7e-0a1b2c3d4e5f", "agent": "claude",
+        "status": "needs_you", "needsYou": 3, "openItems": 4, "ask": "Which blue?", "chatsAvailable": true,
+        "waiting": [
+          {"id": "item-1/e1", "sessionId": "side-1", "chatTitle": "Paint the shed", "ask": "Which blue?"},
+          {"id": "item-2/e4", "sessionId": "old-1", "chatTitle": "Home", "ask": "Order the wood?", "closed": true},
+          {"id": "chat/chat-9", "sessionId": "side-2", "chatTitle": "Tidy up", "terminalOnly": true},
+          {"id": "item-3/e2", "chatTitle": "Garden", "ask": "Now or in spring?"}]}}
   }
 ]

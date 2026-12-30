@@ -628,8 +628,13 @@ func ResolveAskCwd(rowCwd, stateCwd, rawCwd, home string) (sessionCwd, execCwd, 
 	return sessionCwd, execCwd, raw
 }
 
-// ResolveAskCardIdentity fills the interaction's display agent/label from the handshake and the live row.
-func ResolveAskCardIdentity(ix *proto.Interaction, helloAgent, helloName, runtimeID string, hasRow bool, row proto.Session) {
+// ResolveAskCardIdentity fills the interaction's display agent/label from the handshake and the live row. The bot it says
+// it is from stands only where the runtime runs the bots (ofBots: it is the built-in Orca bridge that runs now): any other
+// could pass for a bot in the Inbox.
+func ResolveAskCardIdentity(ix *proto.Interaction, helloAgent, helloName, runtimeID string, ofBots, hasRow bool, row proto.Session) {
+	if ix.Bot = ix.Bot.Sanitized(); !ofBots {
+		ix.Bot = nil
+	}
 	agent, label := helloAgent, helloName
 	if agent == "" {
 		agent = runtimeID

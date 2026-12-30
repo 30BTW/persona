@@ -476,7 +476,10 @@ type Interaction struct {
 	MachineID    string `json:"machine_id"`
 	SessionID    string `json:"session_id"`
 	SessionTitle string `json:"session_title,omitempty"`
-	TaskTitle    string `json:"task_title,omitempty"` // the task its agent works for (docs/assistant/unified-entry.md), set when sent to clients
+	// Bot is the bot whose chat the session is (Session.bot): the Inbox says who asks, and SessionTitle in which chat.
+	// Only the built-in bridge of the bots' engine may name it from a computer; the manager sets it from the session's row.
+	Bot       *BotRef `json:"bot,omitempty"`
+	TaskTitle string  `json:"task_title,omitempty"` // the task its agent works for (docs/assistant/unified-entry.md), set when sent to clients
 	// Titles says whose the two titles are, for the manager; it goes to the hub beside the card and to no client.
 	Titles CardTitles `json:"-"`
 	// TodoID is the manager-owned binding of this interaction's creation to a todo. It never follows a later

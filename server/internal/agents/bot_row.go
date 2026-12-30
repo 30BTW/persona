@@ -1,9 +1,13 @@
 package agents
 
 import (
+	"cmp"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionlist"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -13,7 +17,7 @@ import (
 // bot answers with that, so a list asks no computer. What is decided about a bot (its status, its words as one line) is
 // decided here for every client.
 
-// BotRow is what a bot's row says, its title aside. It is comparable: a read that leaves it as it was is no news.
+// BotRow is what a bot's row says, its title aside. A read that leaves it as it was (Same) is no news.
 type BotRow struct {
 	bot        proto.SessionBot
 	said       string
@@ -27,12 +31,63 @@ func RowOfBot(machine wireids.MachineID, machineName string, b proto.OrcaBot, re
 	row := BotRow{said: botLine(b.LastSaid), lastActive: b.LastActiveMs,
 		// Its Home Chat runs in a workspace the computer lists: what agentbot.send asks for.
 		canSend: reachable && b.Folder != "",
-		bot: proto.SessionBot{MachineID: machine, MachineName: machineName, SessionID: b.SessionID, Agent: b.Agent, AgentLabel: b.AgentLabel,
+		bot: proto.SessionBot{BotID: b.BotID, MachineID: machine, MachineName: machineName, SessionID: b.SessionID, Agent: b.Agent, AgentLabel: b.AgentLabel,
 			Purpose: botLine(b.Specialty), Status: botStatus(b, reachable), NeedsYou: b.NeedsYou, OpenItems: b.Open}}
 	if b.NeedsYou > 0 {
 		row.bot.Ask = botLine(b.Ask)
 	}
+	for _, w := range b.Waiting {
+		row.bot.Waiting = append(row.bot.Waiting, proto.SessionBotWaiting{ID: w.ID, SessionID: w.SessionID, ChatTitle: botLine(w.ChatTitle),
+			Ask: botLine(w.Ask), Closed: w.Closed, TerminalOnly: w.OnlyInOrca})
+	}
 	return row
+}
+
+// WithChats is the row of a bot whose chats its computer lists, opens and starts now (available), or does not.
+func (r BotRow) WithChats(available bool) BotRow {
+	r.bot.ChatsAvailable = available
+	return r
+}
+
+// Same: both rows say the same.
+func (r BotRow) Same(o BotRow) bool { return reflect.DeepEqual(r, o) }
+
+// The order of the bots (#50238), the same in the whole list and in its pages, on every app and after every start: those
+// that wait on the user, then the others; in both the pinned ones first, then the newest activity, then the id.
+const (
+	botPinned uint8 = 1 << iota
+	botWaits
+)
+
+// botLead is how far ahead of the bots it is more recent than row goes. pins are the user's.
+func botLead(row Session, pins []string) (lead uint8) {
+	if row.Bot != nil && row.Bot.Status == proto.BotNeedsYou {
+		lead |= botWaits
+	}
+	if slices.Contains(pins, row.ID) {
+		lead |= botPinned
+	}
+	return lead
+}
+
+// botFolds are what the paged index reads the lead from, one shared by all the rows that have it.
+var botFolds = [...]*sessionlist.Fold{nil, {Lead: botPinned}, {Lead: botWaits}, {Lead: botWaits | botPinned}}
+
+// orderBots puts the bots of list in their order, in the places the bots have among the other rows.
+func orderBots(list []Session, pins []string) {
+	var at []int
+	var bots []Session
+	for i := range list {
+		if list[i].Bot != nil {
+			at, bots = append(at, i), append(bots, list[i])
+		}
+	}
+	slices.SortFunc(bots, func(a, b Session) int {
+		return cmp.Or(cmp.Compare(botLead(b, pins), botLead(a, pins)), cmp.Compare(b.RankTimeMs, a.RankTimeMs), cmp.Compare(a.ID, b.ID))
+	})
+	for n, i := range at {
+		list[i] = bots[n]
+	}
 }
 
 // BotLookup is the row of a bot on a computer as the manager keeps it; ok is false for one it has not read yet.

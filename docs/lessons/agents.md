@@ -3244,3 +3244,24 @@ Two Antigravity queues each held one message as unconfirmed, though both had bee
 that Antigravity left out of its record, so the texts differed. The other had been recorded under the very step number
 that was saved as "the last step before the write". Supervision for both conversations waited behind them. So recognize a
 message by what it says and when, not by its place or number, and let one in doubt hold nothing else back.
+
+## Orca takes a request id it does not use, and a card is one session's (2026-12-30, #50238)
+
+- `bots.session.start` accepts `newChatId`. An earlier check called it idempotent, because asking twice gave one chat. It
+  was one chat because Orca reuses a chat nobody has written in. After the first message the same id made another, and
+  four calls at once made four. When an upstream takes an idempotency key, test it after the state it might lean on has
+  changed, and with calls that overlap. Read what the code does with the key where you can.
+- When it is not known whether a write happened, look at the result before writing again. Compare with what was there
+  before the first try, which has to be stored before that try. A result somebody else may have made is not yours.
+- The hub knows a card by its id, computer and session together. The same id on another session is refused, and the node
+  reads that refusal as handed back, so the question is never asked again. A card that moves needs a new id. A card
+  that was up when the node stopped must be asked for with the id and session it had, or an answer given meanwhile is
+  lost. `TestRapidOrcaItemAnswerLifecycle` found both within seconds of the change that broke them.
+- Two states of a row a moment apart are not one update for an app: the hub sends the first at once and the next about a
+  second later. A new row has to be right in the first list that has it.
+- Three reads that each have their own pace (the workspaces every 1.5 s, the tabs every 5 s, the bots' list every 20 s) meet
+  in one row, so a new Home Chat was listed folded under the one it replaced, by the oldest of the three. State what must
+  hold for any mix of them (the open Home Chat never folds) and test that with a property, not one order of events. Then
+  let a change seen by the fast read make the slow ones due.
+- A field added to a type inside `Session` needs its line in `proto/session_wire.go` too. Without it every row silently
+  takes the slow encoder. `go test ./internal/proto` says so, the tests of the package that sets the field do not.

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionlist"
 )
 
@@ -22,19 +23,28 @@ func (s *Service) indexSessions(source string, list []Session) {
 	items := make([]sessionlist.Item, 0, len(list))
 	seen := make(map[string]bool, len(list))
 	// what the user removed stays out of the pages and the counts (hidden.go); read once per refresh, not per request
-	hidden := s.hiddenNow(context.Background())
+	prefs := s.prefsNow(context.Background())
+	hidden := prefs.Hidden
 	for _, row := range list {
 		if row.ID == "" || seen[row.ID] || hiddenStill(row, hidden) {
 			continue
 		}
 		seen[row.ID] = true
 		state := "idle"
-		if row.UnreadCount > 0 {
+		var fold *sessionlist.Fold
+		switch {
+		case row.Bot != nil: // a bot is never unread: it waits on the user, or it does not
+			fold = botFolds[botLead(row, prefs.Pins)]
+			if row.Bot.Status == proto.BotNeedsYou {
+				state = "needs_you"
+			}
+		case row.UnreadCount > 0:
 			state = "unread"
 		}
 		raw, _ := json.Marshal(row)
 		items = append(items, sessionlist.Item{
-			ID: row.ID, Source: source, Provider: row.Provider, Group: row.AccountID,
+			Fold: fold,
+			ID:   row.ID, Source: source, Provider: row.Provider, Group: row.AccountID,
 			State: state, UpdatedAt: time.UnixMilli(row.RankTimeMs),
 			SearchText: strings.Join([]string{row.Title, row.Provider, row.AccountID, row.PreviewText}, "\n"),
 			Summary:    json.RawMessage(raw), Full: json.RawMessage(raw),

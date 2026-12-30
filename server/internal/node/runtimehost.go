@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
@@ -79,7 +80,7 @@ type RuntimeHost struct {
 	remoteBridge *remotedriver.Bridge // W7-2c dynamic relay drivers; nil until SetDriverRegistry
 	// orcaBots is what the Orca bridge last learned of the computer's bots for the session list (orcabots.go); nil
 	// while it runs no bridge or knows of no bot with a listed Home Chat.
-	orcaBots atomic.Pointer[orcaBotHomes]
+	orcaBots atomic.Pointer[orcahost.BotHomes]
 	// orcaChats are the Orca chats the bridge lists, Orca session id → Persona session id, for the workers they dispatch
 	// (orcaworkers.go); nil while it runs no bridge.
 	orcaChats      atomic.Pointer[map[string]string]

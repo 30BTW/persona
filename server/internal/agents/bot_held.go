@@ -1,0 +1,83 @@
+package agents
+
+import (
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
+)
+
+// HeldBots keeps the bots as their computers' rosters last had them, for the manager's sources to make their rows from
+// (BotLookup): a list asks no computer. The zero value keeps none.
+type HeldBots struct {
+	mu   sync.Mutex
+	bots map[heldBotRef]heldBot
+}
+
+// heldBotRef is one bot on one computer.
+type heldBotRef struct {
+	machine string
+	bot     proto.OrcaRef
+}
+
+// heldBot is a bot as last read and what its row says of it. away: at the last look its computer was offline, its Orca
+// did not run, or Orca no longer had it. chats: its node lists, opens and starts its chats (proto.OrcaBotRoster.Chats).
+type heldBot struct {
+	bot         proto.OrcaBot
+	away, chats bool
+	row         BotRow
+}
+
+// Hold keeps roster as machine's last read and answers the sources whose rows changed. sources are the names of those of
+// each of machine's bots; a bot without any is not kept. complete: the roster is all that can be reached there now, so
+// any other bot kept of it is away, and what it says of the chats holds for all of them.
+func (h *HeldBots) Hold(machine, machineName string, roster proto.OrcaBotRoster, complete bool, sources map[proto.OrcaRef][]string) (changed []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.bots == nil {
+		h.bots = map[heldBotRef]heldBot{}
+	}
+	for bot, names := range sources {
+		ref := heldBotRef{machine, bot}
+		old, known := h.bots[ref]
+		now := old
+		if i := slices.IndexFunc(roster.Bots, func(b proto.OrcaBot) bool { return b.BotID == bot }); i >= 0 {
+			now = heldBot{bot: roster.Bots[i], chats: roster.Chats || !complete && old.chats}
+		} else if !known {
+			continue // registered by hand and never read: its source asks the computer, as before
+		} else if complete {
+			now.away = true
+		}
+		now.row = RowOfBot(wireids.MachineID(machine), machineName, now.bot, !now.away).WithChats(now.chats && !now.away)
+		if h.bots[ref] = now; !known || !now.row.Same(old.row) {
+			changed = append(changed, names...) // one found just now has no source yet: adding it tells the apps
+		}
+	}
+	maps.DeleteFunc(h.bots, func(ref heldBotRef, _ heldBot) bool { return ref.machine == machine && sources[ref.bot] == nil })
+	slices.Sort(changed)
+	return changed
+}
+
+// Keep forgets the bots of every computer but those keep says.
+func (h *HeldBots) Keep(keep func(machine string) bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	maps.DeleteFunc(h.bots, func(ref heldBotRef, _ heldBot) bool { return !keep(ref.machine) })
+}
+
+// Row is the row of a bot as last read (BotLookup).
+func (h *HeldBots) Row(machineID, botID string) (BotRow, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	held, ok := h.bots[heldBotRef{machineID, proto.OrcaRef(botID)}]
+	return held.row, ok
+}
+
+// Len is how many bots are kept.
+func (h *HeldBots) Len() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.bots)
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -801,5 +802,45 @@ func TestManagerFilter(t *testing.T) {
 	came := page(Options{Manager: "m-0b0b0b", Since: theirs.Revision})
 	if came.Total != 3 || len(came.Sessions) != 2 || len(came.Remove) != 0 {
 		t.Fatalf("the new owner's delta: %+v", came)
+	}
+}
+
+// What an adapter puts first (Fold.Lead) goes first in a view of its one provider, in full lists, in pages and in what
+// changed since; every other view stays in time order.
+func TestLeadOrdersAViewOfOneProvider(t *testing.T) {
+	at := func(n int) time.Time { return time.UnixMilli(int64(n)) }
+	var i Index
+	bot := func(id string, updated int, lead uint8) Item {
+		return Item{ID: id, Provider: "bot", UpdatedAt: at(updated), Fold: &Fold{Lead: lead}, Full: id, Summary: id}
+	}
+	i.Replace("a", []Item{bot("old", 1, 0), bot("first", 2, 2), bot("second", 9, 1), {ID: "other", Provider: "x", UpdatedAt: at(5), Full: "other"}})
+	ids := func(o Options) (out []string) {
+		t.Helper()
+		p, err := i.Query(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range p.Sessions {
+			out = append(out, s.(string))
+		}
+		return out
+	}
+	base, err := i.Query(Options{Provider: "bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, o := range map[string]Options{"one provider": {Provider: "bot"}, "a set of one": {Providers: []string{"bot", "bot"}}} {
+		if got := ids(o); !slices.Equal(got, []string{"first", "second", "old"}) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	for name, o := range map[string]Options{"all": {}, "two providers": {Providers: []string{"bot", "x"}}} {
+		if got := ids(o); !slices.Equal(got, []string{"second", "other", "first", "old"}) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	i.Replace("a", []Item{bot("old", 1, 3), bot("first", 3, 2), bot("second", 9, 1), {ID: "other", Provider: "x", UpdatedAt: at(5), Full: "other"}})
+	if got := ids(Options{Provider: "bot", Since: base.Revision}); !slices.Equal(got, []string{"old", "first"}) {
+		t.Errorf("what changed since: %v", got)
 	}
 }

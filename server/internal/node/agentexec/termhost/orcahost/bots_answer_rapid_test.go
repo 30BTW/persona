@@ -672,10 +672,10 @@ func (w *itemWorld) resting() bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	up := map[string]bool{}
-	for key, a := range st.asks {
+	for _, a := range st.asks {
 		switch {
 		case a.cancel != nil:
-			up[orcaItemCardID(key, a.attempt)] = true
+			up[a.card] = true
 		case !a.done && a.retryAt.IsZero():
 			return false
 		}

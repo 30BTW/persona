@@ -22,6 +22,7 @@ import (
 type Error struct {
 	Status int
 	Msg    string
+	code   string // ErrorCode
 	cause  error
 }
 
@@ -59,6 +60,7 @@ type Service struct {
 	listIndex sessionlist.Index
 	out       *outbox
 	prefs     *prefsStore
+	starts    *botChatStartBook  // the new chats of bots asked for (bot_chats.go)
 	onChange  func(ids []string) // sessions whose content changed: the apps re-pull them
 	logf      func(string, ...any)
 
@@ -76,7 +78,7 @@ type listing struct {
 }
 
 func NewService(kv KV, onChange func(ids []string), logf func(string, ...any), sources ...Source) *Service {
-	s := &Service{sources: map[string]Source{}, polls: map[string]*pollMarks{}, listings: map[string]listing{}, cache: newCache(20 * time.Second), out: &outbox{kv: kv}, prefs: &prefsStore{kv: kv},
+	s := &Service{sources: map[string]Source{}, polls: map[string]*pollMarks{}, listings: map[string]listing{}, cache: newCache(20 * time.Second), out: &outbox{kv: kv}, prefs: &prefsStore{kv: kv}, starts: &botChatStartBook{kv: kv},
 		onChange: onChange, logf: logf}
 	s.cache.onSessions = s.indexSessions
 	if s.onChange == nil {
@@ -254,14 +256,17 @@ func (s *Service) listNow(ctx context.Context, src Source, gen int) ([]Session, 
 }
 
 // Sessions lists sessions of every source (or one), optionally of one provider, ordered as the sources rank them,
-// less the ones the user removed (hidden.go). Of all of them, one that fails is left out (skipsFailed; its status says
+// the bots among themselves as botLead says, less the ones the user removed (hidden.go). Of all of them, one that fails is left out (skipsFailed; its status says
 // why) so it does not take the others' away; asked for by name, its error is the answer.
 func (s *Service) Sessions(ctx context.Context, source, provider string) ([]Session, error) {
 	list, err := s.listed(ctx, source, provider)
 	if err != nil {
 		return nil, err
 	}
-	return withoutHidden(list, s.hiddenNow(ctx)), nil
+	prefs := s.prefsNow(ctx)
+	list = withoutHidden(list, prefs.Hidden)
+	orderBots(list, prefs.Pins)
+	return list, nil
 }
 
 // allSessions is every source's list, removed ones included.

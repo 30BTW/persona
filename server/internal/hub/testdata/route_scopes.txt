@@ -237,6 +237,7 @@ agents.read          GET /api/v1/agents/accounts/{source}/{accountId}/avatar
 agents.read          GET /api/v1/agents/sessions
 agents.read          GET /api/v1/agents/sessions/{id}
 agents.read          GET /api/v1/agents/sessions/{id}/avatar
+-                    GET /api/v1/agents/sessions/{id}/chats
 agents.read          GET /api/v1/agents/sessions/{id}/messages
 agents.read          GET /api/v1/agents/triage
 -                    GET /api/v1/agents/turn-changes/settings
@@ -920,6 +921,8 @@ todos.write          PATCH /api/v1/todos/{id}
 -                    POST /api/v1/admin/webauthn/register/finish
 -                    POST /api/v1/agent-shares
 -                    POST /api/v1/agent-shares/{share_id}/link
+-                    POST /api/v1/agents/sessions/{id}/chats
+-                    POST /api/v1/agents/sessions/{id}/chats/open
 -                    POST /api/v1/agents/sessions/{id}/hide
 agents.control       POST /api/v1/agents/sessions/{id}/messages
 agents.control       POST /api/v1/agents/sessions/{id}/read

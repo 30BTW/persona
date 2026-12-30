@@ -93,6 +93,9 @@ type Fold struct {
 	// BotHome marks a bot's open Home Chat (Session.bot.home == true, #42034) so Counts can report BotHomes in the
 	// same shape without growing Item past its allocation size class.
 	BotHome bool
+	// Lead puts the item before those with a lower one, however recent they are, in a view of one provider's items alone
+	// (Options.Provider, or a single one of Providers). Every other view keeps to the time.
+	Lead uint8
 	// UnreadDisplay contains the list-only representations for older clients
 	// when the selected Unread group differs from actual origin.
 	UnreadDisplay *UnreadDisplay
@@ -179,6 +182,14 @@ func (v *Item) listedInAgents() bool { return v.Fold != nil && v.Fold.ListedInAg
 func (v *Item) hiddenInAgents() bool { return v.Fold != nil && v.Fold.HiddenInAgents }
 
 func (v *Item) botHome() bool { return v.Fold != nil && v.Fold.BotHome }
+
+// lead is how far ahead of the others e's item goes: a removal has no item, and no place to keep.
+func (e event) lead() uint8 {
+	if e.value == nil || e.value.item.Fold == nil {
+		return 0
+	}
+	return e.value.item.Fold.Lead
+}
 
 // todo is the open to-do v is on ("" for none).
 func (v *Item) todo() string {
@@ -356,6 +367,8 @@ type filters struct {
 	// spells the authorization allowlist: filters stay comparable.
 	Places, Spaces, Providers, AllowedMachines                                                         string
 	Roots, CrossMachineHierarchy, NoPrivate, IncludeHidden, IncludeArchived, AgentsOnly, ProjectUnread bool
+	// Leads: the view is of one provider's items, which Fold.Lead orders.
+	Leads bool
 }
 
 type binding struct {

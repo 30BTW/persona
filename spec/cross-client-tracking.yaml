@@ -164,6 +164,41 @@ items:
         - server/internal/extmgr/orcabots_rows.go
         - server/internal/node/agentexec/termhost/orcahost/roster.go
         - spec/fixtures/agent-bots/rows.json
+  - id: orca-bot-chats
+    title: Open the bot chat that asks, switch between a bot's chats and start a new one
+    priority: P2
+    kind: feature
+    client_changes:
+      - Open the session each entry of `bot.waiting` names, and say so when one names none (docs/protocol/protocol.md, "An Orca bot's row"). A normal tap still opens the Home Chat.
+      - Keep the server's order of the bots, and take the filter for those that wait and its count from `state=needs_you`, never from unread.
+      - Name the bot and the chat on Inbox cards (`interaction.bot`, `session_title`) and in the chat's header.
+      - List, open and start a bot's chats only when `chatsAvailable` and `canCreate` say so ("A bot's chats"), one kept `clientId` for each new chat.
+    impact: People with several bots reach the question that waits in one step, find a bot's other chats, and start one from any of their apps without making two.
+    rollout: The header's chat switcher (`core/conversation.bot-chats`) starts hidden on every client. Rows of an older server name no waiting chats and offer none of the new actions; clients then open the Home Chat as before.
+    clients:
+      server:
+        status: shipped
+        note: Rows, order, counts, chat list and one chat per request, measured on an isolated Orca 1.4.327 (#50238).
+      web:
+        status: gap
+        note: "In review as #50325 (#50239)."
+      ios:
+        status: gap
+        note: "In review as #50297 (#50237)."
+      android:
+        status: gap
+        note: "In review as #50313 (#50240)."
+      harmony:
+        status: gap
+        note: No Bots list yet.
+    exit_bar: Every client that lists bots reaches a question in the Home Chat, a side chat and a closed chat, and a new chat asked for twice or without an answer is one chat.
+    evidence:
+      issues: [50237, 50238, 50239, 50240]
+      paths:
+        - server/internal/agents/bot_chats.go
+        - server/internal/node/agentexec/termhost/orcahost/botchats.go
+        - spec/fixtures/agent-bots/chats.json
+        - spec/fixtures/agent-bots/order.json
   - id: reply-visualizations
     title: Draw HTML visualization pages in a reply
     priority: P2

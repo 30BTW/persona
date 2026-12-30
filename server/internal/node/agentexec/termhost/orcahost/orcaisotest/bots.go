@@ -48,6 +48,10 @@ type Bots struct {
 	LostSends int               // how many messages Orca takes without its answer getting back
 	Messages  []BotMessage      // the messages the chats took, each operation once
 	Comments  []BotComment      // the owner's comments Orca took, each request once
+	Chats     []BotChat         // the bot's other chats
+	ChatFates []string          // what becomes of the next starts and opens of a chat (ChatLost…); "" is answered
+	Made      int               // how many chats a start made
+	Handed    []string          // the chat each start led to, whether or not its answer got back
 	ops       map[string]string // the operations taken: id → payload fingerprint
 }
 
@@ -134,11 +138,19 @@ type botRosterReply struct {
 
 // botChat is one bots.chats chat.
 type botChat struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	LastActivityAt int64  `json:"lastActivityAt"`
-	Home           bool   `json:"home"`
-	Closed         bool   `json:"closed"`
+	ID             string   `json:"id"`
+	Title          *string  `json:"title"`
+	LastActivityAt int64    `json:"lastActivityAt"`
+	LastAsked      *string  `json:"lastAsked"`
+	LastTurn       *botTurn `json:"lastTurn,omitempty"`
+	Home           bool     `json:"home"`
+	Closed         bool     `json:"closed"`
+}
+
+// botTurn is a chat's last turn.
+type botTurn struct {
+	State string `json:"state"`
+	At    int64  `json:"at"`
 }
 
 // botChatsReply is bots.chats' result.
@@ -211,6 +223,11 @@ func NewBots(t *testing.T) *Bots {
 		session, _ := p["sessionId"].(string)
 		provider, ok := providers[session]
 		if !ok {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if i := slices.IndexFunc(o.Chats, func(c BotChat) bool { return c.ID == session }); i >= 0 {
+				return botHistoryReply{OK: true, Page: botHistoryPage{SessionID: session, Epoch: "epoch-1", Fence: 1, Items: []botJournalItem{}}}
+			}
 			return orcarttest.Fail{Code: "agent_session_identity_required"}
 		}
 		items := []botJournalItem{{ItemID: session + "-reply", Revision: 1, Sequence: 3, ObservedAt: 1795756238978,
@@ -226,7 +243,7 @@ func NewBots(t *testing.T) *Bots {
 	o.Fake.Handle("session.tabs.listAll", func(orcarttest.Params) any {
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		return fakeTabsReply{Snapshots: []fakeTabsSnapshot{{Worktree: BotWorktree, Tabs: o.Tabs}}}
+		return fakeTabsReply{Snapshots: []fakeTabsSnapshot{{Worktree: BotWorktree, Tabs: append(slices.Clone(o.Tabs), o.chatTabs()...)}}}
 	})
 	o.Fake.Handle("bots.roster", func(orcarttest.Params) any {
 		o.mu.Lock()
@@ -243,11 +260,12 @@ func NewBots(t *testing.T) *Bots {
 		}
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		chats := []botChat{{ID: o.Home, Title: "Home", LastActivityAt: 1795756238978, Home: true, Closed: o.NoHome}}
-		if o.Home != BotHome {
-			chats = append(chats, botChat{ID: BotHome, Title: "Home", LastActivityAt: 1795756000000, Home: true, Closed: true})
+		home, all := "Home", p["all"] == true
+		chats := []botChat{{ID: o.Home, Title: &home, LastActivityAt: 1795756238978, Home: true, Closed: o.NoHome}}
+		if o.Home != BotHome && all { // Orca takes the name "Home" back from a chat that is no longer the Home Chat
+			chats = append(chats, botChat{ID: BotHome, LastActivityAt: 1795756000000, Closed: true})
 		}
-		return botChatsReply{Bot: "Helper", Chats: chats}
+		return botChatsReply{Bot: "Helper", Chats: append(chats, o.chatRows(all)...)}
 	})
 	o.Fake.Handle("bots.items.list", func(p orcarttest.Params) any {
 		o.mu.Lock()
@@ -273,6 +291,7 @@ func NewBots(t *testing.T) *Bots {
 		return botItemsReply{BotID: BotID, BotName: "Helper", Items: items}
 	})
 	o.Fake.Handle("bots.items.owner.comment", o.Comment)
+	o.handleChats()
 	return o
 }
 

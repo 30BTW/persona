@@ -1,6 +1,7 @@
 package orcahost
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,13 +126,13 @@ func TestBotRosterOfACurrentOrca(t *testing.T) {
 	want := map[string]proto.OrcaBot{
 		"asks": {BotID: "asks", Name: "asks", Agent: "claude", Specialty: "Does asks", HomeSessionID: "asks-home", SessionID: "persona-asks",
 			LastActiveMs: 90, Folder: "/home/example/.orca/bots/asks", NeedsYou: 1, Open: 3, State: proto.OrcaBotStateIdle,
-			LastSaid: "It is **ready**.", Ask: "Merge it today?"},
+			LastSaid: "It is **ready**.", Ask: "Merge it today?", Waiting: []proto.OrcaBotWaiting{{ID: "fix/e4", SessionID: "persona-asks", Ask: "Merge it today?"}}},
 		"runs": {BotID: "runs", Name: "runs", Agent: "antigravity", AgentLabel: "Antigravity", Specialty: "Does runs", HomeSessionID: "runs-home",
 			LastActiveMs: 180, Folder: "/home/example/.orca/bots/runs", Open: 1, State: proto.OrcaBotStateWorking, LastSaid: "Nothing new."},
 		"new": {BotID: "new", Name: "new", Agent: "codex", Paused: true, Specialty: "Does new", LastActiveMs: 30},
 	}
 	for id, w := range want {
-		if bots[id] != w {
+		if !reflect.DeepEqual(bots[id], w) {
 			t.Errorf("%s:\n%+v\nwant\n%+v", id, bots[id], w)
 		}
 	}
@@ -278,7 +279,7 @@ type changedLocal struct {
 func (l changedLocal) BotsChanged() { *l.told++ }
 
 // The manager is told when a row would say something else: another state, another Home Chat session, other words once the
-// bot rests. Not for a refresh with nothing new, nor for every line a bot at work writes. A bot that comes to rest has
+// bot rests, another chat of its opened or closed. Not for a refresh with nothing new, nor for every line a bot at work writes. A bot that comes to rest has
 // its items read at once, since it may have left its owner a question.
 func TestBridgeTellsOfChangedBots(t *testing.T) {
 	told := 0
@@ -310,6 +311,15 @@ func TestBridgeTellsOfChangedBots(t *testing.T) {
 	}
 	step("a turn between two looks", chat("done", "Still good.", 4), sessions, 1)
 	step("it is listed under another session", chat("done", "Still good.", 4), map[string]string{"persona-2": "home"}, 1)
+	b.bots.at = time.Now()
+	aside := append(chat("done", "Still good.", 4), chat("done", "", 1)...)
+	aside[1].orca, aside[1].tree.BotHome = "side", true
+	step("another chat of its is opened", aside, map[string]string{"persona-2": "home", "persona-3": "side"}, 1)
+	if !b.bots.at.IsZero() {
+		t.Error("whether it stands apart waits for the next poll")
+	}
+	step("still open", aside, map[string]string{"persona-2": "home", "persona-3": "side"}, 0)
+	step("and closed", chat("done", "Still good.", 4), map[string]string{"persona-2": "home", "persona-3": "side"}, 1)
 	step("Orca is gone", nil, nil, 1)
 
 	bots := []proto.OrcaBot{{BotID: "bot-1", Name: "mybot"}}

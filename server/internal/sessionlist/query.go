@@ -286,8 +286,12 @@ func (f filters) matches(r *record) bool {
 		(f.Q == "" || strings.Contains(r.search, f.Q))
 }
 
-func sortEvents(events []event) {
+// sortEvents puts the newest first; with leads, those that go before the others (Fold.Lead) before that.
+func sortEvents(events []event, leads bool) {
 	sort.Slice(events, func(a, b int) bool {
+		if x, y := events[a].lead(), events[b].lead(); leads && x != y {
+			return x > y
+		}
 		if events[a].updated.Equal(events[b].updated) {
 			return events[a].id < events[b].id
 		}
@@ -480,7 +484,7 @@ func (i *Index) fullResult(f filters) *result {
 		}
 		r.events = append(r.events, event{id: id, updated: item.item.UpdatedAt, value: item})
 	}
-	sortEvents(r.events)
+	sortEvents(r.events, key.Leads)
 	return i.remember(key, r)
 }
 
@@ -524,6 +528,6 @@ func (i *Index) queryResult(o Options) *result {
 			r.events = append(r.events, event{id: id, updated: updated})
 		}
 	}
-	sortEvents(r.events)
+	sortEvents(r.events, key.Leads)
 	return i.remember(key, r)
 }

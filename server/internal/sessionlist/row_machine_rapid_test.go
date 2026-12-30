@@ -142,7 +142,7 @@ func TestRapidSortEventsTotalOrderDeterministic(t *testing.T) {
 			}
 		}
 		sorted := slices.Clone(events)
-		sortEvents(sorted)
+		sortEvents(sorted, false)
 		if len(sorted) != len(events) {
 			rt.Fatalf("sort changed event count: %d -> %d", len(events), len(sorted))
 		}
@@ -167,7 +167,7 @@ func TestRapidSortEventsTotalOrderDeterministic(t *testing.T) {
 		}
 		// Idempotent.
 		resorted := slices.Clone(sorted)
-		sortEvents(resorted)
+		sortEvents(resorted, false)
 		if !reflect.DeepEqual(resorted, sorted) {
 			rt.Fatal("sortEvents is not idempotent")
 		}
@@ -177,7 +177,7 @@ func TestRapidSortEventsTotalOrderDeterministic(t *testing.T) {
 			j := rapid.IntRange(0, i).Draw(rt, "swap")
 			shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
 		}
-		sortEvents(shuffled)
+		sortEvents(shuffled, false)
 		if !reflect.DeepEqual(shuffled, sorted) {
 			rt.Fatalf("sort depends on input order: %v vs %v", shuffled, sorted)
 		}

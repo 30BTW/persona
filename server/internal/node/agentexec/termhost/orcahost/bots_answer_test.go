@@ -466,7 +466,7 @@ func TestOrcaItemAnswerSendIsAwaited(t *testing.T) {
 		answer := &orcawire.BotAnswer{Chat: orcaisotest.BotHome, Words: "Yes", Card: "orcaitem_1"}
 		b.bots.asks = map[string]*orcaItemAsk{"q": {retryAt: b.now(), answer: answer}}
 		ctx, cancel := context.WithCancel(t.Context())
-		b.offerItem(ctx, "q", orcaisotest.BotID, "p", proto.OrcaBotItem{})
+		b.offerItem(ctx, "q", itemPlace{session: "p", bot: proto.BotRef{ID: orcaisotest.BotID}}, proto.OrcaBotItem{})
 		synctest.Wait()
 		cancel()
 		stopped := make(chan struct{})

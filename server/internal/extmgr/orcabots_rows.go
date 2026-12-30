@@ -2,31 +2,20 @@ package extmgr
 
 import (
 	"context"
-	"maps"
-	"slices"
 
 	"github.com/nwverse/persona/server/internal/agents"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The rows of Agents → Bots (#41188). The manager keeps what each bot's row says as its computer's roster last had it,
 // for the bots it found and those an endpoint in manager.json registers by hand, and their sources answer with that alone
-// (heldOrcaBot). So a list asks no computer, and the apps hear of a row when it changes and only then. A computer is read
+// (agents.HeldBots). So a list asks no computer, and the apps hear of a row when it changes and only then. A computer is read
 // every orcaBotsEvery, and at once when it connects or its node says its bots changed.
 
 // orcaBotRef is one bot on one computer.
 type orcaBotRef struct {
 	machine string
 	bot     proto.OrcaRef
-}
-
-// orcaBotHeld is a bot as last read and what its row says of it. away: at the last look its computer was offline, its
-// Orca did not run, or Orca no longer had it.
-type orcaBotHeld struct {
-	bot  proto.OrcaBot
-	away bool
-	row  agents.BotRow
 }
 
 // boundOrcaBots are the bots endpoints in manager.json register by hand, by their source's name.
@@ -113,59 +102,29 @@ func (d *orcaBotDiscovery) readAgain(machine string, running bool) bool {
 	return false
 }
 
-// holdOrcaBots keeps bots as machine's last read and tells the apps of those whose rows changed; only bots that have a
-// source are kept. complete: they are all that can be reached there now, so any other kept of it is away.
-func (h *Manager) holdOrcaBots(machine string, bots []proto.OrcaBot, complete bool) {
+// holdOrcaBots keeps roster as machine's last read and tells the apps of the bots whose rows changed (agents.HeldBots);
+// complete: its bots are all that can be reached there now.
+func (h *Manager) holdOrcaBots(machine string, roster proto.OrcaBotRoster, complete bool) {
 	machineName := ""
 	if m := h.localMachine(machine); m != nil {
 		machineName = m.name()
 	}
 	d := &h.orcaBots
 	d.mu.Lock()
-	sources := map[orcaBotRef][]string{} // machine's bots that have one, by hand or found
+	sources := map[proto.OrcaRef][]string{} // machine's bots that have one, by hand or found
 	for name, ref := range h.boundOrcaBots() {
 		if ref.machine == machine {
-			sources[ref] = append(sources[ref], name)
+			sources[ref.bot] = append(sources[ref.bot], name)
 		}
 	}
 	for name, reg := range d.found {
 		if reg.MachineID == machine {
-			ref := orcaBotRef{machine, proto.OrcaRef(reg.BotID)}
-			sources[ref] = append(sources[ref], name)
+			sources[proto.OrcaRef(reg.BotID)] = append(sources[proto.OrcaRef(reg.BotID)], name)
 		}
 	}
-	if d.held == nil {
-		d.held = map[orcaBotRef]orcaBotHeld{}
-	}
-	var changed []string
-	for ref, names := range sources {
-		old, known := d.held[ref]
-		now := old
-		if i := slices.IndexFunc(bots, func(b proto.OrcaBot) bool { return b.BotID == ref.bot }); i >= 0 {
-			now = orcaBotHeld{bot: bots[i]}
-		} else if !known {
-			continue // registered by hand and never read: its source asks the computer, as before
-		} else if complete {
-			now.away = true
-		}
-		now.row = agents.RowOfBot(wireids.MachineID(machine), machineName, now.bot, !now.away)
-		if d.held[ref] = now; !known || now.row != old.row {
-			changed = append(changed, names...) // one found just now has no source yet: adding it tells the apps
-		}
-	}
-	maps.DeleteFunc(d.held, func(ref orcaBotRef, _ orcaBotHeld) bool { return ref.machine == machine && sources[ref] == nil })
+	changed := d.held.Hold(machine, machineName, roster, complete, sources)
 	d.mu.Unlock()
-	slices.Sort(changed)
 	for _, name := range changed {
 		h.agents.Updated(name, []string{agents.BotSessionKey})
 	}
-}
-
-// heldOrcaBot is the row of a bot as last read (agents.BotLookup).
-func (h *Manager) heldOrcaBot(machineID, botID string) (row agents.BotRow, ok bool) {
-	d := &h.orcaBots
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	held, ok := d.held[orcaBotRef{machineID, proto.OrcaRef(botID)}]
-	return held.row, ok
 }

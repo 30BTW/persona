@@ -2,6 +2,8 @@ package orcart_test
 
 import (
 	"context"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/orcart"
@@ -64,7 +66,7 @@ func TestBotsReadsRosterChatsAndItems(t *testing.T) {
 	if len(open) != 2 || open[0] != "chat-side" || open[1] != "chat-home" {
 		t.Fatalf("open chats %v (a closed earlier Home Chat must not count)", open)
 	}
-	if got := f.Trace("bots.chats"); len(got) != 1 || got[0] != `bots.chats {"botId":"bot-1"}` {
+	if got := f.Trace("bots.chats"); len(got) != 1 || got[0] != `bots.chats {"all":true,"botId":"bot-1"}` {
 		t.Fatalf("chats call %v", got)
 	}
 
@@ -115,10 +117,10 @@ func TestBotsAtOnce(t *testing.T) {
 	if err != nil || !counted || len(bots) != 2 || homes["bot-1"] != "folder:ws-1" || homes["bot-2"] != "folder:ws-2" {
 		t.Fatalf("bots %+v %v %v %v", bots, homes, counted, err)
 	}
-	if b := bots[0]; b != (proto.OrcaBot{BotID: "bot-1", Name: "Helper", Agent: "claude", HomeSessionID: "chat-home", LastActiveMs: 1795750000000, NeedsYou: 2}) {
+	if b := bots[0]; !reflect.DeepEqual(b, proto.OrcaBot{BotID: "bot-1", Name: "Helper", Agent: "claude", HomeSessionID: "chat-home", LastActiveMs: 1795750000000, NeedsYou: 2}) {
 		t.Errorf("a bot at work %+v", b)
 	}
-	if b := bots[1]; b != (proto.OrcaBot{BotID: "bot-2", Name: "Fresh", Agent: "codex", Paused: true, LastActiveMs: 1795751000000}) {
+	if b := bots[1]; !reflect.DeepEqual(b, proto.OrcaBot{BotID: "bot-2", Name: "Fresh", Agent: "codex", Paused: true, LastActiveMs: 1795751000000}) {
 		t.Errorf("a bot never opened %+v", b)
 	}
 	counts = nil
@@ -209,6 +211,7 @@ func TestBotChatTitlesAndChatTabsWithTitles(t *testing.T) {
 			map[string]any{"id": "chat-home", "title": "  Home  ", "lastActivityAt": 200, "home": true, "closed": false},
 			map[string]any{"id": "chat-side", "title": "  Fix login bug  ", "lastActivityAt": 250, "home": false, "closed": false},
 			map[string]any{"id": "chat-blank", "title": "   ", "lastActivityAt": 260, "home": false, "closed": false},
+			map[string]any{"id": "chat-was-home", "title": nil, "lastActivityAt": 90, "home": false, "closed": true},
 		}}
 	})
 	f.Handle("session.tabs.listAll", func(map[string]any) any {
@@ -225,7 +228,7 @@ func TestBotChatTitlesAndChatTabsWithTitles(t *testing.T) {
 	ctx := context.Background()
 
 	bot := proto.OrcaBot{BotID: "bot-1", Name: "mybot"}
-	open, titles, err := c.BotChatTitles(ctx, &bot)
+	open, titles, untitled, err := c.BotChatTitles(ctx, &bot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +243,10 @@ func TestBotChatTitlesAndChatTabsWithTitles(t *testing.T) {
 	}
 	if _, ok := titles["chat-blank"]; ok {
 		t.Fatalf("blank title stored: %v", titles)
+	}
+
+	if !slices.Equal(untitled, []proto.OrcaRef{"chat-blank", "chat-was-home"}) || f.Params("bots.chats")[0]["all"] != true {
+		t.Fatalf("without a name: %v, asked with %v", untitled, f.Params("bots.chats")[0])
 	}
 
 	trees, tabTitles, customTitles, err := c.ChatTabsWithTitles(ctx)

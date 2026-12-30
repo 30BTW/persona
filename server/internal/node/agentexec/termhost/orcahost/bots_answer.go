@@ -170,7 +170,8 @@ func (b *Bridge) settleItem(key string, a *orcaItemAsk, failed string) {
 			a.done = true
 			return
 		}
-		a.failed, a.attempt, a.retryAt = failed, a.attempt+1, b.now()
+		a.failed, a.retryAt = failed, b.now()
+		a.over()
 	})
 }
 
@@ -196,8 +197,8 @@ func (b *Bridge) changeItem(key string, a *orcaItemAsk, change func()) bool {
 	return known
 }
 
-// keepItems has the node keep what is known of the questions. One put on the phone once and not answered yet needs
-// nothing: a bridge started again asks under the same card id, and the hub goes on with the card.
+// keepItems has the node keep what is known of the questions. One on the phone is kept with its card and the session that
+// is on: a bridge started again asks for the same one, and the hub goes on with it, answered meanwhile or not.
 func (b *Bridge) keepItems() {
 	b.bots.keeping.Lock()
 	defer b.bots.keeping.Unlock()
@@ -208,8 +209,9 @@ func (b *Bridge) keepItemsLocked() {
 	kept := []orcawire.BotQuestion{}
 	b.bots.mu.Lock()
 	for key, a := range b.bots.asks {
-		if a.attempt > 0 || a.done || a.answer != nil {
-			kept = append(kept, orcawire.BotQuestion{Key: key, Bot: a.bot, Attempt: a.attempt, Done: a.done, Reached: a.reached, Failed: a.failed, Answer: a.answer})
+		if a.attempt > 0 || a.done || a.answer != nil || a.card != "" {
+			kept = append(kept, orcawire.BotQuestion{Key: key, Bot: a.bot, Attempt: a.attempt, Card: a.card, Session: a.session,
+				Done: a.done, Reached: a.reached, Failed: a.failed, Answer: a.answer})
 		}
 	}
 	b.bots.mu.Unlock()
@@ -228,9 +230,11 @@ func (b *Bridge) knownItems() {
 			b.bots.asks = map[string]*orcaItemAsk{}
 		}
 		for _, q := range kept {
-			a := &orcaItemAsk{bot: q.Bot, retryAt: b.now(), attempt: q.Attempt, done: q.Done, reached: q.Reached, failed: q.Failed, answer: q.Answer}
+			a := &orcaItemAsk{bot: q.Bot, retryAt: b.now(), attempt: q.Attempt, card: q.Card, session: q.Session,
+				done: q.Done, reached: q.Reached, failed: q.Failed, answer: q.Answer}
 			if m := a.answer; m != nil && m.Chat == "" {
-				a.answer, a.failed, a.attempt = nil, i18n.T(i18n.Lang(m.Lang), "node-orca-items.unknown"), a.attempt+1
+				a.answer, a.failed = nil, i18n.T(i18n.Lang(m.Lang), "node-orca-items.unknown")
+				a.over()
 			}
 			b.bots.asks[q.Key] = a
 		}

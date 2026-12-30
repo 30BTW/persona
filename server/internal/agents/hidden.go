@@ -22,13 +22,16 @@ func hiddenStill(s Session, hidden map[string]int64) bool {
 
 // hiddenNow is the stored hidden set, or nil when none (or when the prefs cannot be read: a list is better shown
 // whole than not at all).
-func (s *Service) hiddenNow(ctx context.Context) map[string]int64 {
+func (s *Service) hiddenNow(ctx context.Context) map[string]int64 { return s.prefsNow(ctx).Hidden }
+
+// prefsNow are the stored prefs, or none when they cannot be read.
+func (s *Service) prefsNow(ctx context.Context) Prefs {
 	p, err := s.prefs.get(ctx)
 	if err != nil {
-		s.logf("agents: hidden: %v", err)
-		return nil
+		s.logf("agents: prefs: %v", err)
+		return Prefs{}
 	}
-	return p.Hidden
+	return p
 }
 
 // withoutHidden is list less what the user removed.

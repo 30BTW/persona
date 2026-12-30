@@ -300,6 +300,11 @@ func (b *Bridge) refresh(ctx context.Context) {
 	trees = b.trees
 	snapshot := b.treesID
 	b.mu.Unlock()
+	if b.opensBotChat(trees) {
+		b.mu.Lock()
+		b.tabsAt = time.Time{}
+		b.mu.Unlock()
+	}
 	tabs, tabTitles, tabCustomTitles := b.chatTabs(ctx, running)
 	chats := orcaOpenChats(trees, tabs)
 	names := chatNames(chats, tabTitles, tabCustomTitles, b.bots.botMeta())
@@ -336,7 +341,7 @@ func (b *Bridge) refresh(ctx context.Context) {
 			continue
 		}
 		entry, name := bookEntry(c.orca, c.agent, h.provider, c.tree, c.rev), names[c.orca]
-		entry.Title, entry.Named, entry.BotID, entry.Bot, entry.Home = name.title, name.named, name.botID, name.bot, name.home
+		entry.Title, entry.Named, entry.BotID, entry.Bot, entry.Home, entry.Untitled = name.title, name.named, name.botID, name.bot, name.home, name.untitled
 		entry = b.local.NoteChat(entry, now)
 		persona := entry.Persona
 		if orcaOf[persona] != "" {
@@ -373,7 +378,7 @@ func (b *Bridge) refresh(ctx context.Context) {
 	b.pushLaunchers(orcaLaunchers(agents, st, opts, b.local.LauncherModelLimit()))
 	closed, stillOpen := map[string]bool{}, len(rows)
 	rows = b.local.AppendClosed(rows, open, orcaOf, closed, now)
-	nameSpaces(rows[stillOpen:], trees, b.bots.botMeta())
+	nameSpaces(rows[stillOpen:], trees, b.bots.botMeta(), orcaOf)
 	b.mu.Lock()
 	changed := !maps.Equal(b.orcaOf, orcaOf)
 	b.mu.Unlock()
@@ -412,6 +417,7 @@ func (b *Bridge) refresh(ctx context.Context) {
 	}
 	b.mu.Unlock()
 	b.noteRows(rows)
+	b.keepOwn()
 	if raw, err := json.Marshal(rows); err == nil && string(raw) != b.pushed {
 		// unlisted_transcripts: none. The bridge lists the chats Orca closed itself (orcaClosedRow), so none of their
 		// Claude transcripts is left to the node as an ordinary session, which a Resume would open in a terminal.
@@ -645,7 +651,7 @@ func (b *Bridge) orcaRow(c orcaChat, h *orcaHead, e orcawire.BookEntry) *orcawir
 		Status: status, UpdatedAt: updated, Rev: rev, SpaceID: orcawire.SpaceID(c.tree.WorktreeID),
 		SpaceName: spaceName(c.tree)}
 	if e.BotID != "" || e.Bot != "" {
-		row.Bot = &orcawire.BotRef{ID: e.BotID, Name: e.Bot, Home: e.Home}
+		row.Bot = &orcawire.BotRef{ID: e.BotID, Name: e.Bot, Home: e.Home, Untitled: e.Untitled}
 	}
 	AgentFields(row, c.agent, h.provider)
 	if p := parent(c.tree.WorktreeID, c.tree.ParentWorktreeID); p != "" {

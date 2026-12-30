@@ -24,7 +24,7 @@ func ClosedRow(e Entry) *orcawire.SessionRow {
 		}}
 	orcahost.AgentFields(row, e.Agent, e.Provider)
 	if e.BotID != "" || e.Bot != "" {
-		row.Bot = &orcawire.BotRef{ID: e.BotID, Name: e.Bot, Home: e.Home}
+		row.Bot = &orcawire.BotRef{ID: e.BotID, Name: e.Bot, Home: e.Home, Untitled: e.Untitled, Named: e.Named != "" && e.Named == e.Title}
 	}
 	if e.Parent != "" {
 		row.ParentSpaceID = orcawire.SpaceID(e.Parent)

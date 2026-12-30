@@ -58,8 +58,8 @@ type orcaBridgeState struct {
 	instance string
 	// tabsPoll overrides defaultOrcaTabsPoll for tests when positive.
 	tabsPoll time.Duration
-	// roster answers agentbot.roster, with or without a bridge; it has its own lock.
-	roster orcahost.BotRoster
+	// bots answers the agentbot calls, with or without a bridge; it has its own locks.
+	bots orcahost.NodeBots
 }
 
 func (b *orcaBridgeState) setTabsPoll(d time.Duration) {
@@ -155,6 +155,7 @@ func (rh *RuntimeHost) runOrcaBridge(ctx context.Context, c *orcahost.Runtime) e
 		rh.orca().mu.Unlock()
 	}()
 	bridge := orcahost.NewBridge(c, bridgeEnd, local, rh.logger.Printf)
+	defer rh.orca().bots.Runs(bridge)()
 	return bridge.Run(ctx, rh.version, instance, orcaBridgePoll, rh.orca().tabsPollInterval(), orcaBotsPoll)
 }
 
@@ -210,8 +211,8 @@ func (orcaBridgeLocal) StartID(requested string) string {
 }
 
 func (n *Node) handleAgentBot(ctx context.Context, method string, raw json.RawMessage) (any, error) {
-	if rh := n.runtimeHost; rh != nil && method == "agentbot.roster" {
-		return rh.orca().roster.Read(ctx, orcaClient(), n.orcaChatSessions(), orca.KeptBotQuestions(orcaBookPath()))
+	if rh := n.runtimeHost; rh != nil {
+		return rh.orca().bots.Handle(ctx, method, raw, orcaClient, n.orcaChatSessions(), orca.KeptBotQuestions(orcaBookPath()), n.probeList, n.notifySessionsSoon)
 	}
 	return orcahost.HandleAgentBot(ctx, method, raw, orcaClient)
 }
@@ -223,12 +224,8 @@ func (rh *RuntimeHost) tellOrcaBots() {
 	}
 }
 
-type orcaBotHomes = orcahost.BotHomes
-
-func linkOrcaBotRuns(list []proto.Session, homes *orcaBotHomes) { orcahost.LinkBotRuns(list, homes) }
-
 // setOrcaBotHomes keeps what folds under the bots' Home Chats and has the session list pushed again.
-func (rh *RuntimeHost) setOrcaBotHomes(homes *orcaBotHomes) {
+func (rh *RuntimeHost) setOrcaBotHomes(homes *orcahost.BotHomes) {
 	if old := rh.orcaBots.Swap(homes); old.Same(homes) {
 		return
 	}
@@ -238,7 +235,7 @@ func (rh *RuntimeHost) setOrcaBotHomes(homes *orcaBotHomes) {
 }
 
 // orcaBotHomes is what folds under the bots' Home Chats on this computer now; nil without an Orca bridge.
-func (n *Node) orcaBotHomes() *orcaBotHomes {
+func (n *Node) orcaBotHomes() *orcahost.BotHomes {
 	if n.runtimeHost == nil {
 		return nil
 	}
