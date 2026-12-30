@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // #26506 ARK P2 follow-up: the transcript scan cache memoizes take verdicts on file identity.
@@ -143,7 +144,7 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 			default:
 			}
 			reconciles.Add(1)
-			l.reconcile(id, time.Now(), nil, heldEpisode{})
+			l.reconcile(id, time.Now(), nil, claude.HeldEpisodeFromStatus(""))
 		}
 	}()
 	// Also exercise the scan cache concurrently through the log's lock paths.

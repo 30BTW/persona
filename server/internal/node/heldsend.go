@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
@@ -42,28 +43,6 @@ type heldSend struct {
 	armed  bool                 // the newest record's Held-message dialog was observed open (status waiting)
 	at     time.Time
 	offset int64 // transcript size just before the send; take evidence is read past it (#26490)
-}
-
-// heldEpisode is the Claude process status evidence for the newest held record's dialog lifecycle (#26490):
-// Waiting means the session file says "waiting" (the Held-message dialog or another own dialog has the keyboard);
-// Terminal means a positive non-waiting status (busy/idle/shell) observed after the record was armed, i.e. the
-// dialog episode ended (Deliver released the message into a turn, or Deny/expire closed it).
-type heldEpisode struct {
-	Waiting  bool
-	Terminal bool
-}
-
-// heldEpisodeFromStatus maps a claudeProc status (claudebg.go claudeBgStatus source string) to episode evidence.
-// Unknown/empty/spare statuses give no evidence rather than a false terminal transition.
-func heldEpisodeFromStatus(status string) heldEpisode {
-	switch status {
-	case "waiting":
-		return heldEpisode{Waiting: true}
-	case "busy", "idle", "shell":
-		return heldEpisode{Terminal: true}
-	default:
-		return heldEpisode{}
-	}
 }
 
 // cardRev is the stable revision of this kept occurrence for the read-only card's id: the same record polled on
@@ -163,7 +142,7 @@ func (l *heldSendLog) hasConfirmed(id string, now time.Time) bool {
 // process status. Only the newest live record is the projected card, so the episode latch arms/drops exactly that
 // occurrence; older records keep their own state and are evaluated when they become newest. Filesystem evidence is
 // evaluated outside the log lock; drops are matched by record identity so a concurrent add cannot shift indices.
-func (l *heldSendLog) reconcile(id string, now time.Time, take func(heldSend) bool, episode heldEpisode) {
+func (l *heldSendLog) reconcile(id string, now time.Time, take func(heldSend) bool, episode claude.HeldEpisode) {
 	l.mu.Lock()
 	snapshot := slices.Clone(l.sent[id])
 	l.mu.Unlock()
@@ -228,9 +207,9 @@ func (l *heldSendLog) reconcile(id string, now time.Time, take func(heldSend) bo
 		return
 	}
 	switch {
-	case episode.Waiting:
+	case episode.Waiting():
 		current[best].armed = true
-	case current[best].armed && episode.Terminal:
+	case current[best].armed && episode.Terminal():
 		// The Held-message dialog this record's card represents has ended (Deliver started a turn, or Deny/expire
 		// closed the modal): the stale occurrence must not be projected on a later unrelated block.
 		l.sent[id] = append(append([]heldSend{}, current[:best]...), current[best+1:]...)

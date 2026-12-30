@@ -1296,7 +1296,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 	}
 	if method == "assistant.send" || method == "session.send" || method == proto.MethodSessionSendUnseen || method == assistantwire.DeviceAssistantAnswerAgain || method == assistantwire.DeviceSessionSendOnce {
-		if err := n.segmentSendRefusal(ctx, params); err != nil {
+		if err := nodeassistant.W122SegmentSendRefusal(w122SegmentDeps{n}, n.state, ctx, params); err != nil {
 			return nil, err
 		}
 	}
@@ -1531,7 +1531,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if a2aOpt.urgent() || a2aOpt.Interrupt {
 			ctx = withA2APriority(ctx, a2aOpt)
 		}
-		if err := n.segmentSendRefusal(ctx, params); err != nil {
+		if err := nodeassistant.W122SegmentSendRefusal(w122SegmentDeps{n}, n.state, ctx, params); err != nil {
 			return nil, err
 		}
 		ctx = promptLanguageContext(ctx, params)

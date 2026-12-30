@@ -25,7 +25,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -326,7 +325,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 		}
 		if cur, ok := s.Sessions[id]; !ok {
 			if len(v.SegmentInputs) > 0 {
-				v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
+				v.SegmentInputs = record.MergeSegmentInputs(nil, v.SegmentInputs)
 			}
 			if v.Guest != nil && len(v.Guest) == 0 {
 				revRoomID := cmp.Or(strings.TrimSpace(v.RevokedGuestRoomID), strings.TrimSpace(v.GuestRoomID))
@@ -365,7 +364,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			}
 			cur.SegmentOperation = cmp.Or(cur.SegmentOperation, v.SegmentOperation)
 			if len(v.SegmentInputs) > 0 {
-				cur.SegmentInputs = assistant.Merge(v.SegmentInputs, cur.SegmentInputs)
+				cur.SegmentInputs = record.MergeSegmentInputs(v.SegmentInputs, cur.SegmentInputs)
 			}
 			cur.LaunchTranscript = cmp.Or(cur.LaunchTranscript, v.LaunchTranscript)
 			cur.TodoCreationID = cmp.Or(cur.TodoCreationID, v.TodoCreationID)
@@ -1132,7 +1131,7 @@ func (s *stateFile) adoptSwitch(id string, handoff switchHandoff) {
 			&v.MCPPolicy, &v.RemoteAgent, &v.Visitor, &v.ContentTaint, &v.contentTaintCleared)
 		record.MergeSwitchFields(curFields, inFields)
 		if len(v.SegmentInputs) > 0 {
-			cur.SegmentInputs = assistant.Merge(cur.SegmentInputs, v.SegmentInputs)
+			cur.SegmentInputs = record.MergeSegmentInputs(cur.SegmentInputs, v.SegmentInputs)
 		}
 		v = cur
 	}
@@ -1612,6 +1611,159 @@ func lowestRecord(records map[string]sessionState) (string, sessionState, bool) 
 	return id, records[id], true
 }
 
+// saveOpeningTools records the first tool list offered against the opening revision the process read. The revision is
+// checked against the row current under the store lock: an offer sampled before a compaction refresh cannot replace the
+// new record's list.
+func (s *stateFile) saveOpeningTools(id string, revision int64, list, digest string) {
+	s.update(id, func(v *sessionState) (changed bool) {
+		v.Opening, changed = v.Opening.RecordTools(revision, list, digest)
+		return changed
+	})
+}
+
+// prepareSegment records operation as the generation that prepared id's segment. It writes even when the same
+// operation is already stored, and reports whether the row exists: a missing or revoked row writes nothing and the
+// caller reports a missing generation instead of creating a row.
+func (s *stateFile) prepareSegment(id, operation string) bool {
+	return s.update(id, func(v *sessionState) bool {
+		v.SegmentOperation = operation
+		return true
+	})
+}
+
+// rememberSegmentInput appends one accepted client message id to the segment's input list. An empty or duplicate id
+// writes nothing; a new id writes once and the list keeps its newest capped entries.
+func (s *stateFile) rememberSegmentInput(id, client string) {
+	s.update(id, func(v *sessionState) bool {
+		next, changed := record.AppendSegmentInput(v.SegmentInputs, client)
+		if !changed {
+			return false
+		}
+		v.SegmentInputs = next
+		return true
+	})
+}
+
+// mergeSegmentInputs unions receipts snapshotted outside the write lock with the list current under it. Merging the
+// snapshot into the current value keeps receipts accepted meanwhile instead of overwriting them with a stale snapshot.
+func (s *stateFile) mergeSegmentInputs(id string, accepted []string) {
+	s.update(id, func(v *sessionState) bool {
+		merged := record.MergeSegmentInputs(v.SegmentInputs, accepted)
+		if slices.Equal(v.SegmentInputs, merged) {
+			return false
+		}
+		v.SegmentInputs = merged
+		return true
+	})
+}
+
+// SegmentState reads the segment retired flag and epoch fence in one record lock. A missing row returns the zero
+// value, whose Found is false.
+func (s *stateFile) SegmentState(id string) record.SegmentState {
+	if s == nil || id == "" {
+		return record.SegmentState{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.Sessions[id]
+	if !ok {
+		return record.SegmentState{}
+	}
+	return record.NewSegmentState(true, v.SegmentRetired, v.MinSegmentEpoch, v.RetiredAtEpoch)
+}
+
+// SealSegment retires a segment after an activation and raises its minimum epoch. The high-water mark only rises and
+// RetiredAtEpoch is untouched; writing the same values still persists once. A missing row is a no-op.
+func (s *stateFile) SealSegment(id string, superseded int64) {
+	s.update(id, func(v *sessionState) bool {
+		v.SegmentRetired = true
+		v.MinSegmentEpoch = max(v.MinSegmentEpoch, superseded)
+		return true
+	})
+}
+
+// RetireSegment performs the retirement commit once the caller has verified the idle process under the process
+// owner's locks and holds P. whileIdle runs synchronously and calls commit only after that verification; a false
+// result means the process was busy or replaced and nothing is written. The fence is rechecked against the row current
+// under R inside commit, so a seal that landed first makes it stale. The returned persist callback runs after the
+// process and N locks are released but still under P, and the real stored row is notified once.
+func (s *stateFile) RetireSegment(id string, epoch int64, whileIdle func(commit func()) bool) (busy, stale bool) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	var (
+		v       sessionState
+		persist func(string, sessionState)
+	)
+	commit := func() {
+		v, persist, _ = s.updateRecordLocked(id, nil, func(st *sessionState) bool {
+			retiredAt, isStale := record.RetireEpoch(epoch, st.MinSegmentEpoch, st.RetiredAtEpoch)
+			if isStale {
+				stale = true
+				return false
+			}
+			st.SegmentRetired = true
+			st.RetiredAtEpoch = retiredAt
+			return true
+		})
+	}
+	if !whileIdle(commit) {
+		return true, false
+	}
+	if persist != nil {
+		persist(id, v)
+	}
+	return false, stale
+}
+
+// RestoreSegment clears the retired flag when epoch passes the fence current under the write lock. It returns stale
+// when the epoch is below the fence and writes nothing then; a missing row or one that is not retired is success with
+// no write. Neither epoch mark falls and no notification is emitted.
+func (s *stateFile) RestoreSegment(id string, epoch int64) (stale bool) {
+	s.update(id, func(v *sessionState) bool {
+		state := record.NewSegmentState(true, v.SegmentRetired, v.MinSegmentEpoch, v.RetiredAtEpoch)
+		if state.Stale(epoch, true) {
+			stale = true
+			return false
+		}
+		if !v.SegmentRetired {
+			return false
+		}
+		v.SegmentRetired = false
+		return true
+	})
+	return stale
+}
+
+// saveModelRecovery stores the live recovery marker (nil included) on the record once per call, even when the pointer
+// is unchanged. It changes only ModelRecovery; a missing row writes nothing.
+func (s *stateFile) saveModelRecovery(id string, marker *proto.ModelRecovery) {
+	s.update(id, func(v *sessionState) bool {
+		v.ModelRecovery = marker
+		return true
+	})
+}
+
+// ClearStaleModel clears the persisted model only when the current row still names badModel on the same launcher
+// (an empty launcher on either side matches). It returns the actual cleared bit, never the row-existence bit.
+func (s *stateFile) ClearStaleModel(id, launcher, badModel string) bool {
+	if s == nil || id == "" || badModel == "" {
+		return false
+	}
+	cleared := false
+	s.update(id, func(v *sessionState) bool {
+		if !record.ClearStaleModel(v.Model, launcher, v.Launcher, badModel) {
+			return false
+		}
+		v.Model = ""
+		v.ModelEffort = ""
+		v.ModelFingerprint = record.StaleModelFingerprint
+		v.ModelFromRecovery = false
+		cleared = true
+		return true
+	})
+	return cleared
+}
+
 // hasGuestRoomID reports whether any session (including one with empty Guest tools or a provisional in-flight
 // runtime room start) is bound to deterministic roomID.
 func (s *stateFile) hasGuestRoomID(roomID string) (sessionState, bool) {
@@ -2049,7 +2201,7 @@ func (s *stateFile) preserveLocked(id string, v sessionState) (sessionState, boo
 	if old, ok := s.Sessions[id]; ok {
 		v.mergeExisting(old)
 	} else if len(v.SegmentInputs) > 0 {
-		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
+		v.SegmentInputs = record.MergeSegmentInputs(nil, v.SegmentInputs)
 	}
 	return v, true
 }
@@ -2065,7 +2217,7 @@ func (v *sessionState) mergeExisting(old sessionState) {
 	if len(old.SegmentInputs) > 0 {
 		v.SegmentInputs = old.SegmentInputs
 	} else if len(v.SegmentInputs) > 0 {
-		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
+		v.SegmentInputs = record.MergeSegmentInputs(nil, v.SegmentInputs)
 	}
 	// Owned by state.update: older process snapshots cannot replace the
 	// idle clock, the latest compaction result, or the compaction latches.

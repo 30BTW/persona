@@ -52,7 +52,7 @@ func w122RootTurnState(st nodeassistant.W122InterruptTurnState) segmentTurnState
 }
 
 func (n *Node) segmentTurn(id string) (*nodeassistant.CodexConn, segmentTurnState) {
-	conn, state := nodeassistant.W122SegmentTurn(w122InterruptDeps{w122SegmentDeps{n}}, id)
+	conn, state := nodeassistant.W122SegmentTurn(w122InterruptDeps{SegmentReader: n.state, w122SegmentDeps: w122SegmentDeps{n}}, id)
 	return conn, w122RootTurnState(state)
 }
 
@@ -76,7 +76,7 @@ func (state segmentTurnState) refusal(ctx context.Context, code segmentTurnRefus
 // Segment interruption is independent of session.interrupt. It cannot stop a process, cancel a scheduled follow-up,
 // or clean a thread's terminals. Only a locally owned Codex thread currently exposes a native turn identity here.
 func (n *Node) assistantSegmentTurn(ctx context.Context, method string, raw json.RawMessage) (any, error) {
-	value, err := nodeassistant.W122SegmentInterrupt(w122InterruptDeps{w122SegmentDeps{n}}, ctx, method, raw, n.checkLiveAssistantDir)
+	value, err := nodeassistant.W122SegmentInterrupt(w122InterruptDeps{SegmentReader: n.state, w122SegmentDeps: w122SegmentDeps{n}}, ctx, method, raw, n.checkLiveAssistantDir)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,10 @@ func (n *Node) assistantSegmentTurn(ctx context.Context, method string, raw json
 
 // w122InterruptDeps adapts node process/runtime lookup and the root rpc refusal
 // encoding to the assistant subpackage interrupt ports.
-type w122InterruptDeps struct{ w122SegmentDeps }
+type w122InterruptDeps struct {
+	nodeassistant.SegmentReader
+	w122SegmentDeps
+}
 
 func (d w122InterruptDeps) W122InterruptProcess(id string) (*nodeassistant.Process, bool) {
 	d.n.mu.Lock()

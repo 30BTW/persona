@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -862,5 +863,53 @@ func invalidateDiscovery(t *testing.T, ctx context.Context, hub *runtimeHub) {
 	t.Helper()
 	if err := hub.nodePeer.Call(ctx, assistantwire.NodeMCPVisibilityInvalidate, struct{}{}, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestOpeningToolsOfferedAgainstOldRevision covers the first tool-list offer of a frozen opening and the revision
+// fence: the real offer writes, and an offer sampled before a compaction refresh cannot replace the new record's list,
+// while the same list offered against the current revision writes.
+func TestOpeningToolsOfferedAgainstOldRevision(t *testing.T) {
+	n, _ := testNode(t)
+	fresh := func() *record.OpeningRecord {
+		_, opening := record.CaptureOpening(false, record.OpeningInputs{})
+		return opening
+	}
+	// Replace the row directly: state.put merges an existing opening (keeping a captured list), not the frozen
+	// "still lacks tools" fixture this test needs.
+	setOpening := func(id string, opening *record.OpeningRecord) {
+		n.state.mu.Lock()
+		defer n.state.mu.Unlock()
+		n.state.Sessions[id] = sessionState{Launcher: "claude", Cwd: t.TempDir(), Opening: opening}
+	}
+	register := func(id string) {
+		n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude"}))
+	}
+
+	const firstID = "opening-first"
+	setOpening(firstID, fresh())
+	register(firstID)
+	list, pinned := n.openingTools(firstID, nil, "tools-v1")
+	if !pinned || list != "tools-v1" {
+		t.Fatalf("openingTools = %q, pinned=%v, want tools-v1 pinned", list, pinned)
+	}
+	if st, _ := n.state.get(firstID); st.Opening.ToolList() != "tools-v1" || st.Opening.Revision() != 1 {
+		t.Fatalf("opening record not recorded: %+v", st.Opening)
+	}
+
+	const staleID = "opening-stale"
+	refreshed := record.MarkOpeningCompacted(fresh(), false)
+	_, current, _ := record.ResolveOpening(refreshed, false, record.OpeningInputs{})
+	if current.Revision() != 2 || current.ToolList() != "" {
+		t.Fatalf("setup revision=%d list=%q", current.Revision(), current.ToolList())
+	}
+	setOpening(staleID, current)
+	n.state.saveOpeningTools(staleID, 1, "stale-list", "stale-digest")
+	if st, _ := n.state.get(staleID); st.Opening.Revision() != 2 || st.Opening.ToolList() != "" {
+		t.Fatalf("stale offer changed refreshed record: rev=%d list=%q", st.Opening.Revision(), st.Opening.ToolList())
+	}
+	n.state.saveOpeningTools(staleID, 2, "current-list", "current-digest")
+	if st, _ := n.state.get(staleID); st.Opening.ToolList() != "current-list" || st.Opening.ListDigest("") != "current-digest" {
+		t.Fatalf("current revision not recorded: %+v", st.Opening)
 	}
 }

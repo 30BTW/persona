@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // ARK review of merged #26464 (P2, follow-up issue #26490): the pane-less read-only held record lived for the full
@@ -29,7 +30,7 @@ func TestHeldSendReconcileDropsTakenRecord(t *testing.T) {
 	now := time.Now()
 	l := &heldSendLog{sent: map[string][]heldSend{id: {heldInvRecord("Pause the migration and wait for my backup confirmation.", now)}}}
 
-	l.reconcile(id, now, func(heldSend) bool { return true }, heldEpisode{})
+	l.reconcile(id, now, func(heldSend) bool { return true }, claude.HeldEpisodeFromStatus(""))
 	if _, ok := l.latest(id, now); ok {
 		t.Fatal("a record whose message was taken must be reconciled away")
 	}
@@ -45,16 +46,16 @@ func TestHeldSendReconcileEpisodeLatch(t *testing.T) {
 	now := time.Now()
 	l := &heldSendLog{sent: map[string][]heldSend{id: {heldInvRecord("A message the owner answers on the computer.", now)}}}
 
-	l.reconcile(id, now, nil, heldEpisode{Waiting: true})
+	l.reconcile(id, now, nil, claude.HeldEpisodeFromStatus("waiting"))
 	got, ok := l.latest(id, now)
 	if !ok || !got.armed {
 		t.Fatalf("waiting poll must arm and keep the newest record: %+v ok=%v", got, ok)
 	}
-	l.reconcile(id, now.Add(time.Second), nil, heldEpisode{Waiting: true})
+	l.reconcile(id, now.Add(time.Second), nil, claude.HeldEpisodeFromStatus("waiting"))
 	if _, ok := l.latest(id, now.Add(time.Second)); !ok {
 		t.Fatal("record must survive while the dialog is open")
 	}
-	l.reconcile(id, now.Add(2*time.Second), nil, heldEpisode{Terminal: true})
+	l.reconcile(id, now.Add(2*time.Second), nil, claude.HeldEpisodeFromStatus("idle"))
 	if _, ok := l.latest(id, now.Add(2*time.Second)); ok {
 		t.Fatal("armed record must be dropped when the waiting episode ends")
 	}
@@ -66,7 +67,7 @@ func TestHeldSendReconcileTerminalWithoutArmKeepsRecord(t *testing.T) {
 	const id = "0d000000-0000-4000-8000-000000000011"
 	now := time.Now()
 	l := &heldSendLog{sent: map[string][]heldSend{id: {heldInvRecord("Fresh record, status read raced.", now)}}}
-	l.reconcile(id, now, nil, heldEpisode{Terminal: true})
+	l.reconcile(id, now, nil, claude.HeldEpisodeFromStatus("idle"))
 	if _, ok := l.latest(id, now); !ok {
 		t.Fatal("an un-armed record must not be dropped on a single terminal read")
 	}
@@ -85,8 +86,8 @@ func TestHeldSendReconcileScopedToNewestAndSession(t *testing.T) {
 		},
 		other: {heldInvRecord("other session hold", now)},
 	}}
-	l.reconcile(id, now, nil, heldEpisode{Waiting: true})
-	l.reconcile(id, now.Add(time.Second), nil, heldEpisode{Terminal: true})
+	l.reconcile(id, now, nil, claude.HeldEpisodeFromStatus("waiting"))
+	l.reconcile(id, now.Add(time.Second), nil, claude.HeldEpisodeFromStatus("idle"))
 	got, ok := l.latest(id, now.Add(time.Second))
 	if !ok || got.send.Text != "older queued hold" {
 		t.Fatalf("only the answered newest record should drop; latest=%+v ok=%v", got, ok)
@@ -97,26 +98,10 @@ func TestHeldSendReconcileScopedToNewestAndSession(t *testing.T) {
 	if _, ok := l.latest(other, now); !ok {
 		t.Fatal("other session's record must survive")
 	}
-	l.reconcile(id, now.Add(2*time.Second), nil, heldEpisode{Waiting: true})
-	l.reconcile(id, now.Add(3*time.Second), nil, heldEpisode{Terminal: true})
+	l.reconcile(id, now.Add(2*time.Second), nil, claude.HeldEpisodeFromStatus("waiting"))
+	l.reconcile(id, now.Add(3*time.Second), nil, claude.HeldEpisodeFromStatus("idle"))
 	if _, ok := l.latest(id, now.Add(3*time.Second)); ok {
 		t.Fatal("the older record should drop after its own episode ends")
-	}
-}
-
-// Status mapping for the Claude session file states.
-func TestHeldEpisodeFromProcStatus(t *testing.T) {
-	for status, want := range map[string]heldEpisode{
-		"waiting": {Waiting: true},
-		"busy":    {Terminal: true},
-		"idle":    {Terminal: true},
-		"shell":   {Terminal: true},
-		"":        {},
-		"spare":   {},
-	} {
-		if got := heldEpisodeFromStatus(status); got != want {
-			t.Errorf("status %q -> %+v, want %+v", status, got, want)
-		}
 	}
 }
 

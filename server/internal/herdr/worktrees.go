@@ -57,6 +57,27 @@ func WorktreeSlug(branch string) string {
 	return b.String()
 }
 
+// RuntimeFolderMax is the longest folder name a runtime engine gives a worktree (Paseo's MAX_SLUG_LENGTH).
+const RuntimeFolderMax = 50
+
+// RuntimeFolderName is the folder name a runtime engine gives a worktree it is asked to name (Paseo's slugify):
+// lowercase, each run of anything but a-z and 0-9 one hyphen, none at either end; past RuntimeFolderMax characters it
+// is cut at its last hyphen beyond the middle, else at RuntimeFolderMax with the hyphens that end it dropped. "" when
+// nothing is left, a name the runtime refuses.
+func RuntimeFolderName(name string) string {
+	// JavaScript lowercases U+0130 (I with a dot above) to an i and a combining dot, Go to the i alone: the dot ends the
+	// run, as there.
+	slug := WorktreeSlug(strings.ReplaceAll(name, "İ", "i̇"))
+	if len(slug) <= RuntimeFolderMax {
+		return slug
+	}
+	cut := slug[:RuntimeFolderMax]
+	if i := strings.LastIndexByte(cut, '-'); i > RuntimeFolderMax/2 {
+		return cut[:i]
+	}
+	return strings.TrimRight(cut, "-")
+}
+
 // WorktreeDirName is the folder of a branch's checkout in a worktrees directory: its slug, as the dialog names it, plus
 // a short hash of the whole name (four bytes, eight hex digits) when the slug drops non-ASCII letters or digits or is
 // empty. Otherwise "修复登录" would be "" (the checkouts directory itself) and "fix/登录", "fix/注册" both "fix"

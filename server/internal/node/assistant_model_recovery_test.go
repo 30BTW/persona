@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -84,67 +85,41 @@ func TestProtectedConversationsNeverRecoverOnAnotherModel(t *testing.T) {
 	}
 }
 
-// An older recovery write must not finish after a newer one and leave the durable store saying the old model.
+// An older recovery write must not finish after a newer one and leave the durable store saying the old model: a save
+// waits for the serial lock and reads the live marker only once it holds it.
 func TestModelRecoveryPersistenceSerializesConcurrentWriters(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n, _ := recoveryTestNode(t, id, true, false)
-	firstStarted := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
-	defer unblock()
-	var mu sync.Mutex
-	var durable *proto.ModelRecovery
-	n.state.persist = func(_ string, v sessionState) {
-		if v.ModelRecovery != nil && v.ModelRecovery.To == "first-model" {
-			close(firstStarted)
-			<-releaseFirst
-		}
-		mu.Lock()
-		durable = v.ModelRecovery
-		mu.Unlock()
+	var saved []string // written under persistMu, read once both writers are done
+	n.state.persist = func(_ string, v sessionState) { saved = append(saved, v.ModelRecovery.To) }
+	done := make(chan struct{}, 2)
+	put := func(model string) {
+		go func() {
+			n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", To: model})
+			done <- struct{}{}
+		}()
+		waitRecovery(t, "the live marker "+model, func() bool {
+			r := n.modelRecovery(id)
+			return r != nil && r.To == model
+		})
 	}
-	firstDone := make(chan struct{})
-	go func() {
-		n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", To: "first-model"})
-		close(firstDone)
-	}()
+	n.assistantState.recoveryPersistMu.Lock()
+	put("first-model")
 	select {
-	case <-firstStarted:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the first recovery write did not reach persistence")
+	case <-done:
+		t.Error("the first save did not wait for the serial lock")
+		done <- struct{}{}
+	case <-time.After(100 * time.Millisecond): // long enough to have read the marker, were it read before the lock
 	}
-	secondDone := make(chan struct{})
-	go func() {
-		n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", To: "second-model"})
-		close(secondDone)
-	}()
-	waitRecovery(t, "the newer in-memory marker", func() bool {
-		r := n.modelRecovery(id)
-		return r != nil && r.To == "second-model"
-	})
-	select {
-	case <-secondDone: // the old, unordered implementation can finish before the first
-	case <-time.After(100 * time.Millisecond): // the serialized implementation waits here
-	}
-	unblock()
-	for name, done := range map[string]chan struct{}{"first": firstDone, "second": secondDone} {
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("the %s recovery write did not finish", name)
-		}
-	}
-	if r := n.modelRecovery(id); r == nil || r.To != "second-model" {
-		t.Fatalf("in-memory marker %+v", r)
+	put("second-model")
+	n.assistantState.recoveryPersistMu.Unlock()
+	<-done
+	<-done
+	if want := []string{"second-model", "second-model"}; !slices.Equal(saved, want) {
+		t.Fatalf("saved %v, want %v", saved, want)
 	}
 	if st, _ := n.state.get(id); st.ModelRecovery == nil || st.ModelRecovery.To != "second-model" {
 		t.Fatalf("session marker %+v", st.ModelRecovery)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if durable == nil || durable.To != "second-model" {
-		t.Fatalf("durable marker %+v: an older write finished last", durable)
 	}
 }
 
@@ -154,7 +129,7 @@ func TestRecoveryReturnsToTheConfiguredModelOnTheNextRequest(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n, _ := recoveryTestNode(t, id, true, false)
 	// Compatibility coverage for a switch written by an older node.
-	n.recordRecoverySwitch(id, "claude", "primary-model", "", "fallback-model", proto.ModelRecoveryReasonQuota, nil, []string{"primary-model", "fallback-model"})
+	nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "primary-model", "", "fallback-model", proto.ModelRecoveryReasonQuota, nil, []string{"primary-model", "fallback-model"}, modelswitch.Execution{}, false)
 	n.mu.Lock()
 	n.holdFallback(id, "claude", modelExecution{Model: "primary-model"}, modelExecution{Model: "fallback-model"})
 	n.mu.Unlock()
@@ -214,7 +189,7 @@ func TestDefaultModelRecoveryReturnsAfterProbe(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n, _ := recoveryTestNode(t, id, true, false)
 			// A pre-upgrade default-model marker still has to render and return correctly.
-			n.recordRecoverySwitch(id, "claude", requested, "primary-model", "fallback-model", proto.ModelRecoveryReasonQuota, nil, []string{"primary-model", "fallback-model"})
+			nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", requested, "primary-model", "fallback-model", proto.ModelRecoveryReasonQuota, nil, []string{"primary-model", "fallback-model"}, modelswitch.Execution{}, false)
 			n.mu.Lock()
 			n.holdFallback(id, "claude", modelExecution{Model: requested}, modelExecution{Model: "fallback-model"})
 			n.mu.Unlock()
@@ -259,8 +234,8 @@ func TestDefaultModelRecoveryReturnsAfterProbe(t *testing.T) {
 func TestDefaultModelRecoveryProbeFromSurvivesChainExhaustion(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n, _ := recoveryTestNode(t, id, true, false)
-	n.recordRecoverySwitch(id, "claude", "", "primary-model", "fallback-model", proto.ModelRecoveryReasonServer, nil, []string{"primary-model", "fallback-model"})
-	n.recordRecoverySwitch(id, "claude", "", "changed-model", "last-model", proto.ModelRecoveryReasonServer, nil, []string{"primary-model", "fallback-model", "last-model"})
+	nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "", "primary-model", "fallback-model", proto.ModelRecoveryReasonServer, nil, []string{"primary-model", "fallback-model"}, modelswitch.Execution{}, false)
+	nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "", "changed-model", "last-model", proto.ModelRecoveryReasonServer, nil, []string{"primary-model", "fallback-model", "last-model"}, modelswitch.Execution{}, false)
 	if r := n.modelRecovery(id); r == nil || r.From != "" || r.ProbeFrom != "primary-model" || r.To != "last-model" {
 		t.Fatalf("later switch lost the probe identity: %+v", r)
 	}
@@ -352,7 +327,7 @@ func TestRecoveryMarkerOnlyForMainAndLeaders(t *testing.T) {
 		n.processes.Register(id, "", p)
 		if c.want {
 			// Legacy records remain visible even though new protected turns cannot switch.
-			n.recordRecoverySwitch(id, "claude", "primary-model", "", "fallback-model", proto.ModelRecoveryReasonSafeguards, nil, []string{"primary-model", "fallback-model"})
+			nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "primary-model", "", "fallback-model", proto.ModelRecoveryReasonSafeguards, nil, []string{"primary-model", "fallback-model"}, modelswitch.Execution{}, false)
 		} else {
 			n.retried(p)
 			if !n.recoverAssistantResult(p, true, recoveryChoiceFailure(p)) {
@@ -963,7 +938,7 @@ func TestProbeModelRecoveriesIgnoresStaleProbeAfterMarkerChanges(t *testing.T) {
 
 	t.Run("chain exhausted while probe in flight", func(t *testing.T) {
 		n, _ := recoveryTestNode(t, id, true, false)
-		n.recordRecoverySwitch(id, "claude", "primary-a", "primary-a", "fallback-a", proto.ModelRecoveryReasonQuota, nil, []string{"primary-a", "fallback-a"})
+		nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "primary-a", "primary-a", "fallback-a", proto.ModelRecoveryReasonQuota, nil, []string{"primary-a", "fallback-a"}, modelswitch.Execution{}, false)
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		assistantModelProbe = func(context.Context, *Node, string, string) bool {
@@ -992,7 +967,7 @@ func TestProbeModelRecoveriesIgnoresStaleProbeAfterMarkerChanges(t *testing.T) {
 	})
 	t.Run("marker replaced for different configured model while probe in flight", func(t *testing.T) {
 		n, _ := recoveryTestNode(t, id, true, false)
-		n.recordRecoverySwitch(id, "claude", "primary-a", "primary-a", "fallback-a", proto.ModelRecoveryReasonQuota, nil, []string{"primary-a", "fallback-a"})
+		nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "primary-a", "primary-a", "fallback-a", proto.ModelRecoveryReasonQuota, nil, []string{"primary-a", "fallback-a"}, modelswitch.Execution{}, false)
 
 		entered := make(chan struct{})
 		release := make(chan struct{})
@@ -1011,7 +986,7 @@ func TestProbeModelRecoveriesIgnoresStaleProbeAfterMarkerChanges(t *testing.T) {
 		}()
 
 		<-entered
-		n.recordRecoverySwitch(id, "claude", "primary-b", "primary-b", "fallback-b", proto.ModelRecoveryReasonQuota, nil, []string{"primary-b", "fallback-b"})
+		nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "primary-b", "primary-b", "fallback-b", proto.ModelRecoveryReasonQuota, nil, []string{"primary-b", "fallback-b"}, modelswitch.Execution{}, false)
 		close(release)
 		<-done
 		got := n.modelRecovery(id)
@@ -1025,7 +1000,7 @@ func TestProbeModelRecoveriesIgnoresStaleProbeAfterMarkerChanges(t *testing.T) {
 
 	t.Run("marker cleared while probe in flight", func(t *testing.T) {
 		n, _ := recoveryTestNode(t, id, true, false)
-		n.recordRecoverySwitch(id, "claude", "primary-a", "primary-a", "fallback-a", proto.ModelRecoveryReasonQuota, nil, []string{"primary-a", "fallback-a"})
+		nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, "claude", "primary-a", "primary-a", "fallback-a", proto.ModelRecoveryReasonQuota, nil, []string{"primary-a", "fallback-a"}, modelswitch.Execution{}, false)
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		assistantModelProbe = func(context.Context, *Node, string, string) bool {

@@ -104,32 +104,24 @@ func W122ExecutionForModel(e modelswitch.Execution, list proto.LauncherModels, i
 	return e
 }
 
-// W122StalePersistedMatch reports whether session state v still names the bad
-// model on the same launcher (an empty launcher constraint matches any).
-func W122StalePersistedMatch(stateModel, stateLauncher, badModel, launcher string) bool {
-	if stateModel != badModel {
-		return false
-	}
-	if launcher != "" && stateLauncher != "" && stateLauncher != launcher {
-		return false
-	}
-	return true
-}
-
 // w122RouteFailureDeps is the root state handleModelRouteFailureForced reads
 // and mutates. It embeds the note/clear primitives so the same-package helpers
 // can run without routing back through the root forwards.
 type w122RouteFailureDeps interface {
 	w122RouteNoteDeps
 	w122ClearMarkerDeps
-	W122ClearStale(id, launcher, model string) bool
 	W122Logf(format string, args ...any)
+}
+
+// staleModels is the record store's stale-model clear operation.
+type staleModels interface {
+	ClearStaleModel(id, launcher, badModel string) bool
 }
 
 // W122HandleRouteFailure clears a stale persisted/recovery-selected model on
 // a model-not-found/route failure. The node supplies the process and state
 // snapshot; this holds the predicates and branch order.
-func W122HandleRouteFailure(d w122RouteFailureDeps, id, launcher, model string, persisted, fromRecovery bool, st W122ModelSession) {
+func W122HandleRouteFailure(d w122RouteFailureDeps, rows staleModels, id, launcher, model string, persisted, fromRecovery bool, st W122ModelSession) {
 	if model == "" {
 		return
 	}
@@ -139,7 +131,7 @@ func W122HandleRouteFailure(d w122RouteFailureDeps, id, launcher, model string, 
 		return
 	}
 	W122NoteRouteUnavailable(d, id, launcher, model)
-	if d.W122ClearStale(id, launcher, model) {
+	if rows.ClearStaleModel(id, launcher, model) {
 		d.W122Logf("assistant %s: cleared stale persisted model %q on %s after model-route failure", id, model, launcher)
 	}
 	if st.Found() && st.Recovery() != nil && st.Recovery().To == model && !assistantrecovery.IsOriginal(st.Recovery(), model) && !st.Recovery().ChainExhausted {

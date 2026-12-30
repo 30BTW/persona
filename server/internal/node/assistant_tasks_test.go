@@ -680,7 +680,7 @@ func TestCodexSegmentRetireWaitsForPhaseOneInventory(t *testing.T) {
 			waiting := &taskInventoryWaitContext{Context: ctx, entered: make(chan struct{})}
 			result := make(chan error, 1)
 			go func() {
-				_, err := n.assistantSegmentRetire(waiting, p.ID(), 4, 0)
+				_, err := nodeassistant.W122SegmentRetire(w122SegmentDeps{n}, n.state, waiting, p.ID(), 4, 0)
 				result <- err
 			}()
 			select {
@@ -708,7 +708,7 @@ func TestCodexSegmentRetireWaitsForPhaseOneInventory(t *testing.T) {
 	t.Run("new turn arrived before busy was set", func(t *testing.T) {
 		n := codexTestNode(t)
 		p, _, _, hub := installCodexTaskFixtureOn(t, n, agentexec.CodexLink{Thread: testThread, Turn: "new-turn"}, func(v *procNow) { v.Busy, v.Tasks, v.TasksObserved = false, nil, true })
-		if err := n.markAssistantSegmentRetired(t.Context(), p.ID(), 4, p); rpcCode(err) != "busy" {
+		if _, err := nodeassistant.W122SegmentRetire(w122SegmentDeps{n}, n.state, t.Context(), p.ID(), 4, 0); rpcCode(err) != "busy" {
 			t.Fatalf("retire allowed the new turn: %v", err)
 		}
 		st, exists := n.state.get(p.ID())

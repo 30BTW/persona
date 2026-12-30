@@ -8,4 +8,4 @@
 
 (*Node).fetchState: persistMu
 (*Node).loadState: mu onDelete persist
-(*Node).markAssistantSegmentRetired: persistMu
+

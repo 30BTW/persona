@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -117,8 +118,7 @@ func TestCodexLargeRequestWithoutCompactionIsNotALoop(t *testing.T) {
 func TestCodexCompactionLoopLeavesTheFallback(t *testing.T) {
 	n, _, c, f := loopTurn(t, "small-131k")
 	n.state.put(testThread, sessionState{Launcher: "cx_test", IsMain: true}) // a conversation the recovery keeps
-	n.recordRecoverySwitch(testThread, "cx_test", "big-1m", "", "small-131k", proto.ModelRecoveryReasonRateLimit, nil,
-		[]string{"big-1m", "small-131k"})
+	nodeassistant.W122RecordSwitch(w122ModelDeps{n}, testThread, "cx_test", "big-1m", "", "small-131k", proto.ModelRecoveryReasonRateLimit, nil, []string{"big-1m", "small-131k"}, modelswitch.Execution{}, false)
 	if !assistantrecovery.Switched(n.modelRecovery(testThread)) {
 		t.Fatal("no switch recorded")
 	}

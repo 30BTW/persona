@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -287,23 +288,6 @@ func TestEndGoneKeepsEndedOrder(t *testing.T) {
 	}
 }
 
-func TestTaskOutputName(t *testing.T) {
-	for in, want := range map[string]string{
-		"/private/tmp/claude-501/-Users-me-w/0b1c/tasks/bzf4gh6z4.output": "bzf4gh6z4.output",
-		"/tmp/claude-1000/-home-me-w/s/tasks/b1.output":                   "b1.output",
-		"/home/me/w/build.log":          "",
-		"/home/me/w/tasks/notes.txt":    "",
-		"/home/me/w/b1.output":          "",
-		"/dev/null":                     "",
-		"/home/me/w/tasks/.output":      "",
-		"/home/me/w/subtasks/b1.output": "",
-	} {
-		if got := taskOutputName(in); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestParseLsofNames(t *testing.T) {
 	got := parseLsofNames([]byte("p35054\nf1\nn/private/tmp/claude-501/x/tasks/bzf4gh6z4.output\np35586\nf1\nn->0x1f62fedecc846570\np9\nf1\nnpipe\n"))
 	if len(got) != 3 || got[35054] != "/private/tmp/claude-501/x/tasks/bzf4gh6z4.output" || got[35586] != "" || got[9] != "" {
@@ -337,7 +321,7 @@ func TestShellStdoutReadsTaskOutput(t *testing.T) {
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	got := shellStdout([]int{cmd.Process.Pid, 1 << 30})
-	if name := taskOutputName(got[cmd.Process.Pid]); name != "bq7.output" {
+	if name := claude.TaskOutputName(got[cmd.Process.Pid]); name != "bq7.output" {
 		t.Fatalf("stdout %q (%v)", got[cmd.Process.Pid], got)
 	}
 }

@@ -732,14 +732,6 @@ func snippet(s string) string {
 	return snippetLimit(s, 200)
 }
 
-// approvalContextText is the assistant's explanation attached to a permission card as its background. It keeps
-// more of the message than the one-line preview (the card folds the rest), but stays bounded for the wire and store.
-func approvalContextText(last string) string {
-	return snippetLimit(last, approvalContextMaxRunes)
-}
-
-const approvalContextMaxRunes = 1200
-
 func snippetLimit(s string, most int) string { return hooks.Snippet(s, most) }
 
 // pollAgents refreshes the hosts' state every second (only those due) and pushes sessions.changed on visible changes. Each

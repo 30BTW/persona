@@ -58,9 +58,9 @@ func (r *OpeningRecord) WithSkillList(list string) *OpeningRecord {
 // LacksTools reports whether r is frozen and still waits for its conversation's first tool list.
 func (r *OpeningRecord) LacksTools() bool { return r.Frozen() && r.toolList == "" }
 
-// RecordTools returns r holding list when r lacks one and is still the revision the list was offered against.
-func (r *OpeningRecord) RecordTools(offered *OpeningRecord, list, digest string) (next *OpeningRecord, changed bool) {
-	if !r.LacksTools() || r.Revision() != offered.Revision() {
+// RecordTools returns r holding list when r lacks one and is still revision the list was offered against.
+func (r *OpeningRecord) RecordTools(revision int64, list, digest string) (next *OpeningRecord, changed bool) {
+	if !r.LacksTools() || r.Revision() != revision {
 		return r, false
 	}
 	return r.WithToolList(list, digest), true

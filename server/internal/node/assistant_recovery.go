@@ -132,7 +132,7 @@ func (n *Node) clearAssistantRecovery(p *nodeassistant.Process, answered bool) {
 	n.mu.Unlock()
 	p.LeaveRecovery(completed) // the next queued turn must not inherit the finished turn's chain
 	if needPersist {
-		n.persistModelRecovery(p.ID())
+		w122ModelDeps{n}.W122Persist(p.ID())
 		n.notifySessions()
 	}
 }
@@ -226,9 +226,9 @@ func (n *Node) recoverAssistantResultFor(p *nodeassistant.Process, expected *nod
 		n.logger.Printf("assistant %s: resent once with every tool loaded", short(p.ID()))
 	} else if v.Unavailable() {
 		model, reply := attempt.Unserved()
-		n.clearStalePersistedModel(p.ID(), p.StartedWith().Launcher, model)
+		n.state.ClearStaleModel(p.ID(), p.StartedWith().Launcher, model)
 		if reply != model {
-			n.clearStalePersistedModel(p.ID(), p.StartedWith().Launcher, reply)
+			n.state.ClearStaleModel(p.ID(), p.StartedWith().Launcher, reply)
 		}
 	}
 	go n.runAssistantRecovery(p, attempt)
@@ -381,28 +381,7 @@ func (n *Node) handleModelRouteFailureForced(p *nodeassistant.Process, result st
 	}
 	st, ok := n.state.get(p.ID())
 	session := nodeassistant.W122NewModelSession(ok, st.Launcher, st.ModelFromRecovery, st.ModelRecovery)
-	nodeassistant.W122HandleRouteFailure(w122RecoveryDeps{n}, p.ID(), launcher, model, persisted, fromRecovery, session)
-}
-
-// clearStalePersistedModel clears session id's persisted Model when it still names badModel on launcher, resetting
-// ModelFingerprint to "launcher-default" so the next turn starts cleanly on the launcher's default model.
-func (n *Node) clearStalePersistedModel(id, launcher, badModel string) bool {
-	if id == "" || badModel == "" || n.state == nil {
-		return false
-	}
-	cleared := false
-	n.state.update(id, func(v *sessionState) bool {
-		if !nodeassistant.W122StalePersistedMatch(v.Model, v.Launcher, badModel, launcher) {
-			return false
-		}
-		v.Model = ""
-		v.ModelEffort = ""
-		v.ModelFingerprint = "launcher-default"
-		v.ModelFromRecovery = false
-		cleared = true
-		return true
-	})
-	return cleared
+	nodeassistant.W122HandleRouteFailure(w122RecoveryDeps{n}, n.state, p.ID(), launcher, model, persisted, fromRecovery, session)
 }
 
 // sanitizePersistedModel resets a persisted sessionState.Model to the launcher default when reuse would trap the
@@ -475,9 +454,6 @@ func (d w122RecoveryDeps) W122PersistedAvailable(ctx context.Context, launcher, 
 
 func (d w122RecoveryDeps) W122RouteUnavailable(id, launcher, model, resolved string) {
 	d.n.processes.RouteUnavailable(id, launcher, model, resolved, time.Now())
-}
-func (d w122RecoveryDeps) W122ClearStale(id, launcher, model string) bool {
-	return d.n.clearStalePersistedModel(id, launcher, model)
 }
 
 // W122ModelRecovery/W122Put/W122Notify back the same-package marker helpers

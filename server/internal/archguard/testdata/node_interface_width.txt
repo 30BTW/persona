@@ -25,7 +25,7 @@ assistant.W122GuestStartDeps                      24
 taskworkspace/local.Host                          24
 agentexec/claude/desktop.DesktopOpenPort          23
 agentexec/termhost/orcahost.BridgeLocal           22
-assistant.W122InterruptDeps                       21
+assistant.W122InterruptDeps                       12
 agentexec/modelpool.AssistantModesPort            19
 assistant.W122GuestOwnerDeps                      20
 assistant.W122GuestToolsDiscoveryDeps             20
@@ -35,7 +35,7 @@ agentexec/modelpool.terminalInput                 18
 assistant.GateDeps                                18
 assistant.W123BCodexCommandDeps                   18
 assistant.ProxyEnvDeps                            17
-assistant.W122SegmentRetireDeps                   17
+assistant.W122SegmentRetireDeps                   14
 assistant.w122RecoveryTurn                        17
 agentexec/claude.ReadyPort                        16
 agentexec/modelpool.terminalModes                 15
@@ -60,7 +60,7 @@ larkgateport.Gate                                 11
 assistant.CompactionSettingsDeps                  9
 assistant.W122CompactReferenceDeps                10
 assistant.w122ProbeDeps                           10
-assistant.w122RouteFailureDeps                    10
+assistant.w122RouteFailureDeps                    9
 computerport.CuaBridge                            10
 agentexec/modelpool.terminalHost                  9
 assistant.SettingsDoc                             9
@@ -124,7 +124,6 @@ assistant.W122CompactSweepDeps                    4
 assistant.W122SegmentShellDeps                    4
 assistant.w122ExhaustedDeps                       4
 assistant.w122ModelReadDeps                       4
-assistant.w122PersistDeps                         4
 assistant/tuisubmit.driver                        4
 machineops.ServiceActionRunner                    4
 machineops/local.FileReadHost                     4
@@ -171,7 +170,6 @@ assistant.W122CompactMainDeps                     2
 assistant.W122CompactRuntimeConn                  2
 assistant.W122GuestFlagDeps                       2
 assistant.W122GuestPrepareDeps                    2
-assistant.W122SegmentEpochStateDeps               2
 assistant.gateScriptDeps                          2
 assistant.w122FailureDeps                         2
 assistant/tuisubmit.Pane                          2

@@ -43,27 +43,12 @@ func (n *Node) putModelRecovery(id string, r *proto.ModelRecovery) {
 	n.mu.Lock()
 	n.putModelRecoveryLocked(id, r)
 	n.mu.Unlock()
-	n.persistModelRecovery(id)
+	w122ModelDeps{n}.W122Persist(id)
 }
 
 // putModelRecoveryLocked updates only the in-memory marker. Caller must hold n.mu.
 func (n *Node) putModelRecoveryLocked(id string, r *proto.ModelRecovery) {
 	n.recoveryMarks = nodeassistant.W122PutMarker(n.recoveryMarks, id, r)
-}
-
-// persistModelRecovery copies the marker into session state; W122PersistMarker owns the persist-mu -> n.mu -> state.mu order.
-func (n *Node) persistModelRecovery(id string) {
-	nodeassistant.W122PersistMarker(w122ModelDeps{n}, id)
-}
-
-// recordRecoverySwitch records the switch marker via W122RecordSwitch.
-func (n *Node) recordRecoverySwitch(id, launcher, from, probeFrom, to, reason string, resets *time.Time, tried []string, original ...modelExecution) {
-	var e modelswitch.Execution
-	hasOriginal := len(original) > 0
-	if hasOriginal {
-		e = original[0].Execution
-	}
-	nodeassistant.W122RecordSwitch(w122ModelDeps{n}, id, launcher, from, probeFrom, to, reason, resets, tried, e, hasOriginal)
 }
 
 // recordRecoveryExhausted records the exhausted marker via W122RecordExhausted.
@@ -180,21 +165,16 @@ func (d w122ModelDeps) W122Put(id string, r *proto.ModelRecovery) { d.n.putModel
 func (d w122ModelDeps) W122PutLocked(id string, r *proto.ModelRecovery) {
 	d.n.putModelRecoveryLocked(id, r)
 }
-func (d w122ModelDeps) W122Persist(id string) { d.n.persistModelRecovery(id) }
-func (d w122ModelDeps) W122PersistLock()      { d.n.assistantState.recoveryPersistMu.Lock() }
-func (d w122ModelDeps) W122PersistUnlock() {
-	d.n.assistantState.recoveryPersistMu.Unlock()
-}
-func (d w122ModelDeps) W122MarkSnapshot(id string) *proto.ModelRecovery {
+
+// W122Persist serializes marker saves, re-reads the live marker under N (nil included) and writes it through the record
+// store inside the serial lock. The list notification stays with the caller, outside this lock.
+func (d w122ModelDeps) W122Persist(id string) {
+	d.n.assistantState.recoveryPersistMu.Lock()
+	defer d.n.assistantState.recoveryPersistMu.Unlock()
 	d.n.mu.Lock()
-	defer d.n.mu.Unlock()
-	return d.n.recoveryMarks[id]
-}
-func (d w122ModelDeps) W122PersistState(id string, r *proto.ModelRecovery) {
-	d.n.state.update(id, func(v *sessionState) bool {
-		v.ModelRecovery = r
-		return true
-	})
+	marker := d.n.recoveryMarks[id]
+	d.n.mu.Unlock()
+	d.n.state.saveModelRecovery(id, marker)
 }
 func (d w122ModelDeps) W122Notify() { d.n.notifySessions() }
 func (d w122ModelDeps) W122RecoveryMark(id string) *proto.ModelRecovery {

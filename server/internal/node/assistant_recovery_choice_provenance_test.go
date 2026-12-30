@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -98,8 +99,7 @@ func recoveryChoiceSwitch(t *testing.T, n *Node, sent chan modelExecution, from 
 	n.retried(p)
 	next := from
 	next.Model = "fallback-model"
-	n.recordRecoverySwitch(recoveryChoiceProvenanceID, "claude", from.Model, "", next.Model,
-		proto.ModelRecoveryReasonServer, nil, []string{from.Model, next.Model}, from)
+	nodeassistant.W122RecordSwitch(w122ModelDeps{n}, recoveryChoiceProvenanceID, "claude", from.Model, "", next.Model, proto.ModelRecoveryReasonServer, nil, []string{from.Model, next.Model}, from.Execution, true)
 	return next
 }
 
@@ -578,7 +578,7 @@ func TestRecoveryChoiceProvenancePersistence(t *testing.T) {
 		st, _ := n.state.get(recoveryChoiceProvenanceID)
 		st.Model, st.ModelEffort, st.ModelFingerprint = "last-model", "low", "fp-unrelated"
 		n.state.put(recoveryChoiceProvenanceID, st)
-		n.recordRecoverySwitch(recoveryChoiceProvenanceID, "claude", "primary-model", "", "fallback-model", proto.ModelRecoveryReasonServer, nil, []string{"primary-model", "fallback-model"})
+		nodeassistant.W122RecordSwitch(w122ModelDeps{n}, recoveryChoiceProvenanceID, "claude", "primary-model", "", "fallback-model", proto.ModelRecoveryReasonServer, nil, []string{"primary-model", "fallback-model"}, modelswitch.Execution{}, false)
 		if got := recoveryChoiceJSON(t, n); got != choice {
 			t.Fatalf("newer request state rewrote recovery choice: before %s, after %s", choice, got)
 		}

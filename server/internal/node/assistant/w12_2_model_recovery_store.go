@@ -17,24 +17,6 @@ func W122PutMarker(marks map[string]*proto.ModelRecovery, id string, r *proto.Mo
 	return marks
 }
 
-// w122PersistDeps is the locked snapshot and state.update half of persisting
-// one marker.
-type w122PersistDeps interface {
-	W122PersistLock()
-	W122PersistUnlock()
-	W122MarkSnapshot(id string) *proto.ModelRecovery
-	W122PersistState(id string, r *proto.ModelRecovery)
-}
-
-// W122PersistMarker copies id's in-memory marker into that session state
-// field under the dedicated persist mutex.
-func W122PersistMarker(d w122PersistDeps, id string) {
-	d.W122PersistLock()
-	defer d.W122PersistUnlock()
-	r := d.W122MarkSnapshot(id)
-	d.W122PersistState(id, r)
-}
-
 // W122ProtectedState is the owner predicate for the main and leader/supervisor
 // conversations.
 func W122ProtectedState(found, main, followsSetting bool) bool {

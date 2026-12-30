@@ -4,33 +4,23 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Wave 12-2 segment retire/restore orchestration. Lock acquisition order and
-// the state-store mutation callbacks stay in the node root; this core owns the
-// gate sequence and refusal decisions behind W122SegmentRetireDeps.
-
-// W122SegmentState is the portable session-state projection for segment work.
-type W122SegmentState struct {
-	found   bool
-	retired bool
-	epoch   W122SegmentEpochState
+// SegmentReader is the record store's one-lock segment projection.
+type SegmentReader interface {
+	SegmentState(id string) record.SegmentState
 }
 
-// NewW122SegmentState builds a segment-state projection.
-func NewW122SegmentState(found, retired bool, epoch W122SegmentEpochState) W122SegmentState {
-	return W122SegmentState{found: found, retired: retired, epoch: epoch}
+// SegmentRecords is the record store's segment state and commit operations. The assistant package owns the gate
+// sequence; the store owns comparison, coverage and persistence.
+type SegmentRecords interface {
+	SegmentReader
+	SealSegment(id string, superseded int64)
+	RetireSegment(id string, epoch int64, whileIdle func(commit func()) bool) (busy, stale bool)
+	RestoreSegment(id string, epoch int64) (stale bool)
 }
-
-// Found reports whether the session exists.
-func (s W122SegmentState) Found() bool { return s.found }
-
-// Retired reports whether the segment is currently retired.
-func (s W122SegmentState) Retired() bool { return s.retired }
-
-// Epoch returns the fence projection.
-func (s W122SegmentState) Epoch() W122SegmentEpochState { return s.epoch }
 
 // W122SegmentRuntimeState is the portable runtime-row projection used by the
 // retirement busy gates.
@@ -66,13 +56,11 @@ func (r W122SegmentRuntimeState) AgyTurnActive() bool { return r.agyTurn }
 // AgySwarm reports Antigravity swarm work.
 func (r W122SegmentRuntimeState) AgySwarm() bool { return r.agySwarm }
 
-// W122SegmentRetireDeps lists the node operations the retire/restore flow
-// uses. The state-store mutation callbacks remain root-owned.
+// W122SegmentRetireDeps lists the process, execution-lock and runtime operations the retire/restore flow uses. The
+// record comparison and commit go through SegmentRecords; no write closure or store lock crosses this interface.
 type W122SegmentRetireDeps interface {
-	W122SegmentStateGet(id string) W122SegmentState
-	W122SegmentRefusal(code, message string) error
+	W122SegmentRefusalDeps
 
-	W122SegmentSealSuperseded(id string, superseded int64)
 	W122SegmentsRetire(id string) (func(), bool)
 	W122SegmentsRestore(id string) (func(), bool)
 	W122WritesTryTake(id string) (func(), bool)
@@ -83,10 +71,11 @@ type W122SegmentRetireDeps interface {
 	W122ProcessSession(id string) *Process
 	W122RefreshCodexTasks(ctx context.Context, process *Process)
 	W122RuntimeState(id string) W122SegmentRuntimeState
-	W122MarkRetired(ctx context.Context, id string, epoch int64, process *Process) error
+	// WithIdleProcess runs commit only while process still owns id and is idle under the process/connection locks;
+	// it returns false when the process was replaced or busy.
+	WithIdleProcess(id string, process *Process, commit func()) bool
 	W122CancelRecovery(id string)
 	W122SendHeld(ctx context.Context, id string)
-	W122SegmentClearRetired(ctx context.Context, id string, epoch int64) error
 }
 
 // w122SegmentBusy builds the conversation-busy refusal with the given i18n key.
@@ -94,15 +83,14 @@ func w122SegmentBusy(d W122SegmentRefusalDeps, ctx context.Context, key string) 
 	return d.W122SegmentRefusal(W122InterruptCodeBusy, i18n.T(i18n.From(ctx), key))
 }
 
-// W122SegmentRetire seals or retires a conversation segment after the busy
-// gates pass.
-func W122SegmentRetire(d W122SegmentRetireDeps, ctx context.Context, id string, epoch, superseded int64) (any, error) {
+// W122SegmentRetire seals or retires a conversation segment after the busy gates pass.
+func W122SegmentRetire(d W122SegmentRetireDeps, rows SegmentRecords, ctx context.Context, id string, epoch, superseded int64) (any, error) {
 	if superseded > 0 {
 		// The seal after an activation: only the fence moves, so it never waits on the session's locks.
-		d.W122SegmentSealSuperseded(id, superseded)
+		rows.SealSegment(id, superseded)
 		return map[string]bool{"ok": true}, nil
 	}
-	if err := W122SegmentEpochRefusal(d, ctx, id, epoch, false); err != nil {
+	if err := W122SegmentEpochRefusal(d, rows, ctx, id, epoch, false); err != nil {
 		return nil, err
 	}
 	segUnlock, ok := d.W122SegmentsRetire(id)
@@ -142,8 +130,14 @@ func W122SegmentRetire(d W122SegmentRetireDeps, ctx context.Context, id string, 
 	if d.W122SegmentHasInteraction(id) || !d.W122InputIdle(id) {
 		return nil, w122SegmentBusy(d, ctx, "assistant-conversation_segments.busy")
 	}
-	if err := d.W122MarkRetired(ctx, id, epoch, process); err != nil {
-		return nil, err
+	busy, stale := rows.RetireSegment(id, epoch, func(commit func()) bool {
+		return d.WithIdleProcess(id, process, commit)
+	})
+	if busy {
+		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+	}
+	if stale {
+		return nil, segmentStaleError(d, ctx, true)
 	}
 	d.W122CancelRecovery(id)
 	d.W122SendHeld(ctx, id) // it takes none any more: the owner is told of those that still waited
@@ -151,8 +145,8 @@ func W122SegmentRetire(d W122SegmentRetireDeps, ctx context.Context, id string, 
 }
 
 // W122SegmentRestore lifts retirement after the fence and lock gates pass.
-func W122SegmentRestore(d W122SegmentRetireDeps, ctx context.Context, id string, epoch int64) (any, error) {
-	if err := W122SegmentEpochRefusal(d, ctx, id, epoch, true); err != nil {
+func W122SegmentRestore(d W122SegmentRetireDeps, rows SegmentRecords, ctx context.Context, id string, epoch int64) (any, error) {
+	if err := W122SegmentEpochRefusal(d, rows, ctx, id, epoch, true); err != nil {
 		return nil, err
 	}
 	segUnlock, ok := d.W122SegmentsRestore(id)
@@ -160,11 +154,11 @@ func W122SegmentRestore(d W122SegmentRetireDeps, ctx context.Context, id string,
 		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer segUnlock()
-	st := d.W122SegmentStateGet(id)
+	st := rows.SegmentState(id)
 	if !st.Found() {
 		return map[string]bool{"ok": true}, nil
 	}
-	if err := W122SegmentEpochRefusalState(d, ctx, st.Epoch(), epoch, true); err != nil {
+	if err := segmentStaleError(d, ctx, st.Stale(epoch, true)); err != nil {
 		return nil, err
 	}
 	if !st.Retired() {
@@ -182,8 +176,8 @@ func W122SegmentRestore(d W122SegmentRetireDeps, ctx context.Context, id string,
 		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer life()
-	if err := d.W122SegmentClearRetired(ctx, id, epoch); err != nil {
-		return nil, err
+	if stale := rows.RestoreSegment(id, epoch); stale {
+		return nil, segmentStaleError(d, ctx, true)
 	}
 	return map[string]bool{"ok": true}, nil
 }

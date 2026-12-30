@@ -173,7 +173,7 @@ func (n *Node) runCCPluginPermission(entry *resident.Perm, claude claudeProc, in
 		AgentType:       string(in.AgentType),
 		MCPServerName:   in.MCPServerName,
 		MCPConfigSource: in.MCPConfigSource,
-		ContextText:     approvalContextText(in.LastAssistantMessage),
+		ContextText:     hooks.ApprovalContextText(in.LastAssistantMessage),
 	}
 	if in.MCPServer != nil {
 		ix.MCPServerName, ix.MCPConfigSource = in.MCPServer.Name, in.MCPServer.Source

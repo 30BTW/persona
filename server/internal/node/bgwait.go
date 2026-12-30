@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	agentclaude "github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -281,7 +282,7 @@ func (w *bgWatch) shellNames(claude int, now map[int]psRow, at time.Time) (map[s
 		}
 		for _, pid := range unread {
 			if path, ok := got[pid]; ok {
-				w.stdout[pid] = shellOut{started: at.Add(-now[pid].age), name: taskOutputName(path)}
+				w.stdout[pid] = shellOut{started: at.Add(-now[pid].age), name: agentclaude.TaskOutputName(path)}
 			}
 		}
 		w.mu.Unlock()

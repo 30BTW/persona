@@ -60,10 +60,7 @@ func (n *Node) openingTools(id string, rt *runtimeConn, offered string) (list st
 		list, digest, pinned = p.OfferTools(st.Opening, st.AwaitingFirstMessage, offered)
 	}
 	if pinned && !st.AwaitingFirstMessage && st.Opening.LacksTools() {
-		n.state.update(id, func(cur *sessionState) (changed bool) {
-			cur.Opening, changed = cur.Opening.RecordTools(st.Opening, list, digest)
-			return changed
-		})
+		n.state.saveOpeningTools(id, st.Opening.Revision(), list, digest)
 	}
 	return list, pinned
 }

@@ -210,3 +210,15 @@ func TestOpeningRecordJSONMatchesPreMoveGolden(t *testing.T) {
 		t.Fatalf("OpeningRecord round trip changed: %s", again)
 	}
 }
+
+func TestRecordToolsKeepsFirstList(t *testing.T) {
+	_, rec := CaptureOpening(false, OpeningInputs{})
+	stored := rec.WithToolList("stored-list", "stored-digest")
+	got, changed := stored.RecordTools(1, "new-offer", "new-digest")
+	if changed {
+		t.Fatal("a record holding its first list accepted another offer")
+	}
+	if got != stored || got.ToolList() != "stored-list" || got.ListDigest("") != "stored-digest" {
+		t.Fatalf("existing list changed: %+v", got)
+	}
+}

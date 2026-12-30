@@ -320,7 +320,7 @@ func (n *Node) checkAssistantResumable(ctx context.Context, id, launcher string)
 		case "claude":
 			return nil
 		case "codex":
-			return missingSegmentGeneration(ctx)
+			return nodeassistant.W122SegmentMissingGeneration(w122SegmentDeps{}, ctx)
 		}
 	}
 	if n.runtimes == nil {
@@ -1606,14 +1606,14 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				return "", perr
 			}
 			if errors.Is(err, errCodexAssistantThreadUnresolved) && st.SegmentOperation != "" && st.AwaitingFirstMessage {
-				return "", missingSegmentGeneration(ctx)
+				return "", nodeassistant.W122SegmentMissingGeneration(w122SegmentDeps{}, ctx)
 			}
 			if rewindBackupPath != "" {
 				n.restorePendingRewindReset(id, rewindOrigPath, rewindBackupPath)
 			}
 			if execution.PersistedModel && execution.Model != "" && assistantModelRouteUnavailable(err.Error()) {
 				nodeassistant.W122NoteRouteUnavailable(w122RecoveryDeps{n}, id, launcher, execution.Model)
-				n.clearStalePersistedModel(id, launcher, execution.Model)
+				n.state.ClearStaleModel(id, launcher, execution.Model)
 			}
 			return "", assistantStartupRefusal(err)
 		}
@@ -1781,7 +1781,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			p.TurnNotDelivered()
 			if execution.PersistedModel && execution.Model != "" && assistantModelRouteUnavailable(err.Error()) {
 				nodeassistant.W122NoteRouteUnavailable(w122RecoveryDeps{n}, id, launcher, execution.Model)
-				n.clearStalePersistedModel(id, launcher, execution.Model)
+				n.state.ClearStaleModel(id, launcher, execution.Model)
 			}
 			if maybeDelivered(err) {
 				return "", err // keep the uncertain receipt so a retry cannot send twice

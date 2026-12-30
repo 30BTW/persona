@@ -88,13 +88,21 @@ func (s W122InterruptSettled) MarshalJSON() ([]byte, error) {
 	}{Settled: s.settled, Status: s.status})
 }
 
-// W122InterruptDeps lists the node operations the turn and interrupt flows use.
+// W122InterruptDeps lists the node operations the turn and interrupt flows use. The record reader is the only
+// record port here; interrupts never take a write function or a store lock.
 type W122InterruptDeps interface {
-	W122SegmentRetireDeps
+	SegmentReader
+	W122SegmentRefusalDeps
 	W122InterruptProcess(id string) (*Process, bool)
 	W122InterruptRuntimeSessionID(id string) bool
 	W122InterruptAgyOpenHeld(id string) bool
 	W122InterruptRefusalError(ctx context.Context, state W122InterruptTurnState, code W122InterruptRefusal) error
+	W122InputIdle(id string) bool
+	W122RuntimeState(id string) W122SegmentRuntimeState
+	W122ActiveCompaction(id string) bool
+	W122SegmentHasInteraction(id string) bool
+	W122WritesTryTake(id string) (func(), bool)
+	W122LifeTryTake(id string) (func(), bool)
 }
 
 // W122SegmentTurn computes the interruptibility state for one conversation.
@@ -181,7 +189,7 @@ func W122SegmentTurn(d W122InterruptDeps, id string) (*CodexConn, W122InterruptT
 				state = NewW122InterruptTurnState(proto.StatusWorking, "", nil, W122InterruptBusy())
 			default:
 				if !d.W122InterruptRuntimeSessionID(id) {
-					if d.W122SegmentStateGet(id).Found() {
+					if d.SegmentState(id).Found() {
 						state = NewW122InterruptTurnState(proto.StatusIdle, "", nil, W122InterruptNoRefusal())
 					}
 				}
@@ -246,10 +254,10 @@ func W122SegmentInterrupt(d W122InterruptDeps, ctx context.Context, method strin
 		return busy()
 	}
 	defer life()
-	if err := W122SegmentEpochRefusal(d, ctx, id, req.Epoch, false); err != nil {
+	if err := W122SegmentEpochRefusal(d, d, ctx, id, req.Epoch, false); err != nil {
 		return nil, err
 	}
-	if st := d.W122SegmentStateGet(id); st.Found() && st.Retired() {
+	if st := d.SegmentState(id); st.Found() && st.Retired() {
 		return nil, d.W122SegmentRefusal("conversation_retired",
 			i18n.T(i18n.From(ctx), "rpc-errors.conversation_retired"))
 	}

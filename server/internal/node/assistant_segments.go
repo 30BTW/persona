@@ -7,14 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-const segmentInputReceiptCap = assistant.ReceiptCap
 
 type segmentTitleKey struct{}
 
@@ -27,14 +23,7 @@ func (n *Node) recordSegmentInput(sessionID, clientMsgID string) {
 	}
 	n.assistantExec().Segments().Record(sessionID, clientMsgID)
 	if n.state != nil {
-		n.state.update(sessionID, func(st *sessionState) bool {
-			next, changed := assistant.Append(st.SegmentInputs, clientMsgID)
-			if !changed {
-				return false
-			}
-			st.SegmentInputs = next
-			return true
-		})
+		n.state.rememberSegmentInput(sessionID, clientMsgID)
 	}
 }
 
@@ -61,23 +50,8 @@ func (n *Node) flushSegmentInputs() {
 	}
 	pending := n.assistantExec().Segments().Snapshot()
 	for sid, ids := range pending {
-		n.state.update(sid, func(st *sessionState) bool {
-			merged := assistant.Merge(st.SegmentInputs, ids)
-			if slices.Equal(st.SegmentInputs, merged) {
-				return false
-			}
-			st.SegmentInputs = merged
-			return true
-		})
+		n.state.mergeSegmentInputs(sid, ids)
 	}
-}
-
-// segmentShellAgent resolves the engine of a non-runtime, non-managed, non-external launcher for
-// assistant.segment.check. Unlike assistantAgent, unrecognized launcher names still fail closed (empty agent ->
-// unknown_engine), while discovered shell/PATH Claude and Codex wrappers stay switchable when a shell probe fails or
-// returns no agent.
-func (n *Node) segmentShellAgent(ctx context.Context, launcher string) string {
-	return nodeassistant.W122SegmentShellAgent(w122SegmentDeps{n}, ctx, launcher)
 }
 
 func (n *Node) assistantSegment(ctx context.Context, method string, raw json.RawMessage) (any, error) {
@@ -87,11 +61,11 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 	}
 	if method == "assistant.segment.retire" {
 		id, _ := p["session_id"].(string)
-		return n.assistantSegmentRetire(ctx, id, nodeassistant.SegmentEpochParam(p["segment_epoch"]), nodeassistant.SegmentEpochParam(p["superseded_at_epoch"]))
+		return nodeassistant.W122SegmentRetire(w122SegmentDeps{n}, n.state, ctx, id, nodeassistant.SegmentEpochParam(p["segment_epoch"]), nodeassistant.SegmentEpochParam(p["superseded_at_epoch"]))
 	}
 	if method == "assistant.segment.restore" {
 		id, _ := p["session_id"].(string)
-		return n.assistantSegmentRestore(ctx, id, nodeassistant.SegmentEpochParam(p["segment_epoch"]))
+		return nodeassistant.W122SegmentRestore(w122SegmentDeps{n}, n.state, ctx, id, nodeassistant.SegmentEpochParam(p["segment_epoch"]))
 	}
 	if method == "assistant.segment.input" {
 		id, _ := p["session_id"].(string)
@@ -125,7 +99,7 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 				if provider, known := n.managed.Launcher(launcher); known {
 					agent = provider.AgentType()
 				} else if !proto.IsExternalLauncher(launcher) {
-					agent = n.segmentShellAgent(ctx, launcher)
+					agent = nodeassistant.W122SegmentShellAgent(w122SegmentDeps{n}, ctx, launcher)
 					if agent == agyAgent {
 						runtime = n.assistantRuntime(launcher)
 					}
@@ -211,74 +185,10 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 	if json.Unmarshal(out, &reply) != nil || strings.TrimSpace(reply.SessionID) == "" {
 		return nil, errors.New("segment start returned no identity")
 	}
-	if !n.state.update(reply.SessionID, func(st *sessionState) bool {
-		st.SegmentOperation = operation
-		return true
-	}) {
-		return nil, missingSegmentGeneration(ctx)
+	if !n.state.prepareSegment(reply.SessionID, operation) {
+		return nil, nodeassistant.W122SegmentMissingGeneration(w122SegmentDeps{}, ctx)
 	}
 	return map[string]any{"session_id": reply.SessionID, "prepared": true}, nil
-}
-
-func missingSegmentGeneration(ctx context.Context) error {
-	return nodeassistant.W122SegmentMissingGeneration(w122SegmentDeps{}, ctx)
-}
-
-func (n *Node) assistantSegmentRetire(ctx context.Context, id string, epoch, superseded int64) (any, error) {
-	return nodeassistant.W122SegmentRetire(w122SegmentDeps{n}, ctx, id, epoch, superseded)
-}
-
-func (n *Node) markAssistantSegmentRetired(ctx context.Context, id string, epoch int64, process *nodeassistant.Process) error {
-	n.state.persistMu.Lock()
-	defer n.state.persistMu.Unlock()
-	st, persist, err := n.retireIdleSegmentState(ctx, id, epoch, process)
-	if persist != nil {
-		persist(id, st)
-	}
-	return err
-}
-
-func (n *Node) retireIdleSegmentState(ctx context.Context, id string, epoch int64, process *nodeassistant.Process) (sessionState, func(string, sessionState), error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	idle := n.processes.Session(id) == process
-	if idle && process != nil {
-		var release func()
-		release, idle = process.HoldIdle()
-		defer release()
-	}
-	if !idle {
-		return sessionState{}, nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_supervision_busy"), nil)
-	}
-	var fenceErr error
-	st, persist, _ := n.state.updateRecordLocked(id, nil, func(st *sessionState) bool {
-		if err := segmentEpochRefusalState(ctx, *st, epoch, false); err != nil {
-			fenceErr = err // re-checked atomically under state locks: a seal may have landed meanwhile
-			return false
-		}
-		st.SegmentRetired = true
-		st.RetiredAtEpoch = max(st.RetiredAtEpoch, epoch)
-		return true
-	})
-	return st, persist, fenceErr
-}
-
-func (n *Node) assistantSegmentRestore(ctx context.Context, id string, epoch int64) (any, error) {
-	return nodeassistant.W122SegmentRestore(w122SegmentDeps{n}, ctx, id, epoch)
-}
-
-// segmentEpochRefusalState is the node's monotonic segment fence (#18578) applied to a loaded state. A call naming an
-// epoch below the segment's MinSegmentEpoch comes from a manager that lost its lease to an activation (a GC pause, a
-// late network packet): it is refused with conversation_retired, nothing delivered. A restore also may not name an
-// epoch below the one its retirement named. A call without an epoch (an older manager) is never refused here.
-func segmentEpochRefusalState(ctx context.Context, st sessionState, epoch int64, restore bool) error {
-	return nodeassistant.W122SegmentEpochRefusalState(w122SegmentDeps{}, ctx,
-		nodeassistant.NewW122SegmentEpochState(st.MinSegmentEpoch, st.RetiredAtEpoch), epoch, restore)
-}
-
-// segmentSendRefusal applies the fence to a send that names its segment epoch.
-func (n *Node) segmentSendRefusal(ctx context.Context, params json.RawMessage) error {
-	return nodeassistant.W122SegmentSendRefusal(w122SegmentDeps{n}, ctx, params)
 }
 
 // w122SegmentDeps adapts the node state store, execution directory and runtime
@@ -287,25 +197,6 @@ type w122SegmentDeps struct{ n *Node }
 
 func (d w122SegmentDeps) W122SegmentRefusal(code, message string) error {
 	return refusal(code, message, nil)
-}
-func (d w122SegmentDeps) W122SegmentStateGet(id string) nodeassistant.W122SegmentState {
-	empty := nodeassistant.NewW122SegmentState(false, false, nodeassistant.W122SegmentEpochState{})
-	if d.n.state == nil {
-		return empty
-	}
-	st, ok := d.n.state.get(id)
-	if !ok {
-		return empty
-	}
-	return nodeassistant.NewW122SegmentState(true, st.SegmentRetired,
-		nodeassistant.NewW122SegmentEpochState(st.MinSegmentEpoch, st.RetiredAtEpoch))
-}
-func (d w122SegmentDeps) W122SegmentSealSuperseded(id string, superseded int64) {
-	d.n.state.update(id, func(st *sessionState) bool {
-		st.SegmentRetired = true
-		st.MinSegmentEpoch = max(st.MinSegmentEpoch, superseded)
-		return true
-	})
 }
 func (d w122SegmentDeps) W122SegmentsRetire(id string) (func(), bool) {
 	return d.n.assistantExec().Segments().Retire(id)
@@ -334,6 +225,28 @@ func (d w122SegmentDeps) W122ProcessSession(id string) *nodeassistant.Process {
 func (d w122SegmentDeps) W122RefreshCodexTasks(ctx context.Context, p *nodeassistant.Process) {
 	refreshCodexTasks(ctx, p, true, false)
 }
+
+// WithIdleProcess verifies the generation under N and the process/connection locks, then runs the store commit once.
+// The Owner lock only guards the table lookup; N spans the comparison, HoldIdle and commit so a replacement cannot slip
+// between them. A busy or replaced process returns false and commit is not called.
+func (d w122SegmentDeps) WithIdleProcess(id string, process *nodeassistant.Process, commit func()) bool {
+	d.n.mu.Lock()
+	defer d.n.mu.Unlock()
+	if d.n.processes.Session(id) != process {
+		return false
+	}
+	if process == nil {
+		commit()
+		return true
+	}
+	release, idle := process.HoldIdle()
+	defer release()
+	if !idle {
+		return false
+	}
+	commit()
+	return true
+}
 func (d w122SegmentDeps) W122RuntimeState(id string) nodeassistant.W122SegmentRuntimeState {
 	h, _, _ := d.n.runtimes.belongs(id)
 	if h == nil {
@@ -343,28 +256,9 @@ func (d w122SegmentDeps) W122RuntimeState(id string) nodeassistant.W122SegmentRu
 	return nodeassistant.NewW122SegmentRuntimeState(true, listed, h.agent() == agyAgent, row,
 		d.n.runtimes.agyTurnActive(h, id), d.n.agySwarmWorks(id))
 }
-func (d w122SegmentDeps) W122MarkRetired(ctx context.Context, id string, epoch int64, p *nodeassistant.Process) error {
-	return d.n.markAssistantSegmentRetired(ctx, id, epoch, p)
-}
 func (d w122SegmentDeps) W122CancelRecovery(id string) { d.n.cancelAssistantRecovery(id) }
 func (d w122SegmentDeps) W122SendHeld(ctx context.Context, id string) {
 	go d.n.sendHeld(context.WithoutCancel(ctx), id)
-}
-func (d w122SegmentDeps) W122SegmentClearRetired(ctx context.Context, id string, epoch int64) error {
-	var fenceErr error
-	d.n.state.update(id, func(st *sessionState) bool {
-		if err := nodeassistant.W122SegmentEpochRefusalState(d, ctx,
-			nodeassistant.NewW122SegmentEpochState(st.MinSegmentEpoch, st.RetiredAtEpoch), epoch, true); err != nil {
-			fenceErr = err
-			return false
-		}
-		if !st.SegmentRetired {
-			return false
-		}
-		st.SegmentRetired = false
-		return true
-	})
-	return fenceErr
 }
 func (d w122SegmentDeps) W122CodexArgv(launcher string) ([]string, bool) {
 	return d.n.codexArgv(launcher)

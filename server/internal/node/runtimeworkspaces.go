@@ -56,9 +56,6 @@ var (
 	runtimeStatusDeadline   = 10 * time.Second
 )
 
-// runtimeSlugMax is the longest folder name a runtime engine gives a worktree (Paseo's MAX_SLUG_LENGTH).
-const runtimeSlugMax = 50
-
 // runtimeWorkspace is one of a runtime's workspaces, as runtime.workspaces says it.
 type runtimeWorkspace struct {
 	// ID is the runtime's id for it ([A-Za-z0-9][A-Za-z0-9_.-]{0,127}): what its sessions name as their workspace_id.
@@ -424,31 +421,13 @@ func (n *Node) runtimeWorktreeCreate(ctx context.Context, h *runtimeConn, worksp
 	return proto.WorktreeCreateResult{WorkspaceID: proto.PaneWorkspaceID(w.ID), Path: n.catalogDir(w.Cwd), Branch: firstOf(w.Branch, branch)}, nil
 }
 
-// runtimeFolderName is the folder name a runtime engine gives a worktree it is asked to name name (Paseo's slugify):
-// lowercase, each run of anything but a-z and 0-9 one hyphen, none at either end; past runtimeSlugMax characters it is
-// cut at its last hyphen beyond the middle, else at runtimeSlugMax with the hyphens that end it dropped. "" when
-// nothing is left, a name the runtime refuses.
-func runtimeFolderName(name string) string {
-	// JavaScript lowercases U+0130 (I with a dot above) to an i and a combining dot, Go to the i alone: the dot ends the
-	// run, as there.
-	slug := herdr.WorktreeSlug(strings.ReplaceAll(name, "İ", "i̇"))
-	if len(slug) <= runtimeSlugMax {
-		return slug
-	}
-	cut := slug[:runtimeSlugMax]
-	if i := strings.LastIndexByte(cut, '-'); i > runtimeSlugMax/2 {
-		return cut[:i]
-	}
-	return strings.TrimRight(cut, "-")
-}
-
 // runtimeFolder is the folder name sent to runtime h for a worktree named name, in checkouts (its folder for the
-// repository whose top level is root): name as the runtime takes it (runtimeFolderName), so the checks are made on the
+// repository whose top level is root): name as the runtime takes it (herdr.RuntimeFolderName), so the checks are made on the
 // folder the runtime uses and the new worktree's path is known. Refused when nothing of the name is left, and when
 // anything is at that path, an empty folder too: the runtime would not use it but put the worktree beside it (Paseo:
 // <name>-1).
 func (n *Node) runtimeFolder(ctx context.Context, h *runtimeConn, root, checkouts, name string) (string, error) {
-	folder := runtimeFolderName(name)
+	folder := herdr.RuntimeFolderName(name)
 	if folder == "" {
 		return "", composerError(ctx, "runtime_folder_name", i18n.Args{"engine": h.label(), "name": name})
 	}
@@ -578,14 +557,14 @@ func (n *Node) runtimeWorktreeAdd(ctx context.Context, h *runtimeConn, cwd, bran
 	}
 	type candidate struct{ branch, folder string }
 	branch = strings.TrimSpace(branch)
-	candidates := []candidate{{branch, runtimeFolderName(herdr.WorktreeDirName(branch))}}
+	candidates := []candidate{{branch, herdr.RuntimeFolderName(herdr.WorktreeDirName(branch))}}
 	if branch == "" {
 		own := localws.AgentBranch(nameHint)
-		folder := runtimeFolderName(herdr.WorktreeDirName(own))
+		folder := herdr.RuntimeFolderName(herdr.WorktreeDirName(own))
 		candidates = []candidate{{own, folder}}
 		for i := 2; i <= 50; i++ {
 			suffix := fmt.Sprintf("-%d", i)
-			candidates = append(candidates, candidate{own + suffix, strings.TrimRight(folder[:min(len(folder), runtimeSlugMax-len(suffix))], "-") + suffix})
+			candidates = append(candidates, candidate{own + suffix, strings.TrimRight(folder[:min(len(folder), herdr.RuntimeFolderMax-len(suffix))], "-") + suffix})
 		}
 	}
 	for _, c := range candidates {

@@ -2,6 +2,8 @@ package node
 
 import (
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // reconcileHeldSends prunes stale read-only held records for one Claude session before the session.screen fallback
@@ -23,7 +25,7 @@ import (
 func (n *Node) reconcileHeldSends(id string, proc claudeProc) {
 	now := time.Now()
 	path := n.transcriptPath(id)
-	episode := heldEpisodeFromStatus(proc.Status)
+	episode := claude.HeldEpisodeFromStatus(proc.Status)
 	take := func(h heldSend) bool {
 		return n.heldRecordTaken(path, id, h)
 	}
