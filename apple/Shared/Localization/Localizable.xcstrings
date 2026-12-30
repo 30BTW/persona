@@ -246569,6 +246569,52 @@
         }
       }
     },
+    "The earlier messages didn't load.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The earlier messages didn't load."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これまでのメッセージを読み込めませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之前的消息没有加载出来。"
+          }
+        }
+      }
+    },
+    "The earlier messages didn't load. You can still send a message below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The earlier messages didn't load. You can still send a message below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これまでのメッセージを読み込めませんでした。下の入力欄からそのままメッセージを送れます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之前的消息没有加载出来，你仍可以在下面继续发消息。"
+          }
+        }
+      }
+    },
     "The edited message couldn't be accepted. Check the text and try allowing again.": {
       "extractionState": "manual",
       "localizations": {

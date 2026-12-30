@@ -159,7 +159,7 @@ nonisolated enum ServerEvent: Sendable {
     /// Manual mark as read was turned on or off (#7356, `ReadSettings`), on this or another device. `manager`: the
     /// manager that sent it, when one did (the hub's own has none, #7703): only the hub's and the default's count.
     case readSettings(manual: Bool, manager: String?)
-    case error(SessionKey?, String)
+    case error(SessionKey?, String, code: String? = nil, reason: String? = nil)
 
     private struct EventType: Decodable { var type: String }
     private static let subscriptionType = Data(#""type":"subscription""#.utf8)
@@ -321,18 +321,19 @@ nonisolated enum ServerEvent: Sendable {
         enum CodingKeys: String, CodingKey { case readOnly = "read_only" }
     }
 
-    /// Isolated decode for `error.code` (e.g. `app_too_old` / `hub_too_old` from WS admission rejection).
+    /// Isolated decode for `error` frame metadata (`code`, `reason`, `error`) so no other event's field can collide with `Envelope`.
     private struct ErrorCodeFrame: Decodable {
-        var code: String?
-        var error: String?
+        var code: JSONValue?
+        var reason: JSONValue?
+        var error: JSONValue?
     }
 
     /// Decodes an admission rejection error frame (`{"type":"error","code":"app_too_old"|"hub_too_old","error":"..."}`).
     nonisolated static func decodeAdmissionError(_ data: Data) -> (compat: HubCompat, message: String?)? {
         guard let meta = try? JSON.decoder.decode(EventType.self, from: data), meta.type == "error",
               let frame = try? JSON.decoder.decode(ErrorCodeFrame.self, from: data),
-              let compat = HubCompat(errorCode: frame.code) else { return nil }
-        let trimmed = frame.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+              let compat = HubCompat(errorCode: frame.code?.string) else { return nil }
+        let trimmed = frame.error?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (compat, trimmed?.isEmpty == false ? trimmed : nil)
     }
 
@@ -411,7 +412,10 @@ nonisolated enum ServerEvent: Sendable {
         case "hook_event":
             guard let key else { return nil }
             return .hookEvent(key, event: e.event ?? "", message: e.message, lastText: e.lastAssistantMessage)
-        case "error": return .error(key, e.error ?? String(localized: "Unknown error"))
+        case "error":
+            let frame = try? JSON.decoder.decode(ErrorCodeFrame.self, from: data)
+            return .error(key, e.error ?? frame?.error?.string ?? String(localized: "Unknown error"),
+                          code: frame?.code?.string, reason: frame?.reason?.string ?? e.reason?.string)
         case "revs":
             guard let m = e.machineID, let revs = e.revs else { return nil }
             return .revs(machineID: m, revs)
@@ -540,7 +544,7 @@ nonisolated extension ServerEvent {
         case .hookEvent(let key, let event, let message, let lastText):
             return .hookEvent(k(key), event: event, message: message, lastText: lastText)
         case .terminal(let key, let event): return .terminal(k(key), event)
-        case .error(let key, let message): return .error(key.map(k), message)
+        case .error(let key, let message, let code, let reason): return .error(key.map(k), message, code: code, reason: reason)
         case .sessionsDelta(let machine, let upsert, let remove):
             return .sessionsDelta(machineID: machine, upsert: upsert.map { var s = $0; s.group = group; return s }, remove: remove)
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)

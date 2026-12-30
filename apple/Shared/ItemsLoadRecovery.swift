@@ -45,11 +45,32 @@ nonisolated enum ItemsLoadErrorClassifier {
         "unauthorized",
     ]
 
+    private static let historyNotFoundReasons: Set<String> = [
+        "no_transcript",
+        "unknown_session",
+        "session_unreadable",
+        "history_removed",
+    ]
+
+    /// Returns true when a structured Hub error carries a missing-history code or reason.
+    static func isHistoryNotFound(code: String?, reason: String?) -> Bool {
+        let normalizedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalizedCode == "not_found" { return true }
+        if let normalizedReason = reason?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           historyNotFoundReasons.contains(normalizedReason) {
+            return true
+        }
+        return false
+    }
+
     /// Classifies an `/items` fetch error. Returns nil for cancellations, which must never surface as load failures.
     static func classify(_ error: Error) -> ItemsLoadFailure? {
         if error.isCancellation { return nil }
         if let api = error as? APIError {
-            return classifyAPIError(status: api.status, code: api.code, message: api.localizedDescription, rawMessage: api.message)
+            return classifyAPIError(
+                status: api.status, code: api.code, reason: api.fields["reason"],
+                message: api.localizedDescription, rawMessage: api.message
+            )
         }
         if error.isTimeout {
             let headline = Self.headline(for: .timeout)
@@ -69,7 +90,9 @@ nonisolated enum ItemsLoadErrorClassifier {
         )
     }
 
-    static func classifyAPIError(status: Int, code: String?, message: String, rawMessage: String? = nil) -> ItemsLoadFailure {
+    static func classifyAPIError(
+        status: Int, code: String?, reason: String? = nil, message: String, rawMessage: String? = nil
+    ) -> ItemsLoadFailure {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawLower = (rawMessage ?? message).lowercased()
         let normalizedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -78,7 +101,7 @@ nonisolated enum ItemsLoadErrorClassifier {
             let headline = Self.headline(for: .timeout)
             return ItemsLoadFailure(kind: .timeout, retryable: true, detail: nil, summary: headline)
         }
-        if let normalizedCode, nonRetryableCodes.contains(normalizedCode) {
+        if (normalizedCode.map(nonRetryableCodes.contains) == true) || isHistoryNotFound(code: code, reason: reason) {
             let headline = Self.headline(for: .unavailable)
             return ItemsLoadFailure(
                 kind: .unavailable,

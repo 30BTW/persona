@@ -66,3 +66,63 @@ struct ItemsLoadErrorBanner: View {
         .accessibilityIdentifier("chat.items-load-error")
     }
 }
+
+/// Middle-of-transcript hint shown when initial history fails with `historyNotFound` and the chat has no visible
+/// messages (#28506). Mirrors `ItemsLoadErrorHint` in `web/src/views/chat/ItemsLoadErrorNotice.tsx`.
+struct ItemsLoadErrorHintView: View {
+    var canCompose: Bool
+    var retrying: Bool
+    var onRetry: () -> Void
+
+    static func message(canCompose: Bool) -> String {
+        canCompose
+            ? String(localized: "The earlier messages didn't load. You can still send a message below.")
+            : String(localized: "The earlier messages didn't load.")
+    }
+
+    static func canCompose(
+        backgroundActivity: Bool,
+        viewingSubagent: Bool,
+        viewingHistory: Bool,
+        session: Session?,
+        canAutoResumeStopped: Bool,
+        offlineManager: Bool = false,
+        offlineCannotHold: Bool = false,
+        healthWritable: Bool = true
+    ) -> Bool {
+        guard !backgroundActivity, !viewingSubagent, !viewingHistory,
+              let session, !session.unlisted, !session.isArchivedAgent,
+              !session.isTerminalOnly, !offlineManager else {
+            return false
+        }
+        if session.isHealth && !healthWritable { return false }
+        if session.isStopped { return canAutoResumeStopped }
+        if session.canSend { return !offlineCannotHold }
+        return canAutoResumeStopped
+    }
+
+    var body: some View {
+        VStack(spacing: Theme.Space.m) {
+            Text(Self.message(canCompose: canCompose))
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: onRetry) {
+                HStack(spacing: Theme.Space.xs) {
+                    if retrying { ProgressView().controlSize(.mini) }
+                    Text(retrying ? String(localized: "Retrying…") : String(localized: "Retry"))
+                        .lineLimit(1)
+                }
+            }
+            .themedButton()
+            .disabled(retrying)
+            .accessibilityIdentifier("chat.items-load-hint.retry")
+        }
+        .padding(.horizontal, Theme.Space.xxl)
+        .padding(.vertical, Theme.Space.xxl)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.items-load-hint")
+    }
+}

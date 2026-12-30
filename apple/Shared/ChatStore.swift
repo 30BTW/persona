@@ -143,7 +143,7 @@ final class ChatStore {
 
     /// Whether the pinned `/items` error banner should stay visible above the chat transcript.
     var shouldShowItemsLoadError: Bool {
-        pageErrorKind != nil && !historyNotFound && (items.isEmpty || !anchored)
+        pageErrorKind != nil && (items.isEmpty || !anchored)
     }
 
     /// True when an unanchored initial read has settled into an offline/failure or degraded-fallback state with no
@@ -176,13 +176,10 @@ final class ChatStore {
         error = failure.summary
         self.historyNotFound = historyNotFound
         retryingItems = false
-        if historyNotFound {
-            pageError = nil
-            pageErrorKind = nil
+        pageError = failure.detail
+        pageErrorKind = failure.kind
+        if historyNotFound || !failure.retryable {
             autoRetryPending = false
-        } else {
-            pageError = failure.detail
-            pageErrorKind = failure.kind
         }
     }
 

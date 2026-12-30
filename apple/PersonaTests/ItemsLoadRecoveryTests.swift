@@ -348,4 +348,175 @@ struct ItemsLoadRecoveryTests {
         #expect(fallbackStore.items.map(\.id) == ["1#0"])
         #expect(!fallbackStore.hasFallbackItems && !fallbackStore.partial && fallbackStore.anchored)
     }
+
+    @Test func historyNotFoundKeepsBannerAndManualRetryWithoutAutoRetry() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "items-notfound-retry-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let hub = FakeHub()
+        let key = SessionKey(machineID: "box", sessionID: "missing-" + UUID().uuidString)
+        let path = "/api/v1/sessions/box/\(key.sessionID)/items"
+        let sentence = "Persona can't find the record of this conversation on the computer it's on."
+        hub.on("GET", path) { _ in
+            throw APIError(status: 404, message: sentence, fields: ["code": "not_found", "reason": "no_transcript"])
+        }
+
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.forgetRestoredForTests()
+        model.apiForTests = hub.client
+        model.itemsRetryDelaysForTests = [0.01, 0.01, 0.01]
+
+        await model.loadInitial(key)
+        try? await Task.sleep(for: .milliseconds(50))
+        let store = model.chat(key)
+        #expect(hub.sent("GET", path).count == 1)
+        #expect(store.historyNotFound)
+        #expect(store.error == sentence)
+        #expect(store.pageError == sentence)
+        #expect(store.pageErrorKind == .unavailable)
+        #expect(store.shouldShowItemsLoadError)
+        #expect(!store.autoRetryPending)
+
+        // Reload hitting 404 not_found keeps the same banner state without enabling auto-retry.
+        await model.reload(key)
+        #expect(hub.sent("GET", path).count == 2)
+        #expect(store.historyNotFound)
+        #expect(store.pageError == sentence)
+        #expect(store.pageErrorKind == .unavailable)
+        #expect(store.shouldShowItemsLoadError)
+        #expect(!store.autoRetryPending)
+
+        // Manual Retry re-runs the initial read and clears historyNotFound once history recovers.
+        hub.on("GET", path, json: #"{"items":[{"id":"1#0","seq":1,"role":"assistant","kind":"text","text":"Back"}],"has_more":false,"history":"h1","to_seq":1}"#)
+        model.retryLoadItems(key)
+        for _ in 0..<60 where !store.anchored {
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(hub.sent("GET", path).count == 3)
+        #expect(store.anchored)
+        #expect(!store.historyNotFound)
+        #expect(!store.shouldShowItemsLoadError)
+        #expect(store.items.count == 1)
+    }
+
+    @Test func historyNotFoundHintDistinguishesComposableAndReadOnlyChats() throws {
+        func decodeSession(_ json: String) throws -> Session {
+            try JSON.decoder.decode(Session.self, from: Data(json.utf8))
+        }
+
+        let writable = try decodeSession("""
+        {"machine_id":"m1","session_id":"s1","title":"Chat","cwd":"/repo","status":"idle","capabilities":{"read":true,"send":true}}
+        """)
+        let readOnly = try decodeSession("""
+        {"machine_id":"m1","session_id":"s2","title":"Read-only","cwd":"/repo","status":"idle","source_kind":"codex_history","capabilities":{"read":true,"send":false}}
+        """)
+        let archived = try decodeSession("""
+        {"machine_id":"m1","session_id":"s3","title":"Archived","cwd":"/repo","status":"idle","archived":true,"capabilities":{"read":true,"send":true}}
+        """)
+        let stopped = try decodeSession("""
+        {"machine_id":"m1","session_id":"s4","title":"Stopped","cwd":"/repo","status":"stopped","capabilities":{"read":true,"send":false}}
+        """)
+        var unlisted = writable
+        unlisted.unlisted = true
+
+        #expect(ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: false,
+            session: writable, canAutoResumeStopped: false
+        ))
+        #expect(ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: false,
+            session: stopped, canAutoResumeStopped: true
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: false,
+            session: stopped, canAutoResumeStopped: false
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: false,
+            session: readOnly, canAutoResumeStopped: false
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: false,
+            session: archived, canAutoResumeStopped: false
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: false,
+            session: unlisted, canAutoResumeStopped: false
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: true,
+            session: writable, canAutoResumeStopped: false
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: true, viewingSubagent: false, viewingHistory: false,
+            session: writable, canAutoResumeStopped: false
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: true, viewingHistory: false,
+            session: writable, canAutoResumeStopped: false
+        ))
+        #expect(!ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: false, viewingSubagent: false, viewingHistory: false,
+            session: nil, canAutoResumeStopped: false
+        ))
+
+        let composeCopy = ItemsLoadErrorHintView.message(canCompose: true)
+        let readOnlyCopy = ItemsLoadErrorHintView.message(canCompose: false)
+        #expect(composeCopy == String(localized: "The earlier messages didn't load. You can still send a message below."))
+        #expect(readOnlyCopy == String(localized: "The earlier messages didn't load."))
+        #expect(composeCopy != readOnlyCopy)
+    }
+
+    @Test func wsHistoryNotFoundErrorFrameDecodesCodeReasonAndSkipsAutoRetry() async throws {
+        let sentence = "Persona can't find the record of this conversation on the computer it's on."
+        let json = """
+        {"type":"error","machine_id":"box","session_id":"ws-missing","code":"not_found","reason":"no_transcript","error":"\(sentence)","backlog":true,"incomplete":true,"retryable":false}
+        """
+        let decoded = try #require(ServerEvent.decode(Data(json.utf8)))
+        guard case .error(let decodedKey, let decodedMsg, let decodedCode, let decodedReason) = decoded else {
+            Issue.record("Expected ServerEvent.error")
+            return
+        }
+        #expect(decodedKey == SessionKey(machineID: "box", sessionID: "ws-missing"))
+        #expect(decodedMsg == sentence)
+        #expect(decodedCode == "not_found")
+        #expect(decodedReason == "no_transcript")
+
+        let grouped = decoded.stamped("work")
+        guard case .error(let groupedKey, _, let groupedCode, let groupedReason) = grouped else {
+            Issue.record("Expected grouped ServerEvent.error")
+            return
+        }
+        #expect(groupedKey == SessionKey(group: "work", machineID: "box", sessionID: "ws-missing"))
+        #expect(groupedCode == "not_found")
+        #expect(groupedReason == "no_transcript")
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "items-ws-notfound-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = FakeHub()
+        let key = SessionKey(machineID: "box", sessionID: "ws-missing-" + UUID().uuidString)
+        let path = "/api/v1/sessions/box/\(key.sessionID)/items"
+        hub.on("GET", path) { _ in throw URLError(.timedOut) }
+
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.forgetRestoredForTests()
+        model.itemsRetryDelaysForTests = [0.01, 0.01, 0.01]
+
+        let owner = UUID()
+        defer { model.unsubscribe(key, by: owner) }
+        model.subscribe(key, by: owner)
+        await Task.yield()
+        model.apiForTests = hub.client
+
+        model.handle(.error(key, sentence, code: "not_found", reason: "no_transcript"), group: "")
+        try? await Task.sleep(for: .milliseconds(50))
+        let store = model.chat(key)
+        #expect(model.isSubscribed(key))
+        #expect(store.historyNotFound)
+        #expect(store.pageError == sentence)
+        #expect(store.pageErrorKind == .unavailable)
+        #expect(store.shouldShowItemsLoadError)
+        #expect(!store.autoRetryPending)
+        #expect(hub.sent("GET", path).isEmpty)
+    }
 }

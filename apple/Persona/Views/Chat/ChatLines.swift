@@ -9,13 +9,13 @@ import PersonaWire
 /// their steps as lines. A plain function of the blocks and what is open, so `ChatView` memoizes it by
 /// `ChatStore.version` (`ChatScratch.LinesKey`) and `ChatLinesTests` checks it without a view.
 struct ChatLines {
-    enum Placeholder: Equatable { case loading, empty, none }
+    enum Placeholder: Equatable { case loading, empty, historyNotFound, none }
 
     /// Feed cards and messages still arriving are content too, even before transcript history has loaded.
     static func placeholder(lines: [ChatLine], hasTranscript: Bool, hasPending: Bool,
                             hasLiveText: Bool, loadedOnce: Bool, historyNotFound: Bool = false) -> Placeholder {
         guard lines.isEmpty, !hasTranscript, !hasPending, !hasLiveText else { return .none }
-        if historyNotFound { return .none } // the error row replaces the first-page loading state
+        if historyNotFound { return .historyNotFound } // replaces the blank area with a hint and Retry (#28506)
         return loadedOnce ? .empty : .loading
     }
 

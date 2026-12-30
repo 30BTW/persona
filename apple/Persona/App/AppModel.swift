@@ -2955,22 +2955,27 @@ final class AppModel {
             Task { await runPhoneTool(callID: callID, name: name, args: args, autonomous: autonomous, group: group) }
         case .hookEvent:
             break
-        case .error(let key, let message):
+        case .error(let key, let message, let code, let reason):
             if let key {
                 guard !isDeletedConversation(key) else { break }
                 connection.caughtUp(Self.catchUpPart(key))
                 let store = chat(key)
                 #if DEBUG
-                ChatTrace.shared.note(key, "hub error frame (items \(store.items.count), anchored \(store.anchored ? 1 : 0))")
+                ChatTrace.shared.note(key, "hub error frame (items \(store.items.count), anchored \(store.anchored ? 1 : 0), code \(code ?? "-"))")
                 #endif
                 if store.items.isEmpty || !store.anchored {
-                    let failure = ItemsLoadErrorClassifier.classifyAPIError(status: 0, code: nil, message: message, rawMessage: message)
-                    store.recordItemsLoadError(failure, historyNotFound: false)
-                    if failure.retryable && isSubscribed(key) && itemsAutoRetryTasks[key] == nil {
+                    let historyNotFound = ItemsLoadErrorClassifier.isHistoryNotFound(code: code, reason: reason)
+                    let failure = ItemsLoadErrorClassifier.classifyAPIError(
+                        status: 0, code: code, reason: reason, message: message, rawMessage: message
+                    )
+                    store.recordItemsLoadError(failure, historyNotFound: historyNotFound)
+                    if !historyNotFound && failure.retryable && isSubscribed(key) && itemsAutoRetryTasks[key] == nil {
                         itemsLoadGenerations[key, default: 0] &+= 1
                         let generation = itemsLoadGenerations[key, default: 0]
                         itemsRetryAttempts[key] = 0
                         scheduleItemsAutoRetry(key, generation: generation)
+                    } else if historyNotFound || !failure.retryable {
+                        cancelItemsAutoRetry(key, invalidateGeneration: false)
                     }
                 } else if !APIError.isTimeoutText(message) {
                     store.error = message

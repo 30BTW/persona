@@ -1261,8 +1261,13 @@ final class ChatSubscriptionManager {
             if shouldApply?() ?? true {
                 let store = chat(key, in: model)
                 if error.isHistoryNotFound {
-                    store.error = error.shown
-                    store.historyNotFound = true
+                    if let failure = ItemsLoadErrorClassifier.classify(error) {
+                        store.recordItemsLoadError(failure, historyNotFound: true)
+                    } else {
+                        store.error = error.shown
+                        store.historyNotFound = true
+                    }
+                    cancelItemsAutoRetry(key, invalidateGeneration: false)
                 } else if (store.items.isEmpty || !store.anchored), let failure = ItemsLoadErrorClassifier.classify(error) {
                     store.recordItemsLoadError(failure, historyNotFound: false)
                     if failure.retryable && isSubscribed(key) {

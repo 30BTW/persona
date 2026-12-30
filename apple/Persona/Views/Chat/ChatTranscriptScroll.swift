@@ -1797,6 +1797,13 @@ extension ChatView {
                     EmptyStateView(symbol: Theme.Icon.conversation, title: String(localized: "No messages yet"), message: String(localized: "Send a message to get started."))
                         .flippedBack().accessibilityIdentifier("chat-empty-placeholder")
                 }
+            case .historyNotFound:
+                ItemsLoadErrorHintView(
+                    canCompose: canComposeHistoryNotFound,
+                    retrying: store.retryingItems,
+                    onRetry: { model.retryLoadItems(shownKey) }
+                )
+                .flippedBack()
             case .none: EmptyView()
             }
             #if canImport(PersonaAgentSwitch)
@@ -1845,6 +1852,29 @@ extension ChatView {
 
     var assistantRetryLabel: String? {
         !backgroundActivity && isAssistantConversation ? model.liveRetry(shownKey)?.attemptText : nil
+    }
+
+    var canComposeHistoryNotFound: Bool {
+        let currentSession = session
+        let offlineManager: Bool
+        if let s = currentSession {
+            offlineManager = model.offlineManager(of: s) != nil
+        } else {
+            offlineManager = model.assistantItemManagers[key]
+                .flatMap { model.managerRosters[key.group]?.offlineManager(of: $0) } != nil
+        }
+        let offlineCannotHold = currentSession.map { model.offlineAgent($0)?.canHold == false } ?? false
+        let healthWritable = model.link(key.group)?.loadsHealth == true
+        return ItemsLoadErrorHintView.canCompose(
+            backgroundActivity: backgroundActivity,
+            viewingSubagent: viewedAgent != nil,
+            viewingHistory: editBranches.viewingHistory,
+            session: currentSession,
+            canAutoResumeStopped: canAutoResumeStopped(),
+            offlineManager: offlineManager,
+            offlineCannotHold: offlineCannotHold,
+            healthWritable: healthWritable
+        )
     }
 
     func transientRows(lines: [ChatLine], pending: [PendingMessage]) -> [ChatStackRow] {
