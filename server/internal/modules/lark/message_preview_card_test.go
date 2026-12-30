@@ -65,6 +65,54 @@ func TestPermissionCardRendersMessagePreviewAndTruncationNotice(t *testing.T) {
 	}
 }
 
+func TestPermissionCardTruncatedPreviewWithoutOriginalRunesUsesGenericNotice(t *testing.T) {
+	botKey := proto.SenderKey("larkcli:bot")
+	ix := syntheticOutboundPermission(botKey, []proto.SenderOption{
+		{Key: botKey, Label: "Team Bot", Identity: proto.OutboundIdentityBot},
+	})
+	ix.MessagePreview = &proto.ApprovalMessagePreview{
+		Channel:          "mcp_outward",
+		Operation:        "write",
+		TargetName:       "Ops room",
+		Body:             "Partial body",
+		Truncated:        true,
+		TruncationReason: proto.MessagePreviewTruncationPreview,
+	}
+	js, _ := parseCardMap(t, interactionCard(i18n.En, ix, assistantwire.AskView{Agent: "Persona", Tool: "Send message"}))
+	want := i18n.T(i18n.En, "assistant-feishu_cards.message_preview_truncated_unknown_length", i18n.Args{"reason": proto.MessagePreviewTruncationPreview})
+	want = strings.TrimPrefix(want, "\n\n")
+	if !strings.Contains(js, want) {
+		t.Fatalf("incomplete preview without OriginalRunes must use generic notice: %s", js)
+	}
+	if strings.Contains(js, "full body is 0 runes") {
+		t.Fatalf("unknown length must not be rendered as zero runes: %s", js)
+	}
+
+	ix.MessagePreview = &proto.ApprovalMessagePreview{
+		Channel:          "mcp_outward",
+		Operation:        "write",
+		TargetName:       "Ops room",
+		Body:             strings.Repeat("D", maxMessagePreviewRunes+120),
+		Truncated:        true,
+		TruncationReason: proto.MessagePreviewTruncationPreview,
+	}
+	js, _ = parseCardMap(t, interactionCard(i18n.En, ix, assistantwire.AskView{Agent: "Persona", Tool: "Send message"}))
+	if !strings.Contains(js, "full length is unavailable") || strings.Contains(js, "2620") {
+		t.Fatalf("upstream truncation without OriginalRunes must stay generic after card clipping: %s", js)
+	}
+
+	ix.MessagePreview = &proto.ApprovalMessagePreview{
+		Channel:    "message_send",
+		Operation:  "send",
+		TargetName: "Ops room",
+		Body:       strings.Repeat("A", maxMessagePreviewRunes+120),
+	}
+	js, _ = parseCardMap(t, interactionCard(i18n.En, ix, assistantwire.AskView{Agent: "Persona", Tool: "Send message"}))
+	if !strings.Contains(js, "2620") || strings.Contains(js, "full length is unavailable") {
+		t.Fatalf("card-side clipping must retain the length known from the retained body: %s", js)
+	}
+}
+
 func TestNonInteractivePermissionCardRendersMessagePreview(t *testing.T) {
 	ix := proto.Interaction{
 		ID: "ix_plain_preview", Kind: proto.IxPermission, ToolName: "larkx_send",

@@ -62,19 +62,20 @@ func MentionsEveryone(sent string) bool {
 	return strings.TrimSpace(sent) != "" && proto.MessagePreviewMentionsEveryone(&proto.ApprovalMessagePreview{Body: sent})
 }
 
-// Preview builds the canonical additive message preview from frozen approved args using the same
-// visible-field extraction as sent-text and audit rows; complete=false means extraction was incomplete.
-func Preview(name, extName string, args json.RawMessage, fields []string, textField string) (*proto.ApprovalMessagePreview, bool) {
+// PreviewWithEdit builds the preview and decides whether one complete top-level text field may be edited.
+// It returns the same field and text the card and writeback use.
+func PreviewWithEdit(name, extName string, args json.RawMessage, fields, editableFields []string) (preview *proto.ApprovalMessagePreview, complete bool, editField, editText string) {
 	values, complete := visiblewrite.ExtractFieldValuesWithCompleteness(args, fields)
 	body := strings.Join(values, "\n")
 	if body == "" && complete {
-		return nil, true
+		return nil, true, "", ""
 	}
+	editField, editText = editableText(args, editableFields, values, complete)
 	reason := ""
 	if !complete {
 		reason = proto.MessagePreviewTruncationPreview
 	}
-	p := &proto.ApprovalMessagePreview{
+	preview = &proto.ApprovalMessagePreview{
 		Channel:          "mcp_outward",
 		Operation:        "write",
 		TargetName:       cmp.Or(extName, name),
@@ -83,15 +84,56 @@ func Preview(name, extName string, args json.RawMessage, fields []string, textFi
 		BodyFormat:       "plain",
 		Body:             body,
 		BodySHA256:       proto.DraftSHA256(body),
-		Editable:         textField != "",
-		OriginalRunes:    len([]rune(body)),
+		Editable:         editField != "",
+		OriginalRunes:    originalRunes(body, complete),
 		Truncated:        !complete,
 		TruncationReason: reason,
 	}
 	if MentionsEveryone(body) {
-		p.Mentions = []string{"@all"}
+		preview.Mentions = []string{"@all"}
 	}
-	return p, complete
+	return preview, complete, editField, editText
+}
+
+// Preview builds the canonical additive message preview from frozen approved args using the same
+// visible-field extraction as sent-text and audit rows; complete=false means extraction was incomplete.
+func Preview(name, extName string, args json.RawMessage, fields []string, textField string) (*proto.ApprovalMessagePreview, bool) {
+	var editableFields []string
+	if textField != "" {
+		editableFields = []string{textField}
+	}
+	result, complete, _, _ := PreviewWithEdit(name, extName, args, fields, editableFields)
+	return result, complete
+}
+
+func originalRunes(body string, complete bool) int {
+	if !complete {
+		return 0
+	}
+	return len([]rune(body))
+}
+
+// editableText returns a top-level declared field only when extraction is complete and its one value is the whole body.
+func editableText(args json.RawMessage, fields, values []string, complete bool) (field, text string) {
+	if !complete || len(values) != 1 || len(fields) == 0 {
+		return "", ""
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(args, &object) != nil {
+		return "", ""
+	}
+	for _, candidate := range fields {
+		if strings.ContainsAny(candidate, ".[") {
+			continue
+		}
+		var value string
+		raw, ok := object[candidate]
+		if !ok || json.Unmarshal(raw, &value) != nil || strings.TrimSpace(value) == "" || values[0] != value {
+			continue
+		}
+		return candidate, value
+	}
+	return "", ""
 }
 
 // BuildAuditRow builds the sent-as-user row of an approved outward write: the extension (connector) and

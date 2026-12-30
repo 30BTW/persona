@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extmgr/outwardwrite"
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 type memSettings struct {
@@ -120,4 +121,56 @@ func TestPreviewFlagsEveryoneAndBuildAuditRowDistinguishesAutonomous(t *testing.
 	if cardRow.Authored != proto.SentAuthoredModelEdited {
 		t.Fatalf("card authored = %q, want model_edited", cardRow.Authored)
 	}
+}
+
+func TestPreviewEditEligibility(t *testing.T) {
+	cases := []struct {
+		name                   string
+		fields, editableFields []string
+		args                   string
+		wantField, wantText    string
+		wantComplete           bool
+		wantEditable           bool
+		wantOriginal           int
+	}{
+		{"single top-level", []string{"text"}, []string{"text"}, `{"text":"甲"}`, "text", "甲", true, true, len([]rune("甲"))},
+		{"two top-level", []string{"subject", "body"}, []string{"subject", "body"}, `{"subject":"标题","body":"正文"}`, "", "", true, false, len([]rune("标题\n正文"))},
+		{"top-level plus nested", []string{"text", "payload.body"}, []string{"text"}, `{"text":"甲","payload":{"body":"乙"}}`, "", "", true, false, len([]rune("甲\n乙"))},
+		{"nested only", []string{"payload.body"}, nil, `{"payload":{"body":"乙"}}`, "", "", true, false, len([]rune("乙"))},
+		{"array only", []string{"blocks[].text"}, nil, `{"blocks":[{"text":"乙"}]}`, "", "", true, false, len([]rune("乙"))},
+		{"blank other field", []string{"subject", "body"}, []string{"subject", "body"}, `{"subject":"标题","body":"  "}`, "subject", "标题", true, true, len([]rune("标题"))},
+		{"incomplete", []string{"text", "body"}, []string{"text", "body"}, `{"text":"甲","body":{"x":1}}`, "", "", false, false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			preview, complete, gotField, gotText := outwardwrite.PreviewWithEdit("tool", "Ext", json.RawMessage(tc.args), tc.fields, tc.editableFields)
+			if complete != tc.wantComplete || gotField != tc.wantField || gotText != tc.wantText {
+				t.Fatalf("edit field=%q text=%q complete=%v, want field=%q text=%q complete=%v", gotField, gotText, complete, tc.wantField, tc.wantText, tc.wantComplete)
+			}
+			if preview == nil || preview.Editable != tc.wantEditable || preview.OriginalRunes != tc.wantOriginal {
+				t.Fatalf("preview=%+v want editable=%v original=%d", preview, tc.wantEditable, tc.wantOriginal)
+			}
+		})
+	}
+}
+
+func TestRapidPreviewEditMatchesBody(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		fields := []string{"text"}
+		values := map[string]string{"text": rapid.StringMatching(`[A-Za-z0-9 ]{1,20}`).Draw(rt, "text")}
+		if rapid.IntRange(1, 2).Draw(rt, "count") == 2 {
+			fields = append(fields, "subject")
+			values["subject"] = rapid.StringMatching(`[A-Za-z0-9 ]{1,20}`).Draw(rt, "subject")
+		}
+		raw, err := json.Marshal(values)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		preview, complete, _, text := outwardwrite.PreviewWithEdit("tool", "Ext", raw, fields, fields)
+		if text != "" {
+			if !complete || !preview.Editable || text != preview.Body {
+				rt.Fatalf("edit text=%q preview=%+v complete=%v", text, preview, complete)
+			}
+		}
+	})
 }

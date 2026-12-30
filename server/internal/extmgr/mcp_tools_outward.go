@@ -57,26 +57,6 @@ func mcpOutward(item wire.MCPToolItem) bool {
 	return item.Access != wire.MCPToolAccessRead && item.Audience == wire.VisibleWriteAudienceHumanExternal
 }
 
-// mcpOutwardTextField is the argument the owner may edit on an outward write's card, with its text: the first of the
-// tool's visible_text_fields that is a top-level property holding a non-blank string in args. A tool whose text sits
-// deeper (a nested or array path) or is blank gets no editable text; its card still shows the arguments.
-func mcpOutwardTextField(item wire.MCPToolItem, args json.RawMessage) (field, text string) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(args, &fields) != nil {
-		return "", ""
-	}
-	for _, f := range item.VisibleTextFields {
-		if strings.ContainsAny(f, ".[") {
-			continue
-		}
-		var s string
-		if raw, ok := fields[f]; ok && json.Unmarshal(raw, &s) == nil && strings.TrimSpace(s) != "" {
-			return f, s
-		}
-	}
-	return "", ""
-}
-
 // withMCPOutwardText is args with the top-level field set to text: what the owner's edit sends. Any other name equal
 // to field under case folding goes (mcpOutwardArgs refused such a call already), so no second spelling outlasts the
 // edit.
@@ -453,22 +433,6 @@ func buildOutwardWriteAuditRow(
 ) connectorwire.SentAsUser {
 	return outwardwrite.BuildAuditRow(cardID, machine, session, extension, action, sentText, rawDraft, editedFrom,
 		originKind, lintReport, editReason, toneCard, now, false)
-}
-
-// mcpOutwardCard marks ix as an outward write's card when item is one, with the text its owner may edit, and returns
-// that text's field ("" when the card has none).
-func mcpOutwardCard(ix *proto.Interaction, item wire.MCPToolItem, args json.RawMessage) string {
-	if !mcpOutward(item) {
-		return ""
-	}
-	field, text := mcpOutwardTextField(item, slices.Clone(args))
-	ix.OutwardWrite, ix.EditableText = true, text
-	return field
-}
-
-// mcpOutwardPreview builds the preview from frozen approved args via outwardwrite.Preview.
-func mcpOutwardPreview(name, extName string, item wire.MCPToolItem, args json.RawMessage, textField string) (*proto.ApprovalMessagePreview, bool) {
-	return outwardwrite.Preview(name, extName, args, mcpOutwardFields(item), textField)
 }
 
 // OutwardWrite reports whether name is an outward write offered to assistant conversations (mcpOutward) and, when it

@@ -690,18 +690,16 @@ func messagePreviewMarkdown(l i18n.Lang, p *proto.ApprovalMessagePreview) string
 		meta = append(meta, i18n.T(l, "assistant-feishu_cards.message_preview_reply", i18n.Args{"reply": reply}))
 	}
 	body := p.Body
-	original := p.OriginalRunes
-	if original <= 0 {
-		original = len([]rune(body))
-	}
+	knownLength := p.OriginalRunes
+	unknownLength := p.Truncated && knownLength <= 0
 	truncated := p.Truncated
 	reason := strings.TrimSpace(p.TruncationReason)
 	if r := []rune(body); len(r) > maxMessagePreviewRunes {
 		body = string(r[:maxMessagePreviewRunes])
 		truncated = true
 		reason = proto.MessagePreviewTruncationCard
-		if original < len(r) {
-			original = len(r)
+		if knownLength < len(r) {
+			knownLength = len(r)
 		}
 	}
 	if truncated && reason == "" {
@@ -718,7 +716,11 @@ func messagePreviewMarkdown(l i18n.Lang, p *proto.ApprovalMessagePreview) string
 		b.WriteString(botcard.EscapeMarkdown(body))
 	}
 	if truncated {
-		b.WriteString(i18n.T(l, "assistant-feishu_cards.message_preview_truncated", i18n.Args{"reason": reason, "original": original}))
+		if knownLength > 0 && !unknownLength {
+			b.WriteString(i18n.T(l, "assistant-feishu_cards.message_preview_truncated", i18n.Args{"reason": reason, "original": knownLength}))
+		} else {
+			b.WriteString(i18n.T(l, "assistant-feishu_cards.message_preview_truncated_unknown_length", i18n.Args{"reason": reason}))
+		}
 	}
 	return b.String()
 }

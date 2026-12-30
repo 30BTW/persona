@@ -36,6 +36,7 @@
   "message_preview_attachments": "Attachments: {attachments}",
   "message_preview_reply": "Reply: {reply}",
   "message_preview_truncated": "\n\n\u2026 (truncated: {reason}, full body is {original} runes; see the app for the rest)",
+  "message_preview_truncated_unknown_length": "\n\n\u2026 (truncated: {reason}; the full length is unavailable; see the app for the complete content)",
   "approve_run": "Approve & run",
   "approve_edits": "Auto-accept edits",
   "feedback_placeholder": "What to change (when sending back)",

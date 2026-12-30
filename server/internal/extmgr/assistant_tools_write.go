@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/outwardwrite"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -131,11 +132,12 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(mcpWriteCardTTL),
 	}
-	// An outward write (audience human_external) keeps an owner-only card by default with its text editable on the
-	// card (mcp_tools_outward.go), and follows assistant.outbound_user_confirm under autonomous orchestration.
-	outward, textField := mcpOutward(t.item), mcpOutwardCard(&ix, t.item, approvedArgs)
+	outward := mcpOutward(t.item)
+	var textField string
 	if outward {
-		preview, complete := mcpOutwardPreview(name, extName, t.item, approvedArgs, textField)
+		preview, complete, editField, editText := outwardwrite.PreviewWithEdit(name, extName, approvedArgs, mcpOutwardFields(t.item), t.item.VisibleTextFields)
+		textField = editField
+		ix.OutwardWrite, ix.EditableText = true, editText
 		if !complete && len(t.item.VisibleTextFields) > 0 {
 			return proto.TextResult(name+": "+i18n.T(h.userLang(), "extmgr-assistant_tools.text_fields_unreadable"), true)
 		}

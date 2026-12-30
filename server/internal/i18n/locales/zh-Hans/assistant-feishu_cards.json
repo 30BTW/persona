@@ -36,6 +36,7 @@
   "message_preview_attachments": "\u9644\u4ef6\uff1a{attachments}",
   "message_preview_reply": "\u56de\u590d\uff1a{reply}",
   "message_preview_truncated": "\n\n\u2026\uff08\u5df2\u622a\u65ad\uff1a{reason}\uff0c\u539f\u6587\u5171 {original} \u5b57\uff1b\u5176\u4f59\u5230 App \u91cc\u770b\uff09",
+  "message_preview_truncated_unknown_length": "\n\n\u2026\uff08\u9884\u89c8\u5df2\u622a\u65ad\uff1a{reason}\uff1b\u5b8c\u6574\u5b57\u6570\u4e0d\u53ef\u7528\uff0c\u5b8c\u6574\u5185\u5bb9\u8bf7\u5230 App \u67e5\u770b\uff09",
   "approve_run": "批准并自动执行",
   "approve_edits": "自动接受编辑",
   "feedback_placeholder": "要怎么改（打回时写）",

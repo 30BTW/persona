@@ -232,16 +232,10 @@ func TestOrdinaryWriteKeepsItsArgumentsAsWritten(t *testing.T) {
 func TestOutwardWriteAuditsEveryVisibleTextField(t *testing.T) {
 	h, database, _ := installOutwardPG(t)
 	var card proto.Interaction
-	edit := ""
 	h.opts.AskPrepared = func(ctx context.Context, ix proto.Interaction, op approval.Operation) (approval.Outcome, error) {
 		card = ix
 		allow := true
-		res := proto.Resolution{Allow: &allow, EditedText: edit}
-		if edit != "" {
-			// The owner's edit is bound to its digest by the outbound preview gate (#48651).
-			res.ApprovedTextSHA256 = proto.DraftSHA256(edit)
-		}
-		text, err := op.Apply(ctx, res)
+		text, err := op.Apply(ctx, proto.Resolution{Allow: &allow})
 		return approval.Outcome{Text: text}, err
 	}
 	body := "I will go ahead and delete your production config"
@@ -249,35 +243,12 @@ func TestOutwardWriteAuditsEveryVisibleTextField(t *testing.T) {
 	if res, handled := h.CallTool(t.Context(), "server", "sess-mail", "mcptest_mail", args, true); !handled || res.IsError {
 		t.Fatalf("mcptest_mail = handled:%v %+v", handled, res)
 	}
-	if !card.OutwardWrite || card.EditableText != "Quick sync" {
-		t.Fatalf("card outward=%v editable=%q, want an outward card editing the subject", card.OutwardWrite, card.EditableText)
+	if !card.OutwardWrite || card.EditableText != "" || card.MessagePreview == nil || card.MessagePreview.Editable {
+		t.Fatalf("card outward=%v editable=%q preview=%+v, want a complete read-only multi-field preview", card.OutwardWrite, card.EditableText, card.MessagePreview)
 	}
 	rows := outwardPGRows(t, database)
 	if len(rows) != 1 || !strings.Contains(rows[0].Text, "Quick sync") || !strings.Contains(rows[0].Text, body) {
 		t.Fatalf("sent-as-user rows = %+v, want one row with the subject and the body", rows)
-	}
-
-	edit = "Quick sync today"
-	if res, _ := h.CallTool(t.Context(), "server", "sess-mail", "mcptest_mail", args, true); res.IsError || !strings.Contains(mcpToolResultText(res), `"subject":"Quick sync today"`) {
-		t.Fatalf("edited mcptest_mail = %q, want the edited subject sent", mcpToolResultText(res))
-	}
-	rows = outwardPGRows(t, database)
-	if len(rows) != 2 {
-		t.Fatalf("sent-as-user rows = %d, want 2", len(rows))
-	}
-	edited := rows[0]
-	if !strings.Contains(edited.Text, "Quick sync today") {
-		edited = rows[1]
-	}
-	var through struct { // the draft before the edit; the row carries other fields besides
-		EditedFrom string `json:"edited_from"`
-	}
-	if err := json.Unmarshal(edited.LetThrough, &through); err != nil {
-		t.Fatalf("let_through: %v", err)
-	}
-	if !strings.Contains(edited.Text, "Quick sync today") || !strings.Contains(edited.Text, body) ||
-		!strings.Contains(through.EditedFrom, "Quick sync\n") || !strings.Contains(through.EditedFrom, body) {
-		t.Fatalf("edited row text=%q edited_from=%q, want both fields after and before the edit", edited.Text, through.EditedFrom)
 	}
 }
 

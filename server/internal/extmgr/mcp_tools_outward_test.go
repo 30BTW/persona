@@ -206,12 +206,14 @@ func TestOutwardWriteChecksItsWholeTextAgainstTheCardLint(t *testing.T) {
 		exttools.LintOutwardIngress(&ix, &op, proto.OutboundVoiceGateModeStrict, i18n.En, text)
 		card = ix
 		allow := true
-		out, err := op.Apply(ctx, proto.Resolution{Allow: &allow, EditedText: "Quick sync today",
-			ApprovedTextSHA256: proto.DraftSHA256("Quick sync today"), AckHardBlocks: ack})
+		out, err := op.Apply(ctx, proto.Resolution{Allow: &allow, AckHardBlocks: ack})
 		return approval.Outcome{Text: out}, err
 	}
 	res, _ := h.CallTool(t.Context(), "server", "sess-lint", "mcptest_mail", args, true)
-	if card.MessagePreview == nil || card.MessagePreview.Body != "Quick sync\n"+body || card.MessagePreview.BodySHA256 != proto.DraftSHA256("Quick sync\n"+body) || !card.HasVoiceLintHardBlocks() || !res.IsError || strings.Contains(mcpToolResultText(res), "sent:") {
+	if card.EditableText != "" || card.MessagePreview == nil || card.MessagePreview.Editable {
+		t.Fatalf("multi-field mail must not edit one segment: editable=%q preview=%+v", card.EditableText, card.MessagePreview)
+	}
+	if card.MessagePreview.Body != "Quick sync\n"+body || card.MessagePreview.BodySHA256 != proto.DraftSHA256("Quick sync\n"+body) || !card.HasVoiceLintHardBlocks() || !res.IsError || strings.Contains(mcpToolResultText(res), "sent:") {
 		t.Fatalf("mail preview=%+v hardBlocks=%v result=%q", card.MessagePreview, card.HasVoiceLintHardBlocks(), mcpToolResultText(res))
 	}
 	audit.mu.Lock()
@@ -221,8 +223,8 @@ func TestOutwardWriteChecksItsWholeTextAgainstTheCardLint(t *testing.T) {
 		t.Fatalf("a refused write left %d sent-as-user rows", n)
 	}
 	ack = true
-	if res, _ := h.CallTool(t.Context(), "server", "sess-lint", "mcptest_mail", args, true); res.IsError || !strings.Contains(mcpToolResultText(res), `"subject":"Quick sync today"`) {
-		t.Fatalf("acknowledged write = %q, want the edited subject sent", mcpToolResultText(res))
+	if res, _ := h.CallTool(t.Context(), "server", "sess-lint", "mcptest_mail", args, true); res.IsError || !strings.Contains(mcpToolResultText(res), `"subject":"Quick sync"`) {
+		t.Fatalf("acknowledged write = %q, want the original multi-field arguments sent unchanged", mcpToolResultText(res))
 	}
 	audit.mu.Lock()
 	defer audit.mu.Unlock()
@@ -286,20 +288,6 @@ func TestMCPOutwardArgs(t *testing.T) {
 	if err != nil || string(edited) != `{"n":10000000000000000001,"text":"bye"}` {
 		t.Fatalf("withMCPOutwardText = %s, %v, want the edit alone under any spelling of its name", edited, err)
 	}
-}
-
-func TestMCPOutwardTextField(t *testing.T) {
-	item := mcpOutwardItemForTest([]string{"blocks[].text", "subject", "text"})
-	field, text := mcpOutwardTextField(item, json.RawMessage(`{"subject":"  ","text":"hello","blocks":[{"text":"x"}]}`))
-	if field != "text" || text != "hello" {
-		t.Fatalf("mcpOutwardTextField = %q %q, want the first top-level non-blank string field", field, text)
-	}
-	if field, _ := mcpOutwardTextField(item, json.RawMessage(`{"blocks":[{"text":"x"}]}`)); field != "" {
-		t.Fatalf("nested-only text gave an editable field %q", field)
-	}
-	fallback := mcpOutwardItemForTest(nil)
-	preview, complete := mcpOutwardPreview("mcptest_send", "Ext", fallback, json.RawMessage(`{"body":{"nested":"x"}}`), "")
-	requireOutward(t, !complete && preview != nil && preview.Truncated, "default-field structural mismatch preview=%+v complete=%v", preview, complete)
 }
 
 func requireOutward(t *testing.T, ok bool, format string, args ...any) {
