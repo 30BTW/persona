@@ -597,6 +597,7 @@ func TestPGOncallGatesAndZeroSentAtPushesOnly(t *testing.T) {
 			})
 			c, h := bootPGUrgent(t, database, time.UTC)
 			h.presence = tc.presence
+			h.presence.InboxReady = true
 			in := freshOncallInput("lark:gate", connectorwire.OncallSeverityP0, tc.at.Add(-time.Minute))
 			if tc.in != nil {
 				tc.in(&in)
@@ -1032,7 +1033,7 @@ func TestPGObserveRetrySkipsCardHandledWhileQueued(t *testing.T) {
 	if len(c.observeRetry) != 1 {
 		t.Fatalf("setup: queue=%d, want the card queued", len(c.observeRetry))
 	}
-	h.presence = assistantwire.UrgentCallPresence{ItemHandled: true}
+	h.presence = assistantwire.UrgentCallPresence{ItemHandled: true, InboxReady: true}
 	c.processPendingEscalations(ctx, t0.Add(observeRetryBackoff))
 	c.processPendingEscalations(ctx, t0.Add(5*time.Minute))
 	if len(h.pushes) != 0 || len(h.ringer.rings) != 0 || len(c.observeRetry) != 0 || len(pendingKeys(t, c)) != 0 {
@@ -1149,7 +1150,7 @@ func TestPGObserveRetrySkipsCardHandledDuringItsSettingsRead(t *testing.T) {
 	t0 := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
 	h.store.mu.Lock()
 	h.store.failSettingsNext = 1
-	h.store.onSettingsRead = func() { h.presence = assistantwire.UrgentCallPresence{ItemHandled: true} }
+	h.store.onSettingsRead = func() { h.presence = assistantwire.UrgentCallPresence{ItemHandled: true, InboxReady: true} }
 	h.store.mu.Unlock()
 	c.ObserveOncallInbox(ctx, []assistantwire.UrgentCallOncallInput{freshOncallInput("lark:handled-during-read", connectorwire.OncallSeverityP0, t0.Add(-time.Minute))}, t0)
 	if len(c.observeRetry) != 1 {
@@ -1173,7 +1174,7 @@ func TestPGObserveRetryHandledCardPushedOutOfFullQueueGetsNoFallback(t *testing.
 	h.store.failSettingsNext = 1000
 	h.store.mu.Unlock()
 	c.ObserveOncallInbox(ctx, []assistantwire.UrgentCallOncallInput{freshOncallInput("lark:handled-then-pushed-out", connectorwire.OncallSeverityP0, t0.Add(-time.Minute))}, t0)
-	h.presence = assistantwire.UrgentCallPresence{ItemHandled: true}
+	h.presence = assistantwire.UrgentCallPresence{ItemHandled: true, InboxReady: true}
 	var burst []assistantwire.UrgentCallOncallInput
 	for i := range maxObserveRetryQueue {
 		burst = append(burst, freshOncallInput(fmt.Sprintf("lark:burst-after-handled-%02d", i), connectorwire.OncallSeverityP0, t0.Add(-time.Minute)))
@@ -1201,7 +1202,7 @@ func TestPGObserveRetrySkipsCardHandledDuringItsRuntimeWrite(t *testing.T) {
 			seedUrgentPGSettings(t, database, nil)
 			c, h := bootPGFlaky(t, database)
 			t0 := time.Date(2026, 12, 17, 5, 0, 0, 0, time.UTC)
-			handle := func() { h.presence = assistantwire.UrgentCallPresence{ItemHandled: true} }
+			handle := func() { h.presence = assistantwire.UrgentCallPresence{ItemHandled: true, InboxReady: true} }
 			h.store.mu.Lock()
 			h.store.failSettingsNext = 1
 			if during == "calls_read" {

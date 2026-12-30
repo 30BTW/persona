@@ -1,0 +1,77 @@
+package source
+
+import (
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger/ledgertest"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
+)
+
+type botMentionCore struct{}
+
+func (botMentionCore) Store() platform.Store { return nil }
+func (botMentionCore) Now() time.Time        { return time.Now() }
+func (botMentionCore) Lang() i18n.Lang       { return i18n.Lang("en") }
+func (botMentionCore) Logf(string, ...any)   {}
+
+func botMentionsDesk(items ...*record.InboxItem) *Desk {
+	book := ledger.New(botMentionCore{}, nil, nil, nil, nil, nil, nil)
+	for _, it := range items {
+		ledgertest.Look(book).Items()[it.ID] = it
+	}
+	return NewDesk(book, nil)
+}
+
+func botMentionItem(id string) *record.InboxItem {
+	return &record.InboxItem{
+		ID: id, Source: "larkcli", Kind: "bot_handoff", Context: "mention",
+		Connector: &assistantwire.InboxConnector{Thread: "chat:1"},
+	}
+}
+
+// Automatic hand-off selection excludes items whose content provenance includes another source, including after Undo
+// (the foreign text and its source provenance stay on the survivor). Merges within one source stay eligible.
+func TestBotMentionsExcludesMixedSourceContent(t *testing.T) {
+	cases := []struct {
+		name string
+		it   func() *record.InboxItem
+		want bool
+	}{
+		{"plain larkcli", func() *record.InboxItem { return botMentionItem("plain") }, true},
+		{"merged foreign source", func() *record.InboxItem {
+			it := botMentionItem("merged")
+			it.MergedFrom = []assistantwire.InboxMergeRef{{ID: "old", Source: "example-plugin"}}
+			it.ReplyContentSources = []string{"example-plugin"}
+			return it
+		}, false},
+		{"after undo provenance retained", func() *record.InboxItem {
+			it := botMentionItem("undone")
+			it.ReplyContentSources = []string{"example-plugin"}
+			return it
+		}, false},
+		{"same source merge", func() *record.InboxItem {
+			it := botMentionItem("same")
+			it.ReplyContentSources = []string{"larkcli"}
+			return it
+		}, true},
+		{"other source kind", func() *record.InboxItem {
+			it := botMentionItem("other")
+			it.Source = "example-plugin"
+			return it
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := botMentionsDesk(tc.it())
+			got := d.BotMentions(nil)
+			if (len(got) == 1) != tc.want {
+				t.Fatalf("BotMentions=%v want eligible=%v", got, tc.want)
+			}
+		})
+	}
+}

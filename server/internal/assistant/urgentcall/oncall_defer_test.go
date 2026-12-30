@@ -187,7 +187,7 @@ func TestDeferOrFallbackDueRespectsConcurrentRemovalAndHandledPresence(t *testin
 				}
 			}
 			pushesBefore := len(h.pushes)
-			h.presence = assistantwire.UrgentCallPresence{ItemHandled: true}
+			h.presence = assistantwire.UrgentCallPresence{ItemHandled: true, InboxReady: true}
 			h.flaky.mu.Lock()
 			h.flaky.failSettingsErr = errors.New("transient settings read error")
 			h.flaky.mu.Unlock()
@@ -239,4 +239,68 @@ func TestDeferOrFallbackDueRespectsConcurrentRemovalAndHandledPresence(t *testin
 			t.Fatalf("expected 1 fallback push on exhaustion, got %+v", h.pushes[pushesBefore:])
 		}
 	})
+}
+
+// A restart whose inbox read has not succeeded must keep the pending escalation (backoff retry) instead of treating
+// the missing item as handled and deleting it; once the read succeeds and the item is handled it is removed without a call.
+func TestPendingEscalationWaitsForConfirmedInboxRead(t *testing.T) {
+	ctx := context.Background()
+	c, h := newDeferTestEnv(t)
+	t0 := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
+	const key = "lark:oc_oncall:unread-restart"
+	c.ObserveOncallInbox(ctx, []assistantwire.UrgentCallOncallInput{{
+		ItemKey:   key,
+		Source:    "larkcli",
+		Title:     "Example alert",
+		SenderApp: "cli_example_oncall",
+		Chat:      "oc_oncall",
+		ChatName:  "Oncall",
+		Severity:  connectorwire.OncallSeverityP0,
+		Assigned:  true,
+		SentAt:    t0.Add(-time.Minute),
+	}}, t0)
+	pushesAfterObserve := len(h.pushes)
+	tEsc := t0.Add(3 * time.Minute)
+
+	h.presence = assistantwire.UrgentCallPresence{InboxReady: false}
+	next := c.processPendingEscalations(ctx, tEsc)
+	if next.IsZero() || !next.After(tEsc) {
+		t.Fatalf("unread inbox must schedule a retry, next=%v", next)
+	}
+	rt, err := c.loadRuntime(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending *pendingOncallEscalation
+	for i := range rt.Pending {
+		if rt.Pending[i].Key == key {
+			pending = &rt.Pending[i]
+		}
+	}
+	if pending == nil {
+		t.Fatalf("escalation was deleted while the inbox was unread: %+v", rt.Pending)
+	}
+	if pending.Attempts != 1 || !pending.EscalateAt.After(tEsc) {
+		t.Fatalf("escalation not rescheduled with backoff: %+v", pending)
+	}
+	if len(h.ringer.rings) != 0 {
+		t.Fatalf("unread inbox must not ring: %+v", h.ringer.rings)
+	}
+	if len(h.pushes) != pushesAfterObserve {
+		t.Fatalf("unread inbox sent a fallback push: %+v", h.pushes[pushesAfterObserve:])
+	}
+
+	// The inbox read succeeds and the item is already handled: remove it, still without ringing.
+	h.presence = assistantwire.UrgentCallPresence{ItemHandled: true, InboxReady: true}
+	c.processPendingEscalations(ctx, next)
+	rt, err = c.loadRuntime(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(rt.Pending, func(p pendingOncallEscalation) bool { return p.Key == key }) {
+		t.Fatalf("handled escalation remained pending after a confirmed read: %+v", rt.Pending)
+	}
+	if len(h.ringer.rings) != 0 {
+		t.Fatalf("handled escalation rang the phone: %+v", h.ringer.rings)
+	}
 }

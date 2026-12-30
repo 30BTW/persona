@@ -107,6 +107,8 @@ type UrgentCallPresence struct {
 	DesktopActive bool `json:"desktop_active"`
 	InMeeting     bool `json:"in_meeting"`
 	ItemHandled   bool `json:"item_handled"`
+	// InboxReady reports that the inbox store was read successfully, so ItemHandled is authoritative for a missing id.
+	InboxReady bool `json:"inbox_ready,omitempty"`
 }
 
 // UrgentCallOncallInput is a Feishu inbox item's structured oncall attributes handed to the urgent-call evaluator.

@@ -393,6 +393,10 @@ func TestServiceTurnsSurviveMachineAbsorption(t *testing.T) {
 			}
 		}
 
+		if running, err := s.TurnAgentRunning(ctx, ""); err != nil || running {
+			t.Fatalf("TurnAgentRunning(%q) with an active meeting on another machine = %v, %v; want false, nil", "", running, err)
+		}
+
 		snap, err := s.Snapshot(ctx, "m-new", "s1")
 		if err != nil {
 			t.Fatal(err)

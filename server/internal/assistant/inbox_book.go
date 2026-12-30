@@ -209,8 +209,10 @@ func (s *Service) inboxOriginAgentCopies() map[string]*record.InboxItem {
 // inboxItemCopy is a copy of the item id from memory.
 func (s *Service) inboxItemCopy(id string) (record.InboxItem, bool) { return s.inbox.ItemCopy(id) }
 
-// inboxItemHandled says whether the item was dealt with, or is gone.
-func (s *Service) inboxItemHandled(id string) bool { return s.inbox.ItemHandled(id) }
+// inboxItemHandled says whether the item was dealt with, or is gone; read is false until a successful load.
+func (s *Service) inboxItemHandled(ctx context.Context, id string) (handled, read bool) {
+	return s.inbox.ItemHandled(ctx, id)
+}
 
 // inboxHasBriefingUpdates says whether an open item needs action or changed since since.
 func (s *Service) inboxHasBriefingUpdates(since time.Time) bool {

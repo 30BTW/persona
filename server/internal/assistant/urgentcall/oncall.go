@@ -63,12 +63,13 @@ type pendingOncallEscalation struct {
 	Attempts     int                          `json:"attempts,omitempty"`
 }
 
-// PresenceOf builds UrgentCallPresence from desktop activity, calendar, active recording, and item state.
-func PresenceOf(desktop bool, cal *prompts.SnapshotCalendar, activeRec, handled bool, now time.Time) assistantwire.UrgentCallPresence {
+// PresenceOf builds UrgentCallPresence from desktop activity, calendar, active recording, inbox read state and item state.
+func PresenceOf(desktop bool, cal *prompts.SnapshotCalendar, activeRec, handled, inboxReady bool, now time.Time) assistantwire.UrgentCallPresence {
 	return assistantwire.UrgentCallPresence{
 		DesktopActive: desktop,
 		InMeeting:     activeRec || ActiveMeeting(cal, now),
 		ItemHandled:   handled,
+		InboxReady:    inboxReady,
 	}
 }
 
@@ -737,7 +738,8 @@ func (s *Component) removePendingEscalation(ctx context.Context, key string, mar
 // If the owner already handled the alert or another path removed it from rt.Pending concurrently, it neither
 // resurrects the entry nor sends a fallback push.
 func (s *Component) deferOrFallbackDue(ctx context.Context, p pendingOncallEscalation, reason string, now time.Time) time.Time {
-	if s.host.Presence(ctx, now, p.Key).ItemHandled {
+	presence := s.host.Presence(ctx, now, p.Key)
+	if presence.InboxReady && presence.ItemHandled {
 		s.removePendingEscalation(ctx, p.Key, false, now)
 		s.host.Logf("assistant: urgent_call oncall skipped (severity=%s reason=%s)", p.Severity, SkipAlreadyHandled)
 		return time.Time{}
@@ -838,6 +840,12 @@ func (s *Component) processPendingEscalations(ctx context.Context, now time.Time
 	loc := s.host.Location(ctx)
 	for _, p := range due {
 		presence := s.host.Presence(ctx, now, p.Key)
+		if !presence.InboxReady {
+			// The inbox was not read successfully, so a missing item is not proof it was handled. Keep the escalation
+			// and retry with the existing backoff instead of deleting it (the restart missed-call bug).
+			next = earliestTime(next, s.deferOrFallbackDue(ctx, p, "inbox_unread", now))
+			continue
+		}
 		recent, rerr := st.UrgentCallsSince(ctx, s.startOfDay(ctx, now).Add(-24*time.Hour))
 		if rerr != nil {
 			next = earliestTime(next, s.deferOrFallbackDue(ctx, p, "calls_read_failed", now))

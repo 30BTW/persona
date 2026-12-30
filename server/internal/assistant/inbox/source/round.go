@@ -194,7 +194,18 @@ func (d *Desk) Replayed(base string, wanted map[string]struct{}) []record.InboxI
 // BotMentions are copies of the open items that hand a mention of the user's bot over, those among only (all when empty).
 func (d *Desk) BotMentions(only []string) []record.InboxItem {
 	return d.copies(func(it *record.InboxItem) bool {
-		return (len(only) == 0 || slices.Contains(only, it.ID)) && it.Source == "larkcli" && it.Kind == "bot_handoff" && it.Open() && it.Context != ""
+		if !((len(only) == 0 || slices.Contains(only, it.ID)) && it.Source == "larkcli" && it.Kind == "bot_handoff" && it.Open() && it.Context != "") {
+			return false
+		}
+		// A user merge with another source appends that source's text to Context; automatic handoff must not forward
+		// it. ReplyPolicySourceSet also keeps the foreign source after Undo, when the merged text is still retained.
+		// Such mixed items stay in the inbox and remain available to an explicit manual handoff.
+		for _, source := range record.ReplyPolicySourceSet(it) {
+			if source != it.Source {
+				return false
+			}
+		}
+		return true
 	})
 }
 

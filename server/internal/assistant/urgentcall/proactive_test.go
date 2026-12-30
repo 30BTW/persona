@@ -105,6 +105,7 @@ func newProactiveTestEnv(t *testing.T) (*Component, *proactiveTestHost) {
 		fakeHost: fakeHost{base},
 		store:    st,
 		ringer:   &fakeRinger{devices: 1},
+		presence: assistantwire.UrgentCallPresence{InboxReady: true},
 	}
 	return New(h), h
 }

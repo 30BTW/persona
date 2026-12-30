@@ -1,6 +1,8 @@
 package ledger
 
 import (
+	"context"
+
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 )
@@ -8,16 +10,21 @@ import (
 // Session reads answer which items a coding Agent session is linked to. The machine identity comparison is the root's
 // device fact, supplied through Machines; the item traversal and the ownership decision stay here.
 
-// ItemHandled reports whether the named item is already dealt with. An empty key is not handled; a missing id is
-// treated as handled (nothing urgent to surface).
-func (b *Book) ItemHandled(id string) bool {
+// ItemHandled reports whether the named item is already dealt with and whether the inbox read that proves it
+// succeeded. It loads the store first so a caller cannot judge from an unloaded book: a failed or pending read returns
+// handled=false, read=false and the caller keeps the escalation. An empty key is not handled. A missing id after a
+// successful read means the item is gone or was dealt with.
+func (b *Book) ItemHandled(ctx context.Context, id string) (handled bool, read bool) {
 	if id == "" {
-		return false
+		return false, false
+	}
+	if err := b.Ready(ctx); err != nil {
+		return false, false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	it := b.items[id]
-	return it == nil || it.IsHandledForUrgency()
+	return it == nil || it.IsHandledForUrgency(), true
 }
 
 // HasAgentLink reports whether an open item carries an agent chain link to the exact machine/session.
