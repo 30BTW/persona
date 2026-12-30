@@ -1,5 +1,4 @@
 import XCTest
-import PersonaWire
 
 /// Your own long message folds (#5676) against scripts/mock/mock_hub.py with MOCK_LONG_INPUT=1 (PERSONA_MOCK_HUB): past
 /// 14 lines it shows 10 with Show More (「展开」) at the bubble's bottom, a twelve-line one stays whole; a long press on the
