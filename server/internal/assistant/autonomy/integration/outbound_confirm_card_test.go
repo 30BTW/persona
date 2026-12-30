@@ -3,10 +3,12 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -70,6 +72,19 @@ func TestAutonomousAskPreparedOpensOwnerCardForReviewAndOwnerOnlyBoundaries(t *t
 			},
 			op: approval.Operation{},
 		},
+		{
+			name: "ledger_fallback_owner_only_with_preview",
+			ix: proto.Interaction{
+				ID: "ix_ledger_owner_only", MachineID: "server", SessionID: "main-sess",
+				Kind: proto.IxPermission, ToolName: "samplebook_rule_import",
+				OutwardWrite: true, DecisionClass: proto.DecisionOutward,
+				Summary:        "Import 3 rules into shared-rules",
+				ToolInput:      json.RawMessage(`{"rulebook":"shared-rules","items":[{"key":"k1","text":"r1"}]}`),
+				MessagePreview: fullPreview,
+				CreatedAt:      now, ExpiresAt: now.Add(5 * time.Minute),
+			},
+			op: approval.Operation{OwnerOnly: true},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			applied := 0
@@ -109,4 +124,71 @@ func TestAutonomousAskPreparedOpensOwnerCardForReviewAndOwnerOnlyBoundaries(t *t
 			}
 		})
 	}
+}
+
+func TestAskPreparedCardReportsCannotAskAndCardRegistration(t *testing.T) {
+	ctx := context.Background()
+	svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
+	now := time.Now().UTC()
+
+	t.Run("cannot_ask_wraps_not_applied_without_card", func(t *testing.T) {
+		ix := proto.Interaction{
+			ID: "ix_cannot_ask", MachineID: "server", SessionID: "main-sess",
+			Kind: proto.IxPermission, ToolName: "samplebook_rule_import",
+			CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+		}
+		out, err := svc.AskPreparedCard(ctx, ix, approval.Operation{}) // Apply == nil -> ErrCannotAsk
+		if !errors.Is(err, cardbook.ErrCannotAsk) || !errors.Is(err, approval.ErrNotApplied) || out.CardRegistered {
+			t.Fatalf("AskPreparedCard(nil Apply) = (%+v, %v), want ErrNotApplied+ErrCannotAsk with CardRegistered=false", out, err)
+		}
+		select {
+		case card := <-hub.cards:
+			t.Fatalf("unexpected card sent on ErrCannotAsk: %+v", card)
+		default:
+		}
+	})
+
+	t.Run("cancel_after_registration_marks_card_registered", func(t *testing.T) {
+		ix := proto.Interaction{
+			ID: "ix_cancel_after_reg", MachineID: "server", SessionID: "main-sess",
+			Kind: proto.IxPermission, ToolName: "samplebook_rule_import",
+			OutwardWrite: true, DecisionClass: proto.DecisionOutward,
+			Summary: "Import rules", ToolInput: json.RawMessage(`{"rulebook":"shared-rules"}`),
+			CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+		}
+		op := approval.Operation{
+			OwnerOnly: true,
+			Apply:     func(context.Context, proto.Resolution) (string, error) { return "ok", nil },
+		}
+		callCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		type waitRes struct {
+			out approval.Outcome
+			err error
+		}
+		done := make(chan waitRes, 1)
+		go func() {
+			out, err := svc.AskPreparedCard(callCtx, ix, op)
+			done <- waitRes{out: out, err: err}
+		}()
+		select {
+		case card := <-hub.cards:
+			if card.ID != ix.ID {
+				t.Fatalf("card.ID = %q, want %q", card.ID, ix.ID)
+			}
+		case got := <-done:
+			t.Fatalf("AskPreparedCard returned before card registration: out=%+v err=%v", got.out, got.err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for card registration")
+		}
+		cancel()
+		select {
+		case got := <-done:
+			if !errors.Is(got.err, context.Canceled) || !got.out.CardRegistered {
+				t.Fatalf("cancel after reg = (%+v, %v), want context.Canceled with CardRegistered=true", got.out, got.err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for AskPreparedCard after cancel")
+		}
+	})
 }

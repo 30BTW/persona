@@ -1,7 +1,6 @@
 package extmgr
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -213,7 +212,7 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	if privacyReview {
 		summary = i18n.T(h.userLang(), "assistant-outbound.privacy_review") + "\n\n" + summary
 	}
-	ownerOnly := privacyReview || files || confirmEach || inSpace(cwd) || workspace
+	ownerOnly := privacyReview || files || confirmEach || inSpace(cwd) || workspace || prep.OwnerOnly()
 	now := time.Now().UTC()
 	ix := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: by.machine, SessionID: by.session,
@@ -241,10 +240,9 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	approvedPayloadHash := prep.ApprovedPayloadHash()
 	deniedText := "The user declined " + name + "."
 	unansweredText := prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{Outcome: proto.OutcomeUnanswered, Nothing: name + " did not run"})
-	durable := buildConnectorDurable(by, name, prep, origin, class, confirmEach, privacyReview, canFollow, summary, moveSummary, ix, deniedText, unansweredText)
+	durable := buildConnectorDurable(by, name, prep, origin, class, ownerOnly, confirmEach, privacyReview, canFollow, summary, moveSummary, ix, deniedText, unansweredText)
 	var applyMu sync.Mutex
 	var applyResult *proto.ToolResult
-	var appliedOK bool
 	op := approval.Operation{
 		Denied: deniedText, Unanswered: unansweredText, OwnerOnly: ownerOnly, Durable: durable,
 		Discard: func(_ context.Context, _ string) {
@@ -325,7 +323,6 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			}
 			applyMu.Lock()
 			applyResult = &res
-			appliedOK = true
 			applyMu.Unlock()
 			sandboxmedia.CleanupIf(!res.IsError, applyInput)
 			text, _ := toolText(res)
@@ -339,22 +336,26 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	}
 	applyMu.Lock()
 	res := applyResult
-	ok := appliedOK
 	applyMu.Unlock()
-	if ok && res != nil {
+	notApplied := errors.Is(err, approval.ErrNotApplied) || errors.Is(err, approval.ErrStale)
+	if res != nil && (err == nil || notApplied) {
 		return *res
 	}
-	if res != nil {
-		return *res
-	}
-	prep.Discard()
 	if err != nil {
-		h.logf("connector %s did not run: %v", name, err)
+		h.logf("connector %s %s: %v", name, outwardwrite.WaitErrorVerb(notApplied, errors.Is(err, errAssistantOffline)), err)
 	}
-	if err == nil && strings.HasPrefix(outcome.Text, op.Denied) {
-		return proto.ErrorResult(proto.ToolErrorDeclined, outcome.Text, 0)
+	waitRes, release := outwardwrite.ConnectorWaitResult(
+		name, outcome.Text, op.Denied, op.Unanswered,
+		err, ctx.Err(),
+		outcome.RefusedWithoutCard, outcome.NotApplied, outcome.CardRegistered, outcome.CardRegistrationUnknown,
+		errors.Is(err, errAssistantOffline), notApplied, res,
+	)
+	if release {
+		prep.Release()
+	} else {
+		prep.Discard()
 	}
-	return proto.ErrorResult(proto.ToolErrorUnanswered, cmp.Or(outcome.Text, op.Unanswered), 0)
+	return waitRes
 }
 
 func connectorPrivacyText(args json.RawMessage) string {

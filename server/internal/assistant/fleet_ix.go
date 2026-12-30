@@ -580,6 +580,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 			if registered != nil {
 				registered(joined.Card())
 			}
+			approvaldurable.NotifyOnRegistered(ctx)
 			// Resumable node cards reconnect through reporter-less interaction.create requests; MCP elicitation cards
 			// are not resumable, so this branch never has a wait reporter to restore.
 			return s.await(ctx, joined.Card())

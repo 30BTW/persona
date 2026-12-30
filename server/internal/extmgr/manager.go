@@ -754,12 +754,11 @@ func (h *Manager) waitPrepared(ctx context.Context, ix proto.Interaction, op app
 	// behavior. The production assistant supplies AskPrepared for clarification.
 	r, err := h.opts.Ask(ctx, ix)
 	if err != nil {
-		// The legacy wait never entered Apply. Keep the original error while making
-		// that definite outcome distinguishable from an uncertain Apply failure.
-		return approval.Outcome{}, fmt.Errorf("%w: %w", approval.ErrNotApplied, err)
+		// The legacy wait never entered Apply, and the embedder does not report whether a card was shown.
+		return approval.Outcome{CardRegistrationUnknown: true}, fmt.Errorf("%w: %w", approval.ErrNotApplied, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return approval.Outcome{}, fmt.Errorf("%w: %w", approval.ErrNotApplied, err)
+		return approval.Outcome{CardRegistered: true}, fmt.Errorf("%w: %w", approval.ErrNotApplied, err)
 	}
 	if (!ix.ExpiresAt.IsZero() && !time.Now().Before(ix.ExpiresAt)) || r.Late || r.Cancel || r.Dismiss || (ix.Private && r.Remembered) {
 		return approval.Outcome{Text: op.Unanswered}, nil
@@ -772,7 +771,7 @@ func (h *Manager) waitPrepared(ctx context.Context, ix proto.Interaction, op app
 	switch {
 	case r.UserAllowed() || !ownerOnly && proto.AutonomousAllowed(autoIx, r, time.Now()): // an OwnerOnly write takes the owner's own answer
 		text, err := op.Apply(ctx, r)
-		return approval.Outcome{Text: text}, err
+		return approval.Outcome{Text: text, CardRegistered: true}, err
 	case r.UserDenied():
 		text := op.Denied
 		if text == "" {

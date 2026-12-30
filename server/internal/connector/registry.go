@@ -618,12 +618,13 @@ type PreparedAction struct {
 	input               json.RawMessage
 	approvedPayloadHash string
 
-	r       *Registry
-	through LetThrough
-	batch   *batchOwner
-	batchMu sync.Mutex
-	settled bool
-	applied atomic.Bool
+	r         *Registry
+	through   LetThrough
+	batch     *batchOwner
+	ownerOnly bool
+	batchMu   sync.Mutex
+	settled   bool
+	applied   atomic.Bool
 }
 
 // ConnectorID returns the owning connector's ID.
@@ -649,6 +650,41 @@ func (p *PreparedAction) ApprovedPayloadHash() string { return p.approvedPayload
 
 // ThroughSummary returns the gate summary recorded in the sent ledger on apply.
 func (p *PreparedAction) ThroughSummary() string { return p.through.Summary }
+
+// OwnerOnly reports whether the gate requires explicit owner confirmation on the
+// card (for example, a hub-guarded ledger write policy whose guard did not admit
+// the calling conversation).
+func (p *PreparedAction) OwnerOnly() bool { return p != nil && p.ownerOnly }
+
+// IsLedgerAction reports whether name is currently offered by a connector whose
+// manifest declares a hub-guarded ledger write policy for it.
+func (r *Registry) IsLedgerAction(name string) bool {
+	if r == nil {
+		return false
+	}
+	c := r.Owner(name)
+	if c == nil {
+		return false
+	}
+	wp, ok := c.Manifest().WritePolicyFor(name)
+	return ok && wp.Ledger != ""
+}
+
+type rejectLedgerOnApplyKey struct{}
+
+// RejectLedgerIf marks ctx so ApplyApproved / ApplyApprovedVerified rejects actions whose
+// current connector snapshot declares a hub-guarded ledger write policy.
+func RejectLedgerIf(ctx context.Context, reject bool) context.Context {
+	if !reject {
+		return ctx
+	}
+	return context.WithValue(ctx, rejectLedgerOnApplyKey{}, true)
+}
+
+func rejectLedgerOnApply(ctx context.Context) bool {
+	v, _ := ctx.Value(rejectLedgerOnApplyKey{}).(bool)
+	return v
+}
 
 // Detach releases any concurrent calls waiting on an open batch card while keeping the card
 // eligible to grant the batch once the owner later approves it.
@@ -676,6 +712,22 @@ func (p *PreparedAction) Discard() {
 	}
 	p.settled = true
 	p.r.batches.settle(p.batch.key, p.batch.grant, false, "", batchNow())
+}
+
+// Release clears any open batch without marking it user-declined when no
+// confirmation card could be shown, so waiting sibling calls re-evaluate
+// independently instead of inheriting a false decline.
+func (p *PreparedAction) Release() {
+	if p == nil || p.batch == nil {
+		return
+	}
+	p.batchMu.Lock()
+	defer p.batchMu.Unlock()
+	if p.settled {
+		return
+	}
+	p.settled = true
+	p.r.batches.release(p.batch.key, p.batch.grant)
 }
 
 // Apply re-verifies connector availability and gate policy, settles any batch, executes the action
@@ -770,6 +822,12 @@ func (r *Registry) applyApproved(ctx context.Context, connectorID, action string
 	if c == nil || c.ID() != connectorID || !r.Enabled(c.ID()) || !permittedWriter(ctx, c, action) {
 		res := proto.ErrorResult(proto.ToolErrorUnavailable, fmt.Sprintf("%s is not available", action), 0)
 		return res, fmt.Errorf("%w: connector %s is unavailable or disabled", ErrPrecheckFailed, connectorID)
+	}
+	if rejectLedgerOnApply(ctx) {
+		if wp, ok := c.Manifest().WritePolicyFor(action); ok && wp.Ledger != "" {
+			res := proto.TextResult(action+" requires owner confirmation", true)
+			return res, fmt.Errorf("%w: owner confirmation is required for ledger action %s", ErrPrecheckFailed, action)
+		}
 	}
 	if st := StatusOf(ctx, c); st.State != StateOK {
 		why := st.Error
@@ -887,6 +945,7 @@ func (r *Registry) PrepareCall(ctx context.Context, name string, args json.RawMe
 			r:                   r,
 			through:             plan.through,
 			batch:               plan.batch,
+			ownerOnly:           plan.ownerOnly,
 		}, nil
 	}
 	var done DoResult

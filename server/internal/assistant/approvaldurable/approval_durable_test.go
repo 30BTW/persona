@@ -766,3 +766,55 @@ func TestJournalFlowRecoverDRUncertainNeverCancelled(t *testing.T) {
 		t.Fatalf("mismatched occurrence should not finalize: keep=%v err=%v asked=%q", keep, err, baseHost2.asked)
 	}
 }
+
+func TestWithOnRegisteredChainsCallbacks(t *testing.T) {
+	var order []string
+	ctx := WithOnRegistered(context.Background(), func() { order = append(order, "outer") })
+	ctx = WithOnRegistered(ctx, func() { order = append(order, "inner") })
+	NotifyOnRegistered(ctx)
+	NotifyOnRegistered(ctx)
+	if !slices.Equal(order, []string{"outer", "inner"}) {
+		t.Fatalf("callback order = %v, want [outer inner] once", order)
+	}
+}
+
+func TestFinalizeWaitOutcomePreservesUncertainTextAndMarksPreRegistrationErrors(t *testing.T) {
+	t.Run("post_registration_uncertain_preserves_outcome_text_without_not_applied", func(t *testing.T) {
+		out, err := FinalizeWaitOutcome(
+			approvalops.Outcome{Text: "already executing; inspect before retry"},
+			nil,
+			ErrExecutionUncertain,
+			false,
+			true,
+			nil,
+		)
+		if !errors.Is(err, ErrExecutionUncertain) || errors.Is(err, approvalops.ErrNotApplied) {
+			t.Fatalf("err = %v, want ErrExecutionUncertain without ErrNotApplied", err)
+		}
+		if !out.CardRegistered || out.Text != "already executing; inspect before retry" {
+			t.Fatalf("outcome = %+v, want CardRegistered=true and preserved text", out)
+		}
+	})
+
+	t.Run("pre_registration_wait_error_wraps_not_applied", func(t *testing.T) {
+		boom := errors.New("history insert failed")
+		out, err := FinalizeWaitOutcome(approvalops.Outcome{}, boom, nil, false, false, nil)
+		if !errors.Is(err, boom) || !errors.Is(err, approvalops.ErrNotApplied) || out.CardRegistered {
+			t.Fatalf("got (%+v, %v), want ErrNotApplied wrapping boom with CardRegistered=false", out, err)
+		}
+	})
+
+	t.Run("pre_registration_caller_cancel_preserves_cancel_without_not_applied", func(t *testing.T) {
+		out, err := FinalizeWaitOutcome(approvalops.Outcome{}, context.Canceled, nil, false, false, context.Canceled)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, approvalops.ErrNotApplied) || out.CardRegistered {
+			t.Fatalf("got (%+v, %v), want bare context.Canceled with CardRegistered=false", out, err)
+		}
+	})
+
+	t.Run("refused_without_card_preserves_flag", func(t *testing.T) {
+		out, err := FinalizeWaitOutcome(approvalops.Outcome{Text: "burst refused", RefusedWithoutCard: true}, nil, nil, false, false, nil)
+		if err != nil || out.CardRegistered || !out.RefusedWithoutCard || out.Text != "burst refused" {
+			t.Fatalf("got (%+v, %v), want RefusedWithoutCard=true and CardRegistered=false", out, err)
+		}
+	})
+}

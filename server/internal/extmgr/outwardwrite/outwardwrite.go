@@ -11,12 +11,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
@@ -198,4 +200,74 @@ func BuildAuditRow(
 	outboundvoice.StampSentVoiceMeta(&row, identity, originKind, machine, "", lintReport, editReason)
 	outboundvoice.StampSentAuthorship(&row, identity, authoredKind, surface, sentText, toneCard, rawDraft, editedFrom)
 	return row
+}
+
+// WaitErrorVerb distinguishes confirmed pre-execution failures from uncertain outcomes in logs.
+func WaitErrorVerb(notApplied, offline bool) string {
+	if notApplied || offline {
+		return "did not run"
+	}
+	return "did not complete (outcome uncertain)"
+}
+
+// ConnectorWaitResult maps a connector prepared-approval wait that finished without a clean Apply
+// into the model-facing ToolResult and reports whether an open write-policy batch should be
+// released (confirmed no confirmation card was shown and nothing ran) rather than discarded.
+func ConnectorWaitResult(
+	name, outcomeText, denied, unanswered string,
+	err, callerErr error,
+	refusedWithoutCard, outcomeNotApplied, cardRegistered, cardRegistrationUnknown, offline, notApplied bool,
+	uncertainResult *proto.ToolResult,
+) (proto.ToolResult, bool) {
+	trimmed := strings.TrimSpace(outcomeText)
+	if uncertainResult != nil {
+		diag := cmp.Or(trimmed, fmt.Sprintf("%s: the execution outcome is uncertain (%v). Check the current state before retrying; do not assume it applied or that nothing changed.", name, err))
+		if len(uncertainResult.Content) > 0 {
+			if raw := strings.TrimSpace(uncertainResult.Content[0].Text); raw != "" && !strings.Contains(diag, raw) {
+				diag += " (" + raw + ")"
+			}
+		}
+		if uncertainResult.ErrorKind != "" {
+			return proto.ErrorResult(uncertainResult.ErrorKind, diag, uncertainResult.RetryAfter), false
+		}
+		return proto.TextResult(diag, true), false
+	}
+	if err == nil && refusedWithoutCard {
+		msg := cmp.Or(trimmed, fmt.Sprintf("%s did not run: confirmation request was refused. No confirmation card was shown.", name))
+		return proto.TextResult(msg, true), true
+	}
+	if err == nil && outcomeNotApplied {
+		msg := cmp.Or(trimmed, fmt.Sprintf("%s did not run: the approved change could not be applied.", name))
+		return proto.TextResult(msg, true), false
+	}
+	if err != nil {
+		if callerErr != nil && errors.Is(err, callerErr) {
+			if cardRegistered {
+				return proto.ErrorResult(proto.ToolErrorUnanswered, prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{
+					Outcome: proto.OutcomeWithdrawn, Nothing: name + " did not run",
+				}), 0), false
+			}
+			if cardRegistrationUnknown {
+				return proto.TextResult(fmt.Sprintf("%s did not run: request was cancelled while waiting for confirmation (%v).", name, err), true), false
+			}
+			return proto.TextResult(fmt.Sprintf("%s did not run: request was cancelled before a confirmation card was shown (%v).", name, err), true), true
+		}
+		if notApplied || offline {
+			if !cardRegistered && !cardRegistrationUnknown {
+				msg := cmp.Or(trimmed, fmt.Sprintf("%s did not run: could not request confirmation (%v). No confirmation card was shown.", name, err))
+				if offline {
+					return proto.ErrorResult(proto.ToolErrorUnavailable, msg, 0), true
+				}
+				return proto.TextResult(msg, true), true
+			}
+			msg := cmp.Or(trimmed, fmt.Sprintf("%s did not run: %v.", name, err))
+			return proto.TextResult(msg, true), false
+		}
+		msg := cmp.Or(trimmed, fmt.Sprintf("%s: the execution outcome is uncertain (%v). Check the current state before retrying; do not assume it applied or that nothing changed.", name, err))
+		return proto.TextResult(msg, true), false
+	}
+	if strings.HasPrefix(outcomeText, denied) {
+		return proto.ErrorResult(proto.ToolErrorDeclined, outcomeText, 0), false
+	}
+	return proto.ErrorResult(proto.ToolErrorUnanswered, cmp.Or(outcomeText, unanswered), 0), false
 }

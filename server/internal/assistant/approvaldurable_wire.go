@@ -714,7 +714,7 @@ var (
 // question, a non-final Clarifying outcome while the card stays pending.
 func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
 	if approvaldurable.ReservedCard(ix) || ix.Kind != proto.IxPermission || op.Apply == nil {
-		return approvalops.Outcome{}, cardbook.ErrCannotAsk
+		return approvalops.Outcome{}, fmt.Errorf("%w: %w", approvalops.ErrNotApplied, cardbook.ErrCannotAsk)
 	}
 	if out, planned, err := ownercard.ApplyPlanCard(ctx, ix, op); planned {
 		return out, err
@@ -726,22 +726,12 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 	if out, ok, err := s.tryAutonomousPreparedCard(ctx, &ix, &op); ok {
 		return out, err
 	}
-	state := cardbook.NewPrepared(ctx, op, !s.preparedCardHasLiveOrigin(ctx, ix.MachineID, ix.SessionID))
-	_, err := s.waitInteractionPrepared(ctx, s.OwnCard(ctx, ix), state)
+	var registered atomic.Bool
+	waitCtx := approvaldurable.WithOnRegistered(ctx, func() { registered.Store(true) })
+	state := cardbook.NewPrepared(waitCtx, op, !s.preparedCardHasLiveOrigin(ctx, ix.MachineID, ix.SessionID))
+	_, err := s.waitInteractionPrepared(waitCtx, s.OwnCard(ctx, ix), state)
 	outcome, _, waiting, resultErr := state.Result(&s.fleet.cards)
-	if errors.Is(err, errApprovalClarifying) {
-		if waiting {
-			return approvalops.Outcome{Clarifying: true, Text: approvalops.WaitingText}, nil
-		}
-		return approvalops.Outcome{Clarifying: true, Text: approvalops.ClarifyingText}, nil
-	}
-	if err == nil {
-		err = resultErr
-	}
-	if err != nil {
-		return approvalops.Outcome{}, err
-	}
-	return outcome, nil
+	return approvaldurable.FinalizeWaitOutcome(outcome, err, resultErr, waiting, registered.Load(), ctx.Err())
 }
 
 func (s *Service) preparedCardHasLiveOrigin(ctx context.Context, machine, session string) bool {

@@ -473,8 +473,9 @@ type gatePlan struct {
 	// preview is the optional canonical outbound message preview described by the connector.
 	preview *proto.ApprovalMessagePreview
 	// format is how the card draws summary: connectorwire.FormatMarkdown, or "" for literal text.
-	format string
-	batch  *batchOwner
+	format    string
+	batch     *batchOwner
+	ownerOnly bool
 }
 
 // prepareGate evaluates the write gate up to (but not including) displaying the phone approval card.
@@ -593,8 +594,7 @@ func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPol
 								return gatePlan{result: &res}
 							}
 						case <-ctx.Done():
-							res := proto.ErrorResult(proto.ToolErrorUnanswered, prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{
-								Outcome: proto.OutcomeUnanswered, Nothing: name + " did not run"}), 0)
+							res := proto.TextResult(fmt.Sprintf("%s did not run: stopped waiting for an earlier confirmation (%v).", name, ctx.Err()), true)
 							return gatePlan{result: &res}
 						}
 					default:
@@ -710,7 +710,15 @@ confirmCard:
 	if notice != "" {
 		summary += "\n\n" + notice
 	}
-	return gatePlan{through: through, needsCard: true, summary: summary, preview: act.Preview, format: cardFormat(act.Format)}
+	wp, declared := c.Manifest().WritePolicyFor(name)
+	return gatePlan{
+		through:   through,
+		needsCard: true,
+		summary:   summary,
+		preview:   act.Preview,
+		format:    cardFormat(act.Format),
+		ownerOnly: declared && wp.Ledger != "",
+	}
 }
 
 // cardFormat is a connector's Action.Format as the card takes it: Markdown when it says so, literal text otherwise

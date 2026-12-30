@@ -805,3 +805,201 @@ func TestBatchGrantPersistenceConcurrentRace(t *testing.T) {
 		t.Fatalf("persisted batches = %d, want 3", len(store.snapshot()))
 	}
 }
+
+func TestPrepareCallMarksLedgerFallbackCardOwnerOnly(t *testing.T) {
+	c := newPolicyFake()
+	r, _ := registryWith(t, c, nil)
+	guard, _ := guardFor("main-1", "shared")
+	r.SetLedgerGuard(guard)
+
+	// Outside writer roles: ledger write policy falls back to a card and marks OwnerOnly.
+	prep, imm := r.PrepareCall(ownerIn("priv-1"), exUpsert, json.RawMessage(`{"book":"shared","key":"k1"}`))
+	if imm != nil || prep == nil {
+		t.Fatalf("PrepareCall(priv-1, ledger) = (%v, %+v), want prepared card", prep, imm)
+	}
+	if !prep.OwnerOnly() {
+		t.Fatal("ledger fallback card must set PreparedAction.OwnerOnly() = true")
+	}
+	prep.Release()
+
+	// Non-ledger batchable write policy stays OwnerOnly = false.
+	notePrep, noteImm := r.PrepareCall(ownerIn("priv-1"), exNote, json.RawMessage(`{"list":"inbox","text":"a"}`))
+	if noteImm != nil || notePrep == nil {
+		t.Fatalf("PrepareCall(priv-1, note) = (%v, %+v), want prepared card", notePrep, noteImm)
+	}
+	if notePrep.OwnerOnly() {
+		t.Fatal("non-ledger write policy must not set PreparedAction.OwnerOnly() = true")
+	}
+	notePrep.Release()
+	if !r.IsLedgerAction(exUpsert) || r.IsLedgerAction(exNote) {
+		t.Fatalf("IsLedgerAction(%s)=%v, IsLedgerAction(%s)=%v, want true/false", exUpsert, r.IsLedgerAction(exUpsert), exNote, r.IsLedgerAction(exNote))
+	}
+}
+
+func TestPrepareCallMarksLedgerCallerRoleAuditFallbackOwnerOnly(t *testing.T) {
+	c := newPolicyFake()
+	rules := []Rule{{Connector: "example", Action: exUpsert, Decision: Allow, CallerRoles: []string{"lead"}}}
+	r, _ := registryWith(t, c, rules)
+	r.SetSent(nil, func(context.Context, CallerRoleAudit) bool { return false })
+
+	ctx := WithCallContext(WithOwnerCaller(context.Background()), CallContext{ConversationID: "priv-1", CallerRoles: []string{"lead"}})
+	prep, imm := r.PrepareCall(ctx, exUpsert, json.RawMessage(`{"book":"shared","slug":"r1"}`))
+	if imm != nil || prep == nil {
+		t.Fatalf("PrepareCall(caller_roles audit failure) = (%v, %+v), want prepared card fallback", prep, imm)
+	}
+	if !prep.OwnerOnly() {
+		t.Fatal("ledger caller_roles audit fallback card must set PreparedAction.OwnerOnly() = true")
+	}
+	prep.Release()
+}
+
+func TestPreparedActionReleaseWakesBatchWaitersWithoutFalseDecline(t *testing.T) {
+	c := newPolicyFake()
+	r, _ := registryWith(t, c, nil)
+	guard, _ := guardFor("main-1", "shared")
+	r.SetLedgerGuard(guard)
+
+	waiting := make(chan struct{}, 1)
+	oldWaiting := batchWaiting
+	batchWaiting = func() {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+	}
+	t.Cleanup(func() { batchWaiting = oldWaiting })
+
+	first, imm := r.PrepareCall(ownerIn("priv-1"), exUpsert, json.RawMessage(`{"book":"shared","key":"k1"}`))
+	if imm != nil || first == nil {
+		t.Fatalf("first PrepareCall = (%v, %+v), want prepared card", first, imm)
+	}
+
+	type prepResult struct {
+		prep *PreparedAction
+		imm  *proto.ToolResult
+	}
+	secondDone := make(chan prepResult, 1)
+	go func() {
+		p, res := r.PrepareCall(ownerIn("priv-1"), exUpsert, json.RawMessage(`{"book":"shared","key":"k2"}`))
+		secondDone <- prepResult{prep: p, imm: res}
+	}()
+
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for sibling call to block on open batch")
+	}
+
+	// Releasing the first call (no confirmation card shown) must let the sibling
+	// re-evaluate and prepare its own card instead of failing with ToolErrorDeclined.
+	first.Release()
+
+	select {
+	case got := <-secondDone:
+		if got.imm != nil || got.prep == nil {
+			t.Fatalf("sibling after Release = (%v, %+v), want independent prepared card (not declined)", got.prep, got.imm)
+		}
+		got.prep.Discard()
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for sibling after Release")
+	}
+}
+
+func TestBatchWaiterCancelBeforeFirstCardDoesNotReportUnansweredOrReleaseBatch(t *testing.T) {
+	c := newPolicyFake()
+	r, _ := registryWith(t, c, nil)
+	guard, _ := guardFor("main-1", "shared")
+	r.SetLedgerGuard(guard)
+
+	waiting := make(chan struct{}, 2)
+	oldWaiting := batchWaiting
+	batchWaiting = func() {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+	}
+	t.Cleanup(func() { batchWaiting = oldWaiting })
+
+	first, imm := r.PrepareCall(ownerIn("priv-1"), exUpsert, json.RawMessage(`{"book":"shared","slug":"r1"}`))
+	if imm != nil || first == nil {
+		t.Fatalf("first PrepareCall = (%v, %+v), want prepared card", first, imm)
+	}
+
+	type prepResult struct {
+		prep *PreparedAction
+		imm  *proto.ToolResult
+	}
+	secondCtx, cancelSecond := context.WithCancel(ownerIn("priv-1"))
+	secondDone := make(chan prepResult, 1)
+	go func() {
+		p, res := r.PrepareCall(secondCtx, exUpsert, json.RawMessage(`{"book":"shared","slug":"r2"}`))
+		secondDone <- prepResult{prep: p, imm: res}
+	}()
+
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second sibling to block on open batch")
+	}
+
+	// Cancel the waiting sibling BEFORE the first request registers or releases its card.
+	cancelSecond()
+	select {
+	case got := <-secondDone:
+		if got.prep != nil || got.imm == nil || !got.imm.IsError {
+			t.Fatalf("cancelled batch waiter = (%v, %+v), want plain error", got.prep, got.imm)
+		}
+		text := got.imm.Content[0].Text
+		if got.imm.ErrorKind != "" || !strings.Contains(text, "stopped waiting") || strings.Contains(text, "Nobody answered") || strings.Contains(text, "withdrawn") {
+			t.Fatalf("cancelled batch waiter must not report unanswered/withdrawn: %+v", *got.imm)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cancelled sibling")
+	}
+
+	// The first request's pending batch must remain intact until first.Release() is called.
+	thirdDone := make(chan prepResult, 1)
+	go func() {
+		p, res := r.PrepareCall(ownerIn("priv-1"), exUpsert, json.RawMessage(`{"book":"shared","slug":"r3"}`))
+		thirdDone <- prepResult{prep: p, imm: res}
+	}()
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second waiter cancellation prematurely released first request's batch")
+	}
+
+	first.Release()
+	select {
+	case got := <-thirdDone:
+		if got.imm != nil || got.prep == nil {
+			t.Fatalf("third sibling after first.Release = (%v, %+v), want independent prepared card", got.prep, got.imm)
+		}
+		got.prep.Discard()
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for third sibling after first.Release")
+	}
+}
+
+func TestApplyApprovedRejectsLedgerOnConnectorSnapshot(t *testing.T) {
+	c := newPolicyFake()
+	r, _ := registryWith(t, c, nil)
+	ledgerArgs := json.RawMessage(`{"book":"shared","slug":"r1"}`)
+	ledgerHash := PayloadHash("example", exUpsert, ledgerArgs)
+	noteArgs := json.RawMessage(`{"list":"inbox","text":"a"}`)
+	noteHash := PayloadHash("example", exNote, noteArgs)
+
+	// Autonomous replay context rejects a ledger action on the exact connector snapshot used for execution.
+	if _, err := r.ApplyApprovedVerified(RejectLedgerIf(ownerIn("priv-1"), true), "example", exUpsert, ledgerArgs, ledgerHash, LetThrough{Kind: ThroughCard}); !errors.Is(err, ErrPrecheckFailed) || c.runs() != 0 {
+		t.Fatalf("RejectLedgerIf(true) on ledger action = err:%v runs:%d, want ErrPrecheckFailed and 0", err, c.runs())
+	}
+	// Owner approval (RejectLedgerIf(false)) runs the ledger action normally.
+	if res, err := r.ApplyApprovedVerified(RejectLedgerIf(ownerIn("priv-1"), false), "example", exUpsert, ledgerArgs, ledgerHash, LetThrough{Kind: ThroughCard}); err != nil || res.IsError || c.runs() != 1 {
+		t.Fatalf("RejectLedgerIf(false) on ledger action = (%+v, %v) runs:%d, want ok and 1", res, err, c.runs())
+	}
+	// Non-ledger action is unaffected by RejectLedgerIf(true).
+	if res, err := r.ApplyApprovedVerified(RejectLedgerIf(ownerIn("priv-1"), true), "example", exNote, noteArgs, noteHash, LetThrough{Kind: ThroughCard}); err != nil || res.IsError || c.runs() != 2 {
+		t.Fatalf("RejectLedgerIf(true) on non-ledger action = (%+v, %v) runs:%d, want ok and 2", res, err, c.runs())
+	}
+}

@@ -22,6 +22,7 @@ import (
 
 type extConnectorDurableMeta struct {
 	ConnectorID         string `json:"connector_id"`
+	OwnerOnly           bool   `json:"owner_only,omitempty"`
 	ConfirmEach         bool   `json:"confirm_each,omitempty"`
 	PrivacyReview       bool   `json:"privacy_review,omitempty"`
 	CanFollow           bool   `json:"can_follow,omitempty"`
@@ -56,7 +57,7 @@ func buildConnectorDurable(
 	prep *connector.PreparedAction,
 	origin connectorCallOrigin,
 	class proto.DecisionClass,
-	confirmEach, privacyReview, canFollow bool,
+	ownerOnly, confirmEach, privacyReview, canFollow bool,
 	cardSummary, moveSummary string,
 	ix proto.Interaction,
 	denied, unanswered string,
@@ -70,6 +71,7 @@ func buildConnectorDurable(
 	}
 	d, err = d.WithMeta(extConnectorDurableMeta{
 		ConnectorID:             prep.ConnectorID(),
+		OwnerOnly:               ownerOnly,
 		ConfirmEach:             confirmEach,
 		PrivacyReview:           privacyReview,
 		CanFollow:               canFollow,
@@ -176,7 +178,8 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 		Private:        d.Private() || meta.PrivacyReview || meta.ConfirmEach || inPrivacySpace,
 		MessagePreview: meta.Preview,
 	}
-	if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !(!meta.PrivacyReview && !meta.ConfirmEach && !d.Private() && !inPrivacySpace && proto.AutonomousAllowed(ix, r, time.Now())) {
+	autonomousReplay := !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now())
+	if autonomousReplay && (meta.OwnerOnly || (h.connectors != nil && h.connectors.IsLedgerAction(d.ToolName())) || meta.PrivacyReview || meta.ConfirmEach || d.Private() || inPrivacySpace || !proto.AutonomousAllowed(ix, r, time.Now())) {
 		return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
 	}
 	if (meta.PrivacyReview || d.Private()) && r.Remembered {
@@ -185,10 +188,9 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 	if h.connectors == nil {
 		return "", fmt.Errorf("%w: connector registry is unavailable", approval.ErrNotApplied)
 	}
-	applyCtx := i18n.With(ctx, h.userLang())
 	// Run as the original call (its CallContext and owner mark), not as the replaying request. A descriptor from
 	// before these fields decodes to no CallContext and no owner mark: nothing is invented.
-	applyCtx = meta.origin().restore(applyCtx)
+	applyCtx := connector.RejectLedgerIf(meta.origin().restore(i18n.With(ctx, h.userLang())), autonomousReplay)
 	if meta.ConfirmEach || inSpace(h.askerCwd(by)) {
 		applyCtx = connector.ConfirmEach(applyCtx)
 	}
