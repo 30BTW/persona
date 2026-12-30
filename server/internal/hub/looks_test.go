@@ -11,13 +11,18 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/personas"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func exampleLooksDir(t *testing.T) string {
@@ -198,4 +203,122 @@ func TestExtensionLookRefsPullCacheTieredAndPersistence(t *testing.T) {
 	if p, err := h2.personaPackage("nwverse"); err != nil || p.files["pet/pet.json"] == 0 {
 		t.Fatalf("reloaded LookRefs: %v", err)
 	}
+}
+
+func TestManagerHelloWithColdExtensionLookRefDoesNotDeadlock(t *testing.T) {
+	ctx, h, st := t.Context(), newTestHub(t), newSignInTestStore()
+	h.store, h.bus.idents = st, st
+	tok, err := h.createBusToken(ctx, assistantwire.AssistantID, defaultBuiltinMgrName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lp := lookReport(t, exampleLooksDir(t), "aurora")[0]
+	digest := extension.LookPackageDigest(lp.Files)
+	ref := extwire.LookRef{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: lp.Item, Digest: digest}
+	bundle := extwire.LookBundle{Extension: lp.Extension, ExtensionName: lp.ExtensionName, Version: lp.Version, Item: lp.Item, Digest: digest, Files: lp.Files}
+	_ = st.PutSetting(ctx, extReportKey, extwire.Report{LookRefs: []extwire.LookRef{ref}})
+	_ = st.PutSetting(ctx, lookKey, lookChoice{ID: "aurora", UpdatedAt: time.Now().UTC()})
+	h.loadExtReport(ctx)
+	srv := serveTestBusHub(t, h)
+	helloed := make(chan struct{})
+	var helloOnce sync.Once
+	var hubCallsDuringHello, totalBundleCalls atomic.Int32
+	hellos, updates := make(chan busHelloReply, 4), make(chan assistantwire.Hello, 8)
+	waitHello := func(reqCtx context.Context, count bool) error {
+		select {
+		case <-helloed:
+			return nil
+		default:
+			if count {
+				hubCallsDuringHello.Add(1)
+			}
+			select {
+			case <-helloed:
+				return nil
+			case <-reqCtx.Done():
+				return reqCtx.Err()
+			}
+		}
+	}
+	client := &bus.Client{
+		Hub: srv.URL, Token: tok, HelloMethod: assistantwire.MethodHello,
+		HelloParams: func() any {
+			return map[string]any{"id": assistantwire.AssistantID, "host": "box", "os": "linux", "arch": "amd64", "deploy": "service", "version": "test", "capabilities": []string{assistantwire.CapabilityConfigOwn}}
+		},
+		OnHello: func(res json.RawMessage) error {
+			var reply busHelloReply
+			if err := json.Unmarshal(res, &reply); err != nil {
+				return err
+			}
+			helloOnce.Do(func() { close(helloed) })
+			hellos <- reply
+			return nil
+		},
+		OnRequest: func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
+			if err := waitHello(reqCtx, method == extwire.MethodHubCall); err != nil {
+				return nil, err
+			}
+			if method == extwire.MethodHubCall {
+				var hc extwire.HubCall
+				if json.Unmarshal(params, &hc) == nil && hc.Method == extwire.HubLookBundle {
+					totalBundleCalls.Add(1)
+					return bundle, nil
+				}
+			}
+			if method == assistantwire.MethodTools {
+				return assistantwire.ToolsResult{}, nil
+			}
+			return nil, &rpc.Error{Code: bus.CodeUnknownMethod, Message: method}
+		},
+		OnEvent: func(event string, params json.RawMessage) {
+			var u assistantwire.Hello
+			if event == assistantwire.EventUpdated && json.Unmarshal(params, &u) == nil {
+				updates <- u
+			}
+		},
+		Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	runDone := make(chan struct{})
+	start := time.Now()
+	go func() { _ = client.Run(runCtx); close(runDone) }()
+	t.Cleanup(func() { cancel(); <-runDone })
+	var reply busHelloReply
+	select {
+	case reply = <-hellos:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("manager.hello deadlocked (during=%d)", hubCallsDuringHello.Load())
+	}
+	var item extension.LookItem
+	_ = json.Unmarshal(lp.Item, &item)
+	if want := personas.LocalizedLookName(item.Name, item.Names, h.userLang()); time.Since(start) > time.Second || hubCallsDuringHello.Load() != 0 || totalBundleCalls.Load() != 0 || reply.Hello.AssistantName != want {
+		t.Fatalf("hello took=%v during=%d bundles=%d name=%q want=%q", time.Since(start), hubCallsDuringHello.Load(), totalBundleCalls.Load(), reply.Hello.AssistantName, want)
+	}
+	item.Name, item.Names = "极光新版", map[string]string{"en": "Aurora Next", "ja": "オーロラ新"}
+	updatedRef := ref
+	updatedRef.Item, _ = json.Marshal(item)
+	if err := client.Notify(extwire.EventReport, extwire.Report{LookRefs: []extwire.LookRef{updatedRef}}); err != nil {
+		t.Fatalf("send extensions.report: %v", err)
+	}
+	wantUpdated := personas.LocalizedLookName(item.Name, item.Names, h.userLang())
+	for deadline := time.After(3 * time.Second); ; {
+		select {
+		case u := <-updates:
+			if u.AssistantName == wantUpdated {
+				goto updatedOK
+			}
+		case <-deadline:
+			t.Fatalf("missing manager.updated AssistantName=%q", wantUpdated)
+		}
+	}
+updatedOK:
+	if res := h.resolveSignInIdentity(ctx, i18n.En, ""); res.identity.LookID != "aurora" || res.identity.AssistantName != "Aurora Next" || totalBundleCalls.Load() != 1 {
+		t.Fatalf("post-hello signIn=%+v bundles=%d", res.identity, totalBundleCalls.Load())
+	}
+	// Concurrent callers during an in-flight managerHello must skip the connecting manager instead of blocking.
+	h.busConnOf(assistantwire.AssistantID).helloReplyPending.Store(1)
+	if _, err := h.fetchExtensionLookBundle(assistantwire.AssistantID, ref, "aurora"); err == nil || !strings.Contains(err.Error(), errLookManagerHandshakePending.Error()) {
+		t.Fatalf("fetchExtensionLookBundle during pending hello = %v", err)
+	}
+	h.busConnOf(assistantwire.AssistantID).helloReplyPending.Store(0)
 }

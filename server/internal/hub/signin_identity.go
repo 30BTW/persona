@@ -1,18 +1,13 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"html"
 	"io"
 	"io/fs"
 	"mime"
 	"net/http"
-	"net/url"
 	"path"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,55 +17,23 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/personas"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/webasset"
 )
 
 const (
 	signInIdentityPath     = "/api/v1/auth/identity"
-	signInAvatarPathPrefix = "/api/v1/auth/identity/avatar/"
-	defaultBrandName       = "Persona"
+	signInAvatarPathPrefix = personas.SignInAvatarPathPrefix
+	defaultBrandName       = personas.DefaultBrandName
 	defaultBuiltinMgrName  = i18n.BuiltinAssistantSeedName
 	signInAvatarTargetPx   = 256
 	meshSignInTimeout      = 2 * time.Second
 )
 
-var signInHexColorRe = lazyre.New(`^#[0-9a-fA-F]{6}$`)
-
-// signInIdentity is the minimal unauthenticated identity exposed for the signed-out web sign-in page.
-// Nothing else (no owner name, machines, conversations, settings, or extra IDs) belongs here.
-type signInIdentity struct {
-	AssistantName string                   `json:"assistant_name"`
-	LookID        string                   `json:"look_id"`
-	LookRev       string                   `json:"look_rev,omitempty"`
-	AvatarLight   string                   `json:"avatar_light,omitempty"`
-	AvatarDark    string                   `json:"avatar_dark,omitempty"`
-	Accent        *federation.SignInAccent `json:"accent,omitempty"`
-}
-
-// indexSignInMeta holds everything serveIndex needs to personalize index.html before first paint.
-type indexSignInMeta struct {
-	Identity signInIdentity
-	LightSVG bool
-	DarkSVG  bool
-}
-
-type signInLookManifest struct {
-	Name   string            `json:"name"`
-	Names  map[string]string `json:"names,omitempty"`
-	Avatar struct {
-		Sizes map[string]string `json:"sizes"`
-		SVG   string            `json:"svg,omitempty"`
-		Dark  *struct {
-			Sizes map[string]string `json:"sizes,omitempty"`
-			SVG   string            `json:"svg,omitempty"`
-		} `json:"dark,omitempty"`
-	} `json:"avatar"`
-	Colors *struct {
-		Light map[string]string `json:"light,omitempty"`
-		Dark  map[string]string `json:"dark,omitempty"`
-	} `json:"colors,omitempty"`
-}
+type (
+	signInIdentity     = personas.SignInIdentity
+	indexSignInMeta    = personas.IndexSignInMeta
+	signInLookManifest = personas.SignInLookManifest
+)
 
 type resolvedSignInIdentity struct {
 	identity   signInIdentity
@@ -82,93 +45,6 @@ type resolvedSignInIdentity struct {
 	lightSVG   bool
 	darkSVG    bool
 	pkg        *personaPackage
-}
-
-// pickSignInAvatarFile mirrors web/src/lib/persona.ts avatarFile: SVG wins for its scheme unless dark PNGs
-// override the light SVG; otherwise pick the smallest PNG >= px, or the largest available.
-func pickSignInAvatarFile(m signInLookManifest, px int, dark bool) string {
-	var darkSizes map[string]string
-	if dark && m.Avatar.Dark != nil {
-		if m.Avatar.Dark.SVG != "" {
-			return m.Avatar.Dark.SVG
-		}
-		if len(m.Avatar.Dark.Sizes) > 0 {
-			darkSizes = m.Avatar.Dark.Sizes
-		}
-	}
-	if len(darkSizes) == 0 && m.Avatar.SVG != "" {
-		return m.Avatar.SVG
-	}
-	sizesMap := m.Avatar.Sizes
-	if len(darkSizes) > 0 {
-		sizesMap = darkSizes
-	}
-	type sizedFile struct {
-		px   int
-		file string
-	}
-	var sizes []sizedFile
-	for k, v := range sizesMap {
-		n, err := strconv.Atoi(k)
-		if err != nil || n <= 0 || v == "" {
-			continue
-		}
-		sizes = append(sizes, sizedFile{px: n, file: v})
-	}
-	if len(sizes) == 0 {
-		return ""
-	}
-	sort.Slice(sizes, func(i, j int) bool {
-		if sizes[i].px != sizes[j].px {
-			return sizes[i].px < sizes[j].px
-		}
-		return sizes[i].file < sizes[j].file
-	})
-	for _, s := range sizes {
-		if s.px >= px {
-			return s.file
-		}
-	}
-	return sizes[len(sizes)-1].file
-}
-
-// extractSignInAccent mirrors web/src/ui/look.ts personaAccent: valid #rrggbb light/dark accent colors,
-// filling a missing scheme from the other.
-func extractSignInAccent(m signInLookManifest) *federation.SignInAccent {
-	if m.Colors == nil {
-		return nil
-	}
-	var light, dark string
-	if v := strings.TrimSpace(m.Colors.Light["accent"]); signInHexColorRe.MatchString(v) {
-		light = strings.ToLower(v)
-	}
-	if v := strings.TrimSpace(m.Colors.Dark["accent"]); signInHexColorRe.MatchString(v) {
-		dark = strings.ToLower(v)
-	}
-	if light == "" && dark == "" {
-		return nil
-	}
-	if light == "" {
-		light = dark
-	}
-	if dark == "" {
-		dark = light
-	}
-	return &federation.SignInAccent{Light: light, Dark: dark}
-}
-
-// localizedLookName mirrors web/src/lib/persona.ts localized: exact language, else English (except zh-Hans),
-// else the manifest's source name.
-func localizedLookName(fallback string, names map[string]string, lang i18n.Lang) string {
-	if v := strings.TrimSpace(names[string(lang)]); v != "" {
-		return v
-	}
-	if lang != i18n.ZhHans {
-		if v := strings.TrimSpace(names[string(i18n.En)]); v != "" {
-			return v
-		}
-	}
-	return strings.TrimSpace(fallback)
 }
 
 // customDefaultManagerName returns the owner's custom display name for the default manager, or "" when the
@@ -198,18 +74,10 @@ func (h *Hub) customManagerName(ctx context.Context, defID string) string {
 	if name == "" {
 		return ""
 	}
-	// The seed literal is treated as an unrenamed default only when the owner has not explicitly renamed the
-	// built-in manager (the PATCH marker). With the marker set, the literal is the owner's chosen brand name and
-	// must reach the sign-in page and mesh branding. Pre-marker hubs that renamed to this exact literal remain
-	// indistinguishable from the seed (documented in manager_display_name.go).
 	if defID == assistantwire.AssistantID && name == defaultBuiltinMgrName && !h.builtinNameCustom(ctx) {
 		return ""
 	}
 	return name
-}
-
-func signInAvatarURL(prefix, variant, rev string) string {
-	return prefix + signInAvatarPathPrefix + variant + "?rev=" + url.QueryEscape(rev)
 }
 
 func (h *Hub) resolveSignInIdentity(ctx context.Context, lang i18n.Lang, prefix string) resolvedSignInIdentity {
@@ -240,7 +108,7 @@ func (h *Hub) resolveAssistantDisplayName(ctx context.Context, lang i18n.Lang) s
 		if err != nil || json.Unmarshal(info.Manifest, &m) != nil {
 			return "", false
 		}
-		if loc := localizedLookName(strings.TrimSpace(m.Name), m.Names, lang); loc != "" {
+		if loc := personas.LocalizedLookName(strings.TrimSpace(m.Name), m.Names, lang); loc != "" {
 			return loc, true
 		}
 		return defaultBrandName, true
@@ -261,7 +129,7 @@ func (h *Hub) resolveAssistantDisplayName(ctx context.Context, lang i18n.Lang) s
 		return defaultBrandName
 	}
 	if item, ok := h.reportedExtensionLookItem(chosenID); ok {
-		if loc := localizedLookName(strings.TrimSpace(item.Name), item.Names, lang); loc != "" {
+		if loc := personas.LocalizedLookName(strings.TrimSpace(item.Name), item.Names, lang); loc != "" {
 			return loc
 		}
 	}
@@ -288,11 +156,11 @@ func (h *Hub) resolveSignInIdentityWithFile(ctx context.Context, lang i18n.Lang,
 		if err != nil || json.Unmarshal(info.Manifest, &m) != nil {
 			return nil
 		}
-		lightFile, err := pkg.file(pickSignInAvatarFile(m, signInAvatarTargetPx, false))
+		lightFile, err := pkg.file(personas.PickSignInAvatarFile(m, signInAvatarTargetPx, false))
 		if err != nil {
 			return nil
 		}
-		darkFile, err := pkg.file(pickSignInAvatarFile(m, signInAvatarTargetPx, true))
+		darkFile, err := pkg.file(personas.PickSignInAvatarFile(m, signInAvatarTargetPx, true))
 		if err != nil {
 			darkFile = lightFile
 		}
@@ -315,9 +183,9 @@ func (h *Hub) resolveSignInIdentityWithFile(ctx context.Context, lang i18n.Lang,
 		}
 		res.identity = signInIdentity{
 			AssistantName: defaultBrandName, LookID: pkg.id, LookRev: info.Rev,
-			AvatarLight: signInAvatarURL(prefix, "light", info.Rev),
-			AvatarDark:  signInAvatarURL(prefix, "dark", info.Rev),
-			Accent:      extractSignInAccent(m),
+			AvatarLight: personas.SignInAvatarURL(prefix, "light", info.Rev),
+			AvatarDark:  personas.SignInAvatarURL(prefix, "dark", info.Rev),
+			Accent:      personas.ExtractSignInAccent(m),
 		}
 		return opened
 	}
@@ -338,7 +206,7 @@ func (h *Hub) resolveSignInIdentityWithFile(ctx context.Context, lang i18n.Lang,
 	if res.customName != "" {
 		res.identity.AssistantName = res.customName
 	} else if res.identity.LookID != extension.DefaultLook {
-		if loc := localizedLookName(res.lookName, res.lookNames, lang); loc != "" {
+		if loc := personas.LocalizedLookName(res.lookName, res.lookNames, lang); loc != "" {
 			res.identity.AssistantName = loc
 		}
 	}
@@ -381,51 +249,13 @@ func (h *Hub) indexSignInIdentity(r *http.Request) *indexSignInMeta {
 		}
 		if rec.SignIn == nil {
 			return &indexSignInMeta{
-				Identity: signInIdentity{
-					AssistantName: defaultBrandName,
-					LookID:        extension.DefaultLook,
-				},
+				Identity: signInIdentity{AssistantName: defaultBrandName, LookID: extension.DefaultLook},
 			}
 		}
-		return indexMetaFromMesh(rec.SignIn, lang, prefix)
+		return personas.IndexMetaFromMesh(rec.SignIn, lang, prefix)
 	}
 	res := h.resolveSignInIdentity(r.Context(), lang, prefix)
-	return &indexSignInMeta{
-		Identity: res.identity,
-		LightSVG: res.lightSVG,
-		DarkSVG:  res.darkSVG,
-	}
-}
-
-func indexMetaFromMesh(ms *federation.SignInIdentity, lang i18n.Lang, prefix string) *indexSignInMeta {
-	lookID := extension.DefaultLook
-	if ms.LookID != "" {
-		lookID = ms.LookID
-	}
-	id := signInIdentity{
-		AssistantName: defaultBrandName,
-		LookID:        lookID,
-	}
-	if lookID != extension.DefaultLook && ms.LookRev != "" {
-		id.LookRev = ms.LookRev
-		id.AvatarLight = signInAvatarURL(prefix, "light", ms.LookRev)
-		id.AvatarDark = signInAvatarURL(prefix, "dark", ms.LookRev)
-		id.Accent = ms.Accent
-	} else {
-		id.LookID = extension.DefaultLook
-	}
-	if name := strings.TrimSpace(ms.AssistantName); name != "" {
-		id.AssistantName = name
-	} else if id.LookID != extension.DefaultLook {
-		if loc := localizedLookName(ms.LookName, ms.LookNames, lang); loc != "" {
-			id.AssistantName = loc
-		}
-	}
-	return &indexSignInMeta{
-		Identity: id,
-		LightSVG: ms.LightSVG,
-		DarkSVG:  ms.DarkSVG,
-	}
+	return &indexSignInMeta{Identity: res.identity, LightSVG: res.lightSVG, DarkSVG: res.darkSVG}
 }
 
 // centerSignInIdentity serves the unauthenticated sign-in identity JSON and the currently chosen look's still
@@ -480,7 +310,6 @@ func (h *Hub) serveSignInAvatar(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-
 	res, f := h.resolveSignInIdentityWithFile(r.Context(), i18n.Default, "", variant)
 	if res.pkg == nil || f == nil {
 		if f != nil {
@@ -495,7 +324,6 @@ func (h *Hub) serveSignInAvatar(w http.ResponseWriter, r *http.Request) {
 	}
 	rev := res.identity.LookRev
 	defer f.Close()
-
 	ct := mime.TypeByExtension(path.Ext(file))
 	if strings.HasSuffix(strings.ToLower(file), ".svg") {
 		ct = "image/svg+xml"
@@ -513,57 +341,4 @@ func (h *Hub) serveSignInAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.Copy(w, f)
-}
-
-var (
-	indexTitleTag      = []byte(`<title>Persona</title>`)
-	indexAppleTitleTag = []byte(`<meta name="apple-mobile-web-app-title" content="Persona" />`)
-	indexLightIconTag  = []byte(`<link rel="icon" href="app-icon-64.png" type="image/png" media="(prefers-color-scheme: light)" />`)
-	indexDarkIconTag   = []byte(`<link rel="icon" href="app-icon-dark-64.png" type="image/png" media="(prefers-color-scheme: dark)" />`)
-	indexHeadCloseTag  = []byte(`</head>`)
-)
-
-// withSignInIdentity personalizes index.html server-side so the very first paint carries the owner's assistant
-// name, browser tab title, and look favicons with zero flash. Built-in default look with no custom name leaves
-// the title, apple-mobile-web-app-title, and favicon tags untouched while embedding the JSON bootstrap script so
-// Login renders immediately without waiting for a network fetch. The PWA manifest tag is never altered.
-func withSignInIdentity(index []byte, meta *indexSignInMeta) []byte {
-	if meta == nil {
-		return index
-	}
-	out := index
-	name := strings.TrimSpace(meta.Identity.AssistantName)
-	if name == "" {
-		name = defaultBrandName
-	}
-	if name != defaultBrandName {
-		escaped := html.EscapeString(name)
-		out = bytes.Replace(out, indexTitleTag, []byte(`<title>`+escaped+`</title>`), 1)
-		out = bytes.Replace(out, indexAppleTitleTag, []byte(`<meta name="apple-mobile-web-app-title" content="`+escaped+`" />`), 1)
-	}
-	if meta.Identity.LookID != extension.DefaultLook && meta.Identity.LookRev != "" {
-		revQ := url.QueryEscape(meta.Identity.LookRev)
-		lightType := "image/png"
-		if meta.LightSVG {
-			lightType = "image/svg+xml"
-		}
-		darkType := "image/png"
-		if meta.DarkSVG {
-			darkType = "image/svg+xml"
-		}
-		// Keep data-file pointing to the built-in icon so attention-signals.ts setFaviconBase(null)
-		// restores the default Persona app icon if the owner switches back to Mochi after signing in.
-		lightTag := []byte(`<link rel="icon" href="api/v1/auth/identity/avatar/light?rev=` + revQ + `" data-file="app-icon-64.png" type="` + lightType + `" media="(prefers-color-scheme: light)" />`)
-		darkTag := []byte(`<link rel="icon" href="api/v1/auth/identity/avatar/dark?rev=` + revQ + `" data-file="app-icon-dark-64.png" type="` + darkType + `" media="(prefers-color-scheme: dark)" />`)
-		out = bytes.Replace(out, indexLightIconTag, lightTag, 1)
-		out = bytes.Replace(out, indexDarkIconTag, darkTag, 1)
-	}
-	if payload, err := json.Marshal(meta.Identity); err == nil && bytes.Contains(out, indexHeadCloseTag) {
-		script := make([]byte, 0, len(payload)+96)
-		script = append(script, `<script id="persona-signin-identity" type="application/json">`...)
-		script = append(script, payload...)
-		script = append(script, `</script></head>`...)
-		out = bytes.Replace(out, indexHeadCloseTag, script, 1)
-	}
-	return out
 }

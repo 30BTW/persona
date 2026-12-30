@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
+	"github.com/nwverse/persona/server/internal/hub/personas"
 	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/webasset"
 )
@@ -417,7 +418,7 @@ func serveIndex(w http.ResponseWriter, r *http.Request, site fs.FS, builtIn bool
 	if identity != nil {
 		w.Header().Add("Vary", "Accept-Language")
 		if meta := identity(r); meta != nil {
-			body = withSignInIdentity(body, meta)
+			body = personas.InjectSignInIdentity(body, meta)
 		}
 		// Dynamic sign-in identity can change without changing index.html's disk mtime: key revalidation
 		// on the rendered content ETag so look/name updates never receive a stale 304.

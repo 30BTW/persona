@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -302,6 +303,38 @@ func jpegThumbOrientation(src io.Reader) int { return imageorient.JPEG(src, thum
 
 // orientedThumb presents display coordinates to the scaler without allocating another full-size image.
 type orientedThumb = imageorient.Image
+
+// Bound concurrent full-image decodes on the node, even when a chat opens many previews at once.
+var sessionPreviewSlot = make(chan struct{}, 2)
+
+// PreviewSessionImageBounded decodes and resizes a session image behind the shared preview decode slot,
+// honoring ctx while waiting for a slot.
+func PreviewSessionImageBounded(ctx context.Context, result any, size int) (*proto.Image, error) {
+	var source proto.Image
+	switch img := result.(type) {
+	case *proto.Image:
+		if img == nil {
+			return nil, errors.New("missing session image")
+		}
+		source = *img
+	case json.RawMessage:
+		if err := json.Unmarshal(img, &source); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("invalid session image")
+	}
+	select {
+	case sessionPreviewSlot <- struct{}{}:
+		defer func() { <-sessionPreviewSlot }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return PreviewSessionImage(&source, size)
+}
 
 // PreviewSessionImage renders a base64 session image down to size using the
 // same decoder as file thumbnails.
