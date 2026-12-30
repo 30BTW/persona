@@ -93,7 +93,6 @@ test('capacity eviction preserves watched foreground sessions over unwatched and
   await delay(40)
 
   const s3 = await start({
-    prompt: 'inbox message',
     origin: 'inbox',
     origin_token: 'inbox-tier-test-token',
     inbox_policy: { deny_read_paths: [], forbid_elicitation: true, force_command_ask: true },

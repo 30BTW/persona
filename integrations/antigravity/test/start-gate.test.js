@@ -526,6 +526,70 @@ test('assistantIdlePolicy applies hysteresis for auto-sized pools, immediate evi
   })
 })
 
+test('readAvailableMemoryBytes preserves 0 for exhausted Linux cgroup headroom so assistantIdlePolicy sheds idle workers', () => {
+  const meminfo = (availKiB) => `MemTotal:       67108864 kB\nMemFree:        1048576 kB\nMemAvailable:   ${availKiB} kB\n`
+  const fakeRead = (files) => (path) => {
+    if (Object.hasOwn(files, path)) return files[path]
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+  }
+
+  // cgroup v2 at limit and over limit both report 0 remaining bytes, not NaN.
+  const v2AtLimit = () => readAvailableMemoryBytes({
+    platform: 'linux',
+    readFileSync: fakeRead({
+      '/proc/meminfo': meminfo(32 * 1024 * 1024),
+      '/sys/fs/cgroup/memory.max': String(8 * GiB),
+      '/sys/fs/cgroup/memory.current': String(8 * GiB),
+    }),
+    totalmem: () => 64 * GiB,
+  })
+  const v2OverLimit = () => readAvailableMemoryBytes({
+    platform: 'linux',
+    readFileSync: fakeRead({
+      '/proc/meminfo': meminfo(32 * 1024 * 1024),
+      '/sys/fs/cgroup/memory.max': String(8 * GiB),
+      '/sys/fs/cgroup/memory.current': String(9 * GiB),
+    }),
+    totalmem: () => 64 * GiB,
+  })
+  // cgroup v1 at/over limit and MemAvailable: 0 kB also preserve 0.
+  const v1AtLimit = () => readAvailableMemoryBytes({
+    platform: 'linux',
+    readFileSync: fakeRead({
+      '/proc/meminfo': meminfo(32 * 1024 * 1024),
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes': String(8 * GiB),
+      '/sys/fs/cgroup/memory/memory.usage_in_bytes': String(8 * GiB),
+    }),
+    totalmem: () => 64 * GiB,
+  })
+  const memAvailableZero = () => readAvailableMemoryBytes({
+    platform: 'linux',
+    readFileSync: fakeRead({ '/proc/meminfo': meminfo(0) }),
+    totalmem: () => 64 * GiB,
+  })
+
+  assert.equal(v2AtLimit(), 0)
+  assert.equal(v2OverLimit(), 0)
+  assert.equal(v1AtLimit(), 0)
+  assert.equal(memAvailableZero(), 0)
+
+  // Unreadable /proc/meminfo, missing cgroup files, and unreadable totalmem still return NaN.
+  assert.ok(Number.isNaN(readAvailableMemoryBytes({
+    platform: 'linux',
+    readFileSync: fakeRead({}),
+    totalmem: () => { throw new Error('unreadable') },
+  })))
+
+  // Exhausted cgroup headroom engages severe-pressure shedding in assistantIdlePolicy.
+  const auto8G = resolveAssistantAcpMaxIdle({ platform: 'linux', availableBytes: 8 * GiB, cores: 8 })
+  for (const readExhausted of [v2AtLimit, v2OverLimit, v1AtLimit, memAvailableZero]) {
+    assert.deepEqual(
+      assistantIdlePolicy(auto8G, { liveMemory: true, readAvailable: readExhausted, platform: 'linux' }),
+      { softCap: 0, hardCap: 0, graceMs: 0, underPressure: true },
+    )
+  }
+})
+
 test('cold-start gate defaults to 1s window and backs off up to 15x cooldown during sustained busy stretches', async () => {
   assert.equal(DEFAULT_COLD_START_GATE_MS, 1_000)
   let clock = 10_000

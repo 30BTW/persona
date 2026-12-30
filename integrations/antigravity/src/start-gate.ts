@@ -125,7 +125,7 @@ function parseLinuxMeminfoBytes(text: string): number {
     return match ? Number(match[1]) * 1024 : NaN;
   };
   const available = field("MemAvailable");
-  if (Number.isFinite(available) && available > 0) return available;
+  if (Number.isFinite(available) && available >= 0) return available;
   const parts = [field("MemFree"), field("Buffers"), field("Cached")].filter(
     (v) => Number.isFinite(v) && v >= 0,
   );
@@ -154,7 +154,7 @@ export function readAvailableMemoryBytes({
       // Ignore unreadable /proc/meminfo; fallback below uses totalmem/cgroup.
     }
     const total = safeMem(totalmem);
-    if (!Number.isFinite(available) || available <= 0) available = total;
+    if (!Number.isFinite(available) || available < 0) available = total;
     const clampCgroup = (max: number, usagePath: string) => {
       const used = readIntFile(usagePath, readFileSync);
       const remaining = Number.isFinite(used) ? Math.max(0, max - used) : max;
@@ -170,7 +170,7 @@ export function readAvailableMemoryBytes({
         clampCgroup(cgroupV1Max, "/sys/fs/cgroup/memory/memory.usage_in_bytes");
       }
     }
-    return Number.isFinite(available) && available > 0 ? available : NaN;
+    return Number.isFinite(available) && available >= 0 ? available : NaN;
   }
   if (platform === "win32") {
     const free = safeMem(freemem);
