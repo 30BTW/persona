@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/hub/lookupload"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -256,53 +254,14 @@ func TestLookUploads(t *testing.T) {
 	}
 }
 
-// What an upload is refused for, each with its code and the user's language.
+// The uploaded-look count is root storage state: this composition stays in the hub. The route's
+// validation and body-limit refusal mapping moved to lookupload/routes_test.go.
 func TestLookUploadRefusals(t *testing.T) {
 	h := newTestHub(t)
 	h.store = &settingsStore{vals: map[string][]byte{}}
 	mux := h.routes()
 	master := h.cfg.Token
 	img := pngBase64(t, bands(120, 120, 10))
-	var jpegBuf bytes.Buffer
-	if err := jpeg.Encode(&jpegBuf, bands(160, 160, 20), nil); err != nil {
-		t.Fatal(err)
-	}
-	tiny := pngBase64(t, bands(32, 32, 4))
-
-	for _, tt := range []struct {
-		name string
-		body map[string]any
-		code int
-		want string
-	}{
-		{"no name", map[string]any{"name": "  ", "image": img}, 400, "no_name"},
-		{"long name", map[string]any{"name": strings.Repeat("名", 41), "image": img}, 400, "bad_name"},
-		{"control character", map[string]any{"name": "a\x07b", "image": img}, 400, "bad_name"},
-		{"bidi override", map[string]any{"name": "a‮b", "image": img}, 400, "bad_name"},
-		{"long subtitle", map[string]any{"name": "a", "subtitle": strings.Repeat("x", 81), "image": img}, 400, "bad_subtitle"},
-		{"no image", map[string]any{"name": "a"}, 400, "no_image"},
-		{"not base64", map[string]any{"name": "a", "image": "%%%"}, 400, "not_image"},
-		{"not an image", map[string]any{"name": "a", "image": base64.StdEncoding.EncodeToString([]byte("hello, not a picture"))}, 400, "not_image"},
-		{"too small", map[string]any{"name": "a", "image": tiny}, 400, "too_small"},
-		{"jpeg as a data URL", map[string]any{"name": "a", "image": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpegBuf.Bytes())}, 200, ""},
-		{"unpadded base64", map[string]any{"name": "a", "image": strings.TrimRight(img, "=")}, 200, ""},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			code, out := call(t, mux, "POST", "/api/v1/looks/uploads", master, uploadBody(t, tt.body))
-			if code != tt.code || (tt.want != "" && out["code"] != tt.want) {
-				t.Fatalf("%d %v, want %d %s", code, out, tt.code, tt.want)
-			}
-			if tt.want != "" && (out["error"] == "" || out["error"] == "hub-look_uploads."+tt.want) {
-				t.Fatalf("no message for %s: %v", tt.want, out)
-			}
-		})
-	}
-
-	// A body over the bound: 413 before anything is decoded.
-	huge := `{"name":"a","image":"` + strings.Repeat("A", lookupload.MaxBody) + `"}`
-	if code, out := call(t, mux, "POST", "/api/v1/looks/uploads", master, huge); code != 413 || out["code"] != "too_large" {
-		t.Fatalf("huge: %d %v", code, out)
-	}
 
 	// At most lookUploadMaxLooks uploaded looks (hand-placed ones do not count).
 	for i := range lookUploadMaxLooks {

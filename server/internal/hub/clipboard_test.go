@@ -5,12 +5,10 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The clipboard's routes (#3064) are for full credentials: the watch's answer-only token never reaches the manager
-// with them, and no extension scope opens them.
+// with them, and no extension scope opens them. The localized clipboard reason projection is tested in hub/machinecards.
 func TestClipboardRoutesNeedFullCredentials(t *testing.T) {
 	watch := principal{Role: roleAnswer}
 	for _, rq := range [][2]string{
@@ -31,21 +29,5 @@ func TestClipboardRoutesNeedFullCredentials(t *testing.T) {
 		if s, ok := extwire.RouteScopes[p]; ok {
 			t.Errorf("%s is open to extensions with %s", p, s)
 		}
-	}
-}
-
-// The machine list says why a computer cannot share its clipboard in the reader's language.
-func TestClipboardReasonLocalized(t *testing.T) {
-	in := []proto.Machine{{ID: "server", Clipboard: &proto.MachineClipboard{ReasonCode: proto.ClipboardReasonNoDisplay}}, {ID: "old"}}
-	en := localizedMachines(i18n.En, in)
-	zh := localizedMachines(i18n.ZhHans, in)
-	if en[0].Clipboard.Reason == "" || zh[0].Clipboard.Reason == "" || en[0].Clipboard.Reason == zh[0].Clipboard.Reason {
-		t.Fatalf("reasons: %q %q", en[0].Clipboard.Reason, zh[0].Clipboard.Reason)
-	}
-	if in[0].Clipboard.Reason != "" {
-		t.Fatal("the manager's snapshot was changed")
-	}
-	if en[1].Clipboard != nil {
-		t.Fatal("an older manager's machine has no clipboard")
 	}
 }
