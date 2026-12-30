@@ -84,6 +84,9 @@ type AgyStep struct {
 	branch                   string
 	rendered                 [32]byte
 	backgroundStart          string
+	metaPrimaryBytes         int64
+	metaToolBytes            int64
+	metaBytesSet             bool
 }
 
 type AgyStepMemo struct {
@@ -359,6 +362,9 @@ func (f *AgyFold) addWithMode(raw []byte, metaOnly bool) {
 				// replace projected item IDs still advance rev.native so watchers reconcile cleanly.
 				step.branch = Steps[floor].branch
 				step.key = Steps[floor].key
+				if metaOnly {
+					slimMetaStep(&step, Steps[:floor])
+				}
 				if !metaOnly && step.rendered != Steps[floor].rendered && (step.backgroundStart != "" || stepReplacesProjectedItems(step)) {
 					sum := sha256.Sum256(line)
 					rev.native = fmt.Sprintf("%x", sum[:10])
@@ -386,6 +392,9 @@ func (f *AgyFold) addWithMode(raw []byte, metaOnly bool) {
 			return tc != nil && strings.TrimPrefix(strings.TrimSpace(tc.name), "default_api:") == "invoke_subagent"
 		})) {
 			step.key = strconv.Itoa(step.seq) + "@" + Digest(conversation+"\n"+step.createdAt+"\n"+rev.branch)
+		}
+		if metaOnly {
+			slimMetaStep(&step, Steps[:at])
 		}
 		Steps = slices.Insert(Steps, at, step)
 	}
@@ -596,6 +605,7 @@ func filterRetriedInputs(Steps []AgyStep, retries *agyinput.Retries) []AgyStep {
 	for i, step := range Steps {
 		if warnings[i] {
 			step.content = "" // Keep tool calls on the same planner step.
+			step.metaBytesSet = false
 		}
 		if !hidden[i] {
 			out = append(out, step)

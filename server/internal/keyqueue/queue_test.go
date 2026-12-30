@@ -384,3 +384,40 @@ func TestSendsToOneSessionTakeTurns(t *testing.T) {
 		t.Fatal("the second send never ran")
 	}
 }
+
+func TestQueueSnapshotAndTryTakeIfUnchanged(t *testing.T) {
+	var q Queue
+	seq, busy := q.Snapshot("s1")
+	if busy {
+		t.Fatal("expected idle key")
+	}
+
+	// Succeeds when no writer touched the key since Snapshot.
+	rel, ok := q.TryTakeIfUnchanged("s1", seq)
+	if !ok || rel == nil {
+		t.Fatal("expected TryTakeIfUnchanged to succeed on unchanged idle key")
+	}
+	if _, busyNow := q.Snapshot("s1"); !busyNow {
+		t.Fatal("expected busy=true while slot held")
+	}
+	rel()
+
+	// Fails when an intervening write ran and already finished between Snapshot and TryTakeIfUnchanged.
+	seq2, busy2 := q.Snapshot("s1")
+	if busy2 {
+		t.Fatal("expected idle key after release")
+	}
+	wRel := q.Take("s1")
+	wRel()
+	if rel3, ok3 := q.TryTakeIfUnchanged("s1", seq2); ok3 || rel3 != nil {
+		t.Fatal("TryTakeIfUnchanged must fail after an intervening write completed")
+	}
+
+	// Fails immediately when a writer is currently holding the key.
+	seq3, _ := q.Snapshot("s1")
+	held := q.Take("s1")
+	defer held()
+	if rel4, ok4 := q.TryTakeIfUnchanged("s1", seq3); ok4 || rel4 != nil {
+		t.Fatal("TryTakeIfUnchanged must fail while key is held")
+	}
+}

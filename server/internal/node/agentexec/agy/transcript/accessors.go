@@ -270,16 +270,28 @@ func (s *AgyStep) SetCreatedAt(v string) *AgyStep { s.createdAt = v; return s }
 func (s *AgyStep) SetUpdatedAt(v string) *AgyStep { s.updatedAt = v; return s }
 
 // SetContent sets the content field and returns s for chaining.
-func (s *AgyStep) SetContent(v string) *AgyStep { s.content = v; return s }
+func (s *AgyStep) SetContent(v string) *AgyStep {
+	s.content = v
+	s.metaBytesSet = false
+	return s
+}
 
 // SetClientMsgID sets the clientMsgID field and returns s for chaining.
 func (s *AgyStep) SetClientMsgID(v string) *AgyStep { s.clientMsgID = v; return s }
 
 // SetThinking sets the thinking field and returns s for chaining.
-func (s *AgyStep) SetThinking(v string) *AgyStep { s.thinking = v; return s }
+func (s *AgyStep) SetThinking(v string) *AgyStep {
+	s.thinking = v
+	s.metaBytesSet = false
+	return s
+}
 
 // SetError sets the error field and returns s for chaining.
-func (s *AgyStep) SetError(v string) *AgyStep { s.error = v; return s }
+func (s *AgyStep) SetError(v string) *AgyStep {
+	s.error = v
+	s.metaBytesSet = false
+	return s
+}
 
 // SetTurnError sets the turnError field and returns s for chaining.
 func (s *AgyStep) SetTurnError(v *AgyStepTurnError) *AgyStep { s.turnError = v; return s }
@@ -330,7 +342,11 @@ func (s *AgyStep) SetTruncatedFields(v []string) *AgyStep { s.truncatedFields = 
 func (s *AgyStep) SetMedia(v json.RawMessage) *AgyStep { s.media = v; return s }
 
 // SetToolCalls sets the toolCalls field and returns s for chaining.
-func (s *AgyStep) SetToolCalls(v []*AgyToolCall) *AgyStep { s.toolCalls = v; return s }
+func (s *AgyStep) SetToolCalls(v []*AgyToolCall) *AgyStep {
+	s.toolCalls = v
+	s.metaBytesSet = false
+	return s
+}
 
 // SetSeq sets the seq field and returns s for chaining.
 func (s *AgyStep) SetSeq(v int) *AgyStep { s.seq = v; return s }

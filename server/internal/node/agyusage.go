@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -280,12 +279,12 @@ func (n *Node) agyVerifiedSnapshot(snapKey, rel string) *agyParsed {
 	return nil
 }
 
-func (e *agyMetaEntry) fullUnchanged(root *os.Root, now time.Time) bool {
+func (e *agyMetaEntry) fullUnchanged(root *os.Root, now time.Time, settled bool) bool {
 	if !e.needsFull {
 		return true
 	}
 	info, _ := root.Lstat(agyFullTranscriptPath)
-	return sameAgyExport(info, e.full) && agyExportReusable(info, now)
+	return sameAgyExport(info, e.full) && (!settled || agyExportReusable(info, now)) && e.fullInput.Unchanged(root, info, now)
 }
 
 func (n *Node) agyMetaFoldCache() *agytranscript.MetaFoldCache {
@@ -298,6 +297,9 @@ func (n *Node) agyMetaFoldCache() *agytranscript.MetaFoldCache {
 }
 
 func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, rel, key string, cached *agyMetaEntry, files agyMetaFiles) (agySessionMeta, bool) {
+	folds := n.agyMetaFoldCache()
+	defer folds.LockKey(key)()
+	cached = n.cachedAgyMeta(key)
 	root, err := agyBrain(dir, conversation)
 	if err != nil {
 		n.forgetMissingAgyMeta(key, cached, err)
@@ -318,8 +320,7 @@ func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, re
 	if files.Matches(rel, info, sameAgyFile) {
 		dirs = files.Dirs()
 	}
-	if cached.reusable(rel, info, now) && sameAgyExport(cached.notices, noticesFile) && sameAgyExport(cached.steered, steeredFile) &&
-		sameAgyExport(cached.retries, retriesFile) && cached.fullUnchanged(root, now) {
+	reuseCached := func() (agySessionMeta, bool) {
 		if dirs[0] != nil {
 			updated := *cached
 			updated.dirs = dirs
@@ -327,38 +328,29 @@ func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, re
 		}
 		return cached.meta, true
 	}
-
+	sidecarsOK := cached != nil && sameAgyExport(cached.notices, noticesFile) && sameAgyExport(cached.steered, steeredFile) && sameAgyExport(cached.retries, retriesFile)
+	if cached.reusable(rel, info, now) && sidecarsOK && cached.fullUnchanged(root, now, true) {
+		return reuseCached()
+	}
 	snapKey := filepath.Join(dir, conversation)
-	folds := n.agyMetaFoldCache()
-	steps, nextFold, completeRead, err := agytranscript.ReadMetaExport(root, rel, info, conversation, folds.Get(key), n.agyVerifiedSnapshot(snapKey, rel), now)
+	steps, nextFold, completeRead, unchanged, err := agytranscript.ReadMetaExport(root, rel, info, conversation, folds.Get(key), n.agyVerifiedSnapshot(snapKey, rel), now)
 	if err != nil {
 		return agySessionMeta{}, false
 	}
 	folds.Put(key, nextFold)
+	if unchanged && cached != nil && cached.path == rel && sameAgyExport(info, cached.file) && sidecarsOK &&
+		agyExportReusable(noticesFile, now) && agyExportReusable(steeredFile, now) && agyExportReusable(retriesFile, now) &&
+		(cached.meta.background.NextExpiry().IsZero() || now.Before(cached.meta.background.NextExpiry())) && cached.fullUnchanged(root, now, false) {
+		return reuseCached()
+	}
 	steps = withAgyPromptNotices(root, agyPrepareInputs(steps, agyinput.ReadSteered(root), agyinput.ReadRetries(root)))
 	usage := extractAgyUsage(steps)
-	entry := &agyMetaEntry{file: info, notices: noticesFile, steered: steeredFile, retries: retriesFile, path: rel, dirs: dirs}
-	turnSteps := steps
-	if rel != agyFullTranscriptPath {
-		if i := agytranscript.TruncatedTurnInput(steps); i >= 0 {
-			entry.needsFull = true
-			turnSteps = slices.Clone(steps)
-			turnSteps[i].SetTruncatedFields([]string{"content"})
-			entry.full, _ = root.Lstat(agyFullTranscriptPath)
-			var prevFull *agytranscript.FullInputState
-			if cached != nil {
-				prevFull = cached.fullInput
-			}
-			fullState, restored := agytranscript.RestoreTurnInputFromFull(root, entry.full, conversation, &turnSteps[i], n.agyVerifiedSnapshot(snapKey, agyFullTranscriptPath), prevFull, now)
-			entry.fullInput = fullState
-			if entry.full != nil && fullState == nil {
-				entry.full = nil // Retry a failed read even if the file is unchanged.
-			}
-			if !restored {
-				turnSteps[i].SetContent("") // Never verify a digest of the preview.
-			}
-		}
+	var prevFull *agytranscript.FullInputState
+	if cached != nil {
+		prevFull = cached.fullInput
 	}
+	turnSteps, needsFull, fullFile, fullInput := agytranscript.PrepareTurnSteps(root, rel, conversation, steps, n.agyVerifiedSnapshot(snapKey, agyFullTranscriptPath), prevFull, now)
+	entry := &agyMetaEntry{file: info, notices: noticesFile, steered: steeredFile, retries: retriesFile, path: rel, dirs: dirs, needsFull: needsFull, full: fullFile, fullInput: fullInput}
 	usage.SetTurn(agytranscript.SummarizeTurn(turnSteps))
 	usage.SetModTime(info.ModTime().UTC())
 	usage.SetSize(info.Size())

@@ -509,6 +509,17 @@ func (p *StepPairing) Resolve(
 	return slot.callID, slot.parsed.Snapshot()
 }
 
+// HasPendingPlan reports whether any unresolved slot in the current planner step
+// holds a parsed update_steps call.
+func (p *StepPairing) HasPendingPlan() bool {
+	for i := range p.slots {
+		if !p.slots[i].used && p.slots[i].parsed != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // Plan returns a copy of the latest confirmed Session.Plan, or nil when none is active.
 func (p *StepPairing) Plan() *proto.PlanInfo {
 	return p.plan.Clone()

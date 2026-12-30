@@ -111,6 +111,18 @@ func (u *AgyTranscriptUsage) ObserveCheckpoint() {
 }
 
 func (u *AgyTranscriptUsage) ObserveContextStep(step AgyStep) {
+	if step.metaBytesSet {
+		switch stepType(step.typ) {
+		case "SYSTEM_MESSAGE":
+			u.contextStats.SystemBytes += step.metaPrimaryBytes
+		case "USER_INPUT", "PLANNER_RESPONSE":
+			u.contextStats.ConversationBytes += step.metaPrimaryBytes
+			u.contextStats.ToolOutputBytes += step.metaToolBytes
+		case "GENERIC":
+			u.contextStats.ToolOutputBytes += step.metaToolBytes
+		}
+		return
+	}
 	switch stepType(step.typ) {
 	case "SYSTEM_MESSAGE":
 		u.contextStats.SystemBytes += transcript.SampleContextBytes(step.content)
@@ -204,7 +216,7 @@ func ExtractUsage(steps []AgyStep) AgyTranscriptUsage {
 			explicitCompact = false
 		case "PLANNER_RESPONSE":
 			u.ObservePlanner(step)
-			if len(step.toolCalls) > 0 {
+			if len(step.toolCalls) > 0 && hasUpdateStepsCall(step.toolCalls) {
 				at, _ := time.Parse(time.RFC3339Nano, step.createdAt)
 				pairing.StartPlanner(step.seq, step.index, len(step.toolCalls))
 				for k, call := range step.toolCalls {
@@ -214,10 +226,24 @@ func ExtractUsage(steps []AgyStep) AgyTranscriptUsage {
 				}
 			}
 		case "GENERIC":
-			at, _ := time.Parse(time.RFC3339Nano, step.createdAt)
-			pairing.Resolve(step.seq, step.index, "", step.error, step.status, firstNonEmpty(step.error, agytext.ToolOutput(step.content)), at)
+			if pairing.HasPendingPlan() {
+				at, _ := time.Parse(time.RFC3339Nano, step.createdAt)
+				pairing.Resolve(step.seq, step.index, "", step.error, step.status, firstNonEmpty(step.error, agytext.ToolOutput(step.content)), at)
+			}
 		}
 	}
 	u.plan = pairing.Plan()
 	return u
+}
+
+func hasUpdateStepsCall(calls []*AgyToolCall) bool {
+	for _, call := range calls {
+		if call != nil {
+			switch strings.TrimSpace(call.name) {
+			case "update_steps", "default_api:update_steps":
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -26,21 +26,21 @@ func (n *Node) refreshAgyCompactions(id string, assistant bool, pass *agyRound) 
 	if !ok || !agy.CompactionSessionEligible(st.RemoteAgent, assistant, st.RuntimeAssistant, st.TaskExecution, st.IsMain) || !localAgyCompactionRuntime(h) {
 		return
 	}
-	if unlock, ok := n.execution().Writes().TryTake(id); ok {
-		defer unlock()
-		n.observeAgyCompactionsLockedFor(h, id, false, pass)
+	// Never hold Writes() across transcript disk I/O; acquire only if no write ran in between.
+	if seq, busy := n.execution().Writes().Snapshot(id); !busy {
+		n.observeAgyCompactions(h, id, false, pass, &seq)
 	}
 }
 
 func (n *Node) observeAgyCompactionsLocked(h *runtimeConn, id string, startedNew bool) *agyCompactionCursor {
-	return n.observeAgyCompactionsLockedFor(h, id, startedNew, nil)
+	return n.observeAgyCompactions(h, id, startedNew, nil, nil)
 }
 
 func (n *Node) observeAgyCompactionsLockedIn(id string, startedNew bool, pass *agyRound) *agyCompactionCursor {
-	return n.observeAgyCompactionsLockedFor(nil, id, startedNew, pass)
+	return n.observeAgyCompactions(nil, id, startedNew, pass, nil)
 }
 
-func (n *Node) observeAgyCompactionsLockedFor(h *runtimeConn, id string, startedNew bool, pass *agyRound) *agyCompactionCursor {
+func (n *Node) observeAgyCompactions(h *runtimeConn, id string, startedNew bool, pass *agyRound, snapshotSeq *uint64) *agyCompactionCursor {
 	if h == nil {
 		h = n.runtimes.ownerOf(id)
 	}
@@ -59,6 +59,13 @@ func (n *Node) observeAgyCompactionsLockedFor(h *runtimeConn, id string, started
 	dir = agy.ResolveCompactionRoot(dir, conversation, n.agyRootKnownFor)
 	u, readable := n.agyTranscriptMetaIn(dir, conversation, time.Now().UTC(), agyTranscriptPath)
 	pass.rememberAgyMeta(conversation, u, readable)
+	if snapshotSeq != nil {
+		unlock, ok := n.execution().Writes().TryTakeIfUnchanged(id, *snapshotSeq)
+		if !ok {
+			return nil
+		}
+		defer unlock()
+	}
 	cursor, compacted := agy.ObserveCompaction(&n.mu, &n.agyCompactions, id, startedNew, readable, u.Checkpoints(), u.LastInput())
 	if compacted {
 		n.contextCompacted(id)

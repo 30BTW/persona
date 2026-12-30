@@ -7,26 +7,30 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/json"
+	"hash/fnv"
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	agytext "github.com/nwverse/persona/server/internal/node/agentexec/agy/agyfulltext"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 const (
 	// MetaAppendVerifyInterval bounds how long incremental metadata appends rely on
-	// bounded head/tail witnesses before performing a full re-read.
-	MetaAppendVerifyInterval = 30 * time.Second
+	// bounded head/mid/tail witnesses before performing a full re-read.
+	MetaAppendVerifyInterval = 10 * time.Minute
 
 	// MetaFoldCacheMaxEntries bounds how many active conversations retain incremental
 	// metadata folds in memory.
-	MetaFoldCacheMaxEntries = 16
+	MetaFoldCacheMaxEntries = 32
 
-	// MetaFoldCacheMaxBytes bounds the estimated memory footprint of retained metadata folds.
-	MetaFoldCacheMaxBytes = 128 << 20
+	// MetaFoldCacheMaxBytes bounds the retained heap memory footprint of metadata folds.
+	MetaFoldCacheMaxBytes = 256 << 20
 
 	// CheckpointSaveInterval and CheckpointSaveDelta throttle synchronous multi-megabyte
 	// disk checkpoint writes during rapid streaming appends while preserving immediate
@@ -56,9 +60,19 @@ type metaFold struct {
 	file       os.FileInfo
 	length     int
 	head, tail [32]byte
+	mid        [32]byte
+	midOffset  int64 // -1 when head+tail already cover the whole prefix
 	fold       AgyFold
 	verifiedAt time.Time
 	weight     int64
+}
+
+// Weight returns the estimated retained heap size of this metadata fold in bytes.
+func (f *metaFold) Weight() int64 {
+	if f == nil {
+		return 0
+	}
+	return f.weight
 }
 
 // MetaFoldCache is a bounded thread-safe LRU of recent active metadata folds.
@@ -71,6 +85,42 @@ type metaFoldCache struct {
 	bytes      int64
 	items      map[string]*list.Element
 	order      list.List
+	keyLocks   [32]sync.Mutex
+}
+
+// KeyLock returns a striped per-key mutex so concurrent metadata reads of the same
+// conversation serialize and share the resulting fold instead of parsing in duplicate.
+func (c *metaFoldCache) KeyLock(key string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return &c.keyLocks[h.Sum32()%uint32(len(c.keyLocks))]
+}
+
+// LockKey acquires key's striped mutex and returns its unlock function.
+func (c *metaFoldCache) LockKey(key string) func() {
+	mu := c.KeyLock(key)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// Len returns the number of cached metadata folds.
+func (c *metaFoldCache) Len() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.order.Len()
+}
+
+// Bytes returns the total weighted bytes retained in the cache.
+func (c *metaFoldCache) Bytes() int64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytes
 }
 
 type metaFoldItem struct {
@@ -148,82 +198,264 @@ func (c *metaFoldCache) Delete(key string) {
 	}
 }
 
-func estimateMetaFoldWeight(info os.FileInfo, steps int) int64 {
-	var sz int64
-	if info != nil {
-		sz = info.Size()
+func computeMidOffset(length int64) int64 {
+	if length <= int64(2*AppendAnchor) {
+		return -1
 	}
-	return sz + 512*int64(steps)
+	return (length - int64(AppendAnchor)) / 2
+}
+
+func metaFoldWeight(steps []AgyStep) int64 {
+	weight := int64(cap(steps)) * int64(unsafe.Sizeof(AgyStep{}))
+	for i := range steps {
+		s := &steps[i]
+		weight += int64(len(s.typ) + len(s.source) + len(s.status) +
+			len(s.createdAt) + len(s.updatedAt) + len(s.content) +
+			len(s.clientMsgID) + len(s.thinking) + len(s.error) +
+			len(s.model) + len(s.key) + len(s.branch) + len(s.backgroundStart) +
+			len(s.media))
+		if s.index != nil {
+			weight += 8
+		}
+		if s.usage != nil {
+			weight += int64(unsafe.Sizeof(AgyStepUsage{}))
+		}
+		if s.turnError != nil {
+			weight += int64(unsafe.Sizeof(AgyStepTurnError{})) +
+				int64(len(s.turnError.turnError)+len(s.turnError.turnErrorKind)+
+					len(s.turnError.turnErrorCode)+len(s.turnError.turnErrorResetsAt))
+		}
+		for _, tf := range s.truncatedFields {
+			weight += 16 + int64(len(tf))
+		}
+		for _, tc := range s.toolCalls {
+			weight += 8
+			if tc != nil {
+				weight += int64(unsafe.Sizeof(AgyToolCall{})) + int64(len(tc.name)) + int64(len(tc.args))
+			}
+		}
+	}
+	if weight < 1024 {
+		weight = 1024
+	}
+	return weight
+}
+
+// slimMetaStep precomputes context byte stats and strips bulk payload fields that no
+// metadata consumer (ExtractUsage, SummarizeTurn, BackgroundAt, agysubagent.Extract) reads,
+// bounding real RSS across many active long conversations while keeping metadata lossless.
+func slimMetaStep(step *AgyStep, prior []AgyStep) {
+	typ := stepType(step.typ)
+	switch typ {
+	case "SYSTEM_MESSAGE":
+		step.metaPrimaryBytes = transcript.SampleContextBytes(step.content)
+		step.metaBytesSet = true
+	case "USER_INPUT", "PLANNER_RESPONSE":
+		step.metaPrimaryBytes = transcript.SampleContextBytes(step.content) + transcript.SampleContextBytes(step.thinking)
+		var toolBytes int64
+		for _, call := range step.toolCalls {
+			if call != nil {
+				toolBytes += transcript.SampleContextBytes(call.name) + transcript.SampleContextBytes(call.args)
+			}
+		}
+		step.metaToolBytes = toolBytes
+		step.metaBytesSet = true
+	case "GENERIC":
+		step.metaToolBytes = transcript.SampleContextBytes(firstNonEmpty(step.error, step.content))
+		step.metaBytesSet = true
+	}
+	step.media = nil
+	if step.thinking != "" {
+		// Preserve non-empty thinking distinction for filterRetriedInputs without retaining the text.
+		step.thinking = "x"
+	}
+	switch typ {
+	case "PLANNER_RESPONSE":
+		for _, tc := range step.toolCalls {
+			if tc != nil && len(tc.args) > 512 {
+				tc.args = slimMetaToolArgs(tc.name, tc.args)
+			}
+		}
+	case "GENERIC":
+		if len(step.content) > 256 && !liveStatus(step.status) && BackgroundNotice(step.content) == "" && !priorPlannerNeedsGenericContent(prior) {
+			step.content = ""
+		}
+	}
+}
+
+func priorPlannerNeedsGenericContent(prior []AgyStep) bool {
+	checked := 0
+	for i := len(prior) - 1; i >= 0 && checked < 64; i-- {
+		checked++
+		switch stepType(prior[i].typ) {
+		case "PLANNER_RESPONSE":
+			for _, tc := range prior[i].toolCalls {
+				if tc != nil && metaGenericToolNeedsContent(tc.name) {
+					return true
+				}
+			}
+			return false
+		case "USER_INPUT", "ERROR_MESSAGE", "CHECKPOINT":
+			return false
+		}
+	}
+	return true
+}
+
+func metaGenericToolNeedsContent(name string) bool {
+	base := strings.TrimPrefix(strings.TrimSpace(name), "default_api:")
+	if strings.HasPrefix(base, "mcp__") {
+		return true
+	}
+	switch base {
+	case "update_steps", "todo_write", "update_plan",
+		"invoke_subagent", "send_message", "manage_subagents",
+		"manage_task", "schedule", "run_workflow",
+		"supervision_finish", "message_react",
+		"call_mcp_tool", "persona_tool_call", "persona_call":
+		return true
+	default:
+		return false
+	}
+}
+
+func slimMetaToolArgs(name string, raw json.RawMessage) json.RawMessage {
+	base := strings.TrimPrefix(strings.TrimSpace(name), "default_api:")
+	switch base {
+	case "write_file", "write_to_file", "edit_file", "replace_file_content",
+		"multi_replace_file_content", "notebook_edit", "view_file", "read_file":
+	default:
+		return raw
+	}
+	if bytes.Contains(raw, []byte("ArtifactMetadata")) {
+		return raw
+	}
+	args, ok := agytext.DecodeToolArgs(raw)
+	if !ok {
+		return raw
+	}
+	kept := make(map[string]json.RawMessage, 2)
+	for _, k := range []string{"Path", "TargetFile", "AbsolutePath", "file_path", "notebook_path", "NotebookPath"} {
+		if v, exists := args[k]; exists {
+			kept[k] = v
+		}
+	}
+	if len(kept) == 0 {
+		return json.RawMessage("{}")
+	}
+	encoded, err := json.Marshal(kept)
+	if err != nil || len(encoded) >= len(raw) {
+		return raw
+	}
+	return encoded
 }
 
 // ReadMetaExport reads rel for metadata/usage inspection. When last holds a prior fold of
-// the same growing inode and its bounded head/tail anchors still match, only the appended
+// the same inode and its bounded head/mid/tail anchors still match, either the cached fold
+// is reused directly (unchanged == true for unsettled same-size polls) or only the appended
 // suffix is read and parsed; otherwise it falls back to a full read.
-func ReadMetaExport(root *os.Root, rel string, info os.FileInfo, conversation string, last *MetaFold, verified *Parsed, now time.Time) (steps []AgyStep, next *MetaFold, completeRead bool, err error) {
+func ReadMetaExport(root *os.Root, rel string, info os.FileInfo, conversation string, last *MetaFold, verified *Parsed, now time.Time) (steps []AgyStep, next *MetaFold, completeRead, unchanged bool, err error) {
 	if verified != nil && ExportReusable(info, now) && SameExport(info, verified.File()) {
-		return verified.Fold().Steps(), last, verified.Length() > 0 && int64(verified.Length()) == info.Size(), nil
+		return verified.Fold().Steps(), last, verified.Length() > 0 && int64(verified.Length()) == info.Size(), false, nil
 	}
-	if last != nil && last.length > 0 && os.SameFile(info, last.file) && info.Size() > int64(last.length) &&
+	if last != nil && last.length > 0 && os.SameFile(info, last.file) && info.Size() >= int64(last.length) &&
 		!info.ModTime().Before(last.file.ModTime()) && now.Sub(last.verifiedAt) < MetaAppendVerifyInterval {
-		if incSteps, incNext, incComplete, ok := readMetaAppend(root, rel, info, last); ok {
-			return incSteps, incNext, incComplete, nil
+		// When file size has not grown past last.file.Size(), require exact SameExport
+		// (inode + size + mtime + ctime) so same-size in-place rewrites immediately fall
+		// back to a full read even within the same second or with a restored mtime.
+		if info.Size() > last.file.Size() || SameExport(info, last.file) {
+			if incSteps, incNext, incComplete, incUnchanged, ok := readMetaAppend(root, rel, info, last); ok {
+				return incSteps, incNext, incComplete, incUnchanged, nil
+			}
 		}
 	}
 	raw, err := root.ReadFile(rel)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, false, err
 	}
 	end := bytes.LastIndexByte(raw, '\n') + 1
 	completeRead = end > 0 && end == len(raw) && int64(end) == info.Size()
 	if verified != nil && verified.Length() == end && sha256.Sum256(raw[:end]) == verified.DigestSum() {
-		return verified.Fold().Steps(), last, completeRead, nil
+		return verified.Fold().Steps(), last, completeRead, false, nil
 	}
 	f := AgyFold{conversation: conversation}
 	f.addWithMode(raw[:end], true)
+	midOffset := computeMidOffset(int64(end))
+	var midSum [32]byte
+	if midOffset >= 0 {
+		midSum = sha256.Sum256(raw[midOffset : midOffset+int64(AppendAnchor)])
+	}
 	next = &metaFold{
 		file:       info,
 		length:     end,
 		head:       sha256.Sum256(raw[:min(end, AppendAnchor)]),
 		tail:       sha256.Sum256(raw[max(0, end-AppendAnchor):end]),
+		mid:        midSum,
+		midOffset:  midOffset,
 		fold:       f,
 		verifiedAt: now,
-		weight:     estimateMetaFoldWeight(info, len(f.steps)),
+		weight:     metaFoldWeight(f.steps),
 	}
-	return f.steps, next, completeRead, nil
+	return f.steps, next, completeRead, false, nil
 }
 
-func readMetaAppend(root *os.Root, rel string, info os.FileInfo, last *metaFold) ([]AgyStep, *metaFold, bool, bool) {
+func readMetaAppend(root *os.Root, rel string, info os.FileInfo, last *metaFold) ([]AgyStep, *metaFold, bool, bool, bool) {
 	f, err := root.Open(rel)
 	if err != nil {
-		return nil, nil, false, false
+		return nil, nil, false, false, false
 	}
 	defer f.Close()
 	before, err := f.Stat()
 	if err != nil || !before.Mode().IsRegular() || !SameExport(info, before) {
-		return nil, nil, false, false
+		return nil, nil, false, false, false
 	}
 	anchor := min(last.length, AppendAnchor)
 	head, err := agytext.ReadAt(f, 0, int64(anchor))
 	if err != nil || sha256.Sum256(head) != last.head {
-		return nil, nil, false, false
+		return nil, nil, false, false, false
+	}
+	if last.midOffset >= 0 {
+		mid, err := agytext.ReadAt(f, last.midOffset, last.midOffset+int64(AppendAnchor))
+		if err != nil || len(mid) != AppendAnchor || sha256.Sum256(mid) != last.mid {
+			return nil, nil, false, false, false
+		}
 	}
 	raw, err := agytext.ReadAt(f, int64(last.length-anchor), info.Size())
 	if err != nil || len(raw) < anchor || sha256.Sum256(raw[:anchor]) != last.tail {
-		return nil, nil, false, false
-	}
-	after, err := f.Stat()
-	if err != nil || !SameExport(info, after) {
-		return nil, nil, false, false
+		return nil, nil, false, false, false
 	}
 	appended := raw[anchor:]
 	addEnd := bytes.LastIndexByte(appended, '\n') + 1
+	nextLength := last.length + addEnd
+	nextMid := last.mid
+	nextMidOffset := last.midOffset
+	if nextMidOffset < 0 && nextLength > 2*AppendAnchor {
+		mo := computeMidOffset(int64(nextLength))
+		mid, err := agytext.ReadAt(f, mo, mo+int64(AppendAnchor))
+		if err != nil || len(mid) != AppendAnchor {
+			return nil, nil, false, false, false
+		}
+		nextMid = sha256.Sum256(mid)
+		nextMidOffset = mo
+	}
+	after, err := f.Stat()
+	if err != nil || !SameExport(info, after) {
+		return nil, nil, false, false, false
+	}
+	if addEnd == 0 && SameExport(info, last.file) {
+		completeRead := last.length > 0 && int64(last.length) == info.Size()
+		return last.fold.steps, last, completeRead, true, true
+	}
 	next := &metaFold{
 		file:       info,
-		length:     last.length + addEnd,
+		length:     nextLength,
 		head:       last.head,
 		tail:       last.tail,
+		mid:        nextMid,
+		midOffset:  nextMidOffset,
 		fold:       last.fold,
 		verifiedAt: last.verifiedAt,
+		weight:     last.weight,
 	}
 	if addEnd > 0 {
 		next.fold.SetSteps(slices.Clone(last.fold.Steps()))
@@ -233,10 +465,10 @@ func readMetaAppend(root *os.Root, rel string, info os.FileInfo, last *metaFold)
 		if last.length < AppendAnchor {
 			next.head = sha256.Sum256(raw[:min(lastLine, AppendAnchor)])
 		}
+		next.weight = metaFoldWeight(next.fold.steps)
 	}
-	next.weight = estimateMetaFoldWeight(info, len(next.fold.steps))
 	completeRead := next.length > 0 && int64(next.length) == info.Size()
-	return next.fold.steps, next, completeRead, true
+	return next.fold.steps, next, completeRead, false, true
 }
 
 // FullInputState caches the restored full content of a single truncated USER_INPUT step
@@ -247,6 +479,8 @@ type fullInputState struct {
 	file          os.FileInfo
 	scannedEnd    int64
 	head, tail    [32]byte
+	mid           [32]byte
+	midOffset     int64 // -1 when head+tail already cover scannedEnd
 	verifiedAt    time.Time
 	unverified    bool
 	targetSeq     int
@@ -257,6 +491,22 @@ type fullInputState struct {
 	targetMsgID   string
 	restored      bool
 	content       string
+}
+
+// Unchanged reports whether transcript_full.jsonl matches this cached state without
+// requiring a rescan (including anchor-verified unsettled same-size polls). An unverified
+// append returns false once ExportReusable becomes true so settled re-verification still runs.
+func (s *fullInputState) Unchanged(root *os.Root, fullInfo os.FileInfo, now time.Time) bool {
+	if s == nil {
+		return fullInfo == nil
+	}
+	if fullInfo == nil || !SameExport(fullInfo, s.file) {
+		return false
+	}
+	if ExportReusable(fullInfo, now) {
+		return !s.unverified
+	}
+	return s.scannedEnd > 0 && now.Sub(s.verifiedAt) < MetaAppendVerifyInterval && verifyFullInputAnchors(root, fullInfo, s)
 }
 
 func (s *fullInputState) matchesTarget(step *AgyStep) bool {
@@ -298,6 +548,7 @@ func RestoreTurnInputFromFull(root *os.Root, fullInfo os.FileInfo, conversation 
 			scannedEnd:    int64(verifiedFull.Length()),
 			head:          verifiedFull.head,
 			tail:          verifiedFull.tail,
+			midOffset:     -1,
 			verifiedAt:    now,
 			unverified:    false,
 			targetSeq:     target.Seq(),
@@ -318,18 +569,79 @@ func RestoreTurnInputFromFull(root *os.Root, fullInfo os.FileInfo, conversation 
 			}
 			return cached, cached.restored
 		}
-		if cached.scannedEnd > 0 && os.SameFile(fullInfo, cached.file) && fullInfo.Size() > cached.scannedEnd &&
+		if cached.scannedEnd > 0 && os.SameFile(fullInfo, cached.file) && fullInfo.Size() >= cached.scannedEnd &&
 			!fullInfo.ModTime().Before(cached.file.ModTime()) && now.Sub(cached.verifiedAt) < MetaAppendVerifyInterval {
-			if next, ok := extendFullInputState(root, fullInfo, cached); ok {
-				if next.restored {
-					applyRestoredContent(target, next.content)
+			if fullInfo.Size() > cached.file.Size() {
+				if next, ok := extendFullInputState(root, fullInfo, cached); ok {
+					if next.restored {
+						applyRestoredContent(target, next.content)
+					}
+					return next, next.restored
 				}
-				return next, next.restored
+			} else if SameExport(fullInfo, cached.file) && !ExportReusable(fullInfo, now) {
+				if verifyFullInputAnchors(root, fullInfo, cached) {
+					if cached.restored {
+						applyRestoredContent(target, cached.content)
+					}
+					return cached, cached.restored
+				}
 			}
 		}
 	}
 
 	return scanFullInputFromDisk(root, fullInfo, conversation, target, origPreview, now)
+}
+
+// PrepareTurnSteps restores a truncated final USER_INPUT step from transcript_full.jsonl
+// when rel is not already the full export so SummarizeTurn inspects the real prompt text.
+func PrepareTurnSteps(root *os.Root, rel, conversation string, steps []AgyStep, verifiedFull *Parsed, prevFull *FullInputState, now time.Time) (turnSteps []AgyStep, needsFull bool, fullInfo os.FileInfo, fullState *FullInputState) {
+	if rel == FullTranscriptPath {
+		return steps, false, nil, nil
+	}
+	i := TruncatedTurnInput(steps)
+	if i < 0 {
+		return steps, false, nil, nil
+	}
+	turnSteps = slices.Clone(steps)
+	turnSteps[i].SetTruncatedFields([]string{"content"})
+	fullInfo, _ = root.Lstat(FullTranscriptPath)
+	fullState, restored := RestoreTurnInputFromFull(root, fullInfo, conversation, &turnSteps[i], verifiedFull, prevFull, now)
+	if fullInfo != nil && fullState == nil {
+		fullInfo = nil // Retry a failed read even if the file is unchanged.
+	}
+	if !restored {
+		turnSteps[i].SetContent("") // Never verify a digest of the preview.
+	}
+	return turnSteps, true, fullInfo, fullState
+}
+
+func verifyFullInputAnchors(root *os.Root, fullInfo os.FileInfo, cached *fullInputState) bool {
+	f, err := root.Open(FullTranscriptPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	before, err := f.Stat()
+	if err != nil || !before.Mode().IsRegular() || !SameExport(fullInfo, before) {
+		return false
+	}
+	anchor := min(cached.scannedEnd, int64(AppendAnchor))
+	head, err := agytext.ReadAt(f, 0, anchor)
+	if err != nil || sha256.Sum256(head) != cached.head {
+		return false
+	}
+	if cached.midOffset >= 0 {
+		mid, err := agytext.ReadAt(f, cached.midOffset, cached.midOffset+int64(AppendAnchor))
+		if err != nil || len(mid) != AppendAnchor || sha256.Sum256(mid) != cached.mid {
+			return false
+		}
+	}
+	tail, err := agytext.ReadAt(f, cached.scannedEnd-anchor, cached.scannedEnd)
+	if err != nil || int64(len(tail)) != anchor || sha256.Sum256(tail) != cached.tail {
+		return false
+	}
+	after, err := f.Stat()
+	return err == nil && SameExport(fullInfo, after)
 }
 
 func extendFullInputState(root *os.Root, fullInfo os.FileInfo, cached *fullInputState) (*fullInputState, bool) {
@@ -347,16 +659,34 @@ func extendFullInputState(root *os.Root, fullInfo os.FileInfo, cached *fullInput
 	if err != nil || sha256.Sum256(head) != cached.head {
 		return nil, false
 	}
+	if cached.midOffset >= 0 {
+		mid, err := agytext.ReadAt(f, cached.midOffset, cached.midOffset+int64(AppendAnchor))
+		if err != nil || len(mid) != AppendAnchor || sha256.Sum256(mid) != cached.mid {
+			return nil, false
+		}
+	}
 	raw, err := agytext.ReadAt(f, cached.scannedEnd-anchor, fullInfo.Size())
 	if err != nil || int64(len(raw)) < anchor || sha256.Sum256(raw[:anchor]) != cached.tail {
 		return nil, false
+	}
+	appended := raw[anchor:]
+	addEnd := bytes.LastIndexByte(appended, '\n') + 1
+	nextScannedEnd := cached.scannedEnd + int64(addEnd)
+	nextMid := cached.mid
+	nextMidOffset := cached.midOffset
+	if nextMidOffset < 0 && nextScannedEnd > int64(2*AppendAnchor) {
+		mo := computeMidOffset(nextScannedEnd)
+		mid, err := agytext.ReadAt(f, mo, mo+int64(AppendAnchor))
+		if err != nil || len(mid) != AppendAnchor {
+			return nil, false
+		}
+		nextMid = sha256.Sum256(mid)
+		nextMidOffset = mo
 	}
 	after, err := f.Stat()
 	if err != nil || !SameExport(fullInfo, after) {
 		return nil, false
 	}
-	appended := raw[anchor:]
-	addEnd := bytes.LastIndexByte(appended, '\n') + 1
 	targetIdx := cached.targetSeq - 1
 	for line := range bytes.SplitSeq(appended[:addEnd], []byte{'\n'}) {
 		line = bytes.TrimSpace(line)
@@ -371,7 +701,9 @@ func extendFullInputState(root *os.Root, fullInfo os.FileInfo, cached *fullInput
 	}
 	next := *cached
 	next.file = fullInfo
-	next.scannedEnd = cached.scannedEnd + int64(addEnd)
+	next.scannedEnd = nextScannedEnd
+	next.mid = nextMid
+	next.midOffset = nextMidOffset
 	next.unverified = true
 	if addEnd > 0 {
 		lastLine := int(anchor) + addEnd
@@ -465,7 +797,8 @@ func scanFullInputFromDisk(root *os.Root, fullInfo os.FileInfo, conversation str
 	one := []AgyStep{*target}
 	one[0].SetTruncatedFields(slices.Clone(target.TruncatedFields()))
 	restored := false
-	var headSum, tailSum [32]byte
+	var headSum, tailSum, midSum [32]byte
+	midOffset := int64(-1)
 	if needFullFold {
 		raw, err := agytext.ReadAt(f, 0, fullInfo.Size())
 		if err != nil {
@@ -479,6 +812,9 @@ func scanFullInputFromDisk(root *os.Root, fullInfo os.FileInfo, conversation str
 		completeEnd = int64(end)
 		headSum = sha256.Sum256(raw[:min(end, AppendAnchor)])
 		tailSum = sha256.Sum256(raw[max(0, end-AppendAnchor):end])
+		if midOffset = computeMidOffset(completeEnd); midOffset >= 0 {
+			midSum = sha256.Sum256(raw[midOffset : midOffset+int64(AppendAnchor)])
+		}
 		fullSteps := ParseStepsMeta(raw[:end], conversation)
 		restored = RestoreFullText(one, fullSteps, nil)
 	} else {
@@ -487,6 +823,16 @@ func scanFullInputFromDisk(root *os.Root, fullInfo os.FileInfo, conversation str
 			tailRing = tailRing[len(tailRing)-AppendAnchor:]
 		}
 		tailSum = sha256.Sum256(tailRing)
+		if mo := computeMidOffset(completeEnd); mo >= 0 {
+			if mid, err := agytext.ReadAt(f, mo, mo+int64(AppendAnchor)); err == nil && len(mid) == AppendAnchor {
+				afterMid, statErr := f.Stat()
+				if statErr != nil || !SameExport(fullInfo, afterMid) {
+					return nil, false
+				}
+				midOffset = mo
+				midSum = sha256.Sum256(mid)
+			}
+		}
 		if matched != nil {
 			restored = RestoreFullText(one, []AgyStep{*matched}, nil)
 		}
@@ -499,6 +845,8 @@ func scanFullInputFromDisk(root *os.Root, fullInfo os.FileInfo, conversation str
 		scannedEnd:    completeEnd,
 		head:          headSum,
 		tail:          tailSum,
+		mid:           midSum,
+		midOffset:     midOffset,
 		verifiedAt:    now,
 		unverified:    false,
 		targetSeq:     target.Seq(),

@@ -18,6 +18,50 @@ import (
 type Queue struct {
 	mu   sync.Mutex
 	tail map[string]chan struct{}
+	gen  [64]uint64
+}
+
+func keyStripe(id string) int {
+	var h uint32 = 2166136261
+	for i := range len(id) {
+		h ^= uint32(id[i])
+		h *= 16777619
+	}
+	return int(h & 63)
+}
+
+// Snapshot returns id's current write stripe generation and whether id currently
+// has an in-flight or queued slot. Callers can read outside the queue and commit
+// later with TryTakeIfUnchanged so background work never blocks writers.
+func (q *Queue) Snapshot(id string) (seq uint64, busy bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.gen[keyStripe(id)], q.tail[id] != nil
+}
+
+// TryTakeIfUnchanged acquires id's slot without waiting only if id is idle and
+// its write stripe generation still matches seq.
+func (q *Queue) TryTakeIfUnchanged(id string, seq uint64) (func(), bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	stripe := keyStripe(id)
+	if q.tail[id] != nil || q.gen[stripe] != seq {
+		return nil, false
+	}
+	if q.tail == nil {
+		q.tail = make(map[string]chan struct{})
+	}
+	q.gen[stripe]++
+	mine := make(chan struct{})
+	q.tail[id] = mine
+	return func() {
+		q.mu.Lock()
+		if q.tail[id] == mine {
+			delete(q.tail, id)
+		}
+		close(mine)
+		q.mu.Unlock()
+	}, true
 }
 
 // Tail returns the channel that closes when the last slot for id finishes, or nil
@@ -97,6 +141,7 @@ func (q *Queue) reserve(id string, wait bool) (func(), chan struct{}) {
 	if q.tail == nil {
 		q.tail = make(map[string]chan struct{})
 	}
+	q.gen[keyStripe(id)]++
 	mine := make(chan struct{})
 	q.tail[id] = mine
 	return func() {
