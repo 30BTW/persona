@@ -22,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -461,19 +463,14 @@ func (e *Engine) fileCandidates(src distillSource, points []distillPoint, mark t
 			break
 		}
 		p, ok := cleanTopicPoint(TopicPoint{Path: raw.Path, Kind: raw.Kind, Text: raw.Text, Why: raw.Why, When: raw.When})
-		name := clipRunes(raw.Topic, topicPathRunes)
-		if !ok || name == "" {
+		t, cleanName := resolveDistillTopic(raw.Topic, topics)
+		if !ok || (t == nil && cleanName == "") {
 			continue
 		}
-		t := s.findTopic(name, topics)
 		if t == nil {
 			if opened >= distillMaxNewTopics || len(topics) >= maxTopics {
 				dropped++
 				continue
-			}
-			cleanName := shownName(name)
-			if cleanName == "" {
-				cleanName = name
 			}
 			slug := s.newTopicSlug(cleanName)
 			if slug == "" {
@@ -529,4 +526,343 @@ func (s *Store) sourceExists(src distillSource) bool {
 		return ok
 	}
 	return false
+}
+
+// resolveDistillTopic normalizes a model-written candidate topic name and resolves it against existing topics.
+// When an existing topic matches, it returns that topic (preferring a clean exact match, then the highest-point
+// main topic whose normalized name matches). Otherwise it returns (nil, cleanName) for creating a new topic.
+func resolveDistillTopic(raw string, topics []*Topic) (*Topic, string) {
+	collapsed := strings.Join(strings.Fields(raw), " ")
+	if collapsed == "" {
+		return nil, ""
+	}
+	normalized := normalizeDistillTopicName(collapsed)
+	if normalized == "" || normName(normalized) == "" {
+		return nil, ""
+	}
+
+	// 1. Exact match on the normalized topic name (name, slug, or alias).
+	if t := findDistillTopicExact(normalized, topics); t != nil {
+		return t, t.Name
+	}
+
+	// 2. Match after stripping trailing bracket groups (for example "知识库（KB）：简介" -> "知识库（KB）" -> "知识库").
+	for _, base := range bracketStripBases(normalized) {
+		if utf8.RuneCountInString(normName(base)) < 2 {
+			break
+		}
+		if t := findDistillTopicExact(base, topics); t != nil {
+			return t, t.Name
+		}
+	}
+
+	// 3. Compact ASCII colon prefix that directly matches an existing topic (for example "Redis:cache" when
+	// "Redis" already exists), while still skipping "::", "://", times, and version/port tags.
+	if prefix, ok := compactColonExistingPrefix(collapsed); ok {
+		if t := findDistillTopicExact(prefix, topics); t != nil {
+			return t, t.Name
+		}
+	}
+
+	// 4. Exact match on the clipped raw input when no clean main topic matched (preserves manually named topics).
+	if clipped := clipRunes(collapsed, topicPathRunes); clipped != normalized {
+		if t := findDistillTopicExact(clipped, topics); t != nil {
+			return t, t.Name
+		}
+	}
+
+	// 5. Fallback to an existing topic whose stored name normalizes to the same base (for example legacy
+	// colon-suffixed topics on disk), preferring the highest-point main topic so new points converge.
+	if t := findDistillTopicByNormalizedName(normalized, topics); t != nil {
+		return t, t.Name
+	}
+
+	return nil, normalized
+}
+
+// normalizeDistillTopicName turns a candidate topic name into a canonical short topic name:
+// it collapses whitespace, strips a trailing colon explanation/subtitle ("Name：desc", "Name: subtitle",
+// "Name:说明") when the prefix before the colon is a valid short topic name, strips alias-list bracket groups
+// ("Name（a、b）", "Name (a, b)"), and clips to topicPathRunes.
+// Legitimate titles without an explanatory suffix, pure times ("10:30"), versions/ports ("node:24", "v1:2",
+// "localhost:8080"), URLs ("https://..."), double-colon identifiers ("std::vector"), and empty/colon-only
+// inputs are preserved or left unsplit.
+func normalizeDistillTopicName(raw string) string {
+	s := strings.Join(strings.Fields(raw), " ")
+	if s == "" {
+		return ""
+	}
+	if prefix, ok := stripDistillTopicColon(s); ok {
+		s = prefix
+	}
+	s = stripDistillAliasBrackets(s)
+	return clipRunes(s, topicPathRunes)
+}
+
+// stripDistillTopicColon strips a full-width "：" or explanatory half-width ":" suffix when the part before the
+// colon is a valid short topic name. It scans left-to-right so non-separator colons (such as "10:30" in
+// "10:30 会议：架构评审") are skipped rather than splitting too early.
+func stripDistillTopicColon(s string) (string, bool) {
+	for i, r := range s {
+		if r != '：' && r != ':' {
+			continue
+		}
+		colonLen := utf8.RuneLen(r)
+		before := strings.TrimSpace(s[:i])
+		afterRaw := s[i+colonLen:]
+		after := strings.TrimSpace(afterRaw)
+		if !isDistillTopicColonSeparator(s, i, r, before, afterRaw, after) {
+			continue
+		}
+		if validDistillTopicPrefix(before) {
+			return before, true
+		}
+	}
+	return s, false
+}
+
+func isDistillTopicColonSeparator(s string, i int, r rune, before, afterRaw, after string) bool {
+	if before == "" {
+		return false
+	}
+	if r == '：' {
+		return true
+	}
+	if (i > 0 && s[i-1] == ':') || strings.HasPrefix(afterRaw, ":") || strings.HasPrefix(afterRaw, "//") {
+		return false
+	}
+	if after == "" {
+		return true
+	}
+	prevRune, _ := utf8.DecodeLastRuneInString(s[:i])
+	nextRune, _ := utf8.DecodeRuneInString(afterRaw)
+	if unicode.IsDigit(prevRune) && unicode.IsDigit(nextRune) {
+		return false
+	}
+	if unicode.IsSpace(nextRune) || isCJKTopicRune(nextRune) || isCJKTopicRune(prevRune) || prevRune == '）' {
+		return true
+	}
+	return false
+}
+
+// compactColonExistingPrefix returns the prefix of a compact ASCII "prefix:suffix" form (no space, no CJK) so
+// resolveDistillTopic can fold it into an existing topic without altering standalone technical tags when no
+// such topic exists.
+func compactColonExistingPrefix(s string) (string, bool) {
+	for i, r := range s {
+		if r != ':' {
+			continue
+		}
+		afterRaw := s[i+1:]
+		if (i > 0 && s[i-1] == ':') || strings.HasPrefix(afterRaw, ":") || strings.HasPrefix(afterRaw, "//") {
+			continue
+		}
+		before := strings.TrimSpace(s[:i])
+		after := strings.TrimSpace(afterRaw)
+		if before == "" || after == "" || isPureNumberOrVersion(after) {
+			continue
+		}
+		prevRune, _ := utf8.DecodeLastRuneInString(s[:i])
+		nextRune, _ := utf8.DecodeRuneInString(afterRaw)
+		if unicode.IsDigit(prevRune) && unicode.IsDigit(nextRune) {
+			continue
+		}
+		if validDistillTopicPrefix(before) {
+			return stripDistillAliasBrackets(before), true
+		}
+	}
+	return "", false
+}
+
+// validDistillTopicPrefix reports whether the text before a colon can stand alone as a topic name.
+// It rejects empty text, single-rune labels ("Q：", "注："), pure numbers/versions ("2026：", "v2.0："),
+// and prefixes longer than topicPathRunes.
+func validDistillTopicPrefix(before string) bool {
+	base := stripDistillAliasBrackets(before)
+	if base == "" {
+		return false
+	}
+	core := stripAllTrailingBrackets(base)
+	if core == "" {
+		return false
+	}
+	if utf8.RuneCountInString(core) < 2 || utf8.RuneCountInString(core) > topicPathRunes {
+		return false
+	}
+	if !hasLetterOrCJK(core) || isPureNumberOrVersion(core) {
+		return false
+	}
+	return normName(core) != ""
+}
+
+// stripDistillAliasBrackets drops trailing bracket groups that list aliases (contain "、" or ",", or appear as
+// stacked groups), mirroring shownName without re-splitting on colons.
+func stripDistillAliasBrackets(s string) string {
+	s = strings.TrimSpace(s)
+	for {
+		loc := trailingGroupRe.FindStringIndex(s)
+		if loc == nil {
+			return s
+		}
+		group, rest := s[loc[0]:], strings.TrimSpace(s[:loc[0]])
+		isAliasList := strings.Contains(group, "、") || strings.Contains(group, ",")
+		if rest == "" || tooGenericAlias(normName(rest)) || (!isAliasList && !trailingGroupRe.MatchString(rest)) {
+			return s
+		}
+		s = rest
+	}
+}
+
+func bracketStripBases(s string) []string {
+	var out []string
+	cur := strings.TrimSpace(s)
+	for {
+		next := strings.TrimSpace(trailingGroupRe.ReplaceAllString(cur, ""))
+		if next == cur || next == "" {
+			return out
+		}
+		cur = next
+		out = append(out, cur)
+	}
+}
+
+func stripAllTrailingBrackets(s string) string {
+	s = strings.TrimSpace(s)
+	for {
+		next := strings.TrimSpace(trailingGroupRe.ReplaceAllString(s, ""))
+		if next == s {
+			return s
+		}
+		s = next
+	}
+}
+
+func isCJKTopicRune(r rune) bool {
+	return unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r)
+}
+
+func hasLetterOrCJK(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPureNumberOrVersion reports whether s is purely numeric or a version token such as "2026", "1.2.3",
+// "v2", "v2.0", "v1.2-rc1", or "24.22.3".
+func isPureNumberOrVersion(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	if s[0] == 'v' || s[0] == 'V' {
+		s = s[1:]
+		if s == "" {
+			return false
+		}
+	}
+	if s[0] < '0' || s[0] > '9' {
+		return false
+	}
+	lower := strings.ToLower(s)
+	for _, tag := range []string{"-alpha", ".alpha", "alpha", "-beta", ".beta", "beta", "-rc", ".rc", "rc"} {
+		if idx := strings.Index(lower, tag); idx > 0 {
+			rest := lower[idx+len(tag):]
+			if allASCIIVersionDigits(rest, true) {
+				lower = lower[:idx]
+				break
+			}
+		}
+	}
+	return allASCIIVersionDigits(lower, false)
+}
+
+func allASCIIVersionDigits(s string, allowEmpty bool) bool {
+	if s == "" {
+		return allowEmpty
+	}
+	hasDigit := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c == '.' || c == '_' || c == '-':
+		default:
+			return false
+		}
+	}
+	return hasDigit
+}
+
+func findDistillTopicExact(name string, topics []*Topic) *Topic {
+	key := normName(name)
+	if key == "" {
+		return nil
+	}
+	var byName, byAlias *Topic
+	for _, t := range topics {
+		if normName(t.Name) == key || normName(t.Slug) == key {
+			byName = preferDistillTopic(byName, t)
+			continue
+		}
+		for _, a := range t.Aliases {
+			if normName(a) == key {
+				byAlias = preferDistillTopic(byAlias, t)
+				break
+			}
+		}
+	}
+	if byName != nil {
+		return byName
+	}
+	return byAlias
+}
+
+func findDistillTopicByNormalizedName(normalized string, topics []*Topic) *Topic {
+	want := normName(normalized)
+	if utf8.RuneCountInString(want) < 2 {
+		return nil
+	}
+	var best *Topic
+	for _, t := range topics {
+		base := normalizeDistillTopicName(t.Name)
+		if base == "" || normName(base) != want {
+			continue
+		}
+		best = preferDistillTopic(best, t)
+	}
+	return best
+}
+
+func preferDistillTopic(cur, cand *Topic) *Topic {
+	if cur == nil {
+		return cand
+	}
+	if cand.Points != cur.Points {
+		if cand.Points > cur.Points {
+			return cand
+		}
+		return cur
+	}
+	curHasColon := strings.ContainsAny(cur.Name, ":：")
+	candHasColon := strings.ContainsAny(cand.Name, ":：")
+	if curHasColon != candHasColon {
+		if !candHasColon {
+			return cand
+		}
+		return cur
+	}
+	if !cand.Updated.Equal(cur.Updated) {
+		if cand.Updated.After(cur.Updated) {
+			return cand
+		}
+		return cur
+	}
+	if cand.Slug < cur.Slug {
+		return cand
+	}
+	return cur
 }

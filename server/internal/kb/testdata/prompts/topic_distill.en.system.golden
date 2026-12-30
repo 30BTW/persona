@@ -4,8 +4,8 @@ or a chat's compressed context, plus existing topics. Extract reusable knowledge
   practice (conventions and procedures: commands, entry points, files), pitfall (symptom and prevention; why gives cause), fact (stable configuration, limits, measured numbers, conclusions), question (discussed but unresolved).
 - Exclude progress and status: “working on”, “completed”, “waiting”, revision numbers or “merged”. Extract reusable conclusions only.
   Exclude one-off timings, temporary files, one-off investigation steps, other people's private matters, contact details, accounts and secrets.
-- topic is a top-level system/product/domain noun phrase, grouped by knowledge domain rather than project. Reuse an appropriate existing topic name exactly.
-  Create a new name only when none fits; it must cover the same kind of knowledge rather than one feature.
+- topic is a short top-level system/product/domain noun phrase, grouped by knowledge domain rather than project. Write only the bare topic name—never include a colon or the description/subtitle after it. Reuse an appropriate existing topic name exactly;
+  create a new name only when none fits, covering the same kind of knowledge rather than one feature.
 - path: 0–2 levels of subtopic noun phrases (for example ["Workspace memory", "Navigation commands"]); use the same name consistently.
 - text: one self-contained point of at most 60 characters, with concrete names, paths, commands and values. why: optional, at most 60 characters.
 - when: the last date this knowledge was confirmed in the input (YYYY-MM-DD), or empty if unknown. Read a date without a year (for example 12-04) as the latest such day not after Today in the input; when is never after Today.
