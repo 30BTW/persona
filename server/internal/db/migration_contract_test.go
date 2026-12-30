@@ -184,6 +184,10 @@ func TestCheckMigrationSourcesGapRules(t *testing.T) {
 		{"delete on existing table", "DELETE FROM items WHERE a = 'x';", []string{"data_delete"}},
 		{"update of existing column", "UPDATE items SET b = 'y' WHERE a = 'x';", []string{"data_update"}},
 		{"update of column added in the same file", "ALTER TABLE items ADD COLUMN registered_at timestamptz; UPDATE items SET registered_at = now();", nil},
+		{"alter table after update on existing table", "ALTER TABLE items ADD COLUMN registered_at timestamptz; UPDATE items SET registered_at = now(); ALTER TABLE items ADD COLUMN label text NOT NULL DEFAULT '';", []string{"dml_before_alter_table"}},
+		{"alter table after insert on existing table", "INSERT INTO items (id, a) VALUES ('seed', 'x') ON CONFLICT (id) DO NOTHING; ALTER TABLE items ADD COLUMN extra text;", []string{"dml_before_alter_table"}},
+		{"alter table after delete on existing table", "DELETE FROM items WHERE a = 'x'; ALTER TABLE items ADD COLUMN extra text;", []string{"data_delete", "dml_before_alter_table"}},
+		{"alter another table after update on existing table", "ALTER TABLE items ADD COLUMN registered_at timestamptz; UPDATE items SET registered_at = now(); ALTER TABLE other ADD COLUMN extra text;", nil},
 		{"gap rules inside a DO block", "DO $$ BEGIN IF to_regclass('items') IS NOT NULL THEN DELETE FROM items; END IF; END $$;", []string{"data_delete"}},
 		{"new table is exempt", "", nil}, // checked below on its own
 	}

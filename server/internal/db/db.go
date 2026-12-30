@@ -710,13 +710,6 @@ func migrateSet(ctx context.Context, conn migrationConn, layout migrationLayout,
 				if part == "manager" && f.name == "20261216101009_assistant_search_incremental.sql" {
 					return upgradeSearchFingerprints(ctx, tx, string(sql))
 				}
-				if part == "manager" && f.name == "20261229063251_todo_transfer_id.sql" {
-					// The frozen migration alters the table again after its backfill.
-					// Fire the list sequence trigger at statement end in this transaction.
-					if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
-						return err
-					}
-				}
 				_, err := tx.Exec(ctx, string(sql))
 				return err
 			})
@@ -730,8 +723,11 @@ func migrateSet(ctx context.Context, conn migrationConn, layout migrationLayout,
 }
 
 // applyMigration records a migration in the same transaction as its changes and assertions.
+// SET CONSTRAINTS ALL IMMEDIATE fires any deferred constraint triggers (such as todo_list_seq_*
+// installed on existing tables at startup) at statement end so a later ALTER TABLE in the same
+// migration cannot fail with SQLSTATE 55006 (pending trigger events).
 func applyMigration(ctx context.Context, tx pgx.Tx, relation, part string, f migrationFile, change func() error) error {
-	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'; SET LOCAL lock_timeout = '0'; SET LOCAL idle_in_transaction_session_timeout = '0'`); err != nil {
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'; SET LOCAL lock_timeout = '0'; SET LOCAL idle_in_transaction_session_timeout = '0'; SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
 		return err
 	}
 	if err := change(); err != nil {

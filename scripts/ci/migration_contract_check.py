@@ -23,6 +23,8 @@ cover forms the rules above do not see), on tables N-1 already has (a table a ga
 - No CREATE OR REPLACE FUNCTION/PROCEDURE or DROP FUNCTION/TRIGGER of one an earlier migration created (one no earlier
   migration created is new to N-1, like a new table)
 - No DELETE FROM, and no UPDATE of a column the same migration did not add (data backfills)
+- No ALTER TABLE on an existing table after INSERT, UPDATE, or DELETE on that same table in the same migration
+  (deferred constraint triggers queued by DML make a subsequent ALTER TABLE fail with PostgreSQL SQLSTATE 55006)
 
 Five historical migrations that predate this guard are frozen in HISTORICAL_ALLOWLIST and never grow.
 Combined with scripts/ci/migration_freeze.py (or --base here), existing migrations cannot be edited or
@@ -126,6 +128,7 @@ RE_DROP_TRIGGER = re.compile(
     + r"(?:\s+(?:cascade|restrict))?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+RE_INSERT_INTO = re.compile(r"^\s*insert\s+into\s+(?:only\s+)?" + TABLE_NAME, re.IGNORECASE)
 RE_DELETE_FROM = re.compile(r"^\s*delete\s+from\s+(?:only\s+)?" + TABLE_NAME, re.IGNORECASE)
 RE_UPDATE = re.compile(r"^\s*update\s+(?:only\s+)?" + TABLE_NAME + r"\s+set\s+(.*)$", re.IGNORECASE | re.DOTALL)
 RE_UPDATE_CLAUSE_END = re.compile(r"\b(?:where|from|returning)\b", re.IGNORECASE)
@@ -467,6 +470,7 @@ class _ContractChecker:
         temp_tables = set()
         required_changes = {}  # (table, col) -> rule to check against the final column definition
         added_cols = set()  # (table_name, col) added by ADD COLUMN in this file: an UPDATE may set them
+        dml_tables = set()  # table names modified by INSERT/UPDATE/DELETE earlier in this file
 
         def add(rule, detail):
             findings.append((part, name, rule, detail))
@@ -620,14 +624,21 @@ class _ContractChecker:
                 add("create_unique_index",
                     "CREATE UNIQUE INDEX on {0} can reject N-1 writes".format(_bare(unique_index.group(1))))
                 return
+            insert = RE_INSERT_INTO.match(code)
+            if insert:
+                dml_tables.add(_bare(insert.group(1)))
+                return
             delete = RE_DELETE_FROM.match(code)
             if delete:
-                if old_table(_bare(delete.group(1))):
-                    add("data_delete", "DELETE FROM {0} removes rows N-1 reads".format(_bare(delete.group(1))))
+                del_table = _bare(delete.group(1))
+                dml_tables.add(del_table)
+                if old_table(del_table):
+                    add("data_delete", "DELETE FROM {0} removes rows N-1 reads".format(del_table))
                 return
             update = RE_UPDATE.match(code)
             if update:
                 upd_table = _bare(update.group(1))
+                dml_tables.add(upd_table)
                 clause = update.group(2)
                 end = RE_UPDATE_CLAUSE_END.search(blank_quotes(clause))
                 if end:
@@ -665,6 +676,13 @@ class _ContractChecker:
             if not alter:
                 return
             tname = _bare(alter.group(1))
+            if tname in dml_tables and old_table(tname):
+                add(
+                    "dml_before_alter_table",
+                    "ALTER TABLE {0} after INSERT/UPDATE/DELETE on {0} in the same migration can fail with SQLSTATE 55006 when deferred triggers exist".format(
+                        tname
+                    ),
+                )
             table = self._table(tname)
             for action in split_top(alter.group(2)):
                 unquoted = blank_quotes(action)

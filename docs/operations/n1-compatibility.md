@@ -18,6 +18,7 @@ a migration is gap-checked when the base ref does not have it, whatever its vers
 | `replace_function`, `drop_function_or_trigger` | `CREATE OR REPLACE FUNCTION/PROCEDURE`, `DROP FUNCTION/TRIGGER` of one an earlier migration created |
 | `data_delete` | `DELETE FROM` such a table |
 | `data_update` | `UPDATE` of a column the same migration did not add |
+| `dml_before_alter_table` | `ALTER TABLE` on such a table after `INSERT`, `UPDATE` or `DELETE` on the same table in the same migration (queued deferred triggers cause PostgreSQL `SQLSTATE 55006`) |
 
 "Such a table" is one N-1 may already read. A table is exempt only in the file that creates it: a later migration that
 alters it is checked, because the creating migration may have shipped by then.

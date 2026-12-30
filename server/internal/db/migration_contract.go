@@ -100,6 +100,7 @@ var (
 	reDropRoutines    = lazyre.New(`(?is)^\s*drop\s+(?:function|procedure)\s+(?:if\s+exists\s+)?(.*?)(?:\s+(?:cascade|restrict))?\s*$`)
 	reRoutineRef      = lazyre.New(`(?s)^\s*` + sqlTableNamePat + `\s*(?:\(.*\))?\s*$`)
 	reDropTrigger     = lazyre.New(`(?is)^\s*drop\s+trigger\s+(?:if\s+exists\s+)?` + sqlIdentPat + `\s+on\s+(?:only\s+)?` + sqlTableNamePat + `(?:\s+(?:cascade|restrict))?\s*$`)
+	reInsertInto      = lazyre.New(`(?is)^\s*insert\s+into\s+(?:only\s+)?` + sqlTableNamePat)
 	reDeleteFrom      = lazyre.New(`(?is)^\s*delete\s+from\s+(?:only\s+)?` + sqlTableNamePat)
 	reUpdateStmt      = lazyre.New(`(?is)^\s*update\s+(?:only\s+)?` + sqlTableNamePat + `\s+set\s+(.*)$`)
 	reAssignColumn    = lazyre.New(`(?s)^\s*` + sqlIdentPat + `\s*=`)
@@ -231,6 +232,7 @@ func (c *sqlContractChecker) checkFile(part, name, sqlText string, gap bool) []M
 		})
 	}
 	addedCols := map[tableCol]bool{} // (table, col) added by ADD COLUMN in this file: an UPDATE may set them
+	dmlTables := map[string]bool{}   // table names modified by INSERT/UPDATE/DELETE earlier in this file
 	// oldTable: gap rules apply and N-1 may already read the table (it is not created by a gap-checked migration).
 	oldTable := func(table string) bool {
 		t := c.tables[table]
@@ -392,14 +394,21 @@ func (c *sqlContractChecker) checkFile(part, name, sqlText string, gap bool) []M
 				return
 			}
 		}
+		if m := reInsertInto.FindStringSubmatch(code); m != nil {
+			dmlTables[sqlBare(m[1])] = true
+			return
+		}
 		if m := reDeleteFrom.FindStringSubmatch(code); m != nil {
-			if oldTable(sqlBare(m[1])) {
-				add("data_delete", fmt.Sprintf("DELETE FROM %s removes rows N-1 reads", sqlBare(m[1])))
+			delTable := sqlBare(m[1])
+			dmlTables[delTable] = true
+			if oldTable(delTable) {
+				add("data_delete", fmt.Sprintf("DELETE FROM %s removes rows N-1 reads", delTable))
 			}
 			return
 		}
 		if m := reUpdateStmt.FindStringSubmatch(code); m != nil {
 			updTable := sqlBare(m[1])
+			dmlTables[updTable] = true
 			clause := m[2]
 			if end := sqlUpdateClauseEnd(clause); end >= 0 {
 				clause = clause[:end]
@@ -445,6 +454,10 @@ func (c *sqlContractChecker) checkFile(part, name, sqlText string, gap bool) []M
 			return
 		}
 		tname := sqlBare(alter[1])
+		if dmlTables[tname] && oldTable(tname) {
+			add("dml_before_alter_table",
+				fmt.Sprintf("ALTER TABLE %s after INSERT/UPDATE/DELETE on %s in the same migration can fail with SQLSTATE 55006 when deferred triggers exist", tname, tname))
+		}
 		table := c.table(tname)
 		for _, action := range sqlSplitTop(alter[2]) {
 			unquoted := sqlBlankQuotes(action)

@@ -319,3 +319,45 @@ func TestTodoTransferMigrationWithDeferredTrigger(t *testing.T) {
 		t.Fatalf("unexpected transfer checkpoint: %v, %v", matches, err)
 	}
 }
+
+func TestApplyMigrationFiresDeferredTriggersImmediately(t *testing.T) {
+	ctx, url := t.Context(), freshDatabase(t)
+	d, err := Open(ctx, url, ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.pool.Exec(ctx, `INSERT INTO todos (id,title,origin) VALUES ('deferred-alter','N-1','main')`); err != nil {
+		t.Fatal(err)
+	}
+	var beforeSeq int64
+	if err := d.pool.QueryRow(ctx, `SELECT seq FROM todo_list_seq WHERE singleton = 1`).Scan(&beforeSeq); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an arbitrary future migration that performs DML on a table with a
+	// DEFERRABLE INITIALLY DEFERRED constraint trigger before ALTER TABLE on that same table.
+	const synthName = "20990101000001_synth_deferred_trigger_alter.sql"
+	const synthSQL = `
+		ALTER TABLE todos ADD COLUMN synth_probe text NOT NULL DEFAULT '';
+		UPDATE todos SET synth_probe = 'ok' WHERE id = 'deferred-alter';
+		ALTER TABLE todos ADD COLUMN synth_probe_len int GENERATED ALWAYS AS (length(synth_probe)) STORED;
+	`
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		return applyMigration(ctx, tx, "schema_migrations", "manager", migrationFile{name: synthName, version: 20990101000001}, func() error {
+			_, err := tx.Exec(ctx, synthSQL)
+			return err
+		})
+	})
+	if err != nil {
+		t.Fatalf("applyMigration with deferred trigger before ALTER TABLE: %v", err)
+	}
+	var gotLen int
+	if err := d.pool.QueryRow(ctx, `SELECT synth_probe_len FROM todos WHERE id = 'deferred-alter'`).Scan(&gotLen); err != nil || gotLen != 2 {
+		t.Fatalf("synth_probe_len = %d, err = %v; want 2", gotLen, err)
+	}
+	var afterSeq int64
+	if err := d.pool.QueryRow(ctx, `SELECT seq FROM todo_list_seq WHERE singleton = 1`).Scan(&afterSeq); err != nil || afterSeq <= beforeSeq {
+		t.Fatalf("todo_list_seq did not advance: before=%d after=%d err=%v", beforeSeq, afterSeq, err)
+	}
+}

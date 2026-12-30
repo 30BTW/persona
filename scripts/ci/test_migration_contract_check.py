@@ -578,6 +578,33 @@ class GapRuleTests(unittest.TestCase):
             UPDATE items SET registered_at = now();
         """)))
 
+    def test_alter_table_after_dml_on_existing_table_blocked(self):
+        self.assertEqual(["dml_before_alter_table"], self._gap("""
+            ALTER TABLE items ADD COLUMN registered_at timestamptz;
+            UPDATE items SET registered_at = now();
+            ALTER TABLE items ADD COLUMN label text NOT NULL DEFAULT '';
+        """))
+        self.assertEqual(["dml_before_alter_table"], self._gap("""
+            INSERT INTO items (id, a) VALUES ('seed', 'x') ON CONFLICT (id) DO NOTHING;
+            ALTER TABLE items ADD COLUMN extra text;
+        """))
+        self.assertEqual(["data_delete", "dml_before_alter_table"], self._gap("""
+            DELETE FROM items WHERE a = 'x';
+            ALTER TABLE items ADD COLUMN extra text;
+        """))
+
+    def test_alter_table_after_dml_on_other_table_or_fresh_table_allowed(self):
+        self.assertEqual([], _rules((OLD, self.OLD_TABLE[1] + "\nCREATE TABLE others (id text PRIMARY KEY);"), (NEW, """
+            ALTER TABLE items ADD COLUMN registered_at timestamptz;
+            UPDATE items SET registered_at = now();
+            ALTER TABLE others ADD COLUMN extra text;
+        """)))
+        self.assertEqual([], _rules((NEW, """
+            CREATE TABLE fresh (id text PRIMARY KEY, a text);
+            INSERT INTO fresh (id, a) VALUES ('1', 'x');
+            ALTER TABLE fresh ADD COLUMN extra text NOT NULL DEFAULT '';
+        """)))
+
     def test_new_table_is_exempt(self):
         # A table this chain creates (in a gap-checked file) is new to N-1, so its constraints, triggers and rows are fine.
         self.assertEqual([], _rules((NEW, """
