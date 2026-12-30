@@ -212,9 +212,11 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
   // a report says the step its Agent is on; without one, the count is its Agent's checklist, which counts the items done
   // (docs/integrations/agent-goal.md "Plan"): each is worded for what it counts
   const checklistMeter = !!ownMeter && !taskMeter(todo);
-  const meter: TaskMeter | undefined = childSteps?.length
+  const hubSubtaskMeter = todo && steps ? taskSubtaskMeter(todo, []) : undefined;
+  const localSubtaskMeter: TaskMeter | undefined = childSteps?.length
     ? { source: "children", value: childSteps.filter((step) => step.state === "done").length, total: childSteps.length }
-    : ownMeter ?? (todo && steps ? taskSubtaskMeter(todo, []) : undefined);
+    : undefined;
+  const meter: TaskMeter | undefined = hubSubtaskMeter ?? localSubtaskMeter ?? ownMeter;
   const activeSubtask = sanitizeOneLine(childSteps?.find((step) => step.state === "working")?.title ??
     (meter?.source === "children" && todo?.view?.phase === "working" ? todo.view.line?.args?.step : undefined));
   const subtaskLine = activeSubtask && !ownMeter ? t("assistant-tasks.overview_active_step", { title: activeSubtask }) : undefined;
@@ -399,7 +401,13 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
       {waitInfo}
       {opens && todo && (
         <DisclosureBody open={open} lazy id={stepsId}>
-          <RowStepsBody todoId={todo.id} steps={steps} original={original} hasSession={taskChatAgents(todo).length > 0} />
+          <RowStepsBody
+            todoId={todo.id}
+            steps={steps}
+            original={original}
+            hasSession={taskChatAgents(todo).length > 0}
+            subtaskCount={hubSubtaskMeter ? { done: hubSubtaskMeter.value, total: hubSubtaskMeter.total } : undefined}
+          />
         </DisclosureBody>
       )}
     </div>

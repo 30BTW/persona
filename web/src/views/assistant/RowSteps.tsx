@@ -90,14 +90,14 @@ function RowOriginal({ text }: { text: string }) {
 /** The opened row's body, under its title's column: the steps, then the Agent's own words the folded row leaves out
  *  (Q4: until the hub sends a line in the owner's language, they are shown only here, marked as the original), then
  *  Open task as a quiet button. */
-export function RowStepsBody({ todoId, steps, original, hasSession = false }: { todoId: string; steps: RowSteps; original?: string; hasSession?: boolean }) {
+export function RowStepsBody({ todoId, steps, original, hasSession = false, subtaskCount }: { todoId: string; steps: RowSteps; original?: string; hasSession?: boolean; subtaskCount?: { done: number; total: number } }) {
   const planItems = steps.steps.length ? undefined : steps.planItems;
   // the checklist's own line for the step under way already says these words
   const shownOriginal = original && !planItems?.some((item) => item.status === "in_progress" && item.text === original) ? original : undefined;
   const heading = steps.steps.length > 0
     ? t("assistant-tasks.overview_steps_heading_subtasks", {
-      done: steps.steps.filter((step) => step.state === "done").length,
-      total: steps.steps.length,
+      done: subtaskCount?.done ?? steps.steps.filter((step) => step.state === "done").length,
+      total: subtaskCount?.total ?? steps.steps.length,
     })
     : planItems?.length
       ? t("assistant-tasks.overview_steps_heading_plan", {
