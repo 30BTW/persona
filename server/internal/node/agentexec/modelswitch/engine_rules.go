@@ -10,27 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // stretchGrace is how long after leaving a session its last activity still counts.
 const stretchGrace = 2 * time.Minute
-
-// IsSwitchEngine reports whether engine participates in cross-engine switching.
-func IsSwitchEngine(engine string) bool {
-	return agentexec.SupportsEngineSwitch(agentexec.Family(engine))
-}
-
-// AgentEngine is the engine a live agent runs; "" for any other kind.
-func AgentEngine(a host.Agent) string {
-	if engine := firstNonEmpty(a.Agent, "claude"); IsSwitchEngine(engine) {
-		return engine
-	}
-	return ""
-}
 
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
@@ -119,8 +104,8 @@ func EngineHistoryOf(ctx context.Context) ([]proto.EngineLeg, bool) {
 }
 
 // UnconfirmedStart wraps a start error whose message delivery is unknown.
-func UnconfirmedStart(err error, deliveredUnknown string) error {
-	b, _ := json.Marshal(map[string]string{"delivered": deliveredUnknown})
+func UnconfirmedStart(err error) error {
+	b, _ := json.Marshal(map[string]string{"delivered": "unknown"})
 	return &rpc.Error{Message: err.Error(), Data: b}
 }
 

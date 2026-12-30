@@ -1,16 +1,13 @@
 package modelswitch_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Regression tests for the four W9-B3 post-merge regressions (follow-up to
@@ -239,116 +236,5 @@ func TestResolveClaudeConfigDirLazySources(t *testing.T) {
 				t.Fatalf("probe called %d times, want %d", calls.probeN, tc.wantProbe)
 			}
 		})
-	}
-}
-
-// parkedHost is a PlanHost fake implementing only the parked-recovery reads the
-// ParkedNow/ParkedEngine paths touch. The embedded interface satisfies the rest.
-type parkedHost struct {
-	modelswitch.PlanHost
-
-	live           bool
-	resumable      bool
-	resumeLauncher string
-	resumeRecent   bool
-	cwd            string
-	agentCalls     int
-	codexCwdIDs    []string
-	agyRootFor     string
-	agyGone        bool
-	agyHeld        bool
-	sessionOK      bool
-	sessionCwd     string
-}
-
-func (h *parkedHost) RefreshHosts(context.Context) error { return nil }
-func (h *parkedHost) Agent(string) (host.Agent, bool) {
-	h.agentCalls++
-	return host.Agent{}, h.live
-}
-func (h *parkedHost) CodexResumable(context.Context, string) bool        { return h.resumable }
-func (h *parkedHost) CodexResumeLauncher(context.Context, string) string { return h.resumeLauncher }
-func (h *parkedHost) CodexResumeRecent(string) bool                      { return h.resumeRecent }
-func (h *parkedHost) CodexCwd(id string) string {
-	h.codexCwdIDs = append(h.codexCwdIDs, id)
-	return h.cwd
-}
-func (h *parkedHost) AgyRootFor(string) string                { return h.agyRootFor }
-func (h *parkedHost) AgyPresence(string, string) (bool, bool) { return h.agyGone, h.agyHeld }
-func (h *parkedHost) Session(string) (modelswitch.SessionView, bool) {
-	return modelswitch.SessionView{Cwd: h.sessionCwd}, h.sessionOK
-}
-
-// TestParkedNowThreadsTargetEnginePlan proves the plan's To/Cwd/Fresh reach the
-// target engine's recoverability check. The P1 regression built the plan with
-// only Parked set, so To was "" and ParkedEngine defaulted to "".
-func TestParkedNowThreadsTargetEnginePlan(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	ps := proto.PendingSwitch{Launcher: "cx"}
-
-	// To=codex with the codex check rejecting: ParkedNow must surface why, which
-	// only happens once To routes into CodexParked.
-	blocked := &parkedHost{resumable: false, resumeLauncher: "cx", cwd: dir}
-	blockedPlan := &modelswitch.EnginePlan{To: "codex", Parked: "cx-1", Cwd: dir,
-		Fresh: modelswitch.Execution{Model: "gpt-reasoning"}}
-	if why := modelswitch.ParkedNow(ctx, blocked, blockedPlan, ps); why == "" {
-		t.Fatal("To=codex must run the Codex recoverability check and report its why")
-	}
-
-	// The same host with the empty-To shape (the pre-fix node literal) routes to
-	// the default branch and reports nothing: the exact P1 symptom.
-	missingTo := &parkedHost{resumable: false, resumeLauncher: "cx", cwd: dir}
-	buggyPlan := &modelswitch.EnginePlan{Parked: "cx-1"}
-	if why := modelswitch.ParkedNow(ctx, missingTo, buggyPlan, ps); why != "" {
-		t.Fatalf("empty To must not run an engine check (default branch), got %q", why)
-	}
-
-	// Recoverable codex plan: ParkedNow is silent and ParkedEngine returns the
-	// plan's Cwd and Fresh model, proving those fields are threaded.
-	ok := &parkedHost{resumable: true, resumeLauncher: "cx", cwd: dir}
-	okPlan := &modelswitch.EnginePlan{To: "codex", Parked: "cx-2", Cwd: dir,
-		Fresh: modelswitch.Execution{Model: "gpt-reasoning"}}
-	if why := modelswitch.ParkedNow(ctx, ok, okPlan, ps); why != "" {
-		t.Fatalf("recoverable parked session must be silent, got %q", why)
-	}
-	ok.codexCwdIDs = nil // the direct ParkedEngine call below is the one we assert on
-	cwd, model, why := modelswitch.ParkedEngine(ctx, ok, okPlan, "cx-2", ps)
-	if why != "" {
-		t.Fatalf("ParkedEngine why = %q, want empty", why)
-	}
-	if cwd != dir {
-		t.Fatalf("ParkedEngine cwd = %q, want plan cwd %q", cwd, dir)
-	}
-	if model != "gpt-reasoning" {
-		t.Fatalf("ParkedEngine model = %q, want Fresh.Model gpt-reasoning", model)
-	}
-	if len(ok.codexCwdIDs) != 1 || ok.codexCwdIDs[0] != "cx-2" {
-		t.Fatalf("CodexCwd called for %v, want [cx-2]", ok.codexCwdIDs)
-	}
-}
-
-// TestParkedEngineAgyUsesPlanCwd verifies the agy branch consumes plan.Cwd as
-// its fallback directory, so a populated Cwd is what makes the folder check pass.
-func TestParkedEngineAgyUsesPlanCwd(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	const agyID = "agy-123e4567-e89b-12d3-a456-426614174000"
-	ps := proto.PendingSwitch{Launcher: "agy"}
-
-	h := &parkedHost{}
-	plan := &modelswitch.EnginePlan{To: "agy", Parked: agyID, Cwd: dir}
-	cwd, _, why := modelswitch.ParkedEngine(ctx, h, plan, agyID, ps)
-	if why != "" {
-		t.Fatalf("existing plan cwd should pass the agy folder check, got %q", why)
-	}
-	if cwd != dir {
-		t.Fatalf("agy cwd = %q, want plan.Cwd %q", cwd, dir)
-	}
-
-	missing := &parkedHost{}
-	bad := &modelswitch.EnginePlan{To: "agy", Parked: agyID, Cwd: filepath.Join(dir, "absent")}
-	if _, _, why := modelswitch.ParkedEngine(ctx, missing, bad, agyID, ps); why != "its folder cannot be told" {
-		t.Fatalf("missing plan cwd = why %q, want its folder cannot be told", why)
 	}
 }

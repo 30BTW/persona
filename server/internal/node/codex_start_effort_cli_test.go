@@ -12,7 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
-// machO is the start of a 64-bit Mach-O program, enough for nativeExecutable.
+// machO is the start of a 64-bit Mach-O program, enough for codexdiscovery.IsNativeExecutable.
 const machO = "\xcf\xfa\xed\xfe\x07\x00\x00\x01"
 
 // codexShim is the /bin/sh launcher a desktop app bundles in codex-cli/bin.

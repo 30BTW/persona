@@ -41,15 +41,3 @@ func WorkAgentForFamily(family Family) (WorkAgent, bool) {
 		return WorkAgent{}, false
 	}
 }
-
-// SupportsEngineSwitch reports whether a family takes part in cross-engine
-// terminal switching (Claude Code, Codex and Antigravity). Other families can
-// start in a pane but are not switch targets.
-func SupportsEngineSwitch(family Family) bool {
-	switch family {
-	case FamilyClaude, FamilyCodex, FamilyAgy:
-		return true
-	default:
-		return false
-	}
-}

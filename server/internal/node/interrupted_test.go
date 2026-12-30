@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -99,7 +100,7 @@ func TestNoteResumeFailed(t *testing.T) {
 	for id, err := range map[string]error{
 		"gone":  refusal(codexResumeRefused, "Codex could not find its session", nil),
 		"fine":  nil,
-		"maybe": unconfirmedStart(errors.New("no answer from the pane")),
+		"maybe": modelswitch.UnconfirmedStart(errors.New("no answer from the pane")),
 		"kept":  withKeptTab(refusal(proto.CodeAgentStartStalled, "stalled", nil), "w1:p1", time.Now()),
 		"late":  context.DeadlineExceeded,
 		"plain": errors.New("claude did not come up"),

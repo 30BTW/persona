@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -68,7 +69,7 @@ func (n *Node) clearSession(ctx context.Context, id, title string) (devicewire.S
 	if err != nil {
 		return result, err
 	}
-	engine := agentEngine(a)
+	engine := n.engineOf(a)
 	if err := n.checkClearIdle(ctx, id, a, h); err != nil {
 		return result, err
 	}
@@ -134,7 +135,7 @@ func (n *Node) checkClearIdle(ctx context.Context, id string, a host.Agent, h ho
 		return clearUnsupported("could not verify the current terminal Agent")
 	}
 	current, live := n.agent(id)
-	if !live || current.PaneID != a.PaneID || agentEngine(current) != agentEngine(a) || len(n.alsoOpenIn(id)) != 0 {
+	if !live || current.PaneID != a.PaneID || n.engineOf(current) != n.engineOf(a) || len(n.alsoOpenIn(id)) != 0 {
 		return clearUnsupported("the Agent does not have a unique live terminal")
 	}
 	if n.restarting(id) || n.clearSessionBusy(id, current) {
@@ -148,7 +149,7 @@ func (n *Node) clearSessionBusy(id string, current host.Agent) bool {
 		n.workSent.recent(current.PaneID, time.Now()) {
 		return true
 	}
-	switch agentEngine(current) {
+	switch n.engineOf(current) {
 	case "claude":
 		return n.backgroundWork(id) != "" || n.cx.hasOutsideAsk(id)
 	case "codex":
@@ -184,7 +185,7 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 			}
 		}
 		if err != nil {
-			return nil, asSwitchError(err, clearUnsupported)
+			return nil, modelswitch.AsSwitchError(err, clearUnsupported)
 		}
 		if err := validModes(p.mode, p.effort); err != nil {
 			return nil, clearUnsupported(err.Error())
@@ -238,8 +239,8 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 				p.title = m.title
 			}
 		}
-		if err := n.checkEngineLauncher(ctx, launcher, engine, p.execution.Model); err != nil {
-			return nil, asSwitchError(err, clearUnsupported)
+		if err := n.cli(engine).(switchTarget).checkLauncher(ctx, launcher, p.execution.Model); err != nil {
+			return nil, modelswitch.AsSwitchError(err, clearUnsupported)
 		}
 		if argv, _ := n.codexLauncher(ctx, launcher); !isCodexWaitID(id) {
 			if _, err := n.codexReadonlyArgs(launcher, argv, p.mode); err != nil {
@@ -247,7 +248,7 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 			}
 		}
 	case agyAgent:
-		p.cwd = n.agyCwd(id, a)
+		p.cwd = agyCLI{plainCLI{n}}.cwd(id, a)
 		n.mu.Lock()
 		modes := n.modes[id]
 		n.mu.Unlock()
@@ -267,8 +268,8 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 			p.execution.Model = n.agyTranscriptModel(id, a.PaneID)
 		}
 		p.execution.Effort = n.clearAgyEffort(launcher, p.execution.Model, prev.ModelEffort, modes)
-		if err := n.checkEngineLauncher(ctx, launcher, engine, ""); err != nil {
-			return nil, asSwitchError(err, clearUnsupported)
+		if err := n.cli(engine).(switchTarget).checkLauncher(ctx, launcher, ""); err != nil {
+			return nil, modelswitch.AsSwitchError(err, clearUnsupported)
 		}
 		if _, err := n.agyPaneStartModel(ctx, launcher, p.execution.Model, p.execution.Effort); err != nil {
 			return nil, clearUnsupported(err.Error())
@@ -316,7 +317,7 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 		}
 		return "", refusal(proto.CodeClearNotStopped, fmt.Sprintf("the Agent did not quit: %v", err), nil)
 	}
-	shells, dir, err := n.shellAfterQuit(ctx, p.id, p.engine, a, h, ref)
+	shells, dir, err := n.shellAfterQuit(ctx, p.id, n.stillOpen(p.engine), a, h, ref)
 	if err != nil {
 		return "", refusal(proto.CodeClearFailedStopped, err.Error(), nil)
 	}
@@ -360,7 +361,7 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 		if freshID != "" {
 			n.state.detachPane(freshID)
 		}
-		shells, dir, err = n.clearPaneFor(ctx, p.id, p.engine, a, h, ref)
+		shells, dir, err = n.clearPane(ctx, p.id, n.stillOpen(p.engine), a, h, ref)
 		if err == nil {
 			err = n.restoreClearedSession(ctx, p, a, h, ref, shells, dir)
 		}

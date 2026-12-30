@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
@@ -18,13 +17,8 @@ var codexGoalWait = 15 * time.Second
 // codexGoalMinVersion is the first Codex whose TUI has /goal on by default (goals stable).
 var codexGoalMinVersion = [3]int{0, 169, 0}
 
-// codexGoalOutcome carries the native /goal step's result into codexTextGoal.
-type codexGoalOutcome struct {
-	set      bool
-	fallback bool
-	path     string
-	typedAt  time.Time
-}
+// codexRolloutVersion is the Codex version the rollout at a path names.
+var codexRolloutVersion = codexhome.VersionReader(codexRolloutReader)
 
 // codexGoalAfterStart sets the goal of the new Codex thread id in pane in the background.
 func (n *Node) codexGoalAfterStart(id, pane, goal string) {
@@ -42,7 +36,7 @@ func (n *Node) codexGoalAfterStart(id, pane, goal string) {
 		ctx, cancel := context.WithTimeout(parent, 2*(codexGoalWait+codexConfirm)+30*time.Second)
 		defer cancel()
 		out := n.codexStartGoal(ctx, id, pane, goal, unlock)
-		if out.set || !out.fallback {
+		if out.Set() || !out.Fallback() {
 			return
 		}
 		n.codexTextGoal(ctx, id, pane, goal, out)
@@ -64,8 +58,8 @@ func (n *Node) codexGoalPrompt(ctx context.Context, pane, text string, allowTab,
 	return codexhome.GoalActionSubmitEnter, n.prompt(ctx, pane, text)
 }
 
-func (n *Node) codexStartGoal(ctx context.Context, id, pane, goal string, unlock func()) codexGoalOutcome {
-	out := codexhome.StartGoal(ctx, id, pane, goal, unlock, codexhome.NewStartPorts(
+func (n *Node) codexStartGoal(ctx context.Context, id, pane, goal string, unlock func()) codexhome.StartOutcome {
+	return codexhome.StartGoal(ctx, id, pane, goal, unlock, codexhome.NewStartPorts(
 		n.logf,
 		n.codexPath,
 		codexRolloutVersion,
@@ -84,7 +78,6 @@ func (n *Node) codexStartGoal(ctx context.Context, id, pane, goal string, unlock
 		codexGoalWait,
 		goalVerdictPoll,
 	))
-	return codexGoalOutcome{set: out.Set(), fallback: out.Fallback(), path: out.Path(), typedAt: out.TypedAt()}
 }
 
 func (n *Node) codexGoalSubmitted(ctx context.Context, pane, path, cmd string, typedAt time.Time, preEmpty bool) (bool, *proto.GoalInfo, bool, error) {
@@ -112,9 +105,8 @@ func (n *Node) logGoalSet(id, goal string, g *proto.GoalInfo) {
 	n.logf("start %s: goal %s", id, codexhome.GoalLogState(goal, g))
 }
 
-func (n *Node) codexTextGoal(ctx context.Context, id, pane, goal string, native codexGoalOutcome) {
-	nativeCore := codexhome.NewStartOutcome(native.set, native.fallback, native.path, native.typedAt)
-	codexhome.TextGoal(ctx, id, pane, goal, nativeCore, codexhome.NewTextPorts(
+func (n *Node) codexTextGoal(ctx context.Context, id, pane, goal string, native codexhome.StartOutcome) {
+	codexhome.TextGoal(ctx, id, pane, goal, native, codexhome.NewTextPorts(
 		n.logf,
 		func(id string) func() { return n.execution().Writes().Take(id) },
 		n.sessionOfPane,
@@ -133,26 +125,4 @@ func (n *Node) codexTextGoal(ctx context.Context, id, pane, goal string, native 
 		codexGoalWait,
 		goalVerdictPoll,
 	))
-}
-
-func codexRolloutUserMessage(path, text string, since time.Time) bool {
-	return codexhome.UserMessage(path, text, since)
-}
-
-func codexRolloutGoalSet(path string, since time.Time) bool {
-	return codexhome.GoalSet(path, since)
-}
-
-func codexRolloutVersion(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	reader, closeReader, err := codexRolloutReader(f)
-	if err != nil {
-		return ""
-	}
-	defer closeReader()
-	return codexhome.RolloutVersion(reader)
 }

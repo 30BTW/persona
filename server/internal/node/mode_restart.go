@@ -808,7 +808,7 @@ func (p modePort) QuitAgent(ctx context.Context, id, pane string) (bool, error) 
 }
 
 func (p modePort) ShellAfterQuit(ctx context.Context, id, engine string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {
-	return p.n.shellAfterQuit(ctx, id, engine, a, h, ref)
+	return p.n.shellAfterQuit(ctx, id, p.n.stillOpen(engine), a, h, ref)
 }
 
 func (p modePort) SwitchStartCtx(ctx context.Context, a host.Agent, h host.Host, ref host.PaneRef, shells []string, dir, cwd string) (context.Context, context.CancelFunc) {
@@ -826,11 +826,13 @@ func (p modePort) StateRestoreLaunch(id string, prev *record.LaunchRestore, had 
 }
 
 func (p modePort) ClearPane(ctx context.Context, id string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {
-	return p.n.clearPane(ctx, id, a, h, ref)
+	return p.n.clearPane(ctx, id, p.n.stillOpen("claude"), a, h, ref)
 }
 
 func (p modePort) Refusal(code, message string) error { return refusal(code, message, nil) }
 
-func (p modePort) SwitchUnsupported(message string) error { return switchUnsupported(message) }
+func (p modePort) SwitchUnsupported(message string) error {
+	return modelswitch.SwitchUnsupported(message)
+}
 
-func (p modePort) SwitchUnderWay() error { return switchUnderWay() }
+func (p modePort) SwitchUnderWay() error { return modelswitch.SwitchUnderWay() }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
@@ -50,7 +51,7 @@ func codexTaskArgs(argv []string, instructions string) []string {
 	if instructions == "" {
 		return argv
 	}
-	return insertBeforeDashDash(argv, []string{"-c", codexTaskConfig(instructions)})
+	return codexstart.InsertBeforeDashDash(argv, []string{"-c", codexTaskConfig(instructions)})
 }
 
 func codexKeptTaskInstructions(st sessionState) string {

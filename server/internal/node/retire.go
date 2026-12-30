@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
@@ -1033,7 +1034,7 @@ func (n *Node) resumeOtherWith(ctx context.Context, id string, st sessionState, 
 	if st.Launcher == "" {
 		return refusal(codexResumeRefused, "Cannot resume Codex thread safely: no verified Codex launcher is available.", nil)
 	}
-	if filepath.IsAbs(st.Launcher) && codexCLIExecutable(st.Launcher) {
+	if filepath.IsAbs(st.Launcher) && codexdiscovery.IsCLIExecutable(st.Launcher) {
 		argv, ok = []string{st.Launcher}, true
 	} else {
 		argv, ok = n.codexLauncher(ctx, st.Launcher)
@@ -1097,7 +1098,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 		if codexOnRemote(argv) || n.codexScriptRemote(st.Launcher, argv) {
 			return errors.New("cannot resume a visitor on a remote Codex server")
 		}
-		argv = insertBeforeDashDash(argv, agentexec.VisitorCodexArgs(n.bin, n.dir, id, false))
+		argv = codexstart.InsertBeforeDashDash(argv, agentexec.VisitorCodexArgs(n.bin, n.dir, id, false))
 	}
 	var reportToken string
 	keepReports := false
@@ -1107,7 +1108,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 		if err != nil {
 			return err
 		}
-		argv = insertBeforeDashDash(argv, readonlyReportArgs(n.bin))
+		argv = codexstart.InsertBeforeDashDash(argv, readonlyReportArgs(n.bin))
 		defer func() {
 			if !keepReports {
 				n.readonlyReports.Make().Revoke(reportToken)
@@ -1158,7 +1159,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(localInvocation(n.bin, shellQuote)+" codex-start "+localShellQuote(file), shellQuote, shells...), shells...) // typedstart.go
 	if err != nil {
 		if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
-			return unconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
+			return modelswitch.UnconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
 		}
 		return err // the tab is closed: no pane to bind
 	}
@@ -1188,7 +1189,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 				if deferPrompt {
 					if err := codexstart.DeliverDeferredResume(wait, pane, prompt, resumeWait,
 						func(c context.Context, p string, d time.Duration) error { return n.waitCodexBox(c, p, d) },
-						n.codexFirstInputPorts(wait, 0), n.codexSubmitted, adoptedPane(ctx) != nil, unconfirmedStart); err != nil {
+						n.codexFirstInputPorts(wait, 0), n.codexSubmitted, adoptedPane(ctx) != nil, modelswitch.UnconfirmedStart); err != nil {
 						return err
 					}
 				}
@@ -1210,7 +1211,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 			paneText, _ := n.readPane(context.WithoutCancel(ctx), pane, "recent-unwrapped", 30)
 			err := fmt.Errorf("Codex 没有在新标签页里接上会话 %s\n%s", id, lastLines(paneText, 12))
 			if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
-				return unconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
+				return modelswitch.UnconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
 			}
 			return err
 		case <-time.After(500 * time.Millisecond):

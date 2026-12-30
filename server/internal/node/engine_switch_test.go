@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -84,6 +85,23 @@ func TestEngineSwitchIsPendingUntilCancelled(t *testing.T) {
 	}
 	if got := drove(f); len(got) != 0 {
 		t.Fatalf("cancelling drove the terminal: %q", got)
+	}
+}
+
+// Only Claude Code, Codex and Antigravity can be left and moved to; a CLI with none of its own answers is neither,
+// whatever defaults it shares with them.
+func TestEngineSwitchOwners(t *testing.T) {
+	n := &Node{}
+	for agent, want := range map[string]bool{"": true, "claude": true, "codex": true, agyAgent: true, traexAgent: false,
+		cursorAgent: false, opencodeAgent: false, "pi": false, "omp": false, "grok": false} {
+		_, leaves := n.cli(agent).(switchOrigin)
+		_, takes := n.cli(agent).(switchTarget)
+		if leaves != want || takes != want {
+			t.Errorf("%q: can be left %v, moved to %v, want %v", agent, leaves, takes, want)
+		}
+		if _, moves := n.cli(agent).(launcherChange); moves != (agent == "" || agent == "claude") {
+			t.Errorf("%q: moves between launchers = %v", agent, moves)
+		}
 	}
 }
 
@@ -857,7 +875,7 @@ func TestEngineSwitchListsAnEarlierSessionThatRunsAgain(t *testing.T) {
 // has the message.
 func TestCodexStartNotesAreNoFailure(t *testing.T) {
 	var b strings.Builder
-	codexStartNotef(&b, "agent sandbox: %s not wrapped (%s): %s", "codex-start", "off", "why")
+	codexstart.StartNotef(&b, "agent sandbox: %s not wrapped (%s): %s", "codex-start", "off", "why")
 	if strings.Contains(b.String(), codexStartError) {
 		t.Fatalf("a note reads as codex-start failing: %q", b.String())
 	}
@@ -892,6 +910,12 @@ func TestCodexStartClaimsItsFile(t *testing.T) {
 // back resumes and that may have the message without showing it gets a record all the same: the conversation's history
 // goes on it, and the list shows one row.
 func TestEngineSwitchToAnUnrecordedCodexThread(t *testing.T) {
+	t.Run("resumes it", func(t *testing.T) { engineSwitchToAnUnrecordedCodexThread(t, false) })
+	// Looked at again just before the start: a resume of it begun since the quit is not joined by a second writer.
+	t.Run("not one resumed elsewhere since the quit", func(t *testing.T) { engineSwitchToAnUnrecordedCodexThread(t, true) })
+}
+
+func engineSwitchToAnUnrecordedCodexThread(t *testing.T, taken bool) {
 	const thread = "01a19a00-0000-7000-8000-00000000507a"
 	withShortCodexWaits(t, time.Second, time.Second)
 	// The resumed thread never shows up in the fake herdr: the answer comes when the resume's wait runs out.
@@ -912,11 +936,23 @@ func TestEngineSwitchToAnUnrecordedCodexThread(t *testing.T) {
 	f.reset()
 	quitsToShell(f, cwd)
 	files := codexReadsAndRuns(f)
+	if taken {
+		f.after(func(c herdrCall) {
+			if c.Method == "pane.send_keys" {
+				codexResumes.Store(thread, time.Now())
+			}
+		})
+	}
 	err := tell(t, n, "hello", true)
 	if code, data := refusalOf(t, err); code != "" || data["delivered"] != deliveredUnknown {
 		t.Fatalf("answered %q %v (%v), want delivered unknown", code, data, err)
 	}
-	if got := files(); len(got) != 1 || !strings.HasSuffix(strings.Join(got[0].Argv, " "), " resume "+thread) {
+	if got := files(); taken {
+		if len(got) != 1 || strings.Contains(strings.Join(got[0].Argv, " "), " resume ") {
+			t.Fatalf("codex-start ran %+v, want one fresh thread", got)
+		}
+		return
+	} else if len(got) != 1 || !strings.HasSuffix(strings.Join(got[0].Argv, " "), " resume "+thread) {
 		t.Fatalf("codex-start ran %+v", got)
 	}
 	st, ok := n.state.get(thread)
@@ -1294,29 +1330,6 @@ func TestEngineSwitchLooksAgainBeforeTheQuit(t *testing.T) {
 }
 
 func TestEngineSwitchToCodexAcceptsMinimalAndUltraEffort(t *testing.T) {
-	for _, tc := range []struct {
-		to, effort string
-		wantErr    bool
-	}{
-		{"codex", "", false},
-		{"codex", effortAuto, false},
-		{"codex", "minimal", false},
-		{"codex", "ultra", false},
-		{"codex", "high", false},
-		{"codex", "bogus", true},
-		{"claude", "minimal", true},
-		{"claude", "ultra", true},
-		{"claude", "high", false},
-		{agyAgent, "minimal", true},
-		{agyAgent, "ultra", true},
-		{agyAgent, "high", false},
-	} {
-		err := validEngineEffort(tc.to, tc.effort)
-		if (err != nil) != tc.wantErr {
-			t.Errorf("validEngineEffort(%q, %q) = %v, wantErr=%v", tc.to, tc.effort, err, tc.wantErr)
-		}
-	}
-
 	n, _, _, _, _ := switchNode(t, proto.StatusIdle, nil)
 	for _, level := range []string{"minimal", "ultra"} {
 		if err := pickFor(t, n, sidA, map[string]any{"launcher": "cx", "effort": level}); err != nil {
@@ -1394,7 +1407,7 @@ func TestEngineSwitchToClaudePreservesBypassAndClampsReadonly(t *testing.T) {
 		const freshCodex = "01a19a00-0000-7000-8000-00000000c0df"
 		c := &engineCarry{id: sidA, prev: sessionState{BoundaryConstraints: &proto.BoundaryConstraints{NoGitPushMerge: true, WritableRoots: []string{cwd}}},
 			ps: proto.PendingSwitch{Launcher: "cx", Agent: "codex"}, mode: proto.ModeBypass,
-			plan: &enginePlan{from: "claude", to: "codex", cwd: cwd, a: host.Agent{PaneID: "w1:p1", Cwd: cwd}}}
+			plan: &enginePlan{from: "claude", to: "codex", cwd: cwd, a: host.Agent{PaneID: "w1:p1", Cwd: cwd}, target: codexCLI{plainCLI: plainCLI{n}}}}
 		n.engineSwitchedTo(context.Background(), c, freshCodex, false)
 		if st, _ := n.state.get(freshCodex); st.AppMode != proto.ModeBypass || !st.BoundaryConstraints.Equal(c.prev.BoundaryConstraints) {
 			t.Fatalf("codex state after bypass switch = %+v, want AppMode=%q BoundaryConstraints=%+v", st, proto.ModeBypass, c.prev.BoundaryConstraints)

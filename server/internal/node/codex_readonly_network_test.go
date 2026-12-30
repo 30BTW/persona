@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -439,7 +440,7 @@ func TestCodexReadOnlyTerminalAndPreparedTurnOneEnableNetwork(t *testing.T) {
 		mustNoErr(t, err)
 		_, err = n.startCodex(t.Context(), n.defaultHost().(host.Launcher), cwd, "codex", argv, modelExecution{Model: "example"}, "", "w1", "", proto.ModePlan)
 		var coded *rpc.Error
-		if !errors.As(err, &coded) || coded.Code != codeReadonlyReportChannel {
+		if !errors.As(err, &coded) || coded.Code != readonlyreport.ChannelCode {
 			t.Fatalf("thread/start rejection = %v", err)
 		}
 		if n.readonlyReports.Make().Len() != 0 {

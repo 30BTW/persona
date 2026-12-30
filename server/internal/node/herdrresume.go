@@ -92,7 +92,7 @@ func herdrCodexRestore(args []string) (codexStartFile, error) {
 			return readonlyreport.RequestHerdrReissue(context.Background(), nodeclient.Dial, key, session, pane)
 		},
 		func() string { exe, _ := os.Executable(); return exe },
-		func(format string, a ...any) { codexStartNotef(os.Stderr, format, a...) },
+		func(format string, a ...any) { codexstart.StartNotef(os.Stderr, format, a...) },
 	))
 	if err != nil {
 		return codexStartFile{}, err

@@ -44,7 +44,7 @@ func TestCodexStartAndHerdrRestoreUseEffortProbeResolver(t *testing.T) {
 			writeFile(t, filepath.Join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n")
 			writeFile(t, n.codexConfigPath(), "model_reasoning_effort = \"high\"\n")
 
-			// codexCLIExecutable recognizes npm's official launcher by its resolved path.
+			// codexdiscovery.IsCLIExecutable recognizes npm's official launcher by its resolved path.
 			cli := writeExecutable(t, filepath.Join(home, "node_modules/@openai/codex/bin/codex.js"), `#!/bin/sh
 printf '%s\0' "$PERSONA_CODEX_START" "${HERDR_AGENT-unset}" "${ALIAS_SETTING-unset}" "$@" > "$HOME/received"
 `)

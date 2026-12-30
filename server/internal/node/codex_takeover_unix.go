@@ -142,7 +142,7 @@ func (n *Node) codexQuitTmux(ctx context.Context, writer codexWriter, pane, sock
 func (n *Node) codexQuitHostPane(ctx context.Context, h host.Host, ref host.PaneRef, writer codexWriter) (func() error, bool, error) {
 	w := codextakeover.NewWriter(writer.PID, writer.Start)
 	alive := func(qw codextakeover.Writer) bool { return sameProcess(qw.PID(), qw.Start()) }
-	return codextakeover.PlanHostCtrlD(ctx, w, h, ref, "", alive, takeoverRefusal)
+	return codextakeover.PlanTerminalCtrlD(ctx, w, h, ref, "", alive, takeoverRefusal)
 }
 
 func codexQuitTerminal(ctx context.Context, writer codexWriter, pane string) (func() error, error) {

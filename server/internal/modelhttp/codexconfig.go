@@ -224,6 +224,16 @@ func SetCodexOverride(config map[string]any, raw string) error {
 	return SetDottedOverride(CodexConfigTree(config), raw)
 }
 
+// CodexOverrideText is the text one dotted -c override gives the top-level key, and whether it gives it one.
+func CodexOverrideText(raw, key string) (string, bool) {
+	config := map[string]any{}
+	if err := SetCodexOverride(config, raw); err != nil {
+		return "", false
+	}
+	text, ok := config[key].(string)
+	return text, ok
+}
+
 // codexProviderView is the typed projection of the selected Codex provider a
 // source-attribution rewrite needs. Header maps are string-typed (header name
 // to environment variable or literal value). The unexported name plus the

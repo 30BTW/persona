@@ -677,7 +677,7 @@ engine: the same pick, the same message that carries it out, the same time bound
   only). The pane, when Persona opened it for the old session, is marked as the new one's (`persona_tab`). A switch
   whose connection went away hands the new session's record on as well (`switchShare.keep`: its last stretch names the
   switch's session).
-- **The list** (`joinStretches`): rows get the history their records carry, and every session named in another listed
+- **The list** (`modelswitch.JoinStretches`): rows get the history their records carry, and every session named in another listed
   row's history, other than that row's own, is left out while it is parked there (`parkedRow`: idle, done, offline or
   cut off by a restart, with no pane and no claude process outside Persona's panes that has it open; or the row of the
   switch moving it on). A Codex thread an app-server keeps loaded after a switch to Claude Code is parked too: listed,
@@ -710,7 +710,7 @@ engine: the same pick, the same message that carries it out, the same time bound
   claimed its file, the Codex in the pane may run it whenever it gets past where it stopped (a dialog, a thread not seen
   in time). codex-start claims the file by renaming it away before it reads it, and the node withdraws a file it gives
   up on by renaming it away too (`claimCodexStartFile`, `codexMessageMayHaveGone`): exactly one of them has it. Such a
-  start's error is `delivered: "unknown"` (`unconfirmedStart`) when codex-start claimed the file and the pane does not
+  start's error is `delivered: "unknown"` (`modelswitch.UnconfirmedStart`) when codex-start claimed the file and the pane does not
   show only its shell again (after a `personad codex-start:` failure line the shell gets three seconds to come back in
   front, `codexFailWait`); what codex-start printed is not otherwise read for this (its notes, `personad codex-start (note):`,
   come right before the Codex with the message; a codex-start that failed is back at the shell). So is a claude start

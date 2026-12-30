@@ -268,7 +268,7 @@ func TestCodexStartPreservesLauncherConfig(t *testing.T) {
 		{"codex", "-c", `model="custom"`, "-c", "model_provider=local"},
 		{"codex", "--config=model=custom", "--config", "model_provider=local"},
 	} {
-		if !codexArgvHasModelOrProfile(argv) || codexOwnProcess(argv) == "" {
+		if !codexstart.HasModelOrProfile(argv, codexstart.ValueFlags) || codexstart.OwnProcess(argv) == "" {
 			t.Fatalf("launcher configuration not detected: %q", argv)
 		}
 		if params, _ := codexStartParams(argv, "/workspace", modelExecution{}); params != nil {
@@ -483,9 +483,9 @@ func TestCodexStartWaitFromEnv(t *testing.T) {
 		{"0s", 180 * time.Second},
 		{"-1s", 180 * time.Second},
 	} {
-		t.Setenv(codexStartWaitEnv, tc.value)
-		if got := codexStartWaitFromEnv(); got != tc.want {
-			t.Errorf("%s=%q: got %s, want %s", codexStartWaitEnv, tc.value, got, tc.want)
+		t.Setenv(codexstart.StartWaitEnv, tc.value)
+		if got := codexstart.WaitFromEnv(logf); got != tc.want {
+			t.Errorf("%s=%q: got %s, want %s", codexstart.StartWaitEnv, tc.value, got, tc.want)
 		}
 	}
 }
@@ -502,8 +502,8 @@ func TestCodexStartFailures(t *testing.T) {
 		t.Errorf("err %v after %s", err, time.Since(start))
 	}
 	old := codexStartWait
-	t.Setenv(codexStartWaitEnv, "1500ms")
-	codexStartWait = codexStartWaitFromEnv()
+	t.Setenv(codexstart.StartWaitEnv, "1500ms")
+	codexStartWait = codexstart.WaitFromEnv(logf)
 	t.Cleanup(func() { codexStartWait = old })
 	f.setScreen("w1:p2", "› Ask Codex to do anything\n")
 	_, err = request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "nocodex", "prompt": "hi"})
@@ -1159,8 +1159,8 @@ alias dmcc='ANTHROPIC_BASE_URL=http://127.0.0.1:8 claude'
 			t.Errorf("%s runs as %q, want %q", name, codex[name], w)
 		}
 	}
-	if codexOwnProcess(codex["cx"]) != "-c" || codexOwnProcess(codex["cxr"]) != "" || codexOwnProcess([]string{"codex", "-c", "a=1", "--remote", "unix:///s"}) != "" {
-		t.Errorf("own process: %q %q", codexOwnProcess(codex["cx"]), codexOwnProcess(codex["cxr"]))
+	if codexstart.OwnProcess(codex["cx"]) != "-c" || codexstart.OwnProcess(codex["cxr"]) != "" || codexstart.OwnProcess([]string{"codex", "-c", "a=1", "--remote", "unix:///s"}) != "" {
+		t.Errorf("own process: %q %q", codexstart.OwnProcess(codex["cx"]), codexstart.OwnProcess(codex["cxr"]))
 	}
 	// Plain codex on the PATH is a launcher of its own.
 	list, codex, _, _ = mergeLaunchers(launcherBegin + "\x1d\x1d/usr/local/bin/codex\n" + launcherEnd)

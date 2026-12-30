@@ -196,3 +196,20 @@ func VersionAtLeast(v string, min [3]int) bool {
 	}
 	return true
 }
+
+// VersionReader is RolloutVersion of the rollout file at a path, opened with open; "" for one that cannot be read.
+func VersionReader(open func(*os.File) (io.Reader, func(), error)) func(path string) string {
+	return func(path string) string {
+		f, err := os.Open(path)
+		if err != nil {
+			return ""
+		}
+		defer f.Close()
+		reader, closeReader, err := open(f)
+		if err != nil {
+			return ""
+		}
+		defer closeReader()
+		return RolloutVersion(reader)
+	}
+}

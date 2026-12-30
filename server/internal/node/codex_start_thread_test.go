@@ -260,7 +260,7 @@ func TestCodexStartPaginatedWithoutEffortMaterializesSettings(t *testing.T) {
 					return &nodekit.CodexError{Code: -32601, Message: "list_turns is not supported yet"}, true
 				}
 				if method == "thread/settings/update" {
-					if !codexRolloutExists(path) {
+					if !codexstart.RolloutExists(path) {
 						t.Error("settings were applied before the rollout was materialized")
 					}
 					if tc.rejectUpdate {
@@ -551,7 +551,7 @@ func TestCodexStartsWithEffortOnSharedDaemon(t *testing.T) {
 					}
 					return &nodekit.CodexError{Code: -32601, Message: "list_turns is not supported yet"}, true
 				}
-				if tc.lazy && method == "thread/settings/update" && !codexRolloutExists(path) {
+				if tc.lazy && method == "thread/settings/update" && !codexstart.RolloutExists(path) {
 					t.Error("settings were applied before the rollout was materialized")
 				}
 				if method == "turn/start" {

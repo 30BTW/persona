@@ -23,29 +23,13 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// codexStartPorts wires the node-owned TOML and capability helpers into the
-// leaf argv planner.
-func codexStartPorts() codexstart.Ports {
-	return codexstart.NewPorts(
-		func(raw string) int { return int(codex.ReadOnlyNetworkConfigBit(raw)) },
-		func(raw string) (string, bool) {
-			override := map[string]any{}
-			if err := setSourceOverride(override, raw); err != nil {
-				return "", false
-			}
-			instructions, ok := override["developer_instructions"].(string)
-			return instructions, ok
-		},
-	)
-}
-
 // Translate only settings that can be preserved on the server that will own the
 // thread. For example, a profile or a provider wrapper can change its identity.
 // The parsing core lives in codexstart; this wrapper rebuilds the wire params
 // map the live app-server call and the tests consume.
 func codexStartParams(argv []string, cwd string, e modelExecution) (params map[string]any, endpoint string) {
 	argv = codexstart.WithoutDefaultModel(argv)
-	plan := codexstart.PlanArgs(argv, cwd, codexstart.NewExecution(e.Model, e.Effort, e.ServiceTier), codexStartPorts())
+	plan := codexstart.PlanArgs(argv, cwd, codexstart.NewExecution(e.Model, e.Effort, e.ServiceTier), codex.StartPorts())
 	if !plan.OK() {
 		return nil, ""
 	}
@@ -70,7 +54,7 @@ func codexStartParams(argv []string, cwd string, e modelExecution) (params map[s
 
 func shouldPrepareCodexThread(argv []string, cwd string, runs modelExecution, dedicatedInstructions bool) bool {
 	return codexstart.ShouldPrepare(codexstart.WithoutDefaultModel(argv), cwd,
-		codexstart.NewExecution(runs.Model, runs.Effort, runs.ServiceTier), dedicatedInstructions, codexStartPorts())
+		codexstart.NewExecution(runs.Model, runs.Effort, runs.ServiceTier), dedicatedInstructions, codex.StartPorts())
 }
 
 func codexStartHasReadOnlyNetworkConfig(params map[string]any) bool {
@@ -148,7 +132,7 @@ func (n *Node) startEffortRemote(ctx context.Context, home, endpoint, exe string
 				restore = append(restore, secgate.OpGuardBinCarrierEnv+"="+secgate.OpGuardBinDir(n.dir))
 			}
 			shell := codexStartShellProgram()
-			plan := codexstart.PlanDaemonCommand(shell, shellFlag(shell), codexShellRestoreEnv, secgate.OpGuardShellRestorePathSnippet,
+			plan := codexstart.PlanDaemonCommand(shell, shellFlag(shell), codexstart.ShellRestoreEnv, secgate.OpGuardShellRestorePathSnippet,
 				"persona-codex-daemon", daemonDir, exe, restore)
 			cmd = exec.CommandContext(ctx, plan.Program(), plan.Args()...)
 			daemonExtraEnv = plan.ExtraEnv()
@@ -223,7 +207,7 @@ func (t *codexPreparedThread) discard() {
 	_ = c.wire.Call(ctx, "thread/unsubscribe", params, nil)
 	// A history read can leave an empty rollout. Use Codex's reversible archive
 	// operation so that the abandoned start is also removed from active history.
-	if codexRolloutExists(t.path) {
+	if codexstart.RolloutExists(t.path) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if err := c.wire.Call(ctx, "thread/archive", params, nil); err != nil {
@@ -232,10 +216,6 @@ func (t *codexPreparedThread) discard() {
 	}
 	c.n.notifyCodex()
 }
-
-func codexRolloutExists(path string) bool { return codexstart.RolloutExists(path) }
-
-const codeReadonlyReportChannel = readonlyreport.ChannelCode
 
 // A nil thread and nil error allow terminal fallback. An ambiguous creation error
 // stops the start: retrying could create a second conversation.
@@ -278,7 +258,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 	if e.Effort != "" {
 		models = c.startEffortModels(ctx)
 		if model, _ := params["model"].(string); model != "" {
-			if err := checkCodexStartEffort(models, model, e.Effort); err != nil {
+			if err := codexstart.CheckCatalogEffort(models, model, e.Effort); err != nil {
 				return nil, err
 			}
 		}
@@ -303,7 +283,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 		}
 	}()
 	if e.Effort != "" {
-		if err := checkCodexStartEffort(models, reply.Model(), e.Effort); err != nil {
+		if err := codexstart.CheckCatalogEffort(models, reply.Model(), e.Effort); err != nil {
 			return nil, err
 		}
 	}
@@ -320,7 +300,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 		return nil, readonlyreport.OptionalRefusal(reportToken, "thread/start did not preserve the requested service tier")
 	}
 	needsSettingsMaterialize := false
-	if reply.Thread().Path != "" && !codexRolloutExists(reply.Thread().Path) {
+	if reply.Thread().Path != "" && !codexstart.RolloutExists(reply.Thread().Path) {
 		// Codex 0.169+ defers the rollout until the first turn. A full read of a
 		// paginated thread writes its initial history before listing turns. On
 		// 0.169.1+ that listing returns -32601 (list_turns is not supported yet)
@@ -337,7 +317,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 				}
 			}
 		}
-		if !codexRolloutExists(reply.Thread().Path) {
+		if !codexstart.RolloutExists(reply.Thread().Path) {
 			if endpoint != "" {
 				return nil, errors.New("Codex app-server did not persist the new thread for resume")
 			}
@@ -392,12 +372,4 @@ func (c *codexRemote) startEffortModels(ctx context.Context) map[string]agentexe
 		models, _ = readCodexModels(ctx, c.wire.Call)
 	}
 	return models
-}
-
-func checkCodexStartEffort(models map[string]agentexec.CodexModelEfforts, model, effort string) error {
-	m, ok := models[model]
-	if !ok {
-		return nil
-	}
-	return codexstart.CheckEffort(m.Levels, model, effort)
 }

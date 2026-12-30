@@ -48,12 +48,12 @@ func (p TmuxPaneInfo) InMode() bool { return p.inMode }
 // TmuxInspector reads the live foreground snapshot of one tmux pane.
 type TmuxInspector func(ctx context.Context) (TmuxPaneInfo, error)
 
-// PlanHostCtrlD verifies the writer still owns the host pane and the captured
+// PlanTerminalCtrlD verifies the writer still owns the host pane and the captured
 // screen is an idle Codex composer, then returns a send closure that repeats
 // both checks immediately before pressing Ctrl+D. The returned owned flag is
 // true when the planner recognized the pane and the caller must not try another
 // terminal attachment. readSource "" selects the kind-appropriate source.
-func PlanHostCtrlD(ctx context.Context, w Writer, h host.Host, ref host.PaneRef, readSource string,
+func PlanTerminalCtrlD(ctx context.Context, w Writer, h host.Host, ref host.PaneRef, readSource string,
 	alive Alive, refuse Refusal) (send func() error, owned bool, err error) {
 	if h == nil {
 		return nil, false, refuse("unavailable")
@@ -111,7 +111,7 @@ func PlanHostCtrlD(ctx context.Context, w Writer, h host.Host, ref host.PaneRef,
 	}, true, nil
 }
 
-// PlanTmuxCtrlD mirrors PlanHostCtrlD with tmux's foreground/tty ancestry check
+// PlanTmuxCtrlD mirrors PlanTerminalCtrlD with tmux's foreground/tty ancestry check
 // and copy-mode detection. A nil inspector falls back to the generic host
 // PaneProcesses check.
 func PlanTmuxCtrlD(ctx context.Context, w Writer, h host.Host, ref host.PaneRef, inspect TmuxInspector,

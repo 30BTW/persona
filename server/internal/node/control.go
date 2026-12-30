@@ -21,6 +21,7 @@ import (
 	codexcli "github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
@@ -698,7 +699,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	shells := n.startPaneShells(ctx, launch, created)
 	cmd := withHerdrAgent(typedHerdrAgent(launch, "claude", shells...), line)
 	cmd = n.agentStartCommand(cmd, localShellQuote, shells...)
-	if cdFirst(ctx) { // a launcher switch in a shell that is not in the conversation's folder (launcher_switch.go)
+	if modelswitch.CdFirst(ctx) { // a launcher switch in a shell that is not in the conversation's folder (launcher_switch.go)
 		cmd = cdThen(cwd, cmd, shells...)
 	}
 	n.beginUltracodeProcess(id, resume != "", true, time.Now())
@@ -766,7 +767,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 		// session needing the user, with why, not idle (firstprompt.go).
 		if err := n.firstPrompt(ctx, pane, id, prompt, a, goal); err != nil {
 			if adoptedPane(ctx) != nil && !errors.Is(err, host.ErrNotDelivered) && !errors.Is(err, host.ErrNoAgent) {
-				return nil, unconfirmedStart(err) // a switch's message (engine_switch.go) may be in the claude
+				return nil, modelswitch.UnconfirmedStart(err) // a switch's message (engine_switch.go) may be in the claude
 			}
 			return nil, err
 		}

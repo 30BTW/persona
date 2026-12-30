@@ -62,42 +62,6 @@ func TestAgyManagedProfileConversationHelpers(t *testing.T) {
 	}
 }
 
-type agyParkedStubHost struct {
-	modelswitch.PlanHost
-	sessions map[string]modelswitch.SessionView
-	roots    map[string]string
-}
-
-func (h agyParkedStubHost) Session(id string) (modelswitch.SessionView, bool) {
-	v, ok := h.sessions[id]
-	return v, ok
-}
-func (h agyParkedStubHost) AgyRootFor(conv string) string             { return h.roots[conv] }
-func (h agyParkedStubHost) AgyPresence(dir, conv string) (bool, bool) { return dir == "", false }
-
-func TestAgyParkedSupportsManagedProfileIDs(t *testing.T) {
-	const conv = "11111111-2222-4333-8444-555555555555"
-	workDir := t.TempDir()
-	host := agyParkedStubHost{
-		sessions: map[string]modelswitch.SessionView{
-			"agy-work-" + conv: {Cwd: workDir},
-			"agy2-" + conv:     {Cwd: workDir},
-		},
-		roots: map[string]string{conv: t.TempDir()},
-	}
-	for _, id := range []string{"agy-work-" + conv, "agy2-" + conv} {
-		cwd, why := modelswitch.AgyParked(host, id, "")
-		if why != "" || cwd != workDir {
-			t.Fatalf("AgyParked(%q) = (%q, %q), want (%q, %q)", id, cwd, why, workDir, "")
-		}
-	}
-	for _, rejected := range []string{"agy-remote-" + conv, "desktop-agy-" + conv} {
-		if cwd, why := modelswitch.AgyParked(host, rejected, workDir); why == "" || cwd != "" {
-			t.Fatalf("AgyParked(%q) = (%q, %q), want rejected", rejected, cwd, why)
-		}
-	}
-}
-
 func TestPickHandoffItemsWindowAndOrder(t *testing.T) {
 	base := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 	items := []proto.Item{

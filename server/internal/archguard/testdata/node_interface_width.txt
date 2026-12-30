@@ -14,7 +14,6 @@ agentexec/claude.ModeReflowPort                   56
 agentexec/termhost/herdr.ResumeDeps               55
 assistant.W122GuestProcessDeps                    47
 agentexec/claude/desktop.DesktopNewPort           42
-agentexec/modelswitch.PlanHost                    40
 agentexec/termhost/herdr.BuildDeps                37
 agentexec/modelpool.StoppedSettingsPort           32
 agentexec/termhost.Deps                           29

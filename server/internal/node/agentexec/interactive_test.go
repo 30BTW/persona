@@ -38,16 +38,3 @@ func TestWorkAgentForFamily(t *testing.T) {
 		})
 	}
 }
-
-func TestSupportsEngineSwitch(t *testing.T) {
-	for _, f := range []agentexec.Family{agentexec.FamilyClaude, agentexec.FamilyCodex, agentexec.FamilyAgy} {
-		if !agentexec.SupportsEngineSwitch(f) {
-			t.Errorf("%q should support engine switch", f)
-		}
-	}
-	for _, f := range []agentexec.Family{agentexec.FamilyPi, agentexec.FamilyCursor, agentexec.FamilyTraex, agentexec.FamilyOmp, agentexec.Family("grok"), ""} {
-		if agentexec.SupportsEngineSwitch(f) {
-			t.Errorf("%q should not support engine switch", f)
-		}
-	}
-}

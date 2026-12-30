@@ -3,6 +3,7 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func TestEngineHandoffReadsTheSpans(t *testing.T) {
 	n, home := handoffFiles(t)
 	switchedAt, back := handoffAt(t, "2026-01-01T10:05:00Z"), handoffAt(t, "2026-01-01T10:20:00Z")
 	// Back to a fresh Claude Code session after Codex: the whole conversation, the Claude stretch up to the switch.
-	full, err := n.engineHandoff([]handoffSpan{{SessionID: handoffClaude, Agent: "claude", Until: switchedAt},
+	full, err := n.engineHandoff([]modelswitch.HandoffSpan{{SessionID: handoffClaude, Agent: "claude", Until: switchedAt},
 		{SessionID: handoffCodex, Agent: "codex", After: switchedAt, Until: back}}, "codex", "claude", false)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +79,7 @@ func TestEngineHandoffReadsTheSpans(t *testing.T) {
 	}
 
 	// Back to Claude Code's own session: only the Codex stretch.
-	delta, err := n.engineHandoff([]handoffSpan{{SessionID: handoffCodex, Agent: "codex", After: switchedAt}}, "codex", "claude", true)
+	delta, err := n.engineHandoff([]modelswitch.HandoffSpan{{SessionID: handoffCodex, Agent: "codex", After: switchedAt}}, "codex", "claude", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestEngineHandoffReadsTheSpans(t *testing.T) {
 	}
 
 	// A window after the switch back: only the question asked then, without the block it came behind.
-	later, err := n.engineHandoff([]handoffSpan{{SessionID: handoffClaude, Agent: "claude", After: back}}, "claude", "codex", true)
+	later, err := n.engineHandoff([]modelswitch.HandoffSpan{{SessionID: handoffClaude, Agent: "claude", After: back}}, "claude", "codex", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,10 +98,10 @@ func TestEngineHandoffReadsTheSpans(t *testing.T) {
 	}
 
 	// An unknown session is left out; with nothing readable at all the switch gets the error.
-	if _, err := n.engineHandoff([]handoffSpan{{SessionID: "0d000000-0000-4000-8000-0000000000ff", Agent: "claude"}}, "claude", "codex", false); err == nil {
+	if _, err := n.engineHandoff([]modelswitch.HandoffSpan{{SessionID: "0d000000-0000-4000-8000-0000000000ff", Agent: "claude"}}, "claude", "codex", false); err == nil {
 		t.Error("no error for a conversation with no transcript")
 	}
-	part, err := n.engineHandoff([]handoffSpan{{SessionID: "0d000000-0000-4000-8000-0000000000ff", Agent: "claude"},
+	part, err := n.engineHandoff([]modelswitch.HandoffSpan{{SessionID: "0d000000-0000-4000-8000-0000000000ff", Agent: "claude"},
 		{SessionID: handoffCodex, Agent: "codex"}}, "codex", "claude", false)
 	if err != nil || !strings.Contains(part, "Fix the cookie too.") {
 		t.Errorf("a missing transcript stopped the note (%v):\n%s", err, part)
@@ -111,7 +112,7 @@ func TestEngineHandoffReadsTheSpans(t *testing.T) {
 func TestGoldenEngineHandoff(t *testing.T) {
 	n, home := handoffFiles(t)
 	switchedAt, back := handoffAt(t, "2026-01-01T10:05:00Z"), handoffAt(t, "2026-01-01T10:20:00Z")
-	note := func(spans []handoffSpan, from, to string, delta bool) string {
+	note := func(spans []modelswitch.HandoffSpan, from, to string, delta bool) string {
 		t.Helper()
 		text, err := n.engineHandoff(spans, from, to, delta)
 		if err != nil {
@@ -119,8 +120,8 @@ func TestGoldenEngineHandoff(t *testing.T) {
 		}
 		return strings.ReplaceAll(text, home, "<home>")
 	}
-	goldenNode(t, "engine_handoff.full", note([]handoffSpan{{SessionID: handoffClaude, Agent: "claude", Until: switchedAt},
+	goldenNode(t, "engine_handoff.full", note([]modelswitch.HandoffSpan{{SessionID: handoffClaude, Agent: "claude", Until: switchedAt},
 		{SessionID: handoffCodex, Agent: "codex", After: switchedAt, Until: back}}, "codex", "claude", false))
-	goldenNode(t, "engine_handoff.delta", note([]handoffSpan{{SessionID: handoffCodex, Agent: "codex", After: switchedAt}}, "codex", "claude", true))
-	goldenNode(t, "engine_handoff.delta_empty", note([]handoffSpan{{SessionID: handoffClaude, Agent: "claude", After: back, Until: back}}, "claude", "codex", true))
+	goldenNode(t, "engine_handoff.delta", note([]modelswitch.HandoffSpan{{SessionID: handoffCodex, Agent: "codex", After: switchedAt}}, "codex", "claude", true))
+	goldenNode(t, "engine_handoff.delta_empty", note([]modelswitch.HandoffSpan{{SessionID: handoffClaude, Agent: "claude", After: back, Until: back}}, "claude", "codex", true))
 }

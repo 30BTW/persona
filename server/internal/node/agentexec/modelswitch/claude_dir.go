@@ -35,6 +35,19 @@ type claudeDirInput struct {
 // ClaudeDirInput is the exported alias of claudeDirInput.
 type ClaudeDirInput = claudeDirInput
 
+// probeView is the launcher argument/environment probe the config-dir
+// decision reads.
+type probeView struct {
+	Agent string
+	Args  []string
+	Env   map[string]string
+	Shell map[string]string
+	Unset []string
+}
+
+// ProbeView is the exported alias of probeView.
+type ProbeView = probeView
+
 // ResolveClaudeConfigDir is the pure decision for the config directory a
 // terminal launcher's Claude runs with. It preserves the node precedence:
 // session scope, managed env, login shell, plain-claude start dir, probe env,

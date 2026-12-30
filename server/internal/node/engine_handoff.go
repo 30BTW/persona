@@ -1,14 +1,13 @@
 package node
 
 import (
+	"cmp"
 	"errors"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,78 +15,76 @@ import (
 // what the other engine is given, in front of the user's message, to go on with the conversation. Built by code from
 // the conversation's transcripts, bounded, the same for the same transcripts; no model is asked.
 
-// handoffSpan is the leaf-owned engine-history stretch shape.
-type handoffSpan = modelswitch.HandoffSpan
-
 // engineHandoff is the handoff text for a switch of the conversation from engine from to engine to ("claude", "codex",
 // or "agy"), covering spans, oldest first. delta: the conversation goes back to a session of to that ran it before
 // (resumed), which remembers what came before it left, so spans are only what happened meanwhile.
 //
 // The note (modelswitch.BuildHandoff) names the transcript files of the spans with items in them, for
 // the details it leaves out. A span whose transcript cannot be read is left out; an error only when none can be.
-func (n *Node) engineHandoff(spans []handoffSpan, from, to string, delta bool) (string, error) {
-	return n.handoffText(spans, modelswitch.HandoffNote{From: from, To: to, Delta: delta})
-}
-
-// handoffText is the note for spans, oldest first, framed as note says (an engine switch, or a side chat's record of
-// the session it was opened from, fork_side.go); note's items and transcripts are filled in here.
-func (n *Node) handoffText(spans []handoffSpan, note modelswitch.HandoffNote) (string, error) {
-	note, err := n.handoffNoteFor(spans, note)
+func (n *Node) engineHandoff(spans []modelswitch.HandoffSpan, from, to string, delta bool) (string, error) {
+	note, err := n.handoffNoteFor(spans, modelswitch.HandoffNote{From: from, To: to, Delta: delta})
 	if err != nil {
 		return "", err
 	}
 	return modelswitch.BuildHandoff(note), nil
 }
 
-// handoffNoteFor is note with spans' items and transcript files filled in. A span whose transcript cannot be read is
+// handoffNoteFor is note (an engine switch's, or a side chat's record of the session it was opened from, fork_side.go)
+// with spans' items and transcript files filled in, oldest first. A span whose transcript cannot be read is
 // left out; an error only when none can be.
-func (n *Node) handoffNoteFor(spans []handoffSpan, note modelswitch.HandoffNote) (modelswitch.HandoffNote, error) {
+func (n *Node) handoffNoteFor(spans []modelswitch.HandoffSpan, note modelswitch.HandoffNote) (modelswitch.HandoffNote, error) {
 	var failed error
 	read := 0
 	for _, sp := range spans {
-		var (
-			items []proto.Item
-			err   error
-			tPath string
-			tSess = sp.SessionID
-		)
-		if sp.Agent == agyAgent {
-			conv := n.agyHandoffConversation(sp.SessionID)
-			if conv == "" {
-				conv, _ = modelswitch.AgySessionConversation(sp.SessionID)
-			}
-			items, err = n.agyHandoffItems(conv, sp.After, sp.Until)
-			if conv != "" {
-				tSess = modelswitch.AgyHandoffTranscriptSession(sp.SessionID, conv)
-				tPath = n.agyTranscriptFilePath(conv)
-			}
-		} else {
-			items, err = n.handoffItems(sp)
-			tPath = n.transcriptPath(sp.SessionID)
+		source := n.handoffStretch
+		if o, ok := n.cli(sp.Agent).(stretchReader); ok {
+			source = o.stretch
 		}
+		items, session, path, err := source(sp)
 		if err != nil {
-			if failed == nil {
-				failed = err
-			}
+			failed = cmp.Or(failed, err)
 			continue
 		}
 		read++
-		if len(items) == 0 {
-			continue
-		}
-		note.Items = append(note.Items, items...)
-		if tPath != "" { // a session listed twice is named once, where it ran last
-			note.Transcripts = slices.DeleteFunc(note.Transcripts, func(t prompts.EngineHandoffTranscript) bool {
-				return t.Session == tSess
-			})
-			note.Transcripts = append(note.Transcripts,
-				prompts.EngineHandoffTranscript{Engine: engineName(sp.Agent), Session: tSess, Path: tPath})
-		}
+		note.Add(sp.Agent, session, path, items)
 	}
 	if read == 0 && failed != nil {
 		return note, failed
 	}
 	return note, nil
+}
+
+// stretchReader is a CLI whose conversations are not in the transcripts the node lists.
+type stretchReader interface {
+	stretch(sp modelswitch.HandoffSpan) (items []proto.Item, session, path string, err error)
+}
+
+// handoffStretch are sp's items, oldest first, the session its transcript is named by and the transcript's path.
+func (n *Node) handoffStretch(sp modelswitch.HandoffSpan) (items []proto.Item, session, path string, err error) {
+	f, err := n.file(sp.SessionID)
+	if err == nil {
+		err = n.refresh(sp.SessionID, f)
+	}
+	if err != nil {
+		return nil, "", "", err
+	}
+	items = modelswitch.ReadHandoffItems(sp, func(before, limit int) ([]proto.Item, bool) {
+		page, more, _ := f.Page(before, limit)
+		return page, more
+	})
+	return items, sp.SessionID, n.transcriptPath(sp.SessionID), nil
+}
+
+func (c agyCLI) stretch(sp modelswitch.HandoffSpan) (items []proto.Item, session, path string, err error) {
+	conv := c.n.agyHandoffConversation(sp.SessionID)
+	if conv == "" {
+		conv, _ = modelswitch.AgySessionConversation(sp.SessionID)
+	}
+	if conv == "" {
+		return nil, sp.SessionID, "", nil
+	}
+	items, err = c.n.agyHandoffItems(conv, sp.After, sp.Until)
+	return items, modelswitch.AgyHandoffTranscriptSession(sp.SessionID, conv), c.n.agyTranscriptFilePath(conv), err
 }
 
 func (n *Node) agyHandoffConversation(id string) string {
@@ -128,11 +125,8 @@ func (n *Node) agyTranscriptFilePath(conv string) string {
 }
 
 // agyHandoffItems reads Antigravity conversation conv's items within (after, until], oldest first, capped at
-// handoffItemsPerSpan.
+// modelswitch.HandoffItemsPerSpan.
 func (n *Node) agyHandoffItems(conv string, after, until time.Time) ([]proto.Item, error) {
-	if conv == "" {
-		return nil, nil
-	}
 	dir := n.agyRootFor(conv)
 	root, err := agyBrain(dir, conv)
 	if err != nil {
@@ -149,56 +143,5 @@ func (n *Node) agyHandoffItems(conv string, after, until time.Time) ([]proto.Ite
 		}
 		return nil, err
 	}
-	return modelswitch.PickHandoffItems(h.Items(), after, until, handoffItemsPerSpan), nil
-}
-
-// A span reads its transcript back from the end a page at a time, at most handoffScanPages pages, and keeps at most
-// handoffItemsPerSpan items, the newest of its window.
-const (
-	handoffItemsPerSpan = 3000
-	handoffPageItems    = 1000
-	handoffScanPages    = 20
-)
-
-// handoffItems are span's items, oldest first: session SessionID's after After and up to Until. An item without a
-// time takes the time of the item after it (none: it is the newest).
-func (n *Node) handoffItems(sp handoffSpan) ([]proto.Item, error) {
-	f, err := n.file(sp.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	if err := n.refresh(sp.SessionID, f); err != nil {
-		return nil, err
-	}
-	var picked []proto.Item // newest first
-	var newer time.Time
-	before := 0
-	for range handoffScanPages {
-		page, more, _ := f.Page(before, handoffPageItems)
-		for i := len(page) - 1; i >= 0; i-- {
-			at := page[i].TS
-			if at.IsZero() {
-				at = newer
-			} else {
-				newer = at
-			}
-			if !sp.Until.IsZero() && (at.IsZero() || at.After(sp.Until)) {
-				continue
-			}
-			if !sp.After.IsZero() && !at.IsZero() && !at.After(sp.After) {
-				slices.Reverse(picked)
-				return picked, nil
-			}
-			if picked = append(picked, page[i]); len(picked) == handoffItemsPerSpan {
-				slices.Reverse(picked)
-				return picked, nil
-			}
-		}
-		if !more || len(page) == 0 || page[0].Seq <= 1 {
-			break
-		}
-		before = page[0].Seq
-	}
-	slices.Reverse(picked)
-	return picked, nil
+	return modelswitch.PickHandoffItems(h.Items(), after, until, modelswitch.HandoffItemsPerSpan), nil
 }

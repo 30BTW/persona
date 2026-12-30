@@ -261,7 +261,7 @@ var nodeIDMints = map[string]string{
 	"Node.startAsyncIn":   "a background start's session when none is given: session.start with async (agents.start_params; KeepStart)",
 	"Node.runtimeStartOn": "a runtime's new session when none is given: session.start on a runtime (agents.start_params; KeepStart; a visitor's start runs on none)",
 	"Node.prepareCodexEffort": "a Codex thread the node starts for a new Codex Agent: session.start (agents.start_params; KeepStart), panes.agent and " +
-		"session.clear (carry), and an engine switch to Codex (startEngine's)",
+		"session.clear (carry), and an engine switch to Codex (codexCLI.startLeg's)",
 	"seedCodexAppWithSettings": "a thread Codex's app starts for a new Agent in it: session.start with its launcher (agents.start_params; a visitor's start runs on none)",
 	"desktopStartDeps.NewID":   "a session Claude's desktop app starts: session.start with its launcher (agents.start_params; a visitor's start runs on none)",
 	"orcaLocal.NewID":          "a session the Orca engine starts: session.start in it (agents.start_params; KeepStart; a visitor's start runs in no runtime engine)",
@@ -270,7 +270,7 @@ var nodeIDMints = map[string]string{
 		"start's end), assistant.aside when the manager gave no id (the manager's own: KeepStart)",
 	"Node.forkRuntime":           "a branch of a runtime's Claude conversation: session.fork (carry)",
 	"Node.restartClearedSession": "a cleared session's fresh Claude Code session: session.clear (the hub: carry)",
-	"Node.startEngine": "the other engine's session a switch to it starts: the message carrying out a switch that waits (session.send " +
+	"claudeCLI.startLeg": "the other engine's session a switch to it starts: the message carrying out a switch that waits (session.send " +
 		"with apply_switch: the hub's carrying, an owner's start under way until it is refused or for ownerStartingFor; the manager's " +
 		"agent_switch sends switch_now, which the node refuses for the other engine). The session it makes names the one it came from " +
 		"(EngineHistory, which requestrole.CameFrom reads), the pick is asked of first (session.modes: forks), and a switch listed as waiting, under " +

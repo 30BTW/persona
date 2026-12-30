@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -143,7 +144,7 @@ func (n *Node) codexRoute(id string) (route, note string) {
 		if st, ok := n.state.get(id); ok && st.Launcher != "" {
 			launcher = st.Launcher
 			if argv, ok := n.codexArgv(st.Launcher); ok {
-				flag = codexOwnProcess(argv)
+				flag = codexstart.OwnProcess(argv)
 			}
 		}
 		return codexdaemon.RouteDecision(codexdaemon.NewRouteFacts(false, "", "", true, launcher, flag, ""))

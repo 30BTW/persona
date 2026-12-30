@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 )
 
 // What of the user's own Claude Code setup reaches an assistant conversation in a private profile (#7318): one of the
@@ -35,7 +36,7 @@ func (n *Node) assistantProfilesRoot() string {
 // set (launcherCommandQ), else the node's own default (defaultClaudeDir).
 func (n *Node) userClaudeDir() string {
 	if d := n.claudeStartDir.Load(); d != nil {
-		if dir, ok := absConfigDir(*d, n.home); ok {
+		if dir, ok := modelswitch.AbsConfigDir(*d, n.home); ok {
 			return dir
 		}
 	}

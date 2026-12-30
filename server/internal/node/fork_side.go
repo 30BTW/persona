@@ -235,7 +235,7 @@ func (n *Node) sideRecord(ctx context.Context, parent proto.Session) string {
 		agent = "claude"
 	}
 	if agent == "claude" || agent == "codex" || agent == agyAgent {
-		note, err := n.handoffNoteFor([]handoffSpan{{SessionID: parent.SessionID, Agent: agent}}, modelswitch.HandoffNote{From: agent, To: agent, Side: true})
+		note, err := n.handoffNoteFor([]modelswitch.HandoffSpan{{SessionID: parent.SessionID, Agent: agent}}, modelswitch.HandoffNote{From: agent, To: agent, Side: true})
 		if err == nil && len(note.Items) > 0 {
 			return modelswitch.BuildHandoff(note)
 		}

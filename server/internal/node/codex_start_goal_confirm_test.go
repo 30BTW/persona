@@ -74,7 +74,7 @@ func TestCodexStartGoalConfirmedFromRolloutWithoutAnEmptyComposer(t *testing.T) 
 				appendCodexRollout(t, n, codexGoalEvent(goal))
 			})
 			out := n.codexStartGoal(context.Background(), startThread, "w1:p2", goal, func() {})
-			if !out.set {
+			if !out.Set() {
 				t.Fatalf("the goal this thread's rollout recorded was not confirmed: %+v", out)
 			}
 			if got := codexGoalEffects(f); len(got) != 1 || !strings.Contains(got[0], `"/goal `+goal+`"`) {
@@ -113,7 +113,7 @@ func TestCodexStartGoalUnrelatedRolloutEventsDoNotConfirm(t *testing.T) {
 				tc.event(t, n)
 			})
 			out := n.codexStartGoal(context.Background(), startThread, "w1:p2", goal, func() {})
-			if out.set || out.fallback {
+			if out.Set() || out.Fallback() {
 				t.Fatalf("an unrelated goal event decided the submission: %+v", out)
 			}
 			if got := codexGoalEffects(f); len(got) != 1 {

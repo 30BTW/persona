@@ -21,6 +21,18 @@ const (
 
 var remoteProjectRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
+// TerminalLauncher reports whether launcher, of agent kind kind, can run the Antigravity CLI in a terminal pane: the
+// computer's launchers (asked only for an Antigravity kind) have it, or the CLI itself.
+func TerminalLauncher(kind, launcher string, launchers func() ([]proto.Launcher, error)) bool {
+	if kind != "agy" {
+		return false
+	}
+	list, err := launchers()
+	return err == nil && slices.ContainsFunc(list, func(l proto.Launcher) bool {
+		return l.Name == launcher || l.Name == "agy" && l.Agent == "agy"
+	})
+}
+
 // FixedArgs accepts the interactive agy options and, for a script, the forwarded arguments.
 func FixedArgs(args []string, script bool) bool {
 	remote, project := false, false

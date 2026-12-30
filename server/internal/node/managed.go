@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
@@ -475,7 +476,7 @@ func canProbeManagedDirectly(agent string) bool {
 	}
 	if !needsNode {
 		// An arbitrary wrapper may depend on tools added by the user's shell.
-		return nativeExecutable(exe)
+		return codexdiscovery.IsNativeExecutable(exe)
 	}
 	_, err := exec.LookPath("node")
 	return err == nil
@@ -1097,7 +1098,7 @@ func (o *codexLaunchOwner) probeProgram(exe string, argv []string) (string, []st
 }
 
 func (o *codexLaunchOwner) beforeHook(ctx context.Context, exe string, argv, env []string) ([]string, error) {
-	return ensureCodexNoSharedDaemon(ctx, exe, argv, env)
+	return codexstart.EnsureNoSharedDaemon(ctx, exe, argv, env, codexRunnerPorts())
 }
 
 func (o *codexLaunchOwner) afterHook(_ context.Context, _ string, argv, _ []string) (bool, error) {

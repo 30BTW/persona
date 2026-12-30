@@ -566,3 +566,27 @@ func DecodeStartFile(b []byte) (StartFile, error) {
 	err := json.Unmarshal(b, &f)
 	return f, err
 }
+
+// NativeStartScript is the POSIX script (restore env, restorePath, the op guard's own, and the model-source hook) the
+// native start runs under the login shell.
+func NativeStartScript(restorePath string) string {
+	return `
+builtin cd -- "$1" || exit
+shift
+` + ShellRestoreEnv + restorePath + `
+if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then
+  function __persona_source_codex { "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"; }
+  if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then
+    functions[__persona_source_user_codex]=$functions[codex]
+    function codex { __persona_source_user_codex "$@"; }
+  elif [[ -n "${BASH_VERSION-}" ]] && builtin declare -F codex >/dev/null; then
+    eval "$(builtin declare -f codex | sed '1s/codex/__persona_source_user_codex/')"
+    function codex { __persona_source_user_codex "$@"; }
+  else
+    function codex { __persona_source_codex "$@"; }
+  fi
+  function command { if [[ "$1" == codex ]]; then shift; __persona_source_codex "$@"; else builtin command "$@"; fi; }
+fi
+"$@"
+`
+}

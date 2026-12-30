@@ -175,7 +175,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	}
 	execution := n.ranExecution(id, launchRestoreOf(st))
 	if _, _, err := n.checkSwitchLauncher(pctx, id, name, execution.Model); err != nil {
-		return false, asSwitchError(err, switchUnsupported)
+		return false, modelswitch.AsSwitchError(err, modelswitch.SwitchUnsupported)
 	}
 	if err := n.refreshHosts(pctx, h); err != nil {
 		return false, refusal(notDelivered, "Cannot verify that the terminal is idle to apply updated provider settings.", nil)
@@ -206,7 +206,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 		Starting: true, StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: a.WorkspaceID}
 	row.SetPendingChanges(n.pendingSwitch(id), nil)
 	if !n.switches().begin(id, row) {
-		return false, switchUnderWay()
+		return false, modelswitch.SwitchUnderWay()
 	}
 	defer func() {
 		if serving := n.switches().end(id); serving != nil && serving != n {

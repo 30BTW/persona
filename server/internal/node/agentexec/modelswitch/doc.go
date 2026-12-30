@@ -4,7 +4,7 @@
 //
 // It is a library of pure decisions and state transitions: the node kernel keeps
 // the terminal I/O, process registry, locks, clocks and the *Node orchestration
-// and supplies the small Host ports the heavier switches need. This package never
+// and gathers the facts the decisions take. This package never
 // imports internal/node, so the dependency direction stays node -> modelswitch.
 //
 // Records cross the boundary as unexported structs with exported fields exposed

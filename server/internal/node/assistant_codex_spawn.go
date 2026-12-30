@@ -311,7 +311,7 @@ func (d w123bCodexCommandDeps) LauncherDefaultEffort(l proto.ManagedLauncher) st
 func (d w123bCodexCommandDeps) EnvClearFor(l proto.ManagedLauncher) []string { return envClearFor(l) }
 func (d w123bCodexCommandDeps) OtherSpelling(key string) []string            { return otherSpelling(key) }
 func (d w123bCodexCommandDeps) ShellEnvCarriers(assignments []string) (args, env []string) {
-	return codexShellEnvCarriers(assignments)
+	return codexstart.ShellEnvCarriers(assignments)
 }
 func (d w123bCodexCommandDeps) ShellFlag(shell string) string { return shellFlag(shell) }
 func (d w123bCodexCommandDeps) WithOpGuardEnv(env []string, dir string) []string {

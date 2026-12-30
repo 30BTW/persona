@@ -239,7 +239,7 @@ func liveSteps(ctx context.Context, t *testing.T, n *Node, h *orcaHost, pane hos
 func liveCodexComposer(ctx context.Context, t *testing.T, n *Node, pane string) error {
 	return waitLive(ctx, 2*time.Minute, func() bool {
 		if text, err := n.readPane(ctx, pane, "visible", screen.DialogLines); err == nil {
-			if keys := codexTrustKeys(text); keys != nil {
+			if keys := codexstart.TrustKeys(text); keys != nil {
 				t.Logf("trusting the scratch directory: %v", keys)
 				_ = n.sendKeys(ctx, pane, keys...)
 				sleepCtx(ctx, time.Second) // the dialog goes before the next look, as in codex_start.go
