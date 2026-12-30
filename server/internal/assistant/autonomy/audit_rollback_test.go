@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -59,8 +59,8 @@ func TestAuditPersistenceFilteringAndBounds(t *testing.T) {
 		return assistantwire.AutonomousAuditID("aut_" + string(rune('a'+seq%26)) + "_" + time.Unix(int64(seq), 0).UTC().Format("150405"))
 	})
 
-	mainCaller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
-	leadCaller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "lead-1").WithRoles(false, true, false, false))
+	mainCaller := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	leadCaller := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "lead-1").WithRoles(false, true, false, false))
 
 	spec, bs, as, err := NewSettingsRollbackSpec([]byte(`{"task_lessons":false}`), []byte(`{"task_lessons":true}`), nil, nil)
 	if err != nil || spec == nil {
@@ -105,7 +105,7 @@ func TestSettingsRollbackDirtyWriteIdempotencyAndNoReEscalation(t *testing.T) {
 	ctx := context.Background()
 	st := newMemSettingStore()
 	eng := NewEngine()
-	mainCaller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	mainCaller := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
 
 	// 1. Live settings with unset bool + int field mutated autonomously.
 	var liveMu sync.Mutex
@@ -220,7 +220,7 @@ func TestConcurrentRollbackRaceSafety(t *testing.T) {
 	ctx := context.Background()
 	st := newMemSettingStore()
 	eng := NewEngine()
-	mainCaller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	mainCaller := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
 
 	before := []byte(`{"kb_topics":true}`)
 	after := []byte(`{"kb_topics":false}`)
@@ -382,7 +382,7 @@ func TestAutonomyAuditHTTPRoutes(t *testing.T) {
 	ctx := context.Background()
 	st := newMemSettingStore()
 	eng := NewEngine()
-	mainCaller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	mainCaller := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
 
 	cur := []byte(`{"task_lessons":true}`)
 	spec, bs, as, _ := NewSettingsRollbackSpec([]byte(`{"task_lessons":false}`), cur, nil, nil)

@@ -3,7 +3,7 @@ package autonomy
 import (
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -122,7 +122,7 @@ func (d TrustDecision) WithUserSends(v bool) TrustDecision {
 
 // Allowed reports whether the caller belongs to a clean trusted internal session chain under autonomous mode.
 func (d TrustDecision) Allowed() bool {
-	return d.allowed && settings.IsAutonomousOrchestration(d.policy)
+	return d.allowed && permissions.IsAutonomousOrchestration(d.policy)
 }
 
 // OriginTaint returns the taint origin when a verified trusted role is operating under external-data taint.
@@ -133,7 +133,7 @@ func (d TrustDecision) OriginTaint() string { return d.originTaint }
 // High-risk actions (outward sends, money, irreversible deletes, credentials, orchestration escalation,
 // privacy-space writes) remain denied when Allowed() is false.
 func (d TrustDecision) AllowedForInternalLowRisk() bool {
-	return settings.IsAutonomousOrchestration(d.policy) && (d.allowed || (d.originTaint != "" && d.role != ""))
+	return permissions.IsAutonomousOrchestration(d.policy) && (d.allowed || (d.originTaint != "" && d.role != ""))
 }
 
 // Role returns the verified internal caller role when Allowed is true.
@@ -171,7 +171,7 @@ func OwnerChannelTaskPlanEligible(originBy, origin string, visitor bool, dm, vis
 //     conversation, and an ordinary owner-opened app conversation. Every taint check above runs first, so a
 //     trusted role never outweighs one.
 func EvaluateCaller(c CallerContext) TrustDecision {
-	if !settings.IsAutonomousOrchestration(c.policy) {
+	if !permissions.IsAutonomousOrchestration(c.policy) {
 		return TrustDecision{policy: c.policy, reason: "policy_not_autonomous", machineID: c.machineID, sessionID: c.sessionID}
 	}
 	return EvaluateCallerTrust(c)

@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -72,7 +73,7 @@ func TestWritableNonClaudeTaskGetsNoDefaultModeOrEffort(t *testing.T) {
 			// The plan: the card's permission is what will run.
 			s, f := readonlyTaskService(t)
 			f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: tc.agent, Agent: tc.agent}}
-			setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "acceptEdits" })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Mode(v.Permissions, "acceptEdits") })
 			if _, err := s.toolTaskPlan(ctx, "writable-chat", readonlyTaskArgs(t, task)); err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +83,7 @@ func TestWritableNonClaudeTaskGetsNoDefaultModeOrEffort(t *testing.T) {
 
 			// The start, of a task on a tier with an effort (model profiles need a store).
 			s, f = noModesService(t, tc.agent)
-			setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "acceptEdits" })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Mode(v.Permissions, "acceptEdits") })
 			saveTier(t, s, "standard", models.ModelTier{Launcher: tc.agent, Effort: "high"})
 			task.Launcher, task.Tier = "", "standard"
 			if _, _, err := s.startTaskAgent(ctx, &task, false); err != nil {

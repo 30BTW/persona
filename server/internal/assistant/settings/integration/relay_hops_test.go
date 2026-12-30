@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -84,7 +85,7 @@ func TestRelayHopSetting(t *testing.T) {
 	service, hub = newManager()
 	check("10")
 	approve("default", "10", "3")
-	if status, policy, _ := putPolicyHTTP(t, service, `{"orchestration_policy":"autonomous","confirm_autonomous":true}`); status != http.StatusOK || policy != settings.OrchestrationAutonomous {
+	if status, policy, _ := putPolicyHTTP(t, service, `{"orchestration_policy":"autonomous","confirm_autonomous":true}`); status != http.StatusOK || policy != permissions.OrchestrationAutonomous {
 		t.Fatalf("switch to autonomous: status %d, policy %q", status, policy)
 	}
 	check("5")

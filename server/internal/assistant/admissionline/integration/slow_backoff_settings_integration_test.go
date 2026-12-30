@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestAdmissionSlowCandidateBackoffHTTPAndSettingsToolContract(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, _, _ := newDiskService(t, settings.OrchestrationGuided, nil)
+	svc, hub, _, _ := newDiskService(t, permissions.OrchestrationGuided, nil)
 
 	doHTTP := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -81,7 +81,7 @@ func TestAdmissionSlowCandidateBackoffHTTPAndSettingsToolContract(t *testing.T) 
 	}
 
 	// 5. persona_settings proposal changing ONLY slow_candidate_backoff.enabled shows explicit diff on approval card.
-	svc2, hub2, _, _ := newDiskService(t, settings.OrchestrationGuided, nil)
+	svc2, hub2, _, _ := newDiskService(t, permissions.OrchestrationGuided, nil)
 	callCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan proto.ToolResult, 1)

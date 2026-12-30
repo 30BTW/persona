@@ -17,6 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -70,7 +72,7 @@ func TestMenuAuditCommitPostgres(t *testing.T) {
 			defer cancel()
 			database, observer, _ := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true), db.WithMaxConns(1))
 			st := &menuPGStore{Store: repositorystore.New(database)}
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: new(true), Lists: pintest.Migrated()})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "auto_approve_reversible_settings", new(true)), Lists: pintest.Migrated()})
 			seedGuidedOwner(t, st, "conv1")
 			s, h := newMenuManager(t, st, false)
 			var stream menuCommitStream
@@ -150,7 +152,7 @@ func TestMenuCrossEntryPostgres(t *testing.T) {
 			database, observer, url := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
 			other, _, _ := pooltest.OpenObserved(t, url)
 			st := &menuPGStore{Store: repositorystore.New(database)}
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &tc.automatic, Lists: pintest.Migrated()})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "auto_approve_reversible_settings", &tc.automatic), Lists: pintest.Migrated()})
 			if tc.name == "batch" {
 				g.Put(t, st, "web.fonts.sans", json.RawMessage(`{"preset":"default"}`))
 			}

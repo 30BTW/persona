@@ -17,6 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -44,7 +46,7 @@ func newRolePermEnv(t *testing.T, globalTier string, roles map[string]assistantw
 	on := true
 	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
 		MachineID: "server", Main: "conv1", Features: choicetest.Trial("collaboration_roles", on), Prompt: standardPrompt(),
-		PermissionTier: globalTier, DefaultPermissionMode: globalTier,
+		Permissions: savedtest.With(permissions.Settings{}, "permission_tier", globalTier, "default_permission_mode", globalTier),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +449,7 @@ func TestRolePipelineInitialStageDoesNotPanicWhenCollaborationRolesDisabledBefor
 	on, off := true, false
 	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
 		MachineID: "server", Main: "conv1", Features: choicetest.Trial("collaboration_roles", on), Prompt: standardPrompt(),
-		PermissionTier: dispatchcap.TierFullAccess, DefaultPermissionMode: dispatchcap.TierFullAccess,
+		Permissions: savedtest.With(permissions.Settings{}, "permission_tier", dispatchcap.TierFullAccess, "default_permission_mode", dispatchcap.TierFullAccess),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +471,7 @@ func TestRolePipelineInitialStageDoesNotPanicWhenCollaborationRolesDisabledBefor
 	hookStore.disable = func() {
 		if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
 			MachineID: "server", Main: "conv1", Features: choicetest.Trial("collaboration_roles", off), Prompt: standardPrompt(),
-			PermissionTier: dispatchcap.TierFullAccess, DefaultPermissionMode: dispatchcap.TierFullAccess,
+			Permissions: savedtest.With(permissions.Settings{}, "permission_tier", dispatchcap.TierFullAccess, "default_permission_mode", dispatchcap.TierFullAccess),
 		}); err != nil {
 			t.Errorf("disable collaboration_roles: %v", err)
 		}
@@ -786,7 +788,7 @@ func TestBareWorkspaceCapabilityInheritsGlobalFullAccessAcrossDispatches(t *test
 		on := true
 		if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
 			MachineID: "server", Main: "conv1", Features: choicetest.Trial("collaboration_roles", on), Prompt: standardPrompt(),
-			PermissionTier: dispatchcap.TierFullAccess, DefaultPermissionMode: dispatchcap.TierFullAccess,
+			Permissions: savedtest.With(permissions.Settings{}, "permission_tier", dispatchcap.TierFullAccess, "default_permission_mode", dispatchcap.TierFullAccess),
 		}); err != nil {
 			t.Fatal(err)
 		}

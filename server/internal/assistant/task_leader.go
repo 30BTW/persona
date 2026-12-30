@@ -1004,7 +1004,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		}
 		leaderGuard = db.TodoSupervisionGuard{Run: run, ClearStartFailureAt: t.DoneAt}
 	}
-	modelLed := s.modelLedOrchestration(ctx)
+	modelLed := s.autonomousOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
 	// The round view is re-read inside the write closure under completionMu:
 	// a turn start after the pre-check must invalidate the accept (#33827 P1).

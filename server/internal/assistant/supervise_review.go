@@ -331,7 +331,7 @@ func (s *Service) verifiedOwnerAutoReviewDecision(ctx context.Context, t Todo, i
 }
 
 func (s *Service) toolTaskReview(ctx context.Context, self string, args json.RawMessage) (string, error) {
-	modelLed := s.modelLedOrchestration(ctx)
+	modelLed := s.autonomousOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
 	rc, err := readTaskReviewArgs(ctx, args, modelLed, time.Now(), s.settings(ctx).Features.On(featurechannel.FeatureCoveredByTask()))
 	if err != nil {
@@ -427,7 +427,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		a.UserCheck = true // the supervisor rechecks delivery; the owner still owns Pass.
 	}
-	a.UserCheck = a.UserCheck || a.Verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot && autonomy.BoolSetting(s.settings(ctx).OrchestrationPolicy, "tasks.require_owner_acceptance", s.settings(ctx).RequireOwnerAcceptance) // #38708
+	a.UserCheck = a.UserCheck || a.Verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot && autonomy.BoolSetting(s.settings(ctx).Permissions.SavedPolicy(), "tasks.require_owner_acceptance", s.settings(ctx).RequireOwnerAcceptance) // #38708
 	if a.OwnerCancelDecisionID != "" {
 		if a.Verdict != reviewCancelled || a.Note == "" {
 			return "", errors.New("owner_cancel_decision_id requires cancelled and a note explaining the owner's choice")

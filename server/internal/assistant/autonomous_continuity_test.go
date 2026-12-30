@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -700,7 +701,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 
 	t.Run("parked_triggers_backlog_hint_when_below_cap", func(t *testing.T) {
 		s, f, todo := newSupervisedService(t)
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		seedModelLedBacklog(s, "conv1", todo.ID)
 		startsBefore := len(f.started())
 
@@ -739,7 +740,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				s, f, todo := newSupervisedService(t)
-				setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+				setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 				seedModelLedBacklog(s, "conv1", todo.ID)
 				startsBefore := len(f.started())
 
@@ -770,9 +771,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 	t.Run("respects_active_at_or_above_cap_no_hint_until_headroom_opens", func(t *testing.T) {
 		s, _, todo := newSupervisedService(t)
 		capOne := 1
-		setSettings(t, s, func(v *Settings) {
-			v.OrchestrationPolicy = orchestrationAutonomous
-		})
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		s.admission.mu.Lock()
 		s.admission.cached = &AdmissionSettings{DirectionCap: &capOne}
 		s.admission.at = time.Now()
@@ -832,7 +831,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 
 	t.Run("unlimited_cap_emits_wait_hint_with_active_sibling", func(t *testing.T) {
 		s, _, todo := newSupervisedService(t)
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		seedModelLedBacklog(s, "conv1", todo.ID)
 		now := time.Now().UTC()
 		s.todos.mu.Lock()
@@ -865,7 +864,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 
 	t.Run("deduplicates_repeated_transitions_and_allows_after_reset_or_cooldown", func(t *testing.T) {
 		s, f, todo1 := newSupervisedService(t)
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		seedModelLedBacklog(s, "conv1", "")
 
 		// Add a second supervised task (with an attached worker so it is not an unstarted backlog item)
@@ -1006,7 +1005,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 			t.Run(verdict, func(t *testing.T) {
 				s, _, todo := newSupervisedService(t)
 				capOne := 1
-				setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+				setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 				s.admission.mu.Lock()
 				s.admission.cached = &AdmissionSettings{DirectionCap: &capOne}
 				s.admission.at = time.Now()
@@ -1046,7 +1045,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 
 	t.Run("agent_send_handoff_triggers_wait_backlog_hint", func(t *testing.T) {
 		s, _, origin, _, receiving := handoffTestTodos(t, nil)
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		seedModelLedBacklog(s, "conv1", origin.ID)
 
 		args, _ := json.Marshal(map[string]any{
@@ -1079,7 +1078,7 @@ func TestBacklogHintModelLedParkedAndNeedsUser(t *testing.T) {
 
 	t.Run("rework_cap_escalation_to_needs_user_triggers_wait_backlog_hint", func(t *testing.T) {
 		s, _, todo := newSupervisedService(t)
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		seedModelLedBacklog(s, "conv1", todo.ID)
 
 		s.todos.mu.Lock()
@@ -1346,7 +1345,7 @@ func TestMaxReworkRoundsConfigAndEnforcement(t *testing.T) {
 		s, f, todo := newSupervisedService(t)
 		five := 5
 		setSettings(t, s, func(v *Settings) {
-			v.OrchestrationPolicy = orchestrationAutonomous
+			v.Permissions = savedtest.Autonomous(v.Permissions)
 			v.MaxReworkRounds = &five
 		})
 
@@ -1447,7 +1446,7 @@ func TestMaxReworkRoundsConfigAndEnforcement(t *testing.T) {
 		w := planWorker(t, s, f, nil)
 		// The retired model_led's rework rules are autonomous's now. Turn it on after planning, since autonomous would
 		// start the plan on its own and planWorker starts it itself.
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 
 		reviewWorker := func(note string) proto.ToolResult {
 			t.Helper()

@@ -3,7 +3,7 @@ package autopull
 import (
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 )
 
 // Routine work the autonomous tier hands to the Agents: guided and model_led still stop it.
@@ -31,7 +31,7 @@ var guidedHardLines = []string{"购买域名", "付费升级", "续费服务器"
 var plainPhrases = []string{"refactor the parser", "整理笔记", "add unit tests for autopull", "fix the flaky test"} // i18n-ignore: classifier fixtures
 
 func TestRiskPhraseForPolicyKeepsGuidedAndModelLed(t *testing.T) {
-	for _, policy := range []string{"", settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed, "unknown_future_value"} {
+	for _, policy := range []string{"", permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed, "unknown_future_value"} {
 		if RiskPhraseForPolicy(policy) != ExternalOrRiskPhrase {
 			t.Fatalf("%q does not use ExternalOrRiskPhrase", policy)
 		}
@@ -49,7 +49,7 @@ func TestRiskPhraseForPolicyKeepsGuidedAndModelLed(t *testing.T) {
 }
 
 func TestRiskPhraseForAutonomous(t *testing.T) {
-	policy := settings.OrchestrationAutonomous
+	policy := permissions.OrchestrationAutonomous
 	if RiskPhraseForPolicy(policy) != AutonomousRiskPhrase {
 		t.Fatal("autonomous does not use AutonomousRiskPhrase")
 	}
@@ -71,10 +71,10 @@ func TestRiskPhraseForAutonomous(t *testing.T) {
 }
 
 func TestMatchesRiskPhraseAnyText(t *testing.T) {
-	if MatchesRiskPhrase(settings.OrchestrationAutonomous) || MatchesRiskPhrase(settings.OrchestrationGuided, "", " ") {
+	if MatchesRiskPhrase(permissions.OrchestrationAutonomous) || MatchesRiskPhrase(permissions.OrchestrationGuided, "", " ") {
 		t.Fatal("no text matched")
 	}
-	if !MatchesRiskPhrase(settings.OrchestrationAutonomous, "refactor", "", "renew the subscription") {
+	if !MatchesRiskPhrase(permissions.OrchestrationAutonomous, "refactor", "", "renew the subscription") {
 		t.Fatal("a later text was not checked")
 	}
 }
@@ -87,17 +87,17 @@ func TestAutonomousRiskPhraseEnglishMoneyVerbs(t *testing.T) {
 		"top up the API balance", "top-up the account", "top-ups", "topup credits", "tops up the card",
 		"topped up the wallet", "topping up credits", "Buy more seats", "TOP UP"}
 	for _, text := range money {
-		if !MatchesRiskPhrase(settings.OrchestrationAutonomous, text) {
+		if !MatchesRiskPhrase(permissions.OrchestrationAutonomous, text) {
 			t.Errorf("autonomous let money %q through", text)
 		}
 	}
 	for _, text := range []string{"topic branch cleanup", "fix the payload parser", "deploy release v2", "topology map",
 		"buyer persona doc", "renewable config", "stop update loop", "laptop upgrade notes", "top updates list"} {
-		if MatchesRiskPhrase(settings.OrchestrationAutonomous, text) {
+		if MatchesRiskPhrase(permissions.OrchestrationAutonomous, text) {
 			t.Errorf("autonomous stopped routine %q", text)
 		}
 	}
-	for _, policy := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed} {
 		for _, text := range append(append([]string{}, money...), "topic branch cleanup", "fix the payload parser") {
 			if MatchesRiskPhrase(policy, text) != ExternalOrRiskPhrase.MatchString(text) {
 				t.Errorf("%q no longer follows ExternalOrRiskPhrase on %q", policy, text)

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,11 +41,11 @@ func TestLinearManagementFollowsTheTier(t *testing.T) {
 	main := func(policy string) CallerContext {
 		return NewCallerContext(policy, "srv", "main-1").WithRoles(true, false, false, false)
 	}
-	autonomous := EvaluateCaller(main(settings.OrchestrationAutonomous))
-	guided := EvaluateCaller(main(settings.OrchestrationGuided))
+	autonomous := EvaluateCaller(main(permissions.OrchestrationAutonomous))
+	guided := EvaluateCaller(main(permissions.OrchestrationGuided))
 	unset := EvaluateCaller(main(""))
-	external := EvaluateCaller(main(settings.OrchestrationAutonomous).WithExternalDataTurn(true))
-	guest := EvaluateCaller(main(settings.OrchestrationAutonomous).WithGuest(true))
+	external := EvaluateCaller(main(permissions.OrchestrationAutonomous).WithExternalDataTurn(true))
+	guest := EvaluateCaller(main(permissions.OrchestrationAutonomous).WithGuest(true))
 
 	m := connector.Manifest{ConfirmAlways: writes}
 	args := json.RawMessage(`{"id":"ENG-1"}`)

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -36,9 +38,9 @@ func TestUpstreamInvalidArgumentStopsInDefaultTier(t *testing.T) {
 		transientRateLimited(c) || limitFallbackModelRoute(c) || sessionResumableAfterOutage(c) || upstreamInvalidArgument(apiErrorTurn("s1", c.TurnError)) {
 		t.Fatal("the bare 400 is not read as its own code that nothing continues, or its words alone are")
 	}
-	for _, tier := range []string{"", orchestrationGuided, " model_led "} {
+	for _, tier := range []string{"", permissions.OrchestrationGuided, " model_led "} {
 		s, f := workService(t) // the triage on, with automatic continuation and wakes
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = tier })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", tier) })
 		f.setSessions("box", bare)
 		triage(t, s, "s1")
 		s.workTick(context.Background(), time.Now().Add(time.Hour))

@@ -8,7 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,13 +19,13 @@ import (
 // this manager's fleet does not follow: only that lookup asks for it (the session.get route resolves it by id, and
 // finds none), while the card's own title check reads the followed machines' rows.
 func TestPrivacySpaceIsAskedOnlyOfAutonomousCallers(t *testing.T) {
-	for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed, settings.OrchestrationAutonomous} {
+	for _, tier := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed, permissions.OrchestrationAutonomous} {
 		t.Run(tier, func(t *testing.T) {
 			svc, hub, _ := seedTrustedService(t, tier)
 			hub.mu.Lock()
 			hub.devices = append(hub.devices, assistant.Device{ID: "spare", Name: "Spare", Home: "/home/dev", Online: true, Reachable: true})
 			hub.mu.Unlock()
-			autonomous := tier == settings.OrchestrationAutonomous
+			autonomous := tier == permissions.OrchestrationAutonomous
 			for _, space := range []string{"", assistant.SpaceHealth} {
 				hub.mu.Lock()
 				for i, row := range hub.sessions["server"] {

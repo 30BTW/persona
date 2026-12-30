@@ -12,7 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -80,7 +80,7 @@ func TestAutonomousOwnerLarkAgentAndChannelTaskPlan(t *testing.T) {
 
 	// 1. Guided mode keeps waiting on the Start card for owner lark_agent and personal channel sessions.
 	t.Run("guided_keeps_start_card", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationGuided)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationGuided)
 		seedChannelTaskPlanConversations(t, hub, st)
 		for _, session := range []string{"lark-owner", "channel-owner", "channel-owner-ext"} {
 			res := svc.Tool(ctx, assistant.ToolCall{
@@ -101,7 +101,7 @@ func TestAutonomousOwnerLarkAgentAndChannelTaskPlan(t *testing.T) {
 	// 2. Autonomous mode launches owner lark_agent and personal channel task_plan directly without a Start card,
 	// records owner_conversation audit entries, and keeps other sensitive tools gated.
 	t.Run("autonomous_allows_owner_lark_agent_and_channel_task_plan_only", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		seedChannelTaskPlanConversations(t, hub, st)
 
 		for i, session := range []string{"lark-owner", "channel-owner", "channel-owner-ext"} {
@@ -123,7 +123,7 @@ func TestAutonomousOwnerLarkAgentAndChannelTaskPlan(t *testing.T) {
 			if entry.ActionKind != assistantwire.AutonomousActionTaskPlan ||
 				entry.CallerRole != assistantwire.AutonomousCallerOwnerConversation ||
 				entry.CallerSessionID != wireids.SessionID(session) ||
-				entry.Tier != settings.OrchestrationAutonomous {
+				entry.Tier != permissions.OrchestrationAutonomous {
 				t.Fatalf("%s: unexpected audit entry %+v", session, entry)
 			}
 		}
@@ -150,7 +150,7 @@ func TestAutonomousOwnerLarkAgentAndChannelTaskPlan(t *testing.T) {
 	// 3. Fail-closed boundaries: visitor, guest, inbox, meeting, extension, backfill, wrong machine, privacy space,
 	// external-data taint, owner_step=irreversible, and RequestGate all keep waiting on the Start card.
 	t.Run("autonomous_fail_closed_boundaries", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		seedChannelTaskPlanConversations(t, hub, st)
 
 		deniedSessions := []string{
@@ -262,7 +262,7 @@ func TestAutonomousOwnerLarkAgentAndChannelTaskPlan(t *testing.T) {
 	// 4. Privacy boundary regression: outwardReader redaction for lark_agent must remain intact in autonomous mode.
 	t.Run("outward_reader_redaction_unchanged_for_lark_agent", func(t *testing.T) {
 		dir := t.TempDir()
-		_, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		_, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		seedChannelTaskPlanConversations(t, hub, st)
 		kbStore, err := kb.NewStore(dir)
 		if err != nil {

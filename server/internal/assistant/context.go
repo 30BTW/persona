@@ -121,8 +121,8 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	}
 	s.beginRecallTurn(ctx, p, dedup)
 	contextbudget.Step(ctx, "directions")
-	modelLed := s.modelLedOrchestration(ctx)
-	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).Prompt.WorkGuide(), ModelLed: modelLed, Autonomous: s.autonomousOrchestration(ctx), Snapshot: snapshot, Owner: s.owner(ctx),
+	modelLed := s.autonomousOrchestration(ctx)
+	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).Prompt.WorkGuide(), ModelLed: modelLed, Autonomous: modelLed, Snapshot: snapshot, Owner: s.owner(ctx),
 		Main: s.isMain(ctx, p.SessionID), Leader: s.isLeader(ctx, p.SessionID), Background: background, Direct: direct || leaderDirect, Language: answerLanguage(s.hello(ctx).Locale)}
 	c.Ordinary = !c.Main && !c.Leader && !background && !cleanRound && p.SessionID != "" && !s.hasPlanSupervisionRole(ctx, p.MachineID, p.SessionID) && !s.runsScheduledTask(ctx, p.SessionID)
 	_, toneOwner, _, toneOwnerCleared := s.toneSessionBlock(ctx, p.MachineID, p.SessionID, nil, true) // its own section, sent again only when it changes (H4)
@@ -197,7 +197,7 @@ func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, sessi
 		s.addSourceSyncToSnapshot(ctx, &snapshot)
 	}
 	snapshot = livesnapshot.Visible(snapshot, s.privateSeats(ctx, session), nil)
-	text := livesnapshot.Fit(livesnapshot.Scope(snapshot, session), autonomy.SnapshotBudget(cfg.OrchestrationPolicy, snapshotBudget))
+	text := livesnapshot.Fit(livesnapshot.Scope(snapshot, session), autonomy.SnapshotBudget(cfg.Permissions.SavedPolicy(), snapshotBudget))
 	text = appendSnapshotSection(text, prompts.RenderDirectionNotes(s.directionPrompt(ctx, session)))
 	text = appendSnapshotSection(text, s.rulebooks().DirectSection(ctx, cfg.directPromptOn() && memoryapp.SceneConfigured(s.memoryExtension), machine, session, dedup, s.ownersPersonal, s.canReadPersonalMemory, normalizeMemoryLine))
 	return appendSnapshotSection(text, s.leaderDecisionsSection(ctx, machine, session))
@@ -376,7 +376,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	if out.NoOverview && s.live.phone.Active(machine, self, out.Now) && (!background || backgroundKeepsContext(cfg)) {
 		out.NoPhone, out.Apps = false, snap.Apps
 	}
-	return livesnapshot.Fit(livesnapshot.Visitor(out, visitor != ""), autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev // a visitor's: none of the owner's own life
+	return livesnapshot.Fit(livesnapshot.Visitor(out, visitor != ""), autonomy.SnapshotBudget(s.settings(ctx).Permissions.SavedPolicy(), snapshotBudget)), rev // a visitor's: none of the owner's own life
 }
 
 func (s *Service) addSnapshotRoles(ctx context.Context, out *prompts.Snapshot) {

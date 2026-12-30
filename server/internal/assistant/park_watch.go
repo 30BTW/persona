@@ -54,7 +54,7 @@ type parkWatchAsk struct {
 
 // parkWatchAutoApproveOn is assistant.park_watch_auto_approve: governed by the unified permission tier when set.
 func parkWatchAutoApproveOn(v Settings) bool {
-	return dispatchcap.EffectiveParkWatchAutoApprove(v.PermissionTier, v.ParkWatchAutoApprove)
+	return dispatchcap.EffectiveParkWatchAutoApprove(v.Permissions.SavedTier(), v.ParkWatchAutoApprove)
 }
 
 // parkWatchAutoApproveKey is the settings catalog key used by the log messages below.

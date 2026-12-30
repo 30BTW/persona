@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -1955,7 +1956,7 @@ func TestMessageSendPairedGroupBot(t *testing.T) {
 			switch tc {
 			case "failed probe", "approval":
 				setSettings(t, s, func(v *Settings) {
-					v.Main, v.MachineID, v.OrchestrationPolicy = "s1", "server", orchestrationAutonomous
+					v.Main, v.MachineID, v.Permissions = "s1", "server", savedtest.Autonomous(v.Permissions)
 				})
 				if !s.autonomousCaller(t.Context(), "server", "s1").Allowed() {
 					t.Fatal("expected a trusted caller")

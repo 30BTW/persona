@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -27,12 +27,12 @@ func TestWebPublishConfirmCardNeverAutonomous(t *testing.T) {
 	}
 	noPrivacy := func() bool { return false }
 	callers := map[string]TrustDecision{}
-	for _, policy := range []string{settings.OrchestrationGuided, settings.OrchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		callers[policy] = EvaluateCaller(NewCallerContext(policy, "srv", "main-1").WithRoles(true, false, false, false))
 	}
-	callers["autonomous_external_data_turn"] = EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").
+	callers["autonomous_external_data_turn"] = EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").
 		WithExternalDataTurn(true).WithRoles(true, false, false, false))
-	if !callers[settings.OrchestrationAutonomous].Allowed() {
+	if !callers[permissions.OrchestrationAutonomous].Allowed() {
 		t.Fatal("fixture: a verified autonomous main caller must be allowed, or this test proves nothing")
 	}
 	for name, caller := range callers {

@@ -148,7 +148,7 @@ func (s *Service) retryAcceptance(now time.Time) {
 			return // nothing waits: the bot's status is not even asked for
 		}
 		st, stErr := s.chat().Status(ctx)
-		quiet, policy := s.quietModeOn(ctx), s.settings(ctx).OrchestrationPolicy
+		quiet, policy := s.quietModeOn(ctx), s.settings(ctx).Permissions.SavedPolicy()
 		for _, id := range slices.Sorted(maps.Keys(due)) {
 			t, _, readErr := s.todo(ctx, id)
 			if readErr != nil {
@@ -211,7 +211,7 @@ func (s *Service) remindAcceptance(now time.Time) {
 			s.logf("acceptance reminders: low-distraction mode, %d left to the briefing without a card", len(due))
 			return
 		}
-		policy := s.settings(ctx).OrchestrationPolicy
+		policy := s.settings(ctx).Permissions.SavedPolicy()
 		for _, id := range slices.Sorted(maps.Keys(due)) {
 			t, _, readErr := s.todo(ctx, id)
 			if readErr != nil {
@@ -266,7 +266,7 @@ func (s *Service) briefingClock(ctx context.Context) (int, int) {
 func (s *Service) snapshotUnaccepted(ctx context.Context, loc *time.Location) ([]prompts.SnapshotAccept, int) {
 	waiting, _ := s.accept.Waiting(ctx, nil, false)
 	list := slices.SortedFunc(maps.Keys(waiting), func(a, b string) int { return waiting[a].AskedAt.Compare(waiting[b].AskedAt) })
-	policy := s.settings(ctx).OrchestrationPolicy
+	policy := s.settings(ctx).Permissions.SavedPolicy()
 	var out []prompts.SnapshotAccept
 	ended := map[string]time.Time{}
 	total := 0

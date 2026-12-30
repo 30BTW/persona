@@ -2,6 +2,7 @@ package autonomy
 
 import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 )
 
 // Effective defaults: what a setting the owner never set means under the autonomous orchestration tier. They are read
@@ -32,7 +33,7 @@ var autonomousOn = map[string]bool{
 	prEventsRouteToAgentKey: true,
 }
 
-func autonomous(policy string) bool { return settings.IsAutonomousOrchestration(policy) }
+func autonomous(policy string) bool { return permissions.IsAutonomousOrchestration(policy) }
 
 // BoolSetting is the effective value of the off-by-default boolean setting key: the saved value when the owner set
 // one, else on under autonomous for assistant.pr_events_route_to_agent, else off.

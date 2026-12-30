@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -279,7 +279,7 @@ func setupWaitUntilEnv(t *testing.T) (*assistant.Service, *waitUntilIntegrationH
 		"main":                    "main0001",
 		"leaders":                 []string{"lead0001"},
 		"wait_until":              true,
-		"orchestration_policy":    settings.OrchestrationAutonomous,
+		"orchestration_policy":    permissions.OrchestrationAutonomous,
 		"park_watch_auto_approve": false,
 	}); err != nil {
 		t.Fatal(err)

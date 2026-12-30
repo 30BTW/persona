@@ -143,7 +143,7 @@ func committedDue(t Todo, plan *TaskPlan, loc *time.Location) time.Time {
 // autonomousParkDelay reports whether self's internal date park p of supervised task t parks with no owner card (under
 // autonomous, for a trusted supervisor, within parkconsent.Autonomous's limits), rewording a consent wake the hub filled in.
 func (s *Service) autonomousParkDelay(ctx context.Context, self string, t Todo, p *Parked) bool {
-	if eff := s.settings(ctx); t.Supervision == nil || !eff.autonomousOn() || !s.isTrustedSupervisorID(ctx, eff, self) {
+	if eff := s.settings(ctx); t.Supervision == nil || !eff.Permissions.Autonomous() || !s.isTrustedSupervisorID(ctx, eff, self) {
 		return false // an unsupervised task takes the guided path, which refuses its park
 	}
 	if plan, _ := s.loadPlan(ctx, t.PlanID); !parkconsent.Autonomous(p.Until, time.Now(), committedDue(t, plan, s.location(ctx)), internalParkChain(t.Supervision)) {

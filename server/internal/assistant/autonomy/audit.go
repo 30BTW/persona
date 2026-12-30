@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy/taint"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementshttp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -384,7 +385,7 @@ func (e *Engine) recordLocked(ctx context.Context, st SettingStore, doc auditDoc
 		GrantID:         assistantwire.ScopedGrantID(grantID),
 		ID:              e.nextID(),
 		RecordedAt:      e.nowUTC(),
-		Tier:            settings.NormalizeOrchestrationPolicy(in.caller.Policy()),
+		Tier:            permissions.NormalizeOrchestrationPolicy(in.caller.Policy()),
 		CallerRole:      in.caller.Role(),
 		OriginTaint:     in.caller.OriginTaint(),
 		CallerMachineID: wireids.MachineID(in.caller.MachineID()),

@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 )
 
 // stableContextRe masks what the fixture varies between runs: the time, random to-do ids and the computers' map order.
@@ -35,11 +37,11 @@ func standardUnderAutonomous(v *Settings) { v.Prompt.Turn(promptprofile.DirectKe
 // a direction leader's and another leader's per-turn context and supervision policy equal the bytes recorded in
 // testdata/prompt_profile from that build (UPDATE_GOLDEN=1 rewrites them; only ever from a build without the profile).
 func TestStandardPromptProfileParity(t *testing.T) {
-	for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		s, _ := notesEnv(t)
 		ctx := context.Background()
 		setSettings(t, s, func(v *Settings) {
-			v.Main, v.MachineID, v.OrchestrationPolicy = "conv1", "server", policy
+			v.Main, v.MachineID, v.Permissions = "conv1", "server", savedtest.With(v.Permissions, "orchestration_policy", policy)
 			standardUnderAutonomous(v)
 		})
 		if _, _, err := s.setDirectionNotes(ctx, "conv_lead", "Readings: the store build number.\n- Never deploy on Fridays.", nil); err != nil {

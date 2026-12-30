@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -65,7 +66,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("bot_identity_enabled_bot_auto_sends_cardlessly_with_redacted_audit", func(t *testing.T) {
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		hub.mu.Lock()
 		hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
 			return assistantwire.InboxOutboundPrepareResult{
@@ -120,7 +121,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	})
 
 	t.Run("unresolved_target_with_two_family_bots_still_requires_choice", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, false); err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +153,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 			name += "_with_user_fallback"
 		}
 		t.Run(name, func(t *testing.T) {
-			svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+			svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 			if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, confirm); err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +189,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	}
 
 	t.Run("bot_identity_disabled_bot_in_group_falls_back_to_card_preserving_non_auto_promotion", func(t *testing.T) {
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		hub.mu.Lock()
 		hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
 			return assistantwire.InboxOutboundPrepareResult{
@@ -264,7 +265,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	})
 
 	t.Run("bot_identity_dm_with_empty_default_falls_back_to_card", func(t *testing.T) {
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		hub.mu.Lock()
 		hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
 			return assistantwire.InboxOutboundPrepareResult{
@@ -328,7 +329,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	})
 
 	t.Run("user_identity_never_auto_sends_and_requires_owner_card", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, "assistant.outbound_identity", "user"); err != nil {
 			t.Fatal(err)
 		}
@@ -394,7 +395,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	})
 
 	t.Run("plain_bot_group_prepare_error_fails_closed_to_card", func(t *testing.T) {
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		hub.mu.Lock()
 		hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
 			return assistantwire.InboxOutboundPrepareResult{}, errors.New("inbox prepare unavailable")
@@ -448,7 +449,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 
 		newEnforceEnv := func(t *testing.T, outboundIdentity string, prepFn func(assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error)) (*assistant.Service, *autonomyTestHub) {
 			t.Helper()
-			svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+			svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 			svc.SetExtensions(outboundStyleExt{style})
 			rec := doHTTP(t, svc, http.MethodPut, "/api/v1/assistant", "full", `{"outbound_compose_mode":"enforce"}`)
 			if rec.Code != http.StatusOK {
@@ -568,7 +569,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	})
 
 	t.Run("privacy_toctou_taint_cleared_during_chat_title_lookup_still_blocks_pii", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, "assistant.outbound_privacy", "rules_only"); err != nil {
 			t.Fatal(err)
 		}
@@ -636,7 +637,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 	})
 
 	t.Run("privacy_toctou_transient_eligibility_error_locks_card_owner_only", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, "assistant.outbound_privacy", "rules_only"); err != nil {
 			t.Fatal(err)
 		}
@@ -709,7 +710,7 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 		}))
 		defer privacySrv.Close()
 
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, "assistant.outbound_privacy", "rules_and_model"); err != nil {
 			t.Fatal(err)
 		}
@@ -809,7 +810,7 @@ func TestBotInviteAutonomyAndDelegationRedlineE2E(t *testing.T) {
 	}
 
 	t.Run("agent_communication_standing_delegation_never_silently_invites_bot", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, "assistant.agent_communication", true); err != nil {
 			t.Fatal(err)
 		}
@@ -874,7 +875,7 @@ func TestBotInviteAutonomyAndDelegationRedlineE2E(t *testing.T) {
 			name = "autonomous_message_send_falls_back_to_card_with_user_option"
 		}
 		t.Run(name, func(t *testing.T) {
-			svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+			svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 			hub.mu.Lock()
 			hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
 				return assistantwire.InboxOutboundPrepareResult{

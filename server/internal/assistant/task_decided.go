@@ -157,7 +157,7 @@ func (s *Service) toolTaskDecidedUserCheck(ctx context.Context, machine, self, i
 	if !passWords.MatchString(option) {
 		return "", fmt.Errorf("task %s is awaiting the owner's verification (user_check), not a multi-option decision: pass option \"Pass\" with the owner's approval words in said to pass and close it, or use task_review(verdict=%q) if they requested changes", id, reviewRework)
 	}
-	policy := s.settings(ctx).OrchestrationPolicy
+	policy := s.settings(ctx).Permissions.SavedPolicy()
 	turn := s.accept.BeginTurn(id)
 	defer turn.End()
 	t, ok := s.todoNow(id)

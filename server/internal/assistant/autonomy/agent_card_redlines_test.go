@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
 
 func TestEvaluateAgentCardBlocksCredentialAndLockWrites(t *testing.T) {
-	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
-	trustedTask := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "task-1").WithRoles(false, false, false, true))
-	guidedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
+	trustedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	trustedTask := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "task-1").WithRoles(false, false, false, true))
+	guidedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
 
 	raw, err := os.ReadFile(filepath.Join("..", "..", "connectorwire", "testdata", "credential_names.json"))
 	if err != nil {
@@ -68,8 +68,8 @@ func TestEvaluateAgentCardBlocksCredentialAndLockWrites(t *testing.T) {
 }
 
 func TestEvaluateAgentCardBlocksScheduleFollowupScripts(t *testing.T) {
-	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
-	taintedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false).WithExternalDataTurn(true))
+	trustedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	taintedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false).WithExternalDataTurn(true))
 
 	for _, tc := range []struct {
 		name       string
@@ -137,7 +137,7 @@ func TestEvaluateAgentCardBlocksScheduleFollowupScripts(t *testing.T) {
 }
 
 func TestEvaluateAgentCardRedlinesProperty(t *testing.T) {
-	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	trustedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
 	sensitiveActions := []string{
 		"rotate_secret", "reset_password", "create_api_token", "delete_access_key",
 		"store_credential", "createApiToken", "rotateSecretKey", "unlock_door",

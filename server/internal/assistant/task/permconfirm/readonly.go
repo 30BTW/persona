@@ -1,7 +1,7 @@
 package permconfirm
 
 import (
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,8 +19,8 @@ func StartReadonlyMode(setting string, stage, approved bool, card *assistantwire
 // later pipeline stage. It is setting, unless the owner approved the work. On instructions alone Claude Code runs in
 // full access, and Codex in its default mode, which would take the Agent past what the owner's card named.
 func FollowupReadonlyMode(setting string, approved func() bool) string {
-	if setting != settings.ReadonlyModeSandbox && approved() {
-		return settings.ReadonlyModeSandbox
+	if setting != permissions.ReadonlySandbox && approved() {
+		return permissions.ReadonlySandbox
 	}
 	return setting
 }

@@ -163,7 +163,7 @@ func (s *Service) presentBriefAcceptance(ctx context.Context, it assistantwire.F
 	if json.Unmarshal(it.Body, &body) != nil || json.Unmarshal(body["accept"], &rows) != nil {
 		return it
 	}
-	policy := s.settings(ctx).OrchestrationPolicy
+	policy := s.settings(ctx).Permissions.SavedPolicy()
 	changed := false
 	for i, raw := range rows {
 		var row struct {

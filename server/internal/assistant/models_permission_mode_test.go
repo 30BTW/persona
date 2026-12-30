@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -453,7 +454,7 @@ func TestAgyUnavailableAutoModeDegradesAndHidesOption(t *testing.T) {
 	}
 
 	// Implicit DefaultPermissionMode=auto is dropped for restricted agy and returns the settled mode.
-	setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "auto" })
+	setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Mode(v.Permissions, "auto") })
 	if w := modelRequest(s, http.MethodPatch, "assistant", `{"revision":1,"provider":"launcher.agy","permission_mode":null}`); w.Code != http.StatusOK {
 		t.Fatalf("clear assistant permission_mode: %d %s", w.Code, w.Body.String())
 	}

@@ -243,7 +243,7 @@ func (h scheduleHost) HealthWorkoutsDisabled() bool {
 
 func (h scheduleHost) ScheduleConclusionRelay(ctx context.Context) bool {
 	v, _ := h.s.settingsLastGood(ctx) // not settings: its hello would ask the nodes after every run
-	return v.Schedules.ConclusionRelay(v.promptAutonomous())
+	return v.Schedules.ConclusionRelay(v.Permissions.SavedAutonomous())
 }
 func (h scheduleHost) MainBackgroundToNotifications(ctx context.Context) bool {
 	v, _ := h.s.settingsLastGood(ctx)
@@ -260,7 +260,7 @@ func (h scheduleHost) KeepConclusionLater(to, src, title, text, onceID string) (
 
 func (h scheduleHost) ScheduleLauncherFallback(ctx context.Context) bool {
 	v, _ := h.s.settingsLastGood(ctx) // not settings: its hello would ask the nodes on every failed run
-	return v.Schedules.LauncherFallback(v.promptAutonomous())
+	return v.Schedules.LauncherFallback(v.Permissions.SavedAutonomous())
 }
 
 func (h scheduleHost) FallbackLaunchers(ctx context.Context, tier, machine string) []assistantwire.ModelBinding {
@@ -541,7 +541,7 @@ func (s *Service) settingsMachineID(ctx context.Context) string { return s.setti
 
 // defaultPermissionMode is the settings' permission mode for a new run.
 func (s *Service) defaultPermissionMode(ctx context.Context) string {
-	return s.settings(ctx).DefaultPermissionMode
+	return s.settings(ctx).Permissions.DefaultMode()
 }
 
 // transientTriageOn: the triage retries a turn that failed for a transient reason.

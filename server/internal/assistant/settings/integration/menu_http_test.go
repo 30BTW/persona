@@ -16,6 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -348,7 +350,7 @@ func TestMenuSavedChoiceMatrix(t *testing.T) {
 				}
 
 				s, h, st := newMenuMCP(t, true)
-				g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: new(true), Features: choicetest.Labs(w.UILabs{MainContextMenu: from}), Lists: pintest.Migrated()})
+				g.Put(t, st, settings.ProfileKey, assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "auto_approve_reversible_settings", new(true)), Features: choicetest.Labs(w.UILabs{MainContextMenu: from}), Lists: pintest.Migrated()})
 				got := callLabSetting(t.Context(), s, "set", menuKey, next)
 				if got.IsError {
 					t.Fatal(labResultText(got))

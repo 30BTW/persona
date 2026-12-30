@@ -12,6 +12,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/deployverify"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/spendcap"
@@ -21,7 +23,7 @@ import (
 // (outside), or none yet.
 func autonomousTurn(t *testing.T, outside bool) (context.Context, *assistant.Service, *viaTestHub) {
 	t.Helper()
-	return turnWith(t, assistant.Settings{OrchestrationPolicy: settings.OrchestrationAutonomous}, outside)
+	return turnWith(t, assistant.Settings{Permissions: savedtest.Autonomous(permissions.Settings{})}, outside)
 }
 
 // turnWith is autonomousTurn with the permission settings v.
@@ -128,15 +130,15 @@ func TestATurnWithOutsideContentTakesNoPermissionTierDown(t *testing.T) {
 		v    assistant.Settings
 		asks bool
 	}{
-		{"full access", assistant.Settings{PermissionTier: "bypassPermissions", DefaultPermissionMode: "bypassPermissions", OrchestrationPolicy: settings.OrchestrationAutonomous,
-			AutoApproveReversibleSettings: &yes, ParkWatchAutoApprove: &yes}, true},
-		{"no tier stored, the old mode is the lowest", assistant.Settings{DefaultPermissionMode: "default", OrchestrationPolicy: settings.OrchestrationAutonomous}, true},
-		{"no tier stored, the old mode is full access (downgrades tier once autonomous ends)", assistant.Settings{DefaultPermissionMode: "bypassPermissions", OrchestrationPolicy: settings.OrchestrationAutonomous}, true},
+		{"full access", assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "permission_tier", "bypassPermissions", "default_permission_mode", "bypassPermissions", "orchestration_policy", permissions.OrchestrationAutonomous, "auto_approve_reversible_settings", &yes),
+			ParkWatchAutoApprove: &yes}, true},
+		{"no tier stored, the old mode is the lowest", assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "default_permission_mode", "default", "orchestration_policy", permissions.OrchestrationAutonomous)}, true},
+		{"no tier stored, the old mode is full access (downgrades tier once autonomous ends)", assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "default_permission_mode", "bypassPermissions", "orchestration_policy", permissions.OrchestrationAutonomous)}, true},
 	} {
 		ctx, svc, hub := turnWith(t, c.v, true)
 		kept := func() string {
 			out := ""
-			for _, key := range []string{settings.OrchestrationPolicyKey, settings.PermissionTierKey, "assistant.auto_approve_reversible_settings", settings.ParkWatchAutoApproveKey} {
+			for _, key := range []string{permissions.OrchestrationPolicyKey, permissions.PermissionTierKey, "assistant.auto_approve_reversible_settings", settings.ParkWatchAutoApproveKey} {
 				out += key + "=" + toolText(callSettingsTool(ctx, svc, "main-1", map[string]string{"action": "get", "key": key})) + "\n"
 			}
 			return out

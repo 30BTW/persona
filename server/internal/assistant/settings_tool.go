@@ -39,6 +39,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
 	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"
@@ -464,13 +465,13 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		s.idleCompactNumber(idlecompact.AgyTokensKey, getSet),
 		s.idleCompactNumber(idlecompact.ReleaseKey, getSet),
 		{Setting: settings.ManagerEntry(readonlyModeKey, getSet),
-			get: func(ctx context.Context) (string, error) { return readonlyModeOf(s.settings(ctx)), nil },
+			get: func(ctx context.Context) (string, error) { return s.settings(ctx).Permissions.Readonly(), nil },
 			set: s.setReadonlyMode},
-		{Setting: settings.ManagerEntry(settings.PermissionTierKey, getSet),
-			get: func(ctx context.Context) (string, error) { return permissionTierOf(s.settings(ctx)), nil },
+		{Setting: settings.ManagerEntry(permissions.PermissionTierKey, getSet),
+			get: func(ctx context.Context) (string, error) { return s.settings(ctx).Permissions.Tier(), nil },
 			set: s.setPermissionTier},
-		{Setting: settings.ManagerEntry(orchestrationPolicyKey, getSet),
-			get: func(ctx context.Context) (string, error) { return orchestrationPolicyOf(s.settings(ctx)), nil },
+		{Setting: settings.ManagerEntry(permissions.OrchestrationPolicyKey, getSet),
+			get: func(ctx context.Context) (string, error) { return s.settings(ctx).Permissions.Policy(), nil },
 			set: s.setOrchestrationPolicy},
 		{Setting: settings.ManagerEntry(settings.CapabilityPinningKey, getSet), set: s.setCapabilityPinning,
 			cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-capabilities.pinning_title") },
@@ -696,7 +697,7 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.settings(ctx).relayHopLimit()), nil },
 			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 				profile := s.settings(ctx)
-				prepared, err := settings.PrepareRelayMaxHops(raw, profile.RelayMaxHops, autonomy.RelayMaxHops(profile.OrchestrationPolicy, relayMaxHops), s.store() != nil,
+				prepared, err := settings.PrepareRelayMaxHops(raw, profile.RelayMaxHops, autonomy.RelayMaxHops(profile.Permissions.SavedPolicy(), relayMaxHops), s.store() != nil,
 					func(profile *Settings) *int { return &profile.RelayMaxHops }, s.updatePreparedSetting, s.settingsChanged)
 				return s.preparedOwnChange(ctx, prepared), err
 			}},
@@ -905,8 +906,9 @@ func (s *Service) labsOwnSettings() []ownSetting {
 		func(v *Settings) *featurechoice.Settings { return &v.Features },
 		func(v *Settings) *timezone.Settings { return &v.Zone },
 		settings.NewOwnedField(func(v Settings) json.RawMessage { return v.Visual.Image() }, func(v *Settings, density string) { v.Visual.SetDensity(density) }),
+		settings.NewOwnedField(func(v Settings) json.RawMessage { return settings.SettingJSON(v.Permissions.SavedReversible()) }, func(v *Settings, on *bool) { v.Permissions.SaveReversible(on) }),
 		func(k string, v *Settings) **bool {
-			return map[string]**bool{"auto_approve_reversible_settings": &v.AutoApproveReversibleSettings, "restart_auto_resume": &v.RestartAutoResume, "approval_inline_preview": &v.ApprovalInlinePreview, "inbox_triage_enabled": &v.InboxTriageEnabled, "inbox_translate_enabled": &v.InboxTranslateEnabled, "rule_suggestions_enabled": &v.RuleSuggestionsEnabled, "supervision_digest_enabled": &v.SupervisionDigestEnabled, "supervision_direction_denoise": &v.SupervisionDirectionDenoise, "direction_decisions_wait": &v.DirectionDecisionsWait}[k]
+			return map[string]**bool{"restart_auto_resume": &v.RestartAutoResume, "approval_inline_preview": &v.ApprovalInlinePreview, "inbox_triage_enabled": &v.InboxTriageEnabled, "inbox_translate_enabled": &v.InboxTranslateEnabled, "rule_suggestions_enabled": &v.RuleSuggestionsEnabled, "supervision_digest_enabled": &v.SupervisionDigestEnabled, "supervision_direction_denoise": &v.SupervisionDirectionDenoise, "direction_decisions_wait": &v.DirectionDecisionsWait}[k]
 		},
 		func(v *Settings) *[]string { return &v.OwnerAliases },
 		func(k string, v *Settings) **int {
@@ -1263,7 +1265,7 @@ func (s *Service) buildOwnSettingCardOp(ctx context.Context, call ToolCall, o ow
 	deniedText := "The user declined the change: nothing changed."
 	unansweredText := prompts.RenderSettingUnanswered()
 	v := s.settings(ctx)
-	op := approvalops.Operation{SettingKey: o.Key, NarrowsStanding: settings.NarrowsStandingAuthorizations(o.Key, action, value), KeepsTier: settings.KeepsPermissionTier(o.Key, action, value, v.PermissionTier, v.DefaultPermissionMode, v.OrchestrationPolicy), LayoutRestore: change.layoutRestore, Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, Durable: s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText), Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {
+	op := approvalops.Operation{SettingKey: o.Key, NarrowsStanding: settings.NarrowsStandingAuthorizations(o.Key, action, value), KeepsTier: v.Permissions.KeepsTier(o.Key, action, value), LayoutRestore: change.layoutRestore, Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, Durable: s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText), Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {
 		if change.applyChecksProposal {
 			return change.apply(ctx)
 		}
@@ -1726,7 +1728,7 @@ func (s *Service) setExtensionInstructionsMode(ctx context.Context, raw json.Raw
 func (s *Service) offByDefaultBoolSetting(key, changeKey string, actions []string, field func(*Settings) **bool) ownSetting {
 	return boolSettingWith(s, key, changeKey, actions, func(ctx context.Context) bool {
 		v := s.settings(ctx)
-		return autonomy.BoolSetting(v.OrchestrationPolicy, key, *field(&v))
+		return autonomy.BoolSetting(v.Permissions.SavedPolicy(), key, *field(&v))
 	}, field)
 }
 
@@ -1772,7 +1774,7 @@ func (s *Service) approvalPlainExplainOn(ctx context.Context) bool {
 // promptSetting binds one of promptprofile's switches that autonomous keeps on; set changes only the stored value.
 func (s *Service) promptSetting(member, changeKey string, actions []string) ownSetting {
 	return s.tieredSetting("assistant."+member, changeKey, actions,
-		func(v Settings) string { return v.Prompt.Status(member, v.promptAutonomous()) },
+		func(v Settings) string { return v.Prompt.Status(member, v.Permissions.SavedAutonomous()) },
 		func(v Settings) bool { return v.Prompt.Stored(member) },
 		func(v Settings) any { return v.Prompt.Image(member) }, func(v *Settings, on bool) { v.Prompt.Turn(member, on) })
 }
@@ -1780,7 +1782,7 @@ func (s *Service) promptSetting(member, changeKey string, actions []string) ownS
 // scheduleSetting is promptSetting for the schedule switches that autonomous turns on.
 func (s *Service) scheduleSetting(member, changeKey string, actions []string) ownSetting {
 	return s.tieredSetting("assistant."+member, changeKey, actions,
-		func(v Settings) string { return v.Schedules.Status(member, v.promptAutonomous()) },
+		func(v Settings) string { return v.Schedules.Status(member, v.Permissions.SavedAutonomous()) },
 		func(v Settings) bool { return v.Schedules.Stored(member) },
 		func(v Settings) any { return v.Schedules.Image(member) }, func(v *Settings, on bool) { v.Schedules.Turn(member, on) })
 }
@@ -1801,7 +1803,7 @@ func (s *Service) tieredSetting(key, changeKey string, actions []string, statusO
 			stored := func(ctx context.Context) bool { return storedOf(s.settings(ctx)) }
 			applied, autonomous := key+" is stored as %v.", s.autonomousOrchestration(ctx)
 			if autonomous {
-				applied += " It stays in effect (true) while " + orchestrationPolicyKey + " is autonomous, and the stored value applies once it is guided again."
+				applied += " It stays in effect (true) while " + permissions.OrchestrationPolicyKey + " is autonomous, and the stored value applies once it is guided again."
 			}
 			unchanged := key + " is unchanged"
 			if key == "assistant."+promptprofile.WorkerSlimKey {
@@ -1827,7 +1829,7 @@ func (s *Service) promptDirectSetting(actions []string) ownSetting {
 	stored := func(ctx context.Context) bool { return s.settings(ctx).Prompt.Stored(promptprofile.DirectKey) }
 	status := func(ctx context.Context) string {
 		v := s.settings(ctx)
-		return v.Prompt.Status(promptprofile.DirectKey, v.promptAutonomous())
+		return v.Prompt.Status(promptprofile.DirectKey, v.Permissions.SavedAutonomous())
 	}
 	return ownSetting{
 		Setting: settings.ManagerEntry("assistant."+promptprofile.DirectKey, actions),
@@ -1838,7 +1840,7 @@ func (s *Service) promptDirectSetting(actions []string) ownSetting {
 			}
 			applied := "assistant." + promptprofile.DirectKey + " is stored as %v."
 			if !s.autonomousOrchestration(ctx) {
-				applied += " It has no effect until " + orchestrationPolicyKey + " is autonomous."
+				applied += " It has no effect until " + permissions.OrchestrationPolicyKey + " is autonomous."
 			}
 			return s.setBoolSettingWith(ctx, raw, stored, "assistant."+promptprofile.DirectKey+" is unchanged ("+status(ctx)+")",
 				settings.BoolChangeCard("change_prompt_direct"),

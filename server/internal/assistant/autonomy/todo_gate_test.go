@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,13 +34,13 @@ func TestEvaluateTodoManageMatrix(t *testing.T) {
 	plain := guardOf(map[string]todoState{"t1": {}, "t2": {}, "live": {active: true}, "extRun": {externalRun: true}, "health": {private: true}})
 	noBoundary := func() bool { return false }
 	trusted := map[string]TrustDecision{
-		"main":     EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false)),
-		"owner":    EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "owner-1").WithOwnerConversation(true)),
-		"schedule": EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "run-1").WithTrustedSchedule(true)),
+		"main":     EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false)),
+		"owner":    EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "owner-1").WithOwnerConversation(true)),
+		"schedule": EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "run-1").WithTrustedSchedule(true)),
 	}
 
 	// 1. guided and model_led: every to-do card stays on the phone, even from the main conversation.
-	for _, policy := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed, ""} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed, ""} {
 		caller := EvaluateCaller(NewCallerContext(policy, "srv", "main-1").WithRoles(true, false, false, false).WithOwnerConversation(true))
 		for _, tool := range []string{"todo_delete", "todo_reopen", "todo_complete"} {
 			if g := EvaluateTodoManage(caller, todoCard(tool, `{"id":"t1"}`), "t1", noBoundary, plain); g.Allowed() || g.Reason() != "policy_not_autonomous" {
@@ -123,13 +123,13 @@ func TestEvaluateTodoManageMatrix(t *testing.T) {
 
 	// 4. Tainted callers keep the card whatever the to-do.
 	for name, cc := range map[string]CallerContext{
-		"guest":               NewCallerContext(settings.OrchestrationAutonomous, "srv", "g").WithGuest(true).WithOwnerConversation(true),
-		"external_origin":     NewCallerContext(settings.OrchestrationAutonomous, "srv", "i").WithExternalOrigin(true).WithOwnerConversation(true),
-		"external_data_turn":  NewCallerContext(settings.OrchestrationAutonomous, "srv", "d").WithExternalDataTurn(true).WithTrustedSchedule(true),
-		"external_watch_wake": NewCallerContext(settings.OrchestrationAutonomous, "srv", "w").WithExternalWatchWake(true).WithTrustedSchedule(true),
-		"web_bundle_review":   NewCallerContext(settings.OrchestrationAutonomous, "srv", "r").WithWebBundleReview(true).WithOwnerConversation(true),
-		"verification_error":  NewCallerContext(settings.OrchestrationAutonomous, "srv", "e").WithTrustVerificationError(true).WithOwnerConversation(true),
-		"unregistered":        NewCallerContext(settings.OrchestrationAutonomous, "srv", "stranger"),
+		"guest":               NewCallerContext(permissions.OrchestrationAutonomous, "srv", "g").WithGuest(true).WithOwnerConversation(true),
+		"external_origin":     NewCallerContext(permissions.OrchestrationAutonomous, "srv", "i").WithExternalOrigin(true).WithOwnerConversation(true),
+		"external_data_turn":  NewCallerContext(permissions.OrchestrationAutonomous, "srv", "d").WithExternalDataTurn(true).WithTrustedSchedule(true),
+		"external_watch_wake": NewCallerContext(permissions.OrchestrationAutonomous, "srv", "w").WithExternalWatchWake(true).WithTrustedSchedule(true),
+		"web_bundle_review":   NewCallerContext(permissions.OrchestrationAutonomous, "srv", "r").WithWebBundleReview(true).WithOwnerConversation(true),
+		"verification_error":  NewCallerContext(permissions.OrchestrationAutonomous, "srv", "e").WithTrustVerificationError(true).WithOwnerConversation(true),
+		"unregistered":        NewCallerContext(permissions.OrchestrationAutonomous, "srv", "stranger"),
 	} {
 		if g := EvaluateTodoManage(EvaluateCaller(cc), todoCard("todo_delete", `{"id":"t1"}`), "", noBoundary, plain); g.Allowed() {
 			t.Fatalf("%s: tainted caller allowed cardless todo_delete", name)
@@ -141,7 +141,7 @@ func TestEvaluateTodoManageMatrix(t *testing.T) {
 func TestEvaluateTodoManageAsksPrivacyLast(t *testing.T) {
 	asked := 0
 	priv := func() bool { asked++; return false }
-	guided := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
+	guided := EvaluateCaller(NewCallerContext(permissions.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
 	EvaluateTodoManage(guided, todoCard("todo_delete", `{"id":"t1"}`), "", priv, guardOf(map[string]todoState{"t1": {}}))
 	if asked != 0 {
 		t.Fatalf("privacy asked %d times for a guided caller", asked)
@@ -152,7 +152,7 @@ func TestExecuteTodoManageAuditsBeforeRunning(t *testing.T) {
 	ctx := context.Background()
 	st := newMemSettingStore()
 	eng := NewEngine().WithClock(func() time.Time { return time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC) })
-	owner := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "owner-1").WithOwnerConversation(true))
+	owner := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "owner-1").WithOwnerConversation(true))
 	guard := guardOf(map[string]todoState{"t1": {}, "t2": {}})
 	none := func() bool { return false }
 
@@ -169,7 +169,7 @@ func TestExecuteTodoManageAuditsBeforeRunning(t *testing.T) {
 			t.Fatalf("%s: audit list %+v err=%v", tc.tool, list, err)
 		}
 		e := list.Entries[0]
-		if e.ToolName != tc.tool || e.CallerRole != assistantwire.AutonomousCallerOwnerConversation || e.Tier != settings.OrchestrationAutonomous ||
+		if e.ToolName != tc.tool || e.CallerRole != assistantwire.AutonomousCallerOwnerConversation || e.Tier != permissions.OrchestrationAutonomous ||
 			e.AfterSummary != tc.after || e.BeforeSummary != "pending_card" || e.Reversible || e.CallerSessionID != "owner-1" ||
 			!strings.Contains(e.Summary, "Water the plants") || e.Target == "" {
 			t.Fatalf("%s: unexpected audit entry %+v", tc.tool, e)
@@ -180,7 +180,7 @@ func TestExecuteTodoManageAuditsBeforeRunning(t *testing.T) {
 	}
 
 	// A refused gate records nothing; a store that cannot save keeps the card (never unaudited).
-	guided := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "owner-1").WithOwnerConversation(true))
+	guided := EvaluateCaller(NewCallerContext(permissions.OrchestrationGuided, "srv", "owner-1").WithOwnerConversation(true))
 	if ExecuteTodoManage(ctx, eng, st, guided, todoCard("todo_delete", `{"id":"t1"}`), "", none, guard) {
 		t.Fatal("guided caller executed cardless")
 	}
@@ -210,11 +210,11 @@ func TestTodoCompleteActiveWorkAutonomousAllowedAndRedlinesPreserved(t *testing.
 	})
 	noBoundary := func() bool { return false }
 
-	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
-	trustedOwner := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "owner-1").WithOwnerConversation(true))
-	guidedEval := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
-	guidedTrust := EvaluateCallerTrust(NewCallerContext(settings.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
-	guestCaller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "guest-1").WithGuest(true).WithRoles(true, false, false, false))
+	trustedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	trustedOwner := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "owner-1").WithOwnerConversation(true))
+	guidedEval := EvaluateCaller(NewCallerContext(permissions.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
+	guidedTrust := EvaluateCallerTrust(NewCallerContext(permissions.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
+	guestCaller := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "guest-1").WithGuest(true).WithRoles(true, false, false, false))
 
 	// Autonomous trusted callers may complete a to-do with live Agents (reversible via todo_reopen).
 	for name, caller := range map[string]TrustDecision{"main": trustedMain, "owner": trustedOwner} {
@@ -267,7 +267,7 @@ func TestTodoCompleteActiveWorkAutonomousAllowedAndRedlinesPreserved(t *testing.
 }
 
 func TestTodoReopenTaintedMain(t *testing.T) {
-	main := NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false)
+	main := NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false)
 	guard := guardOf(map[string]todoState{"t1": {}})
 	for _, tc := range []struct {
 		input string

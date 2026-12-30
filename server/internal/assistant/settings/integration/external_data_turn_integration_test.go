@@ -12,6 +12,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,10 +27,10 @@ import (
 func seedAutonomousDirectionSettings(ctx context.Context, t *testing.T, store assistant.Store, mainSession string) {
 	t.Helper()
 	if err := store.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
-		MachineID:           "server",
-		Main:                mainSession,
-		Leaders:             []string{"demo"},
-		OrchestrationPolicy: settings.OrchestrationAutonomous,
+		MachineID:   "server",
+		Main:        mainSession,
+		Leaders:     []string{"demo"},
+		Permissions: savedtest.Autonomous(permissions.Settings{}),
 	}); err != nil {
 		t.Fatalf("seed autonomous settings: %v", err)
 	}

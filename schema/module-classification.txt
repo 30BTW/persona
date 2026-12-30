@@ -576,6 +576,7 @@ go server/internal/assistant/settings/integration core
 go server/internal/assistant/settings/migrate core
 go server/internal/assistant/settings/modelprose core
 go server/internal/assistant/settings/modulevalues core
+go server/internal/assistant/settings/permissions core
 go server/internal/assistant/settings/processpolicy core
 go server/internal/assistant/settings/prvalidation core
 go server/internal/assistant/settings/retired core

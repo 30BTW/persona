@@ -73,9 +73,9 @@
     {"file": "server/internal/assistant/orchestration_policy.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
     {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
     {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
-    {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
-    {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "+ OrchestrationGuided +", "count": 1},
-    {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "\"model_led\"", "count": 1}
+    {"file": "server/internal/assistant/settings/permissions/orchestration_policy.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
+    {"file": "server/internal/assistant/settings/permissions/orchestration_policy.go", "match": "literal", "value": "+ OrchestrationGuided +", "count": 1},
+    {"file": "server/internal/assistant/settings/permissions/orchestration_policy.go", "match": "literal", "value": "\"model_led\"", "count": 1}
   ],
   "items": [
     {
@@ -426,9 +426,9 @@
         {"file": "server/internal/assistant/orchestration_policy.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
         {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
         {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
-        {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
-        {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "+ OrchestrationGuided +", "count": 1},
-        {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "\"model_led\"", "count": 1}
+        {"file": "server/internal/assistant/settings/permissions/orchestration_policy.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
+        {"file": "server/internal/assistant/settings/permissions/orchestration_policy.go", "match": "literal", "value": "+ OrchestrationGuided +", "count": 1},
+        {"file": "server/internal/assistant/settings/permissions/orchestration_policy.go", "match": "literal", "value": "\"model_led\"", "count": 1}
       ],
       "consumers": [
         {"match": "literal", "value": "\"model_led\""},

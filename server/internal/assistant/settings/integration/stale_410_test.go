@@ -19,6 +19,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -60,7 +62,7 @@ func newStale410Store(t *testing.T) *stale410Store {
 		outcomes:     map[string]stale410Outcome{},
 	}
 	auto := false
-	g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &auto, Lists: pintest.Migrated()})
+	g.Put(t, st, settings.ProfileKey, assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "auto_approve_reversible_settings", &auto), Lists: pintest.Migrated()})
 	return st
 }
 

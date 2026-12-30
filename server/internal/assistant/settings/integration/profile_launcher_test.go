@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,7 +41,7 @@ func TestManagedProfileRemoveStaleLauncher(t *testing.T) {
 		t.Fatalf("expected removal preview, shown=%t class=%s summary=%s", shown, card.DecisionClass, card.Summary)
 	}
 	for _, external := range []bool{true, false} {
-		caller := autonomy.EvaluateCaller(autonomy.NewCallerContext(settings.OrchestrationAutonomous, "server", "main-1").
+		caller := autonomy.EvaluateCaller(autonomy.NewCallerContext(permissions.OrchestrationAutonomous, "server", "main-1").
 			WithRoles(true, false, false, false).WithExternalDataTurn(external))
 		if decision := autonomy.EvaluatePreparedCard(caller, card, func() bool { return false }, nil); decision.Allowed() {
 			t.Errorf("non-restorable removal approved without owner, external=%t class=%s", external, card.DecisionClass)

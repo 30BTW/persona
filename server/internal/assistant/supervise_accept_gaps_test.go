@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -42,7 +44,7 @@ func TestAcceptanceGapsRefuseBareAccepted(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, todo := acceptanceGapTask(t, tc.reply)
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 			before := len(todoNow(s, todo.ID).Supervision.Reviews)
 			_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, map[string]any{
 				"verdict": reviewAccepted, "note": "All work is finished", "checks": tc.checks,
@@ -67,7 +69,7 @@ func TestAcceptanceGapsDispositions(t *testing.T) {
 	for _, disposition := range []string{"linked follow-up", "no follow-up", "unrelated decision", "invalid follow-up", "unrelated scope"} {
 		t.Run(disposition, func(t *testing.T) {
 			s, _, todo := acceptanceGapTask(t, "The analysis is ready.")
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 			checks := metChecks()
 			checks[0] = ReviewCheck{Criterion: "Production validation", Met: false, Evidence: "Not run"}
 			fields := map[string]any{"verdict": reviewAccepted, "checks": checks, "note": "The report is complete"}
@@ -103,7 +105,7 @@ func TestAcceptanceGapsDeferredScopeAliases(t *testing.T) {
 	const criterion = "PR 合并到 master"
 	longEvidence := strings.Repeat("The local observations and detailed evidence remain available. ", 6) + "production sign-off pending"
 	failSupervisionIf(t, len(longEvidence) <= 300, "test evidence must exceed the error's clipped preview")
-	for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		for _, scenario := range []string{"long evidence by criterion", "unmet by criterion", "closeout by title", "closeout by notes"} {
 			t.Run(policy+"/"+scenario, func(t *testing.T) {
 				reply := "The available work is complete."
@@ -124,7 +126,7 @@ func TestAcceptanceGapsDeferredScopeAliases(t *testing.T) {
 					scope = "Track production sign-off and validation separately"
 				}
 				s, _, todo := acceptanceGapTask(t, reply)
-				setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
+				setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 				next := createRequestAndPiece(t, s, "conv1", title, notes, todo.ID, nil)
 				_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, map[string]any{
 					"verdict": reviewAccepted, "checks": checks, "note": "Remaining work transferred to the linked follow-up.",
@@ -140,11 +142,11 @@ func TestAcceptanceGapsDeferredScopeAliases(t *testing.T) {
 }
 
 func TestAcceptanceGapsDeferredScopeAliasRejectsWrongHandoff(t *testing.T) {
-	for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		for _, route := range []string{"unlinked", "closed", "semantically unrelated"} {
 			t.Run(policy+"/"+route, func(t *testing.T) {
 				s, _, todo := acceptanceGapTask(t, "The analysis is ready.")
-				setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
+				setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 				checks := metChecks()
 				checks[0].Met, checks[0].Evidence = false, "Not run"
 				parent, title, scope := todo.ID, checks[0].Criterion, checks[0].Criterion
@@ -176,10 +178,10 @@ func TestAcceptanceGapsDeferredScopeAliasRejectsWrongHandoff(t *testing.T) {
 }
 
 func TestAcceptanceGapsCriterionAliasDoesNotCoverAnotherCheck(t *testing.T) {
-	for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		t.Run(policy, func(t *testing.T) {
 			s, _, todo := acceptanceGapTask(t, "The available work is complete.")
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 			checks := metChecks()
 			checks[0].Met = false
 			checks[0].Evidence = "Local checks passed; production validation pending"
@@ -201,7 +203,7 @@ func TestAcceptanceGapsCriterionAliasDoesNotCoverAnotherCheck(t *testing.T) {
 func TestAcceptanceGapsReadFullClippedReport(t *testing.T) {
 	// A clipped preview is re-fetched in full so a Closeout Missing line past the preview still refuses.
 	s, f, todo := acceptanceGapTask(t, "The available work is complete.")
-	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+	setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 	gap := "Long report production sign-off"
 	full := gapReport("Missing", gap)
 	preview := "The analysis is ready.\n\n### Persona 工作报告\n\n- Status: done\n- Miss"
@@ -241,7 +243,7 @@ func TestAcceptanceGapsIgnoreTurnsFromOtherRequests(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, todo := acceptanceGapTask(t, "The available work is complete.")
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 			gap := "Platform release sign-off"
 			f.setItems(
 				proto.Item{Role: "user", Kind: proto.KindText, Text: tc.ask(todo.Notes), TS: time.Now()},
@@ -274,7 +276,7 @@ func TestAcceptanceGapsARKGenericPendingAndJoins(t *testing.T) {
 				t.Fatalf("EvidenceHasGap(%q) = %v, want %v", tc.evidence, got, tc.gap)
 			}
 			s, _, todo := acceptanceGapTask(t, "The available work is complete.")
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 			checks := metChecks()
 			checks[0].Evidence = tc.evidence
 			_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, map[string]any{
@@ -303,7 +305,7 @@ func TestAcceptanceGapsARKNegationClauseAndCopulaLessCompletion(t *testing.T) {
 				t.Fatalf("EvidenceHasGap(%q) = %v, want %v", tc.evidence, got, tc.gap)
 			}
 			s, _, todo := acceptanceGapTask(t, "The available work is complete.")
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 			checks := metChecks()
 			checks[0].Evidence = tc.evidence
 			_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, map[string]any{
@@ -321,7 +323,7 @@ func TestAcceptanceGapsWaitingLineDispositions(t *testing.T) {
 	for _, disposition := range []string{"linked follow-up", "no follow-up"} {
 		t.Run(disposition, func(t *testing.T) {
 			s, _, todo := acceptanceGapTask(t, gapReport("Waiting", waiting))
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 			fields := map[string]any{"verdict": reviewAccepted, "checks": metChecks(), "note": "The report is complete"}
 			if disposition == "linked follow-up" {
 				next := createRequestAndPiece(t, s, "conv1", waiting, "", todo.ID, nil)
@@ -353,11 +355,11 @@ func TestAcceptanceGapsOnlyCurrentReport(t *testing.T) {
 }
 
 func TestAcceptanceGapsPreserveUnmetCheckAudit(t *testing.T) {
-	for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		for _, disposition := range []string{"linked follow-up", "no follow-up"} {
 			t.Run(policy+"/"+disposition, func(t *testing.T) {
 				s, _, todo := acceptanceGapTask(t, "The available work is complete.")
-				setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
+				setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 				checks := metChecks()
 				checks[0].Met, checks[0].Evidence = false, "Not run"
 				fields := map[string]any{"verdict": reviewAccepted, "checks": checks, "note": "No follow-up: " + checks[0].Criterion + ". The experiment was retired."}
@@ -422,10 +424,10 @@ func TestAcceptanceGapsPendingStatesRejectMetCheck(t *testing.T) {
 		if !acceptlanding.EvidenceHasGap(evidence) {
 			t.Fatalf("EvidenceHasGap(%q) = false, want true", evidence)
 		}
-		for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+		for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 			t.Run(policy+"/"+evidence, func(t *testing.T) {
 				s, _, todo := acceptanceGapTask(t, "The available work is complete.")
-				setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
+				setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 				checks := metChecks()
 				checks[0].Evidence = evidence
 				_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": reviewAccepted, "checks": checks, "note": "All work is finished"}))
@@ -438,10 +440,10 @@ func TestAcceptanceGapsPendingStatesRejectMetCheck(t *testing.T) {
 }
 
 func TestAcceptanceGapsDeclineRequiresRationale(t *testing.T) {
-	for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		t.Run(policy, func(t *testing.T) {
 			s, _, todo := acceptanceGapTask(t, "The available work is complete.")
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 			checks := metChecks()
 			checks[0].Met, checks[0].Evidence = false, "Not run"
 			before := len(todoNow(s, todo.ID).Supervision.Reviews)
@@ -530,10 +532,10 @@ func TestGoalAcceptanceMatrix(t *testing.T) {
 			if got := acceptlanding.EvidenceHasGap(tc.text); got != tc.gap {
 				t.Errorf("gap=%v, want %v", got, tc.gap)
 			}
-			for _, policy := range []string{orchestrationGuided, orchestrationAutonomous} {
+			for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 				t.Run(policy, func(t *testing.T) {
 					s, _, todo := acceptanceGapTask(t, "The analysis is ready.")
-					setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = policy })
+					setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 					checks := metChecks()
 					checks[0].Evidence = tc.text
 					_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, map[string]any{

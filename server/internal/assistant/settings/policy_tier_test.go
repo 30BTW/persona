@@ -1,6 +1,10 @@
 package settings
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+)
 
 func TestGuidedTier1SettingRisk(t *testing.T) {
 	for _, key := range []string{"assistant.main_background_folded", "assistant.machine_fallbacks", "model_profiles.tiers"} {
@@ -8,7 +12,7 @@ func TestGuidedTier1SettingRisk(t *testing.T) {
 			t.Fatal(key)
 		}
 	}
-	for _, key := range []string{DeliveryGateKey, DoneNeedsDeliveryKey, ParkWatchAutoApproveKey, OrchestrationPolicyKey, "mail.accounts", "assistant.password", "assistant.recording_days",
+	for _, key := range []string{DeliveryGateKey, DoneNeedsDeliveryKey, ParkWatchAutoApproveKey, permissions.OrchestrationPolicyKey, "mail.accounts", "assistant.password", "assistant.recording_days",
 		CrossSpaceBorrowKey, DiscoveredOptInKey, LaunchersHiddenKey, AutoApproveReversibleSettingsKey,
 		SpendingCapSettingToolKey, WorkflowBudgetSettingToolKey, RelayMaxHopsKey,
 		"assistant.outbound_privacy", "assistant.outbound_identity", OutboundUserConfirmKey,

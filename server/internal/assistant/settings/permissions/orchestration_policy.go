@@ -1,17 +1,16 @@
-package settings
+package permissions
 
 import (
 	"encoding/json"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
 	// OrchestrationPolicyKey is the persona_settings key for the assistant's task orchestration policy.
 	OrchestrationPolicyKey = "assistant.orchestration_policy"
-	// PrioritizeOwnerRequestsKey is the opt-in persona_settings key that elevates hub-verified owner-requested to-dos.
-	PrioritizeOwnerRequestsKey = "assistant.prioritize_owner_requests"
 
 	// OrchestrationGuided is the default tier preserving step-by-step workflow guidance.
 	OrchestrationGuided = "guided"
@@ -47,12 +46,6 @@ func NormalizeOrchestrationPolicy(policy string) string {
 		return OrchestrationAutonomous
 	}
 	return OrchestrationGuided
-}
-
-// UsesModelLedOrchestration reports whether policy uses the Model-Led principles and ceremony softening the retired
-// model_led tier introduced. They are part of autonomous now, so this is true exactly under autonomous.
-func UsesModelLedOrchestration(policy string) bool {
-	return IsAutonomousOrchestration(policy)
 }
 
 // RetireModelLedPolicy rewrites a stored assistant settings object whose orchestration_policy is model_led to guided.
@@ -130,24 +123,38 @@ func OrchestrationPolicyAppliedSummary(policy string) string {
 	return OrchestrationPolicyKey + " is " + policy + " for new supervision turns and task checks"
 }
 
-// AutopullIdleAppliedSummary describes the applied autopull_idle_directions change returned to persona_settings callers.
-func AutopullIdleAppliedSummary(key string, next bool) string {
-	return key + " is " + boolWord(next) + " (active only when " + OrchestrationPolicyKey + " is " + OrchestrationAutonomous + " and auto_supervision_mode is all or outcomes)"
-}
-
-// AutopullReplenishAppliedSummary describes the applied autopull_replenish_idle_directions change returned to persona_settings callers.
-func AutopullReplenishAppliedSummary(key string, next bool, supervisionModeAll, idleKey string) string {
-	return key + " is " + boolWord(next) + " (active only when " + OrchestrationPolicyKey + " is " + OrchestrationAutonomous + ", auto_supervision_mode is " + supervisionModeAll + ", and " + idleKey + " is true)"
-}
-
-// PrioritizeOwnerRequestsAppliedSummary describes the applied prioritize_owner_requests change returned to persona_settings callers.
-func PrioritizeOwnerRequestsAppliedSummary(key string, next bool) string {
-	return key + " is " + boolWord(next) + " (when true, hub-verified owner-requested to-dos without an explicit owner priority override sort ahead of non-owner items across ready backlog hints, autopull, competing dispatch/retry queues, and priority-ordered views while honoring dependencies, due constraints, and admission limits)"
-}
-
-func boolWord(v bool) string {
-	if v {
-		return "true"
+// policyCard builds the confirmation card text for an assistant.orchestration_policy change.
+func policyCard(before, policy string, retired bool) func(i18n.Lang) string {
+	return func(l i18n.Lang) string {
+		text := OrchestrationPolicyCardText(l, before, policy)
+		if retired {
+			text += i18n.T(l, "assistant-settings_tool.model_led_retired_note")
+		}
+		return text
 	}
-	return "false"
+}
+
+// OrchestrationPolicyChange validates an assistant.orchestration_policy write and returns its normalized target,
+// applied/unchanged summary, unchanged flag, owner-only decision class (DecisionInPerson when escalating to autonomous),
+// and card renderer.
+func OrchestrationPolicyChange(raw json.RawMessage, before, key string, hasStore bool) (policy, summary string, unchanged bool, class proto.DecisionClass, cardFn func(i18n.Lang) string, err error) {
+	policy, err = ValidateOrchestrationPolicyToolWrite(raw)
+	if err != nil {
+		return "", "", false, "", nil, err
+	}
+	retired := OrchestrationPolicyNotice(raw) != ""
+	var note string
+	if retired {
+		note = ModelLedRetiredToolNote
+	}
+	if policy == before {
+		return policy, key + " is unchanged" + note, true, "", nil, nil
+	}
+	if !hasStore {
+		return "", "", false, "", nil, errNoManagerStore
+	}
+	if policy == OrchestrationAutonomous {
+		class = proto.DecisionInPerson
+	}
+	return policy, OrchestrationPolicyAppliedSummary(policy) + note, false, class, policyCard(before, policy, retired), nil
 }

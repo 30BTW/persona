@@ -207,7 +207,7 @@ func (s *Service) buildProposedPlanTask(ctx, checkCtx context.Context, convMachi
 	if err := cmp.Or(s.enforceReadonlyRole(ctx, &task, map[string]rolePolicyLookup{})); err != nil {
 		return bad(err)
 	}
-	task.normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))
+	task.normalizeReadonlyPermission(s.settings(ctx).Permissions.Readonly())
 	if task.Pool != "" {
 		if err := s.applyTaskPool(ctx, &task); err != nil {
 			return bad(err)

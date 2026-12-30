@@ -603,7 +603,7 @@ func TestGuidedSlimPreparesMainPolicyWithoutChangingAuthority(t *testing.T) {
 	full := mustSupervisionRole(t, supervisionrole.RoleMain())
 	for _, slim := range []bool{false, true, false} {
 		setSettings(t, s, func(v *Settings) {
-			v.OrchestrationPolicy = orchestrationGuided
+			v.Permissions = savedtest.Guided(v.Permissions)
 			v.Prompt.Turn(promptprofile.RuntimeSlimKey, slim)
 		})
 		if _, err := s.prepare(t.Context(), "server"); err != nil {

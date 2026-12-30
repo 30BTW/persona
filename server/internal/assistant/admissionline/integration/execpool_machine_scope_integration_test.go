@@ -17,7 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -477,7 +477,7 @@ func newPoolScopeEnv(t *testing.T, adm map[string]any, assistantExtra map[string
 	asstCfg := map[string]any{
 		"machine_id":           "machine-a",
 		"main":                 "main-sess",
-		"orchestration_policy": settings.OrchestrationAutonomous,
+		"orchestration_policy": permissions.OrchestrationAutonomous,
 	}
 	for k, v := range assistantExtra {
 		asstCfg[k] = v
@@ -888,7 +888,7 @@ func TestExecPoolAndGlobalLauncherGroupStackingAndReserveParity(t *testing.T) {
 	if err := st.PutSetting(ctx, "assistant", map[string]any{
 		"machine_id":           "machine-a",
 		"main":                 "main-sess",
-		"orchestration_policy": settings.OrchestrationAutonomous,
+		"orchestration_policy": permissions.OrchestrationAutonomous,
 	}); err != nil {
 		t.Fatal(err)
 	}

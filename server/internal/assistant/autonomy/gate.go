@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -142,7 +143,7 @@ func isLowRiskInternalInteraction(ix proto.Interaction) bool {
 // in a tier as well. Leaving autonomous mode is not while the overall permission tier stays as it is (keepsTier, as the setter
 // checked it): it then only takes from what goes without a card. Entering it is refused anyway.
 func ownersWithOutsideContent(key, action string, keepsTier bool) bool {
-	return !(keepsTier && strings.EqualFold(strings.TrimSpace(key), settings.OrchestrationPolicyKey)) &&
+	return !(keepsTier && strings.EqualFold(strings.TrimSpace(key), permissions.OrchestrationPolicyKey)) &&
 		settings.SettingRiskTier(strings.ToLower(key), cmp.Or(action, "set"), false, true) != Tier1InternalReversible
 }
 
@@ -420,7 +421,7 @@ func evaluatePersonaSettingsCard(ix proto.Interaction, tainted, keepsTier bool, 
 				return "", "hide_dispatched_agents_owner_approval_required"
 			}
 		}
-		if strings.EqualFold(key, settings.PermissionTierKey) {
+		if strings.EqualFold(key, permissions.PermissionTierKey) {
 			val := bytes.TrimSpace(it.Value)
 			after := strings.TrimSpace(it.After)
 			if len(val) > 0 && !bytes.Equal(val, []byte("null")) {
@@ -439,7 +440,7 @@ func evaluatePersonaSettingsCard(ix proto.Interaction, tainted, keepsTier bool, 
 				return "", "permission_tier_target_missing"
 			}
 		}
-		if strings.EqualFold(key, settings.OrchestrationPolicyKey) {
+		if strings.EqualFold(key, permissions.OrchestrationPolicyKey) {
 			val := bytes.TrimSpace(it.Value)
 			after := strings.TrimSpace(it.After)
 			if len(val) > 0 && !bytes.Equal(val, []byte("null")) {
@@ -448,13 +449,13 @@ func evaluatePersonaSettingsCard(ix proto.Interaction, tainted, keepsTier bool, 
 					return "", "unparseable_settings_payload"
 				}
 				normNext := strings.ToLower(strings.TrimSpace(next))
-				if settings.NormalizeOrchestrationPolicy(normNext) == settings.OrchestrationAutonomous {
+				if permissions.NormalizeOrchestrationPolicy(normNext) == permissions.OrchestrationAutonomous {
 					return "", "orchestration_policy_escalation_forbidden"
 				}
 			}
 			if after != "" {
 				normAfter := strings.ToLower(after)
-				if settings.NormalizeOrchestrationPolicy(normAfter) == settings.OrchestrationAutonomous {
+				if permissions.NormalizeOrchestrationPolicy(normAfter) == permissions.OrchestrationAutonomous {
 					return "", "orchestration_policy_escalation_forbidden"
 				}
 			}

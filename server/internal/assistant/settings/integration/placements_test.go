@@ -13,6 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -55,7 +57,7 @@ func TestLayoutSettingsApprovalAndAutomaticUndo(t *testing.T) {
 		st := &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}
 		if automatic {
 			seedGuidedOwner(t, st, "conv1")
-			if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{Main: "conv1", OrchestrationPolicy: mode, AutoApproveReversibleSettings: &automatic}); err != nil {
+			if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{Main: "conv1", Permissions: savedtest.With(permissions.Settings{}, "orchestration_policy", mode, "auto_approve_reversible_settings", &automatic)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -175,7 +177,7 @@ func TestLayoutAutonomousBatchRollback(t *testing.T) {
 			h.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "conv1", Assistant: true}}
 			st := &menuMCPStore{labsTestStore: &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}}
 			seedGuidedOwner(t, st, "conv1")
-			if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{Main: "conv1", OrchestrationPolicy: "autonomous", Lists: pintest.Migrated()}); err != nil {
+			if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{Main: "conv1", Permissions: savedtest.Autonomous(permissions.Settings{}), Lists: pintest.Migrated()}); err != nil {
 				t.Fatal(err)
 			}
 			svc := assistant.New(assistant.Options{Hub: h, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeBatchLogf(t)})
@@ -245,7 +247,7 @@ func TestLayoutAdoptedTimelinePersonaSettingsBatchAndRollback(t *testing.T) {
 	st := &menuMCPStore{labsTestStore: &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}}
 	seedGuidedOwner(t, st, "conv1")
 	if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
-		Main: "conv1", OrchestrationPolicy: "autonomous",
+		Main: "conv1", Permissions: savedtest.Autonomous(permissions.Settings{}),
 		MainBackground: backgroundFold(new(true)),
 		Lists:          pintest.Migrated(),
 	}); err != nil {
@@ -455,7 +457,7 @@ func newAdoptedFoldFixture(t *testing.T, adoptTimeline bool) *adoptedFoldFixture
 	st := &menuMCPStore{labsTestStore: &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}}
 	seedGuidedOwner(t, st, "conv1")
 	if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
-		Main: "conv1", OrchestrationPolicy: "autonomous",
+		Main: "conv1", Permissions: savedtest.Autonomous(permissions.Settings{}),
 		MainBackground: backgroundFold(new(true)),
 		Lists:          pintest.Migrated(),
 	}); err != nil {

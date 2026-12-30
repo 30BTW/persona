@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -46,7 +47,7 @@ func TestManagerCatalogCoverage(t *testing.T) {
 }
 
 func TestPermissionTierMetadata(t *testing.T) {
-	entry := settings.ManagerEntry(settings.PermissionTierKey, nil)
+	entry := settings.ManagerEntry(permissions.PermissionTierKey, nil)
 	view, _ := New(true).View()
 	want := assistantwire.SettingMetadata{
 		Key: "assistant.permission_tier", Scope: account, Exposure: advanced, Risk: high,

@@ -290,7 +290,7 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 			if t.RetryFromAgent != agent.Agent || t.RetryFromAllowAll || !modes && !t.Readonly {
 				t.Permission = ""
 			}
-			t.normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))
+			t.normalizeReadonlyPermission(s.settings(ctx).Permissions.Readonly())
 			if t.Permission == "" && modes {
 				t.Permission = s.taskPermission(ctx, t.Machine, nil)
 			}

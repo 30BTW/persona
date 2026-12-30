@@ -6,15 +6,16 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestDirectionPromptAllowedInAutonomousModeWithRedlines(t *testing.T) {
 	callers := map[string]TrustDecision{
-		"lead": EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "conv_lead").WithRoles(false, true, false, false)),
-		"main": EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false)),
+		"lead": EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "conv_lead").WithRoles(false, true, false, false)),
+		"main": EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false)),
 	}
-	guided := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "main").WithRoles(true, false, false, false))
+	guided := EvaluateCaller(NewCallerContext(permissions.OrchestrationGuided, "srv", "main").WithRoles(true, false, false, false))
 	for role, caller := range callers {
 		if !caller.Allowed() {
 			t.Fatalf("%s caller not autonomous-allowed: %+v", role, caller)
@@ -49,8 +50,8 @@ func TestDirectionPromptAllowedInAutonomousModeWithRedlines(t *testing.T) {
 		}
 	}
 	taintedCallers := map[string]TrustDecision{
-		"tainted_lead": EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "conv_lead").WithRoles(false, true, false, false).WithExternalDataTurn(true)),
-		"tainted_main": EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false).WithExternalDataTurn(true)),
+		"tainted_lead": EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "conv_lead").WithRoles(false, true, false, false).WithExternalDataTurn(true)),
+		"tainted_main": EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false).WithExternalDataTurn(true)),
 	}
 	for role, caller := range taintedCallers {
 		for _, key := range []string{"direction.conv_lead.prompt", " DIRECTION.CONV_LEAD.PROMPT "} {

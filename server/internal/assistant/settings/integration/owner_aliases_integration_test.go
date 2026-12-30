@@ -8,13 +8,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The names people call the owner decide what the Inbox takes as addressed to them. Whatever the assistant may do by
 // itself, it asks first, alone or as a batch, and a contact handle is refused without asking.
 func TestTheAssistantAsksBeforeItChangesTheOwnersNames(t *testing.T) {
-	for _, policy := range []string{settings.OrchestrationGuided, settings.OrchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		for _, reversible := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, reversible settings by itself: %v", policy, reversible), func(t *testing.T) {
 				ctx, store := t.Context(), newDurableBatchMemStore()

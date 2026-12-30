@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestAutonomyNeverBypassesScheduledScriptOwnerApproval(t *testing.T) {
 	caller := EvaluateCaller(
-		NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false),
+		NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false),
 	)
 	if !caller.Allowed() {
 		t.Fatalf("expected trusted autonomous caller, got %+v", caller)

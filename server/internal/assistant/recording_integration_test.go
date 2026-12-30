@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
@@ -924,7 +925,11 @@ func TestMeetingRoomTools(t *testing.T) {
 		t.Fatal("recordingsAt must include the recording for owner scope and drop the private recording under room scope")
 	}
 	// R2-B4 & Q3: calendar reads return busy/free times only (iPhone payload); autonomy grants main-sess but refuses the room.
-	setSettings(t, r.s, func(v *Settings) { v.OrchestrationPolicy = "autonomous"; v.MachineID = "server"; v.Main = "main-sess" })
+	setSettings(t, r.s, func(v *Settings) {
+		v.Permissions = savedtest.Autonomous(v.Permissions)
+		v.MachineID = "server"
+		v.Main = "main-sess"
+	})
 	if _, ok := r.s.tryAutonomousPhoneWrite(ctx, "server", "main-sess", "phone_calendar_create_event", json.RawMessage(`{"calendar":"Work","title":"Sync"}`)); !ok {
 		t.Fatal("tryAutonomousPhoneWrite baseline must grant autonomy to main-sess")
 	}

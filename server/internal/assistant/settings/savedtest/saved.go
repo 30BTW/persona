@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/settings/retired"
 )
@@ -48,4 +49,36 @@ func Prompt(values map[string]*bool) (s promptprofile.Settings) {
 		}
 	}
 	return s
+}
+
+// With is s with these stored members, given as name and value in turn, whatever the owner's own writes would allow or
+// change with them.
+func With[T any](s T, members ...any) T {
+	stored := map[string]any{}
+	for i := 0; i < len(members); i += 2 {
+		stored[members[i].(string)] = members[i+1]
+	}
+	raw, err := json.Marshal(stored)
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+// Autonomous is s with the autonomous policy saved, as if the owner had confirmed it.
+func Autonomous(s permissions.Settings) permissions.Settings {
+	return With(s, "orchestration_policy", permissions.OrchestrationAutonomous)
+}
+
+// Guided is s with the guided policy saved.
+func Guided(s permissions.Settings) permissions.Settings {
+	return With(s, "orchestration_policy", permissions.OrchestrationGuided)
+}
+
+// Mode is s with this default permission mode saved, whether or not the owner's own write would allow it.
+func Mode(s permissions.Settings, mode string) permissions.Settings {
+	return With(s, "default_permission_mode", mode)
 }

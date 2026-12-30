@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -21,7 +22,7 @@ func TestAutonomousAndAnswerPreservePrePlanBypassAndGuardReadOnly(t *testing.T) 
 			hub := newSpyHub()
 			store := &platformtest.MemStore{}
 			rawCfg, _ := json.Marshal(map[string]any{
-				"orchestration_policy": settings.OrchestrationAutonomous,
+				"orchestration_policy": permissions.OrchestrationAutonomous,
 				"main":                 "main-1",
 				"machine_id":           "host-a",
 			})

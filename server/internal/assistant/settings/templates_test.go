@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -84,7 +85,7 @@ func TestTemplateSettingsExcludedKeys(t *testing.T) {
 		DeliveryGateKey:                     true,
 		DoneNeedsDeliveryKey:                true,
 		ParkWatchAutoApproveKey:             true,
-		OrchestrationPolicyKey:              true,
+		permissions.OrchestrationPolicyKey:  true,
 		CrossSpaceBorrowKey:                 true,
 		DiscoveredOptInKey:                  true,
 		LaunchersHiddenKey:                  true,

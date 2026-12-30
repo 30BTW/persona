@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -230,19 +232,19 @@ func TestReadonlyContinuationPermissionCeiling(t *testing.T) {
 		{name: "agy_to_claude_preserves_bypass", source: "agy", sourceAgent: "agy", sourcePermission: "bypassPermissions", target: "claude", wantPermission: "bypassPermissions"},
 		{name: "plan_predecessor_does_not_escalate", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", wantPermission: "plan"},
 		{name: "bypass_predecessor_on_codex_keeps_plan", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "codex", wantPermission: "plan"},
-		{name: "bypass_predecessor_on_agy_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "agy", readonlyMode: readonlyPrompt, wantPermission: "bypassPermissions"},
-		{name: "plan_predecessor_on_agy_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: readonlyPrompt, wantPermission: "plan"},
-		{name: "plan_predecessor_with_explicit_plan_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: readonlyPrompt, permission: "plan", explicitPermission: true, wantPermission: "plan"},
-		{name: "plan_predecessor_with_explicit_default_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: readonlyPrompt, permission: "default", explicitPermission: true, wantPermission: "plan"},
-		{name: "plan_predecessor_with_explicit_bypass_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: readonlyPrompt, permission: "bypassPermissions", explicitPermission: true, wantPermission: "plan"},
-		{name: "plan_predecessor_claude_to_codex_with_explicit_default_in_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "plan", target: "codex", readonlyMode: readonlyPrompt, permission: "default", explicitPermission: true, wantPermission: "plan"},
+		{name: "bypass_predecessor_on_agy_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "agy", readonlyMode: permissions.ReadonlyPrompt, wantPermission: "bypassPermissions"},
+		{name: "plan_predecessor_on_agy_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: permissions.ReadonlyPrompt, wantPermission: "plan"},
+		{name: "plan_predecessor_with_explicit_plan_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: permissions.ReadonlyPrompt, permission: "plan", explicitPermission: true, wantPermission: "plan"},
+		{name: "plan_predecessor_with_explicit_default_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: permissions.ReadonlyPrompt, permission: "default", explicitPermission: true, wantPermission: "plan"},
+		{name: "plan_predecessor_with_explicit_bypass_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: permissions.ReadonlyPrompt, permission: "bypassPermissions", explicitPermission: true, wantPermission: "plan"},
+		{name: "plan_predecessor_claude_to_codex_with_explicit_default_in_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "plan", target: "codex", readonlyMode: permissions.ReadonlyPrompt, permission: "default", explicitPermission: true, wantPermission: "plan"},
 		{name: "default_predecessor_does_not_escalate", source: "claude", sourceAgent: "claude", sourcePermission: "default", target: "agy", wantPermission: "plan"},
-		{name: "default_predecessor_prompt_mode_does_not_escalate", source: "claude", sourceAgent: "claude", sourcePermission: "default", target: "agy", readonlyMode: readonlyPrompt, wantPermission: "default"},
+		{name: "default_predecessor_prompt_mode_does_not_escalate", source: "claude", sourceAgent: "claude", sourcePermission: "default", target: "agy", readonlyMode: permissions.ReadonlyPrompt, wantPermission: "default"},
 		{name: "accept_edits_predecessor_does_not_escalate", source: "claude", sourceAgent: "claude", sourcePermission: "acceptEdits", target: "agy", wantPermission: "plan"},
-		{name: "accept_edits_predecessor_prompt_mode_does_not_escalate", source: "claude", sourceAgent: "claude", sourcePermission: "acceptEdits", target: "agy", readonlyMode: readonlyPrompt, wantPermission: "default"},
+		{name: "accept_edits_predecessor_prompt_mode_does_not_escalate", source: "claude", sourceAgent: "claude", sourcePermission: "acceptEdits", target: "agy", readonlyMode: permissions.ReadonlyPrompt, wantPermission: "default"},
 		{name: "explicit_plan_is_not_replaced", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "agy", permission: "plan", explicitPermission: true, wantPermission: "plan"},
-		{name: "explicit_default_in_prompt_mode_is_not_replaced", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "agy", readonlyMode: readonlyPrompt, permission: "default", explicitPermission: true, wantPermission: "default"},
-		{name: "bypass_predecessor_on_codex_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "codex", readonlyMode: readonlyPrompt, wantPermission: "default"},
+		{name: "explicit_default_in_prompt_mode_is_not_replaced", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "agy", readonlyMode: permissions.ReadonlyPrompt, permission: "default", explicitPermission: true, wantPermission: "default"},
+		{name: "bypass_predecessor_on_codex_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "bypassPermissions", target: "codex", readonlyMode: permissions.ReadonlyPrompt, wantPermission: "default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, todo, _ := setupHandoffFixture(t, nil, tc.source, tc.sourceAgent, tc.sourcePermission, proto.Session{
@@ -251,7 +253,7 @@ func TestReadonlyContinuationPermissionCeiling(t *testing.T) {
 			e.s.mainPlansWait = false
 			e.f.launcherList = append(e.f.launcherList, proto.Launcher{Name: "agy", Agent: "agy", Source: proto.HostAgy})
 			if tc.readonlyMode != "" {
-				setSettings(t, e.s, func(v *Settings) { v.ReadonlyMode = tc.readonlyMode })
+				setSettings(t, e.s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "readonly_mode", tc.readonlyMode) })
 			}
 			continued := map[string]any{
 				"title": "Continue read-only inspection", "prompt": "Inspect the remaining paths without editing.",
@@ -316,9 +318,9 @@ func TestReadonlyContinuationPermissionCeiling(t *testing.T) {
 			readonlyMode     string
 			permission       string
 		}{
-			{name: "plan_to_default_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: readonlyPrompt, permission: "default"},
+			{name: "plan_to_default_in_prompt_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", readonlyMode: permissions.ReadonlyPrompt, permission: "default"},
 			{name: "plan_to_bypass_in_sandbox_mode", source: "codex", sourceAgent: "codex", sourcePermission: "plan", target: "agy", permission: "bypassPermissions"},
-			{name: "default_to_bypass_in_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "default", target: "agy", readonlyMode: readonlyPrompt, permission: "bypassPermissions"},
+			{name: "default_to_bypass_in_prompt_mode", source: "claude", sourceAgent: "claude", sourcePermission: "default", target: "agy", readonlyMode: permissions.ReadonlyPrompt, permission: "bypassPermissions"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				e, todo, _ := setupHandoffFixture(t, nil, tc.source, tc.sourceAgent, tc.sourcePermission, proto.Session{
@@ -327,7 +329,7 @@ func TestReadonlyContinuationPermissionCeiling(t *testing.T) {
 				e.s.mainPlansWait = false
 				e.f.launcherList = append(e.f.launcherList, proto.Launcher{Name: "agy", Agent: "agy", Source: proto.HostAgy})
 				if tc.readonlyMode != "" {
-					setSettings(t, e.s, func(v *Settings) { v.ReadonlyMode = tc.readonlyMode })
+					setSettings(t, e.s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "readonly_mode", tc.readonlyMode) })
 				}
 				raw, err := json.Marshal(map[string]any{
 					"tasks": []map[string]any{{

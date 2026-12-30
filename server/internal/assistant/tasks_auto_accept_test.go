@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -70,7 +71,7 @@ func TestPlannedTaskOnAnAutoAcceptProviderAllowsAll(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, f := readonlyTaskService(t)
 				f.launcherList = paseoLaunchers()
-				setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "auto" })
+				setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Mode(v.Permissions, "auto") })
 				task := PlanTask{Title: "Fix login", Prompt: "Fix the login flow and add tests.", Machine: "box", Cwd: "/code/app", Launcher: launcher}
 				if _, err := s.toolTaskPlan(context.Background(), "writable-chat", readonlyTaskArgs(t, task)); err != nil {
 					t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -52,8 +53,8 @@ var templateExcludedKeys = map[string]bool{
 	DeliveryGateKey:                     true,
 	DoneNeedsDeliveryKey:                true,
 	ParkWatchAutoApproveKey:             true,
-	OrchestrationPolicyKey:              true,
-	PermissionTierKey:                   true,
+	permissions.OrchestrationPolicyKey:  true,
+	permissions.PermissionTierKey:       true,
 	CrossSpaceBorrowKey:                 true,
 	DiscoveredOptInKey:                  true,
 	LaunchersHiddenKey:                  true,

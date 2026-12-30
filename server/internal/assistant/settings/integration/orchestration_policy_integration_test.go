@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -75,7 +75,7 @@ func TestOrchestrationPolicyTwoTierHTTPGuardrailsAndDowngrade(t *testing.T) {
 	svc := newTwoTierService(t, hub, store)
 
 	// Default is conservative guided.
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 		t.Fatalf("default policy = %q, want guided", got)
 	}
 
@@ -96,10 +96,10 @@ func TestOrchestrationPolicyTwoTierHTTPGuardrailsAndDowngrade(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
 			t.Fatal(err)
 		}
-		if errBody.Code != settings.CodeAutonomousConfirmRequired || strings.TrimSpace(errBody.Error) == "" {
+		if errBody.Code != permissions.CodeAutonomousConfirmRequired || strings.TrimSpace(errBody.Error) == "" {
 			t.Fatalf("body=%s: unexpected error payload %+v", body, errBody)
 		}
-		if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+		if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 			t.Fatalf("policy mutated on rejected request: %q", got)
 		}
 	}
@@ -136,7 +136,7 @@ func TestOrchestrationPolicyTwoTierHTTPGuardrailsAndDowngrade(t *testing.T) {
 		t.Fatalf("confirmed autonomous PUT: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	svc = newTwoTierService(t, hub, store)
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationAutonomous {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationAutonomous {
 		t.Fatalf("reloaded policy = %q, want autonomous", got)
 	}
 
@@ -146,38 +146,38 @@ func TestOrchestrationPolicyTwoTierHTTPGuardrailsAndDowngrade(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unrelated PATCH while autonomous: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationAutonomous {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationAutonomous {
 		t.Fatalf("policy drifted after unrelated PATCH: %q", got)
 	}
 
 	// One-click downgrade to guided succeeds WITHOUT confirm_autonomous. The retired model_led, in any case or spacing,
 	// is accepted the same way: 200, saved as guided, with orchestration_policy_notice model_led_retired; guided carries
 	// no notice.
-	for _, target := range []string{settings.OrchestrationGuided, "model_led", "MODEL_LED", " Model_Led "} {
+	for _, target := range []string{permissions.OrchestrationGuided, "model_led", "MODEL_LED", " Model_Led "} {
 		if code, _, _ := putPolicyHTTP(t, svc, `{"orchestration_policy":"autonomous","confirm_autonomous":true}`); code != http.StatusOK {
 			t.Fatalf("re-enable autonomous: status=%d", code)
 		}
 		code, policy, notice := putPolicyHTTP(t, svc, `{"orchestration_policy":"`+target+`"}`)
 		wantNotice := ""
-		if target != settings.OrchestrationGuided {
-			wantNotice = settings.NoticeModelLedRetired
+		if target != permissions.OrchestrationGuided {
+			wantNotice = permissions.NoticeModelLedRetired
 		}
-		if code != http.StatusOK || policy != settings.OrchestrationGuided || notice != wantNotice {
+		if code != http.StatusOK || policy != permissions.OrchestrationGuided || notice != wantNotice {
 			t.Fatalf("downgrade autonomous -> %q = %d %q notice %q", target, code, policy, notice)
 		}
-		if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+		if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 			t.Fatalf("after downgrade to %q: policy = %q, want guided", target, got)
 		}
 	}
 	// From guided a model_led write is a 200 no-op with the notice, and an unrelated write carries none.
-	if code, policy, notice := putPolicyHTTP(t, svc, `{"orchestration_policy":"model_led"}`); code != http.StatusOK || policy != settings.OrchestrationGuided || notice != settings.NoticeModelLedRetired {
+	if code, policy, notice := putPolicyHTTP(t, svc, `{"orchestration_policy":"model_led"}`); code != http.StatusOK || policy != permissions.OrchestrationGuided || notice != permissions.NoticeModelLedRetired {
 		t.Fatalf("guided -> model_led = %d %q notice %q", code, policy, notice)
 	}
 	if code, _, notice := putPolicyHTTP(t, svc, `{"notes":"two tiers"}`); code != http.StatusOK || notice != "" {
 		t.Fatalf("unrelated PUT = %d notice %q", code, notice)
 	}
 	var stored map[string]any
-	if _, err := store.Setting(context.Background(), "assistant", &stored); err != nil || stored["orchestration_policy"] != settings.OrchestrationGuided {
+	if _, err := store.Setting(context.Background(), "assistant", &stored); err != nil || stored["orchestration_policy"] != permissions.OrchestrationGuided {
 		t.Fatalf("stored orchestration_policy = %v (%v), want guided", stored["orchestration_policy"], err)
 	}
 }
@@ -212,8 +212,8 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	go func() {
 		denyDone <- callTool(map[string]any{
 			"action": "set",
-			"key":    settings.OrchestrationPolicyKey,
-			"value":  settings.OrchestrationAutonomous,
+			"key":    permissions.OrchestrationPolicyKey,
+			"value":  permissions.OrchestrationAutonomous,
 		})
 	}()
 	var denyCard proto.Interaction
@@ -223,10 +223,10 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 		t.Fatal("expected owner confirmation card for guided -> autonomous")
 	}
 	if denyCard.DecisionClass != proto.DecisionInPerson ||
-		!strings.Contains(denyCard.Summary, settings.OrchestrationGuided+" -> "+settings.OrchestrationAutonomous) {
+		!strings.Contains(denyCard.Summary, permissions.OrchestrationGuided+" -> "+permissions.OrchestrationAutonomous) {
 		t.Fatalf("unexpected escalation card: class=%q summary=%q", denyCard.DecisionClass, denyCard.Summary)
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 		t.Fatalf("policy mutated before owner approval: %q", got)
 	}
 	answerCard(t, denyCard.ID, proto.Resolution{Allow: &no})
@@ -238,7 +238,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("persona_settings did not return after denial")
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 		t.Fatalf("policy mutated after owner denial: %q", got)
 	}
 
@@ -247,8 +247,8 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	go func() {
 		allowDone <- callTool(map[string]any{
 			"action": "set",
-			"key":    settings.OrchestrationPolicyKey,
-			"value":  settings.OrchestrationAutonomous,
+			"key":    permissions.OrchestrationPolicyKey,
+			"value":  permissions.OrchestrationAutonomous,
 		})
 	}()
 	var allowCard proto.Interaction
@@ -263,26 +263,26 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	answerCard(t, allowCard.ID, proto.Resolution{Allow: &yes})
 	select {
 	case r := <-allowDone:
-		if r.IsError || !strings.Contains(r.Content[0].Text, settings.OrchestrationPolicyKey+" is "+settings.OrchestrationAutonomous) {
+		if r.IsError || !strings.Contains(r.Content[0].Text, permissions.OrchestrationPolicyKey+" is "+permissions.OrchestrationAutonomous) {
 			t.Fatalf("approved escalation = %+v", r)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("persona_settings did not return after allow")
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationAutonomous {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationAutonomous {
 		t.Fatalf("policy after owner allow = %q, want autonomous", got)
 	}
 
 	// 2. While already autonomous: setting autonomous again is unchanged with 0 cards and no error.
-	if got := callTool(map[string]any{"action": "get", "key": settings.OrchestrationPolicyKey}); got.IsError || got.Content[0].Text != settings.OrchestrationAutonomous {
+	if got := callTool(map[string]any{"action": "get", "key": permissions.OrchestrationPolicyKey}); got.IsError || got.Content[0].Text != permissions.OrchestrationAutonomous {
 		t.Fatalf("get while autonomous = %+v, want autonomous", got)
 	}
 	sameRes := callTool(map[string]any{
 		"action": "set",
-		"key":    settings.OrchestrationPolicyKey,
-		"value":  settings.OrchestrationAutonomous,
+		"key":    permissions.OrchestrationPolicyKey,
+		"value":  permissions.OrchestrationAutonomous,
 	})
-	if sameRes.IsError || hub.pendingCardCount() != 0 || !strings.Contains(sameRes.Content[0].Text, settings.OrchestrationPolicyKey+" is unchanged") {
+	if sameRes.IsError || hub.pendingCardCount() != 0 || !strings.Contains(sameRes.Content[0].Text, permissions.OrchestrationPolicyKey+" is unchanged") {
 		t.Fatalf("autonomous -> autonomous must be unchanged with 0 cards, got res=%+v cards=%d", sameRes, hub.pendingCardCount())
 	}
 
@@ -292,7 +292,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	go func() {
 		done <- callTool(map[string]any{
 			"action": "set",
-			"key":    settings.OrchestrationPolicyKey,
+			"key":    permissions.OrchestrationPolicyKey,
 			"value":  "model_led",
 		})
 	}()
@@ -302,7 +302,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("expected owner approval card when downgrading via persona_settings")
 	}
-	if !strings.Contains(card.Summary, settings.OrchestrationAutonomous+" -> "+settings.OrchestrationGuided) ||
+	if !strings.Contains(card.Summary, permissions.OrchestrationAutonomous+" -> "+permissions.OrchestrationGuided) ||
 		!strings.Contains(card.Summary, i18n.T(i18n.En, "assistant-settings_tool.model_led_retired_note")) {
 		t.Fatalf("unexpected downgrade card summary: %q", card.Summary)
 	}
@@ -315,7 +315,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("persona_settings downgrade did not return after approval")
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 		t.Fatalf("after approved downgrade: policy = %q, want guided", got)
 	}
 
@@ -327,7 +327,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 			"action": "batch",
 			"changes": []map[string]any{
 				{"action": "set", "key": "assistant.task_lessons", "value": false},
-				{"action": "set", "key": settings.OrchestrationPolicyKey, "value": settings.OrchestrationAutonomous},
+				{"action": "set", "key": permissions.OrchestrationPolicyKey, "value": permissions.OrchestrationAutonomous},
 			},
 		})
 	}()
@@ -343,7 +343,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "true" {
 		t.Fatalf("unconfirmed batch leaked task_lessons=%q", tl.Content[0].Text)
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 		t.Fatalf("unconfirmed batch leaked policy=%q", got)
 	}
 	answerCard(t, batchDenyCard.ID, proto.Resolution{Allow: &no})
@@ -358,7 +358,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "true" {
 		t.Fatalf("denied batch leaked task_lessons=%q", tl.Content[0].Text)
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 		t.Fatalf("denied batch leaked policy=%q", got)
 	}
 
@@ -368,7 +368,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 			"action": "batch",
 			"changes": []map[string]any{
 				{"action": "set", "key": "assistant.task_lessons", "value": false},
-				{"action": "set", "key": settings.OrchestrationPolicyKey, "value": settings.OrchestrationAutonomous},
+				{"action": "set", "key": permissions.OrchestrationPolicyKey, "value": permissions.OrchestrationAutonomous},
 			},
 		})
 	}()
@@ -381,7 +381,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	answerCard(t, batchAllowCard.ID, proto.Resolution{Allow: &yes})
 	select {
 	case r := <-batchAllowDone:
-		if r.IsError || !strings.Contains(r.Content[0].Text, settings.OrchestrationPolicyKey+" is "+settings.OrchestrationAutonomous) {
+		if r.IsError || !strings.Contains(r.Content[0].Text, permissions.OrchestrationPolicyKey+" is "+permissions.OrchestrationAutonomous) {
 			t.Fatalf("approved batch escalation = %+v", r)
 		}
 	case <-time.After(5 * time.Second):
@@ -390,7 +390,7 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 	if tl := callTool(map[string]any{"action": "get", "key": "assistant.task_lessons"}); tl.Content[0].Text != "false" {
 		t.Fatalf("approved batch did not persist task_lessons=%q", tl.Content[0].Text)
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationAutonomous {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationAutonomous {
 		t.Fatalf("approved batch did not persist policy=%q", got)
 	}
 
@@ -401,14 +401,14 @@ func TestOrchestrationPolicyMCPToolOwnerConfirmedSwitch(t *testing.T) {
 
 	// 5. From guided a model_led write is a no-op that says why, with no card; so is a batch naming it.
 	for _, args := range []map[string]any{
-		{"action": "set", "key": settings.OrchestrationPolicyKey, "value": " MODEL_LED "},
-		{"action": "batch", "changes": []map[string]any{{"action": "set", "key": settings.OrchestrationPolicyKey, "value": "model_led"}}},
+		{"action": "set", "key": permissions.OrchestrationPolicyKey, "value": " MODEL_LED "},
+		{"action": "batch", "changes": []map[string]any{{"action": "set", "key": permissions.OrchestrationPolicyKey, "value": "model_led"}}},
 	} {
 		if r := callTool(args); r.IsError || hub.pendingCardCount() != 0 || !strings.Contains(r.Content[0].Text, "model_led was retired") {
 			t.Fatalf("model_led write under guided %v = %+v cards=%d", args, r, hub.pendingCardCount())
 		}
 	}
-	if got := readPolicyHTTP(t, svc, "assistant"); got != settings.OrchestrationGuided {
+	if got := readPolicyHTTP(t, svc, "assistant"); got != permissions.OrchestrationGuided {
 		t.Fatalf("model_led no-op changed the policy: %q", got)
 	}
 }
@@ -426,10 +426,10 @@ func TestOrchestrationPolicyManagersKeepIndependentSettings(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("enable autonomous on assistant: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if got := readPolicyHTTP(t, svcA, "assistant"); got != settings.OrchestrationAutonomous {
-		t.Fatalf("assistant policy = %q, want %q", got, settings.OrchestrationAutonomous)
+	if got := readPolicyHTTP(t, svcA, "assistant"); got != permissions.OrchestrationAutonomous {
+		t.Fatalf("assistant policy = %q, want %q", got, permissions.OrchestrationAutonomous)
 	}
-	if got := readPolicyHTTP(t, svcB, "work"); got != settings.OrchestrationGuided {
-		t.Fatalf("work policy = %q, want %q", got, settings.OrchestrationGuided)
+	if got := readPolicyHTTP(t, svcB, "work"); got != permissions.OrchestrationGuided {
+		t.Fatalf("work policy = %q, want %q", got, permissions.OrchestrationGuided)
 	}
 }

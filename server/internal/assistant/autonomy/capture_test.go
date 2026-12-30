@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func TestRecordReadonlyClosedPlan(t *testing.T) {
-	base := NewCallerContext(settings.OrchestrationAutonomous, "server", "session")
+	base := NewCallerContext(permissions.OrchestrationAutonomous, "server", "session")
 	main := base.WithRoles(true, false, false, false)
 	for _, tc := range []struct {
 		name   string
@@ -19,7 +19,7 @@ func TestRecordReadonlyClosedPlan(t *testing.T) {
 		{"main", main, true},
 		{"leader", base.WithRoles(false, true, false, false), true},
 		{"background", base.WithRoles(false, false, true, false), true},
-		{"guided", NewCallerContext(settings.OrchestrationGuided, "server", "session").WithRoles(true, false, false, false), false},
+		{"guided", NewCallerContext(permissions.OrchestrationGuided, "server", "session").WithRoles(true, false, false, false), false},
 		{"external", main.WithExternalDataTurn(true), false},
 		{"watch", main.WithExternalWatchWake(true), false},
 		{"guest", main.WithGuest(true), false},

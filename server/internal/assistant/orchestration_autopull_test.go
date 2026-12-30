@@ -25,6 +25,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
@@ -143,7 +145,7 @@ func newAutopullFixtureWithKB(t *testing.T, baseNow time.Time, replenish bool, l
 	setSettings(t, s, func(v *Settings) {
 		v.MachineID, v.Main, v.Launcher, v.Zone = "server", "main1", "claude", timezone.Named("UTC")
 		v.Leaders = slices.Clone(leaders)
-		v.OrchestrationPolicy = orchestrationAutonomous
+		v.Permissions = savedtest.Autonomous(v.Permissions)
 		v.AutoSupervisionMode = supervisionModeAll
 		v.AutopullIdleDirections = &yes
 		if replenish {
@@ -335,7 +337,9 @@ func TestAutopullDisabledAndGuidedNoWake(t *testing.T) {
 		mutate    func(*fakeHub, *Settings)
 	}{
 		{"default_opt_in_false_under_autonomous", true, func(_ *fakeHub, v *Settings) { v.AutopullIdleDirections = nil }},
-		{"guided_policy_with_flag_true", true, func(_ *fakeHub, v *Settings) { v.OrchestrationPolicy = orchestrationGuided }},
+		{"guided_policy_with_flag_true", true, func(_ *fakeHub, v *Settings) {
+			v.Permissions = savedtest.Guided(v.Permissions)
+		}},
 		{"supervision_off", false, func(_ *fakeHub, v *Settings) { v.AutoSupervisionMode = supervisionModeOff }},
 		{"standby", false, func(f *fakeHub, _ *Settings) { f.hello.Assistant.Standby = true }},
 	} {
@@ -356,10 +360,12 @@ func TestAutopullDisabledAndGuidedNoWake(t *testing.T) {
 
 func TestAutopullOutcomesSupervisionMode(t *testing.T) {
 	ctx, base := context.Background(), time.Date(2026, 12, 4, 11, 0, 0, 0, time.UTC)
-	for _, policy := range []string{orchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationAutonomous} {
 		t.Run(policy+"_ready_todo_wakes_and_suppresses_routine", func(t *testing.T) {
 			s, f, _, _ := newAutopullFixture(t, base, "lead1")
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy, v.AutoSupervisionMode = policy, supervisionModeOutcomes })
+			setSettings(t, s, func(v *Settings) {
+				v.Permissions, v.AutoSupervisionMode = savedtest.With(v.Permissions, "orchestration_policy", policy), supervisionModeOutcomes
+			})
 			putTestTodo(s, &Todo{ID: "t1", Title: "Add unit tests for parser", DirectionID: "lead1", CreatedAt: base})
 			if pre := s.collectSelfCheckAutopullStatus(ctx, base); pre == nil || !pre.Active || pre.ReplenishActive || pre.SupervisionMode != supervisionModeOutcomes || pre.LastSweepOutcome != assistantwire.SelfCheckAutopullNotYetSwept {
 				t.Fatalf("pre self-check = %+v", pre)
@@ -924,7 +930,7 @@ func TestAutopullQuietHoursSilentAndZeroP0Bypass(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("persona_settings tool did not finish after denial")
 	}
-	if !s.modelLedOrchestration(ctx) {
+	if !s.autonomousOrchestration(ctx) {
 		t.Fatal("denied P0 change must not take effect")
 	}
 }
@@ -1647,7 +1653,9 @@ func TestAutopullReplenishAndSelfCheckIntegration(t *testing.T) {
 		}{
 			{"default_false", func(_ *fakeHub, v *Settings) { v.AutopullReplenishIdleDirections = nil }, 0},
 			{"idle_false", func(_ *fakeHub, v *Settings) { v.AutopullIdleDirections = nil }, 0},
-			{"guided", func(_ *fakeHub, v *Settings) { v.OrchestrationPolicy = orchestrationGuided }, 0},
+			{"guided", func(_ *fakeHub, v *Settings) {
+				v.Permissions = savedtest.Guided(v.Permissions)
+			}, 0},
 			{"outcomes", func(_ *fakeHub, v *Settings) { v.AutoSupervisionMode = supervisionModeOutcomes }, 0},
 			{"standby", func(f *fakeHub, _ *Settings) { f.hello.Assistant.Standby = true }, 0},
 			{"all_four_on", func(_ *fakeHub, _ *Settings) {}, 1},
@@ -1702,7 +1710,7 @@ func TestAutopullReplenishAndSelfCheckIntegration(t *testing.T) {
 		yes := true
 		setSettings(t, s2, func(v *Settings) {
 			v.MachineID, v.Main, v.Launcher, v.Leaders = "server", "main1", "claude", []string{"lead1"}
-			v.OrchestrationPolicy, v.AutoSupervisionMode = orchestrationAutonomous, supervisionModeAll
+			v.Permissions, v.AutoSupervisionMode = savedtest.Autonomous(v.Permissions), supervisionModeAll
 			v.AutopullIdleDirections, v.AutopullReplenishIdleDirections = &yes, &yes
 		})
 		s2.autopull.MarkReplenishTurn("server", "lead1", base)

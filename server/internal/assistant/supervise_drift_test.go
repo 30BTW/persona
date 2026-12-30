@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -106,7 +107,7 @@ func newDriftTestLeaderServiceOn(t *testing.T, st Store, now time.Time) (*Servic
 	f.mu.Unlock()
 
 	setSettings(t, s, func(v *Settings) {
-		v.OrchestrationPolicy = orchestrationAutonomous
+		v.Permissions = savedtest.Autonomous(v.Permissions)
 		v.Leaders = []string{"lead1"}
 	})
 
@@ -327,7 +328,7 @@ func TestDriftCheckPrivacyIsolationComplete(t *testing.T) {
 	t.Run("guided policy skipped", func(t *testing.T) {
 		now := time.Now().UTC()
 		s, f, todo := newDriftTestLeaderService(t, now)
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationGuided })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Guided(v.Permissions) })
 		model := newTextDriftModel(func(context.Context, string, string) (string, error) {
 			return `{"goal_drift":"off_track","goal_note":"drifted","failure_loop":true,"loop_note":"loop","action":"pivot","guidance":"pivot now"}`, nil
 		})
@@ -723,7 +724,7 @@ func TestDriftCheckFailureBackoffAndSharedMultiRecipientBudget(t *testing.T) {
 		})
 		f.mu.Unlock()
 		setSettings(t, s, func(v *Settings) {
-			v.OrchestrationPolicy = orchestrationAutonomous
+			v.Permissions = savedtest.Autonomous(v.Permissions)
 			v.Leaders = []string{"lead1", "lead2"}
 		})
 
@@ -1146,7 +1147,7 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 		s.relays.mu.Unlock()
 
 		// Switch policy off model_led — tried message must STILL keep exact byte-identical text!
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationGuided })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Guided(v.Permissions) })
 
 		next, stale, keep, mismatch := s.recheckQueuedDigestDetailed(ctx, "lead1", triedMsg)
 		failSupervisionIf(t, stale || keep || mismatch || next.Text != triedMsg.Text, "tried recheck diverged: stale=%v keep=%v mismatch=%v", stale, keep, mismatch)
@@ -1158,7 +1159,7 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 	t.Run("untried queued message clears DriftCheck on policy switch to guided", func(t *testing.T) {
 		s, _, _, queuedMsg, _ := queueBusyLeader(t)
 		ctx := t.Context()
-		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationGuided })
+		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Guided(v.Permissions) })
 
 		next, stale, keep, _ := s.recheckQueuedDigestDetailed(ctx, "lead1", queuedMsg)
 		failSupervisionIf(t, stale || keep, "untried recheck unexpected state: stale=%v keep=%v", stale, keep)

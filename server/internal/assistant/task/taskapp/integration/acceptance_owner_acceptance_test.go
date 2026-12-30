@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 )
 
 func acceptOwnerDecisionArgs(todoID, whyOwner string) map[string]any {
@@ -32,7 +32,7 @@ func TestAutonomousAcceptanceDecisionPushesInsteadOfBriefingHold(t *testing.T) {
 		{"priority remains held for briefing", "priority", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := newDateParkService(t, settings.OrchestrationAutonomous, dateParkTodo{id: "t_accept", supervisor: "main-chat"})
+			svc := newDateParkService(t, permissions.OrchestrationAutonomous, dateParkTodo{id: "t_accept", supervisor: "main-chat"})
 			raw, err := json.Marshal(acceptOwnerDecisionArgs("t_accept", tc.whyOwner))
 			if err != nil {
 				t.Fatal(err)

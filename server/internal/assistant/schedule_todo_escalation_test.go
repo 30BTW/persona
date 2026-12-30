@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -283,20 +284,20 @@ func TestScheduledTodoParkedExternallyStaysWithSupervisor(t *testing.T) {
 		park                  func(*TaskReview)
 		asks                  bool
 	}{
-		{"autonomous, external", settings.OrchestrationAutonomous, "", time.Hour, external, false},
-		{"autonomous, external wait recorded", settings.OrchestrationAutonomous, db.WaitingKindExternal, time.Hour, external, false},
-		{"autonomous, the park's time came", settings.OrchestrationAutonomous, "", -time.Minute, external, true},
-		{"autonomous, no evidence", settings.OrchestrationAutonomous, "", time.Hour, func(*TaskReview) {}, true},
-		{"autonomous, the owner acts next", settings.OrchestrationAutonomous, "", time.Hour, func(r *TaskReview) {
+		{"autonomous, external", permissions.OrchestrationAutonomous, "", time.Hour, external, false},
+		{"autonomous, external wait recorded", permissions.OrchestrationAutonomous, db.WaitingKindExternal, time.Hour, external, false},
+		{"autonomous, the park's time came", permissions.OrchestrationAutonomous, "", -time.Minute, external, true},
+		{"autonomous, no evidence", permissions.OrchestrationAutonomous, "", time.Hour, func(*TaskReview) {}, true},
+		{"autonomous, the owner acts next", permissions.OrchestrationAutonomous, "", time.Hour, func(r *TaskReview) {
 			r.Evidence = &ParkEvidence{Kind: parkExternalEvent, NextActor: "owner"}
 		}, true},
-		{"autonomous, owner decision", settings.OrchestrationAutonomous, db.WaitingKindOwnerDecision, time.Hour, external, true},
-		{"autonomous, owner action", settings.OrchestrationAutonomous, db.WaitingKindOwnerAction, time.Hour, external, true},
-		{"guided, external", settings.OrchestrationGuided, "", time.Hour, external, true},
+		{"autonomous, owner decision", permissions.OrchestrationAutonomous, db.WaitingKindOwnerDecision, time.Hour, external, true},
+		{"autonomous, owner action", permissions.OrchestrationAutonomous, db.WaitingKindOwnerAction, time.Hour, external, true},
+		{"guided, external", permissions.OrchestrationGuided, "", time.Hour, external, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, todo := scheduledTodoFixture(t)
-			setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = tc.policy })
+			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", tc.policy) })
 			now := time.Now().UTC()
 			park := TaskReview{Verdict: reviewParked, At: now.Add(-time.Hour), Reason: "The upstream release is not out",
 				WaitingOn: parkExternalEvent, Until: now.Add(tc.until)}

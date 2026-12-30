@@ -603,7 +603,7 @@ func (s *Service) driftCheckPolicyBlocked(ctx context.Context, to string, t Todo
 // driftCheckStillValid reports whether a persisted DriftCheck advisory on a queued signal
 // remains valid for the task's current policy, round, reopen generation, state, and privacy boundary.
 func (s *Service) driftCheckStillValid(ctx context.Context, to string, t Todo, e prompts.SuperviseEntry, g superviseSignal) bool {
-	if g.DriftCheck == "" || !s.modelLedOrchestration(ctx) {
+	if g.DriftCheck == "" || !s.autonomousOrchestration(ctx) {
 		return false
 	}
 	v := t.Supervision
@@ -993,7 +993,7 @@ func (s *Service) resolveDriftCheckModel(ctx context.Context) (driftChatModel, b
 // conversation to. Always fail-open: returns ("", 0, zero, attempted) on any skip, policy block,
 // throttle, or error.
 func (s *Service) evaluateTaskDriftCheck(ctx context.Context, budget *driftDigestBudget, to string, e prompts.SuperviseEntry, g superviseSignal) (advisory string, round int, reopenedAt time.Time, attempted bool) {
-	if !s.modelLedOrchestration(ctx) || strings.TrimSpace(g.Todo) == "" {
+	if !s.autonomousOrchestration(ctx) || strings.TrimSpace(g.Todo) == "" {
 		return "", 0, time.Time{}, false
 	}
 	t, ok := s.todoNow(g.Todo)
@@ -1075,7 +1075,7 @@ func (s *Service) evaluateTaskDriftCheck(ctx context.Context, budget *driftDiges
 	if !exists || cur.DoneAt != nil || cur.Cancelled() || cur.Supervision == nil ||
 		cur.Supervision.Round != startRound || !todoReopenedAt(cur).Equal(startReopened) ||
 		!driftCheckStateEligible(cur.Supervision.State) || !driftCheckStateEligible(cur.Supervision.state(cur)) ||
-		!s.modelLedOrchestration(ctx) || s.driftCheckPolicyBlocked(ctx, to, cur, e, g, "") {
+		!s.autonomousOrchestration(ctx) || s.driftCheckPolicyBlocked(ctx, to, cur, e, g, "") {
 		return "", 0, time.Time{}, true
 	}
 	if !s.driftChecks.finishSlotSuccess(t.ID, token, fp, now, verdict.Action()) {
@@ -1089,7 +1089,7 @@ func (s *Service) evaluateTaskDriftCheck(ctx context.Context, budget *driftDiges
 // It never emits user cards or pushes, never blocks delivery on error, and bounds both per-digest
 // check count and total time spent (shared across recipients when invoked from sendDigestLocked).
 func (s *Service) attachDriftChecks(ctx context.Context, here Settings, to string, entries []prompts.SuperviseEntry, kept []superviseSignal) {
-	if !s.modelLedOrchestration(ctx) || len(entries) == 0 || len(entries) != len(kept) {
+	if !s.autonomousOrchestration(ctx) || len(entries) == 0 || len(entries) != len(kept) {
 		return
 	}
 	if to == "" || (to != here.Main && to == here.BackgroundSupervisor) {

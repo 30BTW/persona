@@ -14,8 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/acceptexpiry"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -172,7 +173,7 @@ func newExpiryFixture(t *testing.T, policy string, todos []db.TodoRow, sups []db
 	t.Helper()
 	ctx := context.Background()
 	mem := &platformtest.MemStore{}
-	cfg := assistant.Settings{MachineID: "server", Main: "conv1", OrchestrationPolicy: policy}
+	cfg := assistant.Settings{MachineID: "server", Main: "conv1", Permissions: savedtest.With(permissions.Settings{}, "orchestration_policy", policy)}
 	cfg.Prompt.Turn(promptprofile.DirectKey, false)
 	if err := mem.PutSetting(ctx, "assistant", cfg); err != nil {
 		t.Fatal(err)
@@ -396,7 +397,7 @@ func makeExpiryScenario(now time.Time) ([]db.TodoRow, []db.TodoSupervisionRow, m
 func TestAutonomousRetiresOnlyStaleClosedRoundsAndPreservesOpenAndRecent(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	todos, sups, asks, feed := makeExpiryScenario(now)
-	svc, st := newExpiryFixture(t, settings.OrchestrationAutonomous, todos, sups, asks, feed)
+	svc, st := newExpiryFixture(t, permissions.OrchestrationAutonomous, todos, sups, asks, feed)
 
 	// 1. GET /api/v1/todos: stale closed rounds retire; recent closed, open user_check, and open decision stay.
 	gotAsks := getTodoAsks(t, svc)
@@ -476,9 +477,9 @@ func TestDefaultModesNeverRetireClosedRoundsPastWindow(t *testing.T) {
 		name   string
 		policy string
 	}{
-		{"guided", settings.OrchestrationGuided},
+		{"guided", permissions.OrchestrationGuided},
 		{"empty_default", ""},
-		{"legacy_model_led", settings.LegacyOrchestrationModelLed},
+		{"legacy_model_led", permissions.LegacyOrchestrationModelLed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Microsecond)

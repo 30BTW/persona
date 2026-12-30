@@ -292,7 +292,7 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (briefs
 		}
 		scopes := current.ScopeCount()
 		scopeLimit := briefs.LogMax
-		if s.modelLedOrchestration(ctx) {
+		if s.autonomousOrchestration(ctx) {
 			scopeLimit = briefs.LogMaxModelLed
 		}
 		if scopes >= scopeLimit {
@@ -581,7 +581,7 @@ func (s *Service) toolTaskScope(ctx context.Context, machine, self string, args 
 	if contract.WorkMode != "" {
 		fmt.Fprintf(&b, " Effective work_mode is %s.", brief.WorkModeNow)
 	}
-	if s.modelLedOrchestration(ctx) {
+	if s.autonomousOrchestration(ctx) {
 		scopes := brief.ScopeCount()
 		if scopes > briefs.LogMax {
 			fmt.Fprintf(&b, " Note: this task has %d scope updates (hard limit %d); consider splitting into a new task if goals diverged.", scopes, briefs.LogMaxModelLed)

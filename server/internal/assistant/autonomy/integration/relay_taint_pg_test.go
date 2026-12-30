@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -38,7 +38,7 @@ type relayAnswers struct {
 func relayService(t *testing.T, a relayAnswers) (*assistant.Service, *autonomyTestHub, *relayHub, *db.DB) {
 	t.Helper()
 	var r *relayHub
-	svc, hub, database := seedPGServiceWith(t, settings.OrchestrationAutonomous, nil, func(o *assistant.Options) { o.RelayNow = a.clock }, func(h *autonomyTestHub) assistant.Hub {
+	svc, hub, database := seedPGServiceWith(t, permissions.OrchestrationAutonomous, nil, func(o *assistant.Options) { o.RelayNow = a.clock }, func(h *autonomyTestHub) assistant.Hub {
 		r = &relayHub{autonomyTestHub: h, sent: make(chan string, 16), queued: a.queued, queuedLine: a.queuedLine, fail: a.fail, duplicates: a.duplicates}
 		if a.holdRepeats {
 			r.repeatHold = make(chan struct{})

@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -445,7 +445,7 @@ func TestAdmissionFreeDiskEndToEndGateAndOverrides(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Without a free-disk line, a machine with nearly full disks is admitted as before.
-	svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, map[string]any{"enabled": true})
+	svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, map[string]any{"enabled": true})
 	devs.setBusyDisks(diskOf("/", proto.DiskHoldsSystem, 1), diskOf("/data", proto.DiskHoldsWorkspace, 0))
 	res := svc.Tool(ctx, assistant.ToolCall{
 		Name:      "agent_start",
@@ -466,7 +466,7 @@ func TestAdmissionFreeDiskEndToEndGateAndOverrides(t *testing.T) {
 	}
 
 	// 2. When min_free_disk_bytes > 0, missing/empty sample.Disks refuses fail-closed without falling back to DiskUsed/DiskTotal.
-	svc, hub, devs, _ = newDiskService(t, settings.OrchestrationAutonomous, map[string]any{
+	svc, hub, devs, _ = newDiskService(t, permissions.OrchestrationAutonomous, map[string]any{
 		"enabled":             true,
 		"min_free_disk_bytes": 50 * diskGiB,
 	})
@@ -487,7 +487,7 @@ func TestAdmissionFreeDiskEndToEndGateAndOverrides(t *testing.T) {
 	}
 
 	// 2b. Per-computer min_free_disk_bytes: 0 explicitly opts out of the global floor (even with missing/low disks).
-	exemptSvc, exemptHub, exemptDevs, _ := newDiskService(t, settings.OrchestrationAutonomous, map[string]any{
+	exemptSvc, exemptHub, exemptDevs, _ := newDiskService(t, permissions.OrchestrationAutonomous, map[string]any{
 		"enabled":             true,
 		"min_free_disk_bytes": 50 * diskGiB,
 		"machines":            map[string]any{"busy": map[string]any{"min_free_disk_bytes": 0}},
@@ -552,7 +552,7 @@ func TestAdmissionFreeDiskEndToEndGateAndOverrides(t *testing.T) {
 		}, true, 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, h, d, _ := newDiskService(t, settings.OrchestrationAutonomous, tc.adm)
+			s, h, d, _ := newDiskService(t, permissions.OrchestrationAutonomous, tc.adm)
 			d.setBusyDisks(diskOf("/", proto.DiskHoldsSystem, 30))
 			r := s.Tool(ctx, assistant.ToolCall{
 				Name:      "agent_start",
@@ -580,7 +580,7 @@ func TestAdmissionFreeDiskReroutesFlexibleAndQueuesPinnedPlanTask(t *testing.T) 
 	// Flexible task moves to idle when busy is below min_free_disk_bytes across every disk hold kind.
 	for _, holds := range []string{proto.DiskHoldsPersona, proto.DiskHoldsWorkspace, proto.DiskHoldsHome, proto.DiskHoldsTemp, proto.DiskHoldsSystem} {
 		t.Run("flexible_"+holds, func(t *testing.T) {
-			svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, map[string]any{
+			svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, map[string]any{
 				"enabled":             true,
 				"min_free_disk_bytes": 50 * diskGiB,
 			})
@@ -606,7 +606,7 @@ func TestAdmissionFreeDiskReroutesFlexibleAndQueuesPinnedPlanTask(t *testing.T) 
 	}
 
 	// Pinned task queues with admission_disk key and reason naming the least-free disk; nothing reaches busy.
-	svc, hub, devs, st := newDiskService(t, settings.OrchestrationAutonomous, map[string]any{
+	svc, hub, devs, st := newDiskService(t, permissions.OrchestrationAutonomous, map[string]any{
 		"enabled":             true,
 		"min_free_disk_bytes": 50 * diskGiB,
 	})
@@ -674,7 +674,7 @@ checkedQueue:
 
 func TestAdmissionFreeDiskValidationAndApprovalCard(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, _, _ := newDiskService(t, settings.OrchestrationGuided, nil)
+	svc, hub, _, _ := newDiskService(t, permissions.OrchestrationGuided, nil)
 
 	// Negative disk thresholds, zero window disk thresholds, and blank dedicated capability tags are refused before any approval card.
 	for _, tc := range []struct {
@@ -700,7 +700,7 @@ func TestAdmissionFreeDiskValidationAndApprovalCard(t *testing.T) {
 	// Approval card renders general, per-machine override, per-machine 0 opt-out, and dedicated capabilities changes.
 	checkCard := func(t *testing.T, before map[string]any, afterRaw, wantLine string) {
 		t.Helper()
-		s, h, _, _ := newDiskService(t, settings.OrchestrationGuided, before)
+		s, h, _, _ := newDiskService(t, permissions.OrchestrationGuided, before)
 		callCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		done := make(chan proto.ToolResult, 1)

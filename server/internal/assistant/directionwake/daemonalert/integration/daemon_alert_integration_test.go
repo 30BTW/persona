@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake/daemonalert"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -906,7 +907,7 @@ func TestDaemonAlertWokenDirectionIsTaintedAndBlocksAutonomousBypass(t *testing.
 		t.Fatal("DetectExternalDataTurn failed to detect rendered daemon alert")
 	}
 	taintedDecision := autonomy.EvaluateCallerTrust(
-		autonomy.NewCallerContext(settings.OrchestrationAutonomous, "server", integrationDirection).
+		autonomy.NewCallerContext(permissions.OrchestrationAutonomous, "server", integrationDirection).
 			WithRoles(false, true, false, false).
 			WithExternalDataTurn(true),
 	)

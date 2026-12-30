@@ -173,7 +173,7 @@ func labSettingTitle(key string) func(i18n.Lang) string {
 }
 
 // Approval builds the opt-in setting, which always requires owner confirmation.
-func (c LabCatalog[P, C]) Approval(field func(*P) **bool) Lab[P, C] {
+func (c LabCatalog[P, C]) Approval(field OwnedField[P, *bool]) Lab[P, C] {
 	const key = AutoApproveReversibleSettingsKey
 	title := labSettingTitle(key)
 	return Lab[P, C]{
@@ -197,8 +197,8 @@ func (c LabCatalog[P, C]) Approval(field func(*P) **bool) Lab[P, C] {
 				var zero C
 				return zero, c.unread
 			}
-			return c.prepare(newLabChange(key, fieldValue(field), v, next,
-				func(v *P) { *field(v) = next }, c.autoApprove(ctx, v), *next, false, title))
+			return c.prepare(newLabChange(key, field.image, v, next,
+				func(v *P) { field.write(v, next) }, c.autoApprove(ctx, v), *next, false, title))
 		},
 	}
 }

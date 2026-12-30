@@ -8,7 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy/taint"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -18,7 +18,7 @@ import (
 // the tool is called, while the same card without the declaration keeps the autonomous extension-write path.
 func TestHumanExternalWriteRequiresOwnerConfirmationUnderAutonomousPolicy(t *testing.T) {
 	caller := EvaluateCallerTrust(
-		NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").
+		NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").
 			WithRoles(true, false, false, false),
 	)
 	if !caller.Allowed() {

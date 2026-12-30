@@ -216,7 +216,7 @@ type quoteWords struct {
 }
 
 func (profile Settings) relayHopLimit() int {
-	return autonomy.EffectiveRelayMaxHops(profile.OrchestrationPolicy, profile.RelayMaxHops)
+	return autonomy.EffectiveRelayMaxHops(profile.Permissions.SavedPolicy(), profile.RelayMaxHops)
 }
 
 func (s *Service) quoteWords(ctx context.Context, quote *relayRequest) quoteWords {

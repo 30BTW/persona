@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -62,7 +63,7 @@ func TestOrchestrationPolicySettingsHTTP(t *testing.T) {
 	svc := newPolicyService(t, "assistant", st, hub)
 
 	code, _, view := doPolicyHTTP(t, svc, "GET", "/api/v1/assistant", "assistant", "full", "")
-	if code != http.StatusOK || view.OrchestrationPolicy != settings.OrchestrationGuided {
+	if code != http.StatusOK || view.OrchestrationPolicy != permissions.OrchestrationGuided {
 		t.Fatalf("default: %d %+v", code, view)
 	}
 
@@ -90,21 +91,21 @@ func TestOrchestrationPolicySettingsHTTP(t *testing.T) {
 		}
 	}
 
-	for _, policy := range []string{settings.LegacyOrchestrationModelLed, settings.OrchestrationGuided} {
+	for _, policy := range []string{permissions.LegacyOrchestrationModelLed, permissions.OrchestrationGuided} {
 		code, _, view := doPolicyHTTP(t, svc, "PUT", "/api/v1/assistant", "assistant", "full",
 			`{"orchestration_policy":"`+policy+`"}`)
-		if code != http.StatusOK || view.OrchestrationPolicy != settings.OrchestrationGuided { // model_led is retired: saved as guided
+		if code != http.StatusOK || view.OrchestrationPolicy != permissions.OrchestrationGuided { // model_led is retired: saved as guided
 			t.Fatalf("save %s: %d %+v", policy, code, view)
 		}
 		reloaded := newPolicyService(t, "assistant", st, hub)
-		if _, _, v := doPolicyHTTP(t, reloaded, "GET", "/api/v1/assistant", "assistant", "full", ""); v.OrchestrationPolicy != settings.OrchestrationGuided {
+		if _, _, v := doPolicyHTTP(t, reloaded, "GET", "/api/v1/assistant", "assistant", "full", ""); v.OrchestrationPolicy != permissions.OrchestrationGuided {
 			t.Fatalf("reload = %q, want %q", v.OrchestrationPolicy, policy)
 		}
 	}
 
 	_ = st.PutSetting(context.Background(), "assistant", map[string]any{"orchestration_policy": "unknown_future_value"})
 	reloaded := newPolicyService(t, "assistant", st, hub)
-	if _, _, v := doPolicyHTTP(t, reloaded, "GET", "/api/v1/assistant", "assistant", "full", ""); v.OrchestrationPolicy != settings.OrchestrationGuided {
+	if _, _, v := doPolicyHTTP(t, reloaded, "GET", "/api/v1/assistant", "assistant", "full", ""); v.OrchestrationPolicy != permissions.OrchestrationGuided {
 		t.Fatalf("unknown saved policy did not fail safe to guided: %q", v.OrchestrationPolicy)
 	}
 }
@@ -124,9 +125,9 @@ func TestOrchestrationPolicyManagersKeepIndependentSettings(t *testing.T) {
 					t.Fatalf("save: %d %s", code, body)
 				}
 			}
-			want := settings.OrchestrationGuided
+			want := permissions.OrchestrationGuided
 			if i == 0 {
-				want = settings.OrchestrationAutonomous
+				want = permissions.OrchestrationAutonomous
 			}
 			if _, _, view := doPolicyHTTP(t, svc, "GET", "/api/v1/assistant", id, "full", ""); view.OrchestrationPolicy != want {
 				t.Fatalf("pass %d manager %s: %q, want %q", pass, id, view.OrchestrationPolicy, want)
@@ -144,7 +145,7 @@ func TestDeliveryGateWritesKeepOwnerCard(t *testing.T) {
 	} {
 		for _, payload := range []string{item, `{"action":"batch","changes":[{"action":"set","key":"assistant.task_lessons","value":true},` + item + `]}`} {
 			t.Run(payload, func(t *testing.T) {
-				svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+				svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 				before := "merged"
 				if strings.Contains(item, `"merged"`) {
 					before = "live"
@@ -188,7 +189,7 @@ func TestOrchestrationPolicyMCPToolConfirmationAndNotAutoApproved(t *testing.T) 
 			}
 			for _, action := range []string{`{"action":"list","query":"assistant.orchestration_policy"}`, `{"action":"get","key":"assistant.orchestration_policy"}`} {
 				r := toolCall(action)
-				if r.IsError || !strings.Contains(r.Content[0].Text, settings.OrchestrationGuided) {
+				if r.IsError || !strings.Contains(r.Content[0].Text, permissions.OrchestrationGuided) {
 					t.Fatalf("%s: %+v", action, r)
 				}
 			}
@@ -209,7 +210,7 @@ func TestOrchestrationPolicyMCPToolConfirmationAndNotAutoApproved(t *testing.T) 
 				t.Fatal("no owner confirmation card for guided -> autonomous")
 			}
 			if escCard.DecisionClass != proto.DecisionInPerson ||
-				!strings.Contains(escCard.Summary, settings.OrchestrationGuided+" -> "+settings.OrchestrationAutonomous) ||
+				!strings.Contains(escCard.Summary, permissions.OrchestrationGuided+" -> "+permissions.OrchestrationAutonomous) ||
 				escCard.ToolName != "persona_settings" {
 				t.Fatalf("unexpected escalation card: %+v", escCard)
 			}
@@ -225,9 +226,9 @@ func TestOrchestrationPolicyMCPToolConfirmationAndNotAutoApproved(t *testing.T) 
 			case <-time.After(5 * time.Second):
 				t.Fatal("settings tool escalation did not return")
 			}
-			wantAfterEsc := settings.OrchestrationGuided
+			wantAfterEsc := permissions.OrchestrationGuided
 			if tc.applied {
-				wantAfterEsc = settings.OrchestrationAutonomous
+				wantAfterEsc = permissions.OrchestrationAutonomous
 			}
 			if r := toolCall(`{"action":"get","key":"assistant.orchestration_policy"}`); r.IsError || r.Content[0].Text != wantAfterEsc {
 				t.Fatalf("after escalation answer = %+v, want %q", r, wantAfterEsc)
@@ -249,7 +250,7 @@ func TestOrchestrationPolicyMCPToolConfirmationAndNotAutoApproved(t *testing.T) 
 			case <-time.After(3 * time.Second):
 				t.Fatal("no owner confirmation card")
 			}
-			if !strings.Contains(card.Summary, settings.OrchestrationAutonomous+" -> "+settings.OrchestrationGuided) || card.ToolName != "persona_settings" {
+			if !strings.Contains(card.Summary, permissions.OrchestrationAutonomous+" -> "+permissions.OrchestrationGuided) || card.ToolName != "persona_settings" {
 				t.Fatalf("unexpected card: %+v", card)
 			}
 			raw, _ := json.Marshal(tc.answer)
@@ -264,9 +265,9 @@ func TestOrchestrationPolicyMCPToolConfirmationAndNotAutoApproved(t *testing.T) 
 			case <-time.After(5 * time.Second):
 				t.Fatal("settings tool did not return")
 			}
-			want := settings.OrchestrationAutonomous
+			want := permissions.OrchestrationAutonomous
 			if tc.applied {
-				want = settings.OrchestrationGuided
+				want = permissions.OrchestrationGuided
 			}
 			if r := toolCall(`{"action":"get","key":"assistant.orchestration_policy"}`); r.IsError || r.Content[0].Text != want {
 				t.Fatalf("confirmed setting = %+v, want %q", r, want)

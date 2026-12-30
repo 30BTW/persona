@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -519,7 +520,7 @@ func TestRecentlyNotifiedEscapedTitlesStayWithinTheBudget(t *testing.T) {
 func TestDirectSnapshotCarriesTheExceptions(t *testing.T) {
 	s, _ := notifyHub(t)
 	ctx := context.Background()
-	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+	setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 	p := ContextParams{SessionID: "main-0000-0000", MachineID: "server"}
 	if first := s.Context(ctx, p).Text; !s.settings(ctx).directPromptOn() || strings.Contains(first, "没成功的定时任务") || strings.Contains(first, "被静音没响") {
 		t.Fatalf("not the direct profile, or an exception before anything happened:\n%s", first)

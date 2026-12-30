@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,7 +52,9 @@ func TestAssistantBypassIrreversibleQuestionsPostgres(t *testing.T) {
 	for _, question := range []string{"Write production data?", "Send an external message?", "Delete stored data?", "Spend money?"} {
 		t.Run(question, func(t *testing.T) {
 			e := newAskTodoEnv(t, todoTestDB(t))
-			setSettings(t, e.s, func(v *Settings) { v.DefaultPermissionMode = proto.ModeBypass })
+			setSettings(t, e.s, func(v *Settings) {
+				v.Permissions = savedtest.Mode(v.Permissions, proto.ModeBypass)
+			})
 			e.sessions("server", proto.Session{SessionID: "m1", Assistant: true, PermissionMode: proto.ModeBypass},
 				proto.Session{SessionID: "c1x1x1", Assistant: true, PermissionMode: proto.ModeBypass})
 			args := strings.Replace(fmt.Sprintf(askDeadlineArgsJSON, "1m", "false"), "Merge the release PR now?", question, 1)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -43,7 +44,7 @@ func Authorize(trust TrustDecision, policy string, tier RiskTier) AuthDispositio
 	if tier == Tier3HardRedLine {
 		return DispositionRequireOwnerHard
 	}
-	if !trust.Trusted() || policy != trust.Policy() || (policy != settings.OrchestrationGuided && policy != settings.OrchestrationAutonomous) {
+	if !trust.Trusted() || policy != trust.Policy() || (policy != permissions.OrchestrationGuided && policy != permissions.OrchestrationAutonomous) {
 		return DispositionDeny
 	}
 	switch tier {

@@ -10,6 +10,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/spendcap"
@@ -51,7 +53,7 @@ func ownTurn(t *testing.T, mode, turn string) (context.Context, *assistant.Servi
 	hub := &viaTestHub{fleetTestHub: newFleetTestHub(false, assistant.Device{ID: "server", Name: "Server", Online: true})}
 	store := newFleetTestStore()
 	for key, v := range map[string]any{
-		settings.ProfileKey:                 assistant.Settings{MachineID: "server", Main: "main-1", OrchestrationPolicy: mode},
+		settings.ProfileKey:                 assistant.Settings{MachineID: "server", Main: "main-1", Permissions: savedtest.With(permissions.Settings{}, "orchestration_policy", mode)},
 		"assistant.standing_authorizations": json.RawMessage(`{"revision":1,"authorizations":[{"id":"sa_1",` + pushGrant + `}]}`),
 	} {
 		if err := store.PutSetting(ctx, key, v); err != nil {
@@ -93,7 +95,7 @@ func TestTheAssistantNeverWidensItsOwnLimitsByItself(t *testing.T) {
 		return `{"action":"set","key":"` + key + `","value":` + value + `}`
 	}
 	batch := func(items ...string) string { return `{"action":"batch","changes":[` + strings.Join(items, ",") + `]}` }
-	for _, mode := range []string{settings.OrchestrationAutonomous, settings.OrchestrationGuided} {
+	for _, mode := range []string{permissions.OrchestrationAutonomous, permissions.OrchestrationGuided} {
 		for _, turn := range []string{"nothing read", "a mail read", "a mail read, then the owner spoke"} {
 			for _, c := range []struct {
 				what, args string
@@ -135,7 +137,7 @@ func TestTheAssistantNeverWidensItsOwnLimitsByItself(t *testing.T) {
 				asked := asksThenKeeps(ctx, t, svc, hub, c.what, func() {
 					said = svc.Tool(ctx, assistant.ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main-1", Arguments: json.RawMessage(c.args)})
 				}, func() bool { return kept() != before })
-				want := !c.refused && (mode != settings.OrchestrationAutonomous || !c.byItself)
+				want := !c.refused && (mode != permissions.OrchestrationAutonomous || !c.byItself)
 				if asked != want && !strings.Contains(c.args, `[`+low) && c.args != low { // guided mode has rules of its own for the low tier
 					t.Errorf("%s, %s, %s: asked %v, want %v: %s", mode, turn, c.what, asked, want, toolText(said))
 				}
@@ -164,7 +166,7 @@ func TestTheOwnersYesChangesTheAssistantsLimits(t *testing.T) {
 		if err := limits.SetPolicy(assistantwire.SpendingCapPolicy{Enabled: true, Action: "stop", Daily: assistantwire.SpendingCapWindowConfig{MaxCostUSD: &limit}}); err != nil {
 			t.Fatal(err)
 		}
-		ctx, svc, hub := ownTurn(t, settings.OrchestrationAutonomous, "a mail read")
+		ctx, svc, hub := ownTurn(t, permissions.OrchestrationAutonomous, "a mail read")
 		kept := func() string {
 			return toolText(callSettingsTool(ctx, svc, "main-1", map[string]string{"action": "get", "key": c.key}))
 		}

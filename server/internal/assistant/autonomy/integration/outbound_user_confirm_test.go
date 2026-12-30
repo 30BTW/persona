@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -19,7 +20,7 @@ import (
 // A message a gated command sends as the owner waits for their card until they turn assistant.outbound_user_confirm
 // off, and an Agent that asks to turn it off only raises a card of its own.
 func TestGatedSendAsOwnerFollowsOutboundUserConfirm(t *testing.T) {
-	svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 	const text = "The build is green."
 	sends := func(id string, mentions ...string) bool {
 		t.Helper()
@@ -106,7 +107,7 @@ func TestMessageSendAsOwnerFollowsOutboundUserConfirm(t *testing.T) {
 	}
 
 	t.Run("default_true_keeps_card_on_numeric_target", func(t *testing.T) {
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		hub.mu.Lock()
 		hub.inboxPrepare = numericTargetPrepare
 		hub.mu.Unlock()
@@ -134,7 +135,7 @@ func TestMessageSendAsOwnerFollowsOutboundUserConfirm(t *testing.T) {
 	})
 
 	t.Run("off_allows_unique_user_fallback_when_identity_bot_and_bot_disabled_on_numeric_target", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, false); err != nil {
 			t.Fatal(err)
 		}
@@ -182,7 +183,7 @@ func TestMessageSendAsOwnerFollowsOutboundUserConfirm(t *testing.T) {
 	})
 
 	t.Run("off_allows_configured_user_identity", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		if err := st.PutSetting(ctx, "assistant.outbound_identity", "user"); err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +224,7 @@ func TestMessageSendAsOwnerFollowsOutboundUserConfirm(t *testing.T) {
 		assertAsks := func(t *testing.T, name string, setup func(*assistant.Service, *autonomyTestHub, *autonomyMemStore), sessionID, args string) {
 			t.Helper()
 			t.Run(name, func(t *testing.T) {
-				svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+				svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 				if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, false); err != nil {
 					t.Fatal(err)
 				}

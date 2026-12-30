@@ -236,7 +236,7 @@ func (h taskWorkspaceHost) AskWaiting(ctx context.Context, task workspace.TraceT
 	ask, readable, found := s.accept.Read(todo.ID)
 	question, questionFound, questionErr := askround.FindAskTodoRecordChecked(ctx, s, &s.askTodos, todo.ID)
 	waiting, cannotWaiting, since := false, false, time.Time{}
-	if found && (ask.Open(taskFacts(todo)) || ask.Conclusion && ask.Outcome == acceptance.OutcomeCannot && ask.AcceptedAt.IsZero() && ask.Waits(taskFacts(todo), s.settings(ctx).OrchestrationPolicy, false) || ask.Blocked() && todo.DoneAt == nil && !ask.Stale(taskFacts(todo)) || s.accept.OutsideWaits(todo.ID)) {
+	if found && (ask.Open(taskFacts(todo)) || ask.Conclusion && ask.Outcome == acceptance.OutcomeCannot && ask.AcceptedAt.IsZero() && ask.Waits(taskFacts(todo), s.settings(ctx).Permissions.SavedPolicy(), false) || ask.Blocked() && todo.DoneAt == nil && !ask.Stale(taskFacts(todo)) || s.accept.OutsideWaits(todo.ID)) {
 		waiting, since, cannotWaiting = true, ask.AskedAt, found && ask.Conclusion && ask.Outcome == acceptance.OutcomeCannot
 	}
 	if !waiting && questionErr == nil && questionFound && todo.DoneAt == nil && !question.ByDefault && question.AnsweredAt.IsZero() && question.DroppedAt.IsZero() && !question.Held(time.Now()) {

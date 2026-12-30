@@ -701,7 +701,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				return "", taskapp.StoppedRefusal(agentLabel(c))
 			}
 			resume = cleanWhy(a.ResumeWhy)
-			if resume == "" && s.modelLedOrchestration(ctx) {
+			if resume == "" && s.autonomousOrchestration(ctx) {
 				resume = "continued by supervisor"
 			}
 			if a.Task != nil && strings.TrimSpace(string(a.ResumeTodoID)) != "" {
@@ -1256,7 +1256,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		intent.TodoID = targetTodo.ID
-		if _, err := s.checkPlanRepositoryDuplicatesForPolicy(ctx, []PlanTask{intent}, s.modelLedOrchestration(ctx)); err != nil {
+		if _, err := s.checkPlanRepositoryDuplicatesForPolicy(ctx, []PlanTask{intent}, s.autonomousOrchestration(ctx)); err != nil {
 			return "", err
 		}
 		if err := s.checkDispatchReuseForStart(ctx, self, intent, origin.Request); err != nil {
@@ -1530,7 +1530,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if swapped != "" {
 			note = " Note: " + swapped + "." + note
 		}
-		if repoDupWarnings, err := s.checkPlanRepositoryDuplicatesForPolicy(sctx, []PlanTask{intent}, s.modelLedOrchestration(sctx)); err != nil {
+		if repoDupWarnings, err := s.checkPlanRepositoryDuplicatesForPolicy(sctx, []PlanTask{intent}, s.autonomousOrchestration(sctx)); err != nil {
 			return "", err
 		} else if len(repoDupWarnings) > 0 {
 			note = " " + strings.Join(repoDupWarnings, " ") + note

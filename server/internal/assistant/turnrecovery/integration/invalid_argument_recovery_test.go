@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -412,7 +412,7 @@ func TestAutonomousInvalidArgumentBounded1Plus1AndRestartPersistence(t *testing.
 		},
 	})
 	st := newRecoveryStore()
-	seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+	seedConfig(t, st, permissions.OrchestrationAutonomous, true, nil)
 
 	// 1st bare 400 -> scheduled as WaitTransient, continues once on the SAME model.
 	c1 := bareSession("s1", 0, nil)
@@ -523,7 +523,7 @@ func TestAutonomousInvalidArgumentNeverSwitchesFixedModelConversations(t *testin
 				"agy": {{ID: "gemini-pro"}, {ID: "gemini-flash", Default: true}},
 			})
 			st := newRecoveryStore()
-			seedConfig(t, st, settings.OrchestrationAutonomous, true, tc.extraCfg)
+			seedConfig(t, st, permissions.OrchestrationAutonomous, true, tc.extraCfg)
 			if tc.setup != nil {
 				tc.setup(t, hub, st)
 			}
@@ -579,7 +579,7 @@ func TestAutonomousInvalidArgumentStopsWhenNoHealthyAlternativeExists(t *testing
 			},
 		})
 		st := newRecoveryStore()
-		seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+		seedConfig(t, st, permissions.OrchestrationAutonomous, true, nil)
 		fix := func(c *proto.Session) { c.Launcher = "solo" }
 
 		c1 := bareSession("s-solo", 0, fix)
@@ -607,7 +607,7 @@ func TestAutonomousInvalidArgumentStopsWhenNoHealthyAlternativeExists(t *testing
 			"agy": {{ID: "gemini-pro"}, {ID: "gemini-flash", Default: true}},
 		})
 		st := newRecoveryStore()
-		seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+		seedConfig(t, st, permissions.OrchestrationAutonomous, true, nil)
 
 		c1 := bareSession("s-vanish", 0, nil)
 		_ = triggerAndWaitTriage(t, hub, st, c1)
@@ -640,9 +640,9 @@ func TestDefaultTierAndDisabledTransientRetryNeverAutoContinue(t *testing.T) {
 		transientRetry bool
 	}{
 		{"empty_default", "", true},
-		{"guided", settings.OrchestrationGuided, true},
-		{"legacy_model_led", settings.LegacyOrchestrationModelLed, true},
-		{"autonomous_transient_retry_off", settings.OrchestrationAutonomous, false},
+		{"guided", permissions.OrchestrationGuided, true},
+		{"legacy_model_led", permissions.LegacyOrchestrationModelLed, true},
+		{"autonomous_transient_retry_off", permissions.OrchestrationAutonomous, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -674,7 +674,7 @@ func TestAutonomousInvalidArgumentIgnoresPrior503Retries(t *testing.T) {
 		"agy": {{ID: "gemini-pro"}, {ID: "gemini-flash", Default: true}},
 	})
 	st := newRecoveryStore()
-	seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+	seedConfig(t, st, permissions.OrchestrationAutonomous, true, nil)
 
 	// Seed a previous 503 WaitTransient entry that already spent 2 retries.
 	prevAt := time.Now().UTC().Add(-15 * time.Minute).Truncate(time.Second)
@@ -717,7 +717,7 @@ func TestAutonomousInvalidArgumentClippedWaitStillHonors1Plus1Bound(t *testing.T
 		},
 	})
 	st := newRecoveryStore()
-	seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+	seedConfig(t, st, permissions.OrchestrationAutonomous, true, nil)
 	withLongErr := func(c *proto.Session) { c.TurnError = longBare400 }
 
 	// 1st long bare 400 -> stored Work.Wait is clipped with "…", continues once on the same model.
@@ -788,7 +788,7 @@ func TestAutonomousInvalidArgumentTransportWrapped1Plus1Bound(t *testing.T) {
 				},
 			})
 			st := newRecoveryStore()
-			seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+			seedConfig(t, st, permissions.OrchestrationAutonomous, true, nil)
 			withErr := func(c *proto.Session) { c.TurnError = tc.errText }
 
 			// 1st transport-wrapped bare 400 -> same-model continue #1, naming the not-run tools.
@@ -843,7 +843,7 @@ func TestDefaultTierInvalidArgumentTransportWrappedStopsOnCard(t *testing.T) {
 				"agy": {{ID: "gemini-pro"}, {ID: "gemini-flash", Default: true}},
 			})
 			st := newRecoveryStore()
-			seedConfig(t, st, settings.OrchestrationGuided, true, nil)
+			seedConfig(t, st, permissions.OrchestrationGuided, true, nil)
 
 			c := bareSession("s-transport-default", 0, func(s *proto.Session) { s.TurnError = errText })
 			if !models.UpstreamInvalidArgument(c) || models.SessionTurnErrorCode(c) != proto.TurnErrorUpstreamInvalidArgument || models.TurnErrorTransient(c) {

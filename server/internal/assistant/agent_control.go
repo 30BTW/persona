@@ -712,7 +712,7 @@ func (s *Service) sendTaskAllowed(ctx context.Context, self string, am Device, c
 	if err := taskapp.CheckSendTaskOpenPartOf(agentLabel(c), task.PartOf, t.PartOf, true); err != nil {
 		return err
 	}
-	if s.modelLedOrchestration(ctx) {
+	if s.autonomousOrchestration(ctx) {
 		return nil
 	}
 	return otherWork(c, t, task)
@@ -787,7 +787,7 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 	}
 	otherWorkNote := ""
 	if err := otherWork(c, todo, task); err != nil {
-		if !s.modelLedOrchestration(ctx) {
+		if !s.autonomousOrchestration(ctx) {
 			return nil, err
 		}
 		otherWorkNote = fmt.Sprintf(" Note: %s is already working on your task %s (%q); your message was routed under that task.", agentLabel(c), todo.ID, todo.Title)

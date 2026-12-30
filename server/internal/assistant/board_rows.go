@@ -156,7 +156,7 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 		rejectTodoListCache(ctx)
 		return nil
 	}
-	policy := s.settings(ctx).OrchestrationPolicy
+	policy := s.settings(ctx).Permissions.SavedPolicy()
 	var out []awaitingAccept
 	for id, a := range asks {
 		t, ok := s.todoNow(id)

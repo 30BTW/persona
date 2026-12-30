@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -21,7 +22,7 @@ const standingKey = "assistant.standing_authorizations"
 // whichever way the change is asked. Only standing authorizations taken away go by themselves, and only where somebody read the
 // value: the tool that checked it, or the gate itself in a call still to be made.
 func TestSettingsTheOwnerAlwaysConfirms(t *testing.T) {
-	who := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false))
+	who := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false))
 	no, low := func() bool { return false }, func(string) string { return "low" }
 	card := func(input string) proto.Interaction {
 		return proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, DecisionClass: proto.DecisionDirection, ToolInput: json.RawMessage(input)}

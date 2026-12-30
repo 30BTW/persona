@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
@@ -60,7 +60,7 @@ func TestExecPoolReservationsRealPostgresRestartAndFence(t *testing.T) {
 	if err := seedStore.PutSetting(ctx, "assistant", map[string]any{
 		"machine_id":           "machine-a",
 		"main":                 "main-sess",
-		"orchestration_policy": settings.OrchestrationAutonomous,
+		"orchestration_policy": permissions.OrchestrationAutonomous,
 	}); err != nil {
 		t.Fatal(err)
 	}

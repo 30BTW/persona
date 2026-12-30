@@ -23,7 +23,7 @@ const claudeModeTimeout = 3 * time.Second
 // taskPermission is the mode of a task with no permission of its own on machine (an id or a name). modes, when not
 // nil, keeps each computer's answer for the rest of one plan.
 func (s *Service) taskPermission(ctx context.Context, machine string, modes map[string]string) string {
-	if mode := s.settings(ctx).DefaultPermissionMode; mode != "" {
+	if mode := s.settings(ctx).Permissions.DefaultMode(); mode != "" {
 		return mode
 	}
 	mode, known := modes[machine]

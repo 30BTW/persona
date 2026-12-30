@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1542,7 +1543,7 @@ func TestNextMainSnapshotAfterOwnerStartsPlan(t *testing.T) {
 				t.Fatal(err)
 			}
 			setSettings(t, s, func(v *Settings) {
-				v.OrchestrationPolicy = orchestrationAutonomous
+				v.Permissions = savedtest.Autonomous(v.Permissions)
 				v.Prompt.Turn(promptprofile.DirectKey, direct)
 			})
 			if s.settings(ctx).directPromptOn() != direct {

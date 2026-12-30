@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestDeliveryGateAllowedWithoutDecisionInPersonAndBlockedWithRedlines(t *testing.T) {
-	caller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false))
-	guided := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "main").WithRoles(true, false, false, false))
+	caller := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false))
+	guided := EvaluateCaller(NewCallerContext(permissions.OrchestrationGuided, "srv", "main").WithRoles(true, false, false, false))
 	for _, key := range []string{"assistant.delivery_gate", "assistant.done_needs_delivery", " ASSISTANT.DELIVERY_GATE "} {
 		for _, action := range []string{"get", "list", "set", "restore", "reset", ""} {
 			item := fmt.Sprintf(`{"key":%q,"action":%q}`, key, action)

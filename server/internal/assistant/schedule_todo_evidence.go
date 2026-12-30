@@ -181,7 +181,7 @@ func (s *Service) raiseScheduledTodo(ctx context.Context, task schedule.Task, ru
 	// Never overwrite another question already waiting for the owner, and ask only once the task went without progress
 	// for as long as the no_progress signal waits (scheduleAskAfter): two short windows are no reason on a long task.
 	// Nor while its supervisor holds it on something external under autonomous: the review would end that wait.
-	policy := s.settings(ctx).OrchestrationPolicy
+	policy := s.settings(ctx).Permissions.SavedPolicy()
 	due := quiet > 0 && quiet >= s.scheduleAskAfter(t) &&
 		!autonomy.StallStaysWithSupervisor(policy, task.StallPolicy, progress.Snapshot.Waiting) &&
 		!autonomy.ParkedStallStaysWithSupervisor(policy, parkedExternally(t, time.Now()))

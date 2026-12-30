@@ -774,7 +774,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 	for i := range p.Tasks {
 		skipSlow[i] = opts.excluded[i] || p.Tasks[i].Skipped || matched[i]
 	}
-	repoConflicts, _, repoErr := s.checkPlanRepositoryDuplicatesAll(ctx, p.Tasks, skipSlow, s.modelLedOrchestration(ctx))
+	repoConflicts, _, repoErr := s.checkPlanRepositoryDuplicatesAll(ctx, p.Tasks, skipSlow, s.autonomousOrchestration(ctx))
 	if repoErr != nil {
 		return false, nil, planInvalid{repoErr}
 	}

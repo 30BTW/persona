@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -253,7 +254,7 @@ func TestPersonaSettingsDiscoveredOptInRejectsStaleSignatureAndAutonomousBypass(
 	if err := store.PutSetting(ctx, "assistant", map[string]any{
 		"main":                 "main-sess",
 		"machine_id":           "server",
-		"orchestration_policy": settings.OrchestrationAutonomous,
+		"orchestration_policy": permissions.OrchestrationAutonomous,
 	}); err != nil {
 		t.Fatal(err)
 	}

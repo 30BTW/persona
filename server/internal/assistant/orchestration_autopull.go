@@ -62,7 +62,7 @@ func autopullReplenishIdleDirectionsOf(v Settings) bool {
 }
 
 func (v Settings) autopullIdleDirectionsActive() bool {
-	return v.modelLedOn() && autopullIdleDirectionsOf(v)
+	return v.Permissions.Autonomous() && autopullIdleDirectionsOf(v)
 }
 
 func (v Settings) autopullReplenishIdleDirectionsActive() bool {
@@ -913,7 +913,7 @@ func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settin
 		}
 		// Evaluate structural readiness before copyTodoLocked so unaligned Supervision.Criteria
 		// are checked verbatim before Supervision.clone() runs db.AlignTodoCriteria.
-		if autopullTodoStructurallyReady(*todo, cfg.OrchestrationPolicy, now) {
+		if autopullTodoStructurallyReady(*todo, cfg.Permissions.SavedPolicy(), now) {
 			candidates = append(candidates, copyTodoLocked(todo))
 			continue
 		}
@@ -963,7 +963,7 @@ func (s *Service) directionHasOwnerBoostedReady(dirID string, cfg Settings, now 
 	for _, todo := range s.todos.todos {
 		if todo != nil && todo.OwnerRequested && !todo.OwnerPriorityOverride &&
 			todoMatchesSupervisorDirection(*todo, dirID, dirID, cfg.Leaders) &&
-			autopullTodoStructurallyReady(*todo, cfg.OrchestrationPolicy, now) {
+			autopullTodoStructurallyReady(*todo, cfg.Permissions.SavedPolicy(), now) {
 			return true
 		}
 	}
@@ -1043,7 +1043,7 @@ func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, 
 			(anc.WaitState != nil && (anc.WaitState.WaitingOn != "" || strings.TrimSpace(anc.WaitState.Reason) != "" || (!anc.WaitState.Until.IsZero() && anc.WaitState.Until.After(now)))) ||
 			(anc.Supervision != nil && (anc.Supervision.parking() != nil || anc.Supervision.Waits != nil || strings.TrimSpace(anc.Supervision.State) != "")) ||
 			(anc.Delivery != nil && anc.Delivery.Held()) ||
-			autopullPendingHasTodoCard(pending, anc) || autopullTodoCategoryOrTextBlocked(anc, s.settings(ctx).OrchestrationPolicy) || s.autopullTodoPolicyOrSpacesBlocked(ctx, machine, anc) {
+			autopullPendingHasTodoCard(pending, anc) || autopullTodoCategoryOrTextBlocked(anc, s.settings(ctx).Permissions.SavedPolicy()) || s.autopullTodoPolicyOrSpacesBlocked(ctx, machine, anc) {
 			return true
 		}
 		parentID = strings.TrimSpace(anc.PartOf)
@@ -1242,7 +1242,7 @@ func (s *Service) autopullStatusWithOldestReady(ctx context.Context, until time.
 	replenishStateLoaded := s.autopull.EnsureReplenishLoaded(sctx, s.store(), s.logf)
 
 	snap := s.autopull.StatusSnapshot()
-	out := autopull.NewStatusShell(enabled, replenishEnabled, activeMode, replenishActive, replenishStateLoaded, orchestrationPolicyOf(cfg), supMode, snap)
+	out := autopull.NewStatusShell(enabled, replenishEnabled, activeMode, replenishActive, replenishStateLoaded, cfg.Permissions.Policy(), supMode, snap)
 
 	dirs, loaded := s.autopullActiveDirections(sctx, cfg)
 	if !loaded {

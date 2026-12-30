@@ -14,7 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -541,7 +541,7 @@ func watchParkAtFromTodo(t *testing.T, svc *assistant.Service, id string) time.T
 func TestParkWatchDrainsFullBatches(t *testing.T) {
 	for _, count := range []int{9, 17} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
-			svc, st, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+			svc, st, devs, _, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 			args := mustJSON(t, map[string]any{
 				"kind": "blocked", "text": "Waiting for build",
 				"watch": map[string]any{
@@ -577,7 +577,7 @@ func TestParkWatchDrainsFullBatches(t *testing.T) {
 
 func TestAutonomousParkWatchExecutionSweepManualAndRevertToGuided(t *testing.T) {
 	ctx := context.Background()
-	svc, st, devs, logs, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, logs, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 
 	todoID, _ := spawnSupervisedTodo(t, svc, devs, "Verify deployment job 42")
 	helperID, _ := spawnSupervisedTodo(t, svc, devs, "Low-risk watch helper")
@@ -694,7 +694,7 @@ func TestAutonomousParkWatchExecutionSweepManualAndRevertToGuided(t *testing.T) 
 	callsBeforeGuided := devs.calls(highCmd2)
 
 	// Switch back to guided while park_watch_auto_approve remains false and no exact approval exists.
-	setOrchestrationTier(t, st, settings.OrchestrationGuided, false)
+	setOrchestrationTier(t, st, permissions.OrchestrationGuided, false)
 
 	// Manual "Check now" must fail loudly with 403 Forbidden (never a false 202 Accepted).
 	checkBody2 := fmt.Sprintf(`{"park_at":%q}`, parkAt2.Format(time.RFC3339Nano))
@@ -763,14 +763,14 @@ func TestAutonomousParkWatchExecutionSweepManualAndRevertToGuided(t *testing.T) 
 	}
 
 	// Re-enabling autonomous immediately lets manual watch/check execute without waiting on a stale 3m lease.
-	setOrchestrationTier(t, st, settings.OrchestrationAutonomous, false)
+	setOrchestrationTier(t, st, permissions.OrchestrationAutonomous, false)
 	requestManualWatchCheckUntil(t, svc, todoID, parkAt2, "watch executes immediately after re-enabling autonomous", func() bool {
 		return devs.calls(highCmd2) >= callsBeforeGuided+1
 	})
 }
 
 func TestAutonomousParkWatchAgentRecordedByAndRevert(t *testing.T) {
-	svc, st, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, _, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 
 	todoID, workerSess := spawnSupervisedTodo(t, svc, devs, "Deploy service 99")
 	const agentCmd = "custom-cli deploy status 99"
@@ -815,7 +815,7 @@ func TestAutonomousParkWatchAgentRecordedByAndRevert(t *testing.T) {
 	})
 
 	// Switching to guided must immediately deny manual check.
-	setOrchestrationTier(t, st, settings.OrchestrationGuided, false)
+	setOrchestrationTier(t, st, permissions.OrchestrationGuided, false)
 	rec = doHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todoID+"/watch/check", "full", fmt.Sprintf(`{"park_at":%q}`, parkAt.Format(time.RFC3339Nano)))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("agent watch manual check under guided = %d %s, want 403", rec.Code, rec.Body.String())
@@ -823,12 +823,12 @@ func TestAutonomousParkWatchAgentRecordedByAndRevert(t *testing.T) {
 }
 
 func TestAutonomousParkWatchWaitUntilAgentWaitAndRevert(t *testing.T) {
-	svc, st, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, _, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 	if err := st.PutSetting(context.Background(), "assistant", map[string]any{
 		"machine_id":              "server",
 		"main":                    "main-sess",
 		"leaders":                 []string{"lead-sess"},
-		"orchestration_policy":    settings.OrchestrationAutonomous,
+		"orchestration_policy":    permissions.OrchestrationAutonomous,
 		"park_watch_auto_approve": false,
 		"wait_until":              true,
 	}); err != nil {
@@ -872,7 +872,7 @@ func TestAutonomousParkWatchWaitUntilAgentWaitAndRevert(t *testing.T) {
 		return json.Unmarshal(row.Observation, &obs) == nil && !obs.CheckedAt.IsZero()
 	})
 
-	setOrchestrationTier(t, st, settings.OrchestrationGuided, false)
+	setOrchestrationTier(t, st, permissions.OrchestrationGuided, false)
 	rec = doHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todoID+"/watch/check", "full", fmt.Sprintf(`{"park_at":%q}`, parkAt.Format(time.RFC3339Nano)))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("wait_until watch manual check under guided = %d %s, want 403", rec.Code, rec.Body.String())
@@ -881,7 +881,7 @@ func TestAutonomousParkWatchWaitUntilAgentWaitAndRevert(t *testing.T) {
 
 func TestAutonomousParkWatchForbiddenAndStoreErrorFailClosed(t *testing.T) {
 	ctx := context.Background()
-	svc, st, devs, logs, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, logs, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 
 	todoID, _ := spawnSupervisedTodo(t, svc, devs, "Verify policy fail-closed")
 	until := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
@@ -960,7 +960,7 @@ func TestAutonomousParkWatchForbiddenAndStoreErrorFailClosed(t *testing.T) {
 
 func TestParkWatchSurvivesTransientNodeReconnectBlipsAndResumes(t *testing.T) {
 	ctx := context.Background()
-	svc, st, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, _, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 
 	todoID, _ := spawnSupervisedTodo(t, svc, devs, "Wait for PR checks to merge")
 	until := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)

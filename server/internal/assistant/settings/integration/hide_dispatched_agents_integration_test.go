@@ -7,13 +7,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Whether dispatched Agents leave the owner's list is the owner's to decide: whatever the assistant may do by itself, it
 // asks first, for on and for off, alone or as a batch, and nothing changes before the answer.
 func TestTheAssistantAsksBeforeItHidesDispatchedAgents(t *testing.T) {
-	for _, policy := range []string{settings.OrchestrationGuided, settings.OrchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		for _, reversible := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, reversible settings by itself: %v", policy, reversible), func(t *testing.T) {
 				ctx, store := t.Context(), newDurableBatchMemStore()

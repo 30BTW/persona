@@ -800,7 +800,7 @@ func (s *Service) autonomousPlanStagePermission(ctx context.Context, t Todo, sta
 			fn(a.MachineID, a.SessionID)
 		}
 	}, err == nil && clear && (p == nil || planInForce(t, p)), pt.Readonly, pt.PermissionDeferred, pt.Permission, pt.Capability,
-		permissionTierOf(s.settings(ctx)), ceiling,
+		s.settings(ctx).Permissions.Tier(), ceiling,
 		t.InboxItem != "" || t.Origin == "" || t.Origin == conversationhistory.OriginInbox || s.callerRestrictions(ctx, s.canonical(originMachine), t.Origin) != (callerRestrictions{}), role, tiers)
 }
 

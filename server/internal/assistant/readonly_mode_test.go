@@ -4,82 +4,21 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func TestReadonlyModeToolConfirmation(t *testing.T) {
-	yes, no := true, false
-	for _, tc := range []struct {
-		name   string
-		answer proto.Resolution
-		want   string
-	}{
-		{"allow", proto.Resolution{Allow: &yes}, readonlyPrompt},
-		{"deny", proto.Resolution{Allow: &no}, readonlySandbox},
-		{"assistant cannot approve", proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant}, readonlySandbox},
-		{"dismiss", proto.Resolution{Dismiss: true}, readonlySandbox},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			s := newTestService(t, newFakeHub().withMachine())
-			tool := func(args string) proto.ToolResult {
-				return s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1", Arguments: json.RawMessage(args)})
-			}
-			for _, action := range []string{`{"action":"list","query":"assistant.readonly_mode"}`, `{"action":"get","key":"assistant.readonly_mode"}`} {
-				r := tool(action)
-				if r.IsError || !strings.Contains(r.Content[0].Text, readonlySandbox) {
-					t.Fatalf("%s: %+v", action, r)
-				}
-			}
-			for _, value := range []string{`null`, `""`, `true`, `"bad"`} {
-				r := tool(`{"action":"set","key":"assistant.readonly_mode","value":` + value + `}`)
-				if !r.IsError || len(s.pendingQuestions()) != 0 {
-					t.Fatalf("invalid value %s: %+v", value, r)
-				}
-			}
-			done := make(chan proto.ToolResult, 1)
-			go func() {
-				done <- tool(`{"action":"set","key":"assistant.readonly_mode","value":"prompt"}`)
-			}()
-			card, ok := awaitCard(s)
-			if !ok {
-				t.Fatal("no owner confirmation card")
-			}
-			if readonlyModeOf(s.settings(ctx)) != readonlySandbox || !strings.Contains(card.Summary, readonlyPrompt) ||
-				!strings.Contains(card.Summary, readonlySandbox) || card.ToolName != "persona_settings" {
-				t.Fatalf("changed before approval, or missing warning: %+v", card)
-			}
-			raw, _ := json.Marshal(tc.answer)
-			if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case r := <-done:
-				if r.IsError {
-					t.Fatalf("set: %+v", r)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("settings tool did not return")
-			}
-			r := tool(`{"action":"get","key":"assistant.readonly_mode"}`)
-			if r.IsError || r.Content[0].Text != tc.want {
-				t.Fatalf("confirmed setting = %+v, want %q", r, tc.want)
-			}
-		})
-	}
-}
-
 func TestReadonlyModeTaskPlan(t *testing.T) {
-	for _, mode := range []string{"", readonlySandbox, readonlyPrompt, "unknown"} {
+	for _, mode := range []string{"", permissions.ReadonlySandbox, permissions.ReadonlyPrompt, "unknown"} {
 		for _, launcher := range []proto.Launcher{
 			{Name: "task-runtime", Agent: "codex"},
 			{Name: "task-runtime", Agent: "claude"},
@@ -90,17 +29,19 @@ func TestReadonlyModeTaskPlan(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						s, f := readonlyTaskService(t)
 						f.launcherList = []proto.Launcher{launcher}
-						setSettings(t, s, func(v *Settings) { v.ReadonlyMode, v.DefaultPermissionMode = mode, "plan" })
+						setSettings(t, s, func(v *Settings) {
+							v.Permissions = savedtest.With(v.Permissions, "readonly_mode", mode, "default_permission_mode", "plan")
+						})
 						task := readonlyTestTask(permission)
 						task.Launcher = launcher.Name
 						if _, err := s.toolTaskPlan(context.Background(), "readonly-chat", readonlyTaskArgs(t, task)); err != nil {
 							t.Fatal(err)
 						}
 						synctest.Wait()
-						want, wantEnforcement := "plan", mode != readonlyPrompt || launcher.Agent == "paseo"
+						want, wantEnforcement := "plan", mode != permissions.ReadonlyPrompt || launcher.Agent == "paseo"
 						if launcher.Agent == "claude" || launcher.AutoAccept {
 							want = "bypassPermissions"
-						} else if mode == readonlyPrompt {
+						} else if mode == permissions.ReadonlyPrompt {
 							want = "default"
 						}
 						p := readonlyFeedPlan(t, s, "readonly-chat")
@@ -123,13 +64,13 @@ func TestReadonlyModeTaskPlan(t *testing.T) {
 }
 
 func TestReadonlyModeKeepsUnsupportedLaunchersRefused(t *testing.T) {
-	for _, mode := range []string{readonlySandbox, readonlyPrompt} {
+	for _, mode := range []string{permissions.ReadonlySandbox, permissions.ReadonlyPrompt} {
 		for _, launcher := range []string{"pi", "agy"} {
 			t.Run(mode+"/"+launcher, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					s, f := readonlyTaskService(t)
 					f.launcherList = readonlyEngineLaunchers()
-					setSettings(t, s, func(v *Settings) { v.ReadonlyMode = mode })
+					setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "readonly_mode", mode) })
 					task := readonlyTestTask("")
 					task.Launcher = launcher
 					ctx := context.Background()
@@ -154,7 +95,7 @@ func TestReadonlyModeKeepsUnsupportedLaunchersRefused(t *testing.T) {
 }
 
 func TestReadonlyModeStartAndRetryRecheckSetting(t *testing.T) {
-	for _, mode := range []string{readonlyPrompt, readonlySandbox} {
+	for _, mode := range []string{permissions.ReadonlyPrompt, permissions.ReadonlySandbox} {
 		for _, retry := range []bool{false, true} {
 			t.Run(mode+"/"+map[bool]string{false: "start", true: "retry"}[retry], func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
@@ -162,7 +103,7 @@ func TestReadonlyModeStartAndRetryRecheckSetting(t *testing.T) {
 					f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}}
 					ctx := context.Background()
 					savedMode, want := "plan", "default"
-					if mode == readonlySandbox {
+					if mode == permissions.ReadonlySandbox {
 						savedMode, want = "default", "plan"
 					}
 					task := readonlyTestTask(savedMode)
@@ -181,7 +122,7 @@ func TestReadonlyModeStartAndRetryRecheckSetting(t *testing.T) {
 					if err := s.savePlan(ctx, p); err != nil {
 						t.Fatal(err)
 					}
-					setSettings(t, s, func(v *Settings) { v.ReadonlyMode = mode })
+					setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "readonly_mode", mode) })
 					if retry {
 						if _, err := s.retryTask(ctx, p.Tasks[0].TodoID); err != nil {
 							t.Fatal(err)
@@ -191,8 +132,8 @@ func TestReadonlyModeStartAndRetryRecheckSetting(t *testing.T) {
 					}
 					synctest.Wait()
 					if len(f.starts) != 1 || f.starts[0]["permission_mode"] != want ||
-						(f.starts[0]["enforce_readonly"] == true) != (mode == readonlySandbox) {
-						t.Fatalf("starts=%v, want mode %s and hard enforcement %t", f.starts, want, mode == readonlySandbox)
+						(f.starts[0]["enforce_readonly"] == true) != (mode == permissions.ReadonlySandbox) {
+						t.Fatalf("starts=%v, want mode %s and hard enforcement %t", f.starts, want, mode == permissions.ReadonlySandbox)
 					}
 					prompt, _ := f.starts[0]["prompt"].(string)
 					if strings.Count(prompt, prompts.RenderReadonlyTaskConstraint("")) != 1 {
@@ -208,7 +149,9 @@ func TestReadonlyModeLeavesExplicitPlanAndSpawnPermissionsAlone(t *testing.T) {
 	for _, spawned := range []bool{false, true} {
 		s, f := readonlyTaskService(t)
 		f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}}
-		setSettings(t, s, func(v *Settings) { v.ReadonlyMode = readonlyPrompt })
+		setSettings(t, s, func(v *Settings) {
+			v.Permissions = savedtest.With(v.Permissions, "readonly_mode", permissions.ReadonlyPrompt)
+		})
 		task := readonlyTestTask("plan")
 		task.Readonly, task.preservePermission, task.Launcher = spawned, spawned, "codex"
 		if _, _, err := s.startTaskAgent(context.Background(), &task, false); err != nil {

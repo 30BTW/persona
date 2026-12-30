@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,7 +46,7 @@ func reviewPark(t *testing.T, svc *assistant.Service, args map[string]any) proto
 // A supervisor that shapes an external-job wait as date+internal must be refused with watch guidance and must
 // never reach the owner postponement consent path (#33716). The refusal precedes the tier/consent branch.
 func TestTaskReviewDateInternalExternalJobRefusedWithWatchNoCard(t *testing.T) {
-	svc, _, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, _, devs, _, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 	todoID := spawnGuardTodo(t, svc, devs, "Wait for the Hive batch")
 	until := time.Now().UTC().Add(12 * time.Hour).Format(time.RFC3339)
 
@@ -78,7 +78,7 @@ func TestTaskReviewDateInternalExternalJobRefusedWithWatchNoCard(t *testing.T) {
 // The genuine supervisor-owned internal postponement is not caught by the external-job guard: under autonomous it
 // parks directly (or reaches the consent path under guided), never with the watch-refusal message.
 func TestTaskReviewGenuineInternalDelayNotMisrouted(t *testing.T) {
-	svc, _, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, _, devs, _, _ := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 	todoID := spawnGuardTodo(t, svc, devs, "Internal schedule postponement")
 	until := time.Now().UTC().Add(12 * time.Hour).Format(time.RFC3339)
 
@@ -124,7 +124,7 @@ func waitUntilDigest(t *testing.T, desc string, cond func() bool) {
 
 // Without any bound wake, a blocked report still gets the unscheduled-wait nudge in the supervisor digest.
 func TestUnscheduledWaitNudgePresentWithoutBoundWake(t *testing.T) {
-	svc, _, devs, _, hub := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, _, devs, _, hub := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 	_, workerSess := spawnSupervisedTodo(t, svc, devs, "Plain blocked report")
 	res := callAgentMCP(t, svc, "server", workerSess, "report_to_supervisor", blockedReportArgs(t, "Waiting for the CI run to finish"))
 	if res.IsError {
@@ -137,10 +137,10 @@ func TestUnscheduledWaitNudgePresentWithoutBoundWake(t *testing.T) {
 
 // Once the Agent owns an active wait_until watch, a later blocked report must not add the park nudge again.
 func TestUnscheduledWaitNudgeSuppressedWithActiveWaitUntil(t *testing.T) {
-	svc, st, devs, _, hub := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, _, hub := seedParkWatchService(t, permissions.OrchestrationAutonomous, false)
 	if err := st.PutSetting(context.Background(), "assistant", map[string]any{
 		"machine_id": "server", "main": "main-sess", "leaders": []string{"lead-sess"},
-		"orchestration_policy": settings.OrchestrationAutonomous, "wait_until": true,
+		"orchestration_policy": permissions.OrchestrationAutonomous, "wait_until": true,
 	}); err != nil {
 		t.Fatal(err)
 	}

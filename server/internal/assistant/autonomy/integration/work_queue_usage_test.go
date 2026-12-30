@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -129,7 +129,7 @@ func filterLines(lines []string, part string) []string {
 func TestWorkQueueShowsLauncherGroupUsage(t *testing.T) {
 	pool := models.LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"}, Cap: 2}
 	spare := models.LauncherGroup{Name: "spare", Launchers: []string{"side"}, Cap: 1}
-	svc, st := newUsageService(t, settings.OrchestrationAutonomous, []models.LauncherGroup{pool, spare},
+	svc, st := newUsageService(t, permissions.OrchestrationAutonomous, []models.LauncherGroup{pool, spare},
 		usageSpan("work", "model-a", 100, 20, 3, 7),    // 130
 		usageSpan("work-2", "model-a", 1000, 0, 0, 0),  // 1000
 		usageSpan("work-2", "model-b", 5000, 0, 0, 50), // 5050
@@ -177,7 +177,7 @@ func TestWorkQueueShowsLauncherGroupUsage(t *testing.T) {
 	}
 
 	// Guided policy emits no work-queue block and makes no usage read.
-	guidedSvc, guidedSt := newUsageService(t, settings.OrchestrationGuided, []models.LauncherGroup{pool}, usageSpan("work", "model-a", 10, 0, 0, 0))
+	guidedSvc, guidedSt := newUsageService(t, permissions.OrchestrationGuided, []models.LauncherGroup{pool}, usageSpan("work", "model-a", 10, 0, 0, 0))
 	if res := guidedSvc.Context(context.Background(), assistant.ContextParams{MachineID: "server", SessionID: "iso-sched"}); strings.Contains(res.Text, "<persona-work-queue>") {
 		t.Fatalf("guided policy unexpectedly included work queue:\n%s", res.Text)
 	}
@@ -188,7 +188,7 @@ func TestWorkQueueShowsLauncherGroupUsage(t *testing.T) {
 
 func TestWorkQueueLauncherUsageOutsideEveryGroup(t *testing.T) {
 	pool := models.LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"}, Cap: 2}
-	svc, _ := newUsageService(t, settings.OrchestrationAutonomous, []models.LauncherGroup{pool},
+	svc, _ := newUsageService(t, permissions.OrchestrationAutonomous, []models.LauncherGroup{pool},
 		usageSpan("", "model-a", 300, 0, 0, 0),
 		usageSpan("free", "model-b", 30, 0, 0, 3),
 		usageSpan("work", "model-a", 9, 0, 0, 0),
@@ -203,7 +203,7 @@ func TestWorkQueueLauncherUsageOutsideEveryGroup(t *testing.T) {
 	}
 
 	// With no group configured there is only that line.
-	noGroupSvc, _ := newUsageService(t, settings.OrchestrationAutonomous, nil,
+	noGroupSvc, _ := newUsageService(t, permissions.OrchestrationAutonomous, nil,
 		usageSpan("", "model-a", 300, 0, 0, 0),
 		usageSpan("free", "model-b", 30, 0, 0, 3),
 		usageSpan("work", "model-a", 9, 0, 0, 0),
@@ -219,7 +219,7 @@ func TestWorkQueueLauncherUsageCountsEveryRowUnderItsLauncher(t *testing.T) {
 	pool := models.LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"}, Cap: 2}
 	review := usageSpan("work", "model-review", 0, 0, 700, 77)
 	review.Machine, review.Dir, review.Agent = "other-box", "/tmp/review-checkout", "codex"
-	svc, _ := newUsageService(t, settings.OrchestrationAutonomous, []models.LauncherGroup{pool},
+	svc, _ := newUsageService(t, permissions.OrchestrationAutonomous, []models.LauncherGroup{pool},
 		usageSpan("work", "model-a", 10, 0, 0, 0),
 		review,
 	)
@@ -286,7 +286,7 @@ func TestWorkQueueLauncherUsageShowsThreeGroupsAndBoundsRunes(t *testing.T) {
 func TestWorkQueueWithoutReadableUsage(t *testing.T) {
 	ctx := context.Background()
 	pool := models.LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"}, Cap: 2}
-	svc, st := newUsageService(t, settings.OrchestrationAutonomous, []models.LauncherGroup{pool}, usageSpan("work", "model-a", 10, 0, 0, 0))
+	svc, st := newUsageService(t, permissions.OrchestrationAutonomous, []models.LauncherGroup{pool}, usageSpan("work", "model-a", 10, 0, 0, 0))
 
 	checkFallback := func(t *testing.T, s *assistant.Service) {
 		t.Helper()
@@ -318,7 +318,7 @@ func TestWorkQueueWithoutReadableUsage(t *testing.T) {
 
 	// Store without UsageDirSpans omits usage lines cleanly.
 	plainSt := &autonomyMemStore{MemStore: &platformtest.MemStore{}}
-	seedScheduledUsageSettings(t, ctx, plainSt, settings.OrchestrationAutonomous, []models.LauncherGroup{pool})
+	seedScheduledUsageSettings(t, ctx, plainSt, permissions.OrchestrationAutonomous, []models.LauncherGroup{pool})
 	hub := newAutonomyTestHub(assistant.Device{ID: "server", Name: "Server", Home: "/home/dev", Online: true, Reachable: true})
 	plainSvc := assistant.New(assistant.Options{
 		ID:      "assistant",

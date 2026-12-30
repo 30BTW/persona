@@ -17,7 +17,7 @@ import (
 func (s *Service) taskHandoff(ctx context.Context, machine string, fit models.StartAgent, task *PlanTask) string {
 	entry := s.taskEntryWithHost(ctx, machine, fit, task.Host)
 	entry.Readonly = task.Readonly
-	if v := s.settings(ctx); !v.Prompt.WorkerSlim(v.promptAutonomous()) {
+	if v := s.settings(ctx); !v.Prompt.WorkerSlim(v.Permissions.SavedAutonomous()) {
 		return prompts.RenderTaskHandoff(entry)
 	}
 	handoff := prompts.RenderSlimTaskHandoff(prompts.SlimTaskHandoff{TaskHandoff: entry, HasTodo: true, DeliveryPRHint: !task.Readonly})

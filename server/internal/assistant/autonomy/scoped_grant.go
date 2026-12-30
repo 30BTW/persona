@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -44,7 +45,7 @@ type grantRecord struct {
 
 func (g ScopedGrant) eligible() bool {
 	id := g.extensionID()
-	return g.caller.Policy() == settings.OrchestrationGuided && g.caller.MachineID() != "" && g.caller.SessionID() != "" &&
+	return g.caller.Policy() == permissions.OrchestrationGuided && g.caller.MachineID() != "" && g.caller.SessionID() != "" &&
 		Authorize(g.caller, g.caller.Policy(), g.tier) == DispositionRequireOwnerOrGrant &&
 		g.tool == "persona_settings" && g.installation != "" && g.revision != "" && id != "" && !strings.ContainsAny(id, "*/? []\\") && g.key == "extension."+id+".enabled" &&
 		settings.SettingRiskTier(g.key, "set", false, true) == Tier2OwnerSixClassSoft

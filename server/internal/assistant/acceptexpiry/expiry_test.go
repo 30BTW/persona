@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptexpiry"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 )
 
 func TestRetiredOnlyPastTheWindowAfterTheCloseUnderAutonomous(t *testing.T) {
@@ -16,16 +16,16 @@ func TestRetiredOnlyPastTheWindowAfterTheCloseUnderAutonomous(t *testing.T) {
 		asked, closed, now time.Time
 		want               bool
 	}{
-		{"autonomous open task", settings.OrchestrationAutonomous, closed.Add(-time.Hour), time.Time{}, closed.Add(30 * 24 * time.Hour), false},
-		{"autonomous claim in flight", settings.OrchestrationAutonomous, time.Time{}, closed, closed.Add(30 * 24 * time.Hour), false},
-		{"autonomous just closed", settings.OrchestrationAutonomous, closed.Add(-time.Hour), closed, closed.Add(time.Minute), false},
-		{"autonomous at the window", settings.OrchestrationAutonomous, closed.Add(-time.Hour), closed, closed.Add(acceptexpiry.Window), false},
-		{"autonomous past the window", settings.OrchestrationAutonomous, closed.Add(-time.Hour), closed, closed.Add(acceptexpiry.Window + time.Second), true},
-		{"autonomous asked after the close counts from the ask", settings.OrchestrationAutonomous, closed.Add(3 * 24 * time.Hour), closed, closed.Add(acceptexpiry.Window + time.Hour), false},
-		{"autonomous asked after the close, past its own window", settings.OrchestrationAutonomous, closed.Add(3 * 24 * time.Hour), closed, closed.Add(10*24*time.Hour + time.Second), true},
-		{"guided past the window never retires", settings.OrchestrationGuided, closed.Add(-time.Hour), closed, closed.Add(30 * 24 * time.Hour), false},
+		{"autonomous open task", permissions.OrchestrationAutonomous, closed.Add(-time.Hour), time.Time{}, closed.Add(30 * 24 * time.Hour), false},
+		{"autonomous claim in flight", permissions.OrchestrationAutonomous, time.Time{}, closed, closed.Add(30 * 24 * time.Hour), false},
+		{"autonomous just closed", permissions.OrchestrationAutonomous, closed.Add(-time.Hour), closed, closed.Add(time.Minute), false},
+		{"autonomous at the window", permissions.OrchestrationAutonomous, closed.Add(-time.Hour), closed, closed.Add(acceptexpiry.Window), false},
+		{"autonomous past the window", permissions.OrchestrationAutonomous, closed.Add(-time.Hour), closed, closed.Add(acceptexpiry.Window + time.Second), true},
+		{"autonomous asked after the close counts from the ask", permissions.OrchestrationAutonomous, closed.Add(3 * 24 * time.Hour), closed, closed.Add(acceptexpiry.Window + time.Hour), false},
+		{"autonomous asked after the close, past its own window", permissions.OrchestrationAutonomous, closed.Add(3 * 24 * time.Hour), closed, closed.Add(10*24*time.Hour + time.Second), true},
+		{"guided past the window never retires", permissions.OrchestrationGuided, closed.Add(-time.Hour), closed, closed.Add(30 * 24 * time.Hour), false},
 		{"empty policy past the window never retires", "", closed.Add(-time.Hour), closed, closed.Add(30 * 24 * time.Hour), false},
-		{"legacy model_led past the window never retires", settings.LegacyOrchestrationModelLed, closed.Add(-time.Hour), closed, closed.Add(30 * 24 * time.Hour), false},
+		{"legacy model_led past the window never retires", permissions.LegacyOrchestrationModelLed, closed.Add(-time.Hour), closed, closed.Add(30 * 24 * time.Hour), false},
 		{"unknown policy past the window never retires", "custom_other", closed.Add(-time.Hour), closed, closed.Add(30 * 24 * time.Hour), false},
 	} {
 		if got := acceptexpiry.Retired(c.policy, c.asked, c.closed, c.now); got != c.want {

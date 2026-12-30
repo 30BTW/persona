@@ -710,7 +710,7 @@ func TestDecisionStoryPreparedRoundMatchesPersistedProjectionWithoutDatabase(t *
 		current, _ := s.todoNow(todo.ID)
 		t.Fatalf("persisted decision missing from owner projection: decide=%t open=%t stale=%t waits=%t state=%+v ask=%+v",
 			ask.IsDecision(), ask.Open(taskFacts(current)), ask.Stale(taskFacts(current)),
-			ask.Waits(taskFacts(current), s.settings(ctx).OrchestrationPolicy, false), current.Supervision, ask)
+			ask.Waits(taskFacts(current), s.settings(ctx).Permissions.SavedPolicy(), false), current.Supervision, ask)
 	}
 	shared, err := taskWorkspaceOf(s).TodoStory(ctx, todo.ID)
 	if err != nil {

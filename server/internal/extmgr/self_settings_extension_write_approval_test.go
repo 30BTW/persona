@@ -20,7 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -208,7 +208,7 @@ func TestSelfSettingsExtensionWriteApprovalSetCardAuditAndSecurity(t *testing.T)
 		asked = append(asked, ix)
 		askedOps = append(askedOps, op)
 		// Prove autonomous mode can never bypass the owner card for this setting.
-		autoCaller := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(settings.OrchestrationAutonomous, ix.MachineID, ix.SessionID).WithRoles(true, false, false, false))
+		autoCaller := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(permissions.OrchestrationAutonomous, ix.MachineID, ix.SessionID).WithRoles(true, false, false, false))
 		if d := autonomy.EvaluatePreparedCard(autoCaller, ix, func() bool { return false }, nil, op); d.Allowed() {
 			t.Fatalf("autonomous EvaluatePreparedCard unexpectedly allowed %s (%s)", ix.ToolInput, d.Reason())
 		}

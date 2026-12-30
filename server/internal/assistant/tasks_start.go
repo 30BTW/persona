@@ -226,7 +226,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				task.preservePermission = true
 			}
 		}
-		p.Tasks[i].normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))
+		p.Tasks[i].normalizeReadonlyPermission(s.settings(ctx).Permissions.Readonly())
 		p.Tasks[i].Machine = strings.TrimSpace(p.Tasks[i].Machine)
 		if err := validatePlacementForceReason(&p.Tasks[i]); err != nil {
 			return nil, planInvalid{err}
@@ -350,7 +350,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		}
 	}
 	// Waiting cards may have changed, or gained a conflicting association, since planning.
-	if repoConflicts, _, repoErr := s.checkPlanRepositoryDuplicatesAll(ctx, p.Tasks, opts.excluded, s.modelLedOrchestration(ctx)); repoErr != nil {
+	if repoConflicts, _, repoErr := s.checkPlanRepositoryDuplicatesAll(ctx, p.Tasks, opts.excluded, s.autonomousOrchestration(ctx)); repoErr != nil {
 		return nil, planInvalid{repoErr}
 	} else if len(repoConflicts) > 0 {
 		return nil, planInvalid{&planOverlapConflictsError{
@@ -2125,7 +2125,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 	if p.Tasks[i].PermissionConfirmation != nil {
 		p.Tasks[i].preservePermission = true
 	}
-	p.Tasks[i].normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))
+	p.Tasks[i].normalizeReadonlyPermission(s.settings(ctx).Permissions.Readonly())
 	t := p.Tasks[i]
 	if t.RequestGate != "" || s.planRequestGate(t) != "" {
 		return nil, false, retryRefused{i18n.Err("assistant-tasks.request_new_plan")}

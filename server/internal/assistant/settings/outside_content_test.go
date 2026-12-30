@@ -9,9 +9,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
-	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/describe"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	_ "github.com/nwverse/persona/server/internal/assistant/settingsmeta" // links every package that describes its settings, for the tests here that walk the catalog
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,7 +19,7 @@ import (
 // In a turn with outside content the assistant changes by itself only what the risk tiers have as internal and reversible. Every
 // other setting there is asks the owner, whichever way the change is asked: so a setting nobody put in a tier does as well.
 func TestATurnWithOutsideContentAsksForAllButLowRiskSettings(t *testing.T) {
-	who := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false).WithExternalDataTurn(true))
+	who := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false).WithExternalDataTurn(true))
 	no, low := func() bool { return false }, func(string) string { return "low" }
 	keys := slices.Concat(settings.CatalogKeys(), settings.RedLineSettings(), []string{settings.DoneNeedsDeliveryKey, "assistant.recording_days",
 		"urgent_call.rules", "voice.provider", "mail.accounts", "provider.api_key", "extension.example", "extension.example.enabled",
@@ -76,14 +76,14 @@ func TestATurnWithOutsideContentAsksForAllButLowRiskSettings(t *testing.T) {
 	}
 	// Autonomous mode is never entered by itself. It may be left while the overall permission tier stays as it is, which only the
 	// setter knows: the call as the model wrote it asks.
-	for _, value := range []string{settings.OrchestrationAutonomous, settings.OrchestrationGuided} {
-		ix := proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"` + settings.OrchestrationPolicyKey + `","value":"` + value + `"}`)}
+	for _, value := range []string{permissions.OrchestrationAutonomous, permissions.OrchestrationGuided} {
+		ix := proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"set","key":"` + permissions.OrchestrationPolicyKey + `","value":"` + value + `"}`)}
 		if d := autonomy.EvaluateAgentCard(who, ix, false, no); d.Allowed() {
 			t.Errorf("the mode set to %s goes by itself as the model wrote it", value)
 		}
 		for _, keeps := range []bool{true, false} {
-			want := keeps && value == settings.OrchestrationGuided
-			if d := autonomy.EvaluatePreparedCard(who, ix, no, low, approval.Operation{SettingKey: settings.OrchestrationPolicyKey, KeepsTier: keeps}); d.Allowed() != want {
+			want := keeps && value == permissions.OrchestrationGuided
+			if d := autonomy.EvaluatePreparedCard(who, ix, no, low, approval.Operation{SettingKey: permissions.OrchestrationPolicyKey, KeepsTier: keeps}); d.Allowed() != want {
 				t.Errorf("the mode set to %s, tier kept %v: goes by itself %v (%s)", value, keeps, d.Allowed(), d.Reason())
 			}
 		}
@@ -93,38 +93,6 @@ func TestATurnWithOutsideContentAsksForAllButLowRiskSettings(t *testing.T) {
 	batch := proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(`{"action":"batch","changes":[{"action":"set","key":"assistant.orchestration_policy","value":"guided"}]}`)}
 	if autonomy.EvaluatePreparedCard(who, other, no, low, approval.Operation{KeepsTier: true}).Allowed() || autonomy.EvaluatePreparedCard(who, batch, no, low).Allowed() {
 		t.Error("a kept tier passed another setting, or a batch")
-	}
-}
-
-// The tier a change of the mode leaves is the one its writer leaves, for every state that can be stored.
-func TestKeepsPermissionTierAsTheWriterDoes(t *testing.T) {
-	tiers := []string{"", "default", "acceptEdits", "auto", "bypassPermissions"}
-	kept := 0
-	for _, tier := range tiers {
-		for _, mode := range append(tiers, "plan") {
-			for _, policy := range []string{"", settings.OrchestrationGuided, settings.OrchestrationAutonomous} {
-				for _, next := range []string{settings.OrchestrationGuided, settings.OrchestrationAutonomous} {
-					before := dispatchcap.ResolveGlobalTier(tier, mode, policy)
-					at, am, ap := tier, mode, policy
-					var reversible, watch *bool
-					settings.ReconcileOrchestrationPolicyWrite(next, &at, &am, &ap, &reversible, &watch)
-					want := dispatchcap.ResolveGlobalTier(at, am, ap) == before
-					if got := settings.KeepsPermissionTier(settings.OrchestrationPolicyKey, "set", json.RawMessage(`"`+next+`"`), tier, mode, policy); got != want {
-						t.Errorf("tier %q, mode %q, policy %q set to %s: %v, want %v", tier, mode, policy, next, got, want)
-					}
-					if tier == "bypassPermissions" && next == settings.OrchestrationGuided && want {
-						t.Errorf("full access outlives guided")
-					}
-					if want {
-						kept++
-					}
-				}
-			}
-		}
-	}
-	if kept == 0 || settings.KeepsPermissionTier("assistant.agent_card_supervision", "set", json.RawMessage(`"guided"`), "", "", "") ||
-		settings.KeepsPermissionTier(settings.OrchestrationPolicyKey, "reset", nil, "", "", "") || settings.KeepsPermissionTier(settings.OrchestrationPolicyKey, "set", json.RawMessage(`{`), "", "", "") {
-		t.Error("another setting, another action or an unreadable value counts as one that keeps the tier")
 	}
 }
 
@@ -138,7 +106,7 @@ func (runtimeChange) Commit(context.Context) (string, error) { return "", nil }
 // An extension's settings are the owner's in such a turn, the simple ones that go through otherwise as well.
 func TestATurnWithOutsideContentAsksForAnExtensionsSettings(t *testing.T) {
 	ix := proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, DecisionClass: proto.DecisionOwnerKnows, ToolInput: json.RawMessage(`{"action":"set","key":"extension.example","value":{"limit":2}}`)}
-	for _, mode := range []string{settings.OrchestrationAutonomous, settings.OrchestrationGuided} {
+	for _, mode := range []string{permissions.OrchestrationAutonomous, permissions.OrchestrationGuided} {
 		for _, outside := range []bool{true, false} {
 			who := autonomy.EvaluateCallerTrust(autonomy.NewCallerContext(mode, "srv", "main").WithRoles(true, false, false, false).WithExternalDataTurn(outside))
 			d := autonomy.EvaluatePreparedCard(who, ix, func() bool { return false }, nil, approval.Operation{ExtensionConfig: runtimeChange{}})

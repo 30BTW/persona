@@ -26,6 +26,7 @@ import (
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
+	_ "github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"

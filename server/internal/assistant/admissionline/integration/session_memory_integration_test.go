@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/loadadmit"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -95,7 +95,7 @@ func assertImmediateStartAllowed(t *testing.T, ctx context.Context, svc *assista
 func TestSessionMemoryUnconfiguredAndDirectStartRefusal(t *testing.T) {
 	ctx := context.Background()
 	t.Run("unset keeps legacy hard line", func(t *testing.T) {
-		svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(0))
+		svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(0))
 		setMemoryAvailable(devs, "busy", 4*memGiB)
 		res := svc.Tool(ctx, assistantToolCall("busy", "main-sess", "agent_start", startToolArgs("busy")))
 		if res.IsError {
@@ -112,7 +112,7 @@ func TestSessionMemoryUnconfiguredAndDirectStartRefusal(t *testing.T) {
 	})
 
 	t.Run("configured direct start refuses and recommends another machine", func(t *testing.T) {
-		svc, _, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+		svc, _, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 		setMemoryAvailable(devs, "busy", 5*memGiB)
 		res := svc.Tool(ctx, assistantToolCall("busy", "main-sess", "agent_start", startToolArgs("busy")))
 		text := admissionToolText(t, res)
@@ -127,7 +127,7 @@ func TestSessionMemoryUnconfiguredAndDirectStartRefusal(t *testing.T) {
 
 func TestSessionMemoryConcurrentClaimsCannotSpendSameHeadroom(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+	svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 	setMemoryAvailable(devs, "busy", 6*memGiB)
 	const callers = 6
 	var wg sync.WaitGroup
@@ -211,7 +211,7 @@ func waitForMemoryQueue(t *testing.T, st *diskMemStore) memoryQueue {
 func TestSessionMemoryFlexibleReroutesAndFixedQueues(t *testing.T) {
 	ctx := context.Background()
 	t.Run("flexible reroutes", func(t *testing.T) {
-		svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+		svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 		setMemoryAvailable(devs, "busy", 5*memGiB)
 		res := svc.Tool(ctx, assistantToolCall("busy", "main-sess", "task_plan", planArgs("flexible")))
 		if res.IsError {
@@ -228,7 +228,7 @@ func TestSessionMemoryFlexibleReroutesAndFixedQueues(t *testing.T) {
 	})
 
 	t.Run("fixed waits with retry", func(t *testing.T) {
-		svc, hub, devs, st := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+		svc, hub, devs, st := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 		setMemoryAvailable(devs, "busy", 5*memGiB)
 		res := svc.Tool(ctx, assistantToolCall("busy", "main-sess", "task_plan", planArgs("fixed")))
 		if res.IsError {
@@ -278,7 +278,7 @@ func validResumeTaskArgs() json.RawMessage {
 func TestAgentSendResumeWithoutSessionOverrideStillRunsExistingGate(t *testing.T) {
 	ctx := context.Background()
 	t.Run("existing memory line refuses", func(t *testing.T) {
-		svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(0))
+		svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(0))
 		installStoppedResumeWorker(hub)
 		setMemoryAvailable(devs, "busy", memGiB)
 		res := svc.Tool(ctx, assistantToolCall("busy", "main-sess", "agent_send", stoppedResumeArgs()))
@@ -294,7 +294,7 @@ func TestAgentSendResumeWithoutSessionOverrideStillRunsExistingGate(t *testing.T
 	})
 
 	t.Run("green gate passes resume admission", func(t *testing.T) {
-		svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(0))
+		svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(0))
 		installStoppedResumeWorker(hub)
 		setMemoryAvailable(devs, "busy", 28*memGiB)
 		res := svc.Tool(ctx, assistantToolCall("busy", "main-sess", "agent_send", stoppedResumeArgs()))
@@ -306,7 +306,7 @@ func TestAgentSendResumeWithoutSessionOverrideStillRunsExistingGate(t *testing.T
 
 func TestAgentSendResumeConcurrentClaimsPreventDoubleSpend(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+	svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 	installStoppedResumeWorker(hub)
 	setMemoryAvailable(devs, "busy", 6*memGiB)
 	const callers = 3
@@ -355,7 +355,7 @@ func TestAgentSendResumeConcurrentClaimsPreventDoubleSpend(t *testing.T) {
 
 func TestAgentSendResumePlacementPreflight(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+	svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 	hub.mu.Lock()
 	hub.sessions["busy"] = append(hub.sessions["busy"], proto.Session{
 		SessionID: "stopped-worker", Cwd: "/tmp/work", Status: proto.StatusOffline,
@@ -397,7 +397,7 @@ func TestAgentSendResumePlacementPreflight(t *testing.T) {
 
 func TestAgentSendResumeValidationFailureLeavesNoReservation(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+	svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 	hub.mu.Lock()
 	hub.sessions["busy"] = append(hub.sessions["busy"], proto.Session{
 		SessionID: "stopped-worker", Cwd: "/tmp/work", Status: proto.StatusOffline,
@@ -416,7 +416,7 @@ func TestAgentSendResumeValidationFailureLeavesNoReservation(t *testing.T) {
 
 func TestAgentSendResumeDispatchedKeepsStartupReservation(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+	svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 	installStoppedResumeWorker(hub)
 	setMemoryAvailable(devs, "busy", 28*memGiB)
 
@@ -440,7 +440,7 @@ func TestAgentSendResumeDispatchedKeepsStartupReservation(t *testing.T) {
 
 func TestAgentSendResumeUnauthorizedTodoLeavesNoReservation(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, devs, _ := newDiskService(t, settings.OrchestrationAutonomous, memoryAdmission(4*memGiB))
+	svc, hub, devs, _ := newDiskService(t, permissions.OrchestrationAutonomous, memoryAdmission(4*memGiB))
 	hub.mu.Lock()
 	hub.sessions["busy"] = append(hub.sessions["busy"],
 		proto.Session{SessionID: "other-sess", Assistant: true, Cwd: "/home/dev/.persona/assistant"},

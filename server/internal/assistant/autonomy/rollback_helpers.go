@@ -9,10 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // CheckTrustAfter verifies that the live tasks.trust set still equals expectedAfter.
@@ -222,42 +220,6 @@ func MaxReworkRoundsChange(raw json.RawMessage, before, hardMax int, key string,
 		return i18n.T(l, "assistant-settings_tool.change_max_rework_rounds", i18n.Args{"before": before, "after": next, "max": hardMax})
 	}
 	return next, false, savedMsg, cardFn, nil
-}
-
-// OrchestrationPolicyCard builds the confirmation card text for an assistant.orchestration_policy change.
-func OrchestrationPolicyCard(before, policy string, retired bool) func(i18n.Lang) string {
-	return func(l i18n.Lang) string {
-		text := settings.OrchestrationPolicyCardText(l, before, policy)
-		if retired {
-			text += i18n.T(l, "assistant-settings_tool.model_led_retired_note")
-		}
-		return text
-	}
-}
-
-// OrchestrationPolicyChange validates an assistant.orchestration_policy write and returns its normalized target,
-// applied/unchanged summary, unchanged flag, owner-only decision class (DecisionInPerson when escalating to autonomous),
-// and card renderer.
-func OrchestrationPolicyChange(raw json.RawMessage, before, key string, hasStore bool) (policy, summary string, unchanged bool, class proto.DecisionClass, cardFn func(i18n.Lang) string, err error) {
-	policy, err = settings.ValidateOrchestrationPolicyToolWrite(raw)
-	if err != nil {
-		return "", "", false, "", nil, err
-	}
-	retired := settings.OrchestrationPolicyNotice(raw) != ""
-	var note string
-	if retired {
-		note = settings.ModelLedRetiredToolNote
-	}
-	if policy == before {
-		return policy, key + " is unchanged" + note, true, "", nil, nil
-	}
-	if !hasStore {
-		return "", "", false, "", nil, errors.New("no database on this manager")
-	}
-	if policy == settings.OrchestrationAutonomous {
-		class = proto.DecisionInPerson
-	}
-	return policy, settings.OrchestrationPolicyAppliedSummary(policy) + note, false, class, OrchestrationPolicyCard(before, policy, retired), nil
 }
 
 // AllowWaitBacklogHint checks and updates per-task and per-direction wait-state backlog hint cooldown maps.

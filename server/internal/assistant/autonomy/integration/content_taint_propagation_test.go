@@ -11,7 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -23,7 +23,7 @@ import (
 func TestManagerContentTaintSendParamsNodeEventAndOwnerClear(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	svc, _, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, _, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 
 	// 1. NodeEvent consumes proto.EventTaintPivot (returns false) and never forwards it to apps.
 	evRaw, err := json.Marshal(proto.TaintPivotEvent{

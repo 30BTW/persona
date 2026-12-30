@@ -12,7 +12,7 @@ package acceptexpiry
 import (
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 )
 
 // Window is how long a closed task's round keeps waiting for the owner under autonomous orchestration, from the later
@@ -23,7 +23,7 @@ const Window = 7 * 24 * time.Hour
 // policy. Only the opt-in autonomous tier retires closed tasks' rounds; guided, empty and any other policy always
 // return false. A zero asked (a claim still going out) or closed (the task is open) never retires.
 func Retired(policy string, asked, closed, now time.Time) bool {
-	if !settings.IsAutonomousOrchestration(policy) || asked.IsZero() || closed.IsZero() {
+	if !permissions.IsAutonomousOrchestration(policy) || asked.IsZero() || closed.IsZero() {
 		return false
 	}
 	from := closed

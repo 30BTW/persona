@@ -15,6 +15,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -92,7 +93,7 @@ func TestDirectionPromptSettingLeadSelfEditAndBoundaries(t *testing.T) {
 	}
 
 	// Autonomous mode: active trusted lead applies reversible single and batch self-edits cardlessly under audit.
-	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = settings.OrchestrationAutonomous })
+	setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 	if !s.autonomousCaller(context.Background(), "server", "conv_lead").Allowed() {
 		t.Fatal("expected conv_lead to be a trusted autonomous caller")
 	}

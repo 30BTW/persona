@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -296,7 +297,7 @@ func TestScheduleRunQuietWatcherRecordsTheRun(t *testing.T) {
 		{"quiet", "", true, "", "quiet", true, "", 0},
 		{"normal", "", false, "", "ok", false, "", 0},
 		{"normal, relayed", "", false, "", "ok", true, "", 1},
-		{"normal, autonomous", settings.OrchestrationAutonomous, false, "", "ok", false, "", 1},
+		{"normal, autonomous", permissions.OrchestrationAutonomous, false, "", "ok", false, "", 1},
 		{"failed after the call", "", true, "authentication failed", schedule.RunFailed, true, "", 1}, // not transient; only its failure notice
 		{"failed after acceptance", "", true, "authentication failed", schedule.RunFailed, true, reviewAccepted, 1},
 		{"failed after cancellation", "", true, "authentication failed", schedule.RunFailed, true, reviewCancelled, 1},
@@ -307,7 +308,7 @@ func TestScheduleRunQuietWatcherRecordsTheRun(t *testing.T) {
 				s := New(Options{Hub: f, Logf: testLogf(t)})
 				endWatchers(t)
 				setSettings(t, s, func(v *Settings) {
-					v.Main, v.OrchestrationPolicy = "main-1", c.policy
+					v.Main, v.Permissions = "main-1", savedtest.With(v.Permissions, "orchestration_policy", c.policy)
 					if c.relayOn {
 						v.Schedules.Turn(schedule.ConclusionRelayKey, true)
 					}

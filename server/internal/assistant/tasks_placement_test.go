@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -369,7 +370,7 @@ func TestTaskPlanKeepsTheExplicitBypassWhateverTheDefaultsSay(t *testing.T) {
 			s, f := newTaskService(t)
 			ctx := context.Background()
 			if _, err := s.updateSettings(ctx, func(v *Settings) error {
-				v.DefaultPermissionMode = tc.configured
+				v.Permissions = savedtest.Mode(v.Permissions, tc.configured)
 				return nil
 			}); err != nil {
 				t.Fatal(err)

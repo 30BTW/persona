@@ -10,12 +10,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 )
 
-var allPolicies = []string{"", settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed, settings.OrchestrationAutonomous, "unknown_future_value"}
+var allPolicies = []string{"", permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed, permissions.OrchestrationAutonomous, "unknown_future_value"}
 
-func isAutonomous(policy string) bool { return policy == settings.OrchestrationAutonomous }
+func isAutonomous(policy string) bool { return policy == permissions.OrchestrationAutonomous }
 
 func TestBoolSettingDefaultsByTier(t *testing.T) {
 	on, off := true, false
@@ -90,10 +90,10 @@ func TestRelayHopsAndSnapshotBudgetByTier(t *testing.T) {
 		}
 	}
 	// Never below the base a caller passes, even if it grows past the autonomous value.
-	if got := autonomy.RelayMaxHops(settings.OrchestrationAutonomous, 7); got != 7 {
+	if got := autonomy.RelayMaxHops(permissions.OrchestrationAutonomous, 7); got != 7 {
 		t.Fatalf("autonomous hops with base 7 = %d", got)
 	}
-	if got := autonomy.SnapshotBudget(settings.OrchestrationAutonomous, 12000); got != 12000 {
+	if got := autonomy.SnapshotBudget(permissions.OrchestrationAutonomous, 12000); got != 12000 {
 		t.Fatalf("autonomous budget with base 12000 = %d", got)
 	}
 }
@@ -153,7 +153,7 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 		}
 		return v
 	}
-	old := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationGuided, MaxReworkRounds: 2,
+	old := effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationGuided, MaxReworkRounds: 2,
 		PromptRuntimeSlim: true, PromptContextDedup: true}
 	if got := read(map[string]any{}); !viewEqual(got, old) {
 		t.Fatalf("default = %+v, want %+v", got, old)
@@ -163,11 +163,11 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 		t.Fatalf("model_led = %+v, want %+v", got, old)
 	}
 	// Explicit false under guided opts out of prompt_runtime_slim and prompt_context_dedup cleanly.
-	optOut := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationGuided, MaxReworkRounds: 2}
+	optOut := effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationGuided, MaxReworkRounds: 2}
 	if got := read(map[string]any{"orchestration_policy": "guided", "prompt_runtime_slim": false, "prompt_context_dedup": false}); !viewEqual(got, optOut) {
 		t.Fatalf("guided explicit opt-out = %+v, want %+v", got, optOut)
 	}
-	auto := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationAutonomous, MaxReworkRounds: 5,
+	auto := effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationAutonomous, MaxReworkRounds: 5,
 		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
 	if got := read(map[string]any{"orchestration_policy": "autonomous"}); !viewEqual(got, auto) {
 		t.Fatalf("autonomous = %+v, want %+v", got, auto)
@@ -175,7 +175,7 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 	// A saved value wins under autonomous, except that the prompt-slimming switches stay on with the tier.
 	explicit := map[string]any{"orchestration_policy": "autonomous", "max_rework_rounds": 3, "pr_events_route_to_agent": false,
 		"prompt_runtime_slim": false, "prompt_context_dedup": false, "prompt_worker_slim": false, "limit_fallbacks_off": true}
-	want := effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationAutonomous, MaxReworkRounds: 3, LimitFallbacksOff: true,
+	want := effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationAutonomous, MaxReworkRounds: 3, LimitFallbacksOff: true,
 		PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
 	if got := read(explicit); !viewEqual(got, want) {
 		t.Fatalf("autonomous with saved values = %+v, want %+v", got, want)
@@ -187,7 +187,7 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 	// Saved values under guided are kept as they are.
 	explicit = map[string]any{"orchestration_policy": "guided", "max_rework_rounds": 4, "pr_events_route_to_agent": true,
 		"prompt_runtime_slim": true, "prompt_context_dedup": true, "prompt_worker_slim": true}
-	want = effectiveDefaultsView{OrchestrationPolicy: settings.OrchestrationGuided, MaxReworkRounds: 4,
+	want = effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationGuided, MaxReworkRounds: 4,
 		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
 	if got := read(explicit); !viewEqual(got, want) {
 		t.Fatalf("guided with saved values = %+v, want %+v", got, want)

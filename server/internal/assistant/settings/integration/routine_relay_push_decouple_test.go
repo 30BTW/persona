@@ -14,6 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -818,7 +820,7 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 			Main:                  "main-1",
 			MainBackground:        backgroundFold(new(true)),
 			RoutineRelayPushQuiet: new(false),
-			OrchestrationPolicy:   "autonomous",
+			Permissions:           savedtest.Autonomous(permissions.Settings{}),
 		}
 		if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
 			t.Fatal(err)
@@ -860,7 +862,7 @@ func TestRoutineRelayPushSyncedAcrossAllWritePaths(t *testing.T) {
 			Main:                  "main-1",
 			MainBackground:        backgroundFold(new(false)),
 			RoutineRelayPushQuiet: new(false),
-			OrchestrationPolicy:   "autonomous",
+			Permissions:           savedtest.Autonomous(permissions.Settings{}),
 		}
 		if err := st.PutSetting(ctx, settings.ProfileKey, seed); err != nil {
 			t.Fatal(err)

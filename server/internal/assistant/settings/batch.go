@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -756,8 +757,8 @@ func BatchConflictGroup(key string) string {
 		return "assistant.agent_card_supervision"
 	case DeliveryGateKey, DoneNeedsDeliveryKey:
 		return DeliveryGateKey
-	case PermissionTierKey, OrchestrationPolicyKey:
-		return PermissionTierKey
+	case permissions.PermissionTierKey, permissions.OrchestrationPolicyKey:
+		return permissions.PermissionTierKey
 	default:
 		return key
 	}

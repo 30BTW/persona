@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1139,7 +1140,7 @@ func TestMergedPRsAreCountedByTheirMergeTime(t *testing.T) {
 func TestScheduledWorkQueueStartsWithMergedPRCount(t *testing.T) {
 	s, _, _, task := newLinkedDeliveryTask(t)
 	ctx := context.Background()
-	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationAutonomous })
+	setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 	if block := s.scheduledWorkQueueBlock(ctx, "sched"); !strings.HasPrefix(block, "<persona-work-queue>\nPRs merged in the past hour: 0\n") || !strings.Contains(block, "\nActive tasks: ") {
 		t.Fatalf("block without merges:\n%s", block)
 	}

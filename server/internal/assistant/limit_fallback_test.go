@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -574,7 +575,9 @@ func TestLimitFallbackLeavesWhatItShould(t *testing.T) {
 			setSettings(t, r.s, func(cfg *Settings) { cfg.Fallbacks = models.FallbackSettings{} })
 		}},
 		{name: "autonomous without a named backup", id: "main-chat", set: func(r *conversationSwitchTestRig) {
-			setSettings(t, r.s, func(cfg *Settings) { cfg.OrchestrationPolicy, cfg.Fallbacks = "autonomous", models.FallbackSettings{} })
+			setSettings(t, r.s, func(cfg *Settings) {
+				cfg.Permissions, cfg.Fallbacks = savedtest.Autonomous(cfg.Permissions), models.FallbackSettings{}
+			})
 		}},
 		{name: "resets soon", id: "main-chat", row: usageLimitTurn(time.Now().Add(5 * time.Minute))},
 		{name: "no reset known", id: "main-chat", row: func(row *proto.Session) { row.TurnErrorResetsAt, row.TurnError = nil, "usage limit" }},

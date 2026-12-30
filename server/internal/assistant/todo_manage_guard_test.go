@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -43,7 +43,7 @@ func TestTodoManageGuardCoversEveryTodoPrivacyBoundary(t *testing.T) {
 			ToolName: "todo_delete", Summary: "Delete a to-do", ToolInput: json.RawMessage(`{"id":"` + id + `"}`)}
 	}
 	noBoundary := func() bool { return false }
-	trusted := autonomy.EvaluateCaller(autonomy.NewCallerContext(settings.OrchestrationAutonomous, "server", "main-1").WithRoles(true, false, false, false))
+	trusted := autonomy.EvaluateCaller(autonomy.NewCallerContext(permissions.OrchestrationAutonomous, "server", "main-1").WithRoles(true, false, false, false))
 	guard := s.todoManageGuard(ctx, "server")
 
 	// The old guard read only the origin's policy: it let the linked and the supervised to-do through.
@@ -63,7 +63,7 @@ func TestTodoManageGuardCoversEveryTodoPrivacyBoundary(t *testing.T) {
 	if !autonomy.ExecuteTodoManage(ctx, s.autonomyEngine(), s.store(), trusted, card("todo_plain"), "todo_plain", noBoundary, guard) {
 		t.Fatal("plain to-do: not run cardless with its audit entry")
 	}
-	for _, policy := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed} {
 		caller := autonomy.EvaluateCaller(autonomy.NewCallerContext(policy, "server", "main-1").WithRoles(true, false, false, false))
 		if g := autonomy.EvaluateTodoManage(caller, card("todo_plain"), "todo_plain", noBoundary, guard); g.Allowed() || g.Reason() != "policy_not_autonomous" {
 			t.Fatalf("%s: allowed=%v reason=%q, want the card kept", policy, g.Allowed(), g.Reason())

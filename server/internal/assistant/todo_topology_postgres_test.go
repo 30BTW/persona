@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -788,7 +789,7 @@ func TestMatterContextPostgres(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main = "main"
 		v.MachineID = "server"
-		v.OrchestrationPolicy = orchestrationAutonomous
+		v.Permissions = savedtest.Autonomous(v.Permissions)
 		v.Prompt.Turn(promptprofile.DirectKey, true)
 		v.AutoSupervisionMode = supervisionModeAll
 	})

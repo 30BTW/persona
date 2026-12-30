@@ -16,6 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/link"
@@ -100,7 +102,7 @@ func newMenuManager(t *testing.T, store assistant.Store, restart bool) (*assista
 func newMenuMCP(t *testing.T, auto bool) (*assistant.Service, *menuMCPHub, *menuMCPStore) {
 	t.Helper()
 	st := &menuMCPStore{labsTestStore: &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}}
-	g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &auto, Lists: pintest.Migrated()})
+	g.Put(t, st, settings.ProfileKey, assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "auto_approve_reversible_settings", &auto), Lists: pintest.Migrated()})
 	if auto {
 		seedGuidedOwner(t, st, "conv1")
 	}
@@ -271,7 +273,7 @@ func TestMCPMenuAutomaticRecheck(t *testing.T) {
 				t.Fatal("missing audit")
 			}
 			// Another writer changed the row without refreshing this manager's cache.
-			g.Put(t, st, settings.ProfileKey, assistant.Settings{AutoApproveReversibleSettings: &tc.enabled, Features: choicetest.Labs(w.UILabs{MainContextMenu: tc.choice}), Lists: pintest.Migrated()})
+			g.Put(t, st, settings.ProfileKey, assistant.Settings{Permissions: savedtest.With(permissions.Settings{}, "auto_approve_reversible_settings", &tc.enabled), Features: choicetest.Labs(w.UILabs{MainContextMenu: tc.choice}), Lists: pintest.Migrated()})
 			close(st.resolvedInsertGate)
 			if got := <-done; !got.IsError || !strings.Contains(labResultText(got), "stale") {
 				t.Fatal(labResultText(got))

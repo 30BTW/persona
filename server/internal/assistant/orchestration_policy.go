@@ -14,11 +14,11 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
-	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -28,10 +28,7 @@ import (
 )
 
 const (
-	orchestrationPolicyKey  = settings.OrchestrationPolicyKey
-	maxReworkRoundsKey      = "assistant.max_rework_rounds"
-	orchestrationGuided     = settings.OrchestrationGuided
-	orchestrationAutonomous = settings.OrchestrationAutonomous
+	maxReworkRoundsKey = "assistant.max_rework_rounds"
 
 	supervisorBacklogLimit = 5
 	// 800 for the queue lines, ~600 for the launcher-group usage lines, ~50 for the merged-PR line, and ~950 for the patrol lines.
@@ -53,25 +50,6 @@ type backlogHintBook struct {
 	mu     sync.Mutex
 	byTask map[string]backlogHintStamp
 	byDir  map[string]backlogHintStamp
-}
-
-func permissionTierOf(v Settings) string {
-	return dispatchcap.ResolveGlobalTier(v.PermissionTier, v.DefaultPermissionMode, v.OrchestrationPolicy)
-}
-func orchestrationPolicyOf(v Settings) string {
-	return settings.NormalizeOrchestrationPolicy(dispatchcap.EffectiveOrchestrationPolicy(v.PermissionTier, v.OrchestrationPolicy))
-}
-func (v Settings) modelLedOn() bool {
-	return settings.UsesModelLedOrchestration(orchestrationPolicyOf(v))
-}
-
-// promptAutonomous is the tier the prompt switches follow: the saved policy itself, without what the permission tier makes
-// of it (autonomousOn).
-func (v Settings) promptAutonomous() bool {
-	return settings.IsAutonomousOrchestration(v.OrchestrationPolicy)
-}
-func (v Settings) autonomousOn() bool {
-	return settings.IsAutonomousOrchestration(orchestrationPolicyOf(v))
 }
 
 // retireModelLedPolicy moves a stored model_led to guided once on start (settings.RetireStoredModelLed, audited when
@@ -97,20 +75,16 @@ func (s *Service) retireModelLedPolicy(ctx context.Context) {
 	s.logf("assistant: settings: orchestration_policy model_led was retired; it is guided now")
 }
 
-// modelLedRetiredNotice is settings.NoticeModelLedRetired once this manager has moved a stored model_led to guided.
+// modelLedRetiredNotice is permissions.NoticeModelLedRetired once this manager has moved a stored model_led to guided.
 func (s *Service) modelLedRetiredNotice() string {
 	if s.prefs.modelLedRetired.Load() {
-		return settings.NoticeModelLedRetired
+		return permissions.NoticeModelLedRetired
 	}
 	return ""
 }
 
-func (s *Service) modelLedOrchestration(ctx context.Context) bool {
-	return s.settings(ctx).modelLedOn()
-}
-
 func (s *Service) autonomousOrchestration(ctx context.Context) bool {
-	return s.settings(ctx).autonomousOn()
+	return s.settings(ctx).Permissions.Autonomous()
 }
 
 func (s *Service) autonomyEngine() *autonomy.Engine {
@@ -132,14 +106,14 @@ func (s *Service) autonomousCaller(ctx context.Context, machine, session string,
 		return autonomy.EvaluateCaller(autonomy.NewCallerContext("", machine, session).WithTrustVerificationError(true))
 	}
 	eff := s.effective(ctx, cfg)
-	policy := orchestrationPolicyOf(eff)
+	policy := eff.Permissions.Policy()
 	if st := s.store(); st != nil {
 		var live Settings
 		if _, err := st.Setting(ctx, settingsKey, &live); err != nil {
 			return autonomy.EvaluateCaller(autonomy.NewCallerContext(policy, machine, session).WithTrustVerificationError(true))
 		}
 		eff = s.effective(ctx, live)
-		policy = orchestrationPolicyOf(eff)
+		policy = eff.Permissions.Policy()
 	}
 	if machine == "" || session == "" {
 		return autonomy.EvaluateCaller(autonomy.NewCallerContext(policy, machine, session).WithUnauthenticated(true))
@@ -362,12 +336,12 @@ func (s *Service) autonomyRollbackHooks() autonomy.RollbackHooks {
 		func(ctx context.Context, edit autonomy.ProfileRollback) error {
 			var beforeTier, afterTier string
 			if _, err := s.updateSettingsSave(ctx, func(v *Settings) error {
-				beforeTier = v.PermissionTier
+				beforeTier = v.Permissions.SavedTier()
 				var next Settings
 				if err := autonomy.MutateJSONStruct(*v, edit.Mutate, &next); err != nil {
 					return err
 				}
-				next.attentionDigest, afterTier, *v = v.attentionDigest, next.PermissionTier, next
+				next.attentionDigest, afterTier, *v = v.attentionDigest, next.Permissions.SavedTier(), next
 				return nil
 			}, autonomy.SaveProfileRollback[storedSettings](edit)); err != nil {
 				return err
@@ -431,24 +405,24 @@ func (s *Service) tierSyncedChange(summary string, class proto.DecisionClass, ca
 
 func (s *Service) setPermissionTier(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	stored, _ := s.settingsLastGood(ctx)
-	tier, summary, unchanged, class, cardFn, err := settings.PermissionTierChangeWithSync(raw, permissionTierOf(s.effective(ctx, stored)),
-		settings.PermissionTierPersistedInSync(stored.PermissionTier, stored.DefaultPermissionMode, stored.OrchestrationPolicy, stored.AutoApproveReversibleSettings, stored.ParkWatchAutoApprove), s.store() != nil)
+	tier, summary, unchanged, class, cardFn, err := permissions.PermissionTierChangeWithSync(raw, s.effective(ctx, stored).Permissions.Tier(),
+		stored.Permissions.InSync(stored.ParkWatchAutoApprove), s.store() != nil)
 	if err != nil || unchanged {
 		return &ownChange{summary: summary}, err
 	}
 	return s.tierSyncedChange(summary, class, cardFn, func(v *Settings) error {
-		settings.ApplyTierEffects(tier, &v.PermissionTier, &v.DefaultPermissionMode, &v.OrchestrationPolicy, &v.AutoApproveReversibleSettings, &v.ParkWatchAutoApprove)
+		v.Permissions.SetTier(tier, &v.ParkWatchAutoApprove)
 		return nil
 	}), nil
 }
 
 func (s *Service) setOrchestrationPolicy(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	policy, summary, unchanged, class, cardFn, err := autonomy.OrchestrationPolicyChange(raw, orchestrationPolicyOf(s.settings(ctx)), orchestrationPolicyKey, s.store() != nil)
+	policy, summary, unchanged, class, cardFn, err := permissions.OrchestrationPolicyChange(raw, s.settings(ctx).Permissions.Policy(), permissions.OrchestrationPolicyKey, s.store() != nil)
 	if err != nil || unchanged {
 		return &ownChange{summary: summary}, err
 	}
 	return s.tierSyncedChange(summary, class, cardFn, func(v *Settings) error {
-		settings.ReconcileOrchestrationPolicyWrite(policy, &v.PermissionTier, &v.DefaultPermissionMode, &v.OrchestrationPolicy, &v.AutoApproveReversibleSettings, &v.ParkWatchAutoApprove)
+		v.Permissions.SetPolicy(policy, &v.ParkWatchAutoApprove)
 		return nil
 	}), nil
 }
@@ -458,7 +432,7 @@ func effectiveMaxReworkRounds(n int) int {
 	return autonomy.EffectiveMaxReworkRounds(n, maxReworkRounds, maxTotalReworkRounds)
 }
 func maxReworkRoundsOf(v Settings) int {
-	return effectiveMaxReworkRounds(autonomy.ReworkRounds(v.OrchestrationPolicy, v.MaxReworkRounds))
+	return effectiveMaxReworkRounds(autonomy.ReworkRounds(v.Permissions.SavedPolicy(), v.MaxReworkRounds))
 }
 func (s *Service) maxReworkRounds(ctx context.Context) int { return maxReworkRoundsOf(s.settings(ctx)) }
 
@@ -609,7 +583,7 @@ func backlogItemsOf(ready []Todo, boostOn bool) []autonomy.BacklogItem {
 }
 
 func (s *Service) supervisorBacklogHint(ctx context.Context, self, closedTodoID string) string {
-	if !s.modelLedOrchestration(ctx) || strings.TrimSpace(self) == "" {
+	if !s.autonomousOrchestration(ctx) || strings.TrimSpace(self) == "" {
 		return ""
 	}
 	s.clearBacklogHintForTask(self, closedTodoID)
@@ -621,7 +595,7 @@ func (s *Service) supervisorBacklogHint(ctx context.Context, self, closedTodoID 
 }
 
 func (s *Service) supervisorBacklogHintOnWait(ctx context.Context, self, todoID, verdict string) string {
-	if !s.modelLedOrchestration(ctx) || strings.TrimSpace(self) == "" || (verdict != reviewParked && verdict != reviewNeedsUser) {
+	if !s.autonomousOrchestration(ctx) || strings.TrimSpace(self) == "" || (verdict != reviewParked && verdict != reviewNeedsUser) {
 		return ""
 	}
 	ready, active, capLimit := s.collectSupervisorBacklog(ctx, self, todoID)
@@ -637,7 +611,7 @@ func todoMatchesSupervisorDirection(t Todo, self, closedDir string, leaders []st
 }
 
 func (s *Service) scheduledWorkQueueBlock(ctx context.Context, sessionID string) string {
-	if !s.modelLedOrchestration(ctx) {
+	if !s.autonomousOrchestration(ctx) {
 		return ""
 	}
 	_ = s.ensureTodosLoaded(ctx)

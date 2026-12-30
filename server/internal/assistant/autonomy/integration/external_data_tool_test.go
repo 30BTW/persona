@@ -9,7 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,7 +51,7 @@ func (e *externalDataExt) CallTool(_ context.Context, _, _, name string, _ json.
 func TestExternalDataToolReturnTaintsTurnUnderAutonomousPolicy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 	ext := &externalDataExt{}
 	svc.SetExtensions(ext)
 	now := time.Now().UTC()

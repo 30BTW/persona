@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -93,7 +93,7 @@ func TestLCUAutonomousHubCard(t *testing.T) {
 		{name: "smuggled_answers", params: native},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, hub, mem := seedTrustedService(t, settings.OrchestrationAutonomous)
+			svc, hub, mem := seedTrustedService(t, permissions.OrchestrationAutonomous)
 			st := &lcuStore{autonomyMemStore: mem}
 			session := "main-sess"
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

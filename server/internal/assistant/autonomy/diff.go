@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 )
 
 type settingsFieldDelta struct {
@@ -119,7 +119,7 @@ func diffSettingsJSON(beforeJSON, afterJSON []byte) (deltas []settingsFieldDelta
 		}
 		if k == "orchestration_policy" && hasB {
 			var prevTier string
-			if json.Unmarshal(bRaw, &prevTier) == nil && settings.IsAutonomousOrchestration(prevTier) {
+			if json.Unmarshal(bRaw, &prevTier) == nil && permissions.IsAutonomousOrchestration(prevTier) {
 				escalationBlocked = true
 			}
 		}
@@ -148,7 +148,7 @@ func applySettingsDeltasRollback(currentJSON []byte, deltas []settingsFieldDelta
 	for _, d := range deltas {
 		if d.Key == "orchestration_policy" && d.HadBefore {
 			var prevTier string
-			if json.Unmarshal(d.Before, &prevTier) == nil && settings.IsAutonomousOrchestration(prevTier) {
+			if json.Unmarshal(d.Before, &prevTier) == nil && permissions.IsAutonomousOrchestration(prevTier) {
 				return nil, ErrRollbackEscalationForbidden
 			}
 		}

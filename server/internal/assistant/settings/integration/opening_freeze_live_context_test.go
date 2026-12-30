@@ -10,7 +10,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	sessionexec "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -103,10 +105,10 @@ func TestDirectionNotesClearedRetractedAfterNodeRestart(t *testing.T) {
 			hub := &viaTestHub{fleetTestHub: newFleetTestHub(false, assistant.Device{ID: "server", Name: "Server", Online: true})}
 			store := newOpeningFreezeToneStore()
 			profile := assistant.Settings{
-				MachineID:           "server",
-				Main:                "main-1",
-				Leaders:             []string{"lead-1"},
-				OrchestrationPolicy: settings.OrchestrationAutonomous,
+				MachineID:   "server",
+				Main:        "main-1",
+				Leaders:     []string{"lead-1"},
+				Permissions: savedtest.Autonomous(permissions.Settings{}),
 			}
 			if !direct {
 				profile.Prompt.Turn(promptprofile.DirectKey, false)
@@ -205,10 +207,10 @@ func TestDirectProfileToneCardUpdatesAndClearsAfterNodeRestart(t *testing.T) {
 			hub.fleetTestHub.mu.Unlock()
 			store := newOpeningFreezeToneStore()
 			if err := store.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
-				MachineID:           "server",
-				Main:                "main-1",
-				Leaders:             []string{"lead-1"},
-				OrchestrationPolicy: settings.OrchestrationAutonomous,
+				MachineID:   "server",
+				Main:        "main-1",
+				Leaders:     []string{"lead-1"},
+				Permissions: savedtest.Autonomous(permissions.Settings{}),
 			}); err != nil {
 				t.Fatal(err)
 			}

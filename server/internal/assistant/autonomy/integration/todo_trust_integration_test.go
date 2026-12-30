@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -108,7 +108,7 @@ func TestAutonomousTodoManageCardlessAuditedOnlyForTrustedCallers(t *testing.T) 
 	ctx := context.Background()
 
 	// 1. guided and model_led: todo_delete from the main conversation still asks on the phone, nothing is audited.
-	for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
+	for _, tier := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed} {
 		t.Run("card_in_"+tier, func(t *testing.T) {
 			svc, hub, st := seedTrustedService(t, tier)
 			seedOwnerConversations(t, hub, st)
@@ -127,7 +127,7 @@ func TestAutonomousTodoManageCardlessAuditedOnlyForTrustedCallers(t *testing.T) 
 	}
 
 	// 2. autonomous: the main conversation and a clean owner conversation delete, reopen and complete cardless.
-	svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 	seedOwnerConversations(t, hub, st)
 	first, second := createTodo(t, svc, "Water the plants"), createTodo(t, svc, "Book the dentist")
 	for _, step := range []struct{ session, tool, input string }{
@@ -148,7 +148,7 @@ func TestAutonomousTodoManageCardlessAuditedOnlyForTrustedCallers(t *testing.T) 
 	roles := map[assistantwire.AutonomousCallerRole]string{}
 	for _, e := range list.Entries {
 		roles[e.CallerRole] = e.Target
-		if e.ActionKind != assistantwire.AutonomousActionTodoManage || e.ToolName != "todo_delete" || e.Tier != settings.OrchestrationAutonomous ||
+		if e.ActionKind != assistantwire.AutonomousActionTodoManage || e.ToolName != "todo_delete" || e.Tier != permissions.OrchestrationAutonomous ||
 			e.Reversible || e.AfterSummary != "executed_cardless (irreversible)" {
 			t.Fatalf("unexpected audit entry %+v", e)
 		}
@@ -178,7 +178,7 @@ func TestAutonomousTodoManageCardlessAuditedOnlyForTrustedCallers(t *testing.T) 
 
 func TestAutonomousOwnerConversationTrustForCoreTools(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 	seedOwnerConversations(t, hub, st)
 
 	res := svc.Tool(ctx, assistant.ToolCall{Name: "repository_add", MachineID: "server", SessionID: "owner-sess",

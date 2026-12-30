@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -21,7 +23,7 @@ func TestFeishuNewFirstMessageIgnoresOldReply(t *testing.T) {
 		for _, binding := range []string{"parent", "root", "both", "question", "unbound question"} {
 			t.Run(kind+"/"+binding, func(t *testing.T) {
 				f, _ := feishuHub("ou_owner", time.Unix(100, 0))
-				f.settings = &Settings{MachineID: "server", Main: "m1", DefaultPermissionMode: proto.ModeDefault}
+				f.settings = &Settings{MachineID: "server", Main: "m1", Permissions: savedtest.Mode(permissions.Settings{}, proto.ModeDefault)}
 				f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 					return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Agents: true, Cards: true}}, nil
 				})
@@ -147,7 +149,7 @@ func deliverNewReplyDM(t *testing.T, s *Service, id, text, parent, root, action 
 func newCommandReplyBot(t *testing.T, features FeishuFeatures) (*Service, *fakeHub) {
 	t.Helper()
 	f, _ := feishuHub("ou_owner", time.Unix(100, 0))
-	f.settings = &Settings{MachineID: "server", Main: "m1", DefaultPermissionMode: proto.ModeDefault}
+	f.settings = &Settings{MachineID: "server", Main: "m1", Permissions: savedtest.Mode(permissions.Settings{}, proto.ModeDefault)}
 	f.sessions["server"] = []proto.Session{{SessionID: "m1", Assistant: true}, {SessionID: "oldchat01", Assistant: true}}
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0), Features: features}, nil

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -97,7 +97,7 @@ func TestAnInputAnsweredQueuedKeepsTheMarkOfAThirdPartyMessageBehindIt(t *testin
 		t.Run(fmt.Sprintf("third_party=%v", quoted), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			svc, hub, _ := seedPGServiceWith(t, settings.OrchestrationAutonomous, nil, nil,
+			svc, hub, _ := seedPGServiceWith(t, permissions.OrchestrationAutonomous, nil, nil,
 				func(h *autonomyTestHub) assistant.Hub { return queueHub{h} })
 			listedQueue(svc, hub, proto.StatusIdle)
 			if err := svc.SendTrackMessage(ctx, proto.Session{MachineID: "server", SessionID: "main-sess"}, "Remind me at five", "op-queued-1"); err != nil {
@@ -417,7 +417,7 @@ func (h queueSendHub) DeviceCall(ctx context.Context, call assistant.DeviceCall)
 func TestTheSameTextAnsweredQueuedTwiceTakesTwoPlaces(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	svc, hub, _ := seedPGServiceWith(t, settings.OrchestrationAutonomous, nil, nil,
+	svc, hub, _ := seedPGServiceWith(t, permissions.OrchestrationAutonomous, nil, nil,
 		func(h *autonomyTestHub) assistant.Hub { return queueSendHub{h} })
 	listedQueue(svc, hub, proto.StatusIdle)
 	for range 2 {

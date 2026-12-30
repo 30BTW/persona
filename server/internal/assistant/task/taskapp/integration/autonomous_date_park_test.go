@@ -8,7 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -133,7 +133,7 @@ const overnight = "Our deployment queue is done for tonight; our next step can w
 func TestAutonomousOwnDatePostponementParksWithoutCard(t *testing.T) {
 	soon := time.Now().UTC().Add(3 * time.Hour)
 	later := time.Now().UTC().Add(48 * time.Hour)
-	svc := newDateParkService(t, settings.OrchestrationAutonomous,
+	svc := newDateParkService(t, permissions.OrchestrationAutonomous,
 		dateParkTodo{id: "t_own", supervisor: "main-chat"},
 		dateParkTodo{id: "t_filled", supervisor: "main-chat"},
 		dateParkTodo{id: "t_before_due", supervisor: "main-chat", due: &later},
@@ -156,7 +156,7 @@ func TestAutonomousOwnDatePostponementParksWithoutCard(t *testing.T) {
 }
 
 func TestAutonomousThirdPostponementInARowAsks(t *testing.T) {
-	svc := newDateParkService(t, settings.OrchestrationAutonomous, dateParkTodo{id: "t_chain", supervisor: "main-chat"})
+	svc := newDateParkService(t, permissions.OrchestrationAutonomous, dateParkTodo{id: "t_chain", supervisor: "main-chat"})
 	wake := "The supervisor continues the remaining deployment batch"
 	reasons := []string{overnight,
 		"The low-traffic window moved; our next step can wait until the new window",
@@ -169,7 +169,7 @@ func TestAutonomousThirdPostponementInARowAsks(t *testing.T) {
 
 // Guided (the default) keeps the consent card for every supervisor, the main conversation included.
 func TestGuidedOwnDatePostponementStillAsks(t *testing.T) {
-	for _, policy := range []string{settings.OrchestrationGuided, "", settings.LegacyOrchestrationModelLed} {
+	for _, policy := range []string{permissions.OrchestrationGuided, "", permissions.LegacyOrchestrationModelLed} {
 		t.Run("policy="+policy, func(t *testing.T) {
 			svc := newDateParkService(t, policy, dateParkTodo{id: "t_guided", supervisor: "main-chat"})
 			out := postpone(t, svc, "main-chat", "t_guided", 12*time.Hour, overnight, "")
@@ -185,14 +185,14 @@ func TestGuidedOwnDatePostponementStillAsks(t *testing.T) {
 // autonomous answers exactly as under guided, refused as before, and never reaches the autonomous limits.
 func TestAutonomousPostponementOfUnsupervisedTaskAnswersAsGuided(t *testing.T) {
 	answer := map[string]proto.ToolResult{}
-	for _, policy := range []string{settings.OrchestrationGuided, settings.OrchestrationAutonomous} {
+	for _, policy := range []string{permissions.OrchestrationGuided, permissions.OrchestrationAutonomous} {
 		svc := newDateParkService(t, policy, dateParkTodo{id: "t_bare", supervisor: "main-chat", unsupervised: true})
 		answer[policy] = postponeCall(t, svc, "main-chat", "t_bare", 12*time.Hour, overnight, "")
 		if v := dateParkTodoViewAny(t, svc, "t_bare"); v.Supervision != nil {
 			t.Fatalf("%s: the refused postponement left supervision: %+v", policy, v.Supervision)
 		}
 	}
-	g, a := answer[settings.OrchestrationGuided], answer[settings.OrchestrationAutonomous]
+	g, a := answer[permissions.OrchestrationGuided], answer[permissions.OrchestrationAutonomous]
 	if len(g.Content) == 0 || len(a.Content) == 0 || g.IsError != a.IsError || g.Content[0].Text != a.Content[0].Text {
 		t.Fatalf("autonomous answer differs from guided:\n guided     %+v\n autonomous %+v", g, a)
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -667,7 +667,7 @@ func TestAutonomousPersonaSettingsCardlessAuditRollbackAndTierRegression(t *test
 	ctx := context.Background()
 
 	// 1. Guided and model_led keep existing owner approval cards and zero autonomous audit entries.
-	for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
+	for _, tier := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed} {
 		t.Run("preserve_card_in_"+tier, func(t *testing.T) {
 			svc, hub, _ := seedTrustedService(t, tier)
 			callCtx, cancel := context.WithCancel(ctx)
@@ -700,7 +700,7 @@ func TestAutonomousPersonaSettingsCardlessAuditRollbackAndTierRegression(t *test
 	}
 
 	// 2. Autonomous + trusted main: single settings, autopull PR-1 ARK P3 wording, batch + trust, rollback, dirty write, duplicate rollback.
-	svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 
 	// Toggle autopull_idle_directions cardlessly and check PR-1 ARK P3 wording alignment.
 	res := svc.Tool(ctx, assistant.ToolCall{
@@ -799,7 +799,7 @@ func TestAutonomousPersonaSettingsCardlessAuditRollbackAndTierRegression(t *test
 		SessionID: "main-sess",
 		Arguments: json.RawMessage(`{"action":"set","key":"assistant.orchestration_policy","value":"autonomous"}`),
 	})
-	if sameRes.IsError || hub.cardCount() != 0 || !strings.Contains(sameRes.Content[0].Text, settings.OrchestrationPolicyKey+" is unchanged") {
+	if sameRes.IsError || hub.cardCount() != 0 || !strings.Contains(sameRes.Content[0].Text, permissions.OrchestrationPolicyKey+" is unchanged") {
 		t.Fatalf("autonomous -> autonomous must be unchanged with 0 cards: res=%+v cards=%d", sameRes, hub.cardCount())
 	}
 
@@ -873,7 +873,7 @@ func TestAutonomousPersonaSettingsCardlessAuditRollbackAndTierRegression(t *test
 				SessionID: "main-sess",
 				Arguments: json.RawMessage(`{"action":"get","key":"assistant.orchestration_policy"}`),
 			})
-			if getRes.IsError || getRes.Content[0].Text != settings.OrchestrationGuided {
+			if getRes.IsError || getRes.Content[0].Text != permissions.OrchestrationGuided {
 				t.Fatalf("%s escalation leaked policy=%+v, want guided", tc.name, getRes)
 			}
 		})
@@ -882,7 +882,7 @@ func TestAutonomousPersonaSettingsCardlessAuditRollbackAndTierRegression(t *test
 
 func TestAutonomousBlocksUntrustedCallersAndAllowsCoreTools(t *testing.T) {
 	ctx := context.Background()
-	svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 
 	// Mark inbox-sess as OriginInbox in origins store so untrusted external origin is proven fail-closed.
 	if err := st.PutSetting(ctx, "assistant.origins", map[string]any{
@@ -1097,7 +1097,7 @@ func toolResultText(res proto.ToolResult) string {
 }
 
 func TestTodoCreateReceiptLinksToSavedTask(t *testing.T) {
-	svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 	create := func() string {
 		t.Helper()
 		res := svc.Tool(t.Context(), assistant.ToolCall{
@@ -1150,7 +1150,7 @@ func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 	const web = "https://hub.example.com"
 
 	// Guided and model_led keep waiting on the Start card when main's workspace ceiling does not cover bypassPermissions in an untrusted dir.
-	for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
+	for _, tier := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed} {
 		t.Run("card_waits_in_"+tier, func(t *testing.T) {
 			svc, hub, _ := seedTrustedService(t, tier)
 			hub.mu.Lock()
@@ -1176,7 +1176,7 @@ func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 	}
 
 	// Autonomous: trusted main launches directly in arbitrary untrusted directory with audit entry.
-	svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+	svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 	hub.mu.Lock()
 	hub.webURL = web
 	hub.mu.Unlock()
@@ -1227,7 +1227,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 	ctx := context.Background()
 
 	t.Run("prepared_outbound_mail_extension_and_privacy_redlines", func(t *testing.T) {
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		now := time.Now().UTC()
 
 		// 1. Outbound mail_send via AskPreparedCard -> executes cardlessly and writes redacted outbound_mail audit.
@@ -1462,7 +1462,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 	})
 
 	t.Run("hub_device_control_cardless_and_in_person_redline", func(t *testing.T) {
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		now := time.Now().UTC()
 
 		// Non-secret computer_run via AskCard -> cardless + redacted device_write audit.
@@ -1538,7 +1538,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 
 		// Autonomous: eligible phone_calendar_create_event sets autonomous=true and audits device_write without notes;
 		// physical lock and secret clipboard file omit autonomous and write 0 audit entries.
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		res := callPhoneMCP(t, svc, "main-sess", "phone_calendar_create_event", `{"calendar":"Work","title":"Standup","notes":"SECRET_CAL_NOTES_505"}`)
 		if res.IsError {
 			t.Fatalf("phone_calendar_create_event failed: %+v", res)
@@ -1575,7 +1575,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		}
 
 		// Guided and model_led NEVER set autonomous=true on phone writes.
-		for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
+		for _, tier := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed} {
 			tierSvc, tierHub, _ := seedTrustedService(t, tier)
 			_ = callPhoneMCP(t, tierSvc, "main-sess", "phone_calendar_create_event", `{"calendar":"Work","title":"Standup"}`)
 			last, ok := tierHub.lastPhoneCall()
@@ -1601,7 +1601,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		}]}`)
 
 		// Guided and model_led still require Start card for owner_step="outward".
-		for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
+		for _, tier := range []string{permissions.OrchestrationGuided, permissions.LegacyOrchestrationModelLed} {
 			svc, _, _ := seedTrustedService(t, tier)
 			res := svc.Tool(ctx, assistant.ToolCall{
 				Name: "task_plan", MachineID: "server", SessionID: "main-sess", Arguments: outwardArgs,
@@ -1612,7 +1612,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		}
 
 		// Autonomous trusted main launches owner_step="outward" directly without Start card.
-		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		res := svc.Tool(ctx, assistant.ToolCall{
 			Name: "task_plan", MachineID: "server", SessionID: "main-sess", Arguments: outwardArgs,
 		})
@@ -1635,7 +1635,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 	})
 
 	t.Run("mixed_plan_requires_start_for_irreversible_work", func(t *testing.T) {
-		svc, _, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, _, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		res := svc.Tool(ctx, assistant.ToolCall{
 			Name: "task_plan", MachineID: "server", SessionID: "main-sess",
 			Arguments: json.RawMessage(`{"tasks":[
@@ -1651,7 +1651,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 	})
 
 	t.Run("real_call_chain_external_data_taint_clear_and_store_fail_closed", func(t *testing.T) {
-		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
 		now := time.Now().UTC()
 
 		// 1. Real SendParams call with external share mark (via: "share") taints main-sess.

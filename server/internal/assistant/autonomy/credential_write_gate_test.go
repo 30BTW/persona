@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -15,8 +16,8 @@ import (
 // card: an ordinary one runs with an audit entry, while one whose action name touches credentials or opens a physical
 // lock keeps the owner's card in both gates. A caller outside autonomous mode is refused before any of this.
 func TestCredentialOrLockWriteKeepsOwnerCard(t *testing.T) {
-	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
-	guidedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
+	trustedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	guidedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationGuided, "srv", "main-1").WithRoles(true, false, false, false))
 	card := func(tool string, class proto.DecisionClass) proto.Interaction {
 		return proto.Interaction{Kind: proto.IxPermission, ToolName: tool, DecisionClass: class, ToolInput: json.RawMessage(`{"id":"r1"}`)}
 	}
@@ -79,7 +80,7 @@ func TestCredentialNamesTableAtAutonomousGates(t *testing.T) {
 	if err := json.Unmarshal(raw, &names); err != nil || len(names.Sensitive) == 0 || len(names.Plain) == 0 {
 		t.Fatalf("credential_names.json: %v", err)
 	}
-	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	trustedMain := EvaluateCaller(NewCallerContext(permissions.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
 	check := func(name string, sensitive bool) {
 		t.Helper()
 		ix := proto.Interaction{Kind: proto.IxPermission, ToolName: name, ToolInput: json.RawMessage(`{"id":"r1"}`)}
