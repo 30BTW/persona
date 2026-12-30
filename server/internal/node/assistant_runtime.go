@@ -850,8 +850,8 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	// Forward explicit client_msg_id and independent relay once_id without mixing them (#5225, #33163).
-	wireText := n.attachOriginalImageNotes(text, images)
-	turn.Delivery = agentexec.Delivery{ClientMsgID: wireids.ClientMsgID(runtimeextras.ClientMsgIDFrom(ctx)), Text: wireText, Images: images}
+	wireText, deliveryImages := n.ensureOriginalImageNotes(text, !noOwnerData, images)
+	turn.Delivery = agentexec.Delivery{ClientMsgID: wireids.ClientMsgID(runtimeextras.ClientMsgIDFrom(ctx)), Text: wireText, Images: deliveryImages}
 	turn.OnceID = runtimeextras.OnceIDFrom(ctx)
 	if !noOwnerData {
 		turn.Context = live

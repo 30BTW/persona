@@ -1833,13 +1833,13 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	for _, img := range images {
 		content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": img.Mime, "data": img.Data}})
 	}
-	wireText := n.attachOriginalImageNotes(text, images)
+	wireText, processImages := n.ensureOriginalImageNotes(text, guest == nil && !visitor, images)
 	if strings.TrimSpace(wireText) != "" || len(images) == 0 {
 		content = append(content, map[string]any{"type": "text", "text": wireText})
 	}
 	skillOwner, _ := ctx.Value(skillOwnerKey{}).(string)
 	encoded, _ := json.Marshal(content)
-	in := agentexec.ProcessInput{DeliveryID: wireids.ClientMsgID(runtimeextras.ClientMsgIDFrom(ctx)), Text: text, Images: images, Content: encoded, Supervision: assistant.IsSupervision(ctx), SkillOwner: skillOwner, BeforeWrite: turnresume.BeforeWriteHook(ctx, n, id), Turn: runtimeextras.InputOf(ctx, runtimeextras.ClientMsgIDFrom(ctx))}
+	in := agentexec.ProcessInput{DeliveryID: wireids.ClientMsgID(runtimeextras.ClientMsgIDFrom(ctx)), Text: text, Images: processImages, Content: encoded, Supervision: assistant.IsSupervision(ctx), SkillOwner: skillOwner, BeforeWrite: turnresume.BeforeWriteHook(ctx, n, id), Turn: runtimeextras.InputOf(ctx, runtimeextras.ClientMsgIDFrom(ctx))}
 	n.suggests.DropNative(id)
 	p.SetTurnBackgroundFromInput(text, in.Supervision)
 	in.RecoverID = wireids.ClientMsgID(n.tuiOwnerInput(ctx, p, text))

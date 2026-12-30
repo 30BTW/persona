@@ -329,7 +329,7 @@ func (p *userLineProvenance) observeItems(items []proto.Item) {
 			}
 			continue
 		}
-		if strings.TrimSpace(it.Text) != "" {
+		if strings.TrimSpace(it.Text) != "" && !isOriginalImageNotesOnly(it.Text) {
 			p.hasOwnerText = true
 		}
 	}

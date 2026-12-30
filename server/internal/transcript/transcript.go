@@ -691,10 +691,12 @@ func ParseLine(seq int, line []byte, meta *Meta) []proto.Item {
 	return items
 }
 
-// noteFirst notes the first thing said in the session, which titles it: not a notice of Orca's (orca.go).
+// noteFirst notes the first thing said in the session, which titles it: not a notice of Orca's (orca.go),
+// and not a metadata-only <attached_images> original[i]:<path> block attached to an image-only message.
 func (m *Meta) noteFirst(items []proto.Item) {
 	if m.FirstUser == "" && len(items) > 0 && items[0].Kind == proto.KindText &&
-		(items[0].Source == nil || items[0].Source.Kind != proto.SourceNotice) {
+		(items[0].Source == nil || items[0].Source.Kind != proto.SourceNotice) &&
+		!isOriginalImageNotesOnly(items[0].Text) {
 		m.FirstUser = items[0].Text
 	}
 }

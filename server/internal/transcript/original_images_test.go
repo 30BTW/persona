@@ -346,3 +346,90 @@ func TestCodexRolloutMergesOriginalMetadataIntoSingleAttachedImagesBlock(t *test
 		t.Fatalf("inputIndexBody = (%q, %d), want (%q, 1)", clean, count, "compare these")
 	}
 }
+
+func TestClaudeImageOnlyWithOriginalNotesKeepsTranscriptClean(t *testing.T) {
+	const tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	orig0 := "/example/.persona/uploads/2026-12-30/a1b2c3d4.png"
+
+	imageOnlyLine, err := json.Marshal(map[string]any{
+		"type":      "user",
+		"uuid":      "img-only-1",
+		"timestamp": "2026-12-30T10:00:00Z",
+		"message": map[string]any{
+			"role": "user",
+			"content": []map[string]any{
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": tinyPNG}},
+				{"type": "text", "text": "<attached_images>\noriginal[0]:" + orig0 + "\n</attached_images>"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	followUpLine, err := json.Marshal(map[string]any{
+		"type":      "user",
+		"uuid":      "text-2",
+		"timestamp": "2026-12-30T10:01:00Z",
+		"message": map[string]any{
+			"role":    "user",
+			"content": "please forward this",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var meta Meta
+	items := ParseLine(1, imageOnlyLine, &meta)
+	if meta.FirstUser != "" {
+		t.Fatalf("image-only original notes must not pollute Meta.FirstUser, got %q", meta.FirstUser)
+	}
+	var imgItems []proto.Item
+	var textItems []proto.Item
+	for _, it := range items {
+		switch it.Kind {
+		case proto.KindImage:
+			imgItems = append(imgItems, it)
+		case proto.KindText:
+			textItems = append(textItems, it)
+		}
+	}
+	if len(imgItems) != 1 || imgItems[0].Image == nil || imgItems[0].Image.OriginalPath != orig0 {
+		t.Fatalf("imgItems = %#v, want 1 image with OriginalPath=%q", imgItems, orig0)
+	}
+	if len(textItems) != 1 {
+		t.Fatalf("textItems = %#v, want 1 metadata text item", textItems)
+	}
+	// Navigation excerpt counts the inline image once and emits no stray preview text.
+	positions := UserInputPositions(items)
+	if len(positions) != 1 || positions[0].Preview != "" || positions[0].Attachments != 1 {
+		t.Fatalf("UserInputPositions = %+v, want 1 image-only entry with Preview=\"\" Attachments=1", positions)
+	}
+	// Subsequent real text sets Meta.FirstUser cleanly.
+	_ = ParseLine(2, followUpLine, &meta)
+	if meta.FirstUser != "please forward this" {
+		t.Fatalf("Meta.FirstUser = %q, want %q", meta.FirstUser, "please forward this")
+	}
+}
+
+func TestCodexRolloutImageOnlySameSavedAndOriginalPathDoesNotDoubleCount(t *testing.T) {
+	saved := "/example/.persona/uploads/2026-12-30/deadbeef.png"
+	line := `{"timestamp":"2026-12-30T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m-img-only","content":[{"type":"text","text":"<attached_images>\noriginal[0]:` + saved + `\n</attached_images>"},{"type":"local_image","path":"` + saved + `"}]}}}`
+	var meta Meta
+	items := ParseLine(1, []byte(line), &meta)
+	if len(items) != 1 {
+		t.Fatalf("got %d items, want 1", len(items))
+	}
+	want := "<attached_images>\n" + saved + "\noriginal[0]:" + saved + "\n</attached_images>"
+	if items[0].Text != want {
+		t.Fatalf("codex item text = %q, want %q", items[0].Text, want)
+	}
+	clean, count := inputIndexBody(items[0].Text)
+	if clean != "" || count != 1 {
+		t.Fatalf("inputIndexBody = (%q, %d), want (\"\", 1)", clean, count)
+	}
+	positions := UserInputPositions(items)
+	if len(positions) != 1 || positions[0].Preview != "" || positions[0].Attachments != 1 {
+		t.Fatalf("UserInputPositions = %+v, want 1 image-only entry with Attachments=1", positions)
+	}
+}

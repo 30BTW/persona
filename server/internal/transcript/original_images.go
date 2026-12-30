@@ -162,6 +162,31 @@ func FormatAttachedImagesBlock(paths []string, originals map[int]string) string 
 	return attachedImagesOpen + "\n" + strings.Join(lines, "\n") + "\n" + attachedImagesClose
 }
 
+// isOriginalImageNotesOnly reports whether s contains only <attached_images> blocks
+// whose non-empty lines are all original[<n>]:<path> metadata entries (no user prose
+// and no bare image paths).
+func isOriginalImageNotesOnly(s string) bool {
+	if !strings.Contains(s, attachedImagesOpen) || !strings.Contains(s, "original[") {
+		return false
+	}
+	foundOriginal := false
+	rest := attachedImagesBlockRe.ReplaceAllStringFunc(s, func(block string) string {
+		inner := strings.TrimSuffix(strings.TrimPrefix(block, attachedImagesOpen), attachedImagesClose)
+		for line := range strings.SplitSeq(inner, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			if !IsOriginalImageLine(trimmed) {
+				return block
+			}
+			foundOriginal = true
+		}
+		return ""
+	})
+	return foundOriginal && strings.TrimSpace(rest) == ""
+}
+
 // applyAttachedImageOriginals populates Image.OriginalPath on user-authored KindImage items
 // (skipping tool-result images) using the indexed original[<n>]:<path> lines collected from the
 // same transcript message. imageIndexByItem maps an item's index in items to its original 0-based

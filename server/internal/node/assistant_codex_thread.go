@@ -324,7 +324,7 @@ func (n *Node) deliverCodex(ctx context.Context, c *nodeassistant.CodexConn, liv
 	if err != nil {
 		return err
 	}
-	wireText := n.attachOriginalImageNotes(text, images)
+	wireText := n.attachSavedOriginalImageNotes(text, paths, images, !c.Process().StartedWith().Guest && !c.Process().StartedWith().Visitor)
 	inputRaw := nodeassistant.W123BuildCodexInput(live, wireText, skills, paths)
 	var input []map[string]any
 	if err := json.Unmarshal(inputRaw, &input); err != nil {

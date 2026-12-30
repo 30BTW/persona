@@ -394,8 +394,8 @@ func (n *Node) assistantSendCursorACP(ctx context.Context, h *runtimeConn, id, c
 		live = strings.TrimSpace(live + "\n" + selectedSkillInstructions(selected))
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeSendCallTimeout(h))
-	wireText := n.attachOriginalImageNotes(text, images)
-	res, err := h.sender().Send(cctx, agentexec.SessionBinding(id), cursor.AssistantSend(ctx, id, wireText, live, images, callerModeExplicit, mode, resolvedModel, eff))
+	wireText, deliveryImages := n.ensureOriginalImageNotes(text, true, images)
+	res, err := h.sender().Send(cctx, agentexec.SessionBinding(id), cursor.AssistantSend(ctx, id, wireText, live, deliveryImages, callerModeExplicit, mode, resolvedModel, eff))
 	cancel()
 	if err != nil {
 		return "", cursor.AssistantError(ctx, err)

@@ -1,10 +1,13 @@
 package workspace
 
 import (
+	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -155,5 +158,126 @@ func TestKeepImagePathsPreservesOriginalMetadataLines(t *testing.T) {
 	}
 	if strings.Contains(kept, "path:original[0]:") {
 		t.Fatalf("KeepImagePaths must not prefix original metadata line with path::\n%s", kept)
+	}
+}
+
+func TestEnsureOriginalImagePathsPersistsMissingAndReusesValid(t *testing.T) {
+	home := t.TempDir()
+	nodeDir := filepath.Join(home, ".persona")
+	uploadsDay := filepath.Join(nodeDir, "uploads", "2026-12-30")
+	outsideDir := filepath.Join(home, "outside")
+	for _, d := range []string{uploadsDay, outsideDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	existingOrig := filepath.Join(uploadsDay, "existing-full.png")
+	outsideFile := filepath.Join(outsideDir, "secret.png")
+	for _, f := range []string{existingOrig, outsideFile} {
+		if err := os.WriteFile(f, []byte("existing"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	v := NewOriginalImageValidator(nodeDir, home, func(p, _ string) string { return p }, filepath.EvalSymlinks)
+	pngBytes := []byte("small-png-bytes")
+	jpgBytes := []byte("small-jpg-bytes")
+	now := time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC)
+	seq := 0
+	newID := func() string {
+		seq++
+		return fmt.Sprintf("abcd%04d-rest", seq)
+	}
+
+	images := []proto.Image{
+		// 0: small image with no OriginalPath -> saved to uploads/2026-12-30/
+		{Mime: "image/png", Data: base64.StdEncoding.EncodeToString(pngBytes)},
+		// 1: valid controlled OriginalPath -> reused without writing a second file
+		{Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(jpgBytes), OriginalPath: existingOrig},
+		// 2: out-of-bounds OriginalPath + valid base64 -> untrusted path rejected, inline image saved to uploads/
+		{Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(jpgBytes), OriginalPath: outsideFile},
+		// 3: invalid base64 + no OriginalPath -> safely skipped without erroring
+		{Mime: "image/png", Data: "%%%not-base64%%%"},
+	}
+
+	got := v.EnsureOriginalImagePaths(now, newID, images)
+	if len(got) != 3 {
+		t.Fatalf("EnsureOriginalImagePaths = %#v, want 3 entries", got)
+	}
+	if seq != 2 {
+		t.Fatalf("newID called %d times, want 2 (reused valid OriginalPath must not write a duplicate file)", seq)
+	}
+	if got[1] != filepath.Clean(existingOrig) {
+		t.Fatalf("got[1] = %q, want %q", got[1], filepath.Clean(existingOrig))
+	}
+	if !strings.HasPrefix(got[0], uploadsDay+string(filepath.Separator)) || !strings.HasSuffix(got[0], ".png") {
+		t.Fatalf("got[0] = %q, want file under %q with .png ext", got[0], uploadsDay)
+	}
+	if b, err := os.ReadFile(got[0]); err != nil || string(b) != string(pngBytes) {
+		t.Fatalf("saved got[0] = (%q, %v), want %q", string(b), err, string(pngBytes))
+	}
+	if st, err := os.Stat(got[0]); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("got[0] mode = (%v, %v), want 0600", st, err)
+	}
+	if !strings.HasPrefix(got[2], uploadsDay+string(filepath.Separator)) || !strings.HasSuffix(got[2], ".jpg") {
+		t.Fatalf("got[2] = %q, want file under %q with .jpg ext", got[2], uploadsDay)
+	}
+	if got[2] == outsideFile {
+		t.Fatalf("got[2] leaked untrusted outside path %q", outsideFile)
+	}
+	if _, exists := got[3]; exists {
+		t.Fatalf("invalid base64 image should be omitted, got %q", got[3])
+	}
+
+	// Idempotent: re-running with the ensured paths populated writes zero new files.
+	images[0].OriginalPath = got[0]
+	images[2].OriginalPath = got[2]
+	gotAgain := v.EnsureOriginalImagePaths(now, newID, images[:3])
+	if seq != 2 {
+		t.Fatalf("re-run wrote duplicate files: newID called %d times, want 2", seq)
+	}
+	if gotAgain[0] != got[0] || gotAgain[1] != got[1] || gotAgain[2] != got[2] {
+		t.Fatalf("re-run paths = %#v, want %#v", gotAgain, got)
+	}
+}
+
+func TestAttachSavedOriginalImageNotesReusesSavedPathsWithoutDuplicating(t *testing.T) {
+	home := t.TempDir()
+	nodeDir := filepath.Join(home, ".persona")
+	uploadsDay := filepath.Join(nodeDir, "uploads", "2026-12-30")
+	outsideDir := filepath.Join(home, "outside")
+	for _, d := range []string{uploadsDay, outsideDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved0 := filepath.Join(uploadsDay, "saved0.png")
+	saved1 := filepath.Join(uploadsDay, "saved1.jpg")
+	orig1 := filepath.Join(uploadsDay, "orig1.png")
+	outside := filepath.Join(outsideDir, "secret.png")
+	for _, f := range []string{saved0, saved1, orig1, outside} {
+		if err := os.WriteFile(f, []byte("img"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	v := NewOriginalImageValidator(nodeDir, home, func(p, _ string) string { return p }, filepath.EvalSymlinks)
+	images := []proto.Image{
+		{Mime: "image/png", Data: "AA"},
+		{Mime: "image/jpeg", Data: "BB", OriginalPath: orig1},
+		{Mime: "image/png", Data: "CC", OriginalPath: outside},
+	}
+	savedPaths := []string{saved0, saved1, outside}
+
+	got := v.AttachSavedOriginalImageNotes("", savedPaths, images, true)
+	want := "<attached_images>\noriginal[0]:" + filepath.Clean(saved0) + "\noriginal[1]:" + filepath.Clean(orig1) + "\n</attached_images>"
+	if got != want {
+		t.Fatalf("AttachSavedOriginalImageNotes(allowFallback=true) =\n%q\nwant:\n%q", got, want)
+	}
+
+	gotRestricted := v.AttachSavedOriginalImageNotes("", savedPaths, images, false)
+	wantRestricted := "<attached_images>\noriginal[1]:" + filepath.Clean(orig1) + "\n</attached_images>"
+	if gotRestricted != wantRestricted {
+		t.Fatalf("AttachSavedOriginalImageNotes(allowFallback=false) =\n%q\nwant:\n%q", gotRestricted, wantRestricted)
 	}
 }

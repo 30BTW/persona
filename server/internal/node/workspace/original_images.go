@@ -26,28 +26,36 @@ func SaveMessageImages(nodeDir string, now time.Time, newID func() string, image
 	}
 	var paths []string
 	for _, img := range images {
-		data, err := base64.StdEncoding.DecodeString(img.Data)
+		p, err := saveOneMessageImage(dir, newID, img)
 		if err != nil {
-			return nil, fmt.Errorf("bad image data: %w", err)
-		}
-		ext := ".jpg"
-		switch img.Mime {
-		case "image/png":
-			ext = ".png"
-		case "image/heic":
-			ext = ".heic"
-		case "image/gif":
-			ext = ".gif"
-		case "image/webp":
-			ext = ".webp"
-		}
-		p := filepath.Join(dir, newID()[:8]+ext)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
 			return nil, err
 		}
 		paths = append(paths, p)
 	}
 	return paths, nil
+}
+
+func saveOneMessageImage(dir string, newID func() string, img proto.Image) (string, error) {
+	data, err := base64.StdEncoding.DecodeString(img.Data)
+	if err != nil {
+		return "", fmt.Errorf("bad image data: %w", err)
+	}
+	ext := ".jpg"
+	switch img.Mime {
+	case "image/png":
+		ext = ".png"
+	case "image/heic":
+		ext = ".heic"
+	case "image/gif":
+		ext = ".gif"
+	case "image/webp":
+		ext = ".webp"
+	}
+	p := filepath.Join(dir, newID()[:8]+ext)
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		return "", err
+	}
+	return p, nil
 }
 
 // OriginalImageValidator resolves and validates caller-supplied Image.OriginalPath values
@@ -196,10 +204,114 @@ func attachmentPathWithinDir(target, dir string) bool {
 	return d != "" && strings.HasPrefix(target, d+"/")
 }
 
+// EnsureOriginalImagePaths resolves a controlled local path for every image in images.
+// Each image with a validated caller-supplied Image.OriginalPath reuses that path without
+// writing a duplicate file. Images whose OriginalPath is empty or fails validation are
+// saved from their inline base64 payload into <nodeDir>/uploads/YYYY-MM-DD/ (mode 0600);
+// images with empty or invalid base64 (or when nodeDir is empty) are skipped rather than
+// failing message delivery.
+func (v OriginalImageValidator) EnsureOriginalImagePaths(now time.Time, newID func() string, images []proto.Image) map[int]string {
+	if len(images) == 0 {
+		return nil
+	}
+	var out map[int]string
+	var dir string
+	var dirErr error
+	for i, img := range images {
+		if p, ok := v.ValidateOriginalImagePath(img.OriginalPath); ok {
+			if out == nil {
+				out = map[int]string{}
+			}
+			out[i] = p
+			continue
+		}
+		if v.nodeDir == "" || newID == nil || strings.TrimSpace(img.Data) == "" {
+			continue
+		}
+		if dir == "" && dirErr == nil {
+			candidate := filepath.Join(v.nodeDir, "uploads", now.Format("2006-01-02"))
+			if err := os.MkdirAll(candidate, 0o700); err != nil {
+				dirErr = err
+				continue
+			}
+			dir = candidate
+		}
+		if dirErr != nil {
+			continue
+		}
+		p, err := saveOneMessageImage(dir, newID, img)
+		if err != nil {
+			continue
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[i] = filepath.Clean(p)
+	}
+	return out
+}
+
 // AttachOriginalImageNotes appends validated original[<n>]:<path> metadata lines to text's
 // <attached_images> block when images carry preserved full-resolution originals.
 func (v OriginalImageValidator) AttachOriginalImageNotes(text string, images []proto.Image) string {
 	originals := v.ValidatedOriginalPaths(images)
+	if len(originals) == 0 {
+		return text
+	}
+	return transcript.AppendAttachedImageOriginals(text, originals)
+}
+
+// AttachEnsuredOriginalImageNotes ensures every image with valid inline base64 has a
+// controlled local file path when persist is true (reusing validated OriginalPath values
+// without rewriting, and persisting missing ones under <nodeDir>/uploads/YYYY-MM-DD/),
+// then appends the resulting original[<n>]:<path> metadata lines to text's
+// <attached_images> block and returns a copy of images with OriginalPath populated.
+// When persist is false (for example guest/visitor sessions), only caller-supplied
+// validated OriginalPath entries are attached and images is returned unchanged.
+func (v OriginalImageValidator) AttachEnsuredOriginalImageNotes(text string, persist bool, now time.Time, newID func() string, images []proto.Image) (string, []proto.Image) {
+	if len(images) == 0 {
+		return text, images
+	}
+	if !persist {
+		return v.AttachOriginalImageNotes(text, images), images
+	}
+	originals := v.EnsureOriginalImagePaths(now, newID, images)
+	if len(originals) == 0 {
+		return text, images
+	}
+	updated := make([]proto.Image, len(images))
+	copy(updated, images)
+	for i, p := range originals {
+		updated[i].OriginalPath = p
+	}
+	return transcript.AppendAttachedImageOriginals(text, originals), updated
+}
+
+// AttachSavedOriginalImageNotes appends original[<n>]:<path> metadata lines using each
+// image's validated caller-supplied OriginalPath when present, falling back to the
+// already-saved local path in savedPaths[i] when allowFallback is true so the caller
+// never writes a second copy.
+func (v OriginalImageValidator) AttachSavedOriginalImageNotes(text string, savedPaths []string, images []proto.Image, allowFallback bool) string {
+	if len(images) == 0 {
+		return text
+	}
+	originals := v.ValidatedOriginalPaths(images)
+	if allowFallback {
+		for i := range images {
+			if _, ok := originals[i]; ok {
+				continue
+			}
+			if i >= len(savedPaths) {
+				continue
+			}
+			if p, ok := v.ValidateOriginalImagePath(savedPaths[i]); ok {
+				if originals == nil {
+					originals = map[int]string{}
+				}
+				originals[i] = p
+			}
+		}
+	}
 	if len(originals) == 0 {
 		return text
 	}

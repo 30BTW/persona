@@ -571,25 +571,24 @@ func (n *Node) saveImages(images []proto.Image) ([]string, error) {
 	return workspace.SaveMessageImages(n.dir, time.Now(), newUUID, images)
 }
 
-// imagePathLine starts the line that repeats a photo's path in an <attached_images> block as text (keepImagePaths).
-// No space after the colon: older Claude Code (2.1.296) cuts a pasted line at every space before "/" and attaches each
-// piece that is an image path, so "path: <path>" attached the picture a second time (#4361). Messages sent before
-// still have "path: <path>"; the apps read both.
+// attachOriginalImageNotes and keepImagePaths delegate to workspace.OriginalImageValidator;
+// no space after ":" so older Claude Code never splits pasted lines into duplicate attachments (#4361).
 const imagePathLine = "path:"
 
-// keepImagePaths gives each path in the <attached_images> block that ends text (the node's own, or one a client wrote
-// after uploading the photos itself, as Android's composer does) a second line, "path:<path>". Claude Code's paste
-// turns a line that is only a path to a readable image into an `[Image #n]` and drops it. The path: line stays text on
-// Claude Code 2.1.316 and later, so the agent keeps the path; older versions drop it without attaching anything (they
-// tell the model the picture's source path themselves). The apps take only lines starting with "/" or "~" as photos. A
-// block with any other line (prose that ends in the tag, or path: lines already added) is left as it is. With words
-// before it, the block makes Claude fold the paste into a `[Pasted text #n]` placeholder (longPaste).
 func (n *Node) originalImages() workspace.OriginalImageValidator {
 	return workspace.NewOriginalImageValidator(n.dir, n.home, n.resolvePath, n.realPath)
 }
 
 func (n *Node) attachOriginalImageNotes(text string, images []proto.Image) string {
 	return n.originalImages().AttachOriginalImageNotes(text, images)
+}
+
+func (n *Node) ensureOriginalImageNotes(text string, persist bool, images []proto.Image) (string, []proto.Image) {
+	return n.originalImages().AttachEnsuredOriginalImageNotes(text, persist, time.Now(), newUUID, images)
+}
+
+func (n *Node) attachSavedOriginalImageNotes(text string, savedPaths []string, images []proto.Image, allowFallback bool) string {
+	return n.originalImages().AttachSavedOriginalImageNotes(text, savedPaths, images, allowFallback)
 }
 
 func (n *Node) attachSavedImages(text string, paths []string, images []proto.Image) string {
