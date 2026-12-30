@@ -18,8 +18,6 @@ import (
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/larkhost"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -652,7 +650,7 @@ type decisionSeed struct {
 
 func newLarkGrantEnv(t *testing.T, seed decisionSeed) (*larkGrantEnv, string, string) {
 	t.Helper()
-	if !larkhost.InBuild(moduleswitch.Set{}) {
+	if !realLarkInBuild() {
 		t.Skip("the lark module is not in this build")
 	}
 	ctx := t.Context()

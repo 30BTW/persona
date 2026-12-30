@@ -16,8 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/larkhost"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,7 +24,7 @@ import (
 // sees every feishu.status_get.
 func raiseDecisions(t *testing.T, fence *controllableFence, n int, post func(card string) (json.RawMessage, error), status func()) []proto.Interaction {
 	t.Helper()
-	if !larkhost.InBuild(moduleswitch.Set{}) {
+	if !realLarkInBuild() {
 		t.Skip("the lark module is not in this build")
 	}
 	t.Cleanup(assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond))

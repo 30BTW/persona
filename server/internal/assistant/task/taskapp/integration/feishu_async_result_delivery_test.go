@@ -18,8 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
-	"github.com/nwverse/persona/server/internal/larkhost"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -330,7 +328,7 @@ func seedFeishuAsyncTask(
 
 func newFeishuAsyncService(t *testing.T, store *feishuAsyncStore, hub *feishuAsyncHub) *assistant.Service {
 	t.Helper()
-	if !larkhost.InBuild(moduleswitch.Set{}) {
+	if !realLarkInBuild() {
 		t.Skip("the lark module is not in this build")
 	}
 	ctx := t.Context()
@@ -917,7 +915,7 @@ func TestFeishuOriginSafetyBoundaries(t *testing.T) {
 				Channel: channel.Feishu, ChannelMessageID: "om_retry_orig",
 			},
 		}, "", now)
-		if !larkhost.InBuild(moduleswitch.Set{}) {
+		if !realLarkInBuild() {
 			t.Skip("the lark module is not in this build")
 		}
 		if err := store.PutSetting(t.Context(), "assistant", map[string]any{

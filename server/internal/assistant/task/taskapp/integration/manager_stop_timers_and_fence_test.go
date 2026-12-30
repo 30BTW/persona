@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,14 +18,50 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
+	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/larkhost"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+var (
+	coreLarkSpyMu         sync.Mutex
+	coreLarkLayerSpy      func(larkhost.Host) larkhost.Layer
+	coreLarkBeforeAskPost func(proto.Interaction)
+)
+
+func setCoreLarkBeforeAskPost(hook func(proto.Interaction)) {
+	coreLarkSpyMu.Lock()
+	coreLarkBeforeAskPost = hook
+	coreLarkSpyMu.Unlock()
+}
+
+func invokeCoreLarkBeforeAskPost(ix proto.Interaction) {
+	coreLarkSpyMu.Lock()
+	hook := coreLarkBeforeAskPost
+	coreLarkBeforeAskPost = nil
+	coreLarkSpyMu.Unlock()
+	if hook != nil {
+		hook(ix)
+	}
+}
+
+// realLarkInBuild reports whether the production Lark module was compiled into this test binary. The trimmed-build
+// test stub may provide the same port, so this reads the composition root's module list instead of larkhost.InBuild.
+func realLarkInBuild() bool {
+	return slices.ContainsFunc(kernel.Builtin(), func(module modapi.Module) bool {
+		return module.Info().ID == larkhost.ModuleID
+	})
+}
+
+// activateCoreLarkLayer is replaced by the trimmed-build test layer. Full builds keep the production module.
+var activateCoreLarkLayer = func(*testing.T) {}
 
 func registerAskCard(t *testing.T, s *assistant.Service, hub *stopGateHub, ix proto.Interaction) func() {
 	t.Helper()
@@ -66,6 +103,7 @@ func feishuReadyStatusJSON() json.RawMessage {
 func TestManagerStopDisarmsReportTimersAndCancelsPostReportAsks(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
 	t.Cleanup(restore)
+	activateCoreLarkLayer(t)
 
 	t.Run("disarms_pending_timer_and_blocks_requeue", func(t *testing.T) {
 		database := openIsolatedManagerDB(t)
@@ -369,6 +407,7 @@ func (s *holdingSettingStore) Setting(ctx context.Context, key string, out any) 
 func TestManagerStopCancelsAcceptanceRetryAndReminder(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
 	t.Cleanup(restore)
+	activateCoreLarkLayer(t)
 
 	runCase := func(t *testing.T, reminder bool) {
 		database := openIsolatedManagerDB(t)
@@ -882,6 +921,7 @@ func TestWriterLeaseFenceCancelsTaskSupervisionModelNodeAndCardCalls(t *testing.
 	})
 
 	t.Run("report_card_cancelled_by_lapse_and_delivered_after_renewal", func(t *testing.T) {
+		activateCoreLarkLayer(t)
 		database := openIsolatedManagerDB(t)
 		if err := database.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": "main0001", "done_delay_ms": 1}); err != nil {
 			t.Fatal(err)
@@ -1395,6 +1435,7 @@ func TestAgentWaitSweepDoesNotRaceShutdownDrain(t *testing.T) {
 func TestAdv36768R2LapseDuringInflightAskPostDoesNotDoubleTheCard(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
 	t.Cleanup(restore)
+	activateCoreLarkLayer(t)
 
 	t.Run("inflight_ask_not_doubled", func(t *testing.T) {
 		database := openIsolatedManagerDB(t)
@@ -1782,6 +1823,7 @@ func TestWriterLeaseLapseDuringDoneJudgmentDefersWithoutCountingFailure(t *testi
 func TestAdv36768R3SlowChatDoesNotDropUntriedDecision(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
 	t.Cleanup(restore)
+	activateCoreLarkLayer(t)
 
 	database := openIsolatedManagerDB(t)
 	if err := database.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": "main0001", "done_delay_ms": 1}); err != nil {
@@ -1933,6 +1975,7 @@ func TestAdv36768R3SlowChatDoesNotDropUntriedDecision(t *testing.T) {
 func TestAdv36768R4LapseBetweenHeldCheckAndSendDefersDecision(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
 	t.Cleanup(restore)
+	activateCoreLarkLayer(t)
 
 	database := openIsolatedManagerDB(t)
 	if err := database.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": "main0001", "done_delay_ms": 1}); err != nil {
@@ -1959,17 +2002,25 @@ func TestAdv36768R4LapseBetweenHeldCheckAndSendDefersDecision(t *testing.T) {
 	windowEntered := make(chan struct{})
 	var windowOnce sync.Once
 
-	fence.setLapseAfterNext(func() bool {
-		if !reportPosted.Load() {
-			return false
-		}
-		if !strings.Contains(string(debug.Stack()), "postReportAsks") {
-			return false
-		}
-		lapsedInWindow.Store(true)
-		windowOnce.Do(func() { close(windowEntered) })
-		return true
-	})
+	if realLarkInBuild() {
+		fence.setLapseAfterNext(func() bool {
+			if !reportPosted.Load() {
+				return false
+			}
+			if !strings.Contains(string(debug.Stack()), "postReportAsks") {
+				return false
+			}
+			lapsedInWindow.Store(true)
+			windowOnce.Do(func() { close(windowEntered) })
+			return true
+		})
+	} else {
+		setCoreLarkBeforeAskPost(func(proto.Interaction) {
+			lapsedInWindow.Store(true)
+			windowOnce.Do(func() { close(windowEntered) })
+			fence.lapse()
+		})
+	}
 
 	hub.hookMu.Lock()
 	hub.onAppCall = func(ctx context.Context, p assistant.AppCall) (bool, json.RawMessage, error) {

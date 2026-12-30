@@ -12,8 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
-	"github.com/nwverse/persona/server/internal/larkhost"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -124,7 +122,7 @@ func (e *passActiveEnv) pressCard(value map[string]any, cardID string) (*botcard
 
 func setupPassActiveWorkEnv(t *testing.T) (*passActiveEnv, string, string) {
 	t.Helper()
-	if !larkhost.InBuild(moduleswitch.Set{}) {
+	if !realLarkInBuild() {
 		t.Skip("the lark module is not in this build")
 	}
 	ctx := t.Context()
