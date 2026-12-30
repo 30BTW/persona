@@ -169,7 +169,7 @@ func TestLarkCLIMissingCommandHasNoCard(t *testing.T) {
 				cfg := olCfg()
 				cfg.CLI = &proto.LarkCLI{Bin: bin}
 				n, fh := readCardBypassNode(t, cfg)
-				n.persistModes(testThread, mode, "")
+				n.writeModes(testThread, "", mode, "", false, false)
 				want := "allow"
 				if tc.cards > 0 {
 					want = "deny" // the fake owner says no

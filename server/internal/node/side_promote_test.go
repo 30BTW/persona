@@ -2,12 +2,16 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/osproc"
 )
 
 func TestSidePromotionPreservesConversation(t *testing.T) {
@@ -95,5 +99,67 @@ func TestAsidePromotionRefusesBusyAndWrongKind(t *testing.T) {
 	st, _ = n.state.get(id)
 	if st.Origin != "user" || st.SideOf != "" || st.IsMain {
 		t.Fatalf("ordinary chat state: %+v", st)
+	}
+}
+
+// TestPromoteSideCommitOrder: an assistant side is stopped before its promotion row is written, the write and list
+// notification happen once, and a repeated promotion writes nothing.
+func TestPromoteSideCommitOrder(t *testing.T) {
+	n, _, parent := forkFixture(t)
+
+	id, err := n.fork(t.Context(), parent, "")
+	mustNoErr(t, err)
+	n.markSide(id, parent)
+	n.state.update(id, func(st *sessionState) bool {
+		st.Origin, st.OriginKnown, st.RuntimeAssistant = originAside, true, true
+		return true
+	})
+	cmd := exec.Command("sleep", "60") // it exits on the signal, and its exit is handled once the promotion waits for that
+	cmd.SysProcAttr = osproc.GroupAttr()
+	mustNoErr(t, cmd.Start())
+	p := testProc(agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude", Cmd: cmd})
+	exitWatched(p)
+	n.processes.Register(id, "", p)
+
+	writes, exitedBeforeWrite := 0, false
+	var exited atomic.Bool
+	var notifications atomic.Int64
+	n.state.persist = func(string, sessionState) {
+		writes++
+		exitedBeforeWrite = exited.Load()
+	}
+	n.peer = cursorACPTestPeerPair(t, func(context.Context, string, json.RawMessage) (any, error) { return nil, nil },
+		func(method string, _ json.RawMessage) {
+			if method == "sessions.changed" || method == "sessions.patch" || method == "sessions.list" {
+				notifications.Add(1)
+			}
+		})
+
+	promoted := make(chan error, 1)
+	go func() { _, err := n.promoteSide(t.Context(), id, true); promoted <- err }()
+	_ = cmd.Wait()
+	waitFor(t, "the promotion to wait for the exit, or to be over", func() bool {
+		return len(promoted) == 1 || goroutineAt("select", "assistant.awaitExits(")
+	})
+	exited.Store(true)
+	exits(p)
+	mustNoErr(t, <-promoted)
+	if writes != 1 {
+		t.Fatalf("promotion writes = %d, want 1", writes)
+	}
+	if !exitedBeforeWrite {
+		t.Fatal("promotion row was written before the assistant process exited")
+	}
+	waitFor(t, "one list notification", func() bool { return notifications.Load() == 1 })
+	st, _ := n.state.get(id)
+	if st.SideOf != "" || !st.SidePromoted || st.Origin != "user" {
+		t.Fatalf("promoted row wrong: %+v", st)
+	}
+
+	writes = 0
+	_, err = n.promoteSide(t.Context(), id, true)
+	mustNoErr(t, err)
+	if writes != 0 {
+		t.Fatalf("retry wrote %d times", writes)
 	}
 }

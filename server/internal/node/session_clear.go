@@ -383,11 +383,7 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 			n.markPersonaTab(ctx, launch, ref, fresh.SessionID)
 		}
 	} else {
-		n.state.update(p.id, func(st *sessionState) bool {
-			st.AutomaticCompacts, st.Compaction, st.IdleCompaction = nil, nil, nil
-			st.AgyIdleUncompactable, st.AgyIdleCompacted = nil, nil
-			return true
-		})
+		n.state.clearContext(p.id)
 		n.mu.Lock()
 		delete(n.modes, p.id)
 		n.mu.Unlock()

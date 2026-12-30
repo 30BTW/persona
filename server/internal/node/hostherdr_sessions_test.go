@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"io"
 	"log"
 	"os"
@@ -21,6 +20,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc/osproctest"
@@ -233,7 +234,7 @@ func TestHerdrHostRoutesEachCallToItsSession(t *testing.T) {
 		must("rename space", h.RenameSpace(ctx, q("w4"), sessionLabel(session, "renamed")))
 		must("close", h.Close(ctx, pane, q("w4"), q("w4:t1")))
 		must("close tab", h.CloseSlot(ctx, q("w4:t1")))
-		must("resume", h.PaneReportResume(ctx, pane, resumeSource, "claude", sidA, []string{"claude", "--resume", sidA}))
+		must("resume", h.PaneReportResume(ctx, pane, termherdr.ResumeSource, "claude", sidA, []string{"claude", "--resume", sidA}))
 		must("focus", h.FocusPane(ctx, pane))
 		must("metadata", h.ReportMetadata(ctx, pane, "persona", map[string]*string{}))
 		_, err = h.PaneForeground(ctx, pane)

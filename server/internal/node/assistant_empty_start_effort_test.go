@@ -22,7 +22,7 @@ func TestAssistantSessionsPublishesEffortBeforeTranscriptExists(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(n.home, ".claude"))
 
 	cwd := t.TempDir()
-	n.persistModesIn(id, cwd, proto.ModeBypass, "xhigh")
+	n.writeModes(id, cwd, proto.ModeBypass, "xhigh", false, false)
 	n.persistAssistantSendMetadata(id, "gw", cwd, modelExecution{
 		Model:       "claude-opus-5-5[1m]",
 		Effort:      "xhigh",

@@ -1,7 +1,6 @@
 package node
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -74,23 +73,16 @@ func testGatewayStoppedProvenance(t *testing.T) {
 			if err := n.supervisorResumeAllowed(sidA, "", ""); err != nil {
 				t.Fatalf("restored terminal must be eligible before owner-stop checks: %v", err)
 			}
-			// Explicit stops always win, even while the same gateway error remains in history.
-			for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit} {
+			// A later stop always wins, even while the same gateway error remains in history. A later unknown one stays unknown,
+			// and the old error does not authorize a second start while the last one is uncertain.
+			n.uncertainResumes.BeginResume(sidA, time.Now())
+			for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit, proto.StopUnknown} {
 				n.state.stopped(sidA, cause)
 				row.Capabilities = nil
 				n.markStoppedIn(&row, nil)
 				if n.stopCause(sidA) != cause || n.supervisorResumeAllowed(sidA, "", "") == nil {
 					t.Fatalf("gateway error overrode %s", cause)
 				}
-			}
-			// Consuming a previous resume cannot grant a second start from the old failure: the cause stays unknown, and
-			// the uncertain start holds the assistant's next resume off (resumeSettle).
-			n.uncertainResumes.begin(sidA, time.Now())(errors.New("no answer"))
-			n.state.stopped(sidA, proto.StopUnknown)
-			row.Capabilities = nil
-			n.markStoppedIn(&row, nil)
-			if n.stopCause(sidA) != proto.StopUnknown || n.supervisorResumeAllowed(sidA, "", "") == nil {
-				t.Fatal("old error reauthorized an uncertain start")
 			}
 			// A reply quoting the error is never recovery provenance.
 			if kind, _ := transcript.GatewayErrorKind("I saw: "+tc.text, at); kind != "" {

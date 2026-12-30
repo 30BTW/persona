@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
@@ -125,7 +126,7 @@ Write-Output 'PROJECT_CREATE_MODIFY_DELETE_RENAME_MKDIR_DENIED'
 	args = append(args, codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...)
 	// sandbox resolves the same profile explicitly rather than a model turn.
 	args = args[:len(args)-2] // --ask-for-approval belongs to the TUI, not sandbox.
-	args = append(args, "-c", `windows.sandbox="elevated"`, "-P", codexReadOnlyNetworkProfile,
+	args = append(args, "-c", `windows.sandbox="elevated"`, "-P", codex.ReadOnlyNetworkProfile,
 		"-C", project, filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
 		"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
 	run := func() {

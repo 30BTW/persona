@@ -224,32 +224,6 @@ func TestManagedCodexAssistantProxyEnv(t *testing.T) {
 	}
 }
 
-// One rule for a line, the hub's (checkEnv) and the apps' too: "export" and any space after it, a byte-order mark,
-// quotes, and a comment after an unquoted value.
-func TestLauncherEnvLines(t *testing.T) {
-	for line, want := range map[string][3]string{
-		"export\tFOO=1":            {"FOO", "1", "ok"},
-		"\uFEFFFOO=1":              {"FOO", "1", "ok"},
-		"HTTP_PROXY= # off":        {"HTTP_PROXY", "", "ok"},
-		`A="x # y" # z`:            {"A", "x # y", "ok"},
-		"A='it''s'":                {"A", "it", "ok"},
-		"B=p#q":                    {"B", "p#q", "ok"},
-		"  # a note":               {"", "", "ok"},
-		"export =1":                {"", "", "bad"},
-		"1A=x":                     {"", "", "bad"},
-		"no assignment":            {"", "", "bad"},
-		"export FOO_BAR=a b":       {"FOO_BAR", "a b", "ok"},
-		"exportFOO=1":              {"exportFOO", "1", "ok"},
-		"FOO = spaced  ":           {"FOO", "spaced", "ok"},
-		"PATH_LIKE=$HOME/bin:/usr": {"PATH_LIKE", "$HOME/bin:/usr", "ok"},
-	} {
-		k, v, ok := envLine(line)
-		if got := [3]string{k, v, map[bool]string{true: "ok", false: "bad"}[ok]}; got != want {
-			t.Errorf("%q: %q, want %q", line, got, want)
-		}
-	}
-}
-
 // A provider's proxy goes in both spellings: Node's fetch reads the lower-case one first, so a lower-case proxy in the
 // user's settings would otherwise win. So does its bypass list: Claude Code's own check reads both, but the runtime
 // under it takes no_proxy || NO_PROXY, so the shell's lower-case list would still win (#6238). With a proxy of its

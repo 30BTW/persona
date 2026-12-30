@@ -7,25 +7,6 @@ import (
 )
 
 func TestPlanThenStateHelpers(t *testing.T) {
-	t.Run("preserve_on_plan_and_clear_on_nonplan", func(t *testing.T) {
-		got, changed := PreserveOrClearPlanThen(proto.ModeBypass, "", "", proto.ModePlan, false)
-		if !changed || got != proto.ModeBypass {
-			t.Fatalf("PreserveOrClearPlanThen(bypass->plan) = (%q, %v), want (%q, true)", got, changed, proto.ModeBypass)
-		}
-		got, changed = PreserveOrClearPlanThen("", "", "acceptEdits", proto.ModePlan, false)
-		if !changed || got != "acceptEdits" {
-			t.Fatalf("PreserveOrClearPlanThen(fallback acceptEdits->plan) = (%q, %v)", got, changed)
-		}
-		got, changed = PreserveOrClearPlanThen(proto.ModePlan, proto.ModeBypass, "", "acceptEdits", false)
-		if !changed || got != "" {
-			t.Fatalf("PreserveOrClearPlanThen(plan->acceptEdits) = (%q, %v), want empty clear", got, changed)
-		}
-		got, changed = PreserveOrClearPlanThen("", proto.ModeBypass, proto.ModePlan, "acceptEdits", false)
-		if !changed || got != "" {
-			t.Fatalf("PreserveOrClearPlanThen(fallback plan->acceptEdits) = (%q, %v), want empty clear", got, changed)
-		}
-	})
-
 	t.Run("readonly_and_invalid_values", func(t *testing.T) {
 		if got := ExitPlanThen(true, proto.ModeBypass, proto.ModeBypass); got != "" {
 			t.Fatalf("ExitPlanThen(readonly) = %q, want empty", got)
@@ -39,9 +20,6 @@ func TestPlanThenStateHelpers(t *testing.T) {
 		if got := ResolvedPlanAfterMode("stale_unknown", "acceptEdits", proto.ModeDefault, false); got != "acceptEdits" {
 			t.Fatalf("ResolvedPlanAfterMode(stale PlanThen) = %q, want acceptEdits", got)
 		}
-		if got, changed := PreserveOrClearPlanThen(proto.ModeBypass, "", "", proto.ModePlan, true); changed || got != "" {
-			t.Fatalf("PreserveOrClearPlanThen(readonly) = (%q, %v)", got, changed)
-		}
 		if got := ResolvedPlanAfterMode("", "unknown_mode", "also_invalid", false); got != proto.ModeDefault {
 			t.Fatalf("ResolvedPlanAfterMode(invalid) = %q, want %q", got, proto.ModeDefault)
 		}
@@ -53,15 +31,7 @@ func TestPlanThenStateHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("enter_plan_state_and_decisions", func(t *testing.T) {
-		then, self, changed := EnterPlanState(proto.ModeBypass, "", "", false, false)
-		if !changed || !self || then != proto.ModeBypass {
-			t.Fatalf("EnterPlanState(bypass) = (%q, %v, %v), want (%q, true, true)", then, self, changed, proto.ModeBypass)
-		}
-		then, self, changed = EnterPlanState(proto.ModePlan, "", proto.ModePlan, false, false)
-		if changed || self || then != "" {
-			t.Fatalf("EnterPlanState(already plan) = (%q, %v, %v), want (\"\", false, false)", then, self, changed)
-		}
+	t.Run("decisions", func(t *testing.T) {
 		if got := PlanDenyMessage(proto.Resolution{ReceiptMessage: "custom"}); got != "custom" {
 			t.Fatalf("PlanDenyMessage(receipt) = %q", got)
 		}
@@ -96,4 +66,24 @@ func stringsContains(s, sub string) bool {
 		}
 	}
 	return len(sub) == 0
+}
+
+func TestPlanThenOfAndFlags(t *testing.T) {
+	for _, tc := range []struct{ mode, then, want, flags string }{
+		{"plan", proto.ModeBypass, proto.ModeBypass, " --allow-dangerously-skip-permissions"},
+		{"plan", "acceptEdits", "acceptEdits", ""},
+		{"plan", "", "", ""},
+		{"plan", "plan", "", ""},
+		{"plan", "workspace", "", ""},
+		{"plan", "made-up", "", ""},
+		{"default", proto.ModeBypass, "", ""}, // only a start in plan mode has a plan to follow
+		{"", proto.ModeBypass, "", ""},
+	} {
+		if got := PlanThenOf(tc.mode, tc.then, proto.PermissionModes); got != tc.want {
+			t.Errorf("PlanThenOf(%q, %q) = %q, want %q", tc.mode, tc.then, got, tc.want)
+		}
+		if got := PlanThenFlags(tc.mode, tc.then, proto.PermissionModes); got != tc.flags {
+			t.Errorf("PlanThenFlags(%q, %q) = %q, want %q", tc.mode, tc.then, got, tc.flags)
+		}
+	}
 }

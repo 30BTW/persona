@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 )
 
 // Exercise the production helper across native process boundaries: its help
@@ -25,7 +27,7 @@ func TestWindowsReadonlyStartFileProbesDaemonWithModelAndEffort(t *testing.T) {
 		{"readonly", ro, "--no-daemon", true, true},
 		{"model and high effort", codexExecutionArgs(append([]string{"codex"}, ro...), modelExecution{Model: "gpt-6", Effort: "high"})[1:], "--no-daemon", true, true},
 		{"unrelated provider override", with("-c", `model_provider="fixture"`), "--no-daemon", true, true},
-		{"compatible explicit permissions", with("-P", codexReadOnlyNetworkProfile), "--no-daemon", true, true},
+		{"compatible explicit permissions", with("-P", codex.ReadOnlyNetworkProfile), "--no-daemon", true, true},
 		{"workspace", []string{"--sandbox", "workspace-write"}, "--no-daemon", false, false},
 		{"sandbox conflict", with("--sandbox", "workspace-write"), "--no-daemon", false, false},
 		{"bypass conflict", with("--dangerously-bypass-approvals-and-sandbox"), "--no-daemon", false, false},

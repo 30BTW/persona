@@ -112,7 +112,7 @@ func TestAssistantBypassCommandGate(t *testing.T) {
 				n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 			}
 			n.mu.Unlock()
-			n.persistModes(sid, tc.mode, "")
+			n.writeModes(sid, "", tc.mode, "", false, false)
 			if tc.health {
 				n.gates().markSpace(sid)
 			}
@@ -716,7 +716,7 @@ func TestAssistantBypassRespectsConfiguredAllowRules(t *testing.T) {
 			n.setPolicy(cfg, time.Now().Add(time.Hour))
 			n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 			n.mu.Unlock()
-			n.persistModes(sid, proto.ModeBypass, "")
+			n.writeModes(sid, "", proto.ModeBypass, "", false, false)
 			if tc.health {
 				n.gates().markSpace(sid)
 			}

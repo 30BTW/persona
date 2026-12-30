@@ -65,13 +65,7 @@ func (n *Node) forkStarted(id string) {
 	delete(n.freshForks, id)
 	n.mu.Unlock()
 	if n.state != nil {
-		n.state.update(id, func(v *sessionState) bool {
-			if !v.FreshFork {
-				return false
-			}
-			v.FreshFork = false
-			return true
-		})
+		n.state.startFreshFork(id)
 	}
 }
 

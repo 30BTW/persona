@@ -602,7 +602,7 @@ func TestDesktopTitleIsTheFirstLineOfTheFirstMessage(t *testing.T) {
 		{long, strings.Repeat("长", desktop.TitleMax) + "…"},
 		{"   \n ", "report"},
 	} {
-		if got := desktopTitle(c.prompt, "/src/report"); got != c.want {
+		if got := desktop.PromptTitle(c.prompt, "/src/report"); got != c.want {
 			t.Errorf("%q: %q, want %q", c.prompt, got, c.want)
 		}
 	}

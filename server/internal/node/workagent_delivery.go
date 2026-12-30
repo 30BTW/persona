@@ -126,54 +126,7 @@ func (w *agySendWatch) isPrompt(line []byte) bool {
 		hasMedia := json.Unmarshal(step.Media(), &media) == nil && len(media) != 0
 		return strings.TrimSpace(w.sent) != "" && (hasMedia || len(agyAttachedImagePaths(step.Content())) != 0)
 	}
-	return agySendTextMatches(agyNativeInputText(step.Content(), w.sent), w.want)
-}
-
-func agySendTextMatches(text string, want []rune) bool {
-	if len(want) == 0 {
-		return false
-	}
-	clean := stripEchoDecorations(text)
-	got := []rune(strings.Join(strings.Fields(clean), ""))
-	k := min(len(want), promptWords)
-	wantPrefix := string(want[:k])
-	if len(got) >= k && string(got[:k]) == wantPrefix {
-		return true
-	}
-	// Antigravity CLI merges multiple queued follow-ups into one newline-joined USER_INPUT.
-	// Check subsequent line boundaries so every merged follow-up is acknowledged (#19548).
-	lines := strings.Split(clean, "\n")
-	if len(lines) <= 1 {
-		return false
-	}
-	for i := 1; i < len(lines); i++ {
-		if len(strings.Fields(lines[i])) == 0 {
-			continue
-		}
-		var acc []rune
-		for j := i; j < len(lines); j++ {
-			acc = append(acc, []rune(strings.Join(strings.Fields(lines[j]), ""))...)
-			if len(want) >= promptWords {
-				if len(acc) >= promptWords {
-					if string(acc[:promptWords]) == wantPrefix {
-						return true
-					}
-					break
-				}
-			} else {
-				if len(acc) == len(want) {
-					if string(acc) == wantPrefix {
-						return true
-					}
-					break
-				}
-				if len(acc) > len(want) {
-					break
-				}
-			}
-		}
-	}
-	return false
+	return agy.SendTextMatches(agyNativeInputText(step.Content(), w.sent), w.want, promptWords, stripEchoDecorations)
 }
 
 func agyNativeInputText(text, sent string) string {

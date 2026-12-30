@@ -95,10 +95,10 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	c.state.put(codexID, sessionState{Launcher: "codex"})
 	hub := map[string]sessionState{}
 	tasksHub(t, c, hub)
-	c.replayAssistantRestarts()
+	nodeassistant.ReplayRestarts(c.dir, c.state.replayRestart, c.logf)
 	w63Check(t, c.StopCause(codexID) == proto.StopRestart && hub[codexID].StopCause == proto.StopRestart, "lost restart after disconnected shutdown")
 	c.inputAccepted(t.Context(), codexID, hub[codexID].StopCauseAt, false)
-	c.replayAssistantRestarts()
+	nodeassistant.ReplayRestarts(c.dir, c.state.replayRestart, c.logf)
 	w63Check(t, c.StopCause(codexID) == proto.StopUnknown, "replayed a consumed restart")
 }
 
@@ -247,4 +247,39 @@ func fakeAssistantProc(id string, pid int, start string, dead, reaped bool) *nod
 		p.WaitedFor()
 	}
 	return p
+}
+
+// A restart receipt is for the process that ran as it was written, whose start it keeps in microseconds. It marks that one
+// alone, again after a lost write, and leaves any other record as it is.
+func TestRestartReceiptAgainstCurrentRecord(t *testing.T) {
+	started := time.Now().Add(-time.Minute).Truncate(time.Microsecond).Add(789)
+	previous, at := int64(5), time.Now().UnixNano()
+	for _, tc := range []struct {
+		name     string
+		started  time.Time
+		cause    proto.StopCause
+		revision int64
+		applies  bool
+	}{
+		{"the same process, read back in microseconds", started.Truncate(time.Microsecond), proto.StopUnknown, previous, true},
+		{"stopped by the user", started, proto.StopUser, previous, false},
+		{"quit by the user", started, proto.StopExit, previous, false},
+		{"new input", started, proto.StopUnknown, previous + 1, false},
+		{"another process", started.Add(time.Microsecond), proto.StopUnknown, previous, false},
+		{"marked already", started, proto.StopRestart, at, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, s := t.TempDir(), newState()
+			mustNoErr(t, nodeassistant.QueueRestart(dir, "session", started, previous, at))
+			for range 2 { // the second time the first write was lost
+				s.Sessions["session"] = sessionState{Launcher: "codex", StartedAt: tc.started, StopCause: tc.cause, StopCauseAt: tc.revision}
+				nodeassistant.ReplayRestarts(dir, s.replayRestart, t.Errorf)
+				st, _ := s.get("session")
+				if marked := st.StopCause == proto.StopRestart && st.StopCauseAt == at; tc.applies && !marked ||
+					!tc.applies && (st.StopCause != tc.cause || st.StopCauseAt != tc.revision) {
+					t.Fatalf("stopped by %q at %d", st.StopCause, st.StopCauseAt)
+				}
+			}
+		})
+	}
 }

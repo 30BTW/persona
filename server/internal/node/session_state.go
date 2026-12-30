@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -619,7 +621,7 @@ func (s *stateFile) startTerminal(ctx context.Context, id string, current func(s
 		if memoryPick {
 			memoryCurrent = resume.memoryCurrent(id)
 		}
-		failed = record.ResumeInherit(vFields, prevFields, resume.pick, memoryPick, memoryCurrent, errQueuedModelGone.Error())
+		failed = record.ResumeInherit(vFields, prevFields, resume.pick, memoryPick, memoryCurrent, modelpool.ErrQueuedModelGone.Error())
 		v.Ultracode = previous.Ultracode
 	}
 
@@ -2452,4 +2454,463 @@ func (s *stateFile) noteVisitorProcesses(runsIn func(id, kept string) string) {
 			return true
 		})
 	}
+}
+
+// permission mode, plan, fork, run/stop and clear-context writes. Only these named
+// operations change the fields below; callers hand in this call's facts and never
+// a row, field pointer, lock or update closure.
+
+// confirmCodexDefault applies a confirmed Codex default permission after the
+// settings update, but only while the record still carries the bypass mode the
+// confirmation started from: a newer mode wins, and a late confirmation writes nothing.
+func (s *stateFile) confirmCodexDefault(id string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.update(id, func(st *sessionState) bool {
+		if st.AppMode != proto.ModeBypass {
+			return false
+		}
+		st.AppMode = proto.ModeDefault
+		return true
+	})
+}
+
+// leaveCodexReadonly records the mode a Codex turn took after leaving read-only,
+// judged against the current stored mode rather than the request-time mode.
+func (s *stateFile) leaveCodexReadonly(id, after string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.update(id, func(st *sessionState) bool {
+		if !codex.ModeIsReadOnly(st.AppMode) {
+			return false
+		}
+		st.AppMode = after
+		return true
+	})
+}
+
+// setAutoDegraded records the auto mode's degradation flag, writing only on change.
+func (s *stateFile) setAutoDegraded(id string, degraded bool) {
+	if s == nil || id == "" {
+		return
+	}
+	s.update(id, func(st *sessionState) bool {
+		if st.AutoDegraded == degraded {
+			return false
+		}
+		st.AutoDegraded = degraded
+		return true
+	})
+}
+
+// confirmRuntimeMode commits the mode and degradation a runtime reply confirmed.
+// Either read-only flag blocks the write; a missing record stays unblocked.
+func (s *stateFile) confirmRuntimeMode(id, mode string, degraded bool) (blocked bool) {
+	if s == nil || id == "" {
+		return false
+	}
+	s.update(id, func(st *sessionState) bool {
+		if st.DispatchReadonly || st.EnforceReadonlyRuntime != "" {
+			blocked = true
+			return false
+		}
+		if st.AppMode == mode && st.AutoDegraded == degraded {
+			return false
+		}
+		st.AppMode, st.AutoDegraded = mode, degraded
+		return true
+	})
+	return blocked
+}
+
+// saveModes records a requested mode/effort pair on the row, creating it with cwd
+// when missing. The read-only filter and plan transition are evaluated on the
+// current row inside the write; the explicit flag is set only for a non-empty mode.
+func (s *stateFile) saveModes(id, cwd, mode, effort, prevMode string, explicit, modelEffort bool) {
+	if s == nil || id == "" || (mode == "" && effort == "") {
+		return
+	}
+	s.updateOrCreate(id, sessionState{Cwd: cwd}, func(st *sessionState) bool {
+		return record.ApplyModeWrite(&st.AppMode, &st.AppModeExplicit, &st.AppEffort, &st.ModelEffort,
+			&st.PlanThen, &st.PlanSelfEntered, st.DispatchReadonly, st.EnforceReadonlyRuntime, &st.Cwd,
+			mode, effort, prevMode, cwd, explicit, modelEffort)
+	})
+}
+
+// preservePlan applies the plan-then transition for a mode write. It returns whether the stored plan fields changed.
+func (v *sessionState) preservePlan(fallbackPrev, newMode string, keepSelf bool) bool {
+	return record.ApplyPlanThen(&v.AppMode, &v.PlanThen, &v.PlanSelfEntered, fallbackPrev, newMode, v.DispatchReadonly, keepSelf)
+}
+
+// PreservePlanThen records the plan transition for a mode change without setting
+// the explicit mode flag.
+func (s *stateFile) PreservePlanThen(id, prevMode, newMode string) {
+	if s == nil || id == "" || newMode == "" {
+		return
+	}
+	s.update(id, func(st *sessionState) bool {
+		return st.preservePlan(prevMode, newMode, false)
+	})
+}
+
+// enterPlanMode records the EnterPlanMode transition, creating an empty row only
+// when the session has none.
+func (s *stateFile) enterPlanMode(id, prevMode string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.updateOrCreate(id, sessionState{}, func(st *sessionState) bool {
+		nextThen, nextSelf, changed := record.EnterPlanState(st.AppMode, st.PlanThen, prevMode, st.PlanSelfEntered, st.DispatchReadonly)
+		if changed {
+			st.PlanThen, st.PlanSelfEntered = nextThen, nextSelf
+		}
+		return changed
+	})
+}
+
+// clearPlanSelfEntered clears the self-entered plan mark, writing only when it was set.
+func (s *stateFile) clearPlanSelfEntered(id string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.update(id, func(st *sessionState) bool {
+		changed := st.PlanSelfEntered
+		st.PlanSelfEntered = false
+		return changed
+	})
+}
+
+// FollowStoredMode follows a Claude resume's mode: a row without a launcher is not
+// Persona's and stays untouched. Plan state transitions before the mode is synced.
+func (s *stateFile) FollowStoredMode(id, storedMode string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.update(id, func(st *sessionState) bool {
+		if st.Launcher == "" {
+			return false
+		}
+		changed := st.preservePlan("", storedMode, storedMode == proto.ModePlan)
+		if st.AppMode != storedMode || !st.AppModeExplicit {
+			st.AppMode, st.AppModeExplicit, changed = storedMode, true, true
+		}
+		return changed
+	})
+}
+
+// SaveStoppedChoice commits the one stopped-Claude settings write. An existing
+// row is updated only while it still exists (false when it vanished); a missing
+// row is created with ExternalResume and the requested cwd, and returns true so
+// the caller's follow-up continues even when revocation blocked the create.
+func (s *stateFile) SaveStoppedChoice(id, cwd string, had bool, mode, prevMode, effort, requestedModel, storedModel string, modeAt int64) bool {
+	apply := func(st *sessionState) bool {
+		if mode != "" {
+			st.preservePlan(prevMode, mode, false)
+			st.AppMode, st.AppModeExplicit, st.AppModeAt = mode, true, modeAt
+		}
+		if effort != "" {
+			st.AppEffort, st.ModelEffort = effort, effort
+		}
+		if requestedModel != "" {
+			st.Model, st.ModelFingerprint = storedModel, ""
+		}
+		return true
+	}
+	if had {
+		return s.update(id, apply)
+	}
+	s.updateOrCreate(id, sessionState{Cwd: cwd, ExternalResume: true}, apply)
+	return true
+}
+
+// Fork evidence is the source row's immutable facts a fork copies. It is sampled once at the call and is not attached
+// to the Node or the store.
+type forkSource struct {
+	launcher, cwd, model, fingerprint, effort, config, origin string
+	appMode, appEffort, supervision, style                    string
+	role                                                      assistantwire.SupervisionRole
+	known, follows, explicit, dispatch                        bool
+}
+
+type forkLimits struct {
+	boundary *proto.BoundaryConstraints
+	policy   *recordwire.MCPPolicy
+}
+
+// forkSource samples the immutable fork evidence from the row.
+func (v sessionState) forkSource() forkSource {
+	return forkSource{
+		launcher: v.Launcher, cwd: v.Cwd, model: v.Model, fingerprint: v.ModelFingerprint,
+		effort: v.ModelEffort, config: v.ConfigDir, origin: v.Origin,
+		appMode: v.AppMode, appEffort: v.AppEffort, supervision: v.SupervisionInstructions,
+		style: v.StyleInstructions, role: v.SupervisionRole,
+		known: v.OriginKnown, follows: v.FollowsSetting, explicit: v.AppModeExplicit,
+		dispatch: v.DispatchReadonly,
+	}
+}
+
+// forkBase is the source facts every fork row shares, with the caller-resolved limits.
+func forkBase(from forkSource, limits forkLimits) sessionState {
+	return sessionState{
+		Launcher: from.launcher, Cwd: from.cwd, Model: from.model,
+		ModelFingerprint: from.fingerprint, ModelEffort: from.effort,
+		DispatchReadonly: from.dispatch, BoundaryConstraints: limits.boundary, MCPPolicy: limits.policy,
+	}
+}
+
+// forkAside creates an assistant side-chat branch row with the source execution settings but no conversation roles.
+func (s *stateFile) forkAside(id, parent string, from forkSource, mode, effort string, limits forkLimits, at time.Time) {
+	v := forkBase(from, limits)
+	v.ConfigDir = from.config
+	v.Origin, v.OriginKnown, v.SideOf = originAside, true, parent
+	v.AppMode, v.AppModeExplicit, v.AppEffort, v.StartedAt = mode, mode != "", effort, at
+	s.put(id, v)
+}
+
+// forkLocal creates a local (Claude transcript) branch row. assistant rows carry the source supervision identity;
+// StartedAt is set only for an ordinary branch without a recorded source row.
+func (s *stateFile) forkLocal(id string, from forkSource, assistant bool, guest []string, limits forkLimits, at time.Time) {
+	v := forkBase(from, limits)
+	v.Guest, v.ConfigDir, v.StartedAt = guest, from.config, at
+	if assistant {
+		v.Origin, v.OriginKnown = from.origin, from.known
+		v.SupervisionInstructions, v.SupervisionRole, v.StyleInstructions, v.FollowsSetting =
+			from.supervision, from.role, from.style, from.follows
+	}
+	s.put(id, v)
+}
+
+// forkProfile creates a terminal-profile branch row whose launcher and profile the caller resolved from the source.
+func (s *stateFile) forkProfile(id string, from forkSource, launcher, cwd, config, model, mode, effort string, guest []string, limits forkLimits) {
+	v := forkBase(from, limits)
+	v.Guest = guest
+	v.Launcher, v.Cwd, v.ConfigDir, v.Model = launcher, cwd, config, model
+	v.AppMode, v.AppModeExplicit, v.AppEffort = mode, mode != "", effort
+	s.put(id, v)
+}
+
+// forkTranscript creates the offline transcript-copy row for a runtime session that cannot fork itself.
+func (s *stateFile) forkTranscript(id, launcher, cwd, model string, dispatch bool, limits forkLimits) {
+	s.put(id, sessionState{
+		Launcher: launcher, Cwd: cwd, Model: model, DispatchReadonly: dispatch,
+		BoundaryConstraints: limits.boundary, MCPPolicy: limits.policy,
+	})
+}
+
+// forkRuntimeAssistant records a runtime-native fork whose conversation is an assistant session.
+func (s *stateFile) forkRuntimeAssistant(id string, from forkSource, launcher, cwd, model, binding string,
+	enforced, sandbox, remote bool, limits forkLimits, at time.Time) {
+	v := forkBase(from, limits)
+	v.Launcher, v.Cwd, v.Model = launcher, cwd, model
+	v.AppMode, v.AppModeExplicit, v.AppEffort = from.appMode, from.explicit, from.appEffort
+	v.DispatchReadonly = from.dispatch || enforced
+	v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox = binding, sandbox
+	v.RuntimeAssistant, v.RemoteAgent = true, remote
+	v.Origin, v.OriginKnown, v.StartedAt = from.origin, true, at
+	s.put(id, v)
+}
+
+// markFreshFork marks an existing branch row as not yet started; it never creates a record.
+func (s *stateFile) markFreshFork(id string) {
+	s.update(id, func(v *sessionState) bool {
+		v.FreshFork = true
+		return true
+	})
+}
+
+// startFreshFork clears a branch's not-yet-started mark once its first run began; a missing row writes nothing.
+func (s *stateFile) startFreshFork(id string) {
+	s.update(id, func(v *sessionState) bool {
+		if !v.FreshFork {
+			return false
+		}
+		v.FreshFork = false
+		return true
+	})
+}
+
+// observeRunning records a run at the sampled time, clearing a stale stop and the fresh-fork mark.
+func (s *stateFile) observeRunning(id string, now time.Time) {
+	s.update(id, func(v *sessionState) bool {
+		changed := v.FreshFork
+		v.FreshFork = false
+		if v.StopCause != proto.StopUnknown {
+			v.advanceStop(proto.StopUnknown, now)
+			changed = true
+		}
+		if now.Unix()-v.RanAt >= int64(ranAtEvery/time.Second) {
+			v.RanAt = now.Unix()
+			changed = true
+		}
+		return changed
+	})
+}
+
+// observeGatewayRun records a gateway error's later run on the same pane, even outside the ranAt frequency window.
+func (s *stateFile) observeGatewayRun(id, pane string, updated time.Time) {
+	s.update(id, func(st *sessionState) bool {
+		if !record.GatewayRunAllowed(string(st.StopCause), st.Pane, pane, st.StopCauseAt, st.RanAt,
+			updated.UnixNano(), updated.Unix()) {
+			return false
+		}
+		st.RanAt = time.Now().Unix()
+		return true
+	})
+}
+
+// stopAfterGateway records a gateway stop only while the original pane and the observed run still match the error.
+func (s *stateFile) stopAfterGateway(id, pane string, updated time.Time, cause proto.StopCause) {
+	s.update(id, func(st *sessionState) bool {
+		if !record.GatewayStopAllowed(string(st.StopCause), st.Pane, pane, st.StopCauseAt, st.RanAt,
+			updated.UnixNano(), updated.Unix()) {
+			return false
+		}
+		st.advanceStop(cause, time.Now())
+		return true
+	})
+}
+
+// advanceStop writes the next monotonic stop version inside the record lock and returns it.
+func (v *sessionState) advanceStop(cause proto.StopCause, now time.Time) int64 {
+	nextCause, at := record.AdvanceStop(string(cause), now.UnixNano(), v.StopCauseAt)
+	v.StopCause, v.StopCauseAt = proto.StopCause(nextCause), at
+	return at
+}
+
+// stopped records cause and returns its version and the replaced cause; the version never moves backwards. The clock
+// is read inside the write, after the lock wait, so an input queued while waiting lands before the stop version.
+func (s *stateFile) stopped(id string, cause proto.StopCause) (at int64, was proto.StopCause) {
+	s.update(id, func(v *sessionState) bool {
+		was = v.StopCause
+		at = v.advanceStop(cause, time.Now())
+		return true
+	})
+	return at, was
+}
+
+// restoreStopCause puts cause back over the stop written at the version @at, unless the record moved on; the version
+// still advances so the hub keeps the newer value. The clock is read after the match, inside the write.
+func (s *stateFile) restoreStopCause(id string, cause, written proto.StopCause, at int64) {
+	s.update(id, func(v *sessionState) bool {
+		if v.StopCause != written || v.StopCauseAt != at {
+			return false
+		}
+		v.advanceStop(cause, time.Now())
+		return true
+	})
+}
+
+// stopStamp returns only the stop cause, version and existence from the record lock.
+func (s *stateFile) stopStamp(id string) (cause proto.StopCause, at int64, found bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.Sessions[id]
+	if !ok {
+		return "", 0, false
+	}
+	return v.StopCause, v.StopCauseAt, true
+}
+
+// stopReadback is the hub's state.load answer for one stop session: only the id's existence, cause and version are
+// retained for the duration of the call.
+type stopReadback struct {
+	id    string
+	cause proto.StopCause
+	at    int64
+	found bool
+}
+
+func (r *stopReadback) UnmarshalJSON(data []byte) error {
+	var loaded stateFile
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		return err
+	}
+	if v, ok := loaded.Sessions[r.id]; ok {
+		r.found = true
+		r.cause = v.StopCause
+		r.at = v.StopCauseAt
+	}
+	return nil
+}
+
+// linkSide records that id is a side chat of parent, creating the row only when it is missing. Existing side link,
+// dispatch-readonly and boundary restrictions are combined only when they add something.
+func (s *stateFile) linkSide(id, parent, cwd string, ro bool, bc *proto.BoundaryConstraints, at time.Time) {
+	s.updateOrCreate(id, sessionState{Cwd: cwd, DispatchReadonly: ro, BoundaryConstraints: bc, StartedAt: at}, func(st *sessionState) bool {
+		if st.SideOf == parent && (!ro || st.DispatchReadonly) &&
+			(!bc.Active() || st.BoundaryConstraints.Equal(proto.MergeBoundaryConstraints(st.BoundaryConstraints, bc))) {
+			return false
+		}
+		st.SideOf, st.DispatchReadonly, st.BoundaryConstraints =
+			parent, st.DispatchReadonly || ro, proto.MergeBoundaryConstraints(st.BoundaryConstraints, bc)
+		return true
+	})
+}
+
+// promoteSide commits a side-chat promotion in one write: detach the parent and mark promoted; an assistant side also
+// becomes a user-origin conversation. It never creates a missing row.
+func (s *stateFile) promoteSide(id string, assistant bool) {
+	s.update(id, func(st *sessionState) bool {
+		st.SideOf, st.SidePromoted = "", true
+		if assistant {
+			st.Origin, st.OriginKnown = "user", true
+		}
+		return true
+	})
+}
+
+// sideLinks returns the non-empty SideOf links by session id, or nil when there are none.
+func (s *stateFile) sideLinks() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out map[string]string
+	for id, v := range s.Sessions {
+		if v.SideOf == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[id] = v.SideOf
+	}
+	return out
+}
+
+// stopForRestart writes the planned Restart revision only when the row still has an unknown stop at the previous
+// version and the same incarnation start. A newer explicit stop or generation change is not overwritten.
+func (s *stateFile) stopForRestart(id string, started time.Time, previous, at int64) {
+	s.update(id, func(v *sessionState) bool {
+		if v.StopCause != proto.StopUnknown || v.StopCauseAt != previous || !v.StartedAt.Equal(started) {
+			return false
+		}
+		v.StopCause, v.StopCauseAt = proto.StopRestart, at
+		return true
+	})
+}
+
+// replayRestart applies a restart receipt by its incarnation start (microseconds) and previous revision. It reports
+// whether the row was actually written, so a missing/superseded row does not keep the receipt.
+func (s *stateFile) replayRestart(id string, startedMicros, previous, at int64) bool {
+	applied := false
+	s.update(id, func(v *sessionState) bool {
+		if v.StopCause != proto.StopUnknown || v.StopCauseAt != previous || v.StartedAt.UnixMicro() != startedMicros {
+			return false
+		}
+		v.StopCause, v.StopCauseAt = proto.StopRestart, at
+		applied = true
+		return true
+	})
+	return applied
+}
+
+// clearContext clears the compaction marks of a same-id Clear Context success in one write. An all-empty row still
+// writes once; a missing row writes nothing.
+func (s *stateFile) clearContext(id string) {
+	s.update(id, func(v *sessionState) bool {
+		v.AutomaticCompacts, v.Compaction, v.IdleCompaction = nil, nil, nil
+		v.AgyIdleUncompactable, v.AgyIdleCompacted = nil, nil
+		return true
+	})
 }

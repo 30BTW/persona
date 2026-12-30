@@ -563,7 +563,7 @@ func TestCustomRulesThreeEngines(t *testing.T) {
 		}
 
 		// 4. Static allow in default mode returns explicit PreToolUse permissionDecision=allow.
-		n.persistModes(testThread, proto.ModeDefault, "")
+		n.writeModes(testThread, "", proto.ModeDefault, "", false, false)
 		out, err = callHook(n, work, `mycli status`)
 		if err != nil {
 			t.Fatal(err)

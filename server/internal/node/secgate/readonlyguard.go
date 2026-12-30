@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/readonlycmd"
 	"github.com/nwverse/persona/server/internal/shellread"
@@ -159,27 +160,6 @@ func EvaluateDispatchReadonly(event, sid, tool, mcpServerName string, input json
 	return EvaluateWithServer(tool, mcpServerName, input, cmp.Or(cwd, stCwd), external, stateDirs...), true
 }
 
-// ClaudeStartMode returns the Claude CLI permission mode for a start or restore.
-// Enforced read-only dispatches must not launch Claude in plan mode (which requires writing a plan
-// file and calling ExitPlanMode) or bypassPermissions (which drops Claude's PermissionRequest second
-// gate). Launching in default (ask) mode avoids plan mode while keeping both PreToolUse readonlyguard
-// and PermissionRequest / hub capability rules active.
-func ClaudeStartMode(mode string, enforceReadonly bool) string {
-	if enforceReadonly {
-		return proto.ModeDefault
-	}
-	return mode
-}
-
-// StoredClaudeMode returns the AppMode persisted in session state: enforced read-only Claude
-// dispatches keep "plan" in state so rolling back to an older node restores plan mode.
-func StoredClaudeMode(mode string, enforceReadonly bool) string {
-	if enforceReadonly {
-		return proto.ModePlan
-	}
-	return mode
-}
-
 // ResolveClaudeStart computes the CLI launch mode, persisted AppMode, post-approval plan mode,
 // herdr resume mode, explicit-mode flag, and bypass-confirmation flag for a Claude terminal start.
 func ResolveClaudeStart(mode, planThen string, enforceReadonly, fresh bool, defaultMode func() string, allowed []string) (effective, storedMode, then, resumeMode string, explicit, acceptBypass bool) {
@@ -187,24 +167,14 @@ func ResolveClaudeStart(mode, planThen string, enforceReadonly, fresh bool, defa
 	if fresh && effective == "" && defaultMode != nil {
 		effective = defaultMode()
 	}
-	effective = ClaudeStartMode(effective, enforceReadonly)
-	storedMode = StoredClaudeMode(effective, enforceReadonly)
+	effective = record.ClaudeStartMode(effective, enforceReadonly)
+	storedMode = record.StoredClaudeMode(effective, enforceReadonly)
 	then = PlanThenOf(effective, planThen, allowed)
 	acceptBypass = effective == proto.ModeBypass || then == proto.ModeBypass
 	if mode != "" || enforceReadonly {
 		explicit, resumeMode = true, effective
 	}
 	return effective, storedMode, then, resumeMode, explicit, acceptBypass
-}
-
-// BackfillClaudeMode returns the permission mode to restore into a Claude pane's resume command
-// after a node restart, translating enforced read-only sessions to default mode while preserving
-// rollback-safe "plan" in persisted state.
-func BackfillClaudeMode(appMode string, explicit, readonly, valid bool) string {
-	if !explicit && !readonly || appMode != "" && !valid {
-		return ""
-	}
-	return ClaudeStartMode(appMode, readonly)
 }
 
 // SourceClaudeMode clamps a live Claude session's attested mode to plan whenever the node enforces

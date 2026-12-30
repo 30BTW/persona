@@ -43,7 +43,7 @@ func readCardBypassNode(t *testing.T, cfg proto.AssistantLark) (*Node, *fakeHub)
 	fh := withFakeHub(t, n)
 	n.setPolicy(cfg, time.Now().Add(time.Hour))
 	n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude"}))
-	n.persistModes(testThread, proto.ModeBypass, "")
+	n.writeModes(testThread, "", proto.ModeBypass, "", false, false)
 	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: boolp(false)} }
 	return n, fh
 }
@@ -97,7 +97,7 @@ func newBypassScriptPolicyTestNode(t *testing.T, policy proto.CommandGatePolicy,
 	n, fh := readCardBypassNode(t, cfg)
 	n.home = home
 	n.dir = filepath.Join(home, ".persona")
-	n.persistModes(testThread, mode, "")
+	n.writeModes(testThread, "", mode, "", false, false)
 	n.larkRisks = map[string]string{
 		"\x00im +chat-messages-list": "read",
 		"\x00auth status":            "read",

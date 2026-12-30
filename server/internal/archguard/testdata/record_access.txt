@@ -4,14 +4,12 @@
 #
 # persistMu alone orders a change with something else that must not move between it and what the hub is sent: a Codex
 # thread or a pane changing hands, a segment's retirement, a visitor's id, the hub's copy merged
-# with what it never confirmed. loadState installs the callbacks. saveStopCause only decodes the hub's answer into a store
-# of its own. sideLinks and stageCodexWaitPromotion are stateFile's own methods, kept with what they serve.
+# with what it never confirmed. loadState installs the callbacks. sideLinks and stageCodexWaitPromotion are stateFile's
+# own methods, kept with what they serve.
 
 (*Node).attachCodexWait: persistMu
 (*Node).closeFinishedPane: persistMu
 (*Node).fetchState: persistMu
 (*Node).loadState: mu onDelete persist
 (*Node).markAssistantSegmentRetired: persistMu
-(*Node).saveStopCause: Sessions
-(*stateFile).sideLinks: Sessions mu
 (*stateFile).stageCodexWaitPromotion: Sessions mu persist

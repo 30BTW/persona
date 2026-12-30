@@ -86,6 +86,7 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 		{"resume consume store failed", "session.start", "stale"},
 		{"missing row", "session.stop", "missing"},
 		{"same cause older timestamp", "session.stop", "timestamp"},
+		{"same cause newer local version", "session.stop", "version"},
 		{"concurrent running observation", "session.stop", "running"},
 		{"read failed", "session.stop", "error"},
 	} {
@@ -113,6 +114,10 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 				switch tc.failure {
 				case "timestamp":
 					row.StopCauseAt--
+				case "version":
+					cause, at, _ := n.state.stopStamp(sidA)
+					n.state.stopped(sidA, cause)
+					row.StopCause, row.StopCauseAt = cause, at
 				case "running":
 					n.recordRunning(sidA)
 				case "error":
@@ -428,31 +433,12 @@ func TestSupervisorResumesAnUnknownStop(t *testing.T) {
 	}
 }
 
-// An uncertain resume holds off the assistant's next one for resumeSettle, unless the Agent was seen running since or
+// An uncertain resume holds off the assistant's next one for sessionexec.ResumeSettle, unless the Agent was seen running since or
 // a stop was recorded after it; a resume that ran nothing for sure does not.
 func TestResumeStartsSettle(t *testing.T) {
-	var r resumeStarts
-	at := time.Date(2026, 11, 23, 14, 0, 0, 0, time.UTC)
-	r.begin("uncertain", at)(errors.New("no answer"))
-	if !r.settling("uncertain", at.Add(resumeSettle-time.Second)) || r.settling("uncertain", at.Add(resumeSettle)) {
-		t.Fatal("an uncertain resume did not settle after resumeSettle")
-	}
-	r.begin("ran", at)(nil)
-	if !r.settling("ran", at.Add(time.Second)) {
-		t.Fatal("a resume that returned held nothing off until its Agent was seen")
-	}
-	r.seen("ran")
-	if r.settling("ran", at.Add(time.Second)) {
-		t.Fatal("an Agent seen running still held the next resume off")
-	}
-	r.begin("refused", at)(refusal("start_refused", "refused", map[string]any{"delivered": deliveredNone}))
-	if r.settling("refused", at.Add(time.Second)) {
-		t.Fatal("a start that ran nothing held the next resume off")
-	}
-
 	n, _, _ := keptAgent(t)
 	provenanceHerdr(n)
-	n.uncertainResumes.begin(sidA, time.Now())(errors.New("no answer"))
+	n.uncertainResumes.BeginResume(sidA, time.Now())(errors.New("no answer"))
 	n.state.stopped(sidA, proto.StopUnknown)
 	if err := n.supervisorResumeAllowed(sidA, "", ""); err == nil {
 		t.Fatal("the assistant's resume went while an uncertain one was settling")
@@ -460,6 +446,27 @@ func TestResumeStartsSettle(t *testing.T) {
 	n.state.stopped(sidA, proto.StopCompactFailed) // the resumed Agent quit while it was compacted: known since
 	if err := n.supervisorResumeAllowed(sidA, "", ""); err != nil {
 		t.Fatalf("a stop recorded after the resume was held off: %v", err)
+	}
+}
+
+// An input that came while a stop waited for its write is before the stop, and before the stop taken back.
+func TestAStopIsLaterThanWhatItWaitedFor(t *testing.T) {
+	s, at := newState(), int64(0)
+	s.Sessions[sidA] = sessionState{Launcher: "claude"}
+	for i, write := range []func(){
+		func() { at, _ = s.stopped(sidA, proto.StopUser) },
+		func() { s.restoreStopCause(sidA, proto.StopUnknown, proto.StopUser, at) },
+	} {
+		s.persistMu.Lock()
+		done := make(chan struct{})
+		go func() { defer close(done); write() }()
+		waitFor(t, "the stop to wait", func() bool { return goroutineAt("sync.Mutex.Lock", "node.(*stateFile).update(") })
+		input := time.Now().UnixNano()
+		s.persistMu.Unlock()
+		<-done
+		if st, _ := s.get(sidA); st.StopCauseAt < input {
+			t.Fatalf("write %d is %d ns before the input", i, input-st.StopCauseAt)
+		}
 	}
 }
 

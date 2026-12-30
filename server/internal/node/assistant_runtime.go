@@ -823,7 +823,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		n.state.put(id, st)
 	}
 	if !deferOriginPersist {
-		n.persistModes(id, mode, pickedEffort, modeExplicit && origin != originInbox)
+		n.writeModes(id, "", mode, pickedEffort, modeExplicit && origin != originInbox, false)
 		if startedNew {
 			if st.AutoDegraded {
 				n.setAutoDegraded(id, true)
@@ -1070,7 +1070,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		sendAutoDegraded = true
 		if !deferOriginPersist {
 			n.noteModes(id, mode, pickedEffort)
-			n.persistModes(id, mode, pickedEffort, modeExplicit)
+			n.writeModes(id, "", mode, pickedEffort, modeExplicit, false)
 			n.setAutoDegraded(id, true)
 		}
 		err = send()
@@ -1100,7 +1100,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			sendAutoDegraded = true
 			if !deferOriginPersist {
 				n.noteModes(id, mode, pickedEffort)
-				n.persistModes(id, mode, pickedEffort, modeExplicit)
+				n.writeModes(id, "", mode, pickedEffort, modeExplicit, false)
 				n.setAutoDegraded(id, true)
 			}
 		}
@@ -1168,7 +1168,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			return true
 		})
 		n.noteModes(id, mode, pickedEffort)
-		n.persistModes(id, mode, pickedEffort, modeExplicit && origin != originInbox)
+		n.writeModes(id, "", mode, pickedEffort, modeExplicit && origin != originInbox, false)
 		if sendAutoDegraded {
 			n.setAutoDegraded(id, true)
 		} else if modeExplicit && mode != "" && mode != "auto" {

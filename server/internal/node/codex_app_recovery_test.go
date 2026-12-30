@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -385,7 +386,7 @@ func TestCodexAppAutomaticResumeSettlesAfterConsumingSavedStop(t *testing.T) {
 		name      string
 		savedStop bool
 	}{
-		// Consuming the old cause lets uncertainResumes hold the retry until the start is observed or resumeSettle expires.
+		// Consuming the old cause lets uncertainResumes hold the retry until the start is observed or sessionexec.ResumeSettle expires.
 		{name: "saved stop", savedStop: true},
 		// After CreateSpace returns an uncertain error, resumeCodexThread records an unknown stop cause that takes precedence over the rollout.
 		{name: "derived from rollout"},
@@ -414,7 +415,7 @@ func TestCodexAppAutomaticResumeSettlesAfterConsumingSavedStop(t *testing.T) {
 
 			resume := map[string]any{"resume_session_id": thread, "resume_automatic": true, "prompt": "Continue the task"}
 			_, err := request(t, n, "session.start", resume)
-			if err == nil || !strings.Contains(err.Error(), h.startErr.Error()) || startFailedForSure(err) || h.workspaceAttempts != 1 {
+			if err == nil || !strings.Contains(err.Error(), h.startErr.Error()) || sessionexec.StartFailedForSure(err) || h.workspaceAttempts != 1 {
 				t.Fatalf("first resume = %v, workspace attempts = %d, want one uncertain start", err, h.workspaceAttempts)
 			}
 			if cause := n.effectiveStopCause(thread); cause != proto.StopUnknown {

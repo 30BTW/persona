@@ -257,3 +257,73 @@ func TestCodexAgentPermissionGuards(t *testing.T) {
 func TestCodexSettingsReadbackMismatch(t *testing.T) {
 	codexapptest.CheckSettingsReadbackMismatch(t, paneSettings)
 }
+
+// TestCodexDefaultConfirmationKeepsNewMode: a default confirmation after another mode wins writes nothing. The normal
+// bypass->default confirmation and write count are covered by codexapptest.CheckAgentPermissionRoundTrip.
+func TestCodexDefaultConfirmationKeepsNewMode(t *testing.T) {
+	n, f, c := effortPane(t)
+	h := settingsFixture(n, f, c)
+	seen := make(chan map[string]any, 1)
+	release := make(chan struct{})
+	elevated := 0
+	h.Server.Respond(func(method string, p map[string]any) (any, bool) {
+		switch method {
+		case "configRequirements/read":
+			return map[string]any{"requirements": nil}, true
+		case "thread/resume":
+			return map[string]any{"thread": map[string]any{"id": p["threadId"]}, "model": "first", "reasoningEffort": "low",
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"sandbox": map[string]any{"type": "workspaceWrite", "networkAccess": false, "writableRoots": []string{n.home}, "excludeSlashTmp": true, "excludeTmpdirEnvVar": true}}, true
+		case "thread/settings/update":
+			if _, ok := p["approvalPolicy"].(string); !ok {
+				return map[string]any{}, true
+			}
+			if elevated++; elevated != 2 {
+				f.push(map[string]any{"method": "thread/settings/updated", "params": map[string]any{
+					"threadId": p["threadId"], "threadSettings": map[string]any{"model": "first", "reasoningEffort": "low",
+						"approvalPolicy": p["approvalPolicy"], "approvalsReviewer": "user", "sandboxPolicy": p["sandboxPolicy"]}}})
+				return map[string]any{}, true
+			}
+			seen <- p
+			<-release
+			return map[string]any{}, true
+		}
+		return nil, false
+	})
+	mustNoErr(t, h.Join(t.Context(), remoteRaw, true))
+	h.Wait(t, "native control", func() bool { return h.HasControl(remoteRaw) })
+	// Put the native thread in bypass first so the later default change is a real transition.
+	_, err := n.setCodexSettings(t.Context(), remoteRaw, c, threadOf(c, remoteRaw), "", proto.ModeBypass, "")
+	mustNoErr(t, err)
+	n.state.put(remoteRaw, sessionState{Launcher: "codex", Cwd: n.home, Pane: "w1:p1", AppMode: proto.ModeBypass, AppModeExplicit: true})
+	writes := 0
+	n.state.persist = func(string, sessionState) { writes++ }
+	done := make(chan error, 1)
+	go func() {
+		_, err := n.setCodexSettings(t.Context(), remoteRaw, c, threadOf(c, remoteRaw), "", proto.ModeDefault, "")
+		done <- err
+	}()
+	var params map[string]any
+	select {
+	case params = <-seen:
+	case <-time.After(5 * time.Second):
+		t.Fatal("permission update not sent")
+	}
+	n.writeModes(remoteRaw, "", "acceptEdits", "", false, false)
+	f.push(map[string]any{"method": "thread/settings/updated", "params": map[string]any{
+		"threadId": remoteRaw, "threadSettings": map[string]any{"model": "first", "reasoningEffort": "low",
+			"approvalPolicy": params["approvalPolicy"], "approvalsReviewer": "user", "sandboxPolicy": params["sandboxPolicy"]}}})
+	close(release)
+	mustNoErr(t, <-done) // confirmed, so it is the record that keeps the newer mode
+	if st, _ := n.state.get(remoteRaw); st.AppMode != "acceptEdits" || writes != 1 {
+		t.Fatalf("want the newer mode and its one write, got %q after %d", st.AppMode, writes)
+	}
+	for _, mode := range []string{proto.ModeBypass, proto.ModeDefault} { // with no newer mode the confirmed default is recorded
+		n.state.put(remoteRaw, sessionState{Launcher: "codex", Cwd: n.home, Pane: "w1:p1", AppMode: proto.ModeBypass, AppModeExplicit: true})
+		_, err := n.setCodexSettings(t.Context(), remoteRaw, c, threadOf(c, remoteRaw), "", mode, "")
+		mustNoErr(t, err)
+	}
+	if st, _ := n.state.get(remoteRaw); st.AppMode != proto.ModeDefault {
+		t.Fatalf("confirmed default not recorded: %q", st.AppMode)
+	}
+}

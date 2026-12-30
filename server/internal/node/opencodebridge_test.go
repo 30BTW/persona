@@ -47,48 +47,6 @@ func startOpencodeHello(t *testing.T, ctx context.Context, host *RuntimeHost, ru
 	return client, hello
 }
 
-func TestFindOpencodeExecutable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX executable mode fixture")
-	}
-	dir := t.TempDir()
-	home := filepath.Join(dir, "home")
-	localBinDir := filepath.Join(home, ".local", "bin")
-	if err := os.MkdirAll(localBinDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	localBin := filepath.Join(localBinDir, "opencode")
-	if err := os.WriteFile(localBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	envBin := filepath.Join(dir, "custom-opencode")
-	if err := os.WriteFile(envBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	altBin := filepath.Join(dir, "alt-opencode")
-	if err := os.WriteFile(altBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", filepath.Join(dir, "empty-path"))
-	t.Setenv("PERSONA_OPENCODE_BIN", envBin)
-	t.Setenv("OPENCODE_BIN", altBin)
-	if got := findOpencodeExecutable(); got != envBin {
-		t.Fatalf("PERSONA_OPENCODE_BIN: got %q, want %q", got, envBin)
-	}
-
-	t.Setenv("PERSONA_OPENCODE_BIN", "")
-	if got := findOpencodeExecutable(); got != altBin {
-		t.Fatalf("OPENCODE_BIN: got %q, want %q", got, altBin)
-	}
-
-	t.Setenv("OPENCODE_BIN", "")
-	if got := findOpencodeExecutable(); got != localBin {
-		t.Fatalf("~/.local/bin/opencode: got %q, want %q", got, localBin)
-	}
-}
-
 func TestOpencodeBridgeDisabledSwitch(t *testing.T) {
 	swap(t, &findOpencodeExecutable, func() string { return "opencode" })
 	t.Setenv("PERSONA_BUILTIN_OPENCODE", "0")

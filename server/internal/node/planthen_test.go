@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -74,30 +75,13 @@ func TestPlanThenCardApprovalUsesRecordedMode(t *testing.T) {
 	}
 }
 
-func TestPlanThenOfAndFlags(t *testing.T) {
-	for _, tc := range []struct{ mode, then, want, flags string }{
-		{"plan", proto.ModeBypass, proto.ModeBypass, " --allow-dangerously-skip-permissions"},
-		{"plan", "acceptEdits", "acceptEdits", ""},
-		{"plan", "", "", ""},
-		{"plan", "plan", "", ""},
-		{"plan", "workspace", "", ""},
-		{"plan", "made-up", "", ""},
-		{"default", proto.ModeBypass, "", ""}, // only a start in plan mode has a plan to follow
-		{"", proto.ModeBypass, "", ""},
-	} {
-		if got := planThenOf(tc.mode, tc.then); got != tc.want {
-			t.Errorf("planThenOf(%q, %q) = %q, want %q", tc.mode, tc.then, got, tc.want)
-		}
-		if got := planThenFlags(tc.mode, tc.then); got != tc.flags {
-			t.Errorf("planThenFlags(%q, %q) = %q, want %q", tc.mode, tc.then, got, tc.flags)
-		}
-	}
+func TestPlanThenFlagsKeepBypassReachable(t *testing.T) {
 	// What the start adds is what puts bypass in the running session's cycle.
-	args := strings.Fields("claude --session-id x" + modelpool.ModeFlags("plan", "") + planThenFlags("plan", proto.ModeBypass))
+	args := strings.Fields("claude --session-id x" + modelpool.ModeFlags("plan", "") + secgate.PlanThenFlags("plan", proto.ModeBypass, proto.PermissionModes))
 	if !modelpool.ArgsCanBypass(args) {
 		t.Fatalf("a plan start that goes on in bypass cannot reach it: %v", args)
 	}
-	if modelpool.ArgsCanBypass(strings.Fields("claude --session-id x" + modelpool.ModeFlags("plan", "") + planThenFlags("plan", "auto"))) {
+	if modelpool.ArgsCanBypass(strings.Fields("claude --session-id x" + modelpool.ModeFlags("plan", "") + secgate.PlanThenFlags("plan", "auto", proto.PermissionModes))) {
 		t.Fatal("a plan start that goes on in auto was given bypass")
 	}
 }
@@ -124,22 +108,19 @@ func TestDispatchReadonlyPreToolExecutionGuard(t *testing.T) {
 	}
 }
 
-func fastPlanThen(t *testing.T) {
-	t.Helper()
-	watch, every := planThenWatch, planThenEvery
-	planThenWatch, planThenEvery = 400*time.Millisecond, 10*time.Millisecond
-	t.Cleanup(func() { planThenWatch, planThenEvery = watch, every })
-}
+const (
+	testPlanWatch = 400 * time.Millisecond
+	testPlanEvery = 10 * time.Millisecond
+)
 
 // A plan approved in the terminal moves to the recorded mode; sent-back or unrecorded plans press no key.
 func TestPlanThenAfterTerminalMovesToTheRecordedMode(t *testing.T) {
-	fastPlanThen(t)
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
 	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
 	cycleModes(t, f, "w1:p1", "auto")
 	f.reset()
-	n.planAfterTerminal(sidA, nil)
+	modelpool.WatchPlanAfterTerminal(testPlanWatch, testPlanEvery, planThenSet, sidA, short(sidA), n.planThen(sidA), nil, planWatchPort{updateDeps{n: n, planHistory: n.state}})
 	waitWithin(t, 3*time.Second, "the recorded mode", func() bool { mode, _ := n.modesOf(sidA); return mode == "acceptEdits" })
 	if !slices.Contains(f.trace(), shiftTab("w1:p1")) {
 		t.Fatalf("no key pressed: %v", f.trace())
@@ -147,7 +128,6 @@ func TestPlanThenAfterTerminalMovesToTheRecordedMode(t *testing.T) {
 }
 
 func TestPlanThenAfterTerminalLeavesAlone(t *testing.T) {
-	fastPlanThen(t)
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""), claudeAgent(sidB, proto.StatusIdle, "w1:p2", "w1:t2", "w1", "/tmp/m", ""))
 	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
@@ -155,9 +135,9 @@ func TestPlanThenAfterTerminalLeavesAlone(t *testing.T) {
 	cycleModes(t, f, "w1:p1", "plan")
 	cycleModes(t, f, "w1:p2", "auto")
 	f.reset()
-	n.planAfterTerminal(sidA, nil)
-	n.planAfterTerminal(sidB, nil)
-	timer := time.NewTimer(planThenWatch + 200*time.Millisecond)
+	modelpool.WatchPlanAfterTerminal(testPlanWatch, testPlanEvery, planThenSet, sidA, short(sidA), n.planThen(sidA), nil, planWatchPort{updateDeps{n: n, planHistory: n.state}})
+	modelpool.WatchPlanAfterTerminal(testPlanWatch, testPlanEvery, planThenSet, sidB, short(sidB), n.planThen(sidB), nil, planWatchPort{updateDeps{n: n, planHistory: n.state}})
+	timer := time.NewTimer(testPlanWatch + 200*time.Millisecond)
 	defer timer.Stop()
 	<-timer.C
 	if got := f.trace("pane.send_keys", "pane.send_text"); len(got) != 0 {
@@ -166,15 +146,14 @@ func TestPlanThenAfterTerminalLeavesAlone(t *testing.T) {
 }
 
 func TestPlanThenWatchStopsWhenTheCardAnswers(t *testing.T) {
-	fastPlanThen(t)
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
 	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
 	cycleModes(t, f, "w1:p1", "plan")
-	n.planAfterTerminal(sidA, nil)()
+	modelpool.WatchPlanAfterTerminal(testPlanWatch, testPlanEvery, planThenSet, sidA, short(sidA), n.planThen(sidA), nil, planWatchPort{updateDeps{n: n, planHistory: n.state}})()
 	cycleModes(t, f, "w1:p1", "auto")
 	f.reset()
-	timer := time.NewTimer(planThenWatch + 100*time.Millisecond)
+	timer := time.NewTimer(testPlanWatch + 100*time.Millisecond)
 	defer timer.Stop()
 	<-timer.C
 	if got := f.trace("pane.send_keys", "pane.send_text"); len(got) != 0 {
@@ -183,7 +162,6 @@ func TestPlanThenWatchStopsWhenTheCardAnswers(t *testing.T) {
 }
 
 func TestPlanAfterTerminalWithdrawsTheCard(t *testing.T) {
-	fastPlanThen(t)
 	for name, footer := range map[string]string{"approved": "auto", "sent back": "plan"} {
 		n, f, _ := herdrNode(t)
 		seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
@@ -191,7 +169,7 @@ func TestPlanAfterTerminalWithdrawsTheCard(t *testing.T) {
 		f.setScreen("w1:p1", screenFixture(t, "claude-2.1.312-trust-162.txt"))            // a dialog: no footer
 		var told atomic.Int32
 		f.reset()
-		stop := n.planAfterTerminal(sidA, func() { told.Add(1) })
+		stop := modelpool.WatchPlanAfterTerminal(testPlanWatch, testPlanEvery, planThenSet, sidA, short(sidA), n.planThen(sidA), func() { told.Add(1) }, planWatchPort{updateDeps{n: n, planHistory: n.state}})
 		waitWithin(t, 3*time.Second, "a few looks at the dialog", func() bool { return len(f.trace()) >= 4 })
 		if told.Load() != 0 {
 			t.Fatalf("%s: told while the dialog is up", name)

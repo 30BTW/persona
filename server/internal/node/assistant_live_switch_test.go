@@ -539,7 +539,7 @@ func checkEditWaits(t rapid.TB, tb *testing.T, w codexapptest.EditWaits, steps [
 			hold(w.On(name))
 		}
 		p, end := processDoing(tb, n, w)
-		got := [3]bool{conversationRuntime{updateDeps{n}, p, w.Mode}.EditBlocked(testThread), n.conversationEditBlocked(testThread, p), n.conversationEditBlocked(testThread, nil)}
+		got := [3]bool{conversationRuntime{updateDeps{n: n, planHistory: n.state}, p, w.Mode}.EditBlocked(testThread), n.conversationEditBlocked(testThread, p), n.conversationEditBlocked(testThread, nil)}
 		end()
 		if want := [3]bool{w.Deferred(), w.Working(true), w.Working(false)}; got != want {
 			t.Fatalf("after %q: edit deferred, working, working without its process = %v, want %v", steps[:i], got, want)

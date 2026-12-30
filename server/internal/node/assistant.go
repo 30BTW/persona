@@ -1689,7 +1689,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	fromRecovery := execution.FromRecovery || recoverySwitched
 	n.persistAssistantSendMetadata(id, launcher, cwd, execution, fromRecovery, resume, hasInput)
 
-	n.persistModes(id, mode, noteEffort, callerModeExplicit && origin != originInbox && guest == nil && !visitor) // after saving state, including defaults filled on resume
+	n.writeModes(id, "", mode, noteEffort, callerModeExplicit && origin != originInbox && guest == nil && !visitor, false) // after saving state, including defaults filled on resume
 	if resume {
 		if err := n.checkLiveAssistantDir(nodeassistant.RefTo(p)); err != nil {
 			return "", err
@@ -2023,7 +2023,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			// An unconfirmed control rolled these back; the plain fallback
 			// must confirm the same request, just like an ordinary retry.
 			n.noteModes(id, retryMode, retryEffort)
-			n.persistModesIn(id, cwd, retryMode, retryEffort)
+			n.writeModes(id, cwd, retryMode, retryEffort, false, false)
 			if err := preDeliveryErr(); err != nil {
 				return "", err
 			}
@@ -2069,7 +2069,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		// No user input was delivered on this attempt. Restore the requested settings for the new process.
 		// Keep the original choices when retrying that transient startup failure.
 		n.noteModes(id, retryMode, retryEffort)
-		n.persistModesIn(id, cwd, retryMode, retryEffort)
+		n.writeModes(id, cwd, retryMode, retryEffort, false, false)
 		wantResume = retryResume || resume && !forceFreshRewind && hasResumeTranscript(p.StartedWith().Agent)
 		if p, err = n.spawnAssistantWith(id, cwd, launcher, wantResume, false, round, execution); err != nil {
 			if rewindBackupPath != "" {

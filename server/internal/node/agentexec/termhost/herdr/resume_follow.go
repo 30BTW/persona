@@ -1,7 +1,7 @@
 // Live resume-mode tracking and the agy companion-mode mirror. These are the
 // execution-domain halves of the node's followClaudeResumeMode and
 // noteAgyConversationMode. The Node keeps the session-state store and supplies
-// the conditional mode write and companion-row construction through FollowDeps.
+// the conditional mode write through FollowStoredMode.
 // Faithful move; the launch-map scan, arbitration and background report are
 // unchanged.
 
@@ -9,6 +9,8 @@ package herdr
 
 import (
 	"context"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
 // FollowDeps extends ResumeDeps with the persisted-mode and state seams the
@@ -17,31 +19,26 @@ type FollowDeps interface {
 	ResumeDeps
 
 	IsDispatchReadonly(id string) bool
-	// ClaudeStartMode maps a mode to the CLI launch mode under enforced
-	// read-only dispatch (the node owns the read-only gate rule).
-	ClaudeStartMode(mode string, readonly bool) string
-	// StoredClaudeMode maps a mode to the persisted AppMode under enforced
-	// read-only dispatch (plan stays stored for rollback).
-	StoredClaudeMode(mode string, readonly bool) string
-	// UpdateClaudeStoredMode applies the conditional AppMode/AppModeExplicit
-	// write to the persisted session state. The node owns the full record, so
-	// the core never round-trips it through a DTO.
-	UpdateClaudeStoredMode(id, storedMode string)
 	// StateView reads one persisted session state.
 	StateView(id string) (BackfillState, bool)
+}
+
+// StoredModeRows is the store seam FollowClaudeResumeMode writes through.
+type StoredModeRows interface {
+	FollowStoredMode(id, storedMode string)
 }
 
 // FollowClaudeResumeMode keeps the resume command of a Claude Persona started
 // in an explicit mode on the mode it runs in now. pick distinguishes the
 // owner's pick (always honored) from a hook-reported mode (only when the
 // launch already carried a mode).
-func FollowClaudeResumeMode(d FollowDeps, id, mode string, pick bool) {
+func FollowClaudeResumeMode(d FollowDeps, rows StoredModeRows, id, mode string, pick bool) {
 	if mode == "" || !ValidID(id) || d.ValidModes(mode, "") != nil {
 		return
 	}
 	readonly := d.IsDispatchReadonly(id)
-	mode = d.ClaudeStartMode(mode, readonly)
-	storedMode := d.StoredClaudeMode(mode, readonly)
+	mode = record.ClaudeStartMode(mode, readonly)
+	storedMode := record.StoredClaudeMode(mode, readonly)
 	d.LockNode()
 	pane := ""
 	var spec Launch
@@ -58,7 +55,7 @@ func FollowClaudeResumeMode(d FollowDeps, id, mode string, pick bool) {
 	spec.Mode = mode
 	d.Launches()[pane] = spec
 	d.UnlockNode()
-	d.UpdateClaudeStoredMode(id, storedMode)
+	rows.FollowStoredMode(id, storedMode)
 	h, ok := d.HerdrPaneReporter(pane)
 	if !ok {
 		return

@@ -447,7 +447,7 @@ type runtimeTurn struct {
 func (o runtimeTurn) Interrupt(ctx context.Context, b agentexec.Binding, req agentexec.InterruptRequest) (agentexec.InterruptOutcome, error) {
 	id := string(b.SessionID)
 	desktop := isAgyDesktopSessionID(id)
-	ctx = withRuntimeDispatchCtx(ctx, o.gen, o.leased)
+	ctx = runtimeextras.WithRuntimeDispatchCtx(ctx, o.gen, o.leased)
 	if desktop {
 		ctx = runtimeextras.WithRuntimeDesktopDispatchCtx(ctx, o.gen, o.leased, o.memRev)
 	}

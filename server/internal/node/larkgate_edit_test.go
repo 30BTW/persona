@@ -618,7 +618,7 @@ func TestLarkEditExecutionWordEscapesAndFailClosedQuoting(t *testing.T) {
 		r.n.mu.Lock()
 		r.n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude", Cwd: cwd}))
 		r.n.mu.Unlock()
-		r.n.persistModes(testThread, proto.ModeBypass, "")
+		r.n.writeModes(testThread, "", proto.ModeBypass, "", false, false)
 
 		for _, cmd := range []string{
 			`$'l\x61rk-cli' im +messages-send --text hi`,

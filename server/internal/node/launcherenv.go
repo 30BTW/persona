@@ -14,7 +14,6 @@ var addNoProxy = modelswitch.AddNoProxy
 var anthropicEndpoint = modelswitch.AnthropicEndpoint
 var configuredClaudeRoute = modelswitch.ConfiguredClaudeRoute
 var envClearFor = modelswitch.EnvClearFor
-var envLine = modelswitch.EnvLine
 var envList = modelswitch.EnvList
 var isDefaultAlias = modelswitch.IsDefaultAlias
 var isTierAlias = modelswitch.IsTierAlias

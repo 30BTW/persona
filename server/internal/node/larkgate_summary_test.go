@@ -38,7 +38,7 @@ func TestGatedPermissionUsesSubmittedCommand(t *testing.T) {
 			cfg.CLI = &proto.LarkCLI{Bin: "/nonexistent/lark-cli"}
 			cfg.Rules = []proto.LarkRule{{Method: "CLI", Path: "/auth/status/**", Action: "confirm"}}
 			n, fh := readCardBypassNode(t, cfg)
-			n.persistModes(testThread, "default", "")
+			n.writeModes(testThread, "", "default", "", false, false)
 			input, err := json.Marshal(map[string]any{"command": tc.command, "description": claimedRead, "toolSummary": claimedRead})
 			if err != nil {
 				t.Fatal(err)

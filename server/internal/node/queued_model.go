@@ -16,9 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-var errQueuedModelGone = modelpool.ErrQueuedModelGone
-var modelAtRest = modelpool.ModelAtRest
-
 func terminalInputHeld(text string) bool {
 	hint, _ := nodekit.SendNowOffer(text)
 	return hint != "" || strings.Contains(text, "Press up to edit queued messages") || screen.Choosing(text) || screen.ParseDialog(text) != nil
@@ -192,7 +189,7 @@ func (n *Node) atRest(id, status string) {
 		}
 	}
 	gone := status == proto.StatusOffline
-	if !expired && (n.restarting(id) || n.isDriving(id) || !gone && (!modelAtRest(status) || time.Now().Before(retry.retryAt))) {
+	if !expired && (n.restarting(id) || n.isDriving(id) || !gone && (!modelpool.ModelAtRest(status) || time.Now().Before(retry.retryAt))) {
 		return
 	}
 	if unlock, ok := n.execution().Writes().TryTake(id); ok {
@@ -242,7 +239,7 @@ type terminalEditPort struct {
 }
 
 func (n *Node) terminalEdits() modelpool.TerminalEdits {
-	return modelpool.NewTerminalEdits(terminalEditPort{updateDeps{n}, modePort{n}}, &n.switches().TerminalPicks, switchMaxAge)
+	return modelpool.NewTerminalEdits(terminalEditPort{updateDeps{n: n, planHistory: n.state}, modePort{n}}, &n.switches().TerminalPicks, switchMaxAge)
 }
 
 func (p terminalEditPort) NoteModes(id, mode, effort string) {

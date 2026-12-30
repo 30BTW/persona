@@ -343,9 +343,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		useSignedInClaudeProbe(t)
 		n, f, home := herdrNode(t)
 		cwd := filepath.Join(home, "proj")
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.MkdirAll(cwd, 0o755))
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
 		n.state.put(sidA, sessionState{
@@ -356,11 +354,18 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 			AppModeExplicit: true,
 		})
 
+		// A pick of all three is one write: no saved record holds only a part of it.
+		var saved []sessionState
+		n.state.persist = func(_ string, st sessionState) { saved = append(saved, st) }
+		_, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "model": "claude-sonnet-4-5", "effort": "low", "permission_mode": "acceptEdits"})
+		mustNoErr(t, err)
+		if len(saved) != 1 || saved[0].AppMode != "acceptEdits" || saved[0].AppEffort != "low" || saved[0].Model != "claude-sonnet-4-5" {
+			t.Fatalf("saved %+v", saved)
+		}
+
 		// Model-only change on stopped session returns applied="resume".
 		ansModel, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "model": "claude-opus-4-6"})
-		if err != nil {
-			t.Fatalf("stopped model pick failed: %v", err)
-		}
+		mustNoErr(t, err)
 		if str(ansModel["applied"]) != "resume" || ansModel["changed"] != true {
 			t.Fatalf("model answer = %+v, want applied=resume changed=true", ansModel)
 		}
@@ -418,9 +423,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 	t.Run("plain claude launcher clears saved model to empty when picking default", func(t *testing.T) {
 		n, _, home := herdrNode(t)
 		cwd := filepath.Join(home, "plainproj")
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.MkdirAll(cwd, 0o755))
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
 		n.state.put(sidA, sessionState{
@@ -431,9 +434,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		})
 
 		ans, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "model": "default"})
-		if err != nil {
-			t.Fatalf("plain launcher default pick failed: %v", err)
-		}
+		mustNoErr(t, err)
 		if str(ans["applied"]) != "resume" || ans["changed"] != true {
 			t.Fatalf("answer = %+v, want applied=resume changed=true", ans)
 		}
@@ -448,9 +449,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 	t.Run("unmapped tier alias on stopped managed gateway launcher is refused instead of saved as default", func(t *testing.T) {
 		n, _, home := herdrNode(t)
 		cwd := filepath.Join(home, "gwproj")
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.MkdirAll(cwd, 0o755))
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
 		n.setManaged([]proto.ManagedLauncher{{

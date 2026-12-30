@@ -12,24 +12,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
 
 const modelQueueTestPane = "w1:p1"
-
-func TestQueuedModelRestStatuses(t *testing.T) {
-	for status, want := range map[string]bool{
-		proto.StatusIdle: true, proto.StatusDone: true, proto.StatusInterrupted: true,
-		proto.StatusWorking: false, proto.StatusBlocked: false, proto.StatusUnknown: false,
-		proto.StatusOffline: false, "needs_you": false, "starting": false, "": false,
-	} {
-		if got := modelAtRest(status); got != want {
-			t.Errorf("modelAtRest(%q) = %v, want %v", status, got, want)
-		}
-	}
-}
 
 type modelQueueHost struct {
 	bareHost
@@ -366,7 +355,7 @@ func TestQueuedModelAbandonsRefusedOrOfflinePick(t *testing.T) {
 		n.execution().Writes().Take(sidA)()
 		row := proto.Session{SessionID: sidA, Agent: "claude", Status: proto.StatusOffline}
 		n.decorateIn(&row, nil)
-		if q := row.PendingModelValue(); q == nil || q.Error != errQueuedModelGone.Error() {
+		if q := row.PendingModelValue(); q == nil || q.Error != modelpool.ErrQueuedModelGone.Error() {
 			t.Fatalf("offline queue = %+v", q)
 		}
 		if r := n.resumeWith(sidA, sendOpts{}); r.execution.Model == "opus" || r.launcher != "claude" {

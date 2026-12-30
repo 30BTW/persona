@@ -213,13 +213,7 @@ func stopForRestart(p *nodeassistant.Process) {
 			if err := nodeassistant.QueueRestart(n.dir, id, st.StartedAt, st.StopCauseAt, at); err != nil {
 				n.logf("queue restart: %v", err)
 			}
-			n.state.update(id, func(now *sessionState) bool {
-				if now.StopCause != proto.StopUnknown || now.StopCauseAt != st.StopCauseAt || !now.StartedAt.Equal(st.StartedAt) {
-					return false
-				}
-				now.StopCause, now.StopCauseAt = proto.StopRestart, at
-				return true
-			})
+			n.state.stopForRestart(id, st.StartedAt, st.StopCauseAt, at)
 		}
 	}
 	p.SignalStop()

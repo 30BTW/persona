@@ -482,22 +482,14 @@ func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendi
 			if assistant {
 				n.setRuntimeModeAck(id, h, applied) // the runtime reported it applies the approved plan's mode (#25843)
 				n.noteModes(id, applied, "")
-				n.persistModes(id, applied, "", true)
+				n.writeModes(id, "", applied, "", true, false)
 				n.setAutoDegraded(id, degraded)
 				committed = true
 				return
 			}
 			blocked := false
 			if n.state != nil {
-				n.state.update(id, func(st *sessionState) bool {
-					nextMode, nextDegraded, changed, roBlocked := runtimeextras.AgyPlanModeTransition(st.DispatchReadonly, st.EnforceReadonlyRuntime != "", st.AppMode, st.AutoDegraded, applied, degraded)
-					blocked = roBlocked
-					if !changed {
-						return false
-					}
-					st.AppMode, st.AutoDegraded = nextMode, nextDegraded
-					return true
-				})
+				blocked = n.state.confirmRuntimeMode(id, applied, degraded)
 			}
 			if blocked {
 				n.setRuntimeModeAck(id, h, "")

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -273,7 +274,7 @@ func TestInboxBashOmitsAlwaysKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		cards := fh.interactions()
-		want := []string{"tool:Edit(" + fileRuleScope("Edit", input) + ")"}
+		want := []string{"tool:Edit(" + hooks.FileRuleScope("Edit", input) + ")"}
 		if len(cards) != 1 || !slices.Equal(cards[0].AlwaysKeys, want) {
 			t.Fatalf("inbox Edit card AlwaysKeys=%q, want %q", cards[0].AlwaysKeys, want)
 		}

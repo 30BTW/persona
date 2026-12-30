@@ -44,28 +44,6 @@ func TestClaudeResumeArgvKeepsPermissionMode(t *testing.T) {
 	}
 }
 
-// backfillMode: a Claude's mode only from an explicit record; an empty, legacy or default-less record never escalates.
-func TestClaudeBackfillMode(t *testing.T) {
-	for _, tc := range []struct {
-		kind string
-		st   sessionState
-		want string
-	}{
-		{"claude", sessionState{AppMode: proto.ModeBypass, AppModeExplicit: true}, proto.ModeBypass},
-		{"", sessionState{AppMode: "acceptEdits", AppModeExplicit: true}, "acceptEdits"},
-		{"claude", sessionState{AppMode: proto.ModeBypass}, ""}, // legacy, not explicit
-		{"claude", sessionState{AppModeExplicit: true}, ""},
-		{"claude", sessionState{AppMode: "bogus", AppModeExplicit: true}, ""},
-		{agyAgent, sessionState{AppMode: proto.ModeBypass}, proto.ModeBypass}, // agy as before (#13910)
-		{"codex", sessionState{AppMode: proto.ModeBypass, AppModeExplicit: true}, ""},
-		{piAgent, sessionState{AppMode: proto.ModeBypass, AppModeExplicit: true}, ""},
-	} {
-		if got := backfillMode(tc.kind, tc.st); got != tc.want {
-			t.Errorf("backfillMode(%q, %+v) = %q, want %q", tc.kind, tc.st, got, tc.want)
-		}
-	}
-}
-
 // After a node restart (n.launches empty), a running Persona Claude gets its resume command with the explicit mode it
 // was started in; a legacy record without the explicit flag and the user's own claude get none.
 func TestRunningPersonaClaudeResumesInItsMode(t *testing.T) {

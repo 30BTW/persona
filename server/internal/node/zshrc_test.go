@@ -173,27 +173,3 @@ func TestShellAliasesUnreadableFiles(t *testing.T) {
 		})
 	}
 }
-
-// The hub writes an imported alias's other variables as env lines (assistant/models/models_import_env.go importEnvLine):
-// these are its expectations, and envLine must read back exactly the value from each.
-func TestImportedEnvLinesReadBack(t *testing.T) {
-	for _, c := range []struct{ line, name, value string }{
-		{"DISABLE_TELEMETRY=1", "DISABLE_TELEMETRY", "1"},
-		{"EMPTY=", "EMPTY", ""},
-		{`SPACED="a b"`, "SPACED", "a b"},
-		{`EDGES=" padded "`, "EDGES", " padded "},
-		{`HASH="a#b"`, "HASH", "a#b"},
-		{`AFTER="x #y"`, "AFTER", "x #y"},
-		{`SINGLE="it's"`, "SINGLE", "it's"},
-		{`DOUBLE='say "hi"'`, "DOUBLE", `say "hi"`},
-		{`TABBED="a	b"`, "TABBED", "a\tb"},
-		{`BACKSLASH=C:\x\y`, "BACKSLASH", `C:\x\y`},
-		{`EQUALS=a=b`, "EQUALS", "a=b"},
-		{`URL=https://example.com/x?y=1`, "URL", "https://example.com/x?y=1"},
-	} {
-		k, v, ok := envLine(c.line)
-		if !ok || k != c.name || v != c.value {
-			t.Errorf("%s: read %q=%q %v, want %q=%q", c.line, k, v, ok, c.name, c.value)
-		}
-	}
-}

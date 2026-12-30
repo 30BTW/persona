@@ -50,13 +50,7 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 			}
 		}
 	}
-	n.state.update(id, func(v *sessionState) bool {
-		v.SideOf, v.SidePromoted = "", true
-		if assistant {
-			v.Origin, v.OriginKnown = "user", true
-		}
-		return true
-	})
+	n.state.promoteSide(id, assistant)
 	n.notifySessions()
 	return map[string]string{"session_id": id}, nil
 }

@@ -131,26 +131,6 @@ func TestToolSummaryTruncatesLongInput(t *testing.T) {
 	}
 }
 
-func TestShellQuote(t *testing.T) {
-	cases := map[string]string{
-		"/usr/local/bin/personad": "/usr/local/bin/personad",
-		"":                        "''",
-		"with space":              "'with space'",
-		"it's":                    `'it'\''s'`,
-		"$HOME":                   "'$HOME'",
-		"a;b":                     "'a;b'",
-		"a-b_c.d/e":               "a-b_c.d/e",
-		// a backslash outside the quotes, which fish would read as an escape inside them (#2867)
-		`C:\x`:  `'C:'\\'x'`,
-		`a\';#`: `'a'\\''\'';#'`,
-	}
-	for in, want := range cases {
-		if got := shellQuote(in); got != want {
-			t.Fatalf("shellQuote(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestValidID(t *testing.T) {
 	for _, id := range []string{"0f5b2c1e-9a44-4b8f-9c31-2f4f1f4b8e11", "abcdef12", "ABCDEF0123"} {
 		if !validID(id) {

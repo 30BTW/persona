@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -446,7 +447,7 @@ func TestHerdrAgyPanePresenceMergesCompanionRow(t *testing.T) {
 	}
 
 	// Case 2: herdr pane whose agent_session came from custom:persona (resume_argv report) still merges via presence lock.
-	paneAgent["agent_session"] = map[string]any{"kind": "id", "value": agyTestRow, "source": resumeSource, "agent": agyAgent}
+	paneAgent["agent_session"] = map[string]any{"kind": "id", "value": agyTestRow, "source": termherdr.ResumeSource, "agent": agyAgent}
 	f.reply("session.snapshot", snapshot(nil, nil, []any{paneAgent}, nil))
 	list = listSessions(t, n)
 	agyRows = nil

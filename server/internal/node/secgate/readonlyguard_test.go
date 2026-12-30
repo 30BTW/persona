@@ -130,30 +130,7 @@ func TestCapabilityPlanThenIsANodePermissionMode(t *testing.T) {
 	}
 }
 
-func TestClaudeStartModeAndBackfill(t *testing.T) {
-	for _, in := range []string{"", "plan", "default", "acceptEdits", "auto", "bypassPermissions"} {
-		if got := ClaudeStartMode(in, true); got != "default" {
-			t.Fatalf("ClaudeStartMode(%q, true) = %q, want default", in, got)
-		}
-		if got := StoredClaudeMode(in, true); got != "plan" {
-			t.Fatalf("StoredClaudeMode(%q, true) = %q, want plan", in, got)
-		}
-	}
-	if got := ClaudeStartMode("plan", false); got != "plan" {
-		t.Fatalf("ClaudeStartMode(plan, false) = %q, want plan", got)
-	}
-	if got := BackfillClaudeMode("plan", true, true, true); got != "default" {
-		t.Fatalf("BackfillClaudeMode(plan, explicit, ro) = %q, want default", got)
-	}
-	if got := BackfillClaudeMode("", false, true, true); got != "default" {
-		t.Fatalf("BackfillClaudeMode('', !explicit, ro) = %q, want default", got)
-	}
-	if got := BackfillClaudeMode("plan", true, false, true); got != "plan" {
-		t.Fatalf("BackfillClaudeMode(plan, explicit, !ro) = %q, want plan", got)
-	}
-	if got := BackfillClaudeMode("bad", true, true, false); got != "" {
-		t.Fatalf("BackfillClaudeMode(bad, explicit, ro, invalid) = %q, want empty", got)
-	}
+func TestSourceClaudeMode(t *testing.T) {
 	if got := SourceClaudeMode(true, func() string { return "bypassPermissions" }); got != "plan" {
 		t.Fatalf("SourceClaudeMode(true) = %q, want plan", got)
 	}

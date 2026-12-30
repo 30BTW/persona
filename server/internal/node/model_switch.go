@@ -187,7 +187,7 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *recordwir
 	pane, err := n.paneFor(ctx, id)
 	if err != nil || n.paneProcessStopped(ctx, id, pane) {
 		if queued != nil {
-			return errQueuedModelGone // the terminal the pick was made for is gone (queued_model.go)
+			return modelpool.ErrQueuedModelGone // the terminal the pick was made for is gone (queued_model.go)
 		}
 		if saved, _, saveErr := n.saveStoppedClaudeSettings(ctx, id, rawModel, "", ""); saveErr != nil {
 			return saveErr
@@ -255,7 +255,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 	if isGuest && strings.TrimSpace(model) != "" {
 		return false, false, "", fmt.Errorf("guest sessions cannot switch models")
 	}
-	if err := modelpool.ModeChangeRefusal(ctx, updateDeps{n}, id, mode, isGuest, n.isVisitorSession, n.isRouterSession, n.isDispatchReadonly); err != nil {
+	if err := modelpool.ModeChangeRefusal(ctx, updateDeps{n: n, planHistory: n.state}, id, mode, isGuest, n.isVisitorSession, n.isRouterSession, n.isDispatchReadonly); err != nil {
 		return false, false, "", err
 	}
 	if queued == nil && !n.isAssistantSession(id) && !isGuest {

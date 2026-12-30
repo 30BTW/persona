@@ -188,8 +188,4 @@ func TestUpdateModesLiveAgentCapturesPrePlanBeforeFollow(t *testing.T) {
 		}
 	}
 
-	patch := newStoppedSettingsPatch(proto.ModePlan, "", "", "", 123, "acceptEdits", "", "")
-	if patch.PrevMode() != "acceptEdits" {
-		t.Fatalf("StoppedSettingsPatch.PrevMode() = %q, want acceptEdits", patch.PrevMode())
-	}
 }

@@ -572,7 +572,7 @@ func herdrTakes(argv []string) bool {
 		}
 		size += len(a)
 	}
-	return len(argv) > 0 && len(argv) <= 64 && size <= maxResumeArgv && argv[0] != "" && argv[0][0] != '-' &&
+	return len(argv) > 0 && len(argv) <= 64 && size <= termherdr.MaxResumeArgv && argv[0] != "" && argv[0][0] != '-' &&
 		strings.IndexFunc(argv[0], func(r rune) bool {
 			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.')
 		}) < 0

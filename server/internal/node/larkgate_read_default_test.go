@@ -26,7 +26,7 @@ func gateReadDefaultNode(t *testing.T) (*Node, *fakeHub, proto.AssistantLark) {
 	fh := withFakeHub(t, n)
 	n.setPolicy(cfg, time.Now().Add(time.Hour))
 	n.processes.Register(testThread, "", testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude"}))
-	n.persistModes(testThread, proto.ModeDefault, "")
+	n.writeModes(testThread, "", proto.ModeDefault, "", false, false)
 	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: boolp(false)} }
 	return n, fh, cfg
 }
@@ -72,7 +72,7 @@ func TestCommandGateDeletionGETAndHEADStillConfirm(t *testing.T) {
 				t.Run(mode+"/"+method+"/"+rules.name, func(t *testing.T) {
 					n, fh, _ := gateReadDefaultNode(t)
 					n.editPolicy(func(c *proto.AssistantLark) { c.Gates[0].Rules = rules.rules })
-					n.persistModes(testThread, mode, "")
+					n.writeModes(testThread, "", mode, "", false, false)
 					fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: boolp(true)} }
 					decision, _, err := n.larkCheck(context.Background(), testThread, t.TempDir(), "ex "+method+" /messages/om_1/recall",
 						proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})

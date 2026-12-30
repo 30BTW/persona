@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -74,7 +75,7 @@ func TestAgyBackfillResumePreservesPermissionMode(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &report); err != nil {
 				t.Fatalf("unmarshal report %q: %v", got[0], err)
 			}
-			if report.PaneID != agyTestPane || report.Source != resumeSource || report.Agent != agyAgent ||
+			if report.PaneID != agyTestPane || report.Source != termherdr.ResumeSource || report.Agent != agyAgent ||
 				report.AgentSessionID != convID || len(report.ResumeArgv) != 2 || report.ResumeArgv[0] != "eval" || report.ResumeArgv[1] != wantArgv {
 				t.Fatalf("backfill resume report:\ngot:  %+v\nwant argv: %s", report, wantArgv)
 			}

@@ -153,13 +153,7 @@ func (n *Node) setAutoDegraded(id string, degraded bool) {
 	n.modes[id] = m
 	n.mu.Unlock()
 	if n.state != nil {
-		n.state.update(id, func(st *sessionState) bool {
-			if st.AutoDegraded == degraded {
-				return false
-			}
-			st.AutoDegraded = degraded
-			return true
-		})
+		n.state.setAutoDegraded(id, degraded)
 	}
 }
 func (n *Node) autoDegradedOf(id string) bool {
@@ -232,15 +226,6 @@ func (n *Node) noteModes(id, mode, effort string) {
 	}
 	n.modes[id] = m
 }
-func (n *Node) persistModes(id, mode, effort string, explicit ...bool) {
-	n.persistModesIn(id, "", mode, effort, explicit...)
-}
-func (n *Node) persistModesIn(id, cwd, mode, effort string, explicit ...bool) {
-	n.writeModes(id, cwd, mode, effort, len(explicit) > 0 && explicit[0], false)
-}
-func (n *Node) persistModesWithModelEffort(id, cwd, mode, effort string, explicit bool) {
-	n.writeModes(id, cwd, mode, effort, explicit, true)
-}
 func (n *Node) writeModes(id, cwd, mode, effort string, explicit, modelEffort bool) {
 	if n.state == nil || id == "" || (mode == "" && effort == "") {
 		return
@@ -254,30 +239,7 @@ func (n *Node) writeModes(id, cwd, mode, effort string, explicit, modelEffort bo
 			cwd = n.sessionCwd(id)
 		}
 	}
-	n.state.updateOrCreate(id, sessionState{Cwd: cwd}, func(st *sessionState) bool {
-		mode = runtimeextras.ReadonlyWriteMode(st.DispatchReadonly, st.EnforceReadonlyRuntime != "", mode)
-		patch := modelpool.PlanModesWrite(st.Cwd, st.AppMode, st.AppModeExplicit, st.AppEffort, st.ModelEffort, cwd, mode, effort, explicit, modelEffort)
-		changed := patch.Changed()
-		if patch.SetCwd() {
-			st.Cwd = patch.Cwd()
-		}
-		if preserveOrClearPlanThen(st, prevMode, mode, false) {
-			changed = true
-		}
-		if patch.SetAppMode() {
-			st.AppMode = patch.AppMode()
-		}
-		if patch.SetExplicit() {
-			st.AppModeExplicit = true
-		}
-		if patch.SetAppEffort() {
-			st.AppEffort = patch.AppEffort()
-		}
-		if patch.SetModelEffort() {
-			st.ModelEffort = patch.ModelEffort()
-		}
-		return changed
-	})
+	n.state.saveModes(id, cwd, mode, effort, prevMode, explicit, modelEffort)
 }
 func claudeResumeRecord(st sessionState) bool {
 	return modelpool.IsClaudeResumeRecord(st.AppModeExplicit, st.Pane, st.Launcher, launcherAgentType(st.Launcher), st.ExternalResume)
@@ -343,10 +305,17 @@ func (n *Node) updateModesWithInput(ctx context.Context, id, mode, effort string
 	if queued != nil {
 		q = queued
 	}
-	return modelpool.UpdateModes(ctx, id, mode, effort, pending, changed, appliedKind, q, updateDeps{n})
+	return modelpool.UpdateModes(ctx, id, mode, effort, pending, changed, appliedKind, q, updateDeps{n: n, planHistory: n.state})
 }
 
-type updateDeps struct{ n *Node }
+type planHistory interface {
+	PreservePlanThen(id, prevMode, newMode string)
+}
+
+type updateDeps struct {
+	n *Node
+	planHistory
+}
 
 func (d updateDeps) EditAgent(ctx context.Context, id string) string {
 	st, _ := d.n.state.get(id)
@@ -362,11 +331,11 @@ func (d updateDeps) EditConversationModes(ctx context.Context, id, mode, effort 
 }
 
 func (n *Node) flushConversationEdit(ctx context.Context, id string) error {
-	return n.assistantExec().FlushConversationEdit(ctx, updateDeps{n}, id)
+	return n.assistantExec().FlushConversationEdit(ctx, updateDeps{n: n, planHistory: n.state}, id)
 }
 
 func (n *Node) settleConversationEdit(p *nodeassistant.Process) {
-	if err := n.assistantExec().SettleConversationEdit(updateDeps{n}, p.ID(), func() { n.settleSoon(p) }); err != nil {
+	if err := n.assistantExec().SettleConversationEdit(updateDeps{n: n, planHistory: n.state}, p.ID(), func() { n.settleSoon(p) }); err != nil {
 		n.logf("assistant %s: deferred settings refused: %v", short(p.ID()), err)
 	}
 }
@@ -536,10 +505,10 @@ func (d updateDeps) DialogMessage() string             { return dialogMessage }
 func (d updateDeps) GuestAgentError() error            { return errGuestAgent }
 func (d updateDeps) NoteModes(id, mode, effort string) { d.n.noteModes(id, mode, effort) }
 func (d updateDeps) PersistModes(id, mode, effort string, explicit bool) {
-	d.n.persistModes(id, mode, effort, explicit)
+	d.n.writeModes(id, "", mode, effort, explicit, false)
 }
 func (d updateDeps) PersistModesWithModelEffort(id, cwd, mode, effort string, explicit bool) {
-	d.n.persistModesWithModelEffort(id, cwd, mode, effort, explicit)
+	d.n.writeModes(id, cwd, mode, effort, explicit, true)
 }
 func (d updateDeps) NotifySessions()                          { d.n.notifySessions() }
 func (d updateDeps) SetAutoDegraded(id string, degraded bool) { d.n.setAutoDegraded(id, degraded) }
@@ -615,10 +584,7 @@ func (d updateDeps) TuiSetMode(ctx context.Context, id, pane, mode string) (bool
 	return d.n.terminalEdits().DriveMode(ctx, modesPaneDriver{d.n}, id, pane, mode)
 }
 func (d updateDeps) ModesOf(id string) (string, string) { return d.n.modesOf(id) }
-func (d updateDeps) PreservePlanThen(id, prevMode, newMode string) {
-	d.n.preserveSessionPlanThen(id, prevMode, newMode)
-}
-func (d updateDeps) FollowResumeMode(id, mode string) { d.n.followClaudeResumeMode(id, mode, true) }
+func (d updateDeps) FollowResumeMode(id, mode string)   { d.n.followClaudeResumeMode(id, mode, true) }
 func (d updateDeps) QueuedModelInputReady(ctx context.Context, id, pane string, queued any) error {
 	_, err := d.n.terminalEdits().InputReady(ctx, id, pane, queued.(*recordwire.QueuedModel))
 	return err
@@ -777,19 +743,7 @@ func (n *Node) stoppedClaudeLauncherOK(launcher string) bool {
 	return launcherAgentType(launcher) == "claude"
 }
 func (n *Node) saveStoppedClaudeSettings(ctx context.Context, id, model, mode, effort string) (saved, changed bool, err error) {
-	return modelpool.SaveStoppedSettings(ctx, stoppedSettingsPort{n}, id, model, mode, effort)
-}
-func applyStoppedSettingsPatch(v *sessionState, patch modelpool.StoppedSettingsPatch) {
-	if patch.SetMode() {
-		preserveOrClearPlanThen(v, patch.PrevMode(), patch.Mode(), false)
-		v.AppMode, v.AppModeExplicit, v.AppModeAt = patch.Mode(), true, patch.ModeAt()
-	}
-	if patch.SetEffort() {
-		v.AppEffort, v.ModelEffort = patch.Effort(), patch.Effort()
-	}
-	if patch.SetModel() {
-		v.Model, v.ModelFingerprint = patch.Model(), ""
-	}
+	return modelpool.SaveStoppedSettings(ctx, stoppedSettingsPort{n}, n.state, id, model, mode, effort)
 }
 
 type stoppedSettingsPort struct{ n *Node }
@@ -847,13 +801,6 @@ func (p stoppedSettingsPort) ResolveModel(ctx context.Context, launcher, model s
 func (p stoppedSettingsPort) ModesOf(id string) (string, string) { return p.n.modesOf(id) }
 func (p stoppedSettingsPort) PickedModel(id string) string       { return p.n.pickedModel(id) }
 func (p stoppedSettingsPort) NowNano() int64                     { return time.Now().UnixNano() }
-func (p stoppedSettingsPort) UpdateExisting(id string, patch modelpool.StoppedSettingsPatch) bool {
-	return p.n.state.update(id, func(v *sessionState) bool { applyStoppedSettingsPatch(v, patch); return true })
-}
-func (p stoppedSettingsPort) CreateExternal(id, cwd string, patch modelpool.StoppedSettingsPatch) {
-	p.n.state.updateOrCreate(id, sessionState{Cwd: cwd, ExternalResume: true},
-		func(v *sessionState) bool { applyStoppedSettingsPatch(v, patch); return true })
-}
 func (p stoppedSettingsPort) SetRestartCleared(id string) {
 	p.n.switches().setRestart(id, "", time.Time{}, 0, "")
 }
@@ -1094,11 +1041,11 @@ func (n *Node) recordAssistantMode(p *nodeassistant.Process, field, value string
 	if field == "mode" {
 		p.ModeAcknowledged(value)
 		n.noteModes(p.ID(), value, "")
-		n.persistModesIn(p.ID(), p.StartedWith().Cwd, value, "", isExplicit)
+		n.writeModes(p.ID(), p.StartedWith().Cwd, value, "", isExplicit, false)
 	} else {
 		n.setProcModelEffort(p, value, true)
 		n.noteModes(p.ID(), "", value)
-		n.persistModesWithModelEffort(p.ID(), p.StartedWith().Cwd, "", value, false)
+		n.writeModes(p.ID(), p.StartedWith().Cwd, "", value, false, true)
 	}
 }
 

@@ -1106,30 +1106,6 @@ func TestForkCandidateIDs(t *testing.T) {
 	}
 }
 
-func TestReadonlyWriteMode(t *testing.T) {
-	tests := []struct {
-		name     string
-		dispatch bool
-		enforced bool
-		mode     string
-		want     string
-	}{
-		{name: "not bound keeps mode", mode: proto.ModeBypass, want: proto.ModeBypass},
-		{name: "dispatch default allowed", dispatch: true, mode: proto.ModeDefault, want: proto.ModeDefault},
-		{name: "enforced plan allowed", enforced: true, mode: proto.ModePlan, want: proto.ModePlan},
-		{name: "dispatch bypass dropped", dispatch: true, mode: proto.ModeBypass, want: ""},
-		{name: "enforced accept edits dropped", enforced: true, mode: "acceptEdits", want: ""},
-		{name: "empty stays empty", dispatch: true, mode: "", want: ""},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := ReadonlyWriteMode(tc.dispatch, tc.enforced, tc.mode); got != tc.want {
-				t.Fatalf("ReadonlyWriteMode(%q) = %q, want %q", tc.mode, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestForkExcludedID(t *testing.T) {
 	owned := map[string]bool{"before": true}
 	otherOwners := map[string]bool{"other-conn": true}

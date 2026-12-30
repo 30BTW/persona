@@ -781,7 +781,7 @@ func (n *Node) restartInputReady(ctx context.Context, id, pane string) error {
 		return errRestartLater
 	}
 	a, err := n.terminalEdits().RefreshAgent(ctx, id, pane)
-	if err != nil || !modelAtRest(a.AgentStatus) {
+	if err != nil || !modelpool.ModelAtRest(a.AgentStatus) {
 		return errRestartLater
 	}
 	if why, code := n.restartGoneCtx(ctx, id); why != "" {

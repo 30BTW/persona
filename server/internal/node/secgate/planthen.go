@@ -8,17 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// EnterPlanState computes updated PlanThen and PlanSelfEntered state for an agent EnterPlanMode transition.
-// Entering from an existing plan mode leaves PlanSelfEntered false so owner/launch plan mode stays gated.
-func EnterPlanState(appMode, planThen, prevMode string, selfEntered, readonly bool) (nextThen string, nextSelf, changed bool) {
-	nextSelf = selfEntered
-	if appMode != proto.ModePlan && prevMode != proto.ModePlan && !selfEntered {
-		nextSelf, changed = true, true
-	}
-	nextThen, thenChanged := PreserveOrClearPlanThen(appMode, planThen, prevMode, proto.ModePlan, readonly)
-	return nextThen, nextSelf, changed || thenChanged
-}
-
 // PlanDenyMessage formats the denial message returned to a tool hook when ExitPlanMode is rejected.
 func PlanDenyMessage(res proto.Resolution) string {
 	if res.ReceiptMessage != "" {
@@ -65,24 +54,6 @@ func ExitPlanThen(readonly bool, planThen, appMode string) string {
 		return planThen
 	}
 	return proto.PlanAfterMode(appMode)
-}
-
-// PreserveOrClearPlanThen captures the session's pre-plan non-plan permission mode when entering
-// plan mode, and clears stale PlanThen when an explicit non-plan mode takes over.
-func PreserveOrClearPlanThen(appMode, planThen, fallbackPrev, newMode string, readonly bool) (string, bool) {
-	if readonly || newMode == "" {
-		return planThen, false
-	}
-	if newMode == proto.ModePlan {
-		if after := proto.PlanAfterMode(cmp.Or(appMode, fallbackPrev)); after != "" && planThen == "" {
-			return after, true
-		}
-		return planThen, false
-	}
-	if (appMode != "" || fallbackPrev != "") && proto.PlanAfterMode(newMode) != "" && planThen != "" {
-		return "", true
-	}
-	return planThen, false
 }
 
 // ResolvedPlanAfterMode picks the post-plan mode after approval, validating every source through

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -139,6 +140,7 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 	if n.state != nil {
 		st, recorded = n.state.get(id)
 	}
+	from := st.forkSource()
 	src := n.claudeTranscript(id, true)
 	if src == "" || !n.forkableIn(proto.Session{SessionID: id, Agent: a.Agent, IsSubagent: st.IsSubagent}, nil) {
 		return "", false, refusal("fork_unsupported", "这个会话不能分支：只支持 Claude Code 的会话", nil)
@@ -205,38 +207,37 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		// Keep the source's execution settings without making another supervisor or following future main-chat picks.
 		if n.state != nil {
 			mode, effort := n.currentModes(id, m)
-			n.state.put(newID, sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: forkModel, ModelFingerprint: forkFP, ModelEffort: forkEff, ConfigDir: st.ConfigDir, Origin: originAside, OriginKnown: true, SideOf: o.asideOf, AppMode: mode, AppModeExplicit: mode != "", AppEffort: effort, DispatchReadonly: st.DispatchReadonly, BoundaryConstraints: n.sessionBoundaryConstraints(id), MCPPolicy: n.forkMCPPolicy(recorded, st.MCPPolicy, st.Launcher, st.Cwd), StartedAt: time.Now().UTC()})
+			from.model, from.fingerprint, from.effort = forkModel, forkFP, forkEff
+			limits := forkLimits{boundary: n.sessionBoundaryConstraints(id), policy: n.forkMCPPolicy(recorded, st.MCPPolicy, st.Launcher, st.Cwd)}
+			n.state.forkAside(newID, o.asideOf, from, mode, effort, limits, time.Now().UTC())
 		}
 		n.forkMade(newID, dst)
 		return newID, midTurn, nil
 	}
-	// Reuse the original transcript's profile, even if the computer now starts plain Claude through another one.
-	next := sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: forkModel, ModelFingerprint: forkFP, ModelEffort: forkEff, Guest: st.Guest, ConfigDir: st.ConfigDir, DispatchReadonly: st.DispatchReadonly, BoundaryConstraints: n.sessionBoundaryConstraints(id)}
-	if identity.IsAssistantDir(st.Cwd) || n.isAssistantSession(id) {
-		next.Origin, next.OriginKnown = st.Origin, st.OriginKnown
-		next.SupervisionInstructions = st.SupervisionInstructions
-		next.SupervisionRole = st.SupervisionRole
-		next.StyleInstructions = st.StyleInstructions
-		next.FollowsSetting = st.FollowsSetting
-	} else if (!live || next.Launcher == "" || next.ConfigDir != "") && cwd != "" && profile != "" {
-		// A session Persona did not start (typed in one of its terminals, or elsewhere) has no launcher on record, running
-		// or not: the branch takes the one the node infers for it, the launcher its row shows, with what that launcher
-		// sets (a gateway, IS_SANDBOX for a root account…), so it resumes where the original ran rather than on plain
-		// claude (#22976).
-		launcher, _ := n.resumeLauncher(st, id, sendOpts{})
-		next.Launcher, _ = terminalLauncher(launcher, newID)
-		next.Cwd, next.ConfigDir = cwd, n.branchProfile(profile, st.ConfigDir)
-		_, owned := n.state.personaStart(id)
-		next.Model = modelswitch.InheritedModel(nil, forkModel, m.model, owned, false)
-		next.ModelFingerprint, next.ModelEffort = modelswitch.InheritedModelFingerprint(next.Model, st.Model, st.ModelFingerprint, agySameModel), modelswitch.InheritedModelEffort(next.Model, st.Model, st.ModelEffort, agySameModel)
-		next.AppMode, next.AppEffort = n.currentModes(id, m)
-		next.AppModeExplicit = next.AppMode != ""
-	} else if !recorded {
-		next.StartedAt = time.Now().UTC()
-	}
-	next.MCPPolicy = n.forkMCPPolicy(recorded, st.MCPPolicy, next.Launcher, next.Cwd)
 	if n.state != nil {
-		n.state.put(newID, next)
+		from.model, from.fingerprint, from.effort = forkModel, forkFP, forkEff
+		limits := forkLimits{boundary: n.sessionBoundaryConstraints(id)}
+		assistant := identity.IsAssistantDir(st.Cwd) || n.isAssistantSession(id)
+		profileFork := (!live || st.Launcher == "" || st.ConfigDir != "") && cwd != "" && profile != ""
+		guest := slices.Clone(st.Guest)
+		if assistant || !profileFork {
+			var startedAt time.Time
+			if !assistant && !recorded {
+				startedAt = time.Now().UTC()
+			}
+			limits.policy = n.forkMCPPolicy(recorded, st.MCPPolicy, st.Launcher, st.Cwd)
+			n.state.forkLocal(newID, from, assistant, guest, limits, startedAt)
+		} else {
+			launcher, _ := n.resumeLauncher(st, id, sendOpts{})
+			launcher, _ = terminalLauncher(launcher, newID)
+			config := n.branchProfile(profile, st.ConfigDir)
+			_, owned := n.state.personaStart(id)
+			model := modelswitch.InheritedModel(nil, forkModel, m.model, owned, false)
+			from.model, from.fingerprint, from.effort = model, modelswitch.InheritedModelFingerprint(model, st.Model, st.ModelFingerprint, agySameModel), modelswitch.InheritedModelEffort(model, st.Model, st.ModelEffort, agySameModel)
+			mode, effort := n.currentModes(id, m)
+			limits.policy = n.forkMCPPolicy(recorded, st.MCPPolicy, launcher, cwd)
+			n.state.forkProfile(newID, from, launcher, cwd, config, model, mode, effort, guest, limits)
+		}
 	}
 	n.forkMade(newID, dst)
 	return newID, false, nil
@@ -340,7 +341,8 @@ func (n *Node) forkRuntime(ctx context.Context, s proto.Session, at string) (str
 		_, owned := n.state.personaStart(s.SessionID)
 		inherited := modelswitch.InheritedModel(s.RequestedModel, firstNonEmpty(n.pickedModel(s.SessionID), sourceState.Model), s.Model, owned, false)
 		launcher, cwd := firstNonEmpty(s.Launcher, sourceState.Launcher), firstNonEmpty(s.Cwd, sourceState.Cwd)
-		n.state.put(newID, sessionState{Launcher: launcher, Cwd: cwd, Model: inherited, DispatchReadonly: sourceState.DispatchReadonly, BoundaryConstraints: n.sessionBoundaryConstraints(s.SessionID), MCPPolicy: n.forkMCPPolicy(recorded, sourceState.MCPPolicy, launcher, cwd)})
+		limits := forkLimits{boundary: n.sessionBoundaryConstraints(s.SessionID), policy: n.forkMCPPolicy(recorded, sourceState.MCPPolicy, launcher, cwd)}
+		n.state.forkTranscript(newID, launcher, cwd, inherited, sourceState.DispatchReadonly, limits)
 	}
 	n.forkMade(newID, dst)
 	return newID, nil
@@ -367,6 +369,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 	if n.state != nil {
 		st, recorded = n.state.get(source.SessionID)
 	}
+	from := st.forkSource()
 	_, isEngine := engineRuntimes[h.id()]
 	roIDs := n.readonlySessionIDs(h, source.SessionID)
 	_, boundRuntime, _, dispatchReadonly, conflict, _ := n.readonlyCallBinding(h, source.SessionID)
@@ -468,7 +471,13 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 				forkBinding = cmp.Or(boundRuntime, h.id())
 			}
 			if n.state != nil {
-				n.state.put(out.ID, sessionState{Cwd: st.Cwd, Launcher: st.Launcher, Model: st.Model, ModelFingerprint: inheritedFP, ModelEffort: inheritedEffort, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit, AppEffort: st.AppEffort, DispatchReadonly: st.DispatchReadonly || sourceEnforce, BoundaryConstraints: n.sessionBoundaryConstraints(source.SessionID), EnforceReadonlyRuntime: forkBinding, EnforceReadonlyOSSandbox: forkSandbox, MCPPolicy: n.forkMCPPolicy(recorded, st.MCPPolicy, st.Launcher, st.Cwd), RuntimeAssistant: true, RemoteAgent: st.RemoteAgent || h.remoteAgent(), Origin: st.Origin, OriginKnown: true, StartedAt: time.Now().UTC()})
+				from.model, from.fingerprint, from.effort = st.Model, inheritedFP, inheritedEffort
+				limits := forkLimits{
+					boundary: n.sessionBoundaryConstraints(source.SessionID),
+					policy:   n.forkMCPPolicy(recorded, st.MCPPolicy, st.Launcher, st.Cwd),
+				}
+				n.state.forkRuntimeAssistant(out.ID, from, st.Launcher, st.Cwd, st.Model, forkBinding,
+					sourceEnforce, forkSandbox, st.RemoteAgent || h.remoteAgent(), limits, time.Now().UTC())
 			}
 		} else if !h.isDaemon() {
 			branch := cmp.Or(out.Session, &proto.Session{SessionID: out.ID})
@@ -526,10 +535,7 @@ func (n *Node) forkMade(newID, dst string) {
 	// and so after a node restart too: the mark goes with the branch's state (#23004). An assistant conversation's
 	// branch is its manager's to resume and is never taken for a stopped Agent: no mark to keep there.
 	if !n.isAssistantSession(newID) && n.state != nil {
-		n.state.update(newID, func(v *sessionState) bool {
-			v.FreshFork = true
-			return true
-		})
+		n.state.markFreshFork(newID)
 	}
 	offlineCache.Lock()
 	offlineCache.at = time.Time{} // listed at once, not with the next scan

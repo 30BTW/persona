@@ -37,10 +37,10 @@ func TestOnlyItsOwnAgentGetsABackfilledMode(t *testing.T) {
 func TestCodexBackfillModeAndAgentResumeReadonlyFlags(t *testing.T) {
 	const sid = "50000000-0000-4000-8000-000000000001"
 
-	if got := BackfillMode("codex", proto.ModePlan, false, false, true, nil); got != proto.ModePlan {
+	if got := BackfillMode("codex", proto.ModePlan, false, false, true); got != proto.ModePlan {
 		t.Fatalf("BackfillMode(codex, plan) = %q, want %q", got, proto.ModePlan)
 	}
-	if got := BackfillMode("codex", proto.ModeBypass, false, false, true, nil); got != "" {
+	if got := BackfillMode("codex", proto.ModeBypass, false, false, true); got != "" {
 		t.Fatalf("BackfillMode(codex, bypass) = %q, want empty", got)
 	}
 
@@ -73,5 +73,27 @@ func TestCodexBackfillModeAndAgentResumeReadonlyFlags(t *testing.T) {
 				t.Fatalf("argv = %q, has --readonly-reports = %v, want %v", argv[1], hasFlag, tc.wantFlag)
 			}
 		})
+	}
+}
+
+func TestBackfillModeDispatch(t *testing.T) {
+	cases := []struct {
+		kind, appMode   string
+		explicit, valid bool
+		want            string
+	}{
+		{"claude", proto.ModeBypass, true, true, proto.ModeBypass},
+		{"", "acceptEdits", true, true, "acceptEdits"},
+		{"claude", proto.ModeBypass, false, true, ""}, // legacy, not explicit
+		{"claude", "", true, true, ""},
+		{"claude", "bogus", true, false, ""},
+		{AgyAgent, proto.ModeBypass, true, true, proto.ModeBypass},
+		{"codex", proto.ModeBypass, true, true, ""},
+		{"pi", proto.ModeBypass, true, true, ""},
+	}
+	for _, tc := range cases {
+		if got := BackfillMode(tc.kind, tc.appMode, tc.explicit, false, tc.valid); got != tc.want {
+			t.Errorf("BackfillMode(%q, %q) = %q, want %q", tc.kind, tc.appMode, got, tc.want)
+		}
 	}
 }

@@ -33,7 +33,7 @@ func newDownloadPolicyTestNode(t *testing.T, policy proto.CommandGatePolicy, mod
 	n, fh := readCardBypassNode(t, cfg)
 	n.home = home
 	n.dir = filepath.Join(home, ".persona")
-	n.persistModes(testThread, mode, "")
+	n.writeModes(testThread, "", mode, "", false, false)
 	n.larkRisks = map[string]string{
 		"\x00im +messages-resources-download": "write",
 		"\x00im +messages-send":               "write",

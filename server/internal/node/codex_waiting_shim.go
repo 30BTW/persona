@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/codexrewrite"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -39,12 +40,6 @@ import (
 //
 // Anything else attaches nothing and is logged: the row stays, its terminal works, and the thread is listed as Codex
 // history like any other. The row goes when codex leaves its pane.
-
-// codexWaitPrefix starts a waiting row's id: a UUID whose first group is fixed, so the row is known as one after the
-// node restarts, from the pane binding the hub gives back (loadState), with nothing more stored. A Codex thread's id (a
-// UUIDv7) starts with its time in milliseconds, which reaches c0de0000 in some six thousand years; a Claude session's
-// is random. The id construction and predicate live in codexask (#33387).
-const codexWaitPrefix = codexask.WaitPrefix
 
 func codexWaitID() string { return codexask.WaitID() }
 
@@ -797,7 +792,7 @@ func (n *Node) sendFirstCodexCall(ctx context.Context, w *panes.Wait, params jso
 			s = n.codexWaitSession(w, thread)
 			return nil
 		}
-		if exitCommand(text) && len(images) == 0 { // "/exit": Codex quits as any agent's would, nothing typed (control.go)
+		if sessionexec.IsExitCommand(text) && len(images) == 0 { // "/exit": Codex quits as any agent's would, nothing typed (control.go)
 			return n.exitAgent(ctx, w.ID())
 		}
 		s, err = n.sendFirstCodex(ctx, w, text, images)

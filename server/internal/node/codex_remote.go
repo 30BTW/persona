@@ -1353,13 +1353,7 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 		n.refreshCodexQueueFromWire(c, t.id)
 	}
 	if took.LeavesReadOnly {
-		n.state.update(id, func(st *sessionState) bool {
-			if !codexModeIsReadOnly(st.AppMode) {
-				return false
-			}
-			st.AppMode = decision.afterMode
-			return true
-		})
+		n.state.leaveCodexReadonly(id, decision.afterMode)
 	}
 	if picked {
 		n.codexTurnSettingsTaken(id, c, t.id, took.Model, took.Effort)

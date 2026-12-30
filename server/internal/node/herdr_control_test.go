@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -62,8 +63,8 @@ func resumeHeld(pane, id, cmd string) [2]string {
 
 func resumeHeldAgent(agent, pane, id, cmd string) [2]string {
 	return [2]string{
-		call("pane.clear_agent_authority", map[string]any{"pane_id": pane, "source": resumeSource, "seq": 7}),
-		call("pane.report_agent_session", map[string]any{"pane_id": pane, "source": resumeSource, "agent": agent, "seq": 8,
+		call("pane.clear_agent_authority", map[string]any{"pane_id": pane, "source": termherdr.ResumeSource, "seq": 7}),
+		call("pane.report_agent_session", map[string]any{"pane_id": pane, "source": termherdr.ResumeSource, "agent": agent, "seq": 8,
 			"agent_session_id": id, "resume_argv": []string{"eval", cmd}}),
 	}
 }

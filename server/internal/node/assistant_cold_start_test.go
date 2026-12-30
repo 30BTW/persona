@@ -471,7 +471,7 @@ func TestAssistantColdStartRoundFallbackKeepsRequestedSettings(t *testing.T) {
 	n, argv, _ := roundTestNode(t, roundStarted("2.1.322", 1), false)
 	shortControlWaits(t, n)
 	n.noteModes(roundConversation, "acceptEdits", "high")
-	n.persistModes(roundConversation, "acceptEdits", "high")
+	n.writeModes(roundConversation, "", "acceptEdits", "high", false, false)
 	dir := t.TempDir()
 	t.Setenv("CLI_FAKE_DIR", dir)
 	script := "printf '%s\\n' \"$@\" >> " + shellQuote(argv) + "\necho ---- >> " + shellQuote(argv) + "\n" + `case " $* " in

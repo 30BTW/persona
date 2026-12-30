@@ -61,7 +61,7 @@ func TestLarkFileLoopAndVariableNoteOtherModes(t *testing.T) {
 				n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 			}
 			n.mu.Unlock()
-			n.persistModes(sid, tc.mode, "")
+			n.writeModes(sid, "", tc.mode, "", false, false)
 			if tc.space {
 				n.gates().markSpace(sid)
 			}

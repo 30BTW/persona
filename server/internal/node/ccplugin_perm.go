@@ -145,7 +145,7 @@ func (n *Node) runCCPluginPermission(entry *resident.Perm, claude claudeProc, in
 	defer n.hookFlights.enter(sid)()
 
 	permTTL := nodeclient.HookTimeout
-	baseCtx := context.WithValue(context.Background(), terminalDecidedKey{}, entry.Decided())
+	baseCtx := context.WithValue(context.Background(), hooks.TerminalKey{}, entry.Decided())
 	askCtx, cancel := context.WithTimeout(baseCtx, permTTL)
 	defer cancel()
 	if !entry.AttachCancel(cancel) {

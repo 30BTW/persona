@@ -290,7 +290,7 @@ func TestAssistantAppModeWinsOverTranscript(t *testing.T) {
 		t.Fatalf("transcript won over the app: %s %s", mode, effort)
 	}
 	// Setting the same again writes nothing.
-	n.persistModes(id, "acceptEdits", "")
+	n.writeModes(id, "", "acceptEdits", "", false, false)
 	if len(saved) != before+1 {
 		t.Fatalf("rewrote an unchanged mode: %d writes", len(saved)-before)
 	}

@@ -62,13 +62,9 @@ var runtimeClaimTimeout = 5 * time.Second
 // its own transcript lookup's failure, a 502 the apps showed as the computer failing (#8131).
 type runtimeDispatchCtx = runtimeextras.RuntimeDispatchCtx
 
-func withRuntimeDispatchCtx(ctx context.Context, gen uint64, leased bool) context.Context {
-	return runtimeextras.WithRuntimeDispatchCtx(ctx, gen, leased)
-}
 func runtimeDispatchFrom(ctx context.Context) runtimeDispatchCtx {
 	return runtimeextras.RuntimeDispatchFrom(ctx)
 }
-func isDesktopWriteMethod(method string) bool { return runtimeextras.IsDesktopWriteMethod(method) }
 
 func (n *Node) runtimeFor(ctx context.Context, method, id string) (*runtimeConn, error) {
 	h, _, _, err := n.runtimeForGen(ctx, method, id)
@@ -81,7 +77,7 @@ func (n *Node) runtimeForGen(ctx context.Context, method, id string) (*runtimeCo
 	}
 	isDesktop := isAgyDesktopSessionID(id)
 	isDesktopDestructive := isDesktop && (method == "session.archive" || method == "session.archive_guarded" || method == "session.unarchive" || method == "session.close" || method == "session.rename")
-	isDesktopWrite := isDesktop && isDesktopWriteMethod(method)
+	isDesktopWrite := isDesktop && runtimeextras.IsDesktopWriteMethod(method)
 	h, expectGen, label, known := n.runtimes.belongsGen(id)
 	if h != nil {
 		var memRev uint64
@@ -244,7 +240,7 @@ func (n *Node) runtimeForGen(ctx context.Context, method, id string) (*runtimeCo
 }
 
 func (n *Node) validateDesktopOwner(ctx context.Context, method, id string, h *runtimeConn, expectGen uint64, leased bool) (uint64, uint64, error) {
-	return n.validateDesktopTarget(ctx, id, h, expectGen, isAgyDesktopSessionID(id) || expectGen > 0, leased, isDesktopWriteMethod(method), false)
+	return n.validateDesktopTarget(ctx, id, h, expectGen, isAgyDesktopSessionID(id) || expectGen > 0, leased, runtimeextras.IsDesktopWriteMethod(method), false)
 }
 
 func (n *Node) validateDesktopTarget(ctx context.Context, id string, h *runtimeConn, expectGen uint64, checkGen, leased, write, requireOwned bool) (uint64, uint64, error) {
@@ -574,10 +570,10 @@ func (n *Node) readonlyCallGate(ctx context.Context, h *runtimeConn, id string, 
 	if enforce {
 		err = n.verifyRuntimeEnforcedReadonlyCall(h, roIDs, state, expectGen, expectCapGen)
 		if err == nil && mode != "" && !modelpool.ReadonlyModeAllowed(mode, h.enforcedReadonlyMode(state.Launcher), modesCall) {
-			err = modelpool.ReadonlyModesRefused(ctx, updateDeps{n})
+			err = modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state})
 		}
 	} else if modesCall && runtimeextras.DirectModesReadonlyPrecheckBlocked(n.usesGuestModesPolicy(h, id), boundDispatch, mode) {
-		err = modelpool.ReadonlyModesRefused(ctx, updateDeps{n})
+		err = modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state})
 	}
 	return roIDs, enforce, state, err
 }
@@ -908,7 +904,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					rowPerm, savedMode = n.runtimePermissionMode(h, p.SessionID), n.agyRuntimeMode(p.SessionID)
 				}
 				wireText := n.attachOriginalImageNotes(p.Text, p.Images)
-				input, err := runtimeextras.RuntimeSendBase(wireText, p.Model, p.PermissionMode, p.Images, opts.ClientMsgID, syntheticSegment, h.agent() == agyAgent, caps.Model, enforcedMode, n.runtimeAssistant(p.SessionID), rowPerm, savedMode, func() error { return modelpool.ReadonlyModesRefused(ctx, updateDeps{n}) })
+				input, err := runtimeextras.RuntimeSendBase(wireText, p.Model, p.PermissionMode, p.Images, opts.ClientMsgID, syntheticSegment, h.agent() == agyAgent, caps.Model, enforcedMode, n.runtimeAssistant(p.SessionID), rowPerm, savedMode, func() error { return modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state}) })
 				if err != nil {
 					return err
 				}
@@ -1328,7 +1324,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				effectiveMode = ""
 			}
 			if refuseRO {
-				return nil, modelpool.ReadonlyModesRefused(ctx, updateDeps{n}), true
+				return nil, modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state}), true
 			}
 		}
 		if err == nil && (h.agent() == agyAgent || h.agent() == cursorAgent) && p.PermissionMode != "" {
@@ -1337,14 +1333,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			effectiveMode, degraded = runtimeextras.RuntimeEffectiveMode(p.PermissionMode, resMode, isInbox, isGuest, proto.PermissionModes)
 			n.setAutoDegraded(p.SessionID, degraded)
 			if n.state != nil {
-				n.state.update(p.SessionID, func(st *sessionState) bool {
-					nextMode, nextDegraded, changed, blocked := runtimeextras.AgyPlanModeTransition(st.DispatchReadonly, st.EnforceReadonlyRuntime != "", st.AppMode, st.AutoDegraded, effectiveMode, degraded)
-					if blocked || !changed {
-						return false
-					}
-					st.AppMode, st.AutoDegraded = nextMode, nextDegraded
-					return true
-				})
+				_ = n.state.confirmRuntimeMode(p.SessionID, effectiveMode, degraded)
 			}
 		}
 		if err == nil && (p.Model != "" || p.Effort != "") && n.state != nil {

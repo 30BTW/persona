@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codextakeover"
@@ -772,7 +773,7 @@ func codexRunnerPorts() codexstart.RunnerPorts {
 		HookEnvVar:             launchhook.EnvVar,
 		ProbeNoDaemon:          codexProbeNoDaemonLeaf,
 		CommandLineCheck:       codexstart.CheckCommandLine,
-		HasReadOnlyNetworkArgs: codexHasReadOnlyNetworkArgs,
+		HasReadOnlyNetworkArgs: func(argv []string) bool { return codex.HasReadOnlyNetworkArgs(argv, codexstart.ValueFlags) },
 		HerdrNativeExecutable:  herdrCoreNativeExecutable,
 		HerdrFallbackArgv:      herdrCoreFallbackArgv,
 		AgentEnvName:           func() string { return herdrAgentEnv },

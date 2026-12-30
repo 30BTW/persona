@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/hooks"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The manager can already be gone when the node stops its children. Spool
@@ -45,8 +44,8 @@ func QueueRestart(dir, id string, started time.Time, previous, at int64) error {
 }
 
 // ReplayRestarts retains unacknowledged deliveries until a later load confirms
-// or supersedes them. Only a matching incarnation and stop revision may change.
-func ReplayRestarts(dir string, apply func(string, func(time.Time, *proto.StopCause, *int64) bool), logf func(string, ...any)) {
+// or supersedes them. apply reports whether the row actually matched and was written.
+func ReplayRestarts(dir string, apply func(id string, startedMicros, previous, at int64) bool, logf func(string, ...any)) {
 	if dir == "" {
 		return
 	}
@@ -68,13 +67,7 @@ func ReplayRestarts(dir string, apply func(string, func(time.Time, *proto.StopCa
 		}
 		keep := false
 		if time.Since(time.Unix(0, r.At)) < hooks.SpoolMaxAge {
-			apply(r.Session, func(started time.Time, cause *proto.StopCause, revision *int64) bool {
-				keep = started.UnixMicro() == r.Started && *cause == proto.StopUnknown && *revision == r.Previous
-				if keep {
-					*cause, *revision = proto.StopRestart, r.At
-				}
-				return keep
-			})
+			keep = apply(r.Session, r.Started, r.Previous, r.At)
 		}
 		if !keep {
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

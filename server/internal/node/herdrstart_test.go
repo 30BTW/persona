@@ -341,7 +341,7 @@ func TestClaudeResumeArgv(t *testing.T) {
 	if _, ok := n.claudeResumeArgv(claudeLaunch{Launcher: "claude", Settings: "/Users/me/a\nb/s.json"}, startID); ok {
 		t.Fatal("control character accepted")
 	}
-	if _, ok := n.claudeResumeArgv(claudeLaunch{Launcher: "claude", Model: strings.Repeat("m", maxResumeArgv)}, startID); ok {
+	if _, ok := n.claudeResumeArgv(claudeLaunch{Launcher: "claude", Model: strings.Repeat("m", termherdr.MaxResumeArgv)}, startID); ok {
 		t.Fatal("over 8 KiB accepted")
 	}
 	// A shell-function launcher that passes its own --settings (a gateway's): the launcher, its flags and Persona's.

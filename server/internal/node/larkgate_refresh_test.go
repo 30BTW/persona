@@ -374,7 +374,7 @@ func TestAssistantRulesKeepPermissionAndMixedCommandBoundaries(t *testing.T) {
 				const sid = "22222222-2222-4222-8222-222222222222"
 				n.setPolicy(olCfg(proto.LarkRule{Method: "POST", Path: "/conversations/allowed/messages", Action: action}), time.Now().Add(time.Hour))
 				n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
-				n.persistModes(sid, mode, "")
+				n.writeModes(sid, "", mode, "", false, false)
 				fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: boolp(false)} }
 				decision, _, err := n.larkCheck(context.Background(), sid, t.TempDir(), `ex POST /conversations/allowed/messages '{"text":"hi"}'`,
 					proto.Interaction{SessionID: sid, ExpiresAt: time.Now().Add(time.Minute)})
@@ -400,7 +400,7 @@ func TestAssistantRulesKeepPermissionAndMixedCommandBoundaries(t *testing.T) {
 			const sid = "33333333-3333-4333-8333-333333333333"
 			n.setPolicy(olCfg(proto.LarkRule{Method: "POST", Path: "/conversations/allowed/messages", Action: "allow"}), time.Now().Add(time.Hour))
 			n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
-			n.persistModes(sid, proto.ModeBypass, "")
+			n.writeModes(sid, "", proto.ModeBypass, "", false, false)
 			if boundary == "space" {
 				n.gates().markSpace(sid)
 			} else if boundary == "remote" {

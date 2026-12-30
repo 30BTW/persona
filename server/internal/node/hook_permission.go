@@ -81,33 +81,9 @@ func (g permissionGate) Ask(ctx context.Context, card proto.Interaction) (proto.
 func (g permissionGate) FollowApproval(in hookInput) {
 	g.n.watchAllow(string(in.SessionID), g.n.allowPane(g.req, string(in.SessionID)))
 }
-func (g permissionGate) LeavePlanMode(in hookInput) { g.n.clearPlanSelfEntered(string(in.SessionID)) }
+func (g permissionGate) LeavePlanMode(in hookInput) {
+	g.n.state.clearPlanSelfEntered(string(in.SessionID))
+}
 func (g permissionGate) SaveReceipt(in hookInput, card proto.Interaction, res proto.Resolution) {
 	g.n.receipts.Save(card, res, hooks.PermissionScope(in), hooks.PermissionKey(in))
-}
-
-// permissionOutput alone puts a hooks.PermissionDecision on the wire, its error as it came. A call left to the terminal
-// has a nil output.
-func permissionOutput(d hooks.PermissionDecision, err error) (any, error) {
-	var p permissionPrinter
-	d.Accept(&p)
-	return p.out, err
-}
-
-type permissionPrinter struct{ out any }
-
-func (p *permissionPrinter) VisitDeny(message string) {
-	p.out = permissionDecision(map[string]any{"behavior": "deny", "message": message})
-}
-
-// An approval omits updatedInput: echoing the unmodified tool_input back causes Claude Code 2.1.353+ to re-run its
-// safety checks on a supposedly rewritten input and reject safetyCheck/dangerousRemoval calls. Without it Claude Code
-// honors the approval directly, and executes a folded call's original outer envelope untouched (#43204).
-func (p *permissionPrinter) VisitAllow() {
-	p.out = permissionDecision(map[string]any{"behavior": "allow"})
-}
-func (p *permissionPrinter) VisitAllowForSession(tool string) {
-	p.out = permissionDecision(map[string]any{"behavior": "allow", "updatedPermissions": []any{map[string]any{
-		"type": "addRules", "rules": []any{map[string]any{"toolName": tool}}, "behavior": "allow", "destination": "session",
-	}}})
 }

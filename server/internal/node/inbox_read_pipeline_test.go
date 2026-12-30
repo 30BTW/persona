@@ -141,7 +141,7 @@ f.register(h)'`, want: ""},
 			if mode == "" {
 				mode = proto.ModeDefault
 			}
-			n.persistModes(testThread, mode, "")
+			n.writeModes(testThread, "", mode, "", false, false)
 			fh.answer = func(proto.Interaction) proto.Resolution { no := false; return proto.Resolution{Allow: &no} }
 			checkCwd := cwd
 			if tc.changeCwd {

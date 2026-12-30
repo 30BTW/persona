@@ -49,7 +49,7 @@ func TestWholeCommandCardNamesOnlyWhatTheCommandShows(t *testing.T) {
 				n.setPolicy(cfg, time.Now().Add(time.Hour))
 				n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 				n.mu.Unlock()
-				n.persistModes(sid, mode, "")
+				n.writeModes(sid, "", mode, "", false, false)
 				fh.mu.Lock()
 				fh.answer = func(proto.Interaction) proto.Resolution {
 					no := false
@@ -109,7 +109,7 @@ func TestCommandGateReadConfirmationIsNotAWriteOperation(t *testing.T) {
 	n.setPolicy(olCfg(), time.Now().Add(time.Hour))
 	n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
 	n.mu.Unlock()
-	n.persistModes(sid, "default", "")
+	n.writeModes(sid, "", "default", "", false, false)
 	fh.mu.Lock()
 	fh.answer = func(proto.Interaction) proto.Resolution {
 		no := false

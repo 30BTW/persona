@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
@@ -185,7 +186,7 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 	if err != nil {
 		return nil, fmt.Errorf("没找到 Codex（codex 命令），不能在 Codex App 里新开对话：%v", err)
 	}
-	title := desktopTitle(cmp.Or(prompt, nameHint), "")
+	title := desktop.PromptTitle(cmp.Or(prompt, nameHint), "")
 	dir, err := n.codexAppStartDir(p.Cwd, cmp.Or(prompt, nameHint))
 	if err != nil {
 		return nil, err

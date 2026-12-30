@@ -59,7 +59,7 @@ func TestSessionClearClaude(t *testing.T) {
 		st.PendingSwitch = &proto.PendingSwitch{Launcher: "work", At: time.Now()}
 		st.PendingHandoff = &recordwire.Handoff{Text: "previous context"}
 		st.SideOf = sidB
-		return true
+		return compacted(st)
 	})
 	quitsToShell(f, cwd)
 	claudeComesUp(t, f, cwd, func(string) bool { return true })
@@ -76,6 +76,9 @@ func TestSessionClearClaude(t *testing.T) {
 	id := checkClearResult(t, n, f, sidA, cwd, "")
 	if bound != sidC || !ended {
 		t.Fatalf("clearing took another session's binding (now %q), or left the pane's grant (ended %v)", bound, ended)
+	}
+	if left, _ := n.state.get(sidA); compactMarks(left) != 5 {
+		t.Fatalf("the conversation that was left lost compaction marks: %+v", left)
 	}
 	st, _ := n.state.get(id)
 	if st.Launcher != "claude" || st.ConfigDir != filepath.Join(home, ".claude") || st.Model != "sonnet" ||
@@ -194,9 +197,10 @@ func TestSessionClearAgy(t *testing.T) {
 	agyTestCall(t, n, "session.watch", id, map[string]any{"since_seq": before["to_seq"]})
 	t.Cleanup(func() { n.unwatch(id) })
 	cmds := agyComesUp(t, f, cwd, sidB, true)
+	n.state.update(id, compacted)
 	checkClearResult(t, n, f, id, cwd, id)
 	st, _ := n.state.get(id)
-	if st.Launcher != agyAgent || st.Model != "gemini-4-neon-high" || st.ModelEffort != "high" || st.AppMode != proto.ModePlan {
+	if compactMarks(st) != 0 || st.Launcher != agyAgent || st.Model != "gemini-4-neon-high" || st.ModelEffort != "high" || st.AppMode != proto.ModePlan {
 		t.Fatalf("fresh Antigravity lost its settings: %+v", st)
 	}
 	got := cmds()
@@ -330,9 +334,10 @@ func TestSessionClearRollback(t *testing.T) {
 			f.setScreens(clearPaneID, "? for shortcuts\n", "? for shortcuts\n")
 			f.reply("session.snapshot", snapshot(nil, nil, []any{agyAgentRow(proto.StatusIdle, clearPaneID, "w1:t1", "w1", cwd, agySwitchConv)}, nil))
 		})
+		n.state.update(id, compacted)
 		checkClearRollback(t, n, f, id)
-		if conv := n.agyConversation(id, clearPaneID); conv != agySwitchConv {
-			t.Fatalf("Antigravity resumed %q", conv)
+		if conv := n.agyConversation(id, clearPaneID); conv != agySwitchConv || compactMarks(n.state.Sessions[id]) != 5 {
+			t.Fatalf("Antigravity resumed %q with %d compaction marks", conv, compactMarks(n.state.Sessions[id]))
 		}
 	})
 }
@@ -467,4 +472,19 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 			t.Fatalf("Antigravity starts = %q", got)
 		}
 	})
+}
+
+// compacted marks st as compacted in every way there is; compactMarks counts the ways.
+func compacted(st *sessionState) bool {
+	st.AutomaticCompacts, st.Compaction, st.IdleCompaction = []recordwire.AutomaticCompact{{AfterSeq: 1}}, &proto.Compaction{}, &recordwire.IdleCompactionState{}
+	st.AgyIdleUncompactable, st.AgyIdleCompacted = &recordwire.AgyIdleMarker{}, &recordwire.AgyIdleMarker{}
+	return true
+}
+
+func compactMarks(st sessionState) int {
+	marks := map[bool]int{}
+	for _, on := range []bool{st.AutomaticCompacts != nil, st.Compaction != nil, st.IdleCompaction != nil, st.AgyIdleUncompactable != nil, st.AgyIdleCompacted != nil} {
+		marks[on]++
+	}
+	return marks[true]
 }

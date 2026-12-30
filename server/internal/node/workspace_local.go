@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
@@ -104,7 +105,7 @@ func (localWorkspaceHost) DesktopLauncher(launcher string) bool {
 	return isDesktopLauncher(launcher) || isCodexAppLauncher(launcher)
 }
 
-func (localWorkspaceHost) StartFailed(err error) bool { return startFailedForSure(err) }
+func (localWorkspaceHost) StartFailed(err error) bool { return sessionexec.StartFailedForSure(err) }
 func (h localWorkspaceHost) LaunchStopped(ctx context.Context, root, id string, confirmed, releasingTask bool) bool {
 	return h.n.workspaceLaunchStopped(ctx, root, id, confirmed, releasingTask)
 }
@@ -346,7 +347,7 @@ func (n *Node) codexStopProof(ctx context.Context, id string, idleDaemon bool, s
 			return n.stopBaseClear(ctx, id, inWindow)
 		}
 		return !n.restarting(id) && !n.startingSessionHoldAfter(id, stopAt) && !n.withinStartWindowAfter(id, stopAt) &&
-			!n.resumePending(id) && !n.uncertainResumes.settling(id, time.Now()) && !n.codexAppServerActive(id)
+			!n.resumePending(id) && !n.uncertainResumes.Settling(id, time.Now()) && !n.codexAppServerActive(id)
 	}
 	observe := func(ctx context.Context, fn func(context.Context) bool) bool {
 		return n.execution().ObserveIdle(ctx, id, fn)

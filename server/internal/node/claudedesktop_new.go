@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -119,7 +120,7 @@ func (n *Node) startInDesktopApp(ctx context.Context, p runtimeStartParams) (s *
 	if !isDesktopLauncher(p.Launcher) {
 		return nil, nil, false
 	}
-	req := desktop.NewDesktopNewRequest(p.Launcher, p.Resume, p.DesktopProjectID, p.Cwd, p.Prompt, p.Model, p.Effort, p.PermissionMode, p.PlanThen)
+	req := newDesktopRequest(p)
 	flow := n.desktopNewFlow()
 	if p.Resume != "" {
 		s, err = flow.ResumeSession(ctx, req)
@@ -164,24 +165,23 @@ func (n *Node) desktopStartDir(dir string) (string, error) {
 	return desktop.DesktopNewStartDir(dir, n.home, desktop.DesktopNewScratchDir(n.home, desktop.ReadIndex(n.home).About))
 }
 
-// desktopTitle names a new chat of the Codex App (codexapp_new.go).
-func desktopTitle(prompt, dir string) string { return desktop.PromptTitle(prompt, dir) }
-
 // --- DesktopNewPort adapter -------------------------------------------------
 
 type desktopStartDeps struct{ desktopBaseDeps }
 
-func (d *desktopStartDeps) Logf(format string, args ...any)          { log.Printf(format, args...) }
-func (d *desktopStartDeps) ImportTimeout() time.Duration             { return desktopImportWait }
-func (d *desktopStartDeps) FirstSendTimeout() time.Duration          { return desktopFirstSendWait }
-func (d *desktopStartDeps) NewID() string                            { return newUUID() }
-func (d *desktopStartDeps) TranscriptPath(id string) string          { return d.n.transcriptPath(id) }
-func (d *desktopStartDeps) ExpandHome(p string) string               { return proto.ExpandHome(p, d.n.home) }
-func (d *desktopStartDeps) RealPath(p string) string                 { return realPath(p) }
-func (d *desktopStartDeps) ResolvePlanThen(mode, then string) string { return planThenOf(mode, then) }
-func (d *desktopStartDeps) ValidID(id string) bool                   { return validID(id) }
-func (d *desktopStartDeps) ValidModel(id string) bool                { return proto.ValidModelID(id) }
-func (d *desktopStartDeps) ValidateModes(mode, effort string) error  { return validModes(mode, effort) }
+func (d *desktopStartDeps) Logf(format string, args ...any) { log.Printf(format, args...) }
+func (d *desktopStartDeps) ImportTimeout() time.Duration    { return desktopImportWait }
+func (d *desktopStartDeps) FirstSendTimeout() time.Duration { return desktopFirstSendWait }
+func (d *desktopStartDeps) NewID() string                   { return newUUID() }
+func (d *desktopStartDeps) TranscriptPath(id string) string { return d.n.transcriptPath(id) }
+func (d *desktopStartDeps) ExpandHome(p string) string      { return proto.ExpandHome(p, d.n.home) }
+func (d *desktopStartDeps) RealPath(p string) string        { return realPath(p) }
+func (d *desktopStartDeps) ResolvePlanThen(mode, then string) string {
+	return secgate.PlanThenOf(mode, then, proto.PermissionModes)
+}
+func (d *desktopStartDeps) ValidID(id string) bool                  { return validID(id) }
+func (d *desktopStartDeps) ValidModel(id string) bool               { return proto.ValidModelID(id) }
+func (d *desktopStartDeps) ValidateModes(mode, effort string) error { return validModes(mode, effort) }
 func (d *desktopStartDeps) Capabilities(canSend bool) *proto.SessionCapabilities {
 	return claudeDesktopCapabilities(canSend)
 }

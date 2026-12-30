@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -75,31 +74,6 @@ func TestCodexSessionScopeAndRealPathStripWinExtended(t *testing.T) {
 	}
 	if got := realPathIn(verbatim, pass.files()); got != plain {
 		t.Fatalf("realPathIn(%q) = %q, want %q", verbatim, got, plain)
-	}
-}
-
-func TestCodexReadRolloutMetaAndScopeCwdStripWinExtended(t *testing.T) {
-	const (
-		thread   = "01961234-5678-7000-8000-000000000005"
-		plainCwd = `C:\Users\dev\.persona\assistant`
-		verbCwd  = `\\?\` + plainCwd
-	)
-
-	rollout := filepath.Join(t.TempDir(), "rollout-2026-12-14T10-00-00-"+thread+".jsonl")
-	line := fmt.Sprintf(`{"timestamp":"2026-12-14T10:00:00Z","type":"session_meta","payload":{"id":%q,"cwd":%q,"originator":"persona","source":"vscode"}}`+"\n", thread, verbCwd)
-	if err := os.WriteFile(rollout, []byte(line), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	meta, whole := readRolloutMeta(rollout)
-	if !whole || !meta.valid {
-		t.Fatalf("readRolloutMeta failed: meta=%+v whole=%v", meta, whole)
-	}
-	if meta.cwd != plainCwd {
-		t.Fatalf("readRolloutMeta cwd = %q, want %q", meta.cwd, plainCwd)
-	}
-	if got := scopeTranscriptCwd(strings.NewReader(line)); got != plainCwd {
-		t.Fatalf("scopeTranscriptCwd = %q, want %q", got, plainCwd)
 	}
 }
 

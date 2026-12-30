@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -393,7 +394,7 @@ func codexSandboxModeReason(argv, env []string, home string, configPaths ...stri
 			k, v, _ := strings.Cut(kv, "=")
 			k = strings.TrimSpace(k)
 			switch {
-			case k == "default_permissions" && tomlWord(v) == codexReadOnlyNetworkProfile:
+			case k == "default_permissions" && tomlWord(v) == codex.ReadOnlyNetworkProfile:
 				if mode == "" {
 					mode = "read-only"
 				}

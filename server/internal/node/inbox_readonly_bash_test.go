@@ -241,7 +241,7 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 			t.Fatal("missing runtime conn for inboxSID")
 		}
 		n.processes.Register(inboxSID, "", testProc(agentexec.ProcessStart{ID: inboxSID, Agent: agyAgent, Origin: originInbox, Cwd: repo}))
-		n.persistModes(inboxSID, proto.ModeDefault, "")
+		n.writeModes(inboxSID, "", proto.ModeDefault, "", false, false)
 		no := false
 		hub.mu.Lock()
 		hub.resolve = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: &no} }

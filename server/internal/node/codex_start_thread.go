@@ -27,7 +27,7 @@ import (
 // leaf argv planner.
 func codexStartPorts() codexstart.Ports {
 	return codexstart.NewPorts(
-		func(raw string) int { return int(codexReadOnlyNetworkConfigBit(raw)) },
+		func(raw string) int { return int(codex.ReadOnlyNetworkConfigBit(raw)) },
 		func(raw string) (string, bool) {
 			override := map[string]any{}
 			if err := setSourceOverride(override, raw); err != nil {

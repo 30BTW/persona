@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -355,12 +356,12 @@ func TestWindowsReadonlyClearKeepsFreshLazyThreadBinding(t *testing.T) {
 	var profileBits uint8
 	for i := 1; i+1 < len(starts[0].Argv); i++ {
 		if starts[0].Argv[i] == "-c" {
-			profileBits |= codexReadOnlyNetworkConfigBit(starts[0].Argv[i+1])
+			profileBits |= codex.ReadOnlyNetworkConfigBit(starts[0].Argv[i+1])
 			i++
 		}
 	}
 	reason := codexSandboxModeReason(starts[0].Argv, []string{"CODEX_HOME=" + filepath.Join(home, ".codex")}, home)
-	if profileBits != codexReadOnlyNetworkConfigAllBits || reason == nil || reason.Args["mode"] != "read-only" {
+	if profileBits != codex.ReadOnlyNetworkConfigAllBits || reason == nil || reason.Args["mode"] != "read-only" {
 		t.Fatalf("clear lost its read-only profile: %q (%+v)", starts[0].Argv, reason)
 	}
 	writeThread(t, home, switchedThread, cwd, "")

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -839,7 +840,7 @@ func TestCursorBackfillResumeAfterRestart(t *testing.T) {
 	rep := parseCursorResumeReport(t, got[0])
 	wantCmd := withHerdrAgent(resumeHerdrAgent(cursorAgent), "cursor-agent --model gpt-5.3-codex --trust --force --resume "+cursorPaneConv)
 	wantArgv := inAgentEnv(n.dir, wantCmd, dquote)
-	if rep.PaneID != personaPane || rep.Source != resumeSource || rep.Agent != cursorAgent || rep.AgentSessionID != personaID ||
+	if rep.PaneID != personaPane || rep.Source != termherdr.ResumeSource || rep.Agent != cursorAgent || rep.AgentSessionID != personaID ||
 		len(rep.ResumeArgv) != 2 || rep.ResumeArgv[0] != "eval" || rep.ResumeArgv[1] != wantArgv {
 		t.Fatalf("backfill report:\ngot:  %+v\nwant: %s", rep, wantArgv)
 	}

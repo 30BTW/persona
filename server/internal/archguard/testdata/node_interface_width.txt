@@ -7,8 +7,8 @@
 # python3 scripts/ci/lower_baselines.py --only node-interface-width lowers the numbers and drops the line of an
 # interface that is gone. Nothing raises them.
 agentexec/modelpool.UpdatePorts                   84
-agentexec/termhost/herdr.BackfillDeps             71
-agentexec/termhost/herdr.FollowDeps               60
+agentexec/termhost/herdr.BackfillDeps             70
+agentexec/termhost/herdr.FollowDeps               57
 agentexec/modelpool.TerminalPort                  61
 agentexec/claude.ModeReflowPort                   56
 agentexec/termhost/herdr.ResumeDeps               55
@@ -17,7 +17,7 @@ agentexec/claude/desktop.DesktopNewPort           42
 agentexec/modelswitch.PlanHost                    40
 agentexec/termhost/herdr.BuildDeps                37
 agentexec/codex/codexdesktop.Host                 34
-agentexec/modelpool.StoppedSettingsPort           34
+agentexec/modelpool.StoppedSettingsPort           32
 agentexec/termhost.Deps                           29
 assistant.ProfileDeps                             29
 agentexec/agy.IdleCompactHost                     24

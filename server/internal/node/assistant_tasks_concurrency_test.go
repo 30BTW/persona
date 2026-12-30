@@ -53,7 +53,7 @@ func waitForTaskGoroutine(t *testing.T, status, frame string) {
 	waitFor(t, frame, func() bool { return goroutineAt(status, frame) })
 }
 
-func TestPersistModesPreservesConcurrentCodexTasks(t *testing.T) {
+func TestModeWritePreservesConcurrentCodexTasks(t *testing.T) {
 	n := assistantNode(t)
 	p, _, _, hub := installCodexTaskFixture(t, n)
 	want := []string{"terminal observed while changing modes"}
@@ -62,13 +62,13 @@ func TestPersistModesPreservesConcurrentCodexTasks(t *testing.T) {
 	defer release()
 	done := make(chan struct{})
 	go func() {
-		n.persistModes(p.ID(), "plan", "high", true)
+		n.writeModes(p.ID(), "", "plan", "high", true, false)
 		close(done)
 	}()
-	waitForTaskGoroutine(t, "sync.Mutex.Lock", "node.(*Node).persistModes(")
+	waitForTaskGoroutine(t, "sync.Mutex.Lock", "stateFile).saveModes")
 	n.state.setAssistantTasksPersistLocked(launchOf(p, p.ID()), want)
 	release()
-	awaitCodexTaskSync(t, done)
+	<-done
 	st, exists := n.state.get(p.ID())
 	saved, persisted := hub[p.ID()]
 	if !exists || !persisted {

@@ -123,13 +123,7 @@ func (n *Node) markSide(id, parent string) {
 		cwd = n.sessionCwd(id)
 	}
 	ro, bc := n.isDispatchReadonly(parent), n.sessionBoundaryConstraints(parent)
-	n.state.updateOrCreate(id, sessionState{Cwd: cwd, DispatchReadonly: ro, BoundaryConstraints: bc, StartedAt: time.Now().UTC()}, func(st *sessionState) bool {
-		if st.SideOf == parent && (!ro || st.DispatchReadonly) && (!bc.Active() || st.BoundaryConstraints.Equal(proto.MergeBoundaryConstraints(st.BoundaryConstraints, bc))) {
-			return false
-		}
-		st.SideOf, st.DispatchReadonly, st.BoundaryConstraints = parent, st.DispatchReadonly || ro, proto.MergeBoundaryConstraints(st.BoundaryConstraints, bc)
-		return true
-	})
+	n.state.linkSide(id, parent, cwd, ro, bc, time.Now().UTC())
 	n.notifySessions()
 }
 
@@ -259,21 +253,4 @@ func (n *Node) sideRecord(ctx context.Context, parent proto.Session) string {
 		return ""
 	}
 	return modelswitch.BuildHandoff(modelswitch.HandoffNote{Items: items, From: agent, To: agent, Side: true})
-}
-
-// sideLinks are the side chats the node opened, by their session id: the session each was opened from.
-func (s *stateFile) sideLinks() map[string]string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out map[string]string
-	for id, v := range s.Sessions {
-		if v.SideOf == "" {
-			continue
-		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[id] = v.SideOf
-	}
-	return out
 }

@@ -173,7 +173,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	if !req.ReportOnly && in.PermissionMode != "" {
 		n.followClaudeResumeMode(sid, in.PermissionMode, false) // herdr's restore resumes it in this mode (#18250)
 		if in.PermissionMode != proto.ModePlan {
-			n.clearPlanSelfEntered(sid)
+			n.state.clearPlanSelfEntered(sid)
 		}
 	}
 	n.rememberTranscript(in)
@@ -188,7 +188,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			return preToolDecision("deny", reason), nil
 		}
 		if in.ToolName == "EnterPlanMode" {
-			n.enterPlanMode(sid, in.PermissionMode)
+			n.state.enterPlanMode(sid, in.PermissionMode)
 		}
 		if name, ok := compat.PersonaMCPTool(in.ToolName); ok && !n.localToolVisibleThrough(ctx, n.canonicalAssistantSession(sid), name, toolfold.SOTAAuthority(name)) {
 			return preToolDecision("deny", i18n.Err("assistant-tool_visibility.refused").Error()), nil
@@ -317,8 +317,8 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		if n.decided.Grace(ctx, answered) {
 			return nil, nil
 		}
-		decided := &terminalDecided{}
-		askCtx, endAsk := context.WithCancel(context.WithValue(ctx, terminalDecidedKey{}, decided))
+		decided := &hooks.TerminalDecision{}
+		askCtx, endAsk := context.WithCancel(context.WithValue(ctx, hooks.TerminalKey{}, decided))
 		defer endAsk()
 		stopWatch := n.planAfterTerminal(sid, func() {
 			decided.Store(true) // the card is withdrawn as decided on the computer, not as a hook that went away
@@ -375,16 +375,20 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		}
 		var input map[string]any
 		_ = json.Unmarshal(in.ToolInput, &input)
-		n.clearPlanSelfEntered(sid)
+		n.state.clearPlanSelfEntered(sid)
 		n.receipts.Save(ix, res, hooks.PermissionScope(in), hooks.PermissionKey(in))
 		input["answers"] = res.Answers
 		return permissionDecision(map[string]any{"behavior": "allow", "updatedInput": input}), nil
 
 	case in.HookEventName == "PermissionRequest":
 		g := permissionGate{bashGate{n}, req}
-		return permissionOutput(hooks.DecidePermission(ctx, &n.decided, g, g, g, in, ix))
+		return hooks.PermissionOutput(hooks.DecidePermission(ctx, &n.decided, g, g, g, in, ix))
 	}
 	return nil, nil
+}
+
+func permissionDecision(d map[string]any) any {
+	return map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}}
 }
 
 // rememberTranscript keeps the transcript path a hook names for its session.
@@ -494,10 +498,6 @@ func (n *Node) takesReport(in hookInput) bool {
 	return !ours && !n.isAssistantSession(sid)
 }
 
-func permissionDecision(d map[string]any) any {
-	return map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}}
-}
-
 // duplicateQuestionReason goes back to the model when two questions share one text, telling it how to ask again.
 const duplicateQuestionReason = "这次提问里有两道题的题干完全一样，我没法把两道题的答案分别交给你。" +
 	"请把每道题改成不同的问法，或者合并成一道多选题，然后重新调用 AskUserQuestion。"
@@ -569,9 +569,6 @@ func (n *Node) enterActiveAsk(ctx context.Context, ix proto.Interaction) func() 
 	}
 }
 
-func fileRuleScope(name string, input json.RawMessage) string {
-	return hooks.FileRuleScope(name, input)
-}
 func toolSummary(name string, input json.RawMessage) string { return hooks.ToolSummary(name, input) }
 
 var onePasswordReadTools = nodekit.OnePasswordReadTools
