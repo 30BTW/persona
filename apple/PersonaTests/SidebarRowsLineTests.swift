@@ -160,8 +160,14 @@ import UIKit
             let f = portrait.frame(progress: CGFloat(step) / 10, expanding: false)
             #expect(f.detailLeadingX == 56)
         }
-        #expect(portrait.frame(progress: 0, expanding: false).overlayDimAlpha == Theme.Split.overDim)
-        #expect(portrait.frame(progress: 1, expanding: false).overlayDimAlpha == 0)
+        // Zero-rail mode (`railWidth == 0`): sidebar slides cleanly at full opacity from 0 ↔ 320 without crossfade.
+        let zeroRail = SplitRailTransitionGeometry(totalWidth: 951, sidebarWidth: 320, railWidth: 0, beside: true)
+        let zStart = zeroRail.frame(progress: 0, expanding: true)
+        let zMid = zeroRail.frame(progress: 0.5, expanding: true)
+        let zEnd = zeroRail.frame(progress: 1, expanding: true)
+        #expect(zStart.dividerX == 0 && zStart.railAlpha == 0 && zStart.sidebarAlpha == 1)
+        #expect(zMid.dividerX == 160 && zMid.railAlpha == 0 && zMid.sidebarAlpha == 1)
+        #expect(zEnd.dividerX == 320 && zEnd.railAlpha == 0 && zEnd.sidebarAlpha == 1)
     }
 
     @Test func duoSidebarDensityAdaptiveGridAndThresholdCollapse() {
@@ -985,22 +991,49 @@ struct DuoChatsHeadingTests {
                 "Real ChatView composer must stay clear of trailing rail when enabled: \(withRail.composerField)")
     }
 
-    /// Collapsed `DuoLeadingIconRail` renders only the top Expand Sidebar button (`leading-rail-expand`) by default,
-    /// omitting all shortcut, place, resources, and settings icons underneath while keeping a comfortable >= 44 pt hit target.
-    @Test func duoLeadingIconRailShowsOnlyExpandButtonByDefault() async throws {
+    /// Collapsed regular-width top bar places the standalone circular Show Sidebar button inline beside the header
+    /// capsule on the exact same horizontal line (0 pt vertical misalignment, full leading width released, zero 56 pt
+    /// empty strip, and zero duplicate sidebar buttons when expanded).
+    @Test func collapsedTopBarSidebarButtonAlignsWithHeaderCapsuleAndOmits56ptRail() async throws {
         try automation(true)
         defer { try? automation(false) }
 
-        var expandCount = 0
-        let rail = HStack(spacing: Theme.Space.flush) {
-            DuoLeadingIconRail { expandCount += 1 }
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+        final class FrameBox {
+            var capsule: CGRect = .zero
         }
+
+        let box = FrameBox()
+        var expandCount = 0
+        let bar = ConversationCapsuleTopBar(compact: false) {
+            ConversationTopBarCircleButton(
+                symbol: Theme.Icon.sidebar,
+                label: String(localized: "Show Sidebar"),
+                id: "assistant-sidebar-button",
+                circleStyle: .glass
+            ) {
+                expandCount += 1
+            }
+        } leading: {
+            Color.clear.frame(width: Theme.Size.well, height: Theme.Size.well)
+        } center: {
+            Text("Assistant").frame(maxWidth: .infinity, alignment: .leading)
+        } trailing: {
+            Color.clear.frame(width: Theme.Size.well, height: Theme.Size.well)
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.top, AssistantTopBar.topInset)
+        .background {
+            GeometryReader { g in
+                Color.clear.onAppear { box.capsule = g.frame(in: .global) }
+                    .onChange(of: g.frame(in: .global)) { _, f in box.capsule = f }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
-        window.rootViewController = UIHostingController(rootView: rail)
+        window.rootViewController = UIHostingController(rootView: bar)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
 
@@ -1013,23 +1046,89 @@ struct DuoChatsHeadingTests {
             .filter { RuntimeCLI.view(of: $0.object)?.window === window }
         let byID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        let expandBtn = try #require(byID["leading-rail-expand"], "missing leading-rail-expand in DuoLeadingIconRail")
-        #expect(expandBtn.frame.minX >= 0 && expandBtn.frame.maxX <= Theme.Shell.tabBarItemWidth + 1,
-                "expand button must stay inside the 56 pt leading rail: \(expandBtn.frame)")
+        #expect(byID["duo-leading-icon-rail"] == nil, "56 pt empty vertical rail must not be rendered")
+        let expandBtn = try #require(byID["assistant-sidebar-button"], "missing standalone Show Sidebar button")
+        #expect(abs(expandBtn.frame.minX - Theme.Space.m) <= 2,
+                "Show Sidebar button must sit flush at standard leading margin (no 56 pt strip): \(expandBtn.frame)")
         #expect(expandBtn.frame.width >= Theme.Size.tapTarget - 0.5 && expandBtn.frame.height >= Theme.Size.tapTarget - 0.5,
-                "expand button hit target below 44 pt: \(expandBtn.frame)")
-
-        let removedIDs = [
-            "leading-rail-search", "leading-rail-new", "leading-rail-main", "leading-rail-inbox",
-            "leading-rail-todos", "leading-rail-knowledge", "leading-rail-agents",
-            "leading-rail-resources", "leading-rail-settings"
-        ]
-        for id in removedIDs {
-            #expect(byID[id] == nil, "collapsed rail must omit \(id) by default")
-        }
+                "Show Sidebar hit target must be >= 44 pt: \(expandBtn.frame)")
+        let expectedMidY = box.capsule.minY + AssistantTopBar.topInset + (box.capsule.height - AssistantTopBar.topInset) / 2
+        #expect(abs(expandBtn.frame.midY - expectedMidY) <= 1.5,
+                "Show Sidebar button must vertically center with the header capsule (button=\(expandBtn.frame), row=\(box.capsule))")
 
         try #require(expandBtn.object.accessibilityActivate())
         #expect(expandCount == 1)
+    }
+
+    /// Unfolded iPhone Duo landscape lifts the 680 pt `MarkdownProse.measure` cap via `markdownUnboundedProse` so long
+    /// assistant prose fills the expanded bubble cleanly without a ~150–180 pt trailing empty gap, while iPad/macOS keep
+    /// the comfortable 680 pt measure (#41211, #50353).
+    @Test func duoUnboundedMarkdownProseFillsExpandedBubbleWidth() async throws {
+        #expect(DuoExpandedReadingAreaLayout.usesUnboundedProse(isPhone: true, readingMeasure: .infinity))
+        #expect(DuoExpandedReadingAreaLayout.usesUnboundedProse(isPhone: true, readingMeasure: ChatView.duoReadableWidth))
+        #expect(!DuoExpandedReadingAreaLayout.usesUnboundedProse(isPhone: false, readingMeasure: ChatView.readableWidth))
+        #expect(!DuoExpandedReadingAreaLayout.usesUnboundedProse(isPhone: false, readingMeasure: ChatView.wideReadableWidth))
+        #expect(!DuoExpandedReadingAreaLayout.usesUnboundedProse(isPhone: true, readingMeasure: ChatView.readableWidth))
+
+        final class WidthBox {
+            var width: CGFloat = 0
+        }
+
+        func measureParagraphWidth(unbounded: Bool) async throws -> CGFloat {
+            let box = WidthBox()
+            let prose = String(repeating: "Expanded unfolded landscape Markdown prose fills the bubble cleanly. ", count: 4)
+            let view = Text(prose)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    GeometryReader { g in
+                        Color.clear.onAppear { box.width = g.size.width }
+                            .onChange(of: g.size.width) { _, w in box.width = w }
+                    }
+                }
+                .markdownMeasure(prose)
+                .environment(\.markdownUnboundedProse, unbounded)
+                .frame(width: 860, alignment: .leading)
+
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 900, height: 300)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            for _ in 0..<6 {
+                try await Task.sleep(for: .milliseconds(40))
+                window.layoutIfNeeded()
+            }
+            return box.width
+        }
+
+        let capped = try await measureParagraphWidth(unbounded: false)
+        let expanded = try await measureParagraphWidth(unbounded: true)
+        #expect(capped <= MarkdownProse.measure + 1, "default wide screen keeps 680 pt prose measure: \(capped)")
+        #expect(expanded >= 850, "unbounded Duo landscape prose must fill available 860 pt bubble width: \(expanded)")
+    }
+
+    /// Footer status backdrop shields assistant action pills, plan pills, and regular-width working Agent steer bars
+    /// across portrait and landscape while keeping lone idle Agent glass composers transparent.
+    @Test func chatFooterStatusBackdropCoversAssistantAndActiveSteerRows() {
+        #expect(ChatView.usesFooterStatusBackdrop(
+            isAssistant: true, hasFooterPlan: false, isRegularWidth: true, isWorking: false, steersQueue: false
+        ))
+        #expect(ChatView.usesFooterStatusBackdrop(
+            isAssistant: true, hasFooterPlan: false, isRegularWidth: false, isWorking: true, steersQueue: true
+        ))
+        #expect(ChatView.usesFooterStatusBackdrop(
+            isAssistant: false, hasFooterPlan: true, isRegularWidth: true, isWorking: false, steersQueue: false
+        ))
+        #expect(ChatView.usesFooterStatusBackdrop(
+            isAssistant: false, hasFooterPlan: false, isRegularWidth: true, isWorking: true, steersQueue: true
+        ))
+        #expect(!ChatView.usesFooterStatusBackdrop(
+            isAssistant: false, hasFooterPlan: false, isRegularWidth: true, isWorking: false, steersQueue: true
+        ))
+        #expect(!ChatView.usesFooterStatusBackdrop(
+            isAssistant: false, hasFooterPlan: false, isRegularWidth: false, isWorking: true, steersQueue: true
+        ))
     }
 
     /// `SplitOpenGesturePolicy` covers the physical screen left edge, the full collapsed rail, and the leading seam
@@ -1117,7 +1216,7 @@ struct DuoChatsHeadingTests {
             sidebarShown: false, canGoBack: false, sidewaysScrollerBlocks: true
         ))
 
-        // Non-rail splits keep the compact 22 pt leading edge zone.
+        // Non-rail splits keep the compact 22 pt leading edge zone, expanding past any leading vertical bar inset.
         let plainPolicy = SplitOpenGesturePolicy(hasLeadingRail: false, railWidth: railWidth)
         let plainSplit = CGRect(x: 0, y: 0, width: 1032, height: 768)
         #expect(plainPolicy.maxStartX(splitOriginX: 0) == edgeMargin)
@@ -1127,6 +1226,12 @@ struct DuoChatsHeadingTests {
         ))
         #expect(!plainPolicy.shouldBegin(
             start: CGPoint(x: edgeMargin + 1, y: 300), velocity: rightward, splitFrameInHost: plainSplit,
+            sidebarShown: false, canGoBack: false, sidewaysScrollerBlocks: false
+        ))
+        let rotatedLeadingBarPolicy = SplitOpenGesturePolicy(hasLeadingRail: false, railWidth: 0, leadingInset: 84)
+        #expect(rotatedLeadingBarPolicy.maxStartX(splitOriginX: 0) == 84 + edgeMargin)
+        #expect(rotatedLeadingBarPolicy.shouldBegin(
+            start: CGPoint(x: 84 + edgeMargin, y: 300), velocity: rightward, splitFrameInHost: plainSplit,
             sidebarShown: false, canGoBack: false, sidewaysScrollerBlocks: false
         ))
 
@@ -1311,20 +1416,24 @@ struct DuoChatsHeadingTests {
         #expect(closeMid.columnTarget == leadingBar...(leadingBar + 120))
         #expect(closeMid.scrimX == leadingBar && closeMid.scrimWidth == 120)
 
-        // 4. Zero-origin split (`sidebarOrigin == 0`, Duo portrait / iPad): no leading chrome strip.
-        let zeroOrigin = SplitDragOverlayGeometry(
+        // 4. Zero-origin split (`sidebarOrigin == 0`, Duo portrait / iPad) with `hasLeadingRail == false` (`collapsedSpan == 0`).
+        let zeroRailOpen = SplitDragOverlayGeometry(
             totalWidth: 669,
             sidebarOrigin: 0,
             sidebarWidth: 320,
-            collapsedSpan: railWidth,
+            collapsedSpan: 0,
             beside: false,
             opening: true,
-            hasLeadingRail: true
+            hasLeadingRail: false
         )
-        #expect(zeroOrigin.leadingChromeRange == nil)
-        #expect(zeroOrigin.railRange == 0...railWidth)
-        #expect(zeroOrigin.frame(localLine: 320).columnTarget == 0...320)
-        #expect(zeroOrigin.frame(localLine: 320).dimX == 0 && zeroOrigin.frame(localLine: 320).dimWidth == 669)
+        #expect(zeroRailOpen.leadingChromeRange == nil)
+        #expect(zeroRailOpen.railRange == nil)
+        #expect(zeroRailOpen.pageSourceRange == 0...669)
+        let zStart = zeroRailOpen.frame(localLine: 0)
+        #expect(zStart.dividerX == 0 && zStart.openFraction == 0 && zStart.railAlpha == 0 && zStart.columnAlpha == 1)
+        let zMid = zeroRailOpen.frame(localLine: 160)
+        #expect(zMid.dividerX == 160 && zMid.openFraction == 0.5 && zMid.columnTarget == 0...160 && zMid.dimAlpha == Theme.Split.overDim * 0.5)
+        #expect(zeroRailOpen.frame(localLine: 320).columnTarget == 0...320)
     }
 
     /// An outgoing `SplitColumnControl.Control` tearing down in `didMove(toParent: nil)` must never clear a

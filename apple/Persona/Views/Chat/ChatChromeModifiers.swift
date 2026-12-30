@@ -55,6 +55,52 @@ extension ChatView {
         #endif
     }
 
+    /// Whether Markdown prose inside chat bubbles lifts the 680 pt `MarkdownProse.measure` cap on unfolded iPhone Duo
+    /// landscape so prose fills expanded assistant bubbles with only standard inner padding.
+    var usesUnboundedMarkdownProse: Bool {
+        #if os(iOS)
+        DuoExpandedReadingAreaLayout.usesUnboundedProse(
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            readingMeasure: readingMeasure
+        )
+        #else
+        false
+        #endif
+    }
+
+    /// True when the chat footer hosts floating status/action pills above the composer (Assistant action bar,
+    /// Plan pill, or regular-width Agent steer bar) and therefore requires a solid page backdrop behind the footer
+    /// so scrolled transcript bubbles and task cards never bleed through behind the pills.
+    nonisolated static func usesFooterStatusBackdrop(
+        isAssistant: Bool,
+        hasFooterPlan: Bool,
+        isRegularWidth: Bool,
+        isWorking: Bool,
+        steersQueue: Bool
+    ) -> Bool {
+        isAssistant || hasFooterPlan || (isRegularWidth && isWorking && steersQueue)
+    }
+
+    var hasFooterStatusBackdrop: Bool {
+        #if os(iOS)
+        Self.usesFooterStatusBackdrop(
+            isAssistant: style == .assistant,
+            hasFooterPlan: footerPlan != nil,
+            isRegularWidth: horizontalSizeClass == .regular,
+            isWorking: status.isActive,
+            steersQueue: session?.steersQueue == true
+        )
+        #else
+        Self.usesFooterStatusBackdrop(
+            isAssistant: style == .assistant,
+            hasFooterPlan: footerPlan != nil,
+            isRegularWidth: false,
+            isWorking: status.isActive,
+            steersQueue: session?.steersQueue == true
+        )
+        #endif
+    }
+
     @inline(never) func applyChatSurface(_ base: AnyView) -> AnyView {
         // The header's overlay and the side-bars top under it start a segment of their own (#9709): the chain had grown
         // two longer at its end, where each slot holds all before it.
@@ -593,6 +639,16 @@ extension ChatView {
         return host == nil && split?.isFirstPage == true && split?.listHidden == true && !leadingRail && pane == .chat
         #else
         return host == nil && split?.isFirstPage == true && split?.listHidden == true && pane == .chat
+        #endif
+    }
+
+    /// A root Agent chat with its regular-width sidebar collapsed hosts a standalone circular Show Sidebar button
+    /// beside `ConversationCapsuleTopBar` so it matches `AssistantTopBar` with zero duplicate toolbar items.
+    var showsStandaloneSidebarButton: Bool {
+        #if os(iOS)
+        backShowsList && split?.drawer != true
+        #else
+        false
         #endif
     }
 

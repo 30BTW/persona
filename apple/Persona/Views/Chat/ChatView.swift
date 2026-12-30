@@ -2193,23 +2193,33 @@ struct ChatView: View {
         }
     }
 
+    func agentCapsuleSidebarButton() -> some View {
+        let showBack = !hidesBack && !railOpensSidebar && split?.drawer != true
+        return Group {
+            if showBack {
+                if backShowsList {
+                    ConversationTopBarCircleButton(
+                        symbol: backSymbol,
+                        label: backLabel,
+                        size: Theme.Size.wellL,
+                        font: Theme.Font.bodyStrong,
+                        circleStyle: .glass,
+                        action: back
+                    )
+                    .modifier(SidebarButtonID(active: true))
+                    .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
+                }
+            }
+        }
+    }
+
     func agentCapsuleLeading(includeBack: Bool, compact: Bool) -> some View {
         let showBack = includeBack && !hidesBack && !railOpensSidebar
         return HStack(spacing: Theme.Space.xs) {
             if showBack {
                 if backShowsList && split?.drawer == true {
                     AgentCapsuleDrawerFace(key: key, action: back)
-                } else if backShowsList {
-                    ConversationTopBarCircleButton(
-                        symbol: backSymbol,
-                        label: backLabel,
-                        size: Theme.Size.wellL,
-                        font: Theme.Font.bodyStrong,
-                        action: back
-                    )
-                    .modifier(SidebarButtonID(active: true))
-                    .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
-                } else {
+                } else if !backShowsList {
                     ConversationTopBarCircleButton(
                         symbol: backSymbol,
                         label: backLabel,
@@ -2256,8 +2266,11 @@ struct ChatView: View {
     @ViewBuilder func headerRowOne() -> some View {
         #if os(iOS)
         let isCompact = horizontalSizeClass == .compact || pane != .chat
+        let standaloneSidebar = showsStandaloneSidebarButton
         ConversationCapsuleTopBar(compact: isCompact) {
-            agentCapsuleLeading(includeBack: true, compact: isCompact)
+            agentCapsuleSidebarButton()
+        } leading: {
+            agentCapsuleLeading(includeBack: !standaloneSidebar, compact: isCompact)
         } center: {
             agentCapsuleCenter()
         } trailing: {
@@ -2339,7 +2352,7 @@ struct ChatView: View {
     /// button there instead (#8603, #11636): the system's Show Sidebar is removed on the roots' column, since iOS drew it
     /// in the bar's title row, which the chat removes, and did not draw it again on a root after a pop.
     @ToolbarContentBuilder var sideBarItems: some ToolbarContent {
-        if !hidesBack && !systemBack && !railOpensSidebar {
+        if !hidesBack && !systemBack && !railOpensSidebar && !showsStandaloneSidebarButton {
             ToolbarItem(placement: .topBarLeading) {
                 // A hosting sheet's ✕ Close, its pushed page's ‹ Back, the panes' ‹ Back (#2625): as the header's would be;
                 // a root's Show Sidebar (`backSymbol`, `backLabel`).

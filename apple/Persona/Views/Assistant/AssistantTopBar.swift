@@ -578,7 +578,25 @@ struct AssistantTopBar: View {
     ///   to the trailing circular `•••` button aligned with `ChatView.agentCapsuleTrailing(...)`;
     /// - Second line shows status, machine name, and pure context percentage (`89%`) without duplicating composer model.
     @inline(never) private func moshiBar(compact: Bool, drawerEntry: Bool, shellScaled: Bool) -> AnyView {
+        let sidebarButtonShown = !drawerEntry && !(sidebarCounts && sidebarIsColumn && sidebarShown) && !leadingRail
         let content = ConversationCapsuleTopBar(compact: compact) {
+            if sidebarButtonShown {
+                ConversationTopBarCircleButton(
+                    symbol: sidebarIsColumn ? Theme.Icon.sidebar : Theme.Icon.sidebarMenu,
+                    label: sidebarIsColumn
+                        ? String(localized: "Show Sidebar")
+                        : String(localized: "Chat History [Shell Components 60636b]"),
+                    id: "assistant-sidebar-button",
+                    size: Theme.Size.wellL,
+                    font: Theme.Font.bodyStrong,
+                    circleStyle: .glass
+                ) {
+                    Haptics.tap()
+                    openSidebar()
+                }
+                .overlay(alignment: .topTrailing) { if sidebarCounts && !sidebarShown { SidebarWaitingBadge() } }
+            }
+        } leading: {
             runBack
             moshiLeading(drawerEntry: drawerEntry)
         } center: {
@@ -604,26 +622,11 @@ struct AssistantTopBar: View {
     }
 
     @inline(never) private func moshiLeading(drawerEntry: Bool) -> AnyView {
-        let sidebarButtonShown = !(sidebarCounts && sidebarIsColumn && sidebarShown) && !leadingRail
         if drawerEntry {
             return MoshiTopBarDrawerFace(key: key, machineID: machineID, openSidebar: openSidebar,
                                          history: usesPhoneChatHeader) {
                 if let key { sessionActions(key) }
             }
-            .stackSegment()
-        }
-        if sidebarButtonShown {
-            return ConversationTopBarCircleButton(
-                symbol: sidebarIsColumn ? Theme.Icon.sidebar : Theme.Icon.sidebarMenu,
-                label: String(localized: "Chat History [Shell Components 60636b]"),
-                id: "assistant-sidebar-button",
-                size: Theme.Size.wellL,
-                font: Theme.Font.bodyStrong
-            ) {
-                Haptics.tap()
-                openSidebar()
-            }
-            .overlay(alignment: .topTrailing) { if sidebarCounts && !sidebarShown { SidebarWaitingBadge() } }
             .stackSegment()
         }
         return MoshiTopBarLeadingMark(key: key, machineID: machineID, showFace: !faceInColumn, openProfile: openProfile)

@@ -103,9 +103,16 @@ enum MarkdownProse {
     }
 }
 
+extension EnvironmentValues {
+    /// When `true` (e.g. unfolded iPhone Duo landscape with expanded reading measure), lifts the 680 pt
+    /// `MarkdownProse.measure` cap so Markdown prose fills the widened assistant bubble cleanly.
+    @Entry var markdownUnboundedProse = false
+}
+
 /// Caps a prose block to `MarkdownProse.measure` only when its content is plain text; image/table/code blocks opt out
 /// through `MarkdownProse.capsMeasure(_:)`.
 struct MarkdownMeasureModifier: ViewModifier {
+    @Environment(\.markdownUnboundedProse) private var unboundedProse
     let markdown: String
     /// The measure decision is derived once for this block value in `init`; `body` only branches, so a redraw never
     /// rescans the Markdown or rebuilds an expression (P4).
@@ -117,7 +124,7 @@ struct MarkdownMeasureModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if shouldCap {
+        if shouldCap && !unboundedProse {
             MaxWidthLayout(max: MarkdownProse.measure) { content }
         } else {
             content

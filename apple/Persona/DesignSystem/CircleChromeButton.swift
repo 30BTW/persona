@@ -63,6 +63,12 @@ struct ChromeCircleMetrics {
         font: Theme.Font.heading
     )
 
+    /// 48 pt standalone floating circular glass control matching `ConversationCapsuleTopBar`'s height.
+    static let conversationTopBar = ChromeCircleMetrics(
+        geometry: ChromeCircleGeometry(diameter: Theme.Size.avatarXL, maxTypeSize: .xxLarge),
+        font: Theme.Font.heading
+    )
+
     /// Compact 38 pt Duo split glass circle inside a 44 pt HIG tap target (`DuoGlassCircleButton` / `DuoGlassCircleLabel`).
     static let duo = ChromeCircleMetrics(
         geometry: ChromeCircleGeometry(

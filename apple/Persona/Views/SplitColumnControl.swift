@@ -84,19 +84,28 @@ nonisolated struct SplitOpenGesturePolicy: Equatable, Sendable {
     let hasLeadingRail: Bool
     let railWidth: CGFloat
     let edgeMargin: CGFloat
+    let leadingInset: CGFloat
 
-    init(hasLeadingRail: Bool, railWidth: CGFloat, edgeMargin: CGFloat = Theme.Size.tapTarget / 2) {
+    init(
+        hasLeadingRail: Bool,
+        railWidth: CGFloat,
+        edgeMargin: CGFloat = Theme.Size.tapTarget / 2,
+        leadingInset: CGFloat = 0
+    ) {
         self.hasLeadingRail = hasLeadingRail
         self.railWidth = hasLeadingRail ? max(0, railWidth) : 0
         self.edgeMargin = max(0, edgeMargin)
+        self.leadingInset = max(0, leadingInset)
     }
 
     /// Leading open-swipe hit zone width from the gesture host's leading edge.
-    /// When `DuoLeadingIconRail` is shown (`splitOriginX >= railWidth`), covers the physical screen edge, the entire
-    /// collapsed rail (`0...splitOriginX`), plus `edgeMargin` into the detail seam.
+    /// Covers the physical screen edge, any leading inset (e.g. a leading vertical side bar in 180°-rotated Duo
+    /// landscape) or collapsed rail, plus `edgeMargin` into the detail seam.
     func maxStartX(splitOriginX: CGFloat) -> CGFloat {
-        let railExtent = hasLeadingRail ? max(max(0, splitOriginX), railWidth) : 0
-        return railExtent + edgeMargin
+        let leadingExtent = hasLeadingRail
+            ? max(max(0, splitOriginX), railWidth)
+            : max(max(0, splitOriginX), leadingInset)
+        return leadingExtent + edgeMargin
     }
 
     /// Whether a rightward pan starting at `start` (in the gesture host's coordinates) with `velocity` should begin
@@ -504,7 +513,11 @@ struct SplitColumnControl: UIViewControllerRepresentable {
                 let startInSplit = host.convert(start, to: splitView)
                 let sidewaysBlocks = start.x >= splitFrame.minX
                     && Self.sidewaysScrollerCanScrollLeft(at: startInSplit, in: splitView)
-                let policy = SplitOpenGesturePolicy(hasLeadingRail: hasLeadingRail, railWidth: railWidth)
+                let policy = SplitOpenGesturePolicy(
+                    hasLeadingRail: hasLeadingRail,
+                    railWidth: railWidth,
+                    leadingInset: hasLeadingRail ? 0 : splitView.safeAreaInsets.left
+                )
                 return policy.shouldBegin(
                     start: start,
                     velocity: v,
@@ -841,6 +854,9 @@ struct SplitColumnControl: UIViewControllerRepresentable {
                 Self.slide(d.column, into: frame.columnTarget)
                 rail.strip.alpha = frame.railAlpha
                 d.column.strip.alpha = frame.columnAlpha
+            } else if d.opening {
+                Self.slide(d.column, into: frame.columnTarget)
+                d.column.strip.alpha = frame.columnAlpha
             } else {
                 Self.draw(d.column, into: frame.columnTarget)
                 d.column.strip.alpha = frame.columnAlpha
@@ -946,8 +962,15 @@ nonisolated struct SplitRailTransitionGeometry: Equatable, Sendable {
         let dividerX = effectiveRail + span * openFraction
         let sidebarOffsetX = dividerX - sidebarWidth
         let sidebarClipWidth = max(dividerX, 0)
-        let railAlpha: CGFloat = openFraction >= Self.crossfadeBand ? 0 : (1 - openFraction / Self.crossfadeBand)
-        let sidebarAlpha: CGFloat = openFraction >= Self.crossfadeBand ? 1 : (openFraction / Self.crossfadeBand)
+        let railAlpha: CGFloat
+        let sidebarAlpha: CGFloat
+        if effectiveRail > 0 {
+            railAlpha = openFraction >= Self.crossfadeBand ? 0 : (1 - openFraction / Self.crossfadeBand)
+            sidebarAlpha = openFraction >= Self.crossfadeBand ? 1 : (openFraction / Self.crossfadeBand)
+        } else {
+            railAlpha = 0
+            sidebarAlpha = 1
+        }
         let detailLeadingX = beside ? dividerX : effectiveRail
         let beforeDetailAlpha: CGFloat = beside ? max(0, 1 - p * 2.5) : 0
         let overlayDimAlpha: CGFloat = beside ? 0 : Theme.Split.overDim * openFraction

@@ -2,55 +2,12 @@ import SwiftUI
 import PersonaWire
 
 extension EnvironmentValues {
-    /// True while `DuoLeadingIconRail` is visible beside the detail pane (Duo expanded portrait / collapsed regular
-    /// width), so pages do not draw a duplicate Show Sidebar toolbar button.
+    /// True only when an external leading icon rail owns the collapsed Show Sidebar button (currently always `false`
+    /// because collapsed regular-width views release the full leading width and host Show Sidebar inline in the top bar).
     @Entry var leadingIconRailShown = false
 }
 
 #if os(iOS)
-/// Minimal 56 pt collapsed leading sidebar rail for unfolded iPhone Duo and collapsed regular width on iPad.
-/// Shows only the top Expand Sidebar button (`leading-rail-expand`) by default so the collapsed edge stays clean
-/// and unobstructed while leaving >= 610 pt for the detail pane on Duo expanded portrait (669 pt wide).
-struct DuoLeadingIconRail: View {
-    let expand: () -> Void
-
-    var body: some View {
-        VStack(spacing: Theme.Space.flush) {
-            Button {
-                Haptics.tap()
-                expand()
-            } label: {
-                ThemedIcon(Theme.Icon.sidebar)
-                    .font(Theme.Font.heading)
-                    .foregroundStyle(Color.primary)
-                    .frame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Show Sidebar"))
-            .accessibilityShowsLargeContentViewer {
-                Label(String(localized: "Show Sidebar"), systemImage: Theme.Icon.sidebar)
-            }
-            .accessibilityIdentifier("leading-rail-expand")
-
-            Spacer(minLength: Theme.Space.flush)
-        }
-        .padding(.top, Theme.Space.xs)
-        .padding(.bottom, Theme.Space.m)
-        .frame(width: Theme.Shell.tabBarItemWidth)
-        .frame(maxHeight: .infinity)
-        .background { UnifiedSidebar.columnColor.ignoresSafeArea() }
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(Theme.cardStroke)
-                .frame(width: Theme.Size.hairline)
-                .ignoresSafeArea()
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("duo-leading-icon-rail")
-    }
-}
-
 /// Device-local preference for moving New Chat, Search, and Settings from the left sidebar footer into the trailing
 /// vertical edge rail on unfolded iPhone Duo landscape (#48627).
 /// Off by default so unfolded Duo keeps the standard left sidebar footer unless the user opts in.

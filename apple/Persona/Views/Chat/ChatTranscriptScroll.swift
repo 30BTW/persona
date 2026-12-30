@@ -1348,7 +1348,7 @@ extension ChatView {
                 .overlay(alignment: .bottom) {
                     if !floatingCollapsed {
                         Self.footerFog(under: under, floatsComposer: floatsComposer,
-                                       hasStatusRows: style == .assistant || footerPlan != nil, layout: layout)
+                                       hasStatusRows: hasFooterStatusBackdrop, layout: layout)
                     }
                 }
                 // The navigator and the arrow keep to the part of the list over the footer.
@@ -1406,6 +1406,11 @@ extension ChatView {
             // Never wider than the page offers, whatever it holds (#18438). Pinning leading alignment keeps
             // the action bar and composer horizontally anchored across keyboard height transitions (#32101).
             .frame(minWidth: .zero, maxWidth: .infinity, alignment: .leading)
+            .background {
+                if !compactFloatingLayoutCollapsed && hasFooterStatusBackdrop {
+                    Theme.pageBackground.ignoresSafeArea(.container, edges: .bottom)
+                }
+            }
             .layoutPriority(usesShellComposer ? 1 : 0)
             #if os(iOS)
             .overlay(alignment: .top) { MessageCopyToast(menu: menu) }
@@ -2069,6 +2074,7 @@ extension ChatView {
         // Two statements: as one expression Swift 6.2 could not type-check it in time.
         let list = ScrollView {
             chatRows(store: store, lines: lines, pending: pending, questionLayout: questionLayout)
+                .environment(\.markdownUnboundedProse, usesUnboundedMarkdownProse)
                 .frame(maxWidth: readingMeasure, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 // A long code block's title bar stays under the header while the block scrolls (#25186).

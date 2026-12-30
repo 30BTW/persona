@@ -63,26 +63,57 @@ nonisolated enum ConversationTopBarSubtitle {
 #if os(iOS)
 /// Reusable full-width floating two-line Liquid Glass capsule top bar shared by Persona (`AssistantTopBar`)
 /// and Agent (`ChatView` `devChrome` / `sideHeader`) conversations across both expanded regular screens and
-/// compact outer single-screen displays.
-struct ConversationCapsuleTopBar<Leading: View, Center: View, Trailing: View>: View {
+/// compact outer single-screen displays. `outsideLeading` places a standalone circular control (such as the
+/// collapsed regular-width Show Sidebar button) on the leading side aligned on the exact same horizontal baseline
+/// and vertical center (0 pt offset).
+struct ConversationCapsuleTopBar<OutsideLeading: View, Leading: View, Center: View, Trailing: View>: View {
     var compact = false
+    @ViewBuilder var outsideLeading: () -> OutsideLeading
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var center: () -> Center
     @ViewBuilder var trailing: () -> Trailing
 
+    init(
+        compact: Bool = false,
+        @ViewBuilder outsideLeading: @escaping () -> OutsideLeading,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder center: @escaping () -> Center,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.compact = compact
+        self.outsideLeading = outsideLeading
+        self.leading = leading
+        self.center = center
+        self.trailing = trailing
+    }
+
     var body: some View {
-        HStack(spacing: compact ? Theme.Space.s : Theme.Space.m) {
-            leading()
-            center()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-            trailing()
+        HStack(alignment: .center, spacing: Theme.Space.s) {
+            outsideLeading()
+            HStack(spacing: compact ? Theme.Space.s : Theme.Space.m) {
+                leading()
+                center()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+                trailing()
+            }
+            .padding(.horizontal, compact ? Theme.Space.s : Theme.Space.m)
+            .padding(.vertical, Theme.Space.sm)
+            .scaledFrame(minHeight: Theme.Size.avatarXL)
+            .surface(interactive: false, in: .capsule)
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: Theme.Size.hairline))
         }
-        .padding(.horizontal, compact ? Theme.Space.s : Theme.Space.m)
-        .padding(.vertical, Theme.Space.sm)
-        .scaledFrame(minHeight: Theme.Size.avatarXL)
-        .surface(interactive: false, in: .capsule)
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: Theme.Size.hairline))
+    }
+}
+
+extension ConversationCapsuleTopBar where OutsideLeading == EmptyView {
+    init(
+        compact: Bool = false,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder center: @escaping () -> Center,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.init(compact: compact, outsideLeading: { EmptyView() }, leading: leading, center: center, trailing: trailing)
     }
 }
 
@@ -103,7 +134,8 @@ struct ConversationTopBarCircleLabel: View {
     }
 }
 
-/// Compact circular action button nested inside `ConversationCapsuleTopBar`.
+/// Compact circular action button nested inside `ConversationCapsuleTopBar`, or rendered as a standalone 48 pt
+/// floating Liquid Glass circle (`style: .glass`) beside the capsule via `outsideLeading`.
 struct ConversationTopBarCircleButton: View {
     let symbol: String
     let label: String
@@ -111,14 +143,28 @@ struct ConversationTopBarCircleButton: View {
     var tint: Color = .primary
     var size: CGFloat = Theme.Size.well
     var font: Font = Theme.Font.secondaryMedium
+    var circleStyle: ChromeCircleStyle = .chip
     var disabled = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ConversationTopBarCircleLabel(symbol: symbol, tint: tint, size: size, font: font)
+            if circleStyle == .glass {
+                ChromeCircleLabel(
+                    symbol: symbol,
+                    tint: tint,
+                    style: .glass,
+                    metrics: .conversationTopBar
+                )
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: Theme.Size.hairline))
+            } else {
+                ConversationTopBarCircleLabel(symbol: symbol, tint: tint, size: size, font: font)
+            }
         }
         .chromeCircleControl(label: label, id: id, disabled: disabled)
+        .accessibilityShowsLargeContentViewer {
+            Label(label, systemImage: symbol)
+        }
     }
 }
 #endif

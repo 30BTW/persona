@@ -125,10 +125,6 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     }
 
     #if os(iOS)
-    private var showsLeadingRail: Bool {
-        rootsSwap && columns == .detailOnly && unified != nil && unified?.part == .whole
-    }
-
     private var trailingActionRailEdge: HorizontalEdge? {
         DuoTrailingActionRailLayout.edge(
             isEnabled: duoTrailingActionRailEnabled,
@@ -220,26 +216,13 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     }
 
     private var regularSplitContent: some View {
-        HStack(spacing: Theme.Space.flush) {
-            #if os(iOS)
-            // Place `DuoLeadingIconRail` outside `NavigationSplitView` so UIKit's navigation bars, `.searchable`,
-            // and segmented controls stay strictly inside `x >= 56 pt` and the expand control has 0 pt Y-jitter
-            // across all pages (P0-4).
-            if showsLeadingRail {
-                DuoLeadingIconRail {
-                    setSidebarVisible(true)
-                }
-                .safeAreaPadding(.top, sideBars ? listPad : Theme.Space.flush)
-            }
-            #endif
-            NavigationSplitView(columnVisibility: $columns) {
-                regularSidebarColumn
-            } detail: {
-                regularDetailColumn
-            }
-            .navigationSplitViewStyle(.balanced)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        NavigationSplitView(columnVisibility: $columns) {
+            regularSidebarColumn
+        } detail: {
+            regularDetailColumn
         }
+        .navigationSplitViewStyle(.balanced)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
         .background {
             if listKey != nil {
@@ -258,13 +241,12 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
                 guard listKey == "sidebar.list" else { return }
                 let binding = $columns
                 let state = columnState
-                let hasRail = rootsSwap && unified != nil && unified?.part == .whole
                 FrameProbe.sidebarToggle = {
                     Self.applySidebarVisibility(
                         show: binding.wrappedValue == .detailOnly,
                         columns: binding,
                         columnState: state,
-                        hasLeadingRail: hasRail
+                        hasLeadingRail: false
                     )
                 }
             }
@@ -287,7 +269,6 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
 
     @ViewBuilder private var regularLayout: some View {
         #if os(iOS)
-        let leadingRail = showsLeadingRail
         let trailingEdge = trailingActionRailEdge
         let expandedSideEdge = DuoExpandedReadingAreaLayout.sideBarEdge(
             isPhone: UIDevice.current.userInterfaceIdiom == .phone,
@@ -298,7 +279,7 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
         )
         regularLayoutBase
             .environment(\.duoRegularWindow, true)
-            .environment(\.leadingIconRailShown, leadingRail)
+            .environment(\.leadingIconRailShown, false)
             .environment(\.duoSideBarEdge, expandedSideEdge)
             .environment(\.duoTrailingActionRailShown, trailingEdge != nil)
             .environment(\.duoExpandedSafeBottom, DuoExpandedBottomLayout.isActive(
@@ -366,16 +347,14 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
         #endif
     }
 
-    /// Unified sidebar visibility toggle: uses `SplitColumnState.animateToggle` when paired with `DuoLeadingIconRail`
-    /// so `NavigationSplitView` and the rail commit in a single layout pass under one smooth GPU spring.
+    /// Unified sidebar visibility toggle.
     private func setSidebarVisible(_ show: Bool) {
         #if os(iOS)
-        let hasLeadingRail = rootsSwap && unified != nil && unified?.part == .whole
         Self.applySidebarVisibility(
             show: show,
             columns: $columns,
             columnState: columnState,
-            hasLeadingRail: hasLeadingRail
+            hasLeadingRail: false
         )
         #else
         let target: NavigationSplitViewVisibility = show ? SplitColumns.shown : .detailOnly
@@ -477,11 +456,10 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     /// The list column's control from UIKit (`SplitColumnControl`): slid by a finger where the list's shown state is kept
     /// (`listKey`). In the detail column, which is there while the list is away.
     private var columnControl: some View {
-        let hasRail = rootsSwap && unified != nil && unified?.part == .whole
-        return SplitColumnControl(
+        SplitColumnControl(
             drags: listKey != nil,
-            hasLeadingRail: hasRail,
-            railWidth: Theme.Shell.tabBarItemWidth,
+            hasLeadingRail: false,
+            railWidth: 0,
             state: columnState
         ) { shown in
             var t = Transaction()
@@ -892,6 +870,13 @@ nonisolated enum DuoExpandedReadingAreaLayout {
         if isDevWorkspaceSplit || expandedEdge != nil { return .infinity }
         if wideWidth { return ChatView.wideReadableWidth }
         return isPhone ? ChatView.duoReadableWidth : ChatView.readableWidth
+    }
+
+    /// Whether Markdown prose blocks lift the 680 pt `MarkdownProse.measure` cap to fill expanded assistant bubbles
+    /// on unfolded iPhone Duo landscape (`isPhone` with `readingMeasure >= duoReadableWidth`), while keeping the
+    /// comfortable 680 pt reading measure intact on iPad and macOS (#41211).
+    static func usesUnboundedProse(isPhone: Bool, readingMeasure: CGFloat) -> Bool {
+        isPhone && readingMeasure >= ChatView.duoReadableWidth
     }
 
     /// Readable max-width for `NewConversationHome` (`ShellHome` welcome scroll and `StarterComposer` footer).
