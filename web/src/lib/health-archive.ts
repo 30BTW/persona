@@ -1,21 +1,26 @@
 // Existing Health data stays in the permanent Core read-only archive (#13430, #41609).
 // This file owns only that read-only routing rule; it never imports a feature module.
-import { moduleOn } from "../core/module-host";
+import { hubServes, moduleFeature } from "../core/module-host";
 import type { Route } from "./router";
 
 export const HEALTH_TRACK = "health";
 
+function healthServed(): boolean {
+  return hubServes(moduleFeature(HEALTH_TRACK), undefined, undefined, true);
+}
+
 /** Whether the built-in Health space must use its read-only default-panel view. The legacy built-in Web Health
- *  module is retired (#41609), so stored Health conversations, reports, memory, and history always stay readable. */
+ *  module is retired (#41609), so stored Health conversations, reports, memory, and history always stay readable,
+ *  while a live hub advertising `module.health` (claimed Health extension) unlocks the writable Health space. */
 export function healthReadOnly(slug: string): boolean {
-  return slug === HEALTH_TRACK && !moduleOn(HEALTH_TRACK);
+  return slug === HEALTH_TRACK && !healthServed();
 }
 
 /** Whether the permanent Health archive guard is active, without a session row or its space in hand.
  *  Cold-start entry points (/s/..., /persona/...) wait for the initial session list (`!s.loaded`) before mounting
  *  a writable chat view so stored Health conversations redirect cleanly to the read-only archive. */
 export function healthModuleOff(): boolean {
-  return !moduleOn(HEALTH_TRACK);
+  return !healthServed();
 }
 
 function conversationRoute(path: readonly string[], at?: string): Route {

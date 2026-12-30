@@ -6,7 +6,7 @@ import { navigateOverlay } from "./back-close";
 import { BASE, stripBase } from "./base";
 import { decodeURIComponentSafe } from "./uri";
 import { moduleExtensionAt, moduleKBKindAt, moduleOn, modulePath, moduleRouteAt } from "../core/module-host";
-import { healthReadOnlyRoute } from "./health-archive";
+import { HEALTH_TRACK, healthReadOnlyRoute } from "./health-archive";
 import { resetSeenVisitOnNavigation } from "./seen-rows";
 import { preserveSafeUi } from "./settings/safe-ui";
 import { navOnPopstate, navStateWithExistingMeta, navUpdateCurrentPath, prepareNavPush, prepareNavReplace } from "./nav-stack";
@@ -216,9 +216,13 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (healthArchive) return healthArchive;
   if (module === "absent") return notFound(path, search);
   if (module) return module;
+  if (p[0] === HEALTH_TRACK) {
+    const fresh = !p[1] || (p[1] === "new" && !p[2]);
+    return fresh ? { name: "track", slug: HEALTH_TRACK, fresh: true } : { name: "track", slug: HEALTH_TRACK, sid: p[1], ...(trackAt && { at: trackAt }) };
+  }
   if (p[0] === "tracks" && p[1] === "new" && !p[2]) return { name: "track-new" };
   if (p[0] === "tracks" && p[1]) {
-    const fresh = p[2] === "new" && !p[3];
+    const fresh = (p[2] === "new" && !p[3]) || (p[1] === HEALTH_TRACK && !p[2]);
     return fresh ? { name: "track", slug: p[1], fresh: true } : { name: "track", slug: p[1], sid: p[2] || undefined };
   }
   if (p[0] === "assistant") return { name: "profile" };

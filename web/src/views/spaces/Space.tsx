@@ -55,7 +55,7 @@ export function Space({ slug, sid, fresh, at, onToggleSidebar }: { slug: string;
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const readOnly = healthReadOnly(slug);
   const { tracks, supported } = useTracks();
-  const track = readOnly ? healthReadOnlyTrack(tracks?.find((x) => x.slug === slug)) : tracks?.find((x) => x.slug === slug);
+  const track = readOnly || slug === HEALTH_TRACK ? healthReadOnlyTrack(tracks?.find((x) => x.slug === slug)) : tracks?.find((x) => x.slug === slug);
   // known once the tracks are read: an unknown or archived space says so, with the way back. Health predates that
   // optional API and keeps its built-in archive metadata instead.
   if (!readOnly && tracks && (!track || track.archived) && !sid) return <SpaceGone slug={slug} archived={track?.archived === true} onToggleSidebar={onToggleSidebar} />;
