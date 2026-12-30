@@ -170,7 +170,7 @@ func TestOrdinaryConversationServerParity(t *testing.T) {
 	}{
 		{"side-guest", false, false, true},
 		{"side-ext", true, false, true},
-		{"side-inbox", false, false, true},
+		{"side-inbox", false, false, false}, // read-only Inbox sessions refuse task_plan/conversation_send and must not get Ordinary guidance
 		{"side-arch", false, false, true},
 		{"side-back", true, true, true}, // eligible live side for recall/compaction, but unverified origin keeps Ordinary plan guidance
 	} {

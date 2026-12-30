@@ -113,9 +113,7 @@ func goldenMachines(h *Hub) {
 	}
 }
 
-var (
-	snapHeader = regexp.MustCompile(`^- 现在：\d{4}-\d\d-\d\d 周[日一二三四五六] \d\d:\d\d（([^）]+)）\n`)
-)
+var snapHeader = regexp.MustCompile(`^- 现在：\d{4}-\d\d-\d\d 周[日一二三四五六] \d\d:\d\d（([^）]+)）\n`)
 
 // normalSnapshot replaces the clock in the snapshot's first line.
 func normalSnapshot(t *testing.T, s string) string {
@@ -127,10 +125,16 @@ func normalSnapshot(t *testing.T, s string) string {
 	return "- 现在：YYYY-MM-DD 周X HH:MM（" + m[1] + "）\n" + s[len(m[0]):]
 }
 
-func snapshotHub(t *testing.T, full bool) *Hub {
+func normalPrefixedSnapshot(t *testing.T, s string) string {
 	t.Helper()
-	return snapshotHubOn(t, full, nil)
+	if prefix, rest, ok := strings.Cut(s, "\n\n"); ok {
+		return prefix + "\n\n" + normalSnapshot(t, rest)
+	}
+	t.Fatalf("prefixed snapshot: %q", s)
+	return ""
 }
+
+func snapshotHub(t *testing.T, full bool) *Hub { t.Helper(); return snapshotHubOn(t, full, nil) }
 
 func snapshotHubOn(t *testing.T, full bool, store Store) *Hub {
 	t.Helper()
@@ -181,8 +185,7 @@ func snapshotHubOn(t *testing.T, full bool, store Store) *Hub {
 	return h
 }
 
-// The snapshot is the assistant's (internal/assistant, context.go), read through the hub as a node asks for it: a side
-// conversation's context is the snapshot alone.
+// The snapshot is the assistant's (internal/assistant, context.go): an unverified side chat starts with the Ordinary notice.
 func TestGoldenAssistantSnapshot(t *testing.T) {
 	ctx := context.Background()
 	snapshot := func(h *Hub) string {
@@ -192,8 +195,8 @@ func TestGoldenAssistantSnapshot(t *testing.T) {
 		}
 		return res.Text
 	}
-	golden(t, "assistant_snapshot.full", normalSnapshot(t, snapshot(snapshotHub(t, true))))
-	golden(t, "assistant_snapshot.bare", normalSnapshot(t, snapshot(snapshotHub(t, false))))
+	golden(t, "assistant_snapshot.full", normalPrefixedSnapshot(t, snapshot(snapshotHub(t, true))))
+	golden(t, "assistant_snapshot.bare", normalPrefixedSnapshot(t, snapshot(snapshotHub(t, false))))
 }
 
 // The main conversation's context starts with a line saying so (needs Postgres for the saved main conversation).
@@ -215,15 +218,10 @@ func TestGoldenAssistantContextMain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := contextOf(t, res)
-	prefix, rest, ok := strings.Cut(text, "\n\n")
-	if !ok {
-		t.Fatalf("%q", text)
-	}
-	golden(t, "assistant_context.main", prefix+"\n\n"+normalSnapshot(t, rest))
+	golden(t, "assistant_context.main", normalPrefixedSnapshot(t, contextOf(t, res)))
 	raw, _ = json.Marshal(map[string]string{"session_id": "side-session"})
 	res, _ = nodeAsks(ctx, h.byID["server"], "assistant.context", raw)
-	golden(t, "assistant_context.side", normalSnapshot(t, contextOf(t, res)))
+	golden(t, "assistant_context.side", normalPrefixedSnapshot(t, contextOf(t, res)))
 }
 
 // contextOf is the text of the node's assistant.context answer, as it goes on the wire.

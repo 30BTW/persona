@@ -10,14 +10,19 @@ func TestAssistantContextOrdinaryNotice(t *testing.T) {
 	ordinary := RenderAssistantContext(AssistantContext{Ordinary: true, Snapshot: "- Now: 2026-12-29"})
 	for _, want := range []string{
 		"Ordinary conversation",
+		"without direct plan supervision",
 		"task_plan",
 		"Start",
+		"autonomous-eligible owner channel",
 		"conversation_send",
 		"task_plan_withdraw(plan_id, reason)",
 	} {
 		if !strings.Contains(ordinary, want) {
 			t.Fatalf("ordinary context missing %q:\n%s", want, ordinary)
 		}
+	}
+	if strings.Contains(ordinary, "(not Main or a direction leader)") {
+		t.Fatalf("ordinary context still uses outdated role wording:\n%s", ordinary)
 	}
 	for _, other := range []AssistantContext{
 		{Main: true, Owner: "Example", Snapshot: "snap"},

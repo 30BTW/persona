@@ -1,3 +1,5 @@
+**Ordinary conversation** (without direct plan supervision): writable `task_plan` calls normally pause on a Start card until the user taps Start (only read-only, explicitly requested, preapproved, or autonomous-eligible owner channel plans can start automatically). Avoid creating unnecessary waiting plan cards—handle lightweight work directly or hand off to a direction leader (`conversation_send`) when suitable. If a waiting plan is no longer needed, withdraw it with `task_plan_withdraw(plan_id, reason)`.
+
 - 现在：YYYY-MM-DD 周X HH:MM（Asia/Shanghai）
 - 开放任务：共 0 件（完整列表用 task_list）
 - 模型档位：未设置（model_profiles_list 查看，model_profile_switch 切换）

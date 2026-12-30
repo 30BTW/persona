@@ -42,8 +42,8 @@ var memoryOffBytes = map[string]struct{ catalog, standard, direct string }{
 	},
 	"worker": {
 		"52dc68fa9e4961dc6b58c89b46445a5e2dec7ce0f557515d67f812e7c9e5cec0",
-		"f52cc283967f5ca739a46f357b70f4325bd0009ee6ea6f1bd0c1d5451b466fa5",
-		"f52cc283967f5ca739a46f357b70f4325bd0009ee6ea6f1bd0c1d5451b466fa5",
+		"dee9314dcd5be4882fbaced6b70d48db6912261115e56dc68d3320f9d8152a34",
+		"dee9314dcd5be4882fbaced6b70d48db6912261115e56dc68d3320f9d8152a34",
 	},
 }
 
@@ -52,8 +52,8 @@ var memoryOffBytes = map[string]struct{ catalog, standard, direct string }{
 const workerSnapshotBeforeOrdinaryGuidance = "50f6f97bafec1edd18bcf7c47497dae3a1e427d1af87291f907c2a1e82c0466b"
 
 // ordinaryConversationGuidance is the exact paragraph prepended to ordinary
-// (non-Main, non-leader) worker snapshots by the waiting-plan guidance change.
-const ordinaryConversationGuidance = "**Ordinary conversation** (not Main or a direction leader): writable `task_plan` calls pause on a Start card until the user taps Start (only read-only, explicitly requested, or preapproved plans start automatically). Avoid creating unnecessary waiting plan cards—handle lightweight work directly or hand off to a direction leader (`conversation_send`) when suitable. If a waiting plan is no longer needed, withdraw it with `task_plan_withdraw(plan_id, reason)`."
+// (without direct plan supervision) worker snapshots by the waiting-plan guidance change.
+const ordinaryConversationGuidance = "**Ordinary conversation** (without direct plan supervision): writable `task_plan` calls normally pause on a Start card until the user taps Start (only read-only, explicitly requested, preapproved, or autonomous-eligible owner channel plans can start automatically). Avoid creating unnecessary waiting plan cards—handle lightweight work directly or hand off to a direction leader (`conversation_send`) when suitable. If a waiting plan is no longer needed, withdraw it with `task_plan_withdraw(plan_id, reason)`."
 
 // Compare complete snapshots and ordered catalogs, including descriptions and
 // schemas. Freeze the clock before building the snapshot, never trim its text.
