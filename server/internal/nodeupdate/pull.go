@@ -211,19 +211,27 @@ func (r *pullIdleReadCloser) Close() error {
 }
 
 type pullRoundTripper struct {
-	idle   time.Duration
-	direct *http.Transport
-	dialer *net.Dialer
-	mu     sync.Mutex
-	proxy  map[string]*http.Transport
+	idle          time.Duration
+	direct        *http.Transport
+	dialer        *net.Dialer
+	headerTimeout time.Duration
+	forceRoute    pullRoute
+	mu            sync.Mutex
+	proxy         map[string]*http.Transport
 }
 
 func (rt *pullRoundTripper) transportFor(req *http.Request) (http.RoundTripper, error) {
+	if rt.forceRoute == pullRouteDirect {
+		return rt.direct, nil
+	}
 	proxyURL, err := pullProxyFromEnv(req)
 	if err != nil {
 		return nil, err
 	}
 	if proxyURL == nil {
+		if rt.forceRoute == pullRouteProxy {
+			return nil, errors.New("proxy route requested but no proxy configured")
+		}
 		return rt.direct, nil
 	}
 	key := proxyURL.String()
@@ -240,7 +248,7 @@ func (rt *pullRoundTripper) transportFor(req *http.Request) (http.RoundTripper, 
 		DialContext:           rt.dialer.DialContext,
 		ForceAttemptHTTP2:     true,
 		TLSHandshakeTimeout:   30 * time.Second,
-		ResponseHeaderTimeout: 0,
+		ResponseHeaderTimeout: rt.headerTimeout,
 		IdleConnTimeout:       90 * time.Second,
 	}
 	rt.proxy[key] = tr
@@ -409,25 +417,12 @@ func (m *Manager) Pull(ctx context.Context, p proto.NodeUpdatePullParams) (proto
 	_ = archiveFile.Close()
 	defer os.Remove(archivePath)
 
-	client := pullHTTPClient(pullIdleTimeout)
-	var lastErr error
-	for _, u := range urls {
-		if err := pullCtx.Err(); err != nil {
-			return proto.NodeUpdatePullResult{}, err
+	cfg := pullLoadConfig()
+	if err := downloadPullArchiveAccelerated(pullCtx, urls, archivePath, p.Size, archiveSHA, cfg, m.logf); err != nil {
+		if ctxErr := pullCtx.Err(); ctxErr != nil {
+			return proto.NodeUpdatePullResult{}, ctxErr
 		}
-		err = downloadPullArchive(pullCtx, client, u, archivePath, p.Size, archiveSHA)
-		if err == nil {
-			lastErr = nil
-			break
-		}
-		lastErr = err
-		m.logSign("node update pull: %s failed: %v", u.String(), err)
-	}
-	if lastErr != nil {
-		if err := pullCtx.Err(); err != nil {
-			return proto.NodeUpdatePullResult{}, err
-		}
-		return proto.NodeUpdatePullResult{}, lastErr
+		return proto.NodeUpdatePullResult{}, err
 	}
 
 	stagedPath, unpackedSize, err := decompressPullArchive(archivePath, exeDir, binSHA)

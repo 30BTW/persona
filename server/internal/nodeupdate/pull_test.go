@@ -45,17 +45,41 @@ func withPullTestSeams(t *testing.T, srv *httptest.Server) {
 	t.Helper()
 	prevValidate := pullURLValidator
 	prevClient := pullHTTPClient
+	prevRouteClient := pullHTTPClientForRoute
+	prevLoad := pullLoadConfig
+	prevProxy := pullProxyFromEnv
 	pullURLValidator = func(raw string) (*url.URL, error) {
 		return url.Parse(strings.TrimSpace(raw))
 	}
-	pullHTTPClient = func(idle time.Duration) *http.Client {
+	makeClient := func(idle time.Duration) *http.Client {
 		cp := *srv.Client()
 		cp.CheckRedirect = checkPullRedirect
 		return &cp
 	}
+	pullHTTPClient = makeClient
+	pullHTTPClientForRoute = func(_ pullRoute, idle time.Duration) *http.Client {
+		return makeClient(idle)
+	}
+	pullProxyFromEnv = func(*http.Request) (*url.URL, error) { return nil, nil }
+	pullLoadConfig = func() pullAccelConfig {
+		return pullAccelConfig{
+			concurrency:    defaultPullConcurrency,
+			proxyMode:      pullRouteAuto,
+			minBytesPerSec: 0,
+			rangeThreshold: defaultPullRangeThreshold,
+			segmentSize:    defaultPullSegmentSize,
+			slowGrace:      defaultPullSlowGrace,
+			slowWindow:     defaultPullSlowWindow,
+			headerTimeout:  defaultPullHeaderTimeout,
+			failoverBudget: defaultPullFailoverBudget,
+		}
+	}
 	t.Cleanup(func() {
 		pullURLValidator = prevValidate
 		pullHTTPClient = prevClient
+		pullHTTPClientForRoute = prevRouteClient
+		pullLoadConfig = prevLoad
+		pullProxyFromEnv = prevProxy
 	})
 }
 
