@@ -839,7 +839,7 @@ func hasInventedURL(candidate, allowedContext string) bool {
 				allowed[norm] = struct{}{}
 			}
 		}
-		for _, dest := range extractCandidateLinkDestinations(text) {
+		for _, dest := range extractSourceLinkDestinations(text) {
 			if norm, ok := extractGroundedHTTPDest(dest); ok {
 				allowed[norm] = struct{}{}
 			}
@@ -940,6 +940,8 @@ func isDisallowedLinkDestination(rawDest string, allowed map[string]struct{}) bo
 	dest := strings.TrimSpace(rawDest)
 	if len(dest) >= 2 && dest[0] == '<' && dest[len(dest)-1] == '>' {
 		dest = strings.TrimSpace(dest[1 : len(dest)-1])
+	} else if strings.HasPrefix(dest, "<") {
+		dest = strings.TrimSpace(strings.TrimLeft(dest, "<"))
 	}
 	unescaped := strings.TrimSpace(html.UnescapeString(dest))
 	if unescaped == "" {
@@ -1151,17 +1153,25 @@ func isMIMETokenChar(c byte) bool {
 		c == '!' || c == '#' || c == '$' || c == '&' || c == '^' || c == '_' || c == '.' || c == '+' || c == '-'
 }
 
+func extractSourceLinkDestinations(text string) []string {
+	return extractLinkDestinations(text, false)
+}
+
 func extractCandidateLinkDestinations(text string) []string {
+	return extractLinkDestinations(text, true)
+}
+
+func extractLinkDestinations(text string, includeUnclosedInline bool) []string {
 	norm := normalizeLF(text)
 	var out []string
-	out = append(out, extractMarkdownInlineLinkDests(norm)...)
+	out = append(out, extractMarkdownInlineLinkDests(norm, includeUnclosedInline)...)
 	out = append(out, extractMarkdownRefLinkDests(norm)...)
 	out = append(out, extractHTMLAttrLinkDests(norm)...)
 	out = append(out, extractAngleAutolinkDests(norm)...)
 	return out
 }
 
-func extractMarkdownInlineLinkDests(norm string) []string {
+func extractMarkdownInlineLinkDests(norm string, includeUnclosed bool) []string {
 	if !strings.Contains(norm, "](") {
 		return nil
 	}
@@ -1201,6 +1211,99 @@ func extractMarkdownInlineLinkDests(norm string) []string {
 		}
 		if closeParen > openParen {
 			if dest := parseMarkdownLinkDest(norm[openParen+1 : closeParen]); dest != "" {
+				if includeUnclosed && dest[0] == '<' && dest[len(dest)-1] != '>' {
+					dest = strings.TrimSpace(strings.TrimLeft(dest, "<"))
+				}
+				if dest != "" {
+					out = append(out, dest)
+				}
+			}
+			continue
+		}
+		if !includeUnclosed {
+			continue
+		}
+		// Candidate-only fallback for inline links whose parentheses are not
+		// balanced (e.g. [Go](https://host/Go_(lang) or [x](<//host/a (b>)).
+		// Both branches keep scan intervals pairwise disjoint so the full pass
+		// stays strictly O(N).
+		start := openParen + 1
+		for start < n && (norm[start] == ' ' || norm[start] == '\t') {
+			start++
+		}
+		end := start
+		closedAngle := false
+		if start < n && norm[start] == '<' {
+			// Angle-bracketed destinations may contain spaces, '(' / ')', and
+			// "](". Advance past any consecutive leading '<' and scan to the
+			// closing '>' while stopping on newlines or any unescaped '<'.
+			// Because the first '<' of every run entering this branch is
+			// preceded by '(', ' ', or '\t' (never '\\'), any earlier scan
+			// stops at that unescaped '<', keeping scan intervals pairwise
+			// disjoint and total work strictly O(N).
+			for start+1 < n && norm[start+1] == '<' {
+				start++
+			}
+			end = start + 1
+			escaped := false
+			for end < n {
+				c := norm[end]
+				if c == '\n' || c == '\r' {
+					break
+				}
+				if escaped {
+					escaped = false
+					end++
+					continue
+				}
+				if c == '\\' {
+					escaped = true
+					end++
+					continue
+				}
+				if c == '<' {
+					break
+				}
+				if c == '>' {
+					end++
+					closedAngle = true
+					break
+				}
+				end++
+			}
+			if closedAngle {
+				if dest := parseMarkdownLinkDest(norm[start:end]); dest != "" {
+					out = append(out, dest)
+				}
+				continue
+			}
+			// Unclosed '<...' (stopped at nested '<', newline, or EOF): strip
+			// the orphan leading '<' so it cannot mask "//", an ungrounded
+			// http(s) URL, or a dangerous scheme.
+			dest := strings.TrimSpace(norm[start+1 : end])
+			if strings.HasSuffix(dest, ")") {
+				dest = strings.TrimSuffix(dest, ")")
+			}
+			if dest != "" {
+				out = append(out, dest)
+			}
+			continue
+		}
+		for end < n {
+			c := norm[end]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				break
+			}
+			if c == ']' && end+1 < n && norm[end+1] == '(' {
+				break
+			}
+			end++
+		}
+		if dest := parseMarkdownLinkDest(norm[start:end]); dest != "" {
+			if strings.HasSuffix(dest, ")") {
+				dest = strings.TrimSuffix(dest, ")")
+			}
+			if dest != "" {
 				out = append(out, dest)
 			}
 		}
@@ -1429,22 +1532,30 @@ func extractAngleAutolinkDests(norm string) []string {
 	return out
 }
 
+// trimTrailingURLPunctuation removes trailing sentence punctuation while
+// keeping a closing parenthesis that is paired with an earlier opening one.
 func trimTrailingURLPunctuation(u string) string {
-	for len(u) > 0 {
-		switch u[len(u)-1] {
-		case '.', ',', ';', ':', '!', '?':
-			u = u[:len(u)-1]
+	lastKeep := -1
+	depth := 0
+	for i := 0; i < len(u); i++ {
+		switch u[i] {
+		case '(':
+			depth++
+			lastKeep = i
 		case ')':
-			if strings.Count(u, ")") > strings.Count(u, "(") {
-				u = u[:len(u)-1]
-				continue
+			if depth > 0 {
+				depth--
+				lastKeep = i
 			}
-			return u
+		case '.', ',', ';', ':', '!', '?':
 		default:
-			return u
+			lastKeep = i
 		}
 	}
-	return u
+	if lastKeep < 0 {
+		return ""
+	}
+	return u[:lastKeep+1]
 }
 
 func normalizeGroundedURL(u string) string {
