@@ -74,18 +74,16 @@ func buildStoredInboxEntry(summary messageSummary, detail *messageDetail, redact
 		ruleTier = string(pluginkit.TierFYI)
 	}
 
-	var rawBody string
+	var safeBody string
 	if detail != nil {
 		if strings.TrimSpace(detail.ExtractedText) != "" {
-			rawBody = detail.ExtractedText
+			safeBody = sanitizeBodyForDisplay(detail.ExtractedText, "", 2000, summary.VerificationCode, summary.VerificationLink, redactSensitive)
 		} else {
-			rawBody = sanitizeBody(detail.BodyText, detail.BodyHtml, 2400)
+			safeBody = sanitizeBodyForDisplay(detail.BodyText, detail.BodyHtml, 2000, summary.VerificationCode, summary.VerificationLink, redactSensitive)
 		}
 	} else {
-		rawBody = summary.Preview
+		safeBody = sanitizeBodyForDisplay(summary.Preview, "", 2000, summary.VerificationCode, summary.VerificationLink, redactSensitive)
 	}
-	safeBody := sanitizeBody(rawBody, "", 2000)
-	safeBody = redactSensitiveText(safeBody, summary.VerificationCode, summary.VerificationLink, redactSensitive)
 
 	var preview string
 	if hasVerif && redactSensitive {

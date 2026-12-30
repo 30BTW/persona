@@ -820,11 +820,10 @@ func (a *app) toolReadMessage(ctx context.Context, snap appSnapshot, raw json.Ra
 
 	var body string
 	if !in.IncludeFullBody && strings.TrimSpace(detail.ExtractedText) != "" {
-		body = sanitizeBody(detail.ExtractedText, "", 20000)
+		body = sanitizeBodyForDisplay(detail.ExtractedText, "", 20000, detail.VerificationCode, detail.VerificationLink, maskSensitive)
 	} else {
-		body = sanitizeBody(detail.BodyText, detail.BodyHtml, 20000)
+		body = sanitizeBodyForDisplay(detail.BodyText, detail.BodyHtml, 20000, detail.VerificationCode, detail.VerificationLink, maskSensitive)
 	}
-	body = redactSensitiveText(body, detail.VerificationCode, detail.VerificationLink, maskSensitive)
 	if body != "" {
 		b.WriteString("\nBody (untrusted):\n")
 		b.WriteString(body)

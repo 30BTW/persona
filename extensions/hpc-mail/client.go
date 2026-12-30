@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -163,6 +164,9 @@ func (c *hpcClient) getJSON(ctx context.Context, path string, query url.Values, 
 	defer res.Body.Close()
 
 	if res.StatusCode == http.StatusNotModified {
+		if ifNoneMatch == "" {
+			return "", false, errors.New("HPC Mail returned unexpected HTTP 304 Not Modified without If-None-Match")
+		}
 		return res.Header.Get("ETag"), true, nil
 	}
 	if res.StatusCode == http.StatusNoContent {
@@ -185,8 +189,12 @@ func (c *hpcClient) getJSON(ctx context.Context, path string, query url.Values, 
 	if len(body) > maxJSONBytes {
 		return "", false, errors.New("HPC Mail JSON response exceeded 4 MiB limit")
 	}
-	if len(bytes.TrimSpace(body)) == 0 {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
 		return "", false, errEmptyResponse
+	}
+	if bytes.Equal(trimmed, nullLiteral) {
+		return "", false, errNullData
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return "", false, &redactedError{msg: redactSecrets("invalid HPC Mail JSON response: "+err.Error(), c.apiKey), err: err}
@@ -519,7 +527,7 @@ func (c *hpcClient) downloadAttachmentGuarded(ctx context.Context, messageID, at
 		return 0, "", "", fmt.Errorf("%w (%d > %d)", errTooLarge, res.ContentLength, maxBytes)
 	}
 
-	tmp, err := os.CreateTemp(filepathDir(destPath), ".hpc-att-*")
+	tmp, err := os.CreateTemp(filepath.Dir(destPath), ".hpc-att-*")
 	if err != nil {
 		return 0, "", "", err
 	}
@@ -579,14 +587,6 @@ func closeResponseBody(res *http.Response) {
 	if res != nil && res.Body != nil {
 		_ = res.Body.Close()
 	}
-}
-
-func filepathDir(p string) string {
-	idx := strings.LastIndexAny(p, "/\\")
-	if idx <= 0 {
-		return "."
-	}
-	return p[:idx]
 }
 
 func int64String(v int64) string {

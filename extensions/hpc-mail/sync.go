@@ -18,8 +18,8 @@ const (
 )
 
 func (a *app) syncAccountMeta(ctx context.Context) error {
-	epoch, metaSeq := a.beginMetaRefresh()
-	snap := a.snapshot()
+	snap, metaSeq := a.beginMetaRefreshSnapshot()
+	epoch := snap.authEpoch
 	if !snap.client.configured() {
 		return errNotConfigured
 	}
@@ -891,10 +891,16 @@ func (a *app) watchLoop(ctx context.Context) {
 				}
 				wait := retryDelay(err, syncBackoff)
 				syncBackoff = min(syncBackoff*2, maxCap)
-				log.Printf("hpc-mail: sync failed (%s); retrying in %s", redactSecrets(err.Error(), snap.client.apiKey), wait)
+				log.Printf("hpc-mail: sync failed (%s); retrying in %s", redactSecrets(err.Error(), snap.client.apiKey, a.currentAPIKey()), wait)
 				if !sleep(ctx, wait) {
 					return
 				}
+				continue
+			}
+			// Re-snapshot after syncOnceDetailed so pendingCapacity and hub checks
+			// reflect the updated scopeFP/policy rather than the pre-sync state.
+			snap = a.snapshot()
+			if !snap.client.configured() {
 				continue
 			}
 			syncBackoff = base

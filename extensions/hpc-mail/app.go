@@ -454,6 +454,11 @@ func (a *app) currentAuthEpoch() uint64 {
 }
 
 func (a *app) beginMetaRefresh() (epoch uint64, metaSeq uint64) {
+	snap, seq := a.beginMetaRefreshSnapshot()
+	return snap.authEpoch, seq
+}
+
+func (a *app) beginMetaRefreshSnapshot() (snap appSnapshot, metaSeq uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.authCtx == nil {
@@ -464,7 +469,7 @@ func (a *app) beginMetaRefresh() (epoch uint64, metaSeq uint64) {
 		a.authEpochAtomic.Store(1)
 	}
 	a.metaSeqCounter++
-	return a.authEpoch, a.metaSeqCounter
+	return a.snapshotLocked(), a.metaSeqCounter
 }
 
 func mailboxesRemoved(prev, next []mailbox) bool {

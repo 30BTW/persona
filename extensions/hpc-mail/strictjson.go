@@ -53,12 +53,86 @@ func foldJSONKey(key string) string {
 	return b.String()
 }
 
+func parseHex4(b []byte) (uint16, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	var v uint16
+	for i := 0; i < 4; i++ {
+		c := b[i]
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= uint16(c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			v |= uint16(c - 'A' + 10)
+		default:
+			return 0, false
+		}
+	}
+	return v, true
+}
+
+// rejectLoneSurrogates scans JSON string literals and rejects unpaired UTF-16
+// surrogate escapes (\uD800..\uDFFF) that encoding/json would otherwise replace
+// silently with U+FFFD.
+func rejectLoneSurrogates(raw []byte) error {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		if !inString {
+			if raw[i] == '"' {
+				inString = true
+			}
+			continue
+		}
+		if raw[i] == '"' {
+			inString = false
+			continue
+		}
+		if raw[i] != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return errStrictJSON
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		u1, ok := parseHex4(raw[i+2:])
+		if !ok {
+			return errStrictJSON
+		}
+		i += 5
+		if u1 >= 0xDC00 && u1 <= 0xDFFF {
+			return errStrictJSON
+		}
+		if u1 >= 0xD800 && u1 <= 0xDBFF {
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return errStrictJSON
+			}
+			u2, ok := parseHex4(raw[i+3:])
+			if !ok || u2 < 0xDC00 || u2 > 0xDFFF {
+				return errStrictJSON
+			}
+			i += 6
+		}
+	}
+	return nil
+}
+
 // checkStrictObject validates one bounded JSON value that must be a single
-// object: valid UTF-8, depth limit, no trailing token and no duplicate keys,
-// including keys that collide across Unicode fold orbits.
+// object: valid UTF-8, no unpaired UTF-16 surrogates, depth limit, no trailing
+// token and no duplicate keys, including keys that collide across Unicode fold
+// orbits.
 func checkStrictObject(raw []byte, maxBytes int) error {
 	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) || !utf8.Valid(raw) {
 		return errStrictJSON
+	}
+	if err := rejectLoneSurrogates(raw); err != nil {
+		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var frames []jsonFrame

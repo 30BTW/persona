@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -617,11 +618,7 @@ func (s *stateStore) commitSyncProgress(scopeFP string, c syncCommit) (added int
 
 	// Atomically retire only (address, messageID) entries belonging to currently permitted addresses.
 	if len(next.AddrRecovery) > 0 {
-		type addrMsgKey struct {
-			addr string
-			id   int64
-		}
-		presentByAddr := make(map[addrMsgKey]struct{}, len(next.PendingDelivery)+len(next.ParkedPending)+len(next.InboxItems))
+		presentIDsByAddr := make(map[string][]int64)
 		addPresent := func(list []storedInboxEntry) {
 			for _, item := range list {
 				if item.MessageID <= 0 {
@@ -634,7 +631,7 @@ func (s *stateStore) commitSyncProgress(scopeFP string, c syncCommit) (added int
 				if c.ActiveAllows != nil && !c.ActiveAllows(normAddr) {
 					continue
 				}
-				presentByAddr[addrMsgKey{addr: normAddr, id: item.MessageID}] = struct{}{}
+				presentIDsByAddr[normAddr] = append(presentIDsByAddr[normAddr], item.MessageID)
 			}
 		}
 		addPresent(next.PendingDelivery)
@@ -650,10 +647,7 @@ func (s *stateStore) commitSyncProgress(scopeFP string, c syncCommit) (added int
 			if c.ActiveAllows != nil && !c.ActiveAllows(normK) {
 				continue
 			}
-			rec.PendingRanges = removeIDsWithLookup(rec.PendingRanges, func(id int64) bool {
-				_, ok := presentByAddr[addrMsgKey{addr: normK, id: id}]
-				return ok
-			})
+			rec.PendingRanges = removeIDsFromRanges(rec.PendingRanges, presentIDsByAddr[normK])
 			if rec.Active && !rec.SweepPending && len(rec.PendingRanges) == 0 {
 				delete(next.AddrRecovery, k)
 			}
@@ -1189,11 +1183,14 @@ func addIDRange(ranges []idRange, id int64) []idRange {
 	out := make([]idRange, 0, len(ranges)+1)
 	cur := idRange{Start: id, End: id}
 	for _, r := range ranges {
-		if r.End+1 < cur.Start {
+		if r.Start <= 0 || r.End < r.Start {
+			continue
+		}
+		if r.End < cur.Start-1 {
 			out = append(out, r)
 			continue
 		}
-		if cur.End+1 < r.Start {
+		if cur.End < r.Start-1 {
 			if !inserted {
 				out = append(out, cur)
 				inserted = true
@@ -1214,22 +1211,38 @@ func addIDRange(ranges []idRange, id int64) []idRange {
 	return out
 }
 
-func removeIDsWithLookup(ranges []idRange, shouldRemove func(int64) bool) []idRange {
-	if len(ranges) == 0 || shouldRemove == nil {
+// removeIDsFromRanges subtracts a finite set of IDs from ranges in
+// O(|ranges| log |removeIDs| + |removeIDs|) without iterating over range spans
+// or overflowing int64 at math.MaxInt64.
+func removeIDsFromRanges(ranges []idRange, removeIDs []int64) []idRange {
+	if len(ranges) == 0 || len(removeIDs) == 0 {
 		return ranges
 	}
+	sorted := slices.Clone(removeIDs)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+
 	var out []idRange
 	for _, r := range ranges {
-		curStart := r.Start
-		for id := r.Start; id <= r.End; id++ {
-			if shouldRemove(id) {
-				if curStart < id {
-					out = append(out, idRange{Start: curStart, End: id - 1})
-				}
-				curStart = id + 1
-			}
+		if r.Start <= 0 || r.End < r.Start {
+			continue
 		}
-		if curStart <= r.End {
+		idx, _ := slices.BinarySearch(sorted, r.Start)
+		curStart := r.Start
+		exhausted := false
+		for idx < len(sorted) && sorted[idx] <= r.End {
+			id := sorted[idx]
+			idx++
+			if curStart < id {
+				out = append(out, idRange{Start: curStart, End: id - 1})
+			}
+			if id == r.End {
+				exhausted = true
+				break
+			}
+			curStart = id + 1
+		}
+		if !exhausted && curStart <= r.End {
 			out = append(out, idRange{Start: curStart, End: r.End})
 		}
 	}
@@ -1239,9 +1252,14 @@ func removeIDsWithLookup(ranges []idRange, shouldRemove func(int64) bool) []idRa
 func countIDRanges(ranges []idRange) int {
 	total := 0
 	for _, r := range ranges {
-		if r.End >= r.Start {
-			total += int(r.End - r.Start + 1)
+		if r.Start <= 0 || r.End < r.Start {
+			continue
 		}
+		span := uint64(r.End - r.Start)
+		if span >= uint64(math.MaxInt-total) {
+			return math.MaxInt
+		}
+		total += int(span) + 1
 	}
 	return total
 }

@@ -159,7 +159,7 @@ func skipSpaceTab(text string, k int) int {
 // following spaces or tabs, returning the credential start. It is only applied
 // to Authorization-style headers so an unrelated value word is never skipped.
 func authSchemePrefix(text string, k int) int {
-	for _, scheme := range []string{"bearer", "basic"} {
+	for _, scheme := range []string{"bearer", "basic", "token", "apikey", "api-key", "oauth", "digest", "ntlm", "negotiate"} {
 		if asciiEqualFoldAt(text, k, scheme) {
 			p := skipSpaceTab(text, k+len(scheme))
 			if p > k+len(scheme) {
@@ -280,19 +280,28 @@ func redactVerificationLink(raw string) (host string, redacted string) {
 }
 
 func redactSensitiveText(text, code, link string, maskSensitive bool) string {
-	out := redactSecrets(text)
+	if text == "" {
+		return ""
+	}
+	out := text
+	if maskSensitive {
+		// Replace explicit verification link before generic secret scrubbing so
+		// userinfo/query rewrites inside redactSecrets cannot prevent matching
+		// path-based verification links.
+		if l := strings.TrimSpace(link); l != "" {
+			_, red := redactVerificationLink(l)
+			out = strings.ReplaceAll(out, l, red)
+			if unescaped := html.UnescapeString(l); unescaped != l {
+				out = strings.ReplaceAll(out, unescaped, red)
+			}
+		}
+	}
+	out = redactSecrets(out)
 	if !maskSensitive || out == "" {
 		return out
 	}
 	if c := strings.TrimSpace(code); c != "" {
 		out = strings.ReplaceAll(out, c, "[REDACTED_CODE]")
-	}
-	if l := strings.TrimSpace(link); l != "" {
-		_, red := redactVerificationLink(l)
-		out = strings.ReplaceAll(out, l, red)
-		if unescaped := html.UnescapeString(l); unescaped != l {
-			out = strings.ReplaceAll(out, unescaped, red)
-		}
 	}
 	out = verificationContextCodePattern.ReplaceAllString(out, "${1}[REDACTED_CODE]")
 	out = cjkVerificationCodePattern.ReplaceAllString(out, "${1}[REDACTED_CODE]")
@@ -337,12 +346,18 @@ func hasSensitiveURLToken(raw string) bool {
 
 // sanitizeBody prefers text and falls back to stripped HTML so scripts/styles cannot smuggle active markup.
 func sanitizeBody(text, htmlBody string, maxRunes int) string {
+	return sanitizeBodyForDisplay(text, htmlBody, maxRunes, "", "", false)
+}
+
+// sanitizeBodyForDisplay redacts credentials and sensitive verification material
+// before clipping so truncation cannot split a secret across the boundary.
+func sanitizeBodyForDisplay(text, htmlBody string, maxRunes int, code, link string, maskSensitive bool) string {
 	source := strings.TrimSpace(text)
 	if source == "" && strings.TrimSpace(htmlBody) != "" {
 		source = stripHTML(htmlBody)
 	}
 	source = stripControlKeepNewlines(source)
-	source = redactSecrets(source)
+	source = redactSensitiveText(source, code, link, maskSensitive)
 	return clipText(strings.TrimSpace(source), maxRunes)
 }
 
@@ -440,7 +455,7 @@ func sanitizeAttachmentFilename(raw string, attachmentID int64) (string, error) 
 	}
 	var b strings.Builder
 	for _, r := range trimmed {
-		if unicode.IsControl(r) || r == ':' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ':' {
 			b.WriteByte('_')
 			continue
 		}
@@ -478,15 +493,15 @@ func safeAttachmentPath(rootDir, scopeKey string, messageID, attachmentID int64,
 		return "", "", err
 	}
 	baseRoot := filepath.Join(rootDir, "attachments")
-	if err := os.MkdirAll(baseRoot, 0o700); err != nil {
-		return "", "", err
-	}
 	scopeDir := filepath.Join(baseRoot, safeSegment(scopeKey))
 	msgDir := filepath.Join(scopeDir, safeSegment(int64String(messageID)))
-	if err := ensureNoSymlinkChain(baseRoot, scopeDir, msgDir); err != nil {
+	if err := ensureNoSymlinkChain(rootDir, baseRoot, scopeDir, msgDir); err != nil {
 		return "", "", err
 	}
 	if err := os.MkdirAll(msgDir, 0o700); err != nil {
+		return "", "", err
+	}
+	if err := ensureNoSymlinkChain(rootDir, baseRoot, scopeDir, msgDir); err != nil {
 		return "", "", err
 	}
 	dest := filepath.Join(msgDir, fmtAttachmentFile(attachmentID, safeName))

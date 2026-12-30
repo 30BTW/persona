@@ -119,7 +119,7 @@ func validateBaseURL(raw string, allowLoopbackHTTP bool) (string, error) {
 	if raw == "" {
 		return "", errors.New("base_url is required")
 	}
-	if strings.ContainsAny(raw, " \t\r\n") {
+	if strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
 		return "", errors.New("base_url must not contain whitespace")
 	}
 	if strings.IndexFunc(raw, func(r rune) bool {
@@ -134,7 +134,7 @@ func validateBaseURL(raw string, allowLoopbackHTTP bool) (string, error) {
 	if u.User != nil {
 		return "", errors.New("base_url must not include embedded credentials")
 	}
-	if u.RawQuery != "" || u.Fragment != "" {
+	if u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(raw, "?#") {
 		return "", errors.New("base_url must not include query parameters or fragments")
 	}
 	host := strings.ToLower(u.Hostname())
