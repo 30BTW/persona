@@ -93,10 +93,11 @@ func (s *Component) supervisionInstructionsWithRole(ctx context.Context, machine
 		if known && !c.Assistant {
 			return "", assistantwire.SupervisionRoleNone, nil
 		}
-		eligible, err := s.host.SideEligible(ctx, machine, id)
+		openTask, activeNotes, err := s.host.SideFacts(ctx, machine, id)
 		if err != nil {
 			return "", assistantwire.SupervisionRoleNone, err
 		}
+		eligible := openTask || activeNotes
 		if !eligible {
 			// A role already recorded keeps the fixed safety instruction stable after the last task closes or moves.
 			if _, ok := s.host.WorkingSupervisionRole(ctx, machine, id); !ok {

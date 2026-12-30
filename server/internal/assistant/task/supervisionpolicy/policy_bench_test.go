@@ -40,8 +40,8 @@ func (rapidPolicyBenchHost) SupervisionRoleOf(context.Context, string) supervisi
 	return supervisionrole.RoleSide()
 }
 
-func (rapidPolicyBenchHost) SideEligible(context.Context, string, string) (bool, error) {
-	return true, nil
+func (rapidPolicyBenchHost) SideFacts(context.Context, string, string) (bool, bool, error) {
+	return true, false, nil
 }
 
 func (rapidPolicyBenchHost) SameMachine(a, b string) bool { return a == b }

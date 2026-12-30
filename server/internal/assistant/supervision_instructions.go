@@ -78,15 +78,15 @@ func (h *supervisionPolicyHost) SupervisionRoleOf(ctx context.Context, id string
 	return h.s.supervisionRoleOf(ctx, id)
 }
 
-func (h *supervisionPolicyHost) SideEligible(ctx context.Context, _ string, id string) (bool, error) {
+func (h *supervisionPolicyHost) SideFacts(ctx context.Context, _ string, id string) (bool, bool, error) {
 	s := h.s
 	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if s.todos.hasOpenSupervised(id) {
-		return true, nil
+		return true, false, nil
 	}
-	return s.hasActiveConversationNotes(ctx, id), nil
+	return false, s.hasActiveConversationNotes(ctx, id), nil
 }
 
 func (h *supervisionPolicyHost) SameMachine(a, b string) bool { return h.s.sameMachine(a, b) }

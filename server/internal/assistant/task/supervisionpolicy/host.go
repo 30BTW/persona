@@ -55,10 +55,11 @@ type Host interface {
 	Settings(ctx context.Context) Settings
 	// SupervisionRoleOf is conversation id's role in the supervisor registry.
 	SupervisionRoleOf(ctx context.Context, id string) supervisionrole.Role
-	// SideEligible reports whether a non-main/background/leader Assistant conversation has an open task or active
-	// direction notes. A role already registered (WorkingSupervisionRole) is OR-ed by the decision, keeping the fixed
-	// side safety instruction stable across task close/transfer (#41245); per-call authorization stays live.
-	SideEligible(ctx context.Context, machine, id string) (bool, error)
+	// SideFacts reports the two facts the side-candidate eligibility combines: openTask says an open to-do is
+	// supervised by id, and activeNotes says the direction record for id has active conversation notes. A role
+	// already registered (WorkingSupervisionRole) is OR-ed by the decision, keeping the fixed side safety
+	// instruction stable across task close/transfer (#41245); per-call authorization stays live.
+	SideFacts(ctx context.Context, machine, id string) (openTask, activeNotes bool, err error)
 	// SameMachine says whether a and b name one computer.
 	SameMachine(a, b string) bool
 	// DirectionMachine is the computer hosting conversation id under cfg, a snapshot Settings answered.

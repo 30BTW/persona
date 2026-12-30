@@ -124,12 +124,12 @@ func (f *fake) SupervisionRoleOf(_ context.Context, id string) supervisionrole.R
 	return supervisionrole.RoleSide()
 }
 
-func (f *fake) SideEligible(_ context.Context, machine, id string) (bool, error) {
+func (f *fake) SideFacts(_ context.Context, machine, id string) (bool, bool, error) {
 	f.record("SideEligible %s/%s", machine, id)
 	if f.eligErr != nil {
-		return false, f.eligErr
+		return false, false, f.eligErr
 	}
-	return !f.noSide[machine+"/"+id], nil
+	return !f.noSide[machine+"/"+id], false, nil
 }
 
 func (f *fake) SameMachine(a, b string) bool {
