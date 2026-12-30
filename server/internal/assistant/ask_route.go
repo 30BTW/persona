@@ -263,7 +263,7 @@ func (s *Service) supervisorConversation(ctx context.Context, session string) bo
 func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder []string, todo, home string, ok bool) {
 	sid := ix.SessionID
 	cfg := s.settings(ctx)
-	if cfg.Main == "" || sid == "" || ix.Private {
+	if cfg.Main == "" || sid == "" || ix.Private || !s.autoSupervisionOn(ctx) {
 		return nil, "", "", false
 	}
 	if s.hardOwnerOnlyDirect(ctx, ix) {

@@ -26,3 +26,30 @@ func SupervisionScope(scope string, toOwner *bool) string {
 	}
 	return SupervisionMainOnly
 }
+
+// EffectiveSupervisionScope returns the ordinary-Agent card supervision scope in effect for routing.
+// When automatic supervision messages are off, no supervisor is automatically woken to review ordinary Agents'
+// cards, so routing behaves as SupervisionOff while the stored setting stays unchanged.
+func EffectiveSupervisionScope(scope string, toOwner *bool, autoSupervisionOn bool) string {
+	if !autoSupervisionOn {
+		return SupervisionOff
+	}
+	return SupervisionScope(scope, toOwner)
+}
+
+// ProtectedInternalCardSource reports whether src belongs to an internal approval or device-control card whose
+// independent reviewer is part of its safety boundary and must not be bypassed for ordinary-Agent owner routing.
+func ProtectedInternalCardSource(src string) bool {
+	switch src {
+	case "confirm_outbound", "extension_approval", "tool_permission", "device_control":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsNonOwnerAgentCardSource reports whether src is an ordinary Agent card source that would otherwise route to a
+// supervisor and count as category 0 if pushed to the owner directly.
+func IsNonOwnerAgentCardSource(src string) bool {
+	return src == "agent_permission" || src == "agent_question" || src == "agent_plan"
+}

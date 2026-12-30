@@ -252,7 +252,7 @@ func (s *Service) routeCard(ix proto.Interaction) {
 	// A card of a conversation itself, or of an Agent no party started: outside the scope (Settings.AgentCardSupervision)
 	// it goes to the owner with its ledger source stamped; "off" also skips agents.delegate.
 	ownerKeeps := !ix.Private && s.ownerKeepsAgentCard(context.Background(), ix)
-	if ownerKeeps && s.agentCardsToOwner(context.Background()) {
+	if ownerKeeps && effectiveCardsToOwner(context.Background(), s) {
 		s.stampOwnerAgentCard(ix)
 		s.tell(ix)
 		return
@@ -281,7 +281,7 @@ func (s *Service) routeCard(ix proto.Interaction) {
 // chainCard says whether card ix of a dispatched agent climbs its custody chain rather than going to the owner: not
 // private, not a hub card, not the owner's own, and the owner's switch "Agents' cards to me" is off.
 func (s *Service) chainCard(ctx context.Context, ix proto.Interaction) bool {
-	return !ix.Private && ix.SessionID != "" && hubCardSource(ix) == "" && !s.agentCardsToOwner(ctx) &&
+	return !ix.Private && ix.SessionID != "" && hubCardSource(ix) == "" && !effectiveCardsToOwner(ctx, s) &&
 		s.cardDispatch(ctx, ix) != "" && !s.ownersOwnCard(ctx, ix)
 }
 
@@ -309,7 +309,9 @@ func (s *Service) routeDispatchedCard(ix proto.Interaction) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), askOwnerLookup)
 	defer cancel()
 	dispatch, ownerOnly := s.dispatchForCard(ctx, ix)
-	if ownerOnly || dispatch != "" && s.agentCardsToOwner(ctx) && !cardpolicy.InternalQuestion(ix) { // ask_owner.go: never an ask_user
+	if ownerOnly || dispatch != "" && effectiveCardsToOwner(ctx, s) && !cardpolicy.InternalQuestion(ix) &&
+		!cardpolicy.ProtectedInternalCardSource(s.inputCardSource(ix, false)) &&
+		!s.unattendedAssistantConversation(ctx, ix.MachineID, ix.SessionID) {
 		if !s.ownersOwnCard(ctx, ix) {
 			s.stampOwnerAgentCard(ix)
 		}
@@ -317,7 +319,7 @@ func (s *Service) routeDispatchedCard(ix proto.Interaction) bool {
 		return true
 	}
 	if dispatch == "" {
-		return !s.agentCardsToOwner(ctx) && !s.ownersOwnCard(ctx, ix) && suppressCancelledTaskCard(ctx, s, ix, ix.SessionID)
+		return !effectiveCardsToOwner(ctx, s) && !s.ownersOwnCard(ctx, ix) && suppressCancelledTaskCard(ctx, s, ix, ix.SessionID)
 	}
 	if s.hardOwnerOnlyDirect(ctx, ix) {
 		s.tellDirectOwner(ctx, ix)

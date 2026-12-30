@@ -356,7 +356,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 // that is the user's alone (userApproval) is refused for ask_escalate.
 func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.Interaction, allow *bool, reason string) (string, error) {
 	todo, routed := s.fleet.cards.AnswersFrom(ix.ID, self, s.isMain(ctx, self))
-	if routed && s.agentCardsToOwner(ctx) {
+	if routed && effectiveCardsToOwner(ctx, s) {
 		if dispatch := s.cardDispatch(ctx, ix); dispatch != "" && dispatch != ix.SessionID {
 			routed = false
 		}

@@ -15,9 +15,9 @@ import (
 // The switch for automatic supervision messages (Settings.AutoSupervisionMode, docs/assistant/unified-entry.md).
 //
 // It stops only the messages the assistant sends on its own, the ones that wake the main, a leader or the background
-// supervisor conversation (Tool == superviseTool, and a task leader Agent's supervision message). What it never
-// touches: the task ledger and every task's state, the owner's own questions and acceptance (task_review and the
-// owner's cards), permission cards and the answers to them, and the safety checks.
+// supervisor conversation (Tool == superviseTool, and a task leader Agent's supervision message). While off, ordinary
+// Agents' cards route straight to the owner (releasing held ones) instead of stalling on unwoken supervision queues;
+// stored agent_card_supervision settings, the task ledger, task_review, and internal safety reviews stay intact.
 //
 // It has three modes. all (the default) sends every supervision message. off sends none: nothing is sent, queued or
 // scheduled, and what was gathered or queued is withdrawn once. outcomes sends only the one-shot wake-ups a supervisor

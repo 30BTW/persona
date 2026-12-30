@@ -37,24 +37,24 @@ const (
 // askOwnerLookup bounds ownerKeepsAgentCard's lookups, as the routes it precedes bound theirs.
 var askOwnerLookup = 3 * time.Second
 
-// agentCardSupervisionOf resolves the effective scope from Settings.
+// Stored setting readers (unchanged by auto_supervision_mode) and effective routing-scope helpers.
 func agentCardSupervisionOf(v Settings) string {
 	return cardpolicy.SupervisionScope(v.AgentCardSupervision, v.AgentCardsToOwner)
 }
-
-// agentCardsToOwnerOf projects the scope to the legacy boolean: true only when scope is "off".
 func agentCardsToOwnerOf(v Settings) bool {
 	return agentCardSupervisionOf(v) == agentCardSupervisionOff
 }
-
-// agentCardSupervision reports the active ordinary-Agent card supervision scope.
 func (s *Service) agentCardSupervision(ctx context.Context) string {
 	return agentCardSupervisionOf(s.settings(ctx))
 }
-
-// agentCardsToOwner reports whether all ordinary Agents' cards go straight to the owner (scope == "off").
 func (s *Service) agentCardsToOwner(ctx context.Context) bool {
 	return agentCardsToOwnerOf(s.settings(ctx))
+}
+func effectiveCardSupervisionScope(s *Service, cfg Settings) string {
+	return cardpolicy.EffectiveSupervisionScope(cfg.AgentCardSupervision, cfg.AgentCardsToOwner, s.storeAccessor() == nil || autoSupervisionOf(cfg))
+}
+func effectiveCardsToOwner(ctx context.Context, s *Service) bool {
+	return effectiveCardSupervisionScope(s, s.settings(ctx)) == agentCardSupervisionOff
 }
 
 // cardInSupervisionScope reports whether ix belongs to an open supervised task covered by scope
@@ -98,7 +98,7 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 	ctx, cancel := context.WithTimeout(ctx, askOwnerLookup)
 	defer cancel()
 	cfg := s.settings(ctx)
-	scope := agentCardSupervisionOf(cfg)
+	scope := effectiveCardSupervisionScope(s, cfg)
 	if scope == agentCardSupervisionAll || ix.SessionID == "" || ix.ToolName == "ask_user" {
 		return false
 	}
@@ -107,11 +107,7 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 	default:
 		return false
 	}
-	switch s.inputCardSource(ix, false) {
-	case cardConfirmOutbound, cardExtensionApproval, cardToolPermission, cardDeviceControl:
-		return false
-	}
-	if s.supervisorConversation(ctx, ix.SessionID) {
+	if cardpolicy.ProtectedInternalCardSource(s.inputCardSource(ix, false)) || s.supervisorConversation(ctx, ix.SessionID) {
 		return false
 	}
 	// A dispatched agent's card climbs its custody chain (its to-do's ladder first, card_route.go) in every scope but
@@ -147,29 +143,20 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 	return !res.Session.Assistant
 }
 
-// isNonOwnerAgentCardSource reports whether src is an ordinary Agent card source that would otherwise
-// route to a supervisor and count as category 0 if pushed to the owner.
-func isNonOwnerAgentCardSource(src string) bool {
-	return src == cardAgentPermission || src == cardAgentQuestion || src == cardAgentPlan
-}
-
-// stampOwnerAgentCard records the producer-side cardAgentCardsToOwner source for a non-six-class card
-// kept for the owner by Settings.AgentCardSupervision / Settings.AgentCardsToOwner, leaving genuine
-// six-class and owner-turn sources intact.
+// stampOwnerAgentCard records cardAgentCardsToOwner for a non-six-class ordinary Agent card routed to the owner,
+// leaving genuine six-class and owner-turn sources intact.
 func (s *Service) stampOwnerAgentCard(ix proto.Interaction) {
 	if ix.ID == "" || ix.Private {
 		return
 	}
-	if isNonOwnerAgentCardSource(s.inputCardSource(ix, false)) {
+	if cardpolicy.IsNonOwnerAgentCardSource(s.inputCardSource(ix, false)) {
 		s.cardAsks.Store(ix.ID, cardAgentCardsToOwner)
 	}
 }
 
-// releaseOwnerAgentCards hands the owner any ordinary Agent cards a supervisor still holds that now fall outside
-// Settings.AgentCardSupervision (via ringAsks): narrowing the scope must not leave a card waiting on a conversation
-// for minutes.
+// releaseOwnerAgentCards hands the owner any held ordinary Agent cards outside the effective routing scope.
 func (s *Service) releaseOwnerAgentCards(ctx context.Context) {
-	if s.agentCardSupervision(ctx) == agentCardSupervisionAll {
+	if effectiveCardSupervisionScope(s, s.settings(ctx)) == agentCardSupervisionAll {
 		return
 	}
 	held, todos := s.fleet.cards.HeldFrom()

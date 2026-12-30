@@ -1935,7 +1935,9 @@ func (s *Service) superviseLoop(ctx context.Context) {
 // main conversation's pushes that outlived superviseHoldMax.
 func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	s.logicalHistory().SettleRewinds(ctx)
-	s.syncAutoSupervision(ctx) // a switch left off, also across a restart, empties what automatic supervision holds
+	if !s.syncAutoSupervision(ctx) { // a switch left off, also across a restart, empties what automatic supervision holds
+		s.releaseOwnerAgentCards(ctx)
+	}
 	s.sweepAcceptanceRechecks(ctx)
 	s.watchOutboundCommitments(ctx, now)
 	s.checkInboxReplyApprovals(ctx, now)
