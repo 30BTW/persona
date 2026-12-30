@@ -245,7 +245,7 @@ struct MedicationToolTests {
     }
 
     @available(iOS 26.0, *)
-    @Test func healthKitStatusesAndFormsBecomeTheToolsWords() {
+    @Test func healthKitStatusesAndFormsBecomeTheToolsWords() throws {
         #expect(HealthKitMedicationStore.status(.taken) == .taken)
         #expect(HealthKitMedicationStore.status(.skipped) == .skipped)
         #expect(HealthKitMedicationStore.status(.notInteracted) == .noResponse)
@@ -253,9 +253,38 @@ struct MedicationToolTests {
         for other in [HKMedicationDoseEvent.LogStatus.snoozed, .notLogged] {
             #expect(HealthKitMedicationStore.status(other) == .other)
         }
-        #expect(HealthKitMedicationStore.form(.injection) == "injection")
-        #expect(HealthKitMedicationStore.form(.tablet) == "tablet")
-        #expect(HealthKitMedicationStore.form(.unknown) == nil)
+        for (symbol, expected) in HealthKitMedicationStore.formSymbols {
+            let rawValue = try #require(
+                HealthKitMedicationStore.healthKitStringConstant(symbol),
+                "HealthKit exports \(symbol) on iOS 26+"
+            )
+            #expect(HealthKitMedicationStore.form(HKMedicationGeneralForm(rawValue: rawValue)) == expected)
+        }
+        let unknown = try #require(HealthKitMedicationStore.healthKitStringConstant("HKMedicationGeneralFormUnknown"))
+        #expect(HealthKitMedicationStore.form(HKMedicationGeneralForm(rawValue: unknown)) == nil)
+        #expect(HealthKitMedicationStore.form(HKMedicationGeneralForm(rawValue: "not-a-known-form")) == nil)
+    }
+
+    @available(iOS 26.0, *)
+    @Test func medicationFormTableMapsEveryKnownFormAndSkipsMissingSymbols() {
+        let expectedNames = [
+            "capsule", "cream", "device", "drops", "foam", "gel",
+            "inhaler", "injection", "liquid", "lotion", "ointment",
+            "patch", "powder", "spray", "suppository", "tablet",
+            "topical",
+        ]
+        #expect(HealthKitMedicationStore.formSymbols.map(\.name) == expectedNames)
+        #expect(HealthKitMedicationStore.formSymbols.allSatisfy { $0.symbol.hasPrefix("HKMedicationGeneralForm") })
+
+        let full = HealthKitMedicationStore.formTable { "raw:\($0)" }
+        #expect(full.count == expectedNames.count)
+        for (symbol, name) in HealthKitMedicationStore.formSymbols {
+            #expect(full["raw:\(symbol)"] == name)
+        }
+
+        let partial = HealthKitMedicationStore.formTable { $0 == "HKMedicationGeneralFormTablet" ? "raw-tablet" : nil }
+        #expect(partial == ["raw-tablet": "tablet"])
+        #expect(HealthKitMedicationStore.formTable { _ in nil }.isEmpty)
     }
 
     @Test func aMedicationIsCalledByItsNicknameElseItsNameInHealth() {

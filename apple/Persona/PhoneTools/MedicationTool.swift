@@ -1,5 +1,6 @@
 #if os(iOS)
 import CryptoKit
+import Darwin
 import Foundation
 import HealthKit
 import PersonaWire
@@ -269,15 +270,61 @@ nonisolated struct HealthKitMedicationStore: MedicationStore {
         }
     }
 
-    private static let forms: [(HKMedicationGeneralForm, String)] = [
-        (.capsule, "capsule"), (.cream, "cream"), (.device, "device"), (.drops, "drops"), (.foam, "foam"), (.gel, "gel"),
-        (.inhaler, "inhaler"), (.injection, "injection"), (.liquid, "liquid"), (.lotion, "lotion"), (.ointment, "ointment"),
-        (.patch, "patch"), (.powder, "powder"), (.spray, "spray"), (.suppository, "suppository"), (.tablet, "tablet"),
-        (.topical, "topical"),
+    /// Every known manufactured form in `HKMedicationConcept.h`, paired with the tool's word.
+    /// `HKMedicationGeneralFormUnknown` is omitted so unknown forms map to `nil`.
+    ///
+    /// Apple's `HKMedicationConcept.h` omits `API_AVAILABLE(ios(26.0), ...)` on `HKMedicationGeneralForm` and its
+    /// `HK_EXTERN` constants, so referencing `.capsule` etc. emits non-weak `_HKMedicationGeneralForm*` references
+    /// against `HealthKit.framework` and aborts launch on iOS 18 (`DYLD 4 Symbol missing`, #50041). Resolve the real
+    /// `NSString` constants from `HealthKit.framework` at runtime instead.
+    static let formSymbols: [(symbol: String, name: String)] = [
+        ("HKMedicationGeneralFormCapsule", "capsule"), ("HKMedicationGeneralFormCream", "cream"),
+        ("HKMedicationGeneralFormDevice", "device"), ("HKMedicationGeneralFormDrops", "drops"),
+        ("HKMedicationGeneralFormFoam", "foam"), ("HKMedicationGeneralFormGel", "gel"),
+        ("HKMedicationGeneralFormInhaler", "inhaler"), ("HKMedicationGeneralFormInjection", "injection"),
+        ("HKMedicationGeneralFormLiquid", "liquid"), ("HKMedicationGeneralFormLotion", "lotion"),
+        ("HKMedicationGeneralFormOintment", "ointment"), ("HKMedicationGeneralFormPatch", "patch"),
+        ("HKMedicationGeneralFormPowder", "powder"), ("HKMedicationGeneralFormSpray", "spray"),
+        ("HKMedicationGeneralFormSuppository", "suppository"), ("HKMedicationGeneralFormTablet", "tablet"),
+        ("HKMedicationGeneralFormTopical", "topical"),
     ]
 
+    private static let forms: [String: String] = withHealthKitHandle { handle in
+        formTable { readStringConstant($0, from: handle) }
+    }
+
     static func form(_ form: HKMedicationGeneralForm) -> String? {
-        forms.first { $0.0 == form }?.1
+        forms[form.rawValue]
+    }
+
+    static func formTable(lookup: (String) -> String?) -> [String: String] {
+        var table: [String: String] = [:]
+        table.reserveCapacity(formSymbols.count)
+        for (symbol, name) in formSymbols {
+            if let rawValue = lookup(symbol) {
+                table[rawValue] = name
+            }
+        }
+        return table
+    }
+
+    /// Reads one `HK_EXTERN NSString * const` constant from `HealthKit.framework` without emitting a load-time reference.
+    static func healthKitStringConstant(_ symbol: String) -> String? {
+        withHealthKitHandle { readStringConstant(symbol, from: $0) }
+    }
+
+    private static func withHealthKitHandle<T>(_ body: (UnsafeMutableRawPointer?) -> T) -> T {
+        let handle = Bundle(for: HKHealthStore.self).executablePath.flatMap { dlopen($0, RTLD_LAZY | RTLD_NOLOAD) }
+        defer { if let handle { dlclose(handle) } }
+        return body(handle)
+    }
+
+    private static func readStringConstant(_ symbol: String, from handle: UnsafeMutableRawPointer?) -> String? {
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2) // RTLD_DEFAULT
+        guard let pointer = dlsym(handle ?? rtldDefault, symbol) ?? (handle == nil ? nil : dlsym(rtldDefault, symbol)) else {
+            return nil
+        }
+        return pointer.load(as: Unmanaged<NSString>?.self)?.takeUnretainedValue() as String?
     }
 }
 

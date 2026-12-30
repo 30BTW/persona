@@ -4042,3 +4042,9 @@ disallowed") that Swift cannot catch, and the app exits. `PhoneToolsTests.medica
   and its tests use a fake, so check the real queries on a device.
 - `HKHealthConceptIdentifier` has no text form. A dose finds its medication by the identifier object, and the tool's `id` is a hash
   of its secure-coded archive.
+- `HKMedicationConcept.h` omits `API_AVAILABLE(ios(26.0), ...)` on `HKMedicationGeneralForm` and all 18 `HK_EXTERN`
+  `HKMedicationGeneralForm*` constants. Referencing `.capsule`, `.tablet`, `.unknown`, etc. in any iOS 18.6-deployment target
+  (app or unit tests) emits non-weak undefined `_HKMedicationGeneralForm*` references against `HealthKit.framework` and aborts
+  launch on iOS 18 in `dyld4::prepare` (`DYLD 4 Symbol missing`, #50041). Resolve the real `NSString` constants from
+  `HealthKit.framework` at runtime with `dlsym` (`HealthKitMedicationStore.formSymbols` / `healthKitStringConstant`), and
+  keep direct references out (`scripts/test/test_apple_compiler_traps.py`).

@@ -41,6 +41,148 @@ BANS = {
 }
 
 
+# Apple's iOS 26/27 `HKMedicationConcept.h` omits `API_AVAILABLE(ios(26.0), ...)` on `HKMedicationGeneralForm` and all
+# 18 `HK_EXTERN` constants, so referencing them directly emits non-weak `_HKMedicationGeneralForm*` references against
+# `HealthKit.framework` and aborts launch on iOS 18 with `DYLD 4 Symbol missing` (#50041). Resolve them with `dlsym`.
+HK_MEDICATION_FORMS = (
+    "capsule", "cream", "device", "drops", "foam", "gel",
+    "inhaler", "injection", "liquid", "lotion", "ointment",
+    "patch", "powder", "spray", "suppository", "tablet",
+    "topical", "unknown",
+)
+_HK_FORM_CAMEL = "|".join(f[0].upper() + f[1:] for f in HK_MEDICATION_FORMS)
+_HK_FORM_LOWER = "|".join(HK_MEDICATION_FORMS)
+HK_MEDICATION_FORM_C_CONST = re.compile(rf"\bHKMedicationGeneralForm(?:{_HK_FORM_CAMEL})\b")
+HK_MEDICATION_FORM_MEMBER = re.compile(rf"\bHKMedicationGeneralForm\s*\.\s*(?:{_HK_FORM_LOWER})\b")
+HK_MEDICATION_FORM_IMPLICIT_CALL = re.compile(
+    rf"(?:\bHealthKitMedicationStore\s*\.\s*form\s*\(|\bgeneralForm\s*[=!]=)\s*\.(?:{_HK_FORM_LOWER})\b"
+)
+HK_MEDICATION_FORM_DOT_MEMBER = re.compile(rf"(?<!\w)\.(?:{_HK_FORM_LOWER})\b")
+HK_MEDICATION_FORM_TYPE = re.compile(r"\bHKMedicationGeneralForm\b")
+HK_MEDICATION_FORM_FAST_CHECK = re.compile(r"HKMedicationGeneralForm|HealthKitMedicationStore|generalForm")
+
+
+def without_comments_and_strings(src: str) -> str:
+    """The Swift source with comments and string literal contents blanked out, lines kept."""
+    code = without_comments(src)
+    out = list(code)
+    n = len(code)
+
+    def blank(start: int, end: int) -> None:
+        for k in range(start, end):
+            if out[k] != "\n":
+                out[k] = " "
+
+    def scan_string(start: int) -> int:
+        j = start
+        while j < n and code[j] == "#":
+            j += 1
+        hashes = j - start
+        multi = code.startswith('"""', j)
+        close = ('"""' if multi else '"') + "#" * hashes
+        esc = "\\" + "#" * hashes
+        k = j + (3 if multi else 1)
+        seg_start = k
+        while k < n:
+            if code.startswith(esc, k):
+                m = k + len(esc)
+                if m < n and code[m] == "(":
+                    blank(seg_start, m + 1)
+                    k = scan_code(m + 1, stop=")")
+                    seg_start = k
+                    continue
+                k = m + 1
+                continue
+            if code.startswith(close, k):
+                blank(seg_start, k)
+                return k + len(close)
+            if not multi and code[k] == "\n":
+                blank(seg_start, k)
+                return k
+            k += 1
+        blank(seg_start, k)
+        return k
+
+    def scan_code(pos: int, stop: str | None = None) -> int:
+        depth = 0
+        while pos < n:
+            ch = code[pos]
+            if ch == '"' or (ch == "#" and re.match(r'#+"', code[pos:pos + 8])):
+                pos = scan_string(pos)
+                continue
+            if stop:
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    if depth == 0:
+                        return pos + 1
+                    depth -= 1
+            pos += 1
+        return pos
+
+    scan_code(0)
+    return "".join(out)
+
+
+def unannotated_ios26_hk_symbols(src: str) -> list[int]:
+    """Lines that hard-reference an unannotated iOS 26 `HKMedicationGeneralForm` C constant (#50041)."""
+    if not HK_MEDICATION_FORM_FAST_CHECK.search(src):
+        return []
+    code = without_comments_and_strings(src)
+    lines: set[int] = set()
+    for pat in (HK_MEDICATION_FORM_C_CONST, HK_MEDICATION_FORM_MEMBER, HK_MEDICATION_FORM_IMPLICIT_CALL):
+        for m in pat.finditer(code):
+            lines.add(code.count("\n", 0, m.start()) + 1)
+    # Also catch implicit `.capsule` / `.tablet` / ... inside a declaration or block typed with `HKMedicationGeneralForm`.
+    n = len(code)
+    for m in HK_MEDICATION_FORM_TYPE.finditer(code):
+        pos = m.end()
+        # Advance past enclosing type annotation / parameter list (e.g. `[(HKMedicationGeneralForm, String)]` or
+        # `(_ form: HKMedicationGeneralForm) -> String?`) to find an initializer `=` or block `{`.
+        sig_end = pos
+        while sig_end < n and code[sig_end] not in "={\n;":
+            sig_end += 1
+        if sig_end >= n or code[sig_end] in "\n;":
+            continue
+        start = sig_end
+        if code[start] == "=":
+            # Scan initializer: if it opens `[`/`{`/`(`, scan to the matching close; else scan to end of line / `;`.
+            k = start + 1
+            while k < n and code[k] in " \t":
+                k += 1
+            if k < n and code[k] in "[{(":
+                pos, depth = k, 0
+                while pos < n:
+                    if code[pos] in "[{(":
+                        depth += 1
+                    elif code[pos] in "]})":
+                        depth -= 1
+                        if depth == 0:
+                            pos += 1
+                            break
+                    pos += 1
+            else:
+                pos = k
+                while pos < n and code[pos] not in "\n;":
+                    pos += 1
+        else:
+            # Block `{ ... }` belonging to a function / computed property taking or returning `HKMedicationGeneralForm`.
+            pos, depth = start, 0
+            while pos < n:
+                if code[pos] == "{":
+                    depth += 1
+                elif code[pos] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        pos += 1
+                        break
+                pos += 1
+        segment = code[start:pos]
+        for dm in HK_MEDICATION_FORM_DOT_MEMBER.finditer(segment):
+            lines.add(code.count("\n", 0, start + dm.start()) + 1)
+    return sorted(lines)
+
+
 def banned(src: str) -> list[tuple[str, int]]:
     """(ban, line) for each banned pattern in one Swift file, comments ignored."""
     code = without_comments(src)
@@ -90,6 +232,50 @@ class AppleCompilerTrapTests(unittest.TestCase):
             for name, line in banned(Path(path).read_text(errors="replace"))
         ]
         self.assertEqual(found, [])
+
+    def test_no_unannotated_ios26_hk_symbols(self):
+        found = [
+            f"{Path(path).relative_to(ROOT).as_posix()}:{line}"
+            for path in apple_comments.sources() if path.endswith(".swift")
+            for line in unannotated_ios26_hk_symbols(Path(path).read_text(errors="replace"))
+        ]
+        self.assertEqual(
+            found, [],
+            "HKMedicationGeneralForm constants lack API_AVAILABLE(ios(26.0)) in Apple's SDK headers and emit non-weak "
+            "symbols that abort launch on iOS 18 (#50041); resolve them at runtime with dlsym instead",
+        )
+
+    def test_unannotated_ios26_hk_symbols(self):
+        self.assertEqual(unannotated_ios26_hk_symbols("let f = HKMedicationGeneralFormCapsule"), [1])
+        self.assertEqual(unannotated_ios26_hk_symbols("let f = HKMedicationGeneralForm.capsule"), [1])
+        self.assertEqual(unannotated_ios26_hk_symbols("HealthKitMedicationStore.form(.tablet)"), [1])
+        self.assertEqual(unannotated_ios26_hk_symbols("if concept.generalForm == .unknown {}"), [1])
+        self.assertEqual(
+            unannotated_ios26_hk_symbols(
+                'private static let forms: [(HKMedicationGeneralForm, String)] = [\n'
+                '    (.capsule, "capsule"), (.tablet, "tablet"),\n'
+                ']'
+            ),
+            [2],
+        )
+        self.assertEqual(
+            unannotated_ios26_hk_symbols(
+                'static func form(_ form: HKMedicationGeneralForm) -> String? {\n'
+                '    switch form { case .injection: "injection"; default: nil }\n'
+                '}'
+            ),
+            [2],
+        )
+        # Runtime dlsym string names, comments, rawValue init, and unrelated SwiftUI `.capsule` shapes are allowed.
+        self.assertEqual(
+            unannotated_ios26_hk_symbols(
+                '// HKMedicationGeneralFormCapsule\n'
+                'let sym = "HKMedicationGeneralFormCapsule"\n'
+                'let f = HKMedicationGeneralForm(rawValue: sym)\n'
+                'Text("hi").clipShape(.capsule)\n'
+            ),
+            [],
+        )
 
     def test_bans(self):
         self.assertEqual(banned("#if compiler(>=6.3)\nx\n#endif"), [("compiler-guard-below-6.4", 1)])
