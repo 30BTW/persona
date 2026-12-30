@@ -125,7 +125,6 @@ final class AssistantDomainStore {
     var outsideDirections: [String: DirectionTree.Direction] = [:]
     /// The hub's direction tree (#4352, `GET /api/v1/assistant/directions/tree`).
     var directionTree: DirectionTree?
-    var directionTreeReadConversationHomes = false
     /// Bumped whenever another page hands the user to a Persona conversation (`askPersona`).
     var assistantReveal = 0
     /// Bumped when the current assistant really changes.
@@ -778,31 +777,18 @@ final class AssistantDomainStore {
         }
     }
 
-    func setSidebarConversationTreeEnabled(_ enabled: Bool, in model: AppModel) {
-        guard model.sidebarConversationTreeEnabled != enabled else { return }
-        directionTreeReadConversationHomes = false
-        directionTreeLanded = directionTreeAsk
-        model.sidebarConversationTreePreference.wrappedValue = enabled
-        Task { await self.refreshDirectionTree(in: model) }
-    }
-
     func refreshDirectionTree(_ from: APIClient? = nil, followLeaders: Bool = true, in model: AppModel) async {
         guard let api = from ?? model.api, model.assistantShows(nil), model.showsPage(of: api) else { return }
         directionTreeAsk += 1
         let ask = directionTreeAsk
         let roleSnapshotBeforeTree = assistantRoleSnapshotSequence
-        let conversationHomes = model.sidebarConversationTreeEnabled
         let read: DirectionTree?
-        do { read = try await api.directionsTree(conversationHomes: conversationHomes) } catch { return }
-        guard ask > directionTreeLanded, conversationHomes == model.sidebarConversationTreeEnabled,
+        do { read = try await api.directionsTree() } catch { return }
+        guard ask > directionTreeLanded,
               model.assistantShows(nil), model.showsPage(of: api) else { return }
         directionTreeLanded = ask
         let taken = read.map { DirectionFilings.shared.takeFiled($0) }
         if taken != directionTree { directionTree = taken }
-        let showConversationHomes = conversationHomes && taken != nil
-        if showConversationHomes != directionTreeReadConversationHomes {
-            directionTreeReadConversationHomes = showConversationHomes
-        }
         let outside = outsideDirectionFallback.merging(taken?.outsideDirections ?? [:]) { _, tree in tree }
         if outside != outsideDirections { outsideDirections = outside }
         guard let tree = read else { return }
@@ -1129,7 +1115,6 @@ final class AssistantDomainStore {
             assistantConfig = heldAssistant(g, in: model)
         }
         directionTree = nil
-        directionTreeReadConversationHomes = false
         model.textLookup.reset()
         outsideDirections = [:]
         outsideDirectionFallback = [:]
@@ -1204,7 +1189,6 @@ final class AssistantDomainStore {
         if switched || !model.assistantShows(nil) {
             directionNames = [:]
             directionTree = nil
-            directionTreeReadConversationHomes = false
             outsideDirections = [:]
             outsideDirectionFallback = [:]
             directionTreeLanded = directionTreeAsk

@@ -27,7 +27,7 @@ struct AssistantTopBarTests {
         #expect(classic.recent.count == AssistantSidebarGroups.defaultRecentLimit)
     }
 
-    @Test func conversationHomeKeepsOneShortcutAndOmitsRepeatedAgents() {
+    @Test func singleAgentShortcutOnlyMatchesOneLeafAgent() {
         let agent = DirectionTree.AgentNode(machineID: "machine", sessionID: "agent")
         let child = DirectionTree.AgentNode(machineID: "machine", sessionID: "child")
         let parent = DirectionTree.AgentNode(machineID: "machine", sessionID: "parent", children: [child])
@@ -37,42 +37,6 @@ struct AssistantTopBarTests {
         #expect(SidebarConversationTaskPresentation.singleAgent(nested) == nil)
         #expect(SidebarConversationTaskPresentation.singleAgent(.init(id: "c", agents: [agent, child])) == nil)
         #expect(SidebarConversationTaskPresentation.singleAgent(.init(id: "d", agents: [.init(machineID: "", sessionID: "agent")])) == nil)
-        let loose = DirectionTree.FiledSession(machineID: "machine", sessionID: "loose", state: "needs_you")
-        let home = DirectionTree.Direction(id: "chat", tasks: [lone, nested], sessions: [
-            .init(machineID: "machine", sessionID: "agent", state: "needs_you"),
-            .init(machineID: "machine", sessionID: "child"), loose, loose
-        ])
-        #expect(SidebarConversationTaskPresentation.looseAgents(home).map(\.sessionID) == ["loose"])
-        #expect(SidebarConversationTaskPresentation.countsWithLooseRequests(home).needsYou == 1)
-        #expect(SidebarConversationTaskPresentation.hasChildren(home))
-        #expect(!SidebarConversationTaskPresentation.hasChildren(.init(id: "empty")))
-    }
-
-    @Test func mainAttentionUnionsRequestsWithTaskHomesAndSeparatesReviewSubset() {
-        let mainAgent = DirectionTree.AgentNode(machineID: "machine", sessionID: "main-agent")
-        let otherAgent = DirectionTree.AgentNode(machineID: "machine", sessionID: "other-agent")
-        let main = DirectionTree.Direction(id: "main", secretary: true,
-            counts: .init(needsYou: 1, stuck: 2, review: 3, userCheck: 2),
-            tasks: [.init(id: "1", state: .needsYou, agents: [mainAgent])])
-        let other = DirectionTree.Direction(id: "other", tasks: [.init(id: "2", state: .needsYou, agents: [otherAgent])])
-        func ask(_ id: String, session: String, manager: String = "one", mirror: String? = nil) -> Interaction {
-            var request = Interaction(id: id, machineID: "machine", sessionID: session, kind: .question)
-            request.manager = manager
-            request.mirrorOf = mirror
-            return request
-        }
-        let counts = SidebarConversationTaskPresentation.mainCounts(main, conversations: [other], requests: [
-            ask("main-request", session: mainAgent.sessionID), ask("copy-covered", session: "main", mirror: "main-request"),
-            ask("other-request", session: otherAgent.sessionID), ask("main-own", session: "main"),
-            ask("copy-own", session: "main", mirror: "main-own"), ask("main-own", session: "main", manager: "two")
-        ], pending: 99)
-        #expect(counts.needsYou == 3)
-        #expect(counts.stuck == 2)
-        #expect(counts.userCheck == 2)
-        #expect(SidebarConversationTaskPresentation.reviewing(counts) == 1)
-        #expect(SidebarConversationTaskPresentation.attentionTotal(counts) == 8)
-        #expect(SidebarConversationTaskPresentation.mainCounts(main, conversations: [other], requests: [], pending: 1).needsYou == 1)
-        #expect(SidebarConversationTaskPresentation.mainCounts(main, conversations: [other], requests: [], pending: 4).needsYou == 4)
     }
 
     @MainActor @Test func workingSubtitleRequiresAnOnlineWorkingConversation() {

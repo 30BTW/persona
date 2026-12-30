@@ -73,34 +73,6 @@ struct PhoneChatsPreview: View {
     }
 }
 
-struct SidebarConversationTreeSettingsPreview: View {
-    let title: String
-    let enabled: Bool
-
-    var body: some View {
-        SettingsChoicePreview(title: title, identifier: "settings-preview-sidebar-conversation-tree", selected: enabled) { expanded in
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                HStack(spacing: Theme.Space.xs) {
-                    PersonaFace(size: Theme.Size.iconS, design: .mochi, state: expanded ? .working : .idle)
-                    Text("Main Chat").font(Theme.Font.captionStrong)
-                    if expanded {
-                        Spacer(minLength: 0)
-                        ThemedIcon(Theme.Icon.expand)
-                    }
-                }
-                if expanded {
-                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                        Label("Pick a meetup time [Sidebar Preview]", systemImage: Theme.Icon.todo)
-                        Label("Check the forecast [Sidebar Preview]", systemImage: Theme.Icon.agents)
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, Theme.Space.s)
-                }
-            }
-        }
-    }
-}
-
 struct DirectionBadgeSettingsPreview: View {
     let showsBadge: Bool
     var available: Bool = true

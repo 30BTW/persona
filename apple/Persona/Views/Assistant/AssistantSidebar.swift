@@ -585,7 +585,7 @@ extension AssistantSidebar {
     /// `leaderOrder`: the visible pinned direction ids (#26887): its menu moves it up and down among Directions.
     func row(_ s: Session, named: String? = nil, drawsShade: Bool = true, said: AssistantSearchAnswer.Hit? = nil,
                      among: [String]? = nil, leaderOrder: [String]? = nil,
-                     conversationNode: DirectionTree.Direction? = nil, historySection: HistorySection? = nil) -> some View {
+                     historySection: HistorySection? = nil) -> some View {
         let selected = s.key == current
         let isMain = s.key == model.assistantMain
         // The main conversation and the hub's built-in background supervisor (#5083) stay: no Archive, Pin or End.
@@ -606,19 +606,14 @@ extension AssistantSidebar {
         let preview = s.lastText.map { Fmt.plain($0).replacingOccurrences(of: "\n", with: " ") } ?? ""
         let isDirection = model.assistantLeaderIDs.contains(s.sessionID)
         let direction = isDirection ? model.directionTree?.leader(s.sessionID) : nil
-        let conversationCounts = conversationNode.map(SidebarConversationTaskPresentation.countsWithLooseRequests)
         let regularDirectionCounts = (isDuoRegularSidebar && isDirection && !isMain)
             ? direction.flatMap { DirectionTreeRegularPresentation.countsSummary($0.counts) }
             : nil
-        let counts = conversationCounts.flatMap(SidebarConversationTaskPresentation.attentionLabel)
-            ?? regularDirectionCounts
-            ?? direction?.counts.labelWithDeferred
+        let counts = regularDirectionCounts ?? direction?.counts.labelWithDeferred
         // One activity mark for the whole row (#6230): it spins whether this conversation runs its own turn or anything
         // under it runs (the tree's `running`, an Agent at work, #6626); the row's own needs-you / unread dot still takes
         // precedence. It is the only way the row says so: no "N working" beside it.
-        let leadWorking = conversationNode?.running ?? direction?.running ?? false
-        let backgroundActivity = conversationNode?.running == true && (s.state == .needsYou || s.state == .unread)
-            ? AgentState.working.label : nil
+        let leadWorking = direction?.running ?? false
         // What opened it when Persona did (#5195): the rule All Chats' filters use, so its mark and its filter agree. One
         // an extension opened is marked with that extension's own icon when it can be (#10358).
         let source = isMain ? nil : AutoConversations.source(of: s, tasks: taskChats.known(on: model.api))
@@ -650,22 +645,12 @@ extension AssistantSidebar {
                     }
                 } else {
                     titleText(title, named: !isMain)
-                        .layoutPriority(conversationNode == nil ? 0 : 1)
                 }
                 ConversationSourceMark(source: source, channels: s.channels, opener: opener) // what opened it, or its latest message's channel
                 Spacer(minLength: Theme.Space.xs)
                 // What waits on you under a direction ("N need you", #4331); what runs is the mark after it (#6626).
-                if let conversationCounts {
-                    if let counts {
-                        SidebarConversationAttention(counts: conversationCounts, label: counts,
-                                                     deferredTitles: (conversationNode ?? direction)?.deferredTasks.map(\.title) ?? [])
-                    }
-                    if leadWorking || s.state == .working { WorkingArc() }
-                    if RowStateMark.dot(s.state) != nil { RowStateMark(state: s.state) }
-                } else {
-                    directionStatus(counts, state: s.state, running: leadWorking,
-                                    deferredTitles: direction?.deferredTasks.map(\.title) ?? [])
-                }
+                directionStatus(counts, state: s.state, running: leadWorking,
+                                deferredTitles: direction?.deferredTasks.map(\.title) ?? [])
                 if isDuoRegularSidebar && isDirection && !isMain {
                     ThemedIcon(Theme.Icon.more)
                         .font(Theme.Font.label)
@@ -687,7 +672,7 @@ extension AssistantSidebar {
         // a row a search found by a message says the manager's whole snippet in the last message's place (#6284)
         .sourceLabel([title,
                       counts, isMain && s.title != title ? s.title : nil], source: source, opener: opener,
-                     [stateWord(s, under: leadWorking), backgroundActivity, said?.snippet ?? (preview.isEmpty ? nil : preview)],
+                     [stateWord(s, under: leadWorking), said?.snippet ?? (preview.isEmpty ? nil : preview)],
                      separator: String(localized: ", ", comment: "Separator between parts of an accessibility label"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(isMain ? "sidebar-main" : "sidebar-conversation")

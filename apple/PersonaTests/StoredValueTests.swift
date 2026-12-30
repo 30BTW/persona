@@ -63,23 +63,23 @@ struct StoredValueTests {
         #expect(defaults.string(forKey: "test.mode") == "b")
     }
 
-    @Test func sidebarConversationTreeDefaultsOnAndPersistsLocally() {
-        let key = SidebarConversationTreePrefs.enabledKey
-        let appearance = StoredValue(wrappedValue: SidebarConversationTreePrefs.enabledByDefault, key, store: defaults)
-        let sidebar = StoredValue(wrappedValue: SidebarConversationTreePrefs.enabledByDefault, key, store: defaults)
+    @Test func booleanDefaultsTruePersistsExplicitFalseLocally() {
+        let key = "test.deviceBoolDefaultTrue"
+        let first = StoredValue(wrappedValue: true, key, store: defaults)
+        let second = StoredValue(wrappedValue: true, key, store: defaults)
         #expect(defaults.object(forKey: key) == nil)
-        #expect(sidebar.wrappedValue)
+        #expect(second.wrappedValue)
 
-        appearance.wrappedValue = false
-        #expect(!sidebar.wrappedValue)
+        first.wrappedValue = false
+        #expect(!second.wrappedValue)
         #expect(defaults.object(forKey: key) as? Bool == false)
 
         // A fresh process reading the same defaults sees the explicit false instead of falling back to the default.
-        let reloaded = defaults.object(forKey: key) == nil ? SidebarConversationTreePrefs.enabledByDefault : defaults.bool(forKey: key)
+        let reloaded = defaults.object(forKey: key) == nil ? true : defaults.bool(forKey: key)
         #expect(!reloaded)
 
-        appearance.wrappedValue = true
-        #expect(sidebar.wrappedValue)
+        first.wrappedValue = true
+        #expect(second.wrappedValue)
         #expect(defaults.object(forKey: key) as? Bool == true)
     }
 

@@ -895,20 +895,6 @@ final class AppModel {
         get { assistantDomain.directionTree }
         set { assistantDomain.directionTree = newValue }
     }
-    @ObservationIgnored lazy var sidebarConversationTreePreference = StoredValue(
-        wrappedValue: SidebarConversationTreePrefs.enabledByDefault, SidebarConversationTreePrefs.enabledKey,
-        store: hubSelectionDefaults
-    )
-    var sidebarConversationTreeEnabled: Bool { sidebarConversationTreePreference.wrappedValue }
-    var directionTreeReadConversationHomes: Bool {
-        get { assistantDomain.directionTreeReadConversationHomes }
-        set { assistantDomain.directionTreeReadConversationHomes = newValue }
-    }
-    /// The ordinary and Main Chat sidebar rows wait for an answer in the current mode. An opt-in answer may omit
-    /// `conversations` when there are no ordinary homes. Pinned and other tree readers keep the last good answer.
-    var sidebarConversationTree: DirectionTree? {
-        directionTreeReadConversationHomes && sidebarConversationTreeEnabled ? directionTree : nil
-    }
     /// Counts the current hub's hellos (its socket connecting again): a page that reads on reconnect follows it, so it
     /// reads on that alone and not on every push (#11516's page).
     var hubHellos = 0

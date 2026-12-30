@@ -81,7 +81,7 @@ final class ScheduledRunOutcomesUITests: XCTestCase {
         let encoded = try XCTUnwrap(hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
         app.launchArguments = ["-pairURL", "persona://pair?url=\(encoded)&token=mock", "-tab", "assistant",
                                "-openAssistant", main, "-probes", "YES",
-                               "-app.navigation", layout, "-shell.tabs.noticeSeen", "YES", "-sidebar.conversationTree", "YES",
+                               "-app.navigation", layout, "-shell.tabs.noticeSeen", "YES",
                                "-chat.compactFloatingChrome", floating ? "YES" : "NO", "-labs.phoneChats", chatsFirst ? "YES" : "NO"]
         if openHistory { app.launchArguments += ["-openAssistantPage", "runs"] }
         app.launchPinned()
@@ -144,7 +144,7 @@ final class ScheduledRunOutcomesUITests: XCTestCase {
         XCTAssertFalse(back.frame.intersects(drawer.frame))
         for selected in [false, true] {
             drawer.tapCenter()
-            let row = app.buttons["sidebar-main"].firstMatch
+            let row = app.buttons["sidebar-place-assistant"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 10))
             XCTAssertEqual(row.isSelected, selected)
             row.tapCenter()

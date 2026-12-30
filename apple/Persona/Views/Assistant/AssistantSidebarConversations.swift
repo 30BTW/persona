@@ -94,7 +94,6 @@ extension AssistantSidebar {
         // (docs/assistant/unified-entry.md "Leader conversations"); then Recent, the newest few of the other chats,
         // whoever opened them (#4873, #5195), under Waiting for You (#28606); everything else is one tap away in All Chats
         // (#4331). One function lists them, which Forward To lists Persona's chats by too (#28723).
-        let tree = envModel.sidebarConversationTree
         let filed = sidebarShownFilings
         let chats = sidebarUI.feed.chats(all, model: envModel, tasks: sidebarTaskChats.known(on: envModel.api), open: isAttentionOpen,
                                          filedChats: filed.chats, keeps: filed.moving.union(current.map { [$0] } ?? []),
@@ -161,18 +160,18 @@ extension AssistantSidebar {
             }
         }
         // Pinned conversations sit directly after Main (orthogonal mode) or after Directions (legacy mode), hidden when empty (#31269, #32533).
-        pinnedSection(chats.pinned, outside: chats.pinnedOutside, tree: tree).stackSegment()
+        pinnedSection(chats.pinned, outside: chats.pinnedOutside).stackSegment()
         // Colored conversation tag groups (`ConversationGroups`, aligned with Web `SidebarTagGroups.tsx`, #45539).
         if !chats.groups.isEmpty {
-            tagGroupsSection(chats.groups, tree: tree).stackSegment()
+            tagGroupsSection(chats.groups).stackSegment()
         }
         let sections = chats.sections
         // A segment of its own (#28975): unoptimized, every slot of the list's chain above holds a copy of what is here,
         // and this section put the sidebar and the envShell over their stack ceilings (`MainPagesStackTests`).
-        waitingSection(sections, tree: tree).stackSegment()
+        waitingSection(sections).stackSegment()
         let showsRecent = !sections.recent.isEmpty || sections.foldAt == .recent
         if showsRecent {
-            recentHeading(sections.recent, fold: sections.foldAt == .recent ? sections.folded : nil, tree: tree)
+            recentHeading(sections.recent, fold: sections.foldAt == .recent ? sections.folded : nil)
         }
         // The Tab Bar layout's drawer ends the chats with View All Chats, as the web's sidebar does (#25970), and the
         // archived ones are All Chats' Archived filter there, as on the web; the other layouts keep their All Chats row
@@ -189,7 +188,7 @@ extension AssistantSidebar {
     }
 
     /// Renders colored collapsible conversation tag groups (`ConversationGroups`, aligned with Web `SidebarTagGroups.tsx`).
-    @ViewBuilder private func tagGroupsSection(_ groups: [ConversationGroups.Section], tree: DirectionTree?) -> some View {
+    @ViewBuilder private func tagGroupsSection(_ groups: [ConversationGroups.Section]) -> some View {
         ForEach(groups) { section in
             let folded = sidebarUI.foldedTagGroups.contains(section.id)
             let tint = Self.tagGroupColor(section.group.color)
@@ -225,7 +224,7 @@ extension AssistantSidebar {
             .accessibilityIdentifier("sidebar-tag-group-\(section.group.tag)")
             if !folded {
                 ForEach(section.sessions) { session in
-                    conversationRow(session, tree: tree)
+                    conversationRow(session)
                 }
             }
         }
@@ -359,11 +358,11 @@ extension AssistantSidebar {
     /// Pinned conversations (#31269, #32533): ordered newest-pinned-first by the hub, hidden when empty or unsupported.
     /// In orthogonal mode, also hosts pinned conversation-backed directions and outside directions.
     @ViewBuilder private func pinnedSection(
-        _ pinned: [Session], outside: [AssistantSidebarGroups.DirectionEntry] = [], tree: DirectionTree?
+        _ pinned: [Session], outside: [AssistantSidebarGroups.DirectionEntry] = []
     ) -> some View {
         if !pinned.isEmpty || !outside.isEmpty {
             heading(String(localized: "Pinned [Conversation Pins]")) { EmptyView() }
-            ForEach(pinned) { conversationRow($0, tree: tree) }
+            ForEach(pinned) { conversationRow($0) }
             ForEach(outside) { entry in
                 let selected = entry.target.map { envModel.inHub($0) == current } ?? false
                 let name = envModel.directionNames[entry.id] ?? entry.outside?.name ?? ""
@@ -385,10 +384,10 @@ extension AssistantSidebar {
     /// Waiting for You above Recent (#28606, as the web's sidebar has it): every chat waiting on you, none taking one of
     /// Recent's places; the running and unread ones stay in Recent. Where a waiting row is drawn follows its state, so its
     /// menu does not move it up or down (no `among`). The limit's fold row ends it when the limit reaches into it.
-    @ViewBuilder private func waitingSection(_ sections: AssistantSidebarGroups.Sections, tree: DirectionTree?) -> some View {
+    @ViewBuilder private func waitingSection(_ sections: AssistantSidebarGroups.Sections) -> some View {
         if !sections.waiting.isEmpty {
             heading(AssistantSidebarGroups.Attention.waitingTitle) { EmptyView() }
-            ForEach(sections.waiting) { conversationRow($0, tree: tree) }
+            ForEach(sections.waiting) { conversationRow($0) }
             if sections.foldAt == .waiting {
                 AttentionFoldRow(folded: sections.folded, open: attentionOpenBinding)
             }
@@ -400,8 +399,7 @@ extension AssistantSidebar {
     /// message lands. A row pressed and held lifts and moves to another place in Recent (#23285): the system's reorder,
     /// which a long press shares with the row's menu (the menu comes up; a finger that moves on drags the row instead).
     /// `fold`: what the limit folds away, when its row ends Recent (#28606).
-    @ViewBuilder private func recentHeading(_ recent: [Session], fold: [AssistantSidebarGroups.Attention: Int]?,
-                                           tree: DirectionTree?) -> some View {
+    @ViewBuilder private func recentHeading(_ recent: [Session], fold: [AssistantSidebarGroups.Attention: Int]?) -> some View {
         let holdsCurrent = current.map { key in recent.contains { $0.key == key } } ?? false
         let open = !isRecentFolded || holdsCurrent
         Button {
@@ -434,7 +432,7 @@ extension AssistantSidebar {
         .accessibilityIdentifier("sidebar-recent-fold")
         if open {
             let shown = recent.map(\.sessionID)
-            ForEach(recent) { conversationRow($0, among: shown, tree: tree) }
+            ForEach(recent) { conversationRow($0, among: shown) }
                 .onMove { envModel.moveConversation(in: shown, from: $0, to: $1) }
             if let fold {
                 AttentionFoldRow(folded: fold, open: attentionOpenBinding)
@@ -442,7 +440,7 @@ extension AssistantSidebar {
         }
     }
 
-    @ViewBuilder private func conversationRow(_ session: Session, among: [String]? = nil, tree: DirectionTree?) -> some View {
+    @ViewBuilder private func conversationRow(_ session: Session, among: [String]? = nil) -> some View {
         if envModel.conversationPinsOrthogonal && envModel.assistantLeaderIDs.contains(session.sessionID) {
             let directionName = envModel.directionNames[session.sessionID]
             let displayName = directionName.flatMap { $0.isEmpty ? nil : $0 } ?? session.displayTitle
@@ -463,7 +461,6 @@ extension AssistantSidebar {
                 selectedFill: Self.selectedFill,
                 lead: session.key,
                 canMove: among != nil,
-                home: .pinned,
                 regularTreeStyle: isDuoRegular, alignedColumn: alignedColumn,
                 activeTodoID: isDuoRegular ? shownTodoID : nil,
                 activeAgentKey: isDuoRegular ? shownAgentKey : nil,
@@ -471,19 +468,6 @@ extension AssistantSidebar {
                 openTaskAgent: isDuoRegular ? openDirectionTaskAgent : nil
             ) { shades in
                 row(session, named: directionName, drawsShade: shades, among: among)
-            }
-        } else if let node = tree?.conversation(session.sessionID) {
-            let shown = SidebarConversationTaskPresentation.hasChildren(node) ? node : nil
-            AssistantSidebarDirection(direction: shown, id: node.id, name: session.displayTitle, isShell: isShellLayout,
-                                      openAgent: openDirectionAgent, selected: session.key == current,
-                                      selectedFill: Self.selectedFill, canMove: among != nil, home: .conversation,
-                                      openChat: open,
-                                      regularTreeStyle: isDuoRegular,
-                                      activeTodoID: isDuoRegular ? shownTodoID : nil,
-                                      activeAgentKey: isDuoRegular ? shownAgentKey : nil,
-                                      openTodo: isDuoRegular ? openDirectionTodo : nil,
-                                      openTaskAgent: isDuoRegular ? openDirectionTaskAgent : nil) { shades in
-                row(session, drawsShade: shades, among: among, conversationNode: node)
             }
         } else {
             row(session, among: among)

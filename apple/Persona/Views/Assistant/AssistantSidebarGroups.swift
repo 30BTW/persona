@@ -267,7 +267,6 @@ nonisolated enum AssistantSidebarGroups {
     @MainActor static func makeFacts(model: AppModel, tasks: AssistantTaskChats, open: Bool,
                                      filedChats: [String: Set<FiledChat>] = [:], keeps: Set<SessionKey> = [],
                                      includeGroups: Bool = false) -> Facts {
-        let homes = model.sidebarConversationTree?.conversations ?? []
         var f = Facts(main: model.assistantMain, background: model.assistantConfig?.backgroundSupervisor,
                       leaders: model.assistantLeaders, outside: model.outsideDirections,
                       pinnedIDs: model.conversationPinsSupported ? model.pinnedConversationIDs : [],
@@ -278,15 +277,11 @@ nonisolated enum AssistantSidebarGroups {
         if includeGroups {
             f.groups = model.sidebarConversationGroups
         }
-        f.running = Set(homes.lazy.filter(\.running).map(\.id))
         if f.orthogonal, let treeLeaders = model.directionTree?.leaders {
             for node in treeLeaders {
                 if node.running { f.running.insert(node.id) }
                 if node.counts.needsYou > 0 { f.needsYou.insert(node.id) }
             }
-        }
-        if !filedChats.isEmpty {
-            f.asking = Set(homes.lazy.filter { SidebarConversationTaskPresentation.countsWithLooseRequests($0).needsYou > 0 }.map(\.id))
         }
         return f
     }

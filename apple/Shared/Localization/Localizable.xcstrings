@@ -50928,28 +50928,28 @@
       }
     },
     "Conversation Menu": {
-    "localizations": {
-      "en": {
-        "stringUnit": {
-          "state": "translated",
-          "value": "Conversation Menu"
-        }
-      },
-      "ja": {
-        "stringUnit": {
-          "state": "translated",
-          "value": "会話メニュー"
-        }
-      },
-      "zh-Hans": {
-        "stringUnit": {
-          "state": "translated",
-          "value": "对话菜单"
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation Menu"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話メニュー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话菜单"
+          }
         }
       }
-    }
-  },
-  "Conversation Rows": {
+    },
+    "Conversation Rows": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -58466,29 +58466,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "拡張アクションの必須値と JSON パラメータを確認してください。"
-          }
-        }
-      }
-    },
-    "Check the forecast [Sidebar Preview]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check the forecast"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "天気予報を確認する"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查天气预报"
           }
         }
       }
@@ -101083,29 +101060,6 @@
       },
       "extractionState": "manual"
     },
-    "Expand tasks & agents in sidebar": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expand tasks & agents in sidebar"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サイドバーでタスクとエージェントを展開"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "侧栏展开对话任务与 Agent"
-          }
-        }
-      }
-    },
     "Expand the message box": {
       "localizations": {
         "en": {
@@ -116660,29 +116614,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Icons & Navigation": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Icons & Navigation"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アイコンとナビゲーション"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图标与导航"
-          }
-        }
-      }
     },
     "Icon [Spaces]": {
       "extractionState": "manual",
@@ -187175,29 +187106,6 @@
       },
       "extractionState": "manual"
     },
-    "Pick a meetup time [Sidebar Preview]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pick a meetup time"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "集合時間を決める"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选个集合时间"
-          }
-        }
-      }
-    },
     "Pick a system: Mac, Linux or Windows.": {
       "localizations": {
         "en": {
@@ -224577,29 +224485,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示"
-          }
-        }
-      }
-    },
-    "Show a progress ring while Main chat and unpinned chats are working, and expand their tasks and agents in the sidebar. On by default; turn off anytime. Saved on this device only.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show a progress ring while Main chat and unpinned chats are working, and expand their tasks and agents in the sidebar. On by default; turn off anytime. Saved on this device only."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "メインチャットや固定していないチャットの処理中に進捗リングを表示し、サイドバーでタスクやエージェントを展開できます。既定はオンで、いつでもオフにできます。このデバイスにのみ保存されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主对话和未置顶对话工作时会显示进度环，也可直接在侧栏展开它们的任务和 Agent。默认开启，可随时关闭，仅保存在此设备上。"
           }
         }
       }
@@ -306756,19 +306641,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "appearance display color theme style text size layout dark light glow return enter keyboard send sidebar task tree icons navigation expand tasks agents hold dictate transcribe voice input mic"
+            "value": "appearance display color theme style text size layout dark light glow return enter keyboard send hold dictate transcribe voice input mic"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "外观 显示 颜色 主题 风格 字号 布局 深色 浅色 发光 回车 键盘 发送 侧栏 展开 对话 任务 Agent 图标 导航 按住 听写 语音 转文字 输入框 麦克风"
+            "value": "外观 显示 颜色 主题 风格 字号 布局 深色 浅色 发光 回车 键盘 发送 按住 听写 语音 转文字 输入框 麦克风"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "外観 表示 色 テーマ スタイル 文字サイズ レイアウト ダーク ライト Return キーボード 送信 サイドバー タスク エージェント 展開 アイコン ナビゲーション 長押し 音声入力 文字起こし 入力欄 マイク"
+            "value": "外観 表示 色 テーマ スタイル 文字サイズ レイアウト ダーク ライト Return キーボード 送信 長押し 音声入力 文字起こし 入力欄 マイク"
           }
         }
       }
@@ -307832,29 +307717,6 @@
         }
       }
     },
-    "sidebar.taskTree.review": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld in review"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 件をレビュー中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 项待审查"
-          }
-        }
-      }
-    },
     "sidebar.taskTree.stuck": {
       "extractionState": "manual",
       "localizations": {
@@ -307874,29 +307736,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 项卡住"
-          }
-        }
-      }
-    },
-    "sidebar.taskTree.userCheck": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld to verify"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要確認 %lld 件"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 项待确认"
           }
         }
       }

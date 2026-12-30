@@ -48,6 +48,11 @@ struct SettingsNavigationTests {
         #expect(entry.matches("MODEL KEY"))
         #expect(!entry.matches("model nonexistent"))
         #expect(SettingsCatalog.search("not-a-setting-5236").isEmpty)
+        // Removed iOS sidebar conversation tree toggle must not appear in settings search.
+        #expect(SettingsCatalog.search("Expand tasks & agents in sidebar").isEmpty)
+        #expect(SettingsCatalog.search("侧栏展开对话任务与 Agent").isEmpty)
+        #expect(!SettingsCatalog.search("展开对话任务").contains { $0.id == "appearance" })
+        #expect(!SettingsCatalog.search("task tree").contains { $0.id == "appearance" })
     }
 
     @Test func onlyAssistantPagesAreBlockedByTheCurrentAssistantsOfflineState() throws {

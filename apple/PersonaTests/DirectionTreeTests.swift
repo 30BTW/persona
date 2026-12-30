@@ -197,76 +197,43 @@ struct DirectionTreeTests {
         #expect(tree.directions == classic.directions)
     }
 
-    @Test func changingPreferenceRefetchesAndDiscardsEarlierModeResponses() async throws {
+    @Test func iOSDirectionTreeAlwaysRequestsClassicModeIgnoringLegacyUserDefaults() async throws {
         let path = "/api/v1/assistant/directions/tree"
         let suite = "PersonaTests.DirectionTree." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        // Legacy devices that previously stored sidebar.conversationTree = true must behave as off on upgrade.
+        defaults.set(true, forKey: "sidebar.conversationTree")
         let folder = FileManager.default.temporaryDirectory.appending(path: suite)
         let hub = FakeHub()
         let transport = try #require(hub.client.transport)
         let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) }, hubSelectionDefaults: defaults)
         model.linkHooksForTests = (transport: transport, socket: { SyncSocket() })
         model.connectOnly(.demo)
-        let held = DirectionTreeReadGate()
-        let classic = DirectionTreeReadGate()
-        defer {
-            held.release()
-            classic.release()
-        }
-        var holdOptIn = false
-        var holdClassic = false
         hub.onAsync("GET", path) { request in
-            guard request.query["conversation_homes"] == "1" else {
-                if holdClassic { await classic.wait() }
-                return Data(Self.json.utf8)
-            }
-            if holdOptIn {
-                await held.wait()
-                return Data(Self.conversationHomesJSON.replacingOccurrences(of: "Trip", with: "Earlier reply").utf8)
-            }
-            return Data(Self.conversationHomesJSON.utf8)
+            #expect(request.query["conversation_homes"] == nil)
+            return Data(Self.json.utf8)
         }
 
-        #expect(model.sidebarConversationTreeEnabled)
-        #expect(defaults.object(forKey: SidebarConversationTreePrefs.enabledKey) == nil)
         await model.refreshDirectionTree(followLeaders: false)
-        #expect(model.sidebarConversationTree?.conversation("trip") != nil)
-        #expect(hub.sent("GET", path).first?.query == ["conversation_homes": "1"])
+        let requests = hub.sent("GET", path)
+        #expect(requests.count == 1)
+        #expect(requests.first?.query == [:])
         #expect(model.directionTree?.leader("lead-a") != nil)
-
-        holdOptIn = true
-        let late = Task { await model.refreshDirectionTree(followLeaders: false) }
-        try await waitForRefreshTest { held.started }
-        holdClassic = true
-        model.setSidebarConversationTreeEnabled(false)
-        #expect(!model.sidebarConversationTreeEnabled)
-        #expect(model.sidebarConversationTree == nil)
-        #expect(model.directionTree?.leader("lead-a") != nil)
-        #expect(defaults.object(forKey: SidebarConversationTreePrefs.enabledKey) as? Bool == false)
-        try await waitForRefreshTest { classic.started }
-        #expect(hub.sent("GET", path).last?.query == [:])
-        held.release()
-        await late.value
-        #expect(model.directionTree?.conversation("trip")?.name == "Trip")
-        classic.release()
-        try await waitForRefreshTest { model.directionTree?.leader("lead-b") != nil }
+        #expect(model.directionTree?.leader("lead-b") != nil)
         #expect(model.directionTree?.conversations.isEmpty == true)
-        #expect(defaults.object(forKey: SidebarConversationTreePrefs.enabledKey) as? Bool == false)
+    }
 
-        // An explicit opt-out survives relaunching the model with the same local defaults.
-        let relaunched = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) }, hubSelectionDefaults: defaults)
-        #expect(!relaunched.sidebarConversationTreeEnabled)
+    @Test func ordinaryConversationsDoNotDiscloseWhilePinnedDirectionsStillExpand() throws {
+        let tree = try JSON.decoder.decode(DirectionTree.self, from: Data(Self.conversationHomesJSON.utf8))
+        let pinnedLead = try #require(tree.leader("lead-a"))
+        #expect(AssistantSidebarDirection<EmptyView>.showsDisclosure(pinnedLead, showsFiled: false, liveFiledRows: []))
+        #expect(AssistantSidebarDirection<EmptyView>.showsChildren(pinnedLead, open: true, showsFiled: false, liveFiledRows: []))
 
-        holdClassic = false
-        holdOptIn = false
-        hub.onAsync("GET", path) { _ in Data(Self.json.utf8) }
-        model.setSidebarConversationTreeEnabled(true)
-        #expect(model.sidebarConversationTreeEnabled)
-        #expect(defaults.object(forKey: SidebarConversationTreePrefs.enabledKey) as? Bool == true)
-        try await waitForRefreshTest { model.sidebarConversationTree != nil }
-        #expect(model.sidebarConversationTree?.secretary("main") != nil)
-        #expect(model.sidebarConversationTree?.conversations.isEmpty == true)
+        // Ordinary conversations are not leaders; looking them up via leader(_:) returns nil and never discloses.
+        #expect(tree.leader("trip") == nil)
+        #expect(!AssistantSidebarDirection<EmptyView>.showsDisclosure(tree.leader("trip"), showsFiled: false, liveFiledRows: []))
+        #expect(!AssistantSidebarDirection<EmptyView>.showsChildren(tree.leader("trip"), open: true, showsFiled: false, liveFiledRows: []))
     }
 
     @Test func theDirectionsEventIsDecoded() throws {
@@ -306,15 +273,15 @@ struct DirectionTreeTests {
         #expect(lead.counts.needsYou == 0)
         #expect(lead.deferredTasks.map(\.id) == ["d1", "d2"])
         #expect(lead.deferredTasks.map(\.title) == ["Pick later", "Review draft"])
-        #expect(SidebarConversationTaskPresentation.attentionTotal(lead.counts) == 0)
-        #expect(SidebarConversationTaskPresentation.attentionLabel(lead.counts)?.contains("2 项已暂缓") == true)
+        #expect(lead.counts.label == nil)
+        #expect(lead.counts.labelWithDeferred == "2 项已暂缓")
         let old = try #require(t.leader("old"))
         #expect(old.counts.canWait == 0)
         #expect(old.deferredTasks.isEmpty)
     }
 
-    /// A pinned direction with only Can wait decisions keeps its neutral deferred count and titles on the fallback
-    /// paths (`conversationNode == nil`): regular sidebar `countsSummary` and the ordinary `labelWithDeferred`.
+    /// A pinned direction with only Can wait decisions keeps its neutral deferred count and titles on both
+    /// regular sidebar `countsSummary` and ordinary `labelWithDeferred`.
     @Test func pinnedDirectionWithOnlyDeferredDecisionsKeepsNeutralCountAndTitles() throws {
         let raw = #"{"directions":[{"id":"lead","name":"Lead","counts":{"needs_you":0,"can_wait":2},"deferred_tasks":[{"id":"d1","title":"Pick later"},{"id":"d2","title":"Review draft"}]}]}"#
         let t = try JSON.decoder.decode(DirectionTree.self, from: Data(raw.utf8))
@@ -324,13 +291,10 @@ struct DirectionTreeTests {
         #expect(lead.counts.label == nil)
         #expect(lead.counts.labelWithDeferred == "2 项已暂缓")
         #expect(lead.deferredTasks.map(\.title) == ["Pick later", "Review draft"])
-        #expect(SidebarConversationTaskPresentation.attentionTotal(lead.counts) == 0)
 
         let mixed = DirectionTree.Counts(needsYou: 1, canWait: 2)
         #expect(DirectionTreeRegularPresentation.countsSummary(mixed) == "等你 1 · 2 项已暂缓")
         #expect(mixed.labelWithDeferred == "等你 1、2 项已暂缓")
-        #expect(SidebarConversationTaskPresentation.attentionLabel(mixed) == "等你 1、2 项已暂缓")
-        #expect(SidebarConversationTaskPresentation.attentionTotal(mixed) == 1)
     }
 
     // MARK: The sidebar
@@ -493,24 +457,5 @@ struct DirectionTreeTests {
         #expect(DevGrouping.resolved(.direction, supportsTodos: true, supportsDirections: true) == .direction)
         #expect(DevGrouping.standard == .repo, "not the default")
         #expect(DevGrouping.direction.title == "按常驻")
-    }
-}
-
-@MainActor private final class DirectionTreeReadGate {
-    private var pending: [CheckedContinuation<Void, Never>] = []
-    private var released = false
-    private(set) var started = false
-
-    func wait() async {
-        started = true
-        guard !released else { return }
-        await withCheckedContinuation { pending.append($0) }
-    }
-
-    func release() {
-        released = true
-        let waiters = pending
-        pending.removeAll()
-        for waiter in waiters { waiter.resume() }
     }
 }

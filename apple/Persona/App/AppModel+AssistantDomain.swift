@@ -157,10 +157,6 @@ extension AppModel {
         await assistantDomain.setDirectionLead(id, lead, in: self)
     }
 
-    func setSidebarConversationTreeEnabled(_ enabled: Bool) {
-        assistantDomain.setSidebarConversationTreeEnabled(enabled, in: self)
-    }
-
     /// A `directions` push or a hello says the tree changed: reads asked within a second of the last such read go as one
     /// read at the end of it (#41159). Each push and each hello started its own, 43.5% of them less than a second after
     /// the one before. A read the app asks for itself (a setting, a filing, none held yet) goes at once.
