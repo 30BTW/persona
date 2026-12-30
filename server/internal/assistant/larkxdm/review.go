@@ -1,8 +1,6 @@
 package larkxdm
 
 import (
-	"strings"
-
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -41,7 +39,7 @@ func reviewRules(answer string) reviewDecision {
 }
 
 func validReviewDecision(action string) bool {
-	switch strings.TrimSpace(action) {
+	switch action {
 	case "allow", "confirm", "block":
 		return true
 	default:

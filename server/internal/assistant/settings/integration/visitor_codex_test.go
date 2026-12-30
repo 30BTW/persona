@@ -66,3 +66,60 @@ func TestVisitorCodexFullSessionAndChild(t *testing.T) {
 		t.Fatal("owner lost tools")
 	}
 }
+
+func TestVisitorCodexReviewedReply(t *testing.T) {
+	w, devices, _ := refusalWorld(t)
+	ctx := t.Context()
+	const model = "test-visitor-model"
+	must(t, w.db.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{Revision: 1, Binding: assistantwire.ModelBinding{Provider: "launcher.codex", Model: model, Effort: "ultra"}}))
+	w.picking(true)
+	calls := make(chan map[string]any, 4)
+	sent := make(chan json.RawMessage, 4)
+	w.hub.node("model.run", func(p map[string]any) (any, error) {
+		calls <- p
+		return map[string]any{"text": `{"action":"allow","reason":"safe"}`, "model": model}, nil
+	})
+	w.hub.app(assistant.AppChannels, assistant.ChannelsSend, func(raw json.RawMessage) (any, error) {
+		sent <- raw
+		return map[string]any{"ok": true}, nil
+	})
+	peer := overBusWithDevices(w, visitorCodexDevices{devices})
+	var out map[string]any
+	must(t, peer.Call(ctx, assistantwire.MethodLarkxDMGuest, assistantwire.LarkxDMGuestTurn{
+		RequestID: "req_review", MessageID: "req_review", ChatID: "oc_test", SenderID: "ou_test",
+		Question: "What is two plus two?", Mode: "auto", Review: "model_and_rules", FullSession: true, MaxAnswer: 500, IdleHours: 24,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}, &out))
+	var book map[string]struct {
+		Given string `json:"tool_session"`
+	}
+	_, err := w.db.Setting(ctx, "assistant.larkx_dm_sessions", &book)
+	must(t, err)
+	given := book["ou_test/oc_test"].Given
+	if given == "" {
+		t.Fatalf("no guest binding: %v", out)
+	}
+	w.hub.settle()
+	root := w.on("prebound", given, true)
+	if _, denied := root.Call("larkx_guest_reply", `{"request_id":"req_other","text":"four"}`); !denied || len(calls) != 0 || len(sent) != 0 {
+		t.Fatal("accepted a different request")
+	}
+	reply := `{"request_id":"req_review","text":"four"}`
+	result, denied := root.Call("larkx_guest_reply", reply)
+	if denied || len(calls) != 1 || len(sent) != 1 {
+		t.Fatalf("got %q, model calls=%d deliveries=%d", result, len(calls), len(sent))
+	}
+	call := <-calls
+	if call["launcher"] != "codex" || call["model"] != model || !strings.Contains(call["prompt"].(string), "four") || call["system"] == "" {
+		t.Fatalf("unexpected review call: %v", call)
+	}
+	var v map[string]any
+	must(t, json.Unmarshal(<-sent, &v))
+	if v["reply_to"] != "req_review" || v["ref"] != "larkxdm:req_review" || v["text"] != "four" {
+		t.Fatalf("incorrect delivery: %v", v)
+	}
+	root.Call("larkx_guest_reply", reply)
+	if len(calls) != 0 || len(sent) != 0 {
+		t.Fatal("duplicate reviewed or sent")
+	}
+}

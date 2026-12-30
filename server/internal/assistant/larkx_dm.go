@@ -6,6 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -131,7 +132,17 @@ func (h larkxDMHost) WithdrawDecision(ctx context.Context, id string) error {
 }
 func (h larkxDMHost) ReviewModel(ctx context.Context, system, question, answer string) (string, string, error) {
 	return larkxdm.RunReviewModel(question, answer, func(u string, out any) error {
-		return h.s.models().PurposeModel("inbox.triage").JSONMaxNoThinking(ctx, system, u, 300, out)
+		m := h.s.models()
+		guest, err := m.ResolveModel(ctx, models.PurposeLarkxGuest)
+		if err != nil {
+			return err
+		}
+		// Use a separate tool-free model.run for Codex guests. The inbox
+		// binding may be unconfigured and is shared with unrelated tasks.
+		if guest.Provider == "launcher.codex" {
+			return m.PurposeModelFor(models.PurposeLarkxGuest, "larkx_guest_review").JSONMaxNoThinking(ctx, system, u, 300, out)
+		}
+		return m.PurposeModel("inbox.triage").JSONMaxNoThinking(ctx, system, u, 300, out)
 	})
 }
 

@@ -140,7 +140,8 @@ func (s *Service) ReplyCall(ctx context.Context, k, session, name string, args j
 		}
 		return s.holdDraft(ctx, k, text, holdReason)
 	}
-	if review.Action == "block" {
+	// A non-canonical verdict must never fall through to delivery.
+	if review.Action != "allow" {
 		finishRecord(ctx, h, b, k, requestID, stateDeclined, review.Reason)
 		h.Audit(ctx, "review_blocked", review.Reason, turn, session)
 		return proto.TextResult("this answer may not be sent; review blocked it: "+ReasonText(h.Lang(ctx), review.Reason)+

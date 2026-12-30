@@ -3,6 +3,7 @@ package larkxdm
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
@@ -33,6 +34,7 @@ func (s *Service) reviewModel(ctx context.Context, question, answer string, extr
 	if err != nil {
 		return reviewDecision{}, err
 	}
+	action = strings.TrimSpace(action)
 	if !validReviewDecision(action) {
 		return reviewDecision{}, errors.New("invalid review action")
 	}
