@@ -33,6 +33,7 @@ PACKAGES = {
     "PersonaWire": {"path": "Packages/PersonaWire"},
     "PersonaClientInfo": {"path": "Packages/PersonaClientInfo"},
     "PersonaAppCore": {"path": "Packages/PersonaAppCore"},
+    "PersonaSettings": {"path": "Packages/PersonaSettings"},
     "PersonaCore": {"path": "Packages/PersonaCore"},
     "PersonaTerminalVT": {"path": "Packages/PersonaTerminalVT"},
     "PersonaScreenKit": {"path": "Packages/PersonaScreenKit"},
@@ -93,6 +94,7 @@ DEPENDENCIES = {
         {"package": "PersonaWire", "product": "PersonaExtensionWire"},
         {"package": "PersonaClientInfo"},
         {"package": "PersonaAppCore"},
+        {"package": "PersonaSettings"},
         {"target": "PersonaWidgets"},
         {"target": "PersonaNotify"},
         *({"package": name} for name in (

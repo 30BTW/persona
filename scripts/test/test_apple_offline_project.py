@@ -110,6 +110,13 @@ class AppleOfflineProjectTests(unittest.TestCase):
                       if any(d.get('package') == 'PersonaAppCore' for d in target.get('dependencies', []))}
             self.assertEqual(linked, expected)
 
+    def test_only_hosts_compiling_the_field_editors_link_settings(self):
+        for project, hosts in ((self.base, {'Persona', 'PersonaVision'}), (self.result, {'Persona'})):
+            self.assertEqual(project['packages']['PersonaSettings'], {'path': 'Packages/PersonaSettings'})
+            linked = {name for name, target in project['targets'].items()
+                      if any(d.get('package') == 'PersonaSettings' for d in target.get('dependencies', []))}
+            self.assertEqual(linked, hosts)
+
     def test_test_host_and_loader_are_canonical(self):
         tests = self.result['targets']['PersonaTests']
         self.assertEqual(tests, self.base['targets']['PersonaTests'])
@@ -150,6 +157,8 @@ class AppleOfflineProjectTests(unittest.TestCase):
                 'AboutVersion*'),
             'host package dependency': lambda project: project['targets']['Persona']['dependencies'].remove(
                 {'package': 'PersonaCore'}),
+            'settings package dependency': lambda project: project['targets']['Persona']['dependencies'].remove(
+                {'package': 'PersonaSettings'}),
             'test package dependency': lambda project: project['targets']['PersonaTests']['dependencies'].remove(
                 {'package': 'PersonaCore', 'product': 'PersonaCoreTestSupport'}),
             'package declaration': lambda project: project['packages']['MarkdownUI'].__setitem__('from', '1.0.0'),

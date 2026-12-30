@@ -82,6 +82,7 @@ headless apple/Packages/PersonaTerminalVT
 headless apple/Packages/PersonaKit
 headless apple/Packages/TasksKernel/Sources/TasksKernel
 headless apple/Packages/PersonaNavigationSchedules
+headless apple/Packages/PersonaSettings
 headless web/src/core/ui-contracts
 headless web/src/lib/configuration
 # web/src/lib is one flat directory of ~1,160 files mixing protocol/store code with React hooks and presentation helpers.

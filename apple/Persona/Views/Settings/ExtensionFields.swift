@@ -1,4 +1,5 @@
 import SwiftUI
+import PersonaSettings
 import PersonaWire
 import PersonaExtensionWire
 
@@ -14,8 +15,8 @@ struct ExtensionDateField: View {
     @Binding var value: String
 
     private var kind: String { field.kind }
-    private var range: (from: Date?, to: Date?) {
-        ExtensionFieldValues.range(earliest: field.earliest, latest: field.latest, kind: kind)
+    private func range(zone: TimeZone, day: Date) -> (from: Date?, to: Date?) {
+        ExtensionFieldValues.range(earliest: field.earliest, latest: field.latest, kind: kind, zone: zone, day: day)
     }
     private var components: DatePickerComponents {
         switch kind {
@@ -26,9 +27,13 @@ struct ExtensionDateField: View {
     }
 
     var body: some View {
-        if let d = ExtensionFieldValues.date(value, kind: kind) {
+        // Interpret the value and both time bounds on the same local day.
+        let zone = TimeZone.current
+        let day = Date.now
+        if let d = ExtensionFieldValues.date(value, kind: kind, zone: zone, day: day) {
             HStack(spacing: Theme.Space.s) {
-                picker(Binding(get: { d }, set: { value = ExtensionFieldValues.text($0, kind: kind) }))
+                picker(Binding(get: { d }, set: { value = ExtensionFieldValues.text($0, kind: kind, zone: zone) }),
+                       in: range(zone: zone, day: day))
                 Button { value = "" } label: {
                     ThemedIcon(Theme.Icon.clear).foregroundStyle(.secondary).scaledFrame(width: Theme.Size.wellS, height: Theme.Size.wellS)
                         .contentShape(.rect)
@@ -39,7 +44,10 @@ struct ExtensionDateField: View {
         } else {
             LabeledContent {
                 Button {
-                    value = ExtensionFieldValues.text(ExtensionFieldValues.clamp(.now, range), kind: kind)
+                    let now = Date.now
+                    let zone = TimeZone.current
+                    let selected = ExtensionFieldValues.clamp(now, range(zone: zone, day: now))
+                    value = ExtensionFieldValues.text(selected, kind: kind, zone: zone)
                 } label: {
                     Text(field.placeholder?.isEmpty == false ? field.placeholder! : String(localized: "Not Set")).lineLimit(1)
                 }
@@ -50,8 +58,7 @@ struct ExtensionDateField: View {
         }
     }
 
-    @ViewBuilder private func picker(_ selection: Binding<Date>) -> some View {
-        let r = range
+    @ViewBuilder private func picker(_ selection: Binding<Date>, in r: (from: Date?, to: Date?)) -> some View {
         switch (r.from, r.to) {
         case let (from?, to?): DatePicker(selection: selection, in: from...to, displayedComponents: components) { Text(label).lineLimit(2) }
         case let (from?, nil): DatePicker(selection: selection, in: from..., displayedComponents: components) { Text(label).lineLimit(2) }

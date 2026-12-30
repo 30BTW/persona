@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Code that moved out of the Apple host into a Swift package does not flow back (#7891, #7895, #49263).
+"""Code that moved out of the Apple host into a Swift package does not flow back (#7891, #7895, #49263, #49264).
 
 Each group of files that moves adds its names here: the file may not reappear in its original directory,
 and no Swift file in the app or extensions may define the moved types again.
@@ -8,7 +8,11 @@ and no Swift file in the app or extensions may define the moved types again.
 """
 from pathlib import Path
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_apple_module_refs import blank  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 APPLE = ROOT / "apple"
@@ -26,6 +30,12 @@ MOVED = {
         ["AppVersion.swift", "RequestClientMetadata.swift"],
         [],
         ["AppVersion", "RequestClientMetadata"],
+    ),
+    ("PersonaSettings", "PersonaSettings"): (
+        "Persona/Views/Settings",
+        ["ExtensionFieldValues.swift"],
+        [],
+        ["ExtensionFieldValues"],
     ),
     ("PersonaWire", "PersonaWire"): (
         "Shared",
@@ -60,6 +70,23 @@ class MovedCodeStaysMoved(unittest.TestCase):
         for (_, target), (origin, files, dirs, _) in MOVED.items():
             for name in files + dirs:
                 self.assertFalse((APPLE / origin / name).exists(), f"{name} lives in {target}")
+
+    def test_settings_field_values_are_standalone(self):
+        host = APPLE / 'Persona/Views/Settings'
+        package = APPLE / 'Packages/PersonaSettings'
+        self.assertFalse((host / 'ExtensionFieldValues.swift').exists())
+        self.assertFalse((APPLE / 'PersonaTests/ExtensionFieldValuesTests.swift').exists())
+        tests = package / 'Tests/PersonaSettingsTests/ExtensionFieldValuesTests.swift'
+        for path in (tests, host / 'ExtensionFields.swift', host / 'ExtensionViewControlling.swift'):
+            self.assertIn('import PersonaSettings', path.read_text().splitlines(), path)
+
+        # No app, UI or sibling package dependency. The host supplies the clock and the page's zone.
+        self.assertNotRegex(blank((package / 'Package.swift').read_text()), r'\.package\s*\(')
+        sources = [blank(path.read_text()) for path in (package / 'Sources').rglob('*.swift')]
+        imports = {module for code in sources for module in re.findall(r'\bimport\s+(\w+)', code)}
+        self.assertEqual(imports, {'Foundation'})
+        for code in sources:
+            self.assertNotRegex(code, r'\.(?:current|autoupdatingCurrent|now)\b|\bDate\(\)')
 
     def test_types_are_not_defined_again(self):
         owners = {t: target for (_, target), (_, _, _, types) in MOVED.items() for t in types}

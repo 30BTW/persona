@@ -45,6 +45,7 @@ class AppleLinuxCITests(unittest.TestCase):
             'PERSONA_E2E_HUB_REQUIRED="1"',
             "run_swift_package PersonaWire",
             "run_swift_package PersonaAppCore",
+            "run_swift_package PersonaSettings",
             "run_swift_package PersonaAgentSwitch",
             "run_swift_package PersonaIntegrations",
             "run_swift_package TasksKernel",
