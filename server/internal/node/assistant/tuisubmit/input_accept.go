@@ -70,12 +70,31 @@ func (in tuiPendingInput) releaseAccepted(path string) {
 
 // AcceptInput makes an owner's message durable before anything answers for it. Another line is left alone.
 func AcceptInput(path string, line []byte) error {
+	return AcceptBridgeInput(path, line, "")
+}
+
+// AcceptBridgeInput records the destination of a live write locally. A
+// replacement can recover any attempt except those on its own stdin.
+func AcceptBridgeInput(path string, line []byte, launch string) error {
 	in, ok := ownedInput(line)
-	if path == "" || !ok || in.behindAccepted(path) {
+	if path == "" || !ok {
 		return nil
 	}
 	if err := os.MkdirAll(acceptedDir(path), 0o700); err != nil {
 		return err
+	}
+	held, exists := readAccepted(path, in.ID)
+	if exists && in.olderThan(held) {
+		return nil
+	}
+	in.Launch = launch
+	if exists && held.Token == in.Token {
+		in.Order = held.Order
+		if launch == "" {
+			in.Launch = held.Launch
+		}
+	} else {
+		in.Order = nextInputOrder(path, launch, in.Sent)
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
@@ -127,7 +146,7 @@ func (j *InputJournal) accepted() []tuiPendingInput {
 		in.Waiting = true
 		out = append(out, in)
 	}
-	slices.SortStableFunc(out, func(a, b tuiPendingInput) int { return a.Sent.Compare(b.Sent) })
+	orderInputs(out)
 	return out
 }
 
@@ -143,14 +162,16 @@ func HasInputs(path string) bool {
 	return len(files) != 0
 }
 
-// SentBefore keeps the replays an earlier process left. A message accepted for this one comes on its stdin.
+// SentBefore handles legacy launch specs only. An earlier hub receipt can
+// rescue a send after a clock rollback, but clock skew makes this approximate.
+// New launches match the destination bridge instead.
 func SentBefore(lines [][]byte, start time.Time) [][]byte {
 	if start.IsZero() {
 		return lines
 	}
 	return slices.DeleteFunc(lines, func(l []byte) bool {
 		in, ok := ownedInput(l)
-		return ok && !in.Sent.Before(start)
+		return ok && !in.Sent.Before(start) && (in.HubAt.IsZero() || !in.HubAt.Before(start))
 	})
 }
 

@@ -116,10 +116,11 @@ func (s *Submitter) ForwardFallback(ctx context.Context, w io.WriteCloser, pendi
 		if !s.waiting.take(l) || s.skipStopped(l) {
 			return nil
 		}
+		held := heldInput(s.file, l)
 		ReleaseInput(s.file, l) // it tracks none
 		_, err := w.Write(l)
 		if err != nil {
-			_ = AcceptInput(s.file, l)
+			_ = reacceptInput(s.file, l, held)
 		}
 		return err
 	}

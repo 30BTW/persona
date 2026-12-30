@@ -154,12 +154,13 @@ func (j *InputJournal) withdraw(in tuiPendingInput) ([]devicewire.ModelInputRepo
 		next[i] = in.after(next[i])
 	}
 	next[i].Status, next[i].Line = tuiInputCancelled, nil
+	held := heldInput(j.path, line)
 	if err := removeAccepted(j.path, in); err != nil {
-		return nil, false, errors.Join(err, AcceptInput(j.path, line)) // it still waits, so it stays accepted
+		return nil, false, errors.Join(err, reacceptInput(j.path, line, held)) // it still waits, so it stays accepted
 	}
 	outcomes := inputReports(next[i : i+1])
 	if err := j.save(next); err != nil {
-		return nil, false, errors.Join(err, AcceptInput(j.path, line))
+		return nil, false, errors.Join(err, reacceptInput(j.path, line, held))
 	}
 	return outcomes, true, nil
 }

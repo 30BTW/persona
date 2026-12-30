@@ -54,10 +54,10 @@ type tuiSpec struct {
 	Print        []string `json:"print"`
 	// SubmitConfirm is the manager's tui_submit_confirm value for the bridge;
 	// nil means the dual-evidence confirmation default (on), false rolls back.
-	SubmitConfirm *bool  `json:"submit_confirm,omitempty"`
-	InputJournal  string `json:"input_journal,omitempty"`
-	// Started tells the replays an earlier process left from the messages accepted for this one, which come on stdin.
-	Started time.Time `json:"started,omitzero"`
+	SubmitConfirm *bool     `json:"submit_confirm,omitempty"`
+	InputJournal  string    `json:"input_journal,omitempty"`
+	InputLaunch   string    `json:"input_launch,omitempty"`
+	Started       time.Time `json:"started,omitzero"`
 }
 
 // withStartModes are a start's flags with the permission mode and effort it starts in, for a process that takes no

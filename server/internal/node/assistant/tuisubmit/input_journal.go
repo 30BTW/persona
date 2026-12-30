@@ -34,6 +34,8 @@ const (
 const tuiRecoveryWait = time.Second
 
 type tuiPendingInput struct {
+	Launch    string          `json:"launch,omitempty"`
+	Order     time.Time       `json:"order,omitzero"`
 	ID        string          `json:"id"`
 	Token     string          `json:"token"`
 	Line      json.RawMessage `json:"line,omitempty"`
@@ -59,6 +61,7 @@ const earlierKeep = 4
 // A bridge holds the session lock for its lifetime. Its child must also be
 // gone before a replacement can conclude that the transcript stopped growing.
 type InputJournal struct {
+	launch      string
 	mu          sync.Mutex
 	path        string
 	lock        *os.File
@@ -91,6 +94,12 @@ func OpenInputJournalContext(ctx context.Context, path string) (*InputJournal, e
 // PrepareInputJournal leaves the bridge holding the journal only when it can
 // safely track new inputs. The bridge can start without recovery on error.
 func PrepareInputJournal(ctx context.Context, path string) (*InputJournal, [][]byte, []devicewire.ModelInputReport, error) {
+	return PrepareBridgeInputs(ctx, path, "", time.Time{})
+}
+
+// PrepareBridgeInputs leaves inputs addressed to this launch for stdin, including
+// when the interactive launch fails and print mode takes over.
+func PrepareBridgeInputs(ctx context.Context, path string, launch string, started time.Time) (*InputJournal, [][]byte, []devicewire.ModelInputReport, error) {
 	begun := time.Now()
 	j, err := OpenInputJournalContext(ctx, path)
 	if err != nil {
@@ -99,13 +108,18 @@ func PrepareInputJournal(ctx context.Context, path string) (*InputJournal, [][]b
 		}
 		return nil, nil, nil, err
 	}
+	j.launch = launch
 	lines, outcomes, err := j.Recover(ctx)
+	j.launch = ""
 	if err != nil {
 		if ctx.Err() == nil {
 			err = errors.Join(err, PassInputs(path, begun))
 		}
 		_ = j.Close()
 		return nil, nil, nil, err
+	}
+	if launch == "" {
+		lines = SentBefore(lines, started)
 	}
 	return j, lines, outcomes, nil
 }
@@ -222,6 +236,11 @@ func (j *InputJournal) stage(in tuiPendingInput, path string, pane InputPane) (b
 		}
 		return false, nil
 	}
+	if held, ok := readAccepted(j.path, in.ID); ok && held.Token == in.Token {
+		in.Order = held.Order
+	} else if i >= 0 && next[i].Token == in.Token {
+		in.Order = next[i].Order
+	}
 	fresh := i < 0 || j.sentAgain(next[i], in)
 	switch {
 	case fresh && in.Retried:
@@ -337,6 +356,9 @@ func (j *InputJournal) recover(ctx context.Context, gone func(InputPane) bool) (
 	}
 	var moved []tuiPendingInput
 	for _, in := range j.accepted() {
+		if j.launch != "" && in.Launch == j.launch {
+			continue
+		}
 		i := slices.IndexFunc(next, func(prior tuiPendingInput) bool { return prior.ID == in.ID })
 		switch {
 		case i >= 0 && !j.sentAgain(next[i], in):
@@ -357,7 +379,7 @@ func (j *InputJournal) recover(ctx context.Context, gone func(InputPane) bool) (
 			next = append(next, in)
 		}
 	}
-	slices.SortStableFunc(retry, func(a, b tuiPendingInput) int { return a.Sent.Compare(b.Sent) })
+	orderInputs(retry)
 	kept := unacknowledgedInputs(j.path, slices.Clone(next))
 	if changed || len(kept) != len(next) {
 		if err := j.save(next); err != nil {

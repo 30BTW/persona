@@ -42,7 +42,8 @@ type ProcessStart struct {
 	ToolSet                string
 	TUI                    bool
 	TUINote, InputJournal  string
-	PromptSuggestions      bool // headless Claude started with --prompt-suggestions (native_suggestion.go)
+	InputLaunch            string // the bridge launch that owns inputs written to stdin
+	PromptSuggestions      bool   // headless Claude started with --prompt-suggestions (native_suggestion.go)
 
 	// How long a control request and the start before the first one may take; 0 for the usual time.
 	ControlWait, StartupWait time.Duration

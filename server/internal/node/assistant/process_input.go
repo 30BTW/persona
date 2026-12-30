@@ -32,7 +32,7 @@ func (p *Process) WriteInput(in agentexec.ProcessInput) error {
 			message["hub_input_at"] = in.HubAt
 		}
 		owned, _ := json.Marshal(message)
-		if err := tuisubmit.AcceptInput(p.start.InputJournal, owned); err == nil {
+		if err := tuisubmit.AcceptBridgeInput(p.start.InputJournal, owned, p.start.InputLaunch); err == nil {
 			line = owned
 		} // else it goes in untracked, and its receipt stays unconfirmed
 	}
