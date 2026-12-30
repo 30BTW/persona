@@ -3,19 +3,13 @@ package hub
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -214,49 +208,10 @@ func (p *Pusher) retryScheduleFor(level string) ([]time.Duration, time.Duration)
 	return p.retryWaits, 0
 }
 
-func newUnifiedPushClient() *http.Client {
-	tr := apns.NewTransport()
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return nil, err
-		}
-		if len(ips) == 0 {
-			return nil, errors.New("unifiedpush: host resolved to no addresses")
-		}
-		for _, ip := range ips {
-			if !push.IsPublicIP(ip) {
-				return nil, fmt.Errorf("unifiedpush: refusing non-public address %s", ip)
-			}
-		}
-		var lastErr error
-		for _, ip := range ips {
-			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
-			if dialErr == nil {
-				return conn, nil
-			}
-			lastErr = dialErr
-		}
-		return nil, lastErr
-	}
-	return &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: tr,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("unifiedpush redirects are not allowed")
-		},
-	}
-}
-
 func newPusher(dir string, store Store, logf func(string, ...any)) *Pusher {
 	p := &Pusher{dir: dir, store: store, logf: logf, devices: map[string]Device{}, replaced: map[string]string{}, failed: map[string]pushFailure{}, withdrawals: newWithdrawals(),
 		relay:       &http.Client{Timeout: 20 * time.Second, Transport: apns.NewTransport()},
-		unifiedPush: newUnifiedPushClient(),
+		unifiedPush: push.NewUnifiedPushClient(),
 		retryWaits:  slices.Clone(defaultRetryWaits), p0RetryBudget: defaultP0RetryBudget, sleep: time.Sleep, now: time.Now, storeTimeout: deviceStoreTimeout,
 		// Web Push in memory here; the hub gives it the store when it starts (hub.go): a test's store may have no settings.
 		web: newWebPusher(nil, logf)}
@@ -313,37 +268,7 @@ func (p *Pusher) registerContext(ctx context.Context, d Device) error {
 	if p.isRevoked(d.Credential) || p.isRevoked(d.CredentialID) {
 		return pushapp.ErrCredentialRevoked
 	}
-	d.PushService = strings.ToLower(strings.TrimSpace(d.PushService))
-	switch d.PushService {
-	case "", relayproto.ServiceAPNs:
-		d.PushService = ""
-		d.PushToken, d.PushEndpoint = "", ""
-	case relayproto.ServiceFCM:
-		d.APNSToken, d.APNSEnv, d.PushEndpoint = "", "", ""
-		if d.PushToken != "" && !relayproto.ValidFCMToken(d.PushToken) {
-			p.logf("device %s: ignoring invalid fcm push_token", d.Name)
-			d.PushToken, d.RelayGrant = "", ""
-		}
-	case relayproto.ServiceUnifiedPush:
-		d.APNSToken, d.APNSEnv, d.PushToken, d.RelayURL, d.RelayGrant = "", "", "", "", ""
-		d.PushEndpoint = strings.TrimSpace(d.PushEndpoint)
-		if d.PushEndpoint != "" && !p.validUnifiedPushEndpoint(d.PushEndpoint) {
-			p.logf("device %s: ignoring unifiedpush endpoint", d.Name)
-			d.PushEndpoint = ""
-		}
-	default:
-		p.logf("device %s: ignoring unknown push_service %q", d.Name, d.PushService)
-		d.PushService, d.PushToken, d.PushEndpoint = "", "", ""
-	}
-	d.RelayURL = strings.TrimRight(d.RelayURL, "/")
-	if d.RelayURL != "" && !push.ValidRelayURL(d.RelayURL) {
-		p.logf("device %s: ignoring relay url %q", d.Name, d.RelayURL)
-		d.RelayURL, d.RelayGrant = "", ""
-	}
-	if d.RelayGrant != "" {
-		d.RelayError = ""
-	}
-	d.RelayError = clipRelayError(d.RelayError)
+	push.NormalizeDevicePush(&d, p.allowLoopbackUnifiedPush, p.logf)
 	cleanVoIP(&d)
 	d.Features = cleanFeatures(d.Features)
 	p.mu.Lock()
@@ -438,18 +363,7 @@ func (p *Pusher) writeDeviceIn(parent context.Context, d Device) error {
 }
 
 func (p *Pusher) validUnifiedPushEndpoint(raw string) bool {
-	if push.ValidUnifiedPushEndpoint(raw) {
-		return true
-	}
-	if !p.allowLoopbackUnifiedPush {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" {
-		return false
-	}
-	ip := net.ParseIP(u.Hostname())
-	return u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+	return push.ValidUnifiedPushEndpointWithLoopback(raw, p.allowLoopbackUnifiedPush)
 }
 
 // directFor selects direct APNs delivery independently of per-push-type token checks.
@@ -949,55 +863,9 @@ type pushFailure struct {
 
 // routeOf is d's way now.
 func (p *Pusher) routeOf(d Device) pushRoute {
-	var r pushRoute
-	switch d.PushService {
-	case relayproto.ServiceUnifiedPush:
-		switch {
-		case d.PushEndpoint == "":
-			return pushRoute{Route: pushNone, Reason: pushNoToken}
-		case p.privateOnly:
-			return pushRoute{Route: pushNone, Reason: pushNoRelay}
-		case d.PushKey == "":
-			return pushRoute{Route: pushNone, Reason: pushNoKey}
-		default:
-			r.Route = pushDirect
-		}
-	case relayproto.ServiceFCM:
-		switch {
-		case d.PushToken == "":
-			return pushRoute{Route: pushNone, Reason: pushNoToken}
-		case p.relayed(d):
-			r.Route = pushRelay
-		case d.RelayError != "":
-			detail := d.RelayError
-			if d.RelayURL != "" {
-				detail += " (relay " + d.RelayURL + ")"
-			}
-			return pushRoute{Route: pushNone, Reason: pushRelayFailed, Detail: detail}
-		case d.RelayURL != "" && d.RelayGrant != "":
-			return pushRoute{Route: pushNone, Reason: pushRelayFailed, Detail: "no push key"}
-		default:
-			return pushRoute{Route: pushNone, Reason: pushNoRelay}
-		}
-	default:
-		switch {
-		case d.APNSToken == "":
-			return pushRoute{Route: pushNone, Reason: pushNoToken}
-		case p.directFor(d):
-			r.Route = pushDirect
-		case p.relayed(d):
-			r.Route = pushRelay
-		case d.RelayError != "":
-			detail := d.RelayError
-			if d.RelayURL != "" {
-				detail += " (relay " + d.RelayURL + ")"
-			}
-			return pushRoute{Route: pushNone, Reason: pushRelayFailed, Detail: detail}
-		case d.RelayURL != "" && d.RelayGrant != "":
-			return pushRoute{Route: pushNone, Reason: pushRelayFailed, Detail: "no push key"}
-		default:
-			return pushRoute{Route: pushNone, Reason: pushNoRelay}
-		}
+	r, active := push.RouteFor(d, p.directFor(d), p.relayed(d), p.privateOnly)
+	if !active {
+		return r
 	}
 	p.mu.Lock()
 	f, failed := p.failed[d.DeviceID]
@@ -1139,14 +1007,4 @@ func (h *Hub) pushReady() bool {
 }
 
 // clipRelayError keeps what a phone or a failed push says to one line of relayErrorMax bytes.
-func clipRelayError(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) <= relayErrorMax {
-		return s
-	}
-	cut := relayErrorMax
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…"
-}
+func clipRelayError(s string) string { return push.ClipRelayError(s) }

@@ -1,4 +1,4 @@
-package fcm
+package relay
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func testRSAKey(t *testing.T) *rsa.PrivateKey {
+func testFCMRSAKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
 	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -26,16 +26,16 @@ func testRSAKey(t *testing.T) *rsa.PrivateKey {
 	return k
 }
 
-func TestConfigConfigured(t *testing.T) {
-	if (Config{}).Configured() {
+func TestFCMConfigConfigured(t *testing.T) {
+	if (FCMConfig{}).Configured() {
 		t.Fatal("empty config should not be configured")
 	}
-	if !(Config{ServiceAccountPath: "/tmp/sa.json"}).Configured() {
+	if !(FCMConfig{ServiceAccountPath: "/tmp/sa.json"}).Configured() {
 		t.Fatal("non-empty path should be configured")
 	}
 }
 
-func TestSendDataMessageAndTokenCache(t *testing.T) {
+func TestFCMSendDataMessageAndTokenCache(t *testing.T) {
 	var tokenCalls atomic.Int32
 	var gotPath, gotAuth string
 	var gotBody map[string]any
@@ -44,7 +44,7 @@ func TestSendDataMessageAndTokenCache(t *testing.T) {
 		switch r.URL.Path {
 		case "/token":
 			n := tokenCalls.Add(1)
-			if r.FormValue("grant_type") != jwtGrantType || r.FormValue("assertion") == "" {
+			if r.FormValue("grant_type") != fcmJWTGrantType || r.FormValue("assertion") == "" {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -64,11 +64,11 @@ func TestSendDataMessageAndTokenCache(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client, err := NewWithKey("demo-proj", "fcm@demo.iam.gserviceaccount.com", testRSAKey(t), srv.URL, srv.URL+"/token")
+	client, err := NewFCMWithKey("demo-proj", "fcm@demo.iam.gserviceaccount.com", testFCMRSAKey(t), srv.URL, srv.URL+"/token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := Request{
+	req := FCMRequest{
 		Token:       "fcm_device_token_0123456789abcdef",
 		Priority:    "high",
 		CollapseKey: "abc123",
@@ -91,7 +91,6 @@ func TestSendDataMessageAndTokenCache(t *testing.T) {
 		t.Fatalf("unexpected payload: %+v", gotBody)
 	}
 
-	// Second send must reuse cached OAuth2 access token.
 	if _, err := client.Send(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +99,7 @@ func TestSendDataMessageAndTokenCache(t *testing.T) {
 	}
 }
 
-func TestSendUnregisteredAnd401Refresh(t *testing.T) {
+func TestFCMSendUnregisteredAnd401Refresh(t *testing.T) {
 	var tokenCalls atomic.Int32
 	var sendCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -123,11 +122,11 @@ func TestSendUnregisteredAnd401Refresh(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client, err := NewWithKey("demo-proj", "fcm@demo.iam.gserviceaccount.com", testRSAKey(t), srv.URL, srv.URL+"/token")
+	client, err := NewFCMWithKey("demo-proj", "fcm@demo.iam.gserviceaccount.com", testFCMRSAKey(t), srv.URL, srv.URL+"/token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := client.Send(context.Background(), Request{
+	res, err := client.Send(context.Background(), FCMRequest{
 		Token:    "fcm_device_token_0123456789abcdef",
 		Priority: "normal",
 		Data:     map[string]string{"e": "c2VhbGVk"},
@@ -143,8 +142,8 @@ func TestSendUnregisteredAnd401Refresh(t *testing.T) {
 	}
 }
 
-func TestNewFromServiceAccountFileAndInvalidToken(t *testing.T) {
-	key := testRSAKey(t)
+func TestNewFCMFromServiceAccountFileAndInvalidToken(t *testing.T) {
+	key := testFCMRSAKey(t)
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatal(err)
@@ -160,12 +159,12 @@ func TestNewFromServiceAccountFileAndInvalidToken(t *testing.T) {
 	if err := os.WriteFile(saPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := New(Config{ServiceAccountPath: saPath})
+	client, err := NewFCM(FCMConfig{ServiceAccountPath: saPath})
 	if err != nil {
 		t.Fatal(err)
 	}
 	client.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
-	if _, err := client.Send(context.Background(), Request{Token: "bad token with spaces"}); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("expected ErrInvalidToken, got %v", err)
+	if _, err := client.Send(context.Background(), FCMRequest{Token: "bad token with spaces"}); !errors.Is(err, ErrInvalidFCMToken) {
+		t.Fatalf("expected ErrInvalidFCMToken, got %v", err)
 	}
 }

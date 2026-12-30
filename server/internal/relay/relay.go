@@ -30,7 +30,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/fcm"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
@@ -49,7 +48,7 @@ type Config struct {
 	// APNsBase replaces Apple's host: only for the end-to-end script (scripts/test/relay_sim_e2e.sh).
 	APNsBase string `json:"apns_base,omitempty"`
 	// FCM is optional Firebase Cloud Messaging HTTP v1 configuration; nil or empty runs APNs only.
-	FCM *fcm.Config `json:"fcm,omitempty"`
+	FCM *FCMConfig `json:"fcm,omitempty"`
 	// FCMBase replaces Google's FCM host for local end-to-end tests.
 	FCMBase string `json:"fcm_base,omitempty"`
 }
@@ -59,9 +58,9 @@ type Sender interface {
 	Send(ctx context.Context, r apns.Request) (apns.Result, error)
 }
 
-// FCMSender is what the relay needs from FCM (fcm.Client; a fake in tests).
+// FCMSender is what the relay needs from FCM (FCMClient; a fake in tests).
 type FCMSender interface {
-	Send(ctx context.Context, r fcm.Request) (fcm.Result, error)
+	Send(ctx context.Context, r FCMRequest) (FCMResult, error)
 }
 
 const (
@@ -357,7 +356,7 @@ func (s *Server) sendFCM(w http.ResponseWriter, ctx context.Context, g grant, re
 	if req.Type == "alert" && req.Priority != "5" {
 		priority = "high"
 	}
-	out := fcm.Request{
+	out := FCMRequest{
 		Token:       g.Token,
 		Priority:    priority,
 		CollapseKey: req.CollapseID,
@@ -717,7 +716,7 @@ func Run(ctx context.Context, path string) error {
 		return err
 	}
 	if cfg.FCM != nil && cfg.FCM.Configured() {
-		fcmClient, err := fcm.New(*cfg.FCM)
+		fcmClient, err := NewFCM(*cfg.FCM)
 		if err != nil {
 			return fmt.Errorf("relay fcm: %w", err)
 		}

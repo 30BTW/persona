@@ -3,9 +3,7 @@ package hub
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/push"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
@@ -323,48 +322,23 @@ func (p *Pusher) postUnifiedPushOnce(d Device, pushType, priority, topic string,
 	if !p.validUnifiedPushEndpoint(d.PushEndpoint) {
 		return relayResult{}, -1, fmt.Errorf("%w: invalid unifiedpush endpoint", errNotSent)
 	}
-	hr, err := http.NewRequest(http.MethodPost, d.PushEndpoint, bytes.NewReader(sealed))
-	if err != nil {
-		return relayResult{}, -1, fmt.Errorf("%w: %v", errNotSent, err)
-	}
-	hr.Header.Set("Content-Type", "application/octet-stream")
-	if pushType == "background" {
-		hr.Header.Set("TTL", "3600")
-		hr.Header.Set("Urgency", "normal")
-	} else {
-		hr.Header.Set("TTL", "86400")
-		if priority == "5" {
-			hr.Header.Set("Urgency", "normal")
-		} else {
-			hr.Header.Set("Urgency", "high")
-		}
-	}
-	if topic != "" {
-		hr.Header.Set("Topic", topic)
-	}
-	client := p.unifiedPush
-	if client == nil {
-		client = newUnifiedPushClient()
-	}
 	sent := time.Now()
-	resp, err := client.Do(hr)
+	gone, status, err := push.PostUnifiedPushOnce(p.unifiedPush, d.PushEndpoint, pushType, priority, topic, sealed)
 	if err != nil {
+		if status == -1 {
+			return relayResult{}, -1, fmt.Errorf("%w: %v", errNotSent, err)
+		}
+		if status > 0 {
+			return relayResult{}, status, &relayRefusal{status: status, msg: "unifiedpush"}
+		}
 		return relayResult{}, 0, err
 	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-	}()
-	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		p.logf("unifiedpush %s: %s push accepted in %d ms", d.Name, pushType, time.Since(sent).Milliseconds())
-		return relayResult{}, resp.StatusCode, nil
-	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
-		p.logf("unifiedpush %s: %s endpoint gone (%d)", d.Name, pushType, resp.StatusCode)
-		return relayResult{gone: true}, resp.StatusCode, nil
-	default:
-		return relayResult{}, resp.StatusCode, &relayRefusal{status: resp.StatusCode, msg: "unifiedpush"}
+	if gone {
+		p.logf("unifiedpush %s: %s endpoint gone (%d)", d.Name, pushType, status)
+		return relayResult{gone: true}, status, nil
 	}
+	p.logf("unifiedpush %s: %s push accepted in %d ms", d.Name, pushType, time.Since(sent).Milliseconds())
+	return relayResult{}, status, nil
 }
 
 // sealForBytes seals a push's payload to the device's key, stamped with when it was sealed (the phone shows only
@@ -399,13 +373,7 @@ func (p *Pusher) sealFor(d Device, payload map[string]any) (string, error) {
 const relayMaxPlain = relayproto.MaxSealed/4*3 - pushcrypto.MinSealed
 
 // relayCollapseID: the relay sees a hash of the collapse id (a card's, cardCollapseID, or another push's), not the id.
-func relayCollapseID(id string) string {
-	if id == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(sum[:16])
-}
+func relayCollapseID(id string) string { return push.RelayCollapseID(id) }
 
 func fitAlert(payload map[string]any, most int) ([]byte, error) {
 	return pushburst.FitAlert(payload, most)

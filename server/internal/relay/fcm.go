@@ -1,9 +1,4 @@
-// Package fcm sends data-only push notifications via Firebase Cloud Messaging HTTP v1
-// using a Google service account JSON file. It uses only the Go standard library and
-// remains optional so relays without Firebase credentials run cleanly with APNs only.
-//
-//persona:layer library
-package fcm
+package relay
 
 import (
 	"bytes"
@@ -31,64 +26,63 @@ import (
 )
 
 const (
-	defaultBaseURL     = "https://fcm.googleapis.com"
-	defaultTokenURL    = "https://oauth2.googleapis.com/token"
-	messagingScope     = "https://www.googleapis.com/auth/firebase.messaging"
-	jwtGrantType       = "urn:ietf:params:oauth:grant-type:jwt-bearer"
-	tokenRefreshMargin = 2 * time.Minute
-	maxResponseBytes   = 64 << 10
+	fcmDefaultBaseURL     = "https://fcm.googleapis.com"
+	fcmDefaultTokenURL    = "https://oauth2.googleapis.com/token"
+	fcmMessagingScope     = "https://www.googleapis.com/auth/firebase.messaging"
+	fcmJWTGrantType       = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+	fcmTokenRefreshMargin = 2 * time.Minute
+	fcmMaxResponseBytes   = 64 << 10
 )
 
-// ErrInvalidToken reports a malformed FCM registration token rejected locally before contacting FCM.
-var ErrInvalidToken = errors.New("fcm: invalid registration token")
+// ErrInvalidFCMToken reports a malformed FCM registration token rejected locally before contacting FCM.
+var ErrInvalidFCMToken = errors.New("fcm: invalid registration token")
 
-// Config configures the FCM HTTP v1 sender (the optional "fcm" object in relay.json).
-// Type alias to an unexported wire shape so this library adds no exported-field record.
-type Config = config
+// FCMConfig configures the optional FCM HTTP v1 sender (the optional "fcm" object in relay.json).
+type FCMConfig = fcmConfig
 
-type config struct {
+type fcmConfig struct {
 	ProjectID          string `json:"project_id,omitempty"`
 	ServiceAccountPath string `json:"service_account_path,omitempty"`
 }
 
 // Configured reports whether a service account path was supplied.
-func (c config) Configured() bool {
+func (c fcmConfig) Configured() bool {
 	return strings.TrimSpace(c.ServiceAccountPath) != ""
 }
 
-// Request is one data-only FCM v1 message.
-type Request = request
+// FCMRequest is one data-only FCM v1 message.
+type FCMRequest = fcmRequest
 
-type request struct {
+type fcmRequest struct {
 	Token       string
 	Priority    string // "high" or "normal"
 	CollapseKey string
 	Data        map[string]string
 }
 
-// Result is FCM's HTTP response when FCM answered.
-type Result = result
+// FCMResult is FCM's HTTP response when FCM answered.
+type FCMResult = fcmResult
 
-type result struct {
+type fcmResult struct {
 	Status    int
 	ErrorCode string
 	Message   string
 }
 
 // Gone reports whether FCM says the registration token is permanently unregistered.
-func (r result) Gone() bool {
+func (r fcmResult) Gone() bool {
 	return r.Status == http.StatusNotFound || r.ErrorCode == "UNREGISTERED"
 }
 
-type serviceAccount struct {
+type fcmServiceAccount struct {
 	ProjectID   string `json:"project_id"`
 	ClientEmail string `json:"client_email"`
 	PrivateKey  string `json:"private_key"`
 	TokenURI    string `json:"token_uri"`
 }
 
-// Client signs OAuth2 JWT assertions for a Google service account and posts FCM HTTP v1 data messages.
-type Client struct {
+// FCMClient signs OAuth2 JWT assertions for a Google service account and posts FCM HTTP v1 data messages.
+type FCMClient struct {
 	projectID   string
 	clientEmail string
 	tokenURI    string
@@ -102,8 +96,8 @@ type Client struct {
 	expiresAt time.Time
 }
 
-// New loads a Google service account JSON file and constructs an FCM HTTP v1 client.
-func New(cfg Config) (*Client, error) {
+// NewFCM loads a Google service account JSON file and constructs an FCM HTTP v1 client.
+func NewFCM(cfg FCMConfig) (*FCMClient, error) {
 	path := strings.TrimSpace(cfg.ServiceAccountPath)
 	if path == "" {
 		return nil, errors.New("fcm: service_account_path is empty")
@@ -119,7 +113,7 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fcm service account: %w", err)
 	}
-	var sa serviceAccount
+	var sa fcmServiceAccount
 	if err := json.Unmarshal(raw, &sa); err != nil {
 		return nil, fmt.Errorf("fcm service account json: %w", err)
 	}
@@ -127,19 +121,19 @@ func New(cfg Config) (*Client, error) {
 	if projectID == "" {
 		projectID = strings.TrimSpace(sa.ProjectID)
 	}
-	key, err := parseRSAPrivateKey([]byte(sa.PrivateKey))
+	key, err := parseFCMRSAPrivateKey([]byte(sa.PrivateKey))
 	if err != nil {
 		return nil, fmt.Errorf("fcm private key: %w", err)
 	}
 	tokenURI := strings.TrimSpace(sa.TokenURI)
 	if tokenURI == "" {
-		tokenURI = defaultTokenURL
+		tokenURI = fcmDefaultTokenURL
 	}
-	return NewWithKey(projectID, sa.ClientEmail, key, defaultBaseURL, tokenURI)
+	return NewFCMWithKey(projectID, sa.ClientEmail, key, fcmDefaultBaseURL, tokenURI)
 }
 
-// NewWithKey builds an FCM client from an in-memory RSA private key (used by New and unit tests).
-func NewWithKey(projectID, clientEmail string, key *rsa.PrivateKey, baseURL, tokenURL string) (*Client, error) {
+// NewFCMWithKey builds an FCM client from an in-memory RSA private key (used by NewFCM and unit tests).
+func NewFCMWithKey(projectID, clientEmail string, key *rsa.PrivateKey, baseURL, tokenURL string) (*FCMClient, error) {
 	projectID = strings.TrimSpace(projectID)
 	clientEmail = strings.TrimSpace(clientEmail)
 	if projectID == "" {
@@ -152,12 +146,12 @@ func NewWithKey(projectID, clientEmail string, key *rsa.PrivateKey, baseURL, tok
 		return nil, errors.New("fcm: private key is nil")
 	}
 	if baseURL == "" {
-		baseURL = defaultBaseURL
+		baseURL = fcmDefaultBaseURL
 	}
 	if tokenURL == "" {
-		tokenURL = defaultTokenURL
+		tokenURL = fcmDefaultTokenURL
 	}
-	return &Client{
+	return &FCMClient{
 		projectID:   projectID,
 		clientEmail: clientEmail,
 		tokenURI:    strings.TrimRight(tokenURL, "/"),
@@ -169,27 +163,20 @@ func NewWithKey(projectID, clientEmail string, key *rsa.PrivateKey, baseURL, tok
 }
 
 // SetBase overrides the FCM API host (for local end-to-end scripts and tests).
-func (c *Client) SetBase(base string) {
+func (c *FCMClient) SetBase(base string) {
 	if base != "" {
 		c.baseURL = strings.TrimRight(base, "/")
 	}
 }
 
-// SetTokenURL overrides the OAuth2 token endpoint (for tests).
-func (c *Client) SetTokenURL(u string) {
-	if u != "" {
-		c.tokenURI = strings.TrimRight(u, "/")
-	}
-}
-
 // Send posts one data-only notification to FCM HTTP v1. A 401 invalidates the cached OAuth2 access token and retries once.
-func (c *Client) Send(ctx context.Context, r Request) (Result, error) {
+func (c *FCMClient) Send(ctx context.Context, r FCMRequest) (FCMResult, error) {
 	if !relayproto.ValidFCMToken(r.Token) {
-		return Result{}, ErrInvalidToken
+		return FCMResult{}, ErrInvalidFCMToken
 	}
 	tok, err := c.accessToken(ctx, "")
 	if err != nil {
-		return Result{}, fmt.Errorf("fcm oauth: %w", err)
+		return FCMResult{}, fmt.Errorf("fcm oauth: %w", err)
 	}
 	res, err := c.post(ctx, r, tok)
 	if err != nil || res.Status != http.StatusUnauthorized {
@@ -197,12 +184,12 @@ func (c *Client) Send(ctx context.Context, r Request) (Result, error) {
 	}
 	tok, err = c.accessToken(ctx, tok)
 	if err != nil {
-		return Result{}, fmt.Errorf("fcm oauth refresh: %w", err)
+		return FCMResult{}, fmt.Errorf("fcm oauth refresh: %w", err)
 	}
 	return c.post(ctx, r, tok)
 }
 
-func (c *Client) post(ctx context.Context, r Request, bearer string) (Result, error) {
+func (c *FCMClient) post(ctx context.Context, r FCMRequest, bearer string) (FCMResult, error) {
 	priority := "normal"
 	if strings.EqualFold(r.Priority, "high") || r.Priority == "10" {
 		priority = "high"
@@ -220,26 +207,26 @@ func (c *Client) post(ctx context.Context, r Request, bearer string) (Result, er
 	}
 	body, err := json.Marshal(envelope)
 	if err != nil {
-		return Result{}, err
+		return FCMResult{}, err
 	}
 	endpoint := fmt.Sprintf("%s/v1/projects/%s/messages:send", c.baseURL, url.PathEscape(c.projectID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return Result{}, err
+		return FCMResult{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
 		c.http.CloseIdleConnections()
-		return Result{}, err
+		return FCMResult{}, err
 	}
-	limited := io.LimitReader(resp.Body, maxResponseBytes)
+	limited := io.LimitReader(resp.Body, fcmMaxResponseBytes)
 	defer func() {
 		_, _ = io.Copy(io.Discard, limited)
 		_ = resp.Body.Close()
 	}()
-	res := Result{Status: resp.StatusCode}
+	res := FCMResult{Status: resp.StatusCode}
 	if resp.StatusCode == http.StatusOK {
 		return res, nil
 	}
@@ -268,14 +255,14 @@ func (c *Client) post(ctx context.Context, r Request, bearer string) (Result, er
 	return res, nil
 }
 
-func (c *Client) accessToken(ctx context.Context, stale string) (string, error) {
+func (c *FCMClient) accessToken(ctx context.Context, stale string) (string, error) {
 	c.mu.Lock()
 	if stale != "" && c.token == stale {
 		c.token = ""
 		c.expiresAt = time.Time{}
 	}
 	now := c.now()
-	if c.token != "" && now.Add(tokenRefreshMargin).Before(c.expiresAt) {
+	if c.token != "" && now.Add(fcmTokenRefreshMargin).Before(c.expiresAt) {
 		tok := c.token
 		c.mu.Unlock()
 		return tok, nil
@@ -287,7 +274,7 @@ func (c *Client) accessToken(ctx context.Context, stale string) (string, error) 
 		return "", err
 	}
 	form := url.Values{
-		"grant_type": {jwtGrantType},
+		"grant_type": {fcmJWTGrantType},
 		"assertion":  {assertion},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURI, strings.NewReader(form.Encode()))
@@ -299,7 +286,7 @@ func (c *Client) accessToken(ctx context.Context, stale string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	limited := io.LimitReader(resp.Body, maxResponseBytes)
+	limited := io.LimitReader(resp.Body, fcmMaxResponseBytes)
 	defer func() {
 		_, _ = io.Copy(io.Discard, limited)
 		_ = resp.Body.Close()
@@ -327,7 +314,7 @@ func (c *Client) accessToken(ctx context.Context, stale string) (string, error) 
 	return out.AccessToken, nil
 }
 
-func (c *Client) signAssertion(now time.Time) (string, error) {
+func (c *FCMClient) signAssertion(now time.Time) (string, error) {
 	enc := base64.RawURLEncoding
 	header, err := json.Marshal(struct {
 		Alg string `json:"alg"`
@@ -345,7 +332,7 @@ func (c *Client) signAssertion(now time.Time) (string, error) {
 		Exp   int64  `json:"exp"`
 	}{
 		Iss:   c.clientEmail,
-		Scope: messagingScope,
+		Scope: fcmMessagingScope,
 		Aud:   c.tokenURI,
 		Iat:   iat,
 		Exp:   iat + 3600,
@@ -362,7 +349,7 @@ func (c *Client) signAssertion(now time.Time) (string, error) {
 	return signingInput + "." + enc.EncodeToString(sig), nil
 }
 
-func parseRSAPrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
+func parseFCMRSAPrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
 		return nil, errors.New("no PEM block found")

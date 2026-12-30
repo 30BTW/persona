@@ -20,6 +20,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
+import persona.core.contracts.SessionKey
 import persona.core.contracts.api.DeviceNotificationPreferences
 import persona.core.contracts.api.SessionsRepository
 import java.security.interfaces.ECPublicKey
@@ -116,7 +117,37 @@ class PushPayloadHandlerTest {
         assertEquals(PushHandlingResult.Retracted(1, ""), retractResult)
         assertTrue(manager.activeNotifications.none { it.tag == "interaction:ix_push_1" })
 
-        // 3. Sealed wake push triggers wake callback without posting a visible alert.
+        // 3. Sealed done push (using hub's real aps.category=SESSION_DONE without kind) uses CH_DONE and collapses with WebSocket tag.
+        val donePayload = JSONObject().apply {
+            put("iat", now)
+            put("machine_id", "m1")
+            put("session_id", "s1")
+            put(
+                "aps",
+                JSONObject().apply {
+                    put("category", "SESSION_DONE")
+                    put("sound", "default")
+                    put(
+                        "alert",
+                        JSONObject().apply {
+                            put("title", "Build finished")
+                            put("body", "All tests passed")
+                        },
+                    )
+                },
+            )
+        }
+        val sealedDone = PushCrypto.seal(
+            keyPair.public as ECPublicKey,
+            donePayload.toString().toByteArray(Charsets.UTF_8),
+        )
+        assertEquals(PushHandlingResult.Notified("done:m1/s1", ""), handler.handleSealedBytes(sealedDone))
+        val doneShown = manager.activeNotifications.single { it.tag == "done:m1/s1" }
+        assertEquals(Notifier.CH_DONE, doneShown.notification.channelId)
+        notifier.retractSeen(SessionKey("m1", "s1"))
+        assertTrue(manager.activeNotifications.none { it.tag == "done:m1/s1" })
+
+        // 4. Sealed wake push triggers wake callback without posting a visible alert.
         val wakePayload = JSONObject().apply {
             put("iat", now)
             put("persona_wake", "phone_tool")

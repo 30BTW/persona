@@ -11,27 +11,26 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/fcm"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
 	"github.com/nwverse/persona/server/internal/relayproto"
 )
 
 type fakeFCM struct {
 	mu   sync.Mutex
-	got  []fcm.Request
-	resp fcm.Result
+	got  []FCMRequest
+	resp FCMResult
 	err  error
 }
 
-func (f *fakeFCM) Send(_ context.Context, r fcm.Request) (fcm.Result, error) {
+func (f *fakeFCM) Send(_ context.Context, r FCMRequest) (FCMResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.got = append(f.got, r)
 	if f.err != nil {
-		return fcm.Result{}, f.err
+		return FCMResult{}, f.err
 	}
 	if f.resp.Status == 0 {
-		return fcm.Result{Status: http.StatusOK}, nil
+		return FCMResult{Status: http.StatusOK}, nil
 	}
 	return f.resp, nil
 }
@@ -191,7 +190,7 @@ func TestFCMValidationAndErrorMapping(t *testing.T) {
 	}
 
 	// UNREGISTERED maps to 410 Gone.
-	fcmFake.resp = fcm.Result{Status: http.StatusNotFound, ErrorCode: "UNREGISTERED"}
+	fcmFake.resp = FCMResult{Status: http.StatusNotFound, ErrorCode: "UNREGISTERED"}
 	code, out = call(h, "/relay/v1/push", grantStr, map[string]any{
 		"type":   "alert",
 		"sealed": sealed,
@@ -201,7 +200,7 @@ func TestFCMValidationAndErrorMapping(t *testing.T) {
 	}
 
 	// Upstream 503 maps to 502 Bad Gateway.
-	fcmFake.resp = fcm.Result{Status: http.StatusServiceUnavailable, ErrorCode: "UNAVAILABLE"}
+	fcmFake.resp = FCMResult{Status: http.StatusServiceUnavailable, ErrorCode: "UNAVAILABLE"}
 	code, _ = call(h, "/relay/v1/push", grantStr, map[string]any{
 		"type":   "alert",
 		"sealed": sealed,
