@@ -86,15 +86,15 @@ describe("macOS unified titlebar bridge & Apple G2 contour", () => {
 
   it("computes continuous bay cutouts, header insets, and G2 contours across sidebar transition widths", () => {
     expect(sidebarBayCutout(284)).toBe(0);
-    expect(sidebarBayCutout(168)).toBe(0);
-    expect(sidebarBayCutout(56)).toBe(112);
-    expect(sidebarBayCutout(0)).toBe(166);
+    expect(sidebarBayCutout(224)).toBe(0);
+    expect(sidebarBayCutout(56)).toBe(168);
+    expect(sidebarBayCutout(0)).toBe(222);
     expect(macHeaderInset(0)).toBe(16);
-    expect(macHeaderInset(112)).toBe(146);
-    expect(macHeaderInset(166)).toBe(200);
+    expect(macHeaderInset(168)).toBe(202);
+    expect(macHeaderInset(222)).toBe(256);
     expect(appleG2ContourAt(900, 600, 0)).toEqual(appleG2Contour(900, 600, null));
-    expect(appleG2ContourAt(900, 600, 112)).toEqual(appleG2Contour(900, 600, "rail"));
-    expect(appleG2ContourAt(900, 600, 166)).toEqual(appleG2Contour(900, 600, "hidden"));
+    expect(appleG2ContourAt(900, 600, 168)).toEqual(appleG2Contour(900, 600, "rail"));
+    expect(appleG2ContourAt(900, 600, 222)).toEqual(appleG2Contour(900, 600, "hidden"));
     const mid = appleG2ContourAt(900, 600, 12);
     expect(mid.clip).toContain("30,0 ");
     expect(mid.stroke).toContain("30.25,0.5 ");
@@ -105,13 +105,13 @@ describe("macOS unified titlebar bridge & Apple G2 contour", () => {
     expect(plain.clip.startsWith("M 14,0 ")).toBe(true);
 
     const rail = appleG2Contour(900, 600, "rail");
-    expect(rail.clip.startsWith("M 134,0 ")).toBe(true);
-    expect(rail.clip).toContain("14,44 H 102 C 113.5,44");
-    expect(rail.stroke).toContain("14,44.5 H 102.5");
+    expect(rail.clip.startsWith("M 190,0 ")).toBe(true);
+    expect(rail.clip).toContain("14,44 H 158 C 169.5,44");
+    expect(rail.stroke).toContain("14,44.5 H 158.5");
 
     const hidden = appleG2Contour(900, 600, "hidden");
-    expect(hidden.clip.startsWith("M 188,0 ")).toBe(true);
-    expect(hidden.clip).toContain("14,44 H 156");
+    expect(hidden.clip.startsWith("M 244,0 ")).toBe(true);
+    expect(hidden.clip).toContain("14,44 H 212");
   });
 
   it("clips <main> immediately on initial mount in rail mode (Cmd+R reload regression)", () => {
@@ -132,19 +132,21 @@ describe("macOS unified titlebar bridge & Apple G2 contour", () => {
     }
     act(() => root.render(<ShellProbe />));
     const main = host.querySelector("main")!;
-    expect(main.style.clipPath).toContain("M 134,0 ");
+    expect(main.style.clipPath).toContain("M 190,0 ");
     expect(host.querySelector("[data-mac-contour]")).not.toBeNull();
   });
 
-  it("places divider, collapse, and search buttons inside MacBayTools across expanded, rail, and hidden states", () => {
+  it("places divider, collapse, history arrows, and search buttons inside MacBayTools across expanded, rail, and hidden states", () => {
     const onSearch = vi.fn();
     setSidebarCollapsed(false);
     act(() => root.render(<MacBayTools bay="expanded" onSearch={onSearch} />));
     const expandedButtons = host.querySelectorAll("button");
-    expect(expandedButtons).toHaveLength(2);
+    expect(expandedButtons).toHaveLength(4);
     expect(expandedButtons[0]!.getAttribute("aria-label")).toBe("收起侧边栏");
     expect(expandedButtons[0]!.getAttribute("aria-expanded")).toBe("true");
-    expect(expandedButtons[1]!.getAttribute("aria-label")).toBe("搜索会话");
+    expect(expandedButtons[1]!.hasAttribute("data-nav-history-back")).toBe(true);
+    expect(expandedButtons[2]!.hasAttribute("data-nav-history-forward")).toBe(true);
+    expect(expandedButtons[3]!.getAttribute("aria-label")).toBe("搜索会话");
     const tools = host.querySelector<HTMLElement>("[data-mac-bay-tools]")!;
     expect(tools.style.left).toBe("86px");
     expect(tools.style.top).toBe("11.5px");
@@ -152,20 +154,20 @@ describe("macOS unified titlebar bridge & Apple G2 contour", () => {
 
     act(() => expandedButtons[0]!.click());
     expect(getLayout().sidebarCollapsed).toBe(true);
-    act(() => expandedButtons[1]!.click());
+    act(() => expandedButtons[3]!.click());
     expect(onSearch).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves only the collapse button when the layout hides search", () => {
-    const names = () => [...host.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
+  it("keeps the history arrows when the layout hides search, and only those beside collapse", () => {
+    const labels = () => [...host.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? (b.hasAttribute("data-nav-history-back") ? "back" : b.hasAttribute("data-nav-history-forward") ? "forward" : ""));
     const draw = () => act(() => root.render(<MacBayTools bay="expanded" onSearch={() => {}} />));
     setSidebarCollapsed(false);
     const read = placeEntries({ "core/shell.desktop-search": "hidden" });
     draw();
-    expect(names()).toEqual(["收起侧边栏"]);
+    expect(labels()).toEqual(["收起侧边栏", "back", "forward"]);
     read.mockReturnValue(undefined);
     draw();
-    expect(names()).toEqual(["收起侧边栏", "搜索会话"]);
+    expect(labels()).toEqual(["收起侧边栏", "back", "forward", "搜索会话"]);
   });
 
   it("expands from rail and exits maximized hidden state when MacBayTools expand button is clicked", () => {
@@ -173,7 +175,7 @@ describe("macOS unified titlebar bridge & Apple G2 contour", () => {
     setSidebarCollapsed(true);
     act(() => root.render(<MacBayTools bay="rail" onSearch={onSearch} />));
     const buttons = host.querySelectorAll("button");
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(4);
     act(() => buttons[0]!.click());
     expect(getLayout().sidebarCollapsed).toBe(false);
     expect(getLayout().maximized).toBe(false);
@@ -186,7 +188,7 @@ describe("macOS unified titlebar bridge & Apple G2 contour", () => {
     expect(getLayout().maximized).toBe(false);
     expect(getLayout().sidebarCollapsed).toBe(false);
 
-    act(() => host.querySelectorAll("button")[1]!.click());
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="搜索会话"]')!.click());
     expect(onSearch).toHaveBeenCalledTimes(1);
   });
 

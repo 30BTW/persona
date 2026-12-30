@@ -9,6 +9,7 @@ import { moduleExtensionAt, moduleKBKindAt, moduleOn, modulePath, moduleRouteAt 
 import { healthReadOnlyRoute } from "./health-archive";
 import { resetSeenVisitOnNavigation } from "./seen-rows";
 import { preserveSafeUi } from "./settings/safe-ui";
+import { navOnPopstate, navStateWithExistingMeta, navUpdateCurrentPath, prepareNavPush, prepareNavReplace } from "./nav-stack";
 
 // Persona's main conversation is the front door (like the app, which opens on the assistant): `/` and `/persona` open it, `/persona/<id>` is
 // one conversation, `/persona/new` starts a one-off one, and "Overview" lives at `/overview`. `/extension/<id>/<ui>` is an extension's page
@@ -524,6 +525,7 @@ let returnedTo = "";
 if (typeof addEventListener !== "undefined") {
   addEventListener("popstate", () => {
     returnedTo = location.pathname + location.search;
+    navOnPopstate();
     routeChanged();
   });
   addEventListener("hashchange", routeChanged);
@@ -531,12 +533,15 @@ if (typeof addEventListener !== "undefined") {
 
 /** Redirect the entry just reached by Back or Forward, keeping scroll restoration on its final URL. */
 export function replaceReturnedEntry(url: string, state: unknown) {
-  history.replaceState(state, "", preserveSafeUi(url, location));
+  const finalUrl = preserveSafeUi(url, location);
+  history.replaceState(navStateWithExistingMeta(state), "", finalUrl);
   returnedTo = location.pathname + location.search;
+  navUpdateCurrentPath(finalUrl);
 }
 
 /** Notifies route subscribers after an out-of-band `history.replaceState` (such as consuming `?at=`). */
 export function syncRouteAfterReplace() {
+  if (typeof location !== "undefined") navUpdateCurrentPath((location.pathname || "") + (location.search || ""));
   routeChanged();
 }
 
@@ -570,10 +575,13 @@ export function navigate(r: Route | string, replace = false, state: Record<strin
     state = { ...state, extensionBack: location.pathname + location.search };
   }
   returnedTo = "";
+  // Keep the bounded page-history stack in step with the browser's entries: a push adds a record and its cursor, a
+  // replace updates the current record in place (filters and ?at= consumption never add entries).
+  const nextState = replace ? prepareNavReplace(to, state) : prepareNavPush(to, state);
   // From inside an open overlay stack: unwind the overlay entries and navigate, or carry a replace down to the base (#1996, #11643).
-  if (navigateOverlay(to, state, replace, routeChanged)) return;
-  if (replace) history.replaceState(state ?? history.state, "", to);
-  else history.pushState(state, "", to);
+  if (navigateOverlay(to, nextState, replace, routeChanged)) return;
+  if (replace) history.replaceState(nextState, "", to);
+  else history.pushState(nextState, "", to);
   routeChanged();
 }
 

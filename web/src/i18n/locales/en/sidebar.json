@@ -297,5 +297,14 @@
   "moved_to_agents": "Moved to Agents",
   "moved_to_persona_chats": "Moved back to Persona chats",
   "move_to_agents_failed": "Could not move to Agents: {error}",
-  "move_to_persona_chats_failed": "Could not move back to Persona chats: {error}"
+  "move_to_persona_chats_failed": "Could not move back to Persona chats: {error}",
+  "nav_history_back": "Back",
+  "nav_history_forward": "Forward",
+  "nav_history_back_to": "Back to {title}",
+  "nav_history_forward_to": "Forward to {title}",
+  "nav_history_menu": "History",
+  "nav_history_current": "Current page",
+  "nav_history_empty": "No history yet",
+  "nav_history_back_unavailable": "Nothing to go back to",
+  "nav_history_forward_unavailable": "Nothing to go forward to"
 }

@@ -2,6 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backPastOverlays, isOverlayEntry, onOverlayEntry, openOverlay, overlayDepth, overlayState, settleOverlayEntry, takeOverlayEntry, withoutOverlayState } from "./back-close";
 import { navigate } from "./router";
 
+/** A history entry's page state without the bounded page-history cursor the router adds. */
+const pageState = (state: unknown) => {
+  if (!state || typeof state !== "object") return state;
+  const { personaNav: _nav, ...rest } = state as Record<string, unknown>;
+  return rest;
+};
+
 describe("overlay history entries", () => {
   it("marks an entry as one overlay's, keeping the page's state", () => {
     const s = overlayState({ scroll: 3 }, "o1");
@@ -231,17 +238,17 @@ describe("openOverlay", () => {
     expect(overlayDepth()).toBe(2);
     navigate("/next", false, { picked: 3 });
     await vi.runAllTimersAsync();
-    expect([location.href, history.state]).toEqual(["/next", { picked: 3 }]);
+    expect([location.href, pageState(history.state)]).toEqual(["/next", { picked: 3 }]);
     expect(upper).toHaveBeenCalledOnce();
     expect(upper).toHaveBeenCalledWith(true);
     expect(lower).toHaveBeenCalledOnce();
     expect(lower).toHaveBeenCalledWith(true);
     b.pressBack();
     await vi.runAllTimersAsync();
-    expect([location.href, history.state]).toEqual(["/source", { scroll: 7 }]);
+    expect([location.href, pageState(history.state)]).toEqual(["/source", { scroll: 7 }]);
     b.history.go(1);
     await vi.runAllTimersAsync();
-    expect([location.href, history.state]).toEqual(["/next", { picked: 3 }]);
+    expect([location.href, pageState(history.state)]).toEqual(["/next", { picked: 3 }]);
     b.history.go(-2);
     await vi.runAllTimersAsync();
     expect(location.href).toBe("/s/m/a");
@@ -285,7 +292,7 @@ describe("openOverlay", () => {
     await vi.runAllTimersAsync();
     b.pressBack();
     await vi.runAllTimersAsync();
-    expect([location.href, history.state]).toEqual(["/renamed", { scroll: 12 }]);
+    expect([location.href, pageState(history.state)]).toEqual(["/renamed", { scroll: 12 }]);
     b.pressBack();
     await vi.runAllTimersAsync();
     expect(location.href).toBe("/s/m/a");
@@ -392,7 +399,7 @@ describe("settleOverlayEntry", () => {
     const go = vi.spyOn(b.history, "go");
     await settle();
     expect(go.mock.calls).toEqual([[-9]]);
-    expect([location.href, history.state]).toEqual(["/source", { selected: 3 }]);
+    expect([location.href, pageState(history.state)]).toEqual(["/source", { selected: 3 }]);
     b.pressBack();
     await vi.runAllTimersAsync();
     expect(location.href).toBe("/s/m/a");

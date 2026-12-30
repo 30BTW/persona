@@ -37,6 +37,7 @@ import { useEffectiveSidebarAgentsPlacement } from "../../../lib/sidebar-agents-
 import { NAV_SEARCH_CHATS, NAV_SIDEBAR_AGENTS_ADD, projectSidebarAgents, projectSidebarConversations, projectSidebarHeader } from "../../sidebar-placements";
 import { countUse, withUse } from "../../../lib/ui-placement-activation";
 import { SIDEBAR_CONTROL } from "../../SidebarAtoms";
+import { NavHistoryArrows } from "./NavHistoryArrows";
 export { SIDEBAR_CONTROL };
 
 /** The button that folds the sidebar to the rail and opens it again (⌘⌥B by default; the hint follows a rebinding). */
@@ -174,8 +175,9 @@ export function SidebarRail({ route, onSearch: rawOnSearch, onNewAgent: rawOnNew
   return (
     <aside data-sidebar-rail onPointerEnter={(e) => e.pointerType !== "touch" && !document.documentElement.classList.contains("is-spatial") && onPeek?.(true)} onPointerLeave={() => onPeek?.(false)} className="flex h-full w-full flex-col items-center bg-canvas py-2.5">
       {!hideCollapse && (
-        <div data-rail-top-controls className="flex flex-col items-center">
+        <div data-rail-top-controls className="flex flex-col items-center gap-0.5">
           <CollapseButton collapsed chord={bindings["left-sidebar"]} />
+          <NavHistoryArrows orientation="vertical" />
         </div>
       )}
       <div className="mt-1 flex flex-col items-center gap-0.5">

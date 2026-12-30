@@ -37,6 +37,8 @@ import { href, inWorkView, navigate, onLinkClick, type Route, routePath, stripEx
 import { useActiveSplitDrag } from "./lib/split-drag";
 import { agentChatKey, noteChatShown, personaChatKey } from "./lib/recent-chats";
 import { ago, sessionTitle, shortPath } from "./lib/format";
+import { conversationTitle } from "./lib/conversations";
+import { setCurrentNavTitle } from "./lib/nav-stack";
 import type { Session } from "./lib/types";
 import { useTabLookup } from "./lib/tab-lookup";
 import { ConnectionPill } from "./views/ConnectionPill";
@@ -900,6 +902,14 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     inWorkView(route) || route.name === "terminal" ? t("work-entry.title") : route.name === "shell" ? t("sidebar.nav_shell") : pane ? agentTitle || "Agent" : route.name === "persona" ? "Persona" : route.name === "persona-new" ? t("app.title_new_chat") : route.name === "history" ? t("app.title_history") : route.name === "module" ? moduleTitle(route) ?? t("app.title_home") : route.name === "track" ? trackTitle || t("app.title_space") : route.name === "track-new" ? t("app.title_new_space") : route.name === "profile" ? t("app.title_profile") : route.name === "inbox" ? t("app.title_inbox") : route.name === "messages" ? t("app.title_messages") : route.name === "starred" ? t("starred.title") : route.name === "published" ? t("sidebar.nav_published")
       : route.name === "request" ? t("app.title_request") : route.name === "routines" ? t("app.title_routines") : route.name === "kb" ? t("app.title_kb") : route.name === "workspace-board" ? t("app.title_workspace_board") : route.name === "todos" ? t("app.title_todos") : route.name === "tasks" ? t("sidebar.nav_tasks") : route.name === "machines" ? t("app.title_machines") : route.name === "machine" ? titleMachine || t("app.title_machines") : route.name === "space" ? onMachineTitle(homeSpace ? t("lib-terminals.my_terminals") : route.space, titleMachine) : route.name === "settings" || route.name === "lark-oauth" ? t("app.title_settings") : route.name === "authorize-browser" ? t("app.title_authorize_browser")
       : route.name === "agents" ? t("app.title_agents") : route.name === "agent-list" ? "Agents" : route.name === "agent-new" ? t("sidebar.new_agent") : route.name === "agent-archives" ? t("app.title_agent_archives") : route.name === "compare" ? t("app.title_compare_runs") : route.name === "split" ? t("app.title_split") : route.name === "extension" ? extensionTitle || t("app.title_extension") : route.name === "ext-terminal" ? route.target : route.name === "subscriptions" ? t("app.title_subscriptions") : route.name === "review-center" ? t("app.title_reviews") : route.name === "not-found" ? t("app.title_not_found") : t("app.title_home");
+  // The in-app Back / Forward tooltips name the page each entry goes to: the sidebar's name for the main chat and a
+  // conversation's own title, otherwise the page title the tab shows.
+  const personaSid = route.name === "persona" ? route.sid : undefined;
+  const personaConversation = useStore((s) => (personaSid ? s.assistant?.conversations.find((c) => c.session_id === personaSid) : undefined));
+  const navTitle = route.name === "persona"
+    ? (!personaSid || personaSid === personaMain ? t("sidebar.main_chat") : personaConversation ? conversationTitle(personaConversation) : title)
+    : title;
+  useEffect(() => { setCurrentNavTitle(navTitle); }, [navTitle]);
 
   // never reached the hub: say so with a way to try again, instead of pages loading forever (kept through a retry); the
   // Agents list reads the same flag, so the two always agree

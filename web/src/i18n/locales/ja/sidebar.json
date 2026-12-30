@@ -283,5 +283,14 @@
   "moved_to_agents": "Agents に移動しました",
   "moved_to_persona_chats": "Persona チャットに戻しました",
   "move_to_agents_failed": "Agents に移動できませんでした：{error}",
-  "move_to_persona_chats_failed": "Persona チャットに戻せませんでした：{error}"
+  "move_to_persona_chats_failed": "Persona チャットに戻せませんでした：{error}",
+  "nav_history_back": "戻る",
+  "nav_history_forward": "進む",
+  "nav_history_back_to": "戻る：{title}",
+  "nav_history_forward_to": "進む：{title}",
+  "nav_history_menu": "履歴",
+  "nav_history_current": "現在のページ",
+  "nav_history_empty": "履歴はまだありません",
+  "nav_history_back_unavailable": "戻れるページはありません",
+  "nav_history_forward_unavailable": "進めるページはありません"
 }

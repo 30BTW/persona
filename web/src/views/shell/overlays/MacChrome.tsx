@@ -10,6 +10,7 @@ import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { desktopChromePlacementBinding } from "./desktop-chrome-placements";
 import { CollapseButton, SIDEBAR_CONTROL } from "../navigation/SidebarRail";
+import { NavHistoryArrows } from "../navigation/NavHistoryArrows";
 
 /** Controls parked inside the 44 px Apple G2 bay beside the macOS traffic lights across expanded, rail, and hidden sidebar states. */
 export function MacBayTools({ bay, onSearch }: { bay: "expanded" | "rail" | "hidden"; onSearch: () => void }) {
@@ -32,6 +33,7 @@ export function MacBayTools({ bay, onSearch }: { bay: "expanded" | "rail" | "hid
           toggleMaximized();
         } : undefined}
       />
+      <NavHistoryArrows />
       {placed["core/shell.desktop-search"] && <button
         type="button"
         onClick={onSearch}

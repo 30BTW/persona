@@ -130,6 +130,7 @@ import { SnapshotMenu, SnapshotNote } from "../../SidebarSnapshot";
 import { GROUP_FILL, groupFill } from "../../SidebarTree";
 import { GroupBranch, LooseSection, MachineSection, OtherConversationsSection, RepoMachineSection, SessionTally, ShellSpaceSection, type SpaceMenuFn, type WorkspaceTreeActions, SpaceSection, TodoTreeView } from "../../SidebarTree";
 import { CollapseButton, PagesTally } from "./SidebarRail";
+import { NavHistoryArrows } from "./NavHistoryArrows";
 import type { PageSection } from "../../../lib/sidebar-pages";
 import { WindowedRows } from "../../WindowedRows";
 import { scoped, useScope, useScoped, useScopedInteractions, useScopedMachines, useScopedTodos } from "../../../lib/current-assistant";
@@ -782,6 +783,8 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
       locate.contextValue.report(req.id, "missing");
     }
   }, [agentsBlockMounted, showPending, codeProjectsLabs, agentsPageInDrawer, agentsSectionShown, locate.request, locate.contextValue, botmuxHiddenForLocate]);
+  const wideHeader = !narrow && !hideCollapse;
+  const headerLabeled = headerPlacement.barOrder.some((id) => headerPlacement.variants[id] === "icon-label");
   return (
     <LocateGeneration.Provider value={locate.locateGen}>
     <SidebarLocateContext.Provider value={locate.contextValue}>
@@ -789,66 +792,78 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
     <InSidebarRoot.Provider value>
     <aside ref={sidebarRoot} data-sidebar-root data-sidebar-hover-card={convPlacement.showHoverCard ? undefined : "off"} className="@container flex h-full w-full flex-col bg-canvas">
       <div className="px-2.5 pt-2.5">
-        {/* the head: the assistant, then search (⌘K) as an icon beside it, then the fold to the rail; the main chat is
-            Persona chats' first row (a phone's drawer keeps its icon here, where the rows are further down) */}
-        <div className={cx("flex items-center gap-0.5", headerPlacement.barOrder.some((id) => headerPlacement.variants[id] === "icon-label") && "flex-wrap", hideCollapse ? "mb-1" : "mb-2")}>
-          <div className="min-w-0 flex-1" data-ui-placement="core/navigation.switch-assistant" data-ui-protected="true"><AssistantSwitcher phase={phase} online={online} total={total} route={route} settingsInSidebar={gridPages.some((p) => p.k === "settings")} /></div>
-          {!hideCollapse && headerPlacement.barOrder.map((id) => {
-            if (id === NAV_SEARCH_CHATS) {
-              const labeled = headerPlacement.variants[NAV_SEARCH_CHATS] === "icon-label";
-              return (
-                // projected sidebar search
-                <button
-                  key={id}
-                  type="button"
-                  data-ui-placement={id}
-                  data-ui-variant={labeled ? "icon-label" : undefined}
-                  onClick={onSearch}
-                  aria-label={t("sidebar.search_sessions")}
-                  title={`${t("sidebar.search_sessions")} ${searchHint}`}
-                  className={cx(SIDEBAR_HEADER_BTN, "text-ink-2", labeled ? SIDEBAR_HEADER_LABELED : "size-7")}
-                >
-                  <Icon name="search" size={labeled ? 14 : 16} stroke={1.8} className="shrink-0" />
-                  {labeled && <span data-sidebar-header-label className="max-w-16 truncate @max-[200px]:hidden">{t("sidebar.search_sessions")}</span>}
-                </button>
-              );
-            }
-            if (id === NAV_OPEN_SPLIT) {
-              const labeled = headerPlacement.variants[NAV_OPEN_SPLIT] === "icon-label";
-              return (
-                // projected split-view action
-                <button
-                  key={id}
-                  type="button"
-                  data-sidebar-split-btn
-                  data-ui-placement={id}
-                  data-ui-variant={labeled ? "icon-label" : undefined}
-                  aria-label={t("sidebar.open_split")}
-                  aria-current={route.name === "split" ? "page" : undefined}
-                  title={t("sidebar.open_split")}
-                  onClick={() => {
-                    if (id) countUse(NAV_OPEN_SPLIT);
-                    navigate({ name: "split" });
-                    onNavigate?.();
-                  }}
-                  className={cx(SIDEBAR_HEADER_BTN, labeled ? SIDEBAR_HEADER_LABELED : "size-7", route.name === "split" ? "bg-hover text-ink" : "text-ink-2")}
-                >
-                  <Icon name="grid" size={labeled ? 14 : 15} stroke={1.8} className="shrink-0" />
-                  {labeled && <span data-sidebar-header-label className="max-w-16 truncate @max-[200px]:hidden">{t("sidebar.open_split")}</span>}
-                </button>
-              );
-            }
-            if (id === NAV_THEME) {
-              return <SidebarThemeButton key={id} placementId={id} />;
-            }
-            if (id === NAV_FULLSCREEN) {
-              return <SidebarFullscreenButton key={id} placementId={id} variant={headerPlacement.variants[NAV_FULLSCREEN]} />;
-            }
-            return null;
-          })}
-          {(narrow || !chats) && <PersonaRow {...mainChat} />}
-          {/* folds the column to the rail of icons (a wide screen; macOS desktop hosts it in MacBayTools; the drawer closes by its scrim) */}
-          {!narrow && !hideCollapse && <CollapseButton collapsed={false} chord={bindings["left-sidebar"]} />}
+        {/* the head: on a wide screen the history arrows and tools share the top row and the assistant gets the full
+            brand row below, so its name and status never truncate; the macOS desktop bay hosts the arrows and fold
+            instead, and a phone's drawer keeps the assistant, tools and main-chat icon in one row */}
+        <div className={cx(wideHeader ? "mb-2 flex flex-wrap items-center justify-between gap-x-1 gap-y-1.5" : cx("flex items-center gap-0.5", headerLabeled && "flex-wrap", hideCollapse ? "mb-1" : "mb-2"))}>
+          {wideHeader && <NavHistoryArrows />}
+          {!hideCollapse && (
+            <div className={cx("flex items-center gap-0.5", !wideHeader && "order-2", wideHeader && headerLabeled && "flex-wrap justify-end")}>
+              {headerPlacement.barOrder.map((id) => {
+                if (id === NAV_SEARCH_CHATS) {
+                  const labeled = headerPlacement.variants[NAV_SEARCH_CHATS] === "icon-label";
+                  return (
+                    // projected sidebar search
+                    <button
+                      key={id}
+                      type="button"
+                      data-ui-placement={id}
+                      data-ui-variant={labeled ? "icon-label" : undefined}
+                      onClick={onSearch}
+                      aria-label={t("sidebar.search_sessions")}
+                      title={`${t("sidebar.search_sessions")} ${searchHint}`}
+                      className={cx(SIDEBAR_HEADER_BTN, "text-ink-2", labeled ? SIDEBAR_HEADER_LABELED : "size-7")}
+                    >
+                      <Icon name="search" size={labeled ? 14 : 16} stroke={1.8} className="shrink-0" />
+                      {labeled && <span data-sidebar-header-label className="max-w-16 truncate @max-[200px]:hidden">{t("sidebar.search_sessions")}</span>}
+                    </button>
+                  );
+                }
+                if (id === NAV_OPEN_SPLIT) {
+                  const labeled = headerPlacement.variants[NAV_OPEN_SPLIT] === "icon-label";
+                  return (
+                    // projected split-view action
+                    <button
+                      key={id}
+                      type="button"
+                      data-sidebar-split-btn
+                      data-ui-placement={id}
+                      data-ui-variant={labeled ? "icon-label" : undefined}
+                      aria-label={t("sidebar.open_split")}
+                      aria-current={route.name === "split" ? "page" : undefined}
+                      title={t("sidebar.open_split")}
+                      onClick={() => {
+                        if (id) countUse(NAV_OPEN_SPLIT);
+                        navigate({ name: "split" });
+                        onNavigate?.();
+                      }}
+                      className={cx(SIDEBAR_HEADER_BTN, labeled ? SIDEBAR_HEADER_LABELED : "size-7", route.name === "split" ? "bg-hover text-ink" : "text-ink-2")}
+                    >
+                      <Icon name="grid" size={labeled ? 14 : 15} stroke={1.8} className="shrink-0" />
+                      {labeled && <span data-sidebar-header-label className="max-w-16 truncate @max-[200px]:hidden">{t("sidebar.open_split")}</span>}
+                    </button>
+                  );
+                }
+                if (id === NAV_THEME) {
+                  return <SidebarThemeButton key={id} placementId={id} />;
+                }
+                if (id === NAV_FULLSCREEN) {
+                  return <SidebarFullscreenButton key={id} placementId={id} variant={headerPlacement.variants[NAV_FULLSCREEN]} />;
+                }
+                return null;
+              })}
+              {/* folds the column to the rail of icons (macOS desktop hosts it in MacBayTools; the drawer closes by its scrim) */}
+              {!narrow && !hideCollapse && <CollapseButton collapsed={false} chord={bindings["left-sidebar"]} />}
+            </div>
+          )}
+          <div className={wideHeader ? "flex w-full basis-full items-center gap-0.5" : "contents"}>
+            <div className={cx("min-w-0 flex-1", !wideHeader && "order-1")} data-ui-placement="core/navigation.switch-assistant" data-ui-protected="true"><AssistantSwitcher phase={phase} online={online} total={total} route={route} settingsInSidebar={gridPages.some((p) => p.k === "settings")} /></div>
+            {(narrow || !chats) && (
+              <span className={wideHeader ? "contents" : "order-3 flex items-center"}>
+                <PersonaRow {...mainChat} />
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

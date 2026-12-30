@@ -15,6 +15,7 @@ import { confirmedDefaultManager, onDefaultManager } from "../../lib/manager-cho
 import { uuid } from "../../lib/format";
 import { takeOverlayEntry, withoutOverlayState } from "../../lib/back-close";
 import { navigate } from "../../lib/router";
+import { navStateForInPage } from "../../lib/nav-stack";
 import { safeWebURL } from "../../lib/format";
 import { openLink } from "../../lib/links";
 import { wideView } from "../../lib/code-view";
@@ -88,8 +89,8 @@ export function NativeExtensionUI({ openPage, readRememberedState, ...props }: P
     const next = [...(current.length >= MAX_STACK ? current.slice(0, MAX_STACK - 1) : current), page];
     if (historied && next.length > current.length) {
       const nextState = { ...(withoutOverlayState(history.state) ?? {}), extPage: next.length };
-      if (takeOverlayEntry()) history.replaceState(nextState, "", location.href);
-      else history.pushState(nextState, "", location.href);
+      if (takeOverlayEntry()) history.replaceState(navStateForInPage(nextState, location.href, false), "", location.href);
+      else history.pushState(navStateForInPage(nextState, location.href, true), "", location.href);
     }
     stackRef.current = next; setStack(next);
   }, [openPage, props.pages, props.extension, historied]);

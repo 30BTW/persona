@@ -283,5 +283,14 @@
   "moved_to_agents": "已移动到 Agents",
   "moved_to_persona_chats": "已移回 Persona 对话",
   "move_to_agents_failed": "移动到 Agents 失败：{error}",
-  "move_to_persona_chats_failed": "移回 Persona 对话失败：{error}"
+  "move_to_persona_chats_failed": "移回 Persona 对话失败：{error}",
+  "nav_history_back": "后退",
+  "nav_history_forward": "前进",
+  "nav_history_back_to": "返回：{title}",
+  "nav_history_forward_to": "前进：{title}",
+  "nav_history_menu": "历史记录",
+  "nav_history_current": "当前页面",
+  "nav_history_empty": "暂无历史记录",
+  "nav_history_back_unavailable": "没有可返回的页面",
+  "nav_history_forward_unavailable": "没有可前进的页面"
 }

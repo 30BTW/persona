@@ -404,13 +404,13 @@ describe("useSidebarTransition", () => {
     expect(mainEl().style.getPropertyValue("--mac-header-inset")).toBe("16px");
 
     advanceFrame(SIDEBAR_COLLAPSE_MS, () => {
-      expect(contourDraw).toHaveBeenLastCalledWith(112);
-      expect(mainEl().style.getPropertyValue("--mac-header-inset")).toBe("146px");
+      expect(contourDraw).toHaveBeenLastCalledWith(168);
+      expect(mainEl().style.getPropertyValue("--mac-header-inset")).toBe("202px");
     });
     expect(mainEl().style.getPropertyValue("--mac-header-inset")).toBe("");
 
     act(() => root.render(<Harness mode="expanded" macWindowed contourDraw={contourDraw} />));
-    expect(contourDraw).toHaveBeenLastCalledWith(112);
+    expect(contourDraw).toHaveBeenLastCalledWith(168);
     advanceFrame(SIDEBAR_EXPAND_MS, () => {
       expect(contourDraw).toHaveBeenLastCalledWith(0);
       expect(mainEl().style.getPropertyValue("--mac-header-inset")).toBe("16px");

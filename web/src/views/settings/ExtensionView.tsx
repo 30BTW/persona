@@ -26,6 +26,7 @@ import { numberProblem } from "../../lib/extension-ui-presentation";
 import { captureReturnTarget, pageOutcome } from "../../lib/extension-conversation";
 import { takeOverlayEntry, withoutOverlayState } from "../../lib/back-close";
 import { navigate } from "../../lib/router";
+import { navStateForInPage } from "../../lib/nav-stack";
 import { isResumed } from "../../lib/reconnect";
 import { appSocketReady, onAppSocket, onHubEvent, useStore } from "../../lib/store";
 import { wideView } from "../../lib/code-view";
@@ -837,8 +838,8 @@ export function LegacyExtensionUI({
       // Pushing onto this stack from inside an open overlay (e.g. a Full screen map/graph stop) replaces the
       // overlay's entry without its markers so closing the overlay does not immediately history.back() off the new page.
       const nextState = { ...(withoutOverlayState(history.state) ?? {}), extPage: next.length };
-      if (takeOverlayEntry()) history.replaceState(nextState, "", location.href);
-      else history.pushState(nextState, "", location.href);
+      if (takeOverlayEntry()) history.replaceState(navStateForInPage(nextState, location.href, false), "", location.href);
+      else history.pushState(navStateForInPage(nextState, location.href, true), "", location.href);
     }
     stackRef.current = next;
     pageKeyRef.current = `${nextTop.id}\n${next.length}\n${nextTop.ui}`;

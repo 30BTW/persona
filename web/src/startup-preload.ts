@@ -964,7 +964,13 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // the probe module grows slightly and hash/alias normalization shifts the
 // first screen +21 B (en 487,114 / ja 488,928 / zh-Hans 487,730). Ceiling moves
 // to measured ja + 10 B room: 488,917 -> 488,938 (+21).
-export const FIRST_SCREEN_BUDGET = 488_938;
+// 2026-12-29 in-app Back / Forward navigation (bounded NavStack in lib/nav-stack.ts, the sidebar and macOS bay
+// arrows with their history menu, platform history shortcuts and mouse side buttons, and their trilingual copy;
+// wide-screen sidebars keep a two-row head so the assistant name and status never truncate):
+// clean Linux Node v22.16.0 build measures en 488,880 B, ja 490,621 B, zh-Hans 489,509 B. Move the ceiling to
+// measured ja plus the standard 10 B room: 488,938 -> 490,631 (+1,693). Accounting only; the counting rule is
+// unchanged.
+export const FIRST_SCREEN_BUDGET = 490_631;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;

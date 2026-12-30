@@ -1967,10 +1967,10 @@ select:not([multiple], [size], .appearance-none) {
     padding-left: var(--mac-header-inset, 1rem);
   }
   [data-app-shell][data-mac-bay="rail"] > main > .min-h-0 :is(header.h-14, header[data-terminal-header]) {
-    padding-left: 146px;
+    padding-left: 202px;
   }
   [data-app-shell][data-mac-bay="hidden"] > main > .min-h-0 :is(header.h-14, header[data-terminal-header]) {
-    padding-left: 200px;
+    padding-left: 256px;
   }
   [data-app-shell]:is([data-mac-bay="rail"], [data-mac-bay="hidden"], [data-sidebar-animating="1"]) > main > .min-h-0 > * > :not(:first-child) :is(header.h-14, header[data-terminal-header]) {
     padding-left: 1rem;

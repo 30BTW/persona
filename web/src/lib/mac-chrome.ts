@@ -86,8 +86,13 @@ export const currentMacTitlebarInset = (): number => macTitlebarInset(getModeSna
 /** The titlebar inset, re-rendering when the window enters or leaves full screen. */
 export const useMacTitlebarInset = (): number => macTitlebarInset(useMacChromeMode());
 
-const BAY_ANCHOR_X = 168;
-const BAY_CUTOUT_MAX = 166;
+// The bay holds the traffic lights' left gutter plus the divider, collapse toggle, Back/Forward arrows and search
+// (about 215 px from the window's left edge). The cutout anchor is that slot width plus breathing room, and the
+// maximum covers the hidden-sidebar state (no rail under the bay).
+const BAY_ANCHOR_X = 224;
+const BAY_CUTOUT_MAX = 222;
+const BAY_RAIL_WIDTH = 56;
+const BAY_RAIL_CUTOUT = BAY_ANCHOR_X - BAY_RAIL_WIDTH;
 const BAY_RAMP_BX = 24;
 
 /** Cutout depth `bx` for the macOS 44 px control bay as a function of the live sidebar width in px. */
@@ -103,7 +108,7 @@ export function macHeaderInset(bx: number): number {
 
 const fmtCoord = (n: number): string => String(Math.round(n * 100) / 100);
 
-/** Computes the Apple G2 continuous-curvature SVG cutout and contour paths at any bay depth `bx` (0 = rounded rect, 112 = rail, 166 = hidden). */
+/** Computes the Apple G2 continuous-curvature SVG cutout and contour paths at any bay depth `bx` (0 = rounded rect, 168 = rail, 222 = hidden). */
 export function appleG2ContourAt(W: number, H: number, bx: number): { clip: string; stroke: string; rim: string } {
   const clipTail = `H ${W - 14} A 14,14 0 0 1 ${W},14 V ${H - 14} A 14,14 0 0 1 ${W - 14},${H} H 14 A 14,14 0 0 1 0,${H - 14}`;
   const strokeTail = `H ${W - 14} A 13.5,13.5 0 0 1 ${W - 0.5},14 V ${H - 14} A 13.5,13.5 0 0 1 ${W - 14},${H - 0.5} H 14 A 13.5,13.5 0 0 1 0.5,${H - 14}`;
@@ -129,5 +134,5 @@ export function appleG2ContourAt(W: number, H: number, bx: number): { clip: stri
 
 /** Computes the 44 px co-linear Apple G2 continuous-curvature SVG cutout and contour paths for `<main>`. */
 export function appleG2Contour(W: number, H: number, bay: "rail" | "hidden" | null): { clip: string; stroke: string; rim: string } {
-  return appleG2ContourAt(W, H, bay === "rail" ? 112 : bay === "hidden" ? 166 : 0);
+  return appleG2ContourAt(W, H, bay === "rail" ? BAY_RAIL_CUTOUT : bay === "hidden" ? BAY_CUTOUT_MAX : 0);
 }
