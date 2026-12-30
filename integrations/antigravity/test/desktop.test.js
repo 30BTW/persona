@@ -7233,14 +7233,17 @@ test('desktop close R15 hardening: preflight DONE/evidence, post-GetConv re-read
   const node = await startFakeNode(t, { holdInteractions: true })
   const pendingCards = new Map()
   const cardHistory = []
-  node.resolve = async ix => {
+  node.resolve = async (ix, signal) => {
     cardHistory.push(ix)
-    return new Promise(resolve => pendingCards.set(ix.id, resolve))
+    return new Promise(resolve => {
+      const finish = reply => { pendingCards.delete(ix.id); resolve(reply) }
+      pendingCards.set(ix.id, finish)
+      signal?.addEventListener('abort', () => finish({ dismiss: true }), { once: true })
+    })
   }
   const resolveCard = (id, reply) => {
     const r = pendingCards.get(id)
     assert.ok(r, `card ${id} must be pending`)
-    pendingCards.delete(id)
     r(reply)
   }
 
@@ -7313,6 +7316,10 @@ test('desktop close R15 hardening: preflight DONE/evidence, post-GetConv re-read
   t.after(() => runtime.stop())
   await node.ready
   const until = (fn, label) => waitUntil(label, fn)
+  const awaitGate = (gateP, label, ms = 5_000) => Promise.race([
+    gateP,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms).unref?.()),
+  ])
 
   const st1 = states[id1]
   const st2 = states[id2]
@@ -7343,15 +7350,18 @@ test('desktop close R15 hardening: preflight DONE/evidence, post-GetConv re-read
       if (m === 'GetConversation' && !paused) { paused = true; enteredGetConv(); await getConvWait }
     }
     const closeP = node.peer.call('session.close', { session_id: sid1, force: true, interaction_id: cardId })
-    await getConvReady
-    // Poll 1 during close preflight: upgrade via indexed summary.
-    st1.summaryWaits = [waitCmd(2, `echo ${origin}-cmd`)]
-    await runtime.listNow()
-    // Poll 2 during close preflight: withdraw from summary while stale native step remains.
-    st1.summaryWaits = []
-    await runtime.listNow()
-    onConv = null
-    releaseGetConv()
+    try {
+      await awaitGate(getConvReady, `r15 p1-15-01 GetConversation (${origin})`)
+      // Poll 1 during close preflight: upgrade via indexed summary.
+      st1.summaryWaits = [waitCmd(2, `echo ${origin}-cmd`)]
+      await runtime.listNow()
+      // Poll 2 during close preflight: withdraw from summary while stale native step remains.
+      st1.summaryWaits = []
+      await runtime.listNow()
+    } finally {
+      onConv = null
+      releaseGetConv()
+    }
     await assert.rejects(closeP, err => err?.code === 'agent_busy')
     const baseConf = confirmations
     if (pendingCards.has(cardId)) resolveCard(cardId, { allow: true })
@@ -7409,16 +7419,19 @@ test('desktop close R15 hardening: preflight DONE/evidence, post-GetConv re-read
     }
     const baseConf = confirmations
     resolveCard(cardId, { allow: true })
-    await ready
-    if (mode === 'remove') {
-      st1.summaryWaits = []
-      st1.steps = doneSteps(3)
-    } else {
-      st1.summaryWaits = [waitCmd(2, `echo replaced-${mode}`)]
-      st1.steps = [...doneSteps(2), waitCmd(2, `echo replaced-${mode}`)]
+    try {
+      await awaitGate(ready, `r15 p1-15-02 GetConversation (${mode})`)
+      if (mode === 'remove') {
+        st1.summaryWaits = []
+        st1.steps = doneSteps(3)
+      } else {
+        st1.summaryWaits = [waitCmd(2, `echo replaced-${mode}`)]
+        st1.steps = [...doneSteps(2), waitCmd(2, `echo replaced-${mode}`)]
+      }
+    } finally {
+      onConv = null
+      release()
     }
-    onConv = null
-    release()
     await new Promise(r => setTimeout(r, 50))
     assert.equal(confirmations, baseConf, `P1-15-02 (${mode}): post-GetConversation change must submit 0 confirmations`)
   }
@@ -7532,12 +7545,16 @@ test('desktop close R15 hardening: preflight DONE/evidence, post-GetConv re-read
     }
     const baseSends = sendCalls
     const archP = node.peer.call('session.archive_guarded', { session_id: sid1, retirement_token: c1.retirement_token })
-    await updReady
-    const raceSendP = node.peer.call('session.send', { session_id: sid1, text: 'resume during guarded archive' })
-    await new Promise(r => setTimeout(r, 30))
-    assert.equal(sendCalls, baseSends, 'P1-15-07: send must wait while session.archive_guarded is in flight')
-    onConv = null
-    releaseUpd()
+    let raceSendP
+    try {
+      await awaitGate(updReady, 'r15 p1-15-07 UpdateConversation')
+      raceSendP = node.peer.call('session.send', { session_id: sid1, text: 'resume during guarded archive' })
+      await new Promise(r => setTimeout(r, 30))
+      assert.equal(sendCalls, baseSends, 'P1-15-07: send must wait while session.archive_guarded is in flight')
+    } finally {
+      onConv = null
+      releaseUpd()
+    }
     assert.deepEqual(await archP, { ok: true })
     await assert.rejects(raceSendP, err => err?.code === 'cancelled')
     assert.equal(sendCalls, baseSends, 'P1-15-07: send racing with committed guarded archive must NOT dispatch')
@@ -7568,14 +7585,18 @@ test('desktop close R15 hardening: preflight DONE/evidence, post-GetConv re-read
       }
       const baseSends = sendCalls
       const sendP = node.peer.call(sendMethod, { session_id: sid2, text: `paused-${sendMethod}`, client_msg_id: `cm-pre-${sendMethod}-${idleRetire}` })
-      await discReady
-      onDiscover = null
-      const closeArgs = idleRetire
-        ? { session_id: sid2, idle_retire: true, expected_rev: row.rev, expected_updated_at: row.updated_at }
-        : { session_id: sid2 }
-      const cRes = await node.peer.call('session.close', closeArgs)
-      assert.equal(cRes.ok, true)
-      releaseDisc()
+      try {
+        await awaitGate(discReady, `r15 p2-15-01 discover (${sendMethod}/${idleRetire})`)
+        onDiscover = null
+        const closeArgs = idleRetire
+          ? { session_id: sid2, idle_retire: true, expected_rev: row.rev, expected_updated_at: row.updated_at }
+          : { session_id: sid2 }
+        const cRes = await node.peer.call('session.close', closeArgs)
+        assert.equal(cRes.ok, true)
+      } finally {
+        onDiscover = null
+        releaseDisc()
+      }
       await assert.rejects(sendP, err => err?.code === 'cancelled')
       assert.equal(sendCalls, baseSends, `P2-15-01 (${sendMethod}, idleRetire=${idleRetire}): paused send must NOT dispatch`)
       const ver = await node.peer.call('session.verify', { session_id: sid2 })
