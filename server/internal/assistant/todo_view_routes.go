@@ -387,32 +387,21 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 // todoDetailNeighborhood looks up the target's subtree and parent. Sibling metadata participates only in
 // legacy umbrella direction inheritance. The siblings' execution facts and sessions are never projected.
 func (s *Service) todoDetailNeighborhood(id string, directions bool) (map[string]bool, []listedTodo) {
-	b := &s.todos
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	t := b.todos[id]
-	if t == nil {
+	ids, rows := s.todos.detailNeighborhood(id, directions)
+	if ids == nil {
 		return nil, nil
 	}
-	ids := projection.StepSubtree(map[string]bool{id: true}, b.childrenByTodo)
-	if t.PartOf != "" && b.todos[t.PartOf] != nil {
-		ids[t.PartOf] = true
-	}
-	if !directions {
-		return ids, nil
-	}
-	hierarchy := make([]listedTodo, 0, len(ids))
-	for member := range ids {
-		hierarchy = append(hierarchy, listedTodo{Todo: copyTodoLocked(b.todos[member])})
-	}
-	if !t.DirectionStored && t.DirectionID == "" {
-		for sibling := range b.childrenByTodo[t.PartOf] {
-			if !ids[sibling] {
-				hierarchy = append(hierarchy, listedTodo{Todo: copyTodoLocked(b.todos[sibling])})
-			}
-		}
+	hierarchy := make([]listedTodo, 0, len(rows))
+	for _, row := range rows {
+		hierarchy = append(hierarchy, listedTodo{Todo: row})
 	}
 	return ids, hierarchy
+}
+
+func (b *todoBook) detailNeighborhood(id string, directions bool) (map[string]bool, []Todo) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.DetailNeighborhood(b.todos, b.childrenByTodo, id, directions)
 }
 
 func (s *Service) todoViewRoutes() {
@@ -428,9 +417,7 @@ func (s *Service) todoViewRoutes() {
 		if !s.todosReadable(r.Context(), w) {
 			return
 		}
-		s.todos.mu.RLock()
-		_, known := s.todos.todos[id]
-		s.todos.mu.RUnlock()
+		known := s.todos.knownRow(id)
 		if !known {
 			apierr.WriteCode(w, http.StatusNotFound, "todo_not_found", i18n.Err("assistant-todos.not_found"))
 			return

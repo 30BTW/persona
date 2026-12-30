@@ -27,75 +27,30 @@ import (
 // supersededTaskAgents are the agents of done tasks that a later agent of the same task replaced and that nothing
 // has taken since.
 func (s *Service) supersededTaskAgents() []doneTaskAgent {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	var out []doneTaskAgent
-	for _, t := range s.todos.todos {
-		if t.Origin == "" || t.DoneAt == nil {
-			continue
-		}
-		for _, a := range t.Agents {
-			if s.supersededLinkLocked(t, a) {
-				out = append(out, doneTaskAgent{todo: t.ID, machine: a.MachineID, session: a.SessionID, doneAt: *t.DoneAt, superseded: true})
-			}
-		}
+	facts := s.todos.supersededAgents()
+	out := make([]doneTaskAgent, 0, len(facts))
+	for _, fact := range facts {
+		out = append(out, doneTaskAgent{todo: fact.TodoID(), machine: fact.MachineID(), session: fact.SessionID(), doneAt: fact.DoneAt(), superseded: true})
 	}
 	return out
 }
 
-// supersededLinkLocked says whether a, a link of t, was let go of for a later agent of t and has not been linked
-// anywhere since. The caller holds the to-dos' lock.
-func (s *Service) supersededLinkLocked(t *Todo, a TodoAgent) bool {
-	if a.ReleasedAt == nil || a.DismissedAt != nil || a.Source == todobook.SourceReview || a.SessionID == "" {
-		return false
-	}
-	key := [2]string{a.MachineID, a.SessionID}
-	if _, open := s.todos.activeBySession[key]; open {
-		return false
-	}
-	released := a.ReleasedAt.Truncate(time.Microsecond)
-	successor := false
-	for _, b := range t.Agents {
-		if b.MachineID == a.MachineID && b.SessionID == a.SessionID {
-			continue
-		}
-		if b.Source != todobook.SourceReview && !b.LinkedAt.Truncate(time.Microsecond).Before(released) {
-			successor = true
-			break
-		}
-	}
-	if !successor {
-		return false
-	}
-	linked := a.LinkedAt.Truncate(time.Microsecond)
-	for id, other := range s.todos.todos {
-		if id == t.ID {
-			continue
-		}
-		for _, b := range other.Agents {
-			if b.MachineID == a.MachineID && b.SessionID == a.SessionID && !b.LinkedAt.Truncate(time.Microsecond).Before(linked) {
-				return false // another task took it after this one
-			}
-		}
-	}
-	return true
+func (b *todoBook) supersededAgents() []todobook.AgentLink {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.DoneSupersededAgents(b.todos, b.activeBySession)
 }
 
 // supersededStillLinked rechecks a after its row was read: its task is still done at the same time and the link
 // still counts as superseded.
 func (s *Service) supersededStillLinked(a doneTaskAgent) bool {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[a.todo]
-	if t == nil || t.Origin == "" || t.DoneAt == nil || !sameTaskCompletion(*t.DoneAt, a.doneAt) {
-		return false
-	}
-	for _, link := range t.Agents {
-		if link.MachineID == a.machine && link.SessionID == a.session {
-			return s.supersededLinkLocked(t, link)
-		}
-	}
-	return false
+	return s.todos.supersededLinkCurrent(todobook.NewAgentLink(a.todo, a.machine, a.session, a.doneAt))
+}
+
+func (b *todoBook) supersededLinkCurrent(link todobook.AgentLink) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.SupersededLinkCurrent(b.todos, b.activeBySession, link)
 }
 
 // supersededArchivable says whether c, a superseded agent of a task done at doneAt, may be archived now.

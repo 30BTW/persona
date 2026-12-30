@@ -228,7 +228,7 @@ func (s *Service) directionRulesNow(ctx context.Context, cfg Settings) (directio
 	if err != nil {
 		return directionRules{}, err
 	}
-	return directionRules{cfg: cfg, special: special, known: known, followers: s.taskFollowers()}, nil
+	return directionRules{cfg: cfg, special: special, known: known, followers: s.todos.taskFollowers(s.canonical)}, nil
 }
 
 // directionPlacements places the filed and leader-opened sessions of the directions keep accepts, by the rules of

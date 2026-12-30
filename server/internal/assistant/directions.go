@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -149,7 +150,7 @@ func (s *Service) directionsSync(ctx context.Context) {
 	if !ok {
 		return
 	}
-	projects := s.leaderProjects()
+	projects := s.todos.leaderProjects()
 	pnames, pok := s.projectNames(ctx, s.directions().Projects(ctx, slices.Collect(maps.Values(projects))...)...)
 	at := time.Now().UTC()                 // before the lookups below: what the owner edits meanwhile is newer than a record made here
 	var events directionowner.LeaderEvents // none: the extensions hear of nothing now, and of all of it later
@@ -194,16 +195,10 @@ func (s *Service) directionsSync(ctx context.Context) {
 
 // leaderProjects is, for each conversation that supervises tasks, the knowledge-base project most of its tasks are
 // filed under (ties: the most recent task's); "" when none is. A direction the hub files itself starts there.
-func (s *Service) leaderProjects() map[string]string {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	return convpins.TallyLeaderProjects(func(add func(string, string, time.Time)) {
-		for _, t := range s.todos.todos {
-			if t.Supervision != nil {
-				add(t.Supervision.Supervisor, t.Project, t.CreatedAt)
-			}
-		}
-	})
+func (b *todoBook) leaderProjects() map[string]string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.LeaderProjects(b.todos)
 }
 
 // leaderView is a leader as GET /api/v1/assistant/leaders lists it: what leader.changed says of it, and its record.

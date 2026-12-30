@@ -37,6 +37,15 @@ func TestReworkedSinceAccepted(t *testing.T) {
 	}
 }
 
+func TestSupervisionCloneCopiesAutoReviewOtherRepos(t *testing.T) {
+	orig := &Supervision{AutoReview: &AutoReview{ID: "rv_1", State: "clean", OtherRepos: []string{"service-a", "service-b"}}}
+	cloned := orig.Clone()
+	cloned.AutoReview.OtherRepos[0] = "mutated"
+	if orig.AutoReview.OtherRepos[0] != "service-a" {
+		t.Fatalf("Supervision.Clone shared OtherRepos backing array: %v", orig.AutoReview.OtherRepos)
+	}
+}
+
 func TestOwnerWaitCloneCopiesCardlessStampAndNotifiedAt(t *testing.T) {
 	notified, told := time.Now().UTC(), time.Now().Add(time.Minute).UTC()
 	wantNotified, wantTold := notified, told

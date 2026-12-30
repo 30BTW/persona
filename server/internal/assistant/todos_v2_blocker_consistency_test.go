@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -95,8 +96,8 @@ func TestTodosV2BlockerBatchUnblockDeduplicatesSweep(t *testing.T) {
 	}
 
 	// Avoid shelling out to gh CLI during the open-PR observation below.
-	s.setTodoBlockerPRFetcher(func(_ context.Context, _ string) (todoBlockerPRFact, bool) {
-		return todoBlockerPRFact{}, false
+	s.setTodoBlockerPRFetcher(func(_ context.Context, _ string) (todobook.BlockerPRFact, bool) {
+		return todobook.BlockerPRFact{}, false
 	})
 
 	var todoIDs []string

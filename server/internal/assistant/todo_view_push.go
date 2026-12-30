@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/revision"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -54,9 +55,7 @@ func (s *Service) ViewWake(seq uint64) {
 	if !ok {
 		return
 	}
-	s.todos.mu.RLock()
-	ids := s.todosAroundLocked(due) // the due ones too, so one that is gone is dropped
-	s.todos.mu.RUnlock()
+	ids := s.todos.aroundIDs(due) // the due ones too, so one that is gone is dropped
 	if s.todoViewsCheck(gen, writes, ids, now) != nil {
 		s.viewBook.Arm(s)
 	}
@@ -131,16 +130,34 @@ func todoRunsChangedForSessions(s *Service, source, machine string, sessions []p
 	return s.runCtx().Err() == nil && s.todoRunEvents().SessionsChanged(source, machine, sessions, refreshTree)
 }
 
-func (s *Service) todoRunsOn(machine string) (ok bool) {
-	s.todos.withActiveRunsRead(func(active map[[2]string]string, _ map[string]*Todo) { ok = todolist.HasActiveRunOn(machine, active) })
-	return ok
+// todoRunsOn: an open to-do has an active run on machine (activeBySession, as the direction tree reads it).
+func (s *Service) todoRunsOn(machine string) bool {
+	return s.todos.runsOn(machine)
 }
 
-func (s *Service) todosOnRuns(machines map[string]bool) (ids map[string]bool) {
-	s.todos.withActiveRunsRead(func(active map[[2]string]string, _ map[string]*Todo) {
-		ids = s.todosAroundLocked(todolist.ActiveRunTodoIDs(machines, active))
-	})
-	return ids
+func (b *todoBook) runsOn(machine string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.RunsOn(b.activeBySession, machine)
+}
+
+// todosOnRuns are the to-dos whose views a change of the runs on machines can change: the open ones with an active
+// run there (activeBySession; a failed start's runs never ran, and it holds none), with what their views read
+// (todosAroundLocked). The to-dos are let go before any session is read.
+func (s *Service) todosOnRuns(machines map[string]bool) map[string]bool {
+	return s.todos.affectedByMachines(machines)
+}
+
+func (b *todoBook) affectedByMachines(machines map[string]bool) map[string]bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.AffectedByMachines(b.todos, b.childrenByTodo, b.activeBySession, machines)
+}
+
+func (b *todoBook) aroundIDs(heads map[string]bool) map[string]bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.AroundIDs(b.todos, b.childrenByTodo, heads)
 }
 
 // A change can affect any ancestor that rolls it up. Read each such row's whole

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -258,16 +259,7 @@ func (s *Service) pendingDecisionGroups(ctx context.Context, isExtension bool) a
 }
 
 func (s *Service) pendingDecisionEntries(ctx context.Context, isExtension bool) ([]pendingDecisionEntry, map[string]string) {
-	s.todos.mu.RLock()
-	openTodos := make([]Todo, 0, len(s.todos.todos))
-	titlesByID := make(map[string]string, len(s.todos.todos))
-	for _, t := range s.todos.todos {
-		titlesByID[t.ID] = strings.TrimSpace(t.Title)
-		if t.DoneAt == nil {
-			openTodos = append(openTodos, copyTodoLocked(t))
-		}
-	}
-	s.todos.mu.RUnlock()
+	openTodos, titlesByID := s.todos.pendingDecisionInputs()
 
 	asks := s.todoAsks(ctx)
 	pending := make([]pendingDecisionEntry, 0, len(asks))
@@ -300,6 +292,12 @@ func (s *Service) pendingDecisionEntries(ctx context.Context, isExtension bool) 
 		pending = filtered
 	}
 	return pending, titlesByID
+}
+
+func (b *todoBook) pendingDecisionInputs() ([]Todo, map[string]string) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.PendingDecisionInputs(b.todos)
 }
 
 func (s *Service) groupPendingDecisions(ctx context.Context, pending []pendingDecisionEntry, titlesByID map[string]string, _ bool) assistantwire.TodoDecisionGroupsResponse {

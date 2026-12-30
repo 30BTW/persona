@@ -34,22 +34,29 @@ func (s *Service) inboxTodoLinkReader() func(context.Context, []string) ([]db.In
 	if store, ok := s.store().(inboxview.TodoLinkStore); ok {
 		return store.InboxTodoLinks
 	}
-	s.todos.mu.RLock()
-	hasTodos := len(s.todos.todos) > 0 || !s.todos.loaded && s.todoDB() != nil
-	s.todos.mu.RUnlock()
-	if hasTodos {
+	if s.todos.inboxLinkSource(s.todoDB() != nil) {
 		return s.inboxTodoBacklinks
 	}
 	return nil
+}
+
+func (b *todoBook) inboxLinkSource(hasDB bool) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.InboxLinkSourceState(b.todos, b.loaded, hasDB)
 }
 
 func (s *Service) inboxTodoBacklinks(ctx context.Context, ids []string) ([]db.InboxTodoLink, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return nil, err
 	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	return taskapp.BuildInboxBacklinks(ids, slices.Collect(maps.Values(s.todos.todos)), func(t *Todo) (string, string) { return t.ID, t.InboxItem }), nil
+	return s.todos.inboxTodoBacklinks(ids), nil
+}
+
+func (b *todoBook) inboxTodoBacklinks(ids []string) []db.InboxTodoLink {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.InboxBacklinks(b.todos, ids)
 }
 
 func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[string]bool) (inboxview.TaskBatch, error) {
@@ -262,15 +269,6 @@ func (s *Service) waitInboxTaskTerminal() {
 	s.inbox.taskTerm.CloseAndWait()
 }
 
-func todoHandoffRef(t Todo) taskapp.HandoffTaskRef {
-	sup := ""
-	if t.Supervision != nil {
-		sup = t.Supervision.Supervisor
-	}
-	eligible := !t.Cancelled() && t.ItemType != db.ItemTypePersonal && !t.IsConcern() && !isAskTodo(t.ID)
-	return taskapp.NewHandoffTaskRef(t.ID, t.Title, t.DoneAt == nil, eligible, t.Origin, sup)
-}
-
 func (s *Service) resolveAndPersistHandoffTask(
 	ctx context.Context, itemID, hintedTodoID string, isAgent bool, to SessionRef, sess *proto.Session,
 	src, title, rawURL string, prov assistantwire.ExternalProvider, now time.Time,
@@ -283,9 +281,7 @@ func (s *Service) resolveAndPersistHandoffTask(
 		!isAgent && sess != nil && (spaceOf(*sess) != "" || sess.Origin == conversationhistory.OriginInbox)
 	var all []taskapp.HandoffTaskRef
 	if !shared && hintedTodoID == "" && !isAgent {
-		s.todos.mu.RLock()
-		all = taskapp.CollectMapValues(s.todos.todos, func(_ string, t *Todo) (taskapp.HandoffTaskRef, bool) { return todoHandoffRef(*t), t.DoneAt == nil })
-		s.todos.mu.RUnlock()
+		all = s.todos.handoffRefs()
 	}
 	var checkLiveShared func() bool
 	if !isAgent && hintedTodoID == "" && sess == nil {
@@ -297,13 +293,16 @@ func (s *Service) resolveAndPersistHandoffTask(
 	lookupSession := func() (taskapp.HandoffTaskRef, bool) {
 		for _, mid := range []string{to.MachineID, s.canonical(to.MachineID)} {
 			if t, ok := s.taskOf(ctx, mid, sid); ok {
-				return todoHandoffRef(t), true
+				return todobook.HandoffTaskRef(t), true
 			}
 		}
 		return taskapp.HandoffTaskRef{}, false
 	}
 	return taskapp.ResolveAndPersistHandoffTask(ctx, s.store(), s.logf, itemID, hintedTodoID, isAgent, sid, shared,
-		func(id string) (taskapp.HandoffTaskRef, bool) { t, ok := s.todoNow(id); return todoHandoffRef(t), ok },
+		func(id string) (taskapp.HandoffTaskRef, bool) {
+			t, ok := s.todoNow(id)
+			return todobook.HandoffTaskRef(t), ok
+		},
 		lookupSession, all, checkLiveShared, src, title, rawURL, prov, now)
 }
 
@@ -362,12 +361,20 @@ func (s *Service) reconcileInboxTaskProgress(ctx context.Context, ev taskapp.Ter
 	}
 }
 
+func (b *todoBook) handoffRefs() []taskapp.HandoffTaskRef {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.HandoffRefs(b.todos)
+}
+
 func (s *Service) unresolvedTasksForTerminal(excludeTaskID string) (func(string) bool, map[string][]string) {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	return taskapp.IndexUnresolvedTasks(slices.Collect(maps.Values(s.todos.todos)), excludeTaskID, func(t *Todo) (string, string, bool) {
-		return t.ID, t.InboxItem, t.ItemType != db.ItemTypePersonal && !t.IsConcern() && !isAskTodo(t.ID) && t.DoneAt == nil && !t.Cancelled()
-	})
+	return s.todos.unresolvedTasksForTerminal(excludeTaskID)
+}
+
+func (b *todoBook) unresolvedTasksForTerminal(excludeTaskID string) (func(string) bool, map[string][]string) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.UnresolvedTaskIndex(b.todos, excludeTaskID)
 }
 
 func (s *Service) reconcileInboxTaskTerminal(ctx context.Context, ev taskapp.TerminalEvent) {
@@ -387,14 +394,10 @@ func (s *Service) reconcileInboxTaskTerminal(ctx context.Context, ev taskapp.Ter
 func (s *Service) fileTaskDone(ctx context.Context, items []ledger.Ref) {
 	s.inbox.taskTerm.Wait()
 	openIDs, extraPairs := s.inboxLinks().Open(items)
-	terminal, events := map[string]Todo{}, map[string]taskapp.TerminalEvent{}
-	s.todos.mu.RLock()
-	for _, task := range s.todos.todos {
-		if ev := todoTerminalEvent(*task); ev.Valid() {
-			terminal[task.ID], events[task.ID] = formatOwnedTodo(copyTodoLocked(task)), ev
-		}
+	terminal, events := s.todos.terminalRows()
+	for id, t := range terminal {
+		terminal[id] = formatOwnedTodo(t)
 	}
-	s.todos.mu.RUnlock()
 	taskapp.ReconcileAllTerminalTasks(ctx, s.store(), s.inboxTodoLinkReader(), s.logf, openIDs, extraPairs, events, s.unresolvedTasksForTerminal,
 		func(ev taskapp.TerminalEvent, san inboxfollowadapt.Record, ids []string, otherOpen map[string]bool) {
 			s.applyInboxTaskEvent(ctx, ev, terminal[ev.TaskID()], san, ids, otherOpen, false)
@@ -604,16 +607,15 @@ func (s *Service) linkExistingTaskInbox(ctx context.Context, conversation string
 	return nil
 }
 
+func (b *todoBook) terminalRows() (map[string]Todo, map[string]taskapp.TerminalEvent) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.TerminalRows(b.todos)
+}
+
 // matchInboxTaskURL finds a unique deterministic URL/repository task match for one open item.
 func (s *Service) matchInboxTaskURL(ctx context.Context, target *record.InboxItem) string {
-	s.todos.mu.RLock()
-	tasks := taskapp.CollectMapValues(s.todos.todos, func(_ string, t *Todo) (Todo, bool) {
-		if t.Cancelled() || t.DoneAt != nil || isAskTodo(t.ID) {
-			return Todo{}, false
-		}
-		return copyTodoLocked(t), true
-	})
-	s.todos.mu.RUnlock()
+	tasks := s.todos.openWork(false)
 	if len(tasks) == 0 {
 		return ""
 	}

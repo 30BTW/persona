@@ -134,3 +134,75 @@ func TestTodoReopenReleasesWritersWhileWaitingForIdleClose(t *testing.T) {
 		t.Fatal("reopen did not finish after the idle-close fence was released")
 	}
 }
+
+// Every write below moves one session from a to-do to another and closes the first. A read that takes the bindings and
+// the rows, or the rows twice, in two lock sections sees half of it.
+func TestMergedTodoReadsSeeOneState(t *testing.T) {
+	now, ref := time.Now(), [2]string{"box", "s1"}
+	b := &todoBook{todos: map[string]*Todo{"p1": {ID: "p1", Origin: "c"}, "p2": {ID: "p2", Origin: "c"}}, activeBySession: map[[2]string]string{}}
+	assign := func(open, done string) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.todos["t"+open] = &Todo{ID: "t" + open, Title: "open", Origin: "c", PartOf: "p" + open, Supervision: &Supervision{Supervisor: "lead" + open}}
+		b.todos["t"+done] = &Todo{ID: "t" + done, Title: "done", Origin: "c", PartOf: "p" + done, DoneAt: &now, Supervision: &Supervision{State: todobook.ReviewAccepted}}
+		b.activeBySession[ref] = "t" + open
+	}
+	assign("1", "2")
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				assign("2", "1")
+				assign("1", "2")
+			}
+		}
+	}()
+	defer func() { close(stop); <-stopped }()
+	same := func(a, b string) bool { return a == b }
+	for range 3000 {
+		if id, parent, bound := b.sessionWork(ref[0], ref[1]); !bound || parent != "lead"+id[1:] {
+			t.Fatalf("session work: %s reports to %q", id, parent)
+		}
+		if !b.sessionProtection(ref[0], []string{ref[1]}, "", same).HasActiveOrUnknownTask() {
+			t.Fatal("session protection: a working session counts as free to close")
+		}
+		if _, _, _, openAgents, _ := b.planParentCandidates("", "c", false, now); !openAgents[ref] {
+			t.Fatal("plan parents: a working session is offered as finished")
+		}
+		accepted, open := b.orphanInputs()
+		for _, row := range open {
+			if row.PartOf != "" && len(accepted[row.PartOf]) != 0 {
+				t.Fatalf("orphan inputs: %s is both open and accepted", row.ID)
+			}
+		}
+	}
+}
+
+// Resolving a machine's alias can read the store, so no query may do it while it holds the to-dos' lock.
+func TestTodoQueriesResolveAliasesOutsideTheLock(t *testing.T) {
+	now, asked := time.Now(), 0
+	b := &todoBook{activeBySession: map[[2]string]string{{"alias", "s1"}: "work"}, todos: map[string]*Todo{
+		"lead": {ID: "lead", Origin: "c", DoneAt: &now, Agents: []TodoAgent{{MachineID: "box", SessionID: "lead-1", Source: sourceLeader}}},
+		"work": {ID: "work", Origin: "c", Supervision: &Supervision{Supervisor: "alias/lead-1"}, Agents: []TodoAgent{{MachineID: "alias", SessionID: "s1"}}}}}
+	b.gen.Store(1)
+	canonical := func(machine string) string {
+		asked++
+		if !b.mu.TryLock() {
+			t.Fatalf("resolved %q under the to-dos' lock", machine)
+		}
+		b.mu.Unlock()
+		return strings.Replace(machine, "alias", "box", 1)
+	}
+	open, _, _ := b.cardCancellation("box", "s1", "", canonical)
+	if !open || b.sessionTodoID("box", "s1", canonical) != "work" || !b.taskFollowers(canonical)[[2]string{"box", "s1"}] {
+		t.Fatal("an agent linked under an alias was missed")
+	}
+	closed := b.closedDirectionRows(todobook.TodoIndexSnapshot(b.todos), map[string]bool{"work": true}, canonical)
+	if tree := b.directionTreeRows(canonical); len(tree) != 2 || len(closed) != 2 || asked != 6 {
+		t.Fatalf("leader named by an alias: tree %d rows, closed %d rows, %d lookups", len(tree), len(closed), asked)
+	}
+}

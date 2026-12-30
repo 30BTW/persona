@@ -13,9 +13,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
-	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/routes"
 	"github.com/nwverse/persona/server/internal/assistant/task/supervisionpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
@@ -69,7 +69,7 @@ type todoEvidence struct {
 }
 
 func evidenceOf(t *Todo) *todoEvidence {
-	e := &todoEvidence{conversations: []string{t.Origin}, links: slices.Clone(t.Agents), open: t.DoneAt == nil || t.StartError != ""}
+	e := &todoEvidence{conversations: []string{t.Origin}, links: todobook.CopyAgents(t.Agents), open: t.DoneAt == nil || t.StartError != ""}
 	if t.Supervision != nil {
 		e.conversations = append(e.conversations, t.Supervision.Supervisor)
 	}
@@ -288,11 +288,14 @@ func (s *Service) todoVerdictsWithCopies(ctx context.Context, ids []string, gone
 // none is new. nil is one not kept.
 func (s *Service) todoEvidenceNow(ids []string, gone, copied map[string]Todo) (ev map[string]*todoEvidence, kin func(id string, each func(string))) {
 	links := s.briefLinksWith(gone)
-	var steps map[string][]string // by the to-do they are steps of
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	steps = fleetinventory.Steps(s.todos.todos, gone, func(t *Todo) string { return t.PartOf }, func(t Todo) string { return t.PartOf })
-	return records.Evidence(ids, s.todos.todos, gone, copied, steps, links.Of(), links.On(), links.Convs(), evidenceOf, mergeEvidence,
+	return s.todos.evidenceNow(ids, gone, copied, links)
+}
+
+func (b *todoBook) evidenceNow(ids []string, gone, copied map[string]Todo, links briefLinks) (map[string]*todoEvidence, func(string, func(string))) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	steps := todobook.EvidenceSteps(b.todos, gone)
+	return todobook.Evidence(ids, b.todos, gone, copied, steps, links.Of(), links.On(), links.Convs(), evidenceOf, mergeEvidence,
 		func(e *todoEvidence, refs []string) { e.conversations = append(e.conversations, refs...) })
 }
 
@@ -516,9 +519,7 @@ func (s *Service) todoScopedWith(fn http.HandlerFunc, allowed func(http.Response
 	return s.taskItemWindow(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if r.Header.Get(RoleHeader) == roleExtension {
-			s.todos.mu.RLock()
-			_, kept := s.todos.todos[id]
-			s.todos.mu.RUnlock()
+			kept := s.todos.knownRow(id)
 			if !allowed(w, r, id, kept) {
 				return
 			}
@@ -662,9 +663,7 @@ func (s *Service) takeComputer(ctx context.Context, mid string, getErr error) st
 // todoTakeRefused refuses.
 func (s *Service) spaceTakeRefused(ctx context.Context, id, mid, space string) bool {
 	key := spaceKey(mid, space)
-	s.todos.mu.RLock()
-	holder := s.todos.spacesByKey[key]
-	s.todos.mu.RUnlock()
+	holder := s.todos.spaceHolder(key)
 	if holder != "" && holder != id && s.todosHidden(ctx, []string{holder}, nil)[holder] {
 		return true
 	}
@@ -680,15 +679,7 @@ func (s *Service) spaceTakeRefused(ctx context.Context, id, mid, space string) b
 // holds todoBook.writing.
 func (s *Service) spaceLinksOf(id, machine, key string, at time.Time) db.KeptLinks {
 	keep := db.KeptLinks{At: at}
-	s.todos.mu.RLock()
-	if t := s.todos.todos[id]; t != nil {
-		for _, a := range t.Agents {
-			if a.Source == "space" && a.Via == key && a.MachineID == machine && identity.InSpace(a.Cwd) {
-				keep.Sessions = append(keep.Sessions, a.SessionID)
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
+	keep.Sessions = s.todos.spaceLinks(id, machine, key)
 	return keep
 }
 
@@ -807,4 +798,22 @@ func (s *Service) taskForCaller(ctx context.Context, home, conversation, id stri
 func (s *Service) taskRestricted(ctx context.Context, home, id string) (bool, error) {
 	t, found, err := s.todo(ctx, id)
 	return found && s.todoPolicyBlocked(ctx, home, t, true), err
+}
+
+func (b *todoBook) knownRow(id string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.KnownRow(b.todos, id)
+}
+
+func (b *todoBook) spaceHolder(key string) string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.SpaceHolder(b.spacesByKey, key)
+}
+
+func (b *todoBook) spaceLinks(id, machine, key string) []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.SpaceLinkSessions(b.todos, id, machine, key)
 }

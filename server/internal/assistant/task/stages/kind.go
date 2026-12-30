@@ -67,7 +67,7 @@ func (b *Book) Restage(ctx context.Context, id string, mark Mark, evidence func(
 	if cur.Kind == was.Kind {
 		return
 	}
-	told(cur.clone())
+	told(cur.Clone())
 }
 
 // StripDone: the task's work ended where its strip stands, with nothing left to deploy (#11590): it was closed as done

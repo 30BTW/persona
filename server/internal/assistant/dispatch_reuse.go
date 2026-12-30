@@ -50,6 +50,12 @@ func (s *Service) checkDispatchReuseForStart(ctx context.Context, self string, t
 	return s.checkDispatchReuseAt(ctx, self, "", 0, task, request, true, false)
 }
 
+func (b *todoBook) dispatchCandidates(self, excludePlanID string) []Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.DispatchCandidates(b.todos, self, excludePlanID)
+}
+
 func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID string, taskIndex int, task PlanTask, request *briefs.BriefRequest, strictReadonly, background bool) error {
 	if task.Skipped || task.ReuseTodo != "" || strings.TrimSpace(task.Continues) != "" || self == "" {
 		return nil
@@ -74,17 +80,7 @@ func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID 
 	if request != nil {
 		tokens = dispatchmatch.RequestTokens(request.Text)
 	}
-	s.todos.mu.RLock()
-	var eligible []Todo
-	for _, todo := range s.todos.todos {
-		if todo.Cancelled() || todo.FailedStart() || (excludePlanID != "" && todo.PlanID == excludePlanID) {
-			continue
-		}
-		if todo.Origin == self || todo.Supervision != nil && todo.Supervision.Supervisor == self {
-			eligible = append(eligible, copyTodoLocked(todo))
-		}
-	}
-	s.todos.mu.RUnlock()
+	eligible := s.todos.dispatchCandidates(self, excludePlanID)
 
 	// Exact active/reusable title matches are deterministic evidence; a declaration alone creates no match.
 	remaining := eligible[:0]

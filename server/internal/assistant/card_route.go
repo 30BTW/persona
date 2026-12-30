@@ -354,26 +354,7 @@ func suppressCancelledTaskCard(ctx context.Context, s *Service, ix proto.Interac
 		return false
 	}
 	machine := s.canonical(ix.MachineID)
-	hasOpen, cancelledID, cancelledAt, latestClosed := false, "", time.Time{}, time.Time{}
-	s.todos.mu.RLock()
-	for _, td := range s.todos.todos {
-		if td == nil || !slices.ContainsFunc(td.Agents, func(a TodoAgent) bool {
-			return a.ReleasedAt == nil && a.DismissedAt == nil && s.canonical(a.MachineID) == machine && (a.SessionID == dispatch || a.SessionID == ix.SessionID)
-		}) {
-			continue
-		}
-		if td.DoneAt == nil && !td.Cancelled() {
-			hasOpen = true
-			break
-		}
-		if td.DoneAt != nil && td.DoneAt.After(latestClosed) {
-			latestClosed, cancelledID, cancelledAt = *td.DoneAt, "", time.Time{}
-			if td.Cancelled() {
-				cancelledID, cancelledAt = td.ID, *td.DoneAt
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
+	hasOpen, cancelledID, cancelledAt := s.todos.cardCancellation(machine, dispatch, ix.SessionID, s.canonical)
 	lastMsg := s.fleet.list.LatestUserMessage([][2]string{
 		{machine, ix.SessionID}, {ix.MachineID, ix.SessionID}, {machine, dispatch}, {ix.MachineID, dispatch},
 	})
@@ -386,6 +367,13 @@ func suppressCancelledTaskCard(ctx context.Context, s *Service, ix proto.Interac
 		return true
 	}
 	return false
+}
+
+func (b *todoBook) cardCancellation(machine, dispatch, interactionSession string, canonical func(string) string) (bool, string, time.Time) {
+	b.mu.RLock()
+	todos := todobook.SessionTodos(b.todos, dispatch, interactionSession)
+	b.mu.RUnlock() // resolving an alias can read the store
+	return todobook.CardCancellation(todos, machine, dispatch, interactionSession, canonical)
 }
 
 func (s *Service) showPrivateCard(ix proto.Interaction) bool {

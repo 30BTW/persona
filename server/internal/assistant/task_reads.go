@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/routes"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
@@ -108,9 +109,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 				observeTodoListInput(ctx, revision, func(ctx context.Context) string { return s.currentTaskRevision(ctx, cfg, moves) })
 			}
 		}
-		s.todos.mu.RLock()
-		hasCold := s.todos.window.Enabled() || s.todos.history.HasCold()
-		s.todos.mu.RUnlock()
+		hasCold := s.todos.coldInventory()
 		shown, cardCtx := taskview.ShownTo(ext, rows, func(row listedTodo) string { return row.ID }), context.WithoutCancel(ctx)
 		var links briefLinks
 		if page.Planning() {
@@ -151,6 +150,12 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	}
 	s.todoListResponses.taskValidators.ServeListPageAndRecord(w, r, page, snapshot, pinnedToken, pin,
 		eligibleEarly304, earlyQueryKey, beforeStoreVer, revFn)
+}
+
+func (b *todoBook) coldInventory() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.ColdInventory(b.window.Enabled(), b.history.HasCold())
 }
 
 // currentTaskRevision is the revision of the task list as last worked out. A change of the runs that waits to be looked at

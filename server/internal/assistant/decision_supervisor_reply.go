@@ -85,16 +85,7 @@ func (s *Service) supervisorDecisionSpoke(ctx context.Context, r SessionRef, at 
 // supervisor conversation is never an active worker session, so ActiveTodoOf cannot find these;
 // the Supervision.Supervisor relationship is the reverse index.
 func (s *Service) supervisedDecisionCandidates(supervisorID string) []Todo {
-	s.todos.mu.RLock()
-	todos := make([]Todo, 0, len(s.todos.todos))
-	for _, t := range s.todos.todos {
-		if t.DoneAt != nil || t.Supervision == nil || t.Supervision.Supervisor != supervisorID ||
-			t.Supervision.State != todobook.ReviewNeedsUser {
-			continue
-		}
-		todos = append(todos, *t)
-	}
-	s.todos.mu.RUnlock()
+	todos := s.todos.decisionCandidates(supervisorID)
 	out := todos[:0]
 	for _, t := range todos {
 		a, ok := s.accept.Ask(t.ID)
@@ -111,6 +102,12 @@ func (s *Service) supervisedDecisionCandidates(supervisorID string) []Todo {
 		out = append(out, t)
 	}
 	return out
+}
+
+func (b *todoBook) decisionCandidates(supervisorID string) []Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.DecisionCandidates(b.todos, supervisorID)
 }
 
 // supervisorOptionLabel matches a full option label only, never a lone letter. The Agent-chat

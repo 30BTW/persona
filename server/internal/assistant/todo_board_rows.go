@@ -162,7 +162,7 @@ func (r listedBoardRow) ItemType() string {
 	if itemType := strings.TrimSpace(r.t.ItemType); itemType != "" {
 		return itemType
 	}
-	return effectiveTodoItemType(r.t.Todo, false)
+	return todobook.EffectiveItemType(r.t.Todo, false)
 }
 func (r listedBoardRow) Direction() string                             { return r.t.EffectiveDirectionID }
 func (r listedBoardRow) DirectionName() string                         { return r.t.EffectiveDirectionName }

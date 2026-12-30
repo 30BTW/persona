@@ -239,8 +239,3 @@ func (s *Service) restage(ctx context.Context, id string, mark stages.Mark) {
 		s.todosChanged(ctx)
 	})
 }
-
-// stageDone: task t's strip ends where it stands (stages.StripDone).
-func stageDone(t Todo) bool {
-	return stages.StripDone(t.DoneAt != nil && !t.Cancelled() && t.StartError == "", t.Stage, t.StageKind, t.PRURL, t.Delivery)
-}

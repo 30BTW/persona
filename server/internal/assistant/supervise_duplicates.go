@@ -1,14 +1,13 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,31 +19,21 @@ import (
 func (s *Service) startDuplicates(ctx context.Context, self string, t PlanTask, list []proto.Session) string {
 	var todos []duphints.Todo
 	if s.ensureTodosLoaded(ctx) == nil {
-		s.todos.mu.RLock()
-		for _, o := range s.todos.todos {
-			if o.DoneAt == nil && !o.Cancelled() && slices.ContainsFunc(o.Agents, func(a TodoAgent) bool {
-				return a.Active() && a.MachineID == t.Machine
-			}) {
-				todos = append(todos, dupTodo(o))
-			}
-		}
-		s.todos.mu.RUnlock()
+		todos = s.todos.machineDuplicates(t.Machine)
 	}
 	w := duphints.NewWork(todos, list, s.hostDirs(ctx), switchStopped)
 	return duphints.StartNote(self, dupTask(t), w, &s.tasks.starting, func(id string) string { return s.conversationWords(ctx, id) })
 }
 
-// dupTask and dupTodo are a task and a to-do as package duphints reads them.
-func dupTask(t PlanTask) duphints.Task {
-	return duphints.NewTask(t.Machine, t.Cwd, t.Title, t.Prompt, distinctReasonMap(t))
+func (b *todoBook) machineDuplicates(machine string) []duphints.Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.MachineDuplicates(b.todos, machine)
 }
 
-func dupTodo(o *Todo) duphints.Todo {
-	agents := make([]duphints.Agent, 0, len(o.Agents))
-	for _, a := range o.Agents {
-		agents = append(agents, duphints.NewAgent(a.MachineID, a.SessionID, a.Cwd, a.Active()))
-	}
-	return duphints.NewTodo(o.ID, o.Title, o.Notes, o.PRURL, cmp.Or(supervisorOf(*o), o.Origin), o.DoneAt != nil, agents...)
+// dupTask is a task as package duphints reads it.
+func dupTask(t PlanTask) duphints.Task {
+	return duphints.NewTask(t.Machine, t.Cwd, t.Title, t.Prompt, distinctReasonMap(t))
 }
 
 // reuseHint is an active agent on an open to-do the caller opened or supervises, working in the same directory as new
@@ -69,40 +58,14 @@ func (s *Service) reuseHints(ctx context.Context, self, machine, cwd string, lim
 	if isHost(machine, cwd) {
 		return nil
 	}
-	type candidate struct {
-		hint reuseHint
-		cwd  string
-	}
-	s.todos.mu.RLock()
-	var candidates []candidate
-	seen := map[string]bool{}
-	for _, t := range s.todos.todos {
-		if t.DoneAt != nil || (t.Origin != self && (t.Supervision == nil || t.Supervision.Supervisor != self)) {
-			continue
-		}
-		for _, a := range t.Agents {
-			if !a.Active() || !dispatchmatch.DirsOverlap(a.Cwd, cwd) {
-				continue
-			}
-			key := a.MachineID + "/" + a.SessionID
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			candidates = append(candidates, candidate{
-				hint: reuseHint{todoID: t.ID, todoTitle: t.Title, machineID: a.MachineID, sessionID: a.SessionID},
-				cwd:  a.Cwd,
-			})
-		}
-	}
-	s.todos.mu.RUnlock()
+	candidates := s.todos.reuseCandidates(self, cwd)
 	// Machines and their homes are read outside the to-do lock.
 	var out []reuseHint
 	for _, c := range candidates {
-		if machine != "" && !s.samePlanScopeMachine(ctx, c.hint.machineID, machine) || isHost(c.hint.machineID, c.cwd) {
+		if machine != "" && !s.samePlanScopeMachine(ctx, c.MachineID(), machine) || isHost(c.MachineID(), c.Cwd()) {
 			continue
 		}
-		out = append(out, c.hint)
+		out = append(out, reuseHintOf(c))
 	}
 	return s.liveReuseHints(ctx, out, limit)
 }
@@ -135,27 +98,28 @@ func (s *Service) activeReuseHints(ctx context.Context, self string, limit int) 
 	if self == "" || limit <= 0 || s.ensureTodosLoaded(ctx) != nil {
 		return nil
 	}
-	s.todos.mu.RLock()
 	var out []reuseHint
-	seen := map[string]bool{}
-	for _, t := range s.todos.todos {
-		if t.DoneAt != nil || (t.Origin != self && (t.Supervision == nil || t.Supervision.Supervisor != self)) {
-			continue
-		}
-		for _, a := range t.Agents {
-			if !a.Active() {
-				continue
-			}
-			key := a.MachineID + "/" + a.SessionID
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, reuseHint{todoID: t.ID, todoTitle: t.Title, machineID: a.MachineID, sessionID: a.SessionID})
-		}
+	for _, c := range s.todos.reuseCandidates(self, "") {
+		out = append(out, reuseHintOf(c))
 	}
-	s.todos.mu.RUnlock()
 	return s.liveReuseHints(ctx, out, limit)
+}
+
+func (b *todoBook) openDuplicates(own map[string]bool) []duphints.Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.OpenDuplicates(b.todos, own)
+}
+
+// reuseCandidates are the active agents on self's open to-dos: near cwd, or all of them when cwd is "".
+func (b *todoBook) reuseCandidates(self, cwd string) []todobook.ReuseCandidate {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.ReuseCandidates(b.todos, self, cwd)
+}
+
+func reuseHintOf(c todobook.ReuseCandidate) reuseHint {
+	return reuseHint{todoID: c.TodoID(), todoTitle: c.TodoTitle(), machineID: c.MachineID(), sessionID: c.SessionID()}
 }
 
 // liveReuseHints excludes stale task links: only the reached session list can
@@ -215,13 +179,7 @@ func (s *Service) planDuplicates(ctx context.Context, tasks []PlanTask, reuseSpa
 				own[t.ReuseTodo] = true
 			}
 		}
-		s.todos.mu.RLock()
-		for _, t := range s.todos.todos {
-			if t.DoneAt == nil && !own[t.ID] {
-				open = append(open, dupTodo(t))
-			}
-		}
-		s.todos.mu.RUnlock()
+		open = s.todos.openDuplicates(own)
 	}
 	var sessions []proto.Session
 	devices := s.devices(ctx)

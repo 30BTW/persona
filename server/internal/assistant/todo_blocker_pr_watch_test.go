@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -24,16 +25,16 @@ func TestTodoBlockerPRWatchDoesNotWaitForForge(t *testing.T) {
 		mustAddTodoBlocker(t, ctx, s, item.ID, todoBlockerKindPRMerged, pr, "")
 	}
 	slowStarted, releaseSlow, watchReturned := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	s.setTodoBlockerPRFetcher(func(ctx context.Context, ref string) (todoBlockerPRFact, bool) {
+	s.setTodoBlockerPRFetcher(func(ctx context.Context, ref string) (todobook.BlockerPRFact, bool) {
 		if ref == slowPR {
 			close(slowStarted)
 			select {
 			case <-releaseSlow:
 			case <-ctx.Done():
-				return todoBlockerPRFact{}, false
+				return todobook.BlockerPRFact{}, false
 			}
 		}
-		return todoBlockerPRFact{URL: ref, State: "merged", CheckedAt: time.Now()}, true
+		return todobook.NewBlockerPRFact(ref, "merged", time.Now()), true
 	})
 	go func() {
 		s.superviseWatch(ctx, time.Now())

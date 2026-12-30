@@ -50,6 +50,11 @@ func TaskReportedDone(t Todo, c proto.Session) (time.Time, bool) {
 		true, v.Progress.Kind, v.Progress.At, v.UpdatedAt, v.Progress.Machine, v.Progress.Session, t.ReopenedAt, c)
 }
 
+// StageDone reports whether t's strip ends where it stands (stages.StripDone).
+func StageDone(t Todo) bool {
+	return stages.StripDone(t.DoneAt != nil && !t.Cancelled() && t.StartError == "", t.Stage, t.StageKind, t.PRURL, t.Delivery)
+}
+
 func SupersededAgents(t Todo, agents []proto.Session) map[[2]string]bool {
 	return taskapp.SupersededAgents(len(t.Agents), func(i int) (string, string, bool, time.Time) {
 		a := t.Agents[i]

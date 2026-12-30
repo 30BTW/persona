@@ -945,7 +945,7 @@ func TestNotWhatIAskedHoldsTheAgentsFollowUps(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
 		t.Fatal(err)
 	}
-	if s.followUpsHeld("box", "s1") {
+	if s.todos.followUpsHeld("box", "s1") {
 		t.Fatal("held before the owner said anything")
 	}
 	sent, before := len(sentToAgent(f)), len(f.notices())
@@ -957,8 +957,8 @@ func TestNotWhatIAskedHoldsTheAgentsFollowUps(t *testing.T) {
 		!strings.Contains(n, "任务来历（hub 记的）") {
 		t.Fatalf("message:\n%s", n)
 	}
-	if len(sentToAgent(f)) != sent || listedAsk(t, s, todo.ID) != nil || !s.followUpsHeld("box", "s1") {
-		t.Fatalf("after \"not what I asked\": to the agent %q, held %v", sentToAgent(f)[sent:], s.followUpsHeld("box", "s1"))
+	if len(sentToAgent(f)) != sent || listedAsk(t, s, todo.ID) != nil || !s.todos.followUpsHeld("box", "s1") {
+		t.Fatalf("after \"not what I asked\": to the agent %q, held %v", sentToAgent(f)[sent:], s.todos.followUpsHeld("box", "s1"))
 	}
 	// The work manager's guard refuses to act on the agent meanwhile.
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusDone,
@@ -971,7 +971,7 @@ func TestNotWhatIAskedHoldsTheAgentsFollowUps(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "rework", "note": "只修登录页，别动别的页面"}); err != nil {
 		t.Fatal(err)
 	}
-	if s.followUpsHeld("box", "s1") {
+	if s.todos.followUpsHeld("box", "s1") {
 		t.Fatal("still held after the supervisor's review")
 	}
 }

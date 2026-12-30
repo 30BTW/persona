@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 // Card rules, rule 2's choice A+B: a task a conversation handed out that nothing works on does not count toward the
@@ -15,28 +16,13 @@ import (
 const unattendedListed = autonomy.UnattendedListed
 
 func (s *Service) unattendedHandedOut() []Todo {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	carried := map[string]bool{}
-	for _, t := range s.todos.todos {
-		if t.DoneAt == nil && t.PartOf != "" {
-			carried[t.PartOf] = true
-		}
-	}
-	var out []Todo
-	for _, t := range s.todos.todos {
-		if t.DoneAt != nil || t.Origin == "" || t.StartError != "" || t.Quiet || t.IsConcern() || t.SomedayUntil != nil ||
-			carried[t.ID] || slices.ContainsFunc(t.Agents, TodoAgent.Active) {
-			continue
-		}
-		row := Todo{ID: t.ID, Title: t.Title, Origin: t.Origin, DirectionID: t.DirectionID, CreatedAt: t.CreatedAt}
-		if sup := supervisorOf(*t); sup != "" {
-			row.Supervision = &Supervision{Supervisor: sup}
-		}
-		out = append(out, row)
-	}
-	slices.SortFunc(out, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
-	return out
+	return s.todos.unattendedHandedOut()
+}
+
+func (b *todoBook) unattendedHandedOut() []Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.UnattendedHandedOut(b.todos)
 }
 
 // todoHeld reports whether something will pick open to-do t up: a supervisor follows it, or a current direction or

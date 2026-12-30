@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -633,13 +634,11 @@ func (s *Service) todoDecisionEvent(row db.TodoDecisionRow) {
 	if !s.todoEventsOn() {
 		return
 	}
-	s.todos.mu.RLock()
-	t, ok := s.todos.todos[row.TodoID]
 	var m todoMark
+	t, ok := s.todos.rowSnapshot(row.TodoID)
 	if ok {
-		m = markOf(t)
+		m = markOf(&t)
 	}
-	s.todos.mu.RUnlock()
 	if !ok {
 		return
 	}
@@ -649,6 +648,12 @@ func (s *Service) todoDecisionEvent(row db.TodoDecisionRow) {
 			ID: assistantwire.TodoEventDecisionID(row.ID), Question: row.Question, Choice: row.Choice, Reason: row.Reason,
 			Source: row.Source, SupersedesID: assistantwire.TodoEventDecisionID(row.SupersedesID),
 		}}})
+}
+
+func (b *todoBook) rowSnapshot(id string) (Todo, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.RowSnapshot(b.todos, id)
 }
 
 // todoQueue keeps the todos' writes independent of a slow or disconnected bus: one worker hands the hub what waits, in

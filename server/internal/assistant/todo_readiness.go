@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
@@ -209,7 +210,7 @@ func (s *Service) evaluateTodoAfter(ctx context.Context, todo Todo, task PlanTas
 	if task.RequestGate == "" && todo.PartOf != "" && s.hasRequestGate(todo.PartOf) {
 		task.RequestGate = todo.PartOf
 	}
-	if s.todoAfterCycleReachable(todo) {
+	if s.todos.afterCycleReachable(todo) {
 		return todoReadiness{after: todo.After}, nil
 	}
 	var result todoReadiness
@@ -239,28 +240,8 @@ func (s *Service) evaluateTodoAfter(ctx context.Context, todo Todo, task PlanTas
 }
 
 // The proposed or approved edges override the saved candidate's edges. Reject cycles anywhere reachable from it.
-func (s *Service) todoAfterCycleReachable(todo Todo) bool {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-
-	visiting := map[string]bool{todo.ID: true}
-	visited := make(map[string]bool)
-	var walk func(string) bool
-	walk = func(id string) bool {
-		if visiting[id] {
-			return true
-		}
-		node := s.todos.todos[id]
-		if visited[id] || node == nil {
-			return false
-		}
-		visiting[id] = true
-		if slices.ContainsFunc(node.After, walk) {
-			return true
-		}
-		delete(visiting, id)
-		visited[id] = true
-		return false
-	}
-	return slices.ContainsFunc(todo.After, walk)
+func (b *todoBook) afterCycleReachable(todo Todo) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.AfterCycleReachable(b.todos, todo)
 }

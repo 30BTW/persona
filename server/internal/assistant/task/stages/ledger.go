@@ -124,7 +124,7 @@ func (b *Book) All(ctx context.Context) map[string]TodoStage {
 	}
 	all := make(map[string]TodoStage, len(b.stages))
 	for id, st := range b.stages {
-		all[id] = st.clone()
+		all[id] = st.Clone()
 	}
 	return all
 }
@@ -136,7 +136,7 @@ func (b *Book) Of(ctx context.Context, id string) (st TodoStage, read bool) {
 	if !b.loadLocked(ctx) {
 		return TodoStage{}, false
 	}
-	return b.stages[id].clone(), true
+	return b.stages[id].Clone(), true
 }
 
 // CreationRun is the attempt that sent task id's creation ID to its node; read is false while it cannot be told.

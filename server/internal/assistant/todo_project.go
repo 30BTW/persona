@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -107,28 +108,13 @@ func (s *Service) uniqueLeaderSupervisorAbove(t Todo) (string, bool) {
 		return "", false
 	}
 	machine = s.canonical(machine)
-	candidate := ""
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	for _, lead := range s.todos.todos {
-		for _, a := range lead.Agents {
-			if a.MachineID != machine || a.SessionID != session || a.Source != sourceLeader {
-				continue
-			}
-			if lead.Supervision == nil || lead.Supervision.Supervisor == "" {
-				continue
-			}
-			supervisor := lead.Supervision.Supervisor
-			if _, _, ref := parseLeaderRef(supervisor); ref {
-				return "", false
-			}
-			if candidate != "" && candidate != supervisor {
-				return "", false
-			}
-			candidate = supervisor
-		}
-	}
-	return candidate, candidate != ""
+	return s.todos.uniqueLeaderSupervisor(machine, session)
+}
+
+func (b *todoBook) uniqueLeaderSupervisor(machine, session string) (string, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.UniqueLeaderSupervisor(b.todos, machine, session)
 }
 
 // projectsForTask is the single ownership rule for dispatch context and worker memory: a live todo.Project wins, then

@@ -26,7 +26,7 @@ func followUpSourceRows(s *Service, id string) ([]db.TodoSupervisionRow, bool) {
 	}
 	pids := make([]string, 0, len(received))
 	for _, r := range received {
-		pids = append(pids, r.ParentID)
+		pids = append(pids, r.ParentID())
 	}
 	missing := false
 	sources := lifecycleapi.CollectUniqueSourceRows(pids, func(pid string) (db.TodoSupervisionRow, bool) {
@@ -86,7 +86,7 @@ func (s *Service) ownerAbandonedFollowUp(ctx context.Context, target Todo, f rec
 func setDeletedFollowUpAbandonmentsLocked(ctx context.Context, s *Service, child Todo, mark bool, parents ...string) ([]string, error) {
 	if mark {
 		for _, r := range s.investigationReceivedFindings(child.ID) {
-			parents = append(parents, r.ParentID)
+			parents = append(parents, r.ParentID())
 		}
 	}
 	load := func() ([]db.TodoDecisionRow, error) { return listTodoDecisions(ctx, s, child.ID) }
@@ -128,12 +128,12 @@ func (s *Service) recordFollowUpAbandonment(ctx context.Context, self string, t 
 		var recorded db.TodoDecisionRow
 		allRecorded := true
 		for _, r := range received {
-			existing := r.Finding.OwnerAbandonments[t.ID]
+			existing := r.Finding().OwnerAbandonments[t.ID]
 			if existing.ID == "" {
 				allRecorded = false
 				continue
 			}
-			if existing.ID != decisionID || !s.ownerAbandonedFollowUp(ctx, t, r.Finding) {
+			if existing.ID != decisionID || !s.ownerAbandonedFollowUp(ctx, t, r.Finding()) {
 				return errors.New("the recorded owner cancellation no longer matches this follow-up")
 			}
 			recorded = existing
@@ -151,25 +151,25 @@ func (s *Service) recordFollowUpAbandonment(ctx context.Context, self string, t 
 	}
 	takeoverParents := map[string]string{}
 	for _, r := range received {
-		parent, ok := s.todoNow(r.ParentID)
+		parent, ok := s.todoNow(r.ParentID())
 		if !ok {
-			return fmt.Errorf("only the supervisor of source to-do %s may record owner abandonment", r.ParentID)
+			return fmt.Errorf("only the supervisor of source to-do %s may record owner abandonment", r.ParentID())
 		}
 		if !s.canReviewLedger(ctx, self, parent, parent.Supervision) && !(parent.DoneAt != nil && s.canReviewLedger(ctx, self, t, t.Supervision)) {
 			sup, allowed := s.findingsTakeoverSupervisor(ctx, self, parent)
 			if !allowed {
-				return fmt.Errorf("only the supervisor of source to-do %s may record owner abandonment", r.ParentID)
+				return fmt.Errorf("only the supervisor of source to-do %s may record owner abandonment", r.ParentID())
 			}
-			takeoverParents[r.ParentID] = sup
+			takeoverParents[r.ParentID()] = sup
 		}
-		if d.CreatedAt.Before(r.Finding.ReportedAt.Truncate(time.Microsecond)) {
+		if d.CreatedAt.Before(r.Finding().ReportedAt.Truncate(time.Microsecond)) {
 			return errors.New("the owner decision predates the received finding")
 		}
 	}
 	for _, r := range received {
 		var changed bool
-		takeoverSup := takeoverParents[r.ParentID]
-		_, _, err := s.updateSupervisionGuarded(ctx, r.ParentID, func(parent Todo) bool {
+		takeoverSup := takeoverParents[r.ParentID()]
+		_, _, err := s.updateSupervisionGuarded(ctx, r.ParentID(), func(parent Todo) bool {
 			child, ok := s.todoNow(t.ID)
 			if verifyOwnerCancelIntentScope(s, t.ID, d) != nil {
 				return false
@@ -182,7 +182,7 @@ func (s *Service) recordFollowUpAbandonment(ctx context.Context, self string, t 
 				return false
 			}
 			for i := range v.Investigation.Items {
-				if f := &v.Investigation.Items[i]; f.ID == r.Finding.ID && f.ReportedAt.Equal(r.Finding.ReportedAt) && f.BindingVersion == r.Finding.BindingVersion && f.InvestigationFinding == r.Finding.InvestigationFinding && slices.Equal(f.Disposition.FollowUpIDs(), r.Finding.Disposition.FollowUpIDs()) {
+				if f := &v.Investigation.Items[i]; f.ID == r.Finding().ID && f.ReportedAt.Equal(r.Finding().ReportedAt) && f.BindingVersion == r.Finding().BindingVersion && f.InvestigationFinding == r.Finding().InvestigationFinding && slices.Equal(f.Disposition.FollowUpIDs(), r.Finding().Disposition.FollowUpIDs()) {
 					if f.OwnerAbandonments == nil {
 						f.OwnerAbandonments = map[string]db.TodoDecisionRow{}
 					}

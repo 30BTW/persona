@@ -16,6 +16,12 @@ import (
 
 type TaskCard = assistantwire.TaskCard
 
+func (b *todoBook) cardTodos(todoRefs, planRefs map[string]bool) map[string]Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.CardTodos(b.todos, todoRefs, planRefs)
+}
+
 // taskCards projects only task-related feed events. A since page may not contain
 // the original plan, so resolve its durable todo binding in one batch rather than
 // giving a later receipt another identity. Failed reads leave the projection null
@@ -46,14 +52,7 @@ func (s *Service) taskCards(ctx context.Context, items []assistantwire.FeedItem,
 		return nil, err
 	}
 	eventPlans := maps.Clone(planRefs)
-	todos := map[string]Todo{}
-	s.todos.mu.RLock()
-	for id, t := range s.todos.todos {
-		if todoRefs[id] || planRefs[t.PlanID] {
-			todos[id] = copyTodoLocked(t)
-		}
-	}
-	s.todos.mu.RUnlock()
+	todos := s.todos.cardTodos(todoRefs, planRefs)
 	for _, t := range todos {
 		if t.PlanID != "" {
 			planRefs[t.PlanID] = true

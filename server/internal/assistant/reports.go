@@ -846,7 +846,7 @@ func (s *Service) reportItemView(l i18n.Lang, web string, kept stages.TodoStage,
 	if t.StageKind != "general" {
 		t.Stage, t.Delivery = cmp.Or(t.Stage, kept.Stage), currentDelivery(t)
 		t.Stage = t.DisplayStage(t.Delivery)
-		md.WriteString("\n" + taskview.StageBar(l, t.Stage, stageDone(t)))
+		md.WriteString("\n" + taskview.StageBar(l, t.Stage, todobook.StageDone(t)))
 	}
 	if text := strings.TrimSpace(it.Text()); text != "" {
 		// Charts become numbers first, as the bot's answers and the briefing card do: clipMarkdown drops a persona-card

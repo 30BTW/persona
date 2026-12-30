@@ -820,27 +820,27 @@ func (s *Service) lineageOf(id string, links map[string]briefs.TaskBriefLink, co
 
 // lineageStep is to-do id's own part of its step in a lineage: read where it is kept, without copying the whole to-do.
 func (s *Service) lineageStep(id string, cold map[string]Todo) (LineageStep, bool) {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[id]
-	if t == nil {
-		row, ok := cold[id]
+	return s.todos.lineageStep(id, cold)
+}
+
+func (b *todoBook) lineageStep(id string, cold map[string]Todo) (LineageStep, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	row := b.todos[id]
+	if row == nil {
+		coldRow, ok := cold[id]
 		if !ok {
 			return LineageStep{}, false
 		}
-		t = &row
+		row = &coldRow
 	}
-	step := LineageStep{TodoID: id, Title: t.Title, Started: t.CreatedAt}
-	latest := records.LatestWorker(t.Agents, func(a TodoAgent) (string, time.Time) { return a.Source, a.LinkedAt })
-	if latest != nil {
-		step.Agent, step.Machine, step.Session = latest.Agent, latest.MachineID, latest.SessionID
-	}
-	if t.DoneAt != nil {
-		at := *t.DoneAt
-		step.Ended = &at
-		step.Why = firstNonEmpty(t.StartError, t.CancelledReason, t.DoneReason)
-	}
-	return step, true
+	return todobook.LineageStepFromRow(id, row)
+}
+
+func (b *todoBook) briefIsCold(id string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.BriefIsCold(b.history, id)
 }
 
 // withBrief is to-do t as the apps get it with its brief and lineage (GET /api/v1/todos/{id}).
@@ -975,9 +975,7 @@ func (s *Service) ensureTaskBrief(ctx context.Context, t Todo) (briefs.TaskBrief
 		return briefs.TaskBrief{}, fmt.Errorf("cannot read linked brief for %q", t.ID)
 	}
 	// A closed predecessor can be a header from the agent index.
-	s.todos.mu.RLock()
-	cold := s.todos.history.Cold(t.ID)
-	s.todos.mu.RUnlock()
+	cold := s.todos.briefIsCold(t.ID)
 	if cold {
 		full, ok, err := s.todo(ctx, t.ID)
 		if err != nil {

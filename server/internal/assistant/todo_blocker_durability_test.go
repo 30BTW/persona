@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func TestTodoBlockerReceiptReplaysAfterCommitPostgres(t *testing.T) {
@@ -15,7 +17,7 @@ func TestTodoBlockerReceiptReplaysAfterCommitPostgres(t *testing.T) {
 	item := createRequestAndPiece(t, s, "conv1", "Wait for review", "", "", nil)
 	const pr = "https://github.com/example/app/pull/102"
 	mustAddTodoBlocker(t, ctx, s, item.ID, todoBlockerKindPRMerged, pr, "")
-	fact := todoBlockerPRFact{URL: pr, State: "merged", Merged: true, CheckedAt: time.Now()}
+	fact := todobook.NewBlockerPRFact(pr, "merged", time.Now())
 	s.blockerReconcile.mu.Lock()
 	now := time.Now()
 	s.blockerReconcile.prs.record(pr, fact, true, now, now)

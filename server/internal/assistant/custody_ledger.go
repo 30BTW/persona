@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -93,6 +94,13 @@ func todoCustodyParent(ref string) (string, string, string) {
 	return db.CustodyParentConversation, "", ref
 }
 
+// sessionWork is the to-do an agent session works for, whom it reports to and whether it is bound to one.
+func (b *todoBook) sessionWork(machine, session string) (todoID, parent string, bound bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.SessionWork(b.todos, b.activeBySession, machine, session)
+}
+
 // custodyParentKind tells whether the party machine/session that started an agent is an assistant conversation or an
 // agent, from what the manager holds in memory: it runs on launch paths, so it never calls a computer. Main and the
 // leaders are conversations; a session the node lists says what it is; a session a launch or an open to-do names is an
@@ -108,9 +116,7 @@ func (s *Service) custodyParentKind(ctx context.Context, machine, session string
 	}
 	key := [2]string{machine, session}
 	launched := s.fleet.subagents.Has(key[0], key[1])
-	s.todos.mu.RLock()
-	_, working := s.todos.activeBySession[key]
-	s.todos.mu.RUnlock()
+	_, _, working := s.todos.sessionWork(machine, session)
 	if launched || working {
 		return db.CustodyParentAgent
 	}
@@ -167,14 +173,7 @@ func (s *Service) custodyOfTodo(ctx context.Context, machine, session string, st
 		s.custodyParentKind(ctx, link.ParentMachine, link.ParentSession) == db.CustodyParentAgent {
 		return db.CustodyRow{}, false
 	}
-	s.todos.mu.RLock()
-	id := s.todos.activeBySession[[2]string{machine, session}]
-	t := s.todos.todos[id]
-	var parent string
-	if t != nil {
-		parent = cmp.Or(supervisorOf(*t), t.Origin)
-	}
-	s.todos.mu.RUnlock()
+	id, parent, _ := s.todos.sessionWork(machine, session)
 	if id == "" || parent == "" {
 		return db.CustodyRow{}, false
 	}

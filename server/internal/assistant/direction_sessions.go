@@ -16,6 +16,8 @@ import (
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -149,13 +151,10 @@ func (s *Service) directionSessionInfo(ctx context.Context, machine, sid string)
 	return convpins.ParseDirectionSessionInfo(machine, sid, raw)
 }
 
-func (s *Service) openSupervisedTaskID(taskID string) bool {
-	if taskID == "" {
-		return false
-	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	return openSupervisedTask(s.todos.todos[taskID])
+func (b *todoBook) openSupervisedTaskID(taskID string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.OpenSupervisedTask(b.todos[taskID])
 }
 
 // directionState is what a write's target is: a current direction, an ended one, or none.
@@ -456,7 +455,7 @@ func (s *Service) decideDirectionFiling(ctx context.Context, ask directionAsk, r
 			return refuse(http.StatusConflict, "direction_supervised_task", errDirectionSupervised)
 		}
 	}
-	if s.openSupervisedTaskID(ask.taskID) {
+	if s.todos.openSupervisedTaskID(ask.taskID) {
 		return refuse(http.StatusConflict, "direction_supervised_task", errDirectionSupervised)
 	}
 	if target != "" {
@@ -527,44 +526,25 @@ func (s *Service) directionSpecialSessions(ctx context.Context, cfg Settings) (m
 	return out, knownDirections, nil
 }
 
-// openSupervisedTask: a task placement rule 1 holds an Agent to (#11391): not done or cancelled (a failed start still
-// waiting for its owner is not done) and supervised. Whatever the To-dos page files it under: a shelved task and one
-// the owner has seen hold their Agents too.
-func openSupervisedTask(t *Todo) bool {
-	return t != nil && t.CancelledAt == nil && !t.ClosedForGood() && t.Supervision != nil && t.Supervision.Supervisor != ""
-}
-
 // taskFollowers are the sessions placement rule 1 gives to their task: the active Agents of the open supervised tasks,
 // by canonical computer and session. The write, the single-direction read and the tree ask follows, so the three
 // never disagree on which Agents follow a task.
 type taskFollowers map[[2]string]bool
 
-func (s *Service) taskFollowers() taskFollowers {
-	var agents [][2]string
-	add := func(t *Todo) {
-		if !openSupervisedTask(t) {
-			return
-		}
-		for _, a := range t.Agents {
-			if a.Active() {
-				agents = append(agents, [2]string{a.MachineID, a.SessionID})
-			}
-		}
+func (b *todoBook) taskFollowers(canonical func(string) string) taskFollowers {
+	b.mu.RLock()
+	gen := b.gen.Load()
+	var indexedIDs []string
+	if gen != 0 {
+		indexedIDs = b.indexCache.SnapshotLocked(gen, func() fleetinventory.TodoIndexSnapshot {
+			return todobook.TodoIndexSnapshot(b.todos)
+		}).OpenOrFailedIDs()
 	}
-	s.todos.mu.RLock()
-	if curGen := s.todos.gen.Load(); curGen != 0 {
-		for _, id := range s.todos.indexCache.SnapshotLocked(curGen, s.buildTodoIndexSnapshotLocked).OpenOrFailedIDs() {
-			add(s.todos.todos[id])
-		}
-	} else {
-		for _, t := range s.todos.todos {
-			add(t)
-		}
-	}
-	s.todos.mu.RUnlock()
-	out := make(taskFollowers, len(agents))
-	for _, k := range agents {
-		out[[2]string{s.canonical(k[0]), k[1]}] = true
+	links := todobook.FollowerLinks(b.todos, indexedIDs, gen != 0)
+	b.mu.RUnlock() // resolving an alias can read the store
+	out := make(taskFollowers, len(links))
+	for _, link := range links {
+		out[[2]string{canonical(link[0]), link[1]}] = true
 	}
 	return out
 }

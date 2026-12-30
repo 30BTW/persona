@@ -3,7 +3,6 @@ package book
 import (
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"time"
 
@@ -76,8 +75,7 @@ func (r *InvestigationFindings) Clone() *InvestigationFindings {
 	copy := *r
 	copy.Items = slices.Clone(r.Items)
 	for i := range copy.Items {
-		copy.Items[i].OwnerAbandonments = maps.Clone(copy.Items[i].OwnerAbandonments)
-		copy.Items[i].DeletedAbandonments = maps.Clone(copy.Items[i].DeletedAbandonments)
+		copy.Items[i] = copy.Items[i].clone()
 	}
 	copy.Rejections = r.Rejections.Clone()
 	return &copy

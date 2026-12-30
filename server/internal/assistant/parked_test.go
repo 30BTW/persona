@@ -466,7 +466,7 @@ func TestParkedTaskLeavesParkedWhenItsAgentWorksAgain(t *testing.T) {
 	if got := pendingKinds(s, todo.ID); !slices.Equal(got, []string{sigParkedDue}) {
 		t.Fatalf("signals at its time: %v", got)
 	}
-	if !s.parkedSession("box", "s1") {
+	if !s.todos.parkedSession("box", "s1") {
 		t.Fatal("the manager's own follow-ups are not held while it is parked")
 	}
 	agentTurn(s, f, proto.StatusWorking, "", 0)
@@ -480,7 +480,7 @@ func TestParkedTaskLeavesParkedWhenItsAgentWorksAgain(t *testing.T) {
 	if got := pendingKinds(s, todo.ID); slices.Contains(got, sigParkedDue) {
 		t.Fatalf("its parked_due still waits: %v", got)
 	}
-	if s.parkedSession("box", "s1") {
+	if s.todos.parkedSession("box", "s1") {
 		t.Fatal("follow-ups still held")
 	}
 	f.judge = `{"verdict":"not_done","reason":"half way"}`
@@ -633,7 +633,7 @@ func TestOwnersDecisionEndsAParkingThatWaitsForThem(t *testing.T) {
 	if sup, _ := listedTodos(t, s)[todo.ID]["supervision"].(map[string]any); sup["state"] != "" || sup["parked"] != nil {
 		t.Fatalf("the apps still get it as parked: %v", sup)
 	}
-	if s.parkedSession("box", "s1") {
+	if s.todos.parkedSession("box", "s1") {
 		t.Fatal("the manager's own follow-ups are still held")
 	}
 	waitFor(t, "the supervisor's message", func() bool { return len(f.notices()) > before })

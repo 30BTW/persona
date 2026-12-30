@@ -37,7 +37,7 @@ func (s *Service) directionUnassignedTodos(ctx context.Context, lead string) str
 			continue
 		}
 		// What the lead marked as waiting, and personal items, are not work to hand out: autopull leaves them too
-		// (autopullTodoStructurallyReady). The stored item type is read: the listed one is filled only for the API.
+		// (todobook.AutopullStructurallyReady). The stored item type is read: the listed one is filled only for the API.
 		if strings.TrimSpace(t.WaitingKind) != "" || strings.TrimSpace(t.WaitingOn) != "" || t.Todo.ItemType == db.ItemTypePersonal {
 			continue
 		}

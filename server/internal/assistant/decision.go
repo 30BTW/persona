@@ -805,12 +805,16 @@ func (s *Service) signalDecision(ctx context.Context, a *acceptance.Ask) *prompt
 	return d
 }
 
-// followUpsHeld: the owner said the open task this session works for is not what they asked (not_what_i_asked), and its supervisor has not looked at it since: the hub sends its agent nothing on its own (workGuard).
-func (s *Service) followUpsHeld(machine, session string) bool {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[s.todos.activeBySession[[2]string{machine, session}]]
-	return t != nil && ownerHeld(t.Supervision)
+// followUpsHeld reports whether the open task bound to this session is held after an owner rejection.
+func (b *todoBook) followUpsHeld(machine, session string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	t := b.todos[b.activeBySession[[2]string{machine, session}]]
+	var v *Supervision
+	if t != nil {
+		v = t.Supervision
+	}
+	return todobook.OwnerHeld(v)
 }
 
 // releaseHold ends the hold "This isn't what I asked for" put on task id's agent, when its supervisor sent the agent on without reviewing the task again.
@@ -825,15 +829,6 @@ func (s *Service) releaseHold(ctx context.Context, id string) {
 	}); err != nil {
 		s.logf("task %s: supervision: %v", id, err)
 	}
-}
-
-// ownerHeld: ledger v's latest review was answered not_what_i_asked and nothing released it since.
-func ownerHeld(v *Supervision) bool {
-	if v == nil || len(v.Reviews) == 0 {
-		return false
-	}
-	r := v.Reviews[len(v.Reviews)-1]
-	return r.OwnerResponse == respondNotAsked && !r.HoldReleased
 }
 
 // ownerDecisionReturned says the latest needs_user review is back with its supervisor, so neither its ask nor the bare review may still look like a live owner decision. Fixed responses deliberately keep their existing visibility rules.

@@ -52,9 +52,7 @@ func (s *Service) observeTodoWrite(ctx context.Context, id, newParent string, co
 			}
 		}
 	}
-	s.todos.mu.RLock()
-	obs.ids = s.todosAroundLocked(heads)
-	s.todos.mu.RUnlock()
+	obs.ids = s.todos.aroundIDs(heads)
 	rows, p, err := s.projectTodoWriteWindow(ctx, obs)
 	if err == nil && obs.writes == s.revision.Writes() {
 		obs.counts = todoWriteCounts(rows, p)

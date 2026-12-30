@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
@@ -653,7 +654,7 @@ func (s *Service) planViewOf(p *TaskPlan, withLive bool) livesnapshot.PlanView {
 		if withLive && !t.Skipped && t.TodoID != "" {
 			inFlight = s.taskStartInFlight(t.TodoID)
 			if todo, ok := s.todoNow(t.TodoID); ok {
-				failedStart, done, hasAgent = todo.FailedStart(), todo.DoneAt != nil, todoHasStartedAgent(todo)
+				failedStart, done, hasAgent = todo.FailedStart(), todo.DoneAt != nil, todobook.HasStartedAgent(todo)
 			}
 		}
 		tasks[i] = livesnapshot.NewPlanTaskView(t.Title, t.Supervisor, agyMode, t.OwnerStarted, t.Skipped, t.TodoID, t.Queue != nil, t.Error, inFlight, failedStart, done, hasAgent)

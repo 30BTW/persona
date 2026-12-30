@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"context"
 	"maps"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -121,24 +121,18 @@ type doneTaskAgent struct {
 
 // doneTaskAgents are the agents still linked to tasks that are done, except those that count for an open todo now.
 func (s *Service) doneTaskAgents() []doneTaskAgent {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	var out []doneTaskAgent
-	for _, t := range s.todos.todos {
-		if t.Origin == "" || t.DoneAt == nil {
-			continue
-		}
-		for _, a := range t.Agents {
-			if a.ReleasedAt != nil || a.DismissedAt != nil {
-				continue
-			}
-			if _, open := s.todos.activeBySession[[2]string{a.MachineID, a.SessionID}]; open {
-				continue
-			}
-			out = append(out, doneTaskAgent{todo: t.ID, machine: a.MachineID, session: a.SessionID, doneAt: *t.DoneAt})
-		}
+	facts := s.todos.completedAgents()
+	out := make([]doneTaskAgent, 0, len(facts))
+	for _, fact := range facts {
+		out = append(out, doneTaskAgent{todo: fact.TodoID(), machine: fact.MachineID(), session: fact.SessionID(), doneAt: fact.DoneAt()})
 	}
 	return out
+}
+
+func (b *todoBook) completedAgents() []todobook.AgentLink {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.CompletedAgents(b.todos, b.activeBySession)
 }
 
 // closeDoneTaskAgents stops eligible agents of done tasks; refused remembers the sessions a node would not close,
@@ -285,16 +279,13 @@ func (s *Service) autoRetireBlocked(ctx context.Context, refused taskCloseRefuse
 
 // doneTaskAgentStillLinked rechecks ownership after fetching the agent's row.
 func (s *Service) doneTaskAgentStillLinked(a doneTaskAgent) bool {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[a.todo]
-	_, open := s.todos.activeBySession[[2]string{a.machine, a.session}]
-	if open || t == nil || t.Origin == "" || t.DoneAt == nil || !sameTaskCompletion(*t.DoneAt, a.doneAt) {
-		return false
-	}
-	return slices.ContainsFunc(t.Agents, func(link TodoAgent) bool {
-		return link.MachineID == a.machine && link.SessionID == a.session && link.ReleasedAt == nil && link.DismissedAt == nil
-	})
+	return s.todos.completedLinkCurrent(todobook.NewAgentLink(a.todo, a.machine, a.session, a.doneAt))
+}
+
+func (b *todoBook) completedLinkCurrent(link todobook.AgentLink) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.CompletedLinkCurrent(b.todos, b.activeBySession, link)
 }
 
 // taskStartupScreenCards requires positive evidence of a startup screen and preserves work or sensitive cards.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,21 +38,18 @@ type spawnedTaskAgent struct {
 
 // openSpawnedAgents returns active source="spawned" agents attached to currently open tasks.
 func (s *Service) openSpawnedAgents() []spawnedTaskAgent {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	var out []spawnedTaskAgent
-	for _, t := range s.todos.todos {
-		if t.Origin == "" || t.DoneAt != nil {
-			continue
-		}
-		for _, a := range t.Agents {
-			if a.Source != "spawned" || a.ReleasedAt != nil || a.DismissedAt != nil {
-				continue
-			}
-			out = append(out, spawnedTaskAgent{todo: t.ID, machine: a.MachineID, session: a.SessionID})
-		}
+	facts := s.todos.openSpawnedAgents()
+	out := make([]spawnedTaskAgent, 0, len(facts))
+	for _, fact := range facts {
+		out = append(out, spawnedTaskAgent{todo: fact.TodoID(), machine: fact.MachineID(), session: fact.SessionID()})
 	}
 	return out
+}
+
+func (b *todoBook) openSpawnedAgents() []todobook.AgentLink {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.OpenSpawnedAgents(b.todos)
 }
 
 // spawnedTaskAgentStillEligible rechecks task ownership and completion state right before stopping.
@@ -62,19 +60,13 @@ func (s *Service) spawnedTaskAgentStillEligible(a spawnedTaskAgent, doneAt time.
 			return false
 		}
 	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[a.todo]
-	if t == nil || t.Origin == "" || t.DoneAt != nil {
-		return false
-	}
-	for _, link := range t.Agents {
-		if link.MachineID == a.machine && link.SessionID == a.session &&
-			link.Source == "spawned" && link.ReleasedAt == nil && link.DismissedAt == nil {
-			return true
-		}
-	}
-	return false
+	return s.todos.spawnedAgentEligible(todobook.NewAgentLink(a.todo, a.machine, a.session, time.Time{}))
+}
+
+func (b *todoBook) spawnedAgentEligible(link todobook.AgentLink) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.SpawnedAgentEligible(b.todos, link)
 }
 
 // closeDoneSpawnedAgents retires completed, idle task_spawn sessions while their shared to-do stays open.

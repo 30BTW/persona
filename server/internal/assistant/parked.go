@@ -317,13 +317,12 @@ func (s *Service) parkDecidedTold(ctx context.Context, list []superviseSignal) {
 	}
 }
 
-// parkedSession: the open task this session works for is parked: the manager sends its agent nothing on its own
-// (workGuard), since any turn of its agent ends the parking.
-func (s *Service) parkedSession(machine, session string) bool {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[s.todos.activeBySession[[2]string{machine, session}]]
-	return t != nil && t.DoneAt == nil && t.Supervision.Parking() != nil
+// parkedSession reports whether the open task this session works for is parked.
+func (b *todoBook) parkedSession(machine, session string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	t := b.todos[b.activeBySession[[2]string{machine, session}]]
+	return todobook.OpenParked(t)
 }
 
 // parkedEntry is park r as a parked_due signal's entry carries it.

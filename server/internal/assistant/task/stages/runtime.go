@@ -110,14 +110,14 @@ func (b *Book) changeOne(ctx context.Context, id string, change func(*TodoStage)
 		return before, after, false, errors.New("task stages could not be read")
 	}
 	cur := b.stages[id]
-	before = cur.clone()
+	before = cur.Clone()
 	if changed, err = change(&cur); err != nil || !changed {
 		return before, after, false, err
 	}
 	if err = b.keepLocked(ctx, id, cur, nil); err != nil {
 		return before, after, false, err
 	}
-	return before, cur.clone(), true, nil
+	return before, cur.Clone(), true, nil
 }
 
 // Report is what an Agent said of its task's runtime.

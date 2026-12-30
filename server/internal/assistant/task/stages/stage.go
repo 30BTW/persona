@@ -220,12 +220,44 @@ func (st TodoStage) HasVerifiedReportChannel(machine, session string) bool {
 	return taskapp.HasVerifiedReportChannel(st.VerifiedReportChannelSessions, st.NoReportChannelSessions, machine, session)
 }
 
-func (st TodoStage) clone() TodoStage {
+// Clone returns a copy that shares nothing with st.
+func (st TodoStage) Clone() TodoStage {
 	st.NoReportChannelSessions, st.VerifiedReportChannelSessions, st.PRs = slices.Clone(st.NoReportChannelSessions), slices.Clone(st.VerifiedReportChannelSessions), slices.Clone(st.PRs)
 	st.Deployments, st.EarlierPRStatus, st.MergeTrain = maps.Clone(st.Deployments), maps.Clone(st.EarlierPRStatus), maps.Clone(st.MergeTrain)
-	st.CreationRun, st.Delivery, st.Deploy, st.Check = copied(st.CreationRun), copied(st.Delivery), copied(st.Deploy), copied(st.Check)
-	st.PRStatus, st.WaitState, st.BlockedReport = copied(st.PRStatus), copied(st.WaitState), copied(st.BlockedReport)
+	for url, status := range st.EarlierPRStatus {
+		st.EarlierPRStatus[url] = *status.Clone()
+	}
+	st.CreationRun, st.Delivery, st.Deploy, st.Check = copied(st.CreationRun), copied(st.Delivery), copied(st.Deploy), CloneCheck(st.Check)
+	st.PRStatus, st.WaitState, st.BlockedReport = st.PRStatus.Clone(), copied(st.WaitState), copied(st.BlockedReport)
 	return st
+}
+
+// Clone returns a copy that shares nothing with p; nil for nil.
+func (p *TodoPRStatus) Clone() *TodoPRStatus {
+	out := copied(p)
+	if out != nil {
+		out.ChangesRequestedAt, out.MergedAt = copied(p.ChangesRequestedAt), copied(p.MergedAt)
+		out.MergeProof, out.CurrentHeadReviewed = copied(p.MergeProof), copied(p.CurrentHeadReviewed)
+	}
+	return out
+}
+
+// CloneCheck returns a copy that shares nothing with c; nil for nil.
+func CloneCheck(c *assistantwire.TaskCheck) *assistantwire.TaskCheck {
+	out := copied(c)
+	if out != nil {
+		out.DeliveryVerification = CloneDeliveryVerification(c.DeliveryVerification)
+	}
+	return out
+}
+
+// CloneDeliveryVerification returns a copy that shares nothing with v; nil for nil.
+func CloneDeliveryVerification(v *assistantwire.DeliveryVerification) *assistantwire.DeliveryVerification {
+	out := copied(v)
+	if out != nil {
+		out.Checks = slices.Clone(v.Checks)
+	}
+	return out
 }
 
 func copied[T any](p *T) *T {

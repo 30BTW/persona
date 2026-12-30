@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 )
@@ -18,17 +18,6 @@ const (
 	todoBlockerKindPRMerged   = topology.PRMerged
 	todoBlockerKindManualWait = topology.ManualWait
 )
-
-type todoBlockerPRFact struct {
-	URL       string    `json:"url"`
-	State     string    `json:"state"`
-	Merged    bool      `json:"merged,omitempty"`
-	CheckedAt time.Time `json:"checked_at,omitzero"`
-}
-
-func (f todoBlockerPRFact) merged() bool {
-	return f.Merged || strings.EqualFold(strings.TrimSpace(f.State), "merged")
-}
 
 const (
 	externalPRObservationTTL = time.Minute
@@ -50,14 +39,10 @@ type externalPRObservations struct {
 }
 
 type externalPRCacheEntry struct {
-	fact      todoBlockerPRFact
+	fact      todobook.BlockerPRFact
 	attemptAt time.Time
 	nextAt    time.Time
 	backoff   time.Duration
-}
-
-func externalPRObservationKey(ref string) string {
-	return strings.ToLower(gates.NormalizePRRef(ref))
 }
 
 func (c *externalPRObservations) due(targets map[string]string, now time.Time) []string {
@@ -79,29 +64,28 @@ func (c *externalPRObservations) due(targets map[string]string, now time.Time) [
 	return due
 }
 
-func (c *externalPRObservations) lookup(ref string, now time.Time) (todoBlockerPRFact, bool) {
+func (c *externalPRObservations) lookup(ref string, now time.Time) (todobook.BlockerPRFact, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry := c.byURL[externalPRObservationKey(ref)]
-	fact := entry.fact
-	if !fact.merged() && !now.Before(fact.CheckedAt.Add(externalPRObservationTTL)) {
+	fact := c.byURL[todobook.BlockerKey(ref)].fact
+	if !fact.IsMerged() && !now.Before(fact.CheckedAt().Add(externalPRObservationTTL)) {
 		// Keep the source timestamp as a watermark against older local facts.
-		fact.State = ""
+		fact = fact.WithoutState()
 	}
-	return fact, fact.URL != ""
+	return fact, fact.Known()
 }
 
-func (c *externalPRObservations) record(ref string, fact todoBlockerPRFact, ok bool, attempted, finished time.Time) bool {
+func (c *externalPRObservations) record(ref string, fact todobook.BlockerPRFact, ok bool, attempted, finished time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.byURL == nil {
 		c.byURL = make(map[string]externalPRCacheEntry)
 	}
-	key := externalPRObservationKey(ref)
+	key := todobook.BlockerKey(ref)
 	prev := c.byURL[key]
 	if ok {
-		fact.URL = gates.NormalizePRRef(ref)
-		if !preferBlockerPRFact(fact, prev.fact) {
+		fact = fact.At(gates.NormalizePRRef(ref))
+		if !fact.Supersedes(prev.fact) {
 			prev.nextAt = finished.Add(externalPRObservationTTL)
 			c.byURL[key] = prev
 			return false
@@ -117,21 +101,6 @@ func (c *externalPRObservations) record(ref string, fact todoBlockerPRFact, ok b
 		c.byURL[key] = prev
 	}
 	return false
-}
-
-func preferBlockerPRFact(fact, previous todoBlockerPRFact) bool {
-	if fact.merged() != previous.merged() {
-		return fact.merged()
-	}
-	if previous.URL == "" || fact.CheckedAt.After(previous.CheckedAt) {
-		return true
-	}
-	// If two sources give different states at the same instant, prefer waiting.
-	return fact.CheckedAt.Equal(previous.CheckedAt) && strings.EqualFold(previous.State, "closed") && !strings.EqualFold(fact.State, "closed")
-}
-
-func terminalBlockerPR(fact todoBlockerPRFact) bool {
-	return fact.merged()
 }
 
 // queueTodoBlockerSweep leaves the supervision tick free to process other work. A slow
@@ -166,7 +135,7 @@ func (s *Service) refreshTodoBlockers(ctx context.Context, now time.Time) error 
 		}
 		ref := gates.NormalizePRRef(row.TargetRef)
 		if ref != "" {
-			key := externalPRObservationKey(ref)
+			key := todobook.BlockerKey(ref)
 			if _, seen := targets[key]; !seen {
 				targets[key] = ref
 			}
@@ -183,7 +152,7 @@ func (s *Service) refreshTodoBlockers(ctx context.Context, now time.Time) error 
 				if ctx.Err() != nil {
 					return
 				}
-				if s.blockerReconcile.prs.record(ref, fact, ok, started, now.Add(time.Since(sweepStarted))) && terminalBlockerPR(fact) {
+				if s.blockerReconcile.prs.record(ref, fact, ok, started, now.Add(time.Since(sweepStarted))) && fact.IsMerged() {
 					if _, err := s.ReconcileTodoBlockers(ctx, ref); err != nil {
 						s.logf("todo blockers: apply observed PR %s: %v", ref, err)
 					}

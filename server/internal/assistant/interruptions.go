@@ -7,7 +7,6 @@ import (
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"maps"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -313,18 +312,13 @@ func (s *Service) receiptResolution(it assistantwire.FeedItem, loaded, wentOn bo
 // rerouted: cancelled task t was dispatched again after at, as a new task with the same title from the same
 // conversation (the old one cancelled, a new one started).
 func (s *Service) rerouted(t Todo, at time.Time) bool {
-	title := strings.TrimSpace(t.Title)
-	if title == "" || t.Origin == "" {
-		return false
-	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	for _, o := range s.todos.todos {
-		if o.ID != t.ID && o.Origin == t.Origin && strings.TrimSpace(o.Title) == title && o.CreatedAt.After(at) {
-			return true
-		}
-	}
-	return false
+	return s.todos.rerouted(t, at)
+}
+
+func (b *todoBook) rerouted(t Todo, at time.Time) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.Rerouted(b.todos, t, at)
 }
 
 // interruptsSoon has the followed interrupted receipts looked at again shortly: a task changed (cancelled, closed,
@@ -567,18 +561,13 @@ func (s *Service) feedRoutineSessions(ctx context.Context) (map[string]string, b
 }
 
 func (s *Service) feedSessionTodos(want map[[2]string]bool) map[[2]string][]string {
-	held := map[[2]string][]string{}
-	s.todos.mu.RLock()
-	for id, t := range s.todos.todos {
-		for _, a := range t.Agents {
-			ref := [2]string{a.MachineID, a.SessionID}
-			if want[ref] {
-				held[ref] = append(held[ref], id)
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
-	return held
+	return s.todos.feedSessionTodos(want)
+}
+
+func (b *todoBook) feedSessionTodos(want map[[2]string]bool) map[[2]string][]string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.FeedSessionTodos(b.todos, want)
 }
 
 // feedShown presents a page of a paged or open-feed read. Those reads cover a clipped window or a clear floor, so the
@@ -595,9 +584,13 @@ func (s *Service) feedTodo(id string) (kept, open bool) {
 }
 
 func (s *Service) todosSaid(texts []string) [][]string {
-	s.todos.mu.RLock()
-	titles := taskview.TitlesOf(s.todos.todos, func(t *Todo) string { return t.Title })
-	s.todos.mu.RUnlock()
+	titles := s.todos.todoTitles()
 	s.todos.deleted.Unnamed(titles)
 	return taskview.Said(texts, maps.All(titles))
+}
+
+func (b *todoBook) todoTitles() map[string]string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.TodoTitles(b.todos)
 }

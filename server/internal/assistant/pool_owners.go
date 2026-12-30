@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 // poolOwnerBook records which execution pool started which work, so a pool's max_concurrent_tasks never counts work
@@ -106,22 +108,27 @@ func (s *Service) sessionPool(machine, session string) string {
 	if pool := s.sessionOwnerPool(canon, session); pool != "" {
 		return pool
 	}
-	s.todos.mu.RLock()
-	todoID := s.todos.activeBySession[[2]string{machine, session}]
-	if todoID == "" {
-		// The todo book keys agents by the machine id they were linked with, which may be an alias.
-		for key, id := range s.todos.activeBySession {
-			if key[1] == session && s.canonical(key[0]) == canon {
-				todoID = id
-				break
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
+	todoID := s.todos.sessionTodoID(machine, session, s.canonical)
 	if todoID == "" {
 		return ""
 	}
 	return s.todoPool(todoID)
+}
+
+func (b *todoBook) sessionTodoID(machine, session string, canonical func(string) string) string {
+	b.mu.RLock()
+	id, elsewhere := todobook.SessionTodoID(b.activeBySession, machine, session)
+	b.mu.RUnlock() // resolving an alias can read the store
+	if id != "" || len(elsewhere) == 0 {
+		return id
+	}
+	canon := canonical(machine)
+	for other, id := range elsewhere {
+		if canonical(other) == canon {
+			return id
+		}
+	}
+	return ""
 }
 
 // refreshPoolOwners rebuilds the to-do ownership a restart lost from each open to-do's plan task, and forgets

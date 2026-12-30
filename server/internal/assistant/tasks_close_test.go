@@ -469,3 +469,38 @@ func TestFirstSightHoldsOffTheStop(t *testing.T) {
 		t.Fatalf("not stopped once still since first sight: %v", got)
 	}
 }
+
+func TestDoneAgentListAndLinkRecheckStaySeparate(t *testing.T) {
+	s, _ := doneTaskStartup(t, time.Now(), idleAgent(time.Time{}))
+	agents := s.doneTaskAgents()
+	if len(agents) != 1 {
+		t.Fatalf("done agents = %v, want one", agents)
+	}
+
+	// A new binding can appear after the list section and before the per-agent recheck.
+	s.todos.mu.Lock()
+	s.todos.activeBySession[[2]string{agents[0].machine, agents[0].session}] = "other-task"
+	s.todos.mu.Unlock()
+	if s.doneTaskAgentStillLinked(agents[0]) {
+		t.Fatal("recheck used the stale list instead of taking a fresh lock section")
+	}
+}
+
+func TestSpawnedAgentListAndEligibilityRecheckStaySeparate(t *testing.T) {
+	s, _ := newTaskService(t)
+	putTodo(s, Todo{ID: "spawn-task", Origin: "conv1", Agents: []TodoAgent{{
+		MachineID: "box", SessionID: "spawn-1", Source: "spawned",
+	}}})
+	agents := s.openSpawnedAgents()
+	if len(agents) != 1 {
+		t.Fatalf("spawned agents = %v, want one", agents)
+	}
+
+	s.todos.mu.Lock()
+	dismissed := time.Now()
+	s.todos.todos["spawn-task"].Agents[0].DismissedAt = &dismissed
+	s.todos.mu.Unlock()
+	if s.spawnedTaskAgentStillEligible(agents[0], time.Now(), true) {
+		t.Fatal("eligibility recheck used the stale list after the link was dismissed")
+	}
+}

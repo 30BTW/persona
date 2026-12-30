@@ -3,6 +3,7 @@ package assistant
 import (
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 )
@@ -44,18 +45,16 @@ func todoRelatedKeys(t *Todo) []string {
 
 // todoSupersededFor maps each superseded failed start in rows to its covering to-do's [id, title].
 func (s *Service) todoSupersededFor(rows []listedTodo, now time.Time) map[string][2]string {
-	var groups [][]projection.Facts
-	s.todos.mu.RLock()
+	candidates := make([]Todo, len(rows))
 	for i := range rows {
-		if row := &rows[i]; row.StartError != "" && !row.Cancelled() {
-			facts := []projection.Facts{supersededFacts(row.Todo)}
-			s.todos.collectRelatedLocked(&row.Todo, func(rel *Todo) { facts = append(facts, supersededFacts(*rel)) })
-			groups = append(groups, facts)
-		}
+		candidates[i] = rows[i].Todo
 	}
-	s.todos.mu.RUnlock()
 	out := make(map[string][2]string)
-	for _, facts := range groups {
+	for _, group := range s.todos.supersededRelatedGroups(candidates) {
+		facts := make([]projection.Facts, len(group))
+		for i, row := range group {
+			facts[i] = supersededFacts(row)
+		}
 		if target, ok := projection.SupersededTargetsWithSessionsAt(facts, now, s.nodeSession)[facts[0].ID]; ok {
 			out[facts[0].ID] = target
 		}
@@ -63,16 +62,14 @@ func (s *Service) todoSupersededFor(rows []listedTodo, now time.Time) map[string
 	return out
 }
 
+func (b *todoBook) supersededRelatedGroups(candidates []Todo) [][]Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.SupersededRelatedGroups(b.todos, b.byWorkIdentity, b.closedByRelation, candidates)
+}
+
 // todoSuperseded reports whether failed start t is already covered by a related active or completed to-do.
 func (s *Service) todoSuperseded(t Todo) bool {
 	_, ok := s.todoSupersededFor([]listedTodo{{Todo: t}}, s.viewBook.Now())[t.ID]
 	return ok
-}
-
-func (b *todoBook) collectRelatedLocked(t *Todo, visit func(*Todo)) {
-	added := map[string]bool{t.ID: true}
-	records.Related(b.todos, b.byWorkIdentity, t.ID, t, todoWorkIdentityKeys, added, visit)
-	if t.DoneAt != nil {
-		records.Related(b.todos, b.closedByRelation, t.ID, t, todoRelatedKeys, added, visit)
-	}
 }

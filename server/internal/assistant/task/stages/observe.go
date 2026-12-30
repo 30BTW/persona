@@ -57,7 +57,7 @@ func (b *Book) observePR(ctx context.Context, id string, status TodoPRStatus, in
 		if !settles || !cur.refreshRuntime(status.CheckedAt, *in, "") {
 			return TodoStage{}, Observed{same: true}, nil
 		}
-		return cur.clone(), Observed{same: true, settled: true}, b.keepLocked(ctx, id, cur, nil)
+		return cur.Clone(), Observed{same: true, settled: true}, b.keepLocked(ctx, id, cur, nil)
 	}
 	status = status.DatedMerge(previous)
 	extra, claimErr := claim(status, copied(previous))
@@ -77,7 +77,7 @@ func (b *Book) observePR(ctx context.Context, id string, status TodoPRStatus, in
 	if claimErr != nil {
 		return TodoStage{}, Observed{kept: true}, claimErr
 	}
-	return cur.clone(), Observed{kept: true}, b.keepLocked(ctx, id, cur, extra)
+	return cur.Clone(), Observed{kept: true}, b.keepLocked(ctx, id, cur, extra)
 }
 
 // ObserveClosed keeps only the facts observed of a closed task's PR: no claim, signal or other change comes of them.
@@ -105,7 +105,7 @@ func (b *Book) observeClosed(ctx context.Context, id string, status TodoPRStatus
 	if err := b.keepLocked(ctx, id, cur, nil); err != nil {
 		return TodoStage{}, false, err
 	}
-	return cur.clone(), true, nil
+	return cur.Clone(), true, nil
 }
 
 // kept are the facts kept of the PR at url, nil for none.

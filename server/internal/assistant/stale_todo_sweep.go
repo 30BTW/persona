@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todo/radar"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -85,15 +86,13 @@ func (s *Service) sweepStaleTodos(ctx context.Context, now time.Time) {
 // staleOpenTodos copies every open to-do, including Origin=="" personal notes that todosWhere("*") deliberately
 // excludes. Explicit personal item_type and ask/concern rows are filtered by the pure predicate.
 func (s *Service) staleOpenTodos() []Todo {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	out := make([]Todo, 0)
-	for _, t := range s.todos.todos {
-		if t.DoneAt == nil {
-			out = append(out, copyTodoLocked(t))
-		}
-	}
-	return out
+	return s.todos.openTodos()
+}
+
+func (b *todoBook) openTodos() []Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.OpenTodos(b.todos)
 }
 
 // staleScheduledTodoIDs returns to-dos with a durable, enabled schedule task explicitly linked by todo_id. An

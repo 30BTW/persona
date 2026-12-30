@@ -84,7 +84,7 @@ func (s *Service) verifiedChatCancellation(ctx context.Context, t Todo, d db.Tod
 		return false
 	}
 	for _, received := range s.investigationReceivedFindings(t.ID) {
-		if quote.At.Before(received.Finding.ReportedAt.Truncate(time.Microsecond)) {
+		if quote.At.Before(received.Finding().ReportedAt.Truncate(time.Microsecond)) {
 			return false
 		}
 	}

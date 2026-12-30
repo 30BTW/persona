@@ -571,7 +571,7 @@ func (s *Service) reportWorkTurn1FailoverFailure(ctx context.Context, todo Todo,
 }
 
 func (s *Service) workTurn1TodoEligible(t Todo, machine, sid string) bool {
-	if t.Cancelled() || s.isLeaderSession(machine, sid) || hasOtherTaskAgent(t, machine, sid) || s.followUpsHeld(machine, sid) || s.parkedSession(machine, sid) {
+	if t.Cancelled() || s.isLeaderSession(machine, sid) || hasOtherTaskAgent(t, machine, sid) || s.todos.followUpsHeld(machine, sid) || s.todos.parkedSession(machine, sid) {
 		return false
 	}
 	st := t.Supervision.StateOf(t)

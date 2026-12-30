@@ -312,36 +312,7 @@ func (v *Supervision) Clone() *Supervision {
 	out.Criteria = db.AlignTodoCriteria(v.DoneWhen, v.Criteria)
 	out.Reviews = make([]TaskReview, len(v.Reviews))
 	for i, r := range v.Reviews {
-		out.Reviews[i] = r
-		if r.WaitReading != nil {
-			reading := *r.WaitReading
-			reading.Criteria = slices.Clone(reading.Criteria)
-			reading.Artifacts = slices.Clone(reading.Artifacts)
-			out.Reviews[i].WaitReading = &reading
-		}
-		if r.ParkDelay != nil {
-			delay := *r.ParkDelay
-			delay.Evidence = r.ParkDelay.Evidence.Clone()
-			delay.ConsumedAt = OwnCopy(r.ParkDelay.ConsumedAt)
-			out.Reviews[i].ParkDelay = &delay
-		}
-		if r.WatchObservation != nil {
-			o := *r.WatchObservation
-			o.Failure = OwnCopy(o.Failure)
-			out.Reviews[i].WatchObservation = &o
-		}
-		out.Reviews[i].Handoff = OwnCopy(r.Handoff)
-		out.Reviews[i].Checks = slices.Clone(r.Checks)
-		for j := range out.Reviews[i].Checks {
-			out.Reviews[i].Checks[j].Artifacts = slices.Clone(r.Checks[j].Artifacts)
-		}
-		out.Reviews[i].Options = slices.Clone(r.Options)
-		out.Reviews[i].VisualEvidence = r.VisualEvidence.Clone()
-		out.Reviews[i].Evidence = r.Evidence.Clone()
-		out.Reviews[i].AgentWait = r.AgentWait.Clone()
-		out.Reviews[i].Automatic = OwnCopy(r.Automatic)
-		out.Reviews[i].Reply = OwnCopy(r.Reply)
-		out.Reviews[i].ExternalPR = OwnCopy(r.ExternalPR)
+		out.Reviews[i] = r.clone()
 	}
 	if out.DoneWhen == nil {
 		out.DoneWhen = []string{}
@@ -355,6 +326,7 @@ func (v *Supervision) Clone() *Supervision {
 	if v.AutoReview != nil {
 		a := *v.AutoReview
 		a.OtherRepos = slices.Clone(v.AutoReview.OtherRepos)
+		a.EndedAt, a.Escalation = OwnCopy(a.EndedAt), OwnCopy(a.Escalation)
 		out.AutoReview = &a
 	}
 	out.AutoReviewRunning = out.AutoReview != nil && out.AutoReview.State == AutoRunning

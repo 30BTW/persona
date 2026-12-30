@@ -499,7 +499,7 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 	if err != nil {
 		// Keep last-known direction sessions when placement could not be read, minus current task followers.
 		s.logf("direction sessions: %v", err)
-		groups = tb.directionLastSessions(s.taskFollowers())
+		groups = tb.directionLastSessions(s.todos.taskFollowers(s.canonical))
 		tb.result.partial = true
 	}
 	tb.directionTreeSessionRows(groups, out)
@@ -570,28 +570,13 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 		sidebar.VisitTreeRows(out.Directions, nil, noteSess)
 		sidebar.VisitTreeRows(out.Conversations, nil, noteSess)
 		if len(closedIDs) > 0 {
-			s.todos.mu.RLock()
-			closedIDs = fleetinventory.ExpandDirectionTreeIDs(slices.Collect(maps.Keys(closedIDs)), func(id string, add func(string)) {
-				t := s.todos.todos[id]
-				if t == nil || t.Supervision == nil {
-					return
-				}
-				if m, sid, ok := parseLeaderRef(t.Supervision.Supervisor); ok {
-					for _, lid := range snap.LeaderTodos(s.canonical(m), sid) {
-						add(lid)
-					}
-				}
-			})
-			for cid := range closedIDs {
-				if ct := s.todos.todos[cid]; ct != nil {
-					cp := copyTodoLocked(ct)
-					privacyIDs = append(privacyIDs, fleetinventory.TaskPrivacyIDs(cp.Origin, cp.ConversationID, cp.Agents, func(a TodoAgent) string { return a.SessionID })...)
-					if _, inTree := tb.todos[cid]; !inTree {
-						tb.index(listedTodo{Todo: cp})
-					}
+			for _, cp := range s.todos.closedDirectionRows(snap, closedIDs, s.canonical) {
+				cid := cp.ID
+				privacyIDs = append(privacyIDs, fleetinventory.TaskPrivacyIDs(cp.Origin, cp.ConversationID, cp.Agents, func(a TodoAgent) string { return a.SessionID })...)
+				if _, inTree := tb.todos[cid]; !inTree {
+					tb.index(listedTodo{Todo: cp})
 				}
 			}
-			s.todos.mu.RUnlock()
 		}
 	}
 	spaces := s.conversationSpaces(ctx, privacyIDs)
@@ -808,80 +793,60 @@ func (tb *treeBuild) treeDeadlines() {
 
 // directionTreeTodos returns the open/failed to-dos and the closed closure that can affect their tree placement.
 func (s *Service) directionTreeTodos() []listedTodo {
-	s.todos.mu.RLock()
-	curGen := s.todos.gen.Load()
-	if curGen == 0 {
-		s.todos.mu.RUnlock()
-		return s.treeTodos()
-	}
-	snap := s.todos.indexCache.SnapshotLocked(curGen, s.buildTodoIndexSnapshotLocked)
-	selected := fleetinventory.ExpandDirectionTreeIDs(snap.OpenOrFailedIDs(), func(id string, add func(string)) {
-		t := s.todos.todos[id]
-		if t == nil {
-			return
+	return formatTreeTodos(s.todos.directionTreeRows(s.canonical))
+}
+
+func (b *todoBook) directionTreeRows(canonical func(string) string) []Todo {
+	return resolvingAliases(canonical, func(aliases map[string]string) ([]Todo, []string) {
+		b.mu.RLock()
+		defer b.mu.RUnlock()
+		gen := b.gen.Load()
+		var snap fleetinventory.TodoIndexSnapshot
+		if gen != 0 {
+			snap = b.indexCache.SnapshotLocked(gen, func() fleetinventory.TodoIndexSnapshot {
+				return todobook.TodoIndexSnapshot(b.todos)
+			})
 		}
-		if t.PartOf != "" && s.todos.todos[t.PartOf] != nil {
-			add(t.PartOf)
-		}
-		for child := range s.todos.childrenByTodo[id] {
-			add(child)
-		}
-		if t.Supervision != nil {
-			if m, sid, ok := parseLeaderRef(t.Supervision.Supervisor); ok {
-				for _, lid := range snap.LeaderTodos(s.canonical(m), sid) {
-					add(lid)
-				}
-			}
-		}
-		if t.StartError != "" && !t.Cancelled() {
-			s.todos.collectRelatedLocked(t, func(rel *Todo) { add(rel.ID) })
-		}
-		if hasParkInteractionLink(t.Supervision) {
-			for _, a := range t.Agents {
-				if a.DismissedAt == nil && a.StartError == "" {
-					for _, oid := range snap.ClosedTodosForSession(a.SessionID) {
-						add(oid)
-					}
-				}
-			}
-		}
+		return todobook.DirectionTreeRows(b.todos, b.childrenByTodo, b.byWorkIdentity, b.closedByRelation, snap, gen != 0, aliases)
 	})
-	return s.copyTreeTodosLocked(selected)
+}
+
+// resolvingAliases calls read, which takes the book's lock itself, until it knows the canonical id of every machine it
+// meets. They are resolved between the calls, never under the lock: that can read the store. What it returns was read
+// in one lock section.
+func resolvingAliases(canonical func(string) string, read func(aliases map[string]string) ([]Todo, []string)) []Todo {
+	aliases := map[string]string{}
+	for {
+		rows, unresolved := read(aliases)
+		if len(unresolved) == 0 {
+			return rows
+		}
+		for _, machine := range unresolved {
+			aliases[machine] = canonical(machine)
+		}
+	}
 }
 
 // treeTodos are every to-do as the tree reads them, by id.
 func (s *Service) treeTodos() []listedTodo {
-	s.todos.mu.RLock()
-	return s.copyTreeTodosLocked(nil)
+	return formatTreeTodos(s.todos.treeRows())
 }
 
-func (s *Service) copyTreeTodosLocked(selected map[string]bool) []listedTodo {
-	n := len(s.todos.todos)
-	if selected != nil {
-		n = len(selected)
-	}
-	all := make([]listedTodo, 0, n)
-	add := func(t *Todo) {
-		if t == nil {
-			return
-		}
-		raw := copyTodoLocked(t)
+func (b *todoBook) treeRows() []Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	rows, _ := todobook.DirectionTreeRows(b.todos, b.childrenByTodo, b.byWorkIdentity, b.closedByRelation, fleetinventory.TodoIndexSnapshot{}, false, nil)
+	return rows
+}
+
+func formatTreeTodos(rows []Todo) []listedTodo {
+	out := make([]listedTodo, 0, len(rows))
+	for _, raw := range rows {
 		shown := formatOwnedTodo(raw)
 		shown.DoneBy = raw.DoneBy
-		all = append(all, listedTodo{Todo: shown})
+		out = append(out, listedTodo{Todo: shown})
 	}
-	if selected == nil {
-		for _, t := range s.todos.todos {
-			add(t)
-		}
-	} else {
-		for id := range selected {
-			add(s.todos.todos[id])
-		}
-	}
-	s.todos.mu.RUnlock()
-	slices.SortFunc(all, func(a, b listedTodo) int { return cmp.Compare(a.ID, b.ID) })
-	return all
+	return out
 }
 
 func hotTodoMeta(t *Todo) todolist.Meta {
@@ -1445,4 +1410,12 @@ func (tb *treeBuild) sessionKids(machine, id, agent string, seen map[[2]string]b
 		out = append(out, n)
 	}
 	return out
+}
+
+func (b *todoBook) closedDirectionRows(snap fleetinventory.TodoIndexSnapshot, initial map[string]bool, canonical func(string) string) []Todo {
+	return resolvingAliases(canonical, func(aliases map[string]string) ([]Todo, []string) {
+		b.mu.RLock()
+		defer b.mu.RUnlock()
+		return todobook.ClosedDirectionRows(b.todos, snap, initial, aliases)
+	})
 }

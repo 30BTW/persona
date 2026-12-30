@@ -180,9 +180,7 @@ func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targ
 		if !a.Active() {
 			continue
 		}
-		s.todos.mu.RLock()
-		other := s.todos.activeBySession[[2]string{a.MachineID, a.SessionID}]
-		s.todos.mu.RUnlock()
+		other, _, _ := s.todos.sessionWork(a.MachineID, a.SessionID)
 		if other != "" && other != todo.ID {
 			continue
 		}

@@ -126,12 +126,6 @@ func (s *Service) supersededBy(ctx context.Context, p *TaskPlan, task PlanTask) 
 	return dispatchmatch.CoveredBy(s.makeOverlapMatch(ctx, 0, assistantwire.PlanOverlapCertaintyConfirmed, true, t).overlap, true)
 }
 
-func todoHasStartedAgent(todo Todo) bool {
-	return slices.ContainsFunc(todo.Agents, func(a TodoAgent) bool {
-		return a.StartError == "" && a.SessionID != ""
-	})
-}
-
 func (s *Service) republishTodoPlan(ctx context.Context, todo Todo) {
 	p, _, err := s.currentPlanAssignment(ctx, todo)
 	if err != nil {
@@ -151,7 +145,13 @@ func (s *Service) planPresentation(ctx context.Context, p *TaskPlan, live bool) 
 	cp := *p
 	copied := false
 	irreversible := p.State == planOpen && planOwnerStep(p.Tasks) == ownerStepIrreversible
-	s.todos.mu.RLock()
+	ids := make([]string, 0, len(p.Tasks))
+	for _, task := range p.Tasks {
+		if task.TodoID != "" {
+			ids = append(ids, task.TodoID)
+		}
+	}
+	recovered := s.todos.recoveredStarts(ids)
 	for i, task := range p.Tasks {
 		changed := false
 		if irreversible && task.Schedule != "" {
@@ -167,14 +167,10 @@ func (s *Service) planPresentation(ctx context.Context, p *TaskPlan, live bool) 
 			}
 		}
 		if task.TodoID != "" && (task.Error != "" || task.ErrorCode != "" || task.WorkspaceError != nil || task.Start != nil) {
-			if todo := s.todos.todos[task.TodoID]; todo != nil {
-				closedClean := todo.DoneAt != nil && !todo.FailedStart()
-				openClean := todo.DoneAt == nil && todo.StartError == "" && (todoHasStartedAgent(*todo) || todo.Supervision.StateOf(*todo) == todobook.ReviewParked || todo.Supervision.StateOf(*todo) == todobook.ReviewNeedsUser)
-				if closedClean || openClean {
-					task.Error, task.ErrorCode, task.ErrorArgs = "", "", nil
-					task.WorkspaceError, task.RetryWith, task.Start = nil, nil, nil
-					changed = true
-				}
+			if recovered[task.TodoID] {
+				task.Error, task.ErrorCode, task.ErrorArgs = "", "", nil
+				task.WorkspaceError, task.RetryWith, task.Start = nil, nil, nil
+				changed = true
 			}
 		}
 		if !changed {
@@ -186,7 +182,6 @@ func (s *Service) planPresentation(ctx context.Context, p *TaskPlan, live bool) 
 		}
 		cp.Tasks[i] = task
 	}
-	s.todos.mu.RUnlock()
 	s.populatePlanPrerequisites(ctx, &cp, &copied)
 	if space, known := s.conversationSpace(ctx, p.Conversation); known {
 		cp.Space = space
@@ -197,6 +192,12 @@ func (s *Service) planPresentation(ctx context.Context, p *TaskPlan, live bool) 
 		cp.Start = s.planStartPresentation(ctx, &cp)
 	}
 	return &cp
+}
+
+func (b *todoBook) recoveredStarts(ids []string) map[string]bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.RecoveredStarts(b.todos, ids)
 }
 
 // planStartPresentation keeps Start These Directly tied to a rule Start can actually remember. The start authorization

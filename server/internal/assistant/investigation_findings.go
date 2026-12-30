@@ -244,33 +244,19 @@ func staleInvestigationCancelAllowed(cur Todo, checked []TodoAgent, workersGone 
 			!cur.Supervision.Investigation.Current(cur, cur.Supervision) &&
 			sameActiveAgents(activeTodoAgents(cur), checked))
 }
-func todoHasChildrenLocked(book map[string]*Todo, id string) bool {
-	if id == "" {
-		return false
-	}
-	for _, t := range book {
-		if t != nil && t.PartOf == id {
-			return true
-		}
-	}
-	return false
+
+func (b *todoBook) hasChildren(id string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.HasChildren(b.todos, id)
 }
-func followUpFactWithChildren(parent, target Todo, hasChildren bool) closeoutgate.FollowUp {
-	doneWhen, criteria := []string(nil), []db.TodoCriterion(nil)
-	var resumedAt *time.Time
-	if target.Supervision != nil {
-		doneWhen, criteria, resumedAt = target.Supervision.DoneWhen, target.Supervision.Criteria, target.Supervision.ResumedAt
-	}
-	return closeoutgate.NewFollowUp(target.ID, parent.ID, target.PartOf, target.Title, target.Notes, target.DoneBy, target.StartError, doneWhen, criteria, target.After, target.DoneAt, target.Cancelled(), target.IsConcern(), target.Supervision != nil && target.Supervision.Supervisor != "").WithBindRoot(parent.PartOf).WithCycleTimes(target.ReopenedAt, resumedAt).WithHasChildren(hasChildren)
-}
+
 func followUpFact(s *Service, parent, target Todo) closeoutgate.FollowUp {
 	hasChildren := false
 	if s != nil {
-		s.todos.mu.RLock()
-		hasChildren = todoHasChildrenLocked(s.todos.todos, target.ID)
-		s.todos.mu.RUnlock()
+		hasChildren = s.todos.hasChildren(target.ID)
 	}
-	return followUpFactWithChildren(parent, target, hasChildren)
+	return todobook.FollowUpFact(parent, target, hasChildren)
 }
 func (s *Service) investigationActionCovered(ctx context.Context, parent Todo, f recordedFinding, closing bool) bool {
 	ids := f.Disposition.FollowUpIDs()
@@ -321,17 +307,13 @@ func findingActionMet(v *Supervision, next string) bool {
 	return v != nil && taskapp.FindingActionMet(v.Criteria, next)
 }
 func (s *Service) findingDoneCovered(parent Todo, v *Supervision, next string) bool {
-	if findingActionMet(v, next) {
-		return true
-	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	for _, target := range s.todos.todos {
-		if target != nil && followUpFactWithChildren(parent, *target, todoHasChildrenLocked(s.todos.todos, target.ID)).CompletedMet(next) {
-			return true
-		}
-	}
-	return false
+	return s.todos.findingDoneCovered(parent, v, next)
+}
+
+func (b *todoBook) findingDoneCovered(parent Todo, v *Supervision, next string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.FindingDoneCovered(b.todos, parent, v, next)
 }
 func (s *Service) investigationDropRecorded(ctx context.Context, id string, f recordedFinding) bool {
 	decisions, err := lifecycleapi.LiveDecisions(ctx, s.todoDB(), id, errNoDecisionStore)
@@ -809,39 +791,16 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 	return closeoutgate.FindingsReviewReply(in.Version, current.DoneAt != nil), nil
 }
 
-type receivedFinding struct {
-	ParentID  string          `json:"parent_todo_id"`
-	FindingID string          `json:"finding_id"`
-	Finding   recordedFinding `json:"finding"`
-}
-
-func (s *Service) visitInvestigationFindingsLocked(fn func(parentID string, items []recordedFinding)) {
-	for _, t := range s.todos.todos {
-		if t != nil && t.Supervision != nil && t.Supervision.Investigation != nil {
-			fn(t.ID, t.Supervision.Investigation.Items)
-		}
-	}
-	s.todos.history.VisitHandoffs(func(parentID string, v *Supervision) {
-		if v != nil && v.Investigation != nil {
-			fn(parentID, v.Investigation.Items)
-		}
-	})
-}
-
 // A handoff remains actionable after the parent is closed. Refuse to close its
 // receiver without completion evidence so that cancellation cannot hide it.
-func (s *Service) investigationReceivedFindings(id string) []receivedFinding {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	var found []receivedFinding
-	s.visitInvestigationFindingsLocked(func(parentID string, items []recordedFinding) {
-		for _, f := range items {
-			if slices.Contains(f.Disposition.FollowUpIDs(), id) {
-				found = append(found, receivedFinding{ParentID: parentID, FindingID: f.ID, Finding: f})
-			}
-		}
-	})
-	return found
+func (s *Service) investigationReceivedFindings(id string) []todobook.ReceivedFinding {
+	return s.todos.receivedFindings(id)
+}
+
+func (b *todoBook) receivedFindings(id string) []todobook.ReceivedFinding {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.ReceivedFindings(b.todos, b.history, id)
 }
 func (s *Service) receivedFindingsCloseError(t Todo, checks []ReviewCheck) error {
 	return s.receivedFindingsTransitionError(context.Background(), t, checks, false)
@@ -867,13 +826,13 @@ func (s *Service) chainCancelHandoffTxCheck(prev func(context.Context, db.TodoRe
 }
 func (s *Service) receivedFindingsTransitionError(ctx context.Context, t Todo, checks []ReviewCheck, ownerCancel bool) error {
 	for _, received := range s.investigationReceivedFindings(t.ID) {
-		f := received.Finding
+		f := received.Finding()
 		if ownerCancel && s.ownerAbandonedFollowUp(ctx, t, f) {
 			continue
 		}
-		parentTodo, ok := s.todoNow(received.ParentID)
+		parentTodo, ok := s.todoNow(received.ParentID())
 		if !ok {
-			parentTodo = Todo{ID: received.ParentID}
+			parentTodo = Todo{ID: received.ParentID()}
 		}
 		fu := followUpFact(s, parentTodo, t)
 		if (t.Supervision != nil && taskapp.FindingActionMetSince(t.Supervision.Criteria, f.Next, t.ReopenedAt, t.Supervision.ResumedAt)) || !ownerCancel && fu.CriteriaSatisfy(f.Next) || slices.ContainsFunc(checks, func(c ReviewCheck) bool {
@@ -885,7 +844,7 @@ func (s *Service) receivedFindingsTransitionError(ctx context.Context, t Todo, c
 			(len(t.Supervision.DoneWhen) == 0 || taskapp.CompleteReviewCriteriaError(t.Supervision.DoneWhen, checks) == nil) {
 			continue
 		}
-		return i18n.ErrEnglish("assistant-tasks.investigation_handoff_open", i18n.Args{"finding": f.Summary, "parent_todo_id": received.ParentID, "finding_id": f.ID})
+		return i18n.ErrEnglish("assistant-tasks.investigation_handoff_open", i18n.Args{"finding": f.Summary, "parent_todo_id": received.ParentID(), "finding_id": f.ID})
 	}
 	return nil
 }
@@ -943,17 +902,14 @@ func (s *Service) closeGuardInputs(ctx context.Context, list []listedTodo) (cont
 			}
 		}
 	}
-	s.todos.mu.RLock()
-	targets := map[string]bool{}
-	s.visitInvestigationFindingsLocked(func(_ string, items []recordedFinding) {
-		for _, f := range items {
-			for _, id := range f.Disposition.FollowUpIDs() {
-				targets[id] = true
-			}
-		}
-	})
-	s.todos.mu.RUnlock()
+	targets := s.todos.findingTargets()
 	return lifecycleapi.PrefetchDecisions(ctx, s.todoDB(), ids, observeTodoListInput[map[string][]db.TodoDecisionRow], rejectTodoListCache), targets
+}
+
+func (b *todoBook) findingTargets() map[string]bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.FindingTargets(b.todos, b.history)
 }
 func (s *Service) markCloseBlockers(ctx context.Context, f *projection.Facts, listed Todo, received map[string]bool) {
 	if listed.Historical != nil && listed.ClosedForGood() {

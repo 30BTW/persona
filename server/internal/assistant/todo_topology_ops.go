@@ -400,13 +400,14 @@ func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeR
 }
 
 func (s *Service) todoHierarchy() topology.Hierarchy {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	parents := make(map[string]string, len(s.todos.todos))
-	for id, todo := range s.todos.todos {
-		parents[id] = todo.PartOf
-	}
+	parents := s.todos.partOfParents()
 	return topology.NewHierarchy(parents)
+}
+
+func (b *todoBook) partOfParents() map[string]string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.PartOfParents(b.todos)
 }
 
 func (w *todoTopologyWrite) incoming(ctx context.Context, source string) ([]db.TodoBlockerRow, error) {

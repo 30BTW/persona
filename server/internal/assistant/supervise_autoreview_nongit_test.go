@@ -1257,17 +1257,8 @@ func TestAutoReviewNonGitParentOccupiedChildSkipped(t *testing.T) {
 	}
 }
 
-// Unit tests for Supervision.clone() deep copy and North Star weekly runs_started excluding autoSkipped.
-func TestAutoReviewRepoHelpersAndClone(t *testing.T) {
-	orig := &Supervision{
-		AutoReview: &AutoReview{ID: "rv_1", State: autoClean, OtherRepos: []string{"service-a", "service-b"}},
-	}
-	cloned := orig.Clone()
-	cloned.AutoReview.OtherRepos[0] = "mutated"
-	if orig.AutoReview.OtherRepos[0] != "service-a" {
-		t.Fatalf("Supervision.clone() shared OtherRepos backing array: %v", orig.AutoReview.OtherRepos)
-	}
-
+// North Star weekly runs_started excludes autoSkipped.
+func TestAutoReviewRepoHelpersAndWeeklyMetrics(t *testing.T) {
 	// North Star weekly metrics exclude autoSkipped from runs_started.
 	started := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	ended := started.Add(5 * time.Minute)

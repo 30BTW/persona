@@ -99,16 +99,18 @@ func (m mergeTrainTodo) Entries(excluded map[string]bool) []mergetrain.Entry {
 	return mergeTrainTaskEntries(m.t, excluded)
 }
 func (h taskWorkspaceHost) MergeTrainTasks() []workspace.MergeTrainTask {
-	s := h.s
-	s.todos.mu.RLock()
-	var todos []workspace.MergeTrainTask
-	for _, todo := range s.todos.todos {
-		if todo.DoneAt == nil && !todo.Cancelled() && (todo.PRStatus != nil || len(todo.OtherPRs) > 0) {
-			todos = append(todos, mergeTrainTodo{copyTodoLocked(todo)})
-		}
+	rows := h.s.todos.mergeTrainRows()
+	todos := make([]workspace.MergeTrainTask, 0, len(rows))
+	for _, row := range rows {
+		todos = append(todos, mergeTrainTodo{t: row})
 	}
-	s.todos.mu.RUnlock()
 	return todos
+}
+
+func (b *todoBook) mergeTrainRows() []Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.MergeTrainRows(b.todos)
 }
 func (h taskWorkspaceHost) PRExclusions(ctx context.Context, ids []string) (map[string]map[string]bool, error) {
 	s := h.s
@@ -266,29 +268,11 @@ func (h taskWorkspaceHost) Neighbors(task workspace.TraceTask) []workspace.Trace
 }
 
 func (h taskWorkspaceHost) todoJourneyNeighbors(todo Todo) []Todo {
-	s := h.s
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	ids := map[string]bool{}
-	for _, id := range append(slices.Clone(todo.After), todo.PartOf, todo.SplitFrom, todo.MergedInto) {
-		if id != "" {
-			ids[id] = true
-		}
-	}
-	for id, other := range s.todos.todos {
-		if id == todo.ID {
-			continue
-		}
-		if other.PartOf == todo.ID || other.SplitFrom == todo.ID || other.MergedInto == todo.ID || slices.Contains(other.After, todo.ID) {
-			ids[id] = true
-		}
-	}
-	out := make([]Todo, 0, len(ids))
-	for id := range ids {
-		if neighbor := s.todos.todos[id]; neighbor != nil {
-			out = append(out, copyTodoLocked(neighbor))
-		}
-	}
-	slices.SortFunc(out, func(a, b Todo) int { return strings.Compare(a.ID, b.ID) })
-	return out
+	return h.s.todos.journeyNeighbors(todo)
+}
+
+func (b *todoBook) journeyNeighbors(todo Todo) []Todo {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.JourneyNeighbors(b.todos, todo)
 }

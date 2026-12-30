@@ -86,7 +86,7 @@ func (b *Book) advance(ctx context.Context, id string, step Step) (st TodoStage,
 		b.host.Logf("task %s: stage: %v", id, err)
 		return TodoStage{}, false, false
 	}
-	return cur.clone(), true, true
+	return cur.Clone(), true, true
 }
 
 func (st *TodoStage) advance(step Step) (changed bool) {
@@ -147,7 +147,7 @@ func (b *Book) forgetPR(ctx context.Context, id, pr, replacement string, unlink 
 	}
 	cur := b.stages[id]
 	if replacement == "" {
-		if err := unlink(cur.clone()); err != nil {
+		if err := unlink(cur.Clone()); err != nil {
 			return TodoStage{}, false, err
 		}
 	}
@@ -182,7 +182,7 @@ func (b *Book) forgetPR(ctx context.Context, id, pr, replacement string, unlink 
 	if err := b.keepLocked(ctx, id, cur, nil); err != nil {
 		return TodoStage{}, false, fmt.Errorf("task %s: remove non-PR: %w", id, err)
 	}
-	return cur.clone(), true, nil
+	return cur.Clone(), true, nil
 }
 
 // unreviewed takes back a stage only a PR reached, once there is none.
@@ -249,7 +249,7 @@ func (b *Book) prunePRs(ctx context.Context, id string, excluded map[string]bool
 	if err := b.keepLocked(ctx, id, cur, nil); err != nil {
 		return TodoStage{}, false, err
 	}
-	return cur.clone(), true, nil
+	return cur.Clone(), true, nil
 }
 
 // FollowPRs adds urls to task id's stage as earlier PRs (oldest first, the current PR unchanged), so their facts are
@@ -285,7 +285,7 @@ func (b *Book) followPRs(ctx context.Context, id string, urls []string) (TodoSta
 		b.host.Logf("task %s: follow linked delivery PRs: %v", id, errors.Unwrap(err))
 		return TodoStage{}, false
 	}
-	return cur.clone(), true
+	return cur.Clone(), true
 }
 
 // RecordDelivery keeps d as task id's delivery. reviewedAt is its latest review: the same owner hold with none since
@@ -327,7 +327,7 @@ func (b *Book) recordDelivery(ctx context.Context, id string, d TodoDelivery, re
 		b.host.Logf("task %s: delivery: %v", id, errors.Unwrap(err))
 		return TodoStage{}, false, false
 	}
-	return cur.clone(), true, true
+	return cur.Clone(), true, true
 }
 
 // MarkHoldTold keeps when task id's hold recorded at was handed to its supervisor; false when it was told already,
@@ -359,7 +359,7 @@ func (b *Book) markHoldTold(ctx context.Context, id string, at, now time.Time) (
 		b.host.Logf("task %s: delivery hold: %v", id, errors.Unwrap(err))
 		return TodoStage{}, false
 	}
-	return cur.clone(), true
+	return cur.Clone(), true
 }
 
 // setLocked has st in memory even when it cannot be saved: a deployment watch and a check are observed again.

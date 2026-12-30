@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -217,11 +218,13 @@ func (s *Service) verifyOwnerAnswerRelinkLocked(ctx context.Context, todoID stri
 }
 func (s *Service) verifyDecisionEntityOwned(ctx context.Context, todoID string, c proto.Session, entity string, wantLinkedAt time.Time, temp ...time.Time) bool {
 	addrs := agentdelivery.DecisionEntityAddresses(s.decisionRecipientSessions(ctx, c.MachineID), c.MachineID, c.SessionID, entity, c.Aliases()...)
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	cur := s.todos.todos[todoID]
-	return cur != nil && agentdelivery.VerifyDecisionEntityOwned(c.MachineID, c.SessionID, addrs, wantLinkedAt, cur.DoneAt == nil, cur.Agents,
-		func(v func(bool, []TodoAgent) bool) { s.visitOtherTodosLocked(todoID, v) }, todoLinkMeta, temp...)
+	return s.todos.decisionEntityOwned(todoID, c.MachineID, c.SessionID, addrs, wantLinkedAt, temp...)
+}
+
+func (b *todoBook) decisionEntityOwned(todoID, machine, session string, addresses []string, wantLinkedAt time.Time, temp ...time.Time) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return todobook.DecisionEntityOwned(b.todos, todoID, machine, session, addresses, wantLinkedAt, temp...)
 }
 func (s *Service) visitOtherTodosLocked(skip string, visit func(bool, []TodoAgent) bool) {
 	for oid, other := range s.todos.todos {
