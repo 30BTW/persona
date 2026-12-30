@@ -11,6 +11,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import persona.android.PersonaApp
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.InboxFolderMove
 import persona.core.contracts.InboxFolderSettingsPatch
 import persona.core.contracts.JsonCodec
@@ -164,8 +165,8 @@ class InboxDataOwner @Inject constructor(
             // Hand-off work created in this pairing must never resolve the selected group again. This fixed view also
             // keeps the group's namespaced targets and preferences for memory / Done after another group is selected.
             val handOffInbox = object : persona.feature.inbox.InboxRepository by wrapped {
-                override val snapshot = if (names.plain) wrapped.snapshot else wrapped.snapshot.map { it.inGroup(names) }
-                    .stateIn(data.coroutineScope, SharingStarted.Eagerly, wrapped.snapshot.value.inGroup(names))
+                override val snapshot = if (names.plain) wrapped.snapshot else wrapped.snapshot.map { it.forGroup(names) }
+                    .stateIn(data.coroutineScope, SharingStarted.Eagerly, wrapped.snapshot.value.forGroup(names))
                 override val handOffDirectory = HubHandOffDirectory(transport, HubChatTransport(socket),
                     names.namespace, { socket.serverFeatures.value },
                     { (stack.repositories.preferences ?: preferences.takeIf { names.plain })?.preferences?.value?.pins?.sessions.orEmpty() })
@@ -258,7 +259,7 @@ class InboxDataOwner @Inject constructor(
             if (it == null || runtime.scopedData.value !== it.data) emptyFlow() else it.inbox.replyUpdates(target)
         }
         override val snapshot = observe(InboxSnapshot()) { repositories ->
-            if (repositories.names.plain) repositories.inbox.snapshot else repositories.inbox.snapshot.map { it.inGroup(repositories.names) }
+            if (repositories.names.plain) repositories.inbox.snapshot else repositories.inbox.snapshot.map { it.forGroup(repositories.names) }
         }
         override val viewerRole = observe<String?>(null) { it.inbox.viewerRole }
         override val taskLinkInFlight = observe(emptySet<InboxTaskLinkKey>()) { it.inbox.taskLinkInFlight }
@@ -301,12 +302,12 @@ class InboxDataOwner @Inject constructor(
         override suspend fun markLatestRead(feedId: String) = use { it.inbox.markLatestRead(feedId) }
         override suspend fun setDone(itemId: String, done: Boolean) = use { it.inbox.setDone(itemId, done) }
         override suspend fun item(itemId: String) = use { repositories ->
-            repositories.inbox.item(itemId)?.inGroup(repositories.names)
+            repositories.inbox.item(itemId)?.forGroup(repositories.names)
         }
         override suspend fun setDone(items: List<persona.core.contracts.api.InboxDoneTarget>, done: Boolean) = use { it.inbox.setDone(items, done) }
         override suspend fun doneHistory(manager: String?, cursor: persona.core.inbox.InboxDoneCursor?) = use { repositories ->
             val page = repositories.inbox.doneHistory(manager, cursor)
-            if (repositories.names.plain) page else page.copy(records = page.records.map { rec -> rec.inGroup(repositories.names) })
+            if (repositories.names.plain) page else page.copy(records = page.records.map { rec -> rec.forGroup(repositories.names) })
         }
         override suspend fun doneDays(manager: String?, zone: java.time.ZoneId) = use { it.inbox.doneDays(manager, zone) }
         override suspend fun bulk(items: List<persona.core.contracts.api.InboxDoneTarget>, action: persona.core.contracts.api.InboxBulkAction) = use { it.inbox.bulk(items, action) }
@@ -344,7 +345,9 @@ class InboxDataOwner @Inject constructor(
         override fun invalidateMessagingSenders(source: String, conversationId: String) {
             current.value?.inbox?.invalidateMessagingSenders(source, conversationId)
         }
-        override suspend fun inboxLine(item: InboxRecord) = use { it.inbox.inboxLine(item) }
+        override suspend fun inboxLine(item: InboxRecord) = use { repositories ->
+            repositories.inbox.inboxLine(item)?.forGroup(repositories.names)
+        }
         override suspend fun setInboxParent(item: InboxRecord, parent: persona.core.contracts.api.InboxParentRef?) =
             use { it.inbox.setInboxParent(item, parent) }
         override suspend fun confirmTaskLink(itemId: String, task: persona.core.contracts.InboxLinkedTask) =
@@ -406,7 +409,7 @@ class InboxDataOwner @Inject constructor(
         override suspend fun updateInboxFolders(patch: InboxFolderSettingsPatch, manager: String?) =
             use { it.inbox.updateInboxFolders(patch, manager) }
         override suspend fun moveInboxItemFolder(record: persona.core.inbox.InboxRecord, move: InboxFolderMove) = use { repositories ->
-            repositories.inbox.moveInboxItemFolder(record, move).inGroup(repositories.names)
+            repositories.inbox.moveInboxItemFolder(record, move).forGroup(repositories.names)
         }
         override suspend fun larkChatPins(feedId: String, accountId: String?, cursor: String?) = use { it.inbox.larkChatPins(feedId, accountId, cursor) }
         override suspend fun larkPinTarget(feedId: String, messageId: String, accountId: String, topic: Boolean) = use { it.inbox.larkPinTarget(feedId, messageId, accountId, topic) }
@@ -444,4 +447,82 @@ class InboxDataOwner @Inject constructor(
         override suspend fun spaceConversations(space: String) = use { it.assistant.spaceConversations(space) }
         override suspend fun startConversationIn(space: String) = use { it.assistant.startConversationIn(space) }
     }
+}
+
+private fun GroupNames.hasNamespaceSuffix(value: String): Boolean {
+    val ns = namespace?.takeIf(String::isNotBlank) ?: return true
+    if (value.isBlank()) return true
+    if (GroupKeys.namespaceOf(value) != null) return true
+    val suffix = "${GroupKeys.SEPARATOR}$ns"
+    return value.length > suffix.length && value.endsWith(suffix)
+}
+
+private fun GroupNames.translateMachineIdOnce(raw: String): String =
+    if (hasNamespaceSuffix(raw)) raw else machineId(raw)
+
+private fun GroupNames.translatePathOnce(raw: String): String {
+    if (namespace.isNullOrBlank() || raw.isBlank()) return raw
+    val slash = raw.indexOf('/')
+    val head = if (slash <= 0) raw else raw.substring(0, slash)
+    return if (hasNamespaceSuffix(head)) raw else path(raw)
+}
+
+private fun InboxParentRef.forGroup(names: GroupNames): InboxParentRef =
+    if (kind == "session") copy(id = names.translatePathOnce(id)) else this
+
+internal fun InboxRecord.forGroup(names: GroupNames): InboxRecord {
+    if (names.namespace.isNullOrBlank()) return this
+    val translatedAgent = agent?.let { a ->
+        a.copy(machineId = a.machineId?.takeIf(String::isNotBlank)?.let(names::translateMachineIdOnce))
+    }
+    val translatedHandling = event.handling?.let { h ->
+        h.copy(machineId = h.machineId?.takeIf(String::isNotBlank)?.let(names::translateMachineIdOnce))
+    }
+    val translatedChain = event.chain.map { entry ->
+        val link = entry.link
+        if (link != null && link.type == "session" && !link.machineId.isNullOrBlank()) {
+            entry.copy(link = link.copy(machineId = names.translateMachineIdOnce(link.machineId!!)))
+        } else entry
+    }
+    val translatedLinkedTasks = event.linkedTasks.map { task ->
+        val rawMachine = task.leaderMachineId?.takeIf(String::isNotBlank)
+        if (rawMachine != null) task.copy(leaderMachineId = names.translateMachineIdOnce(rawMachine)) else task
+    }
+    return copy(
+        agent = translatedAgent,
+        event = event.copy(
+            handling = translatedHandling,
+            chain = translatedChain,
+            linkedTasks = translatedLinkedTasks,
+        ),
+    )
+}
+
+/**
+ * Translates only this group's local inbox records into the merged multi-hub namespace.
+ * [InboxSnapshot.interactions], [InboxSnapshot.sessions], [InboxSnapshot.machines], and
+ * [InboxSnapshot.mutes] originate from the app-wide merged services where primary-group entries
+ * are intentionally plain and non-primary entries already carry their own group suffix;
+ * re-translating those merged fields would misattribute primary-group entries to this group.
+ */
+internal fun InboxSnapshot.forGroup(names: GroupNames): InboxSnapshot {
+    if (names.namespace.isNullOrBlank()) return this
+    return copy(
+        records = records.map { it.forGroup(names) },
+    )
+}
+
+internal fun InboxLineage.forGroup(names: GroupNames): InboxLineage {
+    if (names.namespace.isNullOrBlank()) return this
+    return copy(
+        node = node.forGroup(names),
+        item = item?.forGroup(names),
+        ancestors = ancestors.map { ancestor ->
+            ancestor.copy(
+                parent = ancestor.parent.forGroup(names),
+                item = ancestor.item?.forGroup(names),
+            )
+        },
+        children = children.map { it.forGroup(names) },
+    )
 }
