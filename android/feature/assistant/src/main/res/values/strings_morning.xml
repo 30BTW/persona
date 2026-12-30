@@ -25,4 +25,6 @@
     <string name="assistant_morning_synced">Synced</string>
     <string name="assistant_morning_calendar_stale">Couldn’t refresh calendar</string>
     <string name="assistant_morning_no_synced_agenda">No synced events or tasks to show.</string>
+    <string name="assistant_morning_schedule_uncertain">Can’t confirm today’s schedule</string>
+    <string name="assistant_morning_missing_dates">Some events have no date.</string>
 </resources>

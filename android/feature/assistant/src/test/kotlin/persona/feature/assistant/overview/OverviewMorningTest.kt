@@ -14,13 +14,17 @@ import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.time.ZonedDateTime
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.FeedItem
+import persona.core.contracts.JsonCodec
 import persona.core.contracts.Session
+import persona.core.contracts.api.KnowledgeEntry
 import persona.core.contracts.api.KnowledgeOverview
 import persona.core.contracts.api.UsageDay
 import persona.core.designsystem.*
@@ -79,6 +83,69 @@ class OverviewMorningTest {
         tile.performScrollTo().performClick()
         rule.onNode(hasText("Project sync") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         assertEquals("schedule", picked)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "en-w400dp-h860dp-xhdpi")
+    fun syncedCalendarStatus() = renderCalendar(false)
+
+    @Test
+    @Config(sdk = [35], qualifiers = "en-w320dp-h1100dp-xhdpi")
+    fun syncedCalendarStatusLarge() = renderCalendar(true)
+
+    private fun renderCalendar(large: Boolean) {
+        val now = ZonedDateTime.parse("2026-12-22T09:12:00Z")
+        val card = FeedItem("card", kind = "today", body = JsonCodec.parseToJsonElement(
+            """{"date":"2026-12-22","calendar":"unavailable"}"""))
+        val review = KnowledgeEntry("events", "review", "Design review", startAt = "2026-12-22T09:30:00Z")
+        val undated = KnowledgeEntry("events", "old", "Undated")
+        val read = MorningRead<DayMeetings>()
+        fun load(vararg entries: KnowledgeEntry) = runBlocking { read.load { calendarEntries(entries.toList(), now) } }
+        load(review)
+        var dark by mutableStateOf(false)
+        var picked = ""
+        val actions = OverviewActions(onOpenCalendar = { picked = it ?: "events" })
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides if (large) Density(density.density, 2f) else density) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                    val day = dayMeetings(listOf(card), now, read.value, checking = false, failed = read.failed)
+                    val morning = OverviewMorning(ComputerSummary(2, 2, 34.0, 62.0, null),
+                        listOf(10L, 16L, 8L, 22L, 19L, 34L, 26L).map { UsageDay(input = it * 100_000L) },
+                        KnowledgeOverview(1256, 322, 48, 0), true, day.items, day.status,
+                        dayFailed = day.status == CalendarStatus.Unavailable, failed = read.failed)
+                    OverviewScreen(OverviewSnapshot(), emptyList(), emptyList(), null, actions, now = now, onBack = {}, morning = morning)
+                }
+            }
+        }
+        val tile = rule.onNodeWithTag("overview-tile-Calendar")
+        fun capture(name: String) {
+            for (night in listOf(false, true)) {
+                rule.runOnIdle { dark = night }
+                tile.performScrollTo()
+                rule.waitForIdle()
+                val dir = File("build/calendar-status").apply { mkdirs() }
+                File(dir, "$name-$large-$night.png").outputStream().use {
+                    rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+        }
+        capture("synced")
+        tile.assert(hasText("Design review")).assert(hasText("Synced"))
+            .assert(!hasText("Couldn’t refresh calendar")).performClick()
+        assertEquals("review", picked)
+        load(undated)
+        capture("undated")
+        rule.onNodeWithText("Some information couldn’t be updated.").assertDoesNotExist()
+        rule.onNodeWithText("Nothing scheduled today.").assertDoesNotExist()
+        rule.onNodeWithText("Some events have no date.").assertExists()
+        tile.assert(hasText("Can’t confirm today’s schedule")).performClick()
+        assertEquals("events", picked)
+        load(review, undated)
+        tile.assert(hasText("Design review")).assert(hasText("Some events have no date.")).performClick()
+        assertEquals("review", picked)
+        runBlocking { read.load { error("offline") } }
+        tile.assert(hasText("Couldn’t refresh calendar")).assert(!hasText("Synced"))
     }
 
     private fun render(large: Boolean) {

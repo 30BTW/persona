@@ -25,4 +25,6 @@
     <string name="assistant_morning_synced">同期済み</string>
     <string name="assistant_morning_calendar_stale">カレンダーを更新できませんでした</string>
     <string name="assistant_morning_no_synced_agenda">表示できる同期済みの予定やタスクはありません。</string>
+    <string name="assistant_morning_schedule_uncertain">今日の予定を確認できません</string>
+    <string name="assistant_morning_missing_dates">日付のない予定があります。</string>
 </resources>

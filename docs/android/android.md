@@ -191,6 +191,8 @@ Calendar (#49807) shows an ongoing or upcoming calendar event. With the Events p
 the selected assistant's synced `GET /api/v1/kb/events` list on entry, resume, reconnect and pull to refresh.
 The list covers multiple days, so it stays out of the metrics poll. The phone uses the event span in its local day,
 including an overnight event. A synced list can lag the provider. Its empty state describes synced events only.
+The latest successful list sets the status even when a cached Today card reports a different state (#49846).
+If some events lack dates, Calendar keeps the dated entries and explains that the day may be incomplete.
 A failed read says the calendar is unavailable. A transient failure can keep a dated result with a warning.
 
 Today combines those events with the main conversation's already delivered Today meetings, dated open tasks,

@@ -64,7 +64,7 @@ class MorningDataTest {
         MockWebServer().use { server ->
             val repository = HttpKnowledgeRepository(HubScope("demo", "generation"), server.url("/").toString(),
                 "fixture-token", OkHttpClient(), { true })
-            val read = MorningRead<List<AgendaItem>>()
+            val read = MorningRead<DayMeetings>()
             suspend fun load(code: Int, body: String) {
                 server.enqueue(MockResponse().setResponseCode(code).setBody(body))
                 read.load { syncedMeetings(repository, TaskManagerID("second"), now) }
@@ -77,17 +77,21 @@ class MorningDataTest {
             assertEquals(CalendarStatus.Synced, day.status)
             assertEquals("one", nextMeeting(day.items, now.toInstant())?.eventId)
             load(503, """{"code":"offline"}""")
-            assertEquals(day.items, read.value)
+            assertEquals(day, read.value)
             assertEquals(CalendarStatus.Unavailable, dayMeetings(emptyList(), now, read.value, false, read.failed).status)
             load(403, """{"code":"forbidden"}""")
             assertNull(read.value)
             assertTrue(read.failed)
             assertTrue(read.denied)
-            load(200, """{"items":[]}""")
-            assertEquals(emptyList<AgendaItem>(), read.value)
+            load(200, """{"items":[{"kind":"events","id":"old","name":"Undated","updated":"2026-12-22T01:00:00Z"}]}""")
+            assertEquals(DayMeetings(CalendarStatus.Incomplete, emptyList()), read.value)
             assertFalse(read.failed)
             assertFalse(read.denied)
-            assertEquals(4, server.requestCount)
+            load(200, """{"items":[]}""")
+            assertEquals(DayMeetings(CalendarStatus.Synced, emptyList()), read.value)
+            assertFalse(read.failed)
+            assertFalse(read.denied)
+            assertEquals(5, server.requestCount)
         }
     }
 
@@ -101,16 +105,26 @@ class MorningDataTest {
             event("tomorrow", "2026-12-22T16:00:00Z"),
             KnowledgeEntry("recordings", "other", "Recording", startAt = "2026-12-22T01:00:00Z"),
         )
-        val events = calendarEntries(data, now)
+        val events = calendarEntries(data, now).items
         assertEquals(listOf("overnight", "late"), events.map { it.eventId })
-        assertEquals("tomorrow", calendarEntries(data, now.plusDays(1)).single().eventId)
+        assertEquals("tomorrow", calendarEntries(data, now.plusDays(1)).items.single().eventId)
         val tasks = listOf(AgendaItem(AgendaKind.Personal, "all-day", "Due", null),
             AgendaItem(AgendaKind.Routine, "routine", "Briefing", now.plusMinutes(1).toInstant()))
         assertNull(nextMeeting(tasks, now.toInstant()))
         assertEquals("overnight", nextMeeting(tasks + events, now.toInstant())?.eventId)
         assertEquals("late", nextMeeting(tasks + events, now.plusMinutes(30).toInstant())?.eventId)
-        assertTrue(runCatching { calendarEntries(listOf(KnowledgeEntry("events", "old", "Date unknown",
-            updated = "2026-12-22T01:00:00Z")), now) }.isFailure)
+    }
+
+    @Test fun missingDatesAreDistinctFromAnEmptyDayAndLeaveTimedEventsIntact() {
+        val undated = KnowledgeEntry("events", "old", "Date unknown", updated = "2026-12-22T01:00:00Z")
+        val dated = KnowledgeEntry("events", "new", "Review", startAt = "2026-12-22T02:00:00Z")
+        val unknown = DayMeetings(CalendarStatus.Incomplete, emptyList())
+        assertEquals(unknown, calendarEntries(listOf(undated), now))
+        val mixed = calendarEntries(listOf(undated, dated), now)
+        assertEquals(CalendarStatus.Incomplete, mixed.status)
+        assertEquals("new", mixed.items.single().eventId)
+        assertEquals(unknown, calendarEntries(listOf(undated, dated), now.plusDays(1)))
+        assertEquals(DayMeetings(CalendarStatus.Synced, emptyList()), calendarEntries(listOf(dated), now.plusDays(1)))
     }
 
     @Test fun todayStatusIsIndependentAndAStoredEventOwnsOverlappingRows() {
@@ -125,7 +139,20 @@ class MorningDataTest {
         val feed = listOf(card("2026-12-22", "ready", rows), card("2026-12-21", "unavailable"))
         val saved = calendarEntries(listOf(KnowledgeEntry("events", "first", "Review",
             startAt = "2026-12-22T10:00:00+08:00", endAt = "2026-12-22T11:00:00+08:00")), now)
-        assertEquals(saved, dayMeetings(feed, now, saved, false, false).items)
+        assertEquals(saved, dayMeetings(feed, now, saved, false, false))
+        val empty = calendarEntries(emptyList(), now)
+        val undated = calendarEntries(listOf(KnowledgeEntry("events", "old", "Undated")), now)
+        for (state in listOf("unavailable", "ready", "reading")) {
+            val cached = listOf(card("2026-12-22", state))
+            assertEquals(saved, dayMeetings(cached, now, saved, false, false))
+            assertEquals(empty, dayMeetings(cached, now, empty, false, false))
+            assertEquals(undated, dayMeetings(cached, now, undated, false, false))
+            assertEquals(saved.copy(status = CalendarStatus.Unavailable), dayMeetings(cached, now, saved, false, true))
+        }
+        val fallback = dayMeetings(feed, now, undated, false, false)
+        assertEquals(CalendarStatus.Incomplete, fallback.status)
+        assertEquals("Review", fallback.items.single().title)
+        assertNull(fallback.items.single().eventId)
         assertTrue(dayMeetings(feed, now, saved, false, true, denied = true).items.isEmpty())
         assertTrue(dayMeetings(feed, now.plusDays(1), null, false, false).items.isEmpty())
     }

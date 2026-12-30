@@ -126,7 +126,7 @@ internal data class AgendaItem(
     fun ongoing(now: Instant) = start != null && start <= now && end != null && end > now
 }
 
-internal enum class CalendarStatus { Checking, Ready, Synced, Unavailable }
+internal enum class CalendarStatus { Checking, Ready, Synced, Incomplete, Unavailable }
 
 internal data class DayMeetings(val status: CalendarStatus, val items: List<AgendaItem>)
 
@@ -136,16 +136,20 @@ internal suspend fun syncedMeetings(repository: KnowledgeRepository, manager: Ta
         calendarEntries(repository.list(KnowledgeKind.Events).items, now)
     }
 
-internal fun calendarEntries(entries: List<KnowledgeEntry>, now: ZonedDateTime): List<AgendaItem> {
-    val events = entries.filter { it.kind == KnowledgeKind.Events.wire }
-    val timed = events.mapNotNull { entry ->
-        val start = parseTime(entry.startAt) ?: return@mapNotNull null
+internal fun calendarEntries(entries: List<KnowledgeEntry>, now: ZonedDateTime): DayMeetings {
+    var status = CalendarStatus.Synced
+    val timed = entries.mapNotNull { entry ->
+        if (entry.kind != KnowledgeKind.Events.wire) return@mapNotNull null
+        val start = parseTime(entry.startAt)
+        if (start == null) {
+            // This event could fall on any day. Its update time says nothing about its start.
+            status = CalendarStatus.Incomplete
+            return@mapNotNull null
+        }
         if (entry.id.isBlank() || entry.name.isBlank()) return@mapNotNull null
         AgendaItem(AgendaKind.Meeting, "event:${entry.id}", entry.name, start, parseTime(entry.endAt), eventId = entry.id)
     }
-    // An older hub can list entries without clock spans. It cannot confirm an empty day.
-    check(events.isEmpty() || timed.isNotEmpty())
-    return timed.filter { it.overlapsDay(now) }
+    return DayMeetings(status, timed.filter { it.overlapsDay(now) })
 }
 
 private fun AgendaItem.overlapsDay(now: ZonedDateTime): Boolean {
@@ -156,7 +160,7 @@ private fun AgendaItem.overlapsDay(now: ZonedDateTime): Boolean {
 }
 
 internal fun dayMeetings(
-    feed: List<FeedItem>, now: ZonedDateTime, synced: List<AgendaItem>?, checking: Boolean, failed: Boolean,
+    feed: List<FeedItem>, now: ZonedDateTime, synced: DayMeetings?, checking: Boolean, failed: Boolean,
     denied: Boolean = false,
 ): DayMeetings {
     if (denied) return DayMeetings(CalendarStatus.Unavailable, emptyList())
@@ -171,14 +175,14 @@ internal fun dayMeetings(
     }.orEmpty()
     val status = when {
         failed -> CalendarStatus.Unavailable
+        synced != null -> synced.status
         card?.field("calendar") == "ready" -> CalendarStatus.Ready
         card?.field("calendar") == "unavailable" -> CalendarStatus.Unavailable
-        synced != null -> CalendarStatus.Synced
         checking || card?.field("calendar") == "reading" -> CalendarStatus.Checking
         else -> CalendarStatus.Unavailable
     }
     // Today has no event IDs and can abbreviate titles. Prefer a matching entry with a detail route.
-    val saved = synced.orEmpty()
+    val saved = synced?.items.orEmpty()
     return DayMeetings(status, saved + cached.filter { row ->
         row.overlapsDay(now) && saved.none {
             it.start == row.start && it.end == row.end &&
@@ -270,7 +274,7 @@ fun rememberOverviewMorning(
     val dashboard = remember { MorningRead<MetricsDashboard>() }
     val usage = remember { MorningRead<List<UsageDay>>() }
     val knowledge = remember { MorningRead<KnowledgeOverview>() }
-    val synced = remember(connection == ConnectionState.Revoked) { MorningRead<List<AgendaItem>>() }
+    val synced = remember(connection == ConnectionState.Revoked) { MorningRead<DayMeetings>() }
     val calendar = remember { MorningRead<PersonalTodoCalendar>() }
     val tasks = remember { MorningRead<List<ScheduledTask>>() }
     val runs = remember { MorningRead<List<Run>>() }

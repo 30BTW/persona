@@ -5,6 +5,8 @@
 A cached Today card depends on visiting the main conversation and on the card surviving feed eviction. Exercise a
 cold Overview with one routine, then add a synced event and follow both taps to its detail. Test a refused read
 after a successful one. An empty response from a synced list only describes what has been imported.
+Test an undated list after a dated one as well (#49846). Throwing on missing optional times made the refresh
+keep the previous event and its tap destination. Keep missing dates distinct from a failed request.
 
 ## A kept link does not say how a task ended (#11854)
 

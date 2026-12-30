@@ -166,12 +166,15 @@ private fun Calendar(next: AgendaItem?, status: CalendarStatus, now: ZonedDateTi
             CalendarStatus.Checking -> R.string.assistant_morning_loading
             CalendarStatus.Unavailable -> R.string.assistant_morning_calendar_unavailable
             CalendarStatus.Synced -> R.string.assistant_morning_no_synced_events
+            CalendarStatus.Incomplete -> R.string.assistant_morning_schedule_uncertain
             CalendarStatus.Ready -> R.string.assistant_morning_nothing_upcoming
         }))
     } else {
         val time = if (next.ongoing(now.toInstant())) stringResource(R.string.assistant_morning_now) else timeText(next.start, now)
-        Metric(time, if (status == CalendarStatus.Synced) stringResource(R.string.assistant_morning_synced) else null)
+        val synced = next.eventId != null && (status == CalendarStatus.Synced || status == CalendarStatus.Incomplete)
+        Metric(time, if (synced) stringResource(R.string.assistant_morning_synced) else null)
         TileDetail(next.title)
+        if (status == CalendarStatus.Incomplete) TileDetail(stringResource(R.string.assistant_morning_missing_dates))
         if (status == CalendarStatus.Unavailable) TileDetail(stringResource(R.string.assistant_morning_calendar_stale))
     }
 }
@@ -206,6 +209,7 @@ internal fun LazyListScope.overviewAgenda(
     if (items.isEmpty() && !morning.dayFailed) item("agenda-clear") {
         val message = when {
             morning.checkingDay -> R.string.assistant_morning_loading
+            morning.calendarStatus == CalendarStatus.Incomplete -> R.string.assistant_morning_missing_dates
             morning.calendarStatus == CalendarStatus.Synced -> R.string.assistant_morning_no_synced_agenda
             else -> R.string.assistant_morning_free
         }
