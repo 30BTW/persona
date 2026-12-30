@@ -142,7 +142,7 @@ func (rh *RuntimeHost) releaseSlotAgy(c *agyCompanion) bool {
 	if err != nil {
 		return false
 	}
-	cursor, ok := r.HandOff(runnerHandoverWithin)
+	cursor, ok := r.HandOffLive(runnerHandoverWithin)
 	if !ok {
 		return false
 	}

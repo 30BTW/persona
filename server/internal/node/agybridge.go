@@ -20,7 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
-	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
 
@@ -422,20 +421,25 @@ func (rh *RuntimeHost) agyConnected() bool {
 	return builtin != nil || external
 }
 
-// replaceLeftAgy stops each built-in companion an earlier node process left running in its runner without handing it
-// over (a node the hub starts over ssh never does: nodecmd), so the bridge supervises its own instead of yielding to
-// one nobody supervises, or refusing an outdated one every 30 seconds for good (#35545). One still at work, or not
-// back on runtime.sock within agyYieldGrace of began, is looked at again after the wait it returns (0: none left);
-// nothing is started beside it meanwhile. A companion this process supervises, or whose node process runs, stays.
+// A rollback can own the sockets without being able to offer a future
+// transfer. After generation adoption settles, check for a completed slot
+// transfer even when its original launcher is still draining. Ordinary
+// crash records keep their reconnect grace and busy-turn protection (#35545).
 func (rh *RuntimeHost) replaceLeftAgy(ctx context.Context, began time.Time) (wait time.Duration) {
 	for conv, rec := range readCompanionRecords(rh.dataDir, rh.logger.Printf) {
-		state, err := agy.DecodeCompanionState(rec.State)
-		var pid int // the node process that launched it, from its instance (runAgyBridge)
-		if _, err := fmt.Sscanf(state.Instance, "builtin-agy-%d-", &pid); err != nil {
-			pid = 0
+		if _, ours := liveCompanions.Load(conv); ours {
+			return agyBridgeProbeEvery
 		}
-		if _, ours := liveCompanions.Load(conv); ours || err != nil || pid <= 0 || pid == os.Getpid() || processAlive(pid, "") {
+		if rec.Slot != nil {
 			continue
+		}
+		state, err := agy.DecodeCompanionState(rec.State)
+		if err != nil {
+			continue
+		}
+		var pid int
+		if _, err := fmt.Sscanf(state.Instance, "builtin-agy-%d-", &pid); err == nil && pid > 0 && processAlive(pid, "") && !rec.Exited() {
+			return agyBridgeProbeEvery
 		}
 		var again time.Duration
 		if left, _ := rh.agyPeers(state.Instance); left != nil && left.agyBusy() {
@@ -443,21 +447,13 @@ func (rh *RuntimeHost) replaceLeftAgy(ctx context.Context, began time.Time) (wai
 		} else if left == nil {
 			again = agyYieldGrace - time.Since(began) // not back yet: it may be in the middle of a turn
 		}
-		if again > 0 {
-			if wait == 0 || again < wait {
-				wait = again
-			}
-			continue
+		if again > 0 && (wait == 0 || again < wait) {
+			wait = again
 		}
-		rctx, cancel := context.WithTimeout(ctx, reclaimRunnersWait)
-		result, err := noderunner.Reclaim(rctx, rh.dataDir, conv)
-		cancel()
-		if err == nil {
-			retireRunnerRecord(rh.dataDir, conv)
-		} else if rh.slotRelease != nil {
-			wait = agyBridgeProbeEvery
-		}
-		rh.logger.Printf("agy runtime: companion %s an earlier node process left: reclaim %s, err=%v", conv, result, err)
+	}
+	// Even without a receipt, reconcile runners and occupied endpoints before launch.
+	if wait == 0 && !rh.slotTransfer().AwaitRecovery(ctx, rh.recoverSlotAgy(ctx), rh.recoverSlotAgy) {
+		return agyBridgeProbeEvery
 	}
 	return wait
 }
@@ -490,6 +486,9 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 			case <-time.After(again):
 			}
 			continue
+		}
+		if ctx.Err() != nil || len(rh.agy().adopted) != 0 {
+			continue // consume the recovered companion before considering a launch
 		}
 		agyBin := findAgyExecutable()
 		if agyBin == "" || rh.agyConnected() {

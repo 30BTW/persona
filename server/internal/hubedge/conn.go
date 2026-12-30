@@ -49,6 +49,7 @@ type Slot struct {
 	activate chan struct{}
 	released chan struct{}
 
+	withdrawOffer   func() // owned by the slot startup and shutdown path
 	serving         atomic.Bool
 	explicitRelease atomic.Bool
 	actOnce         sync.Once
@@ -513,10 +514,17 @@ func (s *Slot) ReleasingPID(control string) int {
 // CheckedStandby publishes a short-lived offer only after local preflight.
 // Registered external slots do not have a shared process tree.
 func (s *Slot) CheckedStandby(ctx context.Context, dir string) error {
-	if s.closeFn == nil {
-		defer osproc.OfferLocalTransfer(dir)()
+	if s.closeFn != nil {
+		return s.StandbyReady(ctx)
 	}
-	return s.StandbyReady(ctx)
+	withdraw := osproc.OfferLocalTransfer(dir)
+	if err := s.StandbyReady(ctx); err != nil {
+		withdraw()
+		return err
+	}
+	// Activation can precede shutdown of the outgoing manager's node.
+	s.withdrawOffer = withdraw
+	return nil
 }
 
 // ServingContext cancels the slot on release. Confirm a successor before
@@ -539,5 +547,12 @@ func (s *Slot) ServingContext(ctx context.Context, dir, control string) (context
 		case <-ctx.Done():
 		}
 	}()
-	return ctx, func() { cancel(); <-done; releaseLocal() }
+	return ctx, func() {
+		cancel()
+		<-done
+		if s.withdrawOffer != nil {
+			s.withdrawOffer()
+		}
+		releaseLocal()
+	}
 }

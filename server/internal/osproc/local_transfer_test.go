@@ -4,6 +4,7 @@ package osproc
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -95,4 +96,66 @@ func TestLocalTransferWithdrawsOnlyOwnOffer(t *testing.T) {
 	if !publishedOffer(dir, &current) || !current.valid(dir, localProcess(os.Getppid()), os.Getppid(), time.Now()) {
 		t.Fatal("earlier withdrawal revoked successor")
 	}
+}
+
+// The manager and its node may finish draining after the edge has reaped
+// the outgoing slot and activated the standby.
+func TestLocalTransferAfterSlotExit(t *testing.T) {
+	if os.Getenv("PERSONA_TEST_OUTGOING_SLOT") == "1" {
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer OwnLocalSlot(dir)()
+		o := localOffer{2, dir, localProcess(os.Getpid()), localProcess(os.Getppid()), time.Now()}
+		if !localWrite(dir, o.proof(), o) || !localWrite(dir, "slot-offer", o) {
+			t.Fatal("offer")
+		}
+		ConfirmLocalTransfer(dir, os.Getpid())
+		var confirmed localOffer
+		if !localRead(dir, "slot-release", &confirmed) {
+			t.Fatal("confirmation")
+		}
+		return
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLocalTransferAfterSlotExit$")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "PERSONA_TEST_OUTGOING_SLOT=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("old slot: %v: %s", err, out)
+	}
+	var o localOffer
+	if !publishedOffer(dir, &o) || o.From.live() {
+		t.Fatal("expected an offer from a departed slot")
+	}
+	release := localSlotRelease(dir, o.From)
+	if !release() {
+		t.Fatal("confirmed transfer lost between slot exit and activation")
+	}
+	defer OwnLocalSlot(dir)()
+	if !release() {
+		t.Fatal("confirmed transfer lost after activation")
+	}
+	if localSlotRelease(dir, o.To)() {
+		t.Fatal("successor reused predecessor's confirmation")
+	}
+	checkRejected := func(name string, stale localOffer) {
+		t.Helper()
+		if !localWrite(dir, stale.proof(), stale) || !localWrite(dir, "slot-offer", stale) || !localWrite(dir, "slot-release", stale) {
+			t.Fatal("write stale confirmation")
+		}
+		if localSlotRelease(dir, stale.From)() {
+			t.Fatalf("%s authorized detach", name)
+		}
+	}
+	// Reverse the pair to use the reaped process as a failed successor.
+	failed := o
+	failed.From, failed.To = o.To, o.From
+	checkRejected("dead successor", failed)
+	o.At = time.Now().Add(-time.Minute)
+	checkRejected("expired offer", o)
 }

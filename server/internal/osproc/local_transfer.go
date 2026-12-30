@@ -33,8 +33,15 @@ type localOffer struct {
 }
 
 func (o localOffer) valid(dir string, active localIdentity, heldPID int, now time.Time) bool {
-	return o.Version == 2 && o.Dir == dir && o.From == active && o.From != o.To && active.live() && o.To.live() &&
-		!now.Before(o.At) && now.Sub(o.At) < time.Minute && heldPID == active.PID
+	return heldPID == active.PID && active.live() && o.matches(dir, active, now)
+}
+
+// The outgoing slot was verified at confirmation. Its node captured the
+// same identity at startup and can outlive it. Only the successor must
+// still be alive when the node detaches.
+func (o localOffer) matches(dir string, active localIdentity, now time.Time) bool {
+	return o.Version == 2 && o.Dir == dir && o.From == active && o.From != o.To && o.To.live() &&
+		!now.Before(o.At) && now.Sub(o.At) < time.Minute
 }
 
 func localRead(dir, name string, v any) bool {
@@ -57,7 +64,7 @@ func localWrite(dir, name string, v any) bool {
 }
 
 // OfferLocalTransfer runs after the standby's last health check, before it
-// announces readiness. The offer is withdrawn on activation or abandonment.
+// announces readiness. The offer is withdrawn on abandonment or successor shutdown.
 func OfferLocalTransfer(dir string) func() {
 	var active localIdentity
 	self := localProcess(os.Getpid())
@@ -92,8 +99,9 @@ func OwnLocalSlot(dir string) func() {
 		return func() {}
 	}
 	return func() {
+		// Leave slot-release for the draining node. Only that node's
+		// captured identity can use it, until expiry or a new publication.
 		_ = os.Remove(filepath.Join(dir, "run", "slot-active"))
-		_ = os.Remove(filepath.Join(dir, "run", "slot-release"))
 	}
 }
 
@@ -107,16 +115,20 @@ func ConfirmLocalTransfer(dir string, heldPID int) {
 }
 
 // LocalSlotRelease returns nil outside the active slot's local node. Check
-// again at detach, since a standby can die during the manager's drain.
+// the successor again at detach, since it can die during the manager's drain.
 func LocalSlotRelease(dir string) func() bool {
 	parent, err := procinfo.Parent(os.Getppid())
 	var active localIdentity
 	if err != nil || !localRead(dir, "slot-active", &active) || parent != active.PID || !active.live() {
 		return nil
 	}
+	return localSlotRelease(dir, active)
+}
+
+func localSlotRelease(dir string, active localIdentity) func() bool {
 	return func() bool {
 		var offer, release localOffer
 		return localRead(dir, "slot-release", &release) && publishedOffer(dir, &offer) && offer == release &&
-			release.valid(dir, active, active.PID, time.Now())
+			release.matches(dir, active, time.Now())
 	}
 }

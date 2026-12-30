@@ -1002,8 +1002,8 @@ func TestAgyBridgeReclaimsTheCompanionAnEarlierNodeLeft(t *testing.T) {
 	go c.stop(data) // its term goes unanswered (TERM is ignored): it waits, as a stop its node never finished
 	waitFor(t, "the stop to begin", func() bool { _, ours := liveCompanions.Load(r.Conv()); return !ours })
 	t.Cleanup(swapProcessAlive(func(pid int, _ string) bool { return alive && pid == 4141 }))
-	if _, err := os.Stat(companionRecordPath(data, r.Conv())); err != nil || host.replaceLeftAgy(t.Context(), began) != 0 {
-		t.Fatalf("record of a companion mid-stop: %v (its node still runs: kept)", err)
+	if _, err := os.Stat(companionRecordPath(data, r.Conv())); err != nil || host.replaceLeftAgy(t.Context(), began) <= 0 {
+		t.Fatalf("expected a launch delay while the previous node is stopping its companion: %v", err)
 	}
 	alive = false
 	host.replaceLeftAgy(t.Context(), began) // its node is gone: reclaimed now, before the stop's own kill

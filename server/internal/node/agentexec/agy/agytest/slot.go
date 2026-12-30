@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +33,70 @@ func check(t *testing.T, err error) {
 	}
 }
 
-// Break removes one source of identity. The runner or child remains alive
+// Prepare applies the requested failure after detach. A non-nil callback
+// ends an unidentifiable child after the test has checked launch exclusion.
+func (d detached) Prepare(t *testing.T, mode string) func() {
+	t.Helper()
+	switch mode {
+	case "unknownChild", "rollbackUnknownChild", "rollbackLostPID", "missingMetadata", "rollbackMissingMetadata":
+		return d.breakIdentity(t, mode)
+	case "missing", "rollbackLostReceipt":
+		check(t, os.Remove(d.Record))
+	case "oldFormat", "corrupt", "rollbackExpired", "rollbackWrongChild", "rollbackLegacyChild", "rollbackLegacyExpired":
+		var rec map[string]json.RawMessage
+		b, err := os.ReadFile(d.Record)
+		check(t, err)
+		check(t, json.Unmarshal(b, &rec))
+		if mode == "rollbackLegacyChild" || mode == "rollbackLegacyExpired" {
+			var start string
+			check(t, json.Unmarshal(rec["child_start"], &start))
+			rec["child_start"], err = json.Marshal(legacyChildStart(t, start))
+			check(t, err)
+		}
+		switch mode {
+		case "oldFormat", "rollbackExpired", "rollbackLegacyExpired":
+			var slot map[string]json.RawMessage
+			check(t, json.Unmarshal(rec["slot"], &slot))
+			if mode == "oldFormat" {
+				var version int
+				check(t, json.Unmarshal(slot["Version"], &version))
+				slot["Version"], err = json.Marshal(version + 1)
+			} else {
+				slot["At"], err = json.Marshal(time.Now().Add(-time.Minute))
+			}
+			check(t, err)
+			rec["slot"], err = json.Marshal(slot)
+			check(t, err)
+		case "rollbackWrongChild":
+			delete(rec, "child_pid")
+		case "corrupt":
+			rec["state"] = json.RawMessage(`{"schema":"unknown"}`)
+		}
+		b, err = json.Marshal(rec)
+		check(t, err)
+		check(t, os.WriteFile(d.Record, b, 0600))
+	}
+	return nil
+}
+
+// The slot fixture runs on Unix. Only the receipt predates normalization.
+func legacyChildStart(t *testing.T, start string) string {
+	t.Helper()
+	if ticks, ok := strings.CutPrefix(start, "linux:"); ok {
+		return "ticks:" + ticks
+	}
+	var sec, usec int64
+	if n, err := fmt.Sscanf(start, "darwin:%d.%d", &sec, &usec); err == nil && n == 2 {
+		return fmt.Sprintf("usec:%d", sec*1_000_000+usec)
+	}
+	t.Fatalf("unexpected child start mark %q", start)
+	return ""
+}
+
+// breakIdentity removes one source of identity. The runner or child remains alive
 // until the test explicitly ends it, even if the bridge starts too early.
-func (d detached) Break(t *testing.T, missing bool) func() {
+func (d detached) breakIdentity(t *testing.T, mode string) func() {
+	missing := mode == "missingMetadata" || mode == "rollbackMissingMetadata"
 	t.Helper()
 	path := filepath.Join(d.Dir, "run", "runners", d.Conv+".json")
 	m, err := noderunner.ReadMetadata(path)
@@ -56,6 +118,13 @@ func (d detached) Break(t *testing.T, missing bool) func() {
 		check(t, os.WriteFile(path, b, 0600))
 		check(t, runner.KillIfStill(m.PID))
 		until(t, 5*time.Second, func() bool { return !runner.StillIs(m.PID) })
+		if mode == "rollbackLostPID" {
+			// The receipt is now the only evidence of the surviving child.
+			m.ChildPID = 0
+			b, err := json.Marshal(m)
+			check(t, err)
+			check(t, os.WriteFile(path, b, 0600))
+		}
 	}
 	return func() {
 		if !child.StillIs(d.PID) {
