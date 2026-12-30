@@ -223,12 +223,13 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
         HStack(spacing: Theme.Space.flush) {
             #if os(iOS)
             // Place `DuoLeadingIconRail` outside `NavigationSplitView` so UIKit's navigation bars, `.searchable`,
-            // and segmented controls stay strictly inside `x >= 56 pt` and the rail icons have 0 pt Y-jitter
+            // and segmented controls stay strictly inside `x >= 56 pt` and the expand control has 0 pt Y-jitter
             // across all pages (P0-4).
-            if showsLeadingRail, let unified {
-                DuoLeadingIconRail(state: unified) {
+            if showsLeadingRail {
+                DuoLeadingIconRail {
                     setSidebarVisible(true)
                 }
+                .safeAreaPadding(.top, sideBars ? listPad : Theme.Space.flush)
             }
             #endif
             NavigationSplitView(columnVisibility: $columns) {
@@ -239,6 +240,13 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
             .navigationSplitViewStyle(.balanced)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        #if os(iOS)
+        .background {
+            if listKey != nil {
+                SplitOpenContainerAnchor(state: columnState)
+            }
+        }
+        #endif
     }
 
     private var regularLayoutBase: some View {
