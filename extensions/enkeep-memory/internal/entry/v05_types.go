@@ -470,6 +470,7 @@ type ResidentLedgerItem struct {
 	ID              string       `json:"id"`
 	Kind            string       `json:"kind"`                       // rule | guardrail | cognitive_pattern | principle
 	Scope           string       `json:"scope,omitempty"`            // "global" | "project:<name>" | "runtime:<name>"
+	Executors       []string     `json:"executors,omitempty"`        // optional supervisor allowlist for wire who
 	Polarity        string       `json:"polarity,omitempty"`         // act | check | communicate | route
 	Text            string       `json:"text"`                       // full canonical rule wording
 	CompactText     string       `json:"compact_text,omitempty"`     // curated compact wording for resident compilation

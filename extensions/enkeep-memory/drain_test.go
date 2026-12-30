@@ -38,6 +38,8 @@ func TestDrainProtocolExttestRoundTripAndInvalidAction(t *testing.T) {
 	a := newApp()
 	a.rb = rulebook.NewService(nil, nil, time.UTC)
 	h := exttest.Start(t, manifest, exttest.Serve(t, program(a)))
+	// Registered after Start so LIFO closes the scheduler and store before its TempDir cleanups remove DataDir.
+	t.Cleanup(a.Close)
 
 	var st wire.DrainResult
 	if err := h.Call(wire.MethodDrain, wire.DrainParams{Action: wire.DrainActionStatus}, &st); err != nil {

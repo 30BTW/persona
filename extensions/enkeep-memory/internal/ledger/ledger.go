@@ -208,6 +208,7 @@ type LedgerRule struct {
 	ID          string   `json:"id"`                     // stable ID: lr-<hash10> / lg-<hash10> / lp-<hash10>
 	Kind        RuleKind `json:"kind"`                   // rule | guardrail | cognitive_pattern
 	Scope       string   `json:"scope"`                  // "global" | "project:<name>" | "runtime:<name>"
+	Executors   []string `json:"executors,omitempty"`    // optional supervisor allowlist: main | leader | worker | background
 	Polarity    string   `json:"polarity,omitempty"`     // act | check | communicate | route
 	Text        string   `json:"text"`                   // canonical full wording
 	CompactText string   `json:"compact_text,omitempty"` // curated compact wording for resident compilation

@@ -15,7 +15,7 @@ func toolProtectedRuleFields(r *ledger.LedgerRule) map[string]any {
 		"text": r.Text, "compact": r.CompactText, "status": r.Status,
 		"confirmed_by": r.ConfirmedBy, "hard_reason": r.HardReason, "scope": r.Scope,
 		"merged_into": r.MergedInto, "user_edited": r.UserEdited,
-		"decided_at": r.SupervisorDecidedAt,
+		"decided_at": r.SupervisorDecidedAt, "executors": r.Executors,
 	}
 }
 
@@ -37,7 +37,7 @@ func TestSupervisorDecisionToolMatrixSurvivesDailyAndMap(t *testing.T) {
 		{"user", ledger.HardUserConfirmed}, {"seed", ledger.HardSeedHard},
 		{"evidence_auto", ""}, {"", ""},
 	}
-	actions := []string{"harden", "catalog", "rewrite", "route", "merge"}
+	actions := []string{"harden", "catalog", "rewrite", "route", "merge", "who"}
 	for _, status := range statuses {
 		for _, conf := range confirmers {
 			for _, action := range actions {
@@ -76,6 +76,8 @@ func TestSupervisorDecisionToolMatrixSurvivesDailyAndMap(t *testing.T) {
 						d.Text = r.Text + " reviewed"
 					case "route":
 						d.Destination, d.Target, d.Landed = "project", "synthetic", "synthetic page written"
+					case "who":
+						d.Executors = []string{"main", "leader"}
 					case "merge":
 						d = dispositionDecision{
 							Action: "merge", KeepID: r.ID, DropIDs: []string{drop.ID},
@@ -83,7 +85,7 @@ func TestSupervisorDecisionToolMatrixSurvivesDailyAndMap(t *testing.T) {
 							ExpectedRevisions: map[string]uint64{r.ID: r.Revision, drop.ID: drop.Revision},
 						}
 					}
-					rejected := status == ledger.StatusDemoted && (action == "rewrite" || action == "merge")
+					rejected := status == ledger.StatusDemoted && (action == "rewrite" || action == "merge" || action == "who")
 					out, err := callDecide(a, d)
 					if rejected {
 						if err == nil {

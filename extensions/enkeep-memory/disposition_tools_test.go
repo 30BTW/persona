@@ -285,20 +285,6 @@ func TestDispositionCommittedBatchCanUndoAfterRegistrationFailure(t *testing.T) 
 	}
 }
 
-func TestDispositionRejectsWhoAsWholeBatch(t *testing.T) {
-	rule := dispRule("rule-a", ledger.StatusActive)
-	a, _ := newDispositionApp(t, nil, rule)
-	_, err := callDecide(a,
-		dispositionDecision{Action: "who", RuleID: rule.ID, Executors: []string{"main"}, ExpectedRevision: dispRev(0)},
-		dispositionDecision{Action: "catalog", RuleID: rule.ID, Text: "should not apply", ExpectedRevision: dispRev(0)})
-	if err == nil || !strings.Contains(err.Error(), "not enabled") {
-		t.Fatalf("who error = %v", err)
-	}
-	if a.ledgerSnapshot().Rules[rule.ID].Status != ledger.StatusActive || len(a.ledgerSnapshot().RetirementOps) != 0 {
-		t.Fatal("rejected batch wrote something")
-	}
-}
-
 func TestDispositionErrorIncludesRuleID(t *testing.T) {
 	rule := dispRule("rule-missing", ledger.StatusActive)
 	a, _ := newDispositionApp(t, nil, rule)

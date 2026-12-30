@@ -122,14 +122,21 @@ func (a *app) correctionListTool(raw json.RawMessage) (string, error) {
 	}
 	st, ls := a.dispositionSnapshot(), a.ledgerSnapshot()
 	if len(in.RuleIDs) > 0 {
+		if ls == nil {
+			return "", errors.New("ledger unavailable")
+		}
 		var rules []map[string]any
 		for _, id := range in.RuleIDs {
 			r := ls.Rules[correctionEntryID(id)]
 			if r != nil {
-				rules = append(rules, map[string]any{"id": r.ID, "text": r.Text, "compact_text": r.CompactText,
+				item := map[string]any{"id": r.ID, "text": r.Text, "compact_text": r.CompactText,
 					"status": r.Status, "confirmed_by": r.ConfirmedBy, "confirmed_at": r.ConfirmedAt,
 					"hard_reason": r.HardReason, "revision": r.Revision, "user_edited": r.UserEdited,
-					"user_confirmed_text": r.UserConfirmedText, "scope": r.Scope})
+					"user_confirmed_text": r.UserConfirmedText, "scope": r.Scope}
+				if len(r.Executors) > 0 {
+					item["who"] = map[string]any{"mode": "limited", "executors": slices.Clone(r.Executors)}
+				}
+				rules = append(rules, item)
 			}
 		}
 		total := len(rules)
@@ -213,9 +220,6 @@ func (a *app) validateDispositions(ls *ledger.State, st *store.State, ds []dispo
 	seenCorrections := map[string]bool{}
 	seenRules := map[string]bool{}
 	for _, d := range ds {
-		if d.Action == "who" {
-			return errors.New("who dispositions are not enabled in this build; whole batch rejected")
-		}
 		if len([]rune(strings.TrimSpace(d.Reason))) > 300 {
 			return errors.New("reason must be at most 300 characters")
 		}
@@ -244,7 +248,7 @@ func (a *app) validateDispositions(ls *ledger.State, st *store.State, ds []dispo
 			if err != nil {
 				return err
 			}
-			if (d.Action == "rewrite" || d.Action == "merge") && r.Status != ledger.StatusActive && r.Status != ledger.StatusHard {
+			if (d.Action == "rewrite" || d.Action == "who" || d.Action == "merge") && r.Status != ledger.StatusActive && r.Status != ledger.StatusHard {
 				return fmt.Errorf("rule %s must be active or hard before %s; use catalog or harden first", r.ID, d.Action)
 			}
 			if r.UserEdited {
@@ -308,6 +312,25 @@ func (a *app) validateDispositions(ls *ledger.State, st *store.State, ds []dispo
 			}
 			if len(d.CorrectionIDs) == 0 || strings.TrimSpace(d.Reason) == "" {
 				return errors.New("discard requires correction_ids and reason")
+			}
+		case "who":
+			if rid == "" || len(d.Executors) == 0 || len(d.Executors) > 4 {
+				return errors.New("who requires rule_id and 1..4 executors")
+			}
+			if len(d.CorrectionIDs) > 0 {
+				return errors.New("who cannot target correction_ids")
+			}
+			seenRoles := map[string]bool{}
+			for _, role := range d.Executors {
+				switch role {
+				case "main", "leader", "worker", "background":
+				default:
+					return fmt.Errorf("unknown executor %q", role)
+				}
+				if seenRoles[role] {
+					return fmt.Errorf("duplicate executor %q", role)
+				}
+				seenRoles[role] = true
 			}
 		default:
 			return fmt.Errorf("unknown action %q", d.Action)
@@ -476,8 +499,15 @@ func (a *app) dispositionWriteTool(ctx context.Context, raw json.RawMessage) (st
 				if !ls.RouteRule(r.ID, scope, day) {
 					return false, errors.New("route failed")
 				}
+			} else if d.Action == "who" {
+				r.Executors = slices.Clone(d.Executors)
+				sort.Strings(r.Executors)
+				r.Revision++
 			}
 			r = ls.Resolve(r.ID)
+			if previous := before.Resolve(r.ID); previous != nil && r.Revision <= previous.Revision {
+				r.Revision = previous.Revision + 1
+			}
 			if rid != "" {
 				r.SupervisorDecidedAt = now
 			}

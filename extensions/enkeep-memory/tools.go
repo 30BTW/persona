@@ -530,8 +530,8 @@ func (a *app) describe(name string, raw json.RawMessage) (string, error) {
 		for _, d := range in.Decisions {
 			counts[d.Action]++
 		}
-		return fmt.Sprintf("enkeep 记忆：本批共 %d 项——定成必须遵守 %d、定成日常目录 %d、改写 %d、合并 %d、归到空间/项目/知识库 %d、写明理由丢弃 %d。只改你的记忆，可用操作编号撤回。",
-			len(in.Decisions), counts["harden"], counts["catalog"], counts["rewrite"], counts["merge"], counts["route"], counts["discard"]), nil
+		return fmt.Sprintf("enkeep 记忆：本批共 %d 项——定成必须遵守 %d、定成日常目录 %d、改写 %d、合并 %d、归到空间/项目/知识库 %d、限定使用角色 %d、写明理由丢弃 %d。只改你的记忆，可用操作编号撤回。",
+			len(in.Decisions), counts["harden"], counts["catalog"], counts["rewrite"], counts["merge"], counts["route"], counts["who"], counts["discard"]), nil
 	case "enkeep_mark_wrong":
 		ids, reason, err := markArgs(raw)
 		if err != nil {

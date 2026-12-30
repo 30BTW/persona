@@ -57,8 +57,13 @@ func depRulesEqual(t *testing.T, a *app, before map[string]*ledger.LedgerRule, i
 	t.Helper()
 	after := a.ledgerSnapshot().Rules
 	for _, id := range ids {
-		if !reflect.DeepEqual(before[id], after[id]) {
-			t.Fatalf("rule %s did not restore exactly", id)
+		want, got := *before[id], *after[id]
+		if got.Revision <= want.Revision {
+			t.Fatalf("rule %s revision did not advance across undo: before=%d after=%d", id, want.Revision, got.Revision)
+		}
+		want.Revision, got.Revision = 0, 0
+		if !reflect.DeepEqual(want, got) {
+			t.Fatalf("rule %s did not restore except revision", id)
 		}
 	}
 }

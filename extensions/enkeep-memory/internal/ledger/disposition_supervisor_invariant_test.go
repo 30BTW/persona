@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -28,6 +29,7 @@ type supInvSnapshot struct {
 	MergedInto          string
 	UserEdited          bool
 	SupervisorDecidedAt string
+	Executors           []string
 }
 
 func supInvSnap(r *LedgerRule) supInvSnapshot {
@@ -35,12 +37,13 @@ func supInvSnap(r *LedgerRule) supInvSnapshot {
 		Text: r.Text, CompactText: r.CompactText, Status: r.Status,
 		ConfirmedBy: r.ConfirmedBy, HardReason: r.HardReason, Scope: r.Scope,
 		MergedInto: r.MergedInto, UserEdited: r.UserEdited, SupervisorDecidedAt: r.SupervisorDecidedAt,
+		Executors: slices.Clone(r.Executors),
 	}
 }
 
 func supInvAssertSnap(t *testing.T, r *LedgerRule, want supInvSnapshot, context string) {
 	t.Helper()
-	if got := supInvSnap(r); got != want {
+	if got := supInvSnap(r); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%s changed supervisor decision: got %+v want %+v", context, got, want)
 	}
 }
@@ -97,6 +100,14 @@ func supInvOutcomes() []supInvOutcome {
 				if !s.EditRuleText(r.ID, r.Text+" after supervisor review", supInvDecisionDay, ConfirmedBySupervisor) {
 					t.Fatal("supervisor rewrite failed")
 				}
+			},
+		},
+		{
+			name: "who", expectConflict: true,
+			apply: func(t *testing.T, s *State, r *LedgerRule) {
+				t.Helper()
+				r.Executors = []string{"main", "leader"}
+				r.Revision++
 			},
 		},
 		{

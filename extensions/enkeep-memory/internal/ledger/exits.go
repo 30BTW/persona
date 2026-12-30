@@ -243,6 +243,7 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 		ID:                         r.ID,
 		Kind:                       string(r.Kind),
 		Scope:                      normalizeScope(r.Scope),
+		Executors:                  slices.Clone(r.Executors),
 		Polarity:                   r.Polarity,
 		Text:                       strings.TrimSpace(r.Text),
 		CompactText:                compact,
