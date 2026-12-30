@@ -38,7 +38,7 @@ func newSummaryTestServers(t *testing.T, summaryText string, failGroupSend bool,
 		case r.URL.Path == "/open-apis/vc/v1/bots/join":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"meeting_id": "vc_sum_group_1"}})
 		case r.URL.Path == "/open-apis/vc/v1/bots/events":
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"items": []any{}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"meeting": map[string]any{"status": "ended"}, "items": []any{}}})
 		case r.URL.Path == "/open-apis/vc/v1/bots/leave":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
 		case strings.HasPrefix(r.URL.Path, "/open-apis/vc/v1/meetings/"):
@@ -117,6 +117,8 @@ func TestSummaryDeliveryToTargetGroupWithNativeMentionsAndPrecedence(t *testing.
 	}
 	mgr := NewManager(st, hub.New(fakeHub.URL, "hub-tok"), nil)
 	mgr.pollInterval = time.Hour
+	mgr.pollEndConfirmCount = 1
+	mgr.pollEndConfirmDelay = 10 * time.Millisecond
 	mgr.summaryPollEvery = 10 * time.Millisecond
 	mgr.SetBotIdentity("bot1", "ou_bot_self", "BotSelf")
 
@@ -208,6 +210,8 @@ func TestSummaryDeliveryGroupFailureFallsBackToOwnerDM(t *testing.T) {
 		logMu.Unlock()
 	})
 	mgr.pollInterval = time.Hour
+	mgr.pollEndConfirmCount = 1
+	mgr.pollEndConfirmDelay = 10 * time.Millisecond
 	mgr.summaryPollEvery = 10 * time.Millisecond
 
 	bot := store.BotConfig{

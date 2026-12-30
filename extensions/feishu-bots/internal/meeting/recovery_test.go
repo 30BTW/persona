@@ -1209,6 +1209,10 @@ func TestRecoveredMeetingStillFinalizesOnExplicitLeaveOnMeetingEndedAndMaxDeadli
 				case "/open-apis/auth/v3/tenant_access_token/internal":
 					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 7200})
 				case "/open-apis/vc/v1/bots/events":
+					if name == "OnMeetingEnded" {
+						_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"meeting": map[string]any{"status": "ended"}, "items": []any{}}})
+						return
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"items": []any{}}})
 				case "/open-apis/vc/v1/bots/leave":
 					leaveCalls.Add(1)
@@ -1239,6 +1243,8 @@ func TestRecoveredMeetingStillFinalizesOnExplicitLeaveOnMeetingEndedAndMaxDeadli
 			mgr := NewManager(st, hub.New(fakeHub.URL, "hub-tok"), nil)
 			mgr.now = func() time.Time { return now }
 			mgr.pollInterval = 5 * time.Second
+			mgr.pollEndConfirmCount = 1
+			mgr.pollEndConfirmDelay = 10 * time.Millisecond
 			mgr.summaryPollEvery = 10 * time.Millisecond
 
 			shutdownCtx, shutdownCancel := context.WithCancel(context.Background())

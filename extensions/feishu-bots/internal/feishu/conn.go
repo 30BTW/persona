@@ -755,6 +755,7 @@ type MeetingActivityEvent struct {
 	IsBot         bool
 	IsChat        bool
 	IsEnded       bool
+	IsSubActivity bool
 	Text          string
 	Mentions      []MeetingMention
 	Timestamp     time.Time
@@ -1018,6 +1019,7 @@ func normalizeActivityPayload(headerEventID, defaultMeetingID, source string, bo
 		body.EventType, sub.EventType,
 		body.Type, sub.Type,
 	)
+	isSubActivity := IsSubActivityType(activityType)
 
 	// Handle Feishu's batched transcript_received_items / chat_received_items arrays.
 	transcripts := body.TranscriptReceivedItem
@@ -1129,7 +1131,7 @@ func normalizeActivityPayload(headerEventID, defaultMeetingID, source string, bo
 			})
 		}
 
-		if classifyIsEnded(activityType) {
+		if !isSubActivity && classifyIsEnded(activityType) {
 			out = append(out, MeetingActivityEvent{
 				EventID:      baseEventID,
 				MeetingID:    meetingID,
@@ -1244,7 +1246,8 @@ func normalizeActivityPayload(headerEventID, defaultMeetingID, source string, bo
 		SenderType:    senderType,
 		IsBot:         isBot,
 		IsChat:        classifyIsChat(activityType, hasChatObj, hasCaptionObj),
-		IsEnded:       classifyIsEnded(activityType),
+		IsEnded:       !isSubActivity && classifyIsEnded(activityType),
+		IsSubActivity: isSubActivity,
 		Text:          text,
 		Mentions:      mentions,
 		Timestamp:     ts,
@@ -1268,7 +1271,30 @@ func rawJSONString(raw json.RawMessage) string {
 	return strings.Trim(s, `"`)
 }
 
+func rawJSONBool(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return false
+	}
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return strings.EqualFold(strings.TrimSpace(str), "true")
+	}
+	var num int64
+	if json.Unmarshal(raw, &num) == nil {
+		return num == 1
+	}
+	return false
+}
+
 // IsEndedMeetingStatus reports whether a bots/events meeting status unambiguously means ended.
+// Sub-activity statuses such as share_ended, recording_ended or magic_share_ended never end the
+// meeting, and a bare "ended" token inside a composite status is not enough to claim the meeting
+// itself ended.
 func IsEndedMeetingStatus(status string) bool {
 	trimmed := strings.TrimSpace(status)
 	if trimmed == "" {
@@ -1276,6 +1302,9 @@ func IsEndedMeetingStatus(status string) bool {
 	}
 	if trimmed == "3" {
 		return true
+	}
+	if IsSubActivityType(trimmed) {
+		return false
 	}
 	tokens := statusTokens(trimmed)
 	for i, tok := range tokens {
@@ -1295,6 +1324,54 @@ func IsEndedMeetingStatus(status string) bool {
 			if !isNegatedEndedToken(tokens, i) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// IsSubActivityType reports whether activityType names a non-terminal meeting sub-activity
+// lifecycle event (screen or document sharing, magic share, presenter switching, recording,
+// transcript/caption ending, breakout rooms, whiteboards, polls). Content-bearing activity
+// types (transcript_received, chat_received, chat_message, transcript, chat) are live
+// content rather than sub-activity lifecycle and return false. Such events describe an
+// activity inside a live meeting and can never end the meeting itself.
+func IsSubActivityType(activityType string) bool {
+	trimmed := strings.TrimSpace(activityType)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	// Content-bearing event types are handled as transcript/chat content, not as
+	// sub-activity lifecycle transitions.
+	switch lower {
+	case "transcript", "transcript_received", "chat", "chat_received", "chat_message",
+		"message", "message_received", "caption", "captions", "subtitle", "subtitles",
+		"asr", "speech", "reaction":
+		return false
+	}
+	if strings.HasSuffix(lower, "_received") || strings.HasSuffix(lower, ".received") {
+		return false
+	}
+	for _, tok := range statusTokens(trimmed) {
+		switch tok {
+		case "share", "shares", "shared", "sharing", "screen", "screenshare",
+			"doc", "docs", "document", "documents", "magic",
+			"presenter", "presenters", "presentation", "whiteboard",
+			"record", "records", "recording", "recordings",
+			"transcript", "transcripts", "subtitle", "subtitles",
+			"caption", "captions", "asr", "speech",
+			"breakout", "breakouts", "poll", "polls", "vote", "votes",
+			"reaction", "reactions", "emoji":
+			return true
+		}
+	}
+	for _, marker := range []string{
+		"magic_share", "share_", "_share", "screen_share", "screenshare",
+		"recording", "record_", "transcript", "subtitle", "caption",
+		"presenter", "breakout", "whiteboard",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
 		}
 	}
 	return false
@@ -1364,6 +1441,15 @@ func MeetingEventToActivity(meetingID string, ev MeetingEvent) MeetingActivityEv
 	actType := firstNonEmptyStr(ev.Payload.ActivityEventType, ev.Payload.EventType, ev.EventType)
 	senderType := strings.ToLower(strings.TrimSpace(ev.Payload.SenderType))
 	rawText := firstNonEmptyStr(ev.Payload.Text, ev.Payload.Content)
+	isSub := IsSubActivityType(actType)
+	isEnded := false
+	if !isSub {
+		if strings.TrimSpace(actType) != "" {
+			isEnded = classifyIsEnded(actType)
+		} else {
+			isEnded = classifyIsEnded(ev.EventType)
+		}
+	}
 	return MeetingActivityEvent{
 		EventID:       strings.TrimSpace(ev.EventID),
 		MeetingID:     strings.TrimSpace(meetingID),
@@ -1373,7 +1459,8 @@ func MeetingEventToActivity(meetingID string, ev MeetingEvent) MeetingActivityEv
 		SenderType:    senderType,
 		IsBot:         ev.Payload.IsBot || isBotSenderType(senderType),
 		IsChat:        classifyIsChat(actType, false, false),
-		IsEnded:       classifyIsEnded(ev.EventType) || classifyIsEnded(actType),
+		IsEnded:       isEnded,
+		IsSubActivity: isSub,
 		Text:          normalizeActivityText("", rawText),
 		Timestamp:     parseTimestampString(ev.Timestamp),
 		Source:        "poll",
@@ -1389,13 +1476,20 @@ func isBotSenderType(senderType string) bool {
 	}
 }
 
+// classifyIsEnded recognizes only explicit meeting-level terminal activity types.
+// A bare "ended" activity type is ambiguous (it can belong to a recording, caption,
+// share or other sub-activity) and never marks the meeting ended by itself.
 func classifyIsEnded(activityType string) bool {
 	lower := strings.ToLower(strings.TrimSpace(activityType))
-	if lower == "" {
+	if lower == "" || lower == "ended" {
 		return false
 	}
-	if lower == "ended" || lower == "meeting_ended" || lower == "meeting_end" ||
-		strings.Contains(lower, "meeting_ended") || strings.Contains(lower, "meeting_end") {
+	if IsSubActivityType(lower) {
+		return false
+	}
+	switch lower {
+	case "meeting_ended", "meeting_end", "meeting_ended_v1",
+		"vc.bot.meeting_ended_v1", "meeting.ended", "meeting-ended":
 		return true
 	}
 	return false

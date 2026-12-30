@@ -1,0 +1,4 @@
+{"scenario":"end_manual_leave_once","seq":0,"actions":[],"state":{"authoritySignals":0,"component":"end","endCause":"none","endedCount":0,"lastEvent":"init","leaveCount":0,"phase":"active","strictPoll":false,"summaryCount":0}}
+{"scenario":"end_manual_leave_once","seq":1,"actions":["LiveActivity"],"state":{"authoritySignals":0,"component":"end","endCause":"none","endedCount":0,"lastEvent":"live_activity","leaveCount":0,"phase":"active","strictPoll":false,"summaryCount":0}}
+{"scenario":"end_manual_leave_once","seq":2,"actions":["ManualLeave"],"state":{"authoritySignals":0,"component":"end","endCause":"manual_leave","endedCount":1,"lastEvent":"manual_leave","leaveCount":1,"phase":"ended","strictPoll":false,"summaryCount":1}}
+{"scenario":"end_manual_leave_once","seq":3,"actions":[],"state":{"authoritySignals":0,"component":"end","endCause":"manual_leave","endedCount":1,"lastEvent":"manual_leave","leaveCount":1,"phase":"ended","strictPoll":false,"summaryCount":1}}

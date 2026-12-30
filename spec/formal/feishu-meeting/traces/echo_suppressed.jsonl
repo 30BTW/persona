@@ -1,0 +1,6 @@
+{"scenario":"echo_suppressed","seq":0,"actions":[],"state":{"component":"echo","echoLoop":false,"lastEchoEvent":"init","outboundCount":0,"triggerCount":0}}
+{"scenario":"echo_suppressed","seq":1,"actions":["EchoMessage"],"state":{"component":"echo","echoLoop":false,"lastEchoEvent":"echo_message","outboundCount":0,"triggerCount":0}}
+{"scenario":"echo_suppressed","seq":2,"actions":["HumanAsk"],"state":{"component":"echo","echoLoop":false,"lastEchoEvent":"human_ask","outboundCount":1,"triggerCount":1}}
+{"scenario":"echo_suppressed","seq":3,"actions":["EchoCard"],"state":{"component":"echo","echoLoop":false,"lastEchoEvent":"echo_card","outboundCount":1,"triggerCount":1}}
+{"scenario":"echo_suppressed","seq":4,"actions":["HumanAsk"],"state":{"component":"echo","echoLoop":false,"lastEchoEvent":"human_ask","outboundCount":2,"triggerCount":2}}
+{"scenario":"echo_suppressed","seq":5,"actions":["EchoMessage"],"state":{"component":"echo","echoLoop":false,"lastEchoEvent":"echo_message","outboundCount":2,"triggerCount":2}}

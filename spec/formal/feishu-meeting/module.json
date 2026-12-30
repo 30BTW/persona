@@ -1,0 +1,333 @@
+{
+  "name": "FeishuMeetingU1",
+  "spec": "FeishuMeetingU1.tla",
+  "configs": {
+    "normal": "cfg/normal.cfg",
+    "fault": "cfg/fault.cfg",
+    "deadlock": "cfg/deadlock.cfg",
+    "graph": "cfg/graph.cfg"
+  },
+  "invariants": [
+    "TypeOK",
+    "NonTerminalImmunity",
+    "SingleAuthoritativeFinalization",
+    "SingleLeaseGenerationFence",
+    "BoundedLiveness",
+    "NoEchoLoop"
+  ],
+  "required_actions": [
+    "SubActivity",
+    "PushEnd",
+    "PushActivityEnd",
+    "PollEnded",
+    "PollEndedStrict",
+    "PollErrorTransient",
+    "PollLive",
+    "LiveActivity",
+    "ManualLeave",
+    "MaxDuration",
+    "Join",
+    "Conflict121007",
+    "Release",
+    "Handover",
+    "LeaseCommand",
+    "StaleLeaseCommand",
+    "LivenessPushEnd",
+    "LivenessPollLive",
+    "LivenessPollEnded",
+    "RosterOnlyBot",
+    "RosterHuman",
+    "RosterUnknown",
+    "EmptyTick",
+    "Detach",
+    "DetachTick",
+    "ReplayStale",
+    "HumanAsk",
+    "EchoMessage",
+    "EchoCard"
+  ],
+  "probes": [
+    {
+      "name": "SubActivityActive",
+      "cfg": "cfg/probe_SubActivityActive.cfg",
+      "invariant": "ProbeSubActivityActive",
+      "target": {
+        "component": "end",
+        "phase": "active",
+        "authoritySignals": 0,
+        "strictPoll": false,
+        "endCause": "none",
+        "leaveCount": 0,
+        "summaryCount": 0,
+        "endedCount": 0,
+        "lastEvent": "subactivity"
+      }
+    },
+    {
+      "name": "EndingConfirmingPush",
+      "cfg": "cfg/probe_EndingConfirmingPush.cfg",
+      "invariant": "ProbeEndingConfirmingPush",
+      "target": {
+        "component": "end",
+        "phase": "ending_confirming",
+        "authoritySignals": 0,
+        "strictPoll": false,
+        "endCause": "none",
+        "leaveCount": 0,
+        "summaryCount": 0,
+        "endedCount": 0,
+        "lastEvent": "push_end"
+      }
+    },
+    {
+      "name": "AuthoritativeFinalize",
+      "cfg": "cfg/probe_AuthoritativeFinalize.cfg",
+      "invariant": "ProbeAuthoritativeFinalize",
+      "target": {
+        "component": "end",
+        "phase": "ended",
+        "authoritySignals": 2,
+        "strictPoll": false,
+        "endCause": "authority",
+        "leaveCount": 1,
+        "summaryCount": 1,
+        "endedCount": 1,
+        "lastEvent": "poll_ended"
+      }
+    },
+    {
+      "name": "ManualLeaveFinalize",
+      "cfg": "cfg/probe_ManualLeaveFinalize.cfg",
+      "invariant": "ProbeManualLeaveFinalize",
+      "target": {
+        "component": "end",
+        "phase": "ended",
+        "authoritySignals": 0,
+        "strictPoll": false,
+        "endCause": "manual_leave",
+        "leaveCount": 1,
+        "summaryCount": 1,
+        "endedCount": 1,
+        "lastEvent": "manual_leave"
+      }
+    },
+    {
+      "name": "LiveClearsPending",
+      "cfg": "cfg/probe_LiveClearsPending.cfg",
+      "invariant": "ProbeLiveClearsPending",
+      "target": {
+        "component": "end",
+        "phase": "active",
+        "authoritySignals": 0,
+        "strictPoll": false,
+        "endCause": "none",
+        "leaveCount": 0,
+        "summaryCount": 0,
+        "endedCount": 0,
+        "lastEvent": "poll_live"
+      }
+    },
+    {
+      "name": "LeaseHeldA",
+      "cfg": "cfg/probe_LeaseHeldA.cfg",
+      "invariant": "ProbeLeaseHeldA",
+      "target": {
+        "component": "lease",
+        "leaseGen": 1,
+        "botALease": 1,
+        "botBLease": 0,
+        "lastLeaseEvent": "grant",
+        "lastCmdGen": 0
+      }
+    },
+    {
+      "name": "LeaseConflict",
+      "cfg": "cfg/probe_LeaseConflict.cfg",
+      "invariant": "ProbeLeaseConflict",
+      "target": {
+        "component": "lease",
+        "leaseGen": 1,
+        "botALease": 1,
+        "botBLease": 0,
+        "lastLeaseEvent": "conflict",
+        "lastCmdGen": 0
+      }
+    },
+    {
+      "name": "LeaseHandover",
+      "cfg": "cfg/probe_LeaseHandover.cfg",
+      "invariant": "ProbeLeaseHandover",
+      "target": {
+        "component": "lease",
+        "leaseGen": 2,
+        "botALease": 0,
+        "botBLease": 2,
+        "lastLeaseEvent": "handover",
+        "lastCmdGen": 0
+      }
+    },
+    {
+      "name": "StaleLeaseRejected",
+      "cfg": "cfg/probe_StaleLeaseRejected.cfg",
+      "invariant": "ProbeStaleLeaseRejected",
+      "target": {
+        "component": "lease",
+        "leaseGen": 2,
+        "botALease": 0,
+        "botBLease": 2,
+        "lastLeaseEvent": "stale_rejected",
+        "lastCmdGen": 1
+      }
+    },
+    {
+      "name": "EmptyRoomGrace",
+      "cfg": "cfg/probe_EmptyRoomGrace.cfg",
+      "invariant": "ProbeEmptyRoomGrace",
+      "target": {
+        "component": "liveness",
+        "livePhase": "ended",
+        "endDue": false,
+        "liveSignals": 0,
+        "waitTicks": 0,
+        "emptyTicks": 2,
+        "rosterState": "only_bot",
+        "detachTicks": 0,
+        "liveLeaveCount": 1,
+        "liveSummaryCount": 1,
+        "liveEndedCount": 1,
+        "liveEndCause": "empty_grace",
+        "lastLiveEvent": "empty_tick"
+      }
+    },
+    {
+      "name": "DetachRecover",
+      "cfg": "cfg/probe_DetachRecover.cfg",
+      "invariant": "ProbeDetachRecover",
+      "target": {
+        "component": "liveness",
+        "livePhase": "active",
+        "endDue": false,
+        "liveSignals": 0,
+        "waitTicks": 0,
+        "emptyTicks": 0,
+        "rosterState": "unknown",
+        "detachTicks": 2,
+        "liveLeaveCount": 0,
+        "liveSummaryCount": 0,
+        "liveEndedCount": 0,
+        "liveEndCause": "none",
+        "lastLiveEvent": "recover"
+      }
+    },
+    {
+      "name": "EchoSuppressed",
+      "cfg": "cfg/probe_EchoSuppressed.cfg",
+      "invariant": "ProbeEchoSuppressed",
+      "target": {
+        "component": "echo",
+        "outboundCount": 1,
+        "triggerCount": 1,
+        "echoLoop": false,
+        "lastEchoEvent": "echo_card"
+      }
+    }
+  ],
+  "ablation": {
+    "cfg": "cfg/ablate.cfg",
+    "expect_invariant": "AllSafe"
+  },
+  "invariant_cfg": "CONSTANTS Strict = TRUE\nINIT Init\nNEXT Next\nINVARIANT {invariant}\nCHECK_DEADLOCK FALSE\n",
+  "mutants": [
+    {
+      "id": "M_subactivity_leave_guard",
+      "old": "  /\\ endCause' = \"none\" \\* subactivity never ends",
+      "new": "  /\\ endCause' = \"subactivity\" \\* subactivity never ends",
+      "target": "NonTerminalImmunity"
+    },
+    {
+      "id": "M_push_end_direct_finalize",
+      "old": "  /\\ phase' = IF Strict THEN \"ending_confirming\" ELSE \"ended\" \\* push event enters confirmation, never direct end",
+      "new": "  /\\ phase' = \"ended\" \\* push event enters confirmation, never direct end",
+      "target": "SingleAuthoritativeFinalization"
+    },
+    {
+      "id": "M_poll_ended_bad_cause",
+      "old": "  /\\ endCause' = IF authoritySignals + 1 >= Required(strictPoll) THEN \"authority\" ELSE endCause \\* authoritative confirmation cause",
+      "new": "  /\\ endCause' = IF authoritySignals + 1 >= Required(strictPoll) THEN \"push_only\" ELSE endCause \\* authoritative confirmation cause",
+      "target": "SingleAuthoritativeFinalization"
+    },
+    {
+      "id": "M_poll_live_no_clear",
+      "old": "  /\\ phase' = \"active\" \\* live poll clears pending end",
+      "new": "  /\\ phase' = phase \\* live poll clears pending end",
+      "target": "SingleAuthoritativeFinalization"
+    },
+    {
+      "id": "M_duplicate_finalize",
+      "old": "  /\\ FALSE \\* duplicate finalization fence",
+      "new": "  /\\ TRUE \\* duplicate finalization fence",
+      "target": "SingleAuthoritativeFinalization"
+    },
+    {
+      "id": "M_lease_join_guard",
+      "old": "  /\\ botALease = 0 /\\ botBLease = 0 /\\ leaseGen < 3 \\* single-bot lease free guard",
+      "new": "  /\\ TRUE /\\ leaseGen < 3 \\* single-bot lease free guard",
+      "target": "SingleLeaseGenerationFence"
+    },
+    {
+      "id": "M_stale_lease_accept",
+      "old": "  /\\ lastLeaseEvent' = \"stale_rejected\" \\* stale generations are fenced",
+      "new": "  /\\ lastLeaseEvent' = \"stale_accepted\" \\* stale generations are fenced",
+      "target": "SingleLeaseGenerationFence"
+    },
+    {
+      "id": "M_liveness_poll_no_converge",
+      "old": "  /\\ livePhase' = IF liveSignals + 1 >= 2 THEN \"ended\" ELSE \"ending_confirming\" \\* bounded authority convergence",
+      "new": "  /\\ livePhase' = \"ending_confirming\" \\* bounded authority convergence",
+      "target": "BoundedLiveness"
+    },
+    {
+      "id": "M_liveness_empty_no_grace",
+      "old": "  /\\ livePhase' = IF emptyTicks + 1 >= 2 THEN \"ended\" ELSE \"active\" \\* bounded empty-room grace",
+      "new": "  /\\ livePhase' = \"active\" \\* bounded empty-room grace",
+      "target": "BoundedLiveness"
+    },
+    {
+      "id": "M_liveness_detach_no_recover",
+      "old": "  /\\ livePhase' = IF detachTicks + 1 >= 2 THEN \"active\" ELSE \"detached\" \\* bounded recovery takeover",
+      "new": "  /\\ livePhase' = \"detached\" \\* bounded recovery takeover",
+      "target": "BoundedLiveness"
+    },
+    {
+      "id": "M_liveness_replay_ends",
+      "old": "  /\\ livePhase' = \"active\" \\* replay never instantly ends",
+      "new": "  /\\ livePhase' = \"ended\" \\* replay never instantly ends",
+      "target": "BoundedLiveness"
+    },
+    {
+      "id": "M_echo_message_loop",
+      "old": "  /\\ echoLoop' = FALSE \\* bot message receipts never trigger a loop",
+      "new": "  /\\ echoLoop' = TRUE \\* bot message receipts never trigger a loop",
+      "target": "NoEchoLoop"
+    },
+    {
+      "id": "M_echo_card_loop",
+      "old": "  /\\ echoLoop' = FALSE \\* bot card receipts never trigger a loop",
+      "new": "  /\\ echoLoop' = TRUE \\* bot card receipts never trigger a loop",
+      "target": "NoEchoLoop"
+    }
+  ],
+  "traces": [
+    "traces/end_subactivity_immunity.jsonl",
+    "traces/end_push_authority_confirmation.jsonl",
+    "traces/end_manual_leave_once.jsonl",
+    "traces/lease_generation_handover.jsonl",
+    "traces/liveness_empty_room_grace.jsonl",
+    "traces/liveness_detach_recover.jsonl",
+    "traces/liveness_replay_stale.jsonl",
+    "traces/echo_suppressed.jsonl"
+  ],
+  "workers": 1,
+  "timeout": 120,
+  "java_args": ["-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1", "-Xmx512m"]
+}

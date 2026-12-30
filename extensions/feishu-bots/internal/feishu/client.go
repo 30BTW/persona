@@ -708,8 +708,10 @@ func (c *Client) PollMeetingActivities(ctx context.Context, meetingID, pageToken
 	var data struct {
 		Meeting struct {
 			Status json.RawMessage `json:"status"`
+			Ended  json.RawMessage `json:"ended"`
 		} `json:"meeting"`
 		Status    json.RawMessage      `json:"status"`
+		Ended     json.RawMessage      `json:"ended"`
 		PageToken string               `json:"page_token"`
 		Events    []activityPayloadRaw `json:"events"`
 		Items     []activityPayloadRaw `json:"items"`
@@ -727,7 +729,16 @@ func (c *Client) PollMeetingActivities(ctx context.Context, meetingID, pageToken
 	if len(entries) == 0 && len(data.Items) > 0 {
 		entries = data.Items
 	}
-	ended := IsEndedMeetingStatus(firstNonEmptyStr(rawJSONString(data.Meeting.Status), rawJSONString(data.Status)))
+	// A meeting-level status is authoritative for its own ended/live verdict. A bare
+	// meeting-level `ended` boolean is honored only when no explicit status is present,
+	// so sub-activity flags can never override a live meeting status. Item-level bare
+	// `ended` fields are deliberately ignored: only normalized meeting-level events and
+	// statuses can signal an end.
+	meetingStatus := firstNonEmptyStr(rawJSONString(data.Meeting.Status), rawJSONString(data.Status))
+	ended := IsEndedMeetingStatus(meetingStatus)
+	if meetingStatus == "" && (rawJSONBool(data.Meeting.Ended) || rawJSONBool(data.Ended)) {
+		ended = true
+	}
 	var out []MeetingActivityEvent
 	for _, entry := range entries {
 		for _, act := range normalizeActivityPayload("", meetingID, "poll", entry) {
@@ -762,23 +773,45 @@ type rawMeetingParticipant struct {
 // using c.call (tenant token, no 3xx redirects). It tolerates both nested
 // data.meeting.participants and top-level data.participants response layouts.
 func (c *Client) GetMeetingParticipants(ctx context.Context, meetingID string) ([]MeetingParticipant, error) {
+	participants, _, err := c.GetMeetingRoster(ctx, meetingID)
+	return participants, err
+}
+
+// GetMeetingRoster fetches the meeting participant roster and reports whether the
+// response explicitly carried a participants array. A missing or null participants
+// field yields known=false so callers never mistake an absent roster for an empty room.
+func (c *Client) GetMeetingRoster(ctx context.Context, meetingID string) ([]MeetingParticipant, bool, error) {
 	mid := strings.TrimSpace(meetingID)
 	if mid == "" {
-		return nil, errors.New("feishu get_meeting_participants: meeting_id is required")
+		return nil, false, errors.New("feishu get_meeting_participants: meeting_id is required")
 	}
 	path := "/open-apis/vc/v1/meetings/" + url.PathEscape(mid) + "?with_participants=true&user_id_type=open_id"
 	var out struct {
 		Meeting *struct {
-			Participants []rawMeetingParticipant `json:"participants"`
+			Participants *json.RawMessage `json:"participants"`
 		} `json:"meeting"`
-		Participants []rawMeetingParticipant `json:"participants"`
+		Participants *json.RawMessage `json:"participants"`
 	}
 	if err := c.call(ctx, "get_meeting_participants", http.MethodGet, path, nil, &out); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	rawList := out.Participants
-	if out.Meeting != nil && len(out.Meeting.Participants) > 0 {
-		rawList = out.Meeting.Participants
+	raw := out.Participants
+	if out.Meeting != nil && out.Meeting.Participants != nil {
+		nested := bytes.TrimSpace(*out.Meeting.Participants)
+		if len(nested) > 0 && !bytes.Equal(nested, []byte("null")) {
+			raw = out.Meeting.Participants
+		}
+	}
+	if raw == nil {
+		return nil, false, nil
+	}
+	trimmed := bytes.TrimSpace(*raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, false, nil
+	}
+	var rawList []rawMeetingParticipant
+	if err := json.Unmarshal(trimmed, &rawList); err != nil {
+		return nil, false, err
 	}
 	participants := make([]MeetingParticipant, 0, len(rawList))
 	for _, p := range rawList {
@@ -794,7 +827,7 @@ func (c *Client) GetMeetingParticipants(ctx context.Context, meetingID string) (
 			IsBot:  p.IsBot || isBotSenderType(uType),
 		})
 	}
-	return participants, nil
+	return participants, true, nil
 }
 
 // CalendarMeeting represents one upcoming Feishu VC meeting on the user's primary calendar.

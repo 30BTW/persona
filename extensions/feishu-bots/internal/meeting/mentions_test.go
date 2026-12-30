@@ -52,7 +52,7 @@ func TestSummaryCardMentionsEndToEndAndStateReadability(t *testing.T) {
 		case r.URL.Path == "/open-apis/vc/v1/bots/join":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"meeting_id": "vc_mentions_1"}})
 		case r.URL.Path == "/open-apis/vc/v1/bots/events":
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"items": []any{}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"meeting": map[string]any{"status": "ended"}, "items": []any{}}})
 		case r.URL.Path == "/open-apis/vc/v1/bots/leave":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
 		case r.URL.Path == "/open-apis/vc/v1/meetings/vc_mentions_1":
@@ -115,6 +115,8 @@ func TestSummaryCardMentionsEndToEndAndStateReadability(t *testing.T) {
 	hc := hub.New(fakeHub.URL, "hub-tok")
 	mgr := NewManager(st, hc, nil)
 	mgr.pollInterval = time.Hour
+	mgr.pollEndConfirmCount = 1
+	mgr.pollEndConfirmDelay = 10 * time.Millisecond
 	mgr.summaryPollEvery = 10 * time.Millisecond
 	mgr.SetBotIdentity("bot1", "ou_bot_self", "BotSelf")
 

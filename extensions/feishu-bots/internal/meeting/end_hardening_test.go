@@ -453,7 +453,7 @@ func TestEndReasonRecordedForEventAndRecoverStale(t *testing.T) {
 		case "/open-apis/vc/v1/bots/join":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"meeting_id": "vc_event_ended"}})
 		case "/open-apis/vc/v1/bots/events":
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"items": []any{}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"meeting": map[string]any{"status": "ended"}, "items": []any{}}})
 		case "/open-apis/vc/v1/bots/leave":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
 		default:
@@ -465,6 +465,8 @@ func TestEndReasonRecordedForEventAndRecoverStale(t *testing.T) {
 	mgr := NewManager(st, nil, nil)
 	mgr.now = func() time.Time { return now }
 	mgr.pollInterval = time.Hour
+	mgr.pollEndConfirmCount = 1
+	mgr.pollEndConfirmDelay = 10 * time.Millisecond
 
 	client := feishu.NewClient("cli_1", "sec_1", "feishu").WithBaseURL(fakeFeishu.URL)
 	bot1 := store.BotConfig{ID: "bot1", Name: "Bot1", Enabled: true, AppID: "cli_1", AppSecret: "sec_1"}

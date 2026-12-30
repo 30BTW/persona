@@ -18,6 +18,7 @@ import (
 type joinGate struct {
 	entered chan struct{}
 	release chan struct{}
+	done    chan struct{}
 	once    sync.Once
 }
 
@@ -56,6 +57,7 @@ func TestMeetingJoinStopGenerationFenceProperty(t *testing.T) {
 						return
 					}
 					gate.once.Do(func() { close(gate.entered) })
+					defer close(gate.done)
 					select {
 					case <-gate.release:
 						_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"meeting_id": "vc_mt_" + no}})
@@ -108,7 +110,7 @@ func TestMeetingJoinStopGenerationFenceProperty(t *testing.T) {
 			for i := 0; i < joinsPerSeed; i++ {
 				no := fmt.Sprintf("%09d", 700000000+i)
 				meetingID := "vc_mt_" + no
-				gate := &joinGate{entered: make(chan struct{}), release: make(chan struct{})}
+				gate := &joinGate{entered: make(chan struct{}), release: make(chan struct{}), done: make(chan struct{})}
 				gatesMu.Lock()
 				gates[no] = gate
 				gatesMu.Unlock()
@@ -128,6 +130,14 @@ func TestMeetingJoinStopGenerationFenceProperty(t *testing.T) {
 				if stopWhileJoining {
 					mgr.StopBot(bot.ID)
 					res := <-done
+					// Wait for the server handler to observe the canceled request
+					// context before releasing the gate, so the cancellation branch
+					// cannot race with the release branch.
+					select {
+					case <-gate.done:
+					case <-time.After(2 * time.Second):
+						t.Fatalf("seed %d join %d: stopped join handler did not observe cancellation", seed, i)
+					}
 					close(gate.release)
 					if res.err == nil {
 						t.Fatalf("seed %d join %d: stopped in-flight join published %+v", seed, i, res.rec)
@@ -151,6 +161,7 @@ func TestMeetingJoinStopGenerationFenceProperty(t *testing.T) {
 				} else {
 					close(gate.release)
 					res := <-done
+					<-gate.done
 					if res.err != nil {
 						t.Fatalf("seed %d join %d: unstopped join failed: %v", seed, i, res.err)
 					}

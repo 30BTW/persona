@@ -1,0 +1,8 @@
+{"scenario":"lease_generation_handover","seq":0,"actions":[],"state":{"botALease":0,"botBLease":0,"component":"lease","lastCmdGen":0,"lastLeaseEvent":"init","leaseGen":0}}
+{"scenario":"lease_generation_handover","seq":1,"actions":["Join"],"state":{"botALease":1,"botBLease":0,"component":"lease","lastCmdGen":0,"lastLeaseEvent":"grant","leaseGen":1}}
+{"scenario":"lease_generation_handover","seq":2,"actions":["Conflict121007"],"state":{"botALease":1,"botBLease":0,"component":"lease","lastCmdGen":0,"lastLeaseEvent":"conflict","leaseGen":1}}
+{"scenario":"lease_generation_handover","seq":3,"actions":["LeaseCommand"],"state":{"botALease":1,"botBLease":0,"component":"lease","lastCmdGen":1,"lastLeaseEvent":"command","leaseGen":1}}
+{"scenario":"lease_generation_handover","seq":4,"actions":["Handover"],"state":{"botALease":2,"botBLease":0,"component":"lease","lastCmdGen":1,"lastLeaseEvent":"handover","leaseGen":2}}
+{"scenario":"lease_generation_handover","seq":5,"actions":["StaleLeaseCommand"],"state":{"botALease":2,"botBLease":0,"component":"lease","lastCmdGen":1,"lastLeaseEvent":"stale_rejected","leaseGen":2}}
+{"scenario":"lease_generation_handover","seq":6,"actions":["LeaseCommand"],"state":{"botALease":2,"botBLease":0,"component":"lease","lastCmdGen":2,"lastLeaseEvent":"command","leaseGen":2}}
+{"scenario":"lease_generation_handover","seq":7,"actions":["Release"],"state":{"botALease":0,"botBLease":0,"component":"lease","lastCmdGen":2,"lastLeaseEvent":"release","leaseGen":2}}
