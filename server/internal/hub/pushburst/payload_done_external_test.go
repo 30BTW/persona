@@ -43,4 +43,14 @@ func TestWithKindDisambiguatesSessionDonePayloads(t *testing.T) {
 	if preset["kind"] != "reply" {
 		t.Fatalf("existing kind overwritten: %v", preset["kind"])
 	}
+	// To-do decision payloads are never stamped with kind="assistant" so per-todo tags do not collapse per session.
+	for _, sample := range []map[string]any{
+		{"todo_id": "todo_1", "machine_id": "m1", "session_id": "s1"},
+		{"todo": map[string]any{"id": "todo_2"}, "machine_id": "m1", "session_id": "s1"},
+	} {
+		got := pushburst.WithKind("assistant", func(i18n.Lang) map[string]any { return sample })(i18n.En)
+		if _, stamped := got["kind"]; stamped {
+			t.Fatalf("decision payload unexpectedly stamped with kind: %v", got)
+		}
+	}
 }

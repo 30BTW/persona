@@ -272,7 +272,8 @@ func DonePayloadIn(l i18n.Lang, machineID, machine, sessionID, title, text strin
 
 // WithKind wraps a localized push payload builder so sealed push payloads carry the same explicit
 // event kind discriminator ("done", "reply", "assistant") as WebSocket notifications, even when
-// they share the iOS SESSION_DONE action category.
+// they share the iOS SESSION_DONE action category. Decision payloads carrying todo/todo_id are left
+// unstamped so distinct to-do decisions keep per-todo notification tags on both old and new clients.
 func WithKind(kind string, build func(i18n.Lang) map[string]any) func(i18n.Lang) map[string]any {
 	if kind == "" || build == nil {
 		return build
@@ -283,6 +284,9 @@ func WithKind(kind string, build func(i18n.Lang) map[string]any) func(i18n.Lang)
 			return nil
 		}
 		if _, exists := p["kind"]; exists {
+			return p
+		}
+		if p["todo"] != nil || p["todo_id"] != nil {
 			return p
 		}
 		out := make(map[string]any, len(p)+1)
