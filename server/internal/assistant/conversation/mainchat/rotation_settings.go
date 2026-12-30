@@ -57,7 +57,7 @@ func RotationLimitKeys() []string {
 // DescribeRotation is what persona_settings says about key.
 func DescribeRotation(key string, actions []string) assistantwire.Setting {
 	entry := assistantwire.Setting{Key: "assistant." + key, Title: "Auto-rotate main chat", Actions: actions,
-		About: "Off by default. When idle and past either the turn or age limit, archive the main chat and carry its summary and recent text to the next one. Turning it off stops future rotation and keeps existing archives.",
+		About: "Main only: new session_id (vs auto_fresh_segment: main+leaders, same session_id). Off by default. When idle and past either the turn or age limit, archive the main chat and carry its summary and recent text to the next one; unlike auto_fresh_segment, which rotates main and direction leaders while keeping the same session_id. Turning it off stops future rotation and keeps existing archives.",
 		Value: "true or false"}
 	if key != RotateKey {
 		limit := limitOf(key)

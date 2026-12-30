@@ -1,7 +1,9 @@
 package integration_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,12 +11,16 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/settingscatalog"
 )
 
 func TestAutoFreshSegmentSettingsAPI(t *testing.T) {
@@ -149,4 +155,223 @@ func TestAutoFreshSegmentSettingsAPI(t *testing.T) {
 	if got := put(`{"auto_fresh_segment":{"enabled":null,"idle_minutes":60}}`, http.StatusOK); !reflect.DeepEqual(got, off) {
 		t.Fatalf("null should inherit saved off while allowing other edits: %+v", got)
 	}
+}
+
+type rotationCatalogHub struct {
+	*catalogGuardHub
+	listErr error
+}
+
+func (h *rotationCatalogHub) AppCall(ctx context.Context, p assistant.AppCall) (json.RawMessage, error) {
+	if p.AppID == assistantwire.AppSettings && p.Method == assistantwire.SettingsListFiltered && h.listErr != nil {
+		return nil, h.listErr
+	}
+	return h.catalogGuardHub.AppCall(ctx, p)
+}
+
+func listPersonaSettings(t *testing.T, s *assistant.Service, args map[string]any) proto.ToolResult {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatalf("marshal persona_settings args: %v", err)
+	}
+	return s.Tool(t.Context(), assistant.ToolCall{
+		Name:      "persona_settings",
+		Arguments: raw,
+		MachineID: "server",
+		SessionID: "rotation-catalog-test",
+	})
+}
+
+func catalogEntryLine(output, key string) (string, bool) {
+	prefix := "- " + key + " ["
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return line, true
+		}
+	}
+	return "", false
+}
+
+func catalogEntryAboutPreview(line string) (string, bool) {
+	_, afterTitle, ok := strings.Cut(line, "): ")
+	if !ok {
+		return "", false
+	}
+	about, _, ok := strings.Cut(afterTitle, " [get, set]")
+	if !ok {
+		return "", false
+	}
+	return about, true
+}
+
+func TestRotationSettingsCatalogDiscoveryAndPreviews(t *testing.T) {
+	const (
+		autoFreshKey  = "assistant.auto_fresh_segment"
+		idleRotateKey = "assistant.idle_auto_rotate"
+	)
+	hub := &rotationCatalogHub{catalogGuardHub: newCatalogGuardHub()}
+	store := &platformtest.MemStore{}
+	s := assistant.New(assistant.Options{
+		Hub:     hub,
+		Store:   func() assistant.Store { return store },
+		Modules: []modapi.Module{},
+		Logf:    t.Logf,
+	})
+
+	t.Run("common_keywords_discover_both", func(t *testing.T) {
+		for _, query := range []string{"rotate", "rotation", "direction rotate", "direction rotation"} {
+			res := listPersonaSettings(t, s, map[string]any{"action": "list", "query": query})
+			out := toolText(res)
+			if res.IsError {
+				t.Fatalf("query %q errored: %s", query, out)
+			}
+			if _, ok := catalogEntryLine(out, autoFreshKey); !ok {
+				t.Errorf("query %q missed %s in catalog output:\n%s", query, autoFreshKey, out)
+			}
+			if _, ok := catalogEntryLine(out, idleRotateKey); !ok {
+				t.Errorf("query %q missed %s in catalog output:\n%s", query, idleRotateKey, out)
+			}
+		}
+		// Broad single-word "direction" matches >MaxEntries settings in the real catalog:
+		// auto_fresh_segment still appears, and the catalog warns that additional matches were omitted.
+		dirRes := listPersonaSettings(t, s, map[string]any{"action": "list", "query": "direction"})
+		dirOut := toolText(dirRes)
+		if dirRes.IsError {
+			t.Fatalf("query %q errored: %s", "direction", dirOut)
+		}
+		if _, ok := catalogEntryLine(dirOut, autoFreshKey); !ok {
+			t.Errorf("query %q missed %s in catalog output:\n%s", "direction", autoFreshKey, dirOut)
+		}
+		truncatedNotice := i18n.T(i18n.En, "assistant-settings_tool.list_truncated")
+		if !strings.Contains(dirOut, truncatedNotice) {
+			t.Errorf("broad query %q expected truncation notice %q:\n%s", "direction", truncatedNotice, dirOut)
+		}
+	})
+
+	t.Run("hundred_rune_preview_preserves_scope_and_session_id", func(t *testing.T) {
+		res := listPersonaSettings(t, s, map[string]any{"action": "list", "query": "rotate"})
+		out := toolText(res)
+		if res.IsError {
+			t.Fatalf("query rotate errored: %s", out)
+		}
+		for _, tc := range []struct {
+			key      string
+			required []string
+		}{
+			{
+				key: autoFreshKey,
+				required: []string{
+					"Main and direction leaders",
+					"auto-rotate",
+					"same session_id",
+					"Off by default",
+				},
+			},
+			{
+				key: idleRotateKey,
+				required: []string{
+					"Main only",
+					"new session_id",
+					"auto_fresh_segment",
+					"main+leaders",
+					"same session_id",
+					"Off by default",
+				},
+			},
+		} {
+			line, ok := catalogEntryLine(out, tc.key)
+			if !ok {
+				t.Fatalf("missing %s in list output:\n%s", tc.key, out)
+			}
+			about, ok := catalogEntryAboutPreview(line)
+			if !ok {
+				t.Fatalf("could not parse About preview from %q", line)
+			}
+			if n := utf8.RuneCountInString(about); n > 101 {
+				t.Errorf("%s preview exceeded 100-rune clip (+ellipsis): %d runes (%q)", tc.key, n, about)
+			}
+			for _, want := range tc.required {
+				if !strings.Contains(about, want) {
+					t.Errorf("%s clipped preview %q lost required detail %q", tc.key, about, want)
+				}
+			}
+		}
+	})
+
+	t.Run("limited_search_terms", func(t *testing.T) {
+		for _, tc := range []struct {
+			query      string
+			wantFresh  bool
+			wantIdle   bool
+			wantNoHits bool
+		}{
+			{query: "rotate session_id", wantFresh: true, wantIdle: true},
+			{query: "rotate section", wantFresh: true, wantIdle: false},
+			{query: "rotate archive", wantFresh: false, wantIdle: true},
+			{query: "rollover", wantNoHits: true},
+			{query: "rotate nonexistent_scope_token", wantNoHits: true},
+		} {
+			res := listPersonaSettings(t, s, map[string]any{"action": "list", "query": tc.query})
+			out := toolText(res)
+			if res.IsError {
+				t.Fatalf("query %q errored: %s", tc.query, out)
+			}
+			_, hasFresh := catalogEntryLine(out, autoFreshKey)
+			_, hasIdle := catalogEntryLine(out, idleRotateKey)
+			if hasFresh != tc.wantFresh || hasIdle != tc.wantIdle {
+				t.Errorf("query %q: auto_fresh_segment=%t (want %t), idle_auto_rotate=%t (want %t)\n%s",
+					tc.query, hasFresh, tc.wantFresh, hasIdle, tc.wantIdle, out)
+			}
+			noMatches := i18n.T(i18n.En, "assistant-settings_tool.list_no_matches")
+			if tc.wantNoHits && !strings.Contains(out, noMatches) {
+				t.Errorf("query %q expected no-match notice %q, got:\n%s", tc.query, noMatches, out)
+			}
+		}
+	})
+
+	t.Run("incomplete_catalog_notices", func(t *testing.T) {
+		truncatedNotice := i18n.T(i18n.En, "assistant-settings_tool.list_truncated")
+		res := listPersonaSettings(t, s, map[string]any{"action": "list", "category": "assistant"})
+		out := toolText(res)
+		if res.IsError {
+			t.Fatalf("category list errored: %s", out)
+		}
+		if rows := strings.Count(out, "\n- "); rows != settingscatalog.MaxEntries {
+			t.Errorf("category assistant returned %d rows, want capped %d", rows, settingscatalog.MaxEntries)
+		}
+		if !strings.Contains(out, truncatedNotice) {
+			t.Errorf("truncated assistant catalog missing notice %q:\n%s", truncatedNotice, out)
+		}
+
+		hub.listErr = errors.New("hub offline")
+		defer func() { hub.listErr = nil }()
+
+		hubUnavailable := i18n.T(i18n.En, "assistant-settings_tool.list_hub_unavailable")
+		noMatches := i18n.T(i18n.En, "assistant-settings_tool.list_no_matches")
+
+		partialRes := listPersonaSettings(t, s, map[string]any{"action": "list", "query": "rotate"})
+		partialOut := toolText(partialRes)
+		if partialRes.IsError {
+			t.Fatalf("query rotate with unavailable hub errored: %s", partialOut)
+		}
+		if _, ok := catalogEntryLine(partialOut, autoFreshKey); !ok {
+			t.Errorf("partial catalog missing %s:\n%s", autoFreshKey, partialOut)
+		}
+		if _, ok := catalogEntryLine(partialOut, idleRotateKey); !ok {
+			t.Errorf("partial catalog missing %s:\n%s", idleRotateKey, partialOut)
+		}
+		if !strings.Contains(partialOut, hubUnavailable) || strings.Contains(partialOut, "hub offline") {
+			t.Errorf("partial catalog should show %q without raw error:\n%s", hubUnavailable, partialOut)
+		}
+
+		missRes := listPersonaSettings(t, s, map[string]any{"action": "list", "query": "rollover"})
+		missOut := toolText(missRes)
+		if missRes.IsError {
+			t.Fatalf("non-matching query with unavailable hub errored: %s", missOut)
+		}
+		if !strings.Contains(missOut, noMatches) || !strings.Contains(missOut, hubUnavailable) || strings.Contains(missOut, "hub offline") {
+			t.Errorf("no-match on incomplete catalog should include %q and %q without raw error:\n%s", noMatches, hubUnavailable, missOut)
+		}
+	})
 }
