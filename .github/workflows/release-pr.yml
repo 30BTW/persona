@@ -322,10 +322,12 @@ jobs:
           assert result['run_attempt'] == sys.argv[4], 'Android test evidence belongs to another workflow attempt'
           assert result['status'] == 'verified' and result['verified'] is True
           assert {lane: value['status'] for lane, value in result['lanes'].items()} == {
-              'lint-build': 'verified',
+              'lint': 'verified',
+              'build-checks': 'verified',
               'test-feature-0': 'verified',
               'test-core-module': 'verified',
               'test-feature-1-app': 'verified',
+              'core-only-hub': 'verified',
           }
           PY
       - uses: gradle/actions/setup-gradle@v4

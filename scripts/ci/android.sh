@@ -5,12 +5,12 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 usage() {
   printf '%s\n' \
-    'Usage: scripts/ci/android.sh [--lane full|lint-build|test-feature-0|test-core-module|test-feature-1-app|compile-release] [--profile]' \
+    'Usage: scripts/ci/android.sh [--lane full|lint|build-checks|test-feature-0|test-core-module|test-feature-1-app|core-only-hub|compile-release] [--profile]' \
     '       scripts/ci/android.sh --help' \
     'Requires Bash, Python 3, timeout (or gtimeout), JAVA_HOME pointing to JDK 21,' \
     'and ANDROID_HOME (or ANDROID_SDK_ROOT) pointing to an installed Android SDK.' \
-    'test-core-module also needs Go and Docker for the disposable real-hub client check.' \
-    'Swift builds the source-pinned Refract CLI for the explicit About Version regeneration check in lint-build.' \
+    'core-only-hub also needs Go and Docker for the disposable real-hub client check.' \
+    'Swift builds the source-pinned Refract CLI for the explicit About Version regeneration check in build-checks.' \
     'The check fetches that exact public commit, verifies its deterministic source archive and never skips.' \
     'Also requires rustup and NDK 29.0.14206865: core:rustcore tests build the host JNI library;' \
     'core:rustcore-android packages arm64-v8a and x86_64 for the debug APK.' \
@@ -19,19 +19,21 @@ usage() {
     'Install the Android Rust targets: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android' \
     'Accept SDK licenses using sdkmanager --licenses if required by your SDK tools.' \
     'Toolchain versions are read from android/gradle/libs.versions.toml.' \
-    'No arguments runs the original complete verification. lint-build owns checker tests,' \
-    'translation/token/motion/Compose/domain checks, all-module lint, the debug APK, and :app:moduleGuard;' \
-    'test-feature-0 runs feature test shard 0; test-core-module runs :core:* and :module:* tests,' \
-    'the app with an empty module list (-Ppersona.modules=: app unit tests and lint), and the production' \
-    'Android hub client against disposable core-only and full hubs; test-feature-1-app runs feature' \
-    'shard 1, platform, app and fallback tests. Together the four lanes run every included module once' \
-    'using its all-variant test lifecycle task (release unit tests included).' \
+    'No arguments runs the original complete verification. lint owns all-module lint; build-checks owns checker tests,' \
+    'translation/token/motion/Compose/domain checks, build-logic :convention:test, the debug APK, and :app:moduleGuard;' \
+    'test-feature-0 runs feature test shard 0; test-core-module runs :core:* and :module:* tests;' \
+    'test-feature-1-app runs feature shard 1, platform, app, spacepro and fallback tests; core-only-hub runs' \
+    'the app with an empty module list (-Ppersona.modules=: app unit tests and lint) and the production' \
+    'Android hub client against disposable core-only and full hubs. Together the six lanes run every included' \
+    'module once using its all-variant test lifecycle task (release unit tests included).' \
     'compile-release compiles only the Kotlin the release APK compiles (:app:compileReleaseKotlin and the' \
     'modules it depends on), as the PR-time check does (#27133): no NDK, Rust, lint, tests or signing.' \
     '--profile writes Gradle timing reports to android/build/reports/profile/.' \
     'No instrumentation/device tests or release signing.' \
     'ANDROID_CI_TIMEOUT_SECONDS: timeout per check (default 3600; kill grace 30s).' \
     'ANDROID_CI_MAX_WORKERS: Gradle worker limit (default 2).' \
+    'ANDROID_CI_GRADLE_JVMARGS: optional override for -Dorg.gradle.jvmargs (default from android/gradle.properties).' \
+    'ANDROID_CI_KOTLIN_JVMARGS: optional override for -Pkotlin.daemon.jvmargs (default from android/gradle.properties).' \
     'PERSONA_TERMINAL_VT_JOBS: jobs per Terminal VT native build (1 or 2, default 2).' \
     'Cache GRADLE_USER_HOME/caches and GRADLE_USER_HOME/wrapper (default ~/.gradle),' \
     'plus ~/.m2/repository for Robolectric runtime downloads; keep the SDK installed.' \
@@ -40,8 +42,10 @@ usage() {
 }
 LANE=full
 PROFILE=()
-# The lane that also runs the app with an empty module list and the real-hub client check (the one with room, by measured lane times).
-CORE_ALONE_LANE=test-core-module
+# The lane that runs the app with an empty module list and the real-hub client check.
+CORE_ALONE_LANE=core-only-hub
+# The lane that runs source/resource checkers, Refract regeneration, and build-logic tests alongside the debug APK.
+CHECKS_LANE=build-checks
 while [[ $# -gt 0 ]]; do
   case $1 in
     --help|-h) usage; exit 0 ;;
@@ -55,7 +59,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case $LANE in
-  full|lint-build|test-feature-0|test-core-module|test-feature-1-app|compile-release) ;;
+  full|lint|build-checks|test-feature-0|test-core-module|test-feature-1-app|core-only-hub|compile-release) ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -74,6 +78,16 @@ export PERSONA_TERMINAL_VT_JOBS=${PERSONA_TERMINAL_VT_JOBS:-2}
 [[ $TIME_LIMIT =~ ^[1-9][0-9]*$ ]] || fail 'ANDROID_CI_TIMEOUT_SECONDS must be a positive integer'
 [[ $WORKERS =~ ^[1-9][0-9]*$ ]] || fail 'ANDROID_CI_MAX_WORKERS must be a positive integer'
 [[ $PERSONA_TERMINAL_VT_JOBS == 1 || $PERSONA_TERMINAL_VT_JOBS == 2 ]] || fail 'PERSONA_TERMINAL_VT_JOBS must be 1 or 2'
+
+# Optional JVM heap overrides for high-memory CI runners; local runs inherit android/gradle.properties (16 GB friendly).
+GRADLE_JVM_OVERRIDES=()
+if [[ -n ${ANDROID_CI_GRADLE_JVMARGS:-} ]]; then
+  GRADLE_JVM_OVERRIDES+=("-Dorg.gradle.jvmargs=${ANDROID_CI_GRADLE_JVMARGS}")
+fi
+if [[ -n ${ANDROID_CI_KOTLIN_JVMARGS:-} ]]; then
+  # Kotlin Gradle Plugin resolves kotlin.daemon.jvmargs via Gradle project properties (-P), not -D system properties.
+  GRADLE_JVM_OVERRIDES+=("-Pkotlin.daemon.jvmargs=${ANDROID_CI_KOTLIN_JVMARGS}")
+fi
 
 # Avoid a Python TOML dependency so the entry point works with Python 3.9 too.
 VERSIONS=$(python3 -B - "$ROOT/android/gradle/libs.versions.toml" <<'PY'
@@ -161,8 +175,8 @@ run_check() {
   fi
 }
 
-# The checker tests and resource checks run in the lane that runs lint.
-if [[ $LANE == full || $LANE == lint-build ]]; then
+# The checker tests and resource checks run in the build-checks lane alongside the debug APK and module guard.
+if [[ $LANE == full || $LANE == "$CHECKS_LANE" ]]; then
   cd "$ROOT"
   run_check 'Refract About Version regeneration' python3 -I scripts/app/refract_about_version.py check --download
   run_check 'Refract About Build regeneration' python3 -I scripts/app/refract_about_build.py check --download
@@ -194,6 +208,7 @@ if [[ $LANE == full || $LANE == lint-build ]]; then
   # The module guard's rules (build-logic ModuleGuard); the guard itself, :app:moduleGuard, runs with the lane's tasks.
   cd "$ROOT/android"
   run_check 'module guard tests' bash ./gradlew --no-daemon --no-watch-fs --console=plain --max-workers="$WORKERS" \
+    ${GRADLE_JVM_OVERRIDES[@]+"${GRADLE_JVM_OVERRIDES[@]}"} \
     -p build-logic :convention:test
 fi
 
@@ -211,6 +226,7 @@ if [[ ${#TASKS[@]} -gt 0 ]]; then
   run_check "Gradle $LANE" bash ./gradlew \
     --no-daemon --no-watch-fs --console=plain --stacktrace --continue \
     --max-workers="$WORKERS" \
+    ${GRADLE_JVM_OVERRIDES[@]+"${GRADLE_JVM_OVERRIDES[@]}"} \
     -PpersonaApplicationId=com.example.persona \
     -PpersonaGoogleOAuthScheme=persona.oauth.unset \
     -PpersonaRepoRoot="$ROOT" \
@@ -227,6 +243,7 @@ if [[ $LANE == full || $LANE == "$CORE_ALONE_LANE" ]]; then
   run_check 'Persona Core alone (empty module list)' bash ./gradlew \
     --no-daemon --no-watch-fs --console=plain --stacktrace --continue \
     --max-workers="$WORKERS" \
+    ${GRADLE_JVM_OVERRIDES[@]+"${GRADLE_JVM_OVERRIDES[@]}"} \
     -PpersonaApplicationId=com.example.persona \
     -PpersonaGoogleOAuthScheme=persona.oauth.unset \
     -PpersonaRepoRoot="$ROOT" \

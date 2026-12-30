@@ -45,13 +45,13 @@ class AndroidResultTests(unittest.TestCase):
 
     def test_a_failed_lane_still_writes_a_diagnostic_failure_receipt(self):
         receipt = result.bind_receipt(
-            COMMIT, "lint-build", "failure", "success", "failure", RUN_ID, RUN_ATTEMPT)
+            COMMIT, "lint", "failure", "success", "failure", RUN_ID, RUN_ATTEMPT)
         self.assertFalse(receipt["verified"])
         self.assertEqual(receipt["outcome"], "failure")
         output = self.root / "receipt.json"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             status = result.main([
-                "bind", "--commit", COMMIT, "--lane", "lint-build",
+                "bind", "--commit", COMMIT, "--lane", "lint",
                 "--checks-outcome", "failure", "--evidence-outcome", "failure", "--job-status", "failure",
                 "--run-id", RUN_ID, "--run-attempt", RUN_ATTEMPT, "--output", str(output),
             ])
@@ -61,11 +61,11 @@ class AndroidResultTests(unittest.TestCase):
 
     def test_evidence_publication_failure_is_unavailable_not_a_test_failure(self):
         receipt = result.bind_receipt(
-            COMMIT, "lint-build", "success", "failure", "failure", RUN_ID, RUN_ATTEMPT)
+            COMMIT, "lint", "success", "failure", "failure", RUN_ID, RUN_ATTEMPT)
         self.assertEqual((receipt["outcome"], receipt["verified"]), ("unavailable", False))
         self.assertIn("evidence", receipt["reason"])
         later_failure = result.bind_receipt(
-            COMMIT, "lint-build", "success", "success", "failure", RUN_ID, RUN_ATTEMPT)
+            COMMIT, "lint", "success", "success", "failure", RUN_ID, RUN_ATTEMPT)
         self.assertEqual((later_failure["outcome"], later_failure["verified"]), ("unavailable", False))
 
     def test_all_success_receipts_are_the_only_verified_result(self):
@@ -96,15 +96,19 @@ class AndroidResultTests(unittest.TestCase):
         self.assertEqual(json.loads(output.read_text())["status"], "unavailable")
 
     def test_one_missing_lane_keeps_the_other_results_visible_as_incomplete(self):
+        self.write("build-checks")
         self.write("test-feature-0")
         self.write("test-core-module")
         self.write("test-feature-1-app", checks="failure", job="failure")
+        self.write("core-only-hub")
         published = self.verify()
         self.assertEqual(published["status"], "incomplete")
-        self.assertEqual(published["lanes"]["lint-build"]["status"], "unavailable")
+        self.assertEqual(published["lanes"]["lint"]["status"], "unavailable")
+        self.assertEqual(published["lanes"]["build-checks"]["status"], "verified")
         self.assertEqual(published["lanes"]["test-feature-0"]["status"], "verified")
         self.assertEqual(published["lanes"]["test-core-module"]["status"], "verified")
         self.assertEqual(published["lanes"]["test-feature-1-app"]["status"], "failed")
+        self.assertEqual(published["lanes"]["core-only-hub"]["status"], "verified")
 
     def test_completed_lane_failures_remain_failures(self):
         for lane in result.LANES:
@@ -122,34 +126,36 @@ class AndroidResultTests(unittest.TestCase):
         self.write("test-feature-1-app")
         path = self.root / "receipt-test-feature-1-app.json"
         receipt = json.loads(path.read_text())
-        receipt["lane"] = "lint-build"
+        receipt["lane"] = "lint"
         path.write_text(json.dumps(receipt))
         self.assertEqual(self.verify()["status"], "invalid")
 
     def test_malformed_and_disagreeing_receipts_fail_closed(self):
-        (self.root / "receipt-lint-build.json").write_text("not json")
+        (self.root / "receipt-lint.json").write_text("not json")
+        self.write("build-checks")
         self.write("test-feature-0")
         self.write("test-core-module")
         self.write("test-feature-1-app", outcome="success", verified=False)
+        self.write("core-only-hub")
         published = self.verify()
         self.assertEqual(published["status"], "invalid")
-        self.assertEqual(published["lanes"]["lint-build"]["status"], "invalid")
+        self.assertEqual(published["lanes"]["lint"]["status"], "invalid")
         self.assertEqual(published["lanes"]["test-feature-1-app"]["status"], "invalid")
 
     def test_duplicate_receipts_are_invalid(self):
-        self.write("lint-build")
+        self.write("lint")
         nested = self.root / "nested"
         nested.mkdir()
-        (self.root / "receipt-lint-build.json").replace(nested / "receipt-lint-build.json")
+        (self.root / "receipt-lint.json").replace(nested / "receipt-lint.json")
         for lane in result.LANES:
             self.write(lane)
-        self.assertEqual(self.verify()["lanes"]["lint-build"]["status"], "invalid")
+        self.assertEqual(self.verify()["lanes"]["lint"]["status"], "invalid")
 
     def test_a_failed_check_cannot_be_relabelled_as_unavailable(self):
-        self.write("lint-build", checks="failure", outcome="unavailable", verified=False)
+        self.write("lint", checks="failure", outcome="unavailable", verified=False)
         for lane in result.LANES[1:]:
             self.write(lane)
-        self.assertEqual(self.verify()["lanes"]["lint-build"]["status"], "invalid")
+        self.assertEqual(self.verify()["lanes"]["lint"]["status"], "invalid")
 
 
 if __name__ == "__main__":

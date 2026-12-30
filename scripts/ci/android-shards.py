@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Map literal Gradle project includes to four balanced CI lanes with disjoint, exhaustive unit tests."""
+"""Map literal Gradle project includes to six balanced CI lanes with disjoint, exhaustive unit tests."""
 import argparse
 from pathlib import Path
 import re
 import sys
 
 # Each lane is one Gradle invocation, so the upstream tasks its parts share run once per lane. The parts are
-# balanced by measured task time across four concurrent lanes: all-module lint and the debug APK, the heavier
-# feature shard (agents/chat/inbox/settings), core plus :module:* (#13433), and the lighter feature shard with
-# platform/app/spacepro.
+# balanced by measured task time across six concurrent lanes: all-module lint, debug APK plus module guard and
+# checker scripts, the heavier feature shard (agents/chat/inbox/settings), core plus :module:* (#13433), the
+# lighter feature shard with platform/app/spacepro, and the dedicated empty-module-list + real-hub lane.
 PARTS = {
-    "lint-build": ("lint-build",),
+    "lint": ("lint",),
+    "build-checks": ("build",),
     "test-feature-0": ("feature-0",),
     "test-core-module": ("core", "module"),
     "test-feature-1-app": ("feature-1", "platform-app"),
+    "core-only-hub": (),
 }
 LANES = ("full", *PARTS)
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z_0-9]*|\S')
@@ -106,10 +108,13 @@ def test_part(project):
 
 
 def part_tasks(projects, part):
-    if part == "lint-build":
-        # Unqualified lint covers every module; the debug APK proves the app still assembles; the module guard keeps
-        # core projects off :module:* (docs/android/android.md "Modules").
-        return ["lint", ":app:assembleDebug", GUARD]
+    if part == "lint":
+        # Unqualified lint covers every included module.
+        return ["lint"]
+    if part == "build":
+        # The debug APK proves the app still assembles; the module guard keeps core projects off :module:*
+        # (docs/android/android.md "Modules").
+        return [":app:assembleDebug", GUARD]
     if part.startswith("feature-"):
         # Split the complete sorted feature set, including future modules, once.
         features = [project for project in projects if test_part(project) == "feature"]

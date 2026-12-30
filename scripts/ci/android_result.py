@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 
-LANES = ("lint-build", "test-feature-0", "test-core-module", "test-feature-1-app")
+LANES = ("lint", "build-checks", "test-feature-0", "test-core-module", "test-feature-1-app", "core-only-hub")
 SCHEMA = 1
 
 

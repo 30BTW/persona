@@ -149,6 +149,31 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
         # Reading the StateFlow's value directly inside setContent trips StateFlowValueCalledInComposition.
         self.assertNotIn("state = store.state.value", CRON_TEST)
 
+    def test_run_gradle_passes_jvm_overrides_with_gradle_property_for_kotlin_daemon(self):
+        import os
+        from unittest import mock
+
+        seen = []
+
+        def fake_run(command, cwd, env, timeout):
+            seen.append(command)
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(android_hub.subprocess, "run", side_effect=fake_run):
+            with mock.patch.dict(os.environ, {
+                "ANDROID_CI_MAX_WORKERS": "8",
+                "ANDROID_CI_GRADLE_JVMARGS": "-Xmx12g -Xss2m -Dfile.encoding=UTF-8",
+                "ANDROID_CI_KOTLIN_JVMARGS": "-Xmx8g -Xss2m",
+            }, clear=False):
+                android_hub.run_gradle(Path("/tmp/android"), Path("/tmp/fixture.json"), Path("/tmp/home"), 60)
+
+        self.assertEqual(len(seen), 1)
+        cmd = seen[0]
+        self.assertIn("--max-workers=8", cmd)
+        self.assertIn("-Dorg.gradle.jvmargs=-Xmx12g -Xss2m -Dfile.encoding=UTF-8", cmd)
+        self.assertIn("-Pkotlin.daemon.jvmargs=-Xmx8g -Xss2m", cmd)
+        self.assertNotIn("-Dkotlin.daemon.jvmargs=-Xmx8g -Xss2m", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

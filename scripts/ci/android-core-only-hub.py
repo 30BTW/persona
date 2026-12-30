@@ -89,8 +89,13 @@ def start_hub(bindir, home, work, log):
 def run_gradle(android, fixture, home, timeout):
     """Run only the opt-in live test, against this phase's explicit sandbox and never the caller's hub."""
     workers = os.environ.get("ANDROID_CI_MAX_WORKERS", "2")
+    jvm_overrides = []
+    if os.environ.get("ANDROID_CI_GRADLE_JVMARGS"):
+        jvm_overrides.append(f"-Dorg.gradle.jvmargs={os.environ['ANDROID_CI_GRADLE_JVMARGS']}")
+    if os.environ.get("ANDROID_CI_KOTLIN_JVMARGS"):
+        jvm_overrides.append(f"-Pkotlin.daemon.jvmargs={os.environ['ANDROID_CI_KOTLIN_JVMARGS']}")
     command = [str(android / "gradlew"), "--no-daemon", "--no-watch-fs", "--console=plain", "--stacktrace",
-               f"--max-workers={workers}", "-PpersonaApplicationId=com.example.persona",
+               f"--max-workers={workers}", *jvm_overrides, "-PpersonaApplicationId=com.example.persona",
                "-PpersonaGoogleOAuthScheme=persona.oauth.unset", f"-PpersonaRepoRoot={ROOT}",
                "-PpersonaBuildCommit=unknown", ":app:testDebugUnitTest", "--tests",
                "persona.android.CoreOnlyHubLiveTest", "--rerun"]
