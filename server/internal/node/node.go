@@ -1560,7 +1560,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			p.Text, params = noted, codexask.WithParam(params, "text", noted)
 		}
 	}
-	clearPreviousID := wireids.SessionID(p.SessionID)
+	clearPreviousID, companionEcho := wireids.SessionID(p.SessionID), ""
 	if isCodexWaitID(p.SessionID) && (strings.HasPrefix(method, "session.") || strings.HasPrefix(method, "terminal.")) {
 		// A Codex opened with no first message (codex_waiting.go): the thread it became since the client looked, or
 		// what its row answers while it waits.
@@ -1696,7 +1696,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if route.Kind == proto.SessionRouteTerminal {
 			if resolved := n.terminalRouteAliasSession(p.SessionID, route); resolved != p.SessionID {
-				p.SessionID = resolved
+				companionEcho, p.SessionID = p.SessionID, resolved // alias keys the echo on the terminal-route send path
 			}
 		}
 		ctx = withSessionRoute(ctx, route)
@@ -2445,9 +2445,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}
 			var after echoAfter
 			if opts.ClientMsgID != "" {
-				after = n.echoBase(p.SessionID)
+				after = n.echoBase(cmp.Or(companionEcho, p.SessionID))
 			}
-			return n.sendWithEcho(p.SessionID, opts.ClientMsgID, p.Text, len(p.Images), after, p.MessageSource, nil, sendFn) // echo.go
+			return n.sendWithEcho(cmp.Or(companionEcho, p.SessionID), opts.ClientMsgID, p.Text, len(p.Images), after, p.MessageSource, nil, sendFn) // echo.go
 		})
 		telemetry.NodeSendOf(ctx).End(err) // message.node unless input_written ended it: a refusal, a send already had
 		if err != nil {
