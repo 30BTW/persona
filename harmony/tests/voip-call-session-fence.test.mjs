@@ -719,26 +719,113 @@ test('same-call metadata refresh does not cancel queued answer and mute reports'
   await bridge.cleanup();
 });
 
-test('a queued disconnect cannot end a newly registered generation with the same ID', async t => {
+async function blockRetirement(t, audio = false) {
   hooks.reset();
   const bridge = new NativeVoipCallBridge();
   await bridge.reportIncomingCall({}, 'A', 'First');
-  const gate = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  t.mock.method(hooks, 'reportCallAudioEventChange', async () => {
-    started.resolve();
-    await gate.promise;
+  const writing = Promise.withResolvers();
+  const releaseWrite = Promise.withResolvers();
+  const disconnecting = Promise.withResolvers();
+  const releaseDisconnect = Promise.withResolvers();
+  const registrations = [];
+  hooks.setReportIncoming(async attr => {
+    registrations.push(attr.userName);
+    return 0;
   });
-  const muted = bridge.reportAudioEvent('A', true);
-  await started.promise;
+  const blockWrite = () => {
+    writing.resolve();
+    return releaseWrite.promise;
+  };
+  if (audio) t.mock.method(hooks, 'reportCallAudioEventChange', blockWrite);
+  t.mock.method(hooks, 'reportCallStateChange', (callId, state) => {
+    if (state !== 5) return blockWrite();
+    voipStateChanges.push({ callId, state });
+    disconnecting.resolve();
+    return releaseDisconnect.promise;
+  });
+  const write = audio ? bridge.reportAudioEvent('A', true) : bridge.reportCallStateChange('A', 'active');
+  await writing.promise;
   const ended = bridge.reportCallStateChange('A', 'disconnected');
-  const next = await bridge.reportIncomingCall({}, 'A', 'Second');
-  assert.equal(next.systemCallUiShown, true);
-  gate.resolve();
-  await Promise.all([muted, ended]);
-  assert.deepEqual(voipStateChanges, []);
-  assert.equal(bridge.activeSessionCallId(), 'A');
-  assert.equal(bridge.isMuted(), false);
+  async function finish() {
+    await tick();
+    assert.deepEqual(registrations, [], 'registration overtook the old write');
+    releaseWrite.resolve();
+    await disconnecting.promise;
+    await tick();
+    assert.deepEqual(registrations, [], 'registration overtook the disconnect acknowledgement');
+    assert.equal(uiEventListener, null, 'old UI events must not reach the waiting owner');
+    releaseDisconnect.resolve();
+    await write;
+    assert.equal(await ended, true);
+    assert.deepEqual(voipStateChanges, [{ callId: 'A', state: 5 }]);
+  }
+  return { bridge, registrations, finish };
+}
+
+for (const id of ['A', 'B']) {
+  test(`incoming ${id} waits for the blocked write and disconnect of A`, async t => {
+    const { bridge, registrations, finish } = await blockRetirement(t, id === 'A');
+    const next = bridge.reportIncomingCall({}, id, 'Second');
+    await finish();
+    assert.equal((await next).systemCallUiShown, true);
+    assert.deepEqual(registrations, ['Second']);
+    assert.equal(bridge.activeSessionCallId(), id);
+    assert.equal(bridge.isMuted(), false);
+    await bridge.cleanup();
+    assert.deepEqual(voipStateChanges, [{ callId: 'A', state: 5 }, { callId: id, state: 5 }]);
+  });
+}
+
+test('repeated disconnects cancel a waiting ring without losing the first retirement', async t => {
+  const { bridge, registrations, finish } = await blockRetirement(t);
+  const pending = bridge.reportIncomingCall({}, 'B', 'Cancelled');
+  await tick();
+  await bridge.reportCallStateChange('B', 'disconnected');
+  assert.equal(await bridge.reportCallStateChange('B', 'disconnected'), false);
+  const next = bridge.reportIncomingCall({}, 'A', 'Last');
+  await finish();
+  assert.equal((await pending).superseded, true);
+  assert.equal((await next).systemCallUiShown, true);
+  assert.deepEqual(registrations, ['Last']);
   await bridge.cleanup();
-  assert.deepEqual(voipStateChanges, [{ callId: 'A', state: 5 }]);
+});
+
+test('only the latest same-ID waiter registers and activates an AVSession', async t => {
+  const { bridge, registrations, finish } = await blockRetirement(t);
+  const stale = bridge.reportIncomingCall({}, 'A', 'Stale');
+  await tick();
+  const latest = bridge.reportIncomingCall({}, 'A', 'Latest');
+  await finish();
+  assert.equal((await stale).superseded, true);
+  assert.equal((await latest).avSessionActive, true);
+  assert.deepEqual(registrations, ['Latest']);
+  assert.deepEqual(createdSessions.map(s => s.name), ['First', 'Latest']);
+  await bridge.cleanup();
+});
+
+test('a cancelled registration that succeeds late fences reuse until its disconnect settles', async t => {
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const gate = pauseRegistration();
+  const first = bridge.reportIncomingCall({}, 'A', 'Cancelled');
+  await gate.started;
+  await bridge.reportCallStateChange('A', 'disconnected');
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.mock.method(hooks, 'reportCallStateChange', (id, state) => {
+    started.resolve({ id, state });
+    return release.promise;
+  });
+  gate.resolve(0);
+  assert.deepEqual(await started.promise, { id: 'A', state: 5 });
+  const register = t.mock.fn(async () => 0);
+  hooks.setReportIncoming(register);
+  const next = bridge.reportIncomingCall({}, 'A', 'Next');
+  await tick();
+  assert.equal(register.mock.callCount(), 0);
+  release.resolve();
+  assert.equal((await first).superseded, true);
+  assert.equal((await next).systemCallUiShown, true);
+  assert.equal(register.mock.callCount(), 1);
+  await bridge.cleanup();
 });

@@ -45,7 +45,8 @@ export class NativeVoipCallBridge {
   private stateSeq: number = 0;
   private audioSeq: number = 0;
   private currentSpeaker: boolean | undefined = undefined;
-  // Each owner has independent write queues. Detaching it must not block a new call.
+  // System disconnects outlive their owner and its write queues.
+  private pendingRetirements: Set<Promise<boolean>> = new Set<Promise<boolean>>();
   private systemWrites: Promise<boolean> = Promise.resolve(false);
   private avWrites: Promise<void> = Promise.resolve();
   private activation: Promise<boolean> = Promise.resolve(false);
@@ -87,7 +88,6 @@ export class NativeVoipCallBridge {
   }
 
   private ensureUiEventListener(): boolean {
-    if (!this.hasVoipCallCapability()) return false;
     const epoch = this.callEpoch;
     const listener = (info: voipCall.VoipCallUiEventInfo): void => {
       if (epoch === this.callEpoch && this.uiEventHandler) this.handleUiEvent(info);
@@ -192,6 +192,7 @@ export class NativeVoipCallBridge {
     const hadOwner = !!this.currentCallId;
     const previous = this.retireCall();
     const epoch = this.callEpoch;
+    const sessionEpoch = this.sessionEpoch;
     const meta = ++this.metaSeq;
     const state = this.stateSeq;
     const audio = this.audioSeq;
@@ -200,11 +201,16 @@ export class NativeVoipCallBridge {
     if (hadOwner) await previous;
     if (epoch !== this.callEpoch) return cancelled;
 
-    if (this.ensureUiEventListener()) {
+    if (this.hasVoipCallCapability()) {
       try {
         const avatar = await this.ensureAvatarPixelMap();
-        if (epoch !== this.callEpoch) return cancelled;
-        if (avatar) {
+        while (this.pendingRetirements.size > 0 && epoch === this.callEpoch) {
+          await Promise.all(Array.from(this.pendingRetirements));
+        }
+        if (epoch !== this.callEpoch || sessionEpoch !== this.sessionEpoch || this.currentCallId !== cleanId) {
+          return cancelled;
+        }
+        if (avatar && this.ensureUiEventListener()) {
           const attr: voipCall.VoipCallAttribute = {
             callId: cleanId,
             voipCallType: voipCall.VoipCallType.VOIP_CALL_VOICE,
@@ -219,7 +225,7 @@ export class NativeVoipCallBridge {
           const reason = await voipCall.reportIncomingCall(attr);
           if (epoch !== this.callEpoch) {
             if (reason === voipCall.ErrorReason.ERROR_NONE && this.currentCallId !== cleanId) {
-              await this.disconnectVoip(cleanId);
+              await this.trackRetirement(this.disconnectVoip(cleanId));
             }
             return cancelled;
           }
@@ -458,6 +464,15 @@ export class NativeVoipCallBridge {
     return this.avWrites;
   }
 
+  private async trackRetirement(pending: Promise<boolean>): Promise<boolean> {
+    this.pendingRetirements.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.pendingRetirements.delete(pending);
+    }
+  }
+
   private async disconnectVoip(id: string): Promise<boolean> {
     // CallServiceKit accepts only an ID. Never disconnect its newly registered owner.
     if (this.activeVoipCallId === id) return false;
@@ -489,7 +504,9 @@ export class NativeVoipCallBridge {
     this.avWrites = Promise.resolve();
     this.activation = Promise.resolve(false);
     this.detachUiEventListener();
-    const disconnected = id ? system.then(() => this.disconnectVoip(id)) : Promise.resolve(false);
+    const disconnected = id
+      ? this.trackRetirement(system.then(() => this.disconnectVoip(id)))
+      : Promise.resolve(false);
     if (session) {
       await activation;
       await av;
