@@ -11,6 +11,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -89,16 +90,69 @@ func NewCaptureHooks(
 	}
 }
 
+// OutboundChannelTurnProber upgrades an external_origin_session denial for an owner-opened channel
+// conversation only when the card is an eligible outward user-send and the current turn is
+// server-verified as typed directly by the authenticated owner in the Persona web/app.
+type OutboundChannelTurnProber func(ctx context.Context, machine, session string) TrustDecision
+
+func canUpgradeOwnerChannelReason(reason string) bool {
+	return reason == "external_origin_session" || reason == "untrusted_caller_role"
+}
+
+// ResolveOutboundCaller upgrades an external_origin_session or untrusted_caller_role denial for an
+// owner-opened channel conversation only when eligible is true and the current turn is server-verified
+// as typed directly by the authenticated owner in the Persona web/app (via fetchTurn + matchHumanSend +
+// IsHumanTurn). Other denial reasons (policy_not_autonomous, guest_session, external_watch_wake_turn,
+// external_data_turn, trust_verification_unavailable, unauthenticated_caller, web_bundle_review_session)
+// and any RPC failure, partial/fallback/capped transcript, missing/void/replyOnly send, or non-human item
+// fail closed and return the original caller decision unchanged.
+func ResolveOutboundCaller(
+	ctx context.Context,
+	machine, session string,
+	eligible bool,
+	evalCaller func(ownerChannel bool) TrustDecision,
+	ownerChannelEligible func() bool,
+	fetchTurn func(ctx context.Context) (proto.TurnOriginPage, error),
+	matchHumanSend func(id, words string, picture bool, line string) bool,
+) TrustDecision {
+	caller := evalCaller(false)
+	if !eligible || caller.Allowed() || !canUpgradeOwnerChannelReason(caller.Reason()) || machine == "" || session == "" {
+		return caller
+	}
+	if ownerChannelEligible == nil || !ownerChannelEligible() || fetchTurn == nil || matchHumanSend == nil {
+		return caller
+	}
+	tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	page, err := fetchTurn(tctx)
+	if err != nil {
+		return caller
+	}
+	items, ok := TurnOriginPageHumanItems(page, sharedelegation.HandoffTurnMost)
+	if !ok || !sharedelegation.IsHumanTurn(items, matchHumanSend) {
+		return caller
+	}
+	return evalCaller(true)
+}
+
+func upgradeOutboundCaller(ctx context.Context, caller TrustDecision, machine, session string, eligible bool, probe []OutboundChannelTurnProber) TrustDecision {
+	if !eligible || caller.Allowed() || !canUpgradeOwnerChannelReason(caller.Reason()) || len(probe) == 0 || probe[0] == nil {
+		return caller
+	}
+	return probe[0](ctx, machine, session)
+}
+
 // ExecuteHubCard evaluates and executes an askHub/AskSetting autonomous cardless permission,
 // recording a structured (redacted where required) audit entry when allowed. The card of an outward write among
 // extensions' offered tools (exttools.OwnerOnlyWrite; its prepared operation is approval.Operation.OwnerOnly) waits
 // for the owner by default, and may execute autonomously only when the owner explicitly turned off
 // settings.OutboundUserConfirmKey while assistant.approval_inline_preview is enabled and every hard boundary passes.
-func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacySpace func() bool, extensions any) (proto.Resolution, bool) {
+func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacySpace func() bool, extensions any, probe ...OutboundChannelTurnProber) (proto.Resolution, bool) {
 	if exttools.OwnerOnlyWrite(extensions, ix.ToolName) {
 		if settings.OutboundUserConfirm(ctx, st) || !settings.ApprovalInlinePreviewEnabled(ctx, st) {
 			return proto.Resolution{}, false
 		}
+		caller = upgradeOutboundCaller(ctx, caller, ix.MachineID, ix.SessionID, ix.Kind == proto.IxPermission && ix.OutwardWrite, probe)
 		caller = caller.WithUserSends(true)
 	}
 	// LCU can control a device even when its localized tool name looks like
@@ -125,9 +179,13 @@ func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller
 
 // ExecuteAgentCard evaluates and executes a nodeInteraction autonomous permission/plan card,
 // recording a structured (redacted where required) audit entry when allowed.
-func ExecuteAgentCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacyConfirmOutbound func() bool) (proto.Resolution, bool) {
+func ExecuteAgentCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacyConfirmOutbound func() bool, probe ...OutboundChannelTurnProber) (proto.Resolution, bool) {
 	if st != nil && isPreviewedUserMessageSend(ix) { // no other card depends on the setting
-		caller = caller.WithUserSends(!settings.OutboundUserConfirm(ctx, st))
+		userSends := !settings.OutboundUserConfirm(ctx, st)
+		if userSends {
+			caller = upgradeOutboundCaller(ctx, caller, ix.MachineID, ix.SessionID, ix.Kind == proto.IxPermission, probe)
+		}
+		caller = caller.WithUserSends(userSends)
 	}
 	gate := EvaluateAgentCard(caller, ix, hasAuthLink, privacyConfirmOutbound)
 	if !gate.Allowed() {
@@ -270,11 +328,16 @@ func TryPreparedCard(
 	privacySpaceOutbound func() bool,
 	routineCommandRisk func(string) string,
 	hooks CaptureHooks,
+	probe ...OutboundChannelTurnProber,
 ) (approvalops.Outcome, bool, error) {
+	confirm, preview := settings.OutboundUserConfirm(ctx, st), settings.ApprovalInlinePreviewEnabled(ctx, st)
+	if PreparedCardAllowsOwnerChannelAppTurn(*ix, op, confirm, preview) {
+		caller = upgradeOutboundCaller(ctx, caller, ix.MachineID, ix.SessionID, true, probe)
+	}
 	switch {
-	case strings.EqualFold(ix.ToolName, "message_send") && !op.OwnerOnly && !settings.OutboundUserConfirm(ctx, st):
+	case strings.EqualFold(ix.ToolName, "message_send") && !op.OwnerOnly && !confirm:
 		caller = caller.WithUserSends(true)
-	case op.OutwardUserConfirmable && ix.OutwardWrite && !settings.OutboundUserConfirm(ctx, st) && settings.ApprovalInlinePreviewEnabled(ctx, st):
+	case op.OutwardUserConfirmable && ix.OutwardWrite && !confirm && preview:
 		caller = caller.WithUserSends(true)
 	}
 	gate := EvaluatePreparedCard(caller, *ix, privacySpaceOutbound, routineCommandRisk, op)

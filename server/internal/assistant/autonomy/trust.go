@@ -3,8 +3,10 @@ package autonomy
 import (
 	"strings"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // CallerContext carries server-attested identity and provenance signals for a calling session.
@@ -150,12 +152,66 @@ func (d TrustDecision) SessionID() string { return d.sessionID }
 
 // OwnerChannelTaskPlanEligible reports whether an origin record noted at start represents an owner-opened
 // Lark /agent or personal channel conversation (never a backfill, visitor, or privacy-space conversation).
-// It is used only on the task_plan autonomous path; outwardReader and other tools stay unchanged.
+// It is used on the task_plan autonomous path and, only when paired with a server-verified owner app turn
+// and an outward user-send card predicate, on owner outward user-send cards; outwardReader and other tools
+// stay unchanged.
 func OwnerChannelTaskPlanEligible(originBy, origin string, visitor bool, dm, visitorTree string, sameMachine, spaceBlocked bool) bool {
 	if originBy != "start" || visitor || dm != "" || visitorTree != "" || !sameMachine || spaceBlocked {
 		return false
 	}
 	return origin == "lark_agent" || origin == "channel"
+}
+
+// PreparedCardAllowsOwnerChannelAppTurn reports whether a prepared card is strictly an owner outward
+// user-send operation governed by assistant.outbound_user_confirm=false (and assistant.approval_inline_preview=true
+// for human_external extension outward writes). Non-outbound tools (persona_settings, repository_add,
+// schedule_followup, watch_source, etc.) always return false.
+func PreparedCardAllowsOwnerChannelAppTurn(ix proto.Interaction, op approvalops.Operation, outboundUserConfirm, approvalInlinePreview bool) bool {
+	if outboundUserConfirm || ix.Kind != proto.IxPermission {
+		return false
+	}
+	if op.OutwardUserConfirmable && ix.OutwardWrite {
+		return approvalInlinePreview
+	}
+	return strings.EqualFold(ix.ToolName, "message_send") && !op.OwnerOnly && approvalInlinePreview
+}
+
+// HubCardAllowsOwnerChannelAppTurn reports whether a legacy hub card is strictly an offered outward
+// extension write (audience: human_external) governed by assistant.outbound_user_confirm=false and
+// assistant.approval_inline_preview=true.
+func HubCardAllowsOwnerChannelAppTurn(ix proto.Interaction, ownerOnlyExtWrite, outboundUserConfirm, approvalInlinePreview bool) bool {
+	return ownerOnlyExtWrite && ix.Kind == proto.IxPermission && ix.OutwardWrite && !outboundUserConfirm && approvalInlinePreview
+}
+
+// AgentCardAllowsOwnerChannelAppTurn reports whether an Agent card is strictly a previewed gated-command
+// user message send governed by assistant.outbound_user_confirm=false.
+func AgentCardAllowsOwnerChannelAppTurn(ix proto.Interaction, outboundUserConfirm bool) bool {
+	return !outboundUserConfirm && ix.Kind == proto.IxPermission && isPreviewedUserMessageSend(ix)
+}
+
+// TurnOriginPageHumanItems selects the authoritative turn items to pass to sharedelegation.IsHumanTurn
+// from a latest turns=1 session.items response. It fails closed (returns nil, false) on partial/fallback
+// pages, incomplete or inconsistent TurnOrigin summaries, empty item lists, or capped pages without a
+// complete TurnOrigin.
+func TurnOriginPageHumanItems(page proto.TurnOriginPage, maxItems int) ([]proto.Item, bool) {
+	if page.Partial || page.Fallback || len(page.Items) == 0 {
+		return nil, false
+	}
+	if page.TurnOrigin != nil {
+		if !page.TurnOrigin.Complete || page.TurnOrigin.Opening == nil || len(page.TurnOrigin.UserItems) == 0 {
+			return nil, false
+		}
+		opening, first := page.TurnOrigin.Opening, page.TurnOrigin.UserItems[0]
+		if opening.ID != first.ID || opening.ClientMsgID != first.ClientMsgID ||
+			opening.Kind != first.Kind || opening.Text != first.Text {
+			return nil, false
+		}
+		return page.TurnOrigin.UserItems, true
+	}
+	if maxItems > 0 && len(page.Items) >= maxItems {
+		return nil, false
+	}
+	return page.Items, true
 }
 
 // EvaluateCaller decides whether a caller belongs to a trusted internal session chain while

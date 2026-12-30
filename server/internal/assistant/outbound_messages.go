@@ -669,7 +669,13 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	allowUserAuto := func(allowed bool) bool {
 		return !settings.OutboundUserConfirm(ctx, s.store()) && allowed && quietOn(s.settings(ctx).ApprovalInlinePreview) && !prepared.HasAllMention()
 	}
-	usedUserFallback := allowUserAuto(s.autonomousCaller(ctx, machine, session).Allowed())
+	msgCaller := func() autonomy.TrustDecision {
+		if allowUserAuto(true) {
+			return s.ownerChannelAppOutboundCaller(ctx, machine, session)
+		}
+		return s.autonomousCaller(ctx, machine, session)
+	}
+	usedUserFallback := allowUserAuto(msgCaller().Allowed())
 	defaultSender := outboundvoice.ChooseMessageSendDefaultSenderWithUserFallback(prepOptions, in.Channel, in.Target, in.ReplyTo, in.SourceAccount, identity, usedUserFallback)
 	protoOpts := outboundvoice.ToProtoSenderOptions(prepOptions, outboundtext.SanitizeDisplay)
 	var autoFixes []proto.VoiceAutoFixCode
@@ -688,7 +694,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		replyPreview = s.lookupInboxReplyPreview(in.Channel, in.Target, in.ReplyTo, visCfg)
 	}
 	// A failed standing probe must not become autonomous delivery through another option.
-	callerNowAllowed := s.autonomousCaller(ctx, machine, session).Allowed()
+	callerNowAllowed := msgCaller().Allowed()
 	defaultSender, autoSendEligible := outboundvoice.ResolveMessageSendAutoSend(prepOptions, protoOpts, in.Channel, in.Target, in.ReplyTo, in.SourceAccount, identity, defaultSender, grant != nil, usedUserFallback, allowUserAuto(callerNowAllowed), callerNowAllowed, autonomy.MessageSendSenderAllowsAutonomousWithUser)
 	if !needsPrivacyReview && autoSendEligible && privacyScreenedText != prepared.WireText {
 		needsPrivacyReview, privacyScreenedText = s.outboundPrivacyNeedsOwner(ctx, outboundcomposeadapt.JoinPrivacyText(prepared.WireText, msgIntent)), prepared.WireText

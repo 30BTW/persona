@@ -23,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -241,6 +240,22 @@ func (s *Service) trustedSupervisedTaskChain(ctx context.Context, eff Settings, 
 func (s *Service) isPrivacySpaceOutbound(ctx context.Context, ix proto.Interaction) bool {
 	return s.ixPolicy(ctx, ix).ConfirmsOutbound() || s.sessionSpacePolicyBlocked(ctx, ix.MachineID, ix.SessionID)
 }
+func (s *Service) ownerChannelAppOutboundCaller(ctx context.Context, machine, session string) autonomy.TrustDecision {
+	return autonomy.ResolveOutboundCaller(ctx, machine, session, true,
+		func(ch bool) autonomy.TrustDecision { return s.autonomousCaller(ctx, machine, session, ch) },
+		func() bool {
+			canon := s.canonical(machine)
+			o, ok := s.origins().Of(ctx, session)
+			return ok && o.Noted() && autonomy.OwnerChannelTaskPlanEligible(o.NotedBy(), o.Kind(), o.Visitor(), o.VisitorTree(), s.visitor(ctx, canon, session), o.OnMachine(canon, s.sameMachine), s.sessionSpacePolicyBlocked(ctx, canon, session))
+		},
+		func(tctx context.Context) (proto.TurnOriginPage, error) {
+			var page proto.TurnOriginPage
+			return page, s.call(tctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &page)
+		},
+		func(id, words string, picture bool, line string) bool {
+			return s.humanSent.has(session, id, words, picture, line)
+		})
+}
 
 func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Interaction, operation *approvalops.Operation) (approvalops.Outcome, bool, error) {
 	if operation.ScopedSwitch != nil && !s.autonomousOrchestration(ctx) {
@@ -259,17 +274,16 @@ func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Inter
 		})
 	}
 	return autonomy.TryPreparedCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, *operation,
-		func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := parkwatch.ClassifyCommand(cmd); return r }, s.autonomyCaptureHooks())
+		func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := parkwatch.ClassifyCommand(cmd); return r }, s.autonomyCaptureHooks(), s.ownerChannelAppOutboundCaller)
 }
-
 func (s *Service) tryAutonomousHubCard(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
-	return autonomy.ExecuteHubCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return s.isPrivacySpaceOutbound(ctx, ix) }, s.ext)
+	return autonomy.ExecuteHubCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return s.isPrivacySpaceOutbound(ctx, ix) }, s.ext, s.ownerChannelAppOutboundCaller)
 }
 func (s *Service) tryAutonomousAgentCard(ctx context.Context, ix proto.Interaction, confirmsOutbound bool) (proto.Resolution, bool) {
 	if ix.Kind == proto.IxPlan {
 		ix.PlanThen = s.planApprovalMode(ix)
 	}
-	return autonomy.ExecuteAgentCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return confirmsOutbound || s.isPrivacySpaceOutbound(ctx, ix) })
+	return autonomy.ExecuteAgentCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return confirmsOutbound || s.isPrivacySpaceOutbound(ctx, ix) }, s.ownerChannelAppOutboundCaller)
 }
 func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session, name string, args json.RawMessage) (*autonomy.AuditInput, bool) {
 	if !autonomy.IsPhoneWriteTool(name) || s.isRoom(session) {
@@ -502,7 +516,6 @@ func (s *Service) backlogHintTime() time.Time {
 	}
 	return time.Now()
 }
-
 func (s *Service) clearBacklogHintForTask(self, todoID string) {
 	if strings.TrimSpace(self) == "" || strings.TrimSpace(todoID) == "" {
 		return
@@ -511,7 +524,6 @@ func (s *Service) clearBacklogHintForTask(self, todoID string) {
 	delete(s.backlogHints.byTask, self+"|"+todoID)
 	s.backlogHints.mu.Unlock()
 }
-
 func (s *Service) allowWaitBacklogHint(self, todoID, verdict, digest string, active int) bool {
 	now, taskKey := s.backlogHintTime(), self+"|"+todoID
 	s.backlogHints.mu.Lock()
@@ -523,7 +535,6 @@ func (s *Service) allowWaitBacklogHint(self, todoID, verdict, digest string, act
 			return backlogHintStamp{verdict: verdict, digest: digest, active: active, at: now}
 		})
 }
-
 func (s *Service) runtimeLeadEligible(ctx context.Context, id string) bool {
 	seat, _ := s.activeSupervisor(ctx, id)
 	return seat.IsSpace() || seat.IsDirection() && s.validateSupervisorLead(ctx, id) == nil
@@ -656,34 +667,9 @@ func (s *Service) scheduledWorkQueueBlock(ctx context.Context, sessionID string)
 	}
 	now := time.Now()
 	prefix := []string{fmt.Sprintf("PRs merged in the past hour: %d", s.mergedPRsSince(now.Add(-time.Hour), now))}
-	prefix = append(prefix, s.launcherGroupUsageLines(ctx, now)...)
+	prefix = append(prefix, autonomy.FetchLauncherGroupUsageFromStore(ctx, now, s.store(), s.admissionSettings(ctx).LauncherGroups)...)
 	prefix = append(prefix, s.patrolWorkQueueLines(ctx, now)...)
 	return autonomy.FormatScheduledWorkQueueWithPrefix(prefix, active, queued, resLines, scheduledWorkQueueMaxRunes)
-}
-
-func (s *Service) launcherGroupUsageLines(ctx context.Context, now time.Time) []string {
-	store, ok := s.store().(interface {
-		UsageDirSpans(context.Context, []time.Time, bool, []string) ([]db.UsageDirSpan, error)
-	})
-	if !ok {
-		return nil
-	}
-	admGroups := s.admissionSettings(ctx).LauncherGroups
-	groups := make([]autonomy.LauncherUsageGroup, len(admGroups))
-	for i, g := range admGroups {
-		groups[i] = autonomy.NewLauncherUsageGroup(g.Name, g.Launchers)
-	}
-	return autonomy.FetchLauncherGroupUsage(ctx, now, groups, func(rctx context.Context, bounds []time.Time, detail bool, dirs []string) ([]autonomy.LauncherUsageRow, error) {
-		spans, err := store.UsageDirSpans(rctx, bounds, detail, dirs)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]autonomy.LauncherUsageRow, len(spans))
-		for i, sp := range spans {
-			out[i] = autonomy.NewLauncherUsageRow(sp.Launcher, sp.Model, sp.Input, sp.CacheWrite, sp.CacheRead, sp.Output)
-		}
-		return out, nil
-	})
 }
 
 func (s *Service) patrolWorkQueueLines(ctx context.Context, now time.Time) []string {

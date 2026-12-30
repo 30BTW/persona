@@ -44,6 +44,7 @@ type autonomyTestHub struct {
 	inboxPrepare   func(assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error)
 	inboxSend      func(assistantwire.InboxOutboundSendParams) (assistantwire.InboxOutboundSendResult, error)
 	inboxChatTitle func(assistantwire.InboxChatTitleParams) (assistantwire.InboxChatTitleResult, error)
+	sessionItems   func(device, session string) (proto.TurnOriginPage, error)
 	sentOutbounds  []assistantwire.InboxOutboundSendParams
 	sentCh         chan assistantwire.InboxOutboundSendParams
 
@@ -95,6 +96,19 @@ func (h *autonomyTestHub) DeviceCall(_ context.Context, call assistant.DeviceCal
 			}
 		}
 		return json.RawMessage(`{"ok":false}`), nil
+	case assistant.DeviceSessionItems:
+		var args struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(call.Params, &args)
+		if h.sessionItems != nil {
+			page, err := h.sessionItems(call.Device, args.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(page)
+		}
+		return json.RawMessage(`{"items":[]}`), nil
 	default:
 		return json.RawMessage(`{}`), nil
 	}

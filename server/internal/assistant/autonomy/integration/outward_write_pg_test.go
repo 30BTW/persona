@@ -120,6 +120,10 @@ func (e *outwardExt) CallTool(ctx context.Context, machine, session, name string
 	return e.externalDataExt.CallTool(ctx, machine, session, name, args, assistant)
 }
 
+func (e *outwardExt) AssistantSummary(context.Context, string, string) (string, bool) {
+	return "", false
+}
+
 func (e *outwardExt) OutwardWrite(name string, args json.RawMessage) (bool, string) {
 	if e.off.Load() {
 		return false, ""
