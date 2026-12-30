@@ -261,17 +261,25 @@ func TestStoppedManagerRefusesSendResultAndKeepsTheSuccessorsTurns(t *testing.T)
 	aWork := rr5Codex(peerA, "box", "PeerA", proto.StatusWorking, proto.StateWorking, now, 11)
 	hub.setSessions("box", pWork, aWork)
 	rr5NodeSessions(s1, "box", pWork, aWork)
-	s1.UserSpoke(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentA})
-	s1.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentA})
+	s1.UserSpoke(ctx, assistant.SessionRef{MachineID: "box", SessionID: peerA})
+	s1.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: peerA})
 	endRound(s1, hub, parentA, peerA, "r3sr-a", now)
 
-	var resultID string
+	var resultID, reportState string
+	var canSend bool
+	var report map[string]any
 	if !pollUntil(5*time.Second, func() bool {
-		report, _ := rr5RawTodo(t, s1, todoA)["result_report"].(map[string]any)
+		report, _ = rr5RawTodo(t, s1, todoA)["result_report"].(map[string]any)
 		resultID, _ = report["id"].(string)
-		return hub.judgeCalls.Load() >= 1 && resultID != ""
+		reportState, _ = report["state"].(string)
+		canSend, _ = report["can_send"].(bool)
+		cur := readStaleTodo(t, s1, todoA)
+		return hub.judgeCalls.Load() == 1 && resultID != "" &&
+			reportState == "waiting" && canSend &&
+			cur.Supervision != nil && cur.Supervision.State != "pending_review"
 	}) {
-		t.Fatal("no deferred result created on todoA")
+		t.Fatalf("no deferred result created on todoA: judged=%d report=%+v supervision=%+v",
+			hub.judgeCalls.Load(), report, readStaleTodo(t, s1, todoA).Supervision)
 	}
 
 	stopMgr1()
@@ -317,9 +325,14 @@ func TestStoppedManagerRefusesSendResultAndKeepsTheSuccessorsTurns(t *testing.T)
 		t.Fatalf("PUT peerB = %d: %s", c, b)
 	}
 	roundEnds(t, s2, hub, todoB, parentB, peerB, "r3sr-b", false)
+	successorKey := ""
 	if !pollUntil(5*time.Second, func() bool {
 		doc, ok := readTaskTurnsDoc(t, database)
-		return ok && doc.Turns[todoB].Key != ""
+		if ok && doc.Turns[todoB].Key != "" {
+			successorKey = doc.Turns[todoB].Key
+			return true
+		}
+		return false
 	}) {
 		t.Fatal("the successor never kept todoB's turn in assistant.task_turns")
 	}
@@ -336,8 +349,9 @@ func TestStoppedManagerRefusesSendResultAndKeepsTheSuccessorsTurns(t *testing.T)
 	if !ok {
 		t.Fatal("no assistant.task_turns after send-result")
 	}
-	if afterDoc.Turns[todoB].Key == "" {
-		t.Fatalf("the stopped first manager took send-result (HTTP %d: %s) and wrote over the successor's turn of %s in assistant.task_turns", srCode, string(srBody), todoB)
+	if afterDoc.Turns[todoB].Key != successorKey {
+		t.Fatalf("the stopped first manager took send-result (HTTP %d: %s) and changed the successor's turn key %q to %q in assistant.task_turns",
+			srCode, string(srBody), successorKey, afterDoc.Turns[todoB].Key)
 	}
 	if srCode != http.StatusServiceUnavailable {
 		t.Errorf("the stopped first manager answered send-result with HTTP %d, want 503", srCode)

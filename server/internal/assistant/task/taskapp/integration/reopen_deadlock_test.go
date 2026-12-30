@@ -1884,17 +1884,31 @@ func TestMultiAgentUnlistedReconcileAcceptsAndJudges(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _, database, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"done","reason":"Done"}`)
 			ctx := t.Context()
-
 			t0 := time.Now().UTC().Add(-24 * time.Hour)
 			checkAt := t0.Add(25 * time.Minute)
 			followedAt := t0.Add(time.Second)
+			// The task is created ten minutes before the backdated resume, so every post-check end below is
+			// current work for this round rather than an end before the task existed.
+			database, todoID, sid := setupBackdatedResumedTask(t, t0.Add(-10*time.Minute))
 
-			for idx, ex := range tc.extras {
-				if _, err := database.LinkTodoAgent(ctx, todoID, "box", ex.sid, "Helper agent", "/code/app", "claude", "", t0.Add(time.Duration(15+idx)*time.Minute)); err != nil {
+			// Link order puts the original executor newest, then the second and third agents, so a newer listed
+			// helper cannot preempt the absent executor the reconciliation must check first.
+			linkedAt := map[string]time.Time{
+				"third01":  t0.Add(-3 * time.Minute),
+				"second01": t0.Add(-2 * time.Minute),
+			}
+			for _, ex := range tc.extras {
+				at, ok := linkedAt[ex.sid]
+				if !ok {
+					at = t0.Add(-2 * time.Minute)
+				}
+				if _, err := database.LinkTodoAgent(ctx, todoID, "box", ex.sid, "Helper agent", "/code/app", "claude", "", at); err != nil {
 					t.Fatalf("link extra agent %s: %v", ex.sid, err)
 				}
+			}
+			if _, err := database.LinkTodoAgent(ctx, todoID, "box", sid, "Worker", "/code/app", "claude", "", t0.Add(-time.Minute)); err != nil {
+				t.Fatalf("relink primary worker %s: %v", sid, err)
 			}
 			rows, err := database.ListTodoSupervision(ctx)
 			if err != nil {
@@ -1920,7 +1934,6 @@ func TestMultiAgentUnlistedReconcileAcceptsAndJudges(t *testing.T) {
 				t.Fatalf("seed todo_stages: %v", err)
 			}
 
-			s.Close()
 			failFor := map[string]bool{}
 			if tc.workerUnavail {
 				failFor[sid] = true
@@ -1990,8 +2003,8 @@ func TestMultiAgentUnlistedReconcileAcceptsAndJudges(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected accept, got err=%v res=%q judged=%d", err, res, judged)
 			}
-			if tc.wantJudged && judged == 0 {
-				t.Fatalf("accepted post-check round without judging it")
+			if tc.wantJudged && judged != 1 {
+				t.Fatalf("expected exactly 1 judge call for new post-check work, got %d", judged)
 			}
 			if !tc.wantJudged && judged != 0 {
 				t.Fatalf("expected 0 judge calls when nothing new, got %d", judged)

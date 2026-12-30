@@ -369,16 +369,24 @@ func TestOverlappingManagersWriteNoStaleLedger(t *testing.T) {
 		aWork := rr5Codex(peerA, "box", "PeerA", proto.StatusWorking, proto.StateWorking, now, 11)
 		hub.setSessions("box", pWork, aWork)
 		rr5NodeSessions(s1, "box", pWork, aWork)
-		s1.UserSpoke(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentA})
-		s1.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentA})
+		s1.UserSpoke(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: peerA})
+		s1.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: peerA})
 		endRound(s1, hub, parentA, peerA, "r5ov-a", now)
-		var resultID string
+		var resultID, reportState string
+		var canSend bool
+		var report map[string]any
 		if !pollUntil(5*time.Second, func() bool {
-			report, _ := rr5RawTodo(t, s1, todoA)["result_report"].(map[string]any)
+			report, _ = rr5RawTodo(t, s1, todoA)["result_report"].(map[string]any)
 			resultID, _ = report["id"].(string)
-			return hub.judgeCalls.Load() >= 1 && resultID != ""
+			reportState, _ = report["state"].(string)
+			canSend, _ = report["can_send"].(bool)
+			cur := readStaleTodo(t, s1, todoA)
+			return hub.judgeCalls.Load() == 1 && resultID != "" &&
+				reportState == "waiting" && canSend &&
+				cur.Supervision != nil && cur.Supervision.State != "pending_review"
 		}) {
-			t.Fatal("no result of task A held")
+			t.Fatalf("no result of task A held: judged=%d report=%+v supervision=%+v",
+				hub.judgeCalls.Load(), report, readStaleTodo(t, s1, todoA).Supervision)
 		}
 
 		// The next manager takes over while the first one still runs, and keeps a turn of task B.
@@ -426,9 +434,14 @@ func TestOverlappingManagersWriteNoStaleLedger(t *testing.T) {
 			t.Fatalf("PUT peer B = %d: %s", c, b)
 		}
 		roundEnds(t, s2, hub, todoB, parentB, peerB, "r5ov-b", false)
+		successorKey := ""
 		if !pollUntil(5*time.Second, func() bool {
 			doc, ok := readTaskTurnsDoc(t, db2)
-			return ok && doc.Turns[todoB].Key != ""
+			if ok && doc.Turns[todoB].Key != "" {
+				successorKey = doc.Turns[todoB].Key
+				return true
+			}
+			return false
 		}) {
 			t.Fatal("the next manager never kept task B's turn")
 		}
@@ -446,8 +459,9 @@ func TestOverlappingManagersWriteNoStaleLedger(t *testing.T) {
 		if !ok {
 			t.Fatal("no turn ledger")
 		}
-		if doc.Turns[todoB].Key == "" {
-			t.Fatalf("the first manager (send-result HTTP %d: %s) wrote its stale turn ledger over the next manager's turn of task B", srCode, srBody)
+		if doc.Turns[todoB].Key != successorKey {
+			t.Fatalf("the first manager (send-result HTTP %d: %s) changed the next manager's turn key of task B from %q to %q",
+				srCode, srBody, successorKey, doc.Turns[todoB].Key)
 		}
 		if withLease && (srCode == http.StatusAccepted || srCode == http.StatusOK) {
 			t.Errorf("with a writer lease, the first manager's release went through: HTTP %d: %s", srCode, srBody)

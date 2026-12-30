@@ -668,17 +668,48 @@ func TestDeferredReviewClosesAfterARelinkWhileItWaits(t *testing.T) {
 	rr5NodeSessions(s, "box", pWork, aWork)
 	s.UserSpoke(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID}) // the owner spoke: the review waits
 	s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
-	parent, _ := endRound(s, hub, parentID, peerID, "waits", now)
-	var resultID string
+	// Expand endRound here on purpose: both sessions stay alive and idle (not exited history), so the parent's
+	// association that the relink rewrites is still active, and the owner's input keeps the result staged.
+	t1, t2 := now.Add(time.Second), now.Add(2*time.Second)
+	hub.setItems(parentID, closedCodexItems(t1, "waits-p1", "Parent waits done.")...)
+	hub.setItems(peerID, closedCodexItems(t2, "waits-a1", "Peer waits done.")...)
+	parent := rr5Codex(parentID, "box", "Codex parent", proto.StatusIdle, proto.StateIdle, t1, 21)
+	peer := rr5Codex(peerID, "box", "Peer", proto.StatusIdle, proto.StateIdle, t2, 21)
+	hub.setSessions("box", peer, parent)
+	rr5NodeSessions(s, "box", peer, parent)
+	var resultID, reportState string
+	var canSend bool
+	var report map[string]any
 	if !runLoopFor(t, s, 5*time.Second, func() bool {
-		report, _ := rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
+		report, _ = rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
 		resultID, _ = report["id"].(string)
-		return hub.judgeCalls.Load() >= 1 && resultID != ""
+		reportState, _ = report["state"].(string)
+		canSend, _ = report["can_send"].(bool)
+		cur := readStaleTodo(t, s, todoID)
+		return hub.judgeCalls.Load() == 1 && resultID != "" &&
+			reportState == "waiting" && canSend &&
+			cur.Supervision != nil && cur.Supervision.State != "pending_review"
 	}) {
-		t.Fatal("no deferred result to send")
+		t.Fatalf("the parent's input was not staged once: judged=%d report=%+v supervision=%+v",
+			hub.judgeCalls.Load(), report, readStaleTodo(t, s, todoID).Supervision)
+	}
+	beforeRelink := readStaleTodo(t, s, todoID)
+	var parentLinkedBeforeRelink bool
+	for _, agent := range beforeRelink.Agents {
+		if agent.SessionID == parentID && agent.ReleasedAt == nil {
+			parentLinkedBeforeRelink = true
+		}
+	}
+	if !parentLinkedBeforeRelink {
+		t.Fatalf("the parent was released before the relink rewrite: %+v", beforeRelink.Agents)
 	}
 	if code, body := resumeHTTPJSON(t, s, http.MethodPut, "/api/v1/todos/"+todoID+"/agents/box/"+parentID, nil); code != http.StatusOK {
 		t.Fatalf("PUT parent while the review waits = %d: %s", code, body)
+	}
+	relinkedReport, _ := rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
+	relinkedID, _ := relinkedReport["id"].(string)
+	if relinkedID != resultID || relinkedReport["state"] != "waiting" || relinkedReport["can_send"] != true {
+		t.Fatalf("the relink rewrote the staged result: before=%q report=%+v", resultID, relinkedReport)
 	}
 	if code, body := resumeHTTPJSON(t, s, http.MethodPost, "/api/v1/todos/"+todoID+"/send-result", map[string]any{"result_id": resultID}); code != http.StatusOK && code != http.StatusAccepted {
 		t.Fatalf("POST send-result = %d: %s", code, body)
@@ -772,16 +803,24 @@ func TestCloseWaitsForTheOwnersResultRelease(t *testing.T) {
 	aWork := rr5Codex(peerID, "box", "Peer", proto.StatusWorking, proto.StateWorking, now, 11)
 	hub.setSessions("box", pWork, aWork)
 	rr5NodeSessions(s, "box", pWork, aWork)
-	s.UserSpoke(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID}) // the owner spoke: the review waits
-	s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
+	s.UserSpoke(ctx, assistant.SessionRef{MachineID: "box", SessionID: peerID}) // the owner spoke to the still-linked peer: the review waits
+	s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: peerID})
 	endRound(s, hub, parentID, peerID, "release", now)
-	var resultID string
+	var resultID, reportState string
+	var canSend bool
+	var report map[string]any
 	if !runLoopFor(t, s, 5*time.Second, func() bool {
-		report, _ := rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
+		report, _ = rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
 		resultID, _ = report["id"].(string)
-		return hub.judgeCalls.Load() >= 1 && resultID != ""
+		reportState, _ = report["state"].(string)
+		canSend, _ = report["can_send"].(bool)
+		cur := readStaleTodo(t, s, todoID)
+		return hub.judgeCalls.Load() == 1 && resultID != "" &&
+			reportState == "waiting" && canSend &&
+			cur.Supervision != nil && cur.Supervision.State != "pending_review"
 	}) {
-		t.Fatal("no deferred result to send")
+		t.Fatalf("the peer's input was not staged once: judged=%d report=%+v supervision=%+v",
+			hub.judgeCalls.Load(), report, readStaleTodo(t, s, todoID).Supervision)
 	}
 	entered, release := st.holdTurnsAfterReview()
 	defer release()
@@ -826,6 +865,42 @@ func TestCloseWaitsForTheOwnersResultRelease(t *testing.T) {
 	if state := readStaleTodo(t, s, todoID).Supervision.State; err != nil || state != "rework" {
 		t.Fatalf("a review after the close: state=%q err=%v res=%s", state, err, res)
 	}
+
+	// The original speaker position is the parent that the normal-end takeover releases first: once it is gone,
+	// no active agent carries the owner's input, so the review goes out directly and nothing is staged.
+	t.Run("parent_speaks_goes_directly_to_review", func(t *testing.T) {
+		contrastParent, contrastPeer := "01a27901-release-contrast-parent", "01a27901-release-contrast-peer"
+		cs, chub, _, contrastID := ledgerTask(t, `{"verdict":"done","reason":"verified"}`, nil, contrastParent, contrastPeer)
+		cctx := t.Context()
+		cnow := time.Now().UTC()
+		chub.setConnectedAt("box", cnow)
+		cpWork := rr5Codex(contrastParent, "box", "Codex parent", proto.StatusWorking, proto.StateWorking, cnow, 11)
+		caWork := rr5Codex(contrastPeer, "box", "Peer", proto.StatusWorking, proto.StateWorking, cnow, 11)
+		chub.setSessions("box", cpWork, caWork)
+		rr5NodeSessions(cs, "box", cpWork, caWork)
+		cs.UserSpoke(cctx, assistant.SessionRef{MachineID: "box", SessionID: contrastParent})
+		cs.TurnStarted(cctx, assistant.SessionRef{MachineID: "box", SessionID: contrastParent})
+		endRound(cs, chub, contrastParent, contrastPeer, "release-contrast", cnow)
+		if !runLoopFor(t, cs, 5*time.Second, func() bool {
+			return chub.judgeCalls.Load() == 1 && readStaleTodo(t, cs, contrastID).Supervision.State == "pending_review"
+		}) {
+			t.Fatalf("the released parent's review did not go out directly: judged=%d state=%+v",
+				chub.judgeCalls.Load(), readStaleTodo(t, cs, contrastID).Supervision)
+		}
+		cur := readStaleTodo(t, cs, contrastID)
+		var parentReleased bool
+		for _, agent := range cur.Agents {
+			if agent.SessionID == contrastParent && agent.ReleasedAt != nil {
+				parentReleased = true
+			}
+		}
+		if !parentReleased {
+			t.Fatalf("the earlier-linked parent was not released before the direct review: %+v", cur.Agents)
+		}
+		if report, _ := rr5RawTodo(t, cs, contrastID)["result_report"].(map[string]any); report != nil {
+			t.Fatalf("the released parent left a staged result report: %+v", report)
+		}
+	})
 }
 
 // TestCloseEndsTheRetryOfAFailedJudgment: a judgment whose model call fails (a reply with no verdict) as the service

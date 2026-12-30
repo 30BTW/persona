@@ -490,17 +490,25 @@ func TestManagerStopEndsTheResultReleaseUnderWay(t *testing.T) {
 	aWork := rr5Codex(peerID, "box", "Peer", proto.StatusWorking, proto.StateWorking, now, 11)
 	hub.setSessions("box", pWork, aWork)
 	rr5NodeSessions(s, "box", pWork, aWork)
-	s.UserSpoke(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
-	s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
+	s.UserSpoke(ctx, assistant.SessionRef{MachineID: "box", SessionID: peerID})
+	s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: peerID})
 	endRound(s, hub, parentID, peerID, "r2rel", now)
 
-	var resultID string
+	var resultID, reportState string
+	var canSend bool
+	var report map[string]any
 	if !pollUntil(5*time.Second, func() bool {
-		report, _ := rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
+		report, _ = rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
 		resultID, _ = report["id"].(string)
-		return hub.judgeCalls.Load() >= 1 && resultID != ""
+		reportState, _ = report["state"].(string)
+		canSend, _ = report["can_send"].(bool)
+		cur := readStaleTodo(t, s, todoID)
+		return hub.judgeCalls.Load() == 1 && resultID != "" &&
+			reportState == "waiting" && canSend &&
+			cur.Supervision != nil && cur.Supervision.State != "pending_review"
 	}) {
-		t.Fatal("no deferred result created")
+		t.Fatalf("no deferred result created: judged=%d report=%+v supervision=%+v",
+			hub.judgeCalls.Load(), report, readStaleTodo(t, s, todoID).Supervision)
 	}
 
 	// send-result reads the run once itself, and its release reads it again: the second read is held.
@@ -610,17 +618,25 @@ func TestManagerStopEndsTheRecoveryUnderWay(t *testing.T) {
 	aWork := rr5Codex(peerID, "box", "Peer", proto.StatusWorking, proto.StateWorking, now, 11)
 	hub.setSessions("box", pWork, aWork)
 	rr5NodeSessions(s, "box", pWork, aWork)
-	s.UserSpoke(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentID})
-	s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentID})
+	s.UserSpoke(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: peerID})
+	s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: peerID})
 	pDone, aDone := endRound(s, baseHub, parentID, peerID, "r2rec", now)
 
-	var resultID string
+	var resultID, reportState string
+	var canSend bool
+	var report map[string]any
 	if !runLoopFor(t, s, 5*time.Second, func() bool {
-		report, _ := rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
+		report, _ = rr5RawTodo(t, s, todoID)["result_report"].(map[string]any)
 		resultID, _ = report["id"].(string)
-		return hub.judgeCalls.Load() >= 1 && resultID != ""
+		reportState, _ = report["state"].(string)
+		canSend, _ = report["can_send"].(bool)
+		cur := readStaleTodo(t, s, todoID)
+		return hub.judgeCalls.Load() == 1 && resultID != "" &&
+			reportState == "waiting" && canSend &&
+			cur.Supervision != nil && cur.Supervision.State != "pending_review"
 	}) {
-		t.Fatal("no deferred result created")
+		t.Fatalf("no deferred result created: judged=%d report=%+v supervision=%+v",
+			hub.judgeCalls.Load(), report, readStaleTodo(t, s, todoID).Supervision)
 	}
 	s.Close()
 	markResultReleased(t, database, todoID, resultID)
