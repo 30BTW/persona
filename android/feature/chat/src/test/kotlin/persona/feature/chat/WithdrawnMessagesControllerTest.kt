@@ -1,10 +1,15 @@
 package persona.feature.chat
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +31,7 @@ import java.io.File
 import java.time.Instant
 import java.util.Base64
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "en")
 class WithdrawnMessagesControllerTest {
@@ -211,5 +217,279 @@ class WithdrawnMessagesControllerTest {
         // Photo-only stand-in text is stripped; if FileProvider is registered, photo attachment is staged.
         assertEquals("", composer.value.text)
         assertTrue(composer.attachments.isNotEmpty() || (stagedDir.listFiles()?.size ?: 0) >= beforeCount)
+    }
+
+    @Test fun clearWipesInMemoryHistoryAttachmentsRestoredKeysAndPersistedPrefs() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = OwnSendStore(persist = true, now = { 30_000L }, ioDispatcher = dispatcher)
+        val chatKey = SessionKey("host-alpha", "session-1")
+        val attachment = ComposerAttachment(
+            id = "att-1",
+            name = "note.txt",
+            uri = "content://local/note.txt",
+            image = false,
+            path = "/tmp/note.txt",
+            size = 128L,
+            uploadState = DraftUploadState.Uploaded,
+        )
+        store.record(
+            chatKey = chatKey.path,
+            clientMessageId = "msg-clear-1",
+            text = "Private outgoing body",
+            attachments = listOf(attachment),
+            context = context,
+        )
+        store.record(
+            chatKey = chatKey.path,
+            clientMessageId = "msg-restored-1",
+            text = "Already restored body",
+            context = context,
+        )
+        assertNotNull(store.claimRestore(chatKey.path, "msg-restored-1", context = context))
+        assertNull(store.claimRestore(chatKey.path, "msg-restored-1", context = context))
+        advanceUntilIdle()
+
+        val prefs = context.getSharedPreferences("persona_own_sends", Context.MODE_PRIVATE)
+        assertTrue(prefs.getString("state_v1", null)?.contains("Private outgoing body") == true)
+
+        val withdrawnItem = Item(
+            id = "u10#0",
+            seq = 10,
+            role = "user",
+            kind = "text",
+            text = "Private outgoing body",
+            clientMsgId = "msg-clear-1",
+            withdrawn = true,
+        )
+        assertNotNull(store.findRestorable(chatKey.path, chatKey, listOf(withdrawnItem), emptyList()))
+
+        store.clear(context)
+
+        assertTrue(prefs.all.isEmpty())
+        assertNull(store.findRestorable(chatKey.path, chatKey, listOf(withdrawnItem), emptyList()))
+
+        // Re-recording the previously restored ID succeeds because OwnSendHistory was rebuilt.
+        store.record(chatKey = chatKey.path, clientMessageId = "msg-restored-1", text = "New account body")
+        assertEquals(emptyList<ComposerAttachment>(), store.claimRestore(chatKey.path, "msg-restored-1"))
+
+        // Re-recording the cleared ID without attachments does not leak previous sentAttachments.
+        store.record(chatKey = chatKey.path, clientMessageId = "msg-clear-1", text = "New account body")
+        assertEquals(emptyList<ComposerAttachment>(), store.claimRestore(chatKey.path, "msg-clear-1"))
+
+        // Fresh store loading from disk sees no previous account data.
+        val reloaded = OwnSendStore(persist = true, now = { 30_000L }, ioDispatcher = dispatcher)
+        reloaded.ensureLoaded(context)
+        advanceUntilIdle()
+        assertNull(reloaded.findRestorable(chatKey.path, chatKey, listOf(withdrawnItem), emptyList()))
+    }
+
+    @Test fun forgetOwnSendsClearsProcessSingletonMemoryAndDisk() {
+        val chatKey = SessionKey("host-beta", "session-2")
+        val prefs = context.getSharedPreferences("persona_own_sends", Context.MODE_PRIVATE)
+        val attachment = ComposerAttachment(
+            id = "att-2",
+            name = "draft.txt",
+            uri = "content://local/draft.txt",
+            image = false,
+            path = "/tmp/draft.txt",
+            size = 64L,
+            uploadState = DraftUploadState.Uploaded,
+        )
+        try {
+            forgetOwnSends(context)
+            check(
+                prefs.edit()
+                    .putString(
+                        "state_v1",
+                        """{"entries":[{"chat":"host-beta/session-2","id":"msg-singleton-1","text":"Singleton secret","image_count":0,"at":1000}],"restored":[]}""",
+                    )
+                    .commit(),
+            )
+            AppOwnSendStore.record(
+                chatKey = chatKey.path,
+                clientMessageId = "msg-singleton-1",
+                text = "Singleton secret",
+                attachments = listOf(attachment),
+                context = null,
+            )
+            val withdrawnItem = Item(
+                id = "u11#0",
+                seq = 11,
+                role = "user",
+                kind = "text",
+                text = "Singleton secret",
+                clientMsgId = "msg-singleton-1",
+                withdrawn = true,
+            )
+            assertNotNull(AppOwnSendStore.findRestorable(chatKey.path, chatKey, listOf(withdrawnItem), emptyList()))
+            assertFalse(prefs.all.isEmpty())
+
+            forgetOwnSends(context)
+
+            assertNull(AppOwnSendStore.findRestorable(chatKey.path, chatKey, listOf(withdrawnItem), emptyList()))
+            assertTrue(prefs.all.isEmpty())
+            AppOwnSendStore.record(
+                chatKey = chatKey.path,
+                clientMessageId = "msg-singleton-1",
+                text = "Fresh text",
+                context = null,
+            )
+            assertEquals(emptyList<ComposerAttachment>(), AppOwnSendStore.claimRestore(chatKey.path, "msg-singleton-1"))
+        } finally {
+            forgetOwnSends(context)
+        }
+    }
+
+    @Test fun inFlightSaveAsyncQueuedBeforeClearDoesNotResurrectOldText() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = OwnSendStore(persist = true, now = { 40_000L }, ioDispatcher = dispatcher)
+        val chatKey = SessionKey("host-gamma", "session-3")
+        var putStringCalls = 0
+        val countingContext = wrapOwnSendsPrefs(
+            base = context,
+            onPutString = { putStringCalls++ },
+        )
+
+        store.record(
+            chatKey = chatKey.path,
+            clientMessageId = "msg-queued-1",
+            text = "Stale queued message",
+            context = countingContext,
+        )
+        store.clear(countingContext)
+        advanceUntilIdle()
+
+        val prefs = context.getSharedPreferences("persona_own_sends", Context.MODE_PRIVATE)
+        assertEquals(0, putStringCalls)
+        assertTrue(prefs.all.isEmpty())
+
+        // Subsequent sends on the next generation persist normally.
+        store.record(
+            chatKey = chatKey.path,
+            clientMessageId = "msg-fresh-1",
+            text = "Next account message",
+            context = countingContext,
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, putStringCalls)
+        val saved = prefs.getString("state_v1", null).orEmpty()
+        assertTrue(saved.contains("Next account message"))
+        assertFalse(saved.contains("Stale queued message"))
+    }
+
+    @Test fun concurrentClearDuringSaveAsyncWriteDoesNotResurrectOldText() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = OwnSendStore(persist = true, now = { 45_000L }, ioDispatcher = dispatcher)
+        val chatKey = SessionKey("host-delta", "session-4")
+        var clearTriggered = false
+        val racingContext = wrapOwnSendsPrefs(
+            base = context,
+            onBeforePutCommit = {
+                if (!clearTriggered) {
+                    clearTriggered = true
+                    // Simulate clear() completing right before the stale putString lands on disk.
+                    store.clear(context)
+                }
+            },
+        )
+
+        store.record(
+            chatKey = chatKey.path,
+            clientMessageId = "msg-midwrite-1",
+            text = "Mid-flight secret text",
+            context = racingContext,
+        )
+        advanceUntilIdle()
+
+        assertTrue(clearTriggered)
+        val prefs = context.getSharedPreferences("persona_own_sends", Context.MODE_PRIVATE)
+        assertTrue(prefs.all.isEmpty())
+    }
+
+    @Test fun inFlightEnsureLoadedBeforeClearDoesNotResurrectOldEntries() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val chatKey = SessionKey("host-epsilon", "session-5")
+        val prefs = context.getSharedPreferences("persona_own_sends", Context.MODE_PRIVATE)
+        check(
+            prefs.edit()
+                .putString(
+                    "state_v1",
+                    """{"entries":[{"chat":"host-epsilon/session-5","id":"msg-load-1","text":"Persisted old account text","image_count":0,"at":49000}],"restored":[]}""",
+                )
+                .commit(),
+        )
+        val store = OwnSendStore(persist = true, now = { 50_000L }, ioDispatcher = dispatcher)
+        var clearTriggered = false
+        val racingContext = wrapOwnSendsPrefs(
+            base = context,
+            onAfterGetString = {
+                if (!clearTriggered) {
+                    clearTriggered = true
+                    // Simulate unpair completing after readPersisted already read the old payload.
+                    store.clear(context)
+                }
+            },
+        )
+
+        store.ensureLoaded(racingContext)
+        advanceUntilIdle()
+
+        val withdrawnItem = Item(
+            id = "u12#0",
+            seq = 12,
+            role = "user",
+            kind = "text",
+            text = "Persisted old account text",
+            clientMsgId = "msg-load-1",
+            withdrawn = true,
+        )
+        assertTrue(clearTriggered)
+        assertNull(store.findRestorable(chatKey.path, chatKey, listOf(withdrawnItem), emptyList()))
+        assertTrue(prefs.all.isEmpty())
+    }
+
+    private fun wrapOwnSendsPrefs(
+        base: Context,
+        onPutString: () -> Unit = {},
+        onBeforePutCommit: () -> Unit = {},
+        onAfterGetString: () -> Unit = {},
+    ): Context = object : ContextWrapper(base) {
+        override fun getApplicationContext(): Context = this
+
+        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
+            val delegate = super.getSharedPreferences(name, mode)
+            if (name != "persona_own_sends") return delegate
+            return object : SharedPreferences by delegate {
+                override fun getString(key: String?, defValue: String?): String? {
+                    val value = delegate.getString(key, defValue)
+                    if (key == "state_v1" && value != null) onAfterGetString()
+                    return value
+                }
+
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = delegate.edit()
+                    var wroteString = false
+                    return object : SharedPreferences.Editor by editor {
+                        override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                            wroteString = true
+                            onPutString()
+                            editor.putString(key, value)
+                            return this
+                        }
+
+                        override fun commit(): Boolean {
+                            if (wroteString) onBeforePutCommit()
+                            return editor.commit()
+                        }
+
+                        override fun apply() {
+                            if (wroteString) onBeforePutCommit()
+                            editor.apply()
+                        }
+                    }
+                }
+            }
+        }
     }
 }

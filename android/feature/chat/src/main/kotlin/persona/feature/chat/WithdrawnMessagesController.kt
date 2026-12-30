@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,9 +18,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import persona.core.contracts.ImageLimits
 import persona.core.contracts.ImagePayload
 import persona.core.contracts.Item
@@ -36,20 +44,60 @@ import persona.core.domain.WithdrawnCandidate
 import persona.core.domain.WithdrawnMessages
 import java.util.Base64
 
-@Serializable
 private data class PersistedOwnSend(
     val chat: String,
     val id: String,
     val text: String,
-    @SerialName("image_count") val imageCount: Int = 0,
+    val imageCount: Int = 0,
     val at: Long = 0L,
 )
 
-@Serializable
 private data class PersistedOwnSendsState(
     val entries: List<PersistedOwnSend> = emptyList(),
     val restored: List<String> = emptyList(),
 )
+
+private fun encodePersistedOwnSendsState(state: PersistedOwnSendsState): String = buildJsonObject {
+    put(
+        "entries",
+        buildJsonArray {
+            state.entries.forEach { entry ->
+                add(
+                    buildJsonObject {
+                        put("chat", entry.chat)
+                        put("id", entry.id)
+                        put("text", entry.text)
+                        put("image_count", entry.imageCount)
+                        put("at", entry.at)
+                    },
+                )
+            }
+        },
+    )
+    put(
+        "restored",
+        buildJsonArray {
+            state.restored.forEach { add(JsonPrimitive(it)) }
+        },
+    )
+}.toString()
+
+private fun decodePersistedOwnSendsState(raw: String): PersistedOwnSendsState? {
+    val root = JsonCodec.parseToJsonElement(raw) as? JsonObject ?: return null
+    val entries = (root["entries"] as? JsonArray).orEmpty().mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val chat = obj["chat"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val text = obj["text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val imageCount = obj["image_count"]?.jsonPrimitive?.intOrNull ?: 0
+        val at = obj["at"]?.jsonPrimitive?.longOrNull ?: 0L
+        PersistedOwnSend(chat = chat, id = id, text = text, imageCount = imageCount, at = at)
+    }
+    val restored = (root["restored"] as? JsonArray).orEmpty().mapNotNull { element ->
+        (element as? JsonPrimitive)?.contentOrNull
+    }
+    return PersistedOwnSendsState(entries = entries, restored = restored)
+}
 
 /**
  * Device-local record of recent outgoing messages and already-restored withdrawn IDs (#24231, #24370).
@@ -61,28 +109,33 @@ private data class PersistedOwnSendsState(
 internal class OwnSendStore(
     private val persist: Boolean = true,
     private val now: () -> Long = System::currentTimeMillis,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val lock = Any()
-    private val history = OwnSendHistory()
+    private val prefsLock = Any()
+    private var generation = 0L
+    private var history = OwnSendHistory()
     private val sentAttachments = LinkedHashMap<String, List<ComposerAttachment>>()
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var loadStarted = !persist
     private val loadedState = MutableStateFlow(!persist)
     val loaded: StateFlow<Boolean> = loadedState.asStateFlow()
 
     fun ensureLoaded(context: Context) {
         if (!persist) return
-        val shouldLoad = synchronized(lock) {
-            if (loadStarted) false else {
-                loadStarted = true
-                true
-            }
+        val loadGeneration = synchronized(lock) {
+            if (loadStarted) return
+            loadStarted = true
+            generation
         }
-        if (!shouldLoad) return
         val appContext = context.applicationContext
         ioScope.launch {
-            val saved = readPersisted(appContext)
+            val saved = synchronized(prefsLock) {
+                if (synchronized(lock) { generation != loadGeneration }) null
+                else readPersisted(appContext)
+            }
             synchronized(lock) {
+                if (generation != loadGeneration) return@synchronized
                 if (saved != null) {
                     history.adopt(
                         savedEntries = saved.entries.map {
@@ -98,8 +151,8 @@ internal class OwnSendStore(
                         nowMillis = now(),
                     )
                 }
+                loadedState.value = true
             }
-            loadedState.value = true
         }
     }
 
@@ -114,7 +167,7 @@ internal class OwnSendStore(
     ) {
         if (chatKey.isBlank() || clientMessageId.isBlank()) return
         val at = now()
-        val persistedSnapshot = synchronized(lock) {
+        val persisted = synchronized(lock) {
             history.record(
                 chatKey = chatKey,
                 clientMessageId = clientMessageId,
@@ -132,22 +185,22 @@ internal class OwnSendStore(
                     sentAttachments.remove(sentAttachments.keys.first())
                 }
             }
-            if (persist) snapshotPersistedLocked() else null
+            if (persist) snapshotPersistedLocked() to generation else null
         }
-        if (persistedSnapshot != null && context != null) {
-            saveAsync(context.applicationContext, persistedSnapshot)
+        if (persisted != null && context != null) {
+            saveAsync(context.applicationContext, persisted.first, persisted.second)
         }
     }
 
     fun discard(chatKey: String, clientMessageId: String, context: Context? = null) {
         if (chatKey.isBlank() || clientMessageId.isBlank()) return
-        val persistedSnapshot = synchronized(lock) {
+        val persisted = synchronized(lock) {
             history.discard(chatKey, clientMessageId)
             sentAttachments.remove(OwnSendHistory.restoredKey(chatKey, clientMessageId))
-            if (persist) snapshotPersistedLocked() else null
+            if (persist) snapshotPersistedLocked() to generation else null
         }
-        if (persistedSnapshot != null && context != null) {
-            saveAsync(context.applicationContext, persistedSnapshot)
+        if (persisted != null && context != null) {
+            saveAsync(context.applicationContext, persisted.first, persisted.second)
         }
     }
 
@@ -169,20 +222,47 @@ internal class OwnSendStore(
         clientMessageId: String,
         context: Context? = null,
     ): List<ComposerAttachment>? {
-        val (claimed, attachments, persistedSnapshot) = synchronized(lock) {
+        val (claimed, attachments, persisted) = synchronized(lock) {
             if (!history.claimRestore(chatKey, clientMessageId)) {
                 Triple(false, emptyList<ComposerAttachment>(), null)
             } else {
                 val key = OwnSendHistory.restoredKey(chatKey, clientMessageId)
                 val kept = sentAttachments.remove(key).orEmpty()
-                Triple(true, kept, if (persist) snapshotPersistedLocked() else null)
+                Triple(true, kept, if (persist) snapshotPersistedLocked() to generation else null)
             }
         }
         if (!claimed) return null
-        if (persistedSnapshot != null && context != null) {
-            saveAsync(context.applicationContext, persistedSnapshot)
+        if (persisted != null && context != null) {
+            saveAsync(context.applicationContext, persisted.first, persisted.second)
         }
         return attachments
+    }
+
+    /**
+     * Clears in-memory history, remembered attachments, and persisted preferences for the current pairing.
+     * Bumping [generation] prevents in-flight async loads or writes from resurrecting cleared messages.
+     */
+    fun clear(context: Context? = null) {
+        val appContext = context?.applicationContext
+        synchronized(prefsLock) {
+            synchronized(lock) {
+                generation++
+                history = OwnSendHistory()
+                sentAttachments.clear()
+                if (appContext != null || !persist) {
+                    loadStarted = true
+                    loadedState.value = true
+                }
+            }
+            if (persist && appContext != null) {
+                check(
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .clear()
+                        .commit(),
+                )
+            }
+        }
     }
 
     private fun snapshotPersistedLocked(): PersistedOwnSendsState = PersistedOwnSendsState(
@@ -198,14 +278,24 @@ internal class OwnSendStore(
         restored = history.snapshotRestored(),
     )
 
-    private fun saveAsync(appContext: Context, state: PersistedOwnSendsState) {
+    private fun saveAsync(appContext: Context, state: PersistedOwnSendsState, writeGeneration: Long) {
         ioScope.launch {
             val _ = runCatching {
-                val encoded = JsonCodec.encodeToString(state)
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(PREFS_KEY, encoded)
-                    .apply()
+                if (synchronized(lock) { generation != writeGeneration }) return@runCatching
+                val encoded = encodePersistedOwnSendsState(state)
+                synchronized(prefsLock) {
+                    if (synchronized(lock) { generation != writeGeneration }) return@runCatching
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(PREFS_KEY, encoded)
+                        .commit()
+                    if (synchronized(lock) { generation != writeGeneration }) {
+                        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .clear()
+                            .commit()
+                    }
+                }
             }
         }
     }
@@ -214,7 +304,7 @@ internal class OwnSendStore(
         val raw = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(PREFS_KEY, null)
             ?.takeIf(String::isNotBlank) ?: return null
-        JsonCodec.decodeFromString<PersistedOwnSendsState>(raw)
+        decodePersistedOwnSendsState(raw)
     }.getOrNull()
 
     private companion object {
@@ -225,6 +315,11 @@ internal class OwnSendStore(
 
 internal val AppOwnSendStore = OwnSendStore(persist = true)
 internal val LocalOwnSendStore = staticCompositionLocalOf { AppOwnSendStore }
+
+/** Clears device-local sent-message memory and persisted preferences when unpairing or signing out. */
+fun forgetOwnSends(context: Context) {
+    AppOwnSendStore.clear(context)
+}
 
 /**
  * Restores a withdrawn message sent by this device into [composer] without overwriting any newer draft text the user
