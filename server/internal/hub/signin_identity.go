@@ -217,6 +217,57 @@ func (h *Hub) resolveSignInIdentity(ctx context.Context, lang i18n.Lang, prefix 
 	return res
 }
 
+// resolveAssistantDisplayName resolves the default manager's prompt display name without ever issuing a synchronous
+// remote extensions.hub_call RPC. Local looks and already-cached extension look bundles (including tiered manifests)
+// are read in memory; a cold on-demand LookRef falls back to its reported LookItem metadata so manager.hello never
+// calls back into the connecting manager while it is still waiting on BusHub.waitHello.
+func (h *Hub) resolveAssistantDisplayName(ctx context.Context, lang i18n.Lang) string {
+	if custom := h.customDefaultManagerName(ctx); custom != "" {
+		return custom
+	}
+	chosenID := extension.DefaultLook
+	if c, err := h.lookChoice(ctx); err == nil && c != nil {
+		if norm := compat.Looks(c.ID); norm != "" {
+			chosenID = norm
+		}
+	}
+	if chosenID == extension.DefaultLook || !personaIDPattern.MatchString(chosenID) {
+		return defaultBrandName
+	}
+	nameFromPkg := func(pkg *personaPackage) (string, bool) {
+		info, err := h.personaInfo(pkg)
+		var m signInLookManifest
+		if err != nil || json.Unmarshal(info.Manifest, &m) != nil {
+			return "", false
+		}
+		if loc := localizedLookName(strings.TrimSpace(m.Name), m.Names, lang); loc != "" {
+			return loc, true
+		}
+		return defaultBrandName, true
+	}
+	lookSwapMu.RLock()
+	if pkg, err := h.localPersonaPackageLocked(chosenID); err == nil && pkg != nil {
+		lookSwapMu.RUnlock()
+		if name, ok := nameFromPkg(pkg); ok {
+			return name
+		}
+		return defaultBrandName
+	}
+	lookSwapMu.RUnlock()
+	if ext := h.extensionLookByIDCached(chosenID); ext != nil {
+		if name, ok := nameFromPkg(ext); ok {
+			return name
+		}
+		return defaultBrandName
+	}
+	if item, ok := h.reportedExtensionLookItem(chosenID); ok {
+		if loc := localizedLookName(strings.TrimSpace(item.Name), item.Names, lang); loc != "" {
+			return loc
+		}
+	}
+	return defaultBrandName
+}
+
 // resolveSignInIdentityWithFile resolves the sign-in branding and, when variant is "light" or "dark", opens that
 // avatar file. Local looks are read under lookSwapMu.RLock; extension looks live in memory (MapFS) and may fetch
 // from a manager on cache miss, so they run outside lookSwapMu to avoid stalling swaps.

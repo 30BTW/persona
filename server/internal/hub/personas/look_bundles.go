@@ -160,6 +160,75 @@ func LookRefCacheKey(ref extwire.LookRef, lookID string) string {
 	return fmt.Sprintf("ref\x00%s\x00%s\x00%s\x00%s\x00%s", ref.Extension, ref.Version, lookID, ref.Digest, string(ref.Item))
 }
 
+// GetCachedRef returns the cached package for (ref, lookID) without initiating a network fetch.
+func (c *LookCache[T]) GetCachedRef(ref extwire.LookRef, lookID string) (T, bool) {
+	var zero T
+	cacheKey := LookRefCacheKey(ref, lookID)
+	if cacheKey == "" {
+		return zero, false
+	}
+	c.mu.Lock()
+	hit, ok := c.pkgs[cacheKey]
+	c.mu.Unlock()
+	return hit, ok
+}
+
+// LookupReportedLookItem returns the declared LookItem metadata for lookID across managers in precedence order
+// without fetching any on-demand look bundle over the bus.
+func LookupReportedLookItem(
+	id string,
+	managers []string,
+	reportOf func(string) *extwire.Report,
+	builtinIDs []string,
+) (extension.LookItem, bool) {
+	for _, g := range collectLookGroups(managers, reportOf, builtinIDs) {
+		if g.id == id && len(g.cands) > 0 {
+			return g.cands[0].item, true
+		}
+	}
+	return extension.LookItem{}, false
+}
+
+// ResolveCachedLookByID resolves one reported extension look by id using only in-memory cached bundles or legacy
+// inline LookPackages, never invoking a remote fetch.
+func ResolveCachedLookByID[T any](
+	cache *LookCache[T],
+	id string,
+	managers []string,
+	reportOf func(string) *extwire.Report,
+	builtinIDs []string,
+	open func(fsys fs.FS, id, extID, extName string) (T, error),
+) (T, bool) {
+	var zero T
+	for _, g := range collectLookGroups(managers, reportOf, builtinIDs) {
+		if g.id != id {
+			continue
+		}
+		for _, cand := range g.cands {
+			if cand.ref != nil {
+				if hit, ok := cache.GetCachedRef(*cand.ref, cand.item.ID); ok {
+					return hit, true
+				}
+				continue
+			}
+			if cand.pkg != nil {
+				val, err := cache.GetOrBuildPackage(*cand.pkg, cand.item, func() (T, error) {
+					_, fsys, err := BuildExtensionLookFS(*cand.pkg, cand.item)
+					if err != nil {
+						return zero, err
+					}
+					return open(fsys, cand.item.ID, cand.pkg.Extension, cand.pkg.ExtensionName)
+				})
+				if err == nil {
+					return val, true
+				}
+			}
+		}
+		return zero, false
+	}
+	return zero, false
+}
+
 // BuildExtensionLookBundleFS verifies bundle's files against its own Digest and ref.Digest, then builds the
 // in-memory persona package filesystem.
 func BuildExtensionLookBundleFS(ref extwire.LookRef, bundle extwire.LookBundle, l extension.LookItem) (fstest.MapFS, error) {

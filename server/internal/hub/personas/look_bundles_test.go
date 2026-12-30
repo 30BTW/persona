@@ -174,3 +174,41 @@ func TestCollectLookGroupsPrecedenceAndFallback(t *testing.T) {
 		t.Fatalf("unexpected fallback order: %+v", groups[0].cands)
 	}
 }
+
+func TestLookupReportedLookItemAndResolveCachedLookByID(t *testing.T) {
+	item := extension.LookItem{
+		ID:              "aurora",
+		Name:            "极光",
+		Names:           map[string]string{"en": "Aurora"},
+		AppIconFallback: "persona",
+		Avatar:          extension.LookAvatar{Sizes: map[string]string{"64": "looks/aurora/a.png"}},
+	}
+	rawItem, _ := json.Marshal(item)
+	files := map[string][]byte{"looks/aurora/a.png": []byte("png")}
+	digest := extension.LookPackageDigest(files)
+	ref := extwire.LookRef{Extension: "example-looks", ExtensionName: "Example", Version: "1.0.0", Item: rawItem, Digest: digest}
+	reports := map[string]*extwire.Report{
+		"assistant": {LookRefs: []extwire.LookRef{ref}},
+	}
+	reportOf := func(id string) *extwire.Report { return reports[id] }
+
+	gotItem, ok := LookupReportedLookItem("aurora", []string{"assistant"}, reportOf, nil)
+	if !ok || gotItem.Name != "极光" || gotItem.Names["en"] != "Aurora" {
+		t.Fatalf("LookupReportedLookItem = (%+v, %v)", gotItem, ok)
+	}
+	if _, ok := LookupReportedLookItem("aurora", []string{"assistant"}, reportOf, []string{"aurora"}); ok {
+		t.Fatal("LookupReportedLookItem returned a builtin-shadowed look")
+	}
+
+	var cache LookCache[string]
+	if _, ok := ResolveCachedLookByID(&cache, "aurora", []string{"assistant"}, reportOf, nil, nil); ok {
+		t.Fatal("ResolveCachedLookByID hit before cache was populated")
+	}
+	if _, err := cache.GetOrFetchRef("assistant", ref, "aurora", func() (string, error) { return "cached-aurora", nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := ResolveCachedLookByID(&cache, "aurora", []string{"assistant"}, reportOf, nil, nil)
+	if !ok || got != "cached-aurora" {
+		t.Fatalf("ResolveCachedLookByID = (%q, %v), want cached-aurora", got, ok)
+	}
+}

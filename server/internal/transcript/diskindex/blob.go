@@ -83,7 +83,7 @@ func (s *Store) PutBlob(data []byte) (BlobRef, error) {
 		// force the next eviction check to resynchronize from disk.
 		s.invalidateCountLocked()
 	} else {
-		s.recordWrittenLocked(path, int64(len(buf)), 0, false)
+		s.recordWrittenLocked(path, int64(len(buf)), 0, at, false)
 	}
 	if err := s.evictLocked(path); err != nil {
 		return BlobRef{}, err

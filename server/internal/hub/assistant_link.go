@@ -806,7 +806,7 @@ func (h *Hub) managerHelloFor(ctx context.Context, id string) assistantwire.Hell
 func (h *Hub) assistantNameFor(ctx context.Context, id string) string {
 	name := h.customManagerName(ctx, id)
 	if id == h.defaultOwner(ctx) {
-		name = h.resolveSignInIdentity(ctx, h.userLang(), "").identity.AssistantName
+		name = h.resolveAssistantDisplayName(ctx, h.userLang())
 	}
 	// A look package's name is someone else's text: one line, no tags, at most 64 characters, before any prompt says it.
 	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {

@@ -2,6 +2,7 @@ package diskindex
 
 import (
 	"bytes"
+	"container/heap"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +82,43 @@ func (m Meta) ChangeTime() time.Time {
 func (m Meta) Sample() uint32 { return m.sample }
 func (m Meta) Tag() []byte    { return append([]byte(nil), m.tag...) }
 
+// trackedFile is one cache file tracked in the Store's in-memory LRU min-heap.
+type trackedFile struct {
+	path  string
+	size  int64
+	mod   time.Time
+	index int // position in Store.lruHeap
+}
+
+type fileLRUHeap []*trackedFile
+
+func (h fileLRUHeap) Len() int { return len(h) }
+func (h fileLRUHeap) Less(i, j int) bool {
+	if h[i].mod.Equal(h[j].mod) {
+		return h[i].path < h[j].path
+	}
+	return h[i].mod.Before(h[j].mod)
+}
+func (h fileLRUHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].index = i
+	h[j].index = j
+}
+func (h *fileLRUHeap) Push(x any) {
+	f := x.(*trackedFile)
+	f.index = len(*h)
+	*h = append(*h, f)
+}
+func (h *fileLRUHeap) Pop() any {
+	old := *h
+	n := len(old)
+	f := old[n-1]
+	old[n-1] = nil
+	f.index = -1
+	*h = old[:n-1]
+	return f
+}
+
 // Store is one open cache directory. Its methods are safe for concurrent use.
 type Store struct {
 	dir      string
@@ -90,7 +127,8 @@ type Store struct {
 
 	mu        sync.Mutex
 	total     int64
-	sizes     map[string]int64
+	files     map[string]*trackedFile
+	lru       fileLRUHeap
 	counted   bool
 	lastTouch time.Time
 }
@@ -160,9 +198,9 @@ func (s *Store) PutRecord(kind, key string, meta Meta, payload []byte) error {
 	_ = os.Chtimes(path, at, at)
 	switch {
 	case statErr == nil:
-		s.recordWrittenLocked(path, int64(len(data)), old, true)
+		s.recordWrittenLocked(path, int64(len(data)), old, at, true)
 	case os.IsNotExist(statErr):
-		s.recordWrittenLocked(path, int64(len(data)), 0, false)
+		s.recordWrittenLocked(path, int64(len(data)), 0, at, false)
 	default:
 		s.invalidateCountLocked()
 	}
@@ -203,7 +241,7 @@ func (s *Store) DeleteRecord(kind, key string) {
 	n, statErr := fileSize(path)
 	if statErr != nil {
 		if os.IsNotExist(statErr) && s.counted {
-			if _, tracked := s.sizes[path]; tracked {
+			if _, tracked := s.files[path]; tracked {
 				s.invalidateCountLocked()
 			}
 		}
@@ -215,13 +253,12 @@ func (s *Store) DeleteRecord(kind, key string) {
 	if !s.counted {
 		return
 	}
-	prev, tracked := s.sizes[path]
-	if !tracked || prev != n {
+	prev, tracked := s.files[path]
+	if !tracked || prev.size != n {
 		s.invalidateCountLocked()
 		return
 	}
-	delete(s.sizes, path)
-	s.total -= prev
+	s.removeTrackedLocked(prev)
 	if s.total < 0 {
 		s.invalidateCountLocked()
 	}
@@ -230,30 +267,43 @@ func (s *Store) DeleteRecord(kind, key string) {
 func (s *Store) invalidateCountLocked() {
 	s.counted = false
 	s.total = 0
-	s.sizes = nil
+	s.files = nil
+	s.lru = nil
 }
 
-func (s *Store) recordWrittenLocked(path string, newSize, oldSize int64, existed bool) {
+func (s *Store) removeTrackedLocked(f *trackedFile) {
+	delete(s.files, f.path)
+	if f.index >= 0 && f.index < len(s.lru) {
+		heap.Remove(&s.lru, f.index)
+	}
+	s.total -= f.size
+}
+
+func (s *Store) recordWrittenLocked(path string, newSize, oldSize int64, mod time.Time, existed bool) {
 	if !s.counted {
 		return
 	}
-	prev, tracked := s.sizes[path]
+	prev, tracked := s.files[path]
 	if existed {
-		if !tracked || prev != oldSize {
+		if !tracked || prev.size != oldSize {
 			s.invalidateCountLocked()
 			return
 		}
-		s.sizes[path] = newSize
-		s.total += newSize - prev
+		s.total += newSize - prev.size
+		prev.size = newSize
+		prev.mod = mod
+		heap.Fix(&s.lru, prev.index)
 	} else {
 		if tracked {
 			s.invalidateCountLocked()
 			return
 		}
-		if s.sizes == nil {
-			s.sizes = make(map[string]int64)
+		if s.files == nil {
+			s.files = make(map[string]*trackedFile)
 		}
-		s.sizes[path] = newSize
+		f := &trackedFile{path: path, size: newSize, mod: mod}
+		s.files[path] = f
+		heap.Push(&s.lru, f)
 		s.total += newSize
 	}
 	if s.total < 0 {
@@ -266,64 +316,65 @@ func (s *Store) recordWrittenLocked(path string, newSize, oldSize int64, existed
 // file that fits within maxBytes is never self-evicted on a timestamp tie.
 func (s *Store) evictLocked(keepPath string) error {
 	if !s.counted {
-		s.total, s.sizes = walkFiles(s.dir)
+		s.total, s.files, s.lru = walkTrackedFiles(s.dir)
 		s.counted = true
 	}
 	if s.total <= s.maxBytes {
 		return nil
 	}
-	type entry struct {
-		path string
-		size int64
-		mod  time.Time
+	var kept *trackedFile
+	resynced := false
+	for s.total > s.maxBytes && len(s.lru) > 0 {
+		f := heap.Pop(&s.lru).(*trackedFile)
+		if keepPath != "" && f.path == keepPath {
+			kept = f
+			continue
+		}
+		delete(s.files, f.path)
+		err := os.Remove(f.path)
+		if err == nil {
+			s.total -= f.size
+			continue
+		}
+		if os.IsNotExist(err) {
+			// Another process or external cleanup already removed this file; resynchronize once from disk
+			// so s.total and the heap reflect real on-disk files.
+			if !resynced {
+				resynced = true
+				kept = nil
+				s.total, s.files, s.lru = walkTrackedFiles(s.dir)
+				continue
+			}
+			s.total -= f.size
+			continue
+		}
+		// Restore on unexpected remove error to keep tracking conservative.
+		s.files[f.path] = f
+		heap.Push(&s.lru, f)
+		break
 	}
-	var files []entry
-	sizes := make(map[string]int64)
-	var total int64
-	_ = filepath.WalkDir(s.dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() || strings.HasPrefix(d.Name(), ".tmp-") {
-			return nil
-		}
-		st, err := d.Info()
-		if err != nil || !st.Mode().IsRegular() {
-			return nil
-		}
-		files = append(files, entry{path, st.Size(), st.ModTime()})
-		sizes[path] = st.Size()
-		total += st.Size()
-		return nil
-	})
-	sort.Slice(files, func(i, j int) bool {
-		iKeep := keepPath != "" && files[i].path == keepPath
-		jKeep := keepPath != "" && files[j].path == keepPath
-		if iKeep != jKeep {
-			return !iKeep
-		}
-		if files[i].mod.Equal(files[j].mod) {
-			return files[i].path < files[j].path
-		}
-		return files[i].mod.Before(files[j].mod)
-	})
-	for _, f := range files {
-		if total <= s.maxBytes {
-			break
-		}
-		if os.Remove(f.path) == nil {
-			total -= f.size
-			delete(sizes, f.path)
+	if kept != nil {
+		if s.total > s.maxBytes {
+			delete(s.files, kept.path)
+			if err := os.Remove(kept.path); err == nil || os.IsNotExist(err) {
+				s.total -= kept.size
+			} else {
+				s.files[kept.path] = kept
+				heap.Push(&s.lru, kept)
+			}
+		} else {
+			heap.Push(&s.lru, kept)
 		}
 	}
-	s.total = total
-	s.sizes = sizes
-	s.counted = true
+	if s.total < 0 {
+		s.invalidateCountLocked()
+	}
 	return nil
 }
 
-func walkFiles(root string) (int64, map[string]int64) {
-	sizes := make(map[string]int64)
+func walkTrackedFiles(root string) (int64, map[string]*trackedFile, fileLRUHeap) {
+	files := make(map[string]*trackedFile)
+	var lru fileLRUHeap
 	var total int64
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -333,16 +384,19 @@ func walkFiles(root string) (int64, map[string]int64) {
 			return nil
 		}
 		if st, err := d.Info(); err == nil && st.Mode().IsRegular() {
-			sizes[path] = st.Size()
+			f := &trackedFile{path: path, size: st.Size(), mod: st.ModTime(), index: len(lru)}
+			files[path] = f
+			lru = append(lru, f)
 			total += st.Size()
 		}
 		return nil
 	})
-	return total, sizes
+	heap.Init(&lru)
+	return total, files, lru
 }
 
 func walkBytes(root string) int64 {
-	total, _ := walkFiles(root)
+	total, _, _ := walkTrackedFiles(root)
 	return total
 }
 
@@ -362,6 +416,12 @@ func (s *Store) touchLocked(path string) {
 		s.lastTouch = at
 	}
 	_ = os.Chtimes(path, at, at)
+	if s.counted {
+		if f, ok := s.files[path]; ok {
+			f.mod = at
+			heap.Fix(&s.lru, f.index)
+		}
+	}
 }
 
 func fileSize(path string) (int64, error) {

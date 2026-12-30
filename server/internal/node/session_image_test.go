@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -86,5 +87,53 @@ func TestSessionImagePreview(t *testing.T) {
 				t.Fatal("the original request changed after rendering a preview")
 			}
 		})
+	}
+}
+
+func TestSessionImageDoesNotBlockOnSameGenerationCatchUpPushLock(t *testing.T) {
+	n, home := testNode(t)
+	dir := n.execution()
+	n.logical = dir.Connect(t.Context())
+	const sid = "23342000-0000-4000-8000-000000000002"
+	path := imageSession(t, n, home, sid)
+	wide := cornerJPEG(t, 1200, 600)
+	original := proto.Image{Mime: "image/jpeg", Data: base64.StdEncoding.EncodeToString(wide)}
+	appendLines(t, path, fmt.Sprintf(`{"type":"user","uuid":"img1","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":%q,"data":%q}}]}}`, original.Mime, original.Data))
+	f, err := n.file(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an active watch catch-up holding the same-generation push lock.
+	mu := n.pushLock(sid)
+	mu.Lock()
+	defer mu.Unlock()
+
+	params := json.RawMessage(fmt.Sprintf(`{"session_id":%q,"item_id":"img1#0","preview":800}`, sid))
+	done := make(chan error, 1)
+	go func() {
+		out, err := n.handle(t.Context(), "session.image", params)
+		if err != nil {
+			done <- err
+			return
+		}
+		img, ok := out.(*proto.Image)
+		if !ok || img == nil || img.Preview != 800 {
+			done <- fmt.Errorf("unexpected preview result: %#v", out)
+			return
+		}
+		done <- nil
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("session.image preview failed while push lock held: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("session.image preview blocked on same-generation catch-up push lock")
 	}
 }

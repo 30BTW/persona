@@ -9,8 +9,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Bound concurrent full-image reads and decodes on the node, even when a chat opens many previews at once.
-var sessionPreviewSlot = make(chan struct{}, 1)
+// Bound concurrent full-image decodes on the node, even when a chat opens many previews at once.
+var sessionPreviewSlot = make(chan struct{}, 2)
 
 func (n *Node) handleSessionImage(ctx context.Context, params json.RawMessage) (any, error) {
 	const method = "session.image"
@@ -37,15 +37,11 @@ func (n *Node) handleSessionImage(ctx context.Context, params json.RawMessage) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, filelocal.ThumbTimeout)
 	defer cancel()
-	select {
-	case sessionPreviewSlot <- struct{}{}:
-		defer func() { <-sessionPreviewSlot }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Read the image before taking the decode slot so a slow transcript read on one session
+	// never head-of-line blocks image previews for other sessions.
 	// All image sources use the same renderer, including runtime peers that return raw JSON.
 	result, err := n.handleMethod(ctx, method, params)
 	if err != nil {
@@ -64,6 +60,12 @@ func (n *Node) handleSessionImage(ctx context.Context, params json.RawMessage) (
 		}
 	default:
 		return nil, errors.New("invalid session image")
+	}
+	select {
+	case sessionPreviewSlot <- struct{}{}:
+		defer func() { <-sessionPreviewSlot }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
