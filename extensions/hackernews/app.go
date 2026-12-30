@@ -35,6 +35,7 @@ type app struct {
 
 	mu        sync.Mutex
 	locale    string
+	healthSeq uint64
 	lastOK    time.Time
 	lastErr   error
 	lastErrAt time.Time
@@ -75,13 +76,31 @@ func (a *app) read(ctx context.Context, path string, fresh time.Duration, valida
 	defer a.mu.Unlock()
 	switch {
 	case failure == nil:
-		if rd.live && rd.at.After(a.lastOK) {
-			a.lastOK = rd.at
+		if rd.live && rd.seq > a.healthSeq {
+			a.healthSeq = rd.seq
+			if rd.at.After(a.lastOK) {
+				a.lastOK = rd.at
+			}
+			a.lastErr = nil
+			a.lastErrAt = time.Time{}
 		}
-	case errors.Is(failure, errNotFound), errors.Is(failure, context.Canceled):
-		// about one item, or the caller gave up: not the connector's state
+	case errors.Is(failure, context.Canceled):
+		// caller gave up: not the connector's state
+	case errors.Is(failure, errNotFound):
+		// about one item: preserve existing health state, but advance the fence
+		// so older pending failures cannot overwrite status after this live 404/null.
+		if rd.seq > a.healthSeq {
+			a.healthSeq = rd.seq
+		}
 	default:
-		a.lastErr, a.lastErrAt = failure, time.Now()
+		if rd.seq > a.healthSeq {
+			a.healthSeq = rd.seq
+			now := time.Now()
+			if now.Before(a.lastOK) {
+				now = a.lastOK
+			}
+			a.lastErr, a.lastErrAt = failure, now
+		}
 		a.logf("hackernews: %s", clip(oneLine(failure.Error()), 200))
 	}
 	return rd, err
@@ -104,7 +123,7 @@ func (a *app) status() connectorStatus {
 		at := a.lastOK.UTC()
 		st.LastSync = &at
 	}
-	if a.lastErr != nil && a.lastErrAt.After(a.lastOK) {
+	if a.lastErr != nil && !a.lastOK.After(a.lastErrAt) {
 		st.State, st.Error = "error", clip(oneLine(a.lastErr.Error()), 200)
 	}
 	return st

@@ -687,3 +687,707 @@ func TestClipChunksDisplayTitleRapid(t *testing.T) {
 		}
 	})
 }
+
+type gatedRoundTrip struct {
+	mu      sync.Mutex
+	handler func(*http.Request) (*http.Response, error)
+}
+
+func (g *gatedRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	g.mu.Lock()
+	h := g.handler
+	g.mu.Unlock()
+	return h(req)
+}
+
+func jsonResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+	}
+}
+
+func TestNotFoundEvictsStaleCacheEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "json_null", status: http.StatusOK, body: "null"},
+		{name: "http_404", status: http.StatusNotFound, body: "not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mode atomic.Int32 // 0=ok, 1=not_found, 2=500
+			a := newApp()
+			a.logf = t.Logf
+			a.site = newSite("https://hacker-news.firebaseio.com/v0")
+			a.site.http.Transport = &gatedRoundTrip{
+				handler: func(req *http.Request) (*http.Response, error) {
+					switch mode.Load() {
+					case 0:
+						return jsonResponse(http.StatusOK, `{"id":42,"type":"story","by":"alice","title":"Live Story","score":10}`), nil
+					case 1:
+						return jsonResponse(tc.status, tc.body), nil
+					default:
+						return jsonResponse(http.StatusInternalServerError, "down"), nil
+					}
+				},
+			}
+
+			it, err := a.item(context.Background(), 42, false)
+			if err != nil || it.Title != "Live Story" {
+				t.Fatalf("initial read: it=%+v err=%v", it, err)
+			}
+
+			// Age cached entry past refreshFloor (30s) while keeping it within itemFor (5m).
+			a.site.mu.Lock()
+			c := a.site.cache[itemPath(42)]
+			c.at = c.at.Add(-2 * time.Minute)
+			a.site.cache[itemPath(42)] = c
+			a.site.mu.Unlock()
+
+			// Refresh observes deletion (404 / null) and must evict the cache entry.
+			mode.Store(1)
+			if _, err := a.item(context.Background(), 42, true); !errors.Is(err, errNotFound) {
+				t.Fatalf("refresh after deletion err = %v, want errNotFound", err)
+			}
+
+			// Subsequent normal read (fresh=5m) must not resurrect the deleted item from cache.
+			if _, err := a.item(context.Background(), 42, false); !errors.Is(err, errNotFound) {
+				t.Fatalf("normal read after eviction err = %v, want errNotFound", err)
+			}
+
+			// Subsequent transient outage must fail rather than resurrecting the evicted entry as stale.
+			mode.Store(2)
+			if got, err := a.item(context.Background(), 42, false); err == nil {
+				t.Fatalf("transient outage after eviction resurrected cached item: %+v", got)
+			}
+		})
+	}
+}
+
+func TestConcurrentOutOfOrderFetchesFenceCacheAndFallback(t *testing.T) {
+	runPair := func(
+		t *testing.T,
+		seedBody string,
+		resp1 func() (*http.Response, error),
+		resp2 func() (*http.Response, error),
+	) (a *app, rd1, rd2 reading, err1, err2 error) {
+		t.Helper()
+		a = newApp()
+		a.logf = t.Logf
+		a.site = newSite("https://hacker-news.firebaseio.com/v0")
+		if seedBody != "" {
+			a.site.store("/item/1.json", []byte(seedBody), time.Now().Add(-time.Hour))
+		}
+
+		entered1 := make(chan struct{})
+		release1 := make(chan struct{})
+		entered2 := make(chan struct{})
+		release2 := make(chan struct{})
+		var reqNum atomic.Int32
+		a.site.http.Transport = &gatedRoundTrip{
+			handler: func(req *http.Request) (*http.Response, error) {
+				switch reqNum.Add(1) {
+				case 1:
+					close(entered1)
+					<-release1
+					return resp1()
+				case 2:
+					close(entered2)
+					<-release2
+					return resp2()
+				default:
+					return jsonResponse(http.StatusNotFound, "null"), nil
+				}
+			},
+		}
+
+		done1 := make(chan struct{})
+		go func() {
+			defer close(done1)
+			rd1, err1 = a.read(context.Background(), "/item/1.json", 0, nil)
+		}()
+		<-entered1
+
+		done2 := make(chan struct{})
+		go func() {
+			defer close(done2)
+			rd2, err2 = a.read(context.Background(), "/item/1.json", 0, nil)
+		}()
+		<-entered2
+
+		// Complete request 2 first, then request 1 (out of order).
+		close(release2)
+		<-done2
+		close(release1)
+		<-done1
+		return a, rd1, rd2, err1, err2
+	}
+
+	t.Run("older_200_does_not_overwrite_newer_200", func(t *testing.T) {
+		a, rd1, rd2, err1, err2 := runPair(
+			t,
+			"",
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusOK, `{"id":1,"title":"old"}`), nil
+			},
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusOK, `{"id":1,"title":"new"}`), nil
+			},
+		)
+		if err1 != nil || err2 != nil {
+			t.Fatalf("unexpected errors: err1=%v err2=%v", err1, err2)
+		}
+		if string(rd2.body) != `{"id":1,"title":"new"}` {
+			t.Fatalf("rd2 body = %q, want new", string(rd2.body))
+		}
+		if string(rd1.body) != `{"id":1,"title":"new"}` {
+			t.Fatalf("superseded rd1 body = %q, want new", string(rd1.body))
+		}
+		got, ok := a.site.lookup("/item/1.json")
+		if !ok || string(got.body) != `{"id":1,"title":"new"}` {
+			t.Fatalf("cache = (%q, %v), want new", string(got.body), ok)
+		}
+	})
+
+	t.Run("older_200_does_not_resurrect_newer_404", func(t *testing.T) {
+		a, _, _, err1, err2 := runPair(
+			t,
+			`{"id":1,"title":"seed"}`,
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusOK, `{"id":1,"title":"stale"}`), nil
+			},
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusNotFound, "null"), nil
+			},
+		)
+		if err1 != nil {
+			t.Fatalf("older 200 err1 = %v, want nil", err1)
+		}
+		if !errors.Is(err2, errNotFound) {
+			t.Fatalf("newer 404 err2 = %v, want errNotFound", err2)
+		}
+		if got, ok := a.site.lookup("/item/1.json"); ok {
+			t.Fatalf("older 200 resurrected deleted cache entry: %q", string(got.body))
+		}
+	})
+
+	t.Run("older_404_does_not_evict_newer_200", func(t *testing.T) {
+		a, rd1, _, err1, err2 := runPair(
+			t,
+			`{"id":1,"title":"seed"}`,
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusNotFound, "null"), nil
+			},
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusOK, `{"id":1,"title":"new"}`), nil
+			},
+		)
+		if err2 != nil {
+			t.Fatalf("newer 200 err2 = %v, want nil", err2)
+		}
+		if err1 != nil || string(rd1.body) != `{"id":1,"title":"new"}` {
+			t.Fatalf("older 404 got (%q, %v), want newer cached body with nil err", string(rd1.body), err1)
+		}
+		got, ok := a.site.lookup("/item/1.json")
+		if !ok || string(got.body) != `{"id":1,"title":"new"}` {
+			t.Fatalf("older 404 evicted newer 200: (%q, %v)", string(got.body), ok)
+		}
+	})
+
+	t.Run("older_500_does_not_fallback_after_newer_404_eviction", func(t *testing.T) {
+		a, rd1, _, err1, err2 := runPair(
+			t,
+			`{"id":1,"title":"seed"}`,
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusInternalServerError, "down"), nil
+			},
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusNotFound, "null"), nil
+			},
+		)
+		if !errors.Is(err2, errNotFound) {
+			t.Fatalf("newer 404 err2 = %v, want errNotFound", err2)
+		}
+		if err1 == nil {
+			t.Fatalf("older 500 resurrected evicted entry as stale fallback: %+v", rd1)
+		}
+		if got, ok := a.site.lookup("/item/1.json"); ok {
+			t.Fatalf("cache unexpectedly repopulated: %q", string(got.body))
+		}
+	})
+
+	t.Run("older_500_returns_newer_200_without_stale_error", func(t *testing.T) {
+		a, rd1, _, err1, err2 := runPair(
+			t,
+			`{"id":1,"title":"seed"}`,
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusInternalServerError, "down"), nil
+			},
+			func() (*http.Response, error) {
+				return jsonResponse(http.StatusOK, `{"id":1,"title":"new"}`), nil
+			},
+		)
+		if err2 != nil {
+			t.Fatalf("newer 200 err2 = %v, want nil", err2)
+		}
+		if err1 != nil || rd1.stale != nil || string(rd1.body) != `{"id":1,"title":"new"}` {
+			t.Fatalf("older 500 got (body=%q stale=%v err=%v), want clean newer body", string(rd1.body), rd1.stale, err1)
+		}
+		if st := a.status(); st.State != "ok" {
+			t.Fatalf("superseded 500 poisoned status: %+v", st)
+		}
+	})
+}
+
+func TestConcurrentOutOfOrderHealthStatus(t *testing.T) {
+	t.Run("older_slow_500_does_not_clobber_newer_live_200", func(t *testing.T) {
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite("https://hacker-news.firebaseio.com/v0")
+
+		entered1 := make(chan struct{})
+		release1 := make(chan struct{})
+		entered2 := make(chan struct{})
+		release2 := make(chan struct{})
+		a.site.http.Transport = &gatedRoundTrip{
+			handler: func(req *http.Request) (*http.Response, error) {
+				switch strings.TrimPrefix(req.URL.Path, "/v0") {
+				case "/item/1.json":
+					close(entered1)
+					<-release1
+					return jsonResponse(http.StatusInternalServerError, "down"), nil
+				case "/item/2.json":
+					close(entered2)
+					<-release2
+					return jsonResponse(http.StatusOK, `{"id":2,"title":"healthy"}`), nil
+				default:
+					return jsonResponse(http.StatusNotFound, "null"), nil
+				}
+			},
+		}
+
+		done1 := make(chan struct{})
+		go func() {
+			defer close(done1)
+			_, _ = a.read(context.Background(), "/item/1.json", 0, nil)
+		}()
+		<-entered1
+
+		done2 := make(chan struct{})
+		go func() {
+			defer close(done2)
+			_, _ = a.read(context.Background(), "/item/2.json", 0, nil)
+		}()
+		<-entered2
+
+		close(release2)
+		<-done2
+		if st := a.status(); st.State != "ok" {
+			t.Fatalf("after newer 200 status = %+v, want ok", st)
+		}
+
+		close(release1)
+		<-done1
+		if st := a.status(); st.State != "ok" {
+			t.Fatalf("older slow 500 clobbered newer healthy status: %+v", st)
+		}
+	})
+
+	t.Run("older_slow_200_does_not_hide_newer_500", func(t *testing.T) {
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite("https://hacker-news.firebaseio.com/v0")
+
+		entered1 := make(chan struct{})
+		release1 := make(chan struct{})
+		entered2 := make(chan struct{})
+		release2 := make(chan struct{})
+		a.site.http.Transport = &gatedRoundTrip{
+			handler: func(req *http.Request) (*http.Response, error) {
+				switch strings.TrimPrefix(req.URL.Path, "/v0") {
+				case "/item/1.json":
+					close(entered1)
+					<-release1
+					return jsonResponse(http.StatusOK, `{"id":1,"title":"older"}`), nil
+				case "/item/2.json":
+					close(entered2)
+					<-release2
+					return jsonResponse(http.StatusInternalServerError, "down"), nil
+				default:
+					return jsonResponse(http.StatusNotFound, "null"), nil
+				}
+			},
+		}
+
+		done1 := make(chan struct{})
+		go func() {
+			defer close(done1)
+			_, _ = a.read(context.Background(), "/item/1.json", 0, nil)
+		}()
+		<-entered1
+
+		done2 := make(chan struct{})
+		go func() {
+			defer close(done2)
+			_, _ = a.read(context.Background(), "/item/2.json", 0, nil)
+		}()
+		<-entered2
+
+		close(release2)
+		<-done2
+		if st := a.status(); st.State != "error" {
+			t.Fatalf("after newer 500 status = %+v, want error", st)
+		}
+
+		close(release1)
+		<-done1
+		if st := a.status(); st.State != "error" {
+			t.Fatalf("older slow 200 hid newer 500 failure: %+v", st)
+		}
+	})
+
+	t.Run("older_slow_500_fenced_by_newer_404", func(t *testing.T) {
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite("https://hacker-news.firebaseio.com/v0")
+
+		entered1 := make(chan struct{})
+		release1 := make(chan struct{})
+		entered2 := make(chan struct{})
+		release2 := make(chan struct{})
+		a.site.http.Transport = &gatedRoundTrip{
+			handler: func(req *http.Request) (*http.Response, error) {
+				switch strings.TrimPrefix(req.URL.Path, "/v0") {
+				case "/item/1.json":
+					close(entered1)
+					<-release1
+					return jsonResponse(http.StatusInternalServerError, "down"), nil
+				case "/item/2.json":
+					close(entered2)
+					<-release2
+					return jsonResponse(http.StatusNotFound, "null"), nil
+				default:
+					return jsonResponse(http.StatusNotFound, "null"), nil
+				}
+			},
+		}
+
+		done1 := make(chan struct{})
+		go func() {
+			defer close(done1)
+			_, _ = a.read(context.Background(), "/item/1.json", 0, nil)
+		}()
+		<-entered1
+
+		done2 := make(chan struct{})
+		go func() {
+			defer close(done2)
+			_, _ = a.read(context.Background(), "/item/2.json", 0, nil)
+		}()
+		<-entered2
+
+		close(release2)
+		<-done2
+		if st := a.status(); st.State != "ok" {
+			t.Fatalf("after newer 404 status = %+v, want ok", st)
+		}
+
+		close(release1)
+		<-done1
+		if st := a.status(); st.State != "ok" {
+			t.Fatalf("older slow 500 clobbered status fenced by newer 404: %+v", st)
+		}
+	})
+
+	t.Run("newer_404_preserves_existing_error_status", func(t *testing.T) {
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite("https://hacker-news.firebaseio.com/v0")
+		a.site.http.Transport = &gatedRoundTrip{
+			handler: func(req *http.Request) (*http.Response, error) {
+				switch strings.TrimPrefix(req.URL.Path, "/v0") {
+				case "/item/1.json":
+					return jsonResponse(http.StatusInternalServerError, "down"), nil
+				default:
+					return jsonResponse(http.StatusNotFound, "null"), nil
+				}
+			},
+		}
+
+		if _, err := a.read(context.Background(), "/item/1.json", 0, nil); err == nil {
+			t.Fatal("expected HTTP 500 error")
+		}
+		if _, err := a.read(context.Background(), "/item/2.json", 0, nil); !errors.Is(err, errNotFound) {
+			t.Fatalf("expected errNotFound, got %v", err)
+		}
+		if st := a.status(); st.State != "error" {
+			t.Fatalf("newer 404 cleared existing error status: %+v", st)
+		}
+	})
+}
+
+func TestCapacityEvictionDuringRefreshPreservesStaleFallback(t *testing.T) {
+	defer func(n int) { cacheEntries = n }(cacheEntries)
+	cacheEntries = 1
+
+	a := newApp()
+	a.logf = t.Logf
+	a.site = newSite("https://hacker-news.firebaseio.com/v0")
+	a.site.store("/item/1.json", []byte(`{"id":1,"title":"cached-v1"}`), time.Now().Add(-time.Hour))
+
+	entered1 := make(chan struct{})
+	release1 := make(chan struct{})
+	a.site.http.Transport = &gatedRoundTrip{
+		handler: func(req *http.Request) (*http.Response, error) {
+			switch strings.TrimPrefix(req.URL.Path, "/v0") {
+			case "/item/1.json":
+				close(entered1)
+				<-release1
+				return jsonResponse(http.StatusInternalServerError, "down"), nil
+			case "/item/2.json":
+				return jsonResponse(http.StatusOK, `{"id":2,"title":"evictor"}`), nil
+			default:
+				return jsonResponse(http.StatusNotFound, "null"), nil
+			}
+		},
+	}
+
+	var (
+		rd1  reading
+		err1 error
+	)
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		rd1, err1 = a.read(context.Background(), "/item/1.json", itemFor, nil)
+	}()
+	<-entered1
+
+	// An unrelated successful fetch evicts /item/1.json due to cacheEntries=1.
+	if _, err := a.read(context.Background(), "/item/2.json", 0, nil); err != nil {
+		t.Fatalf("evictor read failed: %v", err)
+	}
+	if _, ok := a.site.lookup("/item/1.json"); ok {
+		t.Fatal("expected /item/1.json to be evicted by capacity")
+	}
+
+	close(release1)
+	<-done1
+
+	if err1 != nil || rd1.stale == nil || string(rd1.body) != `{"id":1,"title":"cached-v1"}` {
+		t.Fatalf("capacity-evicted refresh got (body=%q stale=%v err=%v), want stale fallback to cached-v1",
+			string(rd1.body), rd1.stale, err1)
+	}
+}
+
+func TestSiteCacheAndHealthInterleaving_Rapid(t *testing.T) {
+	paths := []string{"/item/1.json", "/item/2.json"}
+	const (
+		outcomeOK = iota
+		outcomeNotFound
+		outcomeServerErr
+		outcomeCancel
+	)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		n := rapid.IntRange(2, 6).Draw(rt, "n")
+		seed1 := rapid.Bool().Draw(rt, "seed1")
+		seed2 := rapid.Bool().Draw(rt, "seed2")
+
+		reqPaths := make([]string, n)
+		outcomes := make([]int, n)
+		for i := range n {
+			reqPaths[i] = rapid.SampledFrom(paths).Draw(rt, fmt.Sprintf("path_%d", i))
+			outcomes[i] = rapid.IntRange(outcomeOK, outcomeCancel).Draw(rt, fmt.Sprintf("outcome_%d", i))
+		}
+		perm := rapid.Permutation(func() []int {
+			out := make([]int, n)
+			for i := range n {
+				out[i] = i
+			}
+			return out
+		}()).Draw(rt, "completion_order")
+
+		a := newApp()
+		a.logf = func(string, ...any) {}
+		a.site = newSite("https://hacker-news.firebaseio.com/v0")
+		if seed1 {
+			a.site.store(paths[0], []byte(`{"id":1,"v":"seed"}`), time.Now().Add(-time.Hour))
+		}
+		if seed2 {
+			a.site.store(paths[1], []byte(`{"id":2,"v":"seed"}`), time.Now().Add(-time.Hour))
+		}
+
+		entered := make([]chan struct{}, n)
+		release := make([]chan struct{}, n)
+		done := make([]chan struct{}, n)
+		ctxs := make([]context.Context, n)
+		cancels := make([]context.CancelFunc, n)
+		for i := range n {
+			entered[i] = make(chan struct{})
+			release[i] = make(chan struct{})
+			done[i] = make(chan struct{})
+			ctxs[i], cancels[i] = context.WithCancel(context.Background())
+		}
+
+		var idx atomic.Int32
+		a.site.http.Transport = &gatedRoundTrip{
+			handler: func(req *http.Request) (*http.Response, error) {
+				i := int(idx.Add(1) - 1)
+				close(entered[i])
+				<-release[i]
+				switch outcomes[i] {
+				case outcomeOK:
+					return jsonResponse(http.StatusOK, fmt.Sprintf(`{"v":%d}`, i)), nil
+				case outcomeNotFound:
+					return jsonResponse(http.StatusNotFound, "null"), nil
+				case outcomeServerErr:
+					return jsonResponse(http.StatusInternalServerError, "down"), nil
+				default:
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				}
+			},
+		}
+
+		// Launch in deterministic fetch-start order 0..n-1 so seq(i) = i+1.
+		for i := range n {
+			go func(i int) {
+				defer close(done[i])
+				_, _ = a.read(ctxs[i], reqPaths[i], 0, nil)
+			}(i)
+			<-entered[i]
+		}
+
+		// Complete in arbitrary Rapid-chosen permutation.
+		for _, i := range perm {
+			if outcomes[i] == outcomeCancel {
+				cancels[i]()
+			}
+			close(release[i])
+			<-done[i]
+		}
+		for i := range n {
+			cancels[i]()
+		}
+
+		// Model oracle: final cache per path must match the highest-seq definitive (200/404) outcome.
+		seeded := map[string]string{}
+		if seed1 {
+			seeded[paths[0]] = `{"id":1,"v":"seed"}`
+		}
+		if seed2 {
+			seeded[paths[1]] = `{"id":2,"v":"seed"}`
+		}
+		for _, p := range paths {
+			wantExists := false
+			wantBody := ""
+			if body, ok := seeded[p]; ok {
+				wantExists = true
+				wantBody = body
+			}
+			for i := range n {
+				if reqPaths[i] != p {
+					continue
+				}
+				switch outcomes[i] {
+				case outcomeOK:
+					wantExists = true
+					wantBody = fmt.Sprintf(`{"v":%d}`, i)
+				case outcomeNotFound:
+					wantExists = false
+					wantBody = ""
+				}
+			}
+			got, ok := a.site.lookup(p)
+			if ok != wantExists || (wantExists && string(got.body) != wantBody) {
+				rt.Fatalf("path %s cache = (%q, %v), want (%q, %v) (paths=%v outcomes=%v perm=%v)",
+					p, string(got.body), ok, wantBody, wantExists, reqPaths, outcomes, perm)
+			}
+		}
+
+		// Model oracle: final connector status follows completion order with monotonic
+		// healthSeq fencing (200 sets ok, 500 sets error, 404 advances fence preserving state).
+		type cacheSlot struct {
+			exists bool
+			seq    int
+		}
+		oracleCache := map[string]cacheSlot{}
+		if seed1 {
+			oracleCache[paths[0]] = cacheSlot{exists: true, seq: 0}
+		}
+		if seed2 {
+			oracleCache[paths[1]] = cacheSlot{exists: true, seq: 0}
+		}
+		oracleFence := map[string]int{}
+		oracleHealthSeq := 0
+		wantState := "ok"
+		for _, i := range perm {
+			seq := i + 1
+			p := reqPaths[i]
+			slot := oracleCache[p]
+			switch outcomes[i] {
+			case outcomeOK:
+				if slot.exists && slot.seq > seq {
+					if slot.seq > oracleHealthSeq {
+						oracleHealthSeq = slot.seq
+						wantState = "ok"
+					}
+				} else {
+					if seq >= oracleFence[p] {
+						oracleFence[p] = seq
+						oracleCache[p] = cacheSlot{exists: true, seq: seq}
+					}
+					if seq > oracleHealthSeq {
+						oracleHealthSeq = seq
+						wantState = "ok"
+					}
+				}
+			case outcomeNotFound:
+				if slot.exists && slot.seq > seq {
+					if slot.seq > oracleHealthSeq {
+						oracleHealthSeq = slot.seq
+						wantState = "ok"
+					}
+				} else {
+					if seq >= oracleFence[p] {
+						oracleFence[p] = seq
+						oracleCache[p] = cacheSlot{}
+					}
+					if seq > oracleHealthSeq {
+						oracleHealthSeq = seq
+					}
+				}
+			case outcomeServerErr:
+				if slot.exists && slot.seq > seq {
+					if slot.seq > oracleHealthSeq {
+						oracleHealthSeq = slot.seq
+						wantState = "ok"
+					}
+				} else if seq > oracleHealthSeq {
+					oracleHealthSeq = seq
+					wantState = "error"
+				}
+			case outcomeCancel:
+				// Ignored for cache and connector health.
+			}
+		}
+		if st := a.status(); st.State != wantState {
+			rt.Fatalf("status = %+v, want state=%q (paths=%v outcomes=%v perm=%v)",
+				st, wantState, reqPaths, outcomes, perm)
+		}
+
+		// No in-flight or fence metadata may leak once all requests settle.
+		a.site.mu.Lock()
+		inFlightLen := len(a.site.inFlight)
+		fenceLen := len(a.site.fence)
+		notFoundFenceLen := len(a.site.notFoundFence)
+		a.site.mu.Unlock()
+		if inFlightLen != 0 || fenceLen != 0 || notFoundFenceLen != 0 {
+			rt.Fatalf("leaked fencing state: inFlight=%d fence=%d notFoundFence=%d", inFlightLen, fenceLen, notFoundFenceLen)
+		}
+	})
+}
