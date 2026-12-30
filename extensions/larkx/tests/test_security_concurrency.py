@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -217,6 +218,217 @@ class AccountIsolationAndActionLockTest(unittest.TestCase):
         self.assertEqual(exc_gu.exception.code, "cannot_send")
 
         self.assertEqual(self.backend.sent, [])
+
+    def test_trusted_handover_aborts_on_account_switch_during_chat_info_lookup(self):
+        self._sign_in(ACCOUNT_A, "Account A")
+        self.c.trusted_rules = normalize_agent_trusted_rules([
+            {"sender_id": TRUSTED, "scope": "group", "prefixes": "/agent"},
+        ])
+        lookup_started = threading.Event()
+        lookup_release = threading.Event()
+
+        def blocking_chat_info(cid):
+            lookup_started.set()
+            lookup_release.wait(5)
+            return {"name": "Group", "kind": "group", "last_position": 1, "mute": "unknown"}
+
+        self.backend.chat_info = blocking_chat_info
+        raw = normalize({
+            "msg_id": "m_tr_race", "chat_id": "g_race", "chat_type": 0, "position": 1,
+            "from_id": TRUSTED, "msg_type": 4, "msg_type_name": "TEXT",
+            "content": "/agent secret during switch", "create_time": time.time(),
+        }, lambda *_: "")
+
+        gen_a = self.c._account_gen
+        t = threading.Thread(target=self.c._on_live, args=(raw, gen_a))
+        t.start()
+        self.assertTrue(lookup_started.wait(2))
+
+        # Logout Account A and sign in Account B while trusted chat_kind lookup is blocked.
+        self.c.logout({})
+        self._sign_in(ACCOUNT_B, "Account B")
+        lookup_release.set()
+        t.join(5)
+        time.sleep(0.05)
+
+        self.assertEqual(self.hub.received, [])
+        self.assertIsNone(self.store.trusted_request("m_tr_race"))
+
+    def test_guest_handover_aborts_on_account_switch_during_retry(self):
+        self._sign_in(ACCOUNT_A, "Account A")
+        self.c.guest_rules = GuestRules({"guest_dm_mode": "auto"})
+        self.c.guest_dm_enabled = True
+        self.c.guest_dm_allowed_senders = frozenset((GUEST,))
+
+        retry_entered = threading.Event()
+        retry_release = threading.Event()
+        receive_calls = []
+
+        def flaky_call(method, params):
+            if method == "channel.receive":
+                receive_calls.append(params)
+                if len(receive_calls) == 1:
+                    raise RuntimeError("transient hub timeout")
+                return {}
+            return {}
+
+        def blocking_sleep(_seconds):
+            retry_entered.set()
+            retry_release.wait(5)
+
+        self.hub.call = flaky_call
+        m = message("m_gu_retry", "dm_retry", 1, sender=GUEST, kind="dm", text="/agent retry race")
+        self.c.on_message(m)
+        payload = {"id": m["id"], "text": "retry race", "chat_id": m["chat"], "chat_kind": "direct", "owner": False}
+        gen_a = self.c._account_gen
+        result = []
+
+        def run_handover():
+            with mock.patch.object(connector_mod.time, "sleep", side_effect=blocking_sleep):
+                result.append(self.c._hand_over_guest(m, payload, generation=gen_a, account=ACCOUNT_A))
+
+        t = threading.Thread(target=run_handover)
+        t.start()
+        self.assertTrue(retry_entered.wait(2))
+
+        self.c.logout({})
+        self._sign_in(ACCOUNT_B, "Account B")
+        retry_release.set()
+        t.join(5)
+
+        self.assertEqual(result, [False])
+        self.assertEqual(len(receive_calls), 1)
+        self.assertIsNone(self.store.guest_request("m_gu_retry"))
+
+    def test_guest_handover_does_not_register_when_account_switches_mid_hub_call(self):
+        self._sign_in(ACCOUNT_A, "Account A")
+        m = message("m_gu_mid", "dm_mid", 1, sender=GUEST, kind="dm", text="/agent mid call")
+        self.c.on_message(m)
+        payload = {"id": m["id"], "text": "mid call", "chat_id": m["chat"], "chat_kind": "direct", "owner": False}
+        gen_a = self.c._account_gen
+
+        orig_call = self.hub.call
+
+        def switch_during_call(method, params):
+            if method == "channel.receive":
+                self.c.logout({})
+                self._sign_in(ACCOUNT_B, "Account B")
+                return {}
+            return orig_call(method, params)
+
+        self.hub.call = switch_during_call
+        taken = self.c._hand_over_guest(m, payload, generation=gen_a, account=ACCOUNT_A)
+        self.assertFalse(taken)
+        self.assertIsNone(self.store.guest_request("m_gu_mid"))
+        with self.assertRaises(RpcError) as exc:
+            self.c.channel_send({"ref": "ref_mid", "reply_to": "m_gu_mid", "text": "leak", "kind": "answer"})
+        self.assertEqual(exc.exception.code, "cannot_send")
+
+    def test_migrated_unowned_guest_and_trusted_rows_fail_closed_for_all_accounts(self):
+        db_path = os.path.join(self.dir.name, "legacy_unowned.db")
+        db = sqlite3.connect(db_path)
+        db.executescript("""
+            CREATE TABLE guest_requests (
+                id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL,
+                claimed INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL DEFAULT 0
+            );
+            CREATE TABLE trusted_requests (
+                id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL,
+                scope TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL DEFAULT 0
+            );
+        """)
+        db.execute("INSERT INTO guest_requests VALUES ('g_old', 'dm_old', ?, 0, 100.0)", (GUEST,))
+        db.execute("INSERT INTO trusted_requests VALUES ('t_old', 'g_old', ?, 'group', '/agent', 100.0)", (TRUSTED,))
+        db.commit()
+        db.close()
+
+        legacy_store = Store(db_path)
+        self.addCleanup(legacy_store.close)
+        self.assertEqual(legacy_store.guest_request("g_old")["account"], "")
+        self.assertEqual(legacy_store.trusted_request("t_old")["account"], "")
+
+        legacy_backend = _SwitchableBackend()
+        legacy_c = Connector(legacy_backend, legacy_store, ChannelHub())
+        legacy_c._ready.set()
+        legacy_backend.poll = "done"
+        self.addCleanup(lambda: (
+            [h["done"].set() for h in legacy_backend.listeners],
+            legacy_c.close(),
+        ))
+        legacy_c.on_message(message("g_old", "dm_old", 1, sender=GUEST, kind="dm", text="/agent old guest"))
+        legacy_c.on_message(message("t_old", "g_old", 1, sender=TRUSTED, kind="group", text="/agent old trusted"))
+
+        for acct, name in ((ACCOUNT_A, "Account A"), (ACCOUNT_B, "Account B")):
+            legacy_backend.next_account = {"id": acct, "name": name}
+            self.assertTrue(legacy_c.login_step({"step": "scan"})["done"])
+            with self.assertRaises(RpcError) as exc_g:
+                legacy_c.channel_send({"ref": "r_g_" + acct, "reply_to": "g_old", "text": "ans", "kind": "answer"})
+            self.assertEqual(exc_g.exception.code, "cannot_send")
+            with self.assertRaises(RpcError) as exc_t:
+                legacy_c.channel_send({"ref": "r_t_" + acct, "reply_to": "t_old", "text": "ans", "kind": "answer"})
+            self.assertEqual(exc_t.exception.code, "cannot_send")
+            legacy_c.logout({})
+        self.assertEqual(legacy_backend.sent, [])
+
+    def test_migrated_rows_backfill_only_verified_per_row_owner(self):
+        db_path = os.path.join(self.dir.name, "legacy_verified.db")
+        db = sqlite3.connect(db_path)
+        db.executescript("""
+            CREATE TABLE sends (key TEXT PRIMARY KEY, result TEXT, account TEXT, owner TEXT);
+            CREATE TABLE pending_reactions (
+                account TEXT NOT NULL, request TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE,
+                PRIMARY KEY (account, request)
+            );
+            CREATE TABLE guest_pace (
+                account TEXT NOT NULL, chat TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '',
+                state TEXT NOT NULL, updated_at REAL NOT NULL DEFAULT 0,
+                PRIMARY KEY (account, chat, topic)
+            );
+            CREATE TABLE guest_requests (
+                id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL,
+                claimed INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL DEFAULT 0
+            );
+            CREATE TABLE trusted_requests (
+                id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL,
+                scope TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL DEFAULT 0
+            );
+        """)
+        pace_state = json.dumps({
+            "cooldown_until": 0.0, "sent": {}, "floor": 1, "thread_mark": None,
+            "visitors": {GUEST: {"asked": {"g_paced": 100.0}, "drafts": {}, "seen": ["g_paced"]}},
+        })
+        db.execute("INSERT INTO guest_pace VALUES (?, 'dm_p', '', ?, 100.0)", (ACCOUNT_A, pace_state))
+        db.execute("INSERT INTO guest_requests VALUES ('g_paced', 'dm_p', ?, 0, 100.0)", (GUEST,))
+        db.execute("INSERT INTO guest_requests VALUES ('g_unverified', 'dm_u', ?, 0, 100.0)", (GUEST,))
+
+        db.execute("INSERT INTO sends VALUES ('command-ack:t_ack', 'm_ack', ?, 'w1')", (ACCOUNT_A,))
+        db.execute("INSERT INTO pending_reactions VALUES (?, 't_react', 'rcpt_1')", (ACCOUNT_A,))
+        db.execute("INSERT INTO pending_reactions VALUES (?, 't_conflict', 'rcpt_a')", (ACCOUNT_A,))
+        db.execute("INSERT INTO sends VALUES ('command-ack:t_conflict', 'm_ack2', ?, 'w2')", (ACCOUNT_B,))
+        db.execute("INSERT INTO trusted_requests VALUES ('t_ack', 'g_1', ?, 'group', '/agent', 100.0)", (TRUSTED,))
+        db.execute("INSERT INTO trusted_requests VALUES ('t_react', 'g_1', ?, 'group', '/agent', 100.0)", (TRUSTED,))
+        db.execute("INSERT INTO trusted_requests VALUES ('t_conflict', 'g_1', ?, 'group', '/agent', 100.0)", (TRUSTED,))
+        db.commit()
+        db.close()
+
+        migrated = Store(db_path)
+        self.addCleanup(migrated.close)
+        self.assertEqual(migrated.guest_request("g_paced")["account"], ACCOUNT_A)
+        self.assertEqual(migrated.guest_request("g_unverified")["account"], "")
+        self.assertEqual(migrated.trusted_request("t_ack")["account"], ACCOUNT_A)
+        self.assertEqual(migrated.trusted_request("t_react")["account"], ACCOUNT_A)
+        self.assertEqual(migrated.trusted_request("t_conflict")["account"], "")
+
+    def test_register_request_never_reassigns_existing_account_owner(self):
+        self.store.register_guest_request("g_own", "dm_1", GUEST, 10.0, account=ACCOUNT_A)
+        self.store.register_guest_request("g_own", "dm_1", GUEST, 11.0, account=ACCOUNT_B)
+        self.assertEqual(self.store.guest_request("g_own")["account"], ACCOUNT_A)
+
+        self.store.register_trusted_request("t_own", "g_1", TRUSTED, "group", "/agent", 10.0, account=ACCOUNT_A)
+        self.store.register_trusted_request("t_own", "g_1", TRUSTED, "group", "/agent", 11.0, account=ACCOUNT_B)
+        self.assertEqual(self.store.trusted_request("t_own")["account"], ACCOUNT_A)
 
     def test_send_dm_create_chat_failure_releases_claim_and_card_for_retry(self):
         self._sign_in(ACCOUNT_A, "Account A")

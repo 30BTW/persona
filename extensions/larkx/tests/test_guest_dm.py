@@ -654,7 +654,7 @@ class GuestReplySuffixTest(unittest.TestCase):
 
     def send_guest_answer(self):
         self.c.on_message(guest_message())
-        self.c.store.register_guest_request("g1", CHAT, GUEST, time.time())
+        self.c.store.register_guest_request("g1", CHAT, GUEST, time.time(), account=ME)
         self.c.channel_send({"ref": "guest", "reply_to": "g1", "text": "answer  ", "kind": "answer"})
 
     def test_only_the_guest_answer_uses_the_override(self):
@@ -672,7 +672,7 @@ class GuestReplySuffixTest(unittest.TestCase):
     def test_guest_answer_already_ending_with_guest_suffix_is_not_duplicated(self):
         self.initialize({"agent_reply_suffix": "Owner AI", "guest_dm_reply_suffix": "Guest AI"})
         self.c.on_message(guest_message())
-        self.c.store.register_guest_request("g1", CHAT, GUEST, time.time())
+        self.c.store.register_guest_request("g1", CHAT, GUEST, time.time(), account=ME)
         self.c.channel_send({"ref": "guest_dup", "reply_to": "g1", "text": "answer\n\nGuest AI", "kind": "answer"})
         self.assertEqual(self.backend.sent, [(CHAT, "answer\n\nGuest AI", "g1")])
 
@@ -791,7 +791,7 @@ class GuestSettingsAndMigrationTest(unittest.TestCase):
             store = Store(path)
             self.addCleanup(store.close)
             self.assertIsNone(store.guest_request("missing"))
-            store.register_guest_request("g1", CHAT, GUEST, 12.0)
+            store.register_guest_request("g1", CHAT, GUEST, 12.0, account=ME)
             row = store.guest_request("g1")
             self.assertEqual((row["id"], row["chat"], row["sender"], row["claimed"], row["created_at"]),
                              ("g1", CHAT, GUEST, 0, 12.0))

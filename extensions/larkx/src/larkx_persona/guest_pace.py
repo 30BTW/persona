@@ -197,6 +197,8 @@ class Probe:
     floor: int
     sent: dict
     ready_senders: frozenset = field(default_factory=frozenset)
+    account: str = ""
+    generation: object = None
     owner: str = ""  # what showed the owner
     owner_at: float = 0.0
     recalled: set = field(default_factory=set)
@@ -218,6 +220,7 @@ class GuestPace:
         self.question_chars = question_chars
         self._clock = clock
         self._account = ""
+        self._generation = None
         self._convs = {}
         self._yielded = {}  # request ids taken over, newest last
         self._failure = ""  # what the last look could not read
@@ -234,11 +237,15 @@ class GuestPace:
             self._expire(conv, now)
         return self._convs.setdefault((chat, topic), conv or Conversation(chat, topic))
 
-    def offer(self, m, trigger, request, message):
+    def offer(self, m, trigger, request, message, *, account=None, generation=None):
         """A visitor's admitted request: message is what the hub would get if it were handed over alone."""
         now, sender = self._clock(), str(m["sender"])
         with self._changed:
             if self._closed:
+                return
+            if account is not None and self._account and account != self._account:
+                return
+            if generation is not None and self._generation is not None and generation != self._generation:
                 return
             conv = self._conv(m["chat"], topic_of(m), now)
             if conv.cooldown_until:
@@ -499,12 +506,13 @@ class GuestPace:
                      {e["id"]: e["position"] for v in cold for e in v.pending}, min((v.opened for v in cold), default=0),
                      [e["id"] for v in visitors for e in v.pending], bool(ready_senders),
                      conv.floor, {i: list(known) for i, known in conv.sent.items()},
-                     ready_senders=ready_senders)
+                     ready_senders=ready_senders, account=self._account, generation=self._generation)
 
     def _settle(self, p, now):
         """Applies what a look found, and takes the requests that may go to the hub now."""
         conv = p.conv
-        if self._convs.get((conv.chat, conv.topic)) is not conv or conv.epoch != p.epoch:
+        if (self._convs.get((conv.chat, conv.topic)) is not conv or conv.epoch != p.epoch
+                or self._account != p.account or self._generation != p.generation):
             return []
         if p.recalled:
             self._withdraw(conv, p.recalled, now)
@@ -539,7 +547,7 @@ class GuestPace:
                 ident, message = merge(v.pending, self.question_chars)
                 v.batch, v.pending = v.pending, []
                 v.asked[ident] = now
-                launches.append((conv, conv.epoch, sender, ident, message))
+                launches.append((conv, conv.epoch, sender, ident, message, p.account, p.generation))
         self._expire(conv, now)
         conv.next_probe = now + self._interval(conv, now)
         self._save(conv, now)
@@ -556,12 +564,15 @@ class GuestPace:
         v.opened = v.asked.pop(ident) - self.delay
         v.pending, v.batch = [*v.batch, *v.pending][-PENDING_MOST:], []
 
-    def _hand_over(self, conv, epoch, sender, ident, message):
+    def _hand_over(self, conv, epoch, sender, ident, message, account=None, generation=None):
         try:
             taken = False
             try:
-                row = self.host.store.message(ident)
-                taken = row is not None and self.host._hand_over_guest(row, message, paced=True)
+                if account is None or self.host._generation_active(generation, account):
+                    row = self.host.store.message(ident)
+                    taken = row is not None and self.host._hand_over_guest(
+                        row, message, paced=True, generation=generation, account=account,
+                    )
             except Exception as e:
                 self.host._log("handing a paced guest request over failed: %s" % type(e).__name__)
             now = self._clock()
@@ -704,11 +715,11 @@ class GuestPace:
 
     # Running
 
-    def resume(self, account):
+    def resume(self, account, generation=None):
         """Picks up what an earlier run kept for account. Another account's conversations are forgotten."""
         now = self._clock()
         with self._changed:
-            self._account, self._convs = account, {}
+            self._account, self._generation, self._convs = account, generation, {}
             self.host.store.clear_guest_pace(account)
             for row in self.host.store.guest_pace(account):
                 conv = Conversation(row["chat"], row["topic"])
@@ -736,6 +747,8 @@ class GuestPace:
         with self._changed:
             for conv in self._convs.values():
                 self._disown(conv)
+            self._account = ""
+            self._generation = None
             self._convs = {}
             self.host.store.clear_guest_pace()
 

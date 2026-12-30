@@ -1,5 +1,11 @@
 # larkx changelog
 
+## 0.27.2 - 2026-12-30
+
+- Carry callback session generation and original account identity through `_on_live`, trusted lookup, `_hand_over`, `_hand_over_guest`, and `GuestPace` handover retries so mid-flight logouts or account switches abort handover and registration immediately.
+- Enforce fail-closed account ownership checks on `guest_requests` and `trusted_requests` (rejecting blank ownership for all accounts), backfill legacy migrated rows only when per-row durable state proves one unambiguous owner, and prevent conflict upserts from reassigning an owned row.
+- Add bounded seeded state-machine model verification (`test_session_guest_pace_model.py`) covering session generation fencing, catch-up coalescing, handover switches, and multi-visitor guest-pace readiness interleavings.
+
 ## 0.27.1 - 2026-12-30
 
 - Fence long-connection listener (`_on_link` / `_on_live`) and catch-up workers by session generation so stale callbacks from a signed-out or superseded account cannot overwrite a new session's link state, mark it expired, deliver messages across accounts, or drop the new session's catch-up.

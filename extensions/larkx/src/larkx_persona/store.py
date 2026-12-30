@@ -156,9 +156,11 @@ class Store:
                 self._db.execute("ALTER TABLE guest_requests ADD COLUMN %s INTEGER NOT NULL DEFAULT 0" % col)
         if "account" not in columns:
             self._db.execute("ALTER TABLE guest_requests ADD COLUMN account TEXT NOT NULL DEFAULT ''")
+            self._backfill_guest_request_accounts()
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(trusted_requests)")}
         if "account" not in columns:
             self._db.execute("ALTER TABLE trusted_requests ADD COLUMN account TEXT NOT NULL DEFAULT ''")
+            self._backfill_trusted_request_accounts()
         # Older chats have no verified mute or feed state. Keep their existing inbox behavior until a refresh succeeds.
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(chats)")}
         if "mute" not in columns:
@@ -180,6 +182,61 @@ class Store:
         # 0.1 named a direct chat it saw only through the user's own messages 私聊 ("direct chat") for good.
         self._db.execute("UPDATE chats SET name = '' WHERE kind = 'dm' AND name = '私聊'")
         self._db.commit()
+
+    def _backfill_guest_request_accounts(self):
+        """Backfill legacy guest_requests rows only when guest_pace holds an unambiguous per-row owner."""
+        owners = {}
+        for row in self._db.execute("SELECT account, chat, state FROM guest_pace WHERE account != ''"):
+            acct, chat = str(row["account"] or ""), str(row["chat"] or "")
+            if not acct or not chat:
+                continue
+            try:
+                state = json.loads(row["state"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            visitors = state.get("visitors") if isinstance(state, dict) else None
+            if not isinstance(visitors, dict):
+                continue
+            for sender, visitor in visitors.items():
+                if not isinstance(visitor, dict):
+                    continue
+                req_ids = set()
+                for key in ("asked", "drafts"):
+                    mapping = visitor.get(key)
+                    if isinstance(mapping, dict):
+                        req_ids.update(str(i) for i in mapping if i)
+                seen = visitor.get("seen")
+                if isinstance(seen, list):
+                    req_ids.update(str(i) for i in seen if i)
+                for req_id in req_ids:
+                    owners.setdefault((req_id, chat, str(sender)), set()).add(acct)
+        for (req_id, chat, sender), accounts in owners.items():
+            if len(accounts) == 1:
+                owner = next(iter(accounts))
+                self._db.execute(
+                    "UPDATE guest_requests SET account = ? WHERE id = ? AND chat = ? AND sender = ? AND account = ''",
+                    (owner, req_id, chat, sender),
+                )
+
+    def _backfill_trusted_request_accounts(self):
+        """Backfill legacy trusted_requests rows only when per-request durable state proves one unambiguous owner."""
+        pending = [r["id"] for r in self._db.execute("SELECT id FROM trusted_requests WHERE account = ''")]
+        for req_id in pending:
+            accounts = set()
+            for r in self._db.execute(
+                "SELECT DISTINCT account FROM pending_reactions WHERE request = ? AND account != ''", (req_id,)
+            ):
+                accounts.add(str(r["account"]))
+            for r in self._db.execute(
+                "SELECT DISTINCT account FROM sends WHERE key = ? AND account IS NOT NULL AND account != ''",
+                ("command-ack:" + str(req_id),),
+            ):
+                accounts.add(str(r["account"]))
+            if len(accounts) == 1:
+                owner = next(iter(accounts))
+                self._db.execute(
+                    "UPDATE trusted_requests SET account = ? WHERE id = ? AND account = ''", (owner, req_id),
+                )
 
     def close(self):
         with self._lock:
@@ -588,7 +645,7 @@ class Store:
         self._do(
             "INSERT INTO guest_requests (id, chat, sender, claimed, created_at, account) VALUES (?, ?, ?, 0, ?, ?)"
             " ON CONFLICT (id) DO UPDATE SET chat = excluded.chat, sender = excluded.sender,"
-            " account = CASE WHEN excluded.account != '' THEN excluded.account ELSE guest_requests.account END",
+            " account = CASE WHEN guest_requests.account = '' THEN excluded.account ELSE guest_requests.account END",
             msg_id, chat, sender, created_at, str(account or ""))
 
     def guest_request(self, msg_id):
@@ -653,7 +710,7 @@ class Store:
             " VALUES (?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT (id) DO UPDATE SET chat = excluded.chat, sender = excluded.sender,"
             " scope = excluded.scope, trigger = excluded.trigger,"
-            " account = CASE WHEN excluded.account != '' THEN excluded.account ELSE trusted_requests.account END",
+            " account = CASE WHEN trusted_requests.account = '' THEN excluded.account ELSE trusted_requests.account END",
             msg_id, chat, sender, scope, trigger, created_at, str(account or ""))
 
     def trusted_request(self, msg_id):

@@ -914,7 +914,7 @@ class Connector:
         self._linked.clear()
         self._dirty.set()
         if self.guest_pace is not None:
-            self.guest_pace.resume(account["id"])
+            self.guest_pace.resume(account["id"], generation=generation)
             self._start_guest_pace()
         if not self._closed:
             threading.Thread(
@@ -922,11 +922,18 @@ class Connector:
             ).start()
         self._linked.wait(LINK_WAIT_SECONDS)
 
-    def _generation_active(self, generation):
+    def _generation_active(self, generation, account=None):
         if generation is None:
-            return True
+            if account is None:
+                return True
+            with self._lock:
+                return self._account_id == account
         with self._lock:
-            return self._signed_in and self._account_gen == generation
+            if not self._signed_in or self._account_gen != generation:
+                return False
+            if account is not None and self._account_id != account:
+                return False
+            return True
 
     def _listen(self, stop, generation=None):
         thread = threading.current_thread()
@@ -991,21 +998,30 @@ class Connector:
         """A message pushed on the long connection: kept like any other, the user's own hook command goes to their
         hook, and their own /agent to the assistant. Fetched history never does either (catch_up calls on_message), so
         a restart handles nothing twice."""
-        if not self._generation_active(generation):
-            return
+        with self._lock:
+            if generation is not None:
+                if not self._signed_in or self._account_gen != generation:
+                    return
+                me = self._account_id
+            else:
+                if self._signed_in:
+                    generation = self._account_gen
+                me = self._account_id
         prior_chat = self.store.chat(m["chat"]) if m.get("chat") else None
         if self.on_message(m):
+            if not self._generation_active(generation, me):
+                return
             if m.get("type") != "SYSTEM":
                 pos = int(m.get("position") or 0)
-                if self._account_id and m.get("sender") == self._account_id:
+                if me and m.get("sender") == me:
                     self.store.mark_chat_read(m["chat"], pos)
                 elif pos > 0:
                     self.store.record_incoming_unread(m["chat"], pos)
                     if not self._guarded_guest(m):
-                        self._maybe_auto_react(m)
-            if not self._maybe_hook(m):
-                if not self._maybe_agent(m, prior_chat=prior_chat):
-                    self._maybe_guest_dm(m, prior_chat)
+                        self._maybe_auto_react(m, generation=generation)
+            if not self._maybe_hook(m, generation=generation, account=me):
+                if not self._maybe_agent(m, prior_chat=prior_chat, generation=generation, account=me):
+                    self._maybe_guest_dm(m, prior_chat, generation=generation, account=me)
 
     def _is_excluded(self, chat_id, kind=""):
         """Whether chat_id is excluded from inbox, snapshot, archive and history by privacy configuration."""
@@ -1020,9 +1036,9 @@ class Connector:
                 return True
         return False
 
-    def _maybe_auto_react(self, m):
+    def _maybe_auto_react(self, m, generation=None):
         """Optionally add one acknowledgement emoji on fresh live DMs or @-mentions (opt-in, once per message)."""
-        if not self.auto_react_enabled or not self._signed_in:
+        if not self.auto_react_enabled or not self._signed_in or not self._generation_active(generation):
             return
         chat_id = str(m.get("chat") or "")
         msg_id = str(m.get("id") or "")
@@ -1038,12 +1054,17 @@ class Connector:
             return
         if self._is_outgoing(m):
             return
+        if not self._generation_active(generation):
+            return
         key = "auto-react:" + msg_id
         claimed, _ = self.store.claim_send(key)
         if not claimed:
             return
         emoji = self.auto_react_emoji or "OK"
         try:
+            if not self._generation_active(generation):
+                self.store.release_send(key)
+                return
             self.backend.react(msg_id, emoji)
             self.store.finish_send(key, emoji)
         except Exception as e:
@@ -1425,7 +1446,7 @@ class Connector:
                 return True
         return False
 
-    def _resolve_trusted_chat_kind(self, m, need_lookup, prior_chat=None, *, allow_bot_chat=False):
+    def _resolve_trusted_chat_kind(self, m, need_lookup, prior_chat=None, *, allow_bot_chat=False, generation=None):
         chat_id = str(m.get("chat") or "")
         chat_row = prior_chat if prior_chat is not None else (self.store.chat(chat_id) or {})
         kind, blocked = classify_trusted_chat_kind(
@@ -1437,13 +1458,15 @@ class Connector:
         )
         if blocked:
             return "", True
-        if kind or not need_lookup or not self._signed_in:
+        if kind or not need_lookup or not self._signed_in or not self._generation_active(generation):
             return kind, False
         # Message lacked a verified chat kind: query chat_info on demand, failing closed on error or conflict.
         try:
             info = self.backend.chat_info(chat_id) or {}
         except Exception as e:
             self._log("checking chat kind for trusted scope failed: %s" % type(e).__name__)
+            return "", False
+        if not self._generation_active(generation):
             return "", False
         return classify_trusted_chat_kind(
             m.get("chat_kind") or "",
@@ -1454,7 +1477,7 @@ class Connector:
             allow_bot_chat=allow_bot_chat,
         )
 
-    def _resolve_trusted_agent_request(self, m, me, prior_chat=None):
+    def _resolve_trusted_agent_request(self, m, me, prior_chat=None, generation=None):
         """Match a fresh live non-owner message against agent_trusted_rules.
 
         Returns (request, trigger, route, trusted_scope) or None. Fails closed on unknown or conflicting
@@ -1507,7 +1530,11 @@ class Connector:
                     sources.append(extra)
 
         need_lookup = self._trusted_needs_chat_kind(m, me, sender_rules, sources, mentioned, mentioned_text)
-        chat_kind, blocked = self._resolve_trusted_chat_kind(m, need_lookup, prior_chat=prior_chat)
+        chat_kind, blocked = self._resolve_trusted_chat_kind(
+            m, need_lookup, prior_chat=prior_chat, generation=generation,
+        )
+        if not self._generation_active(generation, me):
+            return None
         if blocked:
             # If the conversation is a 1:1 bot chat (not official/system), allow only exact-sender rules with allow_bot=True.
             bot_rules = [
@@ -1518,9 +1545,9 @@ class Connector:
                 return None
             need_bot_lookup = self._trusted_needs_chat_kind(m, me, bot_rules, sources, mentioned, mentioned_text)
             chat_kind, blocked = self._resolve_trusted_chat_kind(
-                m, need_bot_lookup, prior_chat=prior_chat, allow_bot_chat=True,
+                m, need_bot_lookup, prior_chat=prior_chat, allow_bot_chat=True, generation=generation,
             )
-            if blocked:
+            if blocked or not self._generation_active(generation, me):
                 return None
             sender_rules = bot_rules
 
@@ -1612,7 +1639,9 @@ class Connector:
                 return False
             return bool(own) and own == chat
 
-    def _dispatch_agent_request(self, m, me, request, trigger, route, *, trusted_scope=""):
+    def _dispatch_agent_request(self, m, me, request, trigger, route, *, trusted_scope="", generation=None):
+        if not self._generation_active(generation, me):
+            return False
         custom_thread = ack = ""
         command_reply_in_thread = None
         fields = {}
@@ -1622,6 +1651,8 @@ class Connector:
                 if isinstance(route, Route):
                     request, reset, fields = route.parse(request)
                     own_chat = (not trusted_scope) and route.scoped_dm(m) and self._is_own_chat(me, m["chat"])
+                    if not self._generation_active(generation, me):
+                        return False
                     custom_thread, ack = route.session(self.store, m, time.time(), reset, own_chat=own_chat)
                     include_context = route.options.get("include_context", True)
                 else:
@@ -1632,47 +1663,60 @@ class Connector:
             except (ValueError, sqlite3.Error) as error:
                 self._log("routing %s failed: %s" % (trigger, type(error).__name__))
                 return False
-        if trusted_scope:
-            try:
-                self.store.register_trusted_request(
-                    m["id"], m["chat"], m["sender"], trusted_scope, trigger, m.get("at") or time.time(),
-                    account=me,
-                )
-            except Exception as error:
-                self._log("recording a trusted request failed: %s" % type(error).__name__)
+        with self._session_lock:
+            if not self._generation_active(generation, me):
                 return False
+            if trusted_scope:
+                try:
+                    self.store.register_trusted_request(
+                        m["id"], m["chat"], m["sender"], trusted_scope, trigger, m.get("at") or time.time(),
+                        account=me,
+                    )
+                except Exception as error:
+                    self._log("recording a trusted request failed: %s" % type(error).__name__)
+                    return False
         threading.Thread(
             target=self._hand_over, args=(m, request),
             kwargs={"trigger": trigger, "custom_thread": custom_thread, "ack": ack,
                     "fields": fields, "include_context": include_context,
                     "trusted_scope": trusted_scope,
-                    "command_reply_in_thread": command_reply_in_thread},
+                    "command_reply_in_thread": command_reply_in_thread,
+                    "generation": generation, "account": me},
             daemon=True,
         ).start()
         return True
 
-    def _maybe_agent(self, m, prior_chat=None):
+    def _maybe_agent(self, m, prior_chat=None, generation=None, account=None):
         """Hands the user's own (or an authorized trusted sender's) fresh assistant command or mention to the hub,
         which puts it in the assistant's chat and answers through channel.send. Returns True when handled."""
-        me = self._own_fresh(m)
-        if me:
+        if not self._generation_active(generation, account):
+            return False
+        if account is None:
+            with self._lock:
+                if generation is None and self._signed_in:
+                    generation = self._account_gen
+                me = self._account_id
+        else:
+            me = account
+        if not me:
+            return False
+        if (m.get("sender") == me and m.get("type") in AGENT_TYPES
+                and time.time() - (m.get("at") or 0) <= AGENT_FRESH_SECONDS):
             resolved = self._resolve_agent_request(m, me)
             if resolved is None:
                 return False
             request, trigger, route = resolved
-            return self._dispatch_agent_request(m, me, request, trigger, route)
-        with self._lock:
-            me = self._account_id
-        if not me:
-            return False
+            return self._dispatch_agent_request(m, me, request, trigger, route, generation=generation)
         # Never fall through to owner privileges, even when a guest filter rejects this message.
         if self._guarded_guest(m):
             return False
-        trusted = self._resolve_trusted_agent_request(m, me, prior_chat=prior_chat)
+        trusted = self._resolve_trusted_agent_request(m, me, prior_chat=prior_chat, generation=generation)
         if trusted is None:
             return False
         request, trigger, route, trusted_scope = trusted
-        return self._dispatch_agent_request(m, me, request, trigger, route, trusted_scope=trusted_scope)
+        return self._dispatch_agent_request(
+            m, me, request, trigger, route, trusted_scope=trusted_scope, generation=generation,
+        )
 
     def _guarded_guest(self, m):
         if not self.guest_dm_enabled or m.get("sender") not in self.guest_dm_allowed_senders:
@@ -1807,11 +1851,18 @@ class Connector:
                 return True
         return False
 
-    def _maybe_guest_dm(self, m, prior_chat=None):
+    def _maybe_guest_dm(self, m, prior_chat=None, generation=None, account=None):
         """Hands one live, fresh, allowlisted visitor trigger to the hub. _on_live is the only caller, so history
         catch-up cannot invoke it. Unlike the owner path this gathers no prior messages, members, quote or images."""
-        with self._lock:
-            me = self._account_id
+        if not self._generation_active(generation, account):
+            return
+        if account is None:
+            with self._lock:
+                if generation is None and self._signed_in:
+                    generation = self._account_gen
+                me = self._account_id
+        else:
+            me = account
         if not me:
             return
         found = self._guest_request(m, me)
@@ -1821,12 +1872,14 @@ class Connector:
             return
         guarded = self._guarded_guest(m)
         if guarded:
-            kind, blocked = self._resolve_trusted_chat_kind(m, False, prior_chat)
-            if blocked or not kind or kind != m.get("chat_kind"):
+            kind, blocked = self._resolve_trusted_chat_kind(m, False, prior_chat, generation=generation)
+            if blocked or not kind or kind != m.get("chat_kind") or not self._generation_active(generation, me):
                 return
         trigger, request = found
         if self._guest_quote_request(m) and self._guest_human_reply_exists(
                 m, str(m.get("root") or ""), me):
+            return
+        if not self._generation_active(generation, me):
             return
         message = {
             "id": m["id"], "text": request or (AGENT_EMPTY % self.prefix),
@@ -1845,16 +1898,25 @@ class Connector:
             if self._same_chat_message(m["chat"], root) is not None:
                 message["topic_root"] = root
         if self.guest_pace is not None:
-            self.guest_pace.offer(m, trigger, request, message)
+            self.guest_pace.offer(m, trigger, request, message, account=me, generation=generation)
             return
-        threading.Thread(target=self._hand_over_guest, args=(m, message), daemon=True).start()
+        threading.Thread(
+            target=self._hand_over_guest, args=(m, message),
+            kwargs={"generation": generation, "account": me}, daemon=True,
+        ).start()
 
-    def _hand_over_guest(self, m, message, paced=False):
+    def _hand_over_guest(self, m, message, paced=False, generation=None, account=None):
         """True once the hub took the request, False when it will not be answered. A paced request also stops when the
         owner takes the conversation over between two tries, and is None when the hub is busy with an earlier one."""
         with self._lock:
-            me = self._account_id
+            if generation is None and self._signed_in:
+                generation = self._account_gen
+            me = self._account_id if account is None else account
+        if not me or not self._generation_active(generation, me):
+            return False
         for wait in AGENT_RETRY_SECONDS + [None]:
+            if not self._generation_active(generation, me):
+                return False
             if paced and self.guest_pace.yielded(m["id"]):
                 return False
             try:
@@ -1867,25 +1929,33 @@ class Connector:
                 if wait is None:
                     self._log("handing a guest request to the hub failed: %s" % type(e).__name__)
                     if (isinstance(e, RpcError) and e.code == GUEST_START_REFUSED and e.message.strip()
+                            and self._generation_active(generation, me)
                             and not (paced and self.guest_pace.yielded(m["id"]))):
-                        self._send_guest_refusal(m, e.message.strip())
+                        self._send_guest_refusal(m, e.message.strip(), account=me, generation=generation)
                     return False
                 time.sleep(wait)
             else:
-                # Only a successful handover opens the local answer guard. The hub remains the authority on whether
-                # a turn may run; this row identifies the exact request and destination an answer may use.
-                try:
-                    self.store.register_guest_request(
-                        m["id"], m["chat"], m["sender"], m.get("at") or time.time(), account=me,
-                    )
-                except Exception as e:
-                    self._log("recording a guest request failed: %s" % type(e).__name__)
+                # Only a successful handover for the still-active original session opens the local answer guard.
+                with self._session_lock:
+                    if not self._generation_active(generation, me):
+                        return False
+                    try:
+                        self.store.register_guest_request(
+                            m["id"], m["chat"], m["sender"], m.get("at") or time.time(), account=me,
+                        )
+                    except Exception as e:
+                        self._log("recording a guest request failed: %s" % type(e).__name__)
                 return True
 
-    def _send_guest_refusal(self, m, reason):
+    def _send_guest_refusal(self, m, reason, account=None, generation=None):
         """Tell the visitor, once and under their request, why the hub did not start their conversation."""
-        with self._lock:
-            me = self._account_id
+        if account is None:
+            with self._lock:
+                me = self._account_id
+        else:
+            me = account
+        if not me or not self._generation_active(generation, me):
+            return
         root = (m.get("root") or "").strip()
         in_topic = root not in ("", "0") and self._in_topic(m, root)
 
@@ -1919,13 +1989,18 @@ class Connector:
             self._log("custom command acknowledgement failed: %s" % type(error).__name__)
 
     def _hand_over(self, m, request, trigger=None, custom_thread="", ack="", fields=None, include_context=True,
-                   trusted_scope="", command_reply_in_thread=None):
+                   trusted_scope="", command_reply_in_thread=None, generation=None, account=None):
         trigger = trigger or self.prefix
         with self._lock:
-            generation = self._account_gen
-            me = self._account_id
+            if generation is None and self._signed_in:
+                generation = self._account_gen
+            me = self._account_id if account is None else account
+        if not self._generation_active(generation, me):
+            return False
         if ack:
             self._send_command_ack(m, ack, account=me, command_reply_in_thread=command_reply_in_thread)
+        if not self._generation_active(generation, me):
+            return False
         self._react(m["id"], REACT_ON_IT)
         message = {"id": m["id"], "text": request or (AGENT_EMPTY % trigger)}
         message.update(fields or {})
@@ -1939,6 +2014,8 @@ class Connector:
             thread = self._thread(m)
         if thread:
             message["thread"] = thread
+        if not self._generation_active(generation, me):
+            return False
         members = self._chat_member_count(m) if message.get("chat_id") else 0
         if members:
             message["chat_members"] = members
@@ -1970,21 +2047,22 @@ class Connector:
             self._same_chat_message(m["chat"], topic_root)
             if topic_root and topic_root not in (m["id"], parent_id) else None
         )
+        if not self._generation_active(generation, me):
+            return False
         images = self._agent_images(m, parent if parent and parent["id"] != m["id"] else None, root)
         if images:
             message["images"] = images
         for wait in AGENT_RETRY_SECONDS + [None]:
-            with self._lock:
-                if self._account_gen != generation:
-                    return
+            if not self._generation_active(generation, me):
+                return False
             try:
                 # The hub keeps each message id once: handing it over again after a cut-off call answers it once.
                 self.hub.call(CHANNEL + "receive", {"contribution": ID, "message": message})
-                return
+                return True
             except Exception as e:
                 if wait is None:
                     self._log("handing %s to the hub failed: %s" % (trigger, type(e).__name__))
-                    return
+                    return False
                 time.sleep(wait)
 
     def _same_chat_message(self, chat, msg_id):
@@ -2026,12 +2104,22 @@ class Connector:
 
     # command hooks (hooks.py): the user's own /commands, signed, to the user's own address
 
-    def _maybe_hook(self, m):
+    def _maybe_hook(self, m, generation=None, account=None):
         """Hands the user's own fresh message starting with a hook command to the hook, once per message id. True when
         it was one, delivered now or before: then it is not an /agent request too, even with a self-mention in it. The
         same guards as /agent: someone else's message, an old one, fetched history and our own answers never count."""
         hooks = self.hooks
-        me = self._own_fresh(m) if hooks is not None and hooks.enabled else ""
+        if hooks is None or not hooks.enabled or not self._generation_active(generation, account):
+            return False
+        if account is None:
+            me = self._own_fresh(m)
+        else:
+            me = (
+                account
+                if account and m.get("sender") == account and m.get("type") in AGENT_TYPES
+                and time.time() - (m.get("at") or 0) <= AGENT_FRESH_SECONDS
+                else ""
+            )
         if not me:
             return False
         if self._is_outgoing(m):
@@ -2041,7 +2129,7 @@ class Connector:
             found = hooks.match(source)
             if found is not None:
                 break
-        if found is None:
+        if found is None or not self._generation_active(generation, me):
             return False
         claimed, _ = self.store.claim_send(HOOK_KEY + m["id"])
         if claimed:
@@ -2377,7 +2465,7 @@ class Connector:
         if guest is not None:
             kept = self.store.message(guest["id"])
             if (kept is None or kept["chat"] != guest["chat"] or kept["sender"] != guest["sender"]
-                    or kept["sender"] == me or (guest.get("account") and guest["account"] != me)):
+                    or kept["sender"] == me or not me or (guest.get("account") or "") != me):
                 raise RpcError("访客请求与原消息不一致", CANNOT_SEND)
             return self._guest_channel_send(p, ref, raw, guest, signed_in, me)
         request = self.store.message(p.get("reply_to") or "") if p.get("reply_to") else None
@@ -2464,7 +2552,7 @@ class Connector:
         trusted = self.store.trusted_request(request["id"])
         if (trusted is None or trusted["chat"] != request["chat"] or trusted["sender"] != request["sender"]
                 or request["sender"] == me or request.get("recalled")
-                or (trusted.get("account") and trusted["account"] != me)):
+                or not me or (trusted.get("account") or "") != me):
             raise RpcError("没有可以回复的 %s 消息" % self.prefix, CANNOT_SEND)
         trigger = trusted.get("trigger") or self.prefix
         self._refresh_routes_if_changed()
