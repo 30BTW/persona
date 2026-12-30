@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/transcriptindex"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -261,7 +263,7 @@ func TestInteractiveQueueWithdrawsOneMessageByID(t *testing.T) {
 			Read: func(printed io.Reader) { n.readAssistant(p, printed) },
 			Row:  func() proto.Session { return n.assistantSessionsIn(nil)[0] },
 			Write: func(id, text string, midTurn bool, images ...proto.Image) error {
-				n.echoes.recs = map[string][]*echoRecord{p.ID(): append(n.echoes.recs[p.ID()], &echoRecord{ClientMsgID: id})}
+				n.echoes.AppendRecordForTest(p.ID(), &transcriptindex.EchoRecord{ClientMsgID: id})
 				if !midTurn {
 					p.ReleaseTurn() // so this message starts one
 				}

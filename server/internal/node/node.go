@@ -308,26 +308,25 @@ type Node struct {
 	exitErrors     map[string]assistantExitError // unexpected mid-turn assistant exits (assistant_turn_failure.go)
 	// session id -> last manager-attested categories (categories_env.go)
 
-	searchMu            sync.Mutex              // one sessions.search scan per node at a time (sessions_search.go)
-	searchActive        *searchSlot             // the scan a new call cancels and replaces
-	gateClosedSince     time.Time               // when sessionListingPending was armed on this connection
-	gateDropLogAt       time.Time               // last rate-limited closed-gate drop log
-	gateDropCount       int                     // suppressed publishes since last closed-gate log
-	gateLoggedDrop      bool                    // whether a closed-gate drop was logged on this connection
-	sent                listpush.SentList       // the last sessions.changed as written, not written twice (resident/listpush)
-	inventory           listpush.Inventory      // published key, probe inventory and revisions (resident/listpush)
-	orcaHeads           orcaWorkerHeads         // transcripts that open with Orca's dispatch preamble (orcaworkers.go)
-	panePIDs            map[string]panePID      // pane -> its claude pid (machines without herdr's claude integration)
-	processSessions     map[string]string       // pane -> session its claude process last named (panes_bind.go)
-	codexPanePIDs       map[string]codexPanePID // pane -> its running codex pid (codex_terminal_modes.go)
-	paneSeen            map[string]time.Time    // claude pane without a host session id -> first seen (zero: there when node started)
-	modes               map[string]sessionModes // session id -> mode / effort set from the app (modes.go)
-	heldSends           heldSendLog             // messages outside Claudes held, by session (heldsend.go)
-	heldScans           heldScanCache           // memoized transcript-take verdicts for held records (held_scan_cache.go)
-	terms               map[string]*termStream  // session id -> its terminal streaming to the hub (terminal.go)
-	termOutput          localTermOutput         // local read-only sockets attached to a Hub watch
-	fulls               map[string]*fullClient  // client id -> a full herdr client running for the web (fullclient.go)
-	focus               focusState              // focus sync for the full views (focus.go)
+	searchBook          transcriptindex.SearchBook[*searchSlot] // one sessions.search scan per node at a time
+	gateClosedSince     time.Time                               // when sessionListingPending was armed on this connection
+	gateDropLogAt       time.Time                               // last rate-limited closed-gate drop log
+	gateDropCount       int                                     // suppressed publishes since last closed-gate log
+	gateLoggedDrop      bool                                    // whether a closed-gate drop was logged on this connection
+	sent                listpush.SentList                       // the last sessions.changed as written, not written twice (resident/listpush)
+	inventory           listpush.Inventory                      // published key, probe inventory and revisions (resident/listpush)
+	orcaHeads           orcaWorkerHeads                         // transcripts that open with Orca's dispatch preamble (orcaworkers.go)
+	panePIDs            map[string]panePID                      // pane -> its claude pid (machines without herdr's claude integration)
+	processSessions     map[string]string                       // pane -> session its claude process last named (panes_bind.go)
+	codexPanePIDs       map[string]codexPanePID                 // pane -> its running codex pid (codex_terminal_modes.go)
+	paneSeen            map[string]time.Time                    // claude pane without a host session id -> first seen (zero: there when node started)
+	modes               map[string]sessionModes                 // session id -> mode / effort set from the app (modes.go)
+	heldSends           heldSendLog                             // messages outside Claudes held, by session (heldsend.go)
+	heldScans           heldScanCache                           // memoized transcript-take verdicts for held records (held_scan_cache.go)
+	terms               map[string]*termStream                  // session id -> its terminal streaming to the hub (terminal.go)
+	termOutput          localTermOutput                         // local read-only sockets attached to a Hub watch
+	fulls               map[string]*fullClient                  // client id -> a full herdr client running for the web (fullclient.go)
+	focus               focusState                              // focus sync for the full views (focus.go)
 	listPolicy          sessionlist.Book
 	localTranscripts    transcriptindex.LocalCache
 	transcriptMetaCache transcriptindex.MetaCache[quickMeta, *bgScan]
@@ -381,12 +380,12 @@ type Node struct {
 	usageWindowsOnce sync.Once
 	usageWindows     *orchestrator.Windows // subscription rate-limit windows (agentexec/usagequota, #2432)
 	machineID        string
-	channelStarts    channelStartBook  // receipts for plugin-channel first turns
-	echoes           echoLog           // sends tied to their transcript lines (echo.go)
-	goalSync         codexGoalSyncBook // one pause/resume attempt per task wait generation (codex_goal_sync.go)
-	withdraws        withdrawState     // messages Claude Code took back before answering them (withdrawn.go)
-	cx               codexCards        // Codex questions and approvals listed to the hub (codexask.go)
-	forked           map[string]bool   // sessions "Branch to new chat" made (fork.go): listed however short they are
+	channelStarts    channelStartBook        // receipts for plugin-channel first turns
+	echoes           transcriptindex.EchoLog // sends tied to their transcript lines (echo.go)
+	goalSync         codexGoalSyncBook       // one pause/resume attempt per task wait generation (codex_goal_sync.go)
+	withdraws        withdrawState           // messages Claude Code took back before answering them (withdrawn.go)
+	cx               codexCards              // Codex questions and approvals listed to the hub (codexask.go)
+	forked           map[string]bool         // sessions "Branch to new chat" made (fork.go): listed however short they are
 	// forked background supervision round session id -> base supervisor id (assistant_round.go)
 	// ccPlugins: Persona's Claude Code plugin in the sessions outside Persona's terminals that loaded it (ccplugin.go).
 	ccPlugins ccPluginRegistry
@@ -2321,7 +2320,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		_ = json.Unmarshal(params, &to)
 		return ok(n.switchIdle(ctx, p.SessionID, p.Launcher, to.From, p.Model))
 	case proto.MethodSessionEchoStatus:
-		if conv, ok := agyConversationID(p.SessionID); ok && n.echoes.known(p.SessionID) {
+		if conv, ok := agyConversationID(p.SessionID); ok && n.echoes.Known(p.SessionID) {
 			_, _, _ = n.agyServeConversation(ctx, "session.items", p.SessionID, "", conv, json.RawMessage(`{"limit":1}`))
 		}
 		check := n.checkEcho(ctx, p.SessionID, p.ClientMsgID)
@@ -2348,7 +2347,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, n.stoppedRefusal(p.SessionID)
 		}
 		ctx, sendSpace := withTaskSpace(ctx, opts.TaskID, opts.WorkspaceID, opts.WorkspaceLabel)
-		var retry *echoRecord
+		var retry *transcriptindex.EchoRecord
 		var previous *sessionexec.Receipt
 		if method == proto.MethodSessionSendUnseen {
 			check := n.checkEcho(ctx, p.SessionID, opts.ClientMsgID)
@@ -2480,7 +2479,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return res, nil
 	case "session.echoes": // what the hub kept of earlier sends (echo.go), after this node started
 		var a struct {
-			Echoes []echoRecord `json:"echoes"`
+			Echoes []transcriptindex.EchoRecord `json:"echoes"`
 		}
 		if err := json.Unmarshal(params, &a); err != nil {
 			return nil, err
@@ -2887,7 +2886,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			reply := withSpan(map[string]any{"items": items(fold(page)), "has_more": more}, span, false)
 			if p.BeforeSeq == 0 {
 				if origin := f.LatestTurnOrigin().MapItems(func(its []proto.Item) []proto.Item {
-					return n.echoes.tag(p.SessionID, echoInTranscript, n.applyBotmuxTurns(ctx, p.SessionID, f, its, false))
+					return n.echoes.Tag(p.SessionID, transcriptindex.EchoInTranscript, n.applyBotmuxTurns(ctx, p.SessionID, f, its, false))
 				}); origin != nil {
 					reply["turn_origin"] = origin
 				}

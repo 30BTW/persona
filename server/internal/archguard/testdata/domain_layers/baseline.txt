@@ -208,6 +208,7 @@ internal/node/machineops/local app-exported-record 2
 internal/node/machineops/local/machinefile app-exported-record 1
 internal/node/machineops/probe app-exported-record 1
 internal/node/netdiag app-exported-record 2
+internal/node/transcriptindex app-exported-record 1
 internal/node/workspace app-exported-record 1
 internal/node/workspace/gitops app-exported-record 11
 internal/nodeclient app-exported-record 13

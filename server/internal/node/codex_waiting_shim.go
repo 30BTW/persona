@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/transcriptindex"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -373,12 +375,12 @@ func (n *Node) codexLookLocked(w *panes.Wait) *codexLook {
 }
 
 // codexWaitScanEvery: with no new thread in a waiting row's directory and none named by herdr, the Codex processes
-// are scanned only every this many looks (a row may wait for hours; a scan lists every process's environment). A
+// are Scanned only every this many looks (a row may wait for hours; a scan lists every process's environment). A
 // thread rule 1 finds with no new rollout is an older one the user resumed in that Codex.
 const codexWaitScanEvery = 15
 
 // lookForCodexThreadsOnce is one look: each row whose thread rule 1 or 2 knows is attached, then rule 4 over the
-// rest; a row whose pane runs no codex any more goes. The processes are scanned when a row has a thread to find or
+// rest; a row whose pane runs no codex any more goes. The processes are Scanned when a row has a thread to find or
 // full says so.
 func (n *Node) lookForCodexThreadsOnce(ctx context.Context, waits []*panes.Wait, full bool) {
 	var live []*panes.Wait
@@ -765,8 +767,8 @@ func (n *Node) sendFirstCodexCall(ctx context.Context, w *panes.Wait, params jso
 	out := map[string]any{"ok": true}
 	if s != nil && s.SessionID != w.ID() {
 		out["session"] = s
-		if opts.ClientMsgID != "" && n.echoes.expect(echoRecord{SessionID: s.SessionID, ClientMsgID: opts.ClientMsgID, Text: text, Source: meta.Source, SentAt: sent}) {
-			if cur, ok := n.echoes.record(s.SessionID, opts.ClientMsgID); ok {
+		if opts.ClientMsgID != "" && n.echoes.Expect(transcriptindex.EchoRecord{SessionID: s.SessionID, ClientMsgID: opts.ClientMsgID, Text: text, Source: meta.Source, SentAt: sent}) {
+			if cur, ok := n.echoes.Record(s.SessionID, opts.ClientMsgID); ok {
 				n.notifyEcho(cur)
 			}
 		}

@@ -72,7 +72,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		execution.startEcho = nil
 		defer func() {
 			if startErr == nil && started != nil {
-				record.recordStart(n, started.SessionID, prompt)
+				recordEchoStart(n, record, started.SessionID, prompt)
 			}
 		}()
 	}
