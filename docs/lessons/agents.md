@@ -1,5 +1,10 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Classic terminal delivery states and refusal markers (#50115)
+
+- herdr's `done` is a live agent waiting after a completed turn, alongside `idle` and `working` for prompt delivery. Cover both sides of the paste boundary, including registration while `done`, when validating terminal state.
+- `host.ErrNoAgent` lets the node use its fallback paste path (`server/internal/node/send.go`). An identified agent with a pending launch or unknown status must instead return `host.ErrNotDelivered` before input; assert no text or Enter was sent and no no-agent marker escaped. After paste, do not claim that nothing was delivered.
+
 ## A new CLI in a chat bridge needs its senders read back, not only its name listed
 
 In a botmux topic other people and bots write too, and each of their lines is a `user` line of the transcript.

@@ -236,33 +236,44 @@ func (h *Host) PromptPlatform(ctx context.Context, pane host.PaneRef, text strin
 		return err
 	}
 	if windows {
+		started := time.Now()
 		before, err := agentInHerdrPane(ctx, t)
 		if err != nil {
+			logPromptRefusal(t.c.Log, "before_unverified", nil, nil, started)
 			return herdrBeforeInput(err)
 		}
 		if before == nil || before.Agent == "" {
+			logPromptRefusal(t.c.Log, "before_no_agent", before, nil, started)
 			return host.ErrNoAgent
 		}
 		if before.AgentStatus == "blocked" {
+			logPromptRefusal(t.c.Log, "before_blocked", before, nil, started)
 			return host.Mark(host.Mark(host.ErrAgentBlocked, host.ErrNotDelivered), host.ErrDialogOpen)
+		}
+		if reason := promptStateRefusal(before); reason != "" {
+			logPromptRefusal(t.c.Log, "before_"+reason, before, nil, started)
+			return host.ErrNotDelivered
 		}
 		if err := t.c.PaneSendText(ctx, t.id, pasteStart+inertControls(text)+pasteEnd); err != nil {
 			return herdrBeforeInput(HerdrPaneError(err))
 		}
 		select {
 		case <-ctx.Done():
+			logPromptRefusal(t.c.Log, "canceled", before, nil, started)
 			return ctx.Err() // pasted, but not submitted: delivery is unknown
 		case <-time.After(orcaPasteGap(text)):
 		}
 		after, err := agentInHerdrPane(ctx, t)
 		if err != nil {
+			logPromptRefusal(t.c.Log, "after_unverified", before, nil, started)
 			unverified := errors.New(i18n.T(i18n.Default, "node-terminal-input.unverified_after_paste", i18n.Args{"reason": err.Error()}))
 			if errors.Is(err, errTerminalFinished) {
 				return host.Mark(unverified, errTerminalFinished)
 			}
 			return unverified
 		}
-		if after == nil || after.Agent != before.Agent || after.SessionID() != before.SessionID() || after.AgentStatus == "blocked" {
+		if reason := promptTransitionRefusal(before, after); reason != "" {
+			logPromptRefusal(t.c.Log, reason, before, after, started)
 			return errors.New(i18n.T(i18n.Default, "node-terminal-input.changed_after_paste"))
 		}
 		return HerdrPaneError(t.c.PaneSendKeys(ctx, t.id, "enter"))
