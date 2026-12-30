@@ -49,7 +49,7 @@ func (n *Node) deliverCodexQuestion(ctx context.Context, session string, card *c
 	working := tail.asks.TurnWorking()
 	openCount := len(tail.asks.Open())
 	protocol := allowNative && joined
-	native := protocol || (allowNative && !s.Compacting && (busy || s.Working || working) && openCount == 1 && (s.AsyncReady || s.View == screen.CodexAsyncPane))
+	native := protocol || codexask.CanDeliverNative(allowNative, busy || s.Working || working, openCount, s)
 	interrupt := r.Action == "interrupt_and_deliver"
 	if read && open && (!working || native || interrupt) {
 		tail.asks.ExpectReply(msg)
@@ -78,15 +78,12 @@ func (n *Node) deliverCodexQuestion(ctx context.Context, session string, card *c
 			}
 		}
 	}
-	if working && !native {
-		return codexask.AnswerWaiting("Safe in-turn delivery is unavailable.", codexask.DeliveryWaitReason(allowNative, s.Compacting, openCount, s.Draft))
-	}
 	if !native {
-		if busy || s.Working || s.Compacting || s.View == screen.CodexApproval || s.View == screen.CodexQuestion {
+		if err := codexask.BusyDeliveryWait(allowNative, working, busy, openCount, s); err != nil {
 			if interrupt {
 				return codexask.InterruptedAnswerUnconfirmed()
 			}
-			return codexask.AnswerWaiting("The native question is not available while the Agent is busy.", "native_unavailable")
+			return err
 		}
 		if !joined {
 			if err := n.codexReady(ctx, card.pane, true); err != nil {

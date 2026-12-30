@@ -1,10 +1,13 @@
 package codexask
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 	"pgregory.net/rapid"
 )
@@ -152,6 +155,96 @@ func TestDeliveryWaitReasonRapid(t *testing.T) {
 			if got != "native_unavailable" {
 				rt.Fatalf("got %q, want native_unavailable", got)
 			}
+		}
+	})
+}
+
+func TestMatchNativePickerComposerDraftWait(t *testing.T) {
+	opts := []proto.QuestionOption{{Label: "Red"}, {Label: "Green"}}
+	s := screen.CodexScreen{
+		View:       screen.CodexComposer,
+		AsyncReady: true,
+		Draft:      "half typed note",
+	}
+	_, _, err := MatchNativePicker(s, "Which color?", "Which color?", opts, "Green")
+	var re *rpc.Error
+	if !errors.As(err, &re) {
+		t.Fatalf("MatchNativePicker(composer draft) = %v, want *rpc.Error", err)
+	}
+	var data BusyAnswerData
+	if err := json.Unmarshal(re.Data, &data); err != nil {
+		t.Fatalf("unmarshal data %q: %v", re.Data, err)
+	}
+	if re.Code != proto.CodexAnswerBusy || data.Reason != "draft" || data.Delivered != "none" || re.Message != DraftMessage(s.Draft) {
+		t.Fatalf("got code=%q reason=%q delivered=%q msg=%q, want %q/draft/none/%q",
+			re.Code, data.Reason, data.Delivered, re.Message, proto.CodexAnswerBusy, DraftMessage(s.Draft))
+	}
+}
+
+func TestCanDeliverNativeAndBusyDeliveryWaitRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		allowNative := rapid.Bool().Draw(rt, "allowNative")
+		working := rapid.Bool().Draw(rt, "working")
+		busy := rapid.Bool().Draw(rt, "busy")
+		openCount := rapid.IntRange(0, 3).Draw(rt, "openCount")
+		view := rapid.SampledFrom([]string{
+			screen.CodexComposer, screen.CodexAsyncPane, screen.CodexApproval,
+			screen.CodexQuestion, screen.CodexDialog, screen.CodexTranscript, screen.CodexUnknown,
+		}).Draw(rt, "view")
+		draft := ""
+		if view == screen.CodexComposer {
+			draft = rapid.SampledFrom([]string{"", "residual draft"}).Draw(rt, "draft")
+		}
+		asyncReady := view == screen.CodexComposer && rapid.Bool().Draw(rt, "asyncReady")
+		s := screen.CodexScreen{
+			View:       view,
+			Draft:      draft,
+			Working:    rapid.Bool().Draw(rt, "screenWorking"),
+			Compacting: rapid.Bool().Draw(rt, "compacting"),
+			AsyncReady: asyncReady,
+		}
+
+		inTurn := busy || s.Working || working
+		gotNative := CanDeliverNative(allowNative, inTurn, openCount, s)
+		wantNative := allowNative && !s.Compacting && inTurn && openCount == 1 &&
+			(s.View == screen.CodexAsyncPane || (s.View == screen.CodexComposer && s.AsyncReady && s.Draft == ""))
+		if gotNative != wantNative {
+			rt.Fatalf("CanDeliverNative = %v, want %v (s=%+v)", gotNative, wantNative, s)
+		}
+		if gotNative {
+			return
+		}
+
+		err := BusyDeliveryWait(allowNative, working, busy, openCount, s)
+		if !working && !busy && !s.Working && !s.Compacting {
+			if s.View == screen.CodexApproval || s.View == screen.CodexQuestion {
+				var re *rpc.Error
+				if !errors.As(err, &re) {
+					rt.Fatalf("dialog wait = %v, want *rpc.Error", err)
+				}
+				var data BusyAnswerData
+				_ = json.Unmarshal(re.Data, &data)
+				if re.Code != proto.CodexAnswerBusy || data.Reason != "native_unavailable" {
+					rt.Fatalf("dialog wait = (%q, %q), want (%q, native_unavailable)", re.Code, data.Reason, proto.CodexAnswerBusy)
+				}
+			} else if err != nil {
+				rt.Fatalf("idle wait = %v, want nil", err)
+			}
+			return
+		}
+
+		var re *rpc.Error
+		if !errors.As(err, &re) {
+			rt.Fatalf("busy wait = %v, want *rpc.Error", err)
+		}
+		var data BusyAnswerData
+		_ = json.Unmarshal(re.Data, &data)
+		wantReason := DeliveryWaitReason(allowNative, s.Compacting, openCount, s.Draft)
+		if re.Code != proto.CodexAnswerBusy || data.Reason != wantReason || data.Delivered != "none" {
+			rt.Fatalf("busy wait = (%q, %q, %q), want (%q, %q, none)", re.Code, data.Reason, data.Delivered, proto.CodexAnswerBusy, wantReason)
+		}
+		if wantReason == "draft" && re.Message != DraftMessage(s.Draft) {
+			rt.Fatalf("draft wait message = %q, want %q", re.Message, DraftMessage(s.Draft))
 		}
 	})
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdrcore"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -141,6 +142,216 @@ func TestHerdrCoreCodexAnswerAsync(t *testing.T) {
 			}
 			if !slices.Equal(writes, want) {
 				t.Fatalf("writes %q, want %q", writes, want)
+			}
+		})
+	}
+}
+
+// Regression tests for #50435: an unsent composer draft while Codex is working
+// or busy must report the structured "draft" wait reason rather than falling
+// into native picker matching and hanging on "native_unavailable", and must
+// leave the terminal draft untouched until the user clears it.
+func TestHerdrCoreCodexNativeBusyDraftWait(t *testing.T) {
+	const question = "Which color should the banner be?"
+	const answer = "Green"
+	expected := transcript.CodexReplyMessage([]transcript.CodexReply{{QuestionItemID: transcript.QuestionItemID("call_a1", 0), Question: question, Answer: answer}})
+	composerWith := func(asyncReady bool, draft string) string {
+		box := "Ask Codex to do anything"
+		if draft != "" {
+			box = draft
+		}
+		header := "• Working (10s • esc to interrupt)\n"
+		if asyncReady {
+			header += "• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer\n"
+		}
+		return header + "\n› " + box + "\n\n  GPT-6 low · /private/tmp/project\n"
+	}
+	nativePane := func(selected int) string {
+		labels := []string{"Red", "Green", "Blue", "Other"}
+		out := "• Queued follow-up inputs\n\n  " + question + "\n\n"
+		for i, label := range labels {
+			cursor := "  "
+			if i == selected {
+				cursor = "› "
+			}
+			out += "  " + cursor + string(rune('1'+i)) + ". " + label + "\n"
+		}
+		return out + "\n  enter submit   ⌃] skip   ⇧→ main prompt\n"
+	}
+	for _, tc := range []struct {
+		name           string
+		rolloutWorking bool
+		asyncReady     bool
+		draft          string
+		toctouBefore   bool // first read empty+AsyncReady, second read (deliverNativeCodexQuestion) shows draft
+		toctouAfter    bool // first two reads empty+AsyncReady, read after shift+left shows draft
+		recoverAfter   bool // clear draft and verify subsequent delivery succeeds
+	}{
+		{name: "working rollout with async ready and draft", rolloutWorking: true, asyncReady: true, draft: "unsent local draft", recoverAfter: true},
+		{name: "busy without rollout task_started with async ready and draft", rolloutWorking: false, asyncReady: true, draft: "residual draft"},
+		{name: "busy without rollout task_started or async ready with draft", rolloutWorking: false, asyncReady: false, draft: "residual draft"},
+		{name: "toctou draft appears before shift+left", rolloutWorking: true, asyncReady: true, draft: "typed during preflight", toctouBefore: true},
+		{name: "toctou draft appears after shift+left", rolloutWorking: true, asyncReady: true, draft: "typed mid-shift", toctouAfter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := startNode(t, nil)
+			n.engine = proto.EngineHerdrCore
+			n.writeHistory()
+			if err := os.WriteFile(filepath.Join(n.codexHome, "session_index.jsonl"), []byte(`{"id":"`+thread+`","thread_name":"Synthetic question"}`+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			paths, err := filepath.Glob(filepath.Join(n.codexHome, "sessions", "*", "*", "*", "*"+thread+".jsonl"))
+			if err != nil || len(paths) != 1 {
+				t.Fatalf("rollout: %v, %v", paths, err)
+			}
+			appendEvent := func(event any) {
+				t.Helper()
+				f, err := os.OpenFile(paths[0], os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer f.Close()
+				if err := json.NewEncoder(f).Encode(event); err != nil {
+					t.Error(err)
+				}
+			}
+			now := time.Now().UTC()
+			appendEvent(map[string]any{"timestamp": now, "type": "response_item", "payload": map[string]any{"type": "function_call", "name": "request_user_input_async", "call_id": "call_a1", "arguments": `{"questions":[{"title":"Which color should the banner be?","options":["Red","Green","Blue"]}]}`}})
+			appendEvent(map[string]any{"timestamp": now, "type": "event_msg", "payload": map[string]any{"type": "item_completed", "item": map[string]any{"type": "AgentMessage", "id": "call_a1", "content": []any{map[string]any{"type": "Text", "text": question}}, "phase": "final_answer", "delivery": "async", "questions": []any{map[string]any{"title": question, "options": []string{"Red", "Green", "Blue"}}}}}})
+			appendEvent(map[string]any{"timestamp": now, "type": "response_item", "payload": map[string]any{"type": "function_call_output", "call_id": "call_a1", "output": `{"accepted":true}`}})
+			if tc.rolloutWorking {
+				appendEvent(map[string]any{"timestamp": now, "type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": "busy"}})
+			}
+			term := herdrcore.Terminal{Address: "t1", Argv: []string{"zsh"}, Cwd: n.codexHome, State: "live", Pid: 4241, Cols: 120, Rows: 40, Title: "Synthetic question | .codex", Status: &herdrcore.Status{App: "codex", State: "working"}, Foreground: &herdrcore.Foreground{Pid: 4242, Name: "codex", Argv: []string{"codex", "resume", thread}, Cwd: n.codexHome}}
+
+			var mu sync.Mutex
+			var keysSent []string
+			var textsSent []string
+			answerStarted := false
+			reads := 0
+			selected := 0
+			screenText := composerWith(tc.asyncReady, tc.draft)
+			if tc.toctouBefore || tc.toctouAfter {
+				screenText = composerWith(true, "")
+			}
+			listenQuestionCore(t, filepath.Join(filepath.Dir(n.codexHome), "hc.sock"), func(method string, p map[string]any) (any, string) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch method {
+				case "terminal.list":
+					return map[string]any{"terminals": []herdrcore.Terminal{term}}, ""
+				case "terminal.get":
+					return term, ""
+				case "terminal.read":
+					if answerStarted {
+						reads++
+						if tc.toctouBefore && reads >= 2 {
+							return map[string]any{"text": composerWith(true, tc.draft), "complete": true, "how": "screen"}, ""
+						}
+					}
+					return map[string]any{"text": screenText, "complete": true, "how": "screen"}, ""
+				case "terminal.keys":
+					rawKeys, _ := p["keys"].([]any)
+					for _, k := range rawKeys {
+						ks, _ := k.(string)
+						keysSent = append(keysSent, ks)
+						switch ks {
+						case "shift+left":
+							if tc.toctouAfter {
+								screenText = composerWith(true, tc.draft)
+							} else {
+								screenText = nativePane(selected)
+							}
+						case "down":
+							selected++
+							screenText = nativePane(selected)
+						case "enter":
+							screenText = composerWith(true, "")
+							appendEvent(map[string]any{"timestamp": time.Now().UTC(), "type": "event_msg", "payload": map[string]any{"type": "item_completed", "item": map[string]any{"type": "UserMessage", "id": "u1", "content": []any{map[string]any{"type": "text", "text": expected}}}}})
+						}
+					}
+					return nil, ""
+				case "terminal.send":
+					msg, _ := p["text"].(string)
+					textsSent = append(textsSent, msg)
+					return nil, ""
+				}
+				return map[string]any{}, ""
+			})
+			n.configure()
+			n.untilRow("Codex in Core pane", thread, func(row proto.Session) bool { return row.PaneID == "herdr-core:t1" })
+			var card proto.Interaction
+			n.until("async question card", func() bool {
+				events := n.events("codex.interactions")
+				if len(events) == 0 {
+					return false
+				}
+				var p proto.CodexInteractions
+				if json.Unmarshal([]byte(events[len(events)-1]), &p) != nil {
+					return false
+				}
+				for _, c := range p.Interactions {
+					if c.Kind == proto.IxQuestion {
+						card = c
+						return true
+					}
+				}
+				return false
+			})
+
+			mu.Lock()
+			answerStarted = true
+			mu.Unlock()
+			got := n.ask("codex.answer", thread, map[string]any{
+				"id":                    card.ID,
+				"created_at":            card.CreatedAt,
+				"wait_until_idle":       true,
+				"allow_native_question": true,
+				"resolution":            proto.Resolution{Answers: map[string]string{question: answer}},
+			})
+			var data map[string]any
+			_ = json.Unmarshal([]byte(got.data), &data)
+			if got.code != proto.CodexAnswerBusy || data["reason"] != "draft" || data["delivered"] != "none" {
+				t.Fatalf("got code=%q data=%s msg=%q, want code=%q reason=draft delivered=none", got.code, got.data, got.message, proto.CodexAnswerBusy)
+			}
+			if wantMsg := codexask.DraftMessage(tc.draft); got.message != wantMsg {
+				t.Fatalf("message = %q, want %q", got.message, wantMsg)
+			}
+			mu.Lock()
+			gotKeys := slices.Clone(keysSent)
+			gotTexts := slices.Clone(textsSent)
+			mu.Unlock()
+			var wantKeys []string
+			if tc.toctouAfter {
+				wantKeys = []string{"shift+left"}
+			}
+			if !slices.Equal(gotKeys, wantKeys) || len(gotTexts) != 0 {
+				t.Fatalf("terminal input during draft wait: keys=%v (want %v), texts=%v", gotKeys, wantKeys, gotTexts)
+			}
+
+			if tc.recoverAfter {
+				// Clearing the draft on the computer unblocks the next queued retry.
+				mu.Lock()
+				screenText = composerWith(true, "")
+				keysSent, textsSent = nil, nil
+				mu.Unlock()
+				retry := n.ask("codex.answer", thread, map[string]any{
+					"id":                    card.ID,
+					"created_at":            card.CreatedAt,
+					"wait_until_idle":       true,
+					"allow_native_question": true,
+					"resolution":            proto.Resolution{Answers: map[string]string{question: answer}},
+				})
+				if retry.code != "" || retry.result == "" {
+					t.Fatalf("retry after clearing draft failed: %+v", retry)
+				}
+				mu.Lock()
+				gotKeys = slices.Clone(keysSent)
+				mu.Unlock()
+				if !slices.Equal(gotKeys, []string{"shift+left", "down", "enter"}) {
+					t.Fatalf("recovery keys = %v, want [shift+left down enter]", gotKeys)
+				}
 			}
 		})
 	}
