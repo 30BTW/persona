@@ -1,7 +1,7 @@
 // Canonical real-title resolution for approval / "Needs you" interactions: prefers a real
 // direction name, conversation/session title, or linked to-do title over empty or generic
 // placeholders such as "Persona", while respecting manager scope and privacy boundaries.
-import { baseName } from "./format";
+import { baseName, cardChatName } from "./format";
 import { chosenManager, sameManager } from "./manager-choice";
 import type { Todo } from "./todos";
 import type { AssistantInfo, Interaction, Session } from "./types";
@@ -63,6 +63,8 @@ export function interactionTitleSources(source: RequestSource, ctx: InteractionT
  * real title, when `ix` is private/isolated/hidden/main, or when no real title is available.
  */
 export function resolveInteractionFallbackTitle(ix: Interaction, ctx: InteractionTitleContext): string {
+  const own = ix.bot && interactionTitleSources(ix, ctx).session;
+  if (ix.bot?.untitled || own?.bot?.untitled) return cardChatName(ix, own);
   if (realInteractionTitle(ix.session_title) || !ix.session_id) return "";
   const sid = ix.session_id;
   const mid = ix.machine_id;
@@ -104,6 +106,7 @@ export function resolveInteractionFallbackTitle(ix: Interaction, ctx: Interactio
  * "Persona") with no gated fallback, never leaks `task_title` or `cwd`.
  */
 export function displayInteractionTitle(ix: Interaction, fallbackTitle?: string, defaultFallback = "Persona"): string {
+  if (ix.bot && (fallbackTitle || ix.bot.untitled)) return fallbackTitle || cardChatName(ix); // its title is no name (#50239)
   const own = realInteractionTitle(ix.session_title);
   if (own) return own;
   const raw = ix.session_title?.trim() ?? "";

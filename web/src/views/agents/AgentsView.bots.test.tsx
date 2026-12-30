@@ -9,7 +9,7 @@ import type { AgentBot, AgentMessage, AgentSession } from "../../lib/agents";
 
 const state = vi.hoisted(() => ({
   features: [] as string[],
-  list: { sessions: [] as unknown[], loaded: true, error: "", hints: [] as string[], sources: null },
+  list: { sessions: [] as unknown[], loaded: true, error: "", sources: null },
   page: {} as { session?: unknown; messages: unknown[]; hasMore: boolean; nextCursor?: string },
   older: [] as unknown[],
   reads: [] as string[],

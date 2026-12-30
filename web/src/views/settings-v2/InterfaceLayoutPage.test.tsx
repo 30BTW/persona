@@ -2616,7 +2616,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     // Per-turn referenced memories capsule (core/message.turn-memory, #45551) adds one opt-in hidden entry.
     // Decision custom reply image picker button (core/conversation.decision-reply-images, #45841) adds one opt-in hidden entry.
     // The Steps section of task detail (core/tasks.agent-steps, #49376) adds one opt-in hidden entry.
-    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("87");
+    // A bot's other chats in the conversation header (core/conversation.bot-chats, #50239) starts hidden: 87 + 1 = 88.
+    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("88");
     expect(host.querySelector('[data-vis-btn="core/agents.worktree-project-groups:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/conversation.new-segment:more"]')?.getAttribute("aria-pressed")).toBe("true");
     // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, decision reply images, Keep in Unread, Select, and Snooze are all opt-in.

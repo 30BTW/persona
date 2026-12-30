@@ -134,6 +134,28 @@ afterEach(() => {
 });
 
 describe("NewAgent default directory fallback on a new computer (#21299)", () => {
+  it("skips private bot folders in saved choices, session history and node suggestions", async () => {
+    localStorage.setItem("new.cwd.fresh", "/home/me/.orca/bots/one");
+    state.sessions.fresh = [{ machine_id: "fresh", cwd: "/custom/bot", bot: { id: "one", home: true } } as Session,
+      { machine_id: "fresh", cwd: "/work/app", bot: { id: "one", home: false } } as Session];
+    dirsHandler = () => json({ path: "/home/me", entries: [], recent: [
+      { path: "/custom/bot", name: "one" }, { path: "/home/me/.orca/bots/two", name: "two" },
+      { path: "/work/app", name: "app" },
+    ] });
+    await openDialog();
+    expect(await folderValue()).toBe("/work/app");
+    await act(async () => startButton().click());
+    expect(launched.map((l) => l.cwd)).toEqual(["/work/app"]);
+  });
+
+  it("blocks a preset inside a bot folder and keeps the folder editable", async () => {
+    await openDialog({ machineId: "fresh", cwd: "/home/me/.orca/bots/demo" });
+    expect(startButton().disabled).toBe(true);
+    expect(startReason()?.textContent).toContain(t("newagent.bot_folder"));
+    expect(advancedOpen()).toBe(true);
+    expect(launched).toHaveLength(0);
+  });
+
   it("rejects a deleted remembered folder before launching and keeps a verified recent folder", async () => {
     localStorage.setItem("new.cwd.fresh", "/old/project");
     const pending: Deferred[] = [];

@@ -92,6 +92,10 @@ function create(mid: string, sid: string, id: string, old = flights.get(key(mid,
  *  message the hub holds for an Agent whose computer is away (lib/undelivered.ts). The hub holds one only for a page that
  *  declares it, and a page whose socket is down has no client_hello to go by. */
 const SEND_HEADERS = { "X-Persona-Features": "agent_message_hold" };
+const started = new Set<(mid: string, sid: string, id: string) => void>();
+/** `start` hears of every message this page sends, a retry included, before it goes out; `change` whenever what is known
+ *  of one changes. */
+export function onMessageSend(start: (mid: string, sid: string, id: string) => void, change: () => void) { started.add(start); listeners.add(change); }
 /** Capture the request owner before queuing, so quiet retries cannot move to another login or manager. */
 export function beginMessageSend(mid: string, sid: string, id: string, text?: string, opts?: { hasImages?: boolean }) {
   listenOwners();
@@ -102,6 +106,7 @@ export function beginMessageSend(mid: string, sid: string, id: string, text?: st
   e.text = text;
   e.hasImages = Boolean(opts?.hasImages);
   wait(e);
+  for (const f of started) f(mid, sid, id);
   publish(); // local Sending precedes network and outbox work
   reconcile(e, true); // the target must be subscribed before POST, including sends from another page
   const manager = managerHeaderFor(sessionPath(mid, sid));

@@ -1,5 +1,5 @@
 // Bounded collection views: filters/counts belong to the server; only the loaded prefix lives in React.
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
@@ -32,6 +32,8 @@ import { NeedsCount, ShowMoreRow } from "../SidebarSection";
 import type { GroupedSessionsProps, GroupedSource, HeldSeenGroups, SectionVisibleRows } from "./GroupedSessions";
 import { useSessionGroups } from "./use-session-groups";
 
+export { useAccountGroups } from "./account-groups"; // for the sidebar, which has it from this chunk (paged-list.ts)
+
 // The list drawn by group is a chunk of its own, loaded when a Browse by is chosen (or was, last time): the default
 // list, newest first, is what a first screen draws (src/startup-preload.ts FIRST_SCREEN_BUDGET).
 const GroupedSessions = lazyPage(() => import("./GroupedSessions").then((m) => m.GroupedSessions)) as <T>(props: GroupedSessionsProps<T>) => ReactNode;
@@ -46,6 +48,9 @@ export interface PagedSessionListProps<T> {
   /** `within` and `group`: the group the row is listed under (Browse by a computer, project or space), so it need not
    *  repeat what the heading says and can say what the heading leaves open (which of a project's computers). */
   renderRow: (row: T, within?: GroupDimension, group?: SessionGroup) => ReactNode;
+  /** The lines a row is drawn as, each by `renderRow`, itself first: a bot's waiting questions under the bot (#50239).
+   *  They are no rows of the list: its counts, order and paging know only the row. */
+  expand?: (row: T) => readonly T[];
   /** The sidebar's mark of the one flat list, given its rows as drawn (Forward to's order, views/SidebarOrderMark.tsx). */
   orderMark?: (rows: readonly T[]) => ReactNode;
   personal?: boolean;
@@ -85,6 +90,9 @@ export interface PagedSessionListProps<T> {
   excludeIdentities?: ReadonlySet<string>;
   /** Row predicate excluded from both flat rows and grouped sections (e.g. bot Home Chats listed under Bots). */
   excludeRow?: (row: T) => boolean;
+  /** The order the rows are drawn in when it follows something of this page's, such as the user's pins, that `compare`
+   *  cannot tell the list about. A change of it moves the rows without a read. */
+  order?: (a: T, b: T) => number;
   /** Reports currently matching row identities while filtered, or null when unfiltered / unmounted. */
   onVisibleRows?: (ids: ReadonlySet<string> | null) => void;
   /** The sidebar's groupings (#6662): the caller chooses the dimension with its own bar, the complete list's, so both
@@ -151,9 +159,10 @@ export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, openSession, locating = false, onLocateMiss, parentOf, excludeIdentities, excludeRow, onVisibleRows, grouping, holdCounts, noteRows, orderMark }: PagedSessionListProps<T>) {
+export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow: renderLine, expand, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, openSession, locating = false, onLocateMiss, parentOf, excludeIdentities, excludeRow: excludeListed, order, onVisibleRows, grouping, holdCounts, noteRows, orderMark }: PagedSessionListProps<T>) {
   const [query, setQuery] = useState("");
   const [typed, setTyped] = useState("");
+  const renderRow: typeof renderLine = expand ? (row, within, group) => expand(row).map((line) => <Fragment key={identity(line)}>{renderLine(line, within, group)}</Fragment>) : renderLine;
   // the sidebar's groupings take ⌘K's words (#6589); every other list its own field's, once typing pauses
   const q = grouping ? grouping.query?.trim() ?? "" : typed;
   const [state, setState] = useState("");
@@ -181,7 +190,13 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   const groupFilters = pickedFilters.current;
   // the chosen chip: the complete list's quick filter where the caller has them, else a state
   const quick = grouping?.quick;
-  const stateChip = useMemo((): ListFilters => (state ? { state } : NONE), [state]);
+  const rootPage = useSyncExternalStore(root.subscribe, root.getSnapshot, root.getSnapshot);
+  // An older hub files a bot that waits for the user under Seen, and its Needs you lists nothing. The rows here say how
+  // many wait, and the chip then keeps those of them (#50239).
+  const localNeeds = useMemo(() => (personal && needsYou && rootPage.counts && !rootPage.counts.state.needs_you ? rootPage.rows.filter(needsYou).length : 0), [personal, needsYou, rootPage.counts, rootPage.rows]);
+  const needsHere = localNeeds > 0 && state === "needs_you";
+  const excludeRow = useMemo(() => (needsHere && needsYou ? (row: T) => !needsYou(row) || Boolean(excludeListed?.(row)) : excludeListed), [needsHere, needsYou, excludeListed]);
+  const stateChip = useMemo((): ListFilters => (state && !needsHere ? { state } : NONE), [state, needsHere]);
   const chip = quick ? quick.select : stateChip;
   const exclude = quick?.exclude ?? NONE;
   const narrowed = grouping?.filters ?? NONE;
@@ -213,7 +228,6 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   const sidebarList = Boolean(grouping);
   useLayoutEffect(() => { if (presentation || sidebarList) list.setPresentation(presentation); }, [list, presentation, sidebarList]);
   const page = useSyncExternalStore(list.subscribe, list.getSnapshot, list.getSnapshot);
-  const rootPage = useSyncExternalStore(root.subscribe, root.getSnapshot, root.getSnapshot);
   useEffect(() => { if (rootPage.rows.length) noteRows?.(rootPage.rows); }, [rootPage.rows, noteRows]);
   useEffect(() => { if (page.rows.length) noteRows?.(page.rows); }, [page.rows, noteRows]);
   const scopeQuery = useMemo(() => {
@@ -429,10 +443,10 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     () => (filteringRows ? rawTransportRows.filter((row) => !rowExcluded(row)) : rawTransportRows),
     [rawTransportRows, filteringRows, rowExcluded],
   );
-  const visibleRows = useMemo(
-    () => (filteringRows ? page.rows.filter((row) => !rowExcluded(row)) : page.rows),
-    [page.rows, filteringRows, rowExcluded],
-  );
+  const visibleRows = useMemo(() => {
+    const kept = filteringRows ? page.rows.filter((row) => !rowExcluded(row)) : page.rows;
+    return order ? [...kept].sort(order) : kept;
+  }, [page.rows, filteringRows, rowExcluded, order]);
   const sectionRowsRef = useRef(new Map<string, SectionVisibleRows>());
   const reportGrouped = Boolean(onVisibleRows && filtered && sections && displayGroups && displayGroups.length > 0 && !grouped.error);
   const reportGroupedRef = useRef(false);
@@ -459,7 +473,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   }, [emitGroupedVisible]);
   useEffect(() => {
     if (!onVisibleRows) return;
-    if (!filtered) { onVisibleRows(null); return; }
+    if (!filtered && !needsHere) { onVisibleRows(null); return; }
     if (sections) {
       if (grouped.error || (displayGroups && !displayGroups.length)) {
         sectionRowsRef.current.clear();
@@ -471,7 +485,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     }
     if (!page.loaded) return;
     onVisibleRows(new Set(visibleRows.map(identity)));
-  }, [onVisibleRows, filtered, sections, grouped.error, displayGroups, emitGroupedVisible, page.loaded, visibleRows, identity]);
+  }, [onVisibleRows, filtered, needsHere, sections, grouped.error, displayGroups, emitGroupedVisible, page.loaded, visibleRows, identity]);
   useEffect(() => () => { onVisibleRows?.(null); }, [onVisibleRows]);
   // held still while someone uses the sidebar under the activity order: a row updates in place, it does not move.
   // When opt-in stabilized time sorting is enabled under byUpdate, bucket & refresh cadence layer on top of hover hold.
@@ -610,7 +624,8 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   const selectiveOnly = Boolean(quick?.selectiveOnly);
   const adjusted = useMemo(() => (shownCounts ? boundedCounts(shownCounts, false, hideAgentIntroducedUnread, selectiveOnly) : undefined), [shownCounts, hideAgentIntroducedUnread, selectiveOnly]);
   const agentIntroducedUnread = shownCounts ? (selectiveOnly ? (shownCounts.background_unread ?? 0) : (shownCounts.agent_introduced_unread ?? 0)) : undefined;
-  const stateTotals: Record<string, number> = adjusted ? { ...shownCounts!.state, needs_you: adjusted.needs, working: adjusted.working + adjusted.waiting, unread: adjusted.unread } : shownCounts?.state ?? {};
+  const needsShown = localNeeds && needsYou && (!state || needsHere) ? page.rows.filter(needsYou).length : localNeeds;
+  const stateTotals: Record<string, number> = adjusted ? { ...shownCounts!.state, needs_you: localNeeds ? needsShown : adjusted.needs, working: adjusted.working + adjusted.waiting, unread: adjusted.unread } : shownCounts?.state ?? {};
   // the quick filters' numbers, as the complete list counts them: Working without the ones waiting in the background,
   // and agents waiting only on supervisor-held cards counted Working instead of Needs you (lib/sessions.ts boundedCounts)
   const quickCounts = useMemo((): FilterCounts | undefined => adjusted ? {
@@ -710,7 +725,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     onLocateMiss?.();
   }, [locating, sections, isOpen, presentedRows, earlier, itemCount, virtual, page.loaded, page.loading, page.loadingMore, page.error, page.hasMore, page.rows.length, list, onLocateMiss]);
   const shownTotal = sections ? grouped.total : visiblePageTotal;
-  const states = personal ? ["unread", "idle"] : ["needs_you", "working", "unread", "idle", "offline", "unknown"];
+  const states = personal ? ["needs_you", "unread", "idle"] : ["needs_you", "working", "unread", "idle", "offline", "unknown"];
   const loadingLine = <ListLoading />;
   const searchField = <SearchField value={query} onChange={setQuery} placeholder={t("paged-agents.search")} />;
   const stateChips = (

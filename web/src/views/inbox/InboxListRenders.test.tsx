@@ -54,6 +54,8 @@ vi.mock("../../lib/api", async (orig) => ({
 import { reloadInbox, resetInboxForTests } from "../../lib/inbox";
 import { resetMailForTests } from "../../lib/mail";
 import { applyMachine, getState, refresh, reset, upsertSession } from "../../lib/store";
+import { t } from "../../i18n";
+import type { Interaction, Session } from "../../lib/types";
 import { InboxList } from "./InboxList";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -98,6 +100,23 @@ describe("收件箱：长列表少渲染", () => {
     const link = [...host.querySelectorAll<HTMLAnchorElement>("a[href]")]
       .find((a) => a.getAttribute("href")?.startsWith("/s/mac/s1"));
     expect(link?.getAttribute("href")).toBe("/s/mac/s1?view=chat");
+  });
+
+  it("names the bot, which of its chats asks, and says the question without its Markdown (#50239)", async () => {
+    const question = { ...getState().interactions[0], agent: "grok", agent_label: "Grok", questions: [{ question: "**Roll back** or `fix` first?", options: [] }] } as Interaction;
+    const rowText = () => [...host.querySelectorAll<HTMLAnchorElement>("a[href^='/s/mac/s1']")][0].textContent;
+    const show = async (card: Interaction, row: Partial<Session> = {}) => {
+      Object.assign(getState(), { interactions: [card] });
+      act(() => upsertSession({ ...getState().sessions.mac[0], ...row, rev: (row.rev ?? 0) + 2 }));
+      await flush();
+    };
+    await show({ ...question, session_title: "Login page", bot: { id: "b-1", name: "Frontend fix", home: false } });
+    expect(rowText()).toContain("Frontend fixLogin page");
+    expect(rowText()).toContain(`Roll back or fix first?${t("lib-inbox.ix_named_asks", { name: "Frontend fix" })} · MacBook`);
+    // an older hub names the bot only on the chat's row; its Home Chat is titled after the bot
+    await show({ ...question, session_title: "Frontend fix" }, { title: "Frontend fix", rev: 2, bot: { id: "b-1", name: "Frontend fix", home: true } });
+    expect(rowText()).toContain(`Frontend fix${t("bot-chats.home")}`);
+    expect(rowText()).toContain(t("lib-inbox.ix_named_asks", { name: "Frontend fix" }));
   });
 
   it("a machines push that keeps the machine's name renders no row again", async () => {

@@ -171,6 +171,19 @@ describe("negotiated bounded runtime lists", () => {
     expect(runtimeSessions.getSnapshot().rows.some((s) => s.session_id === sid)).toBe(false);
   });
 
+  it("keeps an open chat's details when the hub folds it out of the list, and drops those of a removed one (#50239)", async () => {
+    hello(["sessions_list", "sessions_lookup"]);
+    await settle();
+    const bot = { id: "b1", name: "Helper", home: false };
+    applyCompleteSessions([session("s0", { waiting: undefined, bot, folded_under: "s2", folded_as: "side" }), session("s1", { waiting: undefined })]);
+    removed = ["s0", "s1"].map((sid) => JSON.stringify(["demo", sid]));
+    Socket.last.push({ type: "sessions_list", revision: "r2" });
+    await settleThrottled();
+    expect(runtimeSessions.getSnapshot().rows.some((s) => ["s0", "s1"].includes(s.session_id))).toBe(false);
+    expect(getSession("demo", "s0")).toMatchObject({ bot, folded_under: "s2" });
+    expect(getSession("demo", "s1")).toBeUndefined();
+  });
+
   it("clears optimistic summary markers when complete chat info arrives", async () => {
     hello(["sessions_list", "sessions_lookup"]);
     await settle();

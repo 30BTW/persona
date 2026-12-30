@@ -25,7 +25,7 @@ import { stripBase } from "./base";
 import { requestRoute } from "./request-route";
 import { homeKey } from "./folded-rows";
 import { interactionCanAnswer } from "./answer-target";
-import { attentionReason, sessionTitle, activityOf } from "./format";
+import { attentionReason, cardChatName, sessionTitle, activityOf } from "./format";
 import { hubNotice } from "./hub-notify";
 import { defaultManager } from "./manager-choice";
 import { failedTagsOver, listenForNotificationClicks } from "./notification-answer";
@@ -141,7 +141,7 @@ function notify(s: Session | undefined, kind: "needs" | "finished", card?: Inter
   // "Needs you": what the card asks, not the agent's last words (#4056); the hub tells the card before the session's state
   const waiting = kind === "needs" ? { ix: card ?? (s ? waitingCard(getState().interactions, s) : undefined), reason: s ? attentionReason(s) : undefined } : {};
   const { title, body } = notificationText(
-    s ?? { title: card?.agent_label || card?.session_title || "", cwd: card?.cwd ?? "", last_text: "" },
+    s ?? { title: card?.agent_label || (card && cardChatName(card)) || "", cwd: card?.cwd ?? "", last_text: "" },
     kind,
     {
       needs: (name) => t("notify.needs_title", { name }),

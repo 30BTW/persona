@@ -4,12 +4,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentSession } from "../../lib/agents";
+import type { AgentSession, AgentSourceStatus } from "../../lib/agents";
 
 const state = vi.hoisted(() => ({
   messages: (() => Promise.resolve({ messages: [], hasMore: false })) as (id: string) => Promise<unknown>,
   features: [] as string[],
-  list: { sessions: [] as unknown[], loaded: true, error: "", hints: [] as string[], sources: null },
+  list: { sessions: [] as unknown[], loaded: true, error: "", sources: null as AgentSourceStatus[] | null },
 }));
 vi.mock("../../lib/agents", async (original) => ({
   ...(await original<typeof import("../../lib/agents")>()),
@@ -59,7 +59,7 @@ afterEach(() => {
 describe.each([["paged", ["sessions_list"]], ["legacy", []]])("personal agents, %s list", (_, features) => {
   it("names a failing source above the agents the others list", async () => {
     state.features = features;
-    state.list = { ...state.list, sessions: [agent], hints: ["plugin not running"] };
+    state.list = { ...state.list, sessions: [agent], sources: [{ source: "lark", enabled: true, error: "plugin not running" }] };
     await act(async () => root.render(<AgentsView onToggleSidebar={() => {}} />));
     expect(notice()).toContain(t("agents-agentsview.sources_unavailable"));
     expect(notice()).toContain("plugin not running");
@@ -67,7 +67,7 @@ describe.each([["paged", ["sessions_list"]], ["legacy", []]])("personal agents, 
 
   it("shows no notice when every source lists", async () => {
     state.features = features;
-    state.list = { ...state.list, sessions: [agent], hints: [] };
+    state.list = { ...state.list, sessions: [agent], sources: [] };
     await act(async () => root.render(<AgentsView onToggleSidebar={() => {}} />));
     expect(notice()).toBe("");
   });
@@ -76,7 +76,7 @@ describe.each([["paged", ["sessions_list"]], ["legacy", []]])("personal agents, 
 describe("a link to a personal agent's conversation the hub doesn't have (web usability audit item 39)", () => {
   it("says so plainly with the way back to the list, and no box left loading", async () => {
     state.features = ["sessions_list"];
-    state.list = { ...state.list, sessions: [], hints: [] };
+    state.list = { ...state.list, sessions: [], sources: [] };
     state.messages = () => Promise.reject(new ApiError(404, "not found", { error: "not found" }));
     await act(async () => root.render(<AgentsView id="does-not-exist" onToggleSidebar={() => {}} />));
     // the header names the list it belongs to; what is missing is said once, in the empty state
@@ -93,7 +93,7 @@ describe("a link to a personal agent's conversation the hub doesn't have (web us
   });
 
   it("keeps the conversation and its error for another failure", async () => {
-    state.list = { ...state.list, sessions: [], hints: [] };
+    state.list = { ...state.list, sessions: [], sources: [] };
     state.messages = () => Promise.reject(new ApiError(500, "storage unavailable", {}));
     await act(async () => root.render(<AgentsView id="lark:a" onToggleSidebar={() => {}} />));
     expect(document.body.textContent).not.toContain(t("not-found.agent_title"));
@@ -108,7 +108,7 @@ describe("attachment blocks in a personal agent's conversation (#31778)", () => 
 
   it("draws a safe https picture through the hub's remote image route, and file names for the rest, never JSON or a local path", async () => {
     state.features = ["sessions_list", "remote_images"];
-    state.list = { ...state.list, sessions: [], hints: [] };
+    state.list = { ...state.list, sessions: [], sources: [] };
     state.messages = page([
       { type: "attachment", kind: "image", name: "Generated image 1", url: "https://example.com/i/1.png" },
       { type: "attachment", kind: "image/png", name: "/Users/someone/Pictures/gemini/out-2.png" },
@@ -135,7 +135,7 @@ describe("attachment blocks in a personal agent's conversation (#31778)", () => 
 
   it("asks before loading a picture from elsewhere on a hub without the remote image route", async () => {
     state.features = ["sessions_list"];
-    state.list = { ...state.list, sessions: [], hints: [] };
+    state.list = { ...state.list, sessions: [], sources: [] };
     state.messages = page([{ type: "attachment", kind: "image", name: "Generated image 1", url: "https://example.com/i/1.png" }]);
     await act(async () => root.render(<AgentsView id="pac:a" onToggleSidebar={() => {}} />));
     // the shared consent gate is a lazy chunk (ui/ExternalImage.tsx)

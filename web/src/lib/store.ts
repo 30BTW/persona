@@ -665,11 +665,13 @@ onRuntimeAgentChanges((upsert) => {
 onRuntimeChanges((upsert, remove) => {
   for (const row of upsert) if (rowHints.has(runtimeIdentity(row))) rowHints.set(runtimeIdentity(row), row);
   // Older paged hubs return complete rows. Update only details already retained; never materialize the delta backlog.
-  const known = new Set(Object.values(state.sessions).flat().map(runtimeIdentity));
-  const updates = runtimeSessions.isSummary() ? [] : upsert.filter((row) => known.has(runtimeIdentity(row)));
+  const summary = runtimeSessions.isSummary();
+  // A paged list has no folded rows: one that leaves it because the hub folds it now still has its open chat (#50239).
+  const known = new Set(Object.values(state.sessions).flat().filter((row) => !summary || row.folded_under).map(runtimeIdentity));
+  const updates = summary ? [] : upsert.filter((row) => known.has(runtimeIdentity(row)));
   const sessions = evictUnlistedSessions(upsert);
   if (sessions) set({ sessions });
-  applyCompleteSessions(updates, remove);
+  applyCompleteSessions(updates, summary ? remove.filter((id) => !known.has(runtimeRemoval(id))) : remove);
   followConversations(upsert);
   keepTaskRows(upsert, remove.map(runtimeRemoval));
   cardRowsChanged(upsert, remove.map(runtimeRemoval));

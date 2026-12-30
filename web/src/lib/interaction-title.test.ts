@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { describe, expect, it } from "vitest";
 import {
   displayInteractionTitle,
@@ -183,5 +184,28 @@ describe("interaction-title", () => {
     });
     expect(resolveInteractionFallbackTitle(mainWithCwdAndTask, { assistant })).toBe("");
     expect(displayInteractionTitle(mainWithCwdAndTask, "")).toBe("Persona");
+  });
+});
+
+describe("a card from a bot's chat (#50239)", () => {
+  const card = (session_title: string, untitled?: boolean): Interaction => ({ id: "i", machine_id: "m1", session_id: "s1", kind: "question", session_title, cwd: "/home/me/.orca/bots/bot-4", bot: { id: "b", name: "Helper", home: false, ...(untitled && { untitled }) } }) as Interaction;
+  const row = (status: string) => ({ machine_id: "m1", session_id: "s1", title: "Home", cwd: "/x", status, state: "idle", bot: { id: "b", name: "Helper", home: false, untitled: true } }) as Session;
+  const shown = (ix: Interaction, sessions: Record<string, Session[]> = {}) => displayInteractionTitle(ix, resolveInteractionFallbackTitle(ix, { sessions }));
+
+  it("does not show the app's word for a chat nobody has named, nor its folder", () => {
+    expect(shown(card("Home", true))).toBe(t("lib-format.untitled_session"));
+    expect(displayInteractionTitle(card("Grok Chat", true))).toBe(t("lib-format.untitled_session"));
+    expect(shown(card("Grok Chat", true), { m1: [row("idle")] })).toBe(t("lib-format.new_chat"));
+    expect(shown(card("Home", true), { m1: [row("offline")] })).toBe(t("lib-format.earlier_chat"));
+    expect(shown(card("Home", true), { m2: [{ ...row("offline"), machine_id: "m2" }] })).toBe(t("lib-format.untitled_session")); // another computer's
+  });
+
+  it("goes by the chat's own row where the card's copy is older", () => {
+    expect(shown(card("Helper"), { m1: [row("offline")] })).toBe(t("lib-format.earlier_chat"));
+    expect(shown(card("Home", true), { m1: [{ ...row("idle"), title: "Home", bot: { id: "b", name: "Helper", home: false } }] })).toBe("Home"); // named since
+  });
+
+  it.each(["Home", "Grok Chat"])("keeps a name somebody gave, %s too, and what an older hub sends", (name) => {
+    expect(shown(card(name))).toBe(name);
   });
 });

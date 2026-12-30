@@ -33,6 +33,7 @@ import { cleanupReady, KEEP, runCleanup, useAgentWorktree, WorktreeCleanup, type
  *  the trimmed title when a tab id exists but its label is blank (review finding 2). */
 export function renameInitialName(session: Session, preferTab: boolean): string {
   if (session.assistant) return session.title ?? "";
+  if (session.bot?.untitled) return ""; // nobody has named it: there is no name to edit
   const hasTab = sessionHasRenameTab(session);
   const hasTitle = sessionHasRenameTitle(session);
   const tabName = herdrTabName(session);

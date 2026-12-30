@@ -71,6 +71,7 @@ export const STARTUP_AFTER_PAINT: readonly string[] = [
   "views/agents/ClearSeenButton.tsx",
   "views/agents/HerdrNotices.tsx",
   "views/agents/PinnedQuickChip.tsx",
+  "views/agents/bot-parts.ts",
   "views/assistant/AssistantLoadFailed.tsx",
   "views/assistant/MainChatAgentNotice.tsx",
   "views/assistant/MainRuntimeBadge.tsx",

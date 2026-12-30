@@ -429,10 +429,11 @@ export function interactionMuted(ix: Interaction, sessions: Record<string, Sessi
 }
 
 /** What it waits for: "Persona is asking you", "Plan waiting for your approval"…; ask_user and other agents by name:
- *  the card's own name for an agent the app doesn't know (a Paseo provider's label, "Grok", #8142), never its id. */
+ *  the card's own name for an agent the app doesn't know (a Paseo provider's label, "Grok", #8142), never its id. A bot's
+ *  chat asks by the bot's name (#50239). */
 export function interactionTitle(ix: Interaction): string {
   if (ix.tool_name === "ask_user") return t("lib-inbox.ix_persona_asks");
-  const name = ix.agent && ix.agent !== "claude" ? agentName(ix.agent, ix.agent_label) : "";
+  const name = ix.bot?.name || (ix.agent && ix.agent !== "claude" ? agentName(ix.agent, ix.agent_label) : "");
   if (name && ix.kind === "question") return t("lib-inbox.ix_named_asks", { name });
   if (name && ix.kind === "permission") return t("lib-inbox.ix_named_permission", { name });
   if (ix.kind === "elicitation") return ix.elicitation?.mode === "url" ? t("lib-inbox.ix_elicitation_url") : t("lib-inbox.ix_elicitation_form");

@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
-import { agentRoute, agentRowOpen, botLine, botRowKeys, botSourcesReady, isOmittedBotHome, listedBotHomeKeys, omitListedBotHomes, takeDraftAlong } from "./agent-bot";
+import { agentRoute, agentRowOpen, botRowKeys, botSourcesReady, isOmittedBotHome, listedBotHomeKeys, omitListedBotHomes, takeDraftAlong } from "./agent-bot";
 import { awaitsReply } from "./agent-groups";
+import { botLine } from "./bot-rows";
 import { personalAgentDraftKey, type AgentBot, type AgentSession, type AgentSourceStatus } from "./agents";
 import { activityOf, viewOf } from "./format";
 import type { Session, SessionBot } from "./types";
@@ -134,6 +135,11 @@ describe("bot Home Chat omission rule (#42034)", () => {
     expect(botSourcesReady([{ ...readySource, setup: "no_accounts" }])).toBe(false);
     expect(botSourcesReady([{ ...readySource, accounts: [] }])).toBe(false);
     expect(botSourcesReady([readySource])).toBe(true);
+    const absent = { source: "example", enabled: true, setup: "no_accounts", accounts: [] };
+    const disabled = { source: "other", enabled: false };
+    expect(botSourcesReady([absent, disabled])).toBe(false);
+    expect(botSourcesReady([absent, readySource, disabled])).toBe(true);
+    expect(botSourcesReady([readySource, { ...absent, error: "Offline" }])).toBe(true);
     expect(botSourcesReady([{ source: "bot_orca-1", enabled: true }])).toBe(true);
   });
 

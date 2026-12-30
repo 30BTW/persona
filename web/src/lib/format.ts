@@ -249,7 +249,15 @@ export function externalLink(s?: Pick<Session, "external_url">): string | undefi
   return safeWebURL(s?.external_url, true);
 }
 
-type SessionNameFields = Pick<Session, "title" | "cwd" | "assistant" | "slot_name" | "slot_id" | "tab_id" | "space_kind" | "host"> & Partial<Pick<Session, "pane_index">>;
+type SessionNameFields = Pick<Session, "title" | "cwd" | "assistant" | "slot_name" | "slot_id" | "tab_id" | "space_kind" | "host"> & Partial<Pick<Session, "pane_index" | "bot" | "status">>;
+
+/** What a bot's chat that nobody has named goes by (`bot.untitled`, #50239): `status` as its row has it, absent when no row
+ *  is at hand. */
+export const unnamedBotChat = (status?: string): string => t(!status ? "lib-format.untitled_session" : status === "offline" ? "lib-format.earlier_chat" : "lib-format.new_chat");
+/** The name a card has for the chat it is from. Its copy of a bot's chat can be the older one: `row`, that chat's own row when
+ *  one is at hand, then decides whether anybody has named the chat. */
+export const cardChatName = (ix: Pick<Interaction, "session_title" | "bot">, row?: SessionNameFields): string =>
+  row?.bot && (row.bot.untitled || ix.bot?.untitled) ? sessionTitle(row) : ix.bot?.untitled ? unnamedBotChat() : ix.session_title?.trim() ?? "";
 
 export function herdrTabName(s: SessionNameFields): string {
   const kind = s.space_kind || s.host;
@@ -268,6 +276,7 @@ export function sessionDisplayTab(s: SessionNameFields, preferTab = false): stri
 /** With the tab's name as the session name, an Agent outside its tab's first pane adds its own title: the Agents of one
  *  tab would all read the same (#42321). */
 export function sessionTitle(s: SessionNameFields, preferTab = false): string {
+  if (s.bot?.untitled) return unnamedBotChat(s.status);
   const own = preferTab && (s.pane_index ?? 0) > 0 ? sessionTitleDetail(s, true) : "";
   if (own && !SHELL_PROMPT_TITLE.test(own)) return `${herdrTabName(s)} · ${own}`;
   return sessionDisplayTab(s, preferTab) || s.title?.trim() || baseName(s.cwd) || t("lib-format.untitled_session");

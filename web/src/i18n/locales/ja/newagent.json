@@ -80,6 +80,7 @@
   "desktop_unavailable": "このコンピューターでは {app} デスクトップのランチャーを利用できません。別のランチャーを選んでください。",
   "desktop_project_detached": "元のデスクトッププロジェクトは選択されていません。",
   "workspace_load_failed": "ワークスペースを読み込めませんでした。下でフォルダを選択するか、この画面を開き直して再試行してください。",
+  "bot_folder": "このフォルダはボット専用です。別のフォルダを選ぶか、「ボット」でチャットを開いてください。",
   "folder_absolute_required": "開始する前にフォルダを選択するか、絶対パスを入力してください。",
   "start_blocked_machine_missing": "オンラインのコンピューターを選んでください。",
   "start_blocked_machine_offline": "このコンピューターはオフラインです。",

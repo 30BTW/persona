@@ -168,8 +168,9 @@ export default function OverviewRequests({ overview, showFollowAll, outline = fa
           const hidden = isolated || mayResolvePrivate;
           // Only preview question text. Permission summaries and even the generic ask line can be shell input.
           const detail = !hidden && ix.kind === "question" ? preview(ix.questions?.[0]?.question) : undefined;
+          const own = resolveInteractionFallbackTitle(ix, { assistant, session, todos });
           const title = hidden ? t("overview-morning.private_request")
-            : preview(realInteractionTitle(ix.session_title) || resolveInteractionFallbackTitle(ix, { assistant, session, todos }))
+            : preview((ix.bot && own) || realInteractionTitle(ix.session_title) || own)
               || detail || interactionTitle(ix);
           return (
             <RequestLine key={ix.id} title={title} detail={detail} action={cardAction(ix, resolved.issuer, readOnly)}

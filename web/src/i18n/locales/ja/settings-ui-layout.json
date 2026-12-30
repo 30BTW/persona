@@ -464,6 +464,8 @@
   "item_header_background_activity_desc": "この会話のバックグラウンド処理や静かな活動の履歴を開きます。",
   "item_header_chat_width": "チャット幅",
   "item_header_chat_width_desc": "クリックするたびに、このブラウザでのチャットの幅が切り替わります。",
+  "item_header_bot_chats": "ボットのチャット",
+  "item_header_bot_chats_desc": "ボットのチャットで、ほかのチャットの一覧と切り替え、新しいチャットの開始ができます。",
   "item_header_clear": "コンテキストをクリア",
   "item_header_clear_desc": "会話を開いたままコンテキストを初期化します。",
   "item_header_compact": "コンテキストを圧縮",

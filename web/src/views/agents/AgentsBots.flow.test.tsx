@@ -29,7 +29,7 @@ function history(): AgentMessage[] {
 
 vi.mock("../../lib/agents", async (original) => ({
   ...(await original<typeof import("../../lib/agents")>()),
-  useAgentList: () => ({ sessions: [session], loaded: true, error: "", hints: [], sources: [{ source: "bot_research", enabled: true, accounts: [{}] }] }),
+  useAgentList: () => ({ sessions: [session], loaded: true, error: "", sources: [{ source: "bot_research", enabled: true, accounts: [{}] }] }),
 }));
 vi.mock("../../lib/agent-more", async (original) => ({
   ...(await original<typeof import("../../lib/agent-more")>()),

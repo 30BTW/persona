@@ -80,6 +80,7 @@
   "desktop_unavailable": "The {app} desktop launcher is unavailable on this computer. Choose another launcher to continue.",
   "desktop_project_detached": "The original desktop project is no longer selected.",
   "workspace_load_failed": "Workspaces could not be loaded. Choose a folder below or reopen this dialog to retry.",
+  "bot_folder": "This folder belongs to a bot. Choose a different folder or open the bot in Bots.",
   "folder_absolute_required": "Choose a folder or enter its full path before starting.",
   "start_blocked_machine_missing": "Choose an online computer.",
   "start_blocked_machine_offline": "This computer is offline.",

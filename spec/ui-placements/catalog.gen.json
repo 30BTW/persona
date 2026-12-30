@@ -256,7 +256,8 @@
               "core/conversation.move-direction",
               "core/conversation.background-activity",
               "core/conversation.direction-handoff",
-              "core/conversation.rewind-list"
+              "core/conversation.rewind-list",
+              "core/conversation.bot-chats"
             ]
           },
           "recommended": {
@@ -291,7 +292,8 @@
               "core/conversation.move-direction",
               "core/conversation.background-activity",
               "core/conversation.direction-handoff",
-              "core/conversation.rewind-list"
+              "core/conversation.rewind-list",
+              "core/conversation.bot-chats"
             ]
           }
         },
@@ -328,7 +330,8 @@
               "core/conversation.background-activity",
               "core/conversation.direction-handoff",
               "core/conversation.rewind-list",
-              "core/conversation.chat-width"
+              "core/conversation.chat-width",
+              "core/conversation.bot-chats"
             ]
           },
           "recommended": {
@@ -364,7 +367,8 @@
               "core/conversation.background-activity",
               "core/conversation.direction-handoff",
               "core/conversation.rewind-list",
-              "core/conversation.chat-width"
+              "core/conversation.chat-width",
+              "core/conversation.bot-chats"
             ]
           }
         }
@@ -1620,6 +1624,27 @@
         {
           "id": "core/conversation.chat-width",
           "scopes": {
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/conversation.bot-chats",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:regular": {
               "released": {
                 "visibility": "hidden"

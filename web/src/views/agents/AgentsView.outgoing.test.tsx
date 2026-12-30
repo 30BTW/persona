@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   messages: (() => Promise.resolve({ messages: [], hasMore: false })) as (id: string) => Promise<MessagePage>,
   outbox: (() => Promise.resolve({ outbox: [] })) as (id: string) => Promise<unknown>,
   send: (() => Promise.resolve({ outbox: { clientId: "", status: "sent" }, duplicate: false })) as (id: string, clientId: string, text: string) => Promise<SendResult>,
-  list: { sessions: [] as AgentSession[], loaded: true, error: "", hints: [] as string[], sources: null },
+  list: { sessions: [] as AgentSession[], loaded: true, error: "", sources: null },
 }));
 
 vi.mock("../../lib/agents", async (original) => ({

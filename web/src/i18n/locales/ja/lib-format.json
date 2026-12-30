@@ -8,6 +8,8 @@
   "read_only": "{source} · 閲覧のみ：{reason}",
   "read_only_default_reason": "このソースからはまだ送信できません",
   "untitled_session": "無題のセッション",
+  "new_chat": "新しいチャット",
+  "earlier_chat": "以前のチャット",
   "just_now": "たった今",
   "minutes_ago": "{count}分前",
   "hours_ago": "{count}時間前",

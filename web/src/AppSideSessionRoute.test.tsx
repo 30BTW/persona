@@ -30,6 +30,7 @@ import { useSideAsk, type SideAsk } from "./lib/side-panel";
 import { childCall } from "./lib/child-cards";
 import { useSubagentLink } from "./lib/subagent-link";
 import { setToken } from "./lib/api";
+import { navigate } from "./lib/router";
 import type { Machine, Session } from "./lib/types";
 import { App } from "./App";
 
@@ -41,6 +42,8 @@ const sessions: Session[] = [
   row("review", { children: { total: 2, sides: 1, needs_you: 1, sides_needs_you: 1 } }),
   row("btw", { folded_under: "review", folded_as: "side", parent_agent_id: "review", state: "needs_you", status: "blocked" }),
   row("kid", { folded_under: "review", folded_side: "btw", is_subagent: true, parent_session_id: "btw" }),
+  row("home", { bot: { id: "b0", name: "Release helper", home: true }, folded_under: "old", folded_as: "side" }),
+  row("old", { bot: { id: "b0", name: "Release helper", home: false }, folded_under: "home", folded_as: "side" }),
 ];
 const answers: Record<string, unknown> = { "/api/v1/sessions": { sessions }, "/api/v1/machines": { machines } };
 
@@ -112,6 +115,39 @@ describe("a link to a side session", () => {
     await open("/s/mac/btw?standalone=1");
     expect(location.pathname + location.search).toBe("/s/mac/btw?standalone=1");
     expect(drawn.chatSid).toBe("btw");
+  });
+
+  // the hub folds a bot's closed chats and its former Home Chat under its Home Chat (#50239)
+  it.each([["/s/mac/old", "old"], ["/s/mac/old?view=chat", "old"], ["/s/mac/home?view=chat", "home"]])("opens a bot's own chat as its page, folded or not (%s)", async (path, sid) => {
+    setSideFold(true);
+    await open(path);
+    expect(location.pathname + location.search).toBe(path);
+    expect(drawn.chatSid).toBe(sid);
+  });
+
+  it("stays on a bot's former Home Chat when the hub folds it under the new one", async () => {
+    setSideFold(true);
+    const chat = (id: string, home: boolean, under?: string) => row(id, { bot: { id: "b1", name: "Helper", home }, ...(under && { folded_under: under, folded_as: "side" }) });
+    const serve = async (...rows: Session[]) => {
+      answers["/api/v1/sessions"] = { sessions: rows };
+      await act(() => refresh());
+      await flush();
+    };
+    const shows = (sid: string) => expect([location.pathname, drawn.chatSid, host.textContent]).toEqual([`/s/mac/${sid}`, sid, expect.not.stringMatching(/error|wrong/i)]);
+    try {
+      await serve(chat("a", true));
+      await open("/s/mac/a?view=chat");
+      await serve(chat("b", true), chat("a", false, "b"));
+      shows("a");
+      // the hub's lists can disagree for a moment, each of the two folded under the other
+      await serve(chat("b", true, "a"), chat("a", false, "b"));
+      shows("a");
+      act(() => navigate({ name: "session", mid: "mac", sid: "b", view: "chat" }));
+      await flush();
+      shows("b");
+    } finally {
+      answers["/api/v1/sessions"] = { sessions };
+    }
   });
 
   it("opens the side itself on a hub that does not fold sides", async () => {

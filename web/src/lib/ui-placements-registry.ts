@@ -324,6 +324,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/conversation.direction-handoff",
         "core/conversation.rewind-list",
         "core/conversation.chat-width",
+        "core/conversation.bot-chats",
       ),
       migratedHosts: ["web/src/views/shell/chat/ChatHeaderActions.tsx"],
     },

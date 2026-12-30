@@ -8,6 +8,7 @@ import (
 
 // Chat region and entry IDs shared across server packages.
 const (
+	ConversationBotChats assistantwire.UIPlacementID       = "core/conversation.bot-chats"
 	ConversationHeader   assistantwire.UIPlacementRegionID = "core/conversation.header"
 	ConversationTasks    assistantwire.UIPlacementID       = "core/conversation.tasks"
 	ConversationLocate   assistantwire.UIPlacementID       = "core/conversation.locate-in-sidebar"
@@ -67,7 +68,7 @@ func webHeaderReleasedOrder(includeChatWidth bool) []assistantwire.UIPlacementID
 	if includeChatWidth {
 		order = append(order, "core/conversation.chat-width")
 	}
-	return order
+	return append(order, ConversationBotChats)
 }
 
 const composerActions assistantwire.UIPlacementRegionID = "core/composer.actions"
@@ -188,6 +189,7 @@ func chatRegionDecls() []regionDecl {
 				webEntry("core/conversation.direction-handoff", hidden),
 				webEntry("core/conversation.rewind-list", hidden),
 				scopedOnlyEntry("core/conversation.chat-width", "web:regular", hidden, "web"),
+				hostedEntry(ConversationBotChats, hidden, "web"),
 			},
 		},
 		{

@@ -6,6 +6,8 @@
 // The switch stays within its header slots; History is a destination under Agents (#10240).
 import type { MouseEvent, ReactNode } from "react";
 import { href, onLinkClick, type Route } from "../lib/router";
+import { botSourcesReady } from "../lib/agent-bot";
+import { botWaits, useAgentRows } from "../lib/agents";
 import { useScopedCounts } from "../lib/current-assistant";
 import { heldOnlyNeeds } from "../lib/attention-reads";
 import { othersWaiting } from "../lib/sessions";
@@ -124,7 +126,8 @@ export function ChatSidebarButtonView({ waiting, onClick }: { waiting: number; o
 }
 
 /** A chat header's way to the sidebar on a narrow screen, carrying how many other agents are waiting for you. `counted` is
- *  off where the header's switch already shows that number. */
+ *  off where the header's switch shows that number; with Agents out of that switch, it says how many bots wait, as they
+ *  are in the sidebar either way (#50239). */
 export function ChatSidebarButton({ session, counted, onClick, deps }: { session?: Session; counted: boolean; onClick: () => void; deps?: ChatSidebarButtonDeps }) {
   if (deps?.waiting !== undefined) return <ChatSidebarButtonView waiting={counted ? deps.waiting : 0} onClick={onClick} />;
   if (deps?.counts !== undefined) {
@@ -162,7 +165,9 @@ function ChatSidebarButtonHeld({ session, counted, onClick, counts, deps }: { se
 function DefaultHeldSidebarButton({ session, counted, onClick, counts }: { session?: Session; counted: boolean; onClick: () => void; counts: ShellCounts }) {
   // left out of the badge already: graded to wait, or waiting only on cards its task's supervisor holds
   const held = useStore((s) => isSessionHeld(session, s.interactions, Boolean(s.pushGrading)));
-  const waiting = counted ? othersWaiting(counts.badge, session, counts.quietCounted ?? false, held) : 0;
+  const bots = useAgentRows((rows, sources) => (botSourcesReady(sources) ? rows.filter(botWaits).length : 0));
+  const switched = useAlwaysShowSidebarAgents();
+  const waiting = counted ? othersWaiting(counts.badge, session, counts.quietCounted ?? false, held) : switched ? 0 : bots;
   return <ChatSidebarButtonView waiting={waiting} onClick={onClick} />;
 }
 

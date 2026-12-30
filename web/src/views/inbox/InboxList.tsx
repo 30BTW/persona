@@ -4,7 +4,7 @@ import "./inbox-row-focus.css";
 // "Section bar", #9053), filters by source and kind, search, then the section chosen; under All every section stacked,
 // Needs you (agents waiting on you first), In progress, FYI, Collapsed and Done, each opening / closing from its title.
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { conversationRoute, interactionAsk, interactionTitle, isDone, itemKey, itemRoute, sameItem, markInbox, reloadInbox, STALE_ACTION_DAYS, useInbox, type InboxItem, type InboxMute, type SectionKey } from "../../lib/inbox";
+import { conversationRoute, interactionAskLine, interactionTitle, isDone, itemKey, itemRoute, sameItem, markInbox, reloadInbox, STALE_ACTION_DAYS, useInbox, type InboxItem, type InboxMute, type SectionKey } from "../../lib/inbox";
 import { agentDraft, isLark, isStaleAction, liveStaleActionItems, setDone, loadOlderDone } from "../../lib/inbox-more";
 import { muteItem, retryFailedItems, sendReply, setAllDone } from "../../lib/inbox-writes";
 import { canRetryHandling } from "../../lib/inbox-events";
@@ -1678,7 +1678,13 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
   const fallbackTitle = useStore((s) => resolveInteractionFallbackTitle(ix, {
     sessions: s.sessions, sessionSummaries: s.sessionSummaries, assistant: s.assistant, todos: s.todos, directionName,
   }));
-  const ask = interactionAsk(ix);
+  // a bot's chat (#50239): the bot first, then which of its chats asks. An older hub says so only on the chat's own row
+  const bot = useStore((s) => (ix.bot ?? s.sessions[ix.machine_id]?.find((x) => x.session_id === ix.session_id)?.bot)?.name ?? "");
+  const home = useStore((s) => Boolean((ix.bot ?? s.sessions[ix.machine_id]?.find((x) => x.session_id === ix.session_id)?.bot)?.home));
+  const title = interactionAgentTitle(ix, fallbackTitle);
+  const chat = !bot ? "" : title.trim() !== bot.trim() ? title : home ? t("bot-chats.home") : ""; // never its name twice
+  const waits = interactionTitle(bot && !ix.bot ? { ...ix, bot: { id: "", name: bot } } : ix);
+  const ask = interactionAskLine(ix);
   const glyph = IX_GLYPH[ix.kind];
   return (
     // an item row's treatment (R1, 2026-12): on the list, the hairline under it, its mark as small as an avatar there
@@ -1688,21 +1694,22 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-meta font-semibold text-ink">{interactionAgentTitle(ix, fallbackTitle)}</span>
-          <span className="flex-1" />
+          <span className="truncate text-meta font-semibold text-ink">{bot || title}</span>
+          {chat && <span data-bot-chat className="min-w-0 flex-1 truncate text-meta text-ink-2">{chat}</span>}
+          {!chat && <span className="flex-1" />}
           <When at={ix.created_at} className="shrink-0 text-submeta text-ink-3" />
         </span>
         {ask ? (
           <>
             <span className="mt-0.5 block truncate text-tree-row text-ink">{ask}</span>
             <span className="mt-px block truncate text-submeta">
-              <span className="font-medium text-status-needs-ink">{interactionTitle(ix)}</span>
+              <span className="font-medium text-status-needs-ink">{waits}</span>
               <span className="text-ink-3"> · {where}</span>
             </span>
           </>
         ) : (
           <>
-            <span className="mt-0.5 block truncate text-tree-row font-medium text-status-needs-ink">{interactionTitle(ix)}</span>
+            <span className="mt-0.5 block truncate text-tree-row font-medium text-status-needs-ink">{waits}</span>
             <span className="mt-px block truncate text-submeta text-ink-3">{where}</span>
           </>
         )}

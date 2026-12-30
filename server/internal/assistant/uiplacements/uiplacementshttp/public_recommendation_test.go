@@ -94,7 +94,8 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 			core/conversation.compact=more core/conversation.new-segment=more core/conversation.clear=more core/conversation.new-main=more core/conversation.pin=more core/conversation.group=hidden
 			core/conversation.mute=more core/conversation.git=more core/conversation.review-changes=more
 			core/conversation.copy-session-id=more core/conversation.delete=more
-			core/conversation.move-direction=more core/conversation.background-activity=more core/conversation.direction-handoff=hidden core/conversation.rewind-list=hidden`},
+			core/conversation.move-direction=more core/conversation.background-activity=more core/conversation.direction-handoff=hidden core/conversation.rewind-list=hidden
+			core/conversation.bot-chats=hidden`},
 		{"core/conversation.rewind", "core/conversation.rewind-turn=hidden"},
 		{"core/conversation.compact-window", "core/conversation.compact-window-override=hidden core/conversation.compact-window-apply-global=hidden"},
 		{"core/conversation.chrome", `

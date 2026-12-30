@@ -46,6 +46,7 @@ async function open(fixture, part) {
   await page.addInitScript((theme) => {
     localStorage.setItem("persona.language", "en");
     localStorage.setItem("persona.theme", theme);
+    localStorage.setItem("sidebar.agents.always_show", "1"); // off by default since #50079; the checks below compare it with Bots
   }, fixture.theme);
   return {
     context, page, wide: fixture.width >= 1024,

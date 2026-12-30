@@ -1,9 +1,10 @@
 // The personal list's Browse by account (#16248): the hub groups personal Agents by account id, which says nothing on its
-// own. Its heading and the account picker name the account as `/agents` lists it (lib/agents.ts accountGroup), after its
+// own. Its heading and the account picker name the account as `/agents` lists it (lib/agent-more.ts accountGroup), after its
 // hub-proxied account avatar (when the source supplies one, or from a loaded session of the account), falling back to
 // its provider's mark: the agent mark of the product it drives where the web bundles one, else its label's letter tile.
 import { useMemo, useState, type ReactNode } from "react";
-import { accountAvatar, accountGroup, providerLabel, providerMarkAgent, useAgentList, type AccountAvatarTarget } from "../../lib/agents";
+import { accountAvatar, accountGroup, providerMarkAgent, type AccountAvatarTarget } from "../../lib/agent-more";
+import { providerLabel, useAgentList } from "../../lib/agents";
 import { AgentMark } from "../../ui/AgentMark";
 import { SignedImg } from "../../ui/SignedImg";
 import { SESSION_LIST_METRICS } from "../../ui/list-metrics";

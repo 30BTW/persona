@@ -3,6 +3,7 @@
 import { Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
+import { cardChatName } from "../../lib/format";
 import { dropInteractionCardDrafts } from "../../lib/card-drafts";
 import { offersHandBack } from "../../lib/card-actions";
 import { approvalAction, approvalCommand, isDangerousConfirmImpact, sentenceCaseActions } from "../../lib/approval-action";
@@ -543,7 +544,7 @@ function Original({ text, testId, label }: { text: string; testId: string; label
 
 /** What the card's title says it is for, in its own words: the panel's title. */
 function detailsTitle(ix: Interaction): string {
-  return ix.session_title?.trim() || cardToolName(ix) || t("ui-disclosure.details");
+  return cardChatName(ix) || cardToolName(ix) || t("ui-disclosure.details");
 }
 
 const VOICE_LINT_FALLBACK_WARNING_PREFIX =

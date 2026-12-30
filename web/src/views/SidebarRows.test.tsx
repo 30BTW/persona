@@ -2,7 +2,7 @@
 import { DEFAULT_ROW_DISPLAY } from "../lib/sidebar-display";
 import { showFullSidebar } from "../test/placed-entries";
 import { DEFAULT_SIDEBAR_CONVERSATIONS } from "./sidebar-placements";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { t } from "../i18n";
 import { Icon } from "../ui/icons";
@@ -14,6 +14,7 @@ import { setAgentDetails } from "../lib/context-usage";
 import { when } from "../lib/format";
 import { stateCount, stateName } from "../lib/state-labels";
 import type { RowHoverDetail } from "./SidebarRowHover";
+import { loadPages } from "../lib/lazy-page";
 import { AgentRow, PersonaRow, SessionRow } from "./shell/navigation/Sidebar";
 import { ROW_TITLE_MIN } from "./SidebarParts";
 import { InSidebarRoot, isSplitStagePath, SidebarConversationsPlacementContext, unreadShown } from "./shell/navigation/SidebarRows";
@@ -354,6 +355,7 @@ describe("a personal agent's row", () => {
 });
 
 describe("a bot's row (#41197)", () => {
+  beforeAll(loadPages); // what only bots draw is a chunk of its own (agents/paged-list.ts BotRow)
   const s: AgentSession = {
     id: "bot_orca-1:endpoint", source: "bot_orca-1", sessionKey: "endpoint", provider: "bot", title: "Research bot", canSend: true, unreadCount: 0,
     rankTimeMs: Date.now() - 5 * 60_000, previewText: "The nightly build is green.",

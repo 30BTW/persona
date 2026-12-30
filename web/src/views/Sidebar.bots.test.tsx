@@ -4,7 +4,7 @@
 // "Remove from list".
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
@@ -43,6 +43,7 @@ const draw = async (route: Route) => {
   await flush();
 };
 
+beforeAll(loadPages); // a bot's row is a chunk of its own (views/agents/bot-parts.ts)
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
@@ -128,7 +129,7 @@ describe("a bot in the sidebar", () => {
     await act(async () => { await refreshAgentSessions(); });
     await draw({ name: "home" });
     const placed = (id: string) => rows().filter((a) => a.querySelector(`[data-ui-placement="${id}"]`)).map((a) => a.getAttribute("href"));
-    expect(placed(NAV_CONVERSATION_ROW_SECONDARY_HINTS)).toEqual(["/s/studio/chat-review", "/s/studio/chat-research"]); // the newest first
+    expect(placed(NAV_CONVERSATION_ROW_SECONDARY_HINTS)).toEqual(["/s/studio/chat-research", "/s/studio/chat-review"]); // the one that waits first (#50239)
     expect(placed(NAV_CONVERSATION_ROW_TIMESTAMP)).toEqual(["/s/studio/chat-review"]);
     act(() => { setSidebarRowDisplayOption("secondaryHints", false); setSidebarRowDisplayOption("timestamp", false); });
     expect(rowOf("Research bot").querySelector("[data-bot-line], time")).toBeNull();
@@ -136,6 +137,48 @@ describe("a bot in the sidebar", () => {
     expect(rowOf("Research bot").querySelector(`[title="${stateCount("needs_you", 2)}"]`)).toBeTruthy();
     act(() => resetSidebarRowDisplay());
     expect(rowOf("Review bot").querySelector("[data-bot-line]")?.textContent).toBe("All green.");
+  });
+
+  it("links each waiting question to the chat that asked it, and the row itself to the Home Chat (#50239)", async () => {
+    const waiting = [
+      { id: "q1", sessionId: "side-1", chatTitle: "Login page", ask: "Roll back or fix first?" },
+      { id: "q2", sessionId: "chat-research", ask: "Which paper next?" },
+      { id: "q3", sessionId: "old-1", chatTitle: "Sketch", ask: "Proceed?", closed: true, terminalOnly: true },
+      { id: "q4", chatTitle: "Elsewhere", ask: "Use the new key?" },
+    ];
+    listed = [bot("research", "Research bot", { status: "needs_you", needsYou: 4, ask: waiting[0].ask, waiting }), ...listed.slice(1)];
+    await act(async () => { await refreshAgentSessions(); });
+    await draw({ name: "session", mid: "studio", sid: "side-1" });
+    const questions = () => rows().filter((a) => a.querySelector("[data-bot-question]"));
+    const shown = () => questions().map((a) => [a.getAttribute("href"), a.textContent]);
+    expect(rowOf("Research bot").getAttribute("href")).toBe("/s/studio/chat-research");
+    expect(rowOf("Research bot").querySelector("[data-bot-line]")).toBeNull(); // the questions say it below
+    const said = [
+      ["/s/studio/side-1?view=chat", `${waiting[0].ask}${t("bot-chats.asked_in", { chat: "Login page" })}`],
+      ["/s/studio/chat-research?view=chat", `${waiting[1].ask}${t("bot-chats.asked_in_home")}`],
+      ["/s/studio/old-1?view=chat", `${waiting[2].ask}${t("bot-chats.asked_in_closed", { chat: "Sketch" })} · ${t("bot-chats.answer_in_app", { app: "Orca" })}`],
+      // a chat the hub cannot open is told, never a link to the Home Chat in its place
+      [null, `${waiting[3].ask}${t("bot-chats.asked_in", { chat: "Elsewhere" })} · ${t("bot-chats.open_in_app", { app: "Orca" })}`],
+    ];
+    expect(shown()).toEqual(said);
+    expect(questions().map((a) => a.getAttribute("aria-current"))).toEqual(["page", null, null, null]);
+    expect(questions().map((a) => a.getAttribute("aria-disabled"))).toEqual([null, null, null, "true"]);
+    // hiding the rows' hints hides no question
+    act(() => setSidebarRowDisplayOption("secondaryHints", false));
+    expect(shown()).toEqual(said);
+    act(() => resetSidebarRowDisplay());
+    history.replaceState(null, "", "/");
+    await act(async () => questions()[3].click());
+    expect(location.pathname).toBe("/");
+    await act(async () => questions()[0].click());
+    expect(location.pathname + location.search).toBe("/s/studio/side-1?view=chat");
+  });
+
+  it("names the computer of bots that share a name, and only of those", async () => {
+    listed = [bot("a", "Helper", { machineId: "studio", machineName: "Studio" }), bot("b", "helper ", { machineId: "attic", machineName: "Attic" }), bot("c", "Other bot", { machineName: "Studio" })];
+    await act(async () => { await refreshAgentSessions(); });
+    await draw({ name: "home" });
+    expect(rows().filter((a) => a.querySelector("[data-bot-avatar]")).map((a) => a.querySelector("[data-bot-computer]")?.textContent)).toEqual(["Studio", "Attic", undefined]);
   });
 
   it("lets the previous / next row shortcut walk past a chat that has two rows", async () => {

@@ -1,9 +1,12 @@
 // What a bot's row says (#41197), the same in the sidebar and on the page /a: its avatar, its name, one line of what
-// matters now (lib/agent-bot.ts botLine), and at the end what waits for the user, else when it was last active. The list
-// around it brings the link, the highlight, the pin and the menu.
+// matters now (lib/bot-rows.ts botLine), and at the end what waits for the user, else when it was last active. The list
+// around it brings the link, the highlight, the pin and the menu. A bot whose hub lists its waiting questions has one
+// line of the list for each under its row (lib/bot-rows.ts personalLines), and those stand in for the row's own line.
+// The sidebar loads this file with the first bot listed (paged-list.ts BotRow), not with its first screen.
 import { t } from "../../i18n";
-import { type BotState, botLine } from "../../lib/agent-bot";
-import type { AgentSession } from "../../lib/agents";
+import { type AgentBot, type AgentSession, type BotWaiting, useAgentRows } from "../../lib/agents";
+import { askedIn, botLine, type BotState, hasTwin } from "../../lib/bot-rows";
+import { stateName } from "../../lib/state-labels";
 import type { StatusMarkState } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import type { CodingAgentAvatarRing } from "../../ui/CodingAgentAvatar";
@@ -13,6 +16,19 @@ import { StatusMark } from "../../ui/StatusMark";
 import { When } from "../../ui/When";
 import { NeedsCount } from "../SidebarSection";
 import { AgentAvatar } from "./AgentAvatar";
+
+/** What a waiting question's line says: the question, and under it which chat asked. Indented to the bot's name. */
+function BotQuestion({ bot, w }: { bot: AgentBot; w: BotWaiting }) {
+  return (
+    <span data-bot-question className="flex min-w-0 flex-1 flex-col pl-7.5">
+      <span className="flex min-w-0 items-center gap-1.5 text-meta text-ink">
+        <StatusMark state="needs_you" size="sm" label={false} />
+        <span className="min-w-0 flex-1 truncate">{w.ask?.trim() || stateName("needs_you")}</span>
+      </span>
+      <span className="truncate text-submeta text-ink-3">{askedIn(bot, w)}</span>
+    </span>
+  );
+}
 
 /** The mark before the line: the agents' own for their states. At rest the words stand alone, and a paused bot has the
  *  pause sign, which no agent's state is. */
@@ -31,22 +47,26 @@ export function BotRow({ s, open = false, ring, line = true, time = true, placem
   placementId?: string;
   timePlacementId?: string;
 }) {
+  const twin = useAgentRows((rows) => hasTwin(rows, s));
+  if (s.question && s.bot) return <BotQuestion bot={s.bot} w={s.question} />;
   const { state, text } = botLine(s);
   const needs = s.bot?.needsYou ?? 0;
   const mark = MARK[state];
   const active = new Date(s.rankTimeMs);
+  const machine = twin && s.bot?.machineName;
   return (
     <>
       <AgentAvatar s={s} size={SESSION_LIST_METRICS.avatar} ring={ring} />
       {/* the row's end stands beside the name, so the line under it has the row's whole width */}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-2">
-          <span className={cx("min-w-0 flex-1 truncate text-meta", state === "unavailable" && !open ? "text-ink-3" : "text-ink", (open || state === "needs_you") && "font-medium")}>{s.title || t("lib-format.untitled_session")}</span>
+          <span className={cx("min-w-0 truncate text-meta", !machine && "flex-1", state === "unavailable" && !open ? "text-ink-3" : "text-ink", (open || state === "needs_you") && "font-medium")}>{s.title || t("lib-format.untitled_session")}</span>
+          {machine && <span data-bot-computer className="min-w-0 flex-1 truncate text-submeta text-ink-3">{machine}</span>}
           {needs > 0
             ? <span className={cx("shrink-0", !open && "transition-[margin] duration-150 group-hover/row:mr-5 motion-reduce:transition-none")}><NeedsCount n={needs} /></span>
             : time && s.rankTimeMs > 0 && Number.isFinite(active.getTime()) && <When at={active.toISOString()} placementId={timePlacementId} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3", !open && "group-hover/row:invisible")} />}
         </span>
-        {line && text && (
+        {line && text && !s.bot?.waiting?.length && (
           <span data-bot-line={state} data-ui-placement={placementId} className={cx("flex h-4 min-w-0 items-center gap-1.5 text-submeta leading-4", state === "needs_you" ? "text-ink-2" : "text-ink-3")}>
             {mark ? <StatusMark state={mark} size="sm" label={false} /> : state === "paused" && <Icon name="pause" size={10} stroke={2.2} className="shrink-0" />}
             <span className="min-w-0 flex-1 truncate">{text}</span>

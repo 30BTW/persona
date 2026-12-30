@@ -470,6 +470,8 @@
   "item_header_background_activity_desc": "Open background rounds and quiet activity for this conversation.",
   "item_header_chat_width": "Chat width",
   "item_header_chat_width_desc": "Click to cycle through chat widths in this browser.",
+  "item_header_bot_chats": "Bot chats",
+  "item_header_bot_chats_desc": "In a bot’s chat, list its other chats and start a new one.",
   "item_header_clear": "Clear Context",
   "item_header_clear_desc": "Start fresh in this thread while keeping the conversation open.",
   "item_header_compact": "Compact Context",

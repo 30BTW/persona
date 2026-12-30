@@ -7,7 +7,7 @@ import type { ExternalSourceBindingEditorProps } from "../../features/external-s
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, errorText } from "../../lib/api";
 import { adoptConversation, sendToSession } from "../../lib/outbox-ask";
-import { baseName, stateOf } from "../../lib/format";
+import { baseName, stateOf, unnamedBotChat } from "../../lib/format";
 import { itemKey, unsentReplies, type InboxHandoff, type InboxItem } from "../../lib/inbox";
 import { agentDraft, connectorReference, draftWithAgent, isLark, itemPath, itemRequest, keepDropped, useDroppedChanges, setDone } from "../../lib/inbox-more";
 import { sendReply } from "../../lib/inbox-writes";
@@ -578,7 +578,7 @@ function LastTime() {
  *  kept under its client_id, so a retry after it needs a new one. */
 
 // The name shown on the Agent row, without sessionTitle's localized "untitled" fallback: the manager supplies that instead.
-const handOffAgentTitle = (s: Session) => s.title?.trim() || baseName(s.cwd);
+const handOffAgentTitle = (s: Session) => (s.bot?.untitled ? unnamedBotChat(s.status) : s.title?.trim() || baseName(s.cwd));
 
 /** Hands the item and the user's ask to a Persona conversation or an Agent. */
 export function HandOffDialog({ item, page, onClose, presets = HANDOFF_PRESETS }: { item: InboxItem; page?: InboxItem; onClose: () => void; /** the asks to offer, the first the default: the item's manager's (#19151), else this client's */ presets?: string[] }) {

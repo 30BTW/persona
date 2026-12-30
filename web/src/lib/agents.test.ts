@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accountAvatar, accountGroup, arrangeSessions, dateBucket, emptyPrefs, isDefaultView, normalizePrefs, providerLabel, providerMarkAgent, removeSection, setupHints, togglePin, totalUnread, viewOf, type AgentMessage, type AgentSession, type AgentSourceStatus, type Outgoing } from "./agents";
+import { arrangeSessions, dateBucket, emptyPrefs, isDefaultView, normalizePrefs, personalOrder, providerLabel, removeSection, togglePin, totalUnread, updateAgentPrefs, viewOf, type AgentMessage, type AgentSession, type AgentSourceStatus, type Outgoing } from "./agents";
+import orders from "../../../spec/fixtures/agent-bots/order.json";
 import { pendingOutgoing } from "./agent-outgoing";
 import { agentPath } from "./agent-more";
-import { addSection, assignSection, attachmentName, blockView, isImageAttachmentKind, pageRows, safeAttachmentURL, mergeMessages, resetView, setView, toggleProvider, type WorkStep } from "./agent-more";
+import { accountAvatar, accountGroup, addSection, assignSection, attachmentName, blockView, isImageAttachmentKind, pageRows, providerMarkAgent, safeAttachmentURL, mergeMessages, resetView, setupHints, setView, toggleProvider, type WorkStep } from "./agent-more";
 import { agentLetter, markId } from "./agent-kind";
 
 const s = (id: string, provider: string, rank: number, unread = 0, title = id): AgentSession => ({ id, source: "lark-bridge", sessionKey: id, provider, title, canSend: true, unreadCount: unread, rankTimeMs: rank });
@@ -191,6 +192,12 @@ describe("arrangeSessions", () => {
     expect(g[0]).toMatchObject({ key: "pinned", label: "已置顶" });
     expect(ids(g)).toEqual([["c", "a"], ["b"], ["d"]]);
   });
+  it("puts the bots that wait for you before the pins, whatever is unread (#50239)", () => {
+    const bot = (id: string, at: number, status: string): AgentSession => ({ ...s(id, "bot", at, 0, id), bot: { machineId: "m1", status } });
+    const g = arrangeSessions([...list, bot("w1", now - 50 * H, "needs_you"), bot("w2", now - 3 * H, "needs_you"), bot("i", now, "idle")], { ...emptyPrefs(), pins: ["c", "w1"], view: { group: "none" } }, "", now);
+    expect(g.map((x) => x.key)).toEqual(["needs_you", "pinned", "all"]);
+    expect(ids(g)).toEqual([["w2", "w1"], ["c"], ["i", "a", "b", "d"]]);
+  });
   it("sorts by unread or name and can skip grouping", () => {
     expect(ids(arrangeSessions(list, { ...emptyPrefs(), view: { group: "none", sort: "unread" } }, "", now))).toEqual([["b", "a", "c", "d"]]);
     expect(ids(arrangeSessions(list, { ...emptyPrefs(), view: { group: "none", sort: "name" } }, "", now))).toEqual([["a", "b", "c", "d"]]);
@@ -228,6 +235,31 @@ describe("arrangeSessions", () => {
   it("normalizes whatever the hub or storage returns", () => {
     expect(normalizePrefs(null)).toEqual(emptyPrefs());
     expect(normalizePrefs({ pins: ["x"] } as never).sections).toEqual([]);
+  });
+});
+
+describe("personalOrder (#50239)", () => {
+  const bot = (id: string, at: number, status: string): AgentSession => ({ ...s(id, "bot", at, 0, id), bot: { machineId: "m1", status } });
+  const order = (rows: AgentSession[]) => rows.sort(personalOrder).map((x) => x.id);
+  const rows = () => [bot("old-pin", 1, "idle"), bot("b", 5, "idle"), bot("a", 5, "idle"), bot("wait", 2, "needs_you"), bot("wait-pin", 1, "needs_you"), s("other", "muse", 4, 9, "Other"), s("other-pin", "muse", 3, 0, "Other pin")];
+  afterAll(async () => { await updateAgentPrefs(() => emptyPrefs()); });
+
+  it("is waiting, pinned bots, activity, then the id, from any starting order; other sources go by activity alone", async () => {
+    await updateAgentPrefs(() => ({ ...emptyPrefs(), pins: ["old-pin", "wait-pin", "other-pin"] }));
+    const want = ["wait-pin", "wait", "old-pin", "a", "b", "other", "other-pin"];
+    for (let i = 0; i < rows().length; i++) {
+      const turned = [...rows().slice(i), ...rows().slice(0, i)];
+      expect(order(turned)).toEqual(want);
+      expect(order(turned.reverse())).toEqual(want);
+    }
+    await updateAgentPrefs(() => emptyPrefs());
+    expect(order(rows())).toEqual(["wait", "wait-pin", "a", "b", "other", "other-pin", "old-pin"]);
+  });
+
+  // the hub's own cases (spec/fixtures/agent-bots, replayed by its tests too)
+  it.each(orders)("$name", async (c) => {
+    await updateAgentPrefs(() => ({ ...emptyPrefs(), pins: c.pins }));
+    expect(order(c.rows.map((r) => bot(r.id, r.rankTimeMs, r.status)))).toEqual(c.order);
   });
 });
 

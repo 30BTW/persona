@@ -500,6 +500,9 @@ function pageTarget(s: State, route: Route): PageTarget | undefined {
   // Cold start: a full-UUID link settles "exact" below and would mount the writer chat
   // before the row that proves it a stored Health conversation arrives. Wait for the rows first (#13403).
   if (!row && !s.loaded && healthModuleOff()) return go("");
+  // a bot's chat is a page of its own, also where the hub folds it under the bot's Home Chat (#50239): a closed one and a
+  // former Home Chat keep their question and what was typed there, and a new Home Chat may be folded for a moment
+  if (row?.bot && row.folded_under) return exact();
   // a Persona conversation's side chat (lib/side-chat.ts): the conversation it was asked from, the side in its Side
   // sessions panel (landed at a message link's message), as an Agent's side session opens (sideTarget)
   const asideParent = row && isAside(row) && !route.standalone ? row.folded_under || row.origin_ref : undefined;

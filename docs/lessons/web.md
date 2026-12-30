@@ -2781,3 +2781,39 @@ Measure visible conversation content and list rows separately from the sidebar.
   setting off, gives it for good. Only time tells them apart, so the readiness gate accepts it after five steady minutes
   with every other read answering, and starts the wait again when the answer changes.
 - When a bounded retry ends in an alert, clear the alert on every later success, not only on a manual refresh.
+
+## A control that changes files counts as a new one (#50239)
+
+`changed_ratchets.py --ui-only` compares controls by file, handler and the text of the condition around them. Moving the
+sidebar's Bots section to a lazy file to save first-screen bytes was reported as a dozen new controls, though nothing on
+screen had changed. Leave the controls in the registered file and load what they draw on demand instead: the row's
+content (`views/agents/paged-list.ts` `BotRow`), hooks only a lazy list needs, and functions only lazy pages call. More
+lines of an existing kind are data, not controls: `PagedSessionList`'s `expand` draws a bot's questions with the list's
+own row. A dialog's body belongs in `web/src/pages/`.
+
+## A page can leave by itself when its session folds (#50239)
+
+A bot's former Home Chat stayed open for two seconds against a real hub, then the page went to the new Home Chat and the
+draft was out of sight. The mock in the tests had no `folded_under`, so all of them passed. Two rules met: `App.tsx`
+`pageTarget` sends a folded session's address to the row it folds under, and a paged list (`roots=1`) reports a row that
+starts to fold as removed, which also dropped the open chat's details. While two lists disagreed, each of the two chats
+was folded under the other and the redirects looped until React gave up (error 185). When a session may keep its own page,
+test it with the fold fields the hub sends, both orders of the two updates included.
+
+## Two sources for "closed", one of them late (#50239)
+
+A bot's `waiting[].closed` said that a question's chat was closed, and an answer to it went to the bot's Home Chat. After
+one message in that chat Orca had it open again and the next answer stayed there, but the flag did not change back (26 s
+watched on Orca 1.4.327). The chat's own session row changed within about a second. Before a page promises where
+something goes, change the state under it on a real server and see which source follows. Go by the row of the thing
+itself, the one that is sent on every change, and say nothing without it. A copy on a parent's row or on a card is sent
+again only when that changes: later the hub's flag was put right within a second, and a card still kept the chat's old name.
+
+Agreement was not enough. A message sent from the page itself opened the chat at once, while the row went on saying closed
+for a second, longer when its reads were held back: the card promised the Home Chat and the answer stayed. An action of
+the page's own that can change a state takes back what was said about it when it starts, not when the news arrives. To say
+it again, ask the program that owns the state (`GET …/chats` reads Orca), not an index that follows it, and count only what
+was asked after the action ended.
+
+`position: sticky; bottom: 0` stops at the scroll container's padding in Chromium, so rows show below the stuck part. In
+the dialog body give it the padding back as a negative `bottom` (`BotDialog.tsx`).

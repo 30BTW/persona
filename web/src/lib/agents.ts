@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { api, credentialOwner, errorText, invalidateInFlightGets } from "./api";
 import { afterFirstMessages, isFirstScreenGateOpen } from "./first-screen-gate";
 import { SessionList, compareListIds } from "./session-list";
-import type { MarkedAgent } from "./agent-kind";
+import { stateName } from "./state-labels";
 import { toast } from "../ui/atoms";
 
 export interface AgentSession {
@@ -32,12 +32,34 @@ export interface AgentSession {
   quota?: AgentQuota;
   /** A bot on one of the user's computers: what it is doing, what it needs, and which chat is its own. */
   bot?: AgentBot;
+  /** Only on a line this page adds under a bot's row (lib/bot-rows.ts personalLines): the question it stands for. */
+  question?: BotWaiting;
+}
+
+/** One question of a bot's that waits for the user, and the chat that asked it (#50238). */
+export interface BotWaiting {
+  id: string;
+  /** Persona's session of the chat that asked, on the bot's computer; absent while this hub cannot open that chat. */
+  sessionId?: string;
+  chatTitle?: string;
+  /** The question, one plain line. */
+  ask?: string;
+  closed?: boolean;
+  /** Only the bot's own app takes the answer. */
+  terminalOnly?: boolean;
 }
 
 /** What the hub says of a bot (#41188, docs/protocol/protocol.md). Only a bot's row has it: every other row, and every
  *  row from a hub before it, is drawn as it always was. The states and the counts are the hub's; lib/agent-bot.ts puts
  *  them into words and works out none. */
 export interface AgentBot {
+  /** The bot's own id, the same as `Session.bot.id` on this computer only. This and the next two: absent from an older
+   *  hub. */
+  botId?: string;
+  /** Whether the hub can list the bot's chats (lib/bot-chats.ts). */
+  chatsAvailable?: boolean;
+  /** What waits for the user, the newest first. */
+  waiting?: BotWaiting[];
   /** The computer it runs on, and that computer's name while the hub knows it. */
   machineId: string;
   machineName?: string;
@@ -162,15 +184,6 @@ export interface AgentAccount {
   avatarVersion?: string;
 }
 
-const SETUP_HINTS: Record<string, string> = {
-  missing: t("lib-agents.setup_missing"),
-  disabled: t("lib-agents.setup_disabled"),
-  no_accounts: t("lib-agents.setup_no_accounts"),
-};
-
-/** What to do so the sources list agents, or why one can't: one line per source that is not set up or is failing. */
-export const setupHints = (sources: AgentSourceStatus[]) => sources.flatMap((x) => (x.setup && SETUP_HINTS[x.setup] ? [SETUP_HINTS[x.setup]] : x.error ? [x.error] : []));
-
 export function fetchSources() {
   return api<{ sources: AgentSourceStatus[] | null }>("/agents").then((r) => r.sources ?? []);
 }
@@ -242,57 +255,6 @@ export function providerLabel(p: string): string {
   return PROVIDER_LABEL[p] ?? (p || t("lib-agents.other"));
 }
 
-// The agent mark (ui/AgentMark.tsx) a provider's product is drawn with, only where the provider is that product's own
-// agent. Dots and Grok Bot are different products: they draw their labels' letters, never ChatGPT's or Grok's marks.
-const PROVIDER_MARK: Record<string, MarkedAgent> = { claude_duet: "claude", gemini_tasks: "gemini", gemini_app: "gemini" };
-
-/** The `agent` to hand AgentMark for a provider: its product's mark, else its label, whose first letter is drawn ("" would
- *  be Claude Code's). */
-export function providerMarkAgent(p: string): string {
-  return PROVIDER_MARK[p] ?? providerLabel(p);
-}
-
-/** What the personal list knows of the account a group is keyed by: its name and provider. The name is the account's own
- *  (`displayName`), else its provider's label; an account `/agents` does not list is named after the provider of its
- *  loaded sessions, and only one known nowhere by its id. `provider` is "" when nothing says which it is. */
-export function accountGroup(id: string, sources: readonly AgentSourceStatus[] | null | undefined, sessions: readonly Pick<AgentSession, "accountId" | "provider">[]): { name: string; provider: string } {
-  for (const src of sources ?? []) {
-    for (const a of Array.isArray(src.accounts) ? src.accounts : []) {
-      if (!a || typeof a !== "object" || a.accountId !== id) continue;
-      const provider = typeof a.provider === "string" ? a.provider : "";
-      const named = typeof a.displayName === "string" ? a.displayName.trim() : "";
-      if (named) return { name: named, provider };
-      if (provider) return { name: providerLabel(provider), provider };
-    }
-  }
-  const provider = sessions.find((s) => s.accountId === id && s.provider)?.provider ?? "";
-  return provider ? { name: providerLabel(provider), provider } : { name: id, provider: "" };
-}
-
-export type AccountAvatarTarget =
-  | { kind: "account"; source: string; accountId: string; avatarVersion?: string }
-  | { kind: "session"; id: string; avatarVersion?: string };
-
-/** Where a personal account's proxied avatar comes from: the account's own hub-proxied avatar when `/agents` reports
- *  one, else a loaded session of that account that carries one (preferring a main session), else null. */
-export function accountAvatar(
-  id: string,
-  sources: readonly AgentSourceStatus[] | null | undefined,
-  sessions: readonly Pick<AgentSession, "id" | "accountId" | "kind" | "hasAvatar" | "avatarVersion">[],
-): AccountAvatarTarget | null {
-  for (const src of sources ?? []) {
-    if (!src.source) continue;
-    for (const a of Array.isArray(src.accounts) ? src.accounts : []) {
-      if (a && typeof a === "object" && a.accountId === id && a.hasAvatar) {
-        return { kind: "account", source: src.source, accountId: id, avatarVersion: a.avatarVersion };
-      }
-    }
-  }
-  const match = sessions.find((s) => s.accountId === id && s.hasAvatar && s.kind === "main")
-    ?? sessions.find((s) => s.accountId === id && s.hasAvatar);
-  return match ? { kind: "session", id: match.id, avatarVersion: match.avatarVersion } : null;
-}
-
 export const totalUnread = (list: AgentSession[]) => list.reduce((n, s) => n + (s.unreadCount || 0), 0);
 
 // A message typed here and not yet seen in the session. It keeps its clientId so a retry is idempotent on the hub.
@@ -310,8 +272,8 @@ export interface Outgoing {
 
 // ── session list store, refreshed on the hub's {"type":"agents"} event ─
 
-type ListState = { sessions: AgentSession[]; loaded: boolean; error: string; hints: string[]; sources: AgentSourceStatus[] | null };
-let list: ListState = { sessions: [], loaded: false, error: "", hints: [], sources: null };
+type ListState = { sessions: AgentSession[]; loaded: boolean; error: string; sources: AgentSourceStatus[] | null };
+let list: ListState = { sessions: [], loaded: false, error: "", sources: null };
 const listeners = new Set<() => void>();
 const emit = (p: Partial<ListState>) => {
   list = { ...list, ...p };
@@ -319,7 +281,14 @@ const emit = (p: Partial<ListState>) => {
 };
 
 let bounded = false;
-export const personalOrder = (a: AgentSession, b: AgentSession) => b.rankTimeMs - a.rankTimeMs || compareListIds(a.id, b.id);
+/** A bot that waits for the user. How many items wait (`needsYou`) can be 0: an approval only its own app answers. */
+export const botWaits = (s: Pick<AgentSession, "bot">) => s.bot?.status === "needs_you";
+/** The hub's order (#50238): the bots that wait for the user, then pinned bots, each and the rest by last activity, the
+ *  id last. Rows of other sources keep their place by activity alone, pinned or not. */
+export const personalOrder = (a: AgentSession, b: AgentSession) => {
+  const place = (s: AgentSession) => (s.bot ? (botWaits(s) ? 0 : 2) + (prefs.pins.includes(s.id) ? 0 : 1) : 3);
+  return place(a) - place(b) || b.rankTimeMs - a.rankTimeMs || compareListIds(a.id, b.id);
+};
 export const AGENTS_PAGE_COUNTS_FEATURE = "agents_page_counts";
 let pageCounts = false;
 /** Set from hello: whether this hub reads a personal page's counts with it (`with_counts`, #6496), one request per
@@ -381,7 +350,7 @@ export function refreshAgentSessions(withSources = true): Promise<void> {
       : Promise.resolve(null);
   const pull: Promise<void> = Promise.all([read, status])
     .then(([sessions, sources]) => {
-      if (gen === listGen) emit({ sessions, loaded: true, error: "", ...(sources ? { sources, hints: setupHints(sources) } : {}) });
+      if (gen === listGen) emit({ sessions, loaded: true, error: "", ...(sources ? { sources } : {}) });
     })
     .catch((e) => {
       if (gen === listGen) emit({ loaded: true, error: errorText(e) });
@@ -429,18 +398,24 @@ export function resetAgents() {
   queued = null;
   queuedSources = false;
   sourcesReadAt = Number.NEGATIVE_INFINITY;
-  emit({ sessions: [], loaded: false, error: "", hints: [], sources: null });
+  emit({ sessions: [], loaded: false, error: "", sources: null });
 }
 
+const subscribeList = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
 export function useAgentList(): ListState {
   return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
+    subscribeList,
     () => list,
     () => list, // a static render (an Inbox detail's Trail names personal Agents, #16770) reads the same list
   );
+}
+/** What `read` takes of the listed rows (a row, a number): drawn again only when that changes, not with every row. */
+export function useAgentRows<T>(read: (rows: readonly AgentSession[], sources: ListState["sources"]) => T): T {
+  const now = () => read(list.sessions, list.sources);
+  return useSyncExternalStore(subscribeList, now, now);
 }
 
 // ── list prefs: pins, view (group / sort / show / providers), custom sections — shared on the hub ─
@@ -475,7 +450,7 @@ export const isDefaultView = (p: AgentPrefs) => {
 };
 
 export interface SessionGroup {
-  key: string; // "pinned", "sec:<id>", "p:<provider>", "d:<bucket>", "all"
+  key: string; // "needs_you", "pinned", "sec:<id>", "p:<provider>", "d:<bucket>", "all"
   label: string;
   sessions: AgentSession[];
   unread: number;
@@ -507,15 +482,17 @@ function sorter(sort: SortBy) {
 
 const mk = (key: string, label: string, sessions: AgentSession[]): SessionGroup => ({ key, label, sessions, unread: sessions.reduce((n, s) => n + (s.unreadCount || 0), 0) });
 
-// Filters (query, show, providers), then "Pinned" (pin order) first, custom sections next, then the chosen grouping,
+// Filters (query, show, providers), then the bots that wait for the user, "Pinned" (pin order), custom sections, then the chosen grouping,
 // each sorted by the chosen order. Empty groups are dropped.
 export function arrangeSessions(list: AgentSession[], prefs: AgentPrefs, q = "", now = Date.now()): SessionGroup[] {
   const v = viewOf(prefs);
   const keep = list.filter((s) => matchesQuery(s, q) && (v.show !== "unread" || s.unreadCount > 0) && (v.show !== "sendable" || s.canSend) && (!v.providers.length || v.providers.includes(s.provider)));
   const byId = new Map(keep.map((s) => [s.id, s]));
   const out: SessionGroup[] = [];
-  const pinned = prefs.pins.map((id) => byId.get(id)).filter((s): s is AgentSession => !!s);
-  const used = new Set(pinned.map((s) => s.id));
+  const waiting = keep.filter(botWaits).sort(personalOrder);
+  const pinned = prefs.pins.map((id) => byId.get(id)).filter((s): s is AgentSession => !!s && !botWaits(s));
+  const used = new Set([...waiting, ...pinned].map((s) => s.id));
+  if (waiting.length) out.push({ ...mk("needs_you", "", waiting), label: stateName("needs_you") });
   if (pinned.length) out.push(mk("pinned", t("lib-agents.pinned"), pinned));
   const cmp = sorter(v.sort);
   for (const sec of prefs.sections) {

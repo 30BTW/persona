@@ -75,6 +75,7 @@ const CORE_REGION_CLASSIFICATION: Record<
       "core/conversation.background-activity",
       "core/conversation.direction-handoff",
       "core/conversation.chat-width",
+      "core/conversation.bot-chats",
       "core/conversation.rewind-list",
     ],
     displayOnly: [],

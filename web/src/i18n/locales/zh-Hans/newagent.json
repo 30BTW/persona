@@ -80,6 +80,7 @@
   "desktop_unavailable": "这台电脑上的 {app} 桌面启动器当前不可用，请选择其他启动器后继续。",
   "desktop_project_detached": "本次会话不再关联原先选择的桌面项目。",
   "workspace_load_failed": "工作区加载失败。请在下方选择文件夹，或重新打开此窗口重试。",
+  "bot_folder": "此文件夹属于机器人。请选择其他文件夹，或到「机器人」中打开聊天。",
   "folder_absolute_required": "请先选择文件夹或输入完整路径，再启动。",
   "start_blocked_machine_missing": "请先选择一台在线电脑。",
   "start_blocked_machine_offline": "这台电脑已离线。",

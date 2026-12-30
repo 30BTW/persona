@@ -6,7 +6,7 @@
 import { formatList, t } from "../i18n";
 import { conversationPage } from "./conversation-page";
 import { conversationTitle } from "./conversations";
-import { sessionTitle } from "./format";
+import { cardChatName, sessionTitle } from "./format";
 import { homeNeedsYouDecisions } from "./home-needs-you";
 import { plainMarkdown } from "./plain-markdown";
 import type { Route } from "./router";
@@ -495,7 +495,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
     const sourceLabel =
       (conv ? conversationTitle(conv) : undefined) ||
       (agentSession ? sessionTitle(agentSession) : undefined) ||
-      ix.session_title?.trim() ||
+      cardChatName(ix) ||
       machineLabel(machines, ix.machine_id);
     const outcome = interactionOutcome(rec, ix);
     items.push({

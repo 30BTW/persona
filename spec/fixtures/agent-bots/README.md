@@ -22,4 +22,5 @@ The server decides all of it. A client decodes `row` and draws it, and never wor
 | Consumer | File |
 | --- | --- |
 | Server (Go) | `server/internal/agents/bot_row_test.go` (`rows.json`), `server/internal/agents/bot_fixtures_test.go` (`order.json`, `chats.json`) |
+| Web (TypeScript) | `web/src/lib/agents.test.ts` (`order.json`), `web/src/lib/bot-chats.test.ts` (`chats.json`) |
 | iOS (Swift) | `apple/PersonaTests/PersonalAgentBotTests.swift` |

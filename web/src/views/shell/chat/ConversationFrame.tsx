@@ -19,7 +19,8 @@ export function ConversationFrame({
   topics: ConversationTopicsSlotProps | false;
   children: ReactNode;
 }) {
-  const derivedNav = useSidebarDerivedNav();
+  // Labs' derived navigation; or a bot's chat, where the bar only says that the bot has a new Home Chat (#50239)
+  const derivedNav = useSidebarDerivedNav() || Boolean(session?.bot);
   const relation = chromePlacements.showRelationBar && derivedNav && !embedded && !isMain && !notFound && session && (
     <Suspense fallback={null}>
       <SessionRelationBar session={session} assistant={assistantInfo} />

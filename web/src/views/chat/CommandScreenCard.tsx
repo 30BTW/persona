@@ -5,6 +5,7 @@
 // appears (lazyPage) and draws the terminal's question until it is in. The iPhone's ScreenForm says the same (apple/Persona/Views/Interactions/ScreenCommandAsk.swift).
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { cardChatName } from "../../lib/format";
 import { offersHandBack } from "../../lib/card-actions";
 import { allowDeny, commandAsk, screenNotice, type CommandAsk, type ScreenNotice } from "../../lib/command-ask";
 import { countdownLine, originalWords, riskLine } from "../../lib/command-ask-lines";
@@ -135,7 +136,7 @@ function CommandScreenCardView({
         ) : null}
       </div>}
     >
-      {!ask.command && d?.detail ? <CardText id={`${ix.id}:detail`} title={ix.session_title?.trim() || t("chat-interactions.field_command")} text={d.detail} look="mono" data-screen-detail="" /> : <CommandAskBody ix={ix} ask={ask} />}
+      {!ask.command && d?.detail ? <CardText id={`${ix.id}:detail`} title={cardChatName(ix) || t("chat-interactions.field_command")} text={d.detail} look="mono" data-screen-detail="" /> : <CommandAskBody ix={ix} ask={ask} />}
       <ApprovalImpactLine impact={review.impact} />
       {!pair && (
         <div className="flex flex-col gap-0.5">
@@ -195,7 +196,7 @@ function ControlledCloseBlockedAgent({ disabled, onClose }: { disabled: boolean;
  *  (a long one folded until "Show all"), the warning in plain words with Claude Code's own under "Show original", and the
  *  countdown running. The iPhone's ScreenCommandAskBody says the same. */
 function CommandAskBody({ ix, ask }: { ix: Interaction; ask: CommandAsk }) {
-  const title = ix.session_title?.trim() || t("chat-interactions.field_command");
+  const title = cardChatName(ix) || t("chat-interactions.field_command");
   return (
     <div className="mb-1 flex flex-col gap-2">
       {ask.description && <p className="text-meta leading-relaxed whitespace-pre-wrap text-ink">{ask.description}</p>}

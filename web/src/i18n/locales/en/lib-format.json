@@ -8,6 +8,8 @@
   "read_only": "{source} · View only: {reason}",
   "read_only_default_reason": "This source doesn't allow sending yet",
   "untitled_session": "Untitled session",
+  "new_chat": "New chat",
+  "earlier_chat": "Earlier chat",
   "just_now": "Just now",
   "minutes_ago_one": "{count} minute ago",
   "minutes_ago_other": "{count} minutes ago",

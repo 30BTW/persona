@@ -464,6 +464,8 @@
   "item_header_background_activity_desc": "查看当前对话的后台轮次与静默活动记录。",
   "item_header_chat_width": "对话列宽",
   "item_header_chat_width_desc": "单击即可循环切换当前浏览器中的对话列宽。",
+  "item_header_bot_chats": "机器人聊天",
+  "item_header_bot_chats_desc": "在机器人的聊天中，查看并切换它的其他聊天，或新建聊天。",
   "item_header_clear": "清空上下文",
   "item_header_clear_desc": "保留当前对话窗口，清空之前的上下文重新开始。",
   "item_header_compact": "压缩上下文",

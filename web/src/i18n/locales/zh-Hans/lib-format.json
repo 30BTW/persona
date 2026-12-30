@@ -8,6 +8,8 @@
   "read_only": "{source} · 仅查看：{reason}",
   "read_only_default_reason": "该来源暂不支持发送消息",
   "untitled_session": "未命名会话",
+  "new_chat": "新聊天",
+  "earlier_chat": "之前的聊天",
   "just_now": "刚刚",
   "minutes_ago": "{count} 分钟前",
   "hours_ago": "{count} 小时前",

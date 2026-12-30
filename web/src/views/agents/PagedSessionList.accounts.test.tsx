@@ -32,7 +32,7 @@ const agents = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/agents", async (original) => ({
   ...await original<typeof import("../../lib/agents")>(),
-  useAgentList: () => ({ sessions: agents.sessions, loaded: true, error: "", hints: [], sources: agents.sources }),
+  useAgentList: () => ({ sessions: agents.sessions, loaded: true, error: "", sources: agents.sources }),
 }));
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (i: number) => string }) => ({

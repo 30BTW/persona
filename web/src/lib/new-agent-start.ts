@@ -20,6 +20,7 @@ export type StartBlockerCode =
   | "resolving_folder"
   | "folder_missing"
   | "folder_invalid"
+  | "bot_folder"
   | "prompt_required";
 
 export type AdvancedBlockerField = "folder" | "workspace" | "worktree";
@@ -50,6 +51,7 @@ export interface StartBlockerInput {
   desktopScratch: boolean;
   cwd: string;
   directoryBlocked: boolean;
+  botFolder?: boolean;
   waitingForDefaultFolder: boolean;
   resolvingFolder: boolean;
   needsFirst: boolean;
@@ -62,12 +64,24 @@ export function validAbsoluteFolder(path: string | undefined): string {
   return trimmed && directoryKey(trimmed) !== null ? trimmed : "";
 }
 
-/** Whether a candidate folder is usable as an automatic project default (absolute and not a Codex scratch dir). */
+/** A bot's own folder, where Orca would take a new Agent for a chat of the bot's and give it the bot's context (#50239).
+ *  By where Orca keeps them, as a recent or saved folder can outlive the bot's sessions, and by the open Home Chats, for
+ *  one kept elsewhere. A project that a bot's other chat works in stays a project. */
+export function isBotFolder(path: string, sessions: readonly Session[] = []): boolean {
+  const key = directoryKey(path.trim().replace(/^~[\\/]/, "/"));
+  if (!key) return false;
+  return /\/\.orca\/bots(?:\/|$)/i.test(key) || sessions.some((s) => {
+    const dir = s.bot?.home && s.cwd && directoryKey(s.cwd);
+    return !!dir && dir !== "/" && (key === dir || key.startsWith(dir + "/"));
+  });
+}
+
+/** Whether a candidate folder is usable as an automatic project default. */
 export function usableProjectFolder(path: string | undefined): string {
   const valid = validAbsoluteFolder(path);
   // A cache may be reclaimed between starts. An explicit selection remains valid.
   const canonical = directoryKey(valid);
-  if (!canonical || canonical.split("/").includes(".cache")) return "";
+  if (!canonical || isBotFolder(valid) || canonical.split("/").includes(".cache")) return "";
   return !isCodexChatFolder(valid) ? valid : "";
 }
 
@@ -92,7 +106,7 @@ export function recentSessionFolder(sessions: readonly Session[], machineId: str
   if (!machineId || !sessions.length) return "";
   const candidates = sessions
     .map((session, index) => ({ session, index }))
-    .filter(({ session }) => session && session.machine_id === machineId && !session.assistant && !session.deleted && !session.archived && Boolean(usableProjectFolder(session.cwd)))
+    .filter(({ session }) => session && session.machine_id === machineId && !session.assistant && !session.bot && !session.deleted && !session.archived && Boolean(usableProjectFolder(session.cwd)))
     .sort((a, b) => {
       const diff = sessionTimestamp(b.session) - sessionTimestamp(a.session);
       return diff !== 0 ? diff : a.index - b.index;
@@ -138,6 +152,9 @@ export function firstStartBlocker(input: StartBlockerInput): StartBlocker | null
   }
   if (!input.workspaceCurrent) {
     return { code: "workspace_changed", key: "newagent.start_blocked_workspace", tone: "error", advancedField: "workspace" };
+  }
+  if (input.botFolder) {
+    return { code: "bot_folder", key: "newagent.bot_folder", tone: "error", advancedField: "folder" };
   }
   const trimmedCwd = input.cwd.trim();
   if (input.directoryBlocked || !(trimmedCwd || input.desktopScratch)) {

@@ -1,14 +1,16 @@
 // The Agents page's half of lib/agents.ts (personal agents, docs/protocol/protocol.md): what only the Agents page, a
-// personal agent's menu, the sidebar's hover card and the quota bar use (the quota gauge, a conversation's messages,
-// sending and read marks, attachments, the hidden list, the list view's labels and settings). It loads with those lazy
+// personal agent's menu, the sidebar's hover card, the quota bar and the paged list's accounts use (the quota gauge, a
+// conversation's messages, sending and read marks, attachments, the hidden list, the list view's labels and
+// settings, an account's name and avatar). It loads with those lazy
 // chunks, so the first screen carries only the session list lib/agents.ts keeps.
 
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
+import type { MarkedAgent } from "./agent-kind";
 import { api } from "./api";
-import { changedListeners, emit, list, personalAgentDraftKey, refreshAgentSessions, viewOf } from "./agents";
+import { changedListeners, emit, list, personalAgentDraftKey, providerLabel, refreshAgentSessions, viewOf } from "./agents";
 import type {
-  AgentBlock, AgentListView, AgentMessage, AgentOutboxEntry, AgentPrefs, AgentQuota, AgentSession, GroupBy, HideDeps,
+  AgentBlock, AgentListView, AgentMessage, AgentOutboxEntry, AgentPrefs, AgentQuota, AgentSession, AgentSourceStatus, GroupBy, HideDeps,
   MessagePage, QuotaGauge, QuotaTone, SendResult, ShowMode, SortBy,
 } from "./agents";
 
@@ -56,6 +58,15 @@ export function markRead(id: string) {
 export function fetchHiddenSessions() {
   return api<{ sessions: AgentSession[] | null }>("/agents/hidden").then((r) => r.sessions ?? []);
 }
+
+const SETUP_HINTS: Record<string, string> = {
+  missing: t("lib-agents.setup_missing"),
+  disabled: t("lib-agents.setup_disabled"),
+  no_accounts: t("lib-agents.setup_no_accounts"),
+};
+
+/** What to do so the sources list agents, or why one can't: one line per source that is not set up or is failing. */
+export const setupHints = (sources: AgentSourceStatus[]) => sources.flatMap((x) => (x.setup && SETUP_HINTS[x.setup] ? [SETUP_HINTS[x.setup]] : x.error ? [x.error] : []));
 
 /** The hub and the toasts, for the app; tests pass their own. */
 export const personalHideDeps: HideDeps = {
@@ -285,4 +296,55 @@ export function hideSession(id: string) {
 
 export function unhideSession(id: string) {
   return api(`${agentPath(id)}/unhide`, { method: "POST" });
+}
+
+// The agent mark (ui/AgentMark.tsx) a provider's product is drawn with, only where the provider is that product's own
+// agent. Dots and Grok Bot are different products: they draw their labels' letters, never ChatGPT's or Grok's marks.
+const PROVIDER_MARK: Record<string, MarkedAgent> = { claude_duet: "claude", gemini_tasks: "gemini", gemini_app: "gemini" };
+
+/** The `agent` to hand AgentMark for a provider: its product's mark, else its label, whose first letter is drawn ("" would
+ *  be Claude Code's). */
+export function providerMarkAgent(p: string): string {
+  return PROVIDER_MARK[p] ?? providerLabel(p);
+}
+
+/** What the personal list knows of the account a group is keyed by: its name and provider. The name is the account's own
+ *  (`displayName`), else its provider's label; an account `/agents` does not list is named after the provider of its
+ *  loaded sessions, and only one known nowhere by its id. `provider` is "" when nothing says which it is. */
+export function accountGroup(id: string, sources: readonly AgentSourceStatus[] | null | undefined, sessions: readonly Pick<AgentSession, "accountId" | "provider">[]): { name: string; provider: string } {
+  for (const src of sources ?? []) {
+    for (const a of Array.isArray(src.accounts) ? src.accounts : []) {
+      if (!a || typeof a !== "object" || a.accountId !== id) continue;
+      const provider = typeof a.provider === "string" ? a.provider : "";
+      const named = typeof a.displayName === "string" ? a.displayName.trim() : "";
+      if (named) return { name: named, provider };
+      if (provider) return { name: providerLabel(provider), provider };
+    }
+  }
+  const provider = sessions.find((s) => s.accountId === id && s.provider)?.provider ?? "";
+  return provider ? { name: providerLabel(provider), provider } : { name: id, provider: "" };
+}
+
+export type AccountAvatarTarget =
+  | { kind: "account"; source: string; accountId: string; avatarVersion?: string }
+  | { kind: "session"; id: string; avatarVersion?: string };
+
+/** Where a personal account's proxied avatar comes from: the account's own hub-proxied avatar when `/agents` reports
+ *  one, else a loaded session of that account that carries one (preferring a main session), else null. */
+export function accountAvatar(
+  id: string,
+  sources: readonly AgentSourceStatus[] | null | undefined,
+  sessions: readonly Pick<AgentSession, "id" | "accountId" | "kind" | "hasAvatar" | "avatarVersion">[],
+): AccountAvatarTarget | null {
+  for (const src of sources ?? []) {
+    if (!src.source) continue;
+    for (const a of Array.isArray(src.accounts) ? src.accounts : []) {
+      if (a && typeof a === "object" && a.accountId === id && a.hasAvatar) {
+        return { kind: "account", source: src.source, accountId: id, avatarVersion: a.avatarVersion };
+      }
+    }
+  }
+  const match = sessions.find((s) => s.accountId === id && s.hasAvatar && s.kind === "main")
+    ?? sessions.find((s) => s.accountId === id && s.hasAvatar);
+  return match ? { kind: "session", id: match.id, avatarVersion: match.avatarVersion } : null;
 }
