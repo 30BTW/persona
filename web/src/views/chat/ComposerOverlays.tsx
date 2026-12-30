@@ -395,12 +395,15 @@ export async function runCommentImagePicker(
 }
 
 type ExpandedProps = {
+  draftKey?: string;
   editLabel?: string;
   value: InlineDocument;
   placeholder: string;
+  footer?: React.ReactNode;
   selection: [number, number];
   onChange: (v: InlineDocument) => void;
   onCollapse: (sel: [number, number]) => void;
+  onFocusChange?: (focused: boolean) => void;
   canSend: boolean;
   blocked: boolean;
   onSend: (sel: [number, number], repeat?: boolean) => void;
@@ -753,12 +756,17 @@ function PastedPopover({ text, label, anchorRef, popRef, autoFocus, onExpand, on
 
 /** The draft full screen on a phone (#5688): collapse at the top right, the text filling the visible height, send at the
  *  bottom right. It edits the box's own draft; closing hands back the caret so the box picks up where this left off. */
-function ExpandedComposer({ editLabel, value, placeholder, selection, onChange, onCollapse, canSend, blocked, onSend }: ExpandedProps) {
+function ExpandedComposer({ draftKey, editLabel, value, placeholder, footer, selection, onChange, onCollapse, onFocusChange, canSend, blocked, onSend }: ExpandedProps) {
   const panel = useRef<HTMLDivElement>(null);
   const field = useRef<InlineMentionInputHandle>(null);
   const start = useRef(selection);
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
   const ime = useComposition();
-  useModalFocus(panel);
+  useModalFocus(panel, true, (back) => {
+    const hostKey = back?.closest<HTMLElement>("[data-draft-key]")?.dataset.draftKey;
+    return !hostKey || !draftKeyRef.current || hostKey === draftKeyRef.current;
+  });
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
@@ -779,6 +787,7 @@ function ExpandedComposer({ editLabel, value, placeholder, selection, onChange, 
       aria-label={editLabel ?? t("chat-composer.message")}
       tabIndex={-1}
       data-testid="composer-expanded"
+      data-draft-key={draftKey}
       className="fixed inset-x-0 z-50 flex flex-col bg-surface outline-none"
       style={{ top: "var(--kb-top)", height: "var(--kb-h)", animation: `fade-in 160ms ease-out both` }}
       onKeyDown={(e) => {
@@ -806,13 +815,19 @@ function ExpandedComposer({ editLabel, value, placeholder, selection, onChange, 
         value={value}
         onChange={onChange}
         {...ime.handlers}
-        onBlur={ime.onBlur}
+        onFocus={() => onFocusChange?.(true)}
+        onBlur={(e) => {
+          ime.onBlur();
+          const next = e.relatedTarget as Element | null;
+          if (next && panel.current?.contains(next)) return;
+          onFocusChange?.(false);
+        }}
         onKeyDown={(e) => {
           if (ime.busy(e.nativeEvent)) return;
           // The full editor always keeps plain Enter as a newline; an explicit Mod+Enter sends on any pointer.
           if (!editLabel && enterSends(e, false)) {
             e.preventDefault();
-            if (canSend || blocked) onSend(sel(), e.repeat);
+            if (blocked || (canSend && !e.repeat)) onSend(sel(), e.repeat);
             return;
           }
           if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && applyComposerListContinuation(field.current, editorText(value))) {
@@ -823,7 +838,8 @@ function ExpandedComposer({ editLabel, value, placeholder, selection, onChange, 
         label={editLabel ?? t("chat-composer.message")}
         className="relative min-h-0 w-full flex-1 resize-none overflow-y-auto bg-transparent px-5 py-1 text-[16px] leading-[24px] text-ink outline-none [overflow-wrap:anywhere] placeholder:text-ink-3"
       />
-      {!editLabel && <div className="flex justify-end px-3 pt-2 pb-[max(env(safe-area-inset-bottom),12px)]">
+      {!editLabel && <div className="flex items-center justify-end gap-2 px-3 pt-2 pb-[max(env(safe-area-inset-bottom),12px)]">
+        {footer && <span title={typeof footer === "string" ? footer : undefined} className="min-w-0 flex-1 truncate text-xs text-ink-3">{footer}</span>}
         <button
           type="button"
           data-testid="composer-expanded-send"

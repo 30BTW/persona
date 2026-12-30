@@ -24,7 +24,7 @@ import { canAutoRename, startAutoRename, useAgentNaming } from "../../../lib/age
 import { conversationPage } from "../../../lib/conversation-page";
 import type { FormerMainMenuState } from "../../chat/FormerMainMenuLoader";
 import { navigate, subscribeRoute, syncRouteAfterReplace, type SessionView } from "../../../lib/router";
-import { canResumeOnSend, canShowTerminal, otherView, resumeMessageBody, terminalResume, terminalWaits, useSessionView, viewOnlyRow } from "../../../lib/session-view";
+import { canResumeOnSend, canShowTerminal, otherView, resumeMessageBody, terminalResume, terminalWaits, useSessionView, viewOnlyRow as isViewOnlyRow } from "../../../lib/session-view";
 import { invalidateOverviewPanel } from "../../../lib/use-shortcuts";
 import { escapeHint, runShortcut, useEscapeMode } from "../../../lib/shortcuts";
 import { useEscapeInterrupt } from "../../../lib/escape-interrupt";
@@ -1163,6 +1163,11 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   );
   const shownPending = ephemeral ? visitPending : normalPending;
   const draftKey = ephemeral?.draftKey ?? `${mid}/${sid}`;
+  const [typingKey, setTypingKey] = useState<string>();
+  if (typingKey && typingKey !== draftKey) setTypingKey(undefined);
+  const typing = typingKey === draftKey;
+  const setTyping = useCallback((focused: boolean) => setTypingKey(focused ? draftKey : undefined), [draftKey]);
+  const holdDraftFocus = typing && !readOnlySession && !sessionClearing && !session?.deleted && !session?.archived && !archivedHere;
   const short = useMedia(SHORT);
   // Forward to's Select messages… (#3838) hands the chat its picks (lib/message-pick.ts): while it holds them, each
   // message with a Forward has a checkbox and the bar takes the composer's place (Picking.tsx, which comes with Forward
@@ -1188,18 +1193,27 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   const isCodexSession = Boolean(session && (session.agent === "codex" || session.source_kind === "codex_history" || session.source_kind === "codex_app_server"));
   const codexReadOnlyLine = Boolean(!assistant && !resumeOnSend && !offlineLine && isCodexSession && !canDirectSend && session?.capabilities?.takeover);
   const claudeTakeover = !assistant && !offlineLine && !readOnlySession ? session?.capabilities?.claude_takeover : undefined;
-  const readOnlyTakeover = codexReadOnlyLine || Boolean(claudeTakeover && !canDirectSend && !resumeOnSend);
-  const footerTakeover = readOnlyTakeover || Boolean(claudeTakeover && !resumeOnSend);
+  const rawReadOnlyTakeover = codexReadOnlyLine || Boolean(claudeTakeover && !canDirectSend && !resumeOnSend);
+  const footerTakeover = rawReadOnlyTakeover || Boolean(claudeTakeover && !resumeOnSend);
+  const readOnlyTakeover = rawReadOnlyTakeover && !holdDraftFocus;
   const [takeoverPending, setTakeoverPending] = useState(false);
   const refusedNoRow = (noRow && !isMain) || hydrating;
   const isAssistant = Boolean(assistant || rawSession?.assistant);
   const childChat = embedded || session?.is_subagent || Boolean(embeddedSub);
+  const sessionViewOnly = isViewOnlyRow(session);
+  // Keep the focused composer mounted during transient read-only refreshes; blurring or opening read-only shows the read-only line (#36245).
+  const viewOnlyRow = (row: Session | undefined) => !holdDraftFocus && isViewOnlyRow(row);
   // Read-only continuation is only for sessions that cannot send directly or resume transparently on send.
   const readOnlyContinue = !childChat && !isAssistant && !readOnlySession && !offlineLine && !refusedNoRow && !waitsFirst &&
     !footerTakeover && !takeoverPending && !resumeOnSend &&
     session && !session.guest && !session.archived && !archivedHere && !session.starting &&
     sessionCan(session, "read") && viewOnlyRow(session);
-  const childReadOnly = !footerTakeover && !assistant && !offlineLine && !refusedNoRow && session && !canCompose && childChat;
+  const rawReadOnlyContinue = !childChat && !isAssistant && !readOnlySession && !offlineLine && !refusedNoRow && !waitsFirst &&
+    !footerTakeover && !takeoverPending && !resumeOnSend &&
+    session && !session.guest && !session.archived && !archivedHere && !session.starting &&
+    sessionCan(session, "read") && sessionViewOnly;
+  const rawChildReadOnly = !footerTakeover && !assistant && !offlineLine && !refusedNoRow && session && !canCompose && childChat;
+  const childReadOnly = rawChildReadOnly && !holdDraftFocus;
   // Client ids already shown as rendered user transcript segments (#44101). Only rendered user segments count:
   // a tagged notice or image-only non-segment item must not retire a queued or restored row before its bubble renders.
   const segs = useMemo(() => segments(live.items), [live.items]);
@@ -1410,7 +1424,19 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   const termKept = terminalState === "open" && !accessRevoked;
   const canKeepTerminal = Boolean(inPage && !assistant && !refused && (hasCurrentTerminal || termKept));
   const openFiles = () => session && togglePanel({ kind: "files", mid, sid, cwd: session.cwd });
-  const [view, setView, openView] = useSessionView(mid, sid, canKeepTerminal);
+  // Once Chat is shown for this visit (e.g. opened without terminal capability or actively typed in), keep Chat active
+  // across passive terminal capability recovery (including Send button mousedown/focus) until the user switches or leaves.
+  const [chatHeldKey, setChatHeldKey] = useState<string>();
+  if (chatHeldKey && chatHeldKey !== draftKey) setChatHeldKey(undefined);
+  const holdChatView = chatHeldKey === draftKey;
+  const [view, setView, openView] = useSessionView(mid, sid, canKeepTerminal && !holdChatView && !typing);
+  useEffect(() => {
+    if (view === "term") {
+      setChatHeldKey((cur) => (cur === draftKey ? undefined : cur));
+    } else if (inPage && !assistant && (typing || (session && !noRow && !hydrating && !canKeepTerminal))) {
+      setChatHeldKey((cur) => (cur === draftKey ? cur : draftKey));
+    }
+  }, [draftKey, view, inPage, assistant, typing, session, noRow, hydrating, canKeepTerminal]);
   const switchable = Boolean(inPage && !assistant && (canKeepTerminal || view === "term"));
   // The terminal connects when first shown and stays connected while the page is on screen (the chat is hidden under it,
   // not gone: coming back is instant). In the background while chat is shown, it lets the pane go.
@@ -5509,9 +5535,6 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   // a worker's conversation in a Team panel (embedded) and a task's or an Agent's side panel are a phone's width, so
   // their docks are one too: unbounded there, a plan with a question and a permission stood taller than the panel (#1282)
   const compactDock = narrow || Boolean(embedded) || inPanel;
-  const [typingKey, setTypingKey] = useState<string>();
-  const typing = typingKey === draftKey;
-  const setTyping = useCallback((focused: boolean) => setTypingKey(focused ? draftKey : undefined), [draftKey]);
   const keyboard = typing && !fine;
   // after a switch the keyboard goes to what is now shown (not on a touch screen: that would raise the keyboard)
   const termLayer = useRef<HTMLDivElement>(null);
@@ -6067,10 +6090,24 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
     () => (showFollowUpToggle ? { steer: interject, busy: interjectSaving, onToggle: toggleFollowUpMode } : undefined),
     [showFollowUpToggle, interject, interjectSaving, toggleFollowUpMode],
   );
+  const holdReadOnlyReason = holdDraftFocus && composerDisabled && (!rawReadOnlyTakeover || Boolean(offlineLine))
+    ? offlineLine
+      ? offlineLine
+      : rawReadOnlyContinue && session
+        ? `${terminalResume(session) === "available"
+            ? t("chat-readonly-agent.stopped")
+            : sourceSubtitle(session) || session.read_only_reason || t("chat-readonly-agent.reason")}${sessionMachine?.online === false ? ` ${t("chat-readonly-agent.computer_offline")}` : ""}`
+        : sourceSubtitle(session) || session?.read_only_reason || t("chat-chatview.view_only")
+    : undefined;
+  const expandedHoldReadOnlyReason = holdDraftFocus && composerDisabled && rawReadOnlyTakeover && !offlineLine
+    ? claudeTakeover && !claudeTakeover.can_resume
+      ? (claudeTakeover.reason === "desktop" ? t("chat-claude-takeover.desktop") : t("chat-claude-takeover.unavailable"))
+      : sourceSubtitle(session) || session?.read_only_reason || t("chat-chatview.view_only")
+    : undefined;
   const composerPlaceholder = offlineLine || (
     waitsFirst ? t("chat-chatview.codex_first_placeholder") :
     refusedNoRow ? t(gone ? "chat-chatview.session_gone_placeholder" : "chat-chatview.connecting_placeholder") :
-    viewOnlyRow(session) && !resumeOnSend ? t("chat-chatview.view_only") :
+    sessionViewOnly && !resumeOnSend ? (holdReadOnlyReason || t("chat-chatview.view_only")) :
     computerAway && awayLine ? awayLine :
     !compacting && waitsForBackground && (isAssistantMode || (session && agentQueuesFollowUp(session))) ? t("chat-chatview.queue_placeholder_background") :
     cardWaits && state !== "offline" ? t("chat-chatview.card_waits_placeholder") :
@@ -6957,7 +6994,9 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
               onSend={send}
               onSendNow={!followUpSafetyGuarded && unverifiedRestored.length === 0 && session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
               disabled={composerDisabled}
-              keepDraftFocus={typing && Boolean(offlineLine) && !sessionClearing && !session?.deleted && !session?.archived && !archivedHere}
+              keepDraftFocus={holdDraftFocus && composerDisabled}
+              footer={holdReadOnlyReason}
+              expandedFooter={expandedHoldReadOnlyReason}
               onEditLastMessage={onEditLastMessage}
               loadingDraft={editingLast}
               // Persona's conversations too, the main one included (#1467): the node stops their turn like an agent's

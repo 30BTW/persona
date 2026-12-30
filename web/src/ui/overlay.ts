@@ -59,12 +59,18 @@ function handedOver(opener: Element | null): Element | null {
  *  element itself, which needs tabIndex={-1}, unless something inside has it already), Tab and Shift+Tab wrap among its
  *  controls, and on close the focus goes back to where it was before (the button that opened it), unless the close moved it
  *  somewhere else on purpose. */
-export function useModalFocus(ref: RefObject<HTMLElement | null>, open = true): void {
+export function useModalFocus(
+  ref: RefObject<HTMLElement | null>,
+  open = true,
+  shouldReturnFocus?: (back: Element | null) => boolean,
+): void {
   // The opener is read while rendering the first open frame: React focuses an autoFocus field inside while it commits,
   // before any effect runs, so an effect would see that field and give the focus back to it (then to body) on close.
   const opener = useRef<Element | null>(null);
   if (!open) opener.current = null;
   else if (opener.current === null && typeof document !== "undefined") opener.current = document.activeElement;
+  const canReturnFocus = useRef(shouldReturnFocus);
+  canReturnFocus.current = shouldReturnFocus;
   // What had the focus inside at the last cleanup. StrictMode replays the effect of a modal mounted open (cleanup, which
   // gives the focus back to the opener, then setup), and an autoFocus field does not take it again by itself.
   const inside = useRef<Element | null>(null);
@@ -96,8 +102,9 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, open = true): 
     return () => {
       el.removeEventListener("keydown", tab);
       inside.current = el.contains(document.activeElement) ? document.activeElement : null;
-      closedOpeners.set(el, back);
-      returnFocus(el, back);
+      const allowReturn = canReturnFocus.current ? canReturnFocus.current(back) : true;
+      closedOpeners.set(el, allowReturn ? back : null);
+      if (allowReturn) returnFocus(el, back);
     };
   }, [ref, open]);
 }

@@ -201,6 +201,7 @@ function ComposerBody({
   autoFocus,
   carryDraft,
   footer,
+  expandedFooter,
   leading,
   trailing,
   suggestion,
@@ -257,6 +258,8 @@ function ComposerBody({
   carryDraft?: boolean;
   /** In the bottom row's flexible middle (no chat passes one since #5324: the source and folder are under the box). */
   footer?: React.ReactNode;
+  /** Fallback footer shown only in the full-screen expanded overlay when the inline bar already displays the reason elsewhere. */
+  expandedFooter?: React.ReactNode;
   /** Right after the +: an Agent's or a Persona conversation's permission picker (#5324, PermissionPicker.tsx). Keep it the
    *  same object while nothing in it changes, as `trailing`. */
   leading?: React.ReactNode;
@@ -371,10 +374,17 @@ function ComposerBody({
   const [dictating, setDictating] = useState(false);
   const compact = useMedia(COMPACT_COMPOSER);
   const [grow, setGrow] = useState({ cap: 0, over: false });
-  const [expanded, setExpanded] = useState(false);
+  const [expandedKey, setExpandedKey] = useState<string>();
+  if (expandedKey && expandedKey !== draftKey) setExpandedKey(carryDraft ? draftKey : undefined);
+  const expanded = expandedKey === draftKey;
+  const setExpanded = useCallback((open: boolean) => {
+    if (open) ime.onBlur();
+    setExpandedKey(open ? draftKey : undefined);
+  }, [draftKey, ime.onBlur]);
   const [previewExpanded, setPreviewExpanded] = useState(false);
   // the caret to put back in the box when the full editor closes
   const collapsedSel = useRef<[number, number] | null>(null);
+  const wasExpanded = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const reselectFile = useRef<string | null>(null);
   const filePickerKey = useRef<string | null>(null);
@@ -559,6 +569,23 @@ function ComposerBody({
       setImagePreview(null);
     }
   }, [draftKey, editingPrompt, closeConfirmation, ime.reset]);
+
+  const onFocusChangeRef = useRef(onFocusChange);
+  onFocusChangeRef.current = onFocusChange;
+  useEffect(() => () => {
+    onFocusChangeRef.current?.(false);
+  }, []);
+
+  // Re-sync focus ownership when draftKey changes while the same live editor for this draftKey keeps DOM focus.
+  useEffect(() => {
+    if (wasExpanded.current && !expanded && !collapsedSel.current) return;
+    const active = document.activeElement;
+    const expandedHost = active?.closest<HTMLElement>('[data-testid="composer-expanded"]');
+    const inCurrentExpanded = expanded && expandedHost?.dataset.draftKey === draftKey;
+    if (!disabled && focused && (active === input.current?.element || inCurrentExpanded)) {
+      onFocusChange?.(true);
+    }
+  }, [draftKey, disabled, focused, expanded, onFocusChange]);
 
   // not on a touch screen alone or in headset spatial mode: there autoFocus ambushes the user with a floating virtual
   // keyboard over the conversation just opened. Nor when the person already went to another field or a dialog by then.
@@ -939,18 +966,41 @@ function ComposerBody({
   }, [showPreview]);
   const showExpand = compact && grow.over && !disabled && !imagePreview && !previewing;
   useEffect(() => {
-    if (!compact || disabled) setExpanded(false);
-  }, [compact, disabled]);
-  // Back from the full editor: the caret where it was there, in the box.
+    if (!compact || (disabled && !keepDraftFocus)) setExpanded(false);
+  }, [compact, disabled, keepDraftFocus]);
+  // Back from the full editor: the caret where it was there, in the box; otherwise release stale focus ownership.
   useEffect(() => {
-    if (expanded || !collapsedSel.current) return;
-    const el = input.current;
-    const [a, b] = collapsedSel.current;
-    collapsedSel.current = null;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    el.setSelectionRange(a, b);
+    const closed = wasExpanded.current && !expanded;
+    wasExpanded.current = expanded;
+    if (expanded) return;
+    if (collapsedSel.current) {
+      const el = input.current;
+      const [a, b] = collapsedSel.current;
+      collapsedSel.current = null;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(a, b);
+      return;
+    }
+    if (closed && document.activeElement !== input.current?.element) {
+      setFocused(false);
+      onFocusChangeRef.current?.(false);
+    }
   }, [expanded]);
+  // Browsers do not fire blur when the focused expand button unmounts before entering full-screen: release focus
+  // ownership unless focus is in the inline editor or this draft's expanded dialog.
+  const wasShowExpand = useRef(false);
+  useEffect(() => {
+    const removed = wasShowExpand.current && !showExpand;
+    wasShowExpand.current = showExpand;
+    if (!removed || !focused) return;
+    const active = document.activeElement;
+    const inCurrentExpanded = expanded && active?.closest<HTMLElement>('[data-testid="composer-expanded"]')?.dataset.draftKey === draftKey;
+    if (active !== input.current?.element && !inCurrentExpanded) {
+      setFocused(false);
+      onFocusChangeRef.current?.(false);
+    }
+  }, [showExpand, expanded, focused, draftKey]);
 
   const quickPrompts = useQuickPrompts(draft.startsWith("/"));
   const activeManager = useShownManager();
@@ -1340,7 +1390,7 @@ function ComposerBody({
   };
 
   const submit = async (value = doc, now = false) => {
-    if (dictating || submittingPreFlight.current) return;
+    if (disabled || dictating || submittingPreFlight.current) return;
     if (!canWriteDraft() || ime.tracker.current.active) return;
     const liveDraft = value === doc;
     const text = editorText(value);
@@ -1490,7 +1540,7 @@ function ComposerBody({
     e.preventDefault();
     // Any Enter while blocked says why, even for an empty draft or attachments alone.
     if (blocked) nudgeBlocked(e.repeat);
-    return !blocked;
+    return !blocked && !e.repeat;
   };
 
   const paste = (e: React.ClipboardEvent<HTMLElement>) => {
@@ -1618,6 +1668,7 @@ function ComposerBody({
       )}
       <div
         ref={box}
+        data-draft-key={draftKey}
         data-composer-image-expanded={imageExpanded ? "" : undefined}
         className="relative"
         inert={loadingDraft || undefined}
@@ -1764,9 +1815,10 @@ function ComposerBody({
           }}
           onBlur={(e) => {
             const next = e.relatedTarget as Element | null;
-            if (next && box.current?.contains(next) && next.closest('[data-composer-panel="at"], [data-slash-palette]')) return;
             lastEscape.current = null;
             ime.onBlur();
+            if (next && (next.closest('[data-testid="composer-expanded"]') ||
+              (box.current?.contains(next) && next.closest('[data-composer-panel="at"], [data-slash-palette], [data-testid="composer-expand"]')))) return;
             setFocused(false);
             onFocusChange?.(false);
           }}
@@ -1828,7 +1880,7 @@ function ComposerBody({
             // a plain Enter picks the highlighted row; Shift+Enter or Alt+Enter is always a new line
             const pickEnter = e.key === "Enter" && !modEnter && !e.shiftKey && !e.altKey;
             // `/model` or `/permissions` alone opens its picker, ahead of the slash palette's Enter, which would pick its row
-            if (send && pickerCommand(draft)) {
+            if (send && !e.repeat && pickerCommand(draft)) {
               e.preventDefault();
               return;
             }
@@ -1934,6 +1986,13 @@ function ComposerBody({
             title={t("chat-composer.expand")}
             onPointerDown={preloadComposerOverlay}
             onFocus={preloadComposerOverlay}
+            onBlur={(e) => {
+              const next = e.relatedTarget as Element | null;
+              if (next && (next === input.current?.element || next.closest('[data-testid="composer-expanded"]') ||
+                (box.current?.contains(next) && next.closest('[data-composer-panel="at"], [data-slash-palette]')))) return;
+              setFocused(false);
+              onFocusChange?.(false);
+            }}
             onClick={() => setExpanded(true)}
             className="touch-hit absolute top-0.5 right-0 flex size-7 items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
           >
@@ -2086,7 +2145,7 @@ function ComposerBody({
                 {!toolbar.some((e) => e.id === "core/composer.open-attachments") && plusButton}
                 {inComposerLeft.map(({ id }) => slotNode(id))}
                 {/* not overflow-hidden: the chips' tap areas reach past this row (touch-hit); the footer truncates its own text */}
-                <div className={cx("min-w-0 flex-1 text-[11.5px] whitespace-nowrap text-ink-3", footer ? "px-1" : "-mx-[calc(var(--tool-gap)/2)]")}>{footer}</div>
+                <div title={typeof footer === "string" ? footer : undefined} className={cx("min-w-0 flex-1 text-[11.5px] whitespace-nowrap text-ink-3", footer ? "truncate px-1" : "-mx-[calc(var(--tool-gap)/2)]")}>{footer}</div>
                 {inComposerRight.map(({ id }) => slotNode(id))}
                 {!toolbar.some((e) => e.id === "module/voice/dictation") && (dictating || overflowDictating) && makeDictationNode(overflowDictating)}
                 {bottomActionEl && actionNode && bottomBar.some((e) => e.id === COMPOSER_VOICE_CALL) ? createPortal(actionNode, bottomActionEl) : null}
@@ -2140,9 +2199,11 @@ function ComposerBody({
       {expanded && (
         <Suspense fallback={null}>
           <ComposerOverlay
+            draftKey={draftKey}
             editLabel={editor?.label}
             value={doc}
             placeholder={placeholder}
+            footer={footer ?? expandedFooter}
             selection={input.current?.selection() ?? [draft.length, draft.length]}
             onChange={(v) => {
               changeDocument(v);
@@ -2152,8 +2213,12 @@ function ComposerBody({
               collapsedSel.current = sel;
               setExpanded(false);
             }}
+            onFocusChange={(next) => {
+              setFocused(next);
+              onFocusChange?.(next);
+            }}
             canSend={Boolean(canSend) && !blocked}
-            blocked={Boolean(blocked)}
+            blocked={Boolean(blocked) && !disabled}
             onSend={(sel, repeat) => {
               collapsedSel.current = sel;
               setExpanded(false);
