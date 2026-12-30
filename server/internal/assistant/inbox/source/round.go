@@ -11,7 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -26,8 +25,10 @@ func (d *Desk) Begin(scoped, captures bool, states EntityStates) {
 
 // Gather takes together what a round's sources changed: what the user muted is filed, releases of one thing become one
 // item, and merged items follow their members. A replay keeps to what it recovers. The round goes on.
-func (d *Desk) Gather(r assistantwire.InboxRound, changed []*record.InboxItem, now time.Time) []*record.InboxItem {
+func (d *Desk) Gather(r assistantwire.InboxRound, changed []ledger.Ref, now time.Time) []ledger.Ref {
+	var out []ledger.Ref
 	d.aside(func(b *Pass) {
+		items := itemsOf(b, changed)
 		round := b.Round()
 		round.SetSources(r.Names)
 		if r.Replay {
@@ -43,16 +44,17 @@ func (d *Desk) Gather(r assistantwire.InboxRound, changed []*record.InboxItem, n
 		} else {
 			b.Forget()
 		}
-		changed = append(changed, b.Retake(changed, now)...)
+		items = append(items, b.Retake(items, now)...)
 		if !r.Replay {
 			// Normal merge maintenance may change rows outside an explicit recovery's selection.
-			changed = b.Follow(b.CorrelateReleases(changed, now), now)
+			items = b.Follow(b.CorrelateReleases(items, now), now)
 		}
 		// Settle alias-only writes before the step ends so that a rollback preserves owner actions during routing. Rows
-		// also in changed can still be updated after routing and settle with the rest of the round.
-		b.SettleSilent(changed)
+		// also in items can still be updated after routing and settle with the rest of the round.
+		b.SettleSilent(items)
+		out = refsOf(b, items)
 	})
-	return changed
+	return out
 }
 
 // Move identifies one activity even if ordinary polling advances its row.
@@ -66,50 +68,54 @@ func (m Move) Last() string { return m.last }
 // Collected is what a round comes to: what it saves, the new items that wait for the model, newest first, and what a
 // replay recovered.
 type Collected struct {
-	changed, silent []*record.InboxItem
-	writes          []*ledger.Write
-	waiting         []*record.InboxItem
-	recovered       []Move
-	round           *ledger.Round
+	changed, silent, waiting []ledger.Ref
+	writes                   []*ledger.Write
+	recovered                []Move
+	round                    *ledger.Round
 }
 
-func (c Collected) Changed() []*record.InboxItem { return c.changed }
-func (c Collected) Silent() []*record.InboxItem  { return c.silent }
-func (c Collected) Writes() []*ledger.Write      { return c.writes }
-func (c Collected) Waiting() []*record.InboxItem { return c.waiting }
-func (c Collected) Recovered() []Move            { return c.recovered }
-func (c Collected) Round() *ledger.Round         { return c.round }
+func (c Collected) Changed() []ledger.Ref   { return c.changed }
+func (c Collected) Silent() []ledger.Ref    { return c.silent }
+func (c Collected) Writes() []*ledger.Write { return c.writes }
+func (c Collected) Waiting() []ledger.Ref   { return c.waiting }
+func (c Collected) Recovered() []Move       { return c.recovered }
+func (c Collected) Round() *ledger.Round    { return c.round }
 
 // Finish lets in the round's new items that need no model and ends the round. The caller saves what it comes to.
-func (d *Desk) Finish(changed []*record.InboxItem, states EntityStates, now time.Time) (c Collected) {
+func (d *Desk) Finish(changed []ledger.Ref, states EntityStates, now time.Time) (c Collected) {
 	d.aside(func(b *Pass) {
+		var items, waiting []*record.InboxItem
 		c.round = b.Round()
-		c.changed, c.waiting = b.LetIn(changed, now)
+		items, waiting = b.LetIn(itemsOf(b, changed), now)
 		if !b.Scoped() && len(c.round.Staged()) > 0 {
 			var admitted []*record.InboxItem
-			for _, it := range c.changed {
+			for _, it := range items {
 				if c.round.Started(it.ID) {
 					admitted = append(admitted, it)
 				}
 			}
 			for _, it := range b.EndEntitiesOf(admitted, nil, now, true, states) {
-				if !Contains(c.changed, it) {
-					c.changed = append(c.changed, it)
+				if !slices.Contains(items, it) {
+					items = append(items, it)
 				}
 			}
 		}
-		for _, it := range c.changed {
+		for _, it := range items {
 			if it.Open() && it.Tier != "" && it.Tiered() && !it.Handled() {
 				b.RoundWrite(it)
 				b.ApplyPolicy(it)
 			}
 		}
-		c.silent, c.writes = b.Saves(c.changed)
+		var silent []*record.InboxItem
+		silent, c.writes = b.Saves(items)
 		for id := range c.round.Selection() {
 			if it := b.Item(id); it != nil && it.Open() { // the mute pass may have filed a selected item
 				c.recovered = append(c.recovered, Move{id, it.Last})
 			}
 		}
+		c.changed = refsOf(b, items)
+		c.waiting = refsOf(b, waiting)
+		c.silent = refsOf(b, silent)
 		b.End()
 	})
 	d.EndRound()
@@ -126,7 +132,8 @@ func (b *Pass) LetIn(changed []*record.InboxItem, now time.Time) (kept, waiting 
 		}
 	}
 	// Keep collection order when a provider and its mirror share a receipt.
-	for _, it := range round.Staged() {
+	for _, r := range round.Staged() {
+		it := b.Of(r)
 		if m := b.Muted(it); m != nil {
 			b.RoundWrite(it)
 			b.FileMuted(it, now, m)
@@ -144,11 +151,11 @@ func (b *Pass) LetIn(changed []*record.InboxItem, now time.Time) (kept, waiting 
 // SaveSynthetic runs scoped admission outside the item lock before settling the
 // round. The caller holds the round until the publication receipt is durable.
 func (d *Desk) SaveSynthetic(ctx context.Context, from string, thing connector.InboxThing, captures bool,
-	admit func(context.Context, []*record.InboxItem)) ([]*record.InboxItem, error) {
+	admit func(context.Context, []ledger.Ref)) ([]*record.InboxItem, error) {
 	changed := d.Synthetic(from, thing, captures)
 	admit(ctx, changed)
 	changed, writes := d.FinishSynthetic(changed, thing.At)
-	if failed := d.book.SaveUndo(ctx, changed, d.book.UndoWrites(writes, "synthetic Inbox item")); len(failed) != 0 {
+	if failed := d.book.SaveSynthetic(ctx, changed, writes); len(failed) != 0 {
 		return nil, errors.New("synthetic Inbox item could not be saved")
 	}
 	return d.book.SavedItems(changed, nil), nil
@@ -156,23 +163,25 @@ func (d *Desk) SaveSynthetic(ctx context.Context, from string, thing connector.I
 
 // Synthetic starts a round of one thing Persona itself found. This already-tiered activity skips model admission,
 // including on an extension; mutes and rollback stay, scoped to it.
-func (d *Desk) Synthetic(from string, thing connector.InboxThing, captures bool) (changed []*record.InboxItem) {
+func (d *Desk) Synthetic(from string, thing connector.InboxThing, captures bool) (changed []ledger.Ref) {
 	d.Begin(true, captures, EntityStates{})
 	d.aside(func(b *Pass) {
-		changed = b.ApplyConnector(from, d.Said(from), []connector.InboxThing{thing}, thing.At, false)
-		for _, it := range changed {
+		items := b.ApplyConnector(from, d.Said(from), []connector.InboxThing{thing}, thing.At, false)
+		for _, it := range items {
 			b.Round().Select(it.ID)
 		}
-		changed = append(changed, b.Retake(nil, thing.At)...)
+		items = append(items, b.Retake(nil, thing.At)...)
+		changed = refsOf(b, items)
 	})
 	return changed
 }
 
 // FinishSynthetic ends such a round: its item enters as it was found, whatever the user's policies say of its source.
-func (d *Desk) FinishSynthetic(changed []*record.InboxItem, now time.Time) (kept []*record.InboxItem, writes []*ledger.Write) {
+func (d *Desk) FinishSynthetic(changed []ledger.Ref, now time.Time) (kept []ledger.Ref, writes []*ledger.Write) {
 	d.aside(func(b *Pass) {
-		kept, _ = b.LetIn(changed, now)
-		writes = b.Saved(kept)
+		items, _ := b.LetIn(itemsOf(b, changed), now)
+		writes = b.Saved(items)
+		kept = refsOf(b, items)
 		b.End()
 	})
 	d.EndRound()
@@ -180,10 +189,11 @@ func (d *Desk) FinishSynthetic(changed []*record.InboxItem, now time.Time) (kept
 }
 
 // FollowsDue reports whether one of the items waits for the end of something outside that is to be looked at now.
-func (d *Desk) FollowsDue(items []*record.InboxItem, now time.Time) (due bool) {
-	d.aside(func(*Pass) {
-		due = slices.ContainsFunc(items, func(it *record.InboxItem) bool {
-			return it.Open() && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity &&
+func (d *Desk) FollowsDue(items []ledger.Ref, now time.Time) (due bool) {
+	d.aside(func(b *Pass) {
+		due = slices.ContainsFunc(items, func(r ledger.Ref) bool {
+			it := b.Of(r)
+			return it != nil && it.Open() && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity &&
 				(it.Follow.Due || it.Follow.CheckAt != nil && !it.Follow.CheckAt.After(now))
 		})
 	})
@@ -242,7 +252,7 @@ func (d *Desk) copies(pick func(*record.InboxItem) bool) (out []record.InboxItem
 	d.aside(func(b *Pass) {
 		b.Kept(func(it *record.InboxItem) {
 			if pick(it) {
-				out = append(out, inboxread.Clone(*it))
+				out = append(out, it.SourceCopy())
 			}
 		})
 	})

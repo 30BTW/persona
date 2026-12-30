@@ -57,7 +57,7 @@ func (c *cardLocks) waiting(id string) int {
 
 // triageOne is triage reporting only whether it changed the item.
 func (s *Service) triageOne(ctx context.Context, it *record.InboxItem) bool {
-	return s.triage(ctx, it) != nil
+	return s.triage(ctx, s.inboxRef(it)) != nil
 }
 
 // replyInbox is replyInboxFrom from the app with a derived send id.
@@ -72,7 +72,7 @@ func (s *Service) replyInboxAs(ctx context.Context, id, text, clientID string, c
 
 // linkTask is linkTaskFor on an item with no write pending.
 func (s *Service) linkTask(ctx context.Context, it *record.InboxItem, tasks []prompts.InboxTask) bool {
-	return s.linkTaskFor(ctx, it, tasks, nil)
+	return s.linkTaskFor(ctx, s.inboxRef(it), tasks, nil)
 }
 
 // accepted is acceptTry without the error.

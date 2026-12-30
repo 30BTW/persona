@@ -18,10 +18,14 @@ const reviewTimeout = 5 * time.Minute
 
 // RouteRefs are the outside things whose routes are to be looked up for the items that wait for that. They are held out
 // of the old automatic paths while the decision is pending.
-func (d *Desk) RouteRefs(items []*record.InboxItem) map[assistantwire.ExternalRef]bool {
+func (d *Desk) RouteRefs(items []ledger.Ref) map[assistantwire.ExternalRef]bool {
 	refs := map[assistantwire.ExternalRef]bool{}
-	d.aside(func(*Pass) {
-		for _, it := range items {
+	d.aside(func(b *Pass) {
+		for _, r := range items {
+			it := b.Of(r)
+			if it == nil {
+				continue
+			}
 			if !it.CheckingRoute() {
 				continue
 			}
@@ -37,10 +41,11 @@ func (d *Desk) RouteRefs(items []*record.InboxItem) map[assistantwire.ExternalRe
 
 // Route applies the routes found to the items that wait for them. unknown says they could not be read: a scoped item then
 // needs the user. owner is the user's name: what they wrote themselves goes no route.
-func (d *Desk) Route(items []*record.InboxItem, routes taskapp.ExternalRoutes, unknown bool, owner string, now time.Time) {
+func (d *Desk) Route(items []ledger.Ref, routes taskapp.ExternalRoutes, unknown bool, owner string, now time.Time) {
 	d.aside(func(b *Pass) {
-		for _, it := range items {
-			if !it.CheckingRoute() {
+		for _, r := range items {
+			it := b.Of(r)
+			if it == nil || !it.CheckingRoute() {
 				continue
 			}
 			moves := routes.Captured(it.CapturedMoves())
@@ -125,7 +130,7 @@ func (b *Pass) beginReview(it *record.InboxItem, key string, to assistantwire.Se
 
 // store saves a write of its own step; ErrNotPersisted when it was not kept.
 func (d *Desk) store(ctx context.Context, w *ledger.Write, what string) error {
-	if w != nil && d.book.SaveWrites(ctx, []*ledger.Write{w}, what)[w.Item().ID] {
+	if w != nil && d.book.SaveWrites(ctx, []*ledger.Write{w}, what)[w.Ref().ID()] {
 		return ledger.ErrNotPersisted
 	}
 	return nil

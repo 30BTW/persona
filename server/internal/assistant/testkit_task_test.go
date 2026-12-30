@@ -2280,7 +2280,7 @@ func taskInboxItem(t *testing.T, s *Service, id, machine, conversation string) *
 	s.inbox.look().Items()[id] = it
 	s.inbox.noteHandoff(it, SessionRef{MachineID: machine, SessionID: conversation}, namedClientID(id), time.Now())
 	s.inbox.Release()
-	if s.inbox.Save(ctx, []*record.InboxItem{it})[id] {
+	if s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}))[id] {
 		t.Fatal("save handed item")
 	}
 	return it

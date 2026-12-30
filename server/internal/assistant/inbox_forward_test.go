@@ -1142,7 +1142,7 @@ func TestInboxSignalAfterConfirmedForwardDoesNotRetell(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() {
-		s.superviseInbox(ctx, []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
+		s.superviseInbox(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}), inboxRefMap(map[*record.InboxItem]bool{it: true}, &s.inbox))
 		close(done)
 	}()
 	<-blocked
@@ -1159,7 +1159,7 @@ func TestInboxSignalAfterConfirmedForwardDoesNotRetell(t *testing.T) {
 		t.Fatalf("Reached cursor was undone: %d %q", count, last)
 	}
 	before := len(sentToAgent(f))
-	s.superviseInbox(ctx, []*record.InboxItem{it}, nil)
+	s.superviseInbox(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}), nil)
 	if got := len(sentToAgent(f)) - before; got != 0 {
 		t.Fatalf("the executor was told a second time: %d sends", got)
 	}
@@ -1225,7 +1225,7 @@ func TestInboxTodoForwardLedgerFailureWakesNeedsUserSupervisor(t *testing.T) {
 				s.inbox.Hold()
 				it.Agent.TodoID = todo.ID
 				s.inbox.Release()
-				s.superviseInbox(ctx, []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
+				s.superviseInbox(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}), inboxRefMap(map[*record.InboxItem]bool{it: true}, &s.inbox))
 				if n := wakes(); n != 1 {
 					t.Fatalf("supervisor pass after rebind: %d wakes for the item, want the same single one", n)
 				}

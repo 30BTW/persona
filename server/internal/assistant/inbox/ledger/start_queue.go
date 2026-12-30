@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -23,6 +22,7 @@ import (
 type Reservation struct {
 	b                    *Book
 	it                   *record.InboxItem
+	ref                  Ref
 	agent                *record.InboxAgent
 	turn                 string
 	prevTurn, prevState  string
@@ -32,11 +32,11 @@ type Reservation struct {
 	carried, seq         int    // the notes and the suggestion it was made with
 }
 
-// SortQueuedLocked orders the items waiting for a conversation: what a policy puts first, then the newest. The caller
+// sortQueuedLocked orders the items waiting for a conversation: what a policy puts first, then the newest. The caller
 // holds mu.
-func (b *Book) SortQueuedLocked(queued []*record.InboxItem) {
+func (b *Book) sortQueuedLocked(queued []*record.InboxItem) {
 	sort.SliceStable(queued, func(i, j int) bool {
-		if fi, fj := b.PolicyTwinLocked(queued[i]) == TwinFirst, b.PolicyTwinLocked(queued[j]) == TwinFirst; fi != fj {
+		if fi, fj := b.policyTwinLocked(queued[i]) == TwinFirst, b.policyTwinLocked(queued[j]) == TwinFirst; fi != fj {
 			return fi
 		}
 		return queued[i].UpdatedAt.After(queued[j].UpdatedAt)
@@ -47,7 +47,7 @@ func (b *Book) SortQueuedLocked(queued []*record.InboxItem) {
 // knows the conversation a start found before (the process may have restarted during it): the item goes on in that one
 // instead, and is returned in adopted. An item a policy takes off the queue goes back to the user. among limits it to
 // some items, by id and newest message; nil for all.
-func (b *Book) ReserveStarts(ctx context.Context, places int, rules ReplyRules, existing func(id string) (assistantwire.SessionRef, bool), among func(id, last string) bool, now time.Time) (starts []*Reservation, adopted []*record.InboxItem) {
+func (b *Book) ReserveStarts(ctx context.Context, places int, rules ReplyRules, existing func(id string) (assistantwire.SessionRef, bool), among func(id, last string) bool, now time.Time) (starts []*Reservation, adopted []Ref) {
 	var queued []*record.InboxItem
 	var released, found []*Write
 	release := func(it *record.InboxItem, key string) {
@@ -56,25 +56,25 @@ func (b *Book) ReserveStarts(ctx context.Context, places int, rules ReplyRules, 
 		}
 	}
 	b.mu.Lock()
-	running := b.RunningLocked()
+	running := b.runningLocked()
 	for _, it := range b.items {
 		if it.Agent == nil {
 			continue
 		}
-		if b.VisibilityWithMembersExcludedLocked(it, rules.visibility) {
+		if b.visibilityWithMembersExcludedLocked(it, rules.visibility) {
 			release(it, "assistant-inbox_agent.never")
 			continue
 		}
 		if among != nil && !among(it.ID, it.Last) {
 			continue
 		}
-		if key, due := it.StartQueued(rules.policy, b.PolicyTwinLocked(it) == TwinNever, now); key != "" {
+		if key, due := it.StartQueued(rules.policy, b.policyTwinLocked(it) == TwinNever, now); key != "" {
 			release(it, key)
 		} else if due {
 			queued = append(queued, it)
 		}
 	}
-	b.SortQueuedLocked(queued)
+	b.sortQueuedLocked(queued)
 	for _, it := range queued {
 		if to, ok := existing(it.ID); ok && !it.Agent.FoundGone(to.SessionID) {
 			w := BeginWrite(it)
@@ -82,7 +82,7 @@ func (b *Book) ReserveStarts(ctx context.Context, places int, rules ReplyRules, 
 			it.Agent.ClearDeliveryBackoff()
 			it.SetHandling(record.HandlingLooking, "", now)
 			b.Settle(w)
-			found, adopted = append(found, w), append(adopted, it)
+			found, adopted = append(found, w), append(adopted, b.ref(it))
 		} else if len(starts) < places-running {
 			starts = append(starts, b.reserveLocked(it, now))
 		}
@@ -102,7 +102,7 @@ func (b *Book) reserveLocked(it *record.InboxItem, now time.Time) *Reservation {
 		// Admit now so that message includes every note and the replay establishes the same restoration state.
 		it.AdmitWakes(now)
 	}
-	r := &Reservation{b: b, it: it, agent: a, turn: rand.Text(), prevTurn: a.ProcessingTurn, prevState: a.State, prevStart: a.StartedAt, prevRetry: a.RetryAfter, prevAttempts: a.Attempts}
+	r := &Reservation{b: b, it: it, ref: b.ref(it), agent: a, turn: rand.Text(), prevTurn: a.ProcessingTurn, prevState: a.State, prevStart: a.StartedAt, prevRetry: a.RetryAfter, prevAttempts: a.Attempts}
 	it.Timing().Released(it.Last)
 	a.State, a.StartedAt, a.Attempts, a.RetryAfter, a.DebounceUntil = record.AgentRunning, &now, a.Attempts+1, nil, time.Time{}
 	a.ProcessingTurn = r.turn
@@ -110,7 +110,8 @@ func (b *Book) reserveLocked(it *record.InboxItem, now time.Time) *Reservation {
 	return r
 }
 
-func (r *Reservation) Item() *record.InboxItem { return r.it }
+// Ref names the reserved item after the lock is gone.
+func (r *Reservation) Ref() Ref { return r.ref }
 
 // Turn names the conversation's first turn.
 func (r *Reservation) Turn() string { return r.turn }
@@ -129,7 +130,7 @@ func (r *Reservation) Restore(ctx context.Context) {
 		a.State, a.StartedAt, a.Attempts, a.RetryAfter, a.ProcessingTurn = r.prevState, r.prevStart, r.prevAttempts, r.prevRetry, r.prevTurn
 	}
 	b.mu.Unlock()
-	if held && b.Save(ctx, []*record.InboxItem{r.it})[r.it.ID] {
+	if held && b.saveUndo(ctx, []*record.InboxItem{r.it}, nil)[r.it.ID] {
 		b.core.Logf("inbox: agent for %s: restoring its unstarted queue reservation could not be saved", r.it.ID)
 	}
 }
@@ -164,10 +165,10 @@ func (r *Reservation) FirstMessage(ctx context.Context, rules ReplyRules, draftS
 	}
 	key := ""
 	switch {
-	case b.VisibilityWithMembersExcludedLocked(it, rules.visibility):
+	case b.visibilityWithMembersExcludedLocked(it, rules.visibility):
 		b.mu.Unlock()
 		return nil, true
-	case b.PolicyTwinLocked(it) == TwinNever || record.ReplyPolicyQueueBlocked(it, rules.policy):
+	case b.policyTwinLocked(it) == TwinNever || record.ReplyPolicyQueueBlocked(it, rules.policy):
 		key = "assistant-inbox_agent.never"
 	case !record.ReplyPolicyAllowsQueue(it, record.CompileReplyPolicy(rules.policy)):
 		key = "assistant-inbox_agent.reply_policy_blocked"
@@ -188,11 +189,11 @@ func (r *Reservation) FirstMessage(ctx context.Context, rules ReplyRules, draftS
 	m = &FirstMessage{autoAgent: b.policyAutoAgentLocked(it), timing: it.Timing().Begin(it.Last, it.ArrivedOf, it.ArrivedAt, r.turn, it.SuggestSeq)}
 	a.BeginTurnDraft(r.turn, draftSeq, known)
 	r.version, r.carried, r.seq = record.ReplyPolicyContentVersion(it), a.NotesTold(), it.SuggestSeq
-	m.item = inboxread.Clone(*it)
+	m.item = it.SourceCopy()
 	if chat := it.ChatKey(); !filedSince.IsZero() && chat != "" {
 		for _, o := range b.items {
-			if o.ID != it.ID && !o.Open() && o.DoneAt != nil && !o.DoneAt.Before(filedSince) && o.MergedInto == "" && o.ChatKey() == chat && !b.VisibilityWithMembersExcludedLocked(o, rules.visibility) {
-				m.filed = append(m.filed, inboxread.Clone(*o))
+			if o.ID != it.ID && !o.Open() && o.DoneAt != nil && !o.DoneAt.Before(filedSince) && o.MergedInto == "" && o.ChatKey() == chat && !b.visibilityWithMembersExcludedLocked(o, rules.visibility) {
+				m.filed = append(m.filed, o.SourceCopy())
 			}
 		}
 	}
@@ -210,8 +211,8 @@ func (r *Reservation) Allowed(asked, now assistantwire.InboxAgentConfig, rules R
 
 func (r *Reservation) allowedLocked(asked, now assistantwire.InboxAgentConfig, rules ReplyRules) (ok, hidden bool) {
 	b, it := r.b, r.it
-	hidden = b.VisibilityWithMembersExcludedLocked(it, rules.visibility)
-	return r.heldLocked() && record.ReplyPolicyContentVersion(it) == r.version && b.PolicyTwinLocked(it) != TwinNever &&
+	hidden = b.visibilityWithMembersExcludedLocked(it, rules.visibility)
+	return r.heldLocked() && record.ReplyPolicyContentVersion(it) == r.version && b.policyTwinLocked(it) != TwinNever &&
 		!hidden && asked.ReadProfile == now.ReadProfile && asked.Machine == now.Machine &&
 		!record.ReplyPolicyQueueBlocked(it, rules.policy) && !record.ReplyPolicyQueuePending(it, rules.policy) &&
 		record.ReplyPolicyAllowsQueue(it, record.CompileReplyPolicy(rules.policy)), hidden
@@ -242,7 +243,7 @@ func (r *Reservation) Reusable(uses *inboxautoagent.ChatSessionReuseTracker, mac
 				done = *o.DoneAt
 			}
 			fit := !o.Open() && b.closing.Decision(o) == nil && o.DoneAt != nil && a.SessionID != "" && a.State != record.AgentFailed &&
-				(o.Handling == nil || o.Handling.State != record.HandlingFailed) && b.PolicyTwinLocked(o) != TwinNever && !b.VisibilityWithMembersExcludedLocked(o, visibility)
+				(o.Handling == nil || o.Handling.State != record.HandlingFailed) && b.policyTwinLocked(o) != TwinNever && !b.visibilityWithMembersExcludedLocked(o, visibility)
 			return o.ID, o.ChatKey(), o.Title, a.MachineID, a.SessionID, done, o.Open(), fit
 		})
 	return c, ok && uses.TryReserve(c.MachineID(), c.SessionID(), it.ID)
@@ -250,12 +251,13 @@ func (r *Reservation) Reusable(uses *inboxautoagent.ChatSessionReuseTracker, mac
 
 // Takeover is what came of moving a conversation to the item.
 type Takeover struct {
-	from            *record.InboxItem
+	from            Ref
 	refused, hidden bool
 }
 
-// From is the filed item the conversation was of, which is to be stored; nil when the conversation was not moved.
-func (t Takeover) From() *record.InboxItem { return t.from }
+// From is the identity of the filed item the conversation was of, which is to be stored; the zero Ref when the
+// conversation was not moved.
+func (t Takeover) From() Ref { return t.from }
 
 // Refused reports whether the item may not be started at all any more, and Hidden whether that is because it may not be
 // read.
@@ -272,7 +274,7 @@ func (r *Reservation) TakeOver(c inboxautoagent.ReusableChatSession, asked, now 
 	}
 	from, machine, session := b.items[c.SourceItemID()], c.MachineID(), c.SessionID()
 	if from == nil || from.Open() || from.DoneAt == nil || from.MergedInto != "" || from.Agent == nil || from.Agent.SessionID != session || from.Agent.MachineID != machine ||
-		b.VisibilityWithMembersExcludedLocked(from, rules.visibility) || b.stops.IsSessionBraking(machine, session) ||
+		b.visibilityWithMembersExcludedLocked(from, rules.visibility) || b.stops.IsSessionBraking(machine, session) ||
 		inboxautoagent.SessionSharedByOtherOpen(b.items, "", func(o *record.InboxItem) bool {
 			return o.Open() && o.Agent != nil && o.Agent.SessionID == session
 		}) {
@@ -284,7 +286,7 @@ func (r *Reservation) TakeOver(c inboxautoagent.ReusableChatSession, asked, now 
 	b.Relist(from.ID)
 	b.Relist(it.ID)
 	b.stops.Unsuppress(machine, session)
-	return Takeover{from: from}
+	return Takeover{from: b.ref(from)}
 }
 
 // UndoTakeOver lets the conversation go that could not be told, unless it answered or the item was filed all the same.
@@ -335,7 +337,7 @@ func (r *Reservation) Started(ctx context.Context, machine, session string, reus
 			a.Wake = false
 		}
 		a.Lost = inboxreconcile.TrimLostSessions(a.Lost)
-		b.NoteHandlingLocked(it, machine, session, reused)
+		b.noteHandlingLocked(it, machine, session, reused)
 		if !reused || it.SuggestSeq == r.seq {
 			it.SetHandling(record.HandlingLooking, "", b.core.Now())
 		}
@@ -350,7 +352,7 @@ func (r *Reservation) Failed(ctx context.Context, next func(attempts int) (retry
 		// A note queued during the call must not reset an unknown start's backoff.
 		a.Attempts = max(a.Attempts, r.prevAttempts+1)
 		if a.StartFailed(next(a.Attempts)); a.State == record.AgentFailed {
-			r.b.FailHandlingLocked(r.it, a.Error, r.b.core.Now())
+			r.b.failHandlingLocked(r.it, a.Error, r.b.core.Now())
 		}
 		return false
 	}, "", "", false)
@@ -382,14 +384,14 @@ func (r *Reservation) end(ctx context.Context, settle func(*record.InboxAgent) b
 		return out
 	}
 	b.mu.Unlock()
-	if b.Save(ctx, []*record.InboxItem{it})[it.ID] {
+	if b.saveUndo(ctx, []*record.InboxItem{it}, nil)[it.ID] {
 		b.core.Logf("inbox: agent for %s: its start could not be saved; the live state stays until the next save", it.ID)
 	}
 	return out
 }
 
-// NoteHandlingLocked says once on the item's history that the conversation processes it. The caller holds mu.
-func (b *Book) NoteHandlingLocked(it *record.InboxItem, machine, session string, reused ...bool) {
+// noteHandlingLocked says once on the item's history that the conversation processes it. The caller holds mu.
+func (b *Book) noteHandlingLocked(it *record.InboxItem, machine, session string, reused ...bool) {
 	if slices.ContainsFunc(it.Chain, func(e record.InboxChainEntry) bool {
 		return e.Kind == record.ChainHandling && e.LinksTo(machine, session)
 	}) {

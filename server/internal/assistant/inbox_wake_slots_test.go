@@ -91,7 +91,7 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 	h.f.failSend = fmt.Errorf("no such session")
 	h.f.mu.Unlock()
 
-	h.Service.deliverNotes(ctx, it)
+	h.Service.deliverNotes(ctx, h.Service.inbox.inboxRef(it))
 
 	h.Service.inbox.Hold()
 	a := it.Agent
@@ -306,7 +306,7 @@ func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 	}
 	report := inboxGroupStateReport(it, false, connector.DoneReplied)
 	rest, changed := h.Service.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateChange(t, rest, changed, it)
+	requireInboxGroupStateChange(t, rest, changed, h.Service.inbox.inboxRef(it))
 
 	h.Service.inbox.Hold()
 	busy.SetHandling(record.HandlingWaiting, "", time.Now().UTC())
@@ -362,7 +362,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	if code != 200 {
 		t.Fatalf("confirm Agent B: %d %v", code, out)
 	}
-	h.Service.deliverNotes(ctx, it) // finish the confirmation's informational send before counting Agent A's result
+	h.Service.deliverNotes(ctx, h.Service.inbox.inboxRef(it)) // finish the confirmation's informational send before counting Agent A's result
 	linkB := wakeSlotsLatestAgentLink(t, h, it)
 	if linkB.MachineID != "box" || linkB.SessionID == sessA.SessionID {
 		t.Fatalf("Agent B did not become the latest Agent: %+v", linkB)
@@ -383,8 +383,8 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	state := it.Handling.State
 	wake := it.Agent.Wake
 	wakeSlot := it.Agent.WakeSlot
-	running := h.Service.inbox.RunningLocked()
 	h.Service.inbox.Release()
+	_, _, running := h.Service.inbox.AutoStartsPlanned()
 	if state != record.HandlingAgent || wake || wakeSlot || running != 0 {
 		t.Fatalf("stale Agent A consumed B's handling or a capacity slot: handling %q, wake %v, wake_slot %v, running %d", state, wake, wakeSlot, running)
 	}

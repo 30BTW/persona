@@ -220,8 +220,8 @@ func (h *host) Resume(context.Context) {
 	defer h.mu.Unlock()
 	h.resumed++
 }
-func (h *host) Deliver(_ context.Context, it *item) { h.delivered <- it }
-func (h *host) Counter() Counter                    { return h }
+func (h *host) Deliver(_ context.Context, r Ref) { h.delivered <- r.it }
+func (h *host) Counter() Counter                 { return h }
 func (h *host) Tell() {
 	if h.count != nil {
 		h.count()

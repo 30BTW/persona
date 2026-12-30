@@ -753,7 +753,7 @@ func TestInboxSettleReplyDraftSettledRepliedAndOver(t *testing.T) {
 			h.settleAndWait()
 			if tc.draftMode == "twin" {
 				// Serialize with tellSoon and drain the queued NoteClosed delivery.
-				h.Service.deliverNotes(context.Background(), it)
+				h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 			}
 
 			h.Service.inbox.Hold()
@@ -1272,7 +1272,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 
 		inboxWriteFails(h.st, true)
 		h.settleAndWait()
-		h.Service.deliverNotes(context.Background(), it)
+		h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 		h.Service.inbox.Hold()
 		open1, sug1 := it.Open(), record.CurrentSuggestion(it)
 		h.Service.inbox.Release()
@@ -1282,7 +1282,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 
 		inboxWriteFails(h.st, false)
 		h.settleAndWait()
-		h.Service.deliverNotes(context.Background(), it)
+		h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 		wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(record.InboxNote{Name: prompts.NoteClosed, Text: "self_replied"}, h.Service.owner(context.Background())))
 		h.Service.inbox.Hold()
 		open2, sug2 := it.Open(), record.CurrentSuggestion(it)

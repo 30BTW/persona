@@ -394,7 +394,7 @@ func TestInboxDeliverNotesReattestsSessionSendOrigin(t *testing.T) {
 	h.Service.inbox.Hold()
 	it.Tell(record.InboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
 	h.Service.inbox.Release()
-	h.Service.deliverNotes(t.Context(), it)
+	h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	if len(h.f.agentSent) != 1 {

@@ -41,7 +41,7 @@ func cloneReplyPolicyForSend(cfg *assistantwire.InboxReplyPolicyConfig) *assista
 }
 
 func suggestionSendOnly(ctx context.Context) bool {
-	_, only := ctx.Value(suggestionReplyOnly{}).(*record.InboxSuggestionAttempt)
+	_, only := ctx.Value(suggestionReplyOnly{}).(*ledger.Confirmation)
 	return only
 }
 
@@ -132,7 +132,7 @@ func (s *Service) prepareSelectedReply(ctx context.Context, c *ledger.Confirmati
 // sendConfirmedReply sends the stored attempt through the shared reply path, which leaves the item to the settlement.
 func (s *Service) sendConfirmedReply(ctx context.Context, c *ledger.Confirmation, sender, existing *inboxSelectedSender, policy *assistantwire.InboxReplyPolicyConfig) error {
 	a := c.Attempt()
-	ctx = context.WithValue(ctx, suggestionReplyOnly{}, a)
+	ctx = context.WithValue(ctx, suggestionReplyOnly{}, c)
 	ctx = context.WithValue(ctx, suggestionReplyPolicyBeforeSend{}, cloneReplyPolicyForSend(policy))
 	if sender != nil {
 		surface := inboxSurfaceSuggestion
@@ -194,7 +194,7 @@ func (s *Service) settleSuggestionReply(ctx context.Context, c *ledger.Confirmat
 			s.tellHandoff(ctx, id, clip(oneLine(settled.Item().Title), 80), *a.Conversation, *note)
 		}
 		if settled.Tell() {
-			s.tellSoon(ctx, c.Item())
+			s.tellSoon(ctx, c.Ref())
 		}
 		settleInboxSpawnedTodos(ctx, s, id, inboxcontext.TriggerReplied)
 	}

@@ -202,8 +202,8 @@ func (b *Book) holdsState(it *record.InboxItem, gen uint64, applied []byte) bool
 	return b.sameMark(it, gen) && bytes.Equal(record.StateOf(it), applied)
 }
 
-// Mutate applies mutate to item id under b.mu and settles an Write for conditional rollback on store failure.
-func (b *Book) Mutate(id string, mutate func(*record.InboxItem) error) (*Write, error) {
+// mutate applies mutate to item id under b.mu and settles an Write for conditional rollback on store failure.
+func (b *Book) mutate(id string, mutate func(*record.InboxItem) error) (*Write, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	it, ok := b.items[id]
@@ -212,7 +212,7 @@ func (b *Book) Mutate(id string, mutate func(*record.InboxItem) error) (*Write, 
 	}
 	w := BeginWrite(it)
 	if err := mutate(it); err != nil {
-		b.Restore(w)
+		b.restore(w)
 		return nil, err
 	}
 	b.Settle(w)
@@ -331,7 +331,7 @@ func (b *Book) SnapshotItemListed(id string) (record.InboxItem, bool) {
 
 // Judge asks judge about the live item (nil: none is held under id) under the lock: a flow's read-only verdict, with
 // the item as listed.
-func (b *Book) Judge(id string, judge func(*record.InboxItem) error) (record.InboxItem, error) {
+func (b *Book) judge(id string, judge func(*record.InboxItem) error) (record.InboxItem, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	it := b.items[id]

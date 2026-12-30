@@ -178,7 +178,7 @@ func TestInboxResumesOnLegacyWorkMachine(t *testing.T) {
 	if _, found := h.Service.conversationsByEvent(ctx)[it.ID]; !found {
 		t.Fatal("legacy work conversation not eligible for adoption")
 	}
-	h.Service.deliverNotes(ctx, it)
+	h.Service.deliverNotes(ctx, h.Service.inbox.inboxRef(it))
 	h.f.mu.Lock()
 	sent := append([]map[string]any(nil), h.f.agentSent...)
 	h.f.mu.Unlock()

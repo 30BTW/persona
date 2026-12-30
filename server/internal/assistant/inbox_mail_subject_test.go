@@ -29,7 +29,8 @@ func TestMailWithoutASubjectIsGroupedBySender(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("%d items, want the boss's and the newsletter's apart", len(items))
 	}
-	for _, it := range items {
+	for _, r := range items {
+		it := b.liveItem(r)
 		switch it.Sender {
 		case "老板":
 			if it.Count != 2 || !it.Mail.Direct || it.Preview != "地点不变" {

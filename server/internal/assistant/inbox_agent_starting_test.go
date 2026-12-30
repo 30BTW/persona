@@ -139,7 +139,7 @@ func TestInboxNoteToldWhileDeliveringFullPendingIsKept(t *testing.T) {
 		h.Service.inbox.Release()
 	}
 	h.f.mu.Unlock()
-	h.Service.deliverNotes(context.Background(), it)
+	h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 	h.f.mu.Lock()
 	h.f.onSend = nil
 	h.f.mu.Unlock()
@@ -178,7 +178,7 @@ func TestInboxClosedNoteWhileDeliveringIsKept(t *testing.T) {
 		h.Service.inbox.Release()
 	}
 	h.f.mu.Unlock()
-	h.Service.deliverNotes(context.Background(), it)
+	h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 	h.f.mu.Lock()
 	h.f.onSend = nil
 	h.f.mu.Unlock()

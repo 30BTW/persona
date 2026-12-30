@@ -19,7 +19,7 @@ func (b *Book) QuarantineVisibility(cfg *assistantwire.InboxVisibilityConfig, no
 	defer b.mu.Unlock()
 	var writes []*Write
 	for _, it := range b.items {
-		if !b.VisibilityWithMembersExcludedLocked(it, cfg) {
+		if !b.visibilityWithMembersExcludedLocked(it, cfg) {
 			continue
 		}
 		active, pending := it.QuarantineReleaseState()
@@ -58,6 +58,21 @@ func (b *Book) StoredVisibilityFacts(id string, cfg *assistantwire.InboxVisibili
 func (b *Book) ModelVisibilityFacts(it *record.InboxItem, cfg *assistantwire.InboxVisibilityConfig) (source string, allowed bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if stored := b.items[it.ID]; stored != nil {
+		it = stored
+	}
+	return it.Source, b.visibilityAllowedLocked(it, cfg, nil)
+}
+
+// ModelVisibilityFor authorizes the object r names before a model prompt is built from its content. The current object
+// under its id wins; once it is gone the named original is judged, preserving the old removed-item exception.
+func (b *Book) ModelVisibilityFor(r Ref, cfg *assistantwire.InboxVisibilityConfig) (source string, allowed bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.original(r)
+	if it == nil {
+		return "", false
+	}
 	if stored := b.items[it.ID]; stored != nil {
 		it = stored
 	}

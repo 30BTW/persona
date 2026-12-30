@@ -19,6 +19,7 @@ import (
 // Write is one item's change on its way to the database.
 type Write struct {
 	it         *record.InboxItem
+	ref        Ref
 	review     *assistantwire.InboxExternalReview
 	superseded bool
 	open, held bool
@@ -26,23 +27,25 @@ type Write struct {
 	told       int    // the agent's in-memory note count before the change
 	applied    []byte // the stored form the change left (settle); nil while a round's step is changing it (RoundWrite)
 	gen        uint64 // the mutation stamp settle took
-	undone     bool   // its row failed and the change was undone (UndoWrites)
+	undone     bool   // its row failed and the change was undone (undoWrites)
 	saved      func() // what its flow notes of the change, run only once the row is written (WhenSaved)
 }
 
 // BeginWrite snapshots an item before a change; NewWrite stands for an item the change creates. Under b.mu.
 func BeginWrite(it *record.InboxItem) *Write {
-	w := &Write{it: it, review: it.ExternalReview, prev: record.StateOf(it), open: it.Open(), held: it.ConversationRunning()}
+	w := &Write{it: it, ref: Ref{it: it, id: it.ID}, review: it.ExternalReview, prev: record.StateOf(it), open: it.Open(), held: it.ConversationRunning()}
 	if it.Agent != nil {
 		w.told = it.Agent.NotesTold()
 	}
 	return w
 }
 
-func NewWrite(it *record.InboxItem) *Write { return &Write{it: it} }
+func NewWrite(it *record.InboxItem) *Write {
+	return &Write{it: it, ref: Ref{it: it, id: it.ID}}
+}
 
-// Item is the changed item.
-func (w *Write) Item() *record.InboxItem { return w.it }
+// Ref names the changed item for saving and notifications.
+func (w *Write) Ref() Ref { return w.ref }
 
 // WhenSaved has note run once the row is written, under b.mu.
 func (w *Write) WhenSaved(note func()) { w.saved = note }
@@ -56,13 +59,22 @@ func (w *Write) Superseded() bool { return w.superseded }
 // underReview says that the item was under an outside review when the change began.
 func (w *Write) underReview() bool { return w.review != nil }
 
-// Unchanged says that the item's stored form is still the one the change left. Under b.mu.
-func (w *Write) Unchanged() bool { return bytes.Equal(record.StateOf(w.it), w.applied) }
+// unchanged says that the item's stored form is still the one the change left. Under b.mu.
+func (w *Write) unchanged() bool { return bytes.Equal(record.StateOf(w.it), w.applied) }
 
-func ItemsOf(ws []*Write) []*record.InboxItem {
+func itemsOf(ws []*Write) []*record.InboxItem {
 	out := make([]*record.InboxItem, len(ws))
 	for i, w := range ws {
 		out[i] = w.it
+	}
+	return out
+}
+
+// RefsOf keeps the writes' object identities in order, with duplicates.
+func RefsOf(ws []*Write) []Ref {
+	out := make([]Ref, len(ws))
+	for i, w := range ws {
+		out[i] = w.ref
 	}
 	return out
 }
@@ -90,7 +102,7 @@ func (b *Book) Holds(w *Write) bool {
 
 // restore gives the item back what it held before the change; an item the change created is forgotten. Pointers whose value did not change are kept, as are the agent and handling records
 // themselves (copied into), so code holding them (deliverNotes compares it.Agent) still finds them. Under b.mu.
-func (b *Book) Restore(w *Write) {
+func (b *Book) restore(w *Write) {
 	if w.prev == nil {
 		b.unpublish(w.it.ID)
 		return
@@ -140,13 +152,13 @@ func (b *Book) Restore(w *Write) {
 	}
 }
 
-// UndoWrites is SaveUndo's undo of writes: each one whose row failed is restored while it still holds what its change
+// undoWrites is saveUndo's undo of writes: each one whose row failed is restored while it still holds what its change
 // left; what names the change in the log.
-func (b *Book) UndoWrites(ws []*Write, what string) func(failed map[string]bool) {
+func (b *Book) undoWrites(ws []*Write, what string) func(failed map[string]bool) {
 	return func(failed map[string]bool) {
 		for _, w := range ws {
 			if failed[w.it.ID] && b.Holds(w) {
-				b.Restore(w)
+				b.restore(w)
 				w.undone = true
 				b.core.Logf("inbox: %s: %s could not be saved; it is undone and comes again on the next pass", w.it.ID, what)
 			} else if w.saved != nil && !failed[w.it.ID] && b.isCurrent(w.it) { // its row was written

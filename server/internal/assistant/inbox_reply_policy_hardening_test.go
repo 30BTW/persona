@@ -694,7 +694,7 @@ func TestInboxReplyPolicyMergedContextInvalidatesDraft(t *testing.T) {
 	h.Service.inbox.look().Items()[member.ID] = member
 	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{it, member}, time.Now())
 	h.Service.inbox.Release()
-	if survivor != it || it.Last != oldLast {
+	if survivor != h.Service.inboxRef(it) || it.Last != oldLast {
 		t.Fatalf("test merge unexpectedly changed the survivor or Last: %+v", it)
 	}
 	if !it.ReplyContextTruncated {

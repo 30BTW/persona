@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger/ledgertest"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -503,7 +504,7 @@ func TestMentionDeliveryProperty(t *testing.T) {
 					}
 					if result == "refused" {
 						receipts.Release(ForwardKey(it.ID, task))
-						f.it.TodoForward = &record.InboxTodoForward{TodoID: task, Last: it.Last, Status: "failed"}
+						ledgertest.Look(book).Step().Of(f.ref).TodoForward = &record.InboxTodoForward{TodoID: task, Last: it.Last, Status: "failed"}
 						return
 					}
 					if result != "timeout" && !accepted[id] {

@@ -120,7 +120,7 @@ func TestInboxReplyApprovalReceiptSurvivesManagerReconstruction(t *testing.T) {
 	s.inbox.Hold()
 	s.inbox.look().Items()[it.ID] = it
 	s.inbox.Release()
-	if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); failed[it.ID] {
+	if failed := s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it})); failed[it.ID] {
 		t.Fatal("could not prepare the stored Inbox item")
 	}
 	s.superviseWatch(ctx, now)
@@ -282,7 +282,7 @@ func TestInboxReplyApprovalFailedSavePreservesReplacement(t *testing.T) {
 				t.Error("an unpersisted or replaced reminder notified the owner")
 			}
 			f.mu.Unlock()
-			if failed := s.inbox.Save(context.Background(), []*record.InboxItem{it}); failed[it.ID] {
+			if failed := s.inbox.Save(context.Background(), s.inbox.inboxRefs([]*record.InboxItem{it})); failed[it.ID] {
 				t.Fatal("the replacement could not be saved after the failed write")
 			}
 		})

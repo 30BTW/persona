@@ -17,7 +17,7 @@ func (b *Book) UnjudgedReplies(cfg *assistantwire.InboxReplyPolicyConfig) (ids [
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, it := range b.items {
-		if (it.Tier == record.TierAction || b.PolicyTwinLocked(it) == TwinFirst || it.Handled()) && it.ReplyJudgementStale(cfg) {
+		if (it.Tier == record.TierAction || b.policyTwinLocked(it) == TwinFirst || it.Handled()) && it.ReplyJudgementStale(cfg) {
 			ids = append(ids, id)
 		}
 	}
@@ -84,7 +84,7 @@ func (b *Book) UnjudgedQueue(policy record.ReplyPolicySpec, since time.Time, amo
 		if among != nil && !among(it.ID, it.Last) {
 			continue
 		}
-		if twin := b.PolicyTwinLocked(it); it.QueueJudgementDue(policy, twin == TwinNever, twin == TwinFirst, since) {
+		if twin := b.policyTwinLocked(it); it.QueueJudgementDue(policy, twin == TwinNever, twin == TwinFirst, since) {
 			out = append(out, QueueJudgement{subject: record.ReplyPolicySubjectOf(it)})
 		}
 	}

@@ -104,9 +104,12 @@ func TestInboxMutedThenFiledAgainByTheUser(t *testing.T) {
 	it := &record.InboxItem{ID: "example:1", Source: mute.Source, Last: "1", Title: "Example", Tier: record.TierAction, UpdatedAt: now,
 		Connector: &InboxConnector{Tags: []connector.Tag{{Key: mute.Tag, Value: mute.Value, Name: mute.Name}}}}
 	h.Service.inbox.look().Items()[it.ID] = it
-	writes := h.Service.inbox.ApplyMutesLocked(now, nil)
+	batch := h.Service.inbox.BeginRound(false)
+	batch.Stage(it, "")
+	kept, _ := h.Service.inbox.bare().LetIn(nil, now)
+	h.Service.inbox.EndRound()
 	h.Service.inbox.Release()
-	if len(writes) != 1 || it.DoneBy != "read" || newestDoneEntry(t, it).By != DoneByMuted {
+	if len(kept) != 1 || it.DoneBy != "read" || newestDoneEntry(t, it).By != DoneByMuted {
 		t.Fatalf("muted filing: done_by=%q chain=%+v", it.DoneBy, it.Chain)
 	}
 	// Move back and file by hand: done_by user, and the newest done entry says user, not muted.

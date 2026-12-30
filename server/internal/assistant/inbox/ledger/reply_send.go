@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -19,7 +20,7 @@ import (
 func (b *Book) reserveReply(ctx context.Context, it *record.InboxItem, a *record.InboxSuggestionAttempt) (record.InboxItem, error) {
 	stored := false
 	if b.store() != nil && b.Loaded() {
-		b.SavePrepared(ctx, []*record.InboxItem{it}, nil, func(failed map[string]bool) {
+		b.savePrepared(ctx, []*record.InboxItem{it}, nil, func(failed map[string]bool) {
 			stored = !failed[it.ID] && b.items[it.ID] == it && record.SuggestionAttempt(it, a.Version) == a && a.Sending() && a.Status == record.SuggestionSending
 		})
 	}
@@ -40,7 +41,7 @@ func (b *Book) reserveReply(ctx context.Context, it *record.InboxItem, a *record
 	case nil:
 		return out, ErrNoItem
 	case it:
-		b.Save(context.WithoutCancel(ctx), []*record.InboxItem{it})
+		b.saveUndo(context.WithoutCancel(ctx), []*record.InboxItem{it}, nil)
 		return out, record.ErrReplyUnrecorded()
 	}
 	return out, record.ErrSuggestionStale
@@ -103,7 +104,7 @@ func (c *Confirmation) Settle(ctx context.Context, o ReplyOutcome, now time.Time
 		r.item = kept.Listed()
 	}
 	b.mu.Unlock()
-	b.Save(context.WithoutCancel(ctx), []*record.InboxItem{it})
+	b.saveUndo(context.WithoutCancel(ctx), []*record.InboxItem{it}, nil)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r.applied = r.applied && b.sameMark(it, mark)
@@ -118,7 +119,7 @@ func (b *Book) replySentLocked(it *record.InboxItem, a *record.InboxSuggestionAt
 	it.ResetFollowChecks()
 	it.Suggestion, it.ReplyInstruction = nil, nil
 	b.ChainAdd(it, record.ConfirmedEntry(b.UserLang(), a.Text, sent.Edited, now))
-	b.NoteSentLocked(it, now)
+	b.noteSentLocked(it, now)
 	if a.Conversation != nil {
 		it.Done(now, "replied")
 		return b.CloseHandling(it, "replied", now), &sent
@@ -127,7 +128,7 @@ func (b *Book) replySentLocked(it *record.InboxItem, a *record.InboxSuggestionAt
 		it.Agent = &record.InboxAgent{State: record.AgentSkipped}
 	}
 	it.Agent.SentOf = it.Last
-	b.WaitForOtherSideLocked(it, record.DefaultFollow(now), record.ViaUser, now, loc, false)
+	b.waitForOtherSideLocked(it, record.DefaultFollow(now), record.ViaUser, now, loc, false)
 	it.Tell(sent, false, now)
 	return true, nil
 }
@@ -145,16 +146,20 @@ func (b *Book) replyFailedLocked(it *record.InboxItem, a *record.InboxSuggestion
 	b.ChainAdd(it, record.InboxChainEntry{Kind: record.ChainFailed, At: now, Text: i18n.T(b.UserLang(), "assistant-inbox_chain.failed"), Detail: reason})
 }
 
-// NoteSentLocked records a message Persona sent for the item. A draft handed to the composer is the next send's at most,
+// noteSentLocked records a message Persona sent for the item. A draft handed to the composer is the next send's at most,
 // never a later one's (#28305). The caller holds mu.
-func (b *Book) NoteSentLocked(it *record.InboxItem, at time.Time) {
+func (b *Book) noteSentLocked(it *record.InboxItem, at time.Time) {
 	b.ChainAdd(it, it.SentEntry(b.UserLang(), at))
 	it.HandedDrafts, it.HandedCards = nil, nil
 }
 
-// WaitForOtherSideLocked has the item wait, as follow says, until the other side answers or it is time to look again.
+// waitForOtherSideLocked has the item wait, as follow says, until the other side answers or it is time to look again.
 // The caller holds mu.
-func (b *Book) WaitForOtherSideLocked(it *record.InboxItem, follow *assistantwire.InboxFollow, via string, now time.Time, loc *time.Location, clearTurn bool) {
+func (b *Book) waitForOtherSideLocked(it *record.InboxItem, follow *assistantwire.InboxFollow, via string, now time.Time, loc *time.Location, clearTurn bool) {
+	if follow != nil {
+		cp := inboxread.Clone(*follow)
+		follow = &cp
+	}
 	if it.Follow != nil {
 		follow.Checks = it.Follow.Checks
 	}

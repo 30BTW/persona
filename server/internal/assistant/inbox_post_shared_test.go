@@ -346,7 +346,7 @@ func TestInboxPostDetachedCommitPreservesConcurrentReadAndNotes(t *testing.T) {
 			blue.inbox.Touched(live.ID)
 			blue.inbox.Release()
 			saved := make(chan map[string]bool, 1)
-			go func() { saved <- blue.inbox.Save(ctx, []*record.InboxItem{live}) }()
+			go func() { saved <- blue.inbox.Save(ctx, blue.inbox.inboxRefs([]*record.InboxItem{live})) }()
 			resumeSave()
 			select {
 			case err := <-posted:

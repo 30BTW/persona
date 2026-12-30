@@ -35,7 +35,7 @@ func beginStart(t *testing.T, it *item, others ...*item) (*Book, *Reservation, *
 	t.Helper()
 	b, _, st := loaded(t, append(others, it)...)
 	starts := reserve(t, b, 1)
-	if len(starts) != 1 || starts[0].Item() != it {
+	if len(starts) != 1 || starts[0].Ref() != b.ref(it) {
 		t.Fatalf("reserved %d places", len(starts))
 	}
 	if m, hidden := starts[0].FirstMessage(t.Context(), ReplyRules{}, 0, true, time.Time{}); m == nil || hidden {
@@ -56,7 +56,7 @@ func TestStartsTakeNoMoreThanThePlaces(t *testing.T) {
 	older, newer := queuedItem("older", now.Add(-time.Hour)), queuedItem("newer", now)
 	b, _, _ := loaded(t, older, newer)
 	starts := reserve(t, b, 1)
-	if len(starts) != 1 || starts[0].Item() != newer {
+	if len(starts) != 1 || starts[0].Ref() != b.ref(newer) {
 		t.Fatalf("reserved %d places, not the newest item's alone", len(starts))
 	}
 	starts[0].Started(t.Context(), "m", "s", false, proto.ToneCardRef{})
@@ -235,10 +235,10 @@ func TestTakeOver(t *testing.T) {
 	if !ok || c.SessionID() != "s" {
 		t.Fatalf("nothing to reuse: %+v", c)
 	}
-	if to := r.TakeOver(c, cfg, assistantwire.InboxAgentConfig{Enabled: true, Machine: "other"}, ReplyRules{}); !to.Refused() || to.From() != nil {
+	if to := r.TakeOver(c, cfg, assistantwire.InboxAgentConfig{Enabled: true, Machine: "other"}, ReplyRules{}); !to.Refused() || to.From() != (Ref{}) {
 		t.Fatalf("taken over under other settings: %+v", to)
 	}
-	if to := r.TakeOver(c, cfg, cfg, ReplyRules{}); to.Refused() || to.From() != before || it.Agent.SessionID != "s" || before.Agent.SessionID != "" {
+	if to := r.TakeOver(c, cfg, cfg, ReplyRules{}); to.Refused() || to.From() != b.ref(before) || it.Agent.SessionID != "s" || before.Agent.SessionID != "" {
 		t.Fatalf("not taken over: %+v", to)
 	}
 	if r.UndoTakeOver("s") || it.Agent.SessionID != "" || !it.Agent.FoundGone("s") {
@@ -254,7 +254,7 @@ func TestTakeOver(t *testing.T) {
 	other := queuedItem("other", now)
 	other.Agent.State, other.Agent.MachineID, other.Agent.SessionID = record.AgentRunning, "m", "s"
 	b.change(func() { b.Publish(other.ID, other) })
-	if to := r.TakeOver(c, cfg, cfg, ReplyRules{}); to.Refused() || to.From() != nil || before.Agent.SessionID != "s" {
+	if to := r.TakeOver(c, cfg, cfg, ReplyRules{}); to.Refused() || to.From() != (Ref{}) || before.Agent.SessionID != "s" {
 		t.Fatalf("took a conversation another open item has: %+v", to)
 	}
 }

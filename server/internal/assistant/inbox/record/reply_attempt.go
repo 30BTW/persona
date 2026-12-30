@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -37,7 +38,7 @@ func (a *InboxSuggestionAttempt) Actual() *InboxSuggestion {
 	if a == nil || a.Proposal == nil {
 		return nil
 	}
-	actual := *a.Proposal
+	actual := inboxread.Clone(*a.Proposal)
 	actual.Text = a.Text
 	if a.MentionsSet || len(a.Mentions) > 0 {
 		actual.Mentions = slices.Clone(a.Mentions)

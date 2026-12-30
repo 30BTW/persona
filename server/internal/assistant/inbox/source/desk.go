@@ -134,9 +134,10 @@ func (d *Directory) RuleTier(it *record.InboxItem) string {
 
 // Things takes a connector's things: moved are a migrated connector's that keep the items' own blocks, the others become
 // generic items.
-func (d *Desk) Things(source, name string, things, moved []connector.InboxThing, now time.Time, trusted bool) (changed []*record.InboxItem) {
+func (d *Desk) Things(source, name string, things, moved []connector.InboxThing, now time.Time, trusted bool) (changed []ledger.Ref) {
 	d.collect(func(b *Pass) {
-		changed = append(b.ApplyConnector(source, name, things, now, trusted), b.ApplyMigrated(source, moved, now)...)
+		items := append(b.ApplyConnector(source, name, things, now, trusted), b.ApplyMigrated(source, moved, now)...)
+		changed = refsOf(b, items)
 	})
 	return changed
 }
@@ -153,8 +154,9 @@ func (d *Desk) OpenThreads(source string) (threads []string) {
 	return threads
 }
 
-func (d *Desk) Over(source string, why map[string]string, now time.Time) (changed []*record.InboxItem) {
+func (d *Desk) Over(source string, why map[string]string, now time.Time) (changed []ledger.Ref) {
 	d.collect(func(b *Pass) {
+		var items []*record.InboxItem
 		b.Kept(func(it *record.InboxItem) {
 			if it.Source != source || it.Connector == nil || !it.Open() {
 				return
@@ -163,9 +165,10 @@ func (d *Desk) Over(source string, why map[string]string, now time.Time) (change
 				b.RoundWrite(it)
 				b.File(it, now, "read")
 				it.Reason = reason
-				changed = append(changed, it)
+				items = append(items, it)
 			}
 		})
+		changed = refsOf(b, items)
 	})
 	return changed
 }
@@ -187,4 +190,23 @@ func (d *Desk) ReadErrors() (sources map[string]string, mail map[string]assistan
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return maps.Clone(d.readErrs), maps.Clone(d.mailErrs)
+}
+
+// refsOf and itemsOf convert between the ledger's identity credentials and the live items only inside a step.
+func refsOf(b *Pass, items []*record.InboxItem) []ledger.Ref {
+	out := make([]ledger.Ref, len(items))
+	for i, it := range items {
+		out[i] = b.Ref(it)
+	}
+	return out
+}
+
+func itemsOf(b *Pass, refs []ledger.Ref) []*record.InboxItem {
+	out := make([]*record.InboxItem, 0, len(refs))
+	for _, r := range refs {
+		if it := b.Of(r); it != nil {
+			out = append(out, it)
+		}
+	}
+	return out
 }

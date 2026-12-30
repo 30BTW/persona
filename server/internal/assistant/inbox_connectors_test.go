@@ -84,7 +84,7 @@ func TestInboxGitHubLegacyLastAliasesWithoutActivity(t *testing.T) {
 		survivor.MergedFrom = append(survivor.MergedFrom, InboxMergeRef{ID: member.ID, Source: member.Source})
 	}
 	b.Release()
-	if failed := h.Service.inbox.Save(ctx, original); len(failed) != 0 {
+	if failed := h.Service.inbox.Save(ctx, h.Service.inbox.inboxRefs(original)); len(failed) != 0 {
 		t.Fatalf("saving the legacy items: %v", failed)
 	}
 

@@ -50,7 +50,7 @@ func (l Look) Telling() bool {
 
 // Reservation is the place of an item a test has set up as being started.
 func (l Look) Reservation(it *record.InboxItem) *Reservation {
-	return &Reservation{b: l.book, it: it, agent: it.Agent, turn: it.Agent.ProcessingTurn, version: record.ReplyPolicyContentVersion(it),
+	return &Reservation{b: l.book, ref: l.book.ref(it), it: it, agent: it.Agent, turn: it.Agent.ProcessingTurn, version: record.ReplyPolicyContentVersion(it),
 		carried: it.Agent.NotesTold(), seq: it.SuggestSeq}
 }
 
@@ -66,11 +66,3 @@ type speaking struct {
 }
 
 func (s speaking) Lang() i18n.Lang { return s.lang }
-
-// Live is the item the inbox has now, to name it to other operations; false when it has none.
-func (b *Book) Live(id string) (*record.InboxItem, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	it := b.items[id]
-	return it, it != nil
-}

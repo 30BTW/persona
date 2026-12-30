@@ -70,7 +70,7 @@ func (b *Book) confirmableLocked(id string, r Response) (*record.InboxItem, *rec
 		return nil, nil, record.InboxItem{}, record.ErrItemDone
 	case g == nil || g.Version != r.version:
 		return nil, nil, it.Listed(), record.ErrSuggestionStale
-	case b.VisibilityWithMembersExcludedLocked(it, r.rules.visibility):
+	case b.visibilityWithMembersExcludedLocked(it, r.rules.visibility):
 		return nil, nil, it.Listed(), record.ErrCannotReply
 	case !r.full && !record.AnswerOnlyMay(g, r.textFor(g), r.known, r.prefixes):
 		return nil, nil, record.InboxItem{}, requestrole.ErrAnswerOnly
@@ -103,6 +103,7 @@ func NewReplyRequest(clientID string, changes *[]assistantwire.DocChange, sender
 // A step that fails says why, with the item as listed; nothing was sent then.
 type Confirmation struct {
 	b       *Book
+	ref     Ref
 	req     ReplyRequest
 	answer  Response
 	policy  record.ReplyPolicySpec
@@ -140,7 +141,7 @@ func (b *Book) ConfirmReply(ctx context.Context, id string, r Response, q ReplyR
 		return nil, out, err
 	}
 	it.ForgetStoppedStart()
-	c := &Confirmation{b: b, req: q, answer: r, policy: record.CompileReplyPolicy(r.rules.policy), it: it, g: g, id: id, version: g.Version}
+	c := &Confirmation{b: b, ref: b.ref(it), req: q, answer: r, policy: record.CompileReplyPolicy(r.rules.policy), it: it, g: g, id: id, version: g.Version}
 	out, err = c.begin(ctx)
 	return c, out, err
 }
@@ -260,7 +261,7 @@ func (c *Confirmation) selectChanges() error {
 func (c *Confirmation) inDoubt(ctx context.Context) (record.InboxItem, error) {
 	c.b.Touched(c.id)
 	c.b.mu.Unlock()
-	c.b.Save(context.WithoutCancel(ctx), []*record.InboxItem{c.it})
+	c.b.saveUndo(context.WithoutCancel(ctx), []*record.InboxItem{c.it}, nil)
 	return c.Listed(), record.ErrReplyInDoubt()
 }
 
@@ -278,14 +279,18 @@ func (c *Confirmation) Policy() record.ReplyPolicySpec { return c.policy }
 // Text is the final text.
 func (c *Confirmation) Text() string { return c.text }
 
-// Attempt is the attempt that is sent; it is not changed until the reply is settled.
-func (c *Confirmation) Attempt() *record.InboxSuggestionAttempt { return c.a }
+// Attempt is a detached copy of the attempt that is sent; the live one stays in the ledger and is used for identity.
+func (c *Confirmation) Attempt() *record.InboxSuggestionAttempt {
+	c.b.mu.Lock()
+	defer c.b.mu.Unlock()
+	return c.a.Detached()
+}
 
 // ID is the item's.
 func (c *Confirmation) ID() string { return c.id }
 
-// Item is the item it is about, for what follows once the reply is settled.
-func (c *Confirmation) Item() *record.InboxItem { return c.it }
+// Ref names the item it is about, for what follows once the reply is settled.
+func (c *Confirmation) Ref() Ref { return c.ref }
 
 // Fixed reports whether the reply answers one exact message.
 func (c *Confirmation) Fixed() bool { return c.fixed }
@@ -307,7 +312,7 @@ func (c *Confirmation) Authorize(ctx context.Context, s *record.InboxReplyPolicy
 	c.subject = nil
 	live := record.CompileReplyPolicy(now.policy)
 	b.mu.Lock()
-	if b.items[c.id] == it && it.Open() && b.VisibilityWithMembersExcludedLocked(it, now.visibility) {
+	if b.items[c.id] == it && it.Open() && b.visibilityWithMembersExcludedLocked(it, now.visibility) {
 		return c.refuse(record.ErrCannotReply)
 	}
 	if out, moved, err := c.recheck(false); err != nil {
@@ -389,7 +394,7 @@ func (c *Confirmation) recordRefusal(ctx context.Context, s *record.InboxReplyPo
 	b.Touched(it.ID)
 	out := it.Listed()
 	b.mu.Unlock()
-	b.Save(context.WithoutCancel(ctx), []*record.InboxItem{it})
+	b.saveUndo(context.WithoutCancel(ctx), []*record.InboxItem{it}, nil)
 	return out
 }
 
@@ -554,7 +559,7 @@ func (c *Confirmation) StillAllowed(now ReplyRules) error {
 	if err := b.attemptConflictLocked(it, c.a); err != nil {
 		return err
 	}
-	if record.ReplyPolicySendGate(it, c.g, now.policy) != nil || b.VisibilityWithMembersExcludedLocked(it, now.visibility) {
+	if record.ReplyPolicySendGate(it, c.g, now.policy) != nil || b.visibilityWithMembersExcludedLocked(it, now.visibility) {
 		return record.ErrSuggestionStale
 	}
 	if record.VerifyReplyPolicySendAttempt(it, c.a, record.CompileReplyPolicy(now.policy)) != nil {

@@ -125,7 +125,7 @@ func (b *Book) OverdueReplies(ctx context.Context, now time.Time) []*OverdueRepl
 			changed[r.it.ID], items = r, append(items, r.it)
 		}
 	}
-	failed := b.SaveUndo(ctx, items, func(failed map[string]bool) {
+	failed := b.saveUndo(ctx, items, func(failed map[string]bool) {
 		for id, r := range changed {
 			if failed[id] && b.holdsApproval(r.mark, r.it) {
 				r.undo.restore(r.it)
@@ -202,7 +202,7 @@ func (r *OverdueReply) Told(ctx context.Context) {
 	b.Touched(it.ID)
 	mark := approvalMarkOf(it)
 	b.mu.Unlock()
-	b.SaveUndo(ctx, []*record.InboxItem{it}, func(failed map[string]bool) {
+	b.saveUndo(ctx, []*record.InboxItem{it}, func(failed map[string]bool) {
 		if failed[it.ID] && b.holdsApproval(mark, it) {
 			it.ReplyApproval = before
 		}
@@ -246,7 +246,7 @@ func (b *Book) clearAnswered(ctx context.Context) {
 		was[it], items = c, append(items, it)
 	}
 	b.mu.Unlock()
-	b.SaveUndo(ctx, items, func(failed map[string]bool) {
+	b.saveUndo(ctx, items, func(failed map[string]bool) {
 		for it, c := range was {
 			if failed[it.ID] && b.holdsApproval(c.mark, it) {
 				c.undo.restore(it)

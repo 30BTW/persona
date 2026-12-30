@@ -75,19 +75,19 @@ func (s *Service) triageInbox(ctx context.Context) {
 		defer b.triaging.Unlock()
 		sem := make(chan struct{}, triageConcurrency)
 		var wg sync.WaitGroup
-		for _, it := range todo {
+		for _, r := range todo {
 			wg.Add(1)
 			sem <- struct{}{}
-			go func(it *record.InboxItem) {
+			go func(r ledger.Ref) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				if w := s.triage(ctx, it); w != nil {
+				if w := s.triage(ctx, r); w != nil {
 					// Undone, the item is untriaged again: the next pass asks the model again.
-					if failed := s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "its triage"); !failed[it.ID] {
-						s.reconcileItemExternalEntityState(ctx, it)
+					if failed := s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "its triage"); !failed[r.ID()] {
+						s.reconcileItemExternalEntityState(ctx, r)
 					}
 				}
-			}(it)
+			}(r)
 		}
 		wg.Wait()
 		s.fileFoldersSoon(ctx) // where the items go (inbox_folders.go), in its own background pass
@@ -107,16 +107,16 @@ func WaitInbox(s *Service) {
 
 // triage asks the model about an item in the list whose content changed, and gives it what the answer says (assist.Sorter).
 // It returns the change, settled (inbox/ledger/rollback.go); nil when the item was left as it was.
-func (s *Service) triage(ctx context.Context, it *record.InboxItem, onlyLast ...string) *ledger.Write {
+func (s *Service) triage(ctx context.Context, r ledger.Ref, onlyLast ...string) *ledger.Write {
 	started := time.Now()
-	last, v := s.askTriage(ctx, it, 90*time.Second, onlyLast...)
+	last, v := s.askTriage(ctx, r, 90*time.Second, onlyLast...)
 	if ctx.Err() != nil || v.State() == assist.Excluded || (len(onlyLast) > 0 && last != onlyLast[0]) {
 		return nil
 	}
 	s.inbox.SyncRuleVisibility(ctx)
-	w := s.inbox.sorter.Sort(it, last, v, started)
+	w := s.inbox.sorter.Sort(r, last, v, started)
 	if w != nil && v.Err() != nil && v.State() != assist.Paused {
-		s.logf("inbox: triage %s: %v", it.ID, v.Err())
+		s.logf("inbox: triage %s: %v", r.ID(), v.Err())
 	}
 	return w
 }
@@ -124,10 +124,10 @@ func (s *Service) triage(ctx context.Context, it *record.InboxItem, onlyLast ...
 // askTriage asks the model about one item, under the item's own rules when its source sent some (they replace
 // inbox.rules; the default criteria stay underneath). last is the Last it asked about. A new item of a round is not in the
 // Inbox yet, so its visibility is read from the item itself.
-func (s *Service) askTriage(ctx context.Context, it *record.InboxItem, timeout time.Duration, onlyLast ...string) (last string, v assist.Verdict) {
+func (s *Service) askTriage(ctx context.Context, r ledger.Ref, timeout time.Duration, onlyLast ...string) (last string, v assist.Verdict) {
 	b := &s.inbox
-	last = b.CopyOf(it).Last
-	allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
+	last = b.CopyOf(r).Last
+	allowed, err := s.inboxRefModelAllowed(ctx, r)
 	if err != nil {
 		return last, assist.NoVerdict(assist.Failed, i18n.T(s.lang(ctx), "assistant-inbox_triage.failed"), err)
 	}
@@ -135,7 +135,7 @@ func (s *Service) askTriage(ctx context.Context, it *record.InboxItem, timeout t
 		return last, assist.NoVerdict(assist.Excluded, "", nil)
 	}
 	hello := s.hello(ctx)
-	now := b.CopyOf(it)
+	now := b.CopyOf(r)
 	if len(onlyLast) > 0 && now.Last != onlyLast[0] {
 		return now.Last, v
 	}
@@ -529,7 +529,7 @@ func newInboxReply(beforeLock func()) *inboxReply { return inboxsend.NewLease(be
 // text, the documents' status moves, and the item's replies (held for the whole reply).
 type inboxReplyReq struct {
 	id   string
-	live *record.InboxItem
+	live ledger.Ref
 	item record.InboxItem
 	text string
 	// clientID: the app's id for the send (POST …/reply client_id); empty for one derived from the item and the text.
@@ -723,12 +723,17 @@ func (s *Service) replyInboxDoModeDirect(ctx context.Context, id, text, clientID
 
 func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID string, fromCard, file, followDirect bool, expectedVersion int, mentions []InboxMention, changes ...DocChange) (record.InboxItem, error) {
 	b := &s.inbox
-	attempt, _ := ctx.Value(suggestionReplyOnly{}).(*record.InboxSuggestionAttempt)
-	reply, err := b.BeginReply(id, attempt, fromCard, attempt == nil && fromCard && strings.HasPrefix(clientID, "feishu-workbench-"), expectedVersion)
+	confirmation, _ := ctx.Value(suggestionReplyOnly{}).(*ledger.Confirmation)
+	var attempt *record.InboxSuggestionAttempt
+	if confirmation != nil {
+		attempt = confirmation.Attempt()
+	}
+	reply, err := b.BeginReply(id, confirmation, fromCard, confirmation == nil && fromCard && strings.HasPrefix(clientID, "feishu-workbench-"), expectedVersion)
 	if err != nil {
 		return record.InboxItem{}, err
 	}
-	it, c := reply.Item(), reply.Source()
+	c := reply.Source()
+	ref := reply.Ref()
 	var before *ledger.ReplyRules
 	if attempt != nil {
 		if policy, known := ctx.Value(suggestionReplyPolicyBeforeSend{}).(*assistantwire.InboxReplyPolicyConfig); known {
@@ -754,9 +759,9 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 	guard := inboxcontext.ReplyGuardFrom(ctx)
 	if attempt == nil && guard.Delivered(once, clientID, text, changes) {
 		if once.Unsaved() {
-			s.saveReplied(ctx, it, once)
+			s.saveReplied(ctx, ref, once)
 		}
-		return b.SnapshotListedOf(it), nil
+		return b.ListedFor(ref), nil
 	}
 	if reply.Judged() {
 		// The per-item send mutex and an edit veto may both wait. Reauthorize both schemas and visibility against fresh
@@ -807,7 +812,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 			return out, guard.ForAttempt(attempt != nil, refused)
 		}
 	}
-	req := inboxReplyReq{id: id, live: it, item: c, text: text, clientID: clientID, mentions: slices.Clone(mentions), changes: changes, once: once,
+	req := inboxReplyReq{id: id, live: ref, item: c, text: text, clientID: clientID, mentions: slices.Clone(mentions), changes: changes, once: once,
 		sendID: replySendID(id, text, clientID, changes, mentions...)}
 	var already bool
 	if sel := inboxSelectedSenderFromCtx(ctx); sel != nil {
@@ -832,15 +837,15 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 	if suggestionSendOnly(ctx) {
 		// A confirmed suggestion commits under its version/attempt/source fence after this send returns. The
 		// direct reply path must not file, mark cards sent or move a replacement suggestion in the meantime.
-		return b.SnapshotListedOf(it), nil
+		return b.ListedFor(ref), nil
 	}
 	guard.Remember(once, clientID, text, changes)
 	now := time.Now()
 	if already {
 		if once.Unsaved() { // the reply's item was not written: a repeat writes it (#4627)
-			s.saveReplied(ctx, it, once)
+			s.saveReplied(ctx, ref, once)
 		}
-		out := b.SnapshotListedOf(it)
+		out := b.ListedFor(ref)
 		s.markCardsSent(ctx, id, now, text, true)
 		settleInboxSpawnedTodos(ctx, s, id, inboxcontext.TriggerReplied)
 		return out, nil
@@ -856,12 +861,12 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 		once.SetClientID(text)
 	}
 	if !sent.KeptOpen() || sent.Waits() {
-		s.saveReplied(ctx, it, once)
+		s.saveReplied(ctx, ref, once)
 	} else if !file {
-		s.inbox.Save(ctx, []*record.InboxItem{it})
+		s.inbox.Save(ctx, []ledger.Ref{ref})
 	}
 	if sent.Tell() {
-		s.tellSoon(ctx, it)
+		s.tellSoon(ctx, ref)
 	}
 	// The item's cards in the assistant's conversations show it sent, wherever it was sent from.
 	s.markCardsSent(ctx, id, now, text, true)
@@ -872,11 +877,11 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 // saveReplied writes the item after its reply, filed or waiting. The reply went out, so a failed write keeps the item's
 // resulting state in memory (rolling it back would let a repeat send the reply again) and is remembered on the item's
 // replies: a repeat writes it then, instead of the item returning to its pre-reply state after a restart. With once.mu held.
-func (s *Service) saveReplied(ctx context.Context, it *record.InboxItem, once *inboxReply) {
-	failed := s.inbox.Save(ctx, []*record.InboxItem{it})
-	once.SetUnsaved(failed[it.ID])
+func (s *Service) saveReplied(ctx context.Context, r ledger.Ref, once *inboxReply) {
+	failed := s.inbox.Save(ctx, []ledger.Ref{r})
+	once.SetUnsaved(failed[r.ID()])
 	if once.Unsaved() {
-		s.logf("inbox: %s was replied to but its resulting state could not be saved", it.ID)
+		s.logf("inbox: %s was replied to but its resulting state could not be saved", r.ID())
 	}
 }
 

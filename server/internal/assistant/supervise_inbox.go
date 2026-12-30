@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -59,18 +59,18 @@ func (m inboxModule) eventUnhandled(ctx context.Context, key string) bool {
 // (followContinuations), whatever the switch says: the link and the signal belong to the task doing the work now. A
 // message is counted as told only once a signal took it, so one that came while its task could not hear it (closed,
 // unsupervised, waiting for the owner) is not lost to the task that can.
-func (s *Service) superviseInbox(ctx context.Context, items []*record.InboxItem, linked map[*record.InboxItem]bool) {
+func (s *Service) superviseInbox(ctx context.Context, items []ledger.Ref, linked map[ledger.Ref]bool) {
 	if len(items) == 0 {
 		return
 	}
-	visible := make([]*record.InboxItem, 0, len(items))
-	for _, it := range items {
-		allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
+	visible := make([]ledger.Ref, 0, len(items))
+	for _, r := range items {
+		allowed, err := s.inboxRefModelAllowed(ctx, r)
 		if err != nil || !allowed {
 			continue
 		}
-		if todoID := s.inboxLinks().TaskOf(it); todoID != "" && taskapp.InboxLinkAllowsAutomation(ctx, s.store(), todoID, it.ID, "") {
-			visible = append(visible, it)
+		if todoID := s.inboxLinks().TaskOf(r); todoID != "" && taskapp.InboxLinkAllowsAutomation(ctx, s.store(), todoID, r.ID(), "") {
+			visible = append(visible, r)
 		}
 	}
 	items = visible
@@ -82,8 +82,8 @@ func (s *Service) superviseInbox(ctx context.Context, items []*record.InboxItem,
 		return
 	}
 	todos, news := s.inboxLinks().Look(items, linked)
-	for i, it := range items {
-		if todos[i] != "" && !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), todos[i], it.ID, "") {
+	for i, r := range items {
+		if todos[i] != "" && !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), todos[i], r.ID(), "") {
 			todos[i] = ""
 		}
 	}
@@ -249,8 +249,9 @@ func (s *Service) currentTaskOf(id string) (string, bool) {
 	})
 }
 
-func (s *Service) followContinuations(ctx context.Context, items []*record.InboxItem) {
-	s.inboxLinks().FollowContinuations(ctx, items, s.currentTaskOf, s.store(), s.logf)
+func (s *Service) followContinuations(ctx context.Context, items []ledger.Ref) {
+	writes := s.inboxLinks().FollowContinuations(ctx, items, s.currentTaskOf, s.store(), s.logf)
+	s.inbox.SaveWrites(ctx, writes, "its link to the task that carries on its closed one")
 }
 
 // taskOpen: t is neither done nor cancelled.

@@ -120,7 +120,7 @@ func (b *Book) MovePath(ctx context.Context, id string, path *string) (record.In
 		}
 		path = &f // store the normalized path, not the request's spacing or doubled separators
 	}
-	w, err := b.Mutate(id, func(it *record.InboxItem) error {
+	w, err := b.mutate(id, func(it *record.InboxItem) error {
 		it.ApplyUserPath(path)
 		return nil
 	})
@@ -130,7 +130,7 @@ func (b *Book) MovePath(ctx context.Context, id string, path *string) (record.In
 	if failed := b.SaveWrites(ctx, []*Write{w}, "its path"); failed[id] {
 		return record.InboxItem{}, ErrNotPersisted
 	}
-	return b.SnapshotListedOf(w.Item()), nil
+	return b.SnapshotListedOf(w.it), nil
 }
 
 // PathToolData is the path tool's read: the path stats, the visible read items when requested, and whether
@@ -154,7 +154,7 @@ func (d PathToolData) Items() []inboxreconcile.ReadItem { return d.items }
 func (b *Book) PathTool(cfg *assistantwire.InboxVisibilityConfig, wantsItems bool) PathToolData {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	data := PathToolData{enabled: b.pathCfg.enabled, paths: b.PathAggregateLocked(true, cfg, nil, true)}
+	data := PathToolData{enabled: b.pathCfg.enabled, paths: b.pathAggregateLocked(true, cfg, nil, true)}
 	if wantsItems {
 		data.items = b.visibleReadItemsLocked(cfg, false)
 	}
@@ -165,13 +165,13 @@ func (b *Book) PathTool(cfg *assistantwire.InboxVisibilityConfig, wantsItems boo
 func (b *Book) PathState(all bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) (PathConfig, []PathStat) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.pathCfg, b.PathAggregateLocked(all, visCfg, allowed, ext)
+	return b.pathCfg, b.pathAggregateLocked(all, visCfg, allowed, ext)
 }
 
-// PathAggregateLocked lists the paths the items of the list's window are filed in, most used first. When filter is set,
+// pathAggregateLocked lists the paths the items of the list's window are filed in, most used first. When filter is set,
 // only items the visibility configuration allows count, so an excluded path's contribution is not disclosed. The caller
 // holds mu.
-func (b *Book) PathAggregateLocked(all bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, filter bool) []PathStat {
+func (b *Book) pathAggregateLocked(all bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, filter bool) []PathStat {
 	cutoff := b.core.Now().Add(-KeepDone)
 	by := map[string]*PathStat{}
 	for _, it := range b.items {

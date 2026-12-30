@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -237,5 +238,59 @@ func TestInboxChainKeepsTheNewest(t *testing.T) {
 	}
 	if i18n.T(i18n.En, "assistant-inbox_chain.received_from", i18n.Args{"count": 1, "sender": "A"}) != "1 new message · A" {
 		t.Fatal("en plural")
+	}
+}
+
+func chainMergeItem(at time.Time) *record.InboxItem {
+	return &record.InboxItem{ID: "merge", Source: "chat", Kind: KindGroup, Title: "Topic", Sender: "Alice", Count: 1, Last: "1",
+		StartedAt: at, UpdatedAt: at, Connector: &InboxConnector{Thread: "thread", URL: "https://example.com/first"}}
+}
+
+func chainMergeMessages(from, to int) []InboxChainMessage {
+	out := make([]InboxChainMessage, 0, to-from+1)
+	for i := from; i <= to; i++ {
+		out = append(out, InboxChainMessage{Sender: "Alice", Text: fmt.Sprintf("message-%d", i)})
+	}
+	return out
+}
+
+func TestInboxChainMergedReceivedInvalidatesList(t *testing.T) {
+	h := newInboxHub(t)
+	if err := h.Service.inboxReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-time.Hour)
+	it := chainMergeItem(at)
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.bare().NoteReceived(it, source.Seen{}, chainMergeMessages(1, 1))
+	h.Service.inbox.Release()
+
+	listed := func() record.InboxItem {
+		t.Helper()
+		raws, _, _, ok := h.Service.inbox.ListBytes(inboxListing(true), false, nil)
+		if !ok {
+			t.Fatal("list encoding failed")
+		}
+		for _, raw := range raws {
+			var got record.InboxItem
+			if json.Unmarshal(raw, &got) == nil && got.ID == it.ID {
+				return got
+			}
+		}
+		t.Fatal("item missing from list")
+		return record.InboxItem{}
+	}
+	if got := listed(); len(got.Chain) != 1 || got.Chain[0].Count != 1 {
+		t.Fatalf("before merge: %+v", got.Chain)
+	}
+
+	h.Service.inbox.Hold()
+	prev := source.SeenOf(it)
+	it.Count, it.Last, it.UpdatedAt = 2, "2", at.Add(time.Minute)
+	h.Service.inbox.bare().NoteReceived(it, prev, chainMergeMessages(2, 2))
+	h.Service.inbox.Release()
+	if got := listed(); len(got.Chain) != 1 || got.Chain[0].Count != 2 || len(got.Chain[0].Messages) != 2 {
+		t.Fatalf("list kept the entry before the merge: %+v", got.Chain)
 	}
 }

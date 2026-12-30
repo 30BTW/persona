@@ -107,7 +107,7 @@ func TestInboxReplyPolicyRemergeUndoPreUpgradeSurvivorKeepsMemberScopeLegacySche
 	h.Service.inbox.look().Items()[member.ID] = member
 	h.Service.inbox.look().Items()[newer.ID] = newer
 	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{old, newer}, time.Now())
-	if survivor != newer {
+	if survivor != h.Service.inboxRef(newer) {
 		h.Service.inbox.Release()
 		t.Fatalf("remerge survivor = %+v, want newer row", survivor)
 	}
@@ -253,7 +253,7 @@ func TestInboxReplyPolicyRemergeUndoPreUpgradeSurvivorKeepsMemberScope(t *testin
 	h.Service.inbox.look().Items()[member.ID] = member
 	h.Service.inbox.look().Items()[newer.ID] = newer
 	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{old, newer}, time.Now())
-	if survivor != newer {
+	if survivor != h.Service.inboxRef(newer) {
 		h.Service.inbox.Release()
 		t.Fatalf("remerge survivor = %+v, want newer row", survivor)
 	}

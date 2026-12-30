@@ -75,7 +75,7 @@ func TestSavedItemsAreReadWhileTheUserFiles(t *testing.T) {
 		it, failed, bare := handled("item"), handled("failed"), handled("bare")
 		it.Connector, failed.Connector = &assistantwire.InboxConnector{ThreadState: "merged"}, &assistantwire.InboxConnector{}
 		b, _, _ := loaded(t, it, failed, bare)
-		saved := b.SavedItems([]*item{it, failed, bare, {ID: "item", Connector: it.Connector}}, map[string]bool{"failed": true})
+		saved := b.SavedItems(b.refs([]*item{it, failed, bare, {ID: "item", Connector: it.Connector}}), map[string]bool{"failed": true})
 		if len(saved) != 1 || saved[0].ID != "item" || saved[0] == it || saved[0].Connector == it.Connector {
 			t.Fatalf("saved %+v", saved)
 		}
@@ -105,7 +105,7 @@ func TestInboxFilingRollbackPrecedesQueuedHandlingSave(t *testing.T) {
 					it.Agent.QueueNote(record.InboxNote{Name: prompts.NoteNewMessages, Text: "Queued update"})
 					b.mu.Unlock()
 					close(queued)
-					b.Save(context.Background(), []*item{it})
+					b.Save(context.Background(), b.refs([]*item{it}))
 				}()
 				within(t, queued, "the concurrent update did not queue its save")
 				err = errDown
@@ -215,7 +215,7 @@ func TestInboxFilingSuccessKeepsNewerHandling(t *testing.T) {
 					return
 				}
 				// The writer that replaced handling owns its following save, queued after the filing row.
-				b.Save(t.Context(), []*item{it})
+				b.Save(t.Context(), b.refs([]*item{it}))
 				if it.Suggestion == nil || it.Suggestion.Version != 8 || !it.Agent.Wake || it.Handling.State != record.HandlingLooking || len(h.delivered) != 0 {
 					t.Fatalf("an older closure stopped newer handling: %s", b.state(it))
 				}
@@ -239,7 +239,7 @@ func TestInboxUnrelatedSaveExcludesPendingFilings(t *testing.T) {
 			}
 			it.Title = "Unrelated saved title"
 			b.mu.Unlock()
-			b.Save(t.Context(), []*item{it})
+			b.Save(t.Context(), b.refs([]*item{it}))
 			row := st.row(t, "item")
 			if !row.Open() || row.Title != "Unrelated saved title" || row.Suggestion == nil || !row.Agent.Wake || len(row.Chain) != 1 || row.ChainSeq != 1 {
 				t.Fatalf("an unrelated save made a pending filing durable: %s", b.state(row))

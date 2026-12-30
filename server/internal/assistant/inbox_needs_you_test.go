@@ -110,7 +110,7 @@ func TestInboxNeedsYouToldToTheHub(t *testing.T) {
 	if want != 4 {
 		t.Fatalf("the list has %d items under Needs you, want 4", want)
 	}
-	s.inbox.Save(context.Background(), items)
+	s.inbox.Save(context.Background(), s.inbox.inboxRefs(items))
 	if got := waitNeedsYou(t, f, 2); !slices.Equal(got, []int{0, want}) {
 		t.Fatalf("after a change: told %v, want [0 %d]", got, want)
 	}

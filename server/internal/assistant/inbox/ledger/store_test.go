@@ -23,7 +23,7 @@ func TestSaveInboxWritesOnceForMany(t *testing.T) {
 	}
 	b, _, st := loaded(t, items...)
 	st.batch = nil
-	b.Save(t.Context(), items)
+	b.Save(t.Context(), b.refs(items))
 	if !slices.Equal(st.batches, []int{300}) {
 		t.Fatalf("batches = %v, want one of 300", st.batches)
 	}
@@ -44,7 +44,7 @@ func TestSaveInboxFallsBackOneByOne(t *testing.T) {
 		}
 		return nil
 	}
-	if failed := b.Save(t.Context(), items); len(st.batches) != 1 || len(failed) != 1 || !failed["b"] {
+	if failed := b.Save(t.Context(), b.refs(items)); len(st.batches) != 1 || len(failed) != 1 || !failed["b"] {
 		t.Fatalf("batches %v, failed %v", st.batches, failed)
 	}
 	if st.writes["a"] != 1 || st.has("b") || st.writes["c"] != 1 || !slices.Equal(h.changed, []string{"a", "c"}) {
@@ -62,7 +62,7 @@ func TestInboxLoadBrokenMidwayTakesNothing(t *testing.T) {
 	if err := b.Ready(t.Context()); !errors.Is(err, ErrUnread) || b.Loaded() || len(b.items) != 0 {
 		t.Fatalf("a read broken after one row: %v, loaded %v, %d items in memory", err, b.Loaded(), len(b.items))
 	}
-	b.Save(t.Context(), []*item{{ID: "a", Title: "from memory"}})
+	b.Save(t.Context(), b.refs([]*item{{ID: "a", Title: "from memory"}}))
 	if len(st.writes) != 0 || h.announced != 0 {
 		t.Fatalf("saved over an unread store: %v, announced %d", st.writes, h.announced)
 	}
@@ -166,13 +166,13 @@ func TestInboxForgetSerializesWithPersistence(t *testing.T) {
 		}
 		return nil
 	}
-	b.Save(t.Context(), []*item{it})
+	b.Save(t.Context(), b.refs([]*item{it}))
 	within(t, forgot, "the deletion did not finish")
 	if st.has("item") || len(b.items) != 0 || !slices.Equal(h.forgotten, []string{"item"}) {
 		t.Fatalf("the snapshot brought the item back: %v, the flows forgot %v", b.items, h.forgotten)
 	}
 	st.put = nil
-	b.Save(t.Context(), []*item{it}) // the pointer a save queued before the deletion carries
+	b.Save(t.Context(), b.refs([]*item{it})) // the pointer a save queued before the deletion carries
 	if st.has("item") {
 		t.Fatal("a queued save brought a deleted item back")
 	}
@@ -182,7 +182,7 @@ func TestInboxForgetSerializesWithPersistence(t *testing.T) {
 func TestInboxForgetPersistsBeforeMemoryDelete(t *testing.T) {
 	items := []*item{{ID: "a", Source: "example"}, {ID: "b", Source: "example"}, {ID: "c", Source: "other"}}
 	b, _, st := loaded(t, items...)
-	b.Save(t.Context(), items)
+	b.Save(t.Context(), b.refs(items))
 	st.drop = func(context.Context) error { return errDown }
 	if n, err := b.ForgetSource(t.Context(), "example"); !errors.Is(err, errDown) || n != 0 || b.items["a"] != items[0] || !st.has("a") || !st.has("b") {
 		t.Fatalf("forget with the store down: %d %v, %d items", n, err, len(b.items))
@@ -253,7 +253,7 @@ func TestNeedsYouIsToldOnceMoreForWhatChangedMeanwhile(t *testing.T) {
 // While a purge of what is stored is unfinished nobody reads the items, read before or not. The deletion itself goes on.
 func TestAnUnfinishedPurgeKeepsReadersOut(t *testing.T) {
 	b, _, st := loaded(t, &item{ID: "a", Source: "example", UpdatedAt: time.Now()})
-	b.Save(t.Context(), []*item{b.items["a"]})
+	b.Save(t.Context(), b.refs([]*item{b.items["a"]}))
 	purge := func(done bool) {
 		if err := st.PutSetting(t.Context(), assistantwire.PurgeLedgerSetting, assistantwire.PurgeLedger{Intents: map[assistantwire.PurgeID]assistantwire.PurgeIntent{
 			"purge": {Tombstone: assistantwire.PurgeTombstone{Selector: assistantwire.PurgeSelector{Source: "example", IncludeInbox: true}}, InboxDone: done}}}); err != nil {
@@ -292,5 +292,32 @@ func TestReadsCountWhatTheRunningRoundStarted(t *testing.T) {
 	tree, err := b.Tree(ParentInbox, "root")
 	if err != nil || len(tree.Children()) != 1 || tree.Children()[0].ID != "staged" {
 		t.Fatalf("children = %+v, %v", tree.Children(), err)
+	}
+}
+
+// A Ref for an object replaced under its id or removed is skipped by the save: the new object is not written and the
+// old id is not reported as failed.
+func TestSaveRefSkipsReplacementAndRemoval(t *testing.T) {
+	kept := &item{ID: "keep", Source: "chat", Title: "keep"}
+	replaced := &item{ID: "replace", Source: "chat", Title: "old"}
+	removed := &item{ID: "remove", Source: "chat", Title: "gone"}
+	b, _, st := loaded(t, kept, replaced, removed)
+	st.batch = nil
+	rr, rr2, rm := b.ref(replaced), b.ref(removed), b.ref(kept)
+	b.change(func() {
+		new := *replaced
+		new.Title = "new"
+		b.items["replace"] = &new
+		delete(b.items, "remove")
+	})
+	failed := b.Save(t.Context(), []Ref{rr, rr2, rm})
+	if len(failed) != 0 {
+		t.Fatalf("replaced/removed ids reported failed: %v", failed)
+	}
+	if st.writes["replace"] != 0 || st.writes["remove"] != 0 {
+		t.Fatalf("skipped rows were written: %+v", st.writes)
+	}
+	if st.writes["keep"] != 1 {
+		t.Fatalf("the current object must still be saved once, writes=%v", st.writes)
 	}
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -34,8 +33,14 @@ type Delivery struct {
 // NextDelivery prepares what the item's conversation is owed now; nil when nothing goes. ErrNoItem says the inbox has
 // no such item any more; gone runs under the items' lock then, for the caller to drop what it keeps for the item before
 // another one can take its id. chats knows where the user is writing: such a chat may still be waited for.
-func (b *Book) NextDelivery(ctx context.Context, it *record.InboxItem, cfg assistantwire.InboxAgentConfig, policy *assistantwire.InboxReplyPolicyConfig, chats *inboxautoagent.ActiveChatTracker, gone func(), now time.Time) (*Delivery, error) {
+func (b *Book) NextDelivery(ctx context.Context, r Ref, cfg assistantwire.InboxAgentConfig, policy *assistantwire.InboxReplyPolicyConfig, chats *inboxautoagent.ActiveChatTracker, gone func(), now time.Time) (*Delivery, error) {
 	b.mu.Lock()
+	it := b.original(r)
+	if it == nil {
+		defer b.mu.Unlock()
+		gone()
+		return nil, ErrNoItem
+	}
 	if cur := b.items[it.ID]; cur != it {
 		defer b.mu.Unlock()
 		if cur == nil {
@@ -173,7 +178,7 @@ func (d *Delivery) End(ctx context.Context, o DeliveryOutcome, now time.Time) (s
 	b.mu.Unlock()
 	if o.sent || detached {
 		d.cleaned = false
-		b.Save(ctx, []*record.InboxItem{it})
+		b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 	}
 	return startNow
 }
@@ -182,7 +187,7 @@ func (d *Delivery) End(ctx context.Context, o DeliveryOutcome, now time.Time) (s
 func (d *Delivery) Close(ctx context.Context) {
 	if d.cleaned {
 		d.cleaned = false
-		d.b.Save(ctx, []*record.InboxItem{d.it})
+		d.b.saveUndo(ctx, []*record.InboxItem{d.it}, nil)
 	}
 }
 
@@ -194,19 +199,20 @@ func (b *Book) ConversationItem(session string) (c record.InboxItem, found, busy
 	}
 	defer b.mu.Unlock()
 	if it := record.OfAgentSession(b.items, session); it != nil {
-		return inboxread.Clone(*it), true, false
+		return it.SourceCopy(), true, false
 	}
 	return c, false, false
 }
 
 // NewMessagesTask is the to-do the item's conversation is linked to. fresh says that the link is to be looked for: there
 // is no conversation and no link yet, or the link was only assumed from an older message.
-func (b *Book) NewMessagesTask(it *record.InboxItem) (todo string, fresh bool) {
+func (b *Book) NewMessagesTask(r Ref) (todo string, fresh bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	a := it.Agent
-	if a == nil {
+	it := b.original(r)
+	if it == nil || it.Agent == nil {
 		return "", false
 	}
+	a := it.Agent
 	return a.TodoID, a.SessionID == "" && a.TodoID == "" || a.TaskMatchOf != "" && a.TaskMatchOf != it.Last
 }

@@ -97,7 +97,7 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 			doneAt := time.Now()
 			handled.Done(doneAt, "user")
 			h.Service.inbox.Release()
-			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{handled}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, h.Service.inbox.inboxRefs([]*record.InboxItem{handled})); len(failed) != 0 {
 				t.Fatalf("could not save synthetic handled item: %v", failed)
 			}
 			if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Replay: true,

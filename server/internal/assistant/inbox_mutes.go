@@ -41,9 +41,7 @@ func (s *Service) InboxRepoMutes(ctx context.Context, p assistantwire.InboxRepoM
 			return nil, err
 		}
 		if !p.Add {
-			if err := s.inbox.RemoveMutes(ctx, func(m ledger.InboxMute) bool {
-				return m.Source == p.Source && m.Tag == connector.TagRepo && !keep[m.Value]
-			}); err != nil {
+			if err := s.inbox.RemoveRepoMutes(ctx, p.Source, connector.TagRepo, keep); err != nil {
 				return nil, err
 			}
 		}
@@ -91,7 +89,7 @@ func (s *Service) InboxUnmute(ctx context.Context, id string) error {
 	if err := s.inboxReady(ctx); err != nil {
 		return err
 	}
-	return s.inbox.RemoveMutes(ctx, func(m ledger.InboxMute) bool { return m.ID == id })
+	return s.inbox.RemoveVisibleMute(ctx, id, nil, nil, false)
 }
 
 var errNoMuteOption = i18n.ErrEnglish("inbox-errors.cannot_mute")
@@ -126,9 +124,7 @@ func (s *Service) inboxMuteRoutes() {
 	s.handle("DELETE /api/v1/inbox/mutes/{id}", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
 			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
-				return s.inbox.RemoveMutes(ctx, func(m ledger.InboxMute) bool {
-					return m.ID == id && (!ext || s.inbox.RuleVisibleLocked(m.Source, m.Tag, m.Value, visCfg, allowed))
-				})
+				return s.inbox.RemoveVisibleMute(ctx, id, visCfg, allowed, ext)
 			})
 	})
 }

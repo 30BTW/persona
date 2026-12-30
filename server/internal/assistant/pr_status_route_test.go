@@ -1455,7 +1455,7 @@ func TestInboxSignalsOnAPRReachOnlyTheDeliveringTask(t *testing.T) {
 				shape.set(it)
 				it.Last = last
 				s.inbox.Release()
-				s.superviseInbox(t.Context(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
+				s.superviseInbox(t.Context(), s.inbox.inboxRefs([]*record.InboxItem{it}), inboxRefMap(map[*record.InboxItem]bool{it: true}, &s.inbox))
 				s.supervise.mu.Lock()
 				defer s.supervise.mu.Unlock()
 				for k, p := range s.supervise.pending {
@@ -1500,10 +1500,10 @@ func TestInboxSignalsOnAPRReachOnlyTheDeliveringTask(t *testing.T) {
 			shape.set(it)
 			putItems(s, it)
 			fault.Down.Store(true) // the comment waits uncounted, in no queued signal's place, for the next pass
-			s.superviseInbox(t.Context(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
+			s.superviseInbox(t.Context(), s.inbox.inboxRefs([]*record.InboxItem{it}), inboxRefMap(map[*record.InboxItem]bool{it: true}, &s.inbox))
 			unread := pendingKinds(s, ids["former"])
 			fault.Down.Store(false)
-			s.superviseInbox(t.Context(), []*record.InboxItem{it}, nil)
+			s.superviseInbox(t.Context(), s.inbox.inboxRefs([]*record.InboxItem{it}), nil)
 			s.supervise.mu.Lock()
 			g, queued := s.supervise.pending[ids["former"]+"|"+sigInbox]
 			s.supervise.mu.Unlock()
@@ -2487,7 +2487,7 @@ func TestInboxTakesUpdatesWhileCISettingsAreRead(t *testing.T) {
 	s.hub = expiringHub{f, s.prefs.profile.Expire}
 	s.hubMu.Unlock()
 	s.prefs.profile.Expire()
-	s.superviseInbox(t.Context(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
+	s.superviseInbox(t.Context(), s.inbox.inboxRefs([]*record.InboxItem{it}), inboxRefMap(map[*record.InboxItem]bool{it: true}, &s.inbox))
 	if reads.Load() < 2 || updates.Load() != reads.Load() {
 		t.Fatalf("the Inbox took an update during %d of %d settings reads", updates.Load(), reads.Load())
 	}

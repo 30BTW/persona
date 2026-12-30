@@ -70,9 +70,52 @@ func TestQueuedHandoffRefusal(t *testing.T) {
 			b, _, _ := loaded(t, it)
 			seen, generation := record.VersionOf(it), it.ExternalReviewGen
 			b.change(func() { tc.move(b, it) })
-			if err := b.QueuedHandoffRefusal(it, tc.to, &generation, seen); !errors.Is(err, tc.want) {
+			if err := b.QueuedHandoffRefusal(b.ref(it), tc.to, &generation, seen); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
 	}
+}
+
+// Error priority in a queued hand-off survives a same-id replacement: the identity check is last, so the same
+// conversation and review-generation refusals keep their order.
+func TestQueuedHandoffReplacementKeepsErrorOrder(t *testing.T) {
+	own := &assistantwire.SessionRef{MachineID: "m", SessionID: "s"}
+	other := &assistantwire.SessionRef{MachineID: "m", SessionID: "other"}
+
+	t.Run("same conversation outranks replacement", func(t *testing.T) {
+		it := processedItem()
+		it.Agent = &record.InboxAgent{MachineID: "m", SessionID: "s"}
+		b, _, _ := loaded(t, it)
+		replaced := *it
+		replaced.Title = "new"
+		b.change(func() { b.items[it.ID] = &replaced })
+		gen := it.ExternalReviewGen
+		if err := b.QueuedHandoffRefusal(b.ref(it), own, &gen, record.VersionOf(it)); !errors.Is(err, record.ErrCannotReply) {
+			t.Fatalf("got %v, want ErrCannotReply", err)
+		}
+	})
+
+	t.Run("review mismatch outranks replacement", func(t *testing.T) {
+		it := processedItem()
+		b, _, _ := loaded(t, it)
+		replaced := *it
+		replaced.Title = "new"
+		b.change(func() { b.items[it.ID] = &replaced })
+		gen := uint64(99)
+		if err := b.QueuedHandoffRefusal(b.ref(it), other, &gen, record.VersionOf(it)); !errors.Is(err, ErrHandoffStale) {
+			t.Fatalf("got %v, want ErrHandoffStale", err)
+		}
+	})
+
+	t.Run("replacement with no earlier refusal is stale", func(t *testing.T) {
+		it := processedItem()
+		b, _, _ := loaded(t, it)
+		replaced := *it
+		b.change(func() { b.items[it.ID] = &replaced })
+		gen := it.ExternalReviewGen
+		if err := b.QueuedHandoffRefusal(b.ref(it), other, &gen, record.VersionOf(it)); !errors.Is(err, record.ErrSuggestionStale) {
+			t.Fatalf("got %v, want ErrSuggestionStale", err)
+		}
+	})
 }

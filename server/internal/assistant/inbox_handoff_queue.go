@@ -53,12 +53,12 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 	if err := s.inboxReady(ctx); err != nil {
 		return err
 	}
-	it, ok := s.inbox.Live(in.Item)
+	r, ok := s.inbox.HandoffTarget(in.Item)
 	if !ok {
 		return ledger.ErrNoItem
 	}
 	if !in.Main {
-		allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
+		allowed, err := s.inboxRefModelAllowed(ctx, r)
 		if err != nil {
 			return err
 		}
@@ -66,7 +66,7 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 			return record.ErrCannotReply
 		}
 	}
-	return handoffErr(s.inbox.QueuedHandoffRefusal(it, in.Session, in.ReviewGeneration, in.Version))
+	return handoffErr(s.inbox.QueuedHandoffRefusal(r, in.Session, in.ReviewGeneration, in.Version))
 }
 
 func (s *Service) deliverQueuedInboxHandoff(ctx context.Context, in queuedInboxHandoff, id string, device wireids.DeviceID) (interactiveTurnResult, error) {

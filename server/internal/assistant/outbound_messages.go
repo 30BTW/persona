@@ -15,6 +15,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext/history"
@@ -223,7 +224,11 @@ type sentDraftKey struct{} // the model's draft a reply with the default sender 
 // row (#28305): a confirmed suggestion, else the card's or handed draft the request named (sentDraft); nil for any
 // other reply and for an automatic send, audited before it goes out.
 func inboxDraftSent(ctx context.Context) *assistantwire.InboxDraftSent {
-	a, _ := ctx.Value(suggestionReplyOnly{}).(*record.InboxSuggestionAttempt)
+	confirmation, _ := ctx.Value(suggestionReplyOnly{}).(*ledger.Confirmation)
+	var a *record.InboxSuggestionAttempt
+	if confirmation != nil {
+		a = confirmation.Attempt()
+	}
 	if _, automatic := ctx.Value(approvaldurable.OutboundApprovalKey{}).(approvaldurable.OutboundApproval); automatic || a == nil || a.Proposal == nil {
 		d, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft) // an automatic send never comes with one
 		return d.Sent()
@@ -422,10 +427,6 @@ func (s *Service) OutboundSendBlocked(ctx context.Context, machine, session stri
 func isOutboundScopeChanged(err error) bool {
 	var msg *i18n.Message
 	return errors.As(err, &msg) && msg.Key == "assistant-outbound.scope_changed"
-}
-
-func isOutboundPreTransportError(err error) bool {
-	return outboundvoice.IsOutboundPreTransportError(err, errOutboundAlreadyAttempted, errOutboundUpgradeTransport, errOutboundAuditUnrecorded, errOutboundSendRefused, errOutboundSendUnavailable)
 }
 
 type outboundPreparation func(context.Context, assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error)

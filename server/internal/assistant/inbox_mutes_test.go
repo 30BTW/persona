@@ -81,9 +81,15 @@ func TestMuteFromAnItem(t *testing.T) {
 	}
 	h2.inbox.Hold()
 	h2.inbox.look().Items()["d"] = mailItem("d", "shop@example.com", "示例商城")
-	h2.inbox.ApplyMutesLocked(time.Now(), nil) // as each collection does
-	stillOpen := h2.inbox.look().Items()["d"].Open()
 	h2.inbox.Release()
+	mutes := h2.inbox.ListedMutes()
+	if len(mutes) != 1 {
+		t.Fatalf("expected the kept mute rule, got %+v", mutes)
+	}
+	if _, _, err := h2.inbox.AddMute(ctx, mutes[0]); err != nil {
+		t.Fatalf("apply kept mute: %v", err)
+	}
+	stillOpen := h2.inbox.look().Items()["d"].Open()
 	if stillOpen {
 		t.Fatal("a later mail of a muted sender stayed open")
 	}
@@ -212,7 +218,7 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 	}
 
 	*putMutesFail = true
-	if err := h.Service.inbox.RemoveMutes(ctx, func(x ledger.InboxMute) bool { return x.ID == m.ID }); !errors.Is(err, errMuteStoreDown) {
+	if err := h.Service.inbox.RemoveVisibleMute(ctx, m.ID, nil, nil, false); !errors.Is(err, errMuteStoreDown) {
 		t.Fatalf("removeMutes with the store down: %v", err)
 	}
 	h.Service.inbox.Hold()
@@ -226,7 +232,7 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 	}
 
 	*putMutesFail = false
-	if err := h.Service.inbox.RemoveMutes(ctx, func(x ledger.InboxMute) bool { return x.ID == m.ID }); err != nil {
+	if err := h.Service.inbox.RemoveVisibleMute(ctx, m.ID, nil, nil, false); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	h.Service.inbox.Hold()
@@ -277,7 +283,7 @@ func TestMuteChangesThatNeedNoWriteIgnoreStoreFailure(t *testing.T) {
 		t.Fatal("the existing mute did not file a newly covered item")
 	}
 	// Removing a mute that is not there writes nothing, so it reports success too.
-	if err := h.Service.inbox.RemoveMutes(ctx, func(m ledger.InboxMute) bool { return m.ID == "nonexistent" }); err != nil {
+	if err := h.Service.inbox.RemoveVisibleMute(ctx, "nonexistent", nil, nil, false); err != nil {
 		t.Fatalf("removing nothing with the store down: %v", err)
 	}
 	if got := len(h.Service.listedMutes()); got != 1 {

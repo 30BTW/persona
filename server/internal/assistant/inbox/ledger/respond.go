@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -30,7 +31,7 @@ func (b *Book) releaseAgentLocked(it *record.InboxItem, state, reason string, no
 	w := BeginWrite(it)
 	if active {
 		if state == record.HandlingFailed {
-			b.FailHandlingLocked(it, reason, now)
+			b.failHandlingLocked(it, reason, now)
 		} else {
 			it.SetHandling(state, "", now)
 			b.ChainAdd(it, record.InboxChainEntry{Kind: record.ChainConcluded, At: now.UTC(), Text: reason})
@@ -128,7 +129,7 @@ func (b *Book) RulesMoved(id string, judged, now ReplyRules) (moved bool, out re
 	if it == nil {
 		return false, out, nil
 	}
-	if b.VisibilityWithMembersExcludedLocked(it, now.visibility) {
+	if b.visibilityWithMembersExcludedLocked(it, now.visibility) {
 		return false, it.Listed(), record.ErrCannotReply
 	}
 	return record.ReplyPolicyApplies(now.policy, it) && (!record.ReplyPolicyApplies(judged.policy, it) || !reflect.DeepEqual(judged.policy, now.policy)), out, nil
@@ -149,6 +150,7 @@ func (b *Book) AgentRefused(id string, version int, policy *assistantwire.InboxR
 // device, a retry) is stale.
 type Answered struct {
 	it       *record.InboxItem
+	ref      Ref
 	g        *record.InboxSuggestion
 	text     string
 	title    string
@@ -160,11 +162,17 @@ type Answered struct {
 	asked    *string
 }
 
-// Item is the item, for what follows.
-func (a *Answered) Item() *record.InboxItem { return a.it }
+// Ref names the item, for what follows.
+func (a *Answered) Ref() Ref { return a.ref }
 
-// Suggestion is the one that was answered; nil for an instruction without one.
-func (a *Answered) Suggestion() *record.InboxSuggestion { return a.g }
+// Suggestion is a detached copy of the one that was answered; nil for an instruction without one.
+func (a *Answered) Suggestion() *record.InboxSuggestion {
+	if a.g == nil {
+		return nil
+	}
+	g := inboxread.Clone(*a.g)
+	return &g
+}
 
 // Text is what the user answered with, and whether it is not the suggestion's.
 func (a *Answered) Text() (text string, edited bool) { return a.text, a.g != nil && a.text != a.g.Text }
@@ -209,9 +217,9 @@ func (b *Book) Respond(ctx context.Context, id, action string, r Response, on bo
 		if b.SaveWrites(ctx, []*Write{w}, "the dismissed promise")[id] {
 			return nil, record.InboxItem{}, ErrNotPersisted
 		}
-		return &Answered{it: it, g: g}, b.SnapshotListedOf(it), nil
+		return &Answered{it: it, ref: w.ref, g: g}, b.SnapshotListedOf(it), nil
 	}
-	a := &Answered{it: it, g: g, text: r.textFor(g)}
+	a := &Answered{it: it, ref: b.ref(it), g: g, text: r.textFor(g)}
 	w := BeginWrite(it)
 	it.ResetFollowChecks()
 	guarded := false
@@ -238,7 +246,7 @@ func (b *Book) Respond(ctx context.Context, id, action string, r Response, on bo
 	case a.execute:
 		return a, record.InboxItem{}, nil
 	case !guarded:
-		b.Save(ctx, []*record.InboxItem{it})
+		b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 	case b.SaveWrites(ctx, []*Write{w}, "its suggestion response")[id]:
 		return nil, record.InboxItem{}, ErrNotPersisted
 	}
@@ -265,7 +273,7 @@ func (b *Book) answerableLocked(id, action string, r Response) (*record.InboxIte
 		return nil, nil, record.InboxItem{}, record.ErrItemDone
 	case g == nil && (r.version != 0 || action != RespondInstruct), g != nil && g.Version != r.version:
 		return nil, nil, it.Listed(), record.ErrSuggestionStale
-	case action != RespondReject && b.VisibilityWithMembersExcludedLocked(it, r.rules.visibility):
+	case action != RespondReject && b.visibilityWithMembersExcludedLocked(it, r.rules.visibility):
 		return nil, nil, it.Listed(), record.ErrCannotReply
 	case !r.full:
 		return nil, nil, record.InboxItem{}, requestrole.ErrAnswerOnly
@@ -374,10 +382,11 @@ func (b *Book) instructLocked(it *record.InboxItem, r Response, now time.Time) s
 
 // GiveBack puts a confirmed suggestion back that could not be carried out, so the same card can be tried again. A new
 // suggestion or any explicit filing has priority.
-func (b *Book) GiveBack(it *record.InboxItem, g *record.InboxSuggestion) {
+func (b *Book) GiveBack(r Ref, g *record.InboxSuggestion) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.items[it.ID] == it && it.Open() && it.Suggestion == nil && it.SuggestSeq == g.Version {
-		it.Suggestion = g
+	it := b.original(r)
+	if it != nil && b.items[it.ID] == it && it.Open() && it.Suggestion == nil && it.SuggestSeq == g.Version {
+		it.Suggestion = inboxread.Clone(g)
 	}
 }

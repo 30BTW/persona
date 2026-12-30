@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -20,6 +21,7 @@ const HandoffsMax = 5
 type Handoff struct {
 	b          *Book
 	it         *record.InboxItem
+	ref        Ref
 	op         string
 	listed     record.InboxItem
 	to         assistantwire.SessionRef
@@ -43,11 +45,12 @@ func NewHandoffTerms(version string, generation *uint64, reuse bool) HandoffTerm
 	return HandoffTerms{version: version, generation: generation, reuse: reuse}
 }
 
-// BeginHandoff looks at it before the hand-off op.
-func (b *Book) BeginHandoff(it *record.InboxItem, op string, terms HandoffTerms) (*Handoff, error) {
+// BeginHandoff looks at the object r names before the hand-off op.
+func (b *Book) BeginHandoff(r Ref, op string, terms HandoffTerms) (*Handoff, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.items[it.ID] != it {
+	it := b.original(r)
+	if it == nil || b.items[it.ID] != it {
 		return nil, ErrNoItem
 	}
 	if terms.version != "" && terms.version != record.VersionOf(it) ||
@@ -83,7 +86,7 @@ func (b *Book) RecordingHandoff(id, op string, generation *uint64) (*Handoff, er
 
 // handoffLocked captures the authority of a hand-off before anything is sent.
 func (b *Book) handoffLocked(it *record.InboxItem, op string) *Handoff {
-	return &Handoff{b: b, it: it, op: op, title: textfmt.Clip(textfmt.OneLine(it.Title), 80), source: record.SuggestionReplyTarget(it), generation: it.ExternalReviewGen, link: it.TaskLink()}
+	return &Handoff{b: b, it: it, ref: b.ref(it), op: op, title: textfmt.Clip(textfmt.OneLine(it.Title), 80), source: record.SuggestionReplyTarget(it), generation: it.ExternalReviewGen, link: it.TaskLink()}
 }
 
 func (h *Handoff) knownLocked() {
@@ -92,8 +95,8 @@ func (h *Handoff) knownLocked() {
 	}
 }
 
-// Item is the item, for the save and what follows.
-func (h *Handoff) Item() *record.InboxItem { return h.it }
+// Ref names the item for the save and what follows.
+func (h *Handoff) Ref() Ref { return h.ref }
 
 // Known is the conversation this very hand-off went to before, with the item as listed.
 func (h *Handoff) Known() (to assistantwire.SessionRef, listed record.InboxItem, known bool) {
@@ -117,7 +120,7 @@ func (h *Handoff) Sent(to assistantwire.SessionRef, text string, reuse bool, now
 	b, it := h.b, h.it
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.NoteHandoffLocked(it, to, h.op, text, h.generation, now)
+	b.noteHandoffLocked(it, to, h.op, text, h.generation, now)
 	if reuse {
 		if was := inboxreconcile.HandoffByOp(it.Handoffs, h.op); was != nil {
 			g := record.CurrentSuggestion(it)
@@ -127,8 +130,8 @@ func (h *Handoff) Sent(to assistantwire.SessionRef, text string, reuse bool, now
 	return it.Listed()
 }
 
-// NoteHandoffLocked keeps the hand-off on the item, and says so once a conversation. The caller holds mu.
-func (b *Book) NoteHandoffLocked(it *record.InboxItem, to assistantwire.SessionRef, op, text string, generation uint64, now time.Time) {
+// noteHandoffLocked keeps the hand-off on the item, and says so once a conversation. The caller holds mu.
+func (b *Book) noteHandoffLocked(it *record.InboxItem, to assistantwire.SessionRef, op, text string, generation uint64, now time.Time) {
 	b.linkHandoffLocked(it, to, op, record.InboxChainEntry{Kind: record.ChainHandling, Text: text}, generation, now)
 }
 
@@ -169,7 +172,7 @@ func (h *Handoff) Confirmed(to assistantwire.SessionRef, text string, edited boo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ChainAdd(it, record.ConfirmedEntry(b.UserLang(), text, edited, now))
-	b.NoteHandoffLocked(it, to, h.op, chain, h.generation, now)
+	b.noteHandoffLocked(it, to, h.op, chain, h.generation, now)
 	h.linkTaskLocked(task, now)
 	return it.Listed()
 }
@@ -182,7 +185,7 @@ func (h *Handoff) NotTaken(g *record.InboxSuggestion) record.InboxItem {
 	defer b.mu.Unlock()
 	if b.items[it.ID] == it && it.Open() && it.Suggestion == nil && it.SuggestSeq == g.Version &&
 		it.ReplyInstruction == nil && (it.Handling == nil || it.Handling.State != record.HandlingLooking) {
-		it.Suggestion = g
+		it.Suggestion = inboxread.Clone(g)
 		b.normalizeHandoff(it)
 		b.Relist(it.ID)
 	}
@@ -197,7 +200,7 @@ func (h *Handoff) Failed(text string, edited, confirmed bool, now time.Time) rec
 	if confirmed {
 		b.ChainAdd(it, record.ConfirmedEntry(b.UserLang(), text, edited, now))
 	}
-	b.FailHandlingLocked(it, i18n.T(b.UserLang(), "assistant-inbox_chain.failed_handoff"), now)
+	b.failHandlingLocked(it, i18n.T(b.UserLang(), "assistant-inbox_chain.failed_handoff"), now)
 	return it.Listed()
 }
 
@@ -225,8 +228,8 @@ func (h *Handoff) Recorded(to assistantwire.SessionRef, toAgent bool, text strin
 // ErrHandoffStale: the item went to an outside review while it was handed over.
 var ErrHandoffStale = errors.New("the item is under review")
 
-// FailHandlingLocked puts the item back to the user without a suggestion, for reason. The caller holds mu.
-func (b *Book) FailHandlingLocked(it *record.InboxItem, reason string, now time.Time) {
+// failHandlingLocked puts the item back to the user without a suggestion, for reason. The caller holds mu.
+func (b *Book) failHandlingLocked(it *record.InboxItem, reason string, now time.Time) {
 	it.Suggestion = nil
 	if it.Agent != nil {
 		it.Agent.Wake, it.Agent.TurnRetries = false, 0
@@ -249,7 +252,7 @@ func (b *Book) ReviewGeneration(id string) (uint64, bool) {
 
 // HandoffStart is what a hand-off begins with: the item, and what a promise of the user's in it needs checked first.
 type HandoffStart struct {
-	it      *record.InboxItem
+	ref     Ref
 	promise *record.OwnerPromise
 	message string
 }
@@ -265,9 +268,10 @@ func (b *Book) HandoffStart(id string) (HandoffStart, error) {
 	if it.Promised() && !it.Open() {
 		return HandoffStart{}, record.ErrSuggestionStale
 	}
-	s := HandoffStart{it: it, message: it.Last}
+	s := HandoffStart{ref: b.ref(it), message: it.Last}
 	if it.Promised() {
-		s.promise = it.Connector.OwnerPromise
+		promise := inboxread.Clone(*it.Connector.OwnerPromise)
+		s.promise = &promise
 	}
 	return s, nil
 }
@@ -275,16 +279,30 @@ func (b *Book) HandoffStart(id string) (HandoffStart, error) {
 // Promise is the promise of the user's it holds; nil for none.
 func (s HandoffStart) Promise() *record.OwnerPromise { return s.promise }
 
-func (s HandoffStart) Item() *record.InboxItem { return s.it }
+// Ref names the item the start was taken for.
+func (s HandoffStart) Ref() Ref { return s.ref }
 
 // Message is what the item's newest message was called.
 func (s HandoffStart) Message() string { return s.message }
 
-// QueuedHandoffRefusal is why a queued hand-off of it to the conversation to may not go out now; nil when it may.
-// generation and version are what the client saw.
-func (b *Book) QueuedHandoffRefusal(it *record.InboxItem, to *assistantwire.SessionRef, generation *uint64, version string) error {
+// HandoffTarget names the item the inbox has under id now; false when it has none. It makes no open, promise, merge or
+// review judgement.
+func (b *Book) HandoffTarget(id string) (Ref, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	it := b.items[id]
+	return b.ref(it), it != nil
+}
+
+// QueuedHandoffRefusal is why a queued hand-off of the object r names to the conversation to may not go out now; nil
+// when it may. generation and version are what the client saw.
+func (b *Book) QueuedHandoffRefusal(r Ref, to *assistantwire.SessionRef, generation *uint64, version string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.original(r)
+	if it == nil {
+		return ErrNoItem
+	}
 	switch {
 	case to != nil && it.Agent != nil && to.SessionID == it.Agent.SessionID && to.MachineID != "" && it.Agent.MachineID != "" &&
 		b.sameMachine(to.MachineID, it.Agent.MachineID): // unlike a read, no machine names no conversation here
@@ -310,10 +328,14 @@ func (b *Book) AgentStarted(id, machine, session, title string, now time.Time) b
 	return true
 }
 
-// AddToHistory puts e, when there is one, on the item's history and returns the item as listed.
-func (b *Book) AddToHistory(it *record.InboxItem, e *record.InboxChainEntry) record.InboxItem {
+// AddToHistory puts e, when there is one, on the object r names and returns its listed copy.
+func (b *Book) AddToHistory(r Ref, e *record.InboxChainEntry) record.InboxItem {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	it := b.original(r)
+	if it == nil {
+		return record.InboxItem{}
+	}
 	if e != nil {
 		b.ChainAdd(it, *e)
 	}

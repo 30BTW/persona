@@ -56,7 +56,7 @@ func (l *Linker) Following(todo string) (ids []string, open bool) {
 }
 
 // Open are the open items, and which task each follows or, of items, is linked to: pairs of task and item.
-func (l *Linker) Open(items []*record.InboxItem) (ids []string, pairs [][2]string) {
+func (l *Linker) Open(items []ledger.Ref) (ids []string, pairs [][2]string) {
 	l.book.Step(func(b *ledger.Step) {
 		b.Kept(func(it *record.InboxItem) {
 			if it.Open() {
@@ -66,8 +66,8 @@ func (l *Linker) Open(items []*record.InboxItem) (ids []string, pairs [][2]strin
 				}
 			}
 		})
-		for _, it := range items {
-			if it != nil && it.Open() && taskOf(it) != "" {
+		for _, r := range items {
+			if it := b.Of(r); it != nil && it.Open() && taskOf(it) != "" {
 				pairs = append(pairs, [2]string{taskOf(it), it.ID})
 			}
 		}
@@ -109,7 +109,7 @@ func (d deed) none() bool { return !d.archive && !d.wake && !d.due && !d.ask && 
 
 // Happened has the items ids take the event: done with the task, their conversation told, back to the user, or a line in
 // their history. ready are the items whose conversation may be told at once, when their writes are saved.
-func (l *Linker) Happened(e Event, r Rules, ids []string) (writes []*ledger.Write, ready []*record.InboxItem) {
+func (l *Linker) Happened(e Event, r Rules, ids []string) (writes []*ledger.Write, ready []ledger.Ref) {
 	policy, now := record.CompileReplyPolicy(r.policy), time.Now().UTC()
 	l.book.Step(func(b *ledger.Step) {
 		var waking []*ledger.Write
@@ -140,8 +140,8 @@ func (l *Linker) Happened(e Event, r Rules, ids []string) (writes []*ledger.Writ
 		for _, w := range waking {
 			b.Settle(w)
 			writes = append(writes, w)
-			if it := w.Item(); it.Agent != nil && it.Agent.Wake {
-				ready = append(ready, it)
+			if it := b.Of(w.Ref()); it != nil && it.Agent != nil && it.Agent.Wake {
+				ready = append(ready, b.Ref(it))
 			}
 		}
 	})

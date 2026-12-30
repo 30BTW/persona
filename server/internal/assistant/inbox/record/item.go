@@ -320,9 +320,17 @@ func (it *InboxItem) Shown() InboxItem {
 }
 
 // SourceCopy is a read-only deep copy of it for a reply or sender check to read while collection mutates the live item.
-// Under b.mu.
+// Under b.mu. The process-local fields the reflection copy cannot rewrite are detached too: captured moves, the
+// attempts' frozen transport mentions and the live timing stages.
 func (it *InboxItem) SourceCopy() InboxItem {
-	return inboxread.Clone(*it)
+	c := inboxread.Clone(*it)
+	c.externalMoves = inboxread.Clone(it.externalMoves)
+	for i, a := range c.SuggestionAttempts {
+		if a != nil {
+			c.SuggestionAttempts[i] = a.Detached()
+		}
+	}
+	return c
 }
 
 // ExtensionSlotCopy keeps the full inbox.item record except for the draft

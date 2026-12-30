@@ -48,7 +48,7 @@ func TestInboxSuggestionRejectsSupersededProcessingTurn(t *testing.T) {
 		h.Service.inbox.Hold()
 		it.Tell(record.InboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
 		h.Service.inbox.Release()
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		h.Service.inbox.Hold()
 		turn := it.Agent.ProcessingTurn
 		h.Service.inbox.Release()
@@ -600,7 +600,7 @@ func TestInboxConversationResumes(t *testing.T) {
 	h.f.mu.Lock()
 	h.f.failSend = fmt.Errorf("no such session")
 	h.f.mu.Unlock()
-	h.Service.deliverNotes(context.Background(), it)
+	h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 	if it.Agent.SessionID != "" || !it.Agent.FoundGone("s-found") || it.Agent.State != record.AgentQueued {
 		t.Fatalf("gone: %+v", it.Agent)
 	}
@@ -730,7 +730,7 @@ func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
 		h.Service.inbox.look().Items()[it.ID] = it
 		it.Tell(record.InboxNote{Name: prompts.NoteInstructed, Text: "再看看分支"}, false, time.Now())
 		h.Service.inbox.Release()
-		h.Service.deliverNotes(ctx, it)
+		h.Service.deliverNotes(ctx, h.Service.inbox.inboxRef(it))
 		items = append(items, it)
 	}
 	if got := tellingLocks(h); got != n {
@@ -742,7 +742,7 @@ func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
 		it.Source, it.DoneAt = "kept", &old
 	}
 	h.Service.inbox.Release()
-	h.Service.inbox.Save(ctx, items[:n/2])
+	h.Service.inbox.Save(ctx, h.Service.inbox.inboxRefs(items[:n/2]))
 	h.collectInbox(ctx, roundPoll)
 	h.Service.inbox.Hold()
 	for _, it := range items[:n/2] {
@@ -768,7 +768,7 @@ func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
 	h.Service.inbox.Hold()
 	items[0].Tell(record.InboxNote{Name: prompts.NoteInstructed, Text: "迟到的一条"}, false, time.Now())
 	h.Service.inbox.Release()
-	h.Service.deliverNotes(ctx, items[0])
+	h.Service.deliverNotes(ctx, h.Service.inbox.inboxRef(items[0]))
 	if got, now := tellingLocks(h), sentCount(); got != 0 || now != sent {
 		t.Fatalf("a late delivery to a forgotten item: %d locks, %d sent (was %d)", got, now, sent)
 	}

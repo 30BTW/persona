@@ -161,7 +161,7 @@ func TestOutboundInboxAutomaticSendAndRevocation(t *testing.T) {
 	// The send tells the conversation in the background (tellSoon), and that prompt opens its next processing turn.
 	// The later suggestion below belongs to that turn: finish the delivery first; the item's delivery lock waits for
 	// one already under way.
-	h.Service.deliverNotes(ctx, it)
+	h.Service.deliverNotes(ctx, h.Service.inbox.inboxRef(it))
 	if w := serve(h.Service, "DELETE", "/api/v1/assistant/standing-authorizations/sa_messages", ""); w.Code != 200 {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}

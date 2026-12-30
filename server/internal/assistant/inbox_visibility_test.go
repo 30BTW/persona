@@ -291,9 +291,9 @@ func TestInboxVisibilityAgentUsesFreshConfig(t *testing.T) {
 			g := &record.InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the synthetic private request", At: time.Now(), MachineID: "server"}
 			var err error
 			if handed {
-				_, err = h.Service.confirmHandedAgent(context.Background(), it, g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
+				_, err = h.Service.confirmHandedAgent(context.Background(), h.Service.inbox.inboxRef(it), g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
 			} else {
-				_, err = h.Service.confirmAgent(context.Background(), it, g, g.Text, false, nil, nil)
+				_, err = startConfirmedInboxAgent(context.Background(), h.Service, h.Service.inbox.inboxRef(it), g, g.Text, false, false, nil, nil)
 			}
 			h.f.mu.Lock()
 			starts := len(h.f.starts)
@@ -359,7 +359,7 @@ func TestInboxVisibilityTriageAndReplyVetoBeforeModel(t *testing.T) {
 			it := putLarkVisibilityItem(h, "lark:synthetic-private:triage", "synthetic-private", time.Now())
 			it.Context, it.TriagedAt = "SECRET-PRIVATE-TRIAGE", ""
 			if stored {
-				if w := h.Service.triage(t.Context(), it); w != nil {
+				if w := h.Service.triage(t.Context(), h.Service.inbox.inboxRef(it)); w != nil {
 					t.Fatal("excluded stored item produced a triage write")
 				}
 			} else {
@@ -368,7 +368,7 @@ func TestInboxVisibilityTriageAndReplyVetoBeforeModel(t *testing.T) {
 				batch.Stage(it, "lark")
 				h.Service.inbox.ReadSource("lark", "Synthetic Lark")
 				h.Service.inbox.EndRound()
-				h.Service.admit(t.Context(), batch, []*record.InboxItem{it})
+				h.Service.admit(t.Context(), batch, h.Service.inbox.inboxRefs([]*record.InboxItem{it}))
 			}
 			if !it.VisibilityExcluded || it.Tier != record.TierAction || len(calls()) != 0 {
 				t.Fatalf("excluded triage: excluded=%v tier=%q calls=%d", it.VisibilityExcluded, it.Tier, len(calls()))
@@ -409,7 +409,7 @@ func TestInboxVisibilityTriageAndReplyVetoBeforeModel(t *testing.T) {
 		it.Tell(record.InboxNote{Name: prompts.NoteNewMessages, Context: "SECRET-PRIVATE-PENDING"}, true, time.Now())
 		h.Service.inbox.Release()
 		setPrivateStale(h)
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		h.f.mu.Lock()
 		sent := len(h.f.agentSent)
 		h.f.mu.Unlock()
@@ -590,12 +590,13 @@ func TestInboxVisibilityMergeUndoRetainsContributorVisibility(t *testing.T) {
 	member.Context = "SECRET-UNDO-PRIVATE-CONTEXT"
 	h.Service.inbox.Hold()
 	merged, _ := h.Service.inbox.Merge([]*record.InboxItem{member, survivor}, now)
-	h.Service.inbox.Unmerge(merged, now.Add(time.Second))
-	excluded := h.Service.inbox.VisibilityWithMembersExcludedLocked(merged, visibilityTestConfig())
-	ordinaryAllowed := !h.Service.inbox.VisibilityWithMembersExcludedLocked(merged, &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"another-synthetic-chat"}})
+	mergedIt := h.Service.inbox.liveItem(merged)
+	h.Service.inbox.Unmerge(mergedIt, now.Add(time.Second))
+	excluded := h.Service.inbox.VisibilityWithMembersExcludedLocked(mergedIt, visibilityTestConfig())
+	ordinaryAllowed := !h.Service.inbox.VisibilityWithMembersExcludedLocked(mergedIt, &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"another-synthetic-chat"}})
 	h.Service.inbox.Release()
-	if !strings.Contains(merged.Context, member.Context) || !excluded || !ordinaryAllowed {
-		t.Fatalf("undo visibility: hasMember=%v excluded=%v ordinaryAllowed=%v", strings.Contains(merged.Context, member.Context), excluded, ordinaryAllowed)
+	if !strings.Contains(mergedIt.Context, member.Context) || !excluded || !ordinaryAllowed {
+		t.Fatalf("undo visibility: hasMember=%v excluded=%v ordinaryAllowed=%v", strings.Contains(mergedIt.Context, member.Context), excluded, ordinaryAllowed)
 	}
 }
 

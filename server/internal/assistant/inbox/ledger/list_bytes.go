@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -148,7 +147,7 @@ func (b *Book) ListedRows(from func(*record.InboxItem) bool) (out []ListedRow) {
 			}
 		}
 		if shown.MergedInto == "" && shows(shown, cutoff, cut, true) && from(it) {
-			out = append(out, ListedRow{shown: inboxread.Clone(*shown), row: inboxread.Clone(*it)})
+			out = append(out, ListedRow{shown: shown.SourceCopy(), row: it.SourceCopy()})
 		}
 	}
 	return out

@@ -209,7 +209,7 @@ func (b *Book) BulkApply(ctx context.Context, p BulkParams) BulkResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, w := range writes {
-		it := w.Item()
+		it := w.it
 		if failed[it.ID] {
 			out.failed = append(out.failed, it.ID)
 		} else {

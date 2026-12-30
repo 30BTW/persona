@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -80,6 +81,17 @@ type InboxSuggestionAttempt struct {
 	frozenWireMentions    []connectorwire.OutboundMention
 	frozenRendererVersion string
 	hasFrozenTransport    bool
+}
+
+// Detached is a full copy of the attempt that keeps its process-local send state (the active flag, frozen text and
+// transport information) but shares no slice with the original.
+func (a *InboxSuggestionAttempt) Detached() *InboxSuggestionAttempt {
+	if a == nil {
+		return nil
+	}
+	c := inboxread.Clone(*a)
+	c.frozenWireMentions = inboxread.Clone(a.frozenWireMentions)
+	return &c
 }
 
 func ListedSuggestionAttempts(attempts []*InboxSuggestionAttempt) []*InboxSuggestionAttempt {

@@ -8,7 +8,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/assist"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -31,7 +30,7 @@ var (
 
 // admitInbox triages a round's new plugin items in the background, one admission at a time: a round that comes
 // while one runs drops its own (they come back next round) and leaves the held-back counts as they are.
-func (s *Service) admitInbox(ctx context.Context, batch *ledger.Round, todo []*record.InboxItem) {
+func (s *Service) admitInbox(ctx context.Context, batch *ledger.Round, todo []ledger.Ref) {
 	b := &s.inbox
 	if !b.admitting.TryLock() {
 		return
@@ -52,15 +51,15 @@ func (s *Service) admitInbox(ctx context.Context, batch *ledger.Round, todo []*r
 }
 
 // admit asks the model about a round's new items and lets in the ones that got a tier (assist.Sorter.Admit).
-func (s *Service) admit(ctx context.Context, batch *ledger.Round, todo []*record.InboxItem) {
+func (s *Service) admit(ctx context.Context, batch *ledger.Round, todo []ledger.Ref) {
 	b := &s.inbox
 	verdicts := make([]assist.Verdict, len(todo))
 	window, stop := context.WithTimeout(context.Background(), admitWindow)
 	defer stop()
 	sem := make(chan struct{}, triageConcurrency)
 	var wg sync.WaitGroup
-	for i, it := range todo {
-		if state, why, held := b.pace.AdmitHeld(it.ID, triagepace.Now()); held && inboxTriageEnabledOf(s.settings(ctx)) { // its failed asks' backoff (triagepace); none with triage off
+	for i, r := range todo {
+		if state, why, held := b.pace.AdmitHeld(r.ID(), triagepace.Now()); held && inboxTriageEnabledOf(s.settings(ctx)) { // its failed asks' backoff (triagepace); none with triage off
 			verdicts[i] = assist.NoVerdict(state, why, nil)
 			continue
 		}
@@ -78,7 +77,7 @@ func (s *Service) admit(ctx context.Context, batch *ledger.Round, todo []*record
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			_, verdicts[i] = s.askTriage(ctx, it, admitTimeout)
+			_, verdicts[i] = s.askTriage(ctx, r, admitTimeout)
 		}()
 	}
 	wg.Wait()
@@ -92,7 +91,7 @@ func (s *Service) admit(ctx context.Context, batch *ledger.Round, todo []*record
 	in := a.Writes()
 	failed := s.inbox.SaveWrites(ctx, in, "its admission")
 	// Triage may have used a model, but this evidence projection itself starts no model, Agent turn or supervision signal.
-	s.observeCriterionInboxEvents(ctx, s.inbox.SavedItems(ledger.ItemsOf(in), failed))
+	s.observeCriterionInboxEvents(ctx, s.inbox.SavedItems(ledger.RefsOf(in), failed))
 	if a.HeldChanged() && len(in) == 0 {
 		s.inboxChanged(ctx, nil) // nothing came in, but the triage status moved (saveInbox tells otherwise)
 	}

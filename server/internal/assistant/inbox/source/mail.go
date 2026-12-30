@@ -30,7 +30,7 @@ const MailNoticeFailures = 3
 
 // OffPageAsk is one item's mail asked about: the item as it was when asked.
 type OffPageAsk struct {
-	it      *record.InboxItem
+	ref     ledger.Ref
 	last    string
 	mailbox string
 	uids    []uint32
@@ -418,14 +418,14 @@ func (b *Pass) mailOffPage(a assistantwire.InboxMailAccount, now time.Time) ([]*
 			changed = append(changed, it)
 			continue
 		}
-		asks = append(asks, OffPageAsk{it: it, last: it.Last, mailbox: it.Mail.Mailbox, uids: slices.Clone(it.Mail.UIDs)})
+		asks = append(asks, OffPageAsk{ref: b.Ref(it), last: it.Last, mailbox: it.Mail.Mailbox, uids: slices.Clone(it.Mail.UIDs)})
 	}
 	sort.SliceStable(asks, func(i, j int) bool {
-		ai, aj := b.d.asked[asks[i].it.ID], b.d.asked[asks[j].it.ID]
+		ai, aj := b.d.asked[asks[i].ref.ID()], b.d.asked[asks[j].ref.ID()]
 		if !ai.Equal(aj) {
 			return ai.Before(aj)
 		}
-		return asks[i].it.ID < asks[j].it.ID
+		return asks[i].ref.ID() < asks[j].ref.ID()
 	})
 	room := assistantwire.InboxMailFlagsMost
 	kept := asks[:0]
@@ -435,7 +435,7 @@ func (b *Pass) mailOffPage(a assistantwire.InboxMailAccount, now time.Time) ([]*
 		}
 		room -= len(ask.uids)
 		kept = append(kept, ask)
-		b.d.asked[ask.it.ID] = now
+		b.d.asked[ask.ref.ID()] = now
 	}
 	return changed, kept
 }
@@ -454,15 +454,19 @@ func (d *Desk) recordMailReads(r assistantwire.InboxRound) bool {
 }
 
 // Mail takes an account's latest pages.
-func (d *Desk) Mail(a assistantwire.InboxMailAccount, msgs []assistantwire.InboxMailSummary, now time.Time) (changed []*record.InboxItem) {
-	d.collect(func(b *Pass) { changed = b.ApplyMail(a, msgs, now) })
+func (d *Desk) Mail(a assistantwire.InboxMailAccount, msgs []assistantwire.InboxMailSummary, now time.Time) (changed []ledger.Ref) {
+	d.collect(func(b *Pass) { changed = refsOf(b, b.ApplyMail(a, msgs, now)) })
 	return changed
 }
 
 // OffPage is account a's open, unread mail that is on no page: what is past the window is read elsewhere at once, the
 // rest is to be asked about.
-func (d *Desk) OffPage(a assistantwire.InboxMailAccount, now time.Time) (changed []*record.InboxItem, asks []OffPageAsk) {
-	d.collect(func(b *Pass) { changed, asks = b.mailOffPage(a, now) })
+func (d *Desk) OffPage(a assistantwire.InboxMailAccount, now time.Time) (changed []ledger.Ref, asks []OffPageAsk) {
+	d.collect(func(b *Pass) {
+		var items []*record.InboxItem
+		items, asks = b.mailOffPage(a, now)
+		changed = refsOf(b, items)
+	})
 	return changed, asks
 }
 
@@ -472,35 +476,37 @@ func (k OffPageAsk) UIDs() []uint32  { return k.uids }
 
 // OffPageRead settles the asked items whose mail is all read or gone. state is by mailbox and mail whether it was read; a
 // mailbox that could not be asked is missing, and a mail that is gone is missing in its mailbox.
-func (d *Desk) OffPageRead(asks []OffPageAsk, state map[string]map[uint32]bool, now time.Time) (changed []*record.InboxItem) {
+func (d *Desk) OffPageRead(asks []OffPageAsk, state map[string]map[uint32]bool, now time.Time) (changed []ledger.Ref) {
 	d.collect(func(b *Pass) {
+		var items []*record.InboxItem
 		for _, ask := range asks {
 			m, ok := state[ask.mailbox]
-			it := ask.it
+			it := b.Of(ask.ref)
 			// Asked about as it was: one that changed meanwhile (done by hand, new mail) is the next round's.
-			if !ok || b.Item(it.ID) != it || !it.Open() || it.Read || it.Last != ask.last || !slices.Equal(it.Mail.UIDs, ask.uids) {
+			if it == nil || !ok || b.Item(ask.ref.ID()) != it || !it.Open() || it.Read || it.Last != ask.last || !slices.Equal(it.Mail.UIDs, ask.uids) {
 				continue
 			}
 			if slices.ContainsFunc(ask.uids, func(uid uint32) bool { seen, there := m[uid]; return there && !seen }) {
 				continue // still unread in the mailbox: it stays until it is read, gone or past the window
 			}
 			b.mailReadElsewhere(it, now)
-			changed = append(changed, it)
+			items = append(items, it)
 		}
+		changed = refsOf(b, items)
 	})
 	return changed
 }
 
 // BodyAsk is a mail item whose newest message's text is still to be read.
 type BodyAsk struct {
-	it            *record.InboxItem
+	ref           ledger.Ref
 	uid           uint32
 	mailbox, last string
 }
 
-func (k BodyAsk) Item() *record.InboxItem { return k.it }
-func (k BodyAsk) UID() uint32             { return k.uid }
-func (k BodyAsk) Mailbox() string         { return k.mailbox }
+func (k BodyAsk) Ref() ledger.Ref { return k.ref }
+func (k BodyAsk) UID() uint32     { return k.uid }
+func (k BodyAsk) Mailbox() string { return k.mailbox }
 
 // Bodies are the open unread mail items of an account in the folders the round read whose newest text is not read yet,
 // those the round started too.
@@ -512,7 +518,7 @@ func (d *Desk) Bodies(a assistantwire.InboxMailAccount) (asks []BodyAsk) {
 	d.aside(func(b *Pass) {
 		b.Each(func(it *record.InboxItem) {
 			if it.Mail != nil && it.Mail.AccountID == a.ID && read[it.Mail.FolderKey()] && it.Open() && !it.Read && it.BodyOf != it.Last {
-				if ask, ok := BodyOf(it); ok {
+				if ask, ok := BodyOf(b.Ref(it), *it); ok {
 					asks = append(asks, ask)
 				}
 			}
@@ -522,11 +528,11 @@ func (d *Desk) Bodies(a assistantwire.InboxMailAccount) (asks []BodyAsk) {
 }
 
 // BodyOf asks for the newest message of a mail item; false for an item without mail.
-func BodyOf(it *record.InboxItem) (BodyAsk, bool) {
+func BodyOf(r ledger.Ref, it record.InboxItem) (BodyAsk, bool) {
 	if it.Mail == nil || len(it.Mail.UIDs) == 0 {
 		return BodyAsk{}, false
 	}
-	return BodyAsk{it: it, uid: it.Mail.UIDs[len(it.Mail.UIDs)-1], mailbox: it.Mail.Mailbox, last: it.Last}, true
+	return BodyAsk{ref: r, uid: it.Mail.UIDs[len(it.Mail.UIDs)-1], mailbox: it.Mail.Mailbox, last: it.Last}, true
 }
 
 // BodyRead replaces the list's snippet with the newest message's text (HTML-only newsletters have nothing but CSS in their
@@ -536,7 +542,10 @@ func (d *Desk) BodyRead(ask BodyAsk, a assistantwire.InboxMailAccount, m assista
 	body := textfmt.Clip(text, 3000)
 	truncated := body != text
 	d.collect(func(b *Pass) {
-		it := ask.it
+		it := b.Of(ask.ref)
+		if it == nil {
+			return
+		}
 		b.RoundWrite(it)
 		it.BodyOf = ask.last
 		if text == "" {

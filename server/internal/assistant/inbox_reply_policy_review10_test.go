@@ -361,7 +361,7 @@ func TestInboxReplyPolicyDeliverNotesRechecksPolicyAfterHelloLegacySchema(t *tes
 	before := len(h.f.sentToAgents())
 	done := make(chan struct{})
 	go func() {
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		close(done)
 	}()
 	select {
@@ -751,7 +751,7 @@ func TestInboxReplyPolicyDeliverNotesRechecksPolicyAfterHello(t *testing.T) {
 	before := len(h.f.sentToAgents())
 	done := make(chan struct{})
 	go func() {
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		close(done)
 	}()
 	select {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
@@ -260,8 +260,8 @@ func (s *Service) tellNeedsUserCI(ctx context.Context, t Todo, p stages.TodoPRSt
 
 // ciToldElsewhere: the PR status, not the Inbox, tells t's Agent or supervisor of a CI item, or has yet to look at the
 // pull request since a notification of it came.
-func (s *Service) ciToldElsewhere(ctx context.Context, t Todo, it *record.InboxItem) bool {
-	ci, asks := s.inboxLinks().CIOf(it), needsUserWakeEligible(t)
+func (s *Service) ciToldElsewhere(ctx context.Context, t Todo, r ledger.Ref) bool {
+	ci, asks := s.inboxLinks().CIOf(r), needsUserWakeEligible(t)
 	if p := todobook.PrFacts(t, ci.URL()); p != nil && inboxlink.FilesCI(p.URL) {
 		return ci.ToldElsewhere(p.Own, p.CheckedAt, time.Now(), asks || t.CIGoesToAgent(p.URL, s.inboxTodoForwardOn(ctx), false, s.prEventsRouteToAgentOn(ctx)))
 	}

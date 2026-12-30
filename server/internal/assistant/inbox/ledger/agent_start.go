@@ -46,23 +46,23 @@ func (b *Book) AutoStartsPlanned() (planned []AutoStart, quietEnds []time.Time, 
 
 // BeginAutoStart takes the suggestion for its Agent, as if the user had confirmed it. One the settings, a policy or what
 // may be read does not allow now is paused instead. Once it says ok the caller starts the Agent and calls EndAutoStart.
-func (b *Book) BeginAutoStart(ctx context.Context, s AutoStart, cfg assistantwire.InboxAgentConfig, rules ReplyRules, now time.Time, loc *time.Location) (it *record.InboxItem, taken record.InboxSuggestion, ok bool) {
+func (b *Book) BeginAutoStart(ctx context.Context, s AutoStart, cfg assistantwire.InboxAgentConfig, rules ReplyRules, now time.Time, loc *time.Location) (r Ref, taken record.InboxSuggestion, ok bool) {
 	b.mu.Lock()
-	it = b.items[s.id]
+	it := b.items[s.id]
 	if it == nil || !it.Open() || b.acting[s.id] || it.Handling != nil && it.Handling.State == record.HandlingAgent {
 		b.mu.Unlock()
-		return nil, taken, false
+		return Ref{}, taken, false
 	}
 	if at, planned := it.AutoStart(); !planned || it.Suggestion.Version != s.version || at.After(now) {
 		b.mu.Unlock()
-		return nil, taken, false
+		return Ref{}, taken, false
 	}
 	g, lastAuto := it.Suggestion, ""
 	if it.Agent != nil {
 		lastAuto = it.Agent.AutoStartOf
 	}
 	allowed, pause := inboxautoagent.AllowsAutoStartForTierAt(cfg, b.policyAutoAgentLocked(it), it.ResponseTier, now, loc)
-	blocked, paused := inboxautoagent.EvaluateAutoStartBlocked(allowed, b.PolicyTwinLocked(it) == TwinNever, b.VisibilityWithMembersExcludedLocked(it, rules.visibility),
+	blocked, paused := inboxautoagent.EvaluateAutoStartBlocked(allowed, b.policyTwinLocked(it) == TwinNever, b.visibilityWithMembersExcludedLocked(it, rules.visibility),
 		record.LegacyReplyActionGate(it, g, rules.policy) != nil,
 		record.VerifyReplyPolicySuggestion(it, g, nil, record.CompileReplyPolicy(rules.policy)) != nil, pause, it.Last, lastAuto)
 	w := BeginWrite(it)
@@ -71,7 +71,7 @@ func (b *Book) BeginAutoStart(ctx context.Context, s AutoStart, cfg assistantwir
 		b.Settle(w)
 		b.mu.Unlock()
 		b.SaveWrites(ctx, []*Write{w}, "clearing blocked auto-start")
-		return nil, taken, false
+		return Ref{}, taken, false
 	}
 	taken = *g
 	it.ResetFollowChecks()
@@ -89,9 +89,9 @@ func (b *Book) BeginAutoStart(ctx context.Context, s AutoStart, cfg assistantwir
 	b.mu.Unlock()
 	if b.SaveWrites(ctx, []*Write{w}, "auto-starting its Agent")[s.id] || w.Undone() {
 		b.EndAutoStart(s.id)
-		return nil, taken, false
+		return Ref{}, taken, false
 	}
-	return it, taken, true
+	return w.ref, taken, true
 }
 
 // EndAutoStart says that the start is over, however it ended.
@@ -101,27 +101,47 @@ func (b *Book) EndAutoStart(id string) {
 	delete(b.acting, id)
 }
 
-// LinkedAgent reports whether the item has that Agent, and when its last turn ended.
-func (b *Book) LinkedAgent(it *record.InboxItem, machine, session string) (linked bool, stopped *time.Time) {
+// LinkedAgent reports whether the named item has that Agent, and when its last turn ended. The time is a copy.
+func (b *Book) LinkedAgent(r Ref, machine, session string) (linked bool, stopped *time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return it.LinksAgent(machine, session), inboxreconcile.LatestTurnAt(it.Chain, func(e record.InboxChainEntry) (*time.Time, bool) {
+	it := b.original(r)
+	if it == nil {
+		return false, nil
+	}
+	var latest *time.Time
+	linked = it.LinksAgent(machine, session)
+	latest = inboxreconcile.LatestTurnAt(it.Chain, func(e record.InboxChainEntry) (*time.Time, bool) {
 		return e.TurnAt, e.Kind == record.ChainAgentStopped && e.LinksTo(machine, session)
 	})
+	if latest != nil {
+		t := *latest
+		stopped = &t
+	}
+	return linked, stopped
 }
 
-// ItemConversation is the conversation that processes the item.
-func (b *Book) ItemConversation(it *record.InboxItem) string {
+// ItemConversation is the conversation that processes the named item, read at the start of the start function.
+func (b *Book) ItemConversation(r Ref) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	it := b.original(r)
+	if it == nil || it.Agent == nil {
+		return ""
+	}
 	return it.Agent.SessionID
 }
 
 // MayStartAgent checks the confirmed suggestion g right before its Agent is started or told: reading the settings can
 // block. An Agent that starts on its own is given up when the item was answered meanwhile (aborted), and its suggestion
 // comes back paused, listed in out, when the settings do not allow it now.
-func (b *Book) MayStartAgent(ctx context.Context, it *record.InboxItem, g *record.InboxSuggestion, auto bool, cfg assistantwire.InboxAgentConfig, rules ReplyRules, now time.Time, loc *time.Location) (aborted bool, out record.InboxItem, err error) {
+func (b *Book) MayStartAgent(ctx context.Context, r Ref, g *record.InboxSuggestion, auto bool, cfg assistantwire.InboxAgentConfig, rules ReplyRules, now time.Time, loc *time.Location) (aborted bool, out record.InboxItem, err error) {
 	b.mu.Lock()
+	it := b.original(r)
+	if it == nil {
+		b.mu.Unlock()
+		return true, record.InboxItem{}, nil
+	}
 	if auto {
 		allowed, pause := inboxautoagent.AllowsAutoStartForTierAt(cfg, b.policyAutoAgentLocked(it), it.ResponseTier, now, loc)
 		live := b.items[it.ID] == it && it.Open()
@@ -142,12 +162,12 @@ func (b *Book) MayStartAgent(ctx context.Context, it *record.InboxItem, g *recor
 			}
 			out = it.Listed()
 			b.mu.Unlock()
-			b.Save(ctx, []*record.InboxItem{it})
+			b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 			return true, out, nil
 		}
 	}
 	defer b.mu.Unlock()
-	if b.VisibilityWithMembersExcludedLocked(it, rules.visibility) || auto && b.PolicyTwinLocked(it) == TwinNever {
+	if b.visibilityWithMembersExcludedLocked(it, rules.visibility) || auto && b.policyTwinLocked(it) == TwinNever {
 		return false, out, record.ErrCannotReply
 	}
 	if err := record.LegacyReplyActionGate(it, g, rules.policy); err != nil {
@@ -191,9 +211,14 @@ func (e AgentStartEnd) Notify() *assistantwire.Notification { return e.notify }
 
 // AgentStartEnded records it on the item. own is the item's conversation when the start began: without one nobody
 // recorded the start. on says whether items are handled by conversations at all.
-func (b *Book) AgentStartEnded(ctx context.Context, it *record.InboxItem, own string, s AgentStart, on bool, now time.Time) AgentStartEnd {
+func (b *Book) AgentStartEnded(ctx context.Context, r Ref, own string, s AgentStart, on bool, now time.Time) AgentStartEnd {
 	var e AgentStartEnd
 	b.mu.Lock()
+	it := b.original(r)
+	if it == nil {
+		b.mu.Unlock()
+		return e
+	}
 	l := b.UserLang()
 	machine, session := s.machine, s.session
 	if latest := it.LatestAgentLink(); s.err == nil && !s.continued && latest != nil {
@@ -206,7 +231,7 @@ func (b *Book) AgentStartEnded(ctx context.Context, it *record.InboxItem, own st
 			n := inboxautoagent.BuildFailedNotification(l, it.ID, it.Title, reason, cmp.Or(it.Agent.MachineID, machine), it.Agent.SessionID, it.Agent.AutoAgentNotify.TriggerVersion)
 			e.notify, it.Agent.AutoAgentNotify = &n, nil
 		}
-		b.FailHandlingLocked(it, reason, now)
+		b.failHandlingLocked(it, reason, now)
 	case s.auto && (b.items[it.ID] != it || !it.Open()):
 		if it.Agent != nil {
 			it.Agent.AutoAgentNotify = nil
@@ -241,7 +266,7 @@ func (b *Book) AgentStartEnded(ctx context.Context, it *record.InboxItem, own st
 	e.item = it.Listed()
 	b.mu.Unlock()
 	if e.stop == nil {
-		b.Save(ctx, []*record.InboxItem{it})
+		b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 	}
 	return e
 }

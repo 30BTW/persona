@@ -58,7 +58,7 @@ func TestGoldenInboxMigrationModelRoutes(t *testing.T) {
 			it = goldenItems(t)["dm"]
 			it.Agent = &record.InboxAgent{State: record.AgentQueued}
 			h.Service.inbox.look().Items()[it.ID] = it
-			id, err := h.Service.judgeInboxTask(ctx, it, []prompts.InboxTask{{ID: "todo_1", Title: "Fix issue #42", Notes: "元の説明 #42", State: "active"}})
+			id, _, _, err := h.Service.judgeInboxAssociation(ctx, h.Service.inbox.inboxRef(it), nil, []prompts.InboxTask{{ID: "todo_1", Title: "Fix issue #42", Notes: "元の説明 #42", State: "active"}}, false, "link_auto")
 			if err != nil || id != "todo_1" {
 				t.Fatalf("task evidence: %q %v", id, err)
 			}
@@ -136,7 +136,7 @@ func TestInboxMigrationDeliveryUsesCurrentLanguage(t *testing.T) {
 			h.f.hello.Locale = locale
 			it.Agent.Pending = []record.InboxNote{{Name: prompts.NoteHandback, Text: "原文 confirmed", Edited: true}}
 			it.Recap = "original saved recap"
-			h.Service.deliverNotes(t.Context(), it)
+			h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 			notices := h.f.sentToAgents()
 			if len(notices) == 0 {
 				t.Fatal("no delivery")
@@ -151,7 +151,7 @@ func TestInboxMigrationDeliveryUsesCurrentLanguage(t *testing.T) {
 			// Turn tokens are random; goldens cover the same note without that transport wrapper.
 			h.f.hello.Locale = "en"
 			it.Agent.Pending = append(it.Agent.Pending, record.InboxNote{Name: prompts.NoteSelfRead})
-			h.Service.deliverNotes(t.Context(), it)
+			h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 			notices = h.f.sentToAgents()
 			if !strings.Contains(notices[len(notices)-1], "read this matter's latest messages") {
 				t.Fatal("next delivery ignored locale change")
@@ -239,7 +239,7 @@ func TestInboxMigrationTaskEvidenceCannotBeTranslated(t *testing.T) {
 			h.in.model = model
 			it := goldenItems(t)["dm"]
 			h.Service.inbox.look().Items()[it.ID] = it
-			id, err := h.Service.judgeInboxTask(t.Context(), it, []prompts.InboxTask{{ID: "todo_1", Title: "原文の問題 #42", Notes: "原文のタスク説明"}})
+			id, _, _, err := h.Service.judgeInboxAssociation(t.Context(), h.Service.inbox.inboxRef(it), nil, []prompts.InboxTask{{ID: "todo_1", Title: "原文の問題 #42", Notes: "原文のタスク説明"}}, false, "link_auto")
 			if err != nil || id != "" {
 				t.Fatalf("translated non-source evidence accepted: %q %v", id, err)
 			}

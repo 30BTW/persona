@@ -919,7 +919,7 @@ func TestInboxReplyAttemptReconstruction(t *testing.T) {
 	}
 	// Finish the successful manager's actual note writer before its owned database is closed. Do not write a
 	// synthetic older state through h while this fresh manager still owns the completed item.
-	s.deliverNotes(t.Context(), loaded)
+	s.deliverNotes(t.Context(), s.inbox.inboxRef(loaded))
 }
 
 func TestInboxSendingReplyAttemptReconstruction(t *testing.T) {
@@ -975,7 +975,7 @@ func TestInboxSendingReplyAttemptReconstruction(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the owned sender did not finish after release")
 	}
-	h.Service.deliverNotes(t.Context(), it)
+	h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 	if len(c.calls()) != 1 {
 		t.Fatal("release/reconstruction duplicated the provider call")
 	}

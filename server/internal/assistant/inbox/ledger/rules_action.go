@@ -39,8 +39,8 @@ func (b *Book) mutedByLocked(it *record.InboxItem) *InboxMute {
 		func() bool { return b.extRuleAllowsLocked(it) })
 }
 
-// PolicyOfLocked returns the most specific policy covering it, nil when none does. The caller holds mu.
-func (b *Book) PolicyOfLocked(it *record.InboxItem) *InboxPolicy {
+// policyOfLocked returns the most specific policy covering it, nil when none does. The caller holds mu.
+func (b *Book) policyOfLocked(it *record.InboxItem) *InboxPolicy {
 	return inboxautoagent.SelectPolicy(b.policies, record.MutesOf(it), policyTagRank, it.Source,
 		func(p *InboxPolicy) (string, string, string) {
 			if p.CreatedByExtension != "" && !b.extRuleAllowsLocked(it) {
@@ -51,13 +51,13 @@ func (b *Book) PolicyOfLocked(it *record.InboxItem) *InboxPolicy {
 		func(o record.MuteOption) (string, string) { return o.Tag, o.Value })
 }
 
-// PolicyTwinLocked is the twin treatment its policy gives it: a connector owner promise keeps it theirs. The caller
+// policyTwinLocked is the twin treatment its policy gives it: a connector owner promise keeps it theirs. The caller
 // holds mu.
-func (b *Book) PolicyTwinLocked(it *record.InboxItem) string {
+func (b *Book) policyTwinLocked(it *record.InboxItem) string {
 	if it.OwnerPromiseKeepsTwin() {
 		return TwinNever
 	}
-	if p := b.PolicyOfLocked(it); p != nil {
+	if p := b.policyOfLocked(it); p != nil {
 		return p.Twin
 	}
 	return ""
@@ -65,14 +65,14 @@ func (b *Book) PolicyTwinLocked(it *record.InboxItem) string {
 
 // policyAutoAgentLocked is the auto-start treatment its policy gives it. The caller holds mu.
 func (b *Book) policyAutoAgentLocked(it *record.InboxItem) string {
-	if p := b.PolicyOfLocked(it); p != nil && b.PolicyTwinLocked(it) != TwinNever {
+	if p := b.policyOfLocked(it); p != nil && b.policyTwinLocked(it) != TwinNever {
 		return p.AutoAgent
 	}
 	return ""
 }
 
 // tierPolicyLocked is p when it sets a tier and may apply to the item. The caller holds mu.
-func TierPolicyLocked(it *record.InboxItem, p *InboxPolicy) *InboxPolicy {
+func tierPolicyLocked(it *record.InboxItem, p *InboxPolicy) *InboxPolicy {
 	if p == nil || p.Tier == "" || !it.PolicyTierApplies() {
 		return nil
 	}
@@ -91,8 +91,8 @@ func (b *Book) MutedReasonText(name string) string {
 
 // applyPolicyTierLocked gives a just sorted item the tier its policy sets. It says whether it changed the item. The
 // caller holds mu.
-func (b *Book) ApplyPolicyTierLocked(it *record.InboxItem) bool {
-	p := TierPolicyLocked(it, b.PolicyOfLocked(it))
+func (b *Book) applyPolicyTierLocked(it *record.InboxItem) bool {
+	p := tierPolicyLocked(it, b.policyOfLocked(it))
 	if p == nil || it.Tier == p.Tier || it.ExternallyRouted() && (it.Urgent || it.OwnerOK()) {
 		return false
 	}
@@ -103,8 +103,8 @@ func (b *Book) ApplyPolicyTierLocked(it *record.InboxItem) bool {
 	return true
 }
 
-// NoteTierLocked records the tier chain entry when the text changed. The caller holds mu.
-func (b *Book) NoteTierLocked(it *record.InboxItem) {
+// noteTierLocked records the tier chain entry when the text changed. The caller holds mu.
+func (b *Book) noteTierLocked(it *record.InboxItem) {
 	if e, needs := it.TierChainNote(b.UserLang()); needs {
 		b.ChainAdd(it, e)
 	}
@@ -118,12 +118,12 @@ func (b *Book) applyPoliciesLocked(only map[string]bool) []*Write {
 		if only != nil && !only[it.ID] || !it.Open() || it.Tier == "" || it.Handled() {
 			continue
 		}
-		if p := TierPolicyLocked(it, b.PolicyOfLocked(it)); p == nil || it.Tier == p.Tier {
+		if p := tierPolicyLocked(it, b.policyOfLocked(it)); p == nil || it.Tier == p.Tier {
 			continue
 		}
 		w := BeginWrite(it)
-		b.ApplyPolicyTierLocked(it)
-		b.NoteTierLocked(it)
+		b.applyPolicyTierLocked(it)
+		b.noteTierLocked(it)
 		b.Settle(w)
 		changed = append(changed, w)
 	}
@@ -131,16 +131,16 @@ func (b *Book) applyPoliciesLocked(only map[string]bool) []*Write {
 }
 
 // fileMutedLocked keeps done_by=read for compatibility and records the mute as the cause. The caller holds mu.
-func (b *Book) FileMutedLocked(it *record.InboxItem, at time.Time, name string) {
+func (b *Book) fileMutedLocked(it *record.InboxItem, at time.Time, name string) {
 	it.Done(at, "read")
 	b.ChainAdd(it, record.InboxChainEntry{Kind: record.ChainDone, At: at.UTC(),
 		Text: i18n.T(b.UserLang(), "assistant-inbox_chain.done_muted"), By: DoneByMuted})
 	it.Reason = b.MutedReasonText(name)
 }
 
-// ApplyMutesLocked files the open items the mutes cover as done, saying which mute. The writes are settled so a failed
+// applyMutesLocked files the open items the mutes cover as done, saying which mute. The writes are settled so a failed
 // filing reopens the item. The caller holds mu.
-func (b *Book) ApplyMutesLocked(now time.Time, only map[string]bool) []*Write {
+func (b *Book) applyMutesLocked(now time.Time, only map[string]bool) []*Write {
 	if len(b.mutes) == 0 {
 		return nil
 	}
@@ -154,7 +154,7 @@ func (b *Book) ApplyMutesLocked(now time.Time, only map[string]bool) []*Write {
 		}
 		if m := b.mutedByLocked(it); m != nil {
 			w := BeginWrite(it)
-			b.FileMutedLocked(it, now, m.Name)
+			b.fileMutedLocked(it, now, m.Name)
 			b.Settle(w)
 			changed = append(changed, w)
 		}
@@ -237,7 +237,7 @@ func (b *Book) AddMute(ctx context.Context, m InboxMute) (InboxMute, int, error)
 	}
 	b.SyncRuleVisibility(ctx)
 	b.mu.Lock()
-	changed := b.ApplyMutesLocked(b.core.Now(), b.visibleIDSet(ctx)) // filed now, not when the rule was asked for
+	changed := b.applyMutesLocked(b.core.Now(), b.visibleIDSet(ctx)) // filed now, not when the rule was asked for
 	b.mu.Unlock()
 	failed := b.SaveWrites(ctx, changed, "its filing by a mute")
 	if len(failed) > 0 {
@@ -246,9 +246,25 @@ func (b *Book) AddMute(ctx context.Context, m InboxMute) (InboxMute, int, error)
 	return resolved, len(changed), nil
 }
 
-// RemoveMutes deletes the mutes drop selects; what they covered stays done. The smaller set is persisted first, so a
+// RemoveVisibleMute deletes the mute id when it is visible to the caller; an owner request (ext false) removes it
+// regardless of the extension boundary. What it covered stays done.
+func (b *Book) RemoveVisibleMute(ctx context.Context, id string, cfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
+	return b.removeMutes(ctx, func(m InboxMute) bool {
+		return m.ID == id && (!ext || b.ruleVisibleLocked(m.Source, m.Tag, m.Value, cfg, allowed))
+	})
+}
+
+// RemoveRepoMutes deletes the repository mutes of source/tag whose value is not in keep. The whole keep set is
+// required: the selection is a single deletion, not a per-value removal.
+func (b *Book) RemoveRepoMutes(ctx context.Context, source, tag string, keep map[string]bool) error {
+	return b.removeMutes(ctx, func(m InboxMute) bool {
+		return m.Source == source && m.Tag == tag && !keep[m.Value]
+	})
+}
+
+// removeMutes deletes the mutes drop selects; what they covered stays done. The smaller set is persisted first, so a
 // failure leaves the mutes in memory and a retry removes them cleanly.
-func (b *Book) RemoveMutes(ctx context.Context, drop func(InboxMute) bool) error {
+func (b *Book) removeMutes(ctx context.Context, drop func(InboxMute) bool) error {
 	b.mutesMu.Lock()
 	defer b.mutesMu.Unlock()
 	b.mu.Lock()
@@ -305,8 +321,16 @@ func (b *Book) SetPolicy(ctx context.Context, p InboxPolicy) (saved InboxPolicy,
 	return resolved, len(changed), true, nil
 }
 
-// RemovePolicy deletes the policies drop selects. It reports whether any was removed.
-func (b *Book) RemovePolicy(ctx context.Context, drop func(InboxPolicy) bool) (bool, error) {
+// RemoveVisiblePolicy deletes the policy id when it is visible to the caller. It reports whether one was removed; a
+// persistence failure after a match returns true with the error and keeps the old policy in memory.
+func (b *Book) RemoveVisiblePolicy(ctx context.Context, id string, cfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) (bool, error) {
+	return b.removePolicy(ctx, func(p InboxPolicy) bool {
+		return p.ID == id && (!ext || b.ruleVisibleLocked(p.Source, p.Tag, p.Value, cfg, allowed))
+	})
+}
+
+// removePolicy deletes the policies drop selects. It reports whether any was removed.
+func (b *Book) removePolicy(ctx context.Context, drop func(InboxPolicy) bool) (bool, error) {
 	b.policiesMu.Lock()
 	defer b.policiesMu.Unlock()
 	b.mu.Lock()
@@ -331,7 +355,7 @@ func (b *Book) PolicyPatchAllowed(id string, ext bool, cfg *assistantwire.InboxV
 		if p.ID != id {
 			continue
 		}
-		return !ext || b.RuleVisibleLocked(p.Source, p.Tag, p.Value, cfg, allowed)
+		return !ext || b.ruleVisibleLocked(p.Source, p.Tag, p.Value, cfg, allowed)
 	}
 	return false
 }
@@ -391,9 +415,9 @@ func (b *Book) RecordActivity(ctx context.Context, it *record.InboxItem, managed
 	}
 	m := b.mutedByLocked(it)
 	muted := m != nil && (m.CreatedByExtension == "" || visible)
-	b.NoteTierLocked(it)
+	b.noteTierLocked(it)
 	if muted {
-		b.FileMutedLocked(it, it.UpdatedAt, m.Name)
+		b.fileMutedLocked(it, it.UpdatedAt, m.Name)
 	} else if managed {
 		b.File(it, it.UpdatedAt, record.DoneByManager)
 	}

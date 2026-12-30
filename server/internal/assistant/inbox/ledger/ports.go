@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -65,7 +64,7 @@ type After interface {
 	// Resume says that a filing gave back a conversation's place.
 	Resume(ctx context.Context)
 	// Deliver sends an item's conversation the notes it is owed.
-	Deliver(ctx context.Context, it *record.InboxItem)
+	Deliver(ctx context.Context, r Ref)
 	// Counter is who tells how many items need the user, on the connection there is now.
 	Counter() Counter
 }

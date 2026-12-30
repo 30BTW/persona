@@ -167,7 +167,7 @@ func TestLarkDMLatestPreviewDoesNotChangeNonTriageInputs(t *testing.T) {
 			model, calls = captureModel(t, `{"task_id":"","evidence":""}`)
 			h.in.setModel(model)
 			tasks := []prompts.InboxTask{{ID: "todo_example", Title: "Investigate the screenshot"}}
-			if _, err := h.Service.judgeInboxTask(ctx, it, tasks); err != nil {
+			if _, _, _, err := h.Service.judgeInboxAssociation(ctx, h.Service.inbox.inboxRef(it), nil, tasks, false, "link_auto"); err != nil {
 				t.Fatal(err)
 			}
 			want = prompts.RenderInboxJudgeInput(prompts.InboxJudgeInput{Language: plain.Language, Summary: it.Summary, Item: plain, Tasks: tasks})

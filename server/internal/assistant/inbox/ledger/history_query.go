@@ -17,11 +17,11 @@ import (
 func (b *Book) DoneDays(loc *time.Location, connectors, extVis bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) []db.InboxDay {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.DoneDaysLocked(loc, connectors, extVis, visCfg, allowed)
+	return b.doneDaysLocked(loc, connectors, extVis, visCfg, allowed)
 }
 
-// DoneDaysLocked is DoneDays for a caller that already holds mu.
-func (b *Book) DoneDaysLocked(loc *time.Location, connectors, extVis bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) []db.InboxDay {
+// doneDaysLocked is DoneDays for a caller that already holds mu.
+func (b *Book) doneDaysLocked(loc *time.Location, connectors, extVis bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) []db.InboxDay {
 	return inboxcontext.CollectDoneTimes(b.items, loc, func(it *record.InboxItem) (*time.Time, bool) {
 		ok := it.DoneAt != nil && (connectors || it.Connector == nil) && (!extVis || b.visibilityAllowedLocked(it, visCfg, allowed))
 		return it.DoneAt, ok
@@ -54,11 +54,11 @@ func (b *Book) StoredListedIfVisible(it *record.InboxItem, extVis bool, visCfg *
 func (b *Book) DoneItems(q db.InboxDoneQuery, extVis bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) []record.InboxItem {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.DoneItemsLocked(q, extVis, visCfg, allowed)
+	return b.doneItemsLocked(q, extVis, visCfg, allowed)
 }
 
-// DoneItemsLocked is DoneItems for a caller that already holds mu.
-func (b *Book) DoneItemsLocked(q db.InboxDoneQuery, extVis bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) []record.InboxItem {
+// doneItemsLocked is DoneItems for a caller that already holds mu.
+func (b *Book) doneItemsLocked(q db.InboxDoneQuery, extVis bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) []record.InboxItem {
 	all := make([]*record.InboxItem, 0, len(b.items))
 	for _, it := range b.items {
 		all = append(all, it)
@@ -76,12 +76,15 @@ func (b *Book) DoneItemsLocked(q db.InboxDoneQuery, extVis bool, visCfg *assista
 	return out
 }
 
-// Restored lets in a row read from the store, unless the Inbox has the item by now.
+// Restored lets in a detached copy of a row read from the store, unless the Inbox has the item by now. The caller's
+// pointer never becomes the stored object.
 func (b *Book) Restored(row *record.InboxItem) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.items[row.ID] == nil {
-		b.Stored(row)
-		b.Publish(row.ID, row)
+	if b.items[row.ID] != nil {
+		return
 	}
+	cp := row.SourceCopy()
+	b.Stored(&cp)
+	b.Publish(cp.ID, &cp)
 }

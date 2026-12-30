@@ -119,7 +119,7 @@ func (b *Book) RetryMany(ctx context.Context, batch []*RetryCandidate, filtered 
 			out.unchanged = append(out.unchanged, id)
 		case !b.sameMark(it, c.mark) || c.version != "" && c.version != record.VersionOf(it) || filtered && it.ArrivedAfter(asOf):
 			skip(id, "changed")
-		case !rules.on || b.PolicyTwinLocked(it) == TwinNever || policy.Enabled() && !record.ReplyPolicyAllowsQueue(it, policy):
+		case !rules.on || b.policyTwinLocked(it) == TwinNever || policy.Enabled() && !record.ReplyPolicyAllowsQueue(it, policy):
 			skip(id, "disabled")
 		default:
 			w := b.prepareRetryLocked(it, now)
@@ -137,7 +137,7 @@ func (b *Book) RetryMany(ctx context.Context, batch []*RetryCandidate, filtered 
 	defer b.mu.Unlock()
 	for i, w := range writes {
 		agents[i].RetrySettled()
-		it := w.Item()
+		it := w.it
 		if failed[it.ID] || !b.isCurrent(it) || !b.retryVisibleLocked(it, rules) {
 			out.failed = append(out.failed, it.ID)
 			continue

@@ -27,7 +27,7 @@ type InboxConnector = assistantwire.InboxConnector
 
 // settleConnector files the connector's open items its rules now leave out (made under older rules, a muted
 // source…) as done, with why; nothing is deleted. The hub asks the connector (inbox.settle).
-func (s *Service) settleConnector(ctx context.Context, id string) []*record.InboxItem {
+func (s *Service) settleConnector(ctx context.Context, id string) []ledger.Ref {
 	threads := s.inbox.sources.OpenThreads(id)
 	if len(threads) == 0 {
 		return nil

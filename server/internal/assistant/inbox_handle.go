@@ -114,8 +114,8 @@ func (s *Service) deliverPending(ctx context.Context) {
 	cfg := s.inboxConfig(ctx).Agent
 	now := time.Now()
 	clearInboxDebouncesForCfg(ctx, s, cfg, now)
-	for _, it := range b.OwedNotes(now, cfg, &b.activeChats) {
-		s.deliverNotes(ctx, it)
+	for _, r := range b.OwedNotes(now, cfg, &b.activeChats) {
+		s.deliverNotes(ctx, r)
 	}
 }
 
@@ -151,9 +151,10 @@ func sendInboxSession(ctx context.Context, s *Service, machine, sid, text string
 // deliverNotes sends what waits for the event's conversation into it. A conversation found gone is dropped: a note
 // that asks for work then queues a new one (carrying the recap and the chain); a send that failed otherwise is tried
 // again on the next pass.
-func (s *Service) deliverNotes(ctx context.Context, it *record.InboxItem) {
+func (s *Service) deliverNotes(ctx context.Context, r ledger.Ref) {
 	b := &s.inbox
-	v, _ := b.telling.LoadOrStore(it.ID, &sync.Mutex{})
+	id := r.ID()
+	v, _ := b.telling.LoadOrStore(id, &sync.Mutex{})
 	mu := v.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
@@ -171,14 +172,14 @@ func (s *Service) deliverNotes(ctx context.Context, it *record.InboxItem) {
 	now := time.Now()
 	// Forgotten (drop) while this was on its way: nothing goes, and the lock this may have put back goes again. One of an
 	// item kept under the id since is another's, and stays.
-	d, err := b.NextDelivery(ctx, it, fullCfg.Agent, fullCfg.ReplyPolicy, &b.activeChats,
-		func() { b.telling.CompareAndDelete(it.ID, mu) }, now)
+	d, err := b.NextDelivery(ctx, r, fullCfg.Agent, fullCfg.ReplyPolicy, &b.activeChats,
+		func() { b.telling.CompareAndDelete(id, mu) }, now)
 	if err != nil || d == nil {
 		return
 	}
 	defer d.Close(ctx)
 	// Reauthorize the current item and merged members after any quarantine rollback.
-	allowed, visibilityErr := s.inboxItemModelAllowed(ctx, it.ID)
+	allowed, visibilityErr := s.inboxItemModelAllowed(ctx, id)
 	if visibilityErr != nil || !allowed || ctx.Err() != nil {
 		return
 	}
@@ -199,7 +200,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *record.InboxItem) {
 		gone := inboxreconcile.SessionSendErrorGone(err,
 			func() bool { return inboxSessionDeleted(ctx, s, machine, sid) },
 			func() (proto.Session, bool, bool) { return s.inboxAgentSession(ctx, machine, sid) })
-		s.logf("inbox: tell the conversation of %s: %v (gone: %v)", it.ID, err, gone)
+		s.logf("inbox: tell the conversation of %s: %v (gone: %v)", id, err, gone)
 		if !crossEngine {
 			outcome = ledger.NotDelivered(gone)
 		}
@@ -210,10 +211,10 @@ func (s *Service) deliverNotes(ctx context.Context, it *record.InboxItem) {
 }
 
 // tellSoon delivers an item's notes in the background (a request answers first).
-func (s *Service) tellSoon(ctx context.Context, it *record.InboxItem) {
+func (s *Service) tellSoon(ctx context.Context, r ledger.Ref) {
 	ctx = context.WithoutCancel(ctx)
 	go func() {
-		s.deliverNotes(ctx, it)
+		s.deliverNotes(ctx, r)
 		s.handInbox(ctx) // one without a conversation is started
 	}()
 }
@@ -273,14 +274,14 @@ func (s *Service) inboxAgentStarted(ctx context.Context, self, machine, session,
 	if len(spawnedTodoID) > 0 {
 		todo = spawnedTodoID[0]
 	}
-	it, stop := s.inbox.ConversationStartedAgent(self, machine, session, clip(oneLine(inboxautoagent.StripPromptGuardrail(prompt)), 40), todo, s.inboxConfig(ctx).Agent.Enabled, time.Now())
+	r, stop := s.inbox.ConversationStartedAgent(self, machine, session, clip(oneLine(inboxautoagent.StripPromptGuardrail(prompt)), 40), todo, s.inboxConfig(ctx).Agent.Enabled, time.Now())
 	if stop != "" {
 		go executeInboxHardBrakes(context.WithoutCancel(ctx), s, []inboxautoagent.HardBrakeTarget{
 			inboxautoagent.NewHardBrakeTarget(stop, "self_replied", "", "", machine, session),
 		})
 	}
-	if it != nil {
-		s.inbox.Save(ctx, []*record.InboxItem{it})
+	if r.ID() != "" {
+		s.inbox.Save(ctx, []ledger.Ref{r})
 	}
 }
 
@@ -481,8 +482,8 @@ func inboxDraftContext(ctx context.Context, s *Service, snap inboxcontext.ItemSn
 // in the task's conversation. Since phase 1 every Needs you event goes to the manager whatever the judge says of
 // handling it; a model that fails leaves the event unlinked. w is the item's write not saved yet (nil: none): the link
 // joins that write while the item still holds it (a concurrent move keeps the write from being undone over it).
-func (s *Service) linkTaskFor(ctx context.Context, it *record.InboxItem, tasks []prompts.InboxTask, w *ledger.Write) bool {
-	j, ok := s.inboxLinks().Judging(it)
+func (s *Service) linkTaskFor(ctx context.Context, r ledger.Ref, tasks []prompts.InboxTask, w *ledger.Write) bool {
+	j, ok := s.inboxLinks().Judging(r)
 	if !ok {
 		return false
 	}
@@ -492,10 +493,10 @@ func (s *Service) linkTaskFor(ctx context.Context, it *record.InboxItem, tasks [
 		}
 	}
 	routing := s.inboxTodoForwardOn(ctx)
-	id, conf, _, err := s.judgeInboxAssociation(ctx, it, tasks, routing, "link_auto")
+	id, conf, _, err := s.judgeInboxAssociation(ctx, r, nil, tasks, routing, "link_auto")
 	if err != nil {
 		if paused, _ := modelPaused(err); ctx.Err() == nil && !paused {
-			s.logf("inbox: link %s to a task: %v", it.ID, err)
+			s.logf("inbox: link %s to a task: %v", r.ID(), err)
 		}
 		return false
 	}
@@ -503,32 +504,31 @@ func (s *Service) linkTaskFor(ctx context.Context, it *record.InboxItem, tasks [
 		return false
 	}
 	src, title, rawURL, prov := j.Ref().Parts()
-	_, blocked, preserved, persistErr := taskapp.PersistGovernedInboxLink(ctx, s.store(), id, it.ID, src, title, rawURL, prov,
+	_, blocked, preserved, persistErr := taskapp.PersistGovernedInboxLink(ctx, s.store(), id, r.ID(), src, title, rawURL, prov,
 		links.SourceKindJudge(), links.AuthorityAutomatic(), linksadapt.ConfidenceFromRaw(conf), time.Now().UTC())
 	if persistErr != nil {
-		s.logf("inbox: persist judged link %s -> %s: %v", it.ID, id, persistErr)
+		s.logf("inbox: persist judged link %s -> %s: %v", r.ID(), id, persistErr)
 		return false
 	}
 	return !blocked && s.inboxLinks().Judged(j, id, preserved, w)
 }
 
-// judgeInboxTask is the task the judge links item it to, among tasks (inbox_task_scope.go).
-func (s *Service) judgeInboxTask(ctx context.Context, it *record.InboxItem, tasks []prompts.InboxTask) (string, error) {
-	id, _, _, err := s.judgeInboxAssociation(ctx, it, tasks, false, "link_auto")
-	return id, err
-}
-
-func (s *Service) judgeInboxAssociation(ctx context.Context, it *record.InboxItem, tasks []prompts.InboxTask, routing bool, operation string) (string, string, bool, error) {
-	asked := s.inbox.CopyOf(it)
+func (s *Service) judgeInboxAssociation(ctx context.Context, r ledger.Ref, frozen *record.InboxItem, tasks []prompts.InboxTask, routing bool, operation string) (string, string, bool, error) {
+	var current record.InboxItem
+	asked := frozen
+	if asked == nil {
+		current = s.inbox.CopyOf(r)
+		asked = &current
+	}
 	if !asked.TaskLinkEligible() {
 		return "", "", false, nil
 	}
-	repo, keys := inboxlink.Scope(&asked)
-	prs, _ := inboxlink.PRs(&asked)
+	repo, keys := inboxlink.Scope(asked)
+	prs, _ := inboxlink.PRs(asked)
 	if tasks = s.scopeInboxTasks(repo, keys, tasks); len(tasks) == 0 {
 		return "", "", false, nil
 	}
-	allowed, visibilityErr := s.inboxItemModelAllowed(ctx, it.ID)
+	allowed, visibilityErr := s.inboxItemModelAllowed(ctx, asked.ID)
 	if visibilityErr != nil {
 		return "", "", false, visibilityErr
 	}
@@ -537,8 +537,11 @@ func (s *Service) judgeInboxAssociation(ctx context.Context, it *record.InboxIte
 	}
 	hello := s.hello(ctx)
 	language := answerLanguage(hello.Locale)
-	asked = s.inbox.CopyOf(it)
-	input := prompts.RenderInboxJudgeInput(prompts.InboxJudgeInput{Language: language, Summary: asked.Summary, Item: s.inbox.promptItemIn(&asked, language), Tasks: tasks})
+	if frozen == nil {
+		current = s.inbox.CopyOf(r)
+		asked = &current
+	}
+	input := prompts.RenderInboxJudgeInput(prompts.InboxJudgeInput{Language: language, Summary: asked.Summary, Item: s.inbox.promptItemIn(asked, language), Tasks: tasks})
 	eventText := taskapp.FoldSpace(strings.Join([]string{asked.Title, asked.Preview, asked.Context}, "\n"))
 	system := prompts.RenderInboxJudge(prompts.InboxJudge{Language: language, Owner: inboxPromptOwner(hello),
 		Rules: s.inboxConfig(ctx).AgentRules, Routing: routing})

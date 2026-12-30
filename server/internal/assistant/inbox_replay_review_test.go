@@ -31,7 +31,7 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 			prior.UpdatedAt, prior.Count = at.Add(offset), 4
 			before := record.StateOf(prior)
 			h.Service.inbox.Release()
-			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{prior}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, h.Service.inbox.inboxRefs([]*record.InboxItem{prior})); len(failed) != 0 {
 				t.Fatal(failed)
 			}
 			selected := replayWriteFailureThing(thread, "om_selected", "mention", connector.TierFYI)

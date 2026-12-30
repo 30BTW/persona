@@ -65,7 +65,7 @@ func TestInboxUndoBeforeOtherSave(t *testing.T) {
 					it := h.Service.inbox.look().Items()[id]
 					it.Title = "seen by triage"
 					h.Service.inbox.Release()
-					h.Service.inbox.Save(context.WithValue(context.Background(), otherSave{}, true), []*record.InboxItem{it})
+					h.Service.inbox.Save(context.WithValue(context.Background(), otherSave{}, true), h.Service.inbox.inboxRefs([]*record.InboxItem{it}))
 				}()
 			}
 			if !tc.request(h) {

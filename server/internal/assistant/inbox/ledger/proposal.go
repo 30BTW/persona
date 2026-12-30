@@ -32,7 +32,7 @@ type Viewed struct {
 }
 
 func (b *Book) viewLocked(it *record.InboxItem, from *assistantwire.SessionRef) *Viewed {
-	return &Viewed{b: b, it: it, copied: inboxread.Clone(*it), state: record.StateOf(it), from: from, review: it.ExternalReview, filing: b.filing[it.ID] != nil}
+	return &Viewed{b: b, it: it, copied: it.SourceCopy(), state: record.StateOf(it), from: from, review: it.ExternalReview, filing: b.filing[it.ID] != nil}
 }
 
 // ViewFor finds the item conversation session answers: the named one, or with no id the one it processes. nil without
@@ -66,7 +66,7 @@ func (b *Book) ViewFor(id, session string, reviewing bool) (v *Viewed, starting 
 
 // Item is a copy of the item, the caller's own.
 func (v *Viewed) Item() *record.InboxItem {
-	it := inboxread.Clone(v.copied)
+	it := v.copied.SourceCopy()
 	return &it
 }
 
@@ -88,7 +88,7 @@ func (v *Viewed) Filing() bool { return v.filing }
 func (v *Viewed) Hidden(visibility *assistantwire.InboxVisibilityConfig) bool {
 	v.b.mu.Lock()
 	defer v.b.mu.Unlock()
-	return v.b.VisibilityWithMembersExcludedLocked(v.it, visibility)
+	return v.b.visibilityWithMembersExcludedLocked(v.it, visibility)
 }
 
 // Proposal is what a conversation hands in for an item, judged.
@@ -121,10 +121,10 @@ func (a Proposal) WithReport(text, by string) Proposal { a.reported, a.reporter 
 // WithoutOffer says the turn offers nothing new to confirm: it ends, and the item goes back to where it was.
 func (a Proposal) WithoutOffer() Proposal { a.ends = true; return a }
 
-// WithSuggestion offers g to the user, under the rules and with the judgement of its text. chain is the line on the
-// item's history.
+// WithSuggestion offers a copy of g to the user, under the rules and with the judgement of its text. chain is the line
+// on the item's history.
 func (a Proposal) WithSuggestion(g *record.InboxSuggestion, outcome, chain string, rules ReplyRules, decision *record.InboxReplyPolicySnapshot) Proposal {
-	a.g, a.outcome, a.chain, a.rules, a.decision = g, outcome, chain, rules, decision
+	a.g, a.outcome, a.chain, a.rules, a.decision = inboxread.Clone(g), outcome, chain, rules, decision
 	return a
 }
 
@@ -148,7 +148,7 @@ func (a Proposal) WithReview(note, sourceName string, rev int) Proposal {
 
 // Proposed is what became of a proposal.
 type Proposed struct {
-	it      *record.InboxItem
+	ref     Ref
 	copied  record.InboxItem
 	g       *record.InboxSuggestion
 	version int
@@ -157,9 +157,11 @@ type Proposed struct {
 	stops   bool
 }
 
-// Item is a copy of the item with the proposal, and Live the item itself, to name it to other operations.
+// Item is a copy of the item with the proposal.
 func (d *Proposed) Item() *record.InboxItem { return &d.copied }
-func (d *Proposed) Live() *record.InboxItem { return d.it }
+
+// Ref names the item the proposal was applied to.
+func (d *Proposed) Ref() Ref { return d.ref }
 
 // Offered is the new suggestion; nil when there is none, or the item keeps the same one it had.
 func (d *Proposed) Offered() *record.InboxSuggestion { return d.g }
@@ -185,7 +187,7 @@ func (v *Viewed) Take(ctx context.Context, a Proposal, began time.Time) (*Propos
 		return nil, ErrViewMoved
 	}
 	w := BeginWrite(it)
-	d := &Proposed{it: it}
+	d := &Proposed{ref: b.ref(it)}
 	if a.reported != "" && !inboxreconcile.IsDuplicateReported(it.Chain, func(e record.InboxChainEntry) (bool, string) { return e.Kind == record.ChainReported, e.Detail }, a.reported) {
 		b.ChainAdd(it, record.InboxChainEntry{Kind: record.ChainReported, At: now,
 			Text: i18n.T(b.UserLang(), "assistant-inbox_chain.reported", i18n.Args{"text": a.reported}), Detail: a.reported, Via: a.reporter})
@@ -209,11 +211,11 @@ func (v *Viewed) Take(ctx context.Context, a Proposal, began time.Time) (*Propos
 	}
 	if a.reviewed {
 		it.FinishReview(a.g != nil && a.g.Kind == record.SuggestConclusion && !a.g.Handback, a.summary, a.recap, a.note, a.sourceName, a.rev)
-		b.NoteTierLocked(it)
+		b.noteTierLocked(it)
 	}
 	d.version = it.SuggestSeq
 	b.Settle(w)
-	d.copied = inboxread.Clone(*it)
+	d.copied = it.SourceCopy()
 	if d.g != nil {
 		d.g = record.CopySuggestion(d.g)
 	}
@@ -231,7 +233,7 @@ func (v *Viewed) Take(ctx context.Context, a Proposal, began time.Time) (*Propos
 func (b *Book) proposeLocked(v *Viewed, a Proposal, d *Proposed, now time.Time) *inboxreconcile.Timing {
 	it, g := v.it, a.g
 	it.BindProposal(g, v.from, a.decision, a.rules.policy, now)
-	if g.Kind == record.SuggestAgent && b.PolicyTwinLocked(it) != TwinNever {
+	if g.Kind == record.SuggestAgent && b.policyTwinLocked(it) != TwinNever {
 		last := ""
 		if it.Agent != nil {
 			last = it.Agent.AutoStartOf
@@ -294,7 +296,7 @@ func (b *Book) followLocked(v *Viewed, a Proposal, now time.Time) {
 		it.Suggestion = g
 	}
 	keepAgent := v.from == nil && it.Handling != nil && it.Handling.State == record.HandlingAgent
-	b.WaitForOtherSideLocked(it, a.follow, record.ViaAssistant, now, a.loc, true)
+	b.waitForOtherSideLocked(it, a.follow, record.ViaAssistant, now, a.loc, true)
 	if keepAgent {
 		// The follow is this turn's outcome, but the current Agent still owns the matter until it stops.
 		it.Agent.Back = record.HandlingWaiting

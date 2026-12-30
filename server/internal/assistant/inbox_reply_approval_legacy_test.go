@@ -41,7 +41,7 @@ func TestInboxReplyApprovalLegacyWarningSurvivesRestart(t *testing.T) {
 			s.inbox.Hold()
 			s.inbox.look().Items()[it.ID] = it
 			s.inbox.Release()
-			if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); failed[it.ID] {
+			if failed := s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it})); failed[it.ID] {
 				t.Fatal("could not store the original legacy draft")
 			}
 			if clock == "draft time" {
@@ -161,7 +161,7 @@ func TestInboxReplyApprovalLegacyRepairsExistingReceipt(t *testing.T) {
 			s.inbox.Hold()
 			s.inbox.look().Items()[it.ID] = it
 			s.inbox.Release()
-			if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); failed[it.ID] {
+			if failed := s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it})); failed[it.ID] {
 				t.Fatal("could not store the already-reminded legacy draft")
 			}
 			s.checkInboxReplyApprovals(ctx, now)

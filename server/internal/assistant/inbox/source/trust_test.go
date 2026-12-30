@@ -59,11 +59,12 @@ func TestGroupWriteTrustOnlyDowngrades(t *testing.T) {
 			thing := connector.InboxThing{ID: "evt1", Thread: "chat:g", Kind: "group", Last: "m2", At: now}
 			g := d.Grouping(src, thing, ModelPlan(Plan("evt1", "m2")), false)
 			got := g.Put(Plan("evt1", "m2"), connector.GroupAppend{}, thing)
-			if got == nil {
-				t.Fatal("Put returned nil")
+			if got == (ledger.Ref{}) {
+				t.Fatal("Put returned zero ref")
 			}
-			if got.SourceTrusted == nil || *got.SourceTrusted != tc.wantTrust {
-				t.Fatalf("marker = %v, want %v", got.SourceTrusted, tc.wantTrust)
+			gotItem := ledgertest.Look(d.book).Step().Of(got)
+			if gotItem == nil || gotItem.SourceTrusted == nil || *gotItem.SourceTrusted != tc.wantTrust {
+				t.Fatalf("marker = %+v, want %v", gotItem, tc.wantTrust)
 			}
 		})
 	}

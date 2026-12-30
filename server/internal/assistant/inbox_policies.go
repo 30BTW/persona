@@ -42,18 +42,6 @@ func (s *Service) setPolicy(ctx context.Context, p ledger.InboxPolicy) (ledger.I
 	return saved, applied, err
 }
 
-// removePolicy takes policies drop says yes to away; the items keep the tier they gave them (the next triage decides again).
-func (s *Service) removePolicy(ctx context.Context, drop func(ledger.InboxPolicy) bool) (bool, error) {
-	removed, err := s.inbox.RemovePolicy(ctx, drop)
-	if err != nil {
-		return removed, err
-	}
-	if removed {
-		reconcileInboxAutoStarts(ctx, s)
-	}
-	return removed, nil
-}
-
 // listedPolicies are the policies with their source's name.
 func (s *Service) listedPolicies() []ledger.InboxPolicy {
 	policies := s.inbox.ListedPolicies()
@@ -128,9 +116,10 @@ func (s *Service) inboxPolicyRoutes() {
 	s.handle("DELETE /api/v1/inbox/policies/{id}", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
 			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
-				_, err := s.removePolicy(ctx, func(p ledger.InboxPolicy) bool {
-					return p.ID == id && (!ext || s.inbox.RuleVisibleLocked(p.Source, p.Tag, p.Value, visCfg, allowed))
-				})
+				removed, err := s.inbox.RemoveVisiblePolicy(ctx, id, visCfg, allowed, ext)
+				if err == nil && removed {
+					reconcileInboxAutoStarts(ctx, s)
+				}
 				return err
 			})
 	})

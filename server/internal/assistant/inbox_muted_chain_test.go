@@ -41,10 +41,13 @@ func TestInboxMutedChain(t *testing.T) {
 					case "applyMutes":
 						b.Hold()
 						b.look().Items()[it.ID] = it
-						writes := b.ApplyMutesLocked(now, nil)
+						batch := b.BeginRound(false)
+						batch.Stage(it, "")
+						kept, _ := b.bare().LetIn(nil, now)
+						b.EndRound()
 						b.Release()
-						if len(writes) != 1 {
-							t.Fatalf("mute writes = %d, want 1", len(writes))
+						if len(kept) != 1 || it.Open() {
+							t.Fatalf("muted admission: kept=%d open=%v", len(kept), it.Open())
 						}
 					case "sortBatch":
 						b.Hold()

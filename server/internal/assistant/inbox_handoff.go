@@ -146,7 +146,7 @@ func (s *Service) handOff(ctx context.Context, id string, in handoffReq) (record
 		}
 		return record.InboxItem{}, SessionRef{}, err
 	}
-	it := start.Item()
+	r := start.Ref()
 	if promise := start.Promise(); promise != nil {
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			return record.InboxItem{}, SessionRef{}, errTodosUnavailable
@@ -155,14 +155,14 @@ func (s *Service) handOff(ctx context.Context, id string, in handoffReq) (record
 			return record.InboxItem{}, SessionRef{}, i18n.Err("assistant-owner_promise.covered")
 		}
 	}
-	allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
+	allowed, err := s.inboxRefModelAllowed(ctx, r)
 	if err != nil {
 		return record.InboxItem{}, SessionRef{}, err
 	}
 	if !allowed {
 		return record.InboxItem{}, SessionRef{}, record.ErrCannotReply
 	}
-	h, err := b.BeginHandoff(it, op, ledger.NewHandoffTerms(in.version, in.reviewGeneration, in.ReusePending))
+	h, err := b.BeginHandoff(r, op, ledger.NewHandoffTerms(in.version, in.reviewGeneration, in.ReusePending))
 	if err != nil {
 		return record.InboxItem{}, SessionRef{}, err
 	}
@@ -181,7 +181,7 @@ func (s *Service) handOff(ctx context.Context, id string, in handoffReq) (record
 	}
 	out := h.Sent(to, taskapp.HandoffTargetChainText(b.UserLang(), true, ""), in.ReusePending, time.Now())
 	// No rollback: the message is in the conversation. The record stays in memory and the item's next save writes it.
-	if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); failed[id] {
+	if failed := s.inbox.Save(ctx, []ledger.Ref{h.Ref()}); failed[id] {
 		s.logf("inbox: %s was handed to %s but could not be saved; the live state stays until the next save", id, short(to.SessionID))
 	}
 	return out, to, nil
@@ -200,9 +200,9 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		b.handingOff.CompareAndDelete(id, mu)
 		return record.InboxItem{}, SessionRef{}, err
 	}
-	it := h.Item()
+	r := h.Ref()
 	if original, out, known := h.Known(); known {
-		if in.durable && s.inbox.Save(ctx, []*record.InboxItem{it})[id] {
+		if in.durable && b.Save(ctx, []ledger.Ref{r})[id] {
 			return record.InboxItem{}, SessionRef{}, ledger.ErrNotPersisted
 		}
 		return out, original, nil
@@ -210,7 +210,7 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 	now := time.Now().UTC()
 	var linked ledger.HandoffTask
 	if link := h.Link(); link.Allowed() && inboxreconcile.HandoffGenerationAllowed(h.Generation(), in.reviewGeneration, in.durable) {
-		if allowed, err := s.inboxVisibilityModelAllowed(ctx, it); err == nil && allowed {
+		if allowed, err := s.inboxRefModelAllowed(ctx, r); err == nil && allowed {
 			todo, title := s.resolveAndPersistHandoffTask(ctx, id, "", in.Kind == "agent", to, in.targetSess, link.Source(), link.Title(), link.URL(), link.Provider(), now)
 			linked = ledger.NewHandoffTask(todo, title, in.markDone)
 		}
@@ -220,7 +220,7 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 	if err != nil {
 		return record.InboxItem{}, SessionRef{}, handoffErr(err)
 	}
-	if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); failed[id] {
+	if failed := b.Save(ctx, []ledger.Ref{r}); failed[id] {
 		s.logf("inbox: %s was handed to %s but could not be saved; the live state stays until the next save", id, short(to.SessionID))
 		if in.durable {
 			return record.InboxItem{}, SessionRef{}, ledger.ErrNotPersisted
@@ -328,10 +328,6 @@ func (s *Service) forwardLarkMentions(ctx context.Context, only ...string) {
 	}
 }
 
-func handoffTo(it *record.InboxItem, sid string) *InboxHandoff {
-	return inboxreconcile.HandoffTo(it.Handoffs, sid)
-}
-
 // renderHandoffNote is a handling note for a conversation the item was handed to, wrapped to name the item.
 func renderHandoffNote(n record.InboxNote, owner, id, title string) string {
 	return renderHandoffNoteIn(n, owner, id, title, "")
@@ -350,11 +346,11 @@ func (s *Service) tellHandoff(ctx context.Context, id, title string, to SessionR
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		hello := s.hello(cctx)
-		it, live := s.inbox.Live(id)
-		if !live {
+		r, found := s.inbox.HandoffTarget(id)
+		if !found {
 			return
 		}
-		allowed, err := s.inboxVisibilityModelAllowed(cctx, it)
+		allowed, err := s.inboxRefModelAllowed(cctx, r)
 		if err != nil || !allowed {
 			if err != nil {
 				s.logf("inbox: tell %s about %s: fresh visibility: %v", short(to.SessionID), id, err)
@@ -391,10 +387,10 @@ func (s *Service) handoffAgentStarted(hs *handoffStart, machine, session, prompt
 
 // confirmHandedAgent starts or continues the Agent of a hand-off conversation's confirmed suggestion;
 // the chain links the sub-session.
-func (s *Service) confirmHandedAgent(ctx context.Context, it *record.InboxItem, g *record.InboxSuggestion, text string, edited bool,
+func (s *Service) confirmHandedAgent(ctx context.Context, r ledger.Ref, g *record.InboxSuggestion, text string, edited bool,
 	startNewOverride, readonlyOverride *bool, to SessionRef, title string) (record.InboxItem, error) {
-	hs := &handoffStart{item: it.ID}
-	continued, machine, session, turnFloor, _, _, err := executeInboxAgentConfirm(ctx, s, it, g, text, to.SessionID, startNewOverride, readonlyOverride, false, s.inboxConfigFresh, hs)
+	hs := &handoffStart{item: r.ID()}
+	continued, machine, session, turnFloor, _, _, err := executeInboxAgentConfirm(ctx, s, r, g, text, to.SessionID, startNewOverride, readonlyOverride, false, s.inboxConfigFresh, hs)
 	l, now := s.inbox.UserLang(), time.Now().UTC()
 	var e *record.InboxChainEntry
 	switch {
@@ -409,10 +405,10 @@ func (s *Service) confirmHandedAgent(ctx context.Context, it *record.InboxItem, 
 	default:
 		session = hs.session
 	}
-	out := s.inbox.AddToHistory(it, e)
-	s.inbox.Save(ctx, []*record.InboxItem{it})
+	out := s.inbox.AddToHistory(r, e)
+	s.inbox.Save(ctx, []ledger.Ref{r})
 	if err == nil {
-		s.tellHandoff(ctx, it.ID, title, to, record.InboxNote{Name: prompts.NoteAgentStarted, Text: text, Edited: edited,
+		s.tellHandoff(ctx, r.ID(), title, to, record.InboxNote{Name: prompts.NoteAgentStarted, Text: text, Edited: edited,
 			Machine: machine, Session: session, Continued: continued})
 	}
 	return out, err

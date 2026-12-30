@@ -123,7 +123,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 			}
 			b.RoundWrite(item)
 			item.Connector.PreviewMedia = slices.Clone(t.PreviewMedia)
-			if !Contains(changed, item) {
+			if !slices.Contains(changed, item) {
 				changed = append(changed, item)
 			}
 		}
@@ -138,7 +138,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 				if scoped && exact.DoneAt == nil {
 					exact.Connector.Replay = true
 				}
-				if !Contains(changed, exact) {
+				if !slices.Contains(changed, exact) {
 					changed = append(changed, exact)
 				}
 			}
@@ -174,7 +174,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 			if open != nil {
 				// The user's reply is evidence for the settle pass, not a filing (inbox_owner_response.go).
 				if deferred, moved := b.deferOwnerReply(open, t, now); deferred {
-					if moved && !Contains(changed, open) {
+					if moved && !slices.Contains(changed, open) {
 						changed = append(changed, open)
 					}
 					continue
@@ -186,7 +186,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 					rc.index.Note(open.ID)
 				}
 				index.Note(open)
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}
@@ -226,7 +226,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 				b.RoundWrite(open)
 				setRuleTier(open, t)
 				b.NoteTier(open)
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}
@@ -235,7 +235,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 			if av := inboxview.ThingAvatar(t); open.Connector != nil && open.Connector.Avatar != av && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
 				b.RoundWrite(open)
 				open.Connector.Avatar = av
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}
@@ -243,12 +243,12 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 			if open.Connector != nil && open.HoldsLast(t.Last) && len(t.PreviewMedia) == 0 && len(open.Connector.PreviewMedia) > 0 {
 				b.RoundWrite(open)
 				open.Connector.PreviewMedia = nil
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}
 			// The user's reaction (or its absence) is evidence about the item's newest move only.
-			if (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) && b.takeOwnerResponse(open, t) && !Contains(changed, open) {
+			if (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) && b.takeOwnerResponse(open, t) && !slices.Contains(changed, open) {
 				changed = append(changed, open)
 			}
 			// Read elsewhere counts only for the item's newest move: an older thing read (a connector restarted after it
@@ -259,7 +259,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 				if open.CanFileOnRead() {
 					b.File(open, now, "read")
 				}
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}
@@ -303,7 +303,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 		changed = append(changed, it)
 	}
 	for _, it := range renamed {
-		if !Contains(changed, it) {
+		if !slices.Contains(changed, it) {
 			changed = append(changed, it)
 		}
 	}
@@ -413,30 +413,30 @@ func (b *Pass) applyConnectorTerminalEntityLocked(rc EntityStates, id string, op
 			b.RoundWrite(src)
 			src.ExternalPath = path
 			rc.index.Note(src.ID)
-			if !Contains(changed, src) {
+			if !slices.Contains(changed, src) {
 				changed = append(changed, src)
 			}
 		}
 		if src.Connector == nil && src.TaskEventMark(markID).Key != string(state) {
 			b.RoundWrite(src)
 			src.MarkTaskEvent(markID, string(state))
-			if !Contains(changed, src) {
+			if !slices.Contains(changed, src) {
 				changed = append(changed, src)
 			}
 		} else if src.Connector != nil && !strings.EqualFold(src.Connector.ThreadState, string(state)) {
 			b.RoundWrite(src)
 			src.Connector.ThreadState = string(state)
-			if !Contains(changed, src) {
+			if !slices.Contains(changed, src) {
 				changed = append(changed, src)
 			}
 		}
-		if b.captureEnd(src, ref, state, t.Last) && !Contains(changed, src) {
+		if b.captureEnd(src, ref, state, t.Last) && !slices.Contains(changed, src) {
 			changed = append(changed, src)
 		}
 	}
 	extra, _ := b.EndEntity(excludeIDs, ref, state, now, true, rc, nil)
 	for _, x := range extra {
-		if !Contains(changed, x) {
+		if !slices.Contains(changed, x) {
 			changed = append(changed, x)
 		}
 	}
@@ -518,8 +518,6 @@ func setRuleTier(it *record.InboxItem, t connector.InboxThing) {
 	}
 }
 
-func Contains(list []*record.InboxItem, it *record.InboxItem) bool { return slices.Contains(list, it) }
-
 // migrateReleaseThreads is an explicit same-source migration, not a heuristic over titles or IDs. The original
 // rows remain members (with their source threads and reply targets) and no receipt or notification ledger is reset.
 func (b *Pass) migrateReleaseThreads(source string, things []connector.InboxThing) []*record.InboxItem {
@@ -583,11 +581,11 @@ func (b *Pass) CorrelateReleases(changed []*record.InboxItem, now time.Time) []*
 		// Newly merged moves are already in the combined chain; followMerged must not count them a second time.
 		for _, it := range took {
 			it.TakeReceived()
-			if !Contains(changed, it) {
+			if !slices.Contains(changed, it) {
 				changed = append(changed, it)
 			}
 		}
-		if !Contains(changed, sv) {
+		if !slices.Contains(changed, sv) {
 			changed = append(changed, sv)
 		}
 	}

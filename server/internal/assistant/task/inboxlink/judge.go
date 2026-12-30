@@ -3,13 +3,12 @@ package inboxlink
 import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // Judging is an item a model is asked about: which task it belongs to.
 type Judging struct {
-	it          *record.InboxItem
+	item        ledger.Ref
 	prior, last string
 	ref         Ref
 }
@@ -18,19 +17,20 @@ func (j Judging) Prior() string { return j.prior }
 func (j Judging) Ref() Ref      { return j.ref }
 
 // Judging starts the question; false for an item that takes no judged task.
-func (l *Linker) Judging(it *record.InboxItem) (j Judging, ok bool) {
-	l.book.Step(func(*ledger.Step) {
-		if it.Agent == nil || it.ExternallyRouted() || !it.TaskLinkEligible() {
+func (l *Linker) Judging(r ledger.Ref) (j Judging, ok bool) {
+	l.book.Step(func(b *ledger.Step) {
+		it := b.Of(r)
+		if it == nil || it.Agent == nil || it.ExternallyRouted() || !it.TaskLinkEligible() {
 			return
 		}
-		j, ok = Judging{it: it, prior: it.Agent.TodoID, last: it.Last, ref: RefOf(it)}, true
+		j, ok = Judging{item: r, prior: it.Agent.TodoID, last: it.Last, ref: RefOf(it)}, true
 	})
 	return j, ok
 }
 
 func (j Judging) stands(b *ledger.Step) bool {
-	it := j.it
-	return b.Item(it.ID) == it && it.Open() && it.Last == j.last && it.Agent != nil &&
+	it := b.Of(j.item)
+	return it != nil && b.Item(it.ID) == it && it.Open() && it.Last == j.last && it.Agent != nil &&
 		it.Agent.TodoID == j.prior && !it.ExternallyRouted() && it.TaskLinkEligible()
 }
 
@@ -48,10 +48,11 @@ func (l *Linker) Judged(j Judging, todo string, preserved bool, w *ledger.Write)
 		if ok = j.stands(b); !ok {
 			return
 		}
-		b.Relist(j.it.ID)
+		it := b.Of(j.item)
+		b.Relist(it.ID)
 		if preserved {
 			held := w != nil && b.Holds(w)
-			link(j.it, todo)
+			link(it, todo)
 			if held {
 				b.Settle(w)
 			}
@@ -73,7 +74,7 @@ const (
 
 // Recheck is one item whose task the user asks for again.
 type Recheck struct {
-	it     *record.InboxItem
+	ref    ledger.Ref
 	snap   record.InboxItem
 	listed record.InboxItem
 	status string
@@ -82,9 +83,12 @@ type Recheck struct {
 
 func (r Recheck) Status() string           { return r.status }
 func (r Recheck) Listed() record.InboxItem { return r.listed }
-func (r Recheck) Snap() *record.InboxItem  { return &r.snap }
-func (r Recheck) Item() *record.InboxItem  { return r.it }
-func (r Recheck) Write() *ledger.Write     { return r.write }
+func (r Recheck) Snap() *record.InboxItem {
+	c := r.snap.SourceCopy()
+	return &c
+}
+func (r Recheck) Ref() ledger.Ref      { return r.ref }
+func (r Recheck) Write() *ledger.Write { return r.write }
 
 // Recheck starts one: an item that has a task keeps it, and one that may have none (a bulk notification) loses it, with
 // the write to save (RecheckCleared).
@@ -95,7 +99,7 @@ func (l *Linker) Recheck(id string) (r Recheck, err error) {
 			err = ledger.ErrNoItem
 			return
 		}
-		r = Recheck{it: it, snap: inboxread.Clone(*it), listed: it.Listed()}
+		r = Recheck{ref: b.Ref(it), snap: it.SourceCopy(), listed: it.Listed()}
 		switch {
 		case !it.Open():
 			r.status = RecheckClosed
@@ -113,20 +117,21 @@ func (l *Linker) Recheck(id string) (r Recheck, err error) {
 	return r, err
 }
 
-// Relisted is the recheck with the item as it is listed now, if the Inbox still has it.
+// Relisted is the recheck with the item as it is listed now, if the Inbox still has the same object.
 func (l *Linker) Relisted(r Recheck) Recheck {
 	l.book.Step(func(b *ledger.Step) {
-		if b.Item(r.snap.ID) == r.it {
-			r.listed = r.it.Listed()
+		it := b.Of(r.ref)
+		if it != nil && b.Item(r.snap.ID) == it {
+			r.listed = it.Listed()
 		}
 	})
 	return r
 }
 
 func (r Recheck) goesOn(b *ledger.Step) (Recheck, bool) {
-	it := r.it
+	it := b.Of(r.ref)
 	switch {
-	case b.Item(r.snap.ID) != it || it.Last != r.snap.Last || !it.Open() || !it.TaskLinkEligible():
+	case it == nil || b.Item(r.snap.ID) != it || it.Last != r.snap.Last || !it.Open() || !it.TaskLinkEligible():
 		r.status = RecheckChanged
 	case taskOf(it) != "":
 		r.status, r.listed = RecheckExisting, it.Listed()
@@ -150,7 +155,7 @@ func (l *Linker) Settle(r Recheck, todo string, confirmed bool) (out Recheck, to
 		if out, ok = r.goesOn(b); !ok {
 			return
 		}
-		it := r.it
+		it := b.Of(r.ref)
 		if !confirmed {
 			b.Relist(it.ID)
 			told = []assistantwire.InboxChangedItem{changedItem(it)}

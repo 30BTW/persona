@@ -7,7 +7,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -112,7 +111,7 @@ func (d *Desk) GroupEvents(connectorID, thread, query string, visibility *assist
 				return ok, it.DoneAt, it.Tier, it.Kind, it.Count, it.Title + "\n" + it.Summary + "\n" + string(it.Meta)
 			}, ledger.NewerItem)
 		for _, it := range selected {
-			out = append(out, inboxread.Clone(*it))
+			out = append(out, it.SourceCopy())
 		}
 	})
 	return out
@@ -127,12 +126,12 @@ type Grouping struct {
 	twinOff bool // the AI twin's switch as the write began
 	// waiting are new events whose route is still being decided. They are local to this write, independent of a
 	// concurrent source round.
-	waiting map[string]*record.InboxItem
-	saved   []*record.InboxItem
+	waiting map[string]ledger.Ref
+	saved   []ledger.Ref
 }
 
 func (d *Desk) Grouping(c assistantwire.InboxSource, batch connector.InboxThing, plan *GroupPlan, twinOff bool) *Grouping {
-	return &Grouping{d: d, c: c, batch: batch, plan: plan, twinOff: twinOff, waiting: map[string]*record.InboxItem{}}
+	return &Grouping{d: d, c: c, batch: batch, plan: plan, twinOff: twinOff, waiting: map[string]ledger.Ref{}}
 }
 
 // Shape fits the plan to the conversation as it is now: what a direct chat continues, and one event for its noise.
@@ -252,21 +251,22 @@ func (g *Grouping) Compose(a connector.GroupAppend) connector.InboxThing {
 // written (a connector with meta stops sending what group.append took, and a repeated batch is related once), so an
 // undone event would never come back and an existing one would hand the connector stale meta. Memory keeps the events;
 // the row catches up at their next save.
-func (g *Grouping) End(states EntityStates) []*record.InboxItem {
+func (g *Grouping) End(states EntityStates) []ledger.Ref {
 	g.d.aside(func(b *Pass) {
 		now := time.Now()
-		saved := b.FollowMerged(g.saved, now)
+		saved := b.FollowMerged(itemsOf(b, g.saved), now)
 		ids := make(map[string]bool, len(saved))
 		for _, it := range saved {
 			ids[it.ID] = true
 		}
-		g.saved = b.EndEntitiesOf(saved, ids, now, false, states)
+		saved = b.EndEntitiesOf(saved, ids, now, false, states)
 		if !states.Known() {
+			g.saved = refsOf(b, saved)
 			return
 		}
 		ti := ThingItem(g.c.ID, g.batch)
 		if ti.Lark == nil {
-			for _, it := range g.saved {
+			for _, it := range saved {
 				if it.Lark != nil {
 					ti.Lark = it.Lark
 					break
@@ -278,11 +278,12 @@ func (g *Grouping) End(states EntityStates) []*record.InboxItem {
 			states.Admits(g.c.ID, ti) && b.Muted(ti) == nil {
 			extra, _ := b.EndEntity(ids, ref, st, now, false, states, nil)
 			for _, x := range extra {
-				if !Contains(g.saved, x) {
-					g.saved = append(g.saved, x)
+				if !slices.Contains(saved, x) {
+					saved = append(saved, x)
 				}
 			}
 		}
+		g.saved = refsOf(b, saved)
 	})
 	return g.saved
 }
@@ -290,9 +291,11 @@ func (g *Grouping) End(states EntityStates) []*record.InboxItem {
 // Publish lists the events that waited for their route, those a running round started meanwhile excepted.
 func (g *Grouping) Publish() {
 	g.d.aside(func(b *Pass) {
-		for id, it := range g.waiting {
+		for id, r := range g.waiting {
 			if !b.Has(id) {
-				b.Publish(it)
+				if it := b.Of(r); it != nil {
+					b.Publish(it)
+				}
 			}
 		}
 	})

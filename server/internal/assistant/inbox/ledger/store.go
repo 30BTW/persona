@@ -224,27 +224,34 @@ func (b *Book) ForgetSource(ctx context.Context, source string) (int, error) {
 	return gone, nil
 }
 
-// save persists changed items and announces them. It returns the ids whose rows could not be written (the in-memory
-// state of those is the caller's to roll back: with SaveUndo).
-func (b *Book) Save(ctx context.Context, changed []*record.InboxItem) map[string]bool {
-	return b.SaveUndo(ctx, changed, nil)
+// Save persists the objects the refs name and announces them. It returns the ids whose rows could not be written (the
+// in-memory state of those is the caller's to roll back: with SaveSynthetic or the round's own undo).
+func (b *Book) Save(ctx context.Context, changed []Ref) map[string]bool {
+	return b.saveUndo(ctx, b.originalRows(changed), nil)
 }
 
-// SaveUndo is save with the rollback of what could not be written: undo runs with the failed ids, b.mu held, before
+// saveUndo is save with the rollback of what could not be written: undo runs with the failed ids, b.mu held, before
 // the next save may start. Undone after b.saving, a save queued behind the failed one (the store back by then) would
 // write the change first and the undo would leave memory behind the row until a restart (#4924).
-func (b *Book) SaveUndo(ctx context.Context, changed []*record.InboxItem, undo func(failed map[string]bool)) map[string]bool {
-	return b.SavePrepared(ctx, changed, nil, undo)
+func (b *Book) saveUndo(ctx context.Context, changed []*record.InboxItem, undo func(failed map[string]bool)) map[string]bool {
+	return b.savePrepared(ctx, changed, nil, undo)
 }
 
-// SavePrepared can stage a detached row and publish its committed effects under mu before saving is released.
+// savePrepared can stage a detached row and publish its committed effects under mu before saving is released.
 // prepare runs under mu; finish runs there after the store answers, including when every row succeeded.
-func (b *Book) SavePrepared(ctx context.Context, changed []*record.InboxItem, prepare func(*record.InboxItem) *record.InboxItem, finish func(map[string]bool)) map[string]bool {
+func (b *Book) savePrepared(ctx context.Context, changed []*record.InboxItem, prepare func(*record.InboxItem) *record.InboxItem, finish func(map[string]bool)) map[string]bool {
 	return b.write(ctx, changed, saveOptions{prepare: prepare, finish: finish})
 }
 
+// SaveSynthetic persists the changed refs together with the writes' undo, exactly like the old SaveUndo with
+// undoWrites("synthetic Inbox item"). It keeps the plain undo path rather than SaveWrites, whose single-review write
+// has a separate storage path.
+func (b *Book) SaveSynthetic(ctx context.Context, changed []Ref, ws []*Write) map[string]bool {
+	return b.saveUndo(ctx, b.originalRows(changed), b.undoWrites(ws, "synthetic Inbox item"))
+}
+
 // SavePost stores a conversation's own item: only while the conversation is there, and also before the book holds the
-// item. prepare and finish are SavePrepared's.
+// item. prepare and finish are savePrepared's.
 func (b *Book) SavePost(ctx context.Context, machine, session string, it *record.InboxItem, prepare func(*Step, *record.InboxItem) *record.InboxItem, finish func(*Step, map[string]bool)) map[string]bool {
 	step := &Step{b: b}
 	return b.write(ctx, []*record.InboxItem{it}, saveOptions{prepare: func(row *record.InboxItem) *record.InboxItem { return prepare(step, row) },
@@ -259,11 +266,11 @@ func (b *Book) saveMerged(ctx context.Context, changed []*record.InboxItem, befo
 
 // SaveRound stores what a round changed (ws its settled writes) and undoes what failed. silent items are stored and not
 // announced; a replay wakes nothing beyond what it was asked for.
-func (b *Book) SaveRound(ctx context.Context, changed, silent []*record.InboxItem, ws []*Write, replay bool) map[string]bool {
-	return b.write(ctx, changed, saveOptions{silent: silent, finish: b.UndoWrites(ws, "what the round changed"), replay: replay})
+func (b *Book) SaveRound(ctx context.Context, changed, silent []Ref, ws []*Write, replay bool) map[string]bool {
+	return b.write(ctx, b.originalRows(changed), saveOptions{silent: b.originalRows(silent), finish: b.undoWrites(ws, "what the round changed"), replay: replay})
 }
 
-// SaveWrites persists the items of settled writes and restores, inside the saving window (SaveUndo), each one whose row
+// SaveWrites persists the items of settled writes and restores, inside the saving window (saveUndo), each one whose row
 // failed while it still holds what its change left; what names the change in the log. It returns the failed ids.
 func (b *Book) SaveWrites(ctx context.Context, ws []*Write, what string) map[string]bool {
 	if len(ws) == 0 {
@@ -272,13 +279,13 @@ func (b *Book) SaveWrites(ctx context.Context, ws []*Write, what string) map[str
 	if len(ws) == 1 && ws[0].review != nil {
 		return b.saveTimed(ctx, ws[0], what, nil)
 	}
-	return b.SaveUndo(ctx, ItemsOf(ws), b.UndoWrites(ws, what))
+	return b.saveUndo(ctx, itemsOf(ws), b.undoWrites(ws, what))
 }
 
 // saveTimed is SaveWrites of one write that says in receipt when its row was written.
 func (b *Book) saveTimed(ctx context.Context, w *Write, what string, receipt *inboxreconcile.WriteReceipt) map[string]bool {
 	ws := []*Write{w}
-	return b.write(ctx, ItemsOf(ws), saveOptions{finish: b.UndoWrites(ws, what), receipt: receipt, guard: w})
+	return b.write(ctx, itemsOf(ws), saveOptions{finish: b.undoWrites(ws, what), receipt: receipt, guard: w})
 }
 
 // holdSaves lets the caller change items and store them (saveMerged) with no other save in between.

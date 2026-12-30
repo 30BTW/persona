@@ -260,7 +260,7 @@ func TestTaskPlanInboxConcurrentWriteCannotLeaveADeletedTarget(t *testing.T) {
 		t.Fatalf("expected a visible admission failure: %+v %v", p, err)
 	}
 	// The concurrent writer runs after the failed save releases the saving window.
-	if s.inbox.Save(ctx, []*record.InboxItem{it})[it.ID] {
+	if s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}))[it.ID] {
 		t.Fatal("persist newer Inbox write")
 	}
 	s.inbox.Hold()
@@ -422,7 +422,7 @@ func TestTaskPlanInboxOneFinishedTaskDoesNotFileOtherWork(t *testing.T) {
 	if _, err := s.editTodo(ctx, last.ID, db.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
-	s.fileTaskDone(ctx, []*record.InboxItem{it})
+	s.fileTaskDone(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}))
 	s.inbox.Hold()
 	open := it.Open()
 	s.inbox.Release()
@@ -432,7 +432,7 @@ func TestTaskPlanInboxOneFinishedTaskDoesNotFileOtherWork(t *testing.T) {
 	if _, err := s.editTodo(ctx, first.ID, db.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
-	s.fileTaskDone(ctx, []*record.InboxItem{it})
+	s.fileTaskDone(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}))
 	s.inbox.Hold()
 	defer s.inbox.Release()
 	if it.Open() {

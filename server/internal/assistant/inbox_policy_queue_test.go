@@ -235,7 +235,7 @@ func TestInboxPolicyNeverQueueReload(t *testing.T) {
 	h.enableTwin()
 	it := queuePolicyItem(t, h, "queued")
 	ctx := context.Background()
-	h.Service.inbox.Save(ctx, []*record.InboxItem{it})
+	h.Service.inbox.Save(ctx, h.Service.inbox.inboxRefs([]*record.InboxItem{it}))
 	setPolicyFor(t, h, ledger.InboxPolicy{Source: "example", Tag: connector.TagChat, Value: "chat", Twin: TwinNever})
 	reloaded := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
 	if err := reloaded.inboxReady(ctx); err != nil {

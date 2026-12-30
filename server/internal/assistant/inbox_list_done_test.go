@@ -274,9 +274,7 @@ func TestInboxFoldersCountTheWindow(t *testing.T) {
 			listed++
 		}
 	}
-	h.Service.inbox.Hold()
-	folders := h.Service.inbox.PathAggregateLocked(false, nil, nil, false)
-	h.Service.inbox.Release()
+	_, folders := h.Service.inbox.PathState(false, nil, nil, false)
 	// two open items and ledger.ListDone+20 done within the window (mail:aged is past it); the list has the newest
 	// ledger.ListDone of the done ones
 	if len(folders) != 1 || folders[0].Count() != 2+ledger.ListDone+20 || folders[0].Open() != 2 || listed != 2+ledger.ListDone {

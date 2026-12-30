@@ -121,10 +121,13 @@ func TestInboxExplicitGlobalMuteIgnoresConcurrentReplayScope(t *testing.T) {
 	h.Service.inbox.look().Items()[one.ID], h.Service.inbox.look().Items()[two.ID] = one, two
 	h.Service.inbox.look().SetMutes([]ledger.InboxMute{{ID: "mute-1", Source: "example", Tag: connector.TagRepo, Value: "org/private", Name: "org/private"}})
 	h.Service.inbox.BeginRound(true).Select(one.ID)
-	writes := h.Service.inbox.ApplyMutesLocked(now, nil)
 	h.Service.inbox.Release()
-	if len(writes) != 2 || one.Open() || two.Open() {
-		t.Fatalf("explicit global mute only filed the replay-selected item: writes=%d first=%v second=%v", len(writes), one.Open(), two.Open())
+	_, applied, err := h.Service.inbox.AddMute(context.Background(), ledger.InboxMute{ID: "mute-1", Source: "example", Tag: connector.TagRepo, Value: "org/private", Name: "org/private"})
+	if err != nil {
+		t.Fatalf("add global mute: %v", err)
+	}
+	if applied != 2 || one.Open() || two.Open() {
+		t.Fatalf("explicit global mute only filed the replay-selected item: writes=%d first=%v second=%v", applied, one.Open(), two.Open())
 	}
 }
 

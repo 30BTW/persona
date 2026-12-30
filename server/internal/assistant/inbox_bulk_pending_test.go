@@ -57,7 +57,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 						h.Service.inbox.CloseHandling(it, "user", time.Now().Add(-time.Minute))
 						it.Agent.Pending = nil
 					}
-					if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it}); len(failed) != 0 {
+					if failed := h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it})); len(failed) != 0 {
 						t.Fatal("seeding the existing stored row failed")
 					}
 					before := stateOf(h, it)
@@ -104,7 +104,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 							t.Fatal("the failed first request changed its existing row or nested state")
 						}
 					}
-					h.Service.deliverNotes(context.Background(), it)
+					h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 					wantNotes := 0
 					if !fail && !first.reopen {
 						wantNotes = 1
@@ -119,7 +119,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					if fail && len(retry["changed"].([]any)) != 1 || !fail && !filter && !slices.Equal(jsonIDs(retry["unchanged"]), []string{it.ID}) {
 						t.Fatalf("retry did not distinguish committed from failed filing: %v", retry)
 					}
-					h.Service.deliverNotes(context.Background(), it)
+					h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 					wantNotes = 0
 					if !second.reopen {
 						wantNotes = 1
@@ -145,7 +145,7 @@ func TestInboxBulkPendingFilingDoesNotBlockOtherSuccesses(t *testing.T) {
 		t.Run(fmt.Sprint("firstFail=", fail), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
 			pending, other := filingItem(h, "item"), filingItem(h, "other")
-			if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{pending, other}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{pending, other})); len(failed) != 0 {
 				t.Fatal("seeding stored rows failed")
 			}
 			if fail {
@@ -204,7 +204,7 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 						item.Tier, item.Last = record.TierFYI, "1"
 					}
 					source.Source, tier.Tier = "example-source", record.TierAction
-					if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it, arrived, source, tier}); len(failed) != 0 {
+					if failed := h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it, arrived, source, tier})); len(failed) != 0 {
 						t.Fatal("seeding existing stored rows failed")
 					}
 					if fail {

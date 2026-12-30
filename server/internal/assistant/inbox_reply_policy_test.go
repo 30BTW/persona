@@ -459,7 +459,7 @@ func TestInboxReplyPolicyAgentConfirmationGateLegacySchema(t *testing.T) {
 		g := &record.InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the synthetic request", At: time.Now(), MachineID: "server"}
 		record.SnapshotReplyPolicy(g, it, legacyReplyPolicyTestConfig())
 		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-		_, err := h.Service.confirmHandedAgent(context.Background(), it, g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
+		_, err := h.Service.confirmHandedAgent(context.Background(), h.Service.inbox.inboxRef(it), g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
 		if !errors.Is(err, record.ErrReplyPolicyDenied) {
 			t.Fatalf("handed-off restricted Agent error = %v", err)
 		}
@@ -1180,7 +1180,7 @@ func TestInboxReplyPolicyMergedContextInvalidatesDraftLegacySchema(t *testing.T)
 	h.Service.inbox.look().Items()[member.ID] = member
 	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{it, member}, time.Now())
 	h.Service.inbox.Release()
-	if survivor != it || it.Last != oldLast {
+	if survivor != h.Service.inboxRef(it) || it.Last != oldLast {
 		t.Fatalf("test merge unexpectedly changed the survivor or Last: %+v", it)
 	}
 	if !it.ReplyContextTruncated {
@@ -1280,8 +1280,9 @@ func checkCrossSourceMergeKeepsMemberScope(t *testing.T, v replyPolicySchema) {
 		h.Service.inbox.look().Items()[member.ID] = member
 		survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{it, member}, time.Now())
 		h.Service.inbox.Release()
-		if survivor != it || survivor.Source != "lark" || len(survivor.MergedFrom) != 1 || survivor.MergedFrom[0].Source != "mail" {
-			t.Fatalf("test did not build a cross-source merge: %+v", survivor)
+		survivorIt := h.Service.inbox.liveItem(survivor)
+		if survivor != h.Service.inboxRef(it) || survivorIt.Source != "lark" || len(survivorIt.MergedFrom) != 1 || survivorIt.MergedFrom[0].Source != "mail" {
+			t.Fatalf("test did not build a cross-source merge: %+v", survivorIt)
 		}
 		return h, lark, it
 	}
@@ -1812,7 +1813,7 @@ func seedHandledReplyPolicyItem(t *testing.T, h *inboxHub, it *record.InboxItem)
 	it.SetHandling(record.HandlingLooking, "", now)
 	h.Service.inbox.Release()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusIdle})
-	h.Service.inbox.Save(context.Background(), []*record.InboxItem{it})
+	h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it}))
 }
 
 func suggestReplyWithTurn(t *testing.T, h *inboxHub, turn, text string) (string, error) {
@@ -2274,7 +2275,7 @@ func TestInboxReplyPolicySendGate(t *testing.T) {
 		it.Suggestion = g
 		it.SetHandling(record.HandlingDone, "", now)
 		h.Service.inbox.Release()
-		h.Service.inbox.Save(context.Background(), []*record.InboxItem{it})
+		h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it}))
 		return h, lark, it
 	}
 
@@ -2460,32 +2461,59 @@ func TestInboxReplyPolicySendGate(t *testing.T) {
 
 	t.Run("blocks_stale_attempt_at_pre_dispatch_send_boundary_with_zero_sender_calls", func(t *testing.T) {
 		h, lark, it := setupAcceptedSuggestion(t, assistantwire.InboxReplyPolicyConfig{Enabled: true, Revision: "rev-1"}, nil, true)
-		h.Service.inbox.Hold()
 		g := it.Suggestion
-		a := &record.InboxSuggestionAttempt{
-			Version:        g.Version,
-			Status:         record.SuggestionSending,
-			Text:           g.Text,
-			ClientID:       namedClientID("pre-dispatch-check"),
-			Proposal:       record.CopySuggestion(g),
-			Target:         record.SuggestionReplyTarget(it),
-			Category:       g.ReplyPolicy.Category,
-			Route:          g.ReplyPolicy.Route,
-			ContentVersion: g.ReplyPolicy.ContentVersion,
-			PolicyRevision: g.ReplyPolicy.PolicyRevision,
+		rules := ledger.NewReplyRules(h.Service.inboxConfig(context.Background()).ReplyPolicy, nil)
+		ctx := context.Background()
+		confirmation, _, err := h.Service.inbox.ConfirmReply(ctx, it.ID,
+			ledger.NewResponse(g.Version, nil, rules),
+			ledger.NewReplyRequest(namedClientID("pre-dispatch-check"), nil, "server", "server"))
+		if err != nil {
+			t.Fatalf("confirm the accepted suggestion: %v", err)
 		}
-		a.SenderStarted()
-		it.KeepSuggestionAttempt(a)
-		h.Service.inbox.Release()
+		snap := record.CloneReplyPolicySnapshot(g.ReplyPolicy)
+		if _, err := confirmation.Authorize(ctx, snap, nil, rules, nil); err != nil {
+			t.Fatalf("authorize the same revision: %v", err)
+		}
+		if _, err := confirmation.SendAs(ctx, nil); err != nil {
+			t.Fatalf("reserve the sending attempt before dispatch: %v", err)
+		}
+		attempt := record.SuggestionAttempt(it, g.Version)
+		if attempt == nil || attempt.Status != record.SuggestionSending {
+			t.Fatalf("authorized attempt must be saved as sending: %+v", attempt)
+		}
 		// Policy revision advances right before replyInboxDoMode dispatches to the sender.
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy.Revision = "rev-2" })
 
-		sendCtx := context.WithValue(context.Background(), suggestionReplyOnly{}, a)
-		if _, err := h.Service.replyInboxDo(sendCtx, it.ID, a.Text, a.ClientID, false, false); err == nil {
-			t.Fatal("stale attempt at pre-dispatch send boundary must fail closed")
+		sendCtx := context.WithValue(ctx, suggestionReplyOnly{}, confirmation)
+		if _, err := h.Service.replyInboxDo(sendCtx, it.ID, confirmation.Text(), namedClientID("pre-dispatch-check"), false, false); !errors.Is(err, record.ErrReplyPolicyBlocked) {
+			t.Fatalf("stale attempt at pre-dispatch send boundary must fail with ErrReplyPolicyBlocked, got %v", err)
 		}
 		if len(lark.got) != 0 {
 			t.Fatalf("pre-dispatch send gate must make zero sender calls, got %d", len(lark.got))
+		}
+	})
+
+	t.Run("same_revision_attempt_reaches_the_sender", func(t *testing.T) {
+		h, lark, it := setupAcceptedSuggestion(t, assistantwire.InboxReplyPolicyConfig{Enabled: true, Revision: "rev-1"}, nil, true)
+		g := it.Suggestion
+		rules := ledger.NewReplyRules(h.Service.inboxConfig(context.Background()).ReplyPolicy, nil)
+		ctx := context.Background()
+		confirmation, _, err := h.Service.inbox.ConfirmReply(ctx, it.ID,
+			ledger.NewResponse(g.Version, nil, rules),
+			ledger.NewReplyRequest(namedClientID("same-revision-send"), nil, "", ""))
+		if err != nil {
+			t.Fatalf("confirm the accepted suggestion: %v", err)
+		}
+		snap := record.CloneReplyPolicySnapshot(g.ReplyPolicy)
+		if _, err := confirmation.Authorize(ctx, snap, nil, rules, nil); err != nil {
+			t.Fatalf("authorize the same revision: %v", err)
+		}
+		sendCtx := context.WithValue(ctx, suggestionReplyOnly{}, confirmation)
+		if _, err := h.Service.replyInboxDo(sendCtx, it.ID, confirmation.Text(), namedClientID("same-revision-send"), false, false); err != nil {
+			t.Fatalf("same-revision attempt must send, got %v", err)
+		}
+		if len(lark.got) != 1 {
+			t.Fatalf("same-revision control must reach the sender once, got %d", len(lark.got))
 		}
 	})
 }
@@ -2932,12 +2960,12 @@ func replyPolicyRefreshedMailSurvivor(t *testing.T, readBody bool) *record.Inbox
 		Date: message.Date, Snippet: "Ordinary survivor-only snippet"}
 	changed := h.Service.inbox.sources.Mail(account, []assistantwire.InboxMailSummary{summary}, now)
 	h.Service.inbox.Hold()
-	h.Service.inbox.FollowMerged(changed, now)
+	h.Service.inbox.FollowMerged(h.Service.inbox.liveItems(changed), now)
 	h.Service.inbox.Release()
 	if survivor.Last != "9" {
 		t.Fatalf("mail fixture did not refresh the survivor: last=%q", survivor.Last)
 	}
-	if readBody && !h.Service.readMailBody(t.Context(), account, mailBodyOf(survivor)) {
+	if readBody && !h.Service.readMailBody(t.Context(), account, mailBodyOf(&h.Service.inbox, survivor)) {
 		t.Fatal("mail fixture could not read the refreshed survivor body")
 	}
 	return survivor
@@ -2988,11 +3016,11 @@ func replyPolicyAgentStartPolicyChangeDuringSettings(t *testing.T, handed bool) 
 	done := make(chan error, 1)
 	go func() {
 		if handed {
-			_, err := h.Service.confirmHandedAgent(t.Context(), it, g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
+			_, err := h.Service.confirmHandedAgent(t.Context(), h.Service.inbox.inboxRef(it), g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
 			done <- err
 			return
 		}
-		_, err := h.Service.confirmAgent(t.Context(), it, g, g.Text, false, nil, nil)
+		_, err := startConfirmedInboxAgent(t.Context(), h.Service, h.Service.inbox.inboxRef(it), g, g.Text, false, false, nil, nil)
 		done <- err
 	}()
 	select {
@@ -3039,7 +3067,7 @@ func TestInboxReplyPolicyMetadataOnlyMemberUpdateDoesNotReopenSurvivor(t *testin
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[survivor.ID], h.Service.inbox.look().Items()[member.ID] = survivor, member
 	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Renamed connector", nil, time.Now(), false)
-	if !source.Contains(changed, survivor) || !source.Contains(changed, member) || member.TakeReceived() {
+	if !slices.Contains(changed, survivor) || !slices.Contains(changed, member) || member.TakeReceived() {
 		h.Service.inbox.Release()
 		t.Fatalf("test setup did not create a metadata-only update for both rows: changed=%+v", changed)
 	}
@@ -3116,8 +3144,8 @@ func TestInboxReplyPolicyCompleteMailBodyWithHeadersIsNotTruncated(t *testing.T)
 	if len(items) != 1 {
 		t.Fatalf("mail fixture produced %d items, want one", len(items))
 	}
-	it := items[0]
-	if !h.Service.readMailBody(t.Context(), account, mailBodyOf(it)) || it.BodyOf != it.Last || utf8.RuneCountInString(it.Context) <= 3000 {
+	it := h.Service.inbox.liveItem(items[0])
+	if !h.Service.readMailBody(t.Context(), account, mailBodyOf(&h.Service.inbox, it)) || it.BodyOf != it.Last || utf8.RuneCountInString(it.Context) <= 3000 {
 		t.Fatalf("test setup did not create a complete body whose formatted context exceeds the limit: body_of=%q last=%q context_runes=%d",
 			it.BodyOf, it.Last, utf8.RuneCountInString(it.Context))
 	}

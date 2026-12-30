@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 )
 
 // MergedRow is a row the user merged others into, while one title is written for all of them.
@@ -38,10 +37,10 @@ func (m *MergedRow) Rows() []record.InboxItem {
 	if !m.stillLocked() {
 		return nil
 	}
-	rows := []record.InboxItem{inboxread.Clone(*m.it)}
+	rows := []record.InboxItem{m.it.SourceCopy()}
 	for _, ref := range m.it.MergedFrom {
 		if o := m.b.items[ref.ID]; o != nil && o.MergedInto == m.id {
-			rows = append(rows, inboxread.Clone(*o))
+			rows = append(rows, o.SourceCopy())
 		}
 	}
 	return rows

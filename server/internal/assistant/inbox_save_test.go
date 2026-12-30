@@ -82,7 +82,7 @@ func BenchmarkSaveInbox(b *testing.B) {
 		registerInboxSaveItems(s, items)
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				s.inbox.Save(ctx, items)
+				s.inbox.Save(ctx, s.inbox.inboxRefs(items))
 			}
 		})
 	}
@@ -109,7 +109,7 @@ func TestInboxSaveAfterTheWriterLeaseIsLost(t *testing.T) {
 	it := filingItem(h, "item")
 	filingConversation(h, it, "filing-session")
 	it.Agent.Pending, it.Agent.Wake = nil, false // it is owed nothing
-	if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); len(failed) != 0 {
+	if failed := s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it})); len(failed) != 0 {
 		t.Fatalf("save with the lease: %v", failed)
 	}
 	row := func() (raw string) {
@@ -133,7 +133,7 @@ func TestInboxSaveAfterTheWriterLeaseIsLost(t *testing.T) {
 	if failed := s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "a change"); !failed[it.ID] || !w.Undone() {
 		t.Errorf("a change without the lease: failed %v, undone %v", failed, w.Undone())
 	}
-	s.deliverNotes(ctx, it)
+	s.deliverNotes(ctx, s.inbox.inboxRef(it))
 	if got := stateOf(h, it); got != before || row() != stored || changedAfter(h, told, it.ID) || len(f.sentToAgents()) != 0 {
 		t.Errorf("without the lease:\nitem   %s\nbefore %s\nrow    %s\nbefore %s\nannounced %v, told %v", got, before, row(), stored,
 			changedAfter(h, told, it.ID), f.sentToAgents())

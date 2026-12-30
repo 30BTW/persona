@@ -44,7 +44,7 @@ func replayWriteFailureSeed(t *testing.T, h *inboxHub, thread, last, kind, tier 
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.Release()
-	if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it}); len(failed) != 0 {
+	if failed := h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it})); len(failed) != 0 {
 		t.Fatalf("could not seed synthetic inbox item: %v", failed)
 	}
 	return it

@@ -295,7 +295,7 @@ func TestInboxSoftMatchFailedSaveRollsBack(t *testing.T) {
 	s.inbox.Hold()
 	s.inbox.look().Items()[it.ID] = it
 	s.inbox.Release()
-	if s.inbox.Save(ctx, []*record.InboxItem{it})[it.ID] {
+	if s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}))[it.ID] {
 		t.Fatal("save fixture")
 	}
 	if _, err := s.toolTaskPlanFrom(ctx, "box", conversation, softTestArgs("Example Review", "Alice Example", "")); err != nil {
@@ -397,7 +397,7 @@ func TestInboxSoftMatchSurvivesRestart(t *testing.T) {
 	s.inbox.Hold()
 	s.inbox.look().Items()[it.ID] = it
 	s.inbox.Release()
-	if s.inbox.Save(ctx, []*record.InboxItem{it})[it.ID] {
+	if s.inbox.Save(ctx, s.inbox.inboxRefs([]*record.InboxItem{it}))[it.ID] {
 		t.Fatal("save fixture")
 	}
 	if _, err := s.toolTaskPlanFrom(ctx, "box", conversation, softTestArgs("Example Review", "Alice Example", "")); err != nil {

@@ -1,8 +1,10 @@
 package source
 
 import (
+	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -26,9 +28,10 @@ func Reports(things []connector.InboxThing) (rest, reports []connector.InboxThin
 // arrive. A read caused by Persona's own reply, or following a reply already recorded at that position, only sets Read.
 // With the AI twin off, these changes are still recorded, but an existing conversation gets no note or wake and is not
 // moved to Looking. loc is the user's zone.
-func (d *Desk) Reported(id string, reports []connector.InboxThing, twin assistantwire.InboxAgentConfig, loc *time.Location) (changed []*record.InboxItem) {
+func (d *Desk) Reported(id string, reports []connector.InboxThing, twin assistantwire.InboxAgentConfig, loc *time.Location) (changed []ledger.Ref) {
 	now := time.Now()
 	d.collect(func(b *Pass) {
+		var items []*record.InboxItem
 		fresh := map[*record.InboxItem]bool{}
 		for _, t := range reports {
 			it := b.Item(t.ID)
@@ -41,11 +44,12 @@ func (d *Desk) Reported(id string, reports []connector.InboxThing, twin assistan
 			} else if !t.Read {
 				continue
 			}
-			if took(it, t, twin.Enabled, loc, now, fresh) && !Contains(changed, it) {
-				changed = append(changed, it)
+			if took(it, t, twin.Enabled, loc, now, fresh) && !slices.Contains(items, it) {
+				items = append(items, it)
 			}
 		}
 		b.AdmitFreshWakes(twin, now, fresh)
+		changed = refsOf(b, items)
 	})
 	return changed
 }

@@ -99,7 +99,12 @@ func TestInboxGroupComposedEventsDropTheBatchLastText(t *testing.T) {
 func TestWaitingEventLeavesTheRunningRoundsAlone(t *testing.T) {
 	d, book := groupDesk()
 	g := d.Grouping(assistantwire.InboxSource{ID: "lark"}, connector.InboxThing{}, nil, false)
-	g.waiting["both"], g.waiting["mine"] = event("both", record.TierFYI, false), event("mine", record.TierFYI, false)
+	refOf := func(it *record.InboxItem) ledger.Ref {
+		var r ledger.Ref
+		book.Step(func(b *ledger.Step) { r = b.Ref(it) })
+		return r
+	}
+	g.waiting["both"], g.waiting["mine"] = refOf(event("both", record.TierFYI, false)), refOf(event("mine", record.TierFYI, false))
 	d.aside(func(b *Pass) {
 		b.Begin(false)
 		b.Round().Stage(event("both", record.TierFYI, false), "lark")

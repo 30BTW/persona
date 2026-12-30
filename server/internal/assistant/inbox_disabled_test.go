@@ -388,7 +388,7 @@ func TestInboxDisabledDeliveryAndRollback(t *testing.T) {
 			before := stateOf(h, it)
 			run := func() {
 				if path == "delivery" {
-					h.Service.deliverNotes(context.Background(), it)
+					h.Service.deliverNotes(context.Background(), h.Service.inbox.inboxRef(it))
 				} else {
 					h.Service.handPass(context.Background())
 				}

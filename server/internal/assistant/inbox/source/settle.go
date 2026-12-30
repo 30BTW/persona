@@ -9,7 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -159,22 +158,27 @@ func (b *Pass) responded(it *record.InboxItem) bool {
 
 // SettleBatch takes the open "Needs you" items one pass looks at, those not looked at for every, the longest unasked
 // first.
-func (d *Desk) SettleBatch(now time.Time, every time.Duration) (batch []*record.InboxItem) {
+func (d *Desk) SettleBatch(now time.Time, every time.Duration) (batch []ledger.Ref) {
 	d.aside(func(b *Pass) {
-		batch = inboxcontext.SelectSettleBatch(b.Rows(), d.settling.asked, d.settling.seen, now, every, SettlePerPass,
+		items := inboxcontext.SelectSettleBatch(b.Rows(), d.settling.asked, d.settling.seen, now, every, SettlePerPass,
 			func(it *record.InboxItem) string { return it.ID },
 			(*record.InboxItem).Open,
 			func(it *record.InboxItem) time.Time { return it.UpdatedAt },
 			func(it *record.InboxItem) bool { return b.readable(it) || OwnerResponseCandidate(it) },
 			func(it *record.InboxItem) bool { return b.readable(it) || b.responded(it) })
+		batch = refsOf(b, items)
 	})
 	return batch
 }
 
 // SettleBy says how an item of the batch is judged now: on what the connector reported the owner did, or by reading its
 // conversation; neither when it needs no look any more.
-func (d *Desk) SettleBy(it *record.InboxItem) (response, conversation bool) {
+func (d *Desk) SettleBy(r ledger.Ref) (response, conversation bool) {
 	d.aside(func(b *Pass) {
+		it := b.Of(r)
+		if it == nil {
+			return
+		}
 		response = b.responded(it)
 		conversation = !response && b.readable(it)
 	})
@@ -186,8 +190,8 @@ func (d *Desk) SettleUndone(filed []*ledger.Write) {
 	d.aside(func(b *Pass) {
 		for _, w := range filed {
 			if w.Undone() {
-				delete(d.settling.seen, w.Item().ID)
-				b.JudgeAgain(w.Item().ID)
+				delete(d.settling.seen, w.Ref().ID())
+				b.JudgeAgain(w.Ref().ID())
 			}
 		}
 	})
@@ -197,7 +201,7 @@ func (d *Desk) SettleUndone(filed []*ledger.Write) {
 // and what it says is applied only while the item still is the same.
 type Settling struct {
 	d                         *Desk
-	it                        *record.InboxItem
+	ref                       ledger.Ref
 	copied                    record.InboxItem
 	version                   int
 	connector, thread, anchor string
@@ -208,7 +212,7 @@ type Settling struct {
 }
 
 func settlingOf(it *record.InboxItem) Settling {
-	return Settling{it: it, copied: inboxread.Clone(*it), version: SuggestionVersion(it)}
+	return Settling{copied: it.SourceCopy(), version: SuggestionVersion(it)}
 }
 
 // SettlingOf is a Lark item with its conversation, by itself; false when there is none to read.
@@ -221,8 +225,15 @@ func SettlingOf(it *record.InboxItem) (Settling, bool) {
 }
 
 // Conversation is the item with the conversation to read, and the other open events there.
-func (d *Desk) Conversation(it *record.InboxItem) (v Settling, ok bool) {
-	d.aside(func(b *Pass) { v, ok = b.Conversation(it) })
+func (d *Desk) Conversation(r ledger.Ref) (v Settling, ok bool) {
+	d.aside(func(b *Pass) {
+		it := b.Of(r)
+		if it == nil {
+			return
+		}
+		v, ok = b.Conversation(it)
+		v.ref = r
+	})
 	return v, ok
 }
 
@@ -247,10 +258,15 @@ func (b *Pass) Conversation(it *record.InboxItem) (Settling, bool) {
 }
 
 // Response is the item with what its connector reported the owner did.
-func (d *Desk) Response(it *record.InboxItem) (v Settling, ok bool) {
+func (d *Desk) Response(r ledger.Ref) (v Settling, ok bool) {
 	d.aside(func(b *Pass) {
+		it := b.Of(r)
+		if it == nil {
+			return
+		}
 		if ok = b.responded(it); ok {
 			v = settlingOf(it)
+			v.ref = r
 			v.d = d
 		}
 	})
@@ -286,7 +302,10 @@ func (v Settling) Concerns(modelRead func(pos string) bool, msgs []inboxcontext.
 // conversation is to hear of its end once that is saved.
 func (v Settling) Read(how, why, todo, at, newest string, now time.Time) (w *ledger.Write, tell bool) {
 	v.d.aside(func(b *Pass) {
-		it := v.it
+		it := b.Of(v.ref)
+		if it == nil {
+			return
+		}
 		if !b.readable(it) || it.Last != v.copied.Last || it.SettledOf != v.copied.SettledOf || SuggestionVersion(it) != v.version {
 			// Moved (or a fresh draft replaced the card) while the model was asked: look again on the next pass.
 			b.JudgeAgain(it.ID)
@@ -313,7 +332,11 @@ func (v Settling) Read(how, why, todo, at, newest string, now time.Time) (w *led
 // interval later, which would leave a new reply unjudged for that long.
 func (v Settling) Responded(how, why, todo string, now time.Time) (w *ledger.Write, tell, moved bool) {
 	v.d.aside(func(b *Pass) {
-		it, r := v.it, *v.copied.OwnerResponse
+		it := b.Of(v.ref)
+		if it == nil {
+			return
+		}
+		r := *v.copied.OwnerResponse
 		if moved = !OwnerResponseCandidate(it) || *it.OwnerResponse != r || SuggestionVersion(it) != v.version; moved {
 			b.JudgeAgain(it.ID)
 			return

@@ -20,6 +20,7 @@ import (
 // row commits. A failed row therefore never changes the live suggestion, draft, pending notes or delivery count.
 type Filing struct {
 	it            *record.InboxItem
+	ref           Ref
 	previous      doneState
 	applied       doneState
 	close         bool
@@ -53,8 +54,8 @@ type doneState struct {
 	handling *assistantwire.InboxHandling
 }
 
-// Item is the item it files or reopens.
-func (w *Filing) Item() *record.InboxItem { return w.it }
+// Ref names the item it files or reopens.
+func (w *Filing) Ref() Ref { return w.ref }
 
 // Close has the filing also end the item's conversation, once the row is stored.
 func (w *Filing) Close() { w.close = true }
@@ -64,7 +65,7 @@ func doneStateOf(it *record.InboxItem) doneState {
 }
 
 func (b *Book) BeginFiling(it *record.InboxItem, now time.Time, why string) *Filing {
-	w := &Filing{it: it, previous: doneStateOf(it), last: it.Last, held: it.ConversationRunning(), now: now, why: why,
+	w := &Filing{it: it, ref: b.ref(it), previous: doneStateOf(it), last: it.Last, held: it.ConversationRunning(), now: now, why: why,
 		beforeClosure: closureState(it), agent: it.Agent, handling: it.Handling, suggestion: it.Suggestion}
 	if it.Agent != nil {
 		w.told = it.Agent.NotesTold()
@@ -224,8 +225,8 @@ func (b *Book) SaveFilings(ctx context.Context, ws []*Filing) map[string]bool {
 		items = append(items, w.it)
 		byID[w.it.ID] = w
 	}
-	var tell []*record.InboxItem
-	failed := b.SavePrepared(ctx, items, func(it *record.InboxItem) *record.InboxItem {
+	var tell []Ref
+	failed := b.savePrepared(ctx, items, func(it *record.InboxItem) *record.InboxItem {
 		return b.prepareClosing(byID[it.ID])
 	}, func(failed map[string]bool) {
 		for _, w := range ws {
@@ -280,17 +281,18 @@ func (b *Book) SaveFilings(ctx context.Context, ws []*Filing) map[string]bool {
 					continue
 				}
 				if b.CloseHandling(w.it, w.why, w.now) {
-					tell = append(tell, w.it)
+					tell = append(tell, b.ref(w.it))
 				}
 				w.closed = true
 			}
 		}
 	})
-	for _, it := range tell {
+	for _, r := range tell {
+		it := r.it
 		go func() {
 			b.lockAfterClosure(it)
 			b.mu.Unlock()
-			b.after.Deliver(context.WithoutCancel(ctx), it)
+			b.after.Deliver(context.WithoutCancel(ctx), r)
 		}()
 	}
 	return failed

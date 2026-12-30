@@ -137,7 +137,7 @@ func TestInboxListEncodesOnlyChangedItems(t *testing.T) {
 	it := b.look().Items()["lark-1"]
 	it.Summary = "changed"
 	b.Release()
-	h.Service.inbox.Save(context.Background(), []*record.InboxItem{it})
+	h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it}))
 	if body := get(1); !bytes.Contains(body, []byte(`"summary":"changed"`)) {
 		t.Fatalf("the saved change is not listed: %s", body)
 	}
@@ -216,7 +216,7 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 			h.Service.inbox.Hold()
 			it.Agent = &record.InboxAgent{State: record.AgentQueued, Task: "look"}
 			h.Service.inbox.Release()
-			h.Service.inbox.Save(context.Background(), []*record.InboxItem{it})
+			h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it}))
 			listed()
 			var during record.InboxItem
 			hook := func(*fakeHub, map[string]any) {

@@ -242,7 +242,7 @@ func (s *Service) inboxTodoRoutes() {
 
 // confirmTodo adds the confirmed to-do suggestion (title text, due as the user left it) and files the row as turned into
 // it, as the manual way does: one tap, nothing more to ask.
-func (s *Service) confirmTodo(ctx context.Context, it *record.InboxItem, text, due string, fields db.PersonalTodoFieldsEdit, sourceNote *string) (record.InboxItem, error) {
+func (s *Service) confirmTodo(ctx context.Context, r ledger.Ref, text, due string, fields db.PersonalTodoFieldsEdit, sourceNote *string) (record.InboxItem, error) {
 	title := clipRunesTo(strings.TrimSpace(text), inboxTodoTitleMax)
 	if err := inboxreconcile.CheckSuggestedDue(due); err != nil || title == "" {
 		return record.InboxItem{}, errTodoSuggestion
@@ -250,7 +250,7 @@ func (s *Service) confirmTodo(ctx context.Context, it *record.InboxItem, text, d
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return record.InboxItem{}, errTodosUnavailable
 	}
-	now := s.inbox.CopyOf(it)
+	now := s.inbox.CopyOf(r)
 	var notes string
 	if sourceNote != nil {
 		notes = *sourceNote
@@ -262,14 +262,14 @@ func (s *Service) confirmTodo(ctx context.Context, it *record.InboxItem, text, d
 	if now.Connector != nil {
 		promise = now.Connector.OwnerPromise
 	}
-	td, newTodo, err := s.createTodoForInbox(ctx, it.ID, title, notes, inboxreconcile.PlanOfDue(due), fields, promise, message)
+	td, newTodo, err := s.createTodoForInbox(ctx, r.ID(), title, notes, inboxreconcile.PlanOfDue(due), fields, promise, message)
 	if err != nil {
 		return record.InboxItem{}, err
 	}
-	res := s.setInboxBulkTodos(ctx, bulkTodo, []inboxBulkTarget{{ID: it.ID}}, nil, time.Time{}, time.Now(), map[string]string{it.ID: td.ID})
+	res := s.setInboxBulkTodos(ctx, bulkTodo, []inboxBulkTarget{{ID: r.ID()}}, nil, time.Time{}, time.Now(), map[string]string{r.ID(): td.ID})
 	if len(res.Changed) == 0 {
 		if newTodo && promise == nil {
-			s.rollbackTodos(ctx, map[string]Todo{it.ID: td})
+			s.rollbackTodos(ctx, map[string]Todo{r.ID(): td})
 		}
 		return record.InboxItem{}, ledger.ErrNotPersisted
 	}

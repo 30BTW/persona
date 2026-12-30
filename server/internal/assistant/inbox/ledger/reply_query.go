@@ -22,7 +22,7 @@ func (b *Book) ReplyPreview(channel, target, replyTo string, visCfg *assistantwi
 			}
 			feed, replyMarker, connThread = it.ReplyCoordinates()
 			return it.ID, it.Open(), inboxcontext.OutboundChannelFamily(it.Source),
-				b.VisibilityWithMembersExcludedLocked(it, visCfg),
+				b.visibilityWithMembersExcludedLocked(it, visCfg),
 				feed, connThread, it.Last, replyMarker, it.Summary, it.Context, it.UpdatedAt
 		}, b.messageTarget)
 }

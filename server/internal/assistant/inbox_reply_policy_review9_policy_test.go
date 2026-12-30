@@ -243,8 +243,8 @@ func replyPolicyReview9PolicyMergedInstructionLegacy(t *testing.T, memberChain f
 	h.Service.inbox.look().Items()[member.ID] = member
 	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{it, member}, time.Now())
 	h.Service.inbox.Release()
-	if survivor != it {
-		t.Fatalf("merge survivor = %p, want handled row %p", survivor, it)
+	if survivor != h.Service.inboxRef(it) {
+		t.Fatalf("merge survivor = %q, want handled row %q", survivor.ID(), it.ID)
 	}
 	return h, it, instruction
 }
@@ -328,12 +328,12 @@ func TestInboxReplyPolicyIncompleteMailFailsClosedLegacySchema(t *testing.T) {
 			if len(items) != 1 {
 				t.Fatalf("mail fixture produced %d items, want one", len(items))
 			}
-			it := items[0]
+			it := h.Service.inbox.liveItem(items[0])
 			h.Service.inbox.Hold()
 			it.Tier, it.TriagedAt = record.TierAction, it.Last
 			h.Service.inbox.Release()
 			if tc.clippedBody {
-				if !h.Service.readMailBody(t.Context(), account, mailBodyOf(it)) {
+				if !h.Service.readMailBody(t.Context(), account, mailBodyOf(&h.Service.inbox, it)) {
 					t.Fatal("clipped-body fixture could not read its mail body")
 				}
 				if it.BodyOf != it.Last || strings.Contains(it.Context, restrictedSuffix) {
@@ -367,7 +367,7 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNoticeLegacySchema(
 		oldTurn := it.Agent.ProcessingTurn
 		h.Service.inbox.Release()
 		before := len(h.f.sentToAgents())
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		after := h.f.sentToAgents()
 		if len(after) != before || strings.Contains(strings.Join(after[before:], "\n"), restrictedWork) || it.Agent.ProcessingTurn != oldTurn {
 			t.Fatalf("owner-only work reached the existing processing session: new_messages=%q processing_turn %q -> %q", strings.Join(after[before:], "\n"), oldTurn, it.Agent.ProcessingTurn)
@@ -389,7 +389,7 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNoticeLegacySchema(
 		hello := h.Service.hello(t.Context())
 		want := renderNoteIn(record.InboxNote{Name: prompts.NoteClosed, Text: "user"}, inboxPromptOwner(hello), answerLanguage(hello.Locale))
 		before := len(h.f.sentToAgents())
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		after := h.f.sentToAgents()
 		if len(after) != before+1 || !strings.Contains(after[len(after)-1], want) {
 			t.Fatalf("owner-only policy blocked the terminal closed notice: new_messages=%q want=%q", strings.Join(after[before:], "\n"), want)
@@ -661,12 +661,12 @@ func TestInboxReplyPolicyIncompleteMailFailsClosed(t *testing.T) {
 			if len(items) != 1 {
 				t.Fatalf("mail fixture produced %d items, want one", len(items))
 			}
-			it := items[0]
+			it := h.Service.inbox.liveItem(items[0])
 			h.Service.inbox.Hold()
 			it.Tier, it.TriagedAt = record.TierAction, it.Last
 			h.Service.inbox.Release()
 			if tc.clippedBody {
-				if !h.Service.readMailBody(t.Context(), account, mailBodyOf(it)) {
+				if !h.Service.readMailBody(t.Context(), account, mailBodyOf(&h.Service.inbox, it)) {
 					t.Fatal("clipped-body fixture could not read its mail body")
 				}
 				if it.BodyOf != it.Last || strings.Contains(it.Context, restrictedSuffix) {
@@ -706,7 +706,7 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNotice(t *testing.T
 		oldTurn := it.Agent.ProcessingTurn
 		h.Service.inbox.Release()
 		before := len(h.f.sentToAgents())
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		after := h.f.sentToAgents()
 		if len(after) != before || strings.Contains(strings.Join(after[before:], "\n"), restrictedWork) || it.Agent.ProcessingTurn != oldTurn {
 			t.Fatalf("owner-only work reached the existing processing session: new_messages=%q processing_turn %q -> %q", strings.Join(after[before:], "\n"), oldTurn, it.Agent.ProcessingTurn)
@@ -734,7 +734,7 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNotice(t *testing.T
 		hello := h.Service.hello(t.Context())
 		want := renderNoteIn(record.InboxNote{Name: prompts.NoteClosed, Text: "user"}, inboxPromptOwner(hello), answerLanguage(hello.Locale))
 		before := len(h.f.sentToAgents())
-		h.Service.deliverNotes(t.Context(), it)
+		h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 		after := h.f.sentToAgents()
 		if len(after) != before+1 || !strings.Contains(after[len(after)-1], want) {
 			t.Fatalf("owner-only policy blocked the terminal closed notice: new_messages=%q want=%q", strings.Join(after[before:], "\n"), want)

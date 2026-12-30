@@ -32,7 +32,7 @@ func TestInboxReplayRetainsEqualTimestampWithoutReplacingUnselectedMove(t *testi
 			h.Service.inbox.Hold()
 			h.Service.inbox.look().Items()[prior.ID] = prior
 			h.Service.inbox.Release()
-			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{prior}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, h.Service.inbox.inboxRefs([]*record.InboxItem{prior})); len(failed) != 0 {
 				t.Fatalf("could not save original item: %v", failed)
 			}
 			before, err := json.Marshal(prior)
@@ -110,7 +110,7 @@ func TestInboxReplayClosedSelectionNeverHandsOffOrStartsAgent(t *testing.T) {
 			item.Suggestion = &record.InboxSuggestion{}
 			item.Agent = &record.InboxAgent{State: record.AgentQueued, Of: "om_previous"}
 			h.Service.inbox.Release()
-			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{item}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, h.Service.inbox.inboxRefs([]*record.InboxItem{item})); len(failed) != 0 {
 				t.Fatalf("could not save closed item: %v", failed)
 			}
 			before, err := json.Marshal(item)

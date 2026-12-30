@@ -123,7 +123,9 @@ func TestReviewConflictExternalCaptureAdmission(t *testing.T) {
 			s.inbox.forwarding.Lock()
 			s.inbox.forwarding.Unlock()
 			row := storedConflict(t, f, status.HeadOID)
-			if item, ok := s.inbox.Live(row.ID); !ok || item.CheckingRoute() || tc.scoped && item.ExternalRouteOf != status.HeadOID {
+			if ref, ok := s.inbox.HandoffTarget(row.ID); !ok {
+				t.Fatalf("synthetic conflict item missing")
+			} else if item := s.inbox.liveItem(ref); item == nil || item.CheckingRoute() || tc.scoped && item.ExternalRouteOf != status.HeadOID {
 				t.Fatal("unexpected synthetic conflict admission")
 			}
 			s.forwardInboxToTodos(ctx)
@@ -337,7 +339,9 @@ func TestParkedTaskSkipsResolvedReviewConflict(t *testing.T) {
 	st := stages.TodoPRStatus{URL: task.PRURL, State: "open", Own: true, Conflicts: true, HeadOID: "old-head", BaseOID: "base", CheckedAt: at}
 	mustDo(t, s.applyPRStatus(ctx, task, st))
 	id := source.ItemID("github", "review-conflict:"+task.PRURL+"@"+st.HeadOID, st.HeadOID)
-	if it, ok := s.inbox.Live(id); !ok || !it.Open() || it.TodoForward != nil {
+	if ref, ok := s.inbox.HandoffTarget(id); !ok {
+		t.Fatal("expected an unsent conflict")
+	} else if it := s.inbox.liveItem(ref); it == nil || !it.Open() || it.TodoForward != nil {
 		t.Fatal("expected an unsent conflict")
 	}
 	st.HeadOID, st.Conflicts, st.CheckedAt = "new-head", false, at.Add(time.Second)

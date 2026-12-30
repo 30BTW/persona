@@ -146,6 +146,18 @@ func (s *Service) inboxVisibilityModelAllowed(ctx context.Context, it *record.In
 	return s.modelMayRead(ctx, cfg.Visibility, source, allowed), nil
 }
 
+// inboxRefModelAllowed authorizes the object a Ref names immediately before a model prompt is built from its content.
+// The current object wins inside the ledger; a removed one is judged by the original, keeping the old removed-item
+// exception. A configuration error never permits a model read.
+func (s *Service) inboxRefModelAllowed(ctx context.Context, r ledger.Ref) (bool, error) {
+	cfg, err := s.inboxConfigFresh(ctx)
+	if err != nil {
+		return false, err
+	}
+	source, allowed := s.inbox.ModelVisibilityFor(r, cfg.Visibility)
+	return s.modelMayRead(ctx, cfg.Visibility, source, allowed), nil
+}
+
 // inboxItemModelAllowed is inboxVisibilityModelAllowed for who holds only a copy of the item under id: one that left the
 // inbox goes to no model.
 func (s *Service) inboxItemModelAllowed(ctx context.Context, id string) (bool, error) {

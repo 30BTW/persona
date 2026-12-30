@@ -87,7 +87,7 @@ func TestInboxWakeSlotsListedCompatibilityPersistence(t *testing.T) {
 	if _, err := json.Marshal(listed); err != nil {
 		t.Fatal(err)
 	}
-	if failed := service.inbox.Save(ctx, []*record.InboxItem{item}); len(failed) != 0 {
+	if failed := service.inbox.Save(ctx, service.inbox.inboxRefs([]*record.InboxItem{item})); len(failed) != 0 {
 		t.Fatalf("save after listed sanitization failed: %v", failed)
 	}
 

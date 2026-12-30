@@ -315,11 +315,11 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 
 		// Also verify superviseInbox does not alias/corrupt the caller's slice and fileTaskDone never files excluded items.
 		kept := []*record.InboxItem{dmPreLinkedDone, groupDone}
-		s.superviseInbox(ctx, kept, map[*record.InboxItem]bool{})
+		s.superviseInbox(ctx, s.inbox.inboxRefs(kept), inboxRefMap(map[*record.InboxItem]bool{}, &s.inbox))
 		if kept[0] != dmPreLinkedDone || kept[1] != groupDone {
 			t.Fatalf("superviseInbox mutated caller slice in place: %v", kept)
 		}
-		s.fileTaskDone(ctx, kept)
+		s.fileTaskDone(ctx, s.inbox.inboxRefs(kept))
 
 		s.inbox.Hold()
 		dmLinkedTodo := ""

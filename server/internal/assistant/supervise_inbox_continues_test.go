@@ -36,7 +36,7 @@ func TestInboxLinkFollowsContinuation(t *testing.T) {
 	closeTodo(t, s, a.ID)
 	continuesTask(t, s, b.ID, a.ID)
 	it := heldItem(s, a.ID)
-	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), s.inbox.inboxRefs([]*record.InboxItem{it}), nil)
 	if got := linkOf(s, it); got != b.ID {
 		t.Fatalf("linked to %q, want the continuing task %q", got, b.ID)
 	}
@@ -63,7 +63,7 @@ func TestInboxLinkFollowsContinuationQuietly(t *testing.T) {
 	s.inbox.Hold()
 	it.Agent.SignalUpTo(it.Count, it.Last) // as loading a stored item leaves it (inboxBook.stored)
 	s.inbox.Release()
-	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), s.inbox.inboxRefs([]*record.InboxItem{it}), nil)
 	if got := linkOf(s, it); got != b.ID || storedLink(t, st, it.ID) != b.ID {
 		t.Fatalf("linked to %q (stored %q), want %q", got, storedLink(t, st, it.ID), b.ID)
 	}
@@ -79,7 +79,7 @@ func TestInboxSignalWaitsForAnOpenTask(t *testing.T) {
 	a := supervisedTodo(t, s, "核查会话关联")
 	closeTodo(t, s, a.ID)
 	it := heldItem(s, a.ID)
-	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), s.inbox.inboxRefs([]*record.InboxItem{it}), nil)
 	if g, ok := pendingInbox(s, a.ID); ok {
 		t.Fatalf("signal for the closed task: %+v", g)
 	}
@@ -91,7 +91,7 @@ func TestInboxSignalWaitsForAnOpenTask(t *testing.T) {
 	}
 	b := supervisedTodo(t, s, "发版后核对补绑")
 	continuesTask(t, s, b.ID, a.ID)
-	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), s.inbox.inboxRefs([]*record.InboxItem{it}), nil)
 	if g, ok := pendingInbox(s, b.ID); !ok || g.Inbox.Item != it.ID {
 		t.Fatalf("the waiting message did not reach the continuing task: %+v %v", g, ok)
 	}
@@ -115,7 +115,7 @@ func TestCurrentTaskOf(t *testing.T) {
 	continuesTask(t, s, y, x)
 	continuesTask(t, s, z, x)
 	it := heldItem(s, x)
-	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), s.inbox.inboxRefs([]*record.InboxItem{it}), nil)
 	if got := linkOf(s, it); got != x {
 		t.Fatalf("ambiguous continuation moved the link to %q", got)
 	}

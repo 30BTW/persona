@@ -20,7 +20,7 @@ import (
 func (b *Book) Escalate(since, now time.Time, policy record.ReplyPolicySpec, raw *assistantwire.InboxReplyPolicyConfig, cfg assistantwire.InboxAgentConfig,
 	chats *inboxautoagent.ActiveChatTracker, among func(id, last string) bool) (changed, allowed []*Write) {
 	changed = b.changeEach(func(it *record.InboxItem) *Write {
-		twin := b.PolicyTwinLocked(it)
+		twin := b.policyTwinLocked(it)
 		if among != nil && !among(it.ID, it.Last) || !it.Escalates(policy, raw, twin, twin == TwinNever, twin == TwinFirst, among != nil, since) {
 			return nil
 		}
@@ -61,7 +61,7 @@ func (b *Book) detachLostLocked(it *record.InboxItem, session string, requeue, c
 	next, retryAt, allowed := inboxreconcile.SessionRecoveryDecision(a.RecoveryAttempts, now)
 	if !allowed {
 		a.State, a.Attempts, a.RetryAfter = record.AgentFailed, 0, nil
-		b.FailHandlingLocked(it, i18n.T(b.UserLang(), "assistant-inbox_agent.start_gave_up"), now)
+		b.failHandlingLocked(it, i18n.T(b.UserLang(), "assistant-inbox_agent.start_gave_up"), now)
 		return false
 	}
 	a.RecoveryAttempts = next
@@ -69,9 +69,9 @@ func (b *Book) detachLostLocked(it *record.InboxItem, session string, requeue, c
 	return retryAt == nil
 }
 
-// OpenTurns are the items whose turn is to be looked at, and the writes that queued again those whose start was lost: a
+// openTurns are the items whose turn is to be looked at, and the writes that queued again those whose start was lost: a
 // conversation still not known after expiry.
-func (b *Book) OpenTurns(now, expiry time.Time) (turns []*record.InboxItem, requeued []*Write) {
+func (b *Book) openTurns(now, expiry time.Time) (turns []*record.InboxItem, requeued []*Write) {
 	requeued = b.changeEach(func(it *record.InboxItem) *Write {
 		inspect, requeue := it.TurnOpen(now, expiry)
 		if inspect {
@@ -235,7 +235,7 @@ func (t Turn) end(e TurnEnd, now time.Time) (w *Write, notify *assistantwire.Not
 			failed := inboxautoagent.BuildFailedNotification(b.UserLang(), it.ID, it.Title, e.reason, cmp.Or(a.MachineID, n.MachineID), cmp.Or(a.SessionID, n.SessionID), n.TriggerVersion)
 			notify, a.AutoAgentNotify = &failed, nil
 		}
-		b.FailHandlingLocked(it, e.reason, now)
+		b.failHandlingLocked(it, e.reason, now)
 		if e.timedOut && t.session != "" {
 			target := inboxautoagent.NewTimeoutTurnTarget(it.ID, t.name, t.machine, t.session)
 			timeout = &target
@@ -247,7 +247,7 @@ func (t Turn) end(e TurnEnd, now time.Time) (w *Write, notify *assistantwire.Not
 // SweepTurns inspects all open turns, invokes judge for each, persists settled writes, and returns
 // committed auto-agent notifications and timed-out turn cleanup targets.
 func (b *Book) SweepTurns(ctx context.Context, now, startExpiry time.Time, judge func(Turn) (*TurnEnd, *Write)) (notices []assistantwire.Notification, timeouts []inboxautoagent.TimeoutTurnTarget) {
-	turns, changed := b.OpenTurns(now, startExpiry)
+	turns, changed := b.openTurns(now, startExpiry)
 	noticeByWrite := map[*Write]assistantwire.Notification{}
 	timeoutByWrite := map[*Write]inboxautoagent.TimeoutTurnTarget{}
 	var noticeWrites, timeoutWrites []*Write
@@ -277,12 +277,12 @@ func (b *Book) SweepTurns(ctx context.Context, now, startExpiry time.Time, judge
 	// Undone, a settled conversation is still running in memory: the next sweep settles it again.
 	failed := b.SaveWrites(ctx, changed, "its settled conversation")
 	for _, w := range noticeWrites {
-		if !w.Undone() && !failed[w.Item().ID] {
+		if !w.Undone() && !failed[w.it.ID] {
 			notices = append(notices, noticeByWrite[w])
 		}
 	}
 	for _, w := range timeoutWrites {
-		if !w.Undone() && !failed[w.Item().ID] {
+		if !w.Undone() && !failed[w.it.ID] {
 			timeouts = append(timeouts, timeoutByWrite[w])
 		}
 	}
@@ -330,13 +330,13 @@ func NewAgentStop(sess proto.Session, failed bool, detail string) AgentStop {
 
 // ToldStop is who hears of an Agent's stop.
 type ToldStop struct {
-	tell   []*record.InboxItem
+	tell   []Ref
 	notify []assistantwire.Notification
 	saved  bool
 }
 
-// Tell are the items whose conversations are owed the news, and Notify what the user is told.
-func (t ToldStop) Tell() []*record.InboxItem            { return t.tell }
+// Tell are the refs of the items whose conversations are owed the news, and Notify what the user is told.
+func (t ToldStop) Tell() []Ref                          { return t.tell }
 func (t ToldStop) Notify() []assistantwire.Notification { return t.notify }
 
 // Saved reports whether every item keeps it; one that does not hears of it again.
@@ -367,7 +367,7 @@ func (b *Book) AgentStopped(ctx context.Context, s AgentStop, cfg assistantwire.
 			continue
 		}
 		if tell[w] {
-			out.tell = append(out.tell, w.Item())
+			out.tell = append(out.tell, w.ref)
 		}
 		if n, ok := notify[w]; ok {
 			out.notify = append(out.notify, n)
@@ -474,7 +474,7 @@ func (r AgentReady) Told(ctx context.Context) {
 	}
 	b.mu.Unlock()
 	if told {
-		b.Save(ctx, []*record.InboxItem{it})
+		b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 	}
 }
 
@@ -511,6 +511,6 @@ func (b *Book) AgentBraked(ctx context.Context, id, machine, session, text strin
 	}
 	b.mu.Unlock()
 	if filed {
-		b.Save(ctx, []*record.InboxItem{it})
+		b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 	}
 }

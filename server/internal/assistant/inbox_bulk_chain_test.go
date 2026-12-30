@@ -50,7 +50,7 @@ func TestInboxBulkFilterIncludesIntermediatePendingOpen(t *testing.T) {
 							item.Tier, item.Last = record.TierFYI, "1"
 						}
 						source.Source, tier.Tier = "example-source", record.TierAction
-						if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it, arrived, source, tier}); len(failed) != 0 {
+						if failed := h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it, arrived, source, tier})); len(failed) != 0 {
 							t.Fatal("seeding stored rows failed")
 						}
 						mux := h.routes()
@@ -194,7 +194,7 @@ func TestInboxBulkFilterKeepsOlderPendingAfterNewerFailure(t *testing.T) {
 			it := filingItem(h, "item")
 			h.Service.inbox.File(it, time.Now().Add(-time.Minute), "user")
 			h.Service.inbox.CloseHandling(it, "user", time.Now().Add(-time.Minute))
-			if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(context.Background(), h.Service.inbox.inboxRefs([]*record.InboxItem{it})); len(failed) != 0 {
 				t.Fatal("seeding the closed row failed")
 			}
 			// Construct each request's real mutation phase, then choose a save order independently of mutex waiters.

@@ -43,9 +43,6 @@ type ParentWrite struct {
 	gen        uint64
 }
 
-// Item is the changed item.
-func (w *ParentWrite) Item() *record.InboxItem { return w.it }
-
 // CheckParentRef validates a parent reference's kind and id.
 func CheckParentRef(kind, id string) error {
 	return inboxcontext.CheckParentRef(kind, id, ErrParentKind, ErrParentID)
@@ -104,7 +101,7 @@ func (b *Book) SetParent(ctx context.Context, id string, p *record.InboxParent) 
 	if err != nil {
 		return record.InboxItem{}, code, err
 	}
-	failed := b.SaveUndo(ctx, []*record.InboxItem{w.it}, func(failed map[string]bool) {
+	failed := b.saveUndo(ctx, []*record.InboxItem{w.it}, func(failed map[string]bool) {
 		if failed[id] {
 			b.rollbackParentLocked(w)
 		}

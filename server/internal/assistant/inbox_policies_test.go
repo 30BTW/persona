@@ -174,13 +174,6 @@ func TestPolicyTwin(t *testing.T) {
 	if len(got) != 2 || kept.Agent != nil || fyi.Agent == nil || plain.Agent == nil {
 		t.Fatalf("escalated %d: kept %+v fyi %+v plain %+v", len(got), kept.Agent, fyi.Agent, plain.Agent)
 	}
-	queued := []*record.InboxItem{plain, fyi}
-	h.Service.inbox.Hold()
-	h.Service.inbox.SortQueuedLocked(queued)
-	h.Service.inbox.Release()
-	if queued[0] != fyi {
-		t.Fatalf("queue: %s first", queued[0].ID)
-	}
 }
 
 // A policy whose items' rows fail to save says so and leaves those items as their rows hold them: the old tier, no

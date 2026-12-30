@@ -262,10 +262,10 @@ func (b *Pass) EndEntitiesAdmitted(in []*ledger.Write, rc EntityStates, now time
 	}
 	byID := make(map[string]*ledger.Write, len(in))
 	for _, w := range in {
-		byID[w.Item().ID] = w
+		byID[w.Ref().ID()] = w
 	}
 	for _, w := range slices.Clone(in) {
-		it := w.Item()
+		it := b.Of(w.Ref())
 		if it == nil || !it.Open() || b.Item(it.ID) != it || rc.excluded(b, it) || b.Muted(it) != nil {
 			continue
 		}
@@ -287,12 +287,13 @@ func (rc EntityStates) Admits(source string, it *record.InboxItem) bool {
 }
 
 // Ended settles the other items about what it says has ended, outside a collection; the writes are the caller's to save.
-func (d *Desk) Ended(it *record.InboxItem, states EntityStates, now time.Time) (writes []*ledger.Write) {
+func (d *Desk) Ended(r ledger.Ref, states EntityStates, now time.Time) (writes []*ledger.Write) {
 	if !states.ok {
 		return nil
 	}
 	d.aside(func(b *Pass) {
-		if b.Item(it.ID) != it || states.excluded(b, it) || b.Muted(it) != nil {
+		it := b.Of(r)
+		if it == nil || b.Item(r.ID()) != it || states.excluded(b, it) || b.Muted(it) != nil {
 			return
 		}
 		if ref, st, ok := TerminalState(it); ok {

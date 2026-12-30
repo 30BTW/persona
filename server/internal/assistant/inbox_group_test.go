@@ -731,7 +731,11 @@ func putEvent(s *Service, c assistantwire.InboxSource, thread string, e source.P
 	if byModel {
 		plan = source.ModelPlan(e)
 	}
-	return s.inbox.sources.Grouping(c, connector.InboxThing{Thread: thread}, plan, false).Put(e, connector.GroupAppend{}, thing)
+	r := s.inbox.sources.Grouping(c, connector.InboxThing{Thread: thread}, plan, false).Put(e, connector.GroupAppend{}, thing)
+	if r.ID() == "" {
+		return nil
+	}
+	return s.inbox.liveItem(r)
 }
 
 func groupCandidateIDs(events []groupEvent) []string {

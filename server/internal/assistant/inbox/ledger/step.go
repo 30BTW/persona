@@ -79,17 +79,17 @@ func (s *Step) Retake(changed []*record.InboxItem, now time.Time) []*record.Inbo
 		s.b.RoundWrite(it)
 	}
 	s.b.RoundSilent()
-	return s.b.RoundMuted(s.b.ApplyMutesLocked(now, s.b.batch.Selection()))
+	return s.b.roundMuted(s.b.applyMutesLocked(now, s.b.batch.Selection()))
 }
 
 // Follow has the survivors of merged items follow what their members got, and frees members whose survivor is gone.
 func (s *Step) Follow(changed []*record.InboxItem, now time.Time) []*record.InboxItem {
-	return s.b.FollowMerged(append(changed, s.b.ReleaseMembers()...), now)
+	return s.b.followMerged(append(changed, s.b.releaseMembers()...), now)
 }
 
 // FollowMerged is Follow for a step beside the round, which frees no members.
 func (s *Step) FollowMerged(changed []*record.InboxItem, now time.Time) []*record.InboxItem {
-	return s.b.FollowMerged(changed, now)
+	return s.b.followMerged(changed, now)
 }
 
 // AdmitFreshWakes lets the held wakes of the items in fresh go at once, while none overtakes an older one or a due look.
@@ -102,7 +102,7 @@ func (s *Step) SettleSilent(changed []*record.InboxItem) { s.b.SettleSilent(chan
 
 // Saves settles the round and is what it has to save: the silent items, and the writes of both.
 func (s *Step) Saves(changed []*record.InboxItem) (silent []*record.InboxItem, ws []*Write) {
-	return s.b.RoundWrites(changed)
+	return s.b.roundWrites(changed)
 }
 
 // Saved settles the round and is its writes of the items changed.
@@ -117,16 +117,16 @@ func (s *Step) Touched(id string) { s.b.Touched(id) }
 // Publish lets an item in, and FileMuted files it for the user's mute.
 func (s *Step) Publish(it *record.InboxItem) { s.b.Publish(it.ID, it) }
 func (s *Step) FileMuted(it *record.InboxItem, now time.Time, mute *InboxMute) {
-	s.b.FileMutedLocked(it, now, mute.Name)
+	s.b.fileMutedLocked(it, now, mute.Name)
 }
 
 // ApplyPolicy gives the item the tier the user's policy says, and Policy is that policy, nil for none.
-func (s *Step) ApplyPolicy(it *record.InboxItem) bool    { return s.b.ApplyPolicyTierLocked(it) }
-func (s *Step) Policy(it *record.InboxItem) *InboxPolicy { return s.b.PolicyOfLocked(it) }
+func (s *Step) ApplyPolicy(it *record.InboxItem) bool    { return s.b.applyPolicyTierLocked(it) }
+func (s *Step) Policy(it *record.InboxItem) *InboxPolicy { return s.b.policyOfLocked(it) }
 
 // PolicyTwin is what the user's policy says about conversations for the item, and LiftMerged keeps a merged row at its
 // rows' highest tier.
-func (s *Step) PolicyTwin(it *record.InboxItem) string { return s.b.PolicyTwinLocked(it) }
+func (s *Step) PolicyTwin(it *record.InboxItem) string { return s.b.policyTwinLocked(it) }
 func (s *Step) LiftMerged(it *record.InboxItem)        { s.b.LiftMerged(it) }
 
 // Filing reports whether the item is being filed.
@@ -158,7 +158,7 @@ func (s *Step) UserLang() i18n.Lang { return s.b.UserLang() }
 // ChainAdd adds to the item's history, and Relist has the list read it again.
 func (s *Step) ChainAdd(it *record.InboxItem, e record.InboxChainEntry) { s.b.ChainAdd(it, e) }
 func (s *Step) Relist(id string)                                        { s.b.Relist(id) }
-func (s *Step) NoteTier(it *record.InboxItem)                           { s.b.NoteTierLocked(it) }
+func (s *Step) NoteTier(it *record.InboxItem)                           { s.b.noteTierLocked(it) }
 
 // File files the item as done, and CloseHandling ends the work on it; that reports whether its conversation is to be told.
 func (s *Step) File(it *record.InboxItem, at time.Time, by string) { s.b.File(it, at, by) }
@@ -168,7 +168,7 @@ func (s *Step) CloseHandling(it *record.InboxItem, why string, now time.Time) bo
 
 // Merge folds items into sv, and MergeMember files one under another item.
 func (s *Step) Merge(items []*record.InboxItem, now time.Time, sv *record.InboxItem) (*record.InboxItem, []*record.InboxItem) {
-	return s.b.MergeKeeping(items, now, sv)
+	return s.b.mergeReleaseMembers(items, now, sv)
 }
 func (s *Step) MergeMember(it *record.InboxItem, into string) { s.b.MergeMember(it, into) }
 
@@ -183,5 +183,5 @@ func (s *Step) ReplaceContext(it *record.InboxItem, text string) {
 // Muted is the mute that covers the item, nil for none, and Excluded says whether the item may not be read.
 func (s *Step) Muted(it *record.InboxItem) *InboxMute { return s.b.mutedByLocked(it) }
 func (s *Step) Excluded(it *record.InboxItem, cfg *assistantwire.InboxVisibilityConfig) bool {
-	return s.b.VisibilityWithMembersExcludedLocked(it, cfg)
+	return s.b.visibilityWithMembersExcludedLocked(it, cfg)
 }

@@ -1,7 +1,6 @@
 package inboxlink
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"time"
@@ -21,12 +20,6 @@ type Linker struct {
 }
 
 func NewLinker(book *ledger.Book) *Linker { return &Linker{book: book} }
-
-// Save persists the writes and undoes each one whose row failed; what names the change in the log. It returns the failed
-// ids.
-func (l *Linker) Save(ctx context.Context, ws []*ledger.Write, what string) map[string]bool {
-	return l.book.SaveWrites(ctx, ws, what)
-}
 
 // Sight is which items the user's visibility settings leave in sight: providers says which sources may be read at all,
 // nil for every one.
@@ -58,9 +51,9 @@ func link(it *record.InboxItem, todo string) {
 	it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = todo, "", false
 }
 
-// TaskOf is the task the item is linked to now, "" for none.
-func (l *Linker) TaskOf(it *record.InboxItem) (todo string) {
-	l.book.Step(func(*ledger.Step) { todo = taskOf(it) })
+// TaskOf is the task the object r names is linked to now, "" for none.
+func (l *Linker) TaskOf(r ledger.Ref) (todo string) {
+	l.book.Step(func(b *ledger.Step) { todo = taskOf(b.Of(r)) })
 	return todo
 }
 
@@ -111,15 +104,15 @@ func (l *Linker) Matching(it *record.InboxItem) (item taskapp.MatchItem, closes 
 // URLPass is one pass of the exact task links over the items: those linked, those done with a task, and what changed.
 type URLPass struct {
 	found        []taskapp.URLCandidate
-	items        map[string]*record.InboxItem // of found, by id
-	linked, done []*record.InboxItem
+	items        map[string]ledger.Ref // of found, by id
+	linked, done []ledger.Ref
 	unlinked     []string
 	writes       []*ledger.Write
 }
 
 func (p *URLPass) Found() []taskapp.URLCandidate { return p.found }
-func (p *URLPass) Linked() []*record.InboxItem   { return p.linked }
-func (p *URLPass) Done() []*record.InboxItem     { return p.done }
+func (p *URLPass) Linked() []ledger.Ref          { return p.linked }
+func (p *URLPass) Done() []ledger.Ref            { return p.done }
 func (p *URLPass) Unlinked() []string            { return p.unlinked }
 func (p *URLPass) Writes() []*ledger.Write       { return p.writes }
 
@@ -128,18 +121,19 @@ func (p *URLPass) Writes() []*ledger.Write       { return p.writes }
 // close and its own open pull request. Both know the tasks; they run while the items are held.
 func (l *Linker) URLs(v Sight, outside func(Linked) bool,
 	match func(entry *taskapp.InboxTaskLinkEntry, closes map[string][]uint64, openPR string) string) *URLPass {
-	p := &URLPass{items: map[string]*record.InboxItem{}}
+	p := &URLPass{items: map[string]ledger.Ref{}}
 	l.book.Step(func(b *ledger.Step) {
 		var closes map[string][]uint64
 		l.cache.Prune(func(id string) bool { return b.Item(id) != nil })
 		b.Kept(func(it *record.InboxItem) {
+			r := b.Ref(it)
 			if v.hides(b, it) || it.ExternallyRouted() || !it.TaskLinkEligible() {
 				return
 			}
 			todo := taskOf(it)
 			if !it.Open() {
 				if todo != "" {
-					p.done = append(p.done, it)
+					p.done = append(p.done, r)
 				}
 				return
 			}
@@ -151,7 +145,7 @@ func (l *Linker) URLs(v Sight, outside func(Linked) bool,
 					p.writes = append(p.writes, w)
 					return
 				}
-				p.linked = append(p.linked, it)
+				p.linked = append(p.linked, r)
 				return
 			}
 			if closes == nil {
@@ -159,7 +153,7 @@ func (l *Linker) URLs(v Sight, outside func(Linked) bool,
 			}
 			if id := match(l.cache.Lookup(it.ID, inputs(it)), closes, OpenPR(it)); id != "" {
 				src, title, url, provider := RefOf(it).Parts()
-				p.found, p.items[it.ID] = append(p.found, taskapp.NewURLCandidate(it.ID, id, src, title, url, provider)), it
+				p.found, p.items[it.ID] = append(p.found, taskapp.NewURLCandidate(it.ID, id, src, title, url, provider)), r
 			}
 		})
 	})
@@ -168,23 +162,24 @@ func (l *Linker) URLs(v Sight, outside func(Linked) bool,
 
 // Admit links the items of the pass whose links were stored, those that moved or got a task meanwhile excepted, and
 // returns the ones it linked.
-func (l *Linker) Admit(p *URLPass, stored []taskapp.URLCandidate, v Sight) map[*record.InboxItem]bool {
-	linked := map[*record.InboxItem]bool{}
+func (l *Linker) Admit(p *URLPass, stored []taskapp.URLCandidate, v Sight) map[ledger.Ref]bool {
+	linked := map[ledger.Ref]bool{}
 	if len(stored) == 0 {
 		return linked
 	}
 	l.book.Step(func(b *ledger.Step) {
 		for _, c := range stored {
-			it := p.items[c.ItemID()]
+			r := p.items[c.ItemID()]
+			it := b.Of(r)
 			if b.Item(c.ItemID()) != it || !it.Open() || v.hides(b, it) || it.ExternallyRouted() || !it.TaskLinkEligible() || taskOf(it) != "" {
 				continue
 			}
 			w := ledger.BeginWrite(it)
 			link(it, c.TodoID())
 			b.Settle(w)
-			p.writes, linked[it] = append(p.writes, w), true
-			if !slices.Contains(p.linked, it) {
-				p.linked = append(p.linked, it)
+			p.writes, linked[r] = append(p.writes, w), true
+			if !slices.Contains(p.linked, r) {
+				p.linked = append(p.linked, r)
 			}
 		}
 	})
@@ -242,26 +237,28 @@ func changedItem(it *record.InboxItem) assistantwire.InboxChangedItem {
 
 // Carried is an item linked to a task, on its way to the task that carries that one on.
 type Carried struct {
-	it        *record.InboxItem
+	ledger    ledger.Ref
 	todo, now string
-	ref       Ref
+	sourceRef Ref
 }
 
-func (c Carried) Item() string           { return c.it.ID }
+func (c Carried) Item() string           { return c.ledger.ID() }
 func (c Carried) Task() string           { return c.todo }
 func (c Carried) Now() string            { return c.now }
-func (c Carried) Ref() Ref               { return c.ref }
+func (c Carried) Ref() Ref               { return c.sourceRef }
 func (c Carried) To(todo string) Carried { c.now = todo; return c }
 
 // Tasks are the links of those of items that have a task and may keep one.
-func (l *Linker) Tasks(items []*record.InboxItem) (out []Carried) {
-	l.book.Step(func(*ledger.Step) {
-		seen := map[*record.InboxItem]bool{}
-		for _, it := range items {
-			if !seen[it] && !it.VisibilityExcluded && taskOf(it) != "" && it.TaskLinkEligible() {
-				seen[it] = true
-				out = append(out, Carried{it: it, todo: it.Agent.TodoID, ref: RefOf(it)})
+func (l *Linker) Tasks(items []ledger.Ref) (out []Carried) {
+	l.book.Step(func(b *ledger.Step) {
+		seen := map[ledger.Ref]bool{}
+		for _, r := range items {
+			it := b.Of(r)
+			if it == nil || seen[r] || it.VisibilityExcluded || taskOf(it) == "" || !it.TaskLinkEligible() {
+				continue
 			}
+			seen[r] = true
+			out = append(out, Carried{ledger: r, todo: it.Agent.TodoID, sourceRef: RefOf(it)})
 		}
 	})
 	return out
@@ -272,11 +269,12 @@ func (l *Linker) Tasks(items []*record.InboxItem) (out []Carried) {
 func (l *Linker) Carry(links []Carried) (moved []Carried, writes []*ledger.Write) {
 	l.book.Step(func(b *ledger.Step) {
 		for _, c := range links {
-			if b.Item(c.it.ID) != c.it || c.it.VisibilityExcluded || taskOf(c.it) != c.todo || !c.it.TaskLinkEligible() {
+			it := b.Of(c.ledger)
+			if it == nil || b.Item(c.ledger.ID()) != it || it.VisibilityExcluded || taskOf(it) != c.todo || !it.TaskLinkEligible() {
 				continue
 			}
-			w := ledger.BeginWrite(c.it)
-			c.it.Agent.TodoID = c.now
+			w := ledger.BeginWrite(it)
+			it.Agent.TodoID = c.now
 			b.Settle(w)
 			moved, writes = append(moved, c), append(writes, w)
 		}

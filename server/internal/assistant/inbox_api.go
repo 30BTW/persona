@@ -426,7 +426,7 @@ func (s *Service) setInboxDone(ctx context.Context, id string, done, dismiss boo
 	if done {
 		settleInboxSpawnedTodos(ctx, s, id, inboxcontext.TriggerArchived)
 	}
-	return b.SnapshotListedOf(w.Item()), nil
+	return b.ListedFor(w.Ref()), nil
 }
 
 // ---- what the hub asks of the inbox ----

@@ -74,8 +74,8 @@ func (h inboxHost) Arrived() { h.s.wakeExternalInbox() }
 func (h inboxHost) Stop(ctx context.Context, conversations []inboxautoagent.HardBrakeTarget) {
 	executeInboxHardBrakes(ctx, h.s, conversations)
 }
-func (h inboxHost) Resume(ctx context.Context)                        { h.s.handInbox(ctx) }
-func (h inboxHost) Deliver(ctx context.Context, it *record.InboxItem) { h.s.deliverNotes(ctx, it) }
+func (h inboxHost) Resume(ctx context.Context)                { h.s.handInbox(ctx) }
+func (h inboxHost) Deliver(ctx context.Context, r ledger.Ref) { h.s.deliverNotes(ctx, r) }
 func (h inboxHost) Counter() ledger.Counter {
 	return inboxNeedsYouCounter{b: &h.s.inbox, hub: h.s.currentHub()}
 }

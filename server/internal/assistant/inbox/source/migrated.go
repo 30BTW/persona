@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -148,7 +149,7 @@ func (b *Pass) mergeMigratedDocumentInto(survivor, it *record.InboxItem, now tim
 		b.RoundWrite(member)
 		b.MergeMember(member, survivor.ID)
 		addRef(ref)
-		if !Contains(changed, member) {
+		if !slices.Contains(changed, member) {
 			changed = append(changed, member)
 		}
 	}
@@ -158,10 +159,10 @@ func (b *Pass) mergeMigratedDocumentInto(survivor, it *record.InboxItem, now tim
 		b.File(it, now, "superseded")
 	}
 	addRef(assistantwire.InboxMergeRef{ID: it.ID, Source: it.Source, AccountName: it.AccountName, Title: it.Title})
-	if !Contains(changed, it) {
+	if !slices.Contains(changed, it) {
 		changed = append(changed, it)
 	}
-	if !Contains(changed, survivor) {
+	if !slices.Contains(changed, survivor) {
 		changed = append(changed, survivor)
 	}
 	return changed
@@ -197,7 +198,7 @@ func (b *Pass) ApplyMigrated(id string, things []connector.InboxThing, now time.
 			if open != nil {
 				// The user's reply is evidence for the settle pass, not a filing (inbox_owner_response.go).
 				if deferred, moved := b.deferOwnerReply(open, t, now); deferred {
-					if moved && !Contains(changed, open) {
+					if moved && !slices.Contains(changed, open) {
 						changed = append(changed, open)
 					}
 					continue
@@ -209,7 +210,7 @@ func (b *Pass) ApplyMigrated(id string, things []connector.InboxThing, now time.
 					rc.index.Note(open.ID)
 				}
 				index.Note(open)
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}
@@ -255,13 +256,13 @@ func (b *Pass) ApplyMigrated(id string, things []connector.InboxThing, now time.
 				}
 				setRuleTier(open, t)
 				b.NoteTier(open)
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}
 			index.Note(open) // its blocks may be another thread's now
 			// The user's reaction (or its absence) is evidence about the item's newest move only.
-			if (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) && b.takeOwnerResponse(open, t) && !Contains(changed, open) {
+			if (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) && b.takeOwnerResponse(open, t) && !slices.Contains(changed, open) {
 				changed = append(changed, open)
 			}
 			if t.Read && !open.Read {
@@ -270,7 +271,7 @@ func (b *Pass) ApplyMigrated(id string, things []connector.InboxThing, now time.
 				if open.CanFileOnRead() {
 					b.File(open, now, "read")
 				}
-				if !Contains(changed, open) {
+				if !slices.Contains(changed, open) {
 					changed = append(changed, open)
 				}
 			}

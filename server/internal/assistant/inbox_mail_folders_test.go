@@ -129,7 +129,8 @@ func TestInboxMailFolderTranslation(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatal(items)
 	}
-	items[0].Translations = map[string]*InboxTranslation{"zh-Hans": {Of: items[0].Last, Text: "收据", ModelFingerprint: "model"}}
+	it := h.Service.inbox.liveItem(items[0])
+	it.Translations = map[string]*InboxTranslation{"zh-Hans": {Of: it.Last, Text: "收据", ModelFingerprint: "model"}}
 	ref := assistantwire.InboxMailRef{AccountID: "acc", UID: 1}
 	if _, ok := h.Service.storedMailTranslation(ctx, ref, "zh-Hans", "model"); ok {
 		t.Fatal("INBOX returned another folder's translation")
@@ -152,17 +153,22 @@ func TestInboxMailFolderBelowCompletedThread(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("got %d INBOX items", len(items))
 	}
-	items[0].Done(now, "user")
+	h.Service.inbox.liveItem(items[0]).Done(now, "user")
 	msg := seenMail(50, "CI failed", false, time.Minute, "me@example.test")
 	for _, name := range []string{"Rules/GitHub", "Rules/github"} {
 		a.Folders = append(a.Folders, assistantwire.InboxMailFolder{Name: name, Messages: []assistantwire.InboxMailSummary{msg}})
 	}
 	items = h.Service.inbox.sources.Mail(a, a.Messages, now)
-	if len(items) != 2 || items[0].ID == items[1].ID || items[0].AtomKey() == items[1].AtomKey() || !items[0].Open() || !items[1].Open() {
+	if len(items) != 2 {
+		t.Fatalf("expected two items in case-sensitive folders, got %+v", items)
+	}
+	a0 := h.Service.inbox.liveItem(items[0])
+	a1 := h.Service.inbox.liveItem(items[1])
+	if a0.ID == a1.ID || a0.AtomKey() == a1.AtomKey() || !a0.Open() || !a1.Open() {
 		t.Fatalf("expected independent items in case-sensitive folders, got %+v", items)
 	}
 	a.ID, a.Messages = "other", nil
-	if other := h.Service.inbox.sources.Mail(a, nil, now); len(other) != 2 || other[0].ID == items[0].ID {
+	if other := h.Service.inbox.sources.Mail(a, nil, now); len(other) != 2 || h.Service.inbox.liveItem(other[0]).ID == a0.ID {
 		t.Fatalf("other account = %+v", other)
 	}
 }

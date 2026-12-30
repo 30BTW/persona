@@ -29,7 +29,12 @@ func refUnion(groups ...[]assistantwire.InboxMergeRef) []assistantwire.InboxMerg
 
 // Merge makes the newest of items the survivor and returns it and the rows it took (their own members too). The
 // caller holds mu and has checked every item is open and not a member.
-func (b *Book) Merge(items []*record.InboxItem, now time.Time) (*record.InboxItem, []*record.InboxItem) {
+func (b *Book) Merge(items []*record.InboxItem, now time.Time) (Ref, []Ref) {
+	sv, took := b.merge(items, now)
+	return b.ref(sv), b.refs(took)
+}
+
+func (b *Book) merge(items []*record.InboxItem, now time.Time) (*record.InboxItem, []*record.InboxItem) {
 	sv := items[0]
 	for _, it := range items[1:] {
 		if NewerItem(it, sv) {
@@ -41,8 +46,9 @@ func (b *Book) Merge(items []*record.InboxItem, now time.Time) (*record.InboxIte
 
 // MergeKeeping merges items into the named survivor instead of choosing the newest. The caller holds mu and has
 // checked every item is open and not a member; sv must be one of items. It returns the survivor and the rows taken.
-func (b *Book) MergeKeeping(items []*record.InboxItem, now time.Time, sv *record.InboxItem) (*record.InboxItem, []*record.InboxItem) {
-	return b.mergeReleaseMembers(items, now, sv)
+func (b *Book) MergeKeeping(items []*record.InboxItem, now time.Time, sv *record.InboxItem) (Ref, []Ref) {
+	sv, took := b.mergeReleaseMembers(items, now, sv)
+	return b.ref(sv), b.refs(took)
 }
 
 func (b *Book) mergeReleaseMembers(items []*record.InboxItem, now time.Time, sv *record.InboxItem) (*record.InboxItem, []*record.InboxItem) {
@@ -148,7 +154,7 @@ func (b *Book) stageMergeLocked(items []*record.InboxItem, now time.Time) (sv *r
 			}
 		}
 	}
-	sv, took = b.Merge(items, now)
+	sv, took = b.merge(items, now)
 	changed = append([]*record.InboxItem{sv}, took...)
 	applied, gens = make(map[string][]byte, len(changed)), make(map[string]uint64, len(changed))
 	for _, it := range changed {
@@ -170,7 +176,11 @@ func (b *Book) rollbackMergeLocked(changed []*record.InboxItem, before map[strin
 }
 
 // Unmerge gives the members of survivor sv their rows back. It returns the rows that changed. The caller holds mu.
-func (b *Book) Unmerge(sv *record.InboxItem, now time.Time) []*record.InboxItem {
+func (b *Book) Unmerge(sv *record.InboxItem, now time.Time) []Ref {
+	return b.refs(b.unmerge(sv, now))
+}
+
+func (b *Book) unmerge(sv *record.InboxItem, now time.Time) []*record.InboxItem {
 	sv.InvalidateExternalReview()
 	out := []*record.InboxItem{sv}
 	for _, ref := range sv.MergedFrom {
@@ -264,7 +274,11 @@ func (b *Book) ReplaceContextKeepingMergedMembers(it *record.InboxItem, context 
 
 // FollowMerged reads what a round brought into members into their survivors. It returns changed with the survivors added.
 // The caller holds mu.
-func (b *Book) FollowMerged(changed []*record.InboxItem, now time.Time) []*record.InboxItem {
+func (b *Book) FollowMerged(changed []*record.InboxItem, now time.Time) []Ref {
+	return b.refs(b.followMerged(changed, now))
+}
+
+func (b *Book) followMerged(changed []*record.InboxItem, now time.Time) []*record.InboxItem {
 	// A round can advance several members of one survivor. Apply them oldest-first, and compare each with the
 	// survivor's timestamp at the start of that survivor's round rather than with a sibling update just applied.
 	members := slices.Clone(changed)
@@ -328,7 +342,11 @@ func (b *Book) FollowMerged(changed []*record.InboxItem, now time.Time) []*recor
 }
 
 // ReleaseMembers lets go the members whose survivor left memory. The caller holds mu.
-func (b *Book) ReleaseMembers() []*record.InboxItem {
+func (b *Book) ReleaseMembers() []Ref {
+	return b.refs(b.releaseMembers())
+}
+
+func (b *Book) releaseMembers() []*record.InboxItem {
 	var out []*record.InboxItem
 	for _, it := range b.items {
 		if it.MergedInto != "" && b.items[it.MergedInto] == nil {

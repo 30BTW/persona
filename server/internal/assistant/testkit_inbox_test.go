@@ -790,7 +790,7 @@ func (s *inboxMemStore) DoneInboxItems(_ context.Context, q db.InboxDoneQuery) (
 	if s.fail != nil {
 		return nil, s.fail
 	}
-	b := newHeldInbox()
+	b := newInbox()
 	for id, raw := range s.rows {
 		var it record.InboxItem
 		if json.Unmarshal(raw, &it) == nil && s.done[id] != nil {
@@ -799,7 +799,7 @@ func (s *inboxMemStore) DoneInboxItems(_ context.Context, q db.InboxDoneQuery) (
 		}
 	}
 	var out []db.InboxRow
-	for _, it := range b.DoneItemsLocked(q, false, nil, nil) {
+	for _, it := range b.DoneItems(q, false, nil, nil) {
 		out = append(out, db.InboxRow{ID: it.ID, Data: s.rows[it.ID], UpdatedAt: it.UpdatedAt, DoneAt: it.DoneAt})
 	}
 	return out, nil
@@ -817,7 +817,7 @@ func (s *inboxMemStore) DoneInboxDays(_ context.Context, zone string, connectors
 	if err != nil {
 		return nil, err
 	}
-	b := newHeldInbox()
+	b := newInbox()
 	for id, raw := range s.rows {
 		var it record.InboxItem
 		if json.Unmarshal(raw, &it) == nil && s.done[id] != nil {
@@ -825,7 +825,7 @@ func (s *inboxMemStore) DoneInboxDays(_ context.Context, zone string, connectors
 			b.look().Items()[id] = &it
 		}
 	}
-	return b.DoneDaysLocked(loc, connectors, false, nil, nil), nil
+	return b.DoneDays(loc, connectors, false, nil, nil), nil
 }
 
 // inboxWriteFails makes every row write fail (on) or succeed again.

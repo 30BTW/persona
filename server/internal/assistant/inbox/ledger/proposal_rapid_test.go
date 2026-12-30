@@ -27,7 +27,7 @@ func TestRapidTakeKeepsOnlyWhatWasJudged(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		it := processedItem()
 		b, _, st := loaded(t, it)
-		b.Save(t.Context(), []*item{it})
+		b.Save(t.Context(), b.refs([]*item{it}))
 		moves, texts := 0, 0
 		var out []*handIn
 		row := func() string {

@@ -100,11 +100,15 @@ func (a Admission) News() []string { return a.news }
 // up, held, failing, too slow) — inboxcontext.AdmitTier with "By rule". One the model failed on (an error, too slow) is
 // asked again once it answers (#8298); else the rule tier is final. The rest are dropped this round and counted as held
 // back. verdicts are todo's, one each.
-func (s *Sorter) Admit(round *ledger.Round, todo []*record.InboxItem, verdicts []Verdict, states source.EntityStates) (a Admission) {
+func (s *Sorter) Admit(round *ledger.Round, todo []ledger.Ref, verdicts []Verdict, states source.EntityStates) (a Admission) {
 	s.book.Step(func(b *ledger.Step) {
 		held := map[string]Held{}
-		for i, it := range todo {
-			if cur := b.Item(it.ID); cur != nil && cur != it { // a newer round already kept this id: its result wins (#43790)
+		for i, r := range todo {
+			it := b.Of(r)
+			if it == nil {
+				continue
+			}
+			if cur := b.Item(r.ID()); cur != nil && cur != it { // a newer round already kept this id: its result wins (#43790)
 				continue
 			}
 			v := verdicts[i]

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -52,7 +53,7 @@ func (s *Service) reserveLegacyExternalInbox(ctx context.Context, snap record.In
 
 // prepareExternalInbox checks opt-in in bulk before publishing the batch. The source
 // snapshot is held out of the old automatic paths while that decision is pending.
-func (s *Service) prepareExternalInbox(ctx context.Context, changed []*record.InboxItem) {
+func (s *Service) prepareExternalInbox(ctx context.Context, changed []ledger.Ref) {
 	store := s.externalInboxDB()
 	if store == nil {
 		return

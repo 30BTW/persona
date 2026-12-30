@@ -19,9 +19,9 @@ func (b *Book) visibilityExcludedLocked(it *record.InboxItem, cfg *assistantwire
 	return it.IsVisibilityExcluded(cfg)
 }
 
-// VisibilityWithMembersExcludedLocked also treats a survivor as excluded when any hidden merged member is excluded.
+// visibilityWithMembersExcludedLocked also treats a survivor as excluded when any hidden merged member is excluded.
 // The caller holds mu; the visited set breaks malformed merge cycles safely.
-func (b *Book) VisibilityWithMembersExcludedLocked(it *record.InboxItem, cfg *assistantwire.InboxVisibilityConfig) bool {
+func (b *Book) visibilityWithMembersExcludedLocked(it *record.InboxItem, cfg *assistantwire.InboxVisibilityConfig) bool {
 	return inboxcontext.ExcludedWithMembers(it, nil, cfg,
 		func(cur *record.InboxItem) *record.InboxItem {
 			if stored := b.items[cur.ID]; stored != nil {
@@ -49,7 +49,7 @@ func (b *Book) visibilityAllowedLocked(it *record.InboxItem, cfg *assistantwire.
 	if it.VisibilityExcluded || (providerAllowed != nil && !providerAllowed[it.Source]) {
 		return false
 	}
-	return !b.VisibilityWithMembersExcludedLocked(it, cfg)
+	return !b.visibilityWithMembersExcludedLocked(it, cfg)
 }
 
 // visibilityWithMembersAllowedLocked additionally requires every merged member to be allowed. The caller holds mu.
@@ -100,9 +100,9 @@ func (b *Book) extRuleAllowsLocked(it *record.InboxItem) bool {
 	})
 }
 
-// RuleVisibleLocked reports whether a rule of source/tag/value is visible under cfg and the extension allow set.
+// ruleVisibleLocked reports whether a rule of source/tag/value is visible under cfg and the extension allow set.
 // The caller holds mu.
-func (b *Book) RuleVisibleLocked(source, tag, value string, cfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
+func (b *Book) ruleVisibleLocked(source, tag, value string, cfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
 	return inboxcontext.ExtensionRuleVisible(source, tag, value, cfg, allowed, b.visibleGroupChatsLocked(cfg))
 }
 
@@ -165,7 +165,7 @@ func (b *Book) AnyRelated(id string, pick func(*record.InboxItem) bool, cfg *ass
 		return inboxreconcile.WalkInboxMergeComponent(seed, nil, visited,
 			func(it *record.InboxItem) string { return it.ID },
 			func(it *record.InboxItem) (bool, []string) {
-				if b.VisibilityWithMembersExcludedLocked(it, cfg) || stops(it) {
+				if b.visibilityWithMembersExcludedLocked(it, cfg) || stops(it) {
 					return true, nil
 				}
 				near := make([]string, 0, 1+len(it.MergedFrom)+len(it.VisibilityContentRefs))

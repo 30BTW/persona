@@ -38,6 +38,14 @@ type Criteria struct {
 	rules    bool
 }
 
+func refsOf(b *ledger.Step, items []*record.InboxItem) []ledger.Ref {
+	out := make([]ledger.Ref, len(items))
+	for i, it := range items {
+		out[i] = b.Ref(it)
+	}
+	return out
+}
+
 func NewCriteria(owner []string, cooldown time.Duration, rules bool) Criteria {
 	return Criteria{owner: owner, cooldown: cooldown, rules: rules}
 }
@@ -45,9 +53,9 @@ func NewCriteria(owner []string, cooldown time.Duration, rules bool) Criteria {
 // Due are the open items the model is to be asked about now: those whose content changed since they were last looked at,
 // a few whose rule tier only stands in, and a few sorted under older criteria. kept are the writes of those that keep
 // their grade by rule, which the caller saves. When and whether an item sorted before is asked again is triagepace's.
-func (s *Sorter) Due(c Criteria, now time.Time) (todo []*record.InboxItem, kept []*ledger.Write) {
+func (s *Sorter) Due(c Criteria, now time.Time) (todo []ledger.Ref, kept []*ledger.Write) {
 	s.book.Step(func(b *ledger.Step) {
-		var stale, ruled []*record.InboxItem
+		var stale, ruled, ask []*record.InboxItem
 		b.Kept(func(it *record.InboxItem) {
 			if it.VisibilityExcluded || it.ExternallyRouted() {
 				return
@@ -69,7 +77,10 @@ func (s *Sorter) Due(c Criteria, now time.Time) (todo []*record.InboxItem, kept 
 				return
 			}
 			q := b.Policy(it) // a policy of the owner's has the last word: the model sorts a tier it would change, and at once Needs you
-			p := ledger.TierPolicyLocked(it, q)
+			p := q
+			if p != nil && (p.Tier == "" || !it.PolicyTierApplies()) {
+				p = nil
+			}
 			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).
 				Graded(it.Tier, c.rules || strings.TrimSpace(it.Rules) != "" || p != nil && p.Tier != it.Tier || b.PolicyTwin(it) == ledger.TwinFirst).
 				Policy(p != nil && p.Tier == record.TierAction)
@@ -81,16 +92,17 @@ func (s *Sorter) Due(c Criteria, now time.Time) (todo []*record.InboxItem, kept 
 				w.WhenSaved(s.pace.Keep(it.ID, move)) // the pacing counts it then
 				kept = append(kept, w)
 			} else if step.Asks() { // else it waits out its cooldown: a pass after that asks
-				todo = append(todo, it)
+				ask = append(ask, it)
 			}
 		})
-		todo = append(todo, triagepace.RuledDue(s.pace, ruled, now, func(it *record.InboxItem) time.Time { return it.UpdatedAt })...)
+		ask = append(ask, triagepace.RuledDue(s.pace, ruled, now, func(it *record.InboxItem) time.Time { return it.UpdatedAt })...)
 		// The oldest criteria's items go first, the newest activity first among them; each is tried once a run.
 		slices.SortFunc(stale, func(x, y *record.InboxItem) int { return y.UpdatedAt.Compare(x.UpdatedAt) })
 		for _, it := range stale[:min(len(stale), triagepace.PerPass)] {
 			s.again[it.ID] = true
-			todo = append(todo, it)
+			ask = append(ask, it)
 		}
+		todo = refsOf(b, ask)
 	})
 	return todo, kept
 }
@@ -108,10 +120,10 @@ func (s *Sorter) stale(b *ledger.Step, it *record.InboxItem, asked bool) bool {
 }
 
 // Unsorted is the item of a recovered activity while it still waits for its tier; nil otherwise.
-func (s *Sorter) Unsorted(m source.Move) (out *record.InboxItem) {
+func (s *Sorter) Unsorted(m source.Move) (out ledger.Ref) {
 	s.book.Step(func(b *ledger.Step) {
 		if it := b.Item(m.ID()); it != nil && it.Last == m.Last() && it.Open() && !it.HandlesNewMessages() && it.TriagedAt != it.Last && it.Context != "" {
-			out = it
+			out = b.Ref(it)
 		}
 	})
 	return out
@@ -131,8 +143,12 @@ func (s *Sorter) Ready(m source.Move) (ready bool) {
 // summary). When its connection is held the item stays unsorted. An item without a fallback (a connector's thing its
 // rules leave to the model) keeps what it shows until a pass gets an answer. It returns the change, settled, which the
 // caller saves; nil when the item was left as it was.
-func (s *Sorter) Sort(it *record.InboxItem, last string, v Verdict, started time.Time) (out *ledger.Write) {
-	s.book.Step(func(b *ledger.Step) { out = s.sort(b, it, last, v, started) })
+func (s *Sorter) Sort(r ledger.Ref, last string, v Verdict, started time.Time) (out *ledger.Write) {
+	s.book.Step(func(b *ledger.Step) {
+		if it := b.Of(r); it != nil {
+			out = s.sort(b, it, last, v, started)
+		}
+	})
 	return out
 }
 

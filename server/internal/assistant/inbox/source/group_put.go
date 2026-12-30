@@ -25,20 +25,27 @@ import (
 // An open event's fallback append can still need a fresh summary. Its count is the hub's (extra.count is not read
 // for an event) and its start is set when it is made. An answer at the version the item has already is a repeat:
 // nothing is stored or announced again (nil).
-func (g *Grouping) Put(e Planned, a connector.GroupAppend, thing connector.InboxThing) (it *record.InboxItem) {
+func (g *Grouping) Put(e Planned, a connector.GroupAppend, thing connector.InboxThing) ledger.Ref {
+	var r ledger.Ref
 	e.continues = a.Continues // a done event's follow-up continues it (Append)
-	g.d.aside(func(b *Pass) { it = b.putEvent(g, e, thing) })
-	if it != nil && !Contains(g.saved, it) {
-		g.saved = append(g.saved, it)
-	}
-	return it
+	g.d.aside(func(b *Pass) {
+		if it := b.putEvent(g, e, thing); it != nil {
+			r = b.Ref(it)
+			if !slices.Contains(g.saved, r) {
+				g.saved = append(g.saved, r)
+			}
+		}
+	})
+	return r
 }
 
 func (b *Pass) putEvent(g *Grouping, e Planned, thing connector.InboxThing) *record.InboxItem {
 	c, byModel, clip, oneLine := g.c, g.plan.model, textfmt.Clip, textfmt.OneLine
 	it := b.Item(thing.ID)
 	if it == nil {
-		it = g.waiting[thing.ID]
+		if r, ok := g.waiting[thing.ID]; ok {
+			it = b.Of(r)
+		}
 	}
 	if it != nil && it.HoldsLast(thing.Last) {
 		return nil
@@ -197,7 +204,7 @@ func (b *Pass) putEvent(g *Grouping, e Planned, thing connector.InboxThing) *rec
 		it.TriagedAt, it.TriageRev, it.RuleOf = triagedAt, triageRev, it.Last
 	}
 	if it.CheckingRoute() && !it.Urgent && b.Item(it.ID) == nil {
-		g.waiting[it.ID] = it
+		g.waiting[it.ID] = b.Ref(it)
 	} else {
 		b.Publish(it)
 	}

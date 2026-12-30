@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ func waitingConversation() *item {
 
 func nextDelivery(t *testing.T, b *Book, it *item) *Delivery {
 	t.Helper()
-	d, err := b.NextDelivery(t.Context(), it, assistantwire.InboxAgentConfig{Enabled: true}, nil, nil, func() {}, time.Now())
+	d, err := b.NextDelivery(t.Context(), b.ref(it), assistantwire.InboxAgentConfig{Enabled: true}, nil, nil, func() {}, time.Now())
 	if err != nil || d == nil {
 		t.Fatalf("nothing to deliver: %v, %v", d, err)
 	}
@@ -98,5 +99,35 @@ func TestAutoStartNeedsItsSave(t *testing.T) {
 	}
 	if _, _, ok := b.BeginAutoStart(t.Context(), planned[0], cfg, ReplyRules{}, now, time.UTC); ok {
 		t.Fatal("started twice")
+	}
+}
+
+// NextDelivery distinguishes a removed item (ErrNoItem and the gone callback) from a same-id replacement (nil result,
+// no gone callback); it must not deliver into the replacement.
+func TestNextDeliveryDistinguishesGoneAndReplacement(t *testing.T) {
+	for name, gone := range map[string]bool{"removed": true, "replaced": false} {
+		t.Run(name, func(t *testing.T) {
+			it := waitingConversation()
+			b, _, _ := loaded(t, it)
+			called := false
+			onGone := func() { called = true }
+			if gone {
+				b.change(func() { delete(b.items, "a") })
+			} else {
+				replacement := *it
+				replacement.Title = "two"
+				b.change(func() { b.items["a"] = &replacement })
+			}
+			d, err := b.NextDelivery(t.Context(), b.ref(it), assistantwire.InboxAgentConfig{Enabled: true}, nil, nil, onGone, time.Now())
+			if gone {
+				if !errors.Is(err, ErrNoItem) || d != nil || !called {
+					t.Fatalf("removed: d=%v err=%v gone=%v", d, err, called)
+				}
+				return
+			}
+			if err != nil || d != nil || called {
+				t.Fatalf("replaced: d=%v err=%v gone=%v, want nil/nil/no gone", d, err, called)
+			}
+		})
 	}
 }

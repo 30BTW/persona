@@ -57,8 +57,12 @@ func (l *Linker) ToldCI(todo, row string) (told bool) {
 }
 
 // CIOf reads the item as a CI failure on one pull request.
-func (l *Linker) CIOf(it *record.InboxItem) (c CI) {
-	l.book.Step(func(*ledger.Step) {
+func (l *Linker) CIOf(r ledger.Ref) (c CI) {
+	l.book.Step(func(b *ledger.Step) {
+		it := b.Of(r)
+		if it == nil {
+			return
+		}
 		if prs, _ := PRs(it); it.Kind == "ci_failed" && len(prs) == 1 {
 			c = CI{url: prs[0], at: it.UpdatedAt, filed: filedCI(it)}
 			if it.Agent != nil {

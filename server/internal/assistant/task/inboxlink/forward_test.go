@@ -25,12 +25,18 @@ func reachBook(t *testing.T, it *record.InboxItem) *ledger.Book {
 	return b
 }
 
+func forwardRef(b *ledger.Book, it *record.InboxItem) ledger.Ref {
+	var r ledger.Ref
+	b.Step(func(st *ledger.Step) { r = st.Ref(it) })
+	return r
+}
+
 // Reached advances the supervisor cursor only while the same item, last version and task are still current.
 func TestReachedAdvancesTheCursorForTheSameItemAndTask(t *testing.T) {
 	it := &record.InboxItem{ID: "github:pr1", Last: "c1", Count: 3,
 		Agent: &record.InboxAgent{TodoID: "task-1"}}
 	b := reachBook(t, it)
-	f := Forward{it: it, snap: inboxread.Clone(*it)}
+	f := Forward{ref: forwardRef(b, it), snap: inboxread.Clone(*it)}
 
 	NewLinker(b).Reached(f, "task-1")
 	if n, last := it.Agent.Signaled(); n != 3 || last != "c1" {
@@ -41,14 +47,14 @@ func TestReachedAdvancesTheCursorForTheSameItemAndTask(t *testing.T) {
 	it2 := &record.InboxItem{ID: "github:pr1", Last: "c2", Count: 4,
 		Agent: &record.InboxAgent{TodoID: "task-1"}}
 	b.Publish(it2.ID, it2)
-	stale := Forward{it: it, snap: inboxread.Clone(*it)}
+	stale := Forward{ref: forwardRef(b, it), snap: inboxread.Clone(*it)}
 	NewLinker(b).Reached(stale, "task-1")
 	if n, _ := it2.Agent.Signaled(); n != 0 {
 		t.Fatalf("the old pointer moved the new item's cursor to %d", n)
 	}
 
 	// The current item for another task must not be advanced for this forward.
-	current := Forward{it: it2, snap: inboxread.Clone(*it2)}
+	current := Forward{ref: forwardRef(b, it2), snap: inboxread.Clone(*it2)}
 	NewLinker(b).Reached(current, "task-other")
 	if n, last := it2.Agent.Signaled(); n != 0 || last != "" {
 		t.Fatalf("another task moved the cursor: %d %q", n, last)

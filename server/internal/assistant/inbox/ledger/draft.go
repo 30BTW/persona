@@ -50,10 +50,10 @@ func NewDraftBasis(state []byte, policy *assistantwire.InboxReplyPolicyConfig, c
 	return DraftBasis{state: state, policy: policy, covered: covered, instructed: instructed, authorized: authorized, decision: decision}
 }
 
-// NewDraftOffer offers g. readable says whether the source may be read at all, publish whether the draft goes on the
+// NewDraftOffer offers a copy of g. readable says whether the source may be read at all, publish whether the draft goes on the
 // item in any case, and chain and detail what the item's history says about it.
 func NewDraftOffer(g *record.InboxSuggestion, was record.InboxItem, basis DraftBasis, readable, publish bool, chain, detail string) DraftOffer {
-	return DraftOffer{g: g, was: was, basis: basis, readable: readable, publish: publish, chain: chain, detail: detail}
+	return DraftOffer{g: inboxread.Clone(g), was: was, basis: basis, readable: readable, publish: publish, chain: chain, detail: detail}
 }
 
 // PublishedDraft is a draft between its two saves. Publication is a two-phase durable change: the first row is
@@ -91,7 +91,7 @@ func (b *Book) OfferDraft(ctx context.Context, id string, o DraftOffer, now Repl
 	if !o.publish && !covers && !o.basis.covered {
 		it.HandDraft(o.g.Text, o.g.ToneCard)
 		b.mu.Unlock()
-		b.Save(ctx, []*record.InboxItem{it})
+		b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 		return &PublishedDraft{b: b, it: it}, nil
 	}
 	g, at := o.g, b.core.Now().UTC()
@@ -122,7 +122,7 @@ func (b *Book) OfferDraft(ctx context.Context, id string, o DraftOffer, now Repl
 	}
 	b.ChainAdd(it, e)
 	if !g.Handback && record.MirroredLegacyReply(it) == nil {
-		b.Restore(w)
+		b.restore(w)
 		b.mu.Unlock()
 		return nil, record.ErrSuggestionStale
 	}
@@ -204,12 +204,12 @@ func (p *PublishedDraft) Commit(ctx context.Context) error {
 		g.ReplyPublicationFailed = true
 		b.Touched(it.ID)
 	}
-	current := p.currentLocked() && w.Unchanged()
+	current := p.currentLocked() && w.unchanged()
 	b.mu.Unlock()
 	if tombstone {
 		// The first failed save can be followed by a successful metadata write that still carries the false marker. Persist
 		// the tombstone as its own change, without SaveWrites' automatic rollback of the draft it is meant to quarantine.
-		b.Save(ctx, []*record.InboxItem{it})
+		b.saveUndo(ctx, []*record.InboxItem{it}, nil)
 	}
 	if p.failed || undone {
 		return ErrNotPersisted
@@ -226,7 +226,7 @@ func (p *PublishedDraft) Commit(ctx context.Context) error {
 	b.Touched(it.ID)
 	committed := record.StateOf(it)
 	b.mu.Unlock()
-	failed := b.Save(ctx, []*record.InboxItem{it})[it.ID]
+	failed := b.saveUndo(ctx, []*record.InboxItem{it}, nil)[it.ID]
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if failed {
@@ -252,7 +252,7 @@ func (b *Book) DraftableItem(id string, visibility *assistantwire.InboxVisibilit
 	if err != nil {
 		return record.InboxItem{}, err
 	}
-	return inboxread.Clone(*it), nil
+	return it.SourceCopy(), nil
 }
 
 func (b *Book) draftableLocked(id string, visibility *assistantwire.InboxVisibilityConfig, checked bool) (*record.InboxItem, error) {
@@ -262,7 +262,7 @@ func (b *Book) draftableLocked(id string, visibility *assistantwire.InboxVisibil
 		return nil, ErrNoItem
 	case !it.Open():
 		return nil, record.ErrItemDone
-	case it.VisibilityExcluded || checked && b.VisibilityWithMembersExcludedLocked(it, visibility):
+	case it.VisibilityExcluded || checked && b.visibilityWithMembersExcludedLocked(it, visibility):
 		return nil, record.ErrCannotReply
 	}
 	return it, nil
@@ -281,7 +281,7 @@ func (b *Book) DraftAgentStarted(ctx context.Context, id string, visibility *ass
 	b.ChainAdd(it, e)
 	out := it.Listed()
 	b.mu.Unlock()
-	if b.Save(ctx, []*record.InboxItem{it})[id] {
+	if b.saveUndo(ctx, []*record.InboxItem{it}, nil)[id] {
 		b.core.Logf("inbox: %s draft agent %s started but could not be saved; the live state stays until the next save", id, textfmt.Short(h.SessionID))
 	}
 	return out, nil

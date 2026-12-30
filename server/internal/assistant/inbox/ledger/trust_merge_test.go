@@ -86,7 +86,7 @@ func TestFollowMergedDowngradesAfterMemberWriteBack(t *testing.T) {
 	if sv.SourceTrusted == nil || *sv.SourceTrusted {
 		t.Fatalf("FollowMerged marker = %v, want false", sv.SourceTrusted)
 	}
-	if !containsItem(changed, sv) {
+	if !containsItem(b.originalRows(changed), sv) {
 		t.Fatalf("FollowMerged changed=%+v, want survivor included", changed)
 	}
 }

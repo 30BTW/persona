@@ -890,7 +890,7 @@ func (s *Service) suggestionTaken(ctx context.Context, x *suggesting, done *ledg
 		}
 	}
 	if done.Stops() {
-		s.tellSoon(ctx, done.Live())
+		s.tellSoon(ctx, done.Ref())
 	}
 	return nil
 }
@@ -955,10 +955,6 @@ func guardInboxAgentCwd(ctx context.Context, s *Service, sessionID, machine, raw
 		spaceAt = func(p string) string { return s.spaceSlugAt(ctx, target, p) }
 	}
 	return inboxreconcile.GuardInboxAgentCwd(rawCwd, target.Home, target.HomeReal, callerSpace, fallbackCwd, allowReject, judge, identity.IsMainAssistantDir, spaceAt)
-}
-
-func activeReplyMentions(text string, mentions []InboxMention) []InboxMention {
-	return outboundtext.ActiveReplyMentions(text, mentions)
 }
 
 func inboxItemOwnerInstruction(it *record.InboxItem, from *SessionRef) string {

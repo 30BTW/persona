@@ -202,7 +202,7 @@ func TestInboxVisibilityPendingDeliveryAfterQuarantineRollback(t *testing.T) {
 	if it.VisibilityExcluded || it.Agent.SessionID == "" || len(it.Agent.Pending) == 0 {
 		t.Fatalf("test setup did not exercise rollback: excluded=%v agent=%+v", it.VisibilityExcluded, it.Agent)
 	}
-	h.Service.deliverNotes(t.Context(), it)
+	h.Service.deliverNotes(t.Context(), h.Service.inbox.inboxRef(it))
 	if got := notesOf(h.f, "s1"); len(got) != 0 {
 		t.Fatalf("rolled-back private pending notes were delivered: %q", got)
 	}
@@ -224,7 +224,7 @@ func TestInboxVisibilityOrdinaryTaskJudgeFailsClosed(t *testing.T) {
 			if !persistent {
 				h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
 			}
-			id, err := h.Service.judgeInboxTask(t.Context(), it, []prompts.InboxTask{{ID: "synthetic-task", Title: "Synthetic task evidence", State: "active"}})
+			id, _, _, err := h.Service.judgeInboxAssociation(t.Context(), h.Service.inbox.inboxRef(it), nil, []prompts.InboxTask{{ID: "synthetic-task", Title: "Synthetic task evidence", State: "active"}}, false, "link_auto")
 			if err != nil || id != "" {
 				t.Fatalf("excluded ordinary judge returned id=%q err=%v", id, err)
 			}
@@ -346,7 +346,7 @@ func TestInboxVisibilityQuarantineRetainsAuditAcrossReload(t *testing.T) {
 	sent.Context = "SECRET-SENT-BODY-RETAINED"
 	h.Service.inbox.look().Items()[unsent.ID] = unsent
 	h.Service.inbox.Release()
-	if failed := h.Service.inbox.Save(t.Context(), []*record.InboxItem{sent, unsent}); len(failed) != 0 {
+	if failed := h.Service.inbox.Save(t.Context(), h.Service.inbox.inboxRefs([]*record.InboxItem{sent, unsent})); len(failed) != 0 {
 		t.Fatalf("test setup could not save retained rows: %+v", failed)
 	}
 	h.Service.quarantineInboxVisibility(t.Context(), visibilityTestConfig())

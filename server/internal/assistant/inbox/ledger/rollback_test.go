@@ -40,7 +40,7 @@ func TestInboxRollbackLeavesRuntimeFields(t *testing.T) {
 		at.SenderStarted()
 		at.BindApproval("hash", "", "", 0)
 		at.FreezeTransport("send", "", nil, "")
-		(&Book{}).Restore(w)
+		(&Book{}).restore(w)
 
 		if it.Title != "stored" || it.Last != "1" || it.Agent != a || a.State != record.AgentRunning {
 			t.Fatalf("moved %v: the stored fields did not come back: %+v, agent %+v", moved, it, a)
@@ -122,7 +122,7 @@ func TestAnUndoRunsBeforeTheNextSave(t *testing.T) {
 				t.Errorf("%v: the undo ran without the items", down)
 			}
 		}
-		b.SaveUndo(t.Context(), []*item{it}, undo)
+		b.saveUndo(t.Context(), []*item{it}, undo)
 		b.holdSaves()
 		b.saveMerged(t.Context(), []*item{it}, map[string]item{"item": *it}, undo)
 		if ran != 2 {

@@ -6,7 +6,6 @@ import (
 	"sort"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -49,20 +48,20 @@ type PathQuestion struct {
 func (b *Book) AskPaths(ids []string, visibility *assistantwire.InboxVisibilityConfig, examples int) *PathQuestion {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	q := &PathQuestion{b: b, paths: b.PathAggregateLocked(true, visibility, nil, true)}
+	q := &PathQuestion{b: b, paths: b.pathAggregateLocked(true, visibility, nil, true)}
 	var placed []*record.InboxItem
 	for _, it := range b.items {
-		if it.PlacedByUser() && !b.VisibilityWithMembersExcludedLocked(it, visibility) {
+		if it.PlacedByUser() && !b.visibilityWithMembersExcludedLocked(it, visibility) {
 			placed = append(placed, it)
 		}
 	}
 	slices.SortFunc(placed, func(x, y *record.InboxItem) int { return y.UpdatedAt.Compare(x.UpdatedAt) })
 	for _, it := range placed[:min(examples, len(placed))] {
-		q.placed = append(q.placed, inboxread.Clone(*it))
+		q.placed = append(q.placed, it.SourceCopy())
 	}
 	for _, id := range ids {
-		if it := b.items[id]; it != nil && it.Unfiled() && !b.VisibilityWithMembersExcludedLocked(it, visibility) {
-			q.asked, q.items = append(q.asked, it), append(q.items, inboxread.Clone(*it))
+		if it := b.items[id]; it != nil && it.Unfiled() && !b.visibilityWithMembersExcludedLocked(it, visibility) {
+			q.asked, q.items = append(q.asked, it), append(q.items, it.SourceCopy())
 		}
 	}
 	return q

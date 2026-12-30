@@ -360,7 +360,7 @@ func TestInboxReplyPolicyAgentConfirmationGate(t *testing.T) {
 		record.SnapshotReplyPolicy(g, it, replyPolicyTestConfig())
 		replyPolicyTestSetCategory(it, "approval_permission")
 		replyPolicyTestSetRoute(it, record.ReplyRouteOwnerOnly)
-		_, err := h.Service.confirmHandedAgent(context.Background(), it, g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
+		_, err := h.Service.confirmHandedAgent(context.Background(), h.Service.inbox.inboxRef(it), g, g.Text, false, nil, nil, SessionRef{MachineID: "server", SessionID: "handoff-session"}, "Synthetic")
 		if !replyPolicyDenied(err) {
 			t.Fatalf("handed-off restricted Agent error = %v", err)
 		}

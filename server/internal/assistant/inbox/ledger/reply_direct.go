@@ -18,6 +18,7 @@ import (
 type DirectReply struct {
 	b         *Book
 	it        *record.InboxItem
+	ref       Ref
 	source    record.InboxItem
 	attempt   *record.InboxSuggestionAttempt
 	mirror    int // the version of the model's draft an old client sends as its own words, 0 for none
@@ -26,9 +27,10 @@ type DirectReply struct {
 	expected  int
 }
 
-// BeginReply looks at the item a reply is for. a is the confirmed attempt, nil for a direct reply. A card's reply is
-// refused once the item is filed. workbench is a card that names the draft's version, 0 when it knows none.
-func (b *Book) BeginReply(id string, a *record.InboxSuggestionAttempt, fromCard, workbench bool, expected int) (*DirectReply, error) {
+// BeginReply looks at the item a reply is for. c is the confirmed reply whose original attempt is used for identity;
+// nil for a direct reply. A card's reply is refused once the item is filed. workbench is a card that names the draft's
+// version, 0 when it knows none.
+func (b *Book) BeginReply(id string, c *Confirmation, fromCard, workbench bool, expected int) (*DirectReply, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	it := b.items[id]
@@ -38,7 +40,11 @@ func (b *Book) BeginReply(id string, a *record.InboxSuggestionAttempt, fromCard,
 	case fromCard && !it.Open():
 		return nil, record.ErrItemDone
 	}
-	r := &DirectReply{b: b, it: it, attempt: a, workbench: workbench, expected: expected}
+	var a *record.InboxSuggestionAttempt
+	if c != nil {
+		a = c.a
+	}
+	r := &DirectReply{b: b, it: it, ref: b.ref(it), attempt: a, workbench: workbench, expected: expected}
 	if a == nil {
 		if g := record.MirroredLegacyReply(it); g != nil {
 			r.mirror, r.mirrored = g.Version, g.Text
@@ -48,8 +54,8 @@ func (b *Book) BeginReply(id string, a *record.InboxSuggestionAttempt, fromCard,
 	return r, nil
 }
 
-// Item is the item, for what follows once the reply is out.
-func (r *DirectReply) Item() *record.InboxItem { return r.it }
+// Ref names the item, for what follows once the reply is out.
+func (r *DirectReply) Ref() Ref { return r.ref }
 
 // Source is where the reply goes, as it was when the reply began.
 func (r *DirectReply) Source() record.InboxItem { return r.source }
@@ -86,7 +92,7 @@ func (r *DirectReply) Allowed(before *ReplyRules, asked, now ReplyRules) (record
 	if live != r.it {
 		return out, record.ErrSuggestionStale
 	}
-	hidden := b.VisibilityWithMembersExcludedLocked(live, now.visibility)
+	hidden := b.visibilityWithMembersExcludedLocked(live, now.visibility)
 	if a := r.attempt; a != nil {
 		if err := live.AttemptConflict(a); err != nil {
 			return out, err
@@ -157,13 +163,13 @@ func (r *DirectReply) Sent(text string, file, follow bool, now time.Time, loc *t
 		it.ResetFollowChecks()
 	}
 	s.wait = follow && !s.kept && it.Open() && it.Agent != nil && it.Agent.SessionID != ""
-	b.NoteSentLocked(it, now)
+	b.noteSentLocked(it, now)
 	switch {
 	case s.wait:
 		s.kept, s.tell = true, true
 		it.Suggestion = nil // the user's own reply supersedes a suggestion still waiting for confirmation
 		it.Agent.SentOf = r.source.Last
-		b.WaitForOtherSideLocked(it, record.DefaultFollow(now), record.ViaUser, now, loc, true)
+		b.waitForOtherSideLocked(it, record.DefaultFollow(now), record.ViaUser, now, loc, true)
 		it.Tell(record.OwnSentNote(text), false, now)
 	case !s.kept:
 		it.Done(now, "replied")
@@ -177,23 +183,27 @@ func (r *DirectReply) Sent(text string, file, follow bool, now time.Time, loc *t
 func (b *Book) Excluded(id string, cfg *assistantwire.InboxVisibilityConfig) (record.InboxItem, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if it := b.items[id]; it != nil && b.VisibilityWithMembersExcludedLocked(it, cfg) {
+	if it := b.items[id]; it != nil && b.visibilityWithMembersExcludedLocked(it, cfg) {
 		return it.Listed(), true
 	}
 	return record.InboxItem{}, false
 }
 
 // ReplyState reports whether the item was filed as replied and whether it is open, which tells a repeated send.
-func (b *Book) ReplyState(it *record.InboxItem) (replied, open bool) {
+func (b *Book) ReplyState(r Ref) (replied, open bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	it := b.original(r)
+	if it == nil {
+		return false, false
+	}
 	return it.DoneBy == "replied", it.Open()
 }
 
 // GuardReply is g's verdict on the live item, with the item as listed.
 func (b *Book) GuardReply(id string, g *inboxcontext.ReplyGuard, cfg *assistantwire.InboxVisibilityConfig, providers map[string]bool) (record.InboxItem, error) {
-	return b.Judge(id, func(it *record.InboxItem) error {
-		return g.Check(record.ReplyGuardState(it), it != nil && (b.VisibilityWithMembersExcludedLocked(it, cfg) ||
+	return b.judge(id, func(it *record.InboxItem) error {
+		return g.Check(record.ReplyGuardState(it), it != nil && (b.visibilityWithMembersExcludedLocked(it, cfg) ||
 			g.Extension() && !b.visibilityAllowedLocked(it, cfg, providers)))
 	})
 }
@@ -246,7 +256,7 @@ func (b *Book) OldReply(id, text string, changes []assistantwire.DocChange, bind
 	}
 	// The suggestion belongs to the live item. Its failure tombstone and version stay those of this one look, whatever a
 	// concurrent publication changes later.
-	snapshot := *g
+	snapshot := inboxread.Clone(*g)
 	r.g = &snapshot
 	if a := record.SuggestionAttempt(it, g.Version); a != nil {
 		r.state, r.attempt = a.Status, a.Text
@@ -307,10 +317,10 @@ func (b *Book) ReplyEvidence(id string, cfg *assistantwire.InboxVisibilityConfig
 	case it.MergedInto != "":
 		return ReplyEvidence{}, record.ErrItemDone
 	}
-	e := ReplyEvidence{source: it.SourceCopy(), hidden: b.VisibilityWithMembersExcludedLocked(it, cfg),
+	e := ReplyEvidence{source: it.SourceCopy(), hidden: b.visibilityWithMembersExcludedLocked(it, cfg),
 		drafts: record.ModelDraftsOf(it), replied: it.DoneBy == "replied", filed: !it.Open()}
 	if g := record.CurrentSuggestion(it); g != nil {
-		snapshot := *g
+		snapshot := inboxread.Clone(*g)
 		e.g = &snapshot
 	}
 	if it.Agent != nil {
@@ -403,7 +413,7 @@ func (b *Book) ReplyChoice(id string, version *int, cfg *assistantwire.InboxVisi
 	if it.MergedInto != "" {
 		it = b.items[it.MergedInto]
 	}
-	if it == nil || !it.Open() || b.VisibilityWithMembersExcludedLocked(it, cfg) {
+	if it == nil || !it.Open() || b.visibilityWithMembersExcludedLocked(it, cfg) {
 		return c, true
 	}
 	if version != nil {
@@ -430,7 +440,7 @@ func (b *Book) ReadableCopies(ids []string, cfg *assistantwire.InboxVisibilityCo
 	var out []record.InboxItem
 	for _, id := range ids {
 		if it := b.items[id]; b.visibilityAllowedLocked(it, cfg, providers) {
-			out = append(out, inboxread.Clone(*it))
+			out = append(out, it.SourceCopy())
 		}
 	}
 	return out
