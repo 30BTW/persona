@@ -239,23 +239,56 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 	return nil
 }
 
-// FillCollectDocTitles is the connector-pull lane's title-completion phase: up to ten untitled documents owned by
-// source get a title from the connector's items.doc_title call per round; a title the source cannot tell falls
-// back to the URL. It also attributes a legacy document that only recovers its owner through a source chat (for
-// example a doc with an empty Source and Where=<chat id>) to the pulling source, matching the ownership contract
-// pinned by TestCollectItemsConnectorOwnership. The generic FillDocTitles helper in lark.go serves the Lark
-// import path with its own title function and does not perform this source attribution, so the pull lane keeps
-// its own loop here. Callers that drive fetch and ingestion separately for lock granularity (the assistant
-// knowledge lane) call this after the ingestion phase.
+// docTitleNeedsFill reports whether a document still lacks a readable title: either blank or previously stored with
+// its own raw URL as a fallback. A document whose title is locked is left alone.
+func docTitleNeedsFill(it *Item) bool {
+	if it == nil || slices.Contains(it.LockedFields, "title") {
+		return false
+	}
+	title := strings.TrimSpace(it.Title)
+	if title == "" {
+		return true
+	}
+	rawURL := strings.TrimSpace(it.URL)
+	return rawURL != "" && title == rawURL
+}
+
+// readableDocTitle reports whether candidate is a non-empty title distinct from the document's own URL(s).
+func readableDocTitle(candidate string, urls ...string) bool {
+	title := strings.TrimSpace(candidate)
+	if title == "" {
+		return false
+	}
+	for _, rawURL := range urls {
+		if u := strings.TrimSpace(rawURL); u != "" && title == u {
+			return false
+		}
+	}
+	return true
+}
+
+// FillCollectDocTitles is the connector-pull lane's title-completion phase: up to ten documents owned by source that
+// still lack a readable title (empty or previously saved as their raw URL) ask the connector's items.doc_title call
+// per round. A failed or empty lookup leaves the stored title untouched and backs off through Retries.docTitles so
+// unreadable links neither starve readable ones nor overwrite Title with the raw URL. Newly untitled documents run
+// before legacy URL-fallback documents, newest first. It also attributes a legacy document that only recovers its
+// owner through a source chat (for example a doc with an empty Source and Where=<chat id>) to the pulling source when
+// its title is filled, matching the ownership contract pinned by TestCollectItemsConnectorOwnership.
 func (e *Engine) FillCollectDocTitles(ctx context.Context, src ItemSource, source string) {
+	if e.Store.ReadOnly() {
+		return
+	}
 	sel := e.selection()
-	n := 0
 	items, err := e.Store.ItemsContext(ctx, KindDoc)
 	if err != nil {
 		return
 	}
+	now := time.Now()
+	prefix := source + "\x00"
+	due := map[string]bool{}
+	var candidates []*Item
 	for _, it := range items {
-		if it.Title != "" || n >= 10 || ctx.Err() != nil || e.itemSource(it) != source {
+		if !docTitleNeedsFill(it) || strings.TrimSpace(it.URL) == "" || e.itemSource(it) != source {
 			continue
 		}
 		if sel != nil {
@@ -263,14 +296,57 @@ func (e *Engine) FillCollectDocTitles(ctx context.Context, src ItemSource, sourc
 				continue
 			}
 		}
-		it.Source = source
-		n++
-		if t := src.DocTitle(ctx, it.URL); t != "" {
-			it.Title = t
-		} else {
-			it.Title = it.URL
+		key := prefix + it.ID
+		due[key] = true
+		if e.retries().docTitles.waits(key, it.URL, now) {
+			continue
 		}
-		_ = e.Store.PutItem(it)
+		candidates = append(candidates, it)
+	}
+	e.retries().docTitles.keepPrefix(prefix, due)
+	itemOrderTime := func(it *Item) time.Time {
+		if !it.At.IsZero() {
+			return it.At
+		}
+		return it.Seen
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		iEmpty := strings.TrimSpace(candidates[i].Title) == ""
+		jEmpty := strings.TrimSpace(candidates[j].Title) == ""
+		if iEmpty != jEmpty {
+			return iEmpty
+		}
+		ti, tj := itemOrderTime(candidates[i]), itemOrderTime(candidates[j])
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return candidates[i].ID < candidates[j].ID
+	})
+	n := 0
+	for _, it := range candidates {
+		if n >= 10 || ctx.Err() != nil {
+			break
+		}
+		key := prefix + it.ID
+		n++
+		t := strings.TrimSpace(src.DocTitle(ctx, it.URL))
+		if ctx.Err() != nil {
+			break
+		}
+		if !readableDocTitle(t, it.URL) {
+			e.retries().docTitles.fail(key, it.URL)
+			continue
+		}
+		it.Source = source
+		it.Title = t
+		if !it.Locked && !it.TaggedAt.IsZero() {
+			it.TaggedAt = time.Time{}
+		}
+		if err := e.Store.PutItem(it); err != nil {
+			continue
+		}
+		e.retries().docTitles.clear(key)
+		e.index(it.Kind, it.ID, it.Title, it.Tagging, it.Note, it.At)
 	}
 }
 

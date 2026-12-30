@@ -306,6 +306,13 @@ func (e *Engine) mergeCanonical(old, it *Item, source string) (*Item, error) {
 		if decision == larksyncwire.DecideSame && next.BodyHash == "" && it.BodyHash != "" && it.Content != "" && it.Content == old.Content {
 			next.BodyHash, changed = it.BodyHash, true
 		}
+		if decision == larksyncwire.DecideSame && docTitleNeedsFill(&next) && readableDocTitle(it.Title, old.URL, it.URL) {
+			next.Title = strings.TrimSpace(it.Title)
+			if !next.Locked && next.taggingChanged(old) {
+				next.TaggedAt = time.Time{}
+			}
+			changed = true
+		}
 	}
 	if mergeItemSensitivity(&next, it) {
 		changed = true

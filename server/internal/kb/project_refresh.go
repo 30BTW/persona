@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -90,6 +91,17 @@ func (r *retrySet) keep(due map[string]bool) {
 	defer r.mu.Unlock()
 	for key := range r.m {
 		if !due[key] {
+			delete(r.m, key)
+		}
+	}
+}
+
+// keepPrefix forgets the failures of keys under prefix that are not in due, leaving other prefixes intact.
+func (r *retrySet) keepPrefix(prefix string, due map[string]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key := range r.m {
+		if strings.HasPrefix(key, prefix) && !due[key] {
 			delete(r.m, key)
 		}
 	}

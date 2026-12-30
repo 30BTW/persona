@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -67,7 +68,7 @@ func (e *Engine) FillDocTitles(ctx context.Context, max int, title func(context.
 		if n >= max || ctx.Err() != nil {
 			break
 		}
-		if it.Title != "" || it.URL == "" || want != nil && !want(it) {
+		if !docTitleNeedsFill(it) || it.URL == "" || want != nil && !want(it) {
 			continue
 		}
 		if sel != nil {
@@ -76,10 +77,13 @@ func (e *Engine) FillDocTitles(ctx context.Context, max int, title func(context.
 			}
 		}
 		t, err := title(ctx, it.URL)
-		if err != nil || t == "" {
+		if err != nil || !readableDocTitle(t, it.URL) {
 			continue
 		}
-		it.Title = t
+		it.Title = strings.TrimSpace(t)
+		if !it.Locked && !it.TaggedAt.IsZero() {
+			it.TaggedAt = time.Time{}
+		}
 		if err := e.Store.PutItem(it); err != nil {
 			continue
 		}

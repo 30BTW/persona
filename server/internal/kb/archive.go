@@ -184,6 +184,7 @@ type Retries struct {
 	topics     retrySet // sources whose distill call failed ("<kind>/<id>") and topics whose merge failed ("topics/<slug>")
 	recordings retrySet // recordings whose summary failed, by id (SummarizeRecordings)
 	items      retrySet // documents, meetings and events whose tagging batch failed ("<kind>/<id>", TagItems)
+	docTitles  retrySet // documents whose connector DocTitle lookup returned empty (FillCollectDocTitles)
 }
 
 func (e *Engine) retries() *Retries {
