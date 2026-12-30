@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/keyqueue"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 )
 
@@ -16,7 +17,7 @@ type Sessions struct {
 	edits     sync.Map // session id -> modeEdit; mutations under Execution().Writes()
 	execution *sessionexec.Directory
 	execOnce  sync.Once
-	life      sessionexec.Queue
+	life      keyqueue.Queue
 	segments  Segments
 }
 
@@ -39,8 +40,8 @@ func (s *Sessions) Execution() *sessionexec.Directory {
 	})
 	return s.execution
 }
-func (s *Sessions) Life() *sessionexec.Queue { return &s.life }
-func (s *Sessions) Segments() *Segments      { return &s.segments }
+func (s *Sessions) Life() *keyqueue.Queue { return &s.life }
+func (s *Sessions) Segments() *Segments   { return &s.segments }
 
 // Segments serializes changes to a segment's authority. Restores of an
 // active segment can overlap. A retirement excludes them until committed.

@@ -444,6 +444,7 @@ internal/jsonsubset legacy
 internal/kb legacy
 internal/kbcli legacy
 internal/kbwire legacy
+internal/keyqueue refactor-split per-key operation queue moved out of internal/node/sessionexec so the manager-side models package and the node share one neutral primitive (#33387)
 internal/knowledgeuihost legacy
 internal/lark legacy
 internal/larkcommentwire legacy

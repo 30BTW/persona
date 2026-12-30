@@ -26,10 +26,15 @@ import (
 //     including function values and maps, because Go does not enforce that they stay read-only.
 //   - nodekit_files and runtimeextras_files count the non-test .go files under each package, its subpackages included:
 //     neither is a domain, so a root file that moves there has not found its owner.
+//   - nodekit_exports and runtimeextras_exports count the exported top-level names declared in those same files
+//     (functions and methods, types, and every name in a var/const spec), subpackages included. File counts alone do
+//     not stop new responsibilities being added to an old file, while line counts would block ordinary fixes; the
+//     exported surface may only shrink.
 //
 // Build tags are deliberately ignored: the AST counter sees every root source file, so adding
 // an OS-specific declaration cannot hide growth behind a build constraint.
-var nodeGlobalsKeys = []string{"state_fields", "mutable_globals", "nodekit_files", "runtimeextras_files"}
+var nodeGlobalsKeys = []string{"state_fields", "mutable_globals", "nodekit_files", "runtimeextras_files",
+	"nodekit_exports", "runtimeextras_exports"}
 
 const nodeGlobalsBaseline = "node_globals.txt"
 
@@ -45,13 +50,52 @@ func countNodeGlobals(root, sub map[string][]byte) (counts map[string]int, field
 	counts["state_fields"] = len(fields)
 	for _, pkg := range nodeCatchAlls {
 		counts[pkg+"_files"] = 0
-		for name := range sub {
-			if strings.HasPrefix(name, pkg+"/") {
-				counts[pkg+"_files"]++
+		counts[pkg+"_exports"] = 0
+		for name, src := range sub {
+			if !strings.HasPrefix(name, pkg+"/") {
+				continue
 			}
+			counts[pkg+"_files"]++
+			exports, parseProblems := exportedTopLevelNames(name, src)
+			problems = append(problems, parseProblems...)
+			counts[pkg+"_exports"] += exports
 		}
 	}
 	return counts, fields, problems
+}
+
+// exportedTopLevelNames counts the exported top-level names in one source file: each exported function or method,
+// type and var/const name. It counts names, so a multi-name spec contributes one per name.
+func exportedTopLevelNames(name string, src []byte) (int, []string) {
+	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
+	if err != nil {
+		return 0, []string{fmt.Sprintf("%s: %v", name, err)}
+	}
+	total := 0
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Name.IsExported() {
+				total++
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Name.IsExported() {
+						total++
+					}
+				case *ast.ValueSpec:
+					for _, n := range s.Names {
+						if n.IsExported() {
+							total++
+						}
+					}
+				}
+			}
+		}
+	}
+	return total, nil
 }
 
 // stateFields are the struct fields in files' non-test sources that hold shared state, sorted.
@@ -393,7 +437,7 @@ func TestPlantedNodeGlobalsGrowth(t *testing.T) {
 		t.Fatalf("state fields\n got %q\nwant %q", fields, want)
 	}
 	if want := map[string]int{"state_fields": 9, "mutable_globals": 3, "nodekit_files": 2,
-		"runtimeextras_files": 1}; !maps.Equal(counts, want) {
+		"runtimeextras_files": 1, "nodekit_exports": 0, "runtimeextras_exports": 0}; !maps.Equal(counts, want) {
 		t.Fatalf("counts %v, want %v", counts, want)
 	}
 	if problems := nodeGlobalsProblems(counts, counts, counts, counts); len(problems) != 0 {

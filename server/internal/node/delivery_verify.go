@@ -15,7 +15,6 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/node/workspace"
-	"github.com/nwverse/persona/server/internal/node/workspace/deliveryrepo"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
@@ -92,7 +91,7 @@ func loadDeliveryVerifierRegistry(path string) (*deliveryVerifierRegistry, error
 	}
 	reg := &deliveryVerifierRegistry{dir: filepath.Dir(canonical)}
 	for i, entry := range config.Verifiers {
-		repository := deliveryrepo.Normalize(entry.Repository)
+		repository := repositorywire.Normalize(entry.Repository)
 		if repository == "" {
 			return nil, fmt.Errorf("verifier %d has an invalid repository", i+1)
 		}
@@ -121,9 +120,9 @@ func (r *deliveryVerifierRegistry) match(repository, repositoryURL string) *deli
 	if r == nil {
 		return nil
 	}
-	requested := deliveryrepo.Requested(repository, repositoryURL)
+	requested := repositorywire.Requested(repository, repositoryURL)
 	for i := range r.verifiers {
-		configured := deliveryrepo.Split(r.verifiers[i].repository)
+		configured := repositorywire.Split(r.verifiers[i].repository)
 		if requested.Matches(configured) {
 			return &r.verifiers[i]
 		}
@@ -149,7 +148,7 @@ func (n *Node) deliveryGateStatus(ctx context.Context, p repositorywire.Delivery
 	if verifier == nil {
 		return repositorywire.DeliveryGateStatusResult{}, &rpc.Error{Code: repositorywire.DeliveryGateNotConfigured, Message: "no delivery gate verifier is configured for this repository"}
 	}
-	repo := deliveryrepo.Requested(p.Repository, p.RepositoryURL)
+	repo := repositorywire.Requested(p.Repository, p.RepositoryURL)
 	return verifier.run(ctx, n.deliveryVerifiers.dir, repo.Path(), sha)
 }
 
@@ -236,7 +235,7 @@ func (n *Node) deliveryCommitExists(ctx context.Context, p repositorywire.Delive
 		if !strings.HasPrefix(canonical, "file:") {
 			out.Origin = canonical
 		}
-		requested := deliveryrepo.Requested(p.Repository, p.RepositoryURL)
+		requested := repositorywire.Requested(p.Repository, p.RepositoryURL)
 		if out.Origin != "" && requested.Path() != "" && !requested.MatchesOrigin(out.Origin) {
 			return out, &rpc.Error{Code: "repository_mismatch", Message: "the task checkout belongs to a different repository"}
 		}

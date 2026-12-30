@@ -1,4 +1,4 @@
-package deliveryrepo_test
+package keyqueue_test
 
 import (
 	"testing"

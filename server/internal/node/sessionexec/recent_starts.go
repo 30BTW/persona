@@ -66,7 +66,7 @@ func (d *Directory) ObserveIdle(ctx context.Context, id string, observe func(con
 	defer cancel()
 	defer d.input.WatchArrival(id, cancel)()
 	idle := func() bool {
-		return d.recovery.tailOf(id) == nil && d.writes.tailOf(id) == nil && d.input.Idle(id, 0) && ctx.Err() == nil
+		return d.recovery.Tail(id) == nil && d.writes.Tail(id) == nil && d.input.Idle(id, 0) && ctx.Err() == nil
 	}
 	return idle() && observe(ctx) && idle() && gen == d.Generation()
 }

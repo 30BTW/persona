@@ -8,6 +8,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/keyqueue"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -58,7 +59,7 @@ type switchShare struct {
 	// restarts: the restarts in another permission mode waiting for a session's turn to end (mode_restart.go).
 	restarts map[string]*modeRestart
 	modelpool.TerminalPicks
-	modesInput sessionexec.Queue // serializes terminal mode and effort changes across hub connections
+	modesInput keyqueue.Queue // serializes terminal mode and effort changes across hub connections
 	held       map[string]switchHandoff
 	to         sessionexec.ConnectionRef[*Node]
 	delivering bool

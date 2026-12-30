@@ -7,11 +7,11 @@ package sessionexec
 
 import (
 	"context"
-	"maps"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/keyqueue"
 )
 
 // Directory separates input, startup and recovery. A start may need to
@@ -20,14 +20,14 @@ type Directory struct {
 	connection  ConnectionRef[context.Context]
 	routes      Routes
 	input       Input
-	writes      Queue
-	recovery    Queue
-	held        Queue
-	compactHeld Queue
+	writes      keyqueue.Queue
+	recovery    keyqueue.Queue
+	held        keyqueue.Queue
+	compactHeld keyqueue.Queue
 	heldAgain   Again
 	keptAt      atomic.Uint64
 	deliveries  Deliveries
-	order       Queue
+	order       keyqueue.Queue
 	output      Output
 }
 
@@ -42,17 +42,17 @@ func (d *Directory) Connect(ctx context.Context) *Binding[context.Context] {
 
 // Generation is the current connection replacement generation (zero before
 // any connection binds).
-func (d *Directory) Generation() uint64 { return d.connection.Snapshot().Generation() }
-func (d *Directory) Routes() *Routes    { return &d.routes }
-func (d *Directory) Input() *Input      { return &d.input }
-func (d *Directory) Writes() *Queue     { return &d.writes }
-func (d *Directory) Recovery() *Queue   { return &d.recovery }
+func (d *Directory) Generation() uint64        { return d.connection.Snapshot().Generation() }
+func (d *Directory) Routes() *Routes           { return &d.routes }
+func (d *Directory) Input() *Input             { return &d.input }
+func (d *Directory) Writes() *keyqueue.Queue   { return &d.writes }
+func (d *Directory) Recovery() *keyqueue.Queue { return &d.recovery }
 
 // Held sends the messages a rewind took back, one at a time.
-func (d *Directory) Held() *Queue { return &d.held }
+func (d *Directory) Held() *keyqueue.Queue { return &d.held }
 
 // CompactHeld serializes per-session held post-turn compaction sends in FIFO order.
-func (d *Directory) CompactHeld() *Queue { return &d.compactHeld }
+func (d *Directory) CompactHeld() *keyqueue.Queue { return &d.compactHeld }
 
 // HeldAgain tries the ones again that did not go in.
 func (d *Directory) HeldAgain() *Again { return &d.heldAgain }
@@ -118,119 +118,7 @@ func (d *Directory) TakeIdle(id string) (func(), bool) {
 }
 
 // Waiting identifies the last queued request, including one waiting for startup.
-func (d *Directory) Waiting(id string) <-chan struct{} { return d.order.tailOf(id) }
-
-// Queue serializes operations per key. Its mutex protects only the chain of
-// completions. Different keys never wait for one another's work.
-type Queue struct {
-	mu   sync.Mutex
-	tail map[string]chan struct{}
-}
-
-func (q *Queue) tailOf(id string) chan struct{} {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.tail[id]
-}
-
-func (q *Queue) Take(id string) func() {
-	release, _ := q.Enter(context.Background(), id)
-	return release
-}
-
-// Pending reports whether id currently has an in-flight or queued slot.
-func (q *Queue) Pending(id string) bool { return q.tailOf(id) != nil }
-
-// Reserve claims id's next FIFO slot synchronously. Wait blocks until earlier
-// slots release (or ctx cancels); release is safe with defer even if wait fails
-// due to cancellation, and may be called after wait returns nil (or instead of wait
-// when no earlier slot is ahead).
-func (q *Queue) Reserve(id string) (func(context.Context) error, func()) {
-	rawRelease, ahead := q.reserve(id, true)
-	var once sync.Once
-	releaseOnce := func() { once.Do(rawRelease) }
-	var waitCancelled atomic.Bool
-	wait := func(ctx context.Context) error {
-		if ahead != nil {
-			select {
-			case <-ahead:
-			case <-ctx.Done():
-				waitCancelled.Store(true)
-				// A cancelled middle request cannot let its successors overtake.
-				go func() { <-ahead; releaseOnce() }()
-				return ctx.Err()
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			waitCancelled.Store(true)
-			releaseOnce()
-			return err
-		}
-		return nil
-	}
-	release := func() {
-		if waitCancelled.Load() {
-			return
-		}
-		releaseOnce()
-	}
-	return wait, release
-}
-
-// Wait returns once everything queued now, for any key, is done.
-func (q *Queue) Wait() {
-	q.mu.Lock()
-	tails := slices.Collect(maps.Values(q.tail))
-	q.mu.Unlock()
-	for _, done := range tails {
-		<-done
-	}
-}
-
-func (q *Queue) TryTake(id string) (func(), bool) {
-	release, ahead := q.reserve(id, false)
-	return release, ahead == nil
-}
-
-func (q *Queue) reserve(id string, wait bool) (func(), chan struct{}) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	ahead := q.tail[id]
-	if !wait && ahead != nil {
-		return nil, ahead
-	}
-	if q.tail == nil {
-		q.tail = make(map[string]chan struct{})
-	}
-	mine := make(chan struct{})
-	q.tail[id] = mine
-	return func() {
-		q.mu.Lock()
-		if q.tail[id] == mine {
-			delete(q.tail, id)
-		}
-		close(mine)
-		q.mu.Unlock()
-	}, ahead
-}
-
-func (q *Queue) Enter(ctx context.Context, id string) (func(), error) {
-	release, ahead := q.reserve(id, true)
-	if ahead != nil {
-		select {
-		case <-ahead:
-		case <-ctx.Done():
-			// A cancelled middle request cannot let its successors overtake.
-			go func() { <-ahead; release() }()
-			return nil, ctx.Err()
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		release()
-		return nil, err
-	}
-	return release, nil
-}
+func (d *Directory) Waiting(id string) <-chan struct{} { return d.order.Tail(id) }
 
 type Input struct {
 	clock     func() time.Time

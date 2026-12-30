@@ -45,21 +45,6 @@ func TestLeaseChangesWhileQueued(t *testing.T) {
 	}
 }
 
-func TestCancellationPreservesOrder(t *testing.T) {
-	var q Queue
-	release := q.Take("s")
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := q.Enter(ctx, "s"); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	if _, ok := q.TryTake("s"); ok {
-		t.Fatal("cancelled operation released its predecessor")
-	}
-	release()
-	q.Take("s")()
-}
-
 func TestWrappedAmbiguousDelivery(t *testing.T) {
 	var d Deliveries
 	err := errors.Join(errors.New("disconnect"), Uncertain(errors.New("timeout")))
@@ -98,26 +83,6 @@ func TestInputWatchArrival(t *testing.T) {
 		t.Fatalf("immediate pending WatchArrival fired = %d, want 1", immediate.Load())
 	}
 }
-func TestSendsToOneSessionTakeTurns(t *testing.T) {
-	var l Queue
-	unlock := l.Take("s1")
-	other := l.Take("s2") // another session does not wait
-	other()
-	got := make(chan struct{})
-	go func() { defer l.Take("s1")(); close(got) }()
-	select {
-	case <-got:
-		t.Fatal("a second send to the session did not wait")
-	case <-time.After(50 * time.Millisecond):
-	}
-	unlock()
-	select {
-	case <-got:
-	case <-time.After(time.Second):
-		t.Fatal("the second send never ran")
-	}
-}
-
 func TestSentLogOnce(t *testing.T) {
 	var l Deliveries
 	var typed atomic.Int32

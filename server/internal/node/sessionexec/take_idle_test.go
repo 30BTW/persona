@@ -36,7 +36,7 @@ func TestTakeIdleWaitsForTheLockButGivesWayToInput(t *testing.T) {
 	finish()
 
 	held = d.Writes().Take("s")
-	holder := d.Writes().tailOf("s")
+	holder := d.Writes().Tail("s")
 	go func() {
 		release, ok := d.TakeIdle("s")
 		if ok {
@@ -44,7 +44,7 @@ func TestTakeIdleWaitsForTheLockButGivesWayToInput(t *testing.T) {
 		}
 		got <- ok
 	}()
-	for deadline := time.Now().Add(5 * time.Second); d.Writes().tailOf("s") == holder; runtime.Gosched() {
+	for deadline := time.Now().Add(5 * time.Second); d.Writes().Tail("s") == holder; runtime.Gosched() {
 		if time.Now().After(deadline) {
 			t.Fatal("TakeIdle never queued for the lock")
 		}

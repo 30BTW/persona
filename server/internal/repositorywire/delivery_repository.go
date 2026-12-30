@@ -1,10 +1,10 @@
-// Package deliveryrepo says which repository a delivery evidence request (delivery.gate_status,
-// delivery.commit_exists) names, and whether a verifier registered in the node's local configuration, or a task
-// checkout's canonical Git origin, is that repository. It is pure: the node root keeps the RPCs, the verifier
-// registry and its configuration, and the checkout checks (docs/operations/node-repository-adapters.md).
-//
-//persona:layer library
-package deliveryrepo
+// Delivery evidence repository names: which repository a delivery gate request
+// (delivery.gate_status, delivery.commit_exists) names, whether a verifier
+// registered in the node's local configuration, or a task checkout's canonical
+// Git origin, is that repository. It is pure: the node root keeps the RPCs, the
+// verifier registry and its configuration, and the checkout checks
+// (docs/operations/node-repository-adapters.md).
+package repositorywire
 
 import (
 	"net/url"

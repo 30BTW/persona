@@ -15,13 +15,13 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/keyqueue"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
-	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -116,8 +116,8 @@ type codexRemote struct {
 	mu                    sync.Mutex
 	threads               map[string]remoteThread
 	asks                  map[string]*remoteAsk
-	joins                 sessionexec.Queue
-	settings              sessionexec.Queue
+	joins                 keyqueue.Queue
+	settings              keyqueue.Queue
 	unmanaged             bool
 	settingsUnsupported   bool
 	sampleUnsupported     bool // app-server returned method_not_found / unsupported for thread/sample (#49310)
@@ -1236,9 +1236,6 @@ func (c *codexRemote) hasThreadAsk(thread string) bool {
 	}
 	return false
 }
-
-func codexNoActiveTurn(err error) bool { return codexdaemon.TurnEnded(err) }
-func codexSendError(err error) error   { return codexdaemon.SendError(err) }
 
 type codexInputOptions struct {
 	steer   bool

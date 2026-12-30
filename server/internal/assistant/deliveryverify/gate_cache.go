@@ -9,7 +9,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/node/workspace/deliveryrepo"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -28,7 +27,7 @@ type gateFleet interface {
 
 type gateScope struct {
 	machine    string
-	repository deliveryrepo.Ref
+	repository repositorywire.Ref
 	instance   proto.NodeInstanceID
 }
 
@@ -45,7 +44,7 @@ type gateAvailability struct {
 	missing bool
 }
 
-func gateScopeFor(fleet gateFleet, machine string, repo deliveryrepo.Ref) (gateScope, bool) {
+func gateScopeFor(fleet gateFleet, machine string, repo repositorywire.Ref) (gateScope, bool) {
 	scope := gateScope{machine: machine, repository: repo}
 	if fleet != nil {
 		if m, _, _ := fleet.MachineResources(machine); m != nil {
@@ -77,7 +76,7 @@ func (c *GateCache) Caller(call NodeCall, fleet gateFleet, fresh bool, now time.
 		if !ok {
 			return call(ctx, machine, method, params, out)
 		}
-		repo := deliveryrepo.Requested(p.Repository, p.RepositoryURL)
+		repo := repositorywire.Requested(p.Repository, p.RepositoryURL)
 		if repo.Path() == "" {
 			return call(ctx, machine, method, params, out)
 		}
@@ -196,7 +195,7 @@ func (c *GateCache) RecheckDue(report *assistantwire.DeliveryVerification, fleet
 		return false
 	}
 	repo := repositoryOf(pr.URL)
-	target := deliveryrepo.Requested(repo.path, repo.canonical)
+	target := repositorywire.Requested(repo.path, repo.canonical)
 	if target.Path() == "" {
 		return false
 	}

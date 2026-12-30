@@ -1,11 +1,11 @@
-package deliveryrepo_test
+package repositorywire_test
 
 import (
 	"testing"
 
 	"pgregory.net/rapid"
 
-	"github.com/nwverse/persona/server/internal/node/workspace/deliveryrepo"
+	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
 func TestNormalize(t *testing.T) {
@@ -22,7 +22,7 @@ func TestNormalize(t *testing.T) {
 		"example/project?x=1":                 "",
 		"not-a-repository":                    "",
 	} {
-		if got := deliveryrepo.Normalize(raw); got != want {
+		if got := repositorywire.Normalize(raw); got != want {
 			t.Fatalf("normalize %q = %q, want %q", raw, got, want)
 		}
 	}
@@ -42,7 +42,7 @@ func TestRequestedMatchesRegistration(t *testing.T) {
 		{"unrelated repository", "example/unrelated", "", "example/project", false},
 		{"no repository", "", "", "example/project", false},
 	} {
-		got := deliveryrepo.Requested(tc.repository, tc.url).Matches(deliveryrepo.Split(tc.configured))
+		got := repositorywire.Requested(tc.repository, tc.url).Matches(repositorywire.Split(tc.configured))
 		if got != tc.want {
 			t.Fatalf("%s: matched = %v, want %v", tc.name, got, tc.want)
 		}
@@ -50,16 +50,16 @@ func TestRequestedMatchesRegistration(t *testing.T) {
 }
 
 func TestRequestedPath(t *testing.T) {
-	if got := deliveryrepo.Requested("team/other", "https://git.example.com/Team/Other.git").Path(); got != "team/other" {
+	if got := repositorywire.Requested("team/other", "https://git.example.com/Team/Other.git").Path(); got != "team/other" {
 		t.Fatalf("URL request path = %q", got)
 	}
-	if got := deliveryrepo.Requested("not-a-repository", "").Path(); got != "" {
+	if got := repositorywire.Requested("not-a-repository", "").Path(); got != "" {
 		t.Fatalf("invalid request path = %q", got)
 	}
 }
 
 func TestMatchesOrigin(t *testing.T) {
-	requested := deliveryrepo.Requested("example/project", "https://git.example.com/example/project")
+	requested := repositorywire.Requested("example/project", "https://git.example.com/example/project")
 	for origin, want := range map[string]bool{
 		"git.example.com/example/project":                          true,
 		"account-0123456789abcdef@git.example.com/example/project": true,
@@ -71,7 +71,7 @@ func TestMatchesOrigin(t *testing.T) {
 			t.Fatalf("origin %q matched = %v, want %v", origin, got, want)
 		}
 	}
-	if (deliveryrepo.Ref{}).MatchesOrigin("git.example.com/example/project") {
+	if (repositorywire.Ref{}).MatchesOrigin("git.example.com/example/project") {
 		t.Fatal("a request without a repository matched an origin")
 	}
 }
@@ -92,7 +92,7 @@ func TestNormalizeAndRequestedTrailingSlashGitSuffixAndDefaultPorts(t *testing.T
 		"https://github.com/example/.git/":            "",
 		"ssh://git.example.com/team/app":              "",
 	} {
-		if got := deliveryrepo.Normalize(raw); got != want {
+		if got := repositorywire.Normalize(raw); got != want {
 			t.Errorf("Normalize(%q) = %q, want %q", raw, got, want)
 		}
 	}
@@ -160,7 +160,7 @@ func TestNormalizeAndRequestedTrailingSlashGitSuffixAndDefaultPorts(t *testing.T
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ref := deliveryrepo.Requested(tc.repo, tc.url)
+			ref := repositorywire.Requested(tc.repo, tc.url)
 			if got := ref.Path(); got != tc.wantPath {
 				t.Errorf("Requested(%q, %q).Path() = %q, want %q", tc.repo, tc.url, got, tc.wantPath)
 			}
@@ -192,14 +192,14 @@ func TestRapidNormalizeAndRequestedEquivalence(t *testing.T) {
 			}
 		}
 		rawURL := scheme + "://" + host + portPart + "/" + owner + "/" + name + gitSuffix + slashes
-		canonical := deliveryrepo.Normalize("https://" + host + "/" + owner + "/" + name)
+		canonical := repositorywire.Normalize("https://" + host + "/" + owner + "/" + name)
 		if canonical == "" {
 			rt.Fatalf("canonical normalization unexpectedly empty for %s/%s/%s", host, owner, name)
 		}
-		if got := deliveryrepo.Normalize(rawURL); got != canonical {
+		if got := repositorywire.Normalize(rawURL); got != canonical {
 			rt.Fatalf("Normalize(%q) = %q, want %q", rawURL, got, canonical)
 		}
-		ref := deliveryrepo.Requested("", rawURL)
+		ref := repositorywire.Requested("", rawURL)
 		if !ref.MatchesOrigin(canonical) {
 			rt.Fatalf("Requested(\"\", %q) did not match canonical origin %q (path=%q)", rawURL, canonical, ref.Path())
 		}

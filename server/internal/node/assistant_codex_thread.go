@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -378,8 +379,8 @@ func (n *Node) deliverCodex(ctx context.Context, c *nodeassistant.CodexConn, liv
 			}
 			return nil
 		}
-		if !codexNoActiveTurn(err) {
-			return codexSendError(err)
+		if !codexdaemon.TurnEnded(err) {
+			return codexdaemon.SendError(err)
 		}
 	}
 	_, effort := n.modesOf(sessionID)

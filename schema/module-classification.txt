@@ -946,6 +946,7 @@ go server/internal/kb/kblexicon core
 go server/internal/kb/kbrel core
 go server/internal/kbcli core
 go server/internal/kbwire core
+go server/internal/keyqueue core
 go server/internal/knowledgeuihost core
 go server/internal/knowledgeuihost/historyadapt knowledge-history
 go server/internal/larkcommentwire core
@@ -1155,7 +1156,6 @@ go server/internal/node/turnresume core
 go server/internal/node/usagezst core
 go server/internal/node/usagezst/zsttest core
 go server/internal/node/workspace core
-go server/internal/node/workspace/deliveryrepo core
 go server/internal/node/workspace/gitops core
 go server/internal/nodeclient core
 go server/internal/nodecmd core

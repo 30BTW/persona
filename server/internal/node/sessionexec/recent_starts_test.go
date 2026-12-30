@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/keyqueue"
 	"pgregory.net/rapid"
 )
 
@@ -12,7 +13,7 @@ func TestObserveIdleFencesInputAndReconnect(t *testing.T) {
 	d := NewDirectory()
 	const id = "session"
 	free := func(context.Context) bool { return true }
-	for _, q := range []*Queue{d.Writes(), d.Recovery()} {
+	for _, q := range []*keyqueue.Queue{d.Writes(), d.Recovery()} {
 		release := q.Take(id)
 		if d.ObserveIdle(t.Context(), id, free) {
 			t.Error("occupied queue passed")
